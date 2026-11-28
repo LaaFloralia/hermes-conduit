@@ -193,6 +193,12 @@ if ! /usr/bin/python3 "$storage" guard xcodebuild archive -hideShellScriptEnviro
 fi
 [ -d "$archive" ] || fail 'archive did not produce an xcarchive'
 archive_complete=1
+# Keep this build's dSYMs in $work: the diagnostics the app sends carry a binary
+# UUID and an offset into __TEXT only, and the archive's workspace is temporary
+# (2026-11-29: the Catalyst SIGTRAP reports through 2611280911 had no dSYM left
+# to symbolise).
+python3 "$repo/scripts/laa/keep-dsym.py" "$archive" --platform mac --build "$build_number" \
+    || echo "warning: no dSYM was kept; a crash report from build $build_number cannot be symbolised" >&2
 app="$archive/Products/Applications/Hortensia.app"
 [ -d "$app" ] || app="$archive/Products/Applications/LAA.app"
 [ -d "$app" ] || fail 'archive did not produce LAA.app or Hortensia.app'

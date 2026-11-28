@@ -306,6 +306,14 @@ echo "Archived: $archive"
 echo "  version $(plutil -extract ApplicationProperties.CFBundleShortVersionString raw -o - "$archive/Info.plist" 2>/dev/null || echo '?')" \
      "build $(plutil -extract ApplicationProperties.CFBundleVersion raw -o - "$archive/Info.plist" 2>/dev/null || echo '?')"
 
+# Keep this build's dSYMs beside the build: the diagnostics the app sends carry a
+# binary UUID and an offset into __TEXT only, and this archive's workspace is
+# temporary, so without the copy a report from this build can never be read back
+# to a function (2026-11-29: the 11/14-11/15 device reports and the Mac Catalyst
+# SIGTRAP reports could not be symbolised for exactly that reason).
+python3 "$repo/scripts/laa/keep-dsym.py" "$archive" --platform ios --build "$build_number" \
+  || echo "warning: no dSYM was kept; a crash report from build $build_number cannot be symbolised" >&2
+
 # Fail before export/upload if any shipped LAA component still shows the old
 # product names or a required component/resource cannot be inspected.
 python3 "$repo/scripts/laa/check-brand-bundle.py" "$archive/Products/Applications/Hortensia.app" --require-endpoints \
