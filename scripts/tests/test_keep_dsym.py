@@ -99,6 +99,24 @@ class KeepTests(unittest.TestCase):
         names = [row['name'] for row in json.loads(index_path.read_text(encoding='utf-8'))['binaries']]
         self.assertEqual(sorted(names), ['Bridge', 'LAA'])
 
+    def test_a_universal_dsym_indexes_every_architecture(self):
+        universal = self.root / 'universal.xcarchive' / 'dSYMs'
+        universal.mkdir(parents=True)
+        fat = self.root / 'fat'
+        made = subprocess.run(['clang', '-g', '-arch', 'arm64', '-arch', 'x86_64',
+                               '-o', str(fat), str(self.root / 'main.c')], capture_output=True, text=True)
+        if made.returncode != 0:
+            self.skipTest(f'clang could not build a universal probe: {made.stderr.strip()[:200]}')
+        dSYM = universal / 'LAA.app.dSYM'
+        if subprocess.run(['dsymutil', str(fat), '-o', str(dSYM)], capture_output=True).returncode != 0:
+            self.skipTest('dsymutil could not make a universal dSYM')
+        archs = subprocess.run(['lipo', '-archs', str(fat)], capture_output=True, text=True).stdout.split()
+        result = keep.keep(universal.parent, 'mac', '2611290002', self.root / 'out')
+        self.assertEqual(sorted(row['arch'] for row in result['binaries']), sorted(archs))
+        for row in result['binaries']:
+            self.assertRegex(row['uuid'], r'^[0-9A-F]{8}-')
+            self.assertEqual(int(row['textVMAddress'], 16), 0x100000000, row)
+
     def test_an_archive_without_a_dsym_indexes_nothing(self):
         empty = self.root / 'empty.xcarchive'
         empty.mkdir()
