@@ -459,6 +459,7 @@ struct LAACampaignBoardView: View {
     @EnvironmentObject private var bridge: LAABridgeSession
     @Environment(\.openURL) private var openURL
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.laaDesktop) private var laaDesktop
     @ObservedObject var board: LAACampaignBoard
     @State private var categoryRaw = ""
     @State private var appliedOnly = false
@@ -469,7 +470,12 @@ struct LAACampaignBoardView: View {
     var loadsOnAppear = true
     #endif
 
+    static func macCommandAvailability(paired: Bool, loading: Bool, hasItems: Bool) -> (search: Bool, reload: Bool) {
+        (search: hasItems, reload: paired && !loading)
+    }
+
     var body: some View {
+        let commands = Self.macCommandAvailability(paired: bridge.status == .paired, loading: board.loading, hasItems: !board.items.isEmpty)
         content
             .background(LAAColor.background)
             .tint(LAAColor.link)
@@ -479,6 +485,13 @@ struct LAACampaignBoardView: View {
                 #endif
                 await board.refreshIfStale(bridge)
             }
+            .laaMacSectionCommands(LAAMacSectionCommands(
+                canCreate: false,
+                canSearch: commands.search,
+                focusSearch: { searching = true },
+                canReload: commands.reload,
+                reload: { Task { await board.load(bridge) } }
+            ))
             .accessibilityIdentifier("work.campaigns")
     }
 
@@ -589,6 +602,19 @@ struct LAACampaignBoardView: View {
                 .accessibilityLabel(Text(verbatim: "Filter and Sort"))
                 .accessibilityValue(Text(verbatim: appliedOnly ? LAACampaignCopy.appliedFilter : ""))
                 .accessibilityIdentifier("work.campaigns.display")
+                if laaDesktop {
+                    Button { Task { await board.load(bridge) } } label: {
+                        Image(systemName: "arrow.clockwise")
+                            .laaTextStyle(.secondary).foregroundStyle(LAAColor.link)
+                            .frame(minWidth: LAASpacing.minimumTouchTarget, minHeight: LAASpacing.minimumTouchTarget)
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .disabled(board.loading)
+                    .help("Reload (⌘R)")
+                    .accessibilityLabel(Text(verbatim: "再読み込み"))
+                    .accessibilityIdentifier("work.campaigns.reload")
+                }
             }
             LAASearchField(placeholder: "Search", text: $query,
                            identifier: "work.campaigns.search", focus: $searching)

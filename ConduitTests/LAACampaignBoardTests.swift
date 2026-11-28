@@ -104,6 +104,21 @@ final class LAACampaignBoardTests: XCTestCase {
         XCTAssertFalse(deal.waiting || deal.changeable)
     }
 
+    func testMacCommandsReflectBoardState() {
+        let loaded = LAACampaignBoardView.macCommandAvailability(paired: true, loading: false, hasItems: true)
+        XCTAssertTrue(loaded.search)
+        XCTAssertTrue(loaded.reload)
+        let loading = LAACampaignBoardView.macCommandAvailability(paired: true, loading: true, hasItems: true)
+        XCTAssertTrue(loading.search)
+        XCTAssertFalse(loading.reload)
+        let empty = LAACampaignBoardView.macCommandAvailability(paired: true, loading: false, hasItems: false)
+        XCTAssertFalse(empty.search)
+        XCTAssertTrue(empty.reload)
+        let unpaired = LAACampaignBoardView.macCommandAvailability(paired: false, loading: false, hasItems: false)
+        XCTAssertFalse(unpaired.search)
+        XCTAssertFalse(unpaired.reload)
+    }
+
     /// Old rows can decode but are not considered eligible without an explicit flag.
     func testAnOlderBridgeRowReadsAsASiteEntry() throws {
         let row = try JSONDecoder().decode(LAACampaign.self, from: Data(#"{"key":"aaaaaaaaaaaaaaaa","status":"needs_owner","title":"t","url":"https://example.com","prize":"豆"}"#.utf8))
