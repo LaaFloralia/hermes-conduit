@@ -185,12 +185,23 @@ struct LAAWorkSessionControls: View {
     }
 
     private func targetProfile(_ model: LAAWorkModelSelection.Model) -> LAAWorkSessionOptions.Profile? {
+        Self.targetProfile(model, observedProvider: session.observed?.provider, currentEffort: currentEffort,
+                           canChangeModel: session.capabilities?.model == true,
+                           canSwitchProvider: session.capabilities?.providerSwitch == true)
+    }
+
+    static func targetProfile(_ model: LAAWorkModelSelection.Model, observedProvider: String?, currentEffort: String?,
+                              canChangeModel: Bool, canSwitchProvider: Bool) -> LAAWorkSessionOptions.Profile? {
         let offered = model.profiles.filter {
-            (model.provider == session.observed?.provider && session.capabilities?.model == true)
-                || (model.provider != session.observed?.provider && session.capabilities?.providerSwitch == true
-                    && ["high", "xhigh", "max", "ultra"].contains($0.effort))
+            (model.provider == observedProvider && canChangeModel)
+                || (model.provider != observedProvider && canSwitchProvider)
         }
-        return offered.first { $0.effort == currentEffort } ?? offered.first { $0.effort == "high" } ?? offered.first
+        guard !offered.isEmpty else { return nil }
+        if let carried = LAAEffort.carried(currentEffort, into: offered.map(\.effort)),
+           let match = offered.first(where: { $0.effort == carried }) {
+            return match
+        }
+        return offered.first
     }
 
     private func changeModel(_ model: LAAWorkModelSelection.Model) {

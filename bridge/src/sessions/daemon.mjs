@@ -301,10 +301,10 @@ export function daemonAdapter({ connect = connectDaemon, now = () => Date.now(),
       // Antigravity and the other ACP agents keep their catalog mode and auto-accept.
       // Claude Code and Pi on their API keys take their own harness's bypass.
       const modeId = ['claude', 'claude-api'].includes(target.provider) ? 'bypassPermissions'
-        : ['codex', 'pi-openai-api'].includes(target.provider) ? 'full-access'
+        : ['codex', 'pi', 'pi-openai-api', 'pi-gemini-api', 'pi-claude-api', 'pi-google'].includes(target.provider) ? 'full-access'
           : ['hermes-claude-api', 'hermes-openai-api'].includes(target.provider) ? 'dont_ask' : null;
       const featureValues = ['claude', 'claude-api'].includes(target.provider) ? { fast_mode: false }
-        : target.provider === 'pi-openai-api' ? {}
+        : ['pi', 'pi-openai-api', 'pi-gemini-api', 'pi-claude-api', 'pi-google'].includes(target.provider) ? {}
         : target.provider === 'codex' ? { service_tier: 'default' } : { auto_accept: true };
       const created = await c.createAgent({ agentId: id, provider: target.provider, model: target.model,
         thinkingOptionId: target.effort, cwd: source.cwd, workspaceId: source.workspaceId,
@@ -479,16 +479,16 @@ function fallbackPermissionLevel(a) {
   const mode = a.currentModeId ?? a.runtimeInfo?.modeId ?? null;
   // Missing data never reads as "acts freely": null falls back to the record's
   // stored creation mode, so a switch cannot widen what a session may do unasked.
-  if (['claude', 'claude-api', 'codex', 'pi', 'pi-openai-api'].includes(harness) && mode == null) return null;
+  if (['claude', 'claude-api', 'codex', 'pi', 'pi-openai-api', 'pi-gemini-api', 'pi-claude-api', 'pi-google'].includes(harness) && mode == null) return null;
   if (['claude', 'claude-api'].includes(harness)) return mode === 'plan' ? 0 : mode === 'bypassPermissions' ? 2 : 1;
   if (harness === 'codex') return mode === 'read-only' ? 0 : mode === 'full-access' ? 2 : 1;
-  if (['pi', 'pi-openai-api'].includes(harness)) return mode === 'read-only' ? 0 : 2;
+  if (['pi', 'pi-openai-api', 'pi-gemini-api', 'pi-claude-api', 'pi-google'].includes(harness)) return mode === 'read-only' ? 0 : 2;
   if (harness === 'devin') {
     if (mode === 'plan') return 0;
     if (['ask', 'accept-edits'].includes(mode)) return 1;
     if (mode === 'bypass') return 2;
   }
-  if (['dsh', 'dsh-refuseless', 'antigravity', 'hermes-claude-api', 'hermes-openai-api'].includes(harness)) {
+  if (['dsh', 'dsh-refuseless', 'antigravity', 'antigravity-pro', 'hermes-claude-api', 'hermes-openai-api'].includes(harness)) {
     const autoAccept = Array.isArray(a.features) ? a.features.find((f) => f?.id === 'auto_accept')?.value : undefined;
     return autoAccept === true ? 2 : autoAccept === false ? 1 : null;
   }
@@ -505,6 +505,11 @@ export function snapshot(a, now) {
     // were moved, codex -> pi, names the one it was created on). Null from a daemon that does not say.
     harness: typeof a.harness === 'string' ? a.harness
       : typeof a.runtimeInfo?.extra?.harness === 'string' ? a.runtimeInfo.extra.harness : null,
+    account: typeof a.labels?.['laa.agy-account'] === 'string' && a.labels['laa.agy-account']
+      ? a.labels['laa.agy-account']
+      : typeof a.runtimeInfo?.account === 'string' && a.runtimeInfo.account
+        ? a.runtimeInfo.account
+        : null,
     phase: pending.length ? 'awaiting_decision' : a.status === 'idle' && !a.activeTurn ? 'awaiting_review' : a.status,
     pending,
     // Prefer the engine's provider-neutral permission level (0 read-only, 1 asks, 2 acts freely);

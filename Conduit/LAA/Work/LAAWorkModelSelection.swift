@@ -16,6 +16,8 @@ enum LAAWorkModelSelection {
         var efforts: [String] { profiles.map(\.effort) }
         var available: Bool { profiles.contains { $0.available != false } }
         var usageNote: String? { profiles.compactMap(\.usageNote).first }
+        var billing: String? { profiles.compactMap(\.billing).first }
+        var manual: Bool { !profiles.isEmpty && profiles.allSatisfy { $0.manual == true } }
     }
 
     /// The models in the model table's order, each once.
@@ -71,9 +73,11 @@ enum LAAWorkModelSelection {
     static func sectionName(_ provider: String, first model: String?) -> String {
         switch provider {
         case "dsh-venice": "Venice"
-        case "hermes-claude-api", "claude-api": "Claude API"
+        case "dsh-refuseless": "Refuseless"
+        case "hermes-claude-api", "claude-api", "pi-claude-api": "Claude API"
+        case "pi-gemini-api": "Gemini API"
         case "hermes-openai-api", "pi-openai-api": "GPT API"
-        case "antigravity": "Gemini"
+        case "antigravity", "antigravity-pro": "Gemini"
         default: LAAModelFace.face(model: model, provider: provider).providerName ?? provider
         }
     }
@@ -100,6 +104,39 @@ extension LAAWorkModelSelection {
     }
     static func metered(_ model: Model) -> Bool {
         !model.profiles.isEmpty && model.profiles.allSatisfy(metered)
+    }
+
+    /// DeepSeek and API/metered/manual routes are opt-in by hand only and may
+    /// never be chosen as New Session's initial default (owner, 2026-11-29).
+    static func isAllowedInitialDefault(_ profile: LAAWorkSessionOptions.Profile) -> Bool {
+        if profile.available == false { return false }
+        if metered(profile) || profile.manual == true { return false }
+        let provider = profile.provider.lowercased()
+        if ["dsh", "dsh-refuseless", "dsh-venice", "deepseek"].contains(provider) { return false }
+        if let harness = profile.harness?.lowercased(),
+           ["dsh", "dsh-worker", "dsh-orchestrator", "deepseek"].contains(harness) { return false }
+        return true
+    }
+
+    /// Resolves New Session's starting model: last non-DeepSeek, non-API
+    /// choice if still valid, else the Bridge's defaultProfile if allowed,
+    /// else the first allowed profile. Never returns DeepSeek or an API seat.
+    static func initialDefaultProfile(in options: LAAWorkSessionOptions,
+                                      last: LAAWorkModelFavorite?) -> (profile: String, fast: Bool) {
+        if let last,
+           let restored = options.profiles.first(where: { $0.id == last.profile }),
+           isAllowedInitialDefault(restored) {
+            return (restored.id, last.fast && restored.fast)
+        }
+        if let def = options.defaultProfile,
+           let found = options.profiles.first(where: { $0.id == def }),
+           isAllowedInitialDefault(found) {
+            return (found.id, false)
+        }
+        if let first = options.profiles.first(where: isAllowedInitialDefault) {
+            return (first.id, false)
+        }
+        return ("", false)
     }
 
     /// The harness a model's sessions start on without Fast.
@@ -238,8 +275,9 @@ struct LAAWorkHarnessMenu: View {
                     ForEach(section.models) { model in
                         let metered = LAAWorkModelSelection.metered(model)
                         let reason = model.available ? nil : (model.profiles.compactMap(\.unavailableReason).first ?? "Unavailable")
-                        let notes = [sections.count > 1 || metered ? section.name + (metered ? " · Metered" : "") : nil,
-                                     other ? "Hands over" : nil, reason].compactMap { $0 }
+                        let routeNote = model.billing ?? (sections.count > 1 || metered ? section.name + (metered ? " · Metered" : "") : nil)
+                        let switchesProvider = handsOver && chosen != nil && (other || model.provider != chosen?.provider)
+                        let notes = [routeNote, switchesProvider ? "Hands over" : nil, reason].compactMap { $0 }
                         let isCurrent = group.id == current?.id && model.id == chosen?.id
                         LAAHarnessModelRow(title: model.label, route: notes.isEmpty ? nil : notes.joined(separator: " · "),
                                            model: model.model, provider: model.provider,

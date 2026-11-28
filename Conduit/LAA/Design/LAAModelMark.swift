@@ -25,12 +25,12 @@ enum LAAModelFace: Equatable {
     static func face(model: String?, provider: String?) -> LAAModelFace {
         let raw = (model ?? "").lowercased()
         let provider = (provider ?? "").lowercased()
-        if raw.contains("deepseek") || provider == "dsh" { return .deepSeek }
+        if raw.contains("deepseek") || ["dsh", "dsh-refuseless", "deepseek"].contains(provider) { return .deepSeek }
         if raw.hasPrefix("swe-") || raw.contains("\"swe-") { return .devin }
-        if raw.contains("gemini") || provider == "gemini" || provider == "antigravity" { return .gemini }
+        if raw.contains("gemini") || ["gemini", "antigravity", "antigravity-pro", "pi-gemini-api", "pi-google"].contains(provider) { return .gemini }
         if raw.contains("grok") || provider == "grok" { return .grok }
         if raw.contains("claude") || ["opus", "sonnet", "haiku", "mythos", "fable"].contains(where: raw.contains)
-            || provider == "claude" {
+            || ["claude", "claude-api", "pi-claude-api"].contains(provider) {
             return .claude
         }
         if raw.contains("gpt") || raw.hasPrefix("openai-api:") || ["codex", "openai", "hermes-openai-api"].contains(provider) {
@@ -74,7 +74,7 @@ struct LAAModelMark: View {
             case .gpt(let body): gpt(body)
             case .deepSeek: deepSeek
             case .devin: devin
-            case .gemini: symbol("sparkle", ink: LAAModelInk.gemini, disc: LAAModelInk.geminiDisc, scale: 0.56)
+            case .gemini: gemini
             case .grok: grok
             case .unknown: LAAAgentPlaceholderAvatar(size: size)
             }
@@ -151,10 +151,22 @@ struct LAAModelMark: View {
             .background(LAAColor.subtleSurface, in: Circle())
     }
 
+    /// Google Gemini: Google's official 4-colour sparkle (`LAAGeminiMark`)
+    /// on a clean light disc so it stays crisp in both appearances.
+    private var gemini: some View {
+        Image("LAAGeminiMark")
+            .renderingMode(.original)
+            .resizable().scaledToFit()
+            .frame(width: size * 0.66, height: size * 0.66)
+            .frame(width: size, height: size)
+            .background(LAAColor.ivory, in: Circle())
+            .overlay { Circle().strokeBorder(LAAColor.separator, lineWidth: 0.5) }
+    }
+
     private var grok: some View {
         ZStack {
             Circle().fill(LAAModelInk.grokDisc)
-            Capsule().fill(.white)
+            Capsule().fill(LAAColorValues.modelGrokStroke)
                 .frame(width: size * 0.09, height: size * 0.56)
                 .rotationEffect(.degrees(35))
         }
@@ -166,22 +178,22 @@ struct LAAModelMark: View {
             .foregroundStyle(ink)
             .frame(width: size, height: size)
             .background(disc, in: Circle())
-            .overlay { Circle().strokeBorder(Color.white.opacity(0.08), lineWidth: 0.5) }
+            .overlay { Circle().strokeBorder(LAAColor.separator.opacity(0.4), lineWidth: 0.5) }
     }
 }
 
 /// The marks' own colours. They name a provider, so they stay the same in
 /// light and dark. Claude's and OpenAI's discs are the house ivory and wash.
 enum LAAModelInk {
-    static let gptDisc = Color(red: 0.13, green: 0.14, blue: 0.15)
-    static let sol = Color(red: 0.98, green: 0.73, blue: 0.27)
-    static let terra = Color(red: 0.36, green: 0.78, blue: 0.62)
-    static let luna = Color(red: 0.86, green: 0.88, blue: 0.95)
-    static let astra = Color(red: 0.62, green: 0.70, blue: 1.0)
-    static let deepSeekDisc = Color(red: 0.97, green: 0.975, blue: 1.0)
-    static let gemini = Color(red: 0.36, green: 0.52, blue: 0.97)
-    static let geminiDisc = Color(red: 0.92, green: 0.94, blue: 1.0)
-    static let grokDisc = Color(red: 0.06, green: 0.06, blue: 0.07)
+    static let gptDisc = LAAColorValues.modelGptDisc
+    static let sol = LAAColorValues.modelSol
+    static let terra = LAAColorValues.modelTerra
+    static let luna = LAAColorValues.modelLuna
+    static let astra = LAAColorValues.modelAstra
+    static let deepSeekDisc = LAAColorValues.modelDeepSeekDisc
+    static let gemini = LAAColorValues.modelGemini
+    static let geminiDisc = LAAColorValues.modelGeminiDisc
+    static let grokDisc = LAAColorValues.modelGrokDisc
 }
 /// The menu keeps the provider mark and the model name; standing is shown
 /// by the selected glass control, without ring ornaments in the list.

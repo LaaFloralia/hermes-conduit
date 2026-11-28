@@ -239,7 +239,7 @@ enum LAAChatModelCatalog {
     static func offered(_ id: String, uncensoredProfile: Bool) -> Bool {
         let key = LAAChatModelAllowList.key(id)
         if key.hasSuffix("-900k") { return false }
-        if key.contains("uncensored") { return uncensoredProfile }
+        if key.contains("uncensored") || key.contains("abliterated") { return uncensoredProfile }
         return true
     }
 

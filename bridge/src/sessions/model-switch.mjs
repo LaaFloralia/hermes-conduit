@@ -5,7 +5,7 @@ import { dirname, join } from 'node:path';
 import { BridgeError, badRequest, conflict } from '../errors.mjs';
 import { foldModelLog, markOwnerChange } from './model-log.mjs';
 
-const HIGH = new Set(['high', 'xhigh', 'max', 'ultra', 'ultracode']);
+const CONTINUATION_EFFORTS = new Set(['low', 'medium', 'high', 'xhigh', 'max', 'ultra', 'ultracode']);
 const TAG = '<work_model_handoff>';
 export const actsFreely = (record) => record?.permissionLevel === 2 || (record?.permissionLevel == null && record?.mode === 'bypass');
 export const isHandoff = (item) => item.role === 'user' && item.text?.startsWith(TAG);
@@ -68,7 +68,8 @@ export function createModelSwitcher({ store, daemon, history, choices, now, slee
     const catalog = choices();
     const matches = (catalog.switchProfiles ?? catalog.profiles).filter((item) => item.provider === provider && item.model === body.model);
     const effort = body.effort ?? matches.find((item) => item.effort === record.observed?.effort)?.effort
-      ?? matches.find((item) => item.effort === 'high')?.effort;
+      ?? matches.find((item) => item.effort === 'high')?.effort
+      ?? matches[0]?.effort;
     const selected = matches.find((item) => item.effort === effort);
     if (!selected) throw badRequest('model_choice_invalid', 'choose a listed provider, model and effort');
     // The engine cannot run it now (a Dot whose contract ended, Muse before its contract); its label says why.
@@ -100,7 +101,7 @@ export function createModelSwitcher({ store, daemon, history, choices, now, slee
     try {
       const record = store.get(id);
       if (!daemon?.continuationSource || !daemon?.startContinuation) throw fail('model_unsupported', 'this daemon cannot continue on another provider');
-      if (!HIGH.has(target.effort)) throw fail('model_choice_invalid', 'a continuation requires High effort or above');
+      if (!CONTINUATION_EFFORTS.has(target.effort)) throw fail('model_choice_invalid', 'choose a valid effort for continuation');
       if (record.stopRequestedAt || record.archivedAt || record.daemonArchivedAt || ['stopped', 'stop_unconfirmed'].includes(record.phase)) {
         throw fail('session_stopped', 'restore the session before changing its provider');
       }

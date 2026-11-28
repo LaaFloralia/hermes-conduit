@@ -467,6 +467,7 @@ export function createSessionService({
           permissionLevel: state.permissionLevel ?? previous?.permissionLevel ?? null,
           observedFast: fastValue(state.features), fastAvailable: fastAvailable(state.features),
           harness: state.harness ?? previous?.harness ?? null,
+          account: state.account ?? previous?.account ?? null,
           daemonStatus: a.status, // A pin promotes a row; an unpinned workspace says nothing, so a
           // favourite the owner set here survives a Paseo that has no pin yet.
           favorite: pins?.get(workspaceId) === true ? true : undefined, archivedAt: null, daemonArchivedAt: a.archivedAt ?? null,
@@ -1477,6 +1478,7 @@ export function createSessionService({
       }
       if (status.daemonStatus) record.daemonStatus = status.daemonStatus;
       if (typeof status.harness === 'string') record.harness = status.harness;
+      if (typeof status.account === 'string' && status.account) record.account = status.account;
       if (typeof status.permissionLevel === 'number') record.permissionLevel = status.permissionLevel;
       // A successful observation that does not report the provider toggle
       // clears the remembered value: "unknown now" must not stay "was on".
@@ -1571,6 +1573,8 @@ export function createSessionService({
       observedFast: typeof record.observedFast === 'boolean' ? record.observedFast : null,
       // The harness the daemon reports the session runs on; null until it has said.
       harness: typeof record.harness === 'string' ? record.harness : null,
+      // The subscription account chosen at Session start (e.g. Antigravity ultra/sub2-4).
+      account: typeof record.account === 'string' ? record.account : null,
       // Offered only when the daemon advertises the operation and this session
       // runs through the daemon (the delegation adapter cannot change effort).
       capabilities: {

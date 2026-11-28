@@ -380,7 +380,8 @@ private struct LAAWorkPaneHeader: View {
                         }
                         if let mismatch = LAAWorkSessionStyle.mismatch(session, options: options) {
                             Text(verbatim: "  ")
-                            Image(systemName: "triangle.fill").font(.system(size: 6, weight: .bold))
+                            Image(systemName: "triangle.fill").font(.system(size: 12, weight: .bold))
+                                .scaleEffect(6.0 / 12.0)
                                 .foregroundStyle(LAAColor.attention)
                             Text(verbatim: " 依頼 " + mismatch.requested)
                                 .foregroundStyle(LAAColor.secondaryText)
@@ -415,7 +416,7 @@ private struct LAAWorkPaneHeader: View {
         } else {
             model = LAAWorkSessionStyle.model(session, options: options)
         }
-        return [phase, model].compactMap { $0 }.joined(separator: " · ")
+        return [phase, model, LAAWorkSessionStyle.accountLabel(session.account)].compactMap { $0 }.joined(separator: " · ")
     }
 
     private var controls: some View {

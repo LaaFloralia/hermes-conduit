@@ -37,8 +37,8 @@ struct LAAHarness: Hashable, Identifiable {
         case .pi: "Pi"
         case .antigravity: "Antigravity"
         case .devin: "Devin"
-        case .dsh: "DSH Worker"
-        case .dshOrchestrator: "DSH Orchestrator"
+        case .dsh: "DeepSeek"
+        case .dshOrchestrator: "DeepSeek"
         case .hermes: "Hermes"
         case .muse: "Muse"
         case .dots: "Dots"
@@ -58,14 +58,13 @@ struct LAAHarness: Hashable, Identifiable {
         let kind: Kind = switch id {
         case "claude", "claude-api": .claudeCode
         case "codex": .codex
-        case "pi", "pi-openai-api": .pi
-        case "antigravity": .antigravity
+        case "pi", "pi-openai-api", "pi-gemini-api", "pi-claude-api", "pi-google": .pi
+        case "antigravity", "antigravity-pro": .antigravity
         // D-37: the Devin CLI over ACP (SWE-2.1, SWE-2 and the models Devin hosts).
         case "devin": .devin
-        // D-33: the Orchestrator is DSH on Refuseless (uncensored), the
-        // Worker DSH on OpenCode Go; the picker names each by its own id.
+        // Unified DeepSeek runtime (official DeepSeek icon for both DSH Worker & DSH Orchestrator).
         case "dsh-refuseless", "dsh-orchestrator": .dshOrchestrator
-        case "dsh", "dsh-worker", "dsh-venice": .dsh
+        case "deepseek", "dsh", "dsh-worker", "dsh-venice": .dsh
         case "hermes", "hermes-claude-api", "hermes-openai-api": .hermes
         case "muse": .muse
         case "dots": .dots
@@ -88,7 +87,7 @@ struct LAAHarness: Hashable, Identifiable {
     /// (`metered`, LAAWorkModelSelection.metered). Offered only by hand and
     /// labelled so.
     static func metered(workProvider id: String) -> Bool {
-        ["claude-api", "pi-openai-api", "hermes-claude-api", "hermes-openai-api", "dsh-venice", "dsh-refuseless"]
+        ["claude-api", "pi-openai-api", "pi-gemini-api", "pi-claude-api", "hermes-claude-api", "hermes-openai-api", "dsh-venice", "dsh-refuseless"]
             .contains(id.lowercased())
     }
 
@@ -153,7 +152,7 @@ struct LAAHarnessMark: View {
             case .antigravity: issued("LAAAntigravityMark", scale: 1.0)
             case .devin: issued("LAADevinMark", scale: 0.92)
             case .hermes: issued("LAAHermesMark", scale: 1.0)
-            case .dshOrchestrator: orchestrator
+            case .dsh, .dshOrchestrator: deepSeek
             default: badge
             }
         }
@@ -185,14 +184,15 @@ struct LAAHarnessMark: View {
     }
     @MainActor private static var menuImages: [String: Image] = [:]
 
-    private var orchestrator: some View {
-        let tone = LAAAppSelectionTokens.mythos
-        let fill = scheme == .dark ? tone.bodyTop.dark : tone.ink.light
-        return Text(verbatim: "D")
-            .font(.system(size: max(10, size * 0.58), weight: .semibold))
-            .foregroundStyle(Color(red: tone.lightColor.dark.r, green: tone.lightColor.dark.g, blue: tone.lightColor.dark.b))
+    private var deepSeek: some View {
+        Image("LAADeepSeekMark")
+            .renderingMode(.template)
+            .resizable().scaledToFit()
+            .foregroundStyle(LAAColorValues.deepSeekBrand)
+            .frame(width: size * 0.72, height: size * 0.72)
             .frame(width: size, height: size)
-            .background(Circle().fill(Color(red: fill.r, green: fill.g, blue: fill.b)))
+            .background(LAAModelInk.deepSeekDisc, in: Circle())
+            .overlay { Circle().strokeBorder(LAAColorValues.deepSeekBrand.opacity(0.16), lineWidth: 0.5) }
     }
 
     private var badge: some View {
@@ -239,7 +239,7 @@ extension LAAModelMark {
     @MainActor static func officialMenuImage(model: String?, provider: String?, dark: Bool) -> Image? {
         let face = LAAModelFace.face(model: model, provider: provider)
         switch face {
-        case .claude, .deepSeek, .devin: break
+        case .claude, .deepSeek, .devin, .gemini: break
         case .gpt where hasOpenAIMark: break
         default: return nil
         }

@@ -151,7 +151,7 @@ test('Bridge HTTP lane returns only HQ options in both response variants', async
     ['dsh-orchestrator', 'DSH Orchestrator', 'dsh-orchestrator'], ['dsh-worker', 'DSH Worker', 'dsh-worker'],
   ]);
   assert.deepEqual(options.models.filter(({ model }) => model === go).map(({ harnessId, provider, efforts, defaultEffort, manual }) =>
-    [harnessId, provider, efforts, defaultEffort, manual]), goGroups.map((id) => [id, 'dsh', ['high', 'max'], 'high', undefined]));
+    [harnessId, provider, efforts, defaultEffort, manual]), goGroups.map((id) => [id, 'dsh', ['high', 'max'], 'high', true]));
   assert.deepEqual(options.profiles.filter(({ model }) => model === go).map(({ id }) => id), ['deepseek-flash-high', 'deepseek-flash-max']);
   assert.deepEqual(options.efforts.filter(({ model }) => model === go), [{ provider: 'dsh', model: go, efforts: ['high', 'max'], defaultEffort: 'high' }]);
   const manual = options.models.find(({ model }) => model === refused);
@@ -276,4 +276,103 @@ test('Bridge create enforces published choices while preserving trusted legacy p
   assert.equal(replayPin.session.id, project.session.id);
   await assert.rejects(create(createBody('missing-project-profile', pinned.id)), { status: 409, code: 'project_default_unavailable' });
   assert.equal(calls.length, 7);
+});
+
+test('unified 5-group picker exposes billing labels, both DeepSeek seats, Pi API seats, and never defaults to DeepSeek or API', () => {
+  const table = {
+    models: {
+      'claude-opus-5-5': { label: 'Claude Opus 5.5', modelId: 'claude-opus-5-5' },
+      'claude-mythos-5-2': { label: 'Claude Mythos 5.2', modelId: 'claude-mythos-5-2' },
+      'claude-sonnet-5-5': { label: 'Claude Sonnet 5.5', modelId: 'claude-sonnet-5-5' },
+      'gemini-4-neon': { label: 'Gemini 4 Neon', modelId: 'gemini-4-neon' },
+      'gemini-4-hydrogen': { label: 'Gemini 4 Hydrogen', modelId: 'gemini-4-hydrogen' },
+      'gemini-pro-orchestrator-neon': { label: 'Orchestrator（Neon＋Hydrogen）', modelId: 'gemini-pro-orchestrator-neon' },
+      'deepseek-flash': { label: 'DeepSeek V4.1 Flash', modelId: 'deepseek-v4.1-flash' },
+      'deepseek-uncensored': { label: 'DeepSeek V4.1 Flash Abliterated', modelId: 'deepseek-v4.1-flash-abliterated-fast' },
+      'swe-2.1': { label: 'SWE-2.1', modelId: 'swe-2.1' },
+      'swe-2': { label: 'SWE-2', modelId: 'swe-2' },
+    },
+    profiles: {
+      'opus-medium': { model: 'claude-opus-5-5', harness: 'claude', effort: 'medium' },
+      'mythos-high': { model: 'claude-mythos-5-2', harness: 'claude', effort: 'high', manual: true },
+      'sonnet-medium': { model: 'claude-sonnet-5-5', harness: 'claude', effort: 'medium' },
+      'neon-high': { model: 'gemini-4-neon', harness: 'antigravity', effort: 'high' },
+      'hydrogen-high': { model: 'gemini-4-hydrogen', harness: 'antigravity', effort: 'high' },
+      'neon-orchestrator': { model: 'gemini-pro-orchestrator-neon', harness: 'antigravity', effort: 'high' },
+      'pi-api-neon-high': { model: 'gemini-4-neon', harness: 'pi-gemini-api', effort: 'high', manual: true },
+      'pi-api-hydrogen-high': { model: 'gemini-4-hydrogen', harness: 'pi-gemini-api', effort: 'high', manual: true },
+      'pi-api-opus-medium': { model: 'claude-opus-5-5', harness: 'pi-claude-api', effort: 'medium', manual: true },
+      'pi-api-mythos-high': { model: 'claude-mythos-5-2', harness: 'pi-claude-api', effort: 'high', manual: true },
+      'pi-api-sonnet-medium': { model: 'claude-sonnet-5-5', harness: 'pi-claude-api', effort: 'medium', manual: true },
+      'deepseek-flash-high': { model: 'deepseek-flash', harness: 'dsh', effort: 'high' },
+      'deepseek-uncensored-high': { model: 'deepseek-uncensored', harness: 'dsh-refuseless', effort: 'high', manual: true },
+      'swe-max': { model: 'swe-2.1', harness: 'devin', effort: 'max' },
+      'swe2-max': { model: 'swe-2', harness: 'devin', effort: 'max' },
+    },
+    entrances: [
+      { kind: 'work', status: 'manual', work: { provider: 'pi-gemini-api', model: 'gemini-4-neon' } },
+      { kind: 'work', status: 'manual', work: { provider: 'pi-gemini-api', model: 'gemini-4-hydrogen' } },
+      { kind: 'work', status: 'manual', work: { provider: 'pi-claude-api', model: 'claude-opus-5-5' } },
+      { kind: 'work', status: 'manual', work: { provider: 'pi-claude-api', model: 'claude-mythos-5-2' } },
+      { kind: 'work', status: 'manual', work: { provider: 'pi-claude-api', model: 'claude-sonnet-5-5' } },
+      { kind: 'work', status: 'manual', work: { provider: 'dsh-refuseless', model: '["refuseless","deepseek-v4.1-flash-abliterated-fast"]' } },
+    ],
+    employees: { providers: { claude: 'claude-subscription-directsdk-experimental', dsh: 'laa-dsh', antigravity: 'laa-agy' } },
+    picker: {
+      defaultProfile: 'opus-medium',
+      harnesses: [
+        { id: 'hermes', name: 'Hermes', order: 0 },
+        { id: 'claude', name: 'Claude Code', order: 1 },
+        { id: 'antigravity', name: 'Antigravity（AI Ultra / Pro1–3）', order: 2 },
+        { id: 'pi', name: 'Pi（API）', order: 3 },
+        { id: 'deepseek', name: 'DeepSeek', order: 4 },
+        { id: 'devin', name: 'Devin（手動・12-08終了）', order: 5 },
+      ],
+      models: [
+        { harnessId: 'claude', model: 'claude-opus-5-5', profiles: ['opus-medium'], defaultEffort: 'medium', surfaces: ['session', 'chat'] },
+        { harnessId: 'claude', model: 'claude-mythos-5-2', profiles: ['mythos-high'], defaultEffort: 'high', surfaces: ['session', 'chat'] },
+        { harnessId: 'claude', model: 'claude-sonnet-5-5', profiles: ['sonnet-medium'], defaultEffort: 'medium', surfaces: ['session', 'chat'] },
+        { harnessId: 'antigravity', model: 'gemini-4-neon', profiles: ['neon-high'], defaultEffort: 'high', surfaces: ['session', 'chat'] },
+        { harnessId: 'antigravity', model: 'gemini-4-hydrogen', profiles: ['hydrogen-high'], defaultEffort: 'high', surfaces: ['session', 'chat'] },
+        { harnessId: 'antigravity', model: 'gemini-pro-orchestrator-neon', profiles: ['neon-orchestrator'], defaultEffort: 'high', surfaces: ['session'] },
+        { harnessId: 'pi', model: 'gemini-4-neon', profiles: ['pi-api-neon-high'], defaultEffort: 'high', surfaces: ['session'] },
+        { harnessId: 'pi', model: 'gemini-4-hydrogen', profiles: ['pi-api-hydrogen-high'], defaultEffort: 'high', surfaces: ['session'] },
+        { harnessId: 'pi', model: 'claude-opus-5-5', profiles: ['pi-api-opus-medium'], defaultEffort: 'medium', surfaces: ['session'] },
+        { harnessId: 'pi', model: 'claude-mythos-5-2', profiles: ['pi-api-mythos-high'], defaultEffort: 'high', surfaces: ['session'] },
+        { harnessId: 'pi', model: 'claude-sonnet-5-5', profiles: ['pi-api-sonnet-medium'], defaultEffort: 'medium', surfaces: ['session'] },
+        { harnessId: 'deepseek', model: 'deepseek-flash', profiles: ['deepseek-flash-high'], defaultEffort: 'high', surfaces: ['session', 'chat'] },
+        { harnessId: 'deepseek', model: 'deepseek-uncensored', profiles: ['deepseek-uncensored-high'], defaultEffort: 'high', surfaces: ['session', 'chat'] },
+        { harnessId: 'devin', model: 'swe-2.1', profiles: ['swe-max'], defaultEffort: 'max', surfaces: ['session'] },
+        { harnessId: 'devin', model: 'swe-2', profiles: ['swe2-max'], defaultEffort: 'max', surfaces: ['session'] },
+      ],
+    },
+  };
+  const options = sessionOptionsFrom(table, () => ({ available: true }));
+  assert.equal(options.defaultProfile, 'opus-medium');
+  assert.deepEqual(options.harnesses.map((h) => h.id), ['claude', 'antigravity', 'pi', 'deepseek', 'devin']);
+  assert.ok(options.models.every((m) => typeof m.billing === 'string' && m.billing.length > 0));
+  const dsRows = options.models.filter((m) => m.harnessId === 'deepseek');
+  assert.equal(dsRows.length, 2);
+  assert.equal(dsRows[0].label, 'DeepSeek V4.1 Flash');
+  assert.equal(dsRows[0].metered, undefined);
+  assert.equal(dsRows[0].manual, true);
+  assert.match(dsRows[0].billing, /OpenCode Go 定額/);
+  assert.equal(dsRows[1].label, 'DeepSeek V4.1 Flash Abliterated');
+  assert.equal(dsRows[1].metered, true);
+  assert.equal(dsRows[1].manual, true);
+  assert.match(dsRows[1].billing, /Refuseless 従量/);
+  const piRows = options.models.filter((m) => m.harnessId === 'pi');
+  assert.deepEqual(piRows.map((m) => `${m.provider}:${m.model}`), [
+    'pi-gemini-api:gemini-4-neon',
+    'pi-gemini-api:gemini-4-hydrogen',
+    'pi-claude-api:claude-opus-5-5',
+    'pi-claude-api:claude-mythos-5-2',
+    'pi-claude-api:claude-sonnet-5-5',
+  ]);
+  assert.ok(piRows.every((m) => m.metered === true && m.manual === true));
+  assert.equal(options.switchProfiles.length, options.profiles.length);
+  // DeepSeek or API can never be accepted as picker defaultProfile.
+  const badDefault = structuredClone(table);
+  badDefault.picker.defaultProfile = 'deepseek-flash-high';
+  assert.equal(sessionOptionsFrom(badDefault).defaultProfile, null);
 });

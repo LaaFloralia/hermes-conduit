@@ -209,12 +209,17 @@ test('concurrent sends, updates and stop are refused while provider preparation 
   assert.equal((await switching).session.id, f.record.id, 'the route receives the usual {session} envelope');
 });
 
-test('off-catalog provider/model/effort and below-High continuation are rejected', async (t) => {
+test('off-catalog provider/model/effort and invalid continuation effort are rejected; medium continuation is accepted', async (t) => {
   const f = fixture(t);
   assert.throws(() => f.switcher.choice({ provider: 'unknown', model: 'sol' }, f.record), { code: 'model_choice_invalid' });
   assert.throws(() => f.switcher.choice({ provider: 'codex', model: 'sol', effort: 'low' }, f.record), { code: 'model_choice_invalid' });
-  await assert.rejects(f.switcher.switchProvider(f.record.id, { ...profiles[1], effort: 'medium' }), { code: 'model_choice_invalid' });
+  await assert.rejects(f.switcher.switchProvider(f.record.id, { ...profiles[1], effort: 'invalid' }), { code: 'model_choice_invalid' });
   assert.equal(f.calls.length, 0);
+  const mediumTarget = { id: 'opus-medium', provider: 'claude', model: 'claude-opus-5-5', effort: 'medium' };
+  f.daemon.status = async () => ({ phase: 'awaiting_review', daemonStatus: 'idle', modelCheck: { observed: mediumTarget, runtimeVerified: true } });
+  const switched = await f.switcher.switchProvider(f.record.id, mediumTarget);
+  assert.equal(switched.observed.model, 'claude-opus-5-5');
+  assert.equal(switched.observed.effort, 'medium');
 });
 
 function nativeFixture(source = {}) {

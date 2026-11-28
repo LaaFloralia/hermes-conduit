@@ -380,7 +380,9 @@ struct LAAWorkSessionRow: View {
     }
 
     private var detail: String {
-        [LAAWorkSessionStyle.model(session, options: options), LAAWorkSessionStyle.relative(session.updatedAt)]
+        [LAAWorkSessionStyle.model(session, options: options),
+         LAAWorkSessionStyle.accountLabel(session.account),
+         LAAWorkSessionStyle.relative(session.updatedAt)]
             .compactMap { $0 }.joined(separator: " · ")
     }
 }
@@ -530,12 +532,23 @@ enum LAAWorkSessionStyle {
         [displayModel(profile.label), effort(profile.effort)].compactMap { $0 }.joined(separator: " ") + (fast ? " · Fast" : "")
     }
 
+    static func accountLabel(_ raw: String?) -> String? {
+        guard let raw = raw?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased(), !raw.isEmpty else { return nil }
+        if raw == "ultra" { return "Ultra" }
+        if raw.hasPrefix("sub"), raw.count > 3, raw.dropFirst(3).allSatisfy(\.isNumber) {
+            return "Pro (Sub\(raw.dropFirst(3)))"
+        }
+        return raw
+    }
+
     static func model(_ session: LAAWorkSession, options: LAAWorkSessionOptions?) -> String? {
-        // A model or effort the owner changed after the start is the row's
-        // model now; the starting profile would name the old one.
+        // A model, provider or effort the owner changed after the start is the
+        // row's model now; the starting profile would name the old one.
         if let profile = options?.profiles.first(where: { $0.id == session.profile }),
            let observed = session.observed, let model = observed.model,
-           model != profile.model || (observed.effort.map { $0 != profile.effort } ?? false),
+           (observed.provider.map { $0 != profile.provider } ?? false)
+               || model != profile.model
+               || (observed.effort.map { $0 != profile.effort } ?? false),
            let applied = appliedModel(session, options: options) {
             return applied.replacingOccurrences(of: " · ", with: " ")
         }
@@ -552,7 +565,11 @@ enum LAAWorkSessionStyle {
 
     static func displayModel(_ raw: String) -> String {
         let lower = raw.lowercased()
-        if lower.contains("deepseek") { return "DeepSeek V4.1 Flash" }
+        if lower.contains("deepseek") {
+            return (lower.contains("abliterated") || lower.contains("uncensored"))
+                ? "DeepSeek V4.1 Flash Abliterated" : "DeepSeek V4.1 Flash"
+        }
+        if lower == "gemini-pro-orchestrator-neon" { return "Orchestrator（Neon＋Hydrogen）" }
         if lower.contains("gpt-6.1-sol") { return "GPT 6.1 Sol" }
         if lower.contains("gpt-6.1-terra") { return "GPT 6.1 Terra" }
         // A Claude wire id the model table does not list ("claude-opus-4-8",

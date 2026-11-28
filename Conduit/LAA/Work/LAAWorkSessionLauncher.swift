@@ -167,7 +167,7 @@ struct LAAWorkSessionLauncher: View {
                 HStack(spacing: LAASpacing.x2) {
                     Image(systemName: "folder")
                     Text(verbatim: chosenProject?.name ?? "Choose Project").lineLimit(1)
-                    Image(systemName: "chevron.up.chevron.down").font(.system(size: 11))
+                    Image(systemName: "chevron.up.chevron.down").font(.system(size: 12)).scaleEffect(11.0 / 12.0)
                 }
                 .laaTextStyle(.secondary).foregroundStyle(chosenProject == nil ? LAAColor.attention : LAAColor.text)
                 .padding(.horizontal, LAASpacing.x3).frame(minHeight: 36)
@@ -296,14 +296,11 @@ struct LAAWorkSessionLauncher: View {
             return
         }
         let last = LAAWorkModelPreferences.decode("[\(lastRaw)]").first
-        // A metered route is chosen by hand each time: it never comes back as
-        // the next session's starting choice (owner, 2026-11-26).
-        if let last, let restored = options.profiles.first(where: { $0.id == last.profile }),
-           !LAAWorkModelSelection.metered(restored) {
-            profile = last.profile; fast = last.fast
-        } else {
-            profile = options.defaultProfile ?? options.profiles.first?.id ?? ""
-        }
+        // DeepSeek and API/metered seats are chosen by hand each time: they
+        // never become New Session's starting default (owner, 2026-11-29).
+        let initial = LAAWorkModelSelection.initialDefaultProfile(in: options, last: last)
+        profile = initial.profile
+        fast = initial.fast
         bypass = options.defaultMode != "default"
     }
 
@@ -340,6 +337,7 @@ struct LAAWorkSessionLauncher: View {
     }
 
     private func remember() {
+        guard let selected, LAAWorkModelSelection.isAllowedInitialDefault(selected) else { return }
         let text = LAAWorkModelPreferences.encode([current])
         lastRaw = String(text.dropFirst().dropLast())
     }

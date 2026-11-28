@@ -175,7 +175,8 @@ private enum LAAPickerMetrics {
     static let chevron = Image(systemName: "chevron.up.chevron.down")
 
     static func chevronView() -> some View {
-        chevron.font(.system(size: 10, weight: .semibold))
+        chevron.font(.system(size: 12, weight: .semibold))
+            .scaleEffect(10.0 / 12.0)
             .foregroundStyle(LAAColor.secondaryText)
             .accessibilityHidden(true)
     }
@@ -256,7 +257,8 @@ struct LAAModelCapsule: View {
             if attention {
                 // ▲ is the house mark for "check this".
                 Image(systemName: "triangle.fill")
-                    .font(.system(size: 7, weight: .bold))
+                    .font(.system(size: 12, weight: .bold))
+                    .scaleEffect(7.0 / 12.0)
                     .foregroundStyle(LAAColor.attention)
                     .accessibilityHidden(true)
             }
@@ -319,6 +321,9 @@ struct LAAModelCapsule: View {
             let words = match.2.split(separator: "-").map { $0.prefix(1).uppercased() + $0.dropFirst() }
             return ([String(match.1)] + words).joined(separator: " ")
         }
+        if lower == "gemini-pro-orchestrator-neon" {
+            return "Orchestrator（Neon＋Hydrogen）"
+        }
         // "gemini-4-neon" → "Gemini 4 Neon"; an effort suffix ("-high") is the effort's, not the name's.
         if let match = lower.firstMatch(of: #/^gemini-([\d.]+)((?:-[a-z]+)*?)(?:-(?:low|medium|high|xhigh|max))?$/#) {
             let words = match.2.split(separator: "-").map { $0.prefix(1).uppercased() + $0.dropFirst() }
@@ -329,8 +334,12 @@ struct LAAModelCapsule: View {
             return "SWE-\(match.1)" + (match.2.map { ".\($0)" } ?? "")
         }
         if lower.hasPrefix("deepseek") {
-            // "deepseek-v4.1-flash" → "DeepSeek V4.1 Flash", each word as written.
-            let words = raw.dropFirst("deepseek".count).split(separator: "-").map { $0.prefix(1).uppercased() + $0.dropFirst() }
+            // "deepseek-v4.1-flash" → "DeepSeek V4.1 Flash", "deepseek-v4.1-flash-abliterated-fast" → "DeepSeek V4.1 Flash Abliterated".
+            var parts = raw.dropFirst("deepseek".count).split(separator: "-")
+            if parts.contains(where: { $0.lowercased() == "abliterated" }), parts.last?.lowercased() == "fast" {
+                parts.removeLast()
+            }
+            let words = parts.map { $0.prefix(1).uppercased() + $0.dropFirst() }
             return (["DeepSeek"] + words).joined(separator: " ")
         }
         // Already a display name ("Opus 5.5", "GPT-6 Astra").

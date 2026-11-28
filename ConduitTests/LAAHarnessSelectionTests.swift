@@ -29,7 +29,7 @@ final class LAAHarnessSelectionTests: XCTestCase {
     func testWorkHarnessesComeFromTheOptionsWithOnlyTheirOwnModels() throws {
         let options = try options()
         let groups = LAAWorkModelSelection.harnesses(LAAWorkModelSelection.models(options))
-        XCTAssertEqual(groups.map(\.harness.name), ["Claude Code", "Pi", "DSH", "Antigravity", "Hermes", "Codex"])
+        XCTAssertEqual(groups.map(\.harness.name), ["Claude Code", "Pi", "DeepSeek", "Antigravity", "Hermes", "Codex"])
         XCTAssertEqual(groups.map(\.fast), [false, false, false, false, false, true], "only Codex is reached by Fast")
         XCTAssertEqual(groups[0].models.map(\.label), ["Opus 5.5", "Mythos 5.2"])
         XCTAssertEqual(groups[1].models.map(\.model), ["gpt-6.2-sol", "gpt-6.1-terra"], "the moved provider is listed under Pi")
@@ -92,10 +92,14 @@ final class LAAHarnessSelectionTests: XCTestCase {
         XCTAssertEqual(LAAHarness.work("dsh-refuseless")?.kind, .dshOrchestrator)
         XCTAssertEqual(LAAHarness.work("echo")?.kind, .echo)
         XCTAssertNil(LAAHarness.work(nil))
-        // DSH runs as two harnesses (D-33): Orchestrator on Refuseless, Worker on OpenCode Go.
+        // DeepSeek runtime uses the official DeepSeek mark for both DSH Worker and DSH Orchestrator.
         XCTAssertEqual(LAAHarness.work("dsh")?.kind, .dsh)
-        XCTAssertEqual(LAAHarness.work("dsh")?.name, "DSH Worker")
-        XCTAssertEqual(LAAHarness.work("dsh-orchestrator")?.name, "DSH Orchestrator")
+        XCTAssertEqual(LAAHarness.work("dsh")?.name, "DeepSeek")
+        XCTAssertEqual(LAAHarness.work("dsh-orchestrator")?.name, "DeepSeek")
+        XCTAssertEqual(LAAHarness.work("deepseek")?.kind, .dsh)
+        XCTAssertEqual(LAAHarness.work("antigravity-pro")?.kind, .antigravity)
+        XCTAssertEqual(LAAHarness.work("pi-gemini-api")?.kind, .pi)
+        XCTAssertEqual(LAAHarness.work("pi-claude-api")?.kind, .pi)
         XCTAssertEqual(LAAHarness.work("dsh-worker")?.id, LAAHarness.work("dsh")?.id)
         XCTAssertNotEqual(LAAHarness.work("dsh-orchestrator")?.id, LAAHarness.work("dsh-worker")?.id)
         XCTAssertEqual(LAAHarness.work("hermes")?.kind, .hermes)
@@ -104,10 +108,19 @@ final class LAAHarnessSelectionTests: XCTestCase {
         XCTAssertEqual(LAAHarness.work("devin")?.name, "Devin")
         XCTAssertEqual(LAAModelFace.face(model: "swe-2-1-medium", provider: "devin"), .devin)
         XCTAssertEqual(LAAModelFace.face(model: "gemini-4-neon", provider: "devin"), .gemini)
+        XCTAssertEqual(LAAModelFace.face(model: "gemini-4-neon", provider: "pi-gemini-api"), .gemini)
+        XCTAssertEqual(LAAModelFace.face(model: "claude-opus-5-5", provider: "pi-claude-api"), .claude)
+        XCTAssertEqual(LAAModelFace.face(model: #"["refuseless","deepseek-v4.1-flash-abliterated-fast"]"#, provider: "dsh-refuseless"), .deepSeek)
         XCTAssertEqual(LAAModelCapsule.readableName("swe-2-1-medium"), "SWE-2.1")
         XCTAssertEqual(LAAModelCapsule.readableName("swe-2"), "SWE-2")
+        XCTAssertEqual(LAAModelCapsule.readableName("gemini-pro-orchestrator-neon"), "Orchestrator（Neon＋Hydrogen）")
+        XCTAssertEqual(LAAModelCapsule.readableName("deepseek-v4.1-flash-abliterated-fast"), "DeepSeek V4.1 Flash Abliterated")
         XCTAssertEqual(LAAModelDisplay.name("swe-2-1-medium"), "SWE-2.1")
         XCTAssertTrue(LAAHarness.metered(workProvider: "claude-api"))
+        XCTAssertTrue(LAAHarness.metered(workProvider: "pi-gemini-api"))
+        XCTAssertTrue(LAAHarness.metered(workProvider: "pi-claude-api"))
+        XCTAssertTrue(LAAHarness.metered(workProvider: "dsh-refuseless"))
+        XCTAssertFalse(LAAHarness.metered(workProvider: "dsh"))
         XCTAssertFalse(LAAHarness.metered(workProvider: "claude"))
     }
 
@@ -206,7 +219,7 @@ final class LAAHarnessSelectionTests: XCTestCase {
         let choices = LAAChatModelCatalog.choices(providers, visibility: ModelVisibility(),
                                                   runningModel: "gemini-4-neon", runningProvider: "laa-agy")
         let groups = LAAChatModelCatalog.harnesses(choices)
-        XCTAssertEqual(groups.map(\.harness.name), ["Claude Code", "Hermes", "DSH", "Antigravity"])
+        XCTAssertEqual(groups.map(\.harness.name), ["Claude Code", "Hermes", "DeepSeek", "Antigravity"])
         XCTAssertEqual(groups[0].choices.map(\.model), ["claude-mythos-5-2", "claude-opus-5-5[1m]"])
         XCTAssertEqual(groups[1].choices.map(\.provider), ["openai-codex", "openai-codex", "gpt-api"])
         XCTAssertEqual(LAAChatModelCatalog.sections(groups[1].choices).map(\.name), ["openai-codex", "GPT API"])
@@ -222,6 +235,84 @@ final class LAAHarnessSelectionTests: XCTestCase {
         let fewer = LAAChatModelCatalog.choices(providers, visibility: hidden, runningModel: nil, runningProvider: nil)
         XCTAssertFalse(LAAChatModelCatalog.harnesses(fewer).contains { $0.harness.kind == .dsh })
         XCTAssertTrue(LAAChatModelCatalog.harnesses([]).isEmpty)
+    }
+
+    /// 2026-11-29 unified 5-group picker: official icons, billing labels on all rows,
+    /// DeepSeek 2-row split, New Session default never DeepSeek/API, mid-session cross-provider
+    /// switch including Medium effort, and Antigravity account display on Session rows.
+    func testUnifiedFiveGroupPickerDefaultsSwitchingAndAccountLabel() throws {
+        let json = #"""
+        {"profiles":[
+          {"id":"opus-medium","label":"Claude Opus 5.5","provider":"claude","model":"claude-opus-5-5","effort":"medium","fast":true,"billing":"Claude 定額"},
+          {"id":"sonnet-medium","label":"Claude Sonnet 5.5","provider":"claude","model":"claude-sonnet-5-5","effort":"medium","fast":false,"billing":"Claude 定額"},
+          {"id":"neon-high","label":"Gemini 4 Neon","provider":"antigravity","model":"gemini-4-neon","effort":"high","fast":false,"billing":"Pro優先 → Ultra · 開始時固定"},
+          {"id":"neon-orchestrator","label":"Orchestrator（Neon＋Hydrogen）","provider":"antigravity","model":"gemini-pro-orchestrator-neon","effort":"high","fast":false,"billing":"Pro優先 → Ultra · 開始時固定"},
+          {"id":"pi-api-neon-high","label":"Gemini 4 Neon","provider":"pi-gemini-api","model":"gemini-4-neon","effort":"high","fast":false,"metered":true,"manual":true,"billing":"Gemini API（月上限¥15,000）"},
+          {"id":"pi-api-opus-medium","label":"Claude Opus 5.5","provider":"pi-claude-api","model":"claude-opus-5-5","effort":"medium","fast":false,"metered":true,"manual":true,"billing":"Claude APIクレジット（12-13期限）"},
+          {"id":"deepseek-flash-high","label":"DeepSeek V4.1 Flash","provider":"dsh","model":"[\"opencode-go\",\"deepseek-v4.1-flash\"]","effort":"high","fast":false,"metered":false,"manual":true,"billing":"OpenCode Go 定額 · DSH Worker"},
+          {"id":"deepseek-uncensored-high","label":"DeepSeek V4.1 Flash Abliterated","provider":"dsh-refuseless","model":"[\"refuseless\",\"deepseek-v4.1-flash-abliterated-fast\"]","effort":"high","fast":false,"metered":true,"manual":true,"billing":"Refuseless 従量 · DSH Orchestrator"},
+          {"id":"swe-max","label":"SWE-2.1","provider":"devin","model":"swe-2.1","effort":"max","fast":false,"billing":"Devin Pro（12-08まで無料）"}
+        ],"defaultProfile":"opus-medium","defaultMode":"bypass",
+         "harnesses":[
+           {"id":"claude","name":"Claude Code","order":1},
+           {"id":"antigravity","name":"Antigravity（AI Ultra / Pro1–3）","order":2},
+           {"id":"pi","name":"Pi（API）","order":3},
+           {"id":"deepseek","name":"DeepSeek","order":4},
+           {"id":"devin","name":"Devin（手動・12-08終了）","order":5}
+         ],
+         "models":[
+           {"harnessId":"claude","provider":"claude","model":"claude-opus-5-5","efforts":["medium"],"defaultEffort":"medium","profiles":["opus-medium"],"surfaces":["session","chat"]},
+           {"harnessId":"claude","provider":"claude","model":"claude-sonnet-5-5","efforts":["medium"],"defaultEffort":"medium","profiles":["sonnet-medium"],"surfaces":["session","chat"]},
+           {"harnessId":"antigravity","provider":"antigravity","model":"gemini-4-neon","efforts":["high"],"defaultEffort":"high","profiles":["neon-high"],"surfaces":["session","chat"]},
+           {"harnessId":"antigravity","provider":"antigravity","model":"gemini-pro-orchestrator-neon","efforts":["high"],"defaultEffort":"high","profiles":["neon-orchestrator"],"surfaces":["session"]},
+           {"harnessId":"pi","provider":"pi-gemini-api","model":"gemini-4-neon","efforts":["high"],"defaultEffort":"high","profiles":["pi-api-neon-high"],"surfaces":["session"]},
+           {"harnessId":"pi","provider":"pi-claude-api","model":"claude-opus-5-5","efforts":["medium"],"defaultEffort":"medium","profiles":["pi-api-opus-medium"],"surfaces":["session"]},
+           {"harnessId":"deepseek","provider":"dsh","model":"[\"opencode-go\",\"deepseek-v4.1-flash\"]","efforts":["high"],"defaultEffort":"high","profiles":["deepseek-flash-high"],"surfaces":["session","chat"]},
+           {"harnessId":"deepseek","provider":"dsh-refuseless","model":"[\"refuseless\",\"deepseek-v4.1-flash-abliterated-fast\"]","efforts":["high"],"defaultEffort":"high","profiles":["deepseek-uncensored-high"],"surfaces":["session","chat"]},
+           {"harnessId":"devin","provider":"devin","model":"swe-2.1","efforts":["max"],"defaultEffort":"max","profiles":["swe-max"],"surfaces":["session"]}
+         ]}
+        """#
+        let options = try JSONDecoder().decode(LAAWorkSessionOptions.self, from: Data(json.utf8))
+        let models = LAAWorkModelSelection.models(options)
+        let groups = LAAWorkModelSelection.harnesses(models, picker: options)
+        XCTAssertEqual(groups.map(\.harness.name), [
+            "Claude Code", "Antigravity（AI Ultra / Pro1–3）", "Pi（API）", "DeepSeek", "Devin（手動・12-08終了）"
+        ])
+        XCTAssertEqual(groups.map(\.harness.kind), [.claudeCode, .antigravity, .pi, .dsh, .devin])
+        // DeepSeek keeps both rows distinct with accurate money labels.
+        let deepSeek = groups[3].models
+        XCTAssertEqual(deepSeek.map(\.label), ["DeepSeek V4.1 Flash", "DeepSeek V4.1 Flash Abliterated"])
+        XCTAssertEqual(deepSeek.map(\.billing), ["OpenCode Go 定額 · DSH Worker", "Refuseless 従量 · DSH Orchestrator"])
+        XCTAssertEqual(deepSeek.map(LAAWorkModelSelection.metered), [false, true])
+        // New Session default never restores DeepSeek or an API seat.
+        let fromDeepSeek = LAAWorkModelSelection.initialDefaultProfile(in: options, last: .init(profile: "deepseek-flash-high", fast: false))
+        XCTAssertEqual(fromDeepSeek.profile, "opus-medium")
+        let fromPiApi = LAAWorkModelSelection.initialDefaultProfile(in: options, last: .init(profile: "pi-api-neon-high", fast: false))
+        XCTAssertEqual(fromPiApi.profile, "opus-medium")
+        let fromNeon = LAAWorkModelSelection.initialDefaultProfile(in: options, last: .init(profile: "neon-high", fast: false))
+        XCTAssertEqual(fromNeon.profile, "neon-high")
+        // Mid-session cross-provider switch offers Medium-effort targets too (Claude Opus Medium, Pi Claude API Medium).
+        let opusModel = try XCTUnwrap(groups[0].models.first)
+        let piOpusModel = try XCTUnwrap(groups[2].models.last)
+        XCTAssertEqual(LAAWorkSessionControls.targetProfile(opusModel, observedProvider: "antigravity", currentEffort: "high",
+                                                            canChangeModel: true, canSwitchProvider: true)?.id, "opus-medium")
+        XCTAssertEqual(LAAWorkSessionControls.targetProfile(piOpusModel, observedProvider: "claude", currentEffort: "medium",
+                                                            canChangeModel: true, canSwitchProvider: true)?.id, "pi-api-opus-medium")
+        // Antigravity account labels and mid-session cross-provider row display.
+        XCTAssertEqual(LAAWorkSessionStyle.accountLabel("ultra"), "Ultra")
+        XCTAssertEqual(LAAWorkSessionStyle.accountLabel("sub2"), "Pro (Sub2)")
+        XCTAssertNil(LAAWorkSessionStyle.accountLabel(nil))
+        let switchedJSON = #"""
+        {"id":"ses_switch","name":"切替テスト","requestId":"r","workspaceId":"w","profile":"deepseek-flash-high",
+         "requested":{"provider":"dsh","model":"[\"opencode-go\",\"deepseek-v4.1-flash\"]","effort":"high"},
+         "observed":{"provider":"antigravity","model":"gemini-4-neon","effort":"high"},
+         "account":"sub2","runtimeVerified":true,"phase":"idle",
+         "createdAt":"2026-11-29T00:00:00Z","updatedAt":"2026-11-29T00:00:00Z",
+         "events":{"lastSeq":1,"oldestSeq":1,"cursor":"c"},"observation":{"available":true,"code":null}}
+        """#
+        let switched = try JSONDecoder().decode(LAAWorkSession.self, from: Data(switchedJSON.utf8))
+        XCTAssertEqual(switched.account, "sub2")
+        XCTAssertEqual(LAAWorkSessionStyle.model(switched, options: options), "Gemini 4 Neon High")
     }
 }
 #endif

@@ -21,6 +21,18 @@ enum LAAColorValues {
     /// DeepSeek's issued whale color, shared by the model mark and Usage.
     static let deepSeekBrand = color(0x4D6BFE)
 
+    /// Provider mark ink and disc values (invariant across light/dark).
+    static let modelGptDisc = color(0x212426)
+    static let modelSol = color(0xFABA45)
+    static let modelTerra = color(0x5CC79E)
+    static let modelLuna = color(0xDBE0F2)
+    static let modelAstra = color(0x9EB3FF)
+    static let modelDeepSeekDisc = color(0xF7F9FF)
+    static let modelGemini = color(0x5C85F7)
+    static let modelGeminiDisc = color(0xEBF0FF)
+    static let modelGrokDisc = color(0x0F0F12)
+    static let modelGrokStroke = color(0xFFFFFF)
+
     static func color(_ rgb: Int) -> Color {
         Color(red: Double((rgb >> 16) & 0xFF) / 255,
               green: Double((rgb >> 8) & 0xFF) / 255,

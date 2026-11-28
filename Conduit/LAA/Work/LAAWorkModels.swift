@@ -275,6 +275,10 @@ struct LAAWorkSessionOptions: Decodable {
         /// A route billed per use (the Bridge's PAID_ROUTES): offered only
         /// by hand and labelled so. Absent from an older Bridge.
         var metered: Bool? = nil
+        /// Manual-only opt-in profile (API seats, DeepSeek): never auto-defaulted.
+        var manual: Bool? = nil
+        /// Human-readable money-source label from the Bridge (e.g. "Claude 定額").
+        var billing: String? = nil
     }
     /// The efforts Paseo can apply to one model of a running session. More
     /// than the profiles: those name what a new session may start with.
@@ -299,6 +303,8 @@ struct LAAWorkSessionOptions: Decodable {
         var defaultEffort: String? = nil
         let profiles: [String]
         var surfaces: [String]? = nil
+        var billing: String? = nil
+        var manual: Bool? = nil
     }
     let profiles: [Profile]
     let defaultProfile: String?
@@ -412,6 +418,8 @@ struct LAAWorkSession: Codable, Identifiable, Hashable {
     /// The harness the daemon reports the session runs on (LAA Work's
     /// `harness`); nil until it has said, or from an older Bridge.
     var harness: String? = nil
+    /// The Antigravity pool account fixed at session start (e.g. "ultra", "sub2").
+    var account: String? = nil
     let capabilities: Capabilities?
     /// What the owner changed after the start (model, effort); the request
     /// itself is never rewritten. Absent from an older Bridge.

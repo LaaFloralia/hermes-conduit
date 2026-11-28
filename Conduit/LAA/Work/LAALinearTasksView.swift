@@ -987,8 +987,7 @@ struct LAALinearTaskEditor: View {
         if let loaded: LAAWorkSessionOptions = try? await LAAWorkOptionsStore.read(bridge, force: force) {
             options = loaded
             if profile.isEmpty {
-                profile = loaded.defaultProfile.flatMap { id in loaded.profiles.contains { $0.id == id } ? id : nil }
-                    ?? loaded.profiles.first?.id ?? ""
+                profile = LAAWorkModelSelection.initialDefaultProfile(in: loaded, last: nil).profile
             }
         } else {
             optionsFailed = true
