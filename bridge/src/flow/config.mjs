@@ -12,9 +12,10 @@ import { fileURLToPath } from 'node:url';
 
 const DEFAULT_FILE = join(dirname(fileURLToPath(import.meta.url)), 'requirement-flow.json');
 const PROFILE = /^[a-z0-9][a-z0-9._-]{0,62}$/;
-// Routes the owner retired (2026-11-28): GPT in every form and Devin as a default.
+// Routes the owner retired or banned in Sessions (2026-11-28 / 2026-11-29 R1-R2):
+// GPT in every form, Devin as a parent/flow default, DeepSeek in Sessions, and API-key Neon/Hydrogen (pi-gemini-api).
 // A profile that names one is refused wherever it appears in this configuration.
-const RETIRED = /^(?:astra|sol|luna|terra|gpt|codex|swe|devin|pi-openai)/;
+const RETIRED = /^(?:astra|sol|luna|terra|gpt|codex|swe|devin|pi-openai|deepseek|dsh|pi-api|pi-gemini-api)/;
 export const SIZES = ['S', 'M', 'L'];
 export const RISKS = ['money', 'auth', 'delete', 'external_send', 'architecture', 'trade'];
 
@@ -53,6 +54,10 @@ export function validateFlowConfig(raw) {
   const int = (value, field, min, max) => { if (!Number.isInteger(value) || value < min || value > max) throw new Error(`${field}_invalid`); return value; };
   const staff = raw.staff ?? {};
   const inbox = raw.inbox ?? {};
+  const verifier = isObject(raw.verifier) ? { ...raw.verifier } : {};
+  for (const field of ['route', 'fallbackRoute']) {
+    if (verifier[field] !== undefined && !usable(verifier[field])) throw new Error(`verifier_${field}_invalid`);
+  }
   return {
     advisorProfiles,
     advisorWhen: { minSize: when.minSize, risk: [...when.risk] },
@@ -76,7 +81,7 @@ export function validateFlowConfig(raw) {
       verifyOrigins: Array.isArray(inbox.verifyOrigins) ? inbox.verifyOrigins.filter((origin) => typeof origin === 'string') : [],
       offerOpenDecisions: inbox.offerOpenDecisions !== false,
     },
-    verifier: isObject(raw.verifier) ? { ...raw.verifier } : {},
+    verifier,
   };
 }
 

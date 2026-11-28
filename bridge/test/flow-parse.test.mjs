@@ -82,26 +82,31 @@ test('verdict: each kind carries what applying it needs', () => {
   assert.deepEqual(parseVerdict({ verdict: 'noted', report: { result: '完了  です', verification: 'x' } }).report, { result: '完了 です', verification: 'x', residual: '' });
 });
 
-test('config: Mythos advises today; Neon is listed, switched off, with its reason', () => {
+test('config: Mythos, Neon, and Opus High advise; implementation allows R3 seats only (no DeepSeek, no pi-gemini-api)', () => {
   const config = loadFlowConfig({ file: '/nonexistent/requirement-flow.json' });
-  assert.deepEqual(config.advisorProfiles.map((item) => [item.profile, item.enabled]), [['mythos-high', true], ['neon-high', false]]);
-  assert.match(config.advisorProfiles[1].reason, /waiting for contract/);
+  assert.deepEqual(config.advisorProfiles.map((item) => [item.profile, item.enabled]), [['mythos-high', true], ['neon-high', true], ['opus-high', true]]);
   assert.equal(pickAdvisor(config), 'mythos-high');
-  assert.equal(pickAdvisor(config, { after: 'mythos-high' }), null);
+  assert.equal(pickAdvisor(config, { after: 'mythos-high' }), 'neon-high');
+  assert.equal(pickAdvisor(config, { after: 'neon-high' }), 'opus-high');
+  assert.equal(pickAdvisor(config, { after: 'opus-high' }), null);
   assert.equal(config.implementation.defaultProfile, 'opus-medium');
-  assert.ok(config.implementation.allowedProfiles.includes('deepseek-flash-high'));
+  assert.deepEqual(config.implementation.allowedProfiles, ['neon-high', 'neon-orchestrator', 'opus-high', 'opus-medium', 'hydrogen-high', 'hydrogen-medium']);
+  assert.ok(!config.implementation.allowedProfiles.some((p) => /^(?:deepseek|dsh|pi-api|pi-gemini-api)/.test(p)));
+  assert.equal(config.verifier.route, 'neon-high');
+  assert.equal(config.verifier.fallbackRoute, 'opus-medium');
   assert.equal(needsAdvisor(config, { size: 'S', risk: [] }), false);
   assert.equal(needsAdvisor(config, { size: 'S', risk: ['money'] }), true);
   assert.equal(needsAdvisor(config, { size: 'M', risk: [] }), true);
 });
 
-test('config: retired routes and unexplained switches are refused; a broken override keeps the defaults', () => {
+test('config: retired/R1/R2 routes and unexplained switches are refused; a broken override keeps the defaults', () => {
   const base = JSON.parse(JSON.stringify(loadFlowConfig({ file: '/nonexistent' })));
   const raw = (over) => ({ ...base, advisorProfiles: base.advisorProfiles.map((item) => ({ ...item })), ...over });
-  for (const profile of ['swe-high', 'sol-high', 'astra-xhigh', 'gpt-6.2-sol-api-high', 'devin-neon-high', 'terra-fast', 'luna-high']) {
+  for (const profile of ['swe-high', 'sol-high', 'astra-xhigh', 'gpt-6.2-sol-api-high', 'devin-neon-high', 'terra-fast', 'luna-high', 'deepseek-flash-high', 'deepseek-flash-max', 'pi-api-neon-high', 'pi-gemini-api-neon']) {
     assert.throws(() => validateFlowConfig(raw({ implementation: { defaultProfile: profile, allowedProfiles: [profile] } })), /allowedProfiles_invalid/);
     assert.throws(() => validateFlowConfig(raw({ advisorProfiles: [{ profile, enabled: true }] })), /advisorProfile_invalid/);
   }
+  assert.throws(() => validateFlowConfig(raw({ verifier: { profile: 'laa-monet', route: 'neon-high', fallbackRoute: 'deepseek-flash-high' } })), /verifier_fallbackRoute_invalid/);
   assert.throws(() => validateFlowConfig(raw({ advisorProfiles: [{ profile: 'mythos-high', enabled: true }, { profile: 'neon-high', enabled: false }] })), /neon-high_reason_required/);
   assert.throws(() => validateFlowConfig(raw({ advisorProfiles: [{ profile: 'neon-high', enabled: false, reason: 'x' }] })), /none_enabled/);
   const dir = mkdtempSync(join(tmpdir(), 'flow-config-'));
@@ -184,8 +189,8 @@ test('prompts: the confidential member gets the title only; briefs carry the han
   const big = { ...flow, request: { ...flow.request, details: 'あ'.repeat(2700), ownerText: 'い'.repeat(2700) } };
   const advisor = advisorTask({ flow: big, config });
   assert.ok(Buffer.byteLength(advisor.prompt) <= 16_384);
-  assert.ok(advisor.prompt.includes('laa.design.v1') && advisor.prompt.includes('opus-medium, opus-high, deepseek-flash-high, deepseek-flash-max'));
-  assert.ok(!/swe-|sol-|astra|gpt/i.test(advisor.prompt));
+  assert.ok(advisor.prompt.includes('laa.design.v1') && advisor.prompt.includes('neon-high, neon-orchestrator, opus-high, opus-medium, hydrogen-high, hydrogen-medium'));
+  assert.ok(!/swe-|sol-|astra|gpt|deepseek-flash/i.test(advisor.prompt));
   const brief = packageTask({ pkg: { id: 'wp1', title: 'Bridge｜件数', prompt: 'do it', repo: '/Users/laa/dev/hermes-conduit', owns: ['bridge/src/x.mjs'], after: [], purpose: 'p', completion: 'c', scope: 's', verification: 'node --test' },
     design: { summary: '要約' }, requirement: { title: '件数を出す', acceptance: [{ id: 'a1', text: '件数が出る', check: '一覧を開く' }] }, decisions: [{ title: '色', answer: '青' }] });
   for (const needle of ['TASK: Bridge｜件数', 'OWNED FILES', '- bridge/src/x.mjs', 'DONE CONDITION: c', 'a1: 件数が出る — check: 一覧を開く', 'VERIFICATION YOU MUST RUN BEFORE RETURNING: node --test', 'RESULT: done | partial | blocked', '- 色: 青']) {

@@ -315,7 +315,7 @@ test('an adviser that cannot take a session: the next enabled one is used; Neon 
   assert.equal(withFallback.flows.get(flow.id).advisor.profile, 'opus-high');
   assert.ok(!withFallback.calls.start.some((call) => call.profile === 'neon-high'));
 
-  const alone = harness(t);
+  const alone = harness(t, { config: { advisorProfiles: [{ profile: 'mythos-high', enabled: true }, { profile: 'neon-high', enabled: false, reason: 'disabled for single-adviser test' }] } });
   alone.failStart.set('mythos-high', 'model_choice_invalid');
   const lone = await alone.start({ size: 'M', dryStaff: true });
   await alone.settle(); await alone.settle();

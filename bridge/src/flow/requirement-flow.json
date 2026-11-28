@@ -3,13 +3,14 @@
   "comment": "Requirement flow routing. The Bridge ships this file as its defaults; hq/harness/requirement-flow.json (or LAA_BRIDGE_FLOW_CONFIG) overrides key by key. Changing the adviser or an implementation model is an edit here, not a code change. An entry with enabled:false is never used and must carry the reason.",
   "advisorProfiles": [
     { "profile": "mythos-high", "enabled": true, "note": "Design adviser (Claude Code, Mythos High)." },
-    { "profile": "neon-high", "enabled": false, "reason": "waiting for contract: Google AI Ultra 20x is not contracted yet (Gemini via Antigravity). Switch on only after the owner contracts it and the pool reports available." }
+    { "profile": "neon-high", "enabled": true, "note": "Fallback design adviser (Google AI Ultra via Antigravity, Neon High)." },
+    { "profile": "opus-high", "enabled": true, "note": "Claude-side fallback design adviser (Opus High)." }
   ],
   "advisorWhen": { "minSize": "M", "risk": ["money", "auth", "delete", "external_send", "architecture", "trade"] },
   "implementation": {
     "defaultProfile": "opus-medium",
-    "allowedProfiles": ["opus-medium", "opus-high", "deepseek-flash-high", "deepseek-flash-max"],
-    "comment": "Session parents: Claude Code Opus Medium for ordinary work, DSH DeepSeek High (OpenCode Go) for procedure-defined work. GPT/Codex/Pi and Devin profiles are not routes of this flow; a design that names one falls back to defaultProfile."
+    "allowedProfiles": ["neon-high", "neon-orchestrator", "opus-high", "opus-medium", "hydrogen-high", "hydrogen-medium"],
+    "comment": "R1-R3 (owner 2026-11-29): hard/uncertain -> neon-high or neon-orchestrator; urgent/hard Claude-side -> opus-high; normal/visual -> opus-medium; light/procedural/docs/ledger/surveys -> hydrogen-medium (hydrogen-high for Japanese writing). DeepSeek, API-key Neon/Hydrogen (pi-gemini-api), GPT/Codex/Pi and Devin parent profiles are refused."
   },
   "session": { "mode": "bypass" },
   "staff": {
@@ -32,5 +33,5 @@
     "offerOpenDecisions": true,
     "comment": "Every root session's return lands in the inbox. A verification turn is spent on sessions linked to a requirement or flow, on errors of such sessions, and on origins listed in verifyOrigins; the rest is recorded for the digest."
   },
-  "verifier": { "profile": "laa-monet", "route": "opus-medium", "fallbackRoute": "deepseek-flash-high" }
+  "verifier": { "profile": "laa-monet", "route": "neon-high", "fallbackRoute": "opus-medium" }
 }
