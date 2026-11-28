@@ -78,5 +78,17 @@ final class LAAAssetsTests: XCTestCase {
         let unknown = try item("unknown", mime: "application/octet-stream", kind: "file")
         XCTAssertEqual(LAADrivePresentation.reason(unknown), LAACopy.Drive.downloadUnknown)
     }
+
+    func testDriveDetailLoadKeyReloadsAcrossFileSwitchAndRejectsStaleResponses() {
+        let fileA = LAADriveDetailLoadKey(revision: 3, itemID: "file-a")
+        let fileB = LAADriveDetailLoadKey(revision: 3, itemID: "file-b")
+        let fileANewRevision = LAADriveDetailLoadKey(revision: 4, itemID: "file-a")
+        XCTAssertNotEqual(fileA, fileB)
+        XCTAssertNotEqual(fileA, fileANewRevision)
+        XCTAssertTrue(LAADriveDetailLoadKey.shouldAdopt(requested: fileA, current: fileA, isCancelled: false))
+        XCTAssertFalse(LAADriveDetailLoadKey.shouldAdopt(requested: fileA, current: fileB, isCancelled: false))
+        XCTAssertFalse(LAADriveDetailLoadKey.shouldAdopt(requested: fileA, current: fileANewRevision, isCancelled: false))
+        XCTAssertFalse(LAADriveDetailLoadKey.shouldAdopt(requested: fileA, current: fileA, isCancelled: true))
+    }
 }
 #endif

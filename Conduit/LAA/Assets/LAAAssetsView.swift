@@ -72,6 +72,7 @@ struct LAAAssetsView: View {
             folderTask?.cancel()
             folderPlan = nil
             confirmFolder = false
+            folderMessage = nil
             LAADriveDecodedThumbnails.removeAll()
             Task { await thumbnailCache.removeAll() }
         }
@@ -105,12 +106,7 @@ struct LAAAssetsView: View {
                         LAAStudioHomeView(initialSection: initialStudioSection)
                     } else if LAADriveData.available(bridge) {
                         driveBrowser
-                        if let folderMessage {
-                            HStack {
-                                Text(verbatim: folderMessage).laaTextStyle(.secondary).foregroundStyle(LAAColor.secondaryText)
-                                if folderTask != nil { Button(String("Cancel")) { folderTask?.cancel() } }
-                            }
-                        }
+                        folderStatus
                     } else {
                         connection
                     }
@@ -141,6 +137,7 @@ struct LAAAssetsView: View {
                 LAATabHeading(title: LAACopy.Assets.drive, identifier: "laa.assets.title")
                 if LAADriveData.available(bridge) {
                     driveBrowser
+                    folderStatus
                 } else {
                     connection
                 }
@@ -152,6 +149,16 @@ struct LAAAssetsView: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
     }
 
+    @ViewBuilder private var folderStatus: some View {
+        if let folderMessage {
+            HStack {
+                Text(verbatim: folderMessage).laaTextStyle(.secondary).foregroundStyle(LAAColor.secondaryText)
+                if folderTask != nil { Button(String("Cancel")) { folderTask?.cancel() } }
+            }
+            .accessibilityIdentifier("laa.drive.folderStatus")
+        }
+    }
+
     @ViewBuilder private var desktopDetail: some View {
         if let desktopSelected {
             LAADriveDetailView(item: desktopSelected.entry.item,
@@ -159,6 +166,7 @@ struct LAAAssetsView: View {
                                images: desktopSelected.images,
                                contentMaxWidth: LAADesktopMetrics.documentWidth,
                                usesNavigationTitle: false)
+                .id(desktopSelected.id)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
         } else {
             LAAMacEmptyDetail(symbol: "folder", title: "Choose File",

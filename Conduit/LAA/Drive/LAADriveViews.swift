@@ -100,6 +100,17 @@ enum LAADrivePresentation {
     }
 }
 
+/// Identity key for `LAADriveDetailView`'s metadata task so switching files in
+/// a Mac split view always reloads instead of keeping the previous file's state.
+struct LAADriveDetailLoadKey: Equatable {
+    let revision: Int
+    let itemID: String
+
+    static func shouldAdopt(requested: LAADriveDetailLoadKey, current: LAADriveDetailLoadKey, isCancelled: Bool) -> Bool {
+        !isCancelled && requested == current
+    }
+}
+
 struct LAADriveDetailView: View {
     @EnvironmentObject private var bridge: LAABridgeSession
     @ObservedObject private var appLanguage = AppLanguageStore.shared
@@ -191,7 +202,7 @@ struct LAADriveDetailView: View {
         .navigationTitle(Text(verbatim: usesNavigationTitle ? LAACopy.Drive.details : ""))
         .navigationBarTitleDisplayMode(.inline)
         .laaHidesTabBar()
-        .task(id: bridge.revision) { await load() }
+        .task(id: LAADriveDetailLoadKey(revision: bridge.revision, itemID: item.id)) { await load() }
         .onDisappear { saveTask?.cancel() }
         // The copy is saved on the device the app runs on: this Mac on the Mac.
         .confirmationDialog(Text(verbatim: LAADeviceCopy.shown(AppLocalization.string("Save a copy on this iPhone?"))),
@@ -225,11 +236,22 @@ struct LAADriveDetailView: View {
         return LAADateText.string(date, .dayTime)
     }
     @MainActor private func load() async {
+        let requested = LAADriveDetailLoadKey(revision: bridge.revision, itemID: item.id)
         loading = true; error = nil; metadata = nil
-        do { metadata = try await LAADriveData.metadata(item, bridge: bridge) }
-        catch is CancellationError { }
-        catch { self.error = LAADrivePresentation.message(error) }
-        loading = false
+        do {
+            let loaded = try await LAADriveData.metadata(item, bridge: bridge)
+            let current = LAADriveDetailLoadKey(revision: bridge.revision, itemID: item.id)
+            guard LAADriveDetailLoadKey.shouldAdopt(requested: requested, current: current, isCancelled: Task.isCancelled) else { return }
+            metadata = loaded
+            loading = false
+        } catch is CancellationError {
+            return
+        } catch {
+            let current = LAADriveDetailLoadKey(revision: bridge.revision, itemID: item.id)
+            guard LAADriveDetailLoadKey.shouldAdopt(requested: requested, current: current, isCancelled: Task.isCancelled) else { return }
+            self.error = LAADrivePresentation.message(error)
+            loading = false
+        }
     }
     @MainActor private func save(_ value: LAADriveItem) {
         guard saveTask == nil else { return }
