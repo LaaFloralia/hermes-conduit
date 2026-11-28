@@ -175,7 +175,8 @@ enum LAAUsageCardModel {
                     fraction = nil
                 }
             case "storage":
-                if let used = value, let total = item?.detail?.totalBytes, total > 0, used.isFinite, used >= 0, used <= total {
+                if let used = value, let total = item?.detail?.totalBytes, total.isFinite, total > 0, total < 1e18,
+                   used.isFinite, used >= 0, used <= total {
                     text = "Free " + LAACapacityBytes.text(total - used) + " / " + LAACapacityBytes.text(total)
                     fraction = 1 - used / total
                 } else {
@@ -227,8 +228,17 @@ enum LAAUsageValueText {
 }
 
 /// Bytes for the benefit storage row, as Storage counts them.
+/// Storage sold in decimal units (Google One's "30 TB"), so it reads as sold,
+/// never as 27.28 TiB.
 enum LAACapacityBytes {
-    static func text(_ value: Double) -> String { LAACapacity.bytes(value, locale: LAADateText.locale) }
+    static func text(_ value: Double) -> String {
+        let formatter = ByteCountFormatter()
+        formatter.countStyle = .decimal
+        formatter.allowedUnits = [.useMB, .useGB, .useTB]
+        // A feed value past Int64 would trap the conversion; it reads as unknown.
+        guard let bytes = Int64(exactly: value.rounded()), bytes >= 0 else { return LAAWidgetUsageBuilder.notFetched }
+        return formatter.string(fromByteCount: bytes)
+    }
 }
 
 /// An Orca-style provider card (`component.card.provider`, class
