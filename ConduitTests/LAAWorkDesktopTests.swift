@@ -1,8 +1,38 @@
 #if LAA_BUILD
+import SwiftUI
 import XCTest
 @testable import Conduit
 
 final class LAAWorkDesktopTests: XCTestCase {
+    private func decodeSession(
+        _ id: String,
+        name: String? = nil,
+        projectId: String? = nil,
+        parentId: String? = nil,
+        phase: String = "idle",
+        updatedAt: String = "2026-11-29T00:00:00Z",
+        favorite: Bool = false
+    ) throws -> LAAWorkSession {
+        var json: [String: Any] = [
+            "id": id,
+            "name": name ?? id,
+            "nameSource": "owner",
+            "requestId": id,
+            "parentId": parentId as Any? ?? NSNull(),
+            "workspaceId": "ws_test",
+            "profile": "test",
+            "requested": [:],
+            "observed": NSNull(),
+            "phase": phase,
+            "createdAt": updatedAt,
+            "updatedAt": updatedAt,
+            "favorite": favorite,
+            "events": ["lastSeq": 1, "oldestSeq": 1, "cursor": "c"]
+        ]
+        if let projectId { json["projectId"] = projectId }
+        return try JSONDecoder().decode(LAAWorkSession.self, from: JSONSerialization.data(withJSONObject: json))
+    }
+
     func testKeyboardSelectionStopsAtBothEnds() {
         XCTAssertEqual(LAAWorkDesktopList.next(current: nil, count: 3, delta: 1), 0)
         XCTAssertEqual(LAAWorkDesktopList.next(current: nil, count: 3, delta: -1), 2)
@@ -17,6 +47,71 @@ final class LAAWorkDesktopTests: XCTestCase {
         XCTAssertTrue(LAAWorkDesktopList.matches("Review the launch brief", query: "LAUNCH"))
         XCTAssertTrue(LAAWorkDesktopList.matches("日本語の題名", query: "題名"))
         XCTAssertFalse(LAAWorkDesktopList.matches("Review the launch brief", query: "invoice"))
+    }
+
+    func testProjectOrderFollowsProjectListAndCollapsesUnknownProjectsIntoSingleNoProjectGroup() throws {
+        let projects = [
+            LAAWorkProject(id: "prj_z", name: "Alpha First"),
+            LAAWorkProject(id: "prj_a", name: "Beta Second")
+        ]
+        let sessions = try [
+            decodeSession("s_unknown", projectId: "prj_deleted", updatedAt: "2026-11-29T05:00:00Z"),
+            decodeSession("s_none", projectId: nil, updatedAt: "2026-11-29T04:00:00Z"),
+            decodeSession("s_beta", projectId: "prj_a", updatedAt: "2026-11-29T03:00:00Z"),
+            decodeSession("s_alpha_parent", projectId: "prj_z", updatedAt: "2026-11-29T02:00:00Z"),
+            decodeSession("s_alpha_child", projectId: nil, parentId: "s_alpha_parent", updatedAt: "2026-11-29T01:00:00Z")
+        ]
+
+        let index = LAAWorkDesktopList.SessionIndex.build(
+            sessions: sessions,
+            projects: projects,
+            search: "",
+            projectOrder: true,
+            expanded: ["s_alpha_parent"]
+        )
+
+        XCTAssertEqual(
+            index.ordered.map(\.id),
+            ["s_alpha_parent", "s_alpha_child", "s_beta", "s_unknown", "s_none"]
+        )
+        XCTAssertEqual(index.depthsByID["s_alpha_parent"], 0)
+        XCTAssertEqual(index.depthsByID["s_alpha_child"], 1)
+        XCTAssertEqual(index.groupProjectIDBySessionID["s_alpha_child"], "prj_z")
+        XCTAssertNil(index.groupProjectIDBySessionID["s_unknown"])
+        XCTAssertNil(index.groupProjectIDBySessionID["s_none"])
+
+        let projectsByID = Dictionary(uniqueKeysWithValues: projects.map { ($0.id, $0) })
+        let headers = index.ordered.indices.compactMap { rowIndex -> String? in
+            let header = index.projectHeader(at: rowIndex, projectsByID: projectsByID)
+            guard header.show else { return nil }
+            return header.project?.name ?? "No Project"
+        }
+        XCTAssertEqual(headers, ["Alpha First", "Beta Second", "No Project"])
+    }
+
+    func testSessionIndexCapsNestedDepthAndBreaksCycles() throws {
+        let sessions = try [
+            decodeSession("a", parentId: "b", updatedAt: "2026-11-29T02:00:00Z"),
+            decodeSession("b", parentId: "a", updatedAt: "2026-11-29T01:00:00Z")
+        ]
+        let index = LAAWorkDesktopList.SessionIndex.build(
+            sessions: sessions,
+            projects: [],
+            search: "",
+            projectOrder: false,
+            expanded: ["a", "b"]
+        )
+        XCTAssertEqual(index.ordered.count, 2)
+        XCTAssertLessThanOrEqual(index.depthsByID["a"] ?? 99, 4)
+        XCTAssertLessThanOrEqual(index.depthsByID["b"] ?? 99, 4)
+    }
+
+    func testDesktopPollingPausesOnlyInBackgroundAndTargetsDistinctCaches() {
+        XCTAssertTrue(LAAWorkDesktopList.shouldPoll(scenePhase: .active))
+        XCTAssertTrue(LAAWorkDesktopList.shouldPoll(scenePhase: .inactive))
+        XCTAssertFalse(LAAWorkDesktopList.shouldPoll(scenePhase: .background))
+        XCTAssertEqual(LAAWorkDesktopList.sessionsCacheTarget(archived: false), "list")
+        XCTAssertEqual(LAAWorkDesktopList.sessionsCacheTarget(archived: true), "archived")
     }
 }
 #endif

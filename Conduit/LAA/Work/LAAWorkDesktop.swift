@@ -3,6 +3,107 @@ import SwiftUI
 
 /// Small, testable list behaviour shared by the Mac Work columns.
 enum LAAWorkDesktopList {
+    /// Precomputed desktop session rows and O(1) lookup tables for a single
+    /// render pass, avoiding repeated O(N) ancestor scans during project
+    /// sorting and row layout.
+    struct SessionIndex {
+        let ordered: [LAAWorkSession]
+        let childrenByID: [String: [LAAWorkSession]]
+        let depthsByID: [String: Int]
+        let projectBySessionID: [String: LAAWorkProject]
+        let groupProjectIDBySessionID: [String: String]
+
+        static func build(
+            sessions: [LAAWorkSession],
+            projects: [LAAWorkProject],
+            search: String,
+            projectOrder: Bool,
+            expanded: Set<String>
+        ) -> SessionIndex {
+            let searching = !search.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            let filtered = sessions.filter {
+                LAAWorkRef.matches(search, ref: $0.ref, text: [$0.name, $0.observed?.model ?? $0.requested?.model ?? ""])
+            }
+            let groups = LAAWorkSessionOrder.sections(filtered)
+            var rows = groups.active + groups.pinned + groups.recent
+            let byID = Dictionary(filtered.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+            let projectsByID = Dictionary(projects.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+            let projectRank = Dictionary(projects.enumerated().map { ($0.element.id, $0.offset) },
+                                         uniquingKeysWith: { first, _ in first })
+
+            var groupProjectIDBySessionID: [String: String] = [:]
+            groupProjectIDBySessionID.reserveCapacity(filtered.count)
+            for row in filtered {
+                var current = row
+                var seen = Set<String>()
+                while let parent = current.parentId, seen.insert(parent).inserted, let found = byID[parent] {
+                    current = found
+                }
+                if let rawID = current.projectId ?? row.projectId, projectsByID[rawID] != nil {
+                    groupProjectIDBySessionID[row.id] = rawID
+                }
+            }
+
+            if projectOrder {
+                // Keep Active -> Pinned -> Recent and parent-child adjacency
+                // inside each project bucket; order known projects by their
+                // list position and collect unknown/missing projects into one
+                // trailing "No Project" group so the header never duplicates.
+                var buckets: [Int: [LAAWorkSession]] = [:]
+                var ungrouped: [LAAWorkSession] = []
+                for row in rows {
+                    if let pid = groupProjectIDBySessionID[row.id], let rank = projectRank[pid] {
+                        buckets[rank, default: []].append(row)
+                    } else {
+                        ungrouped.append(row)
+                    }
+                }
+                var grouped: [LAAWorkSession] = []
+                grouped.reserveCapacity(rows.count)
+                for rank in buckets.keys.sorted() {
+                    grouped.append(contentsOf: buckets[rank] ?? [])
+                }
+                grouped.append(contentsOf: ungrouped)
+                rows = grouped
+            }
+
+            let ordered = searching ? rows : LAAWorkSessionOrder.visible(rows, expanded: expanded)
+            let orderedByID = Dictionary(ordered.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+            var depthsByID: [String: Int] = [:]
+            depthsByID.reserveCapacity(ordered.count)
+            var projectBySessionID: [String: LAAWorkProject] = [:]
+            for row in ordered {
+                var parent = row.parentId
+                var depth = 0
+                var seen = Set([row.id])
+                while let id = parent, seen.insert(id).inserted, let found = orderedByID[id], depth < 4 {
+                    depth += 1
+                    parent = found.parentId
+                }
+                depthsByID[row.id] = depth
+                if let pid = row.projectId, let project = projectsByID[pid] {
+                    projectBySessionID[row.id] = project
+                }
+            }
+
+            return SessionIndex(
+                ordered: ordered,
+                childrenByID: LAAWorkSessionOrder.descendants(filtered),
+                depthsByID: depthsByID,
+                projectBySessionID: projectBySessionID,
+                groupProjectIDBySessionID: groupProjectIDBySessionID
+            )
+        }
+
+        func projectHeader(at index: Int, projectsByID: [String: LAAWorkProject]) -> (show: Bool, project: LAAWorkProject?) {
+            guard ordered.indices.contains(index) else { return (false, nil) }
+            let currentID = groupProjectIDBySessionID[ordered[index].id]
+            let previousID = index > 0 ? groupProjectIDBySessionID[ordered[index - 1].id] : nil
+            guard index == 0 || currentID != previousID else { return (false, nil) }
+            return (true, currentID.flatMap { projectsByID[$0] })
+        }
+    }
+
     static func next(current: Int?, count: Int, delta: Int) -> Int? {
         guard count > 0 else { return nil }
         guard let current else { return delta < 0 ? count - 1 : 0 }
@@ -13,12 +114,40 @@ enum LAAWorkDesktopList {
         let query = query.trimmingCharacters(in: .whitespacesAndNewlines)
         return query.isEmpty || text.localizedCaseInsensitiveContains(query)
     }
+
+    /// On Mac Catalyst an unfocused visible window reports `.inactive`, so
+    /// periodic polling continues there and pauses only when `.background`.
+    static func shouldPoll(scenePhase: ScenePhase) -> Bool {
+        scenePhase != .background
+    }
+
+    static func sessionsCacheTarget(archived: Bool) -> String {
+        archived ? "archived" : "list"
+    }
+}
+
+/// Keeps pointer hover state local to each row so moving the cursor across a
+/// desktop list does not recompute the parent list's ordering and grouping.
+private struct LAAWorkDesktopRowBackground: ViewModifier {
+    let selected: Bool
+    @State private var hovered = false
+
+    func body(content: Content) -> some View {
+        content
+            .background(
+                selected ? LAAColor.selectionFill : (hovered ? LAAColor.subtleSurface : Color.clear),
+                in: RoundedRectangle(cornerRadius: LAARadius.card)
+            )
+            .contentShape(RoundedRectangle(cornerRadius: LAARadius.card))
+            .onHover { hovered = $0 }
+    }
 }
 
 /// Work › Sessions on the Mac. The list stays put; the selected session opens
 /// in the detail column and keeps its own live observation.
 struct LAAWorkDesktopSessionsView: View {
     @EnvironmentObject private var bridge: LAABridgeSession
+    @Environment(\.scenePhase) private var scenePhase
     @ObservedObject var drafts: ComposerDraftStore
     let refreshID: Int
     var createID = 0
@@ -28,6 +157,7 @@ struct LAAWorkDesktopSessionsView: View {
     @State private var options: LAAWorkSessionOptions?
     @State private var search = ""
     @State private var showArchived = false
+    @State private var loadedArchived: Bool?
     #if targetEnvironment(macCatalyst)
     /// The panes beside the list, saved per window so a relaunch returns to
     /// the same arrangement. The highlighted row is the focused pane's.
@@ -41,7 +171,7 @@ struct LAAWorkDesktopSessionsView: View {
     #else
     @State private var selectedID: String?
     #endif
-    @State private var hoveredID: String?
+    @State private var scrollTargetID: String?
     @State private var failure: String?
     @State private var engineDown = false
     @State private var loading = false
@@ -57,23 +187,14 @@ struct LAAWorkDesktopSessionsView: View {
 
     private var searching: Bool { !search.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
 
-    private var filtered: [LAAWorkSession] {
-        sessions.filter {
-            LAAWorkRef.matches(search, ref: $0.ref, text: [$0.name, $0.observed?.model ?? $0.requested?.model ?? ""])
-        }
-    }
-
-    private var ordered: [LAAWorkSession] {
-        let groups = LAAWorkSessionOrder.sections(filtered)
-        var rows = groups.active + groups.pinned + groups.recent
-        if projectOrder {
-            rows = rows.sorted {
-                let a = LAAWorkSessionOrder.projectID($0, in: filtered) ?? "~"
-                let b = LAAWorkSessionOrder.projectID($1, in: filtered) ?? "~"
-                return a < b
-            }
-        }
-        return searching ? rows : LAAWorkSessionOrder.visible(rows, expanded: expanded)
+    private var sessionIndex: LAAWorkDesktopList.SessionIndex {
+        LAAWorkDesktopList.SessionIndex.build(
+            sessions: sessions,
+            projects: projects,
+            search: search,
+            projectOrder: projectOrder,
+            expanded: expanded
+        )
     }
 
     private var selected: LAAWorkSession? { sessions.first { $0.id == selectedID } }
@@ -89,6 +210,9 @@ struct LAAWorkDesktopSessionsView: View {
     }
 
     var body: some View {
+        let index = self.sessionIndex
+        let ordered = index.ordered
+        let projectsByID = Dictionary(projects.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
         LAAMacListDetail {
             VStack(spacing: 0) {
                 VStack(alignment: .leading, spacing: LAASpacing.x3) {
@@ -98,7 +222,7 @@ struct LAAWorkDesktopSessionsView: View {
                         Menu {
                             Button { projectOrder = false } label: { Text(verbatim: "Recent First") }
                             Button { projectOrder = true } label: { Text(verbatim: "By Project") }
-                            Button { showArchived.toggle(); reloadID += 1 } label: {
+                            Button { showArchived.toggle() } label: {
                                 Text(verbatim: showArchived ? "Recent" : "Archived")
                             }
                         } label: { Image(systemName: "ellipsis").frame(width: 44, height: 44) }
@@ -117,39 +241,52 @@ struct LAAWorkDesktopSessionsView: View {
                 }
                 .padding(LAASpacing.x3)
                 Rectangle().fill(LAAColor.separator).frame(height: 1)
-                ScrollView {
-                    LazyVStack(alignment: .leading, spacing: 0) {
-                        let ordered = self.ordered
-                        let children = LAAWorkSessionOrder.descendants(filtered)
-                        ForEach(Array(ordered.enumerated()), id: \.element.id) { index, session in
-                            if projectOrder, index == 0 || LAAWorkSessionOrder.projectID(ordered[index - 1], in: filtered) != LAAWorkSessionOrder.projectID(session, in: filtered) {
-                                let project = projects.first { $0.id == LAAWorkSessionOrder.projectID(session, in: filtered) }
-                                Text(verbatim: project?.name ?? "No Project")
-                                    .laaTextStyle(.section).foregroundStyle(LAAColor.secondaryText)
-                                    .padding(12).frame(maxWidth: .infinity, alignment: .leading)
-                                    .contextMenu {
-                                        if let project {
-                                            Button(String("Edit")) { editingProject = project }
-                                            Button(String("Archive")) {
-                                                archivePrompt = .project(project) {
-                                                    Task {
-                                                        do { try await LAAWorkHTTP.setProjectArchived(project, archived: true, bridge: bridge) }
-                                                        catch { archivePrompt = .refused(error) }
-                                                        reloadID += 1
+                ScrollViewReader { scrollProxy in
+                    ScrollView {
+                        LazyVStack(alignment: .leading, spacing: 0) {
+                            ForEach(Array(ordered.enumerated()), id: \.element.id) { rowOffset, session in
+                                if projectOrder {
+                                    let header = index.projectHeader(at: rowOffset, projectsByID: projectsByID)
+                                    if header.show {
+                                        let project = header.project
+                                        Text(verbatim: project?.name ?? "No Project")
+                                            .laaTextStyle(.section).foregroundStyle(LAAColor.secondaryText)
+                                            .padding(12).frame(maxWidth: .infinity, alignment: .leading)
+                                            .contextMenu {
+                                                if let project {
+                                                    Button(String("Edit")) { editingProject = project }
+                                                    Button(String("Archive")) {
+                                                        archivePrompt = .project(project) {
+                                                            Task {
+                                                                do { try await LAAWorkHTTP.setProjectArchived(project, archived: true, bridge: bridge) }
+                                                                catch { archivePrompt = .refused(error) }
+                                                                reloadID += 1
+                                                            }
+                                                        }
                                                     }
                                                 }
                                             }
-                                        }
                                     }
+                                }
+                                sessionRow(
+                                    session,
+                                    children: index.childrenByID[session.id] ?? [],
+                                    depth: index.depthsByID[session.id] ?? 0,
+                                    projectName: index.projectBySessionID[session.id]?.name
+                                )
+                                .id(session.id)
                             }
-                            sessionRow(session, children: children[session.id] ?? [], in: ordered)
+                            if ordered.isEmpty && !loading && failure == nil {
+                                Text(verbatim: showArchived ? LAACopy.macNoArchivedSessions : LAACopy.macNoSessions)
+                                    .laaTextStyle(.secondary).foregroundStyle(LAAColor.secondaryText)
+                                    .padding(LAASpacing.x4)
+                            }
                         }
-                        if ordered.isEmpty && !loading && failure == nil {
-                            Text(verbatim: showArchived ? LAACopy.macNoArchivedSessions : LAACopy.macNoSessions)
-                                .laaTextStyle(.secondary).foregroundStyle(LAAColor.secondaryText)
-                                .padding(LAASpacing.x4)
-                        }
-
+                    }
+                    .onChange(of: scrollTargetID) { _, id in
+                        guard let id else { return }
+                        scrollProxy.scrollTo(id)
+                        scrollTargetID = nil
                     }
                 }
             }
@@ -157,8 +294,8 @@ struct LAAWorkDesktopSessionsView: View {
             .focusable()
             .focused($listFocused)
             .onAppear { listFocused = true }
-            .onKeyPress(.upArrow) { move(-1); return .handled }
-            .onKeyPress(.downArrow) { move(1); return .handled }
+            .onKeyPress(.upArrow) { move(-1, in: ordered); return .handled }
+            .onKeyPress(.downArrow) { move(1, in: ordered); return .handled }
             .onKeyPress(.return) { if selectedID == nil { select(ordered.first?.id) }; return .handled }
             .onKeyPress(.escape) { select(nil); return .handled }
             .laaMacSectionCommands(LAAMacSectionCommands(
@@ -214,11 +351,20 @@ struct LAAWorkDesktopSessionsView: View {
             .environmentObject(bridge)
             .laaSheetSize(.form)
         }
-        .task(id: "\(bridge.revision)-\(refreshID)-\(reloadID)-\(showArchived)") {
-            if !hasLoaded {
-                sessions = LAAWorkSessionCache.read([LAAWorkSession].self, store: drafts, device: bridge.deviceID,
-                                                   target: showArchived ? "archived" : "list") ?? []
+        .task(id: "\(bridge.revision)-\(refreshID)-\(reloadID)-\(showArchived)-\(scenePhase == .background)") {
+            let targetArchived = showArchived
+            if loadedArchived != targetArchived {
+                let cached = LAAWorkSessionCache.read(
+                    [LAAWorkSession].self,
+                    store: drafts,
+                    device: bridge.deviceID,
+                    target: LAAWorkDesktopList.sessionsCacheTarget(archived: targetArchived)
+                )
+                sessions = cached ?? []
+                hasLoaded = cached != nil
+                loadedArchived = targetArchived
             }
+            guard LAAWorkDesktopList.shouldPoll(scenePhase: scenePhase) else { return }
             await load()
             // The phone's list re-reads every five seconds. Without the same
             // here a row kept its old state, model and time for as long as
@@ -230,10 +376,10 @@ struct LAAWorkDesktopSessionsView: View {
         }
     }
 
-    private func sessionRow(_ session: LAAWorkSession, children: [LAAWorkSession], in rows: [LAAWorkSession]) -> some View {
+    private func sessionRow(_ session: LAAWorkSession, children: [LAAWorkSession], depth: Int, projectName: String?) -> some View {
         let open = searching || expanded.contains(session.id)
         return HStack(spacing: 0) {
-            sessionButton(session, open: open, children: children, in: rows)
+            sessionButton(session, open: open, children: children, depth: depth, projectName: projectName)
             if !children.isEmpty && !searching {
                 LAAWorkChildDisclosure(id: session.id, count: children.count, open: open) {
                     expanded.formSymmetricDifference([session.id])
@@ -242,18 +388,17 @@ struct LAAWorkDesktopSessionsView: View {
         }
     }
 
-    private func sessionButton(_ session: LAAWorkSession, open: Bool, children: [LAAWorkSession], in rows: [LAAWorkSession]) -> some View {
+    private func sessionButton(_ session: LAAWorkSession, open: Bool, children: [LAAWorkSession], depth: Int, projectName: String?) -> some View {
         Button {
             select(session.id)
         } label: {
-            LAAWorkSessionRow(session: session, projectName: projects.first { $0.id == session.projectId }?.name, options: options,
+            LAAWorkSessionRow(session: session, projectName: projectName, options: options,
                               childNeedsDecision: !open && children.contains(where: \.needsDecision),
                               pane: paneBadge(session.id))
-                .padding(.leading, CGFloat(LAAWorkSessionOrder.depth(session, in: rows)) * 16)
-                .background(rowBackground(session.id), in: RoundedRectangle(cornerRadius: LAARadius.card))
+                .padding(.leading, CGFloat(depth) * 16)
+                .modifier(LAAWorkDesktopRowBackground(selected: selectedID == session.id))
         }
         .buttonStyle(.plain)
-        .onHover { hoveredID = $0 ? session.id : (hoveredID == session.id ? nil : hoveredID) }
         #if targetEnvironment(macCatalyst)
         // A row dragged onto a pane opens there; onto a pane's edge, beside it.
         .onDrag { LAAWorkPaneDrag.provider(.session(session.id)) } preview: {
@@ -291,12 +436,6 @@ struct LAAWorkDesktopSessionsView: View {
         .accessibilityIdentifier("work.session.\(session.id)")
     }
 
-    private func rowBackground(_ id: String) -> Color {
-        if selectedID == id { return LAAColor.selectionFill }
-        if hoveredID == id { return LAAColor.subtleSurface }
-        return .clear
-    }
-
     /// With more than one pane, a row that is on screen carries its pane's
     /// number, the same number the pane's heading shows.
     private func paneBadge(_ id: String) -> LAAWorkPaneBadge.Value? {
@@ -308,26 +447,34 @@ struct LAAWorkDesktopSessionsView: View {
         #endif
     }
 
-    private func move(_ delta: Int) {
-        let ids = ordered.map(\.id)
+    private func move(_ delta: Int, in rows: [LAAWorkSession]) {
+        let ids = rows.map(\.id)
         let index = selectedID.flatMap { ids.firstIndex(of: $0) }
-        if let next = LAAWorkDesktopList.next(current: index, count: ids.count, delta: delta) { select(ids[next]) }
+        if let next = LAAWorkDesktopList.next(current: index, count: ids.count, delta: delta) {
+            let nextID = ids[next]
+            select(nextID)
+            scrollTargetID = nextID
+        }
     }
 
     @MainActor private func load() async {
         guard bridge.status == .paired else { return }
+        let archived = showArchived
         loading = true
-        defer { loading = false; hasLoaded = true }
+        defer { if showArchived == archived { loading = false } }
         do {
-            let query = showArchived ? [URLQueryItem(name: "archived", value: "only")] : []
+            let query = archived ? [URLQueryItem(name: "archived", value: "only")] : []
             async let page: (items: [LAAWorkSession], engineDown: Bool) = LAAWorkPaging.pages(bridge, "/v1/sessions", query: query)
             async let projectPage: [LAAWorkProject] = LAAWorkPaging.all(bridge, "/v1/projects")
             let (read, loadedProjects) = try await (page, projectPage)
-            guard !Task.isCancelled else { return }
+            guard !Task.isCancelled, showArchived == archived else { return }
             let loaded = read.items
             engineDown = read.engineDown
-            sessions = loaded.filter { $0.isArchived == showArchived }
-            LAAWorkSessionCache.save(sessions, store: drafts, device: bridge.deviceID, target: showArchived ? "archived" : "list")
+            sessions = loaded.filter { $0.isArchived == archived }
+            hasLoaded = true
+            loadedArchived = archived
+            LAAWorkSessionCache.save(sessions, store: drafts, device: bridge.deviceID,
+                                     target: LAAWorkDesktopList.sessionsCacheTarget(archived: archived))
             projects = loadedProjects
             failure = nil
             #if targetEnvironment(macCatalyst)
@@ -335,7 +482,7 @@ struct LAAWorkDesktopSessionsView: View {
             // A saved pane from another Bridge, or a session that is gone,
             // empties rather than showing a failure. Archived sessions the
             // owner opened stay: they were listed.
-            if !showArchived { panes.forget(sessionsNotIn: knownIDs) }
+            if !archived { panes.forget(sessionsNotIn: knownIDs) }
             // As the one detail column did: an area with nothing open shows
             // the first session rather than an empty page.
             if panes.panes.allSatisfy({ $0.sessionID == nil }), let first = sessions.first?.id { panes.open(first) }
@@ -345,8 +492,12 @@ struct LAAWorkDesktopSessionsView: View {
         } catch is CancellationError {
             return
         } catch let error as LAABridgeError {
+            guard showArchived == archived else { return }
+            hasLoaded = true
             failure = error.japaneseText
         } catch {
+            guard showArchived == archived else { return }
+            hasLoaded = true
             failure = LAACopy.macSessionsUnreadable
         }
         if options == nil { options = try? await bridge.read("/v1/session-options") }
@@ -389,6 +540,7 @@ struct LAAWorkDesktopSessionsView: View {
 /// Work › Projects on the Mac.
 struct LAAWorkDesktopProjectsView: View {
     @EnvironmentObject private var bridge: LAABridgeSession
+    @Environment(\.scenePhase) private var scenePhase
     @ObservedObject var drafts: ComposerDraftStore
     let refreshID: Int
     @Binding var linkedProject: String?
@@ -404,7 +556,7 @@ struct LAAWorkDesktopProjectsView: View {
     @State private var hasLoaded = false
     @State private var search = ""
     @State private var selectedID: String?
-    @State private var hoveredID: String?
+    @State private var scrollTargetID: String?
     @State private var failure: String?
     @State private var loading = false
     @State private var showNew = false
@@ -420,6 +572,7 @@ struct LAAWorkDesktopProjectsView: View {
     private var selected: LAAWorkProject? { projects.first { $0.id == selectedID } }
 
     var body: some View {
+        let visible = self.visible
         LAAMacListDetail {
             VStack(spacing: 0) {
                 VStack(alignment: .leading, spacing: LAASpacing.x3) {
@@ -449,44 +602,51 @@ struct LAAWorkDesktopProjectsView: View {
                 }
                 .padding(LAASpacing.x3)
                 Rectangle().fill(LAAColor.separator).frame(height: 1)
-                ScrollView {
-                    LazyVStack(spacing: 0) {
-                        ForEach(visible) { project in
-                            Button { selectedID = project.id } label: {
-                                LAAWorkProjectRow(project: project,
-                                                  activity: project.isArchived ? .idle : LAAWorkProjectActivity.of(project.id, sessions: sessions))
-                                    .background(rowBackground(project.id), in: RoundedRectangle(cornerRadius: LAARadius.card))
+                ScrollViewReader { scrollProxy in
+                    ScrollView {
+                        LazyVStack(spacing: 0) {
+                            ForEach(visible) { project in
+                                Button { selectedID = project.id } label: {
+                                    LAAWorkProjectRow(project: project,
+                                                      activity: project.isArchived ? .idle : LAAWorkProjectActivity.of(project.id, sessions: sessions))
+                                        .modifier(LAAWorkDesktopRowBackground(selected: selectedID == project.id))
+                                }
+                                .buttonStyle(.plain)
+                                .contextMenu {
+                                    Button {
+                                        if project.isArchived { Task { await setArchived(project) } }
+                                        else { archivePrompt = .project(project) { Task { await setArchived(project) } } }
+                                    } label: {
+                                        Label { Text(verbatim: project.isArchived ? LAACopy.WorkTab.unarchive : LAACopy.WorkTab.archive) } icon: { Image(systemName: "archivebox") }
+                                    }
+                                }
+                                .accessibilityAddTraits(selectedID == project.id ? .isSelected : [])
+                                .accessibilityIdentifier("work.project.\(project.id)")
+                                .id(project.id)
+                            }
+                            if visible.isEmpty && (hasLoaded || !loading) && failure == nil {
+                                Text(verbatim: showArchived ? LAACopy.macNoArchivedProjects : LAACopy.macNoProjects)
+                                    .laaTextStyle(.secondary).foregroundStyle(LAAColor.secondaryText)
+                                    .padding(LAASpacing.x4)
+                            }
+                            Button {
+                                showArchived.toggle()
+                            } label: {
+                                Label { Text(verbatim: showArchived ? "Back" : "Archived") }
+                                    icon: { Image(systemName: showArchived ? "arrow.uturn.left" : "archivebox") }
+                                    .laaTextStyle(.secondary).foregroundStyle(LAAColor.link)
+                                    .frame(minHeight: LAASpacing.minimumTouchTarget)
+                                    .padding(.horizontal, LAASpacing.x3)
+                                    .frame(maxWidth: .infinity, alignment: .leading)
                             }
                             .buttonStyle(.plain)
-                            .onHover { hoveredID = $0 ? project.id : (hoveredID == project.id ? nil : hoveredID) }
-                            .contextMenu {
-                                Button {
-                                    if project.isArchived { Task { await setArchived(project) } }
-                                    else { archivePrompt = .project(project) { Task { await setArchived(project) } } }
-                                } label: {
-                                    Label { Text(verbatim: project.isArchived ? LAACopy.WorkTab.unarchive : LAACopy.WorkTab.archive) } icon: { Image(systemName: "archivebox") }
-                                }
-                            }
-                            .accessibilityAddTraits(selectedID == project.id ? .isSelected : [])
-                            .accessibilityIdentifier("work.project.\(project.id)")
+                            .accessibilityIdentifier("work.projects.archiveToggle")
                         }
-                        if visible.isEmpty && (hasLoaded || !loading) && failure == nil {
-                            Text(verbatim: showArchived ? LAACopy.macNoArchivedProjects : LAACopy.macNoProjects)
-                                .laaTextStyle(.secondary).foregroundStyle(LAAColor.secondaryText)
-                                .padding(LAASpacing.x4)
-                        }
-                        Button {
-                            showArchived.toggle()
-                        } label: {
-                            Label { Text(verbatim: showArchived ? "Back" : "Archived") }
-                                icon: { Image(systemName: showArchived ? "arrow.uturn.left" : "archivebox") }
-                                .laaTextStyle(.secondary).foregroundStyle(LAAColor.link)
-                                .frame(minHeight: LAASpacing.minimumTouchTarget)
-                                .padding(.horizontal, LAASpacing.x3)
-                                .frame(maxWidth: .infinity, alignment: .leading)
-                        }
-                        .buttonStyle(.plain)
-                        .accessibilityIdentifier("work.projects.archiveToggle")
+                    }
+                    .onChange(of: scrollTargetID) { _, id in
+                        guard let id else { return }
+                        scrollProxy.scrollTo(id)
+                        scrollTargetID = nil
                     }
                 }
             }
@@ -494,8 +654,8 @@ struct LAAWorkDesktopProjectsView: View {
             .focusable()
             .focused($listFocused)
             .onAppear { listFocused = true }
-            .onKeyPress(.upArrow) { move(-1); return .handled }
-            .onKeyPress(.downArrow) { move(1); return .handled }
+            .onKeyPress(.upArrow) { move(-1, in: visible); return .handled }
+            .onKeyPress(.downArrow) { move(1, in: visible); return .handled }
             .onKeyPress(.escape) { selectedID = nil; return .handled }
             .laaMacSectionCommands(LAAMacSectionCommands(
                 newTitle: "New Project",
@@ -543,7 +703,8 @@ struct LAAWorkDesktopProjectsView: View {
         }
         // The phone's interval: the Mac list had no re-read of its own
         // (PROJECT-RULES: both lists are checked).
-        .task(id: "\(bridge.revision)-\(refreshID)-\(reloadID)-\(showArchived)") {
+        .task(id: "\(bridge.revision)-\(refreshID)-\(reloadID)-\(showArchived)-\(scenePhase == .background)") {
+            guard LAAWorkDesktopList.shouldPoll(scenePhase: scenePhase) else { return }
             await load()
             while !Task.isCancelled {
                 do { try await Task.sleep(for: LAAWorkProjectHome.interval) } catch { return }
@@ -552,16 +713,14 @@ struct LAAWorkDesktopProjectsView: View {
         }
     }
 
-    private func rowBackground(_ id: String) -> Color {
-        if selectedID == id { return LAAColor.selectionFill }
-        if hoveredID == id { return LAAColor.subtleSurface }
-        return .clear
-    }
-
-    private func move(_ delta: Int) {
-        let ids = visible.map(\.id)
+    private func move(_ delta: Int, in projects: [LAAWorkProject]) {
+        let ids = projects.map(\.id)
         let index = selectedID.flatMap { ids.firstIndex(of: $0) }
-        if let next = LAAWorkDesktopList.next(current: index, count: ids.count, delta: delta) { selectedID = ids[next] }
+        if let next = LAAWorkDesktopList.next(current: index, count: ids.count, delta: delta) {
+            let nextID = ids[next]
+            selectedID = nextID
+            scrollTargetID = nextID
+        }
     }
 
     @MainActor private func load() async {
