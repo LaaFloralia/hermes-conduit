@@ -11,7 +11,6 @@ extension LAACopy {
         static let inUse = "Active"
         static let expanded = "Expanded"
         static let collapsed = "Collapsed"
-        static let others = "Others"
         static let accounts = "Accounts"
         static let updated = "Updated"
     }
@@ -59,8 +58,8 @@ struct LAAUsageView: View {
     @ObservedObject private var state: LAAUsageState
     @State private var showPairing = false
     @State private var evaluatedAt = Date()
-    /// Grouped services the owner opened (`provider.google-ai-pro`, and
-    /// `others` for the folded rows below the cards), kept across launches.
+    /// Cards the owner opened (`provider.google-ai-pro`, `provider.muse`,
+    /// `provider.google-ai-ultra-others`), kept across launches.
     @AppStorage("laa.usage.expandedGroups") private var expandedGroups = ""
     private let automaticallyRefresh: Bool
 
@@ -179,14 +178,6 @@ struct LAAUsageView: View {
         }
     }
 
-    private var groups: [LAAUsageGroup] {
-        let reported = LAAUsageGroup.displayGroups(state.usage.value ?? [])
-        return LAAWidgetUsageBuilder.otherSlots.map { slot in
-            reported.first(where: { $0.id == "provider.\(slot.provider)" })
-                ?? LAAUsageGroup(id: "provider.\(slot.provider)", label: slot.name, items: [])
-        }
-    }
-
     private func isOpen(_ id: String) -> Bool { expandedGroups.split(separator: ",").contains { $0 == id } }
 
     private func toggle(_ id: String) {
@@ -195,8 +186,9 @@ struct LAAUsageView: View {
         withAnimation(.smooth(duration: 0.25)) { expandedGroups = open.sorted().joined(separator: ",") }
     }
 
-    /// The provider cards in one column (Claude, Google, Muse), then
-    /// the other services folded into ruled rows below them.
+    /// Every service as a card in one column (owner, 2026-11-29): Claude
+    /// Ultra, AI Ultra, AI Ultra (Others), Muse, OpenCode, Magnific, Claude
+    /// API, Refuseless. No folded 「Others」.
     private var services: some View {
         VStack(alignment: .leading, spacing: 12) {
             if state.usage.value == nil && state.isRefreshing {
@@ -204,50 +196,61 @@ struct LAAUsageView: View {
             } else {
                 let items = state.usage.value ?? []
                 ForEach(LAAWidgetUsageBuilder.cardSlots, id: \.provider) { slot in
-                    if slot.reading == .accountGroup {
+                    switch slot.reading {
+                    case .accountGroup:
                         accountCard(slot, accounts: LAAUsageCardModel.accounts(items, group: slot.provider))
-                    } else {
+                    case .benefits:
+                        benefitsCard(slot, items: items)
+                    case .balance, .credits:
+                        amountCard(slot, items: items)
+                    case .weeklyQuota:
                         let item = LAAUsageCardModel.item(slot.provider, in: items)
                         LAAUsageProviderCard(provider: slot.provider, name: slot.name,
                                              windows: LAAUsageCardModel.windows(provider: slot.provider, item: item, now: evaluatedAt),
                                              note: item.flatMap(age), now: evaluatedAt) { EmptyView() }
                     }
                 }
-                others
             }
         }
     }
 
-    /// Google and Muse: the account in use (the one the feed marks active),
-    /// its windows with their resets. Accounts are never averaged and no
-    /// address is shown; only Google can expand to show its other accounts.
+    private func chevron(open: Bool, id: String, name: String) -> some View {
+        Button { toggle(id) } label: {
+            Image(systemName: "chevron.down")
+                .laaTextStyle(.note).fontWeight(.semibold).foregroundStyle(LAAColor.secondaryText)
+                .rotationEffect(.degrees(open ? 180 : 0))
+                .frame(width: LAASpacing.minimumTouchTarget, height: 24)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(Text(verbatim: name))
+        .accessibilityValue(Text(verbatim: open ? LAACopy.Usage.expanded : LAACopy.Usage.collapsed))
+        .accessibilityIdentifier("laa.usage.group.\(id)")
+    }
+
+    /// AI Ultra and Muse. AI Ultra's top rows are the Ultra account's own,
+    /// shown once; opened, it lists Pro1・Pro2・Pro3. Muse's are the account
+    /// in use; opened, its three accounts. 「Active」 marks the account in use.
     @ViewBuilder private func accountCard(_ slot: LAAWidgetUsageBuilder.Slot, accounts: [LAAUsageItem]) -> some View {
         let id = "provider.\(slot.provider)"
-        let expandable = slot.provider == LAAWidgetUsageBuilder.googleGroup && !accounts.isEmpty
+        let google = slot.provider == LAAWidgetUsageBuilder.googleGroup
+        let listed = google ? LAAUsageCardModel.poolAccounts(accounts) : accounts
+        let expandable = !listed.isEmpty
         let open = expandable && isOpen(id)
-        let active = LAAUsageCardModel.displayedAccount(accounts, provider: slot.provider)
-        let note = active.map { account in
-            LAAUsageCardModel.accountName(account) + (age(account).map { " · " + $0 } ?? "")
-        }
+        let shown = LAAUsageCardModel.displayedAccount(accounts, provider: slot.provider)
+        let note: String? = google ? shown.flatMap(age)
+            : shown.map { account in LAAUsageCardModel.accountName(account) + (age(account).map { " · " + $0 } ?? "") }
         LAAUsageProviderCard(provider: slot.provider, name: slot.name,
-                             windows: LAAUsageCardModel.windows(provider: slot.provider, item: active, now: evaluatedAt),
+                             windows: LAAUsageCardModel.windows(provider: slot.provider, item: shown, now: evaluatedAt),
                              note: note, now: evaluatedAt) {
-            if expandable {
-                Button { toggle(id) } label: {
-                    Image(systemName: "chevron.down")
-                        .laaTextStyle(.note).fontWeight(.semibold).foregroundStyle(LAAColor.secondaryText)
-                        .rotationEffect(.degrees(open ? 180 : 0))
-                        .frame(width: 32, height: 24)
-                        .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-                .accessibilityLabel(Text(verbatim: slot.name + " " + LAACopy.Usage.accounts))
-                .accessibilityValue(Text(verbatim: open ? LAACopy.Usage.expanded : LAACopy.Usage.collapsed))
-                .accessibilityIdentifier("laa.usage.group.\(id)")
+            if google, shown?.active == true {
+                Text(verbatim: LAACopy.Usage.inUse).laaTextStyle(.note).foregroundStyle(LAAColor.link)
+                    .accessibilityIdentifier("laa.usage.active.\(shown?.id ?? "")")
             }
+            if expandable { chevron(open: open, id: id, name: slot.name + " " + LAACopy.Usage.accounts) }
         } extra: {
             if open {
-                ForEach(accounts) { account in
+                ForEach(listed) { account in
                     VStack(alignment: .leading, spacing: 8) {
                         Rectangle().fill(LAAColor.separator).frame(height: 1)
                         HStack(spacing: LAASpacing.x2) {
@@ -271,111 +274,42 @@ struct LAAUsageView: View {
         }
     }
 
-    /// The remaining providers, folded under one ruled header below the cards.
-    @ViewBuilder private var others: some View {
-        let open = isOpen("others")
-        let groups = self.groups
-        VStack(alignment: .leading, spacing: 0) {
-            Button { toggle("others") } label: {
-                HStack(alignment: .firstTextBaseline, spacing: LAASpacing.x2) {
-                    Text(verbatim: LAACopy.Usage.others).laaTextStyle(.body).foregroundStyle(LAAColor.text)
-                    Spacer(minLength: LAASpacing.x2)
-                    Image(systemName: "chevron.down")
-                        .laaTextStyle(.note).fontWeight(.semibold).foregroundStyle(LAAColor.secondaryText)
-                        .rotationEffect(.degrees(open ? 180 : 0))
-                        .accessibilityHidden(true)
-                }
-                .padding(.vertical, LAASpacing.x3)
-                .frame(maxWidth: .infinity, minHeight: LAASpacing.minimumTouchTarget, alignment: .leading)
-                .contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
-            .accessibilityLabel(Text(verbatim: LAACopy.Usage.others))
-            .accessibilityValue(Text(verbatim: (open ? LAACopy.Usage.expanded : LAACopy.Usage.collapsed)
-                                     + (!open && groups.contains(where: needsLook) ? ", attention" : "")))
-            .accessibilityIdentifier("laa.usage.others")
-            if open {
-                ForEach(groups) { group in
-                    let provider = String(group.id.dropFirst("provider.".count))
-                    VStack(spacing: 0) {
-                        Rectangle().fill(LAAColor.separator).frame(height: 1)
-                        if LAAUsageGroup.isAPI(group.id + ".") {
-                            apiBalanceRow(group.items.first { $0.id == group.id + ".balance" },
-                                          groupID: group.id, provider: provider, name: group.label)
-                        } else if group.items.isEmpty {
-                            readingRow(provider: provider, name: group.label, result: nil, age: nil, fraction: nil, note: nil)
-                        } else {
-                            ForEach(group.items) { item in serviceRow(item, provider: provider, name: group.label) }
-                        }
-                    }
-                    .accessibilityIdentifier("laa.usage.service.\(group.id)")
-                }
-            }
-        }
-        .overlay(alignment: .top) { Rectangle().fill(LAAColor.separator).frame(height: 1) }
-        .padding(.top, LAASpacing.x2)
-    }
-
-    /// A folded row worth opening for: an empty or lapsed balance, or a
-    /// quota window under a quarter left.
-    private func needsLook(_ group: LAAUsageGroup) -> Bool {
-        group.items.contains { item in
-            if item.kind == "quota" {
-                return item.availability == "available" && item.ordinaryWindows.contains {
-                    [.caution, .critical].contains(LAAUsageBarLevel(remainingPercent: $0.remainingPercent))
-                }
-            }
-            guard item.kind == "balance", item.id.hasSuffix(".balance"), let amount = item.availableValue else { return false }
-            return !(amount > 0) || item.isExpired(now: evaluatedAt)
+    /// AI Ultra (Others): closed, its header; opened, every metered extra
+    /// with its value, expiry and fetch time, 「未取得」 when unknown.
+    @ViewBuilder private func benefitsCard(_ slot: LAAWidgetUsageBuilder.Slot, items: [LAAUsageItem]) -> some View {
+        let id = "provider.\(slot.provider)"
+        let open = isOpen(id)
+        let rows = LAAUsageCardModel.benefits(items, now: evaluatedAt)
+        let known = rows.filter(\.isKnown).count
+        LAAUsageProviderCard(provider: slot.provider, name: slot.name, windows: open ? rows : [],
+                             note: open ? nil : "\(known)/\(rows.count)", now: evaluatedAt) {
+            chevron(open: open, id: id, name: slot.name)
         }
     }
 
-    @ViewBuilder private func serviceRow(_ item: LAAUsageItem, provider: String, name: String) -> some View {
-        let age = age(item)
-        if item.availability == "available", item.kind == "quota", let windows = item.detail?.windows, !windows.isEmpty {
-            ForEach(Array(windows.enumerated()), id: \.offset) { _, window in
-                let label = windows.count > 1 ? name + " " + LAAUsageLabel.period(window) : name
-                let remaining = LAAUsageFreshness.windowExpired(window, at: evaluatedAt) ? nil : window.remainingPercent
-                readingRow(provider: provider, name: label, result: value(remaining, unit: "percent"), age: age,
-                           fraction: remaining.map { $0 / 100 }, note: remaining == nil ? nil :
-                               LAAUsageItem.date(window.resetsAt).map { LAAUsageResetText.full($0, now: evaluatedAt) })
+    /// Magnific, Claude API and Refuseless: the amount, its meter, the
+    /// expiry and, in the header, when it was fetched.
+    @ViewBuilder private func amountCard(_ slot: LAAWidgetUsageBuilder.Slot, items: [LAAUsageItem]) -> some View {
+        let reading = LAAUsageCardModel.amount(provider: slot.provider, items: items, now: evaluatedAt)
+        let item = items.first { $0.id == "provider.\(slot.provider).\(reading.id)" && $0.source == "codexbar-usage-proxy" }
+        let billing = LAAUsageGroup.billingURL(for: "provider.\(slot.provider).balance")
+        LAAUsageProviderCard(provider: slot.provider, name: slot.name, windows: [reading],
+                             note: LAAUsageCardModel.fetched(item, now: evaluatedAt), now: evaluatedAt) {
+            if let billing {
+                Link(destination: billing) {
+                    Image(systemName: "arrow.up.right").laaTextStyle(.note).foregroundStyle(LAAColor.link)
+                        .frame(width: LAASpacing.minimumTouchTarget, height: 24).contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel(Text(verbatim: slot.name))
+                .accessibilityIdentifier("laa.usage.billing")
             }
-        } else {
-            let amount = item.isExpired(now: evaluatedAt) ? nil
-                : (item.kind == "usage" ? item.detail?.recordedCostUsd : item.availableValue)
-            let unit = item.kind == "usage" ? "usd" : item.detail?.creditUnit ?? item.unit
-            let granted = item.kind == "usage" ? nil : item.detail?.grantedAmount ?? item.detail?.monthlyGrantedAmount
-            // A money balance counts down from its level after the last
-            // top-up; a credit grant from the grant.
-            let money = item.kind == "balance" && unit == "usd"
-            let fraction = money ? LAAUsageMeterRule.balanceFraction(remaining: amount, granted: granted)
-                : LAAUsageMeterRule.grantFraction(remaining: amount, granted: granted)
-            readingRow(provider: provider, name: name, result: value(amount, unit: unit), age: age,
-                       fraction: fraction, note: nil)
         }
     }
 
     /// The day a credit lapses, as its billing page names it
     /// (a UTC date). Nil for anything that is not such a date.
-    static func expiryNote(_ text: String?) -> String? {
-        guard let text, text.count == 10 else { return nil }
-        let parts = text.split(separator: "-", omittingEmptySubsequences: false).map { Int($0) }
-        guard parts.count == 3, let month = parts[1], let day = parts[2], parts[0] != nil,
-              (1...12).contains(month), (1...31).contains(day) else { return nil }
-        return LAACopy.Usage.expires + " \(month)/\(day)"
-    }
-
-    /// Claude API: the credit left, never the spend. The provider publishes
-    /// no balance API, so the reading is the billing page's,
-    /// so the row has an empty meter until a reading has been recorded.
-    @ViewBuilder private func apiBalanceRow(_ item: LAAUsageItem?, groupID: String, provider: String, name: String) -> some View {
-        let billing = LAAUsageGroup.billingURL(for: groupID + ".balance")
-        let lapsed = item?.isExpired(now: evaluatedAt) == true
-        let amount = lapsed ? nil : item?.availableValue
-        let fraction = LAAUsageMeterRule.balanceFraction(remaining: amount, granted: item?.detail?.grantedAmount)
-        readingRow(provider: provider, name: name, result: value(amount, unit: "usd"), age: item.flatMap(age), fraction: fraction,
-                   note: lapsed ? LAACopy.Usage.lapsed : Self.expiryNote(item?.detail?.expiresOnUtc), nameLink: billing)
-    }
+    static func expiryNote(_ text: String?) -> String? { LAAUsageValueText.expiry(text) }
 
     @ViewBuilder private var storage: some View {
         let items = LAACapacity.items(state.usage.value ?? [])
@@ -519,22 +453,6 @@ struct LAAUsageView: View {
     private func refresh() async {
         await state.refreshAndPublish(bridge: bridge, manual: true)
         evaluatedAt = Date()
-    }
-
-    private func value(_ number: Double?, unit: String) -> String? {
-        guard let number, number.isFinite else { return nil }
-        if unit == "usd" { return LAAUsageMoney.text(number, locale: locale) }
-        if unit == "percent", number > 0, number < 0.01 { return "<0.01%" }
-        if unit == "percent", number < 100, number > 99.99 { return ">99.99%" }
-        let digits = number.formatted(.number.locale(locale).precision(.fractionLength(0...(unit == "percent" ? 2 : 6))))
-        let shown = number > 0 && number < 0.000001 && unit != "percent" ? "<0.000001" : digits
-        switch unit {
-        case "percent": return shown + "%"
-        case "jpy": return shown.hasPrefix("<") ? "<¥0.000001" : "¥" + shown
-        case "credits": return shown + " credits"
-        case "count": return shown
-        default: return shown + " " + unit
-        }
     }
 
 }

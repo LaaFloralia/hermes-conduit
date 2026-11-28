@@ -83,9 +83,8 @@ export const USAGE_PROVIDERS = Object.freeze([
   { id: 'claude-api', label: 'Claude API', kind: 'balance' },
   { id: 'claude-api', label: 'Claude API', kind: 'cost', period: 'today' },
   { id: 'claude-api', label: 'Claude API', kind: 'cost', period: 'month' },
-  { id: 'liquid', label: 'Liquid AI', kind: 'usage' },
-  { id: 'venice', label: 'Venice', kind: 'balance' },
-  { id: 'deepseek', label: 'DeepSeek API', kind: 'balance' },
+  // DeepSeek API, Venice and Liquid AI left Usage on 2026-11-29 (owner); usage-meters
+  // still collects Venice and Liquid AI for the availability watch, and the Bridge skips them.
   { id: 'grok-bot', label: 'Grok Bot', kind: 'quota' },
   { id: 'refuseless', label: 'Refuseless', kind: 'balance' },
 ]);
@@ -97,6 +96,59 @@ const SHAPES = Object.freeze({
   usage: { itemKind: 'usage', unit: 'tokens', suffix: 'usage' },
   cost: { itemKind: 'cost', unit: 'usd', suffix: 'cost' },
 });
+
+// AI Ultra (Others), 2026-11-29: the subscription's metered extras, read once a day
+// (06:00 JST) into hq/harness/benefits.json and passed by usage-meters as one
+// `google-ai-ultra-others` row with `meters`. Code-owned keys, units and order; a
+// reading is shown up to eight days after its fetch, with its fetch time.
+export const BENEFITS = Object.freeze({ id: 'google-ai-ultra-others', name: 'AI Ultra (Others)' });
+const BENEFIT_METERS = Object.freeze([
+  { key: 'api-credit', label: 'API credit', unit: 'jpy' },
+  { key: 'prepaid', label: 'Prepaid', unit: 'jpy' },
+  { key: 'month-spend', label: 'This month', unit: 'jpy' },
+  { key: 'flow', label: 'Flow', unit: 'credits' },
+  { key: 'flow-music', label: 'Flow Music', unit: 'credits' },
+  // Item units are a fixed set: Colab's compute units travel as a count named CU.
+  { key: 'colab', label: 'Colab', unit: 'count', feedUnit: 'CU', creditUnit: 'CU' },
+  { key: 'storage', label: 'Storage', unit: 'bytes' },
+]);
+const BENEFIT_MAX_AGE_MS = 8 * 24 * 60 * 60 * 1000;
+
+function benefitItems(row, now) {
+  const meters = new Map();
+  for (const entry of Array.isArray(row?.meters) ? row.meters.slice(0, MAX_COMPONENTS) : []) {
+    if (entry && typeof entry === 'object' && !Array.isArray(entry) && typeof entry.key === 'string') meters.set(entry.key, entry);
+  }
+  return BENEFIT_METERS.map((meter) => {
+    const base = {
+      id: `provider.${BENEFITS.id}.${meter.key}`, kind: 'balance', label: meter.label, unit: meter.unit,
+      source: USAGE_SOURCE, group: BENEFITS.id, groupName: BENEFITS.name,
+    };
+    const entry = meters.get(meter.key);
+    const amount = finiteNumber(entry?.amount);
+    const fetchedAt = isoTime(entry?.fetchedAt);
+    if (!entry || entry.status !== 'ok' || amount === null || fetchedAt === null || entry.unit !== (meter.feedUnit ?? meter.unit)) {
+      const reason = ['auth_required', 'not_configured'].includes(entry?.status) ? entry.status : 'fetch_failed';
+      return unavailableItem({ ...base, reason });
+    }
+    const at = Date.parse(fetchedAt);
+    if (at > now + 120_000) return unavailableItem({ ...base, reason: 'fetch_failed' });
+    if (now - at >= BENEFIT_MAX_AGE_MS) return unavailableItem({ ...base, reason: 'freshness_unknown' });
+    const detail = { sourceKind: 'daily' };
+    if (meter.creditUnit) detail.creditUnit = meter.creditUnit;
+    const granted = finiteNumber(entry.grantedAmount);
+    if (granted !== null && granted > 0) detail.grantedAmount = granted;
+    const total = finiteNumber(entry.totalBytes);
+    if (meter.unit === 'bytes') {
+      if (total === null || total <= 0 || amount > total) return unavailableItem({ ...base, reason: 'fetch_failed' });
+      detail.totalBytes = total;
+    }
+    const expiresAt = typeof entry.expiresOn === 'string' ? expiryTime(entry.expiresOn) : null;
+    if (expiresAt !== null) detail.expiresOnUtc = entry.expiresOn;
+    return availableItem({ ...base, value: amount, observedAt: fetchedAt, stale: false,
+      expired: expiresAt !== null && now > expiresAt, detail });
+  });
+}
 
 export class UsageFeedError extends Error {
   constructor(code) {
@@ -132,9 +184,12 @@ function withActive(item, provider, row) {
 }
 
 export function unavailableUsageItems(reason = 'fetch_failed') {
-  return USAGE_PROVIDERS
-    .filter((provider) => !provider.optional)
-    .map((provider) => unavailableItem({ ...baseOf(provider), reason }));
+  return [
+    ...USAGE_PROVIDERS
+      .filter((provider) => !provider.optional)
+      .map((provider) => unavailableItem({ ...baseOf(provider), reason })),
+    ...benefitItems(null, Date.now()).map((item) => ({ ...item, nullReason: reason })),
+  ];
 }
 
 export async function readUsageFeed({
@@ -469,9 +524,13 @@ export function usageItemsFromFeed(raw, { now = Date.now(), receivedAt = now, ob
     byId.set(provider.id, entry);
   }
   const autoLimit = Math.min(autoStaleMs, 10 * 60 * 1000);
-  return USAGE_PROVIDERS
-    .filter((provider) => !provider.optional || byId.has(provider.id))
-    .map((provider) => withActive(itemForProvider(provider), provider, byId.get(provider.id)));
+  const benefits = raw.providers.find((entry) => entry?.id === BENEFITS.id && entry?.kind === 'benefits');
+  return [
+    ...USAGE_PROVIDERS
+      .filter((provider) => !provider.optional || byId.has(provider.id))
+      .map((provider) => withActive(itemForProvider(provider), provider, byId.get(provider.id))),
+    ...benefitItems(benefits, now),
+  ];
 
   function itemForProvider(provider) {
     const row = byId.get(provider.id);

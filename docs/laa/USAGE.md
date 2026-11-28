@@ -1,6 +1,6 @@
 # Usage・Mac状態のデータ契約
 
-2026-11-25 — Chat / Usage integration.UsageはAI利用量と端末・Google共有容量の自動取得値を扱う。認証情報や上流の請求データ本文は返さない。応答例は [fixtures/usage/](fixtures/usage/) にある。
+2026-11-29 — Usage cards（AI Ultra・AI Ultra (Others)）. 2026-11-25 — Chat / Usage integration.UsageはAI利用量と端末・Google共有容量の自動取得値を扱う。認証情報や上流の請求データ本文は返さない。応答例は [fixtures/usage/](fixtures/usage/) にある。
 
 ## 1. 指標と取得元
 
@@ -8,13 +8,13 @@
 |---|---|---|
 | 各サービスの利用枠 | CodexBar → ローカルproxy `/widget`、残り% | 数値なし |
 | 自動取得可能な残高 | 同proxy、USD・クレジット | 数値なし |
-| Google AI Ultra（固定1アカウント） | `laa-agy-pool usage` の `agy -p /usage`（モデルを呼ばない）→ usage-meters → 同proxy（`source: agy-usage`）。Gemini群の5時間・週の残り% | アカウントごとに数値なし。サインイン切れは `auth_required` |
+| AI Ultra（Ultraアカウント＋Pro1〜3） | `laa-agy-pool usage` の `agy -p /usage`（モデルを呼ばない）→ usage-meters → 同proxy（`source: agy-usage`）。各アカウントの5時間・週の残り% | アカウントごとに数値なし。サインイン切れは `auth_required` |
 | Muse（Muse1・Muse2・Muse3） | Museの常駐が設定のUsage欄を読んだ記録 `~/.local/state/laa-muse/accounts.json` → usage-meters `muse_usage.py` → 同proxy（`source: muse-usage`）。Free枠の週の残り%（アプリを開かない） | アカウントごとに数値なし。サインイン切れは `auth_required` |
 | GPT API・Claude APIの残高 | 請求画面で確かめた残高（HQ `catalog.verifiedMoney`、確認日時付き）。usage-metersが `balance` として渡す。両社とも残高のAPIを公開していない（2026-11-11確認：AnthropicのAdmin API・OpenAIのCosts APIは使用額だけ、ダッシュボードの請求経路はブラウザのセッション専用） | `not_auto`・数値なし。使用額で代用しない |
 | nanoGPT | 表示しない（2026-11-11に社長が解約）。proxyが行を送ってもBridgeは読まない | — |
 | Codex・GPT API | 表示しない（2026-11-28、GPT解約 D-42）。Bridgeの `USAGE_PROVIDERS` から外し、proxyが行を送っても読まない。以下のGPT API・OpenAIの記述は解約前の経路の記録 | — |
-| Venice | 自動取得したUSD残高と補助残高 | 数値なし |
-| Liquid AIの記録済み使用 | ローカル台帳に記録された呼出しのトークン・費用 | 数値なし。全利用分とは限らない |
+| DeepSeek API・Venice・Liquid AI | 表示しない（2026-11-29 社長）。アプリの枠から外し、Bridgeも読まない | — |
+| AI Ultra (Others) | HQ `harness/benefits.json` の `meters`（毎日06:00の定期取得 `laa-usage-daily` が書く）→ usage-meters の `google-ai-ultra-others` 行 → 同proxy（`source: benefits`）。API開発クレジット残・期限、Prepay残高、今月の使用額と月次上限、Flow・Flow Music・Colab・ストレージ | 項目ごとに `unavailable` と理由（本人認証が要る物は `auth_required`）。0で埋めない |
 | Claude API使用額 | Anthropic従来Cost API、今日・今月のUSD | Admin key未設定・認証失敗・取得失敗を区別 |
 | GPT API使用額 | OpenAI Costs API、今日・今月のUSD | 同上 |
 | Jev・Google Cloud・Google Flow | 取得も表示もしない（2026-11-01に廃止。古い保存値は表示しない） | — |
@@ -52,13 +52,13 @@ proxyとBridgeはバックグラウンドで取得し、要求時に上流を待
 - `nullReason` は `not_configured` / `auth_required` / `not_auto` / `freshness_unknown` / `fetch_failed` / `unsupported`。原文エラー、鍵、cookieは渡さない。
 - 古いBridgeの応答に `freshUntil` がない場合、アプリは観測時刻と受信時刻の早い方から10分を上限にする。同じ観測時刻を再受信しても期限は延ばさない。ただし旧Bridgeはfeedの取得時刻を渡さないため、この代用だけでfeed側の期限は再現できない。更新後のBridgeを使う。
 
-- Google AI Ultra（2026-11-28、旧Google AI Pro Sub2〜4を置換）: 1行だけ `provider.google-ai-pro-ultra.quota`（ラベル「Google AI Ultra」）。固定した1アカウントでローテーションはない。群ID `group: google-ai-pro` は導入済みウィジェットのSlot互換のため維持し、`groupName: Google AI Ultra`（コード所有）。上流行の真偽値 `active` だけを渡し、windowsは「5時間」（300分）と「週間」（10080分）。上流の理由文は渡さず、既知の理由コード以外は `fetch_failed`。上流がSub2〜4を返しても出さない。Google remains outside Work's weekly gauge.
+- AI Ultra（2026-11-29 社長）: Googleの群は `group: google-ai-pro`（導入済みウィジェットのSlot互換で維持）。行は `provider.google-ai-pro-ultra.quota`（Ultraアカウント）と、プールの `provider.google-ai-pro-sub2|sub3|sub4.quota`（`optional`、プラン終了で消える）。アプリはこの順に「AI Ultra」「Pro1」「Pro2」「Pro3」とコードで名付け、上流のラベル・アカウント名・「Gemini」は出さない。カードの上段とウィジェットのAI Ultra行は常にUltraアカウントの5時間・週間で、開くとPro1〜3を出す。`active` は「Active」の印だけに使う。上流の理由文は渡さず、既知の理由コード以外は `fetch_failed`。
 - Muse（2026-11-26 社長）: IDは `provider.muse-Muse1.quota`・`-Muse2`・`-Muse3`。全状態で `group: muse`・`groupName: Muse` を持ち、`active` はハーネスが送る常駐のアカウント。windowsは「週間」（10080分）の1枠だけで、Museは曜日しか示さないため `resetsAt` はnull。上流の `needs_owner_login` は `auth_required` に、それ以外の未知の理由は `fetch_failed` にする。端末名・状態・Additional残高はアプリへ渡さない。Museの常駐は仕事の前後にしか読まず、週の残りは使った時だけ動くため、usage-meters は観測から24時間 `freshUntil` を付ける（2026-11-27）。Bridgeは `source: muse-usage` で `freshUntil` がある行に限り、観測時刻の上限を24時間とし、feedの `fetchedAt` と受信時刻からの10分、上流の `freshUntil` はそのまま守る。`freshUntil` の無いMuse行と他のproviderは10分のまま。アプリは古い観測の数値を経過時間つきで出す。Usage画面はGoogleの下にMuseのカードを置き、閉じた状態は使用中アカウントの7d、開くと3アカウントを出す。ウィジェットの6行とWorkの計器には入れない。
-- 名前（2026-11-28）: Usageのカードとウィジェットは Claude を「Claude Ultra」、Google AI Ultra を「Gemini (laalabx)」と出す（feedのラベルは変えない）。値を取れない枠は0%ではなく「未取得」と空のメーターで出す。
-- Usage shows Codex, Claude, Google and Muse as stacked quota cards above Storage. OpenCode, Magnific, GPT API, Claude API, Liquid AI and Venice are under the collapsed Other section. The title row shows observation age and a refresh button for the feed; there is no per-card refresh.
+- 名前（2026-11-29）: Usageのカードとウィジェットは Claude を「Claude Ultra」、Googleの群を「AI Ultra」と出す（feedのラベルは変えない）。値を取れない枠は0%ではなく「未取得」と空のメーターで出す。
+- Usage shows every service as a card, in this order: Claude Ultra, AI Ultra, AI Ultra (Others), Muse, OpenCode (5h, 7d, Monthly), Magnific, Claude API, Refuseless; then Storage. There is no folded Others section (2026-11-29). AI Ultra (Others) opens to its rows; each shows the value, the expiry when there is one and the fetch age, or 未取得 over an empty bar. Month spend reads `spent / cap` and its bar is what the cap has left. The title row shows observation age and a refresh button for the feed; there is no per-card refresh.
 - Claude's optional `detail.fableWeekly` (`claude-weekly-scoped-fable`) is a separate display-only weekly reading, not an ordinary Claude window, headline value, alert source or Work gauge input. A missing, malformed or reset-expired value is unknown; a measured 0% remains 0%.
-- The medium Employee widget keeps the selected employee and Call/Chat actions on the left and six quota rows on the right: Codex 7d, Claude 5h / 7d / Fable, and Google 5h / 7d for the single active account. OpenCode, Magnific and balances stay in Usage. Each row shows the period, a 4 pt bar and a tabular value; weekly rows show their reset time when space permits. A missing reading shows ○ and an empty track. The bar keeps its length on tinted and clear Home Screens and in vibrant modes (StandBy, Lock Screen, a background Mac desktop): there the track is faint white and the fill solid white, because those modes keep only opacity or brightness (2026-11-26). The widget shows no visual observation age. It shortens and then hides resets before dropping rows (5h first, then Google 7d, then Fable), using +N for omitted rows. Older snapshots can still populate Codex 7d and Claude 7d using their existing IDs.
-- メーターは値に連動する。行が現れると値まで伸び、更新のたびに新しい値へ滑らかに移る（視差効果を減らす設定では即時）。利用枠とクレジットは残りを表し、残り2割未満で要確認の色にする。容量は使用量を表し、9割以上か警告水準で要確認の色にする。Magnificは付与量（`grantedAmount`、なければ `monthlyGrantedAmount`）に対する残りを描き、補助行に付与量と残りの割合を出す。残高（GPT API・Claude API・Venice）は、最後に補充した直後の額（`grantedAmount`）に対する残りを描き、補助行に「補充後 $X · 残り N%」を出す（2026-11-12 社長指摘）。補充後の額はどの提供元も返さないため、usage-metersが残高の増加を観測して `~/.local/state/laa-usage/balance-marks.json` に記録する（最初に見た正の残高、以後は前回より増えた時の残高）。残高が0以下なら空のメーター、補充を一度も観測していない正の残高はメーターを描かない。請求画面が付与額を示すクレジット（`catalog.verifiedMoney` の `creditComponents`）は、その付与額を分母にする。同じ内訳に期限があれば `detail.expiresOnUtc`（請求画面の日付、UTC）として渡し、Usage画面は補助行に「期限 12月13日」を出して、その日を過ぎたら「期限切れ」にする（2026-11-13 社長指摘。ウィジェットには出さない）。WorkのUsageボタンの計器も、一覧の週間枠で最も残りが少ない値を指す。
+- The medium Employee widget keeps the selected employee and Call/Chat actions on the left and five quota rows on the right: Claude Ultra 5h / 7d / Mythos and AI Ultra 5h / 7d (the Ultra account, the same item as the card). OpenCode, Magnific and balances stay in Usage. Each row shows the period, a 4 pt bar and a tabular value; weekly rows show their reset time when space permits. A missing reading shows 未取得 and an empty track. The bar keeps its length on tinted and clear Home Screens and in vibrant modes (StandBy, Lock Screen, a background Mac desktop): there the track is faint white and the fill solid white, because those modes keep only opacity or brightness (2026-11-26). The widget shows no visual observation age. Room runs short in this order: the reset shortens, then goes, then the provider name truncates, then the 5h rows and Mythos drop (+N). The two 7d rows never drop, so Claude Ultra and AI Ultra are on every medium widget (2026-11-29). Older snapshots can still populate Claude 7d using its existing ID.
+- メーターは値に連動する。行が現れると値まで伸び、更新のたびに新しい値へ滑らかに移る（視差効果を減らす設定では即時）。利用枠とクレジットは残りを表し、残り2割未満で要確認の色にする。容量は使用量を表し、9割以上か警告水準で要確認の色にする。Magnificは付与量（`grantedAmount`、なければ `monthlyGrantedAmount`）に対する残りを描き、補助行に付与量と残りの割合を出す。残高（Claude API・Refuseless）は、最後に補充した直後の額（`grantedAmount`）に対する残りを描き、補助行に「補充後 $X · 残り N%」を出す（2026-11-12 社長指摘）。補充後の額はどの提供元も返さないため、usage-metersが残高の増加を観測して `~/.local/state/laa-usage/balance-marks.json` に記録する（最初に見た正の残高、以後は前回より増えた時の残高）。残高が0以下なら空のメーター、補充を一度も観測していない正の残高はメーターを描かない。請求画面が付与額を示すクレジット（`catalog.verifiedMoney` の `creditComponents`）は、その付与額を分母にする。同じ内訳に期限があれば `detail.expiresOnUtc`（請求画面の日付、UTC）として渡し、Usage画面は補助行に「期限 12月13日」を出して、その日を過ぎたら「期限切れ」にする（2026-11-13 社長指摘。ウィジェットには出さない）。WorkのUsageボタンの計器も、一覧の週間枠で最も残りが少ない値を指す。
 - GPT API・Claude APIは残高だけを表示する。残高が未取得でも行を残し、「未取得」と「自動取得できる残高がありません」を出す。補助行は請求画面へのリンクを兼ねる。今日・今月の費用を残高に代用しない。App Groupに残った旧 `provider.<id>.cost-month` は描画も前回値の代用もしない。
 - アプリは起動・復帰・Usageを開いた時（60秒の重複抑止）・明示更新で取得し、前面では120秒ごとにも取得する。Usage自身も表示中の取得を持ち、別の状態を持つWorkから開いても止まらない。画面を離れるかアプリが非アクティブになると画面側の取得を止める。値を取得した時刻と、更新を試みた時刻を分ける。表示の鮮度は毎分判定する。
 - **表示の期限は数値の削除期限ではない。** アプリとウィジェットは、最後に正常取得した数値と元の観測時刻を保持する。10分超・取得失敗・一部欠測でも「更新待ち」に置き換えない。アプリのUsage画面は古い値の横に「12分前」のように経過を出す（ウィジェットは出さない）。未取得は0で埋めず「未取得」。既知の取得失敗・認証不足は理由を1行だけ添える。Bridgeが返すunavailable/nullは新たな観測値ではなく、クライアントに保存した前回値を消す指示にはしない。
@@ -68,6 +68,10 @@ proxyとBridgeはバックグラウンドで取得し、要求時に上流を待
 - Jev・Google Cloud・Google Flow は取得も表示もしない（2026-11-01に廃止）。端末に古い保存値が残っていても落ちず、描画しない。
 
 `GET /v1/mac/status` は従来どおり `host.cpu`・`host.memory`・`host.disk` を返す。usageと別のホスト状態であり、diskの26時間判定を変更しない。
+
+### AI Ultra (Others) の契約（2026-11-29、加算のみ）
+
+usage-meters の `/widget` は `{id: "google-ai-ultra-others", kind: "benefits", source: "benefits", updatedAt, meters: [{key, amount, unit, grantedAmount?, totalBytes?, expiresOn?, fetchedAt, status, reason?}]}` を1行で送る。`key` は `api-credit`（JPY、Developer Programの月次クレジットの残りの合計、`grantedAmount` は付与額、`expiresOn` は最も早い失効日）・`prepaid`（JPY）・`month-spend`（JPY、`grantedAmount` は月次上限）・`flow`・`flow-music`（credits）・`colab`（CU）・`storage`（bytes、`totalBytes` 付き）。Bridgeはコードで持つ同じ鍵だけを `provider.google-ai-ultra-others.<key>`（`kind: balance`、`group: google-ai-ultra-others`、`groupName: AI Ultra (Others)`）へ写す。`status: ok` で数値があり `fetchedAt` から8日以内なら `available`・`observedAt: fetchedAt`・`detail.sourceKind: daily`。それ以外は `unavailable`・`value: null` で、`status` が `auth_required` / `not_configured` ならそれを、8日超は `freshness_unknown`、その他は `fetch_failed` を理由にする。既存の項目・IDは変えないため、配信済みのアプリはこれらの行を無視して動き続ける。
 
 ## 5. 認証境界
 

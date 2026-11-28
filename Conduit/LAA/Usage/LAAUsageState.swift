@@ -316,11 +316,9 @@ struct LAAUsageGroup: Identifiable {
         let links = [
             "provider.opencode-go": "https://opencode.ai/console",
             "provider.claude": "https://claude.ai/settings/usage",
-            "provider.venice": "https://venice.ai/settings/api",
             "provider.refuseless": "https://refuseless.com/console/billing",
             "provider.magnific": "https://www.magnific.com/user/my-subscriptions",
             "provider.claude-api": "https://platform.claude.com/settings/billing",
-            "provider.liquid": "https://console.liquid.ai/",
         ]
         return links[id].flatMap(URL.init(string:))
     }
@@ -354,7 +352,8 @@ struct LAAUsageGroup: Identifiable {
     }
 
     /// Follow the ordered Usage slots: the Claude and Google cards, then the
-    /// additional providers, ending with Venice and Refuseless. Retired
+    /// additional providers, ending with Refuseless (DeepSeek API, Venice and
+    /// Liquid AI left on 2026-11-29). Retired
     /// providers (Jev, Google Cloud, Google Flow, nanoGPT, and since
     /// 2026-11-28 Codex and GPT API, D-42) are never listed.
     static func displayGroups(_ items: [LAAUsageItem]) -> [LAAUsageGroup] {

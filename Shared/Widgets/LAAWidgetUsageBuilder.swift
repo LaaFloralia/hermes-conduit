@@ -5,58 +5,63 @@ import LAAKit
 import WidgetKit
 
 enum LAAWidgetUsageBuilder {
-    /// One ordered list for the app's AI Usage screen. The first three are the
-    /// provider cards (Claude, Gemini, Muse); the rest are the ruled rows
-    /// below them. Muse is the one card the widget does not show. Codex and
-    /// GPT API left on 2026-11-28 (GPT cancelled, D-42).
+    /// One ordered list for the app's Usage screen: every service is a card
+    /// in this order (owner, 2026-11-29: no folded 「Others」 any more), then
+    /// Storage. Only Claude Ultra and AI Ultra reach the widget. Codex and
+    /// GPT API left on 2026-11-28 (D-42); DeepSeek API, Venice and Liquid AI
+    /// left the screen on 2026-11-29.
     struct Slot {
         /// `accountGroup`: the rows whose `group` is `provider`, one per
-        /// account, shown together.
-        enum Reading { case weeklyQuota, balance, credits, recordedUsage, accountGroup }
+        /// account, shown together. `benefits`: the AI Ultra subscription's
+        /// metered extras, one row each (`provider.<group>.<key>`).
+        enum Reading { case weeklyQuota, balance, credits, accountGroup, benefits }
         let provider: String
         let name: String
         let reading: Reading
         /// Whether the home-screen widget lists this provider.
         let showsInWidget: Bool
-        /// One of the Usage screen's provider cards (Orca layout).
-        var card = false
-        var isCard: Bool { showsInWidget || card }
     }
 
     static let slots: [Slot] = [
         Slot(provider: "claude", name: claudeName, reading: .weeklyQuota, showsInWidget: true),
-        // The pinned Google AI Ultra account (2026-11-28): the card shows the
-        // account in use, with the Antigravity mark.
-        Slot(provider: "google-ai-pro", name: geminiName, reading: .accountGroup, showsInWidget: true),
-        // Muse1・Muse2・Muse3 (2026-11-26): the Free accounts LAA's harness
-        // switches between for TTS and video, each one's weekly allowance.
-        // App only: the widget's rows stay as they are.
-        Slot(provider: "muse", name: "Muse", reading: .accountGroup, showsInWidget: false, card: true),
-        // Below the cards, folded (2026-11-25). OpenCode left the widget.
+        // AI Ultra (owner, 2026-11-29): the Ultra account on top, then the
+        // pool's Pro1・Pro2・Pro3 when opened, with the Antigravity mark.
+        Slot(provider: googleGroup, name: aiUltraName, reading: .accountGroup, showsInWidget: true),
+        // The subscription's extras with a meter: the API development
+        // credit, prepaid balance and month spend, Flow, Flow Music, Colab
+        // and storage (hq/harness/benefits.json through the feed).
+        Slot(provider: benefitsGroup, name: aiUltraOthersName, reading: .benefits, showsInWidget: false),
+        // Muse1・Muse2・Muse3 (2026-11-26): app only.
+        Slot(provider: "muse", name: "Muse", reading: .accountGroup, showsInWidget: false),
         Slot(provider: "opencode-go", name: "OpenCode", reading: .weeklyQuota, showsInWidget: false),
         Slot(provider: "magnific", name: "Magnific", reading: .credits, showsInWidget: false),
         Slot(provider: "claude-api", name: "Claude API", reading: .balance, showsInWidget: false),
-        Slot(provider: "liquid", name: "Liquid AI", reading: .recordedUsage, showsInWidget: false),
-        Slot(provider: "venice", name: "Venice", reading: .balance, showsInWidget: false),
-        Slot(provider: "deepseek", name: "DeepSeek API", reading: .balance, showsInWidget: false),
-        // 2026-11-25: the official read-only /v1/credits balance is app-only;
-        // Refuseless does not change the widget's quota rows.
+        // The official read-only /v1/credits balance.
         Slot(provider: "refuseless", name: "Refuseless", reading: .balance, showsInWidget: false),
     ]
 
-    /// The two subscription meters' names (2026-11-28): Claude's plan and the
-    /// pinned Google AI Ultra account, as the owner names them.
+    /// The subscription meters' names (owner, 2026-11-29): no account name
+    /// and no 「Gemini」 anywhere on the screen or the widget.
     static let claudeName = "Claude Ultra"
-    static let geminiName = "Gemini (laalabx)"
+    static let aiUltraName = "AI Ultra"
+    static let aiUltraOthersName = "AI Ultra (Others)"
     /// What a reading with no usable value says, on the cards and the
     /// widget: never a 0% (2026-11-28).
     static let notFetched = "未取得"
 
     static var widgetSlots: [Slot] { slots.filter(\.showsInWidget) }
-    static var cardSlots: [Slot] { slots.filter(\.isCard) }
-    static var otherSlots: [Slot] { slots.filter { !$0.isCard } }
+    static var cardSlots: [Slot] { slots }
 
-    // MARK: The widget's five readings
+    /// The Google group's accounts in display order with their names: the
+    /// Ultra account, then the pool accounts sub2・sub3・sub4 as Pro1・Pro2・Pro3.
+    static let googleAccounts: [(id: String, name: String)] = [
+        ("provider.google-ai-pro-ultra.quota", aiUltraName),
+        ("provider.google-ai-pro-sub2.quota", "Pro1"),
+        ("provider.google-ai-pro-sub3.quota", "Pro2"),
+        ("provider.google-ai-pro-sub4.quota", "Pro3"),
+    ]
+
+        // MARK: The widget's five readings
 
     /// Which quota window a reading is.
     enum Period: String, CaseIterable {
@@ -86,23 +91,22 @@ enum LAAWidgetUsageBuilder {
     }
 
     static let googleGroup = "google-ai-pro"
+    static let benefitsGroup = "google-ai-ultra-others"
 
-    /// The widget's rows in the owner's order (2026-11-25): Claude 5h / 7d /
-    /// Mythos, Gemini 5h / 7d. Codex 7d left on 2026-11-28 (D-42); only
-    /// Claude and Gemini remain, each marked on its first row only.
+    /// The widget's rows in the owner's order (2026-11-25): Claude Ultra 5h /
+    /// 7d / Mythos, AI Ultra 5h / 7d, each provider named on its first row.
     static let widgetRows: [Row] = [
         Row(provider: "claude", name: claudeName, period: .fiveHour),
         Row(provider: "claude", name: claudeName, period: .weekly),
         Row(provider: "claude", name: claudeName, period: .fable),
-        Row(provider: googleGroup, name: geminiName, period: .fiveHour),
-        Row(provider: googleGroup, name: geminiName, period: .weekly),
+        Row(provider: googleGroup, name: aiUltraName, period: .fiveHour),
+        Row(provider: googleGroup, name: aiUltraName, period: .weekly),
     ]
 
-    /// Which rows give way first when larger text leaves no room for all:
-    /// the five-hour readings, then Gemini's week, then Mythos.
-    static let dropOrder: [String] = [
-        widgetRows[3].id, widgetRows[0].id, widgetRows[4].id, widgetRows[2].id, widgetRows[1].id,
-    ]
+    /// Which rows give way when the column has no room for all: the
+    /// five-hour readings, then Mythos. The two weekly rows never do, so
+    /// Claude Ultra and AI Ultra are both on every widget (owner, 2026-11-29).
+    static let dropOrder: [String] = [widgetRows[3].id, widgetRows[0].id, widgetRows[2].id]
 
     /// The snapshot keeps the weekly readings first, so a reader that knows
     /// one row per provider (the previous widget binary during an update)
@@ -156,10 +160,10 @@ enum LAAWidgetUsageBuilder {
     private static func meter(for row: Row, feed: [LAAUsageItem], receivedAt: Date) -> Reading {
         let item: LAAUsageItem
         if row.provider == googleGroup {
-            let accounts = feed.filter { $0.group == googleGroup && $0.kind == "quota" }
-            guard !accounts.isEmpty else { return .unanswered(reported: false) }
-            guard let active = activeAccount(accounts) else { return .unknown }
-            item = active
+            // The Ultra account, as the card's top rows: the widget and the
+            // screen read the same item.
+            guard let ultra = ultraAccount(feed) else { return .unanswered(reported: false) }
+            item = ultra
         } else {
             guard let found = feed.first(where: { $0.id.hasPrefix("provider.\(row.provider).") && $0.kind == "quota" }) else {
                 return .unanswered(reported: false)
@@ -186,7 +190,12 @@ enum LAAWidgetUsageBuilder {
                             resetsAt: LAAUsageItem.date(reset), receivedAt: receivedAt))
     }
 
-    /// Google AI Pro's account in use: the one row the feed marks active.
+    /// The AI Ultra account's own quota item (never a pool account).
+    static func ultraAccount(_ items: [LAAUsageItem]) -> LAAUsageItem? {
+        items.first { $0.id == googleAccounts[0].id && $0.kind == "quota" }
+    }
+
+    /// A group's account in use: the one row the feed marks active.
     /// None or several marked is ambiguous, so unknown; accounts are never
     /// averaged and the account's address never leaves the feed.
     static func activeAccount(_ accounts: [LAAUsageItem]) -> LAAUsageItem? {
@@ -295,7 +304,9 @@ extension LAAUsageMeterTrack {
                     }
                 }
             } else {
+                // laa-design:allow hard-colour WidgetKit keeps only opacity (accented) or brightness (vibrant); white is the signal, not a colour
                 track = Color.white.opacity(Self.tintedTrackOpacity)
+                // laa-design:allow hard-colour same as the track above
                 fill = Color.white
             }
         }
