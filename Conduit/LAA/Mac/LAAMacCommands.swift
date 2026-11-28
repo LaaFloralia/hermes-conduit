@@ -23,7 +23,12 @@ struct LAAMacCommands: Commands {
         LAAWorkPaneMenu()
         // Where a Mac app keeps them, so no menu is named after one section:
         // Search in Edit, Reload and closing the conversation in View.
-        CommandGroup(after: .textEditing) {
+        // On Mac Catalyst, `.textEditing` (both `after:` and `replacing:`) is
+        // ignored by SwiftUI's menu builder, which dropped Search (⌘F) while
+        // leaving UIKit's disabled Find submenu owning ⌘F. Anchoring after
+        // `.pasteboard` keeps Undo/Redo and Cut/Copy/Paste/Delete/Select All,
+        // drops the inert Find submenu, and puts Search (⌘F) in Edit.
+        CommandGroup(after: .pasteboard) {
             Button(LAACopy.macSearch) { section?.focusSearch() }
                 .keyboardShortcut("f", modifiers: .command)
                 .disabled(section?.canSearch != true)
