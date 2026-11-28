@@ -90,7 +90,7 @@ test('config: Mythos, Neon, and Opus High advise; implementation allows R3 seats
   assert.equal(pickAdvisor(config, { after: 'neon-high' }), 'opus-high');
   assert.equal(pickAdvisor(config, { after: 'opus-high' }), null);
   assert.equal(config.implementation.defaultProfile, 'opus-medium');
-  assert.deepEqual(config.implementation.allowedProfiles, ['neon-high', 'neon-orchestrator', 'opus-high', 'opus-medium', 'hydrogen-high', 'hydrogen-medium']);
+  assert.deepEqual(config.implementation.allowedProfiles, ['neon-xhigh', 'neon-high', 'neon-orchestrator', 'opus-high', 'opus-medium', 'hydrogen-high', 'hydrogen-medium']);
   assert.ok(!config.implementation.allowedProfiles.some((p) => /^(?:deepseek|dsh|pi-api|pi-gemini-api)/.test(p)));
   assert.equal(config.verifier.route, 'neon-high');
   assert.equal(config.verifier.fallbackRoute, 'opus-medium');

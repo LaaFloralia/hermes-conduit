@@ -9,8 +9,8 @@
   "advisorWhen": { "minSize": "M", "risk": ["money", "auth", "delete", "external_send", "architecture", "trade"] },
   "implementation": {
     "defaultProfile": "opus-medium",
-    "allowedProfiles": ["neon-high", "neon-orchestrator", "opus-high", "opus-medium", "hydrogen-high", "hydrogen-medium"],
-    "comment": "R1-R3 (owner 2026-11-29): hard/uncertain -> neon-high or neon-orchestrator; urgent/hard Claude-side -> opus-high; normal/visual -> opus-medium; light/procedural/docs/ledger/surveys -> hydrogen-medium (hydrogen-high for Japanese writing). DeepSeek, API-key Neon/Hydrogen (pi-gemini-api), GPT/Codex/Pi and Devin parent profiles are refused."
+    "allowedProfiles": ["neon-xhigh", "neon-high", "neon-orchestrator", "opus-high", "opus-medium", "hydrogen-high", "hydrogen-medium"],
+    "comment": "R1-R3 (owner 2026-11-29): hard/uncertain (e.g. Gazania) -> neon-xhigh; large -> neon-high or neon-orchestrator (never pin Neon to High); urgent/hard Claude-side -> opus-high; normal/visual -> opus-medium; light/procedural/docs/ledger/surveys -> hydrogen-medium (hydrogen-high for Japanese writing). DeepSeek, API-key Neon/Hydrogen (pi-gemini-api), GPT/Codex/Pi and Devin parent profiles are refused."
   },
   "session": { "mode": "bypass" },
   "staff": {
