@@ -117,5 +117,81 @@ final class LAAMacCatalystTests: XCTestCase {
         XCTAssertFalse(activities.reconcile(liveSessionIDs: ["s1"], profile: "p1", dashboardID: nil))
         XCTAssertEqual(LiveTurnActivities.sessionIDs(linkedTo: "s1", profile: "p1", dashboardID: nil), [])
     }
+
+    /// The Mac month grid fills wide detail panes without a prose-width cap,
+    /// grows cell heights proportionally, and falls back to compact counts on narrow panes.
+    func testTodayMonthGridMetricsScaleAcrossDesktopWidths() {
+        // 2560x1356 Mac window detail pane (~2003x1310 Mac pt -> ~2601x1700 UIKit pt).
+        let wide = LAATodayMonthLayout.metrics(for: CGSize(width: 2601, height: 1700))
+        XCTAssertEqual(wide.horizontalPadding, LAASpacing.x8)
+        XCTAssertEqual(wide.gridWidth, 2601 - LAASpacing.x8 * 2, accuracy: 0.5)
+        XCTAssertGreaterThan(wide.gridWidth, LAADesktopMetrics.readingWidth * 2)
+        XCTAssertGreaterThan(wide.cellHeight, 200)
+        XCTAssertEqual(wide.visibleEventSlots, LAATodayMonthLayout.maximumEventTitles)
+
+        // Default 1280x820 Mac window detail pane (~935x1000 UIKit pt).
+        let standard = LAATodayMonthLayout.metrics(for: CGSize(width: 935, height: 1000))
+        XCTAssertEqual(standard.horizontalPadding, LAASpacing.x5)
+        XCTAssertGreaterThanOrEqual(standard.columnWidth, LAATodayMonthLayout.minimumEventListCellWidth)
+        XCTAssertGreaterThan(standard.visibleEventSlots, 0)
+
+        // Minimum 900x600 Mac window detail pane (~588x720 UIKit pt).
+        let narrow = LAATodayMonthLayout.metrics(for: CGSize(width: 588, height: 720))
+        XCTAssertEqual(narrow.visibleEventSlots, 0)
+        XCTAssertGreaterThanOrEqual(narrow.cellHeight, LAATodayMonthLayout.minimumCellHeight)
+
+        // Zero size before layout settles produces safe non-negative metrics.
+        let zero = LAATodayMonthLayout.metrics(for: .zero)
+        XCTAssertEqual(zero.gridWidth, 0)
+        XCTAssertEqual(zero.cellHeight, LAATodayMonthLayout.minimumCellHeight)
+        XCTAssertEqual(zero.visibleEventSlots, 0)
+    }
+
+    func testTodayMonthDisplayedEventsNeverShowsOrphanOverflow() {
+        XCTAssertEqual(LAATodayMonthLayout.displayedEvents(total: 0, slots: 4).shown, 0)
+        XCTAssertEqual(LAATodayMonthLayout.displayedEvents(total: 0, slots: 4).overflow, 0)
+
+        let compact = LAATodayMonthLayout.displayedEvents(total: 3, slots: 0)
+        XCTAssertEqual(compact.shown, 0)
+        XCTAssertEqual(compact.overflow, 3)
+
+        let oneSlotOneEvent = LAATodayMonthLayout.displayedEvents(total: 1, slots: 1)
+        XCTAssertEqual(oneSlotOneEvent.shown, 1)
+        XCTAssertEqual(oneSlotOneEvent.overflow, 0)
+
+        let oneSlotTwoEvents = LAATodayMonthLayout.displayedEvents(total: 2, slots: 1)
+        XCTAssertEqual(oneSlotTwoEvents.shown, 0)
+        XCTAssertEqual(oneSlotTwoEvents.overflow, 2)
+
+        let exact = LAATodayMonthLayout.displayedEvents(total: 3, slots: 3)
+        XCTAssertEqual(exact.shown, 3)
+        XCTAssertEqual(exact.overflow, 0)
+
+        let overflow = LAATodayMonthLayout.displayedEvents(total: 6, slots: 4)
+        XCTAssertEqual(overflow.shown, 3)
+        XCTAssertEqual(overflow.overflow, 3)
+    }
+
+    func testTodayMonthEventsByDayBucketsMultiDayAndSingleDayEvents() throws {
+        var cal = Calendar(identifier: .gregorian)
+        cal.timeZone = TimeZone(secondsFromGMT: 9 * 3600)!
+        let day1 = try XCTUnwrap(cal.date(from: DateComponents(year: 2026, month: 11, day: 28)))
+        let day2 = try XCTUnwrap(cal.date(byAdding: .day, value: 1, to: day1))
+        let day3 = try XCTUnwrap(cal.date(byAdding: .day, value: 2, to: day1))
+        let single = LAACalendarEvent(
+            id: "e1", title: "Review",
+            start: day1.addingTimeInterval(10 * 3600),
+            end: day1.addingTimeInterval(11 * 3600),
+            allDay: false, location: nil
+        )
+        let multi = LAACalendarEvent(
+            id: "e2", title: "Offsite",
+            start: day1, end: day3, allDay: true, location: nil
+        )
+        let buckets = LAATodayMonthLayout.eventsByDay([single, multi], days: [day1, day2, day3], calendar: cal)
+        XCTAssertEqual(buckets[day1]?.map(\.id), ["e1", "e2"])
+        XCTAssertEqual(buckets[day2]?.map(\.id), ["e2"])
+        XCTAssertNil(buckets[day3])
+    }
 }
 #endif
