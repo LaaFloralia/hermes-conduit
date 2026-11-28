@@ -327,6 +327,33 @@ final class LAAStudioTests: XCTestCase {
         XCTAssertTrue(LAAStudioPresentation.hasDeliverables(project(assets: [asset])))
     }
 
+    func testMacPollKeyPausesInBackgroundAndChangesOnActivation() {
+        let active = LAAStudioPollKey(revision: 3, active: true)
+        let inactive = LAAStudioPollKey(revision: 3, active: false)
+        let nextRevision = LAAStudioPollKey(revision: 4, active: true)
+        XCTAssertTrue(active.shouldPoll)
+        XCTAssertFalse(inactive.shouldPoll)
+        XCTAssertNotEqual(active, inactive)
+        XCTAssertNotEqual(active, nextRevision)
+    }
+
+    func testMacCommandsEnableReloadOnlyWhenAvailableAndIdle() {
+        var reloaded = 0
+        let ready = LAAStudioHomeView.macCommands(available: true, loading: false) { reloaded += 1 }
+        XCTAssertEqual(ready.newTitle, LAACopy.Studio.newRequest)
+        XCTAssertFalse(ready.canCreate)
+        XCTAssertFalse(ready.canSearch)
+        XCTAssertTrue(ready.canReload)
+        ready.reload()
+        XCTAssertEqual(reloaded, 1)
+
+        let busy = LAAStudioHomeView.macCommands(available: true, loading: true) {}
+        XCTAssertFalse(busy.canReload)
+
+        let offline = LAAStudioHomeView.macCommands(available: false, loading: false) {}
+        XCTAssertFalse(offline.canReload)
+    }
+
     private func project(driveURL: String? = nil, deliveredRevision: Int? = nil,
                          pages: [LAAStudioPage] = [], assets: [LAAStudioAsset]? = nil) -> LAAStudioProject {
         .init(id: "work-1", title: "Work title", revision: 1, pages: pages, assets: assets,
