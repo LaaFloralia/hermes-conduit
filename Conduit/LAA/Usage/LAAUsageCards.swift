@@ -227,8 +227,15 @@ enum LAAUsageValueText {
 }
 
 /// Bytes for the benefit storage row, as Storage counts them.
+/// Storage sold in decimal units (Google One's "30 TB"), so it reads as sold,
+/// never as 27.28 TiB.
 enum LAACapacityBytes {
-    static func text(_ value: Double) -> String { LAACapacity.bytes(value, locale: LAADateText.locale) }
+    static func text(_ value: Double) -> String {
+        let formatter = ByteCountFormatter()
+        formatter.countStyle = .decimal
+        formatter.allowedUnits = [.useMB, .useGB, .useTB]
+        return formatter.string(fromByteCount: Int64(value.rounded()))
+    }
 }
 
 /// An Orca-style provider card (`component.card.provider`, class

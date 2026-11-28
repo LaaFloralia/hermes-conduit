@@ -272,6 +272,8 @@ final class LAAUsageV2ModelTests: XCTestCase {
         XCTAssertEqual(try XCTUnwrap(rows[0].fraction), 17358.03 / 17393, accuracy: 0.0001)
         XCTAssertEqual(rows[0].note, "Expires 10/14 · 1h Ago")
         XCTAssertEqual(rows[2].amount, "¥3,000 / ¥15,000")
+        XCTAssertEqual(LAACapacityBytes.text(30e12), "30 TB", "Google One sells decimal terabytes")
+        XCTAssertEqual(LAACapacityBytes.text(0.52e9), "520 MB")
         XCTAssertEqual(try XCTUnwrap(rows[2].fraction), 0.8, accuracy: 0.0001)
         for unknown in [rows[1], rows[3], rows[6]] {
             XCTAssertNil(unknown.amount); XCTAssertNil(unknown.fraction); XCTAssertFalse(unknown.isKnown)
