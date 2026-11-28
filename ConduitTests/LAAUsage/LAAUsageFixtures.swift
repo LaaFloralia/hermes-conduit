@@ -61,9 +61,9 @@ enum LAAUsageFixtures {
               available: available, group: "muse", groupName: "Muse", active: active, reason: reason)
     }
 
-    /// Codex 7d 66, Claude 5h 80 / 7d 49 / Fable `fable`, Google Sub2 (in
-    /// use) 83 / 75, Sub3 20 / 30, Sub4 not signed in; Muse1 (in use) 94,
-    /// Muse2 unread, Muse3 signed out; OpenCode and a balance.
+    /// Codex 7d 66, Claude 5h 80 / 7d 49 / Fable `fable`, Google Ultra
+    /// 91 / 88, Sub2 (in use) 83 / 75, Sub3 20 / 30, Sub4 not signed in;
+    /// Muse1 (in use) 94, Muse2 unread, Muse3 signed out; OpenCode and a balance.
     static func rows(fable fableValue: Any? = fable(32.0), googleActive: [String: Bool] = ["sub2": true, "sub3": false, "sub4": false]) -> [[String: Any]] {
         [
             quota("codex", label: "Codex", windows: [window("Weekly", 66, minutes: 10_080, reset: 3 * 86_400)]),
@@ -71,6 +71,7 @@ enum LAAUsageFixtures {
             quota("claude", label: "Claude", windows: [window("Session", 80, minutes: 300, reset: 7200),
                                                        window("Weekly", 49, minutes: 10_080, reset: 4 * 86_400)],
                   fable: fableValue),
+            google("ultra", active: googleActive["ultra"] ?? false, fiveHour: 91, weekly: 88),
             google("sub2", active: googleActive["sub2"] ?? false, fiveHour: 83, weekly: 75),
             google("sub3", active: googleActive["sub3"] ?? false, fiveHour: 20, weekly: 30),
             google("sub4", active: googleActive["sub4"] ?? false, fiveHour: nil, weekly: nil, available: false),

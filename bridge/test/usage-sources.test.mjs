@@ -91,7 +91,9 @@ test('an invalid or excessive quota window cannot hide a potentially binding lim
 
 test('a live zero balance is real; retired providers are ignored', () => {
   const items = projection([
+    { id: 'refuseless', source: 'live', available: true, updatedAt: '2026-10-29T04:58:00Z', currency: 'USD', amount: 0 },
     { id: 'deepseek', source: 'live', available: true, updatedAt: '2026-10-29T04:58:00Z', currency: 'USD', amount: 0 },
+    { id: 'liquid', kind: 'usage', source: 'local', available: true, updatedAt: '2026-10-29T04:58:00Z' },
     { id: 'fal', source: 'live', available: true, updatedAt: '2026-10-29T04:58:00Z', amount: 42 },
     { id: 'venice', source: 'live', available: true, updatedAt: '2026-10-29T04:58:00Z', currency: 'USD', amount: 43, components: [{kind: 'DIEM', amount: 2}] },
     { id: 'jev', source: 'live', available: true, updatedAt: '2026-10-29T04:58:00Z', currency: 'USD', amount: 45 },
@@ -99,23 +101,23 @@ test('a live zero balance is real; retired providers are ignored', () => {
     { id: 'google-flow', source: 'live', available: true, updatedAt: '2026-10-29T04:58:00Z', remaining: 47 },
     { id: 'gemini', source: 'verified', available: true, updatedAt: '2026-10-29T04:58:00Z', amount: 44 },
   ]);
-  assert.equal(byId(items, 'provider.deepseek.balance').value, 0);
-  assert.equal(byId(items, 'provider.deepseek.balance').availability, 'available');
-  assert.equal(byId(items, 'provider.venice.balance').value, 43);
-  assert.equal(byId(items, 'provider.venice.balance').detail.components[0].amount, 2);
-  for (const id of ['gemini', 'fal', 'jev', 'google-cloud', 'google-flow']) {
+  assert.equal(byId(items, 'provider.refuseless.balance').value, 0);
+  assert.equal(byId(items, 'provider.refuseless.balance').availability, 'available');
+  // DeepSeek API, Venice and Liquid AI left Usage on 2026-11-29.
+  for (const id of ['gemini', 'fal', 'jev', 'google-cloud', 'google-flow', 'deepseek', 'venice', 'liquid']) {
     assert.equal(items.some(item => item.id.startsWith(`provider.${id}.`)), false);
   }
 });
 
 test('expired and manually verified balances do not return numeric details', () => {
-  const items = projection([
-    { id: 'deepseek', source: 'live', available: true, updatedAt: '2026-10-29T04:58:00Z', currency: 'USD', amount: 5,
+  const expired = byId(projection([
+    { id: 'refuseless', source: 'live', available: true, updatedAt: '2026-10-29T04:58:00Z', currency: 'USD', amount: 5,
       components: [{ kind: 'monthly', amount: 5, expiresOnUtc: '2026-10-26' }] },
+  ]), 'provider.refuseless.balance');
+  const items = projection([
     { id: 'refuseless', source: 'verified', available: true, updatedAt: '2026-10-29T04:58:00Z', currency: 'USD', amount: 8 },
   ]);
-  for (const id of ['provider.deepseek.balance', 'provider.refuseless.balance']) {
-    const item = byId(items, id);
+  for (const item of [expired, byId(items, 'provider.refuseless.balance')]) {
     assert.equal(item.value, null);
     assert.equal(item.detail, undefined);
   }
@@ -135,39 +137,15 @@ test('verified and ten-minute-old live readings are unavailable', () => {
   }
 });
 
-test('unit credits and recorded usage keep their own units and details', () => {
+test('unit credits keep their own units and details', () => {
   const items = projection([
     { id: 'magnific', kind: 'unitCredits', source: 'verified', available: true, updatedAt: '2026-10-18T13:55:00Z', remaining: 0, renewsAt: null, monthlyGrantedAmount: 1000 },
-    {
-      id: 'liquid',
-      kind: 'usage',
-      source: 'local',
-      available: true,
-      updatedAt: '2026-10-29T04:59:00Z',
-      recordedUsage: {
-        scope: 'recorded-calls',
-        model: 'd1.1 / d1-ultra',
-        startedAt: '2026-10-15T22:58:23Z',
-        lastRecordedAt: '2026-10-29T04:59:00Z',
-        requestCount: 6473,
-        inputTokens: 32007029,
-        outputTokens: 0,
-        costUsd: 1.31,
-      },
-    },
   ]);
   const credits = byId(items, 'provider.magnific.credits');
   assert.equal(credits.value, null);
   assert.equal(credits.unit, 'credits');
   assert.equal(credits.nullReason, 'not_auto');
   assert.equal(credits.detail, undefined);
-  const liquid = byId(items, 'provider.liquid.usage');
-  assert.equal(liquid.value, 32007029);
-  assert.equal(liquid.unit, 'tokens');
-  assert.equal(liquid.detail.periodDays, 14);
-  assert.equal(liquid.detail.recordedCostUsd, 1.31);
-  assert.equal(liquid.detail.recordedRequestCount, 6473);
-  assert.deepEqual(liquid.detail.models, [{ model: 'd1.1 / d1-ultra', inputTokens: 32007029, outputTokens: 0 }]);
 });
 
 test('projection respects provider deadlines and separately ages quota extras', () => {
@@ -217,12 +195,12 @@ test('text from the feed is sanitised and never carries a credential or a path',
 test('an unknown provider id is ignored and a duplicate is rejected', () => {
   const items = projection([
     { id: 'clef', kind: 'status', available: true, updatedAt: '2026-10-29T04:58:00Z', value: '予備' },
-    { id: 'deepseek', kind: 'balance', source: 'verified', available: true, updatedAt: '2026-10-29T04:00:00Z', currency: 'USD', amount: 0 },
+    { id: 'refuseless', kind: 'balance', source: 'verified', available: true, updatedAt: '2026-10-29T04:00:00Z', currency: 'USD', amount: 0 },
   ]);
   assert.equal(items.some((item) => item.id.includes('clef')), false);
   assert.throws(() => projection([
-    { id: 'deepseek', kind: 'balance', available: true, updatedAt: '2026-10-29T04:00:00Z', amount: 0 },
-    { id: 'deepseek', kind: 'balance', available: true, updatedAt: '2026-10-29T04:00:00Z', amount: 0 },
+    { id: 'refuseless', kind: 'balance', available: true, updatedAt: '2026-10-29T04:00:00Z', amount: 0 },
+    { id: 'refuseless', kind: 'balance', available: true, updatedAt: '2026-10-29T04:00:00Z', amount: 0 },
   ]), UsageFeedError);
 });
 
@@ -502,7 +480,7 @@ test('a balance carries what it counts down from when the proxy names it, and no
   const items = usageItemsFromFeed({ version: 1, fetchedAt: '2026-10-29T05:00:00Z', stale: false, providers: [
     { id: 'claude-api', kind: 'cost', available: false, source: 'live', reason: 'fetch_failed',
       balance: { amount: 12.5, confirmedAt: '2026-10-20T14:24:00Z', grantedAmount: 50 } },
-    { id: 'venice', kind: 'balance', available: true, source: 'live',
+    { id: 'refuseless', kind: 'balance', available: true, source: 'live',
       updatedAt: '2026-10-29T04:58:00Z', amount: 8.5, currency: 'USD', grantedAmount: 10.27 },
   ] }, { now: Date.parse('2026-10-29T05:00:00Z') });
   assert.equal(byId(items, 'provider.claude-api.balance').detail.grantedAmount, 50);
@@ -511,7 +489,7 @@ test('a balance carries what it counts down from when the proxy names it, and no
       balance: { amount: 0, confirmedAt: '2026-10-20T14:24:00Z', grantedAmount: 0 } },
   ] }, { now: Date.parse('2026-10-29T05:00:00Z') });
   assert.equal('grantedAmount' in byId(zero, 'provider.claude-api.balance').detail, false);
-  assert.equal(byId(items, 'provider.venice.balance').detail.grantedAmount, 10.27);
+  assert.equal(byId(items, 'provider.refuseless.balance').detail.grantedAmount, 10.27);
 });
 
 test('a confirmed balance carries the day its credit lapses, and is expired past it', () => {
@@ -532,27 +510,30 @@ test('a confirmed balance carries the day its credit lapses, and is expired past
   assert.equal(byId(after, 'provider.claude-api.balance').expired, true);
 });
 
-test('Venice USD and Magnific credits keep their units and priority, without Antigravity or nanoGPT', () => {
+test('Refuseless USD and Magnific credits keep their units and priority, without Antigravity, nanoGPT or Venice', () => {
   const items = projection([
     { id: 'nanogpt', available: true, source: 'live', updatedAt: '2026-10-29T04:58:00Z',
       windows: [{ label: 'Weekly', remaining: 80, windowMinutes: 10080 }] },
     { id: 'magnific', kind: 'unitCredits', available: true, source: 'live',
       updatedAt: '2026-10-29T04:58:00Z', remaining: 2100, unit: 'AI credits' },
-    { id: 'venice', kind: 'balance', available: true, source: 'live',
+    { id: 'refuseless', kind: 'balance', available: true, source: 'live',
       updatedAt: '2026-10-29T04:58:00Z', amount: 14.5, currency: 'USD',
-      components: [{ kind: 'DIEM', amount: 2 }] },
+      components: [{ kind: 'balance', amount: 2 }] },
+    { id: 'venice', kind: 'balance', available: true, source: 'live',
+      updatedAt: '2026-10-29T04:58:00Z', amount: 1, currency: 'USD' },
     { id: 'antigravity', available: true, updatedAt: '2026-10-29T04:58:00Z',
       windows: [{ label: 'Weekly', remaining: 90 }] },
   ]);
   assert.deepEqual([...new Set(items.map(item => item.id.split('.')[1]))].slice(0, 10),
     ['opencode-go', 'claude', 'google-ai-pro-ultra',
-      'muse-Muse1', 'muse-Muse2', 'muse-Muse3', 'magnific', 'claude-api', 'liquid', 'venice']);
+      'muse-Muse1', 'muse-Muse2', 'muse-Muse3', 'magnific', 'claude-api', 'grok-bot', 'refuseless']);
+  assert.equal(items.some(item => item.id.startsWith('provider.venice.')), false);
   assert.equal(items.some(item => item.id.startsWith('provider.antigravity.')), false);
   assert.equal(items.some(item => item.id.startsWith('provider.nanogpt.')), false);
-  const venice = byId(items, 'provider.venice.balance');
-  assert.equal(venice.unit, 'usd');
-  assert.equal(venice.value, 14.5);
-  assert.equal(venice.detail.components[0].amount, 2);
+  const refuseless = byId(items, 'provider.refuseless.balance');
+  assert.equal(refuseless.unit, 'usd');
+  assert.equal(refuseless.value, 14.5);
+  assert.equal(refuseless.detail.components[0].amount, 2);
   const magnific = byId(items, 'provider.magnific.credits');
   assert.equal(magnific.unit, 'credits');
   assert.equal(magnific.value, 2100);
@@ -663,4 +644,38 @@ test('A Muse reading taken around a job keeps its number for 24 hours while usag
   const quota = { id: 'opencode-go', available: true, updatedAt: observed, freshUntil: '2026-11-26T18:07:38Z',
     windows: [{ label: 'Weekly', remaining: 50, resetsAt: null, windowMinutes: 10080 }] };
   assert.equal(byId(usageItemsFromFeed(feed(quota), { now, receivedAt: now }), 'provider.opencode-go.quota').value, null);
+});
+
+test('AI Ultra (Others) maps code-owned benefit meters, with fetch time, and never a zero for an unknown', () => {
+  const now = Date.parse('2026-11-29T00:00:00Z');
+  const feed = (meters) => ({ version: 1, fetchedAt: '2026-11-28T23:59:00Z', stale: false, providers: [
+    { id: 'google-ai-ultra-others', kind: 'benefits', source: 'benefits', updatedAt: '2026-11-28T21:00:00Z', meters },
+  ] });
+  const items = usageItemsFromFeed(feed([
+    { key: 'api-credit', amount: 17358.03, unit: 'jpy', grantedAmount: 17393, expiresOn: '2027-10-14', fetchedAt: '2026-11-28T21:00:00Z', status: 'ok' },
+    { key: 'month-spend', amount: 3000, unit: 'jpy', grantedAmount: 15000, fetchedAt: '2026-11-28T21:00:00Z', status: 'ok' },
+    { key: 'storage', amount: 5e11, unit: 'bytes', totalBytes: 3e13, fetchedAt: '2026-11-28T21:00:00Z', status: 'ok' },
+    { key: 'flow', unit: 'credits', status: 'auth_required', fetchedAt: '2026-11-28T21:00:00Z' },
+    { key: 'colab', amount: 2000, unit: 'CU', fetchedAt: '2026-11-18T21:00:00Z', status: 'ok' },
+    { key: 'prepaid', amount: 800, unit: 'usd', fetchedAt: '2026-11-28T21:00:00Z', status: 'ok' },
+    { key: 'unknown', amount: 1, unit: 'usd', fetchedAt: '2026-11-28T21:00:00Z', status: 'ok' },
+  ]), { now });
+  const benefits = items.filter((item) => item.group === 'google-ai-ultra-others');
+  assert.deepEqual(benefits.map((item) => item.id.split('.')[2]),
+    ['api-credit', 'prepaid', 'month-spend', 'flow', 'flow-music', 'colab', 'storage']);
+  for (const item of benefits) assert.equal(item.groupName, 'AI Ultra (Others)');
+  const credit = byId(items, 'provider.google-ai-ultra-others.api-credit');
+  assert.equal(credit.value, 17358.03);
+  assert.equal(credit.unit, 'jpy', 'the Developer Program credit is granted in yen');
+  assert.equal(credit.observedAt, '2026-11-28T21:00:00Z');
+  assert.deepEqual(credit.detail, { sourceKind: 'daily', grantedAmount: 17393, expiresOnUtc: '2027-10-14' });
+  assert.equal(byId(items, 'provider.google-ai-ultra-others.month-spend').detail.grantedAmount, 15000);
+  assert.equal(byId(items, 'provider.google-ai-ultra-others.storage').detail.totalBytes, 3e13);
+  assert.equal(byId(items, 'provider.google-ai-ultra-others.flow').nullReason, 'auth_required');
+  assert.equal(byId(items, 'provider.google-ai-ultra-others.flow').value, null);
+  assert.equal(byId(items, 'provider.google-ai-ultra-others.flow-music').nullReason, 'fetch_failed');
+  assert.equal(byId(items, 'provider.google-ai-ultra-others.colab').nullReason, 'freshness_unknown', 'older than eight days');
+  assert.equal(byId(items, 'provider.google-ai-ultra-others.prepaid').nullReason, 'fetch_failed', 'a unit other than its own');
+  const none = usageItemsFromFeed({ version: 1, fetchedAt: '2026-11-28T23:59:00Z', providers: [] }, { now });
+  assert.equal(none.filter((item) => item.group === 'google-ai-ultra-others' && item.value === null).length, 7);
 });

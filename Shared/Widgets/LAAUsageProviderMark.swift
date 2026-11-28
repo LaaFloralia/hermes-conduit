@@ -13,18 +13,24 @@ struct LAAUsageProviderMark: View {
     static func asset(for provider: String) -> String? {
         switch provider {
         case "claude", "claude-api": "LAAClaudeMark"
-        case LAAWidgetUsageBuilder.googleGroup: "LAAAntigravityMark"
+        case LAAWidgetUsageBuilder.googleGroup, LAAWidgetUsageBuilder.benefitsGroup: "LAAAntigravityMark"
         case "deepseek": "LAADeepSeekMark"
         default: nil
         }
     }
 
-    private var neutralSymbol: String? {
+    private var neutralSymbol: String? { Self.symbol(for: provider) }
+
+    static func symbol(for provider: String) -> String? {
         switch provider {
         case "muse": "waveform"
         default: nil
         }
     }
+
+    /// Whether the provider has a mark at all; a card without one starts
+    /// with its name.
+    static func exists(for provider: String) -> Bool { asset(for: provider) != nil || symbol(for: provider) != nil }
 
     var body: some View {
         Group {

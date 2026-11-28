@@ -256,6 +256,63 @@ final class LAAUsageWidgetSnapshotTests: XCTestCase {
         }
     }
 
+    // MARK: The owner's feed of 2026-11-29 (Claude Ultra and AI Ultra)
+
+    /// /v1/usage items shaped from the live feed of 2026-11-29 06:37 JST,
+    /// when the owner's widget showed Claude Ultra 7d, Mythos and 「+3」.
+    static let ownerNow = LAAUsageItem.date("2026-11-28T21:38:00Z")!
+    static let ownerItemsJSON = """
+    [
+    {"id":"provider.claude.quota","kind":"quota","label":"Claude","value":10,"unit":"percent","source":"codexbar-usage-proxy","observedAt":"2026-11-28T21:37:19Z","availability":"available","stale":false,"estimated":false,"expired":false,"detail":{"windows":[{"label":"Session","remainingPercent":10,"resetsAt":null,"windowMinutes":300},{"label":"Weekly","remainingPercent":10,"resetsAt":"2026-12-02T09:00:00Z","windowMinutes":10080}],"fableWeekly":{"id":"claude-weekly-scoped-fable","label":"Fable","windowMinutes":10080,"remainingPercent":0,"resetsAt":"2026-12-02T09:00:00Z"},"freshUntil":"2026-11-28T21:47:19Z"}},
+    {"id":"provider.google-ai-pro-sub2.quota","kind":"quota","label":"Google Sub2","value":0,"unit":"percent","source":"codexbar-usage-proxy","observedAt":"2026-11-28T21:34:02Z","availability":"available","stale":false,"estimated":false,"expired":false,"group":"google-ai-pro","groupName":"Google AI","active":false,"detail":{"windows":[{"label":"5時間","remainingPercent":100,"resetsAt":null,"windowMinutes":300},{"label":"週間","remainingPercent":0,"resetsAt":"2026-12-03T11:22:12Z","windowMinutes":10080}],"freshUntil":"2026-11-28T21:44:02Z"}},
+    {"id":"provider.google-ai-pro-ultra.quota","kind":"quota","label":"Google AI Ultra","value":98.3,"unit":"percent","source":"codexbar-usage-proxy","observedAt":"2026-11-28T21:34:02Z","availability":"available","stale":false,"estimated":false,"expired":false,"group":"google-ai-pro","groupName":"Google AI","active":true,"detail":{"windows":[{"label":"5時間","remainingPercent":99.3,"resetsAt":"2026-11-29T02:26:52Z","windowMinutes":300},{"label":"週間","remainingPercent":98.3,"resetsAt":"2026-12-05T11:23:43Z","windowMinutes":10080}],"freshUntil":"2026-11-28T21:44:02Z"}}
+    ]
+    """
+
+    static func ownerEntry() throws -> LAAEmployeeWidgetEntry {
+        let items = try JSONDecoder().decode([LAAUsageItem].self, from: Data(ownerItemsJSON.utf8))
+        let usage = LAAWidgetUsageBuilder.make(items: items, receivedAt: ownerNow)
+        return LAAEmployeeWidgetEntry.make(employee: .cio,
+            snapshot: WidgetSnapshot(appLanguage: "ja", currentWorkspaceID: nil, workspaces: []).withUsage(usage),
+            date: ownerNow)
+    }
+
+    /// Claude Ultra and AI Ultra are both on the medium widget at every
+    /// text size up to its cap, on the Pro Max and the smallest iPhone, and
+    /// AI Ultra reads the Ultra account (the card's top rows), not a pool
+    /// account. With `LAA_WIDGET_SHOT_DIR` the renders are written there.
+    func testOwnerFeedShowsClaudeUltraAndAIUltraAtEveryTextSize() throws {
+        let entry = try Self.ownerEntry()
+        XCTAssertEqual(entry.usage?.meters.map(\.label),
+                       ["Claude Ultra 5h", "Claude Ultra 7d", "Claude Ultra Mythos", "AI Ultra 5h", "AI Ultra 7d"])
+        XCTAssertEqual(entry.usage?.meters.map(\.remainingPercent), [10, 10, 0, 99.3, 98.3])
+        // The owner's widget measured 377 × 175 pt on 2026-11-29's screenshot.
+        for (size, tag) in [(CGSize(width: 377, height: 175), "377x175"), (Self.proMaxMedium, "364x170"), (Self.compactMedium, "329x155")] {
+            for type in [DynamicTypeSize.large, .xLarge, .xxLarge, .accessibility3] {
+                for style in [UIUserInterfaceStyle.light, .dark] {
+                    let name = "owner-medium-\(tag)-\(type)-\(style == .dark ? "dark" : "light")"
+                    let rows = try XCTUnwrap(try render(entry, size: size, style: style, dynamicTypeSize: type, name: name).rows, name)
+                    XCTAssertGreaterThanOrEqual(rows, 2, name)
+                    if type == .large { XCTAssertEqual(rows, 5, name) }
+                }
+            }
+        }
+        try render(entry, size: Self.proMaxMedium, style: .dark, mode: .accented, name: "owner-medium-364x170-tinted")
+        for (label, family, size) in Self.peekSizes where family != .systemMedium {
+            try peek(employee: .cio, family: family, size: size, style: .dark, now: Self.ownerNow, name: "owner-\(label)")
+        }
+    }
+
+    /// Whatever layout wins, the two weekly rows are in it.
+    func testWeeklyRowsNeverGiveWay() {
+        let weekly = LAAWidgetUsageBuilder.widgetRows.filter { $0.period == .weekly }.map(\.id)
+        XCTAssertEqual(weekly, ["provider.claude.quota.weekly", "provider.google-ai-pro.quota.weekly"])
+        for candidate in LAAWidgetUsageColumn.candidates {
+            XCTAssertTrue(weekly.allSatisfy { id in candidate.rows.contains { $0.id == id } })
+        }
+        XCTAssertEqual(LAAWidgetUsageColumn.candidates.last?.form, .tight)
+    }
+
     // MARK: Direction B 「のぞくモネ」 at true size (proposals/B)
 
     static let peekSizes: [(String, WidgetFamily, CGSize)] = [
