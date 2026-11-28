@@ -90,7 +90,7 @@ test('config: Mythos, Neon, and Opus High advise; implementation allows R3 seats
   assert.equal(pickAdvisor(config, { after: 'neon-high' }), 'opus-high');
   assert.equal(pickAdvisor(config, { after: 'opus-high' }), null);
   assert.equal(config.implementation.defaultProfile, 'opus-medium');
-  assert.deepEqual(config.implementation.allowedProfiles, ['neon-xhigh', 'neon-high', 'neon-orchestrator', 'opus-high', 'opus-medium', 'hydrogen-high', 'hydrogen-medium']);
+  assert.deepEqual(config.implementation.allowedProfiles, ['neon-xhigh', 'neon-high', 'neon-medium', 'neon-orchestrator', 'opus-high', 'opus-medium', 'hydrogen-high', 'hydrogen-medium']);
   assert.ok(!config.implementation.allowedProfiles.some((p) => /^(?:deepseek|dsh|pi-api|pi-gemini-api)/.test(p)));
   assert.equal(config.verifier.route, 'neon-high');
   assert.equal(config.verifier.fallbackRoute, 'opus-medium');
@@ -189,7 +189,7 @@ test('prompts: the confidential member gets the title only; briefs carry the han
   const big = { ...flow, request: { ...flow.request, details: 'あ'.repeat(2700), ownerText: 'い'.repeat(2700) } };
   const advisor = advisorTask({ flow: big, config });
   assert.ok(Buffer.byteLength(advisor.prompt) <= 16_384);
-  assert.ok(advisor.prompt.includes('laa.design.v1') && advisor.prompt.includes('neon-high, neon-orchestrator, opus-high, opus-medium, hydrogen-high, hydrogen-medium'));
+  assert.ok(advisor.prompt.includes('laa.design.v1') && advisor.prompt.includes('neon-xhigh, neon-high, neon-medium, neon-orchestrator, opus-high, opus-medium, hydrogen-high, hydrogen-medium'));
   assert.ok(!/swe-|sol-|astra|gpt|deepseek-flash/i.test(advisor.prompt));
   const brief = packageTask({ pkg: { id: 'wp1', title: 'Bridge｜件数', prompt: 'do it', repo: '/Users/laa/dev/hermes-conduit', owns: ['bridge/src/x.mjs'], after: [], purpose: 'p', completion: 'c', scope: 's', verification: 'node --test' },
     design: { summary: '要約' }, requirement: { title: '件数を出す', acceptance: [{ id: 'a1', text: '件数が出る', check: '一覧を開く' }] }, decisions: [{ title: '色', answer: '青' }] });
