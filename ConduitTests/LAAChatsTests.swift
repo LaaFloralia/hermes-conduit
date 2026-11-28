@@ -109,5 +109,55 @@ final class LAAChatsTests: XCTestCase {
         XCTAssertEqual(LAAChatsPreview.latest(rows)?.id, "a")
         XCTAssertEqual(LAAChatsPreview.choose(live: nil, cached: nil, roster: "明日の予定です")?.text, "明日の予定です")
     }
+
+    func testMacSelectionMatchesMonetVariantsEmployeesAndRoomsButNeverProjects() {
+        let monetID = LAAChatsRowID.person("laa-monet")
+        let variantID = LAAChatsRowID.person("laa-monet-uncensored")
+        let employeeID = LAAChatsRowID.person("laa-cfo")
+        let roomID = LAAChatsRowID.room("room-1")
+        let projectUUID = UUID(uuidString: "11111111-2222-3333-4444-555555555555")!
+        let projectID = LAAChatsRowID.project(projectUUID)
+
+        let monetSelected = LAAChatsListSelection(profile: "laa-monet", roomID: nil)
+        XCTAssertTrue(monetSelected.matches(rowID: monetID))
+        XCTAssertFalse(monetSelected.matches(rowID: variantID))
+        XCTAssertFalse(monetSelected.matches(rowID: employeeID))
+        XCTAssertFalse(monetSelected.matches(rowID: roomID))
+        XCTAssertFalse(monetSelected.matches(rowID: projectID))
+
+        let variantSelected = LAAChatsListSelection(profile: "laa-monet-uncensored", roomID: nil)
+        XCTAssertTrue(variantSelected.matches(rowID: variantID))
+        XCTAssertFalse(variantSelected.matches(rowID: monetID))
+
+        let roomSelected = LAAChatsListSelection(profile: "laa-monet", roomID: "room-1")
+        XCTAssertTrue(roomSelected.matches(rowID: roomID))
+        XCTAssertFalse(roomSelected.matches(rowID: monetID))
+        XCTAssertFalse(roomSelected.matches(rowID: projectID))
+
+        // Regression: slicing "project.<uuid>" by "room.".count produced "ect.<uuid>".
+        let slicedProjectSuffix = String(projectID.dropFirst("room.".count))
+        let collidingRoomSelection = LAAChatsListSelection(profile: nil, roomID: slicedProjectSuffix)
+        XCTAssertFalse(collidingRoomSelection.matches(rowID: projectID))
+    }
+
+    func testMacKeyboardNavigationStepsFromSelectedRowWhenUnfocused() {
+        let rows = [
+            LAAChatsRowID.person("laa-monet"),
+            LAAChatsRowID.person("laa-monet-uncensored"),
+            LAAChatsRowID.person("laa-cfo"),
+            LAAChatsRowID.room("room-1")
+        ]
+        // Clicking Monet selects it without always setting FocusState: Down advances past Monet.
+        XCTAssertEqual(LAAChatsListNavigation.nextFocus(current: nil, selected: rows[0], in: rows, delta: 1), rows[1])
+        XCTAssertEqual(LAAChatsListNavigation.nextFocus(current: nil, selected: rows[0], in: rows, delta: -1), rows[0])
+        // Explicit keyboard focus takes precedence over selection and clamps at both ends.
+        XCTAssertEqual(LAAChatsListNavigation.nextFocus(current: rows[2], selected: rows[0], in: rows, delta: 1), rows[3])
+        XCTAssertEqual(LAAChatsListNavigation.nextFocus(current: rows[3], selected: rows[0], in: rows, delta: 1), rows[3])
+        XCTAssertEqual(LAAChatsListNavigation.nextFocus(current: rows[2], selected: rows[0], in: rows, delta: -1), rows[1])
+        // Without focus or selection, Down starts at first and Up starts at last.
+        XCTAssertEqual(LAAChatsListNavigation.nextFocus(current: nil, selected: nil, in: rows, delta: 1), rows[0])
+        XCTAssertEqual(LAAChatsListNavigation.nextFocus(current: nil, selected: nil, in: rows, delta: -1), rows[3])
+        XCTAssertNil(LAAChatsListNavigation.nextFocus(current: nil, selected: nil, in: [], delta: 1))
+    }
 }
 #endif
