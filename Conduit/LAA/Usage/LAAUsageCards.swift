@@ -175,7 +175,8 @@ enum LAAUsageCardModel {
                     fraction = nil
                 }
             case "storage":
-                if let used = value, let total = item?.detail?.totalBytes, total > 0, used.isFinite, used >= 0, used <= total {
+                if let used = value, let total = item?.detail?.totalBytes, total.isFinite, total > 0, total < 1e18,
+                   used.isFinite, used >= 0, used <= total {
                     text = "Free " + LAACapacityBytes.text(total - used) + " / " + LAACapacityBytes.text(total)
                     fraction = 1 - used / total
                 } else {
@@ -234,7 +235,9 @@ enum LAACapacityBytes {
         let formatter = ByteCountFormatter()
         formatter.countStyle = .decimal
         formatter.allowedUnits = [.useMB, .useGB, .useTB]
-        return formatter.string(fromByteCount: Int64(value.rounded()))
+        // A feed value past Int64 would trap the conversion; it reads as unknown.
+        guard let bytes = Int64(exactly: value.rounded()), bytes >= 0 else { return LAAWidgetUsageBuilder.notFetched }
+        return formatter.string(fromByteCount: bytes)
     }
 }
 
