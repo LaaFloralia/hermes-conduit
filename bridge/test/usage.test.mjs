@@ -204,7 +204,7 @@ test('the HTTP response contains fresh readings only, with reasons for other sou
   const byId = new Map(items.map(item => [item.id, item]));
   assert.equal(byId.get('provider.claude.quota').value, 62);
   assert.equal(byId.get('provider.opencode-go.quota').value, 48);
-  assert.equal(byId.get('provider.liquid.usage').value, 184000);
+  assert.equal(byId.has('provider.liquid.usage'), false, 'Liquid AI left Usage on 2026-11-29');
   for (const id of ['provider.refuseless.balance', 'provider.magnific.credits']) {
     assert.equal(byId.get(id).value, null);
     assert.equal(byId.get(id).nullReason, 'not_auto');

@@ -393,15 +393,17 @@ struct LAAEmployeeWidgetView: View {
 }
 
 /// The medium widget's Usage column: five readings in the owner's order
-/// (Claude 5h / 7d / Mythos, Gemini 5h / 7d). Each provider's mark stands
+/// (Claude Ultra 5h / 7d / Mythos, AI Ultra 5h / 7d). Each provider's mark stands
 /// once, in a gutter beside its first row; the rows below align under it
 /// without one. A row is the period (12, muted) and, right-aligned in two
 /// columns, the reset time (12, muted, tabular) and the value (13/500,
 /// tabular, the % one step smaller), over the 4pt square bar from the
 /// period's edge to the value's. Under 25% the value carries ▲ in the
 /// meter's colour, never colour alone. Room runs short in this order: the
-/// reset time shortens, then goes, and only then does larger text give up
-/// rows (five-hour readings first).
+/// reset time shortens, then goes, then the provider's name truncates, and
+/// only then do rows give way (five-hour readings, then Mythos). The two
+/// weekly rows never do: Claude Ultra and AI Ultra are on every widget
+/// (owner, 2026-11-29; a long name once pushed AI Ultra out under 「+3」).
 struct LAAWidgetUsageColumn: View {
     let entry: LAAEmployeeWidgetEntry
     let renderedAt: Date
@@ -419,18 +421,26 @@ struct LAAWidgetUsageColumn: View {
     private typealias Row = LAAWidgetUsageBuilder.Row
 
     /// How the weekly rows' reset reads; one form for the whole column, so
-    /// the times line up.
-    enum ResetForm: CaseIterable { case full, short, hidden }
+    /// the times line up. `tight` also hides it and lets the provider's name
+    /// truncate, so width alone never costs a row.
+    enum ResetForm: CaseIterable { case full, short, hidden, tight }
+
+    /// Every layout the column tries, in order: all the rows with each
+    /// form, then one row fewer, down to the two weekly rows.
+    static var candidates: [(rows: [LAAWidgetUsageBuilder.Row], form: ResetForm)] {
+        (0...LAAWidgetUsageBuilder.dropOrder.count).flatMap { dropped in
+            ResetForm.allCases.map { (rows(dropping: dropped), $0) }
+        }
+    }
 
     var body: some View {
-        let rows = LAAWidgetUsageBuilder.widgetRows
-        // The first layout whose natural width and height fit: all the rows
-        // with the full reset, then shorter resets, then fewer rows.
+        let candidates = Self.candidates
+        // The first layout whose natural width and height fit; the last,
+        // the two weekly rows with truncating names, when none does.
         ViewThatFits(in: [.horizontal, .vertical]) {
             // One flat list: ViewThatFits needs each candidate's id unique.
-            let forms = ResetForm.allCases
-            ForEach(0..<(rows.count * forms.count), id: \.self) { candidate in
-                usageList(rows: Self.rows(dropping: candidate / forms.count), reset: forms[candidate % forms.count])
+            ForEach(0..<candidates.count, id: \.self) { index in
+                usageList(rows: candidates[index].rows, reset: candidates[index].form)
             }
         }
         .laaTheme(themeID)
@@ -456,8 +466,9 @@ struct LAAWidgetUsageColumn: View {
                 let opens = Self.opensProvider(rows, at: index)
                 usageRow(row, marked: opens, reset: form)
                     .frame(maxHeight: rowPitch)
-                    // Providers part by one step more than their rows.
-                    .padding(.top, opens && index > 0 ? LAASpacing.x2 : 0)
+                    // Providers part by one step more than their rows; a
+                    // tight column gives that step back before a row goes.
+                    .padding(.top, opens && index > 0 ? (form == .tight ? LAASpacing.x1 : LAASpacing.x2) : 0)
             }
             if hidden > 0 {
                 Text(verbatim: "+\(hidden)")
@@ -489,13 +500,13 @@ struct LAAWidgetUsageColumn: View {
             switch form {
             case .full: LAAUsageResetText.full(date, now: renderedAt)
             case .short: LAAUsageResetText.short(date, now: renderedAt)
-            case .hidden: nil
+            case .hidden, .tight: nil
             }
         }
         return VStack(alignment: .leading, spacing: LAASpacing.x1) {
-            readingLine(row, marked: marked, value: value, reset: resetText)
+            readingLine(row, marked: marked, value: value, reset: resetText, tight: form == .tight)
             LAAUsageMeterTrack(fraction: value.map { $0.amount / 100 }, animates: false, renderingMode: renderingMode)
-                .padding(.leading, markSize + LAASpacing.x2)
+                .padding(.leading, markSize + (form == .tight ? LAASpacing.x1 : LAASpacing.x2))
         }
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(Text(verbatim: row.label))
@@ -503,8 +514,8 @@ struct LAAWidgetUsageColumn: View {
         .accessibilityIdentifier("laa.widget.usage.\(row.id)")
     }
 
-    private func readingLine(_ row: Row, marked: Bool, value: WidgetUsageMeter?, reset: String?) -> some View {
-        HStack(alignment: .firstTextBaseline, spacing: LAASpacing.x2) {
+    private func readingLine(_ row: Row, marked: Bool, value: WidgetUsageMeter?, reset: String?, tight: Bool) -> some View {
+        HStack(alignment: .firstTextBaseline, spacing: tight ? LAASpacing.x1 : LAASpacing.x2) {
             Group {
                 if marked {
                     LAAUsageProviderMark(provider: row.provider, size: markSize)
@@ -519,6 +530,11 @@ struct LAAWidgetUsageColumn: View {
                 Text(verbatim: row.name)
                     .font(.system(size: labelSize, weight: .medium)).foregroundStyle(LAAColor.text)
                     .lineLimit(1).truncationMode(.tail)
+                    // Tight: measured as nothing, so width alone never costs
+                    // a row, then drawn in all the room the row has left.
+                    .frame(minWidth: tight ? 0 : nil, idealWidth: tight ? 0 : nil,
+                           maxWidth: tight ? .infinity : nil, alignment: .leading)
+                    .layoutPriority(tight ? 1 : 0)
             }
             Text(verbatim: row.period.abbreviation)
                 .font(.system(size: labelSize)).foregroundStyle(LAAColor.secondaryText)

@@ -2,13 +2,25 @@
 import SwiftUI
 import LAAKit
 
-/// One quota window on a provider card: `5h`, `7d` or Claude's `Mythos`.
-/// `remainingPercent` nil is unknown (empty track), never zero.
+/// One reading on a provider card: a quota window (`5h`, `7d`, `Monthly`,
+/// Claude's `Mythos`) or an amount (a balance, credits, a benefit meter).
+/// A window has `remainingPercent`; an amount has `amount` text and its own
+/// `fraction`. Nil is unknown (「未取得」 over an empty track), never zero.
 struct LAAUsageCardWindow: Equatable, Identifiable {
     let id: String
     let label: String
     let remainingPercent: Double?
     let resetsAt: Date?
+    /// An amount's value text (`$160.24`, `183,158 AI credits`); nil for a window.
+    var amount: String? = nil
+    /// An amount's meter: what is left of its grant, cap or level.
+    var amountFraction: Double? = nil
+    /// The line under the bar for an amount (expiry, fetch time).
+    var note: String? = nil
+
+    /// Known value: a window's share or an amount's text.
+    var isKnown: Bool { remainingPercent != nil || amount != nil }
+    var fraction: Double? { amount != nil ? amountFraction : remainingPercent.map { $0 / 100 } }
 }
 
 /// What each Usage card shows, decided away from the view so it is testable.
@@ -18,21 +30,34 @@ enum LAAUsageCardModel {
         items.first { $0.id.hasPrefix("provider.\(provider).") && $0.kind == "quota" && $0.source == "codexbar-usage-proxy" }
     }
 
-    /// A grouped service's accounts in id order: Google AI Pro's Sub2・Sub3・
-    /// Sub4, Muse's Muse1・Muse2・Muse3.
+    /// A grouped service's accounts in display order: AI Ultra's Ultra
+    /// account then Pro1・Pro2・Pro3 (pool sub2・sub3・sub4); Muse's Muse1・
+    /// Muse2・Muse3 in id order.
     static func accounts(_ items: [LAAUsageItem], group: String = LAAWidgetUsageBuilder.googleGroup) -> [LAAUsageItem] {
-        items.filter { $0.group == group && $0.kind == "quota" && $0.source == "codexbar-usage-proxy" }
-            .sorted { $0.id < $1.id }
+        let order = LAAWidgetUsageBuilder.googleAccounts.map(\.id)
+        func rank(_ item: LAAUsageItem) -> Int { order.firstIndex(of: item.id) ?? order.count }
+        return items.filter { $0.group == group && $0.kind == "quota" && $0.source == "codexbar-usage-proxy" }
+            .sorted { rank($0) != rank($1) ? rank($0) < rank($1) : $0.id < $1.id }
     }
 
+    /// The account a card's top rows speak for: AI Ultra's own account
+    /// (never a pool account), Muse's account in use.
     static func displayedAccount(_ accounts: [LAAUsageItem], provider: String) -> LAAUsageItem? {
-        LAAWidgetUsageBuilder.activeAccount(accounts) ?? (provider == "muse" ? accounts.first : nil)
+        if provider == LAAWidgetUsageBuilder.googleGroup { return LAAWidgetUsageBuilder.ultraAccount(accounts) }
+        return LAAWidgetUsageBuilder.activeAccount(accounts) ?? accounts.first
     }
 
-    /// "Sub2" from "Google Sub2": the card already names the provider (Gemini).
+    /// The pool accounts listed when AI Ultra opens: Pro1・Pro2・Pro3.
+    static func poolAccounts(_ accounts: [LAAUsageItem]) -> [LAAUsageItem] {
+        accounts.filter { $0.id != LAAWidgetUsageBuilder.googleAccounts[0].id }
+    }
+
+    /// The code-owned name: `AI Ultra`, `Pro1`…; never an address or the
+    /// feed's label for a Google account.
     static func accountName(_ item: LAAUsageItem) -> String {
-        let label = item.label.hasPrefix("Google ") ? String(item.label.dropFirst("Google ".count)) : item.label
-        return label.isEmpty ? item.id : label
+        if let known = LAAWidgetUsageBuilder.googleAccounts.first(where: { $0.id == item.id }) { return known.name }
+        if item.group == LAAWidgetUsageBuilder.googleGroup { return "Pro" }
+        return item.label.isEmpty ? item.id : item.label
     }
 
     /// The windows a card draws. Codex and Google show the 5h and 7d windows
@@ -67,9 +92,143 @@ enum LAAUsageCardModel {
             return [LAAWidgetUsageBuilder.Period.fiveHour, .weekly, .fable].map { window($0) ?? unknown($0) }
         }
         if provider == "muse" { return [window(.weekly) ?? unknown(.weekly)] }
+        if provider == "opencode-go" {
+            return [window(.fiveHour) ?? unknown(.fiveHour), window(.weekly) ?? unknown(.weekly), monthly(item, now: now)]
+        }
         let present = [LAAWidgetUsageBuilder.Period.fiveHour, .weekly].compactMap(window)
         return present.isEmpty ? [unknown(.fiveHour), unknown(.weekly)] : present
     }
+
+    /// OpenCode's monthly window (43 200 minutes).
+    private static func monthly(_ item: LAAUsageItem?, now: Date) -> LAAUsageCardWindow {
+        let unknown = LAAUsageCardWindow(id: "monthly", label: "Monthly", remainingPercent: nil, resetsAt: nil)
+        guard let item, item.availability == "available",
+              let found = item.ordinaryWindows.first(where: { $0.windowMinutes == 43_200 }),
+              let remaining = found.remainingPercent, remaining.isFinite, (0...100).contains(remaining) else { return unknown }
+        let reset = LAAUsageItem.date(found.resetsAt)
+        guard reset.map({ now < $0 }) ?? true else { return unknown }
+        return LAAUsageCardWindow(id: "monthly", label: "Monthly", remainingPercent: remaining, resetsAt: reset)
+    }
+
+    // MARK: Amount cards
+
+    /// When a reading was fetched, always shown on amount rows: the age.
+    static func fetched(_ item: LAAUsageItem?, now: Date) -> String? {
+        guard let item, item.availableValue != nil, let observed = LAAUsageItem.date(item.observedAt) else { return nil }
+        return LAAUsageAge.text(observed, at: now)
+    }
+
+    /// Magnific, Claude API and Refuseless: one amount on the card. A
+    /// balance counts down from its level after the last top-up, credits
+    /// from their grant; Claude API notes its expiry.
+    static func amount(provider: String, items: [LAAUsageItem], now: Date) -> LAAUsageCardWindow {
+        let credits = provider == "magnific"
+        let item = items.first {
+            $0.id == "provider.\(provider).\(credits ? "credits" : "balance")" && $0.source == "codexbar-usage-proxy"
+        }
+        let lapsed = item?.isExpired(now: now) == true
+        let value = lapsed ? nil : item?.availableValue
+        let unit = credits ? (item?.detail?.creditUnit ?? item?.unit ?? "credits") : "usd"
+        let granted = item?.detail?.grantedAmount ?? item?.detail?.monthlyGrantedAmount
+        let fraction = credits ? LAAUsageMeterRule.grantFraction(remaining: value, granted: granted)
+            : LAAUsageMeterRule.balanceFraction(remaining: value, granted: granted)
+        let expiry = lapsed ? LAACopy.Usage.lapsed : LAAUsageValueText.expiry(item?.detail?.expiresOnUtc)
+        return LAAUsageCardWindow(id: credits ? "credits" : "balance", label: credits ? "Credits" : "Balance",
+                                  remainingPercent: nil, resetsAt: nil,
+                                  amount: LAAUsageValueText.text(value, unit: unit), amountFraction: fraction,
+                                  note: expiry)
+    }
+
+    /// AI Ultra (Others): the subscription's extras that have a meter, in
+    /// this order. The feed sends `provider.google-ai-ultra-others.<key>`.
+    static let benefitRows: [(key: String, label: String)] = [
+        ("api-credit", "API credit"),
+        ("prepaid", "Prepaid"),
+        ("month-spend", "This month"),
+        ("flow", "Flow"),
+        ("flow-music", "Flow Music"),
+        ("colab", "Colab"),
+        ("storage", "Storage"),
+    ]
+
+    /// One row per benefit, known or not: the value, its meter and, under
+    /// the bar, the expiry and when it was fetched. Month spend reads
+    /// `spent / cap` and its meter is what the cap has left; storage reads
+    /// what is free of the total.
+    static func benefits(_ items: [LAAUsageItem], now: Date) -> [LAAUsageCardWindow] {
+        benefitRows.map { row in
+            let item = items.first {
+                $0.id == "provider.\(LAAWidgetUsageBuilder.benefitsGroup).\(row.key)" && $0.source == "codexbar-usage-proxy"
+            }
+            let lapsed = item?.isExpired(now: now) == true
+            let value = lapsed ? nil : item?.availableValue
+            let granted = item?.detail?.grantedAmount
+            let unit = item?.detail?.creditUnit ?? item?.unit ?? ""
+            var text = LAAUsageValueText.text(value, unit: unit)
+            var fraction = LAAUsageMeterRule.grantFraction(remaining: value, granted: granted)
+            switch row.key {
+            case "month-spend":
+                if let value, let granted, granted > 0, let spent = text, let cap = LAAUsageValueText.text(granted, unit: unit) {
+                    text = spent + " / " + cap
+                    fraction = min(max(1 - value / granted, 0), 1)
+                } else {
+                    fraction = nil
+                }
+            case "storage":
+                if let used = value, let total = item?.detail?.totalBytes, total > 0, used.isFinite, used >= 0, used <= total {
+                    text = "Free " + LAACapacityBytes.text(total - used) + " / " + LAACapacityBytes.text(total)
+                    fraction = 1 - used / total
+                } else {
+                    text = nil; fraction = nil
+                }
+            case "prepaid":
+                // A prepaid balance has no grant to count down from.
+                fraction = value.map { $0 > 0 ? 1 : 0 }
+            default:
+                break
+            }
+            let notes = [lapsed ? LAACopy.Usage.lapsed : LAAUsageValueText.expiry(item?.detail?.expiresOnUtc),
+                         text == nil ? nil : fetched(item, now: now)].compactMap { $0 }
+            return LAAUsageCardWindow(id: row.key, label: row.label, remainingPercent: nil, resetsAt: nil,
+                                      amount: text, amountFraction: text == nil ? nil : fraction,
+                                      note: notes.isEmpty ? nil : notes.joined(separator: " · "))
+        }
+    }
+}
+
+/// Amounts on the cards, in the screen's locale and units.
+enum LAAUsageValueText {
+    static func text(_ number: Double?, unit: String, locale: Locale = LAADateText.locale) -> String? {
+        guard let number, number.isFinite else { return nil }
+        if unit == "usd" { return LAAUsageMoney.text(number, locale: locale) }
+        if unit == "percent", number > 0, number < 0.01 { return "<0.01%" }
+        if unit == "percent", number < 100, number > 99.99 { return ">99.99%" }
+        let maxDigits = unit == "percent" ? 2 : (unit == "jpy" ? 0 : 6)
+        let digits = number.formatted(.number.locale(locale).precision(.fractionLength(0...maxDigits)))
+        let shown = number > 0 && number < 0.000001 && unit != "percent" ? "<0.000001" : digits
+        switch unit {
+        case "percent": return shown + "%"
+        case "jpy": return shown.hasPrefix("<") ? "<¥1" : "¥" + shown
+        case "credits": return shown + " credits"
+        case "count", "": return shown
+        default: return shown + " " + unit
+        }
+    }
+
+    /// The day a credit lapses, as its billing page names it (a UTC date).
+    /// Nil for anything that is not such a date.
+    static func expiry(_ text: String?) -> String? {
+        guard let text, text.count == 10 else { return nil }
+        let parts = text.split(separator: "-", omittingEmptySubsequences: false).map { Int($0) }
+        guard parts.count == 3, let month = parts[1], let day = parts[2], parts[0] != nil,
+              (1...12).contains(month), (1...31).contains(day) else { return nil }
+        return LAACopy.Usage.expires + " \(month)/\(day)"
+    }
+}
+
+/// Bytes for the benefit storage row, as Storage counts them.
+enum LAACapacityBytes {
+    static func text(_ value: Double) -> String { LAACapacity.bytes(value, locale: LAADateText.locale) }
 }
 
 /// An Orca-style provider card (`component.card.provider`, class
@@ -90,7 +249,7 @@ struct LAAUsageProviderCard<Accessory: View, Extra: View>: View {
         let tokens = LAAComponentToken.ProviderCard.self
         VStack(alignment: .leading, spacing: tokens.gap) {
             HStack(alignment: .center, spacing: LAASpace.s8) {
-                LAAUsageProviderMark(provider: provider)
+                if LAAUsageProviderMark.exists(for: provider) { LAAUsageProviderMark(provider: provider) }
                 Text(verbatim: name).laaFont(tokens.headerName, weight: .medium).foregroundStyle(LAAColor.text)
                     .accessibilityAddTraits(.isHeader)
                 Spacer(minLength: LAASpacing.x2)
@@ -162,7 +321,11 @@ struct LAAUsageWindowCell: View {
             HStack(alignment: .firstTextBaseline, spacing: LAASpace.s4) {
                 Text(verbatim: window.label).laaFont(tokens.windowLabel).foregroundStyle(LAAColor.secondaryText)
                 Spacer(minLength: LAASpace.s4)
-                if let remaining = window.remainingPercent {
+                if let amount = window.amount {
+                    Text(verbatim: amount)
+                        .laaFont(tokens.windowValue, weight: .medium).monospacedDigit().foregroundStyle(LAAColor.text)
+                        .lineLimit(1).minimumScaleFactor(0.8)
+                } else if let remaining = window.remainingPercent {
                     Text(verbatim: LAAEmployeeUsageText.percent(remaining))
                         .laaFont(tokens.windowValue, weight: .medium).monospacedDigit().foregroundStyle(LAAColor.text)
                 } else {
@@ -170,9 +333,12 @@ struct LAAUsageWindowCell: View {
                         .laaFont(tokens.windowLabel).foregroundStyle(LAAColor.secondaryText)
                 }
             }
-            LAAUsageMeterTrack(fraction: window.remainingPercent.map { $0 / 100 })
+            LAAUsageMeterTrack(fraction: window.fraction)
             if let reset = window.resetsAt {
                 Text(verbatim: LAAUsageResetText.full(reset, now: now))
+                    .laaFont(tokens.windowLabel).monospacedDigit().foregroundStyle(LAAColor.secondaryText)
+            } else if let note = window.note {
+                Text(verbatim: note)
                     .laaFont(tokens.windowLabel).monospacedDigit().foregroundStyle(LAAColor.secondaryText)
             }
         }
@@ -184,6 +350,7 @@ struct LAAUsageWindowCell: View {
     }
 
     private var accessibilityValue: String {
+        if let amount = window.amount { return window.note.map { amount + ", " + $0 } ?? amount }
         guard let value = window.remainingPercent else { return LAAWidgetUsageBuilder.notFetched }
         let text = LAAEmployeeUsageText.percent(value)
         return window.resetsAt.map { text + ", Reset " + LAAUsageResetText.full($0, now: now) } ?? text
