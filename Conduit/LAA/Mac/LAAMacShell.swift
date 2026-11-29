@@ -114,6 +114,17 @@ struct LAAMacShell: View {
                 }
                 guard let target else { return }
                 storedSection = target.rawValue
+                if host == "chat",
+                   workLinkRequest.claim("mac.shell.chat") != nil,
+                   let profile = workLinkRequest.chatProfileTarget {
+                    let dashboardID = appState.activeDashboardID
+                        ?? appState.savedDashboardRegistry.dashboards.first?.id
+                        ?? LAAEmployeeWidgetLinks.unresolvedDashboard
+                    let workspace = WidgetWorkspaceID(dashboardID: dashboardID, profile: profile)
+                    if let link = WidgetLaunchLink(action: .employeeChat, workspace: workspace, reference: nil) {
+                        _ = appState.routeWidgetLaunchURL(link.url)
+                    }
+                }
                 appState.requestSettingsDismissal()
             }
             .onChange(of: dailyRequest.id, initial: true) { _, request in

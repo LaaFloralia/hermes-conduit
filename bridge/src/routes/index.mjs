@@ -55,6 +55,9 @@ import { createFindingService } from '../findings/service.mjs';
 import { createFindingRoutes } from './findings.mjs';
 import { monetRoutes, resolveMonetTrigger } from './monet.mjs';
 import { createCompletionReporter } from '../notify/completion-report.mjs';
+import { createProactiveNotifier } from '../notify/proactive.mjs';
+import { createStaffMessageNotifier } from '../notify/staff-messages.mjs';
+import { resolveProactiveMode } from '../config.mjs';
 import { createMonetFlow } from '../flow/wire.mjs';
 import { createRefService } from '../refs/service.mjs';
 import { projectRefItem, sessionRefItem } from '../refs/items.mjs';
@@ -161,6 +164,25 @@ export function businessRoutes({ store, now = () => Date.now(), options = {}, la
     timer.unref();
     sessionOptions.registerCleanup?.(() => clearInterval(timer));
     sessionService.syncDaemon().catch(() => {});
+    const decisionSync = setInterval(() => { decisions.sync().catch(() => {}); }, 10_000);
+    decisionSync.unref();
+    sessionOptions.registerCleanup?.(() => clearInterval(decisionSync));
+    decisions.sync().catch(() => {});
+    if (!lane && (options.staffMessages || process.env.NODE_TEST_CONTEXT === undefined)) {
+      const staffNotifier = createStaffMessageNotifier({
+        stateDir: store.dir,
+        notify: options.staffMessages?.notify ?? notifyOwner,
+        rosterFile: options.staff?.path,
+        now,
+        log: options.log ?? null,
+        ...options.staffMessages,
+      });
+      const pollStaff = () => { staffNotifier.poll().catch(() => {}); };
+      const staffTimer = setInterval(pollStaff, 8_000);
+      staffTimer.unref();
+      sessionOptions.registerCleanup?.(() => clearInterval(staffTimer));
+      pollStaff();
+    }
     const delivery = setInterval(() => {
       flushOwnerNotifications((kind, link) => mayDeliverDecisionNotice(kind, link, decisionStore)).catch(() => {});
     }, 30_000);
@@ -213,10 +235,19 @@ export function businessRoutes({ store, now = () => Date.now(), options = {}, la
 
   const reportOptions = options.monet ?? {};
   const liveReports = !lane && sessionOptions.live === true;
+  const monetNotify = reportOptions.notify ?? (liveReports ? notifyOwner : sessionOptions.notify ?? (() => ({ delivered: false, reason: 'not_configured' })));
   const report = createCompletionReporter({
-    notify: reportOptions.notify ?? (liveReports ? notifyOwner : sessionOptions.notify ?? (() => ({ delivered: false, reason: 'not_configured' }))),
+    notify: monetNotify,
     readProject: async (id) => { await sessionService.syncDaemon(); return projectStore.get(id); },
     readOpenDecisions: () => decisionStore.all(), readSessions: () => sessionStore.all(), resolveCaller: resolveMonetTrigger,
+  });
+  const proactive = reportOptions.proactive ?? createProactiveNotifier({
+    notify: monetNotify,
+    file: `${store.dir}/monet-proactive.json`,
+    now,
+    mode: reportOptions.proactiveMode ?? (() => resolveProactiveMode()),
+    limits: reportOptions.proactiveLimits,
+    resolveCaller: resolveMonetTrigger,
   });
   const monetTokenHash = reportOptions.tokenHash ?? (liveReports ? process.env.LAA_BRIDGE_MONET_TOKEN_SHA256 : null);
   // Monet's inbox and the requirement flow (owner requirement → staff → adviser → sessions → verdict → report).
@@ -226,7 +257,7 @@ export function businessRoutes({ store, now = () => Date.now(), options = {}, la
     if (liveReports && !sessionOptions.service) monetFlow.start(sessionOptions.registerCleanup);
   }
   const routes = [
-    ...monetRoutes({ reporter: report, tokenHash: monetTokenHash }),
+    ...monetRoutes({ reporter: report, proactive, tokenHash: monetTokenHash }),
     ...(monetFlow?.routes ?? []),
     ...notificationRoutes({ file: `${store.dir}/notification-preferences.json`, now }),
     ...createDecisionRoutes({ service: decisions }),

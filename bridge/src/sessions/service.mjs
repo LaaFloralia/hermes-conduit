@@ -491,19 +491,8 @@ export function createSessionService({
       await markDeletedAgents(agents);
       const children = new Set(agents.filter((a) => a.labels?.['paseo.parent-agent-id']).map((a) => ids.get(a.id)));
       for (const { previous, current } of transitions) {
-        const phase = current.phase;
-        // Provider-native questions/approvals have no category. Keep their
-        // existing in-app reply path, but don't push an unmarked decision.
-        const kind = phase === 'error' ? 'error' : phase === 'awaiting_review' && (previous === 'running' || current.attentionReason === 'finished') ? 'finished' : null;
-        if (kind && !current.archivedAt && !current.daemonArchivedAt && !current.routine && !(kind === 'finished' && (current.parentId || children.has(current.id) || decisions?.hasOpen(current)))) {
-          // Work's legacy directory has no owner-vs-agent title provenance.
-          // Do not copy an unvetted import into an alert, or change its raw log.
-          const ownerNamed = current.nameSource === 'owner';
-          const title = ownerNamed || isOwnerSurface(current.name) ? current.name : 'セッション';
-          void notify({ meta: { sid: current.id }, kind: `session.${kind}`, title, author: ownerNamed ? 'owner' : 'agent',
-            body: { error: '実行中にエラーが発生しました。', finished: 'エージェントの手番が終了しました。' }[kind],
-            deepLink: `laa://work/sessions/${current.id}`, dedupeKey: `${current.id}:${kind}:${current.attentionTimestamp}:${current.pending?.hash ?? ''}` }).catch(() => {});
-        }
+        // Individual Work session transitions never push directly to the owner:
+        // all session returns and errors route to Monet's inbox via onTransition.
         try { onTransition?.({ previous, current, child: Boolean(current.parentId) || children.has(current.id), labels: agents.find((a) => a.id === current.delegate?.sessionId)?.labels ?? null }); } catch { /* The inbox must never stop a sync. */ }
       }
       await tidyWorkspaces();

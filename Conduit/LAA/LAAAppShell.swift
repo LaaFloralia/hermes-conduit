@@ -107,6 +107,18 @@ struct LAAAppShell: View {
                     case "today": selectedTab = .today
                     case "brain": selectedTab = .brain
                     case "assets": selectedTab = .studio
+                    case "chat":
+                        selectedTab = .chats
+                        if workLinkRequest.claim("app.shell.chat") != nil,
+                           let profile = workLinkRequest.chatProfileTarget {
+                            let dashboardID = appState.activeDashboardID
+                                ?? appState.savedDashboardRegistry.dashboards.first?.id
+                                ?? LAAEmployeeWidgetLinks.unresolvedDashboard
+                            let workspace = WidgetWorkspaceID(dashboardID: dashboardID, profile: profile)
+                            if let link = WidgetLaunchLink(action: .employeeChat, workspace: workspace, reference: nil) {
+                                _ = appState.routeWidgetLaunchURL(link.url)
+                            }
+                        }
                     default: return
                     }
                 }

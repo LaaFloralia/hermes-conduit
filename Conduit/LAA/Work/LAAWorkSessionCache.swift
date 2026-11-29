@@ -335,7 +335,7 @@ struct LAAWorkLastMessagePreview: Codable, Equatable, Sendable {
         return LAADriveDeepLink(url: url)
     }
     @discardableResult func open(_ url: URL) -> Bool {
-        let legacy = url.scheme == "laa" && ["work", "today", "brain", "assets"].contains(url.host ?? "")
+        let legacy = url.scheme == "laa" && ["work", "today", "brain", "assets", "chat"].contains(url.host ?? "")
         guard legacy || LAADriveDeepLink(url: url) != nil else { return false }
         self.url = url
         generation &+= 1
@@ -380,6 +380,11 @@ struct LAAWorkLastMessagePreview: Codable, Equatable, Sendable {
     var sessionID: String? {
         guard let id = sessionTarget, id.range(of: "^ses_[0-9a-f]{16}$", options: .regularExpression) != nil else { return nil }
         return id
+    }
+    /// `laa://chat/<profile>` validated via `LAANotificationMeta.isStaffProfile`.
+    var chatProfileTarget: String? {
+        guard let url else { return nil }
+        return LAANotificationMeta.chatLinkStaffProfile(url)
     }
 }
 #endif

@@ -245,11 +245,24 @@ enum SessionContentSearch {
             let id = (text(row["session_id"]) ?? text(row["id"]) ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
             guard !id.isEmpty, seen.insert(id).inserted else { return nil }
             let root = text(row["lineage_root"])?.trimmingCharacters(in: .whitespacesAndNewlines)
+            let title = text(row["title"]) ?? ""
+            let rawSnippet = row["snippet"] as? String ?? ""
+            let snippet = SessionSearchSnippet.parse(rawSnippet, query: query)
+            #if LAA_BUILD
+            let displayKind = text(row["display_kind"]) ?? text(row["displayKind"])
+            let audience = text(row["audience"])
+                ?? ((row["metadata"] as? [String: Any]).flatMap { text($0["audience"]) })
+            if LAAChatVisibility.isInternalText(rawSnippet, displayKind: displayKind, audience: audience)
+                || LAAChatVisibility.isInternalText(snippet.plainText, displayKind: displayKind, audience: audience)
+                || LAAChatVisibility.isInternalText(title, displayKind: displayKind, audience: audience) {
+                return nil
+            }
+            #endif
             return SessionContentSearchHit(
                 sessionID: id,
                 lineageRootID: root?.isEmpty == false ? root : nil,
-                title: text(row["title"]) ?? "",
-                snippet: SessionSearchSnippet.parse(row["snippet"] as? String ?? "", query: query),
+                title: title,
+                snippet: snippet,
                 lastActive: epoch(row["last_active"]) ?? epoch(row["session_started"]) ?? epoch(row["started_at"]),
                 isArchived: row["archived"] as? Bool ?? false
             )
@@ -286,6 +299,12 @@ enum SessionContentSearch {
         let allowedIDs = allowed.map { Set($0.flatMap(keys)) }
         var shown = Set<String>()
         return hits.compactMap { hit -> SessionContentSearchRow? in
+            #if LAA_BUILD
+            if LAAChatVisibility.isInternalText(hit.snippet.plainText, displayKind: nil, audience: nil)
+                || LAAChatVisibility.isInternalText(hit.title, displayKind: nil, audience: nil) {
+                return nil
+            }
+            #endif
             let profile = hit.profile ?? activeProfile
             let hitIDs = Set(scoped(profile, Array(hit.identities)))
             guard hitIDs.isDisjoint(with: listedIDs) else { return nil }

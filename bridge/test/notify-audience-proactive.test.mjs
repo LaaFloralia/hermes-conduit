@@ -1,0 +1,515 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { createHash, randomBytes } from 'node:crypto';
+import { mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { classifyAudience } from '../src/notify/audience.mjs';
+import { createOwnerNotifier } from '../src/notify/index.mjs';
+import { createNotificationPreferences } from '../src/notify/preferences.mjs';
+import { createProactiveNotifier, DEFAULT_PROACTIVE_DEEP_LINK, isJstNightQuiet, proactiveHash } from '../src/notify/proactive.mjs';
+import { resolveChatFilterEnabled, resolveNotifyPolicyEnabled, resolveProactiveMode } from '../src/config.mjs';
+import { createDecisionStore } from '../src/decisions/store.mjs';
+import { createDecisionService, mayDeliverDecisionNotice } from '../src/decisions/service.mjs';
+import { createSessionStore } from '../src/sessions/store.mjs';
+import { createSessionService } from '../src/sessions/service.mjs';
+import { createMonetInbox } from '../src/monet/inbox.mjs';
+import { sessionEvent } from '../src/monet/events.mjs';
+import { monetCommand } from '../src/cli-flow.mjs';
+import { startBridge } from './helpers.mjs';
+
+const dirFor = (t) => {
+  const dir = mkdtempSync(join(tmpdir(), 'laa-audience-proactive-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  return dir;
+};
+const decode = (e) => JSON.parse(Buffer.from(e.session_id.split('#')[1], 'base64url').toString());
+const sha256 = (s) => createHash('sha256').update(s, 'utf8').digest('hex');
+// 2026-11-29T10:00:00+09:00 (daytime JST)
+const DAY_JST = Date.parse('2026-11-29T01:00:00.000Z');
+const MONET_CALLER = Object.freeze({ kind: 'monet' });
+const acceptMonet = (c) => (c === MONET_CALLER ? MONET_CALLER : null);
+
+test('classifyAudience allowlists owner_chat kinds and fails closed on all internal/unknown kinds', () => {
+  for (const event of [
+    { kind: 'staff.chat' },
+    { kind: 'staff.message' },
+    { kind: 'decision.new', category: 'owner' },
+    { kind: 'decision.failed', category: 'owner' },
+    { kind: 'decision.new', impact: '【必ず社長：本人認証】パスキー承認が必要です' },
+    { kind: 'decision.failed', impact: '【必ず社長：物理操作】端末を再起動してください' },
+    { kind: 'decision.new', impact: '【必ず社長：実口座売買】開始条件の確認' },
+    { kind: 'monet.report' },
+    { kind: 'monet.proactive' },
+    { kind: 'calendar' },
+    { kind: 'task' },
+  ]) {
+    const res = classifyAudience(event);
+    assert.equal(res.audience, 'owner_chat', JSON.stringify(event));
+    assert.equal(res.notify, true, JSON.stringify(event));
+    assert.equal(typeof res.reason, 'string');
+    assert.ok(res.reason.length > 0);
+  }
+
+  for (const event of [
+    { kind: 'session.returned' },
+    { kind: 'session.finished' },
+    { kind: 'session.error' },
+    { kind: 'session.stalled' },
+    { kind: 'session.question' },
+    { kind: 'session.approval' },
+    { kind: 'session.dispatch' },
+    { kind: 'session.handoff' },
+    { kind: 'session.custom' },
+    { kind: 'decision.new', category: 'delegable' },
+    { kind: 'decision.new', category: 'unmarked' },
+    { kind: 'decision.new' },
+    { kind: 'decision.failed', category: 'delegable' },
+    { kind: 'decision.failed' },
+    { kind: 'decision.new', impact: '【任せられる】案Aで進めます' },
+    { kind: 'decision.new', impact: '【必ず社長：ブランドの好み】配色案', category: 'owner' }, // impact derived synchronously -> delegable
+    { kind: 'decision.new', impact: '未分類の影響' },
+    { kind: 'decision.opened', category: 'delegable' },
+    { kind: 'decision.answered', category: 'owner' },
+    { kind: 'monet.inbox' },
+    { kind: 'flow.step' },
+    { kind: 'finding.delegated' },
+    { kind: 'engine.notice' },
+    { kind: 'agent-notification' },
+    { kind: 'monet.proposal' },
+    { kind: 'unknown.future.kind' },
+    { kind: '' },
+    {},
+    null,
+    undefined,
+  ]) {
+    const res = classifyAudience(event);
+    assert.equal(res.audience, 'internal', JSON.stringify(event));
+    assert.equal(res.notify, false, JSON.stringify(event));
+    assert.equal(typeof res.reason, 'string');
+    assert.ok(res.reason.length > 0);
+  }
+});
+
+test('config rollback flags parse env defaults and overrides safely', () => {
+  assert.equal(resolveNotifyPolicyEnabled({}), true);
+  assert.equal(resolveNotifyPolicyEnabled({ LAA_BRIDGE_NOTIFY_POLICY: '0' }), false);
+  assert.equal(resolveNotifyPolicyEnabled({ LAA_BRIDGE_NOTIFY_POLICY: 'false' }), false);
+  assert.equal(resolveNotifyPolicyEnabled({ LAA_BRIDGE_NOTIFY_POLICY: 'off' }), false);
+  assert.equal(resolveNotifyPolicyEnabled({ LAA_BRIDGE_NOTIFY_POLICY: '1' }), true);
+
+  assert.equal(resolveProactiveMode({}), 'live');
+  assert.equal(resolveProactiveMode({ LAA_BRIDGE_PROACTIVE_MODE: 'shadow' }), 'shadow');
+  assert.equal(resolveProactiveMode({ LAA_BRIDGE_PROACTIVE_MODE: 'off' }), 'off');
+  assert.equal(resolveProactiveMode({ LAA_BRIDGE_PROACTIVE_MODE: 'LIVE' }), 'live');
+  assert.equal(resolveProactiveMode({ LAA_BRIDGE_PROACTIVE_MODE: 'bogus' }), 'off');
+
+  assert.equal(resolveChatFilterEnabled({}), true);
+  assert.equal(resolveChatFilterEnabled({ LAA_BRIDGE_CHAT_FILTER: '0' }), false);
+  assert.equal(resolveChatFilterEnabled({ LAA_BRIDGE_CHAT_FILTER: 'false' }), false);
+  assert.equal(resolveChatFilterEnabled({ LAA_BRIDGE_CHAT_FILTER: 'true' }), true);
+});
+
+test('notify egress enforces classifyAudience, allows laa://chat/*, and drops disallowed pending rows on flush', async (t) => {
+  const dir = dirFor(t);
+  const file = join(dir, 'owner-notifications.json');
+  const sent = [];
+  let online = true;
+  const notify = createOwnerNotifier({
+    file,
+    deliver: async (e) => {
+      if (!online) return { delivered: false, reason: 'offline' };
+      sent.push(e);
+      return { delivered: true };
+    },
+  });
+
+  // Blocked kinds never deliver or queue.
+  for (const blocked of [
+    { kind: 'session.finished', title: '完了', body: '本文', deepLink: 'laa://work/sessions/ses_1', dedupeKey: 'b1' },
+    { kind: 'session.error', title: 'エラー', body: '本文', deepLink: 'laa://work/sessions/ses_1', dedupeKey: 'b2' },
+    { kind: 'session.question', title: '質問', body: '本文', deepLink: 'laa://work/sessions/ses_1', dedupeKey: 'b3' },
+    { kind: 'decision.new', title: '判断', body: '本文', deepLink: 'laa://work/decisions/dec_0123456789abcdef', dedupeKey: 'b4', meta: { category: 'delegable' } },
+    { kind: 'decision.new', title: '判断', body: '本文', deepLink: 'laa://work/decisions/dec_0123456789abcdef', dedupeKey: 'b5' },
+    { kind: 'monet.inbox', title: '受信箱', body: '本文', deepLink: 'laa://work', dedupeKey: 'b6' },
+    { kind: 'agent-notification', title: '内部', body: '本文', deepLink: 'laa://work', dedupeKey: 'b7' },
+    { kind: 'monet.proposal', title: '提案', body: '本文', deepLink: 'laa://work', dedupeKey: 'b8' },
+    { kind: 'unknown.kind', title: '未知', body: '本文', deepLink: 'laa://work', dedupeKey: 'b9' },
+  ]) {
+    const res = await notify(blocked);
+    assert.deepEqual(res, { delivered: false, reason: 'blocked_by_policy' }, blocked.kind);
+  }
+  assert.equal(sent.length, 0);
+
+  // Allowed kinds including laa://chat/<profile> deliver.
+  assert.equal((await notify({ kind: 'staff.chat', title: 'Ada', body: '設計案を用意しました。', deepLink: 'laa://chat/cto', dedupeKey: 'ok1' })).delivered, true);
+  assert.equal((await notify({ kind: 'staff.message', title: 'Sora', body: '確認しました。', deepLink: 'laa://chat/designer', dedupeKey: 'ok2' })).delivered, true);
+  assert.equal((await notify({ kind: 'decision.new', title: '判断', body: '本人認証をお願いします。', deepLink: 'laa://work/decisions/dec_0123456789abcdef', dedupeKey: 'ok3', meta: { category: 'owner' } })).delivered, true);
+  assert.equal((await notify({ kind: 'monet.proactive', title: 'Monetからのお知らせ', body: '予定の30分前です。', deepLink: 'laa://chat/laa-monet', dedupeKey: 'ok4' })).delivered, true);
+  assert.deepEqual(sent.map((e) => decode(e).k), ['staff.chat', 'staff.message', 'decision.new', 'monet.proactive']);
+  assert.equal(sent[0].session_id.split('#')[0], 'laa-bridge:laa://chat/cto');
+  assert.equal(sent[3].session_id.split('#')[0], 'laa-bridge:laa://chat/laa-monet');
+
+  // Legacy/queued disallowed rows are pruned by flush() without delivering.
+  online = false;
+  const legacyNotify = createOwnerNotifier({ file, policyEnabled: false, deliver: async () => ({ delivered: false }) });
+  const prefs = createNotificationPreferences({ file: join(dir, 'notification-preferences.json') });
+  prefs.update({ kinds: { error: 'alert' } });
+  await legacyNotify({ kind: 'session.error', title: 'エラー', body: '本文', deepLink: 'laa://work/sessions/ses_1', dedupeKey: 'legacy-err' });
+  await legacyNotify({ kind: 'decision.new', title: '判断', body: '本文', deepLink: 'laa://work/decisions/dec_0123456789abcdef', dedupeKey: 'legacy-unmarked' });
+  assert.equal(Object.keys(JSON.parse(readFileSync(file, 'utf8')).pending).length, 2);
+
+  online = true;
+  const beforeCount = sent.length;
+  await notify.flush();
+  assert.equal(sent.length, beforeCount);
+  assert.deepEqual(JSON.parse(readFileSync(file, 'utf8')).pending, {});
+});
+
+test('sessions/service sends zero pushes for session.finished/session.error while preserving onTransition to Monet inbox', async (t) => {
+  const dir = dirFor(t);
+  let clock = DAY_JST;
+  const now = () => clock;
+  let status = 'running';
+  const daemon = {
+    workspacePins: async () => [],
+    list: async () => [
+      { id: 'agent-fin', title: '作業A', status, provider: 'claude', createdAt: new Date(DAY_JST).toISOString(), updatedAt: new Date(clock).toISOString() },
+      { id: 'agent-err', title: '作業B', status: status === 'running' ? 'running' : 'error', provider: 'claude', createdAt: new Date(DAY_JST).toISOString(), updatedAt: new Date(clock).toISOString() },
+    ],
+  };
+  const pushes = [];
+  const inbox = createMonetInbox({ dir, now });
+  const service = createSessionService({
+    sessionStore: createSessionStore({ file: join(dir, 'sessions.json'), now }),
+    daemon,
+    adapter: {},
+    findWorkspace: async () => null,
+    notify: async (n) => { pushes.push(n); return { delivered: true }; },
+    onTransition: (transition) => {
+      const evt = sessionEvent(transition);
+      if (evt) inbox.offer(evt);
+    },
+    now,
+  });
+
+  await service.syncDaemon();
+  status = 'idle';
+  clock += 5000;
+  await service.syncDaemon();
+
+  assert.equal(pushes.length, 0);
+  const events = inbox.list();
+  assert.deepEqual(events.map((e) => [e.kind, e.audience]).sort(), [
+    ['session.error', 'internal'],
+    ['session.returned', 'internal'],
+  ]);
+});
+
+test('decisions/service passes category to notify; only owner-category decisions push through createOwnerNotifier', async (t) => {
+  const dir = dirFor(t);
+  const store = createDecisionStore({ dir, now: () => DAY_JST });
+  const delivered = [];
+  const notify = createOwnerNotifier({
+    file: join(dir, 'owner-notifications.json'),
+    now: () => DAY_JST,
+    deliver: async (e) => { delivered.push(e); return { delivered: true }; },
+  });
+  const service = createDecisionService({ store, notify, now: () => DAY_JST });
+
+  const owner = service.add({
+    title: '本人認証',
+    summary: 'パスキーの承認をお願いします',
+    options: [{ label: '承認', recommended: true }, { label: '見送り' }],
+    impact: '【必ず社長：本人認証】ログイン承認',
+    requestId: 'req-owner',
+  }).decision;
+  const delegable = service.add({
+    title: '配色の選択',
+    summary: 'Monetが選べる判断です',
+    options: [{ label: '案A', recommended: true }, { label: '案B' }],
+    impact: '【必ず社長：ブランドの好み】Monetが回答可能',
+    requestId: 'req-delegable',
+  }).decision;
+  const explicitDelegable = service.add({
+    title: '進め方',
+    summary: '通常判断です',
+    options: [{ label: '案A', recommended: true }, { label: '案B' }],
+    impact: '【任せられる】標準手順',
+    requestId: 'req-delegable-2',
+  }).decision;
+
+  await service.sync();
+  assert.equal(delivered.length, 1);
+  assert.equal(decode(delivered[0]).k, 'decision.new');
+  assert.equal(decode(delivered[0]).category, 'owner');
+  assert.equal(decode(delivered[0]).id, owner.id);
+  assert.equal(mayDeliverDecisionNotice('decision.new', `laa-bridge:laa://work/decisions/${owner.id}`, store), true);
+  assert.equal(mayDeliverDecisionNotice('decision.new', `laa-bridge:laa://work/decisions/${delegable.id}`, store), false);
+  assert.equal(mayDeliverDecisionNotice('decision.new', `laa-bridge:laa://work/decisions/${explicitDelegable.id}`, store), false);
+  assert.equal(mayDeliverDecisionNotice('session.finished', 'laa-bridge:laa://work/sessions/ses_1', store), false);
+});
+
+test('proactive notifier: deterministic hash dedupe (6h), hourly cap (4/h), global/topic cooldown, night quiet, restart persistence', async (t) => {
+  const dir = dirFor(t);
+  const file = join(dir, 'monet-proactive.json');
+  let clock = DAY_JST; // 10:00 JST
+  const sent = [];
+  const notify = createOwnerNotifier({
+    file: join(dir, 'owner-notifications.json'),
+    now: () => clock,
+    deliver: async (e) => { sent.push(e); return { delivered: true }; },
+  });
+  const make = (extra = {}) => createProactiveNotifier({
+    notify,
+    file,
+    now: () => clock,
+    mode: 'live',
+    resolveCaller: acceptMonet,
+    ...extra,
+  });
+
+  // 1. Initial send succeeds with default deepLink and writes 0600 file.
+  let proactive = make();
+  const first = await proactive({
+    caller: MONET_CALLER,
+    topic: 'health',
+    subjectKey: 'water-10',
+    title: 'Monetからのお知らせ',
+    body: '水分補給の時間です。',
+  });
+  assert.equal(first.sent, true);
+  assert.equal(first.suppressed, false);
+  assert.equal(first.deepLink, DEFAULT_PROACTIVE_DEEP_LINK);
+  assert.equal(first.hash, proactiveHash({ topic: 'health', subjectKey: 'water-10', body: '水分補給の時間です。' }));
+  assert.equal(first.hash, sha256('health|water-10|水分補給の時間です。'));
+  assert.equal(statSync(file).mode & 0o777, 0o600);
+  assert.equal(sent.length, 1);
+  assert.equal(sent[0].session_id.split('#')[0], 'laa-bridge:laa://chat/laa-monet');
+
+  // 2. Duplicate hash suppressed even across restart within 6h.
+  clock += 20 * 60_000; // 10:20 JST (past global cooldown)
+  proactive = make(); // simulate restart
+  const dup = await proactive({
+    caller: MONET_CALLER,
+    topic: 'health',
+    subjectKey: 'water-10',
+    title: 'Monetからのお知らせ',
+    body: '水分補給の時間です。',
+  });
+  assert.equal(dup.sent, false);
+  assert.equal(dup.suppressed, true);
+  assert.equal(dup.reason, 'duplicate_hash');
+
+  // 3. Per-topic cooldown (30m): different body on same topic at 10:20 JST is suppressed with cooldown.
+  const topicCool = await proactive({
+    caller: MONET_CALLER,
+    topic: 'health',
+    subjectKey: 'water-10b',
+    title: 'Monetからのお知らせ',
+    body: 'ストレッチの時間です。',
+  });
+  assert.equal(topicCool.sent, false);
+  assert.equal(topicCool.reason, 'cooldown');
+
+  // 4. Different topic at 10:20 JST (20m >= 15m global cooldown) succeeds.
+  const second = await proactive({
+    caller: MONET_CALLER,
+    topic: 'schedule',
+    subjectKey: 'meeting-1',
+    title: '予定の確認',
+    body: '次の予定が近づいています。',
+    deepLink: 'laa://work/projects/prj_aaaaaaaaaaaa',
+  });
+  assert.equal(second.sent, true);
+  assert.equal(second.deepLink, 'laa://work/projects/prj_aaaaaaaaaaaa');
+
+  // 5. Global cooldown (15m): different topic 5m later is suppressed with cooldown.
+  clock += 5 * 60_000; // 10:25 JST
+  const globalCool = await proactive({
+    caller: MONET_CALLER,
+    topic: 'market',
+    subjectKey: 'm1',
+    title: '市況の確認',
+    body: '重要指標の発表前です。',
+  });
+  assert.equal(globalCool.sent, false);
+  assert.equal(globalCool.reason, 'cooldown');
+
+  // 6. Hourly cap (maxPerHour = 4): send #3 at 10:35 JST and #4 at 10:50 JST, then #5 at 10:55 JST hits hourly_cap even across restart.
+  clock += 10 * 60_000; // 10:35 JST (15m after #2)
+  assert.equal((await proactive({ caller: MONET_CALLER, topic: 'market', subjectKey: 'm1', title: '市況の確認', body: '重要指標の発表前です。' })).sent, true);
+  clock += 15 * 60_000; // 10:50 JST (15m after #3)
+  assert.equal((await proactive({ caller: MONET_CALLER, topic: 'review', subjectKey: 'r1', title: '振り返り', body: '進捗を確認しましょう。', deepLink: 'laa://work/decisions/dec_0123456789abcdef' })).sent, true);
+  assert.equal(sent.length, 4);
+
+  clock += 5 * 60_000; // 10:55 JST (4 sent within 1h: 10:00, 10:20, 10:35, 10:50)
+  proactive = make(); // simulate restart
+  const capped = await proactive({ caller: MONET_CALLER, topic: 'other', subjectKey: 'o1', title: '追加の確認', body: '5件目の通知です。' });
+  assert.equal(capped.sent, false);
+  assert.equal(capped.suppressed, true);
+  assert.equal(capped.reason, 'hourly_cap');
+  assert.equal(sent.length, 4);
+
+  // 7. After 6h from #1 (16:00 JST), the exact same hash as #1 is allowed again.
+  clock = DAY_JST + 6 * 3600_000; // 16:00 JST
+  const afterSixHours = await make()({
+    caller: MONET_CALLER,
+    topic: 'health',
+    subjectKey: 'water-10',
+    title: 'Monetからのお知らせ',
+    body: '水分補給の時間です。',
+  });
+  assert.equal(afterSixHours.sent, true);
+  assert.equal(sent.length, 5);
+
+  // 8. Verify suppression ledger recorded all reasons with expected schema.
+  const ledger = JSON.parse(readFileSync(file, 'utf8'));
+  assert.deepEqual(ledger.suppressions.map((s) => s.reason), ['duplicate_hash', 'cooldown', 'cooldown', 'hourly_cap']);
+  for (const row of ledger.suppressions) {
+    assert.deepEqual(Object.keys(row).sort(), ['at', 'hash', 'reason', 'topic']);
+  }
+});
+
+test('proactive notifier: JST night quiet 22:00-07:00 boundaries, shadow mode, off mode, owner surface & deepLink validation', async (t) => {
+  const dir = dirFor(t);
+  const file = join(dir, 'monet-proactive.json');
+  const sent = [];
+  let clock = Date.parse('2026-11-29T12:59:00.000Z'); // 21:59 JST
+  const notify = createOwnerNotifier({
+    file: join(dir, 'owner-notifications.json'),
+    now: () => clock,
+    deliver: async (e) => { sent.push(e); return { delivered: true }; },
+  });
+
+  assert.equal(isJstNightQuiet(Date.parse('2026-11-29T12:59:59.000Z')), false); // 21:59:59 JST
+  assert.equal(isJstNightQuiet(Date.parse('2026-11-29T13:00:00.000Z')), true);  // 22:00:00 JST
+  assert.equal(isJstNightQuiet(Date.parse('2026-11-29T21:59:59.000Z')), true);  // 06:59:59 JST
+  assert.equal(isJstNightQuiet(Date.parse('2026-11-29T22:00:00.000Z')), false); // 07:00:00 JST
+
+  // Shadow mode evaluates & logs without pushing.
+  const shadow = createProactiveNotifier({ notify, file, now: () => clock, mode: 'shadow', resolveCaller: acceptMonet });
+  const sh = await shadow({ caller: MONET_CALLER, topic: 'brief', subjectKey: 's1', title: '夕方の整理', body: '本日の残件を整理しました。' });
+  assert.equal(sh.sent, false);
+  assert.equal(sh.suppressed, true);
+  assert.equal(sh.reason, 'shadow_mode');
+  assert.equal(sent.length, 0);
+
+  // Off mode records disabled without pushing.
+  const off = createProactiveNotifier({ notify, file, now: () => clock, mode: 'off', resolveCaller: acceptMonet });
+  const dis = await off({ caller: MONET_CALLER, topic: 'brief', subjectKey: 's1', title: '夕方の整理', body: '本日の残件を整理しました。' });
+  assert.equal(dis.sent, false);
+  assert.equal(dis.suppressed, true);
+  assert.equal(dis.reason, 'disabled');
+  assert.equal(sent.length, 0);
+
+  // Night quiet at 22:00 JST suppresses live mode.
+  clock = Date.parse('2026-11-29T13:00:00.000Z'); // 22:00 JST
+  const live = createProactiveNotifier({ notify, file, now: () => clock, mode: 'live', resolveCaller: acceptMonet });
+  const nq = await live({ caller: MONET_CALLER, topic: 'brief', subjectKey: 's2', title: '夜の確認', body: 'おやすみ前の確認です。' });
+  assert.equal(nq.sent, false);
+  assert.equal(nq.suppressed, true);
+  assert.equal(nq.reason, 'night_quiet');
+
+  // 07:00 JST next morning is allowed.
+  clock = Date.parse('2026-11-29T22:00:00.000Z'); // 07:00 JST
+  const morning = await live({ caller: MONET_CALLER, topic: 'brief', subjectKey: 's3', title: '朝の確認', body: '本日の予定です。' });
+  assert.equal(morning.sent, true);
+  assert.equal(sent.length, 1);
+
+  // Owner surface validation & deepLink allowlist.
+  await assert.rejects(
+    live({ caller: MONET_CALLER, topic: 'brief', title: 'English title', body: '日本語の本文です。' }),
+    { code: 'owner_surface_language', status: 422 },
+  );
+  await assert.rejects(
+    live({ caller: MONET_CALLER, topic: 'brief', title: '日本語の題', body: 'RESULT: done' }),
+    { code: 'owner_surface_language', status: 422 },
+  );
+  for (const badLink of ['laa://work/sessions/ses_1', 'https://example.com', 'laa://chat/../etc', 'laa://today']) {
+    await assert.rejects(
+      live({ caller: MONET_CALLER, topic: 'brief', title: '確認', body: '日本語の本文です。', deepLink: badLink }),
+      { code: 'proactive_invalid', status: 400 },
+      badLink,
+    );
+  }
+
+  // Unauthorized callers are refused before reading/writing state or pushing.
+  const unauthDefault = createProactiveNotifier({ notify, file, now: () => clock, mode: 'live' });
+  assert.equal((await unauthDefault({ caller: MONET_CALLER, topic: 'x', title: '確認', body: '本文' })).reason, 'caller_unauthorized');
+  const childBlocked = createProactiveNotifier({ notify, file, now: () => clock, mode: 'live', resolveCaller: () => ({ kind: 'monet', parentId: 'ses_1' }) });
+  assert.equal((await childBlocked({ caller: MONET_CALLER, topic: 'x', title: '確認', body: '本文' })).reason, 'caller_unauthorized');
+
+  const ledger = JSON.parse(readFileSync(file, 'utf8'));
+  assert.deepEqual(ledger.suppressions.map((s) => s.reason), ['shadow_mode', 'disabled', 'night_quiet']);
+});
+
+test('HTTP POST /v1/monet/proactive and CLI laa-bridge monet proactive enforce Monet-only auth and guardrails', async (t) => {
+  const token = randomBytes(32).toString('base64url');
+  const delivered = [];
+  let clock = DAY_JST;
+  const now = () => clock;
+  let sink;
+  const h = await startBridge({
+    now,
+    monet: {
+      tokenHash: sha256(token),
+      notify: (n) => sink(n),
+      proactiveMode: () => 'live',
+    },
+  });
+  t.after(() => h.close());
+  sink = createOwnerNotifier({
+    file: join(h.stateDir, 'owner-notifications.json'),
+    now,
+    deliver: async (e) => { delivered.push(e); return { delivered: true }; },
+  });
+  const deviceToken = await h.token(['sessions:read', 'sessions:write']);
+  const payload = { topic: 'routine', subjectKey: 'daily-1', title: 'Monetからのお知らせ', body: '本日の予定を確認しました。', deepLink: 'laa://chat/laa-monet' };
+
+  // Missing, wrong, or device bearer token -> 403 monet_caller_required.
+  for (const authToken of [undefined, 'wrong-token', deviceToken]) {
+    const res = await h.request('/v1/monet/proactive', { method: 'POST', token: authToken, body: payload });
+    assert.equal(res.status, 403);
+    assert.equal(res.body.error.code, 'monet_caller_required');
+  }
+  assert.equal(delivered.length, 0);
+
+  // Unknown fields -> 400 payload_invalid.
+  const extraField = await h.request('/v1/monet/proactive', { method: 'POST', token, body: { ...payload, extra: true } });
+  assert.equal(extraField.status, 400);
+  assert.equal(extraField.body.error.code, 'payload_invalid');
+
+  // Valid Monet token -> 200 sent.
+  const ok = await h.request('/v1/monet/proactive', { method: 'POST', token, body: payload });
+  assert.equal(ok.status, 200);
+  assert.equal(ok.body.data.sent, true);
+  assert.equal(delivered.length, 1);
+
+  // CLI `laa-bridge monet proactive --file <json>` hits the same endpoint and hits duplicate_hash.
+  const inputFile = join(h.stateDir, 'proactive-in.json');
+  writeFileSync(inputFile, JSON.stringify(payload));
+  const lines = [];
+  const origLog = console.log;
+  console.log = (line) => lines.push(line);
+  let code;
+  try {
+    code = await monetCommand(['proactive'], { file: inputFile }, {
+      stateDir: h.stateDir,
+      post: async (path, body) => {
+        const res = await h.request(path, { method: 'POST', token, body });
+        assert.equal(res.status, 200);
+        return res.body.data;
+      },
+    });
+  } finally {
+    console.log = origLog;
+  }
+  assert.equal(code, 0);
+  const cliOut = JSON.parse(lines.at(-1));
+  assert.equal(cliOut.ok, true);
+  assert.equal(cliOut.data.sent, false);
+  assert.equal(cliOut.data.suppressed, true);
+  assert.equal(cliOut.data.reason, 'duplicate_hash');
+  assert.equal(delivered.length, 1);
+});

@@ -86,12 +86,14 @@ test('a scheduled run sends no notice', async (t) => {
     list: async () => [
       agent('cron', 'Pokémon GO 20261109', { 'laa-cron': 'pokemon-go-20261109' }, { status }),
       agent('owner', '社長の会話', {}, { status })] };
-  const notices = [];
+  const notices = [], transitions = [];
   const service = createSessionService({ sessionStore: createSessionStore({ file: join(dir, 'sessions.json'), now }), daemon,
-    adapter: {}, findWorkspace: async () => null, notify: async (notice) => { notices.push(notice); }, now });
+    adapter: {}, findWorkspace: async () => null, notify: async (notice) => { notices.push(notice); },
+    onTransition: (tr) => { if (!tr.current.routine) transitions.push(tr.current.name); }, now });
   await service.syncDaemon();
   status = 'idle';
   clock += 1000;
   await service.syncDaemon();
-  assert.deepEqual(notices.map((notice) => [notice.kind, notice.title]), [['session.finished', '社長の会話']]);
+  assert.deepEqual(notices, []);
+  assert.deepEqual(transitions, ['社長の会話']);
 });

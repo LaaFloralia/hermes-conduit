@@ -688,6 +688,9 @@ struct ChatMessage: Identifiable, Equatable {
     /// final display role/content; this only lets the timeline UI style the
     /// notice without re-deriving it from text.
     var displayKind: String?
+    /// Optional audience classification (e.g. `"internal"` or `"owner_chat"`).
+    /// Untagged legacy rows remain `nil`.
+    var audience: String? = nil
     /// Hermes' durable `messages.id` for this row (`row_id` on a resume row,
     /// the numeric `id` on a REST transcript row). It is how a reaction
     /// addresses the message. Nil for a live row that hasn't been reloaded
@@ -718,6 +721,7 @@ struct ChatMessage: Identifiable, Equatable {
         attachments: [Attachment]? = nil,
         code: String? = nil,
         displayKind: String? = nil,
+        audience: String? = nil,
         rowId: Int? = nil,
         reactions: [MessageReaction] = []
     ) {
@@ -736,6 +740,7 @@ struct ChatMessage: Identifiable, Equatable {
         self.attachments = attachments
         self.code = code
         self.displayKind = displayKind
+        self.audience = audience
         self.rowId = rowId
         self.reactions = reactions
     }

@@ -144,8 +144,8 @@ struct LAADecisionDetailView: View {
                 .accessibilityAddTraits(.isHeader)
                 .accessibilityIdentifier("work.decision.title")
             if !item.summary.isEmpty, item.kind == .board {
-                Text(LAADecisionLinks.attributed(item.summary)).laaTextStyle(.body).foregroundStyle(LAAColor.text)
-                    .lineSpacing(3).fixedSize(horizontal: false, vertical: true)
+                LAADecisionFormattedBody(text: item.summary)
+                    .foregroundStyle(LAAColor.text)
                     .accessibilityIdentifier("work.decision.summary")
             }
             if item.kind == .board, !item.generalImages.isEmpty {
@@ -191,12 +191,14 @@ struct LAADecisionDetailView: View {
                     fact(icon: "clock", text: deadline.text, color: deadline.urgent ? LAAColor.attention : LAAColor.secondaryText)
                 }
             }
+            .padding(.top, LAASpacing.x2)
         }
     }
 
     private func fact(icon: String, text: String, color: Color) -> some View {
         Label { Text(LAADecisionLinks.attributed(text)).fixedSize(horizontal: false, vertical: true) } icon: { Image(systemName: icon) }
             .laaTextStyle(.secondary)
+            .lineSpacing(4)
             .foregroundStyle(color)
     }
 
@@ -319,6 +321,7 @@ struct LAADecisionDetailView: View {
                     // label even when hidden, so it would be found twice.
                     Text(layer == .underLinks ? AttributedString(detail) : LAADecisionLinks.attributed(detail))
                         .laaTextStyle(.secondary).foregroundStyle(LAAColor.secondaryText)
+                        .lineSpacing(4)
                         .fixedSize(horizontal: false, vertical: true)
                         .opacity(layer == .underLinks ? 0 : 1)
                         .allowsHitTesting(onlyLinks)
