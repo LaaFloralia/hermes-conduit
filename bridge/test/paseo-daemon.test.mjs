@@ -102,11 +102,11 @@ test('decision rejects changed hashes, expiry and incomplete answers; confirms a
   assert.deepEqual(f.calls.find((c) => c[0] === 'reply')[3], { behavior: 'allow', updatedInput: { answers: { 'Question 1': 'A' } } });
 });
 
-test('directory imports external sessions and parent links; updates metadata and notifies a transition once', async (t) => {
+test('directory imports external sessions and parent links; updates metadata and hands transitions to onTransition without pushing', async (t) => {
   const dir = mkdtempSync(join(tmpdir(), 'paseo-bridge-')); t.after(() => rmSync(dir, { recursive: true, force: true }));
-  const f = fixture(), pushes = [];
+  const f = fixture(), pushes = [], transitions = [];
   const store = createSessionStore({ file: join(dir, 'sessions.json') });
-  const service = createSessionService({ sessionStore: store, daemon: f.daemon, adapter: {}, findWorkspace: async () => null, notify: async (p) => pushes.push(p) });
+  const service = createSessionService({ sessionStore: store, daemon: f.daemon, adapter: {}, findWorkspace: async () => null, notify: async (p) => pushes.push(p), onTransition: (tr) => transitions.push(tr) });
   const list = await service.listSessions();
   assert.equal(list.items.length, 2);
   assert.equal(store.get(daemonSessionID('child')).parentId, daemonSessionID('parent'));
@@ -114,8 +114,8 @@ test('directory imports external sessions and parent links; updates metadata and
   service.updateSession({ id: daemonSessionID('parent'), body: { favorite: true } });
   f.rows[0].status = 'idle'; f.rows[0].title = '新しい名前';
   await service.syncDaemon(); await service.syncDaemon();
-  assert.equal(pushes.length, 1);
-  assert.equal(pushes[0].deepLink, `laa://work/sessions/${daemonSessionID('parent')}`);
+  assert.equal(pushes.length, 0);
+  assert.equal(transitions.filter((tr) => tr.current.id === daemonSessionID('parent') && tr.current.phase === 'awaiting_review').length, 1);
   assert.equal(store.get(daemonSessionID('parent')).favorite, true);
   assert.equal(store.get(daemonSessionID('parent')).name, '新しい名前');
   await service.stopSession(daemonSessionID('parent'));
@@ -138,13 +138,12 @@ test('conversation exposes message IDs and never tool calls, raw output or reaso
 test('owner notification reuses plugin event routing and durable dedupe; failures are not recorded as delivered', async (t) => {
   const dir = mkdtempSync(join(tmpdir(), 'paseo-notify-')); t.after(() => rmSync(dir, { recursive: true, force: true }));
   const file = join(dir, 'notify.json'), sent = [];
-  const payload = { kind: 'session.finished', title: '終了', body: '確認してください', deepLink: 'laa://work/sessions/ses_0123456789abcdef', dedupeKey: 'one' };
-  // finished is off by default (C-2.1); an explicit owner choice of quiet still sends a passive push.
-  createNotificationPreferences({ file: join(dir, 'notification-preferences.json') }).update({ kinds: { finished: 'quiet' } });
+  const payload = { kind: 'task', title: 'タスク', body: '確認してください', deepLink: 'laa://work/tasks/tsk_1', dedupeKey: 'one' };
+  createNotificationPreferences({ file: join(dir, 'notification-preferences.json') }).update({ kinds: { task: 'quiet' } });
   const notify = createOwnerNotifier({ file, deliver: async (p) => { sent.push(p); return { delivered: true }; } });
   assert.equal((await notify(payload)).delivered, true);
   assert.equal(sent[0].session_id.split('#')[0], `laa-bridge:${payload.deepLink}`);
-  assert.deepEqual(JSON.parse(Buffer.from(sent[0].session_id.split('#')[1], 'base64url')), { lv: 'p', v: 1, k: 'session.finished' });
+  assert.deepEqual(JSON.parse(Buffer.from(sent[0].session_id.split('#')[1], 'base64url')), { lv: 'p', v: 1, k: 'task' });
   assert.equal((await notify(payload)).reason, 'duplicate');
   const afterRestart = createOwnerNotifier({ file, deliver: async () => assert.fail('duplicate delivery') });
   assert.equal((await afterRestart(payload)).reason, 'duplicate');
@@ -202,7 +201,7 @@ test('conversation pages: no limit keeps the whole history; limit and before pag
 test('undelivered owner notifications survive restart and keep the complete calendar link', async (t) => {
   const dir = mkdtempSync(join(tmpdir(), 'paseo-notify-retry-')); t.after(() => rmSync(dir, { recursive: true, force: true }));
   const file = join(dir, 'notify.json');
-  const payload = { kind: 'calendar.reminder', title: '予定', body: '開始します', deepLink: 'laa://today/events/same-id?calendar=team%40example.com', dedupeKey: 'calendar-1' };
+  const payload = { kind: 'calendar', title: '予定', body: '開始します', deepLink: 'laa://today/events/same-id?calendar=team%40example.com', dedupeKey: 'calendar-1' };
   const first = createOwnerNotifier({ file, deliver: async () => ({ delivered: false }) });
   await first(payload);
   const sent = [];

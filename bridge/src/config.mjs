@@ -274,3 +274,29 @@ export function resolveStorageStatusFile(env = process.env) {
   return resolve(env.LAA_BRIDGE_STORAGE_STATUS
     || join(homedir(), '.local', 'state', 'laa-storage-guard', 'status.json'));
 }
+
+// --- Notification policy & proactive rollback flags -------------------------
+
+function parseBoolFlag(raw, defaultValue) {
+  if (raw === undefined || raw === null) return defaultValue;
+  const clean = String(raw).trim().toLowerCase();
+  if (clean === '') return defaultValue;
+  if (['0', 'false', 'off', 'no'].includes(clean)) return false;
+  if (['1', 'true', 'on', 'yes'].includes(clean)) return true;
+  return defaultValue;
+}
+
+export function resolveNotifyPolicyEnabled(env = process.env) {
+  return parseBoolFlag(env.LAA_BRIDGE_NOTIFY_POLICY, true);
+}
+
+export function resolveProactiveMode(env = process.env) {
+  const raw = env.LAA_BRIDGE_PROACTIVE_MODE;
+  if (raw === undefined || raw === null || String(raw).trim() === '') return 'live';
+  const clean = String(raw).trim().toLowerCase();
+  return ['live', 'shadow', 'off'].includes(clean) ? clean : 'off';
+}
+
+export function resolveChatFilterEnabled(env = process.env) {
+  return parseBoolFlag(env.LAA_BRIDGE_CHAT_FILTER, true);
+}

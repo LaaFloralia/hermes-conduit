@@ -1,5 +1,6 @@
 import { daemonSessionID } from '../sessions/daemon.mjs';
 import { notifyOwner } from '../notify/index.mjs';
+import { classifyAudience } from '../notify/audience.mjs';
 import { BridgeError, badRequest } from '../errors.mjs';
 import { assertOwnerSurface } from '../owner-surface.mjs';
 
@@ -18,7 +19,7 @@ export const onDecisionBoard = (r, time = Date.now()) => r.status === 'open' || 
 import { ownerBadgeCount } from './badge.mjs';
 
 export function mayDeliverDecisionNotice(kind, link, store) {
-  if (kind === 'session.question' || kind === 'session.approval') return false;
+  if (!classifyAudience({ kind, category: kind?.startsWith('decision.') ? 'owner' : undefined }).notify) return false;
   const id = /^laa-bridge:laa:\/\/work\/decisions\/(dec_[0-9a-f]{16})(?:#|$)/.exec(link)?.[1];
   if (!id) return !kind?.startsWith('decision.');
   try { return store.get(id).category === 'owner'; }
@@ -73,11 +74,11 @@ export function createDecisionService({ store, sessionStore = null, sessions = n
           const ref = refs?.('decision', r.id), recommended = r.options.find((o) => o.recommended);
           const result = await notify({ kind: failed ? 'decision.failed' : 'decision.new', title: `${failed ? '届いていません' : '判断'}${ref ? ` ${ref}` : ''}: ${r.title}`,
             body: failed ? '回答を保存しました。判断ボードから再送してください。' : recommended ? `推奨: ${recommended.label}` : r.summary.slice(0, 160),
-            meta: failed ? { id: r.id } : { id: r.id, o: r.options.map((o) => o.label), ...(r.deadline ? { d: Math.floor(Date.parse(r.deadline) / 1000) } : {}) },
+            meta: failed ? { id: r.id, category: r.category } : { id: r.id, category: r.category, o: r.options.map((o) => o.label), ...(r.deadline ? { d: Math.floor(Date.parse(r.deadline) / 1000) } : {}) },
             deepLink: `laa://work/decisions/${r.id}`, dedupeKey });
           // The notifier owns delivery retries only once its outbox accepted the event.
           if (result?.reason === 'invalid_notification'
-            || (result?.delivered === false && !result.queued && !['duplicate', 'muted'].includes(result.reason))) throw new Error('notification_not_accepted');
+            || (result?.delivered === false && !result.queued && !['duplicate', 'muted', 'blocked_by_policy'].includes(result.reason))) throw new Error('notification_not_accepted');
           store.markNotification(r.id, key);
           notificationRetry.delete(dedupeKey);
         } catch {
