@@ -57,6 +57,36 @@ team="${LAA_TEAM_ID:-PAW258GB42}"
 [ "$team" = PAW258GB42 ] || fail 'LAA_TEAM_ID must be PAW258GB42'
 build_number="${CURRENT_PROJECT_VERSION:-$(date -u +%y%m%d%H%M)}"
 case "$build_number" in ''|*[!0-9]*) fail 'CURRENT_PROJECT_VERSION must contain digits only';; esac
+# A Mac build must never number below one already placed: the swap keeps the
+# old app as a rollback copy, and a higher-numbered copy wins version checks.
+# Like testflight.sh, reserve numbers on this Mac; the floor also counts the
+# builds this checkout keeps and the LAA apps in /Applications (the placed app
+# and its rollback copies), which a build made elsewhere may have put there.
+last_number_file="${LAA_MAC_LAST_NUMBER_FILE:-$HOME/.local/state/laa-release-locks/laa-mac-last-number}"
+applications_dir="${LAA_MAC_APPLICATIONS_DIR:-/Applications}"
+previous=""
+if [ -f "$last_number_file" ]; then
+  previous="$(cat "$last_number_file")"
+  case "$previous" in ''|*[!0-9]*) fail 'last Mac build number is invalid';; esac
+fi
+raise_floor() {
+  case "$1" in ''|*[!0-9]*) return 0;; esac
+  if [ -z "$previous" ] || [ "$1" -gt "$previous" ]; then previous="$1"; fi
+}
+for kept in "$repo"/build/laa/mac/*/; do
+  raise_floor "$(basename "$kept")"
+done
+for placed in "$applications_dir"/LAA.app "$applications_dir"/.laa-rollback-*.app; do
+  [ -f "$placed/Contents/Info.plist" ] || continue
+  [ "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$placed/Contents/Info.plist" 2>/dev/null)" = com.laa-inc.laa ] || continue
+  raise_floor "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleVersion' "$placed/Contents/Info.plist" 2>/dev/null)"
+done
+if [ -n "$previous" ] && [ "$previous" -ge "$build_number" ]; then
+  [ -z "${CURRENT_PROJECT_VERSION:-}" ] || fail 'CURRENT_PROJECT_VERSION must exceed the last Mac build number reserved on this Mac'
+  build_number=$((10#$previous + 1))
+fi
+mkdir -p "$(dirname "$last_number_file")"
+printf '%s\n' "$build_number" > "$last_number_file"
 work="$repo/build/laa/mac/$build_number"
 mkdir -p "$repo/build/laa/mac"
 lock="$repo/build/laa/mac/.lock"
