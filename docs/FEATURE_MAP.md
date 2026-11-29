@@ -1113,7 +1113,8 @@ retention) and the HQ rule, kept outside this repo, that a decision about looks 
 **Code**
 - App: `Conduit/LAA/Work/Decisions/LAADecisionModels.swift`, `Conduit/LAA/Work/Decisions/LAADecisionBoard.swift`,
   `Conduit/LAA/Work/Decisions/LAADecisionBoardView.swift`, `Conduit/LAA/Work/Decisions/LAADecisionDetailView.swift`,
-  `Conduit/LAA/Work/Decisions/LAADecisionCelebration.swift`; pictures and the viewer:
+  `Conduit/LAA/Work/Decisions/LAADecisionCelebration.swift`; summary formatting:
+  `Conduit/LAA/Work/Decisions/LAADecisionFormattedBody.swift`; pictures and the viewer:
   `Conduit/LAA/Work/Decisions/LAADecisionImages.swift`; links: `Conduit/LAA/Work/Decisions/LAADecisionLinks.swift`; hub section and segment count: `Conduit/LAA/Today/LAAWorkHub.swift`;
   links `laa://work/decisions[/<id>]`: `Conduit/LAA/Work/LAAWorkSessionCache.swift`; native questions reuse
   `Conduit/LAA/Work/LAAWorkSessionDecision.swift`
@@ -1121,7 +1122,7 @@ retention) and the HQ rule, kept outside this repo, that a decision about looks 
   `bridge/src/cli-decisions.mjs`, `bridge/src/cli-monet.mjs` (trusted proxy), `bridge/src/routes/monet.mjs`;
   contract: `bridge/README.md`, `docs/laa/BRIDGE.md`; design: `docs/laa/DESIGN.md`
 - Tests: `ConduitTests/LAADecisionTests.swift`, `ConduitTests/LAAStopgapTests.swift`, `ConduitTests/LAADecisionSnapshotTests.swift`,
-  `ConduitTests/LAADecisionMediaTests.swift`, `ConduitUITests/LAADecisionUITests.swift`,
+  `ConduitTests/LAADecisionMediaTests.swift`, `ConduitTests/LAADecisionFormattingTests.swift`, `ConduitUITests/LAADecisionUITests.swift`,
   `scripts/laa/work-ui-fixture.mjs` (`/decisions/images`), `bridge/test/decisions.test.mjs`
 
 **Rulings**
@@ -1186,10 +1187,15 @@ retention) and the HQ rule, kept outside this repo, that a decision about looks 
   row still chooses across its full width and only the picture opens the viewer. The viewer pages through every
   picture (general, then by option), zooms by pinch and double-tap, pans while zoomed, and closes with its button
   or Esc on the Mac. A picture the Bridge removed (410, or 404 `decision_image_not_found`) reads
-  「画像は削除されました」 in its frame; nothing else shows an error. http(s) addresses in the summary, an option's
-  detail and the impact are links (never parsed as Markdown): the in-app browser on the iPhone, the default
-  browser on the Mac; VoiceOver reaches an option's links as actions. A row with pictures adds one `photo` glyph
-  after its title and 「画像あり」 to its label; a record without pictures looks and answers as before.
+  「画像は削除されました」 in its frame; nothing else shows an error. A summary is laid out as paragraphs,
+  bullets and numbered items rather than one wall of text, including legacy records whose numbered items were
+  packed into one line; internal `詳細` references and `/Users`/`/Volumes` paths move into a closed
+  「詳細・参照パス」 group. Its inline markup is only `**bold**`, `` `code` `` and Markdown links, and a bare
+  http(s) address keeps the full target behind a compact label. An option's detail and the impact still treat
+  http(s) addresses as plain-text links through `LAADecisionLinks` (never parsed as Markdown): the in-app browser
+  on the iPhone, the default browser on the Mac; VoiceOver reaches an option's links as actions. A row with
+  pictures adds one `photo` glyph after its title and 「画像あり」 to its label; a record without pictures looks
+  and answers as before.
 
 **Owner check on the device**
 - Open a production-sized decision and write the answer in 「選択肢以外で答える」 without tapping any card; it should reach the conversation that asked and leave the board.
