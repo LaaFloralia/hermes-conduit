@@ -29,8 +29,8 @@ const MUSE = Object.freeze({ id: 'muse', name: 'Muse' });
 const FABLE_ID = 'claude-weekly-scoped-fable';
 const WEEKLY_MINUTES = 10080;
 const TP_WINDOWS = Object.freeze({
-  '3p-5h': { label: 'Claude & GPT 5h', minutes: 300 },
-  '3p-weekly': { label: 'Claude & GPT 7d', minutes: WEEKLY_MINUTES },
+  '3p-5h': { label: 'Claude (3p) 5h', minutes: 300 },
+  '3p-weekly': { label: 'Claude (3p) 7d', minutes: WEEKLY_MINUTES },
 });
 // Automatic readings: CodexBar's (no source, `live`, `local`, `codexbar-cli`), the
 // Antigravity pool's own `/usage` reading (`agy-usage`) and the Muse resident's

@@ -481,7 +481,7 @@ test('usage passes validated thirdPartyWindows only on google-ai-pro accounts', 
       { label: '週間', remaining: 0, resetsAt: '2026-11-02T00:00:00Z', windowMinutes: 10080 },
     ],
     thirdPartyWindows: [
-      { id: '3p-5h', label: 'Claude & GPT 5h', remaining: 88.2, resetsAt: null, windowMinutes: 300 },
+      { id: '3p-5h', label: 'Claude (3p) 5時間', remaining: 88.2, resetsAt: null, windowMinutes: 300 },
       { id: '3p-weekly', label: 'Claude & GPT 7d', remaining: 94.1, resetsAt: '2026-11-03T00:00:00Z', windowMinutes: 10080 },
       { id: '3p-5h', label: 'dup', remaining: 1, resetsAt: null, windowMinutes: 300 },
       { id: '3p-weekly', label: 'expired', remaining: 1, resetsAt: '2026-10-29T04:00:00Z', windowMinutes: 10080 },
@@ -493,8 +493,8 @@ test('usage passes validated thirdPartyWindows only on google-ai-pro accounts', 
   assertItemShape(sub2, 'google-3p');
   assert.equal(sub2.detail.active3p, true);
   assert.deepEqual(sub2.detail.thirdPartyWindows, [
-    { id: '3p-5h', label: 'Claude & GPT 5h', windowMinutes: 300, remainingPercent: 88.2, resetsAt: null },
-    { id: '3p-weekly', label: 'Claude & GPT 7d', windowMinutes: 10080, remainingPercent: 94.1, resetsAt: '2026-11-03T00:00:00Z' },
+    { id: '3p-5h', label: 'Claude (3p) 5h', windowMinutes: 300, remainingPercent: 88.2, resetsAt: null },
+    { id: '3p-weekly', label: 'Claude (3p) 7d', windowMinutes: 10080, remainingPercent: 94.1, resetsAt: '2026-11-03T00:00:00Z' },
   ]);
   const claude = items.find((i) => i.id === 'provider.claude.quota');
   assert.equal(claude.detail.thirdPartyWindows, undefined);
