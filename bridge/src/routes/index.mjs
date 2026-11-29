@@ -66,6 +66,7 @@ import { ownerProfileRoutes } from './owner-profile.mjs';
 import { createPhoneUse } from '../phone-use/service.mjs';
 import { phoneUseRoutes } from '../phone-use/routes.mjs';
 import { deviceReportRoutes } from './device-reports.mjs';
+import { signpostRoutes } from './signposts.mjs';
 import { campaignRoutes } from './campaigns.mjs';
 
 export function businessRoutes({ store, now = () => Date.now(), options = {}, lane = null } = {}) {
@@ -310,6 +311,7 @@ export function businessRoutes({ store, now = () => Date.now(), options = {}, la
     ...refRoutes({ refs }),
     ...ownerProfileRoutes({ dir: store.dir }),
     ...deviceReportRoutes({ dir: store.dir, now }),
+    ...signpostRoutes({ dir: store.dir, now }),
     ...phoneUseRoutes({ service: options.phoneUse?.service ?? createPhoneUse({ dir: store.dir, now, devices: (id) => store.read().devices?.[id] ?? null }) }),
   ];
   // Start after every factory has registered its source: the first live pass

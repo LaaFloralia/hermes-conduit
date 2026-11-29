@@ -5,6 +5,7 @@ import { createGoogleConnection, googleConnection, readCredentialViaHelper } fro
 
 const fields = 'id,name,mimeType,size,version,modifiedTime,parents,webViewLink,hasThumbnail,thumbnailLink,thumbnailVersion,capabilities(canDownload,canAddChildren),shortcutDetails,owners(displayName),videoMediaMetadata(durationMillis)';
 const api = 'https://www.googleapis.com/drive/v3';
+export const DRIVE_READONLY_SCOPE = 'https://www.googleapis.com/auth/drive.readonly';
 const folderType = 'application/vnd.google-apps.folder';
 const rulesByteLimit = 256 * 1024;
 const accountStatusTtlMs = 30_000;
@@ -263,6 +264,15 @@ function createAccountDrive({ connection, now = Date.now, studioRuleName, accoun
       return { items: data.files.map(driveItem), nextPageToken: data.nextPageToken, incompleteSearch: data.incompleteSearch ?? false };
     },
     open,
+    // Direct playback: the device fetches the media from Google itself with a
+    // short-lived token limited to drive.readonly, so playback no longer runs
+    // through this Mac. Metadata is read fresh for the route's checks.
+    async streamGrant(id, { signal } = {}) {
+      if (typeof connection.scopedAccessToken !== 'function') throw fail('stream_unavailable', 'Direct Drive playback is unavailable');
+      const [{ item }, token] = await Promise.all([get(id, { signal }), connection.scopedAccessToken(DRIVE_READONLY_SCOPE)]);
+      return { item, url: `${api}/files/${encodeURIComponent(id)}?alt=media&supportsAllDrives=true`,
+        token: token.value, expiresAt: token.expiresAt };
+    },
     async exportPdf(id, { signal } = {}) {
       const response = await request(`${api}/files/${encodeURIComponent(id)}/export?mimeType=application%2Fpdf`, { signal });
       return { body: await bounded(response, 10_000_000), mimeType: 'application/pdf' };

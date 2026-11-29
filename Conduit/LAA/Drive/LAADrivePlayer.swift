@@ -3,8 +3,9 @@ import SwiftUI
 import AVFoundation
 import UniformTypeIdentifiers
 
-/// AVFoundation asks for byte ranges on a private URL. The actual requests use
-/// the existing Bridge session, so its bearer is never placed in a URL.
+/// AVFoundation asks for byte ranges on a private URL. Drive files stream from
+/// Google with a read-only token the Bridge grants; Studio media and any file
+/// the Bridge will not grant use the Bridge session. No bearer is placed in a URL.
 @MainActor
 final class LAADrivePlayer: NSObject, ObservableObject, @preconcurrency AVAssetResourceLoaderDelegate {
     @Published var position: Double = 0
@@ -19,6 +20,13 @@ final class LAADrivePlayer: NSObject, ObservableObject, @preconcurrency AVAssetR
     private let localURL: URL?
     private var resolvedVersion: String?
     private var requests: [ObjectIdentifier: Task<Void, Never>] = [:]
+    /// Drive files play straight from Google once the Bridge grants a
+    /// read-only token; the Bridge ranges remain the fallback.
+    private var directGrant: LAADriveStreamGrant?
+    private var directGrantExpiry = Date.distantPast
+    private var directGrantTask: Task<LAADriveStreamGrant?, Never>?
+    private var directDisabled = false
+    private var directFailures = 0
     private var observer: Any?
     private var statusObservation: NSKeyValueObservation?
 
@@ -113,7 +121,96 @@ final class LAADrivePlayer: NSObject, ObservableObject, @preconcurrency AVAssetR
         requests.removeValue(forKey: ObjectIdentifier(request))?.cancel()
     }
 
+    /// The current grant, asked for again shortly before it expires. A Bridge
+    /// without the route, or a file it will not grant, turns direct play off
+    /// for this player; a passing network error keeps a still-valid grant.
+    private func directPlaybackGrant(refresh: Bool = false) async -> LAADriveStreamGrant? {
+        guard studioPath == nil, localURL == nil, !directDisabled else { return nil }
+        if !refresh, let directGrant, directGrantExpiry.timeIntervalSinceNow > 120 { return directGrant }
+        if let directGrantTask { return await directGrantTask.value }
+        let id = item.id, driveAccount = self.account, session = self.bridge
+        let task = Task<LAADriveStreamGrant?, Never> { @MainActor [weak self] in
+            do {
+                let grant = try await session.driveStreamGrant(id: id, account: driveAccount)
+                guard let self else { return nil }
+                self.directGrant = grant
+                self.directGrantExpiry = Date().addingTimeInterval(TimeInterval(grant.expiresIn))
+                return grant
+            } catch is LAABridgeHTTPError {
+                // Any refusal (an older Bridge, a file it will not grant, Google
+                // unavailable) means this player uses the Bridge from now on.
+                self?.directDisabled = true
+                return nil
+            } catch LAABridgeError.invalidResponse {
+                self?.directDisabled = true
+                return nil
+            } catch {
+                guard let self, let grant = self.directGrant, self.directGrantExpiry.timeIntervalSinceNow > 0 else { return nil }
+                return grant
+            }
+        }
+        directGrantTask = task
+        let grant = await task.value
+        directGrantTask = nil
+        return grant
+    }
+
+    private func fillDirect(_ request: AVAssetResourceLoadingRequest, grant first: LAADriveStreamGrant) async throws {
+        var grant = first
+        if let version = grant.version {
+            guard resolvedVersion == nil || resolvedVersion == version else { throw LAADriveRangeError.versionChanged }
+            resolvedVersion = version
+        }
+        if let info = request.contentInformationRequest {
+            info.contentType = UTType(mimeType: grant.mimeType)?.identifier ?? UTType.data.identifier
+            info.contentLength = grant.size
+            info.isByteRangeAccessSupported = true
+        }
+        guard let dataRequest = request.dataRequest else { return }
+        let end: Int64
+        if dataRequest.requestsAllDataToEndOfResource {
+            end = grant.size
+        } else {
+            let (value, overflow) = dataRequest.requestedOffset.addingReportingOverflow(Int64(dataRequest.requestedLength))
+            guard !overflow else { throw LAADriveRangeError.invalidRange }
+            end = min(value, grant.size)
+        }
+        var refreshed = false
+        var stalls = 0
+        while true {
+            try Task.checkCancellation()
+            let offset = max(dataRequest.requestedOffset, dataRequest.currentOffset)
+            guard offset < end else { return }
+            do {
+                try await LAADriveDirectStream.stream(grant: grant, from: offset, to: end) { dataRequest.respond(with: $0) }
+            } catch LAADriveDirectError.unauthorized where !refreshed {
+                refreshed = true
+                guard let next = await directPlaybackGrant(refresh: true), next.size == grant.size else { throw LAADriveDirectError.unavailable }
+                if let version = next.version, let resolvedVersion, version != resolvedVersion { throw LAADriveRangeError.versionChanged }
+                grant = next
+                continue
+            } catch LAADriveDirectError.transient where stalls < 2 { }
+            // A stream that ended short resumes from where it stopped.
+            if max(dataRequest.requestedOffset, dataRequest.currentOffset) == offset { stalls += 1 } else { stalls = 0 }
+            guard stalls <= 2 else { throw LAADriveDirectError.unavailable }
+        }
+    }
+
     private func fill(_ request: AVAssetResourceLoadingRequest) async throws {
+        if let grant = await directPlaybackGrant() {
+            do {
+                try await fillDirect(request, grant: grant)
+                directFailures = 0
+                return
+            } catch is CancellationError { throw CancellationError() }
+            catch LAADriveRangeError.versionChanged { throw LAADriveRangeError.versionChanged }
+            catch {
+                // The rest of this request comes through the Bridge.
+                directFailures += 1
+                if directFailures >= 3 { directDisabled = true }
+            }
+            try Task.checkCancellation()
+        }
         let dataRequest = request.dataRequest
         // AVFoundation's initial information probe needs no media round trip
         // when the versioned listing already supplies size and type. Actual

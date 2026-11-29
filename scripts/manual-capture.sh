@@ -67,9 +67,10 @@ with TemporaryDirectory(prefix='.capture.', dir=out) as temp:
         chat = ' -LAA_MAC_CHAT_FIXTURE -LAA_V2_CHAT_FIXTURE rich -LAA_CAPTURE_SURFACE chat'
         for screen in ids:
             section = 'chats' if screen == 'chats-narrow' else screen
-            size = '900x600' if screen == 'chats-narrow' else '1280x820'
-            extra = chat if section == 'chats' else ' -laa-brain-fixture normal' if section == 'brain' else ''
-            subprocess.run(['/usr/bin/lockf', '-k', sys.argv[4], mac, '--skip-build', '--out', stage,
+            size = '902x602' if screen == 'chats-narrow' else '1280x820'
+            extra = ' -LAA_UI_TEST_CHATS' if screen == 'chats-narrow' else chat if section == 'chats' else ' -laa-brain-fixture normal' if section == 'brain' else ''
+            render_flags = ['--self-render'] if screen == 'chats-narrow' else []
+            subprocess.run(['/usr/bin/lockf', '-k', sys.argv[4], mac, '--skip-build', *render_flags, '--out', stage,
                             '--owner', screen, '--sections', section, '--sizes', size, '--schemes', 'light,dark',
                             '--settle', '1.5', '--lab-fixture-mode', 'normal', '--app-args', common + extra,
                             '--app-env', f'CONDUIT_UITEST=1 LAA_BRIDGE_DEFAULT_ADDRESS=http://127.0.0.1:{port}'],

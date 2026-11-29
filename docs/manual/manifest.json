@@ -28,9 +28,9 @@
       "screenshotDark": "chats-dark.png",
       "purpose": "Monetや専門社員へ相談し、長い作業をWorkへ任せる画面。",
       "steps": [
-        "左の一覧から社員か会話を選ぶ",
-        "下の入力欄に書いて送る",
-        "入力欄下の切替でモデルや実行基盤を選ぶ",
+        "左の一覧から社員かグループを選ぶ",
+        "上部の Chat・Routines で会話と定期実行の報告を切り替える",
+        "下の入力欄に書いて送り、入力欄下の切替でモデルや実行基盤を選ぶ",
         "Macでは⌘1でChatへ戻る"
       ],
       "tips": [
@@ -40,18 +40,17 @@
     },
     {
       "id": "chats-narrow",
-      "title": "Chat（iPhone幅の1列表示）",
+      "title": "Chat（狭いウインドウ・一覧）",
       "platform": "ios",
       "screenshot": "chats-narrow-light.png",
       "screenshotDark": "chats-narrow-dark.png",
-      "purpose": "iPhoneと同じ1列の配置で、会話を開いて読み書きする画面。",
+      "purpose": "狭いウインドウやiPhoneで、Monet・専門社員・グループ一覧から会話を開く画面。",
       "steps": [
-        "会話一覧から1件を開く",
-        "戻る操作で一覧へ戻る",
-        "下のタブバーでほかの画面へ移る"
+        "MonetやEmployees・Groupsの一覧から会話を開く",
+        "iPhoneでは戻る操作で一覧へ戻り、下のタブバーでほかの画面へ移る"
       ],
       "tips": [
-        "会話や通話を開いている間、タブバーは隠れる"
+        "iPhoneで会話や通話を開いている間、タブバーは隠れる"
       ],
       "consoleRef": "area:chat"
     },
@@ -83,9 +82,8 @@
       "screenshotDark": "today-dark.png",
       "purpose": "Google Calendarの予定を一覧・週・月で確かめ、追加や編集をする画面。",
       "steps": [
-        "上の切替で一覧・週・月を選ぶ",
-        "予定を選び、右の列で詳細を読む",
-        "詳細から予定を編集する"
+        "上の切替で Agenda・Week・Month・Habits を選ぶ",
+        "予定を選び、詳細や編集を開く"
       ],
       "tips": [
         "予定が出ない時は、設定でGoogleの接続状態を確かめる"
@@ -119,10 +117,9 @@
       "screenshotDark": "studio-dark.png",
       "purpose": "Studioへ画像や動画の制作を依頼し、進行と作品を確かめる画面。",
       "steps": [
-        "Worksの入力欄に種類と内容を書き、写真やDriveの参照を添えて送る",
-        "進行中・確認待ち・作品の一覧で状態を見る",
-        "作品を開き、案を横にめくって比べる",
-        "直したい点はその場で修正を依頼する"
+        "In Progressで進行中・確認待ちの作品を確かめる",
+        "Worksで種類別の作品を開き、案を横にめくって比べる",
+        "Design Principlesで採用済みの制作原則を確かめる"
       ],
       "tips": [
         "制作がふさがっている間も、依頼は受付順に保たれる"
@@ -137,10 +134,11 @@
       "screenshotDark": "drive-dark.png",
       "purpose": "Google Driveのフォルダと資料を開き、プレビューや再生、保存をする画面。",
       "steps": [
-        "フォルダを開き、パンくずで戻る",
+        "上の切替で Workspace と Ultra を選び、Searchでファイル名を探す",
+        "フォルダを開き、上のメニューから戻る",
         "ファイルを選び、右の列でプレビューと情報を見る",
         "動画や音声はその場で再生する",
-        "アップロード・共有・オフライン保存はファイルのメニューから行う"
+        "アップロード・共有・オフライン保存はメニューから行う"
       ],
       "tips": [
         "更新中は前回の一覧が出たまま、読み込み後に入れ替わる"
@@ -153,11 +151,11 @@
       "platform": "macos",
       "screenshot": "usage-light.png",
       "screenshotDark": "usage-dark.png",
-      "purpose": "Codex・Claude・Googleなどの利用枠と、Mac・Googleの容量を確かめる画面。",
+      "purpose": "Claude Ultra・AI Ultra・Muse・OpenCodeなどの利用枠と、Mac・Googleの容量を確かめる画面。",
       "steps": [
-        "AIのカードで5時間・7日の残りとリセット時刻を見る",
-        "StorageでMac mini・MacBookのSSDとGoogleの容量を見る",
-        "「今すぐ更新」で最新の値を読み直す"
+        "AIごとのカードで5時間・7日の残りとリセット時刻を見る",
+        "下段でMac mini・MacBookのSSDとGoogleの容量を見る",
+        "右上の Sync で最新の値を読み直す"
       ],
       "tips": [
         "一度も取れていない値は「未取得」と出る",

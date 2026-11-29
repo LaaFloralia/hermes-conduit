@@ -82,6 +82,21 @@ final class LAABridgeSession: ObservableObject {
         }
     }
 
+    func driveStreamGrant(id: String, account: LAADriveAccountID) async throws -> LAADriveStreamGrant {
+        guard let current = credentials, status == .paired else { throw LAABridgeError.unauthorized }
+        do {
+            let result = try await client.driveStreamGrant(id: id, account: account, credentials: current)
+            guard current == credentials, status == .paired else { throw CancellationError() }
+            return result
+        } catch let error as LAABridgeHTTPError {
+            if current == credentials, error.status == 401 {
+                status = error.code == "token_revoked" ? .revoked : .unauthorized
+                revision += 1
+            }
+            throw error
+        }
+    }
+
     func driveThumbnail(id: String) async throws -> Data {
         guard let current = credentials, status == .paired else { throw LAABridgeError.unauthorized }
         do {

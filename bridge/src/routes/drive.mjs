@@ -560,7 +560,55 @@ export function driveRoutes({ adapter = null, now = () => Date.now(), log = defa
     }
   }
 
+  // GET /v1/drive/files/:id/stream — a grant for the device to play an audio or
+  // video file straight from Google: the media URL and a token limited to
+  // drive.readonly (about an hour). The body is no-store and never logged.
+  async function fileStream({ req, res, params }) {
+    const account = parseAccount(new URL(req.url ?? '/', 'http://127.0.0.1').searchParams.get('account'));
+    const drive = requireAccountAdapter(account);
+    if (typeof drive.streamGrant !== 'function') throw new BridgeError(503, 'stream_unavailable', 'direct playback is unavailable');
+    const abort = new AbortController();
+    const onClose = () => { if (!res.writableEnded) abort.abort(); };
+    res.on('close', onClose);
+    try {
+      let grant;
+      try {
+        grant = await drive.streamGrant(params[0], { signal: abort.signal });
+      } catch (error) {
+        if (abort.signal.aborted) return undefined;
+        // A Google token problem is not the device's Bridge pairing failing:
+        // never answer 401 here. The app then plays through the Bridge.
+        if (['drive_auth_required', 'drive_scope_unavailable', 'drive_unavailable', 'drive_invalid_response'].includes(error?.code)) {
+          throw new BridgeError(503, 'stream_unavailable', 'direct playback is unavailable');
+        }
+        throw driveError(error);
+      }
+      if (abort.signal.aborted) return undefined;
+      const item = grant?.item;
+      if (!item) throw new BridgeError(404, 'not_found', 'no such Drive file in the allowed range');
+      if (item.kind !== 'file' || !/^(video|audio)\//.test(item.mimeType)) {
+        throw new BridgeError(409, 'stream_unsupported', 'only audio and video files play directly');
+      }
+      if (item.downloadable === false) throw new BridgeError(403, 'download_forbidden', 'Drive does not permit downloading this file');
+      if (item.downloadable !== true) throw new BridgeError(409, 'download_permission_unknown', 'Drive did not report download permission');
+      if (!Number.isSafeInteger(item.size) || item.size <= 0) throw new BridgeError(409, 'stream_unsupported', 'Drive did not report the file size');
+      const version = checkVersion(item, req.headers['x-laa-drive-version']);
+      const expiresIn = Math.floor((grant.expiresAt - now()) / 1000);
+      let target;
+      try { target = new URL(grant.url); } catch { }
+      if (typeof grant.token !== 'string' || !grant.token || !Number.isSafeInteger(expiresIn) || expiresIn < 60 ||
+          !target || target.protocol !== 'https:' || target.hostname !== 'www.googleapis.com' || target.port ||
+          target.username || target.password || target.pathname !== `/drive/v3/files/${encodeURIComponent(params[0])}`) {
+        throw new BridgeError(503, 'stream_unavailable', 'the playback grant could not be validated');
+      }
+      return { status: 200, data: { url: target.href, token: grant.token, expiresIn, size: item.size, mimeType: item.mimeType, version } };
+    } finally {
+      res.off('close', onClose);
+    }
+  }
+
   const contentPattern = /^\/v1\/drive\/files\/([A-Za-z0-9_-]{5,2048})\/content$/;
+  const streamPattern = /^\/v1\/drive\/files\/([A-Za-z0-9_-]{5,2048})\/stream$/;
   const thumbnailPattern = /^\/v1\/drive\/files\/([A-Za-z0-9_-]{5,2048})\/thumbnail$/;
   const exportPattern = /^\/v1\/drive\/files\/([A-Za-z0-9_-]{5,2048})\/export$/;
   const itemPattern = /^\/v1\/drive\/files\/([A-Za-z0-9_-]{5,2048})$/;
@@ -632,6 +680,7 @@ export function driveRoutes({ adapter = null, now = () => Date.now(), log = defa
     { method: 'GET', pattern: itemPattern, auth: true, scope: 'media:read', handler: fileMetadata },
     { method: 'GET', pattern: contentPattern, auth: true, scope: 'media:read', handler: fileContent },
     { method: 'HEAD', pattern: contentPattern, auth: true, scope: 'media:read', handler: fileContent },
+    { method: 'GET', pattern: streamPattern, auth: true, scope: 'media:read', handler: fileStream },
     { method: 'GET', pattern: thumbnailPattern, auth: true, scope: 'media:read', handler: fileThumbnail },
     { method: 'GET', pattern: exportPattern, auth: true, scope: 'media:read', handler: fileExport },
   ];

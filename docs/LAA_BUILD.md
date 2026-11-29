@@ -17,7 +17,9 @@ generic iOS with automatic signing, exports with `method app-store-connect` and
 `destination upload`, then waits on the App Store Connect API until the build
 is VALID and the LAA Internal group can install it. By default the build number
 starts with the UTC time (`YYMMDDHHMM`) and advances past the last number reserved
-on this Mac. Confirm the latest App Store Connect number and master before
+on this Mac. `scripts/laa/mac-release.sh` numbers Mac builds the same way and also
+stays above every LAA app in `/Applications` (the placed app and its rollback
+copies), so a Mac build never numbers below one already placed. Confirm the latest App Store Connect number and master before
 releasing; `MARKETING_VERSION` comes from `project.yml`.
 
 The private release environment supplies `LAA_BRIDGE_URL` (a Tailscale HTTPS
