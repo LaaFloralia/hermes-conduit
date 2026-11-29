@@ -59,7 +59,7 @@ import { monetRoutes, resolveMonetTrigger } from './monet.mjs';
 import { createCompletionReporter } from '../notify/completion-report.mjs';
 import { createProactiveNotifier } from '../notify/proactive.mjs';
 import { createStaffMessageNotifier } from '../notify/staff-messages.mjs';
-import { resolveProactiveMode } from '../config.mjs';
+import { resolveProactiveLimits, resolveProactiveMode } from '../config.mjs';
 import { createMonetFlow } from '../flow/wire.mjs';
 import { createRefService } from '../refs/service.mjs';
 import { projectRefItem, sessionRefItem } from '../refs/items.mjs';
@@ -254,9 +254,15 @@ export function businessRoutes({ store, now = () => Date.now(), options = {}, la
     file: `${store.dir}/monet-proactive.json`,
     now,
     mode: reportOptions.proactiveMode ?? (() => resolveProactiveMode()),
-    limits: reportOptions.proactiveLimits,
+    nightBehavior: reportOptions.proactiveNightBehavior,
+    limits: reportOptions.proactiveLimits ?? resolveProactiveLimits(),
     resolveCaller: resolveMonetTrigger,
   });
+  if (sessionOptions.live && typeof proactive.flush === 'function') {
+    const proactiveFlush = setInterval(() => { proactive.flush().catch(() => {}); }, 30_000);
+    proactiveFlush.unref();
+    sessionOptions.registerCleanup?.(() => clearInterval(proactiveFlush));
+  }
   const monetTokenHash = reportOptions.tokenHash ?? (liveReports ? process.env.LAA_BRIDGE_MONET_TOKEN_SHA256 : null);
   // Monet's inbox and the requirement flow (owner requirement → staff → adviser → sessions → verdict → report).
   if (!lane) {

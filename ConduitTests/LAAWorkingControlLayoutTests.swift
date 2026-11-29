@@ -116,6 +116,22 @@ final class LAAWorkingControlLayoutTests: XCTestCase {
         #endif
     }
 
+    func testCenteredPillAndJumpButtonKeepTheirGap() {
+        #if !targetEnvironment(macCatalyst)
+        for rowWidth in [CGFloat(343), 408] { // 375/440 pt screens less the 16 pt edge insets
+            let pillWidth = LAAWorkingControlMetrics.centeredPillMaxWidth(rowWidth: rowWidth, showsJump: true)
+            let pillRight = rowWidth / 2 + pillWidth / 2
+            let jumpLeft = rowWidth - LAAWorkingControlMetrics.hitHeight
+            XCTAssertEqual(jumpLeft - pillRight, LAAWorkingControlMetrics.rowGap, accuracy: 0.01)
+            XCTAssertEqual(LAAWorkingControlMetrics.centeredPillMaxWidth(rowWidth: rowWidth, showsJump: false), rowWidth)
+        }
+        XCTAssertEqual(LAAWorkingControlMetrics.floatingRowHeight(children: 0, showsPill: true, showsJump: true),
+                       LAAWorkingControlMetrics.hitHeight)
+        XCTAssertEqual(LAAWorkingControlMetrics.floatingRowHeight(children: 3, showsPill: true, showsJump: true),
+                       LAAWorkingLayout(count: 3).hitExtent())
+        #endif
+    }
+
     // MARK: Drawn width
 
     /// The capsule takes its content's width, centred, never the full row;

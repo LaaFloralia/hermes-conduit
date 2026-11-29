@@ -387,18 +387,46 @@ final class ChatScrollEngineTests: XCTestCase {
         XCTAssertFalse(events.contains(.rebuildTranscript))
     }
 
-    /// A reader scrolled up keeps their place: no check, no rebuild.
-    func testAKeyboardResizeWhileBrowsingChecksNothing() {
+    /// A keyboard or staged attachment shrinks the viewport under a reader
+    /// who scrolled up. Rows that were laid out can vanish in that resize;
+    /// browsing means "do not move the reader", never "leave a blank screen".
+    func testAKeyboardResizeWhileBrowsingRepairsABlankViewportInPlace() {
         let (engine, surface) = makeEngine()
         surface.layOut(contentHeight: 4000)
         surface.userScroll(to: 1000)
         XCTAssertFalse(engine.isFollowingLatest)
+        engine.rowFramesChanged(["m5": ChatScrollRowFrame(minY: 1000, maxY: 1200, order: 5)])
         events = []
         scheduled = []
         surface.viewportHeight = 500
         surface.layOut(contentHeight: 4000)
-        XCTAssertTrue(scheduled.isEmpty)
+        XCTAssertEqual(scheduled.count, 1)
+        engine.rowFramesChanged([:])
+
+        scheduled.removeFirst()()
+        XCTAssertEqual(events.filter { $0 == .rebuildTranscript }.count, 1)
+
+        // The recreated scroll view starts at its top; the repair restores
+        // the reader's offset when its content lays out again.
+        surface.contentOffsetY = 0
+        surface.layOut(contentHeight: 4000)
         XCTAssertEqual(surface.contentOffsetY, 1000)
+        XCTAssertEqual(engine.mode, .browsing)
+    }
+
+    /// Even with no viewport height change or transcript revision bump,
+    /// SwiftUI's lazy stack dropping every settled row schedules recovery.
+    func testSettledRowsAllVanishingWithoutResizeRepairsBlankViewport() {
+        let (engine, surface) = makeEngine()
+        surface.layOut(contentHeight: 4000)
+        engine.rowFramesChanged(["m9": ChatScrollRowFrame(minY: 3200, maxY: 3400, order: 9)])
+        events = []
+        scheduled = []
+
+        engine.rowFramesChanged([:])
+        XCTAssertEqual(scheduled.count, 1)
+        scheduled.removeFirst()()
+        XCTAssertEqual(events.filter { $0 == .rebuildTranscript }.count, 1)
     }
 
     /// The jump to the latest message lands with no transcript change to
@@ -441,7 +469,10 @@ final class ChatScrollEngineTests: XCTestCase {
         withExtendedLifetime(surface) {}
     }
 
-    func testABrowsingReaderIsNotRebuiltUnder() {
+    /// A transcript refresh (SWR, a reconnect, or a settled stream) must not
+    /// blank the screen either. Browsing is rebuilt only when every row has
+    /// vanished, and the rebuild returns to the reader's offset.
+    func testABrowsingReaderIsRebuiltInPlaceWhenEveryRowVanishes() {
         let (engine, surface) = makeEngine()
         surface.userScroll(to: 1000)
         XCTAssertEqual(engine.mode, .browsing)
@@ -454,7 +485,27 @@ final class ChatScrollEngineTests: XCTestCase {
         engine.rowFramesChanged([:])
         events = []
         scheduled.forEach { $0() }
-        XCTAssertFalse(events.contains(.rebuildTranscript))
+        XCTAssertTrue(events.contains(.rebuildTranscript))
+
+        surface.contentOffsetY = 0
+        surface.layOut(contentHeight: 4000)
+        XCTAssertEqual(surface.contentOffsetY, 1000)
+    }
+
+    /// The same content-size changes that a settled stream or reconnect
+    /// produces never pull a reader away once they chose a place above.
+    func testAsyncTranscriptChangesDoNotDisturbManualUpwardScrolling() {
+        let (engine, surface) = makeEngine()
+        surface.userScroll(to: 1000)
+        engine.transcriptChanged(
+            messages: Self.messages(0..<18),
+            transcriptRevision: 2,
+            viewportTransitionGeneration: 1,
+            isInitialSync: false
+        )
+        surface.layOut(contentHeight: 5200)
+        XCTAssertEqual(surface.contentOffsetY, 1000)
+        XCTAssertEqual(engine.mode, .browsing)
     }
 
     // MARK: - Following
@@ -1171,6 +1222,35 @@ final class ChatScrollEngineTests: XCTestCase {
         )
         surface.layOut(contentHeight: 4600)
         XCTAssertEqual(surface.contentOffsetY, 3800)
+    }
+
+    // MARK: - Opening
+
+    /// Adopting the first rendered session is itself an open. Treating it as
+    /// "not a switch" used to return before the follow-and-pin reset, leaving
+    /// a laid-out long transcript wherever the reused scroll view happened to be.
+    func testFirstSessionAdoptionPinsAnAlreadyLaidOutTranscriptToLatest() {
+        let surface = FakeChatScrollSurface()
+        let engine = ChatScrollEngine(
+            now: { [unowned self] in self.clock },
+            schedule: { [unowned self] _, body in self.scheduled.append(body) }
+        )
+        engines.append(engine)
+        engine.onEvent = { [unowned self] event in self.events.append(event) }
+        surface.engine = engine
+        engine.attach(surface)
+        XCTAssertEqual(surface.contentOffsetY, 3200, "attach itself pins the placeholder surface")
+        surface.contentOffsetY = 0
+        surface.sets.removeAll()
+
+        engine.renderedSessionChanged(
+            to: keyA,
+            identity: identity("a"),
+            viaNotification: false,
+            viewportTransitionGeneration: 1
+        )
+        XCTAssertTrue(engine.isFollowingLatest)
+        XCTAssertEqual(surface.contentOffsetY, 3200)
     }
 
     // MARK: - Session switches

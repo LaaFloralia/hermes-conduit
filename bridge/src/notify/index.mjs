@@ -77,7 +77,7 @@ export function createOwnerNotifier({ deliver = deliverWithPlugin, file = join(r
     inflight.set(key, pending);
     return pending;
   }
-  const notify = async ({ kind, title, body, deepLink, dedupeKey, meta, author } = {}) => {
+  const notify = async ({ kind, title, body, deepLink, dedupeKey, meta, author, level: requestedLevel } = {}) => {
     if (typeof kind !== 'string' || typeof title !== 'string' || typeof body !== 'string'
       || typeof deepLink !== 'string'
       || !/^(?:laa:\/\/(work|today|brain|assets|drive|chat)(\/|\?|$)|hortensia:\/\/drive(\/|\?|$))/.test(deepLink)
@@ -90,8 +90,9 @@ export function createOwnerNotifier({ deliver = deliverWithPlugin, file = join(r
     // A report's key is derived from its request, so a replay can never mint a second key.
     if (kind === REPORT && !(typeof meta?.projectId === 'string' && meta.projectId && typeof meta?.requestId === 'string' && meta.requestId
       && dedupeKey === `${REPORT}:${meta.projectId}:${meta.requestId}`)) return { delivered: false, reason: 'invalid_notification' };
-    const level = notificationLevel(kind, preferences);
-    if (level === 'off') return { delivered: false, reason: 'muted' };
+    const prefLevel = notificationLevel(kind, preferences);
+    if (prefLevel === 'off') return { delivered: false, reason: 'muted' };
+    const level = requestedLevel === 'quiet' ? 'quiet' : prefLevel;
     if (author === 'agent' || kind === REPORT || kind === PROACTIVE) {
       assertOwnerSurface(title, 'title');
       assertOwnerSurface(body, 'body');

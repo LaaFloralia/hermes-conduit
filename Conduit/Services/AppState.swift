@@ -1613,11 +1613,25 @@ final class AppState: ObservableObject {
     /// inserted the outgoing bubble, even if the user previously browsed up.
     @Published private(set) var chatScrollRequest = 0
     @Published private(set) var chatScrollToTopRequest = 0
+    /// Bumped once a read chat's open has its transcript in: ChatView lands
+    /// it on the latest message, taking the request once even when the view
+    /// mounts after the bump. This also covers tapping the conversation
+    /// already selected, which produces no session-change event.
+    @Published private(set) var chatOpenLatestRequest = 0
+    private var chatOpenLatestTaken = 0
     /// Bumped once an unread chat's open has its transcript in: ChatView
     /// lands it at the start of its latest reply (#365), taking it once
     /// (takeChatReplyStartLanding), also when it mounts after the bump.
     @Published private(set) var chatReplyStartLandingRequest = 0
     private var chatReplyStartLandingTaken = 0
+
+    /// Whether an open-to-latest landing is owed that ChatView hasn't taken
+    /// yet; taking it clears it.
+    func takeChatOpenLatestLanding() -> Bool {
+        guard chatOpenLatestTaken != chatOpenLatestRequest else { return false }
+        chatOpenLatestTaken = chatOpenLatestRequest
+        return true
+    }
 
     /// Whether a landing is owed that ChatView hasn't taken yet; taking it
     /// clears it.
@@ -24605,6 +24619,7 @@ final class AppState: ObservableObject {
             return (.failed, reconciliationWasIdentityRejected || reconciliationSessionWasNotFound)
         }
         if opensUnreadReply { chatReplyStartLandingRequest &+= 1 }
+        else { chatOpenLatestRequest &+= 1 }
         return (.opened, false)
     }
 
