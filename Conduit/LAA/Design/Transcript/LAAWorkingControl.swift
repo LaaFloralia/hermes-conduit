@@ -62,6 +62,20 @@ enum LAAWorkingControlMetrics {
     static func coverage(children: Int, typeSize: DynamicTypeSize = .large) -> CGFloat {
         LAAWorkingLayout(count: children).hitExtent(typeSize: typeSize) + gapAboveComposer
     }
+
+    /// Widest capsule that can stay centred while the trailing jump button
+    /// keeps at least `rowGap` clear on every side. The button's width is
+    /// counted twice because centring uses the same room on the left.
+    static func centeredPillMaxWidth(rowWidth: CGFloat, showsJump: Bool) -> CGFloat {
+        guard showsJump else { return rowWidth }
+        return max(0, rowWidth - 2 * (hitHeight + rowGap))
+    }
+
+    /// The floating row's own height, whether one control or both show.
+    static func floatingRowHeight(children: Int, typeSize: DynamicTypeSize = .large, showsPill: Bool, showsJump: Bool) -> CGFloat {
+        let pillHeight = showsPill ? LAAWorkingLayout(count: children).hitExtent(typeSize: typeSize) : 0
+        return max(pillHeight, showsJump ? hitHeight : 0)
+    }
     /// `motion.duration.base` / `.quick`.
     static let enter: Double = 0.22
     static let exit: Double = 0.12
@@ -265,6 +279,7 @@ struct LAAWorkingCluster<Composer: View>: View {
 
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @Namespace private var glass
 
     var body: some View {
@@ -276,18 +291,37 @@ struct LAAWorkingCluster<Composer: View>: View {
     }
 
     private var stack: some View {
-        composer
+        let rowHeight = LAAWorkingControlMetrics.floatingRowHeight(
+            children: status?.children.count ?? 0,
+            typeSize: dynamicTypeSize,
+            showsPill: status != nil,
+            showsJump: showsJump
+        )
+        return composer
             .overlay(alignment: .top) {
-                HStack(alignment: .bottom, spacing: LAAWorkingControlMetrics.rowGap) {
-                    if let status {
-                        LAAWorkingPill(status: status, openChildren: openChildren, identifier: identifier, glass: glass)
-                            .transition(transition)
+                GeometryReader { geometry in
+                    ZStack(alignment: .bottom) {
+                        if let status {
+                            // Centred in the composer's width; its width leaves
+                            // the trailing jump control the same clear room on both sides.
+                            LAAWorkingPill(status: status, openChildren: openChildren, identifier: identifier, glass: glass)
+                                .frame(maxWidth: LAAWorkingControlMetrics.centeredPillMaxWidth(
+                                    rowWidth: geometry.size.width,
+                                    showsJump: showsJump
+                                ))
+                                .transition(transition)
+                        }
+                        HStack {
+                            Spacer(minLength: 0)
+                            if showsJump {
+                                LAAWorkingJumpButton(action: jump, identifier: identifier + ".jump")
+                                    .transition(transition)
+                            }
+                        }
                     }
-                    if showsJump {
-                        LAAWorkingJumpButton(action: jump, identifier: identifier + ".jump")
-                            .transition(transition)
-                    }
+                    .frame(width: geometry.size.width, height: rowHeight, alignment: .bottom)
                 }
+                .frame(height: rowHeight)
                 .padding(.horizontal, LAAWorkingControlMetrics.edgeInset)
                 .frame(maxWidth: .infinity)
                 // The row's bottom sits 8 above the composer whatever its height.

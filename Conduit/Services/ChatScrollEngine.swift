@@ -288,6 +288,15 @@ final class ChatScrollEngine: ObservableObject {
     private var blankViewportCheckGeneration: UInt64 = 0
     private var blankViewportCheckPending = false
     private var lastBlankViewportRebuildAt: TimeInterval?
+    /// This session once laid rows out. The lazy stack can report them all
+    /// gone before the resize check runs, so the check's entry condition is
+    /// this memory, not the already-empty frame map.
+    private var viewportHadLaidOutRows = false
+    /// Where a rebuild made for a blank viewport while browsing tries to put
+    /// the reader back. A recreated scroll view starts at its top; waiting
+    /// for its content and restoring the offset keeps the repair from
+    /// becoming a jump. A drag, command or session switch drops it.
+    private var blankRebuildOffsetRestore: (offsetY: CGFloat, until: TimeInterval)?
     /// Cards measured while the reader was scrolling, or while the app was
     /// in the background, taking their heights once the reader rests and
     /// the app is back, each once, with its latest measurement. Weak: a
@@ -407,6 +416,7 @@ final class ChatScrollEngine: ObservableObject {
         surfaceCallbackDepth += 1
         defer { surfaceCallbackDepth -= 1 }
         guard let surface, !isPaused else { return }
+        restoreBlankRebuildOffset(on: surface)
         takeCardShifts(on: surface)
         holdPrependAnchor(on: surface)
         relatchIfPastTheBottom(surface)
@@ -496,8 +506,13 @@ final class ChatScrollEngine: ObservableObject {
     func rowFramesChanged(_ frames: [String: ChatScrollRowFrame]) {
         surfaceCallbackDepth += 1
         defer { surfaceCallbackDepth -= 1 }
+        let lostAllRows = !rowFrames.isEmpty && frames.isEmpty
         rowFrames = frames
+        if !frames.isEmpty { viewportHadLaidOutRows = true }
         refreshTrackedMessageVisibility()
+        if lostAllRows, prependAnchor == nil {
+            scheduleBlankViewportCheckWhileIdle()
+        }
         guard mode == .browsing, !isPaused else { return }
         if prependAnchor?.landedAt != nil, let surface {
             holdPrependAnchor(on: surface)
@@ -536,6 +551,7 @@ final class ChatScrollEngine: ObservableObject {
         surfaceCallbackDepth += 1
         defer { surfaceCallbackDepth -= 1 }
         isDragging = true
+        blankRebuildOffsetRestore = nil
         cancelPastBottomCheck()
         cancelDisclosureSettle()
         latestAnimationUntil = nil
@@ -831,13 +847,15 @@ final class ChatScrollEngine: ObservableObject {
 
         let previous = renderedSessionKey
         renderedSessionKey = key
-        // Adopting the first key is not a switch, and an equivalent spelling
-        // of the same conversation is not one either.
-        if !viaNotification, previous == nil || identity.areEquivalent(previous, key) {
+        // An equivalent spelling of the same conversation is not a switch.
+        // Adopting the first key IS the first open: it follows the same
+        // latest-message rule as any other conversation opening.
+        if !viaNotification, previous != nil && identity.areEquivalent(previous, key) {
             return
         }
         prependAnchor = nil
         latestAnimationUntil = nil
+        blankRebuildOffsetRestore = nil
         cancelDisclosureSettle()
         blankViewportCheckGeneration &+= 1
         blankViewportCheckPending = false
@@ -845,6 +863,7 @@ final class ChatScrollEngine: ObservableObject {
         topVisibleMessageID = nil
         rowFrames = [:]
         liveRowFrames = [:]
+        viewportHadLaidOutRows = false
         measuredCards = []
         dropCardShifts()
         // The new conversation's first transcript names its latest user
@@ -988,6 +1007,7 @@ final class ChatScrollEngine: ObservableObject {
         if surface?.isTracking == true { return }
         restoration = nil
         prependAnchor = nil
+        blankRebuildOffsetRestore = nil
         replyHoldArmed = armsReplyHold
         replyStartLandingPending = false
         landedAtReplyStart = false
@@ -1026,6 +1046,7 @@ final class ChatScrollEngine: ObservableObject {
               targetCache.targets.contains(where: { $0.id == id }) else { return }
         restoration = nil
         prependAnchor = nil
+        blankRebuildOffsetRestore = nil
         // A growth owed to the place the reader leaves.
         dropCardShifts()
         latestAnimationUntil = nil
@@ -1052,6 +1073,7 @@ final class ChatScrollEngine: ObservableObject {
         if surface?.isTracking == true { return }
         restoration = nil
         prependAnchor = nil
+        blankRebuildOffsetRestore = nil
         // A growth owed to the place the reader leaves.
         dropCardShifts()
         latestAnimationUntil = nil
@@ -1369,7 +1391,7 @@ final class ChatScrollEngine: ObservableObject {
     /// reopened. While live rows show, a layout pass checks as well, and so
     /// does the live rows' frames going away, one check at a time.
     private func scheduleBlankViewportCheckDuringLiveTurn() {
-        guard !blankViewportCheckPending, mode == .following, !isPaused, !isDragging, liveTailShowing() else { return }
+        guard !blankViewportCheckPending, mode != .restoring, !isPaused, !isDragging, liveTailShowing() else { return }
         scheduleBlankViewportCheck(rebuildsLeft: 1)
     }
 
@@ -1380,7 +1402,7 @@ final class ChatScrollEngine: ObservableObject {
     private func scheduleBlankViewportCheckWhileIdle() {
         // Rows had been laid out: a chat still opening has none yet, and
         // building it again then would undo its first placement.
-        guard !blankViewportCheckPending, mode == .following, !isPaused, !rowFrames.isEmpty else { return }
+        guard !blankViewportCheckPending, mode != .restoring, !isPaused, viewportHadLaidOutRows else { return }
         scheduleBlankViewportCheck(rebuildsLeft: 1)
     }
 
@@ -1397,7 +1419,7 @@ final class ChatScrollEngine: ObservableObject {
     /// above it unlaid without the screen being blank, and live rows that
     /// aren't laid out either are the same blank screen.
     private func checkForBlankViewport(rebuildsLeft: Int) {
-        guard mode == .following, !isPaused, let surface else { return }
+        guard mode != .restoring, prependAnchor == nil, !isPaused, let surface else { return }
         // A finger, a fling or the jump's animation moving the content:
         // checked again once it's done, not dropped.
         if isDragging || latestAnimationInFlight || surface.isTracking || surface.isDecelerating {
@@ -1437,10 +1459,36 @@ final class ChatScrollEngine: ObservableObject {
         // The old layout's frames would answer the follow-up check.
         rowFrames = [:]
         liveRowFrames = [:]
+        blankRebuildOffsetRestore = mode == .browsing
+            ? (surface.contentOffsetY, now() + Self.liveBlankViewportRebuildInterval)
+            : nil
         lastBlankViewportRebuildAt = now()
         refreshTrackedMessageVisibility()
         emit(.rebuildTranscript)
         scheduleBlankViewportCheck(rebuildsLeft: rebuildsLeft - 1)
+    }
+
+    /// A rebuild made because every row vanished while the reader was
+    /// browsing must not turn into a jump to the recreated scroll view's top.
+    /// Apply the old offset once the new content has room for it (or its
+    /// closest clamped position), for the short rebuild window only.
+    private func restoreBlankRebuildOffset(on surface: ChatScrollSurface) {
+        guard let restore = blankRebuildOffsetRestore else { return }
+        guard mode == .browsing, now() < restore.until else {
+            blankRebuildOffsetRestore = nil
+            return
+        }
+        guard surface.contentHeight > 0 else { return }
+        // Partially laid-out content clamps the old offset to its top. Keep
+        // the restore pending instead of mistaking that clamp for success.
+        guard surface.maxOffsetY >= restore.offsetY - 0.5 else { return }
+        let target = surface.clampedOffsetY(restore.offsetY)
+        if abs(surface.contentOffsetY - target) > 0.5 {
+            surface.setContentOffsetY(target, animated: false)
+        }
+        if abs(surface.contentOffsetY - target) <= 0.5 {
+            blankRebuildOffsetRestore = nil
+        }
     }
 
     /// A reader whose content shrank under them (a row closing, a turn's

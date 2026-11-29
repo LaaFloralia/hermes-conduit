@@ -753,7 +753,8 @@ struct ChatView: View {
                     isInitialSync: true
                 )
                 scrollEngine.trackMessageVisibility(of: appState.pendingClarifyMessageID)
-                // An unread open that finished before this view was up.
+                // An open that finished before this view was up.
+                takeOpenLatestLanding()
                 takeReplyStartLanding()
                 appState.installChatViewportSnapshotProvider(
                     id: viewportSnapshotProviderID,
@@ -977,6 +978,9 @@ struct ChatView: View {
                 )
                 requestLatest(animated: false, armsReplyHold: true)
             }
+            .onChange(of: appState.chatOpenLatestRequest) { _, _ in
+                takeOpenLatestLanding()
+            }
             .onChange(of: appState.chatReplyStartLandingRequest) { _, _ in
                 takeReplyStartLanding()
             }
@@ -1027,6 +1031,12 @@ struct ChatView: View {
                     scrollEngine.notificationHandoffFinished()
                 }
             }
+    }
+
+    private func takeOpenLatestLanding() {
+        guard appState.takeChatOpenLatestLanding() else { return }
+        ChatViewportTrace.shared.log("event openLatestLanding (chat opened)")
+        requestLatest(animated: false)
     }
 
     private func takeReplyStartLanding() {

@@ -300,3 +300,33 @@ export function resolveProactiveMode(env = process.env) {
 export function resolveChatFilterEnabled(env = process.env) {
   return parseBoolFlag(env.LAA_BRIDGE_CHAT_FILTER, true);
 }
+
+function parseBoundedInt(raw, fallback, min, max) {
+  if (raw === undefined || raw === null || String(raw).trim() === '') return fallback;
+  const value = Number(raw);
+  return Number.isInteger(value) && value >= min && value <= max ? value : fallback;
+}
+
+export function resolveProactiveLimits(env = process.env) {
+  const limits = {};
+  const dedupeWindowMs = parseBoundedInt(env.LAA_BRIDGE_PROACTIVE_DEDUPE_MS, null, 0, 7 * 86_400_000);
+  if (dedupeWindowMs !== null) limits.dedupeWindowMs = dedupeWindowMs;
+  const maxPerHour = parseBoundedInt(env.LAA_BRIDGE_PROACTIVE_MAX_PER_HOUR, null, 1, 120);
+  if (maxPerHour !== null) limits.maxPerHour = maxPerHour;
+  const globalCooldownMs = parseBoundedInt(env.LAA_BRIDGE_PROACTIVE_GLOBAL_COOLDOWN_MS, null, 0, 3_600_000);
+  if (globalCooldownMs !== null) limits.globalCooldownMs = globalCooldownMs;
+  const topicCooldownMs = parseBoundedInt(env.LAA_BRIDGE_PROACTIVE_TOPIC_COOLDOWN_MS, null, 0, 3_600_000);
+  if (topicCooldownMs !== null) limits.topicCooldownMs = topicCooldownMs;
+  const nightStartHourJst = parseBoundedInt(env.LAA_BRIDGE_PROACTIVE_NIGHT_START_JST, null, 0, 23);
+  if (nightStartHourJst !== null) limits.nightStartHourJst = nightStartHourJst;
+  const nightEndHourJst = parseBoundedInt(env.LAA_BRIDGE_PROACTIVE_NIGHT_END_JST, null, 0, 23);
+  if (nightEndHourJst !== null) limits.nightEndHourJst = nightEndHourJst;
+  return limits;
+}
+
+export function resolveProactiveNightBehavior(env = process.env) {
+  const raw = env.LAA_BRIDGE_PROACTIVE_NIGHT_BEHAVIOR;
+  if (raw === undefined || raw === null || String(raw).trim() === '') return 'defer';
+  const clean = String(raw).trim().toLowerCase();
+  return clean === 'quiet' || clean === 'defer' ? clean : 'defer';
+}

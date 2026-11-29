@@ -8,7 +8,7 @@ import { classifyAudience } from '../src/notify/audience.mjs';
 import { createOwnerNotifier } from '../src/notify/index.mjs';
 import { createNotificationPreferences } from '../src/notify/preferences.mjs';
 import { createProactiveNotifier, DEFAULT_PROACTIVE_DEEP_LINK, isJstNightQuiet, proactiveHash } from '../src/notify/proactive.mjs';
-import { resolveChatFilterEnabled, resolveNotifyPolicyEnabled, resolveProactiveMode } from '../src/config.mjs';
+import { resolveChatFilterEnabled, resolveNotifyPolicyEnabled, resolveProactiveLimits, resolveProactiveMode, resolveProactiveNightBehavior } from '../src/config.mjs';
 import { createDecisionStore } from '../src/decisions/store.mjs';
 import { createDecisionService, mayDeliverDecisionNotice } from '../src/decisions/service.mjs';
 import { createSessionStore } from '../src/sessions/store.mjs';
@@ -532,4 +532,95 @@ test('HTTP POST /v1/monet/proactive and CLI laa-bridge monet proactive enforce M
   assert.equal(cliOut.data.suppressed, true);
   assert.equal(cliOut.data.reason, 'duplicate_hash');
   assert.equal(delivered.length, 1);
+});
+
+test('proactive notifier: defers night_quiet/cooldown pushes and flushes them when window clears, or sends passive quiet at night', async (t) => {
+  const dir = dirFor(t);
+  const file = join(dir, 'monet-proactive.json');
+  const sent = [];
+  let clock = Date.parse('2026-11-29T13:15:00.000Z'); // 22:15 JST (night quiet)
+  const notify = createOwnerNotifier({
+    file: join(dir, 'owner-notifications.json'),
+    now: () => clock,
+    deliver: async (e) => { sent.push(e); return { delivered: true }; },
+  });
+
+  // 1. Default nightBehavior ('defer') queues overnight pushes without losing them.
+  const makeDeferred = () => createProactiveNotifier({
+    notify,
+    file,
+    now: () => clock,
+    mode: 'live',
+    nightBehavior: 'defer',
+    resolveCaller: acceptMonet,
+  });
+  let p = makeDeferred();
+  const n1 = await p({ caller: MONET_CALLER, topic: 'session_result', subjectKey: 's1', title: '完了報告', body: 'Night作業1が完了しました。' });
+  const n2 = await p({ caller: MONET_CALLER, topic: 'flow_blocked', subjectKey: 's2', title: '停止通知', body: 'フローが止まっています。' });
+  assert.equal(n1.suppressed, true);
+  assert.equal(n1.queued, true);
+  assert.equal(n1.reason, 'night_quiet');
+  assert.equal(n2.queued, true);
+  assert.equal(sent.length, 0);
+
+  // Flush before 07:00 JST still holds both.
+  assert.deepEqual(await p.flush(), { flushed: 0, remaining: 2 });
+  assert.equal(sent.length, 0);
+
+  // At 07:00 JST across restart, flush delivers #1 immediately and keeps #2 until global cooldown clears.
+  clock = Date.parse('2026-11-29T22:00:00.000Z'); // 07:00 JST
+  p = makeDeferred();
+  assert.deepEqual(await p.flush(), { flushed: 1, remaining: 1 });
+  assert.equal(sent.length, 1);
+  assert.equal(sent[0].body, 'Night作業1が完了しました。');
+
+  // After 15m global cooldown, flush delivers #2.
+  clock += 15 * 60_000;
+  assert.deepEqual(await p.flush(), { flushed: 1, remaining: 0 });
+  assert.equal(sent.length, 2);
+  assert.equal(sent[1].body, 'フローが止まっています。');
+
+  // 2. nightBehavior ('quiet') delivers passive Lock Screen notifications during night quiet.
+  const quietSent = [];
+  let qClock = Date.parse('2026-11-29T14:00:00.000Z'); // 23:00 JST
+  const quietNotify = createOwnerNotifier({
+    file: join(dir, 'owner-quiet.json'),
+    now: () => qClock,
+    deliver: async (e) => { quietSent.push(e); return { delivered: true }; },
+  });
+  const qp = createProactiveNotifier({
+    notify: quietNotify,
+    file: join(dir, 'monet-proactive-quiet.json'),
+    now: () => qClock,
+    mode: 'live',
+    nightBehavior: 'quiet',
+    resolveCaller: acceptMonet,
+  });
+  const qr = await qp({ caller: MONET_CALLER, topic: 'session_result', subjectKey: 'q1', title: '夜間完了', body: '静かに完了をお知らせします。' });
+  assert.equal(qr.sent, true);
+  assert.equal(qr.suppressed, false);
+  assert.equal(quietSent.length, 1);
+  assert.equal(decode(quietSent[0]).lv, 'p');
+
+  // 3. Env limit resolvers validate bounds and support disabling night quiet / tuning cooldowns.
+  assert.deepEqual(resolveProactiveLimits({}), {});
+  assert.deepEqual(
+    resolveProactiveLimits({
+      LAA_BRIDGE_PROACTIVE_MAX_PER_HOUR: '10',
+      LAA_BRIDGE_PROACTIVE_GLOBAL_COOLDOWN_MS: '60000',
+      LAA_BRIDGE_PROACTIVE_TOPIC_COOLDOWN_MS: '120000',
+      LAA_BRIDGE_PROACTIVE_NIGHT_START_JST: '22',
+      LAA_BRIDGE_PROACTIVE_NIGHT_END_JST: '22',
+    }),
+    {
+      maxPerHour: 10,
+      globalCooldownMs: 60000,
+      topicCooldownMs: 120000,
+      nightStartHourJst: 22,
+      nightEndHourJst: 22,
+    },
+  );
+  assert.equal(isJstNightQuiet(Date.parse('2026-11-29T14:00:00.000Z'), { nightStartHourJst: 22, nightEndHourJst: 22 }), false);
+  assert.equal(resolveProactiveNightBehavior({ LAA_BRIDGE_PROACTIVE_NIGHT_BEHAVIOR: 'QUIET' }), 'quiet');
+  assert.equal(resolveProactiveNightBehavior({ LAA_BRIDGE_PROACTIVE_NIGHT_BEHAVIOR: 'invalid' }), 'defer');
 });
