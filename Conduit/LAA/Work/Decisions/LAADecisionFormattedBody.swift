@@ -65,7 +65,7 @@ enum LAADecisionTextFormatter {
                 let label = ns.substring(with: match.range(at: 1))
                 let target = ns.substring(with: match.range(at: 2))
                 if let url = URL(string: target), let scheme = url.scheme?.lowercased(), scheme == "https" || scheme == "http" {
-                    append(.link(label: label, url: url), to: &segments)
+                    append(.link(label: markdownLinkLabel(label, for: url), url: url), to: &segments)
                 } else {
                     append(.text(ns.substring(with: match.range)), to: &segments)
                 }
@@ -94,6 +94,52 @@ enum LAADecisionTextFormatter {
         return segments
     }
 
+    /// A Markdown link never hides where it goes: a plain label names the target host after it, and a label that
+    /// reads like an address is replaced by the real target, so 「[apple.com](https://evil.example)」 cannot pass
+    /// for Apple. The label is folded first (NFKC, so fullwidth letters and dots count; 。 and ｡ read as dots), and
+    /// a label carrying invisible or direction-changing characters is never shown. Scans characters instead of
+    /// compiling a pattern on the main thread.
+    static func markdownLinkLabel(_ label: String, for url: URL) -> String {
+        if looksLikeAddress(label) { return compactLinkLabel(for: url) }
+        var host = url.host ?? ""
+        if host.lowercased().hasPrefix("www.") { host = String(host.dropFirst(4)) }
+        return host.isEmpty ? compactLinkLabel(for: url) : "\(label)（\(host)）"
+    }
+
+    static func looksLikeAddress(_ label: String) -> Bool {
+        var scalars: [Unicode.Scalar] = []
+        for scalar in label.precomposedStringWithCompatibilityMapping.lowercased().unicodeScalars {
+            if isInvisible(scalar) { return true }
+            scalars.append(scalar == "\u{3002}" || scalar == "\u{FF61}" ? "." : scalar)
+        }
+        var folded = String.UnicodeScalarView()
+        folded.append(contentsOf: scalars)
+        let text = String(folded)
+        if text.contains("://") || text.hasPrefix("www.") { return true }
+        for index in scalars.indices where scalars[index] == "." && index > 0 {
+            let before = scalars[index - 1]
+            guard before.properties.isAlphabetic || before.properties.numericType != nil || before == "-" else { continue }
+            var letters = 0
+            var next = index + 1
+            while next < scalars.count, scalars[next].properties.isAlphabetic {
+                letters += 1
+                next += 1
+            }
+            if letters >= 2 { return true }
+        }
+        return false
+    }
+
+    /// Characters that draw nothing or reorder what follows them (zero-width, bidi controls, line separators).
+    static func isInvisible(_ scalar: Unicode.Scalar) -> Bool {
+        switch scalar.properties.generalCategory {
+        case .format, .control, .lineSeparator, .paragraphSeparator, .privateUse, .surrogate, .unassigned:
+            return true
+        default:
+            return false
+        }
+    }
+
     static func compactLinkLabel(for url: URL) -> String {
         var host = url.host ?? ""
         if host.lowercased().hasPrefix("www.") { host = String(host.dropFirst(4)) }
@@ -104,6 +150,9 @@ enum LAADecisionTextFormatter {
             if withQuery.count <= 64 { label = withQuery }
         }
         if label.isEmpty { label = url.absoluteString.replacingOccurrences(of: #"^https?://"#, with: "", options: .regularExpression) }
+        var visible = String.UnicodeScalarView()
+        visible.append(contentsOf: label.unicodeScalars.filter { !isInvisible($0) })
+        label = String(visible)
         if label.count > 72 {
             label = String(label.prefix(40)) + "…" + String(label.suffix(24))
         }
