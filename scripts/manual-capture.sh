@@ -67,7 +67,7 @@ with TemporaryDirectory(prefix='.capture.', dir=out) as temp:
         chat = ' -LAA_MAC_CHAT_FIXTURE -LAA_V2_CHAT_FIXTURE rich -LAA_CAPTURE_SURFACE chat'
         for screen in ids:
             section = 'chats' if screen == 'chats-narrow' else screen
-            size = '900x600' if screen == 'chats-narrow' else '1280x820'
+            size = '902x602' if screen == 'chats-narrow' else '1280x820'
             extra = chat if section == 'chats' else ' -laa-brain-fixture normal' if section == 'brain' else ''
             subprocess.run(['/usr/bin/lockf', '-k', sys.argv[4], mac, '--skip-build', '--out', stage,
                             '--owner', screen, '--sections', section, '--sizes', size, '--schemes', 'light,dark',
