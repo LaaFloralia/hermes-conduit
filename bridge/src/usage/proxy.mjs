@@ -28,6 +28,10 @@ const GOOGLE_AI_PRO = Object.freeze({ id: 'google-ai-pro', name: 'Google AI' });
 const MUSE = Object.freeze({ id: 'muse', name: 'Muse' });
 const FABLE_ID = 'claude-weekly-scoped-fable';
 const WEEKLY_MINUTES = 10080;
+const TP_WINDOWS = Object.freeze({
+  '3p-5h': { label: 'Claude & GPT 5h', minutes: 300 },
+  '3p-weekly': { label: 'Claude & GPT 7d', minutes: WEEKLY_MINUTES },
+});
 // Automatic readings: CodexBar's (no source, `live`, `local`, `codexbar-cli`), the
 // Antigravity pool's own `/usage` reading (`agy-usage`) and the Muse resident's
 // Usage-screen snapshot (`muse-usage`), both from usage-meters.
@@ -268,6 +272,28 @@ function normalizeFableWeekly(entry, now) {
   return { id: FABLE_ID, label: 'Fable', windowMinutes: WEEKLY_MINUTES, remainingPercent, resetsAt };
 }
 
+function normalizeThirdPartyWindows(entries, now) {
+  if (!Array.isArray(entries)) return [];
+  const out = [];
+  const seen = new Set();
+  for (const entry of entries) {
+    if (!entry || typeof entry !== 'object' || Array.isArray(entry)) continue;
+    const id = typeof entry.id === 'string' ? entry.id : null;
+    const spec = id && Object.hasOwn(TP_WINDOWS, id) ? TP_WINDOWS[id] : null;
+    if (!spec || seen.has(id) || entry.windowMinutes !== spec.minutes) continue;
+    const remainingPercent = finiteNumber(entry.remaining, { max: 100 });
+    if (remainingPercent === null) continue;
+    let resetsAt = null;
+    if (entry.resetsAt !== null && entry.resetsAt !== undefined) {
+      resetsAt = isoTime(entry.resetsAt);
+      if (resetsAt === null || Date.parse(resetsAt) <= now) continue;
+    }
+    seen.add(id);
+    out.push({ id, label: spec.label, windowMinutes: spec.minutes, remainingPercent, resetsAt });
+  }
+  return out;
+}
+
 function normalizeComponents(row) {
   if (!Array.isArray(row.components)) return [];
   const components = [];
@@ -329,6 +355,13 @@ function quotaItem(row, provider, context) {
   if (provider.id === 'claude') {
     const fableWeekly = normalizeFableWeekly(row.fableWeekly, context.now);
     if (fableWeekly !== null) detail.fableWeekly = fableWeekly;
+  }
+  if (provider.group === GOOGLE_AI_PRO.id) {
+    const thirdPartyWindows = normalizeThirdPartyWindows(row.thirdPartyWindows, context.now);
+    if (thirdPartyWindows.length > 0) {
+      detail.thirdPartyWindows = thirdPartyWindows;
+      if (typeof row.active3p === 'boolean') detail.active3p = row.active3p;
+    }
   }
   if (row.source === 'verified') detail.sourceKind = 'verified';
   const extraCredits = finiteNumber(row.credits?.remaining);

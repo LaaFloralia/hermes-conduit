@@ -25,21 +25,26 @@ enum LAAModelFace: Equatable {
     static func face(model: String?, provider: String?) -> LAAModelFace {
         let raw = (model ?? "").lowercased()
         let provider = (provider ?? "").lowercased()
-        if raw.contains("deepseek") || ["dsh", "dsh-refuseless", "deepseek"].contains(provider) { return .deepSeek }
+        // Identify third-party models on shared harnesses (e.g. Antigravity 3p Claude/GPT-OSS) before provider fallback.
+        if raw.contains("deepseek") { return .deepSeek }
         if raw.hasPrefix("swe-") || raw.contains("\"swe-") { return .devin }
-        if raw.contains("gemini") || ["gemini", "antigravity", "antigravity-pro", "pi-gemini-api", "pi-google"].contains(provider) { return .gemini }
-        if raw.contains("grok") || provider == "grok" { return .grok }
-        if raw.contains("claude") || ["opus", "sonnet", "haiku", "mythos", "fable"].contains(where: raw.contains)
-            || ["claude", "claude-api", "pi-claude-api"].contains(provider) {
+        if raw.contains("gemini") { return .gemini }
+        if raw.contains("grok") { return .grok }
+        if raw.contains("claude") || ["opus", "sonnet", "haiku", "mythos", "fable"].contains(where: raw.contains) {
             return .claude
         }
-        if raw.contains("gpt") || raw.hasPrefix("openai-api:") || ["codex", "openai", "hermes-openai-api"].contains(provider) {
+        if raw.contains("gpt") || raw.hasPrefix("openai-api:") {
             if raw.contains("sol") { return .gpt(.sol) }
             if raw.contains("terra") { return .gpt(.terra) }
             if raw.contains("luna") { return .gpt(.luna) }
             if raw.contains("astra") { return .gpt(.astra) }
             return .gpt(.other)
         }
+        if ["dsh", "dsh-refuseless", "deepseek"].contains(provider) { return .deepSeek }
+        if ["gemini", "antigravity", "antigravity-pro", "pi-gemini-api", "pi-google"].contains(provider) { return .gemini }
+        if provider == "grok" { return .grok }
+        if ["claude", "claude-api", "pi-claude-api"].contains(provider) { return .claude }
+        if ["codex", "openai", "hermes-openai-api"].contains(provider) { return .gpt(.other) }
         return .unknown
     }
 

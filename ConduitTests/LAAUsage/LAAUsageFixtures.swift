@@ -27,11 +27,27 @@ enum LAAUsageFixtures {
          "resetsAt": reset.map { iso($0) } ?? NSNull()]
     }
 
+    static func thirdParty(_ fiveHour: Any? = 88.2, _ weekly: Any? = 94.1,
+                           fiveReset: TimeInterval? = nil, weeklyReset: TimeInterval? = 5 * 86_400) -> [[String: Any]] {
+        var rows: [[String: Any]] = []
+        if let fiveHour {
+            rows.append(["id": LAAUsageItem.thirdPartyFiveHourID, "label": "Claude & GPT 5h", "windowMinutes": 300,
+                         "remainingPercent": fiveHour, "resetsAt": fiveReset.map { iso($0) } ?? NSNull()])
+        }
+        if let weekly {
+            rows.append(["id": LAAUsageItem.thirdPartyWeeklyID, "label": "Claude & GPT 7d", "windowMinutes": 10_080,
+                         "remainingPercent": weekly, "resetsAt": weeklyReset.map { iso($0) } ?? NSNull()])
+        }
+        return rows
+    }
+
     static func quota(_ provider: String, label: String, windows: [[String: Any]], fable: Any? = nil,
-                      available: Bool = true, observed: TimeInterval = -60, group: String? = nil, groupName: String = "Google AI Pro",
+                      thirdParty: Any? = nil, available: Bool = true, observed: TimeInterval = -60,
+                      group: String? = nil, groupName: String = "Google AI Pro",
                       active: Bool? = nil, reason: String = "fetch_failed") -> [String: Any] {
         var detail: [String: Any] = ["windows": windows, "freshUntil": iso(observed + 600)]
         if let fable { detail["fableWeekly"] = fable }
+        if let thirdParty { detail["thirdPartyWindows"] = thirdParty }
         var row: [String: Any] = [
             "id": "provider.\(provider).quota", "kind": "quota", "label": label, "unit": "percent",
             "source": "codexbar-usage-proxy", "stale": false, "estimated": false, "expired": false,
@@ -47,10 +63,11 @@ enum LAAUsageFixtures {
         return row
     }
 
-    static func google(_ sub: String, active: Bool, fiveHour: Double?, weekly: Double?, available: Bool = true) -> [String: Any] {
+    static func google(_ sub: String, active: Bool, fiveHour: Double?, weekly: Double?,
+                       available: Bool = true, thirdParty: Any? = nil) -> [String: Any] {
         quota("google-ai-pro-\(sub)", label: "Google \(sub.capitalized)",
               windows: [window("5時間", fiveHour, minutes: 300, reset: 2 * 3600), window("週間", weekly, minutes: 10_080, reset: 3 * 86_400)],
-              available: available, group: "google-ai-pro", active: active)
+              thirdParty: thirdParty, available: available, group: "google-ai-pro", active: active)
     }
 
     /// Muse's weekly Free allowance as Bridge passes usage-meters' reading

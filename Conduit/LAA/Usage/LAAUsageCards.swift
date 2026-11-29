@@ -96,7 +96,27 @@ enum LAAUsageCardModel {
             return [window(.fiveHour) ?? unknown(.fiveHour), window(.weekly) ?? unknown(.weekly), monthly(item, now: now)]
         }
         let present = [LAAWidgetUsageBuilder.Period.fiveHour, .weekly].compactMap(window)
-        return present.isEmpty ? [unknown(.fiveHour), unknown(.weekly)] : present
+        var rows = present.isEmpty ? [unknown(.fiveHour), unknown(.weekly)] : present
+        if provider == LAAWidgetUsageBuilder.googleGroup, let item, usable {
+            let tp = item.thirdPartyWindows(at: now)
+            if !tp.isEmpty {
+                let byID = Dictionary(uniqueKeysWithValues: tp.compactMap { entry in entry.id.map { ($0, entry) } })
+                for (wid, label) in [(LAAUsageItem.thirdPartyFiveHourID, "Claude & GPT 5h"),
+                                     (LAAUsageItem.thirdPartyWeeklyID, "Claude & GPT 7d")] {
+                    if let entry = byID[wid], let remaining = entry.remainingPercent {
+                        let resetDate = LAAUsageItem.date(entry.resetsAt)
+                        if resetDate.map({ now < $0 }) ?? true {
+                            rows.append(LAAUsageCardWindow(id: wid, label: label, remainingPercent: remaining, resetsAt: resetDate))
+                        } else {
+                            rows.append(LAAUsageCardWindow(id: wid, label: label, remainingPercent: nil, resetsAt: nil))
+                        }
+                    } else {
+                        rows.append(LAAUsageCardWindow(id: wid, label: label, remainingPercent: nil, resetsAt: nil))
+                    }
+                }
+            }
+        }
+        return rows
     }
 
     /// OpenCode's monthly window (43 200 minutes).

@@ -363,7 +363,11 @@ final class LAAModelEffortSelectionTests: XCTestCase {
         XCTAssertEqual(models[1].efforts, ["low", "high"])
         XCTAssertEqual(LAAWorkModelSelection.providers(models).map(\.name), ["Claude", "Gemini", "GPT API", "Claude API"])
         XCTAssertEqual(LAAModelFace.face(model: "gemini-4-hydrogen", provider: "antigravity"), .gemini)
+        XCTAssertEqual(LAAModelFace.face(model: "claude-opus-5-5", provider: "antigravity"), .claude)
+        XCTAssertEqual(LAAModelFace.face(model: "claude-sonnet-5-5", provider: "antigravity"), .claude)
+        XCTAssertEqual(LAAModelFace.face(model: "gpt-oss-120b-medium", provider: "antigravity"), .gpt(.other))
         XCTAssertEqual(LAAModelFace.face(model: "openai-api:o3", provider: "hermes-openai-api"), .gpt(.other))
+        XCTAssertEqual(LAAWorkSessionStyle.displayModel("gpt-oss-120b-medium"), "GPT-OSS 120B")
     }
 
     /// Hermes' providers for Gemini (`laa-agy`), the GPT API (`gpt-api`) and

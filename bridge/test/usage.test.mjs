@@ -470,3 +470,32 @@ test('usage exposes injected capacity even when the feed fails', async t => {
   const result = await api.request('/v1/usage', { token });
   assert.deepEqual(result.body.data.items.find(item => item.id === fixtureItem.id), fixtureItem);
 });
+
+test('usage passes validated thirdPartyWindows only on google-ai-pro accounts', () => {
+  const f = feed();
+  f.providers.push({
+    id: 'google-ai-pro-sub2', name: 'Google Sub2', group: 'google-ai-pro', groupName: 'Google AI',
+    kind: 'quota', source: 'agy-usage', available: true, active: false, active3p: true, updatedAt: '2026-10-29T04:49:20Z',
+    windows: [
+      { label: '5時間', remaining: 0, resetsAt: '2026-10-29T09:00:00Z', windowMinutes: 300 },
+      { label: '週間', remaining: 0, resetsAt: '2026-11-02T00:00:00Z', windowMinutes: 10080 },
+    ],
+    thirdPartyWindows: [
+      { id: '3p-5h', label: 'Claude & GPT 5h', remaining: 88.2, resetsAt: null, windowMinutes: 300 },
+      { id: '3p-weekly', label: 'Claude & GPT 7d', remaining: 94.1, resetsAt: '2026-11-03T00:00:00Z', windowMinutes: 10080 },
+      { id: '3p-5h', label: 'dup', remaining: 1, resetsAt: null, windowMinutes: 300 },
+      { id: '3p-weekly', label: 'expired', remaining: 1, resetsAt: '2026-10-29T04:00:00Z', windowMinutes: 10080 },
+    ],
+  });
+  f.providers[0].thirdPartyWindows = [{ id: '3p-5h', label: 'x', remaining: 50, resetsAt: null, windowMinutes: 300 }];
+  const items = usageItemsFromFeed(f, { now: NOW });
+  const sub2 = items.find((i) => i.id === 'provider.google-ai-pro-sub2.quota');
+  assertItemShape(sub2, 'google-3p');
+  assert.equal(sub2.detail.active3p, true);
+  assert.deepEqual(sub2.detail.thirdPartyWindows, [
+    { id: '3p-5h', label: 'Claude & GPT 5h', windowMinutes: 300, remainingPercent: 88.2, resetsAt: null },
+    { id: '3p-weekly', label: 'Claude & GPT 7d', windowMinutes: 10080, remainingPercent: 94.1, resetsAt: '2026-11-03T00:00:00Z' },
+  ]);
+  const claude = items.find((i) => i.id === 'provider.claude.quota');
+  assert.equal(claude.detail.thirdPartyWindows, undefined);
+});

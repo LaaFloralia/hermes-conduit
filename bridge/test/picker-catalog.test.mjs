@@ -291,6 +291,7 @@ test('unified 5-group picker exposes billing labels, both DeepSeek seats, Pi API
       'deepseek-uncensored': { label: 'DeepSeek V4.1 Flash Abliterated', modelId: 'deepseek-v4.1-flash-abliterated-fast' },
       'swe-2.1': { label: 'SWE-2.1', modelId: 'swe-2.1' },
       'swe-2': { label: 'SWE-2', modelId: 'swe-2' },
+      'gpt-oss-120b': { label: 'GPT-OSS 120B', modelId: 'gpt-oss-120b-medium' },
     },
     profiles: {
       'opus-medium': { model: 'claude-opus-5-5', harness: 'claude', effort: 'medium' },
@@ -299,6 +300,10 @@ test('unified 5-group picker exposes billing labels, both DeepSeek seats, Pi API
       'neon-high': { model: 'gemini-4-neon', harness: 'antigravity', effort: 'high' },
       'hydrogen-high': { model: 'gemini-4-hydrogen', harness: 'antigravity', effort: 'high' },
       'neon-orchestrator': { model: 'gemini-pro-orchestrator-neon', harness: 'antigravity', effort: 'high' },
+      'agy-opus-medium': { model: 'claude-opus-5-5', harness: 'antigravity', effort: 'medium', manual: true },
+      'agy-opus-high': { model: 'claude-opus-5-5', harness: 'antigravity', effort: 'high', manual: true },
+      'agy-sonnet-medium': { model: 'claude-sonnet-5-5', harness: 'antigravity', effort: 'medium', manual: true },
+      'agy-gpt-oss-120b-medium': { model: 'gpt-oss-120b', harness: 'antigravity', effort: 'medium', manual: true },
       'pi-api-neon-high': { model: 'gemini-4-neon', harness: 'pi-gemini-api', effort: 'high', manual: true },
       'pi-api-hydrogen-high': { model: 'gemini-4-hydrogen', harness: 'pi-gemini-api', effort: 'high', manual: true },
       'pi-api-opus-medium': { model: 'claude-opus-5-5', harness: 'pi-claude-api', effort: 'medium', manual: true },
@@ -310,6 +315,9 @@ test('unified 5-group picker exposes billing labels, both DeepSeek seats, Pi API
       'swe2-max': { model: 'swe-2', harness: 'devin', effort: 'max' },
     },
     entrances: [
+      { kind: 'work', status: 'manual', work: { provider: 'antigravity', model: 'claude-opus-5-5', thinking: null } },
+      { kind: 'work', status: 'manual', work: { provider: 'antigravity', model: 'claude-sonnet-5-5', thinking: null } },
+      { kind: 'work', status: 'manual', work: { provider: 'antigravity', model: 'gpt-oss-120b-medium', thinking: 'medium' } },
       { kind: 'work', status: 'manual', work: { provider: 'pi-gemini-api', model: 'gemini-4-neon' } },
       { kind: 'work', status: 'manual', work: { provider: 'pi-gemini-api', model: 'gemini-4-hydrogen' } },
       { kind: 'work', status: 'manual', work: { provider: 'pi-claude-api', model: 'claude-opus-5-5' } },
@@ -335,6 +343,9 @@ test('unified 5-group picker exposes billing labels, both DeepSeek seats, Pi API
         { harnessId: 'antigravity', model: 'gemini-4-neon', profiles: ['neon-high'], defaultEffort: 'high', surfaces: ['session', 'chat'] },
         { harnessId: 'antigravity', model: 'gemini-4-hydrogen', profiles: ['hydrogen-high'], defaultEffort: 'high', surfaces: ['session', 'chat'] },
         { harnessId: 'antigravity', model: 'gemini-pro-orchestrator-neon', profiles: ['neon-orchestrator'], defaultEffort: 'high', surfaces: ['session'] },
+        { harnessId: 'antigravity', model: 'claude-opus-5-5', profiles: ['agy-opus-medium', 'agy-opus-high'], defaultEffort: 'medium', surfaces: ['session'] },
+        { harnessId: 'antigravity', model: 'claude-sonnet-5-5', profiles: ['agy-sonnet-medium'], defaultEffort: 'medium', surfaces: ['session'] },
+        { harnessId: 'antigravity', model: 'gpt-oss-120b', profiles: ['agy-gpt-oss-120b-medium'], defaultEffort: 'medium', surfaces: ['session'] },
         { harnessId: 'pi', model: 'gemini-4-neon', profiles: ['pi-api-neon-high'], defaultEffort: 'high', surfaces: ['session'] },
         { harnessId: 'pi', model: 'gemini-4-hydrogen', profiles: ['pi-api-hydrogen-high'], defaultEffort: 'high', surfaces: ['session'] },
         { harnessId: 'pi', model: 'claude-opus-5-5', profiles: ['pi-api-opus-medium'], defaultEffort: 'medium', surfaces: ['session'] },
@@ -370,6 +381,13 @@ test('unified 5-group picker exposes billing labels, both DeepSeek seats, Pi API
     'pi-claude-api:claude-sonnet-5-5',
   ]);
   assert.ok(piRows.every((m) => m.metered === true && m.manual === true));
+  const agy3p = options.models.filter((m) => m.harnessId === 'antigravity' && m.manual === true);
+  assert.deepEqual(agy3p.map((m) => [m.model, m.efforts, m.metered, m.surfaces, m.billing]), [
+    ['claude-opus-5-5', ['medium', 'high'], undefined, ['session'], 'Pro優先 → Ultra · Claude & GPT別枠'],
+    ['claude-sonnet-5-5', ['medium'], undefined, ['session'], 'Pro優先 → Ultra · Claude & GPT別枠'],
+    ['gpt-oss-120b-medium', ['medium'], undefined, ['session'], 'Pro優先 → Ultra · Claude & GPT別枠'],
+  ]);
+  assert.ok(!options.chat.models.some((m) => m.provider === 'antigravity' && m.model !== 'gemini-4-neon' && m.model !== 'gemini-4-hydrogen'));
   assert.equal(options.switchProfiles.length, options.profiles.length);
   // DeepSeek or API can never be accepted as picker defaultProfile.
   const badDefault = structuredClone(table);

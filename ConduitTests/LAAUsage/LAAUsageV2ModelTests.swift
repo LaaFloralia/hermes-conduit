@@ -333,6 +333,31 @@ final class LAAUsageV2ModelTests: XCTestCase {
         XCTAssertEqual(openCode.map(\.remainingPercent), [nil, 72, nil])
     }
 
+    func testGoogleThirdPartyWindowsDecodeOnUltraAndProAndRejectMalformedOrForeign() throws {
+        let rows: [[String: Any]] = [
+            F.google("ultra", active: false, fiveHour: 63.6, weekly: 66.9, thirdParty: F.thirdParty(98.8, 99.4)),
+            F.google("sub2", active: false, fiveHour: 0, weekly: 0, thirdParty: F.thirdParty(88.2, 94.1, fiveReset: nil)),
+            F.google("sub3", active: false, fiveHour: 0, weekly: 0, thirdParty: "broken"),
+            F.quota("claude", label: "Claude", windows: [F.window("Session", 80, minutes: 300)], thirdParty: F.thirdParty(50, 50)),
+        ]
+        let items = try F.decode(rows)
+        let ultra = try XCTUnwrap(items.first { $0.id == "provider.google-ai-pro-ultra.quota" })
+        let sub2 = try XCTUnwrap(items.first { $0.id == "provider.google-ai-pro-sub2.quota" })
+        let sub3 = try XCTUnwrap(items.first { $0.id == "provider.google-ai-pro-sub3.quota" })
+        let claudeItem = try claude(items)
+        XCTAssertEqual(ultra.thirdPartyWindows(at: now).map(\.remainingPercent), [98.8, 99.4])
+        XCTAssertEqual(LAAUsageCardModel.windows(provider: "google-ai-pro", item: sub2, now: now).map(\.label),
+                       ["5h", "7d", "Claude & GPT 5h", "Claude & GPT 7d"])
+        XCTAssertEqual(LAAUsageCardModel.windows(provider: "google-ai-pro", item: sub2, now: now).map(\.remainingPercent),
+                       [0, 0, 88.2, 94.1])
+        XCTAssertTrue(sub3.thirdPartyWindows(at: now).isEmpty)
+        XCTAssertTrue(claudeItem.thirdPartyWindows(at: now).isEmpty)
+        // Round-trip through JSON coding preserves thirdPartyWindows, and widget slots stay unchanged.
+        let recoded = try JSONDecoder().decode([LAAUsageItem].self, from: JSONEncoder().encode(items))
+        XCTAssertEqual(recoded[1].thirdPartyWindows(at: now).map(\.remainingPercent), [88.2, 94.1])
+        XCTAssertEqual(LAAWidgetUsageBuilder.widgetSlots.map(\.provider), ["claude", "google-ai-pro"])
+    }
+
     /// Muse (2026-11-26): the three Free accounts the harness switches
     /// between, each with its weekly allowance; an unread or signed-out
     /// account reads unknown, never 0, and the widget keeps its six rows.

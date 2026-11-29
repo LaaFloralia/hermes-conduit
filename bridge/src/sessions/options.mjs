@@ -35,7 +35,9 @@ const SUBSCRIPTION_PROVIDERS = new Set(['claude', 'codex', 'antigravity', 'dsh']
 function billingLabel(provider, model) {
   switch (provider) {
     case 'claude': return 'Claude 定額';
-    case 'antigravity': return 'Pro優先 → Ultra · 開始時固定';
+    case 'antigravity': return ['claude-opus-5-5', 'claude-sonnet-5-5', 'gpt-oss-120b'].includes(model)
+      ? 'Pro優先 → Ultra · Claude & GPT別枠'
+      : 'Pro優先 → Ultra · 開始時固定';
     case 'pi-gemini-api': return 'Gemini API（月上限¥15,000）';
     case 'pi-claude-api': return 'Claude APIクレジット（12-13期限）';
     case 'dsh': return 'OpenCode Go 定額 · DSH Worker';
@@ -88,7 +90,7 @@ function manualEntranceExists(table, profile) {
   return typeof modelId === 'string' && (table.entrances ?? []).some((entry) => {
     const route = workRoute(entry);
     return entry.status === 'manual' && route?.provider === profile.harness && expandModelId(table, route.model) === wire &&
-      (route.thinking === profile.effort || (['dsh-venice', 'dsh-refuseless', 'pi-gemini-api', 'pi-claude-api'].includes(profile.harness) && route.thinking == null));
+      (route.thinking === profile.effort || (['dsh-venice', 'dsh-refuseless', 'pi-gemini-api', 'pi-claude-api', 'antigravity'].includes(profile.harness) && route.thinking == null));
   });
 }
 
@@ -121,14 +123,15 @@ function pickerOptions(table, availability) {
       const first = choices[0];
       if (typeof provider !== 'string' || (first && first.provider !== provider) || efforts.has(effort)) continue;
       const wire = wireModel(provider, modelId);
-      // Paid/API routes remain opt-in manual choices with an exact HQ entrance.
+      // Paid/API and Antigravity 3p manual seats remain opt-in with an exact HQ entrance.
       const metered = MANUAL_API_ROUTES.has(provider);
-      if (metered && !(profile.manual === true && manualEntranceExists(table, profile))) continue;
+      const agy3p = provider === 'antigravity' && !model.startsWith('gemini-');
+      if ((metered || agy3p) && !(profile.manual === true && manualEntranceExists(table, profile))) continue;
       const billing = billingLabel(provider, model);
       choices.push(withAvailability({ id, label: table.models[model].label ?? modelId, provider,
         model: wire, effort, fast: fastSupported(provider, modelId),
         ...(billing ? { billing } : {}),
-        ...(metered ? { manual: true, metered: true } : provider === 'dsh' ? { manual: true, metered: false } : {}) },
+        ...(metered ? { manual: true, metered: true } : (provider === 'dsh' || agy3p || profile.manual === true) ? { manual: true, metered: false } : {}) },
       availability?.(provider) ?? null));
       efforts.add(effort);
     }
@@ -141,12 +144,14 @@ function pickerOptions(table, availability) {
     const first = choices[0];
     const effectiveHarnessId = first.harness && first.harness !== first.provider && knownHarnesses.has(first.harness)
       ? first.harness : harnessId;
+    const allManual = choices.every((choice) => choice.manual === true);
+    const anyMetered = choices.some((choice) => choice.metered === true);
     models.push({ harnessId: effectiveHarnessId, provider: first.provider, model: first.model, label: first.label,
       ...('harness' in first ? { harness: first.harness } : {}),
       ...(first.billing ? { billing: first.billing } : {}),
       ...(first.available === false ? { available: false, unavailableReason: first.unavailableReason } : {}),
       ...('fastHarness' in first ? { fastHarness: first.fastHarness } : {}),
-      ...(first.metered ? { metered: true, manual: true } : first.manual ? { manual: true } : {}),
+      ...(anyMetered ? { metered: true, manual: true } : allManual ? { manual: true } : {}),
       efforts: [...efforts], defaultEffort, profiles: choices.map((choice) => choice.id), surfaces });
     const { provider } = first;
     // D-33 追記7: the uncensored DeepSeek (Refuseless, manual) is offered in Chat

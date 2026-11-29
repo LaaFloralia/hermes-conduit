@@ -89,8 +89,12 @@ struct LAAUsageItem: Codable, Identifiable {
         /// Claude's Fable-only weekly quota. Absent from older Bridges and
         /// snapshots; a malformed value reads as absent.
         let fableWeekly: Lenient<ScopedWindow>?
+        /// Antigravity 3p (Claude & GPT shared) 5h and 7d windows on Google AI rows.
+        let thirdPartyWindows: Lenient<[ScopedWindow]>?
     }
     static let fableWindowID = "claude-weekly-scoped-fable"
+    static let thirdPartyFiveHourID = "3p-5h"
+    static let thirdPartyWeeklyID = "3p-weekly"
 
     let id: String
     let kind: String
@@ -154,6 +158,22 @@ struct LAAUsageItem: Codable, Identifiable {
             guard let date = Self.date(reset), now < date else { return nil }
         }
         return fable
+    }
+
+    /// Antigravity 3p (Claude & GPT shared) 5h and 7d windows on Google AI Pro/Ultra rows.
+    func thirdPartyWindows(at now: Date = Date()) -> [ScopedWindow] {
+        guard group == "google-ai-pro", let rows = detail?.thirdPartyWindows?.value else { return [] }
+        var byID: [String: ScopedWindow] = [:]
+        for row in rows {
+            guard row.id == Self.thirdPartyFiveHourID || row.id == Self.thirdPartyWeeklyID,
+                  let id = row.id, byID[id] == nil,
+                  let remaining = row.remainingPercent, remaining.isFinite, (0...100).contains(remaining) else { continue }
+            if let reset = row.resetsAt {
+                guard let date = Self.date(reset), now < date else { continue }
+            }
+            byID[id] = row
+        }
+        return [Self.thirdPartyFiveHourID, Self.thirdPartyWeeklyID].compactMap { byID[$0] }
     }
 
     static func date(_ text: String?) -> Date? {
