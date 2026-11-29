@@ -79,7 +79,9 @@ struct LAAChatsContent: View {
                 if searching && !hasResults {
                     searchEmpty
                 } else {
-                    if let monet, matchingMonet != nil || !monetVariants.isEmpty { monetSection(monet) }
+                    if let monet, matchingMonet != nil || !monetVariants.isEmpty {
+                        monetSection(monet, showPrimary: matchingMonet != nil)
+                    }
                     if !searching || !employees.isEmpty { employeeSection }
                     if openProject != nil, !searching || !matchingProjects.isEmpty { projectSection }
                     if !searching || !rooms.isEmpty { groupSection }
@@ -124,20 +126,16 @@ struct LAAChatsContent: View {
     /// The rows a click or the arrow keys can reach, in the order shown.
     private var rowIDs: [String] {
         var ids: [String] = []
-        if let monet = matchingMonet, monet.available { ids.append("person.\(monet.profile)") }
-        ids += monetVariants.filter(\.available).map { "person.\($0.profile)" }
-        ids += employees.filter(\.available).map { "person.\($0.profile)" }
-        ids += matchingProjects.map { "project.\($0.id.uuidString)" }
-        if snapshot.groupsState != .offline { ids += rooms.map { "room.\($0.roomID)" } }
+        if let monet = matchingMonet, monet.available { ids.append(LAAChatsRowID.person(monet.profile)) }
+        ids += monetVariants.filter(\.available).map { LAAChatsRowID.person($0.profile) }
+        ids += employees.filter(\.available).map { LAAChatsRowID.person($0.profile) }
+        ids += matchingProjects.map { LAAChatsRowID.project($0.id) }
+        if snapshot.groupsState != .offline { ids += rooms.map { LAAChatsRowID.room($0.roomID) } }
         return ids
     }
 
     private func isSelected(_ id: String) -> Bool {
-        guard let selection else { return false }
-        if id.hasPrefix("person.") {
-            return selection.roomID == nil && selection.profile == String(id.dropFirst("person.".count))
-        }
-        return selection.roomID == String(id.dropFirst("room.".count))
+        selection?.matches(rowID: id) ?? false
     }
 
     /// The person or room a row id names, in the rows the list shows now.
@@ -150,8 +148,11 @@ struct LAAChatsContent: View {
         if id.hasPrefix("project."), let projectID = UUID(uuidString: String(id.dropFirst("project.".count))) {
             return matchingProjects.contains { $0.id == projectID } ? .project(projectID) : nil
         }
-        let roomID = String(id.dropFirst("room.".count))
-        return rooms.first { $0.roomID == roomID }.map(LAAChatsRowTarget.room)
+        if id.hasPrefix("room.") {
+            let roomID = String(id.dropFirst("room.".count))
+            return rooms.first { $0.roomID == roomID }.map(LAAChatsRowTarget.room)
+        }
+        return nil
     }
 
     private func openFocusedRow() -> KeyPress.Result {
@@ -169,12 +170,13 @@ struct LAAChatsContent: View {
     private func moveFocus(by delta: Int) -> KeyPress.Result {
         guard selection != nil else { return .ignored }
         let ids = rowIDs
-        guard !ids.isEmpty else { return .ignored }
-        guard let current = focusedRow, let index = ids.firstIndex(of: current) else {
-            focusedRow = delta > 0 ? ids.first : ids.last
-            return .handled
-        }
-        focusedRow = ids[min(max(index + delta, 0), ids.count - 1)]
+        guard let next = LAAChatsListNavigation.nextFocus(
+            current: focusedRow,
+            selected: ids.first(where: isSelected),
+            in: ids,
+            delta: delta
+        ) else { return .ignored }
+        focusedRow = next
         return .handled
     }
 
@@ -206,42 +208,55 @@ struct LAAChatsContent: View {
         LAAChatsPlacement.monetVariants(snapshot.people).filter { LAAChatsSearch.person($0, matches: query) }
     }
 
-    private func monetSection(_ monet: LAAChatsPerson) -> some View {
-        VStack(spacing: 0) {
-            HStack(spacing: 0) {
-                Button { openPerson(monet) } label: {
-                    // Monet leads the list in the same size as every other
-                    // employee's row (owner, 2026-11-13: not a larger 3D).
-                    HStack(spacing: LAASpacing.x3) {
-                        avatar(profile: monet.profile, name: monet.name, size: Self.personAvatarSize)
-                        VStack(alignment: .leading, spacing: LAASpacing.x1) {
-                            HStack(spacing: 6) {
-                                LAAChatsNameLine(role: "Secretary") {
-                                    Text(verbatim: "Monet").font(LAAType.title("Monet", size: 17, relativeTo: .body))
+    private func monetSection(_ monet: LAAChatsPerson, showPrimary: Bool) -> some View {
+        let monetID = LAAChatsRowID.person(monet.profile)
+        let monetSelected = isSelected(monetID)
+        return VStack(spacing: 0) {
+            if showPrimary {
+                HStack(spacing: 0) {
+                    Button { openPerson(monet) } label: {
+                        // Monet leads the list in the same size as every other
+                        // employee's row (owner, 2026-11-13: not a larger 3D).
+                        HStack(spacing: LAASpacing.x3) {
+                            avatar(profile: monet.profile, name: monet.name, size: Self.personAvatarSize)
+                            VStack(alignment: .leading, spacing: LAASpacing.x1) {
+                                HStack(spacing: 6) {
+                                    LAAChatsNameLine(role: "Secretary") {
+                                        Text(verbatim: "Monet")
+                                            .font(LAAType.title("Monet", size: 17, relativeTo: .body))
+                                            .foregroundStyle(monetSelected ? LAAColor.link : LAAColor.text)
+                                    }
+                                    if let unread = snapshot.unreadByProfile[monet.profile], unread > 0 {
+                                        if unread == 1 { unreadDot(unread) } else { unreadBadge(unread) }
+                                    }
                                 }
-                                if let unread = snapshot.unreadByProfile[monet.profile], unread > 0 {
-                                    if unread == 1 { unreadDot(unread) } else { unreadBadge(unread) }
+                                if let preview = monet.lastMessage, !preview.isEmpty {
+                                    Text(verbatim: preview).laaTextStyle(.secondary)
+                                        .lineLimit(1).foregroundStyle(LAAColor.secondaryText)
                                 }
                             }
-                            if let preview = monet.lastMessage, !preview.isEmpty {
-                                Text(verbatim: preview).laaTextStyle(.secondary)
-                                    .lineLimit(1).foregroundStyle(LAAColor.secondaryText)
-                            }
-                        }
-                        Spacer(minLength: 0)
-                    }.frame(minHeight: rowHeight).contentShape(Rectangle())
-                }.buttonStyle(LAAListRowStyle())
-                    .disabled(!monet.available)
-                    .accessibilityIdentifier("laa.chats.person.\(monet.profile)")
-                if let callPerson, monet.available {
-                    Button { callPerson(monet) } label: {
-                        LAACompactGlassIcon(icon: .call)
-                    }.buttonStyle(.plain).fixedSize()
-                        .disabled(!monet.available).accessibilityLabel(String("Call Monet"))
-                        .accessibilityIdentifier("laa.chats.monet.call")
+                            Spacer(minLength: 0)
+                        }.frame(minHeight: rowHeight).contentShape(Rectangle())
+                    }.buttonStyle(LAAListRowStyle())
+                        .disabled(!monet.available)
+                        .accessibilityHint(Text(verbatim: monet.available ? "" : LAACopy.chatsUnavailable))
+                        .accessibilityAddTraits(monetSelected ? .isSelected : [])
+                        .accessibilityIdentifier("laa.chats.person.\(monet.profile)")
+                        .focused($focusedRow, equals: monetID)
+                    if let callPerson, monet.available {
+                        Button { callPerson(monet) } label: {
+                            LAACompactGlassIcon(icon: .call)
+                        }.buttonStyle(.plain).fixedSize()
+                            .disabled(!monet.available).accessibilityLabel(String("Call Monet"))
+                            .accessibilityIdentifier("laa.chats.monet.call")
+                    }
                 }
+                .modifier(rowChrome(monetID))
+                .onHover(perform: hover(monetID))
             }
             ForEach(monetVariants) { person in
+                let variantID = LAAChatsRowID.person(person.profile)
+                let variantSelected = isSelected(variantID)
                 Button { openPerson(person) } label: {
                     HStack(spacing: 12) {
                         avatar(profile: person.profile, name: person.name, size: 36)
@@ -249,11 +264,17 @@ struct LAAChatsContent: View {
                         // Japanese "無検閲" in a Mincho fallback.
                         Text(verbatim: LAAChatPerson.name(person.name))
                             .font(LAAType.chatListName(person.name, japaneseSize: japaneseNameSize))
+                            .foregroundStyle(variantSelected ? LAAColor.link : LAAColor.text)
                             .lineLimit(1).truncationMode(.middle)
                         Spacer(minLength: 0)
                     }.frame(minHeight: 56).contentShape(Rectangle())
                 }.buttonStyle(LAAListRowStyle()).disabled(!person.available)
+                    .accessibilityHint(Text(verbatim: person.available ? "" : LAACopy.chatsUnavailable))
+                    .accessibilityAddTraits(variantSelected ? .isSelected : [])
                     .accessibilityIdentifier("laa.chats.person.\(person.profile)")
+                    .modifier(rowChrome(variantID))
+                    .focused($focusedRow, equals: variantID)
+                    .onHover(perform: hover(variantID))
             }
         }.foregroundStyle(LAAColor.text)
     }
@@ -275,15 +296,16 @@ struct LAAChatsContent: View {
     private func personRows(_ people: [LAAChatsPerson]) -> some View {
         VStack(spacing: 0) {
             ForEach(people) { employee in
-                Button { openPerson(employee) } label: { personRow(employee, size: Self.personAvatarSize, selected: isSelected("person.\(employee.profile)")) }
+                let id = LAAChatsRowID.person(employee.profile)
+                Button { openPerson(employee) } label: { personRow(employee, size: Self.personAvatarSize, selected: isSelected(id)) }
                     .buttonStyle(LAAListRowStyle())
                     .disabled(!employee.available)
                     .accessibilityHint(Text(verbatim: employee.available ? "" : LAACopy.chatsUnavailable))
-                    .accessibilityAddTraits(isSelected("person.\(employee.profile)") ? .isSelected : [])
+                    .accessibilityAddTraits(isSelected(id) ? .isSelected : [])
                     .accessibilityIdentifier("laa.chats.person.\(employee.profile)")
-                    .modifier(rowChrome("person.\(employee.profile)"))
-                    .focused($focusedRow, equals: "person.\(employee.profile)")
-                    .onHover(perform: hover("person.\(employee.profile)"))
+                    .modifier(rowChrome(id))
+                    .focused($focusedRow, equals: id)
+                    .onHover(perform: hover(id))
             }
         }
     }
@@ -316,7 +338,7 @@ struct LAAChatsContent: View {
             if projectsUnavailable { note(LAACopy.ChatProjects.storageReadError) }
             else if matchingProjects.isEmpty { note(LAACopy.ChatProjects.empty) }
             ForEach(matchingProjects) { project in
-                let id = "project.\(project.id.uuidString)"
+                let id = LAAChatsRowID.project(project.id)
                 Button { openProject?(project.id) } label: {
                     VStack(alignment: .leading, spacing: LAASpacing.x1) {
                         Text(verbatim: project.name).laaTextStyle(.rowTitle).foregroundStyle(LAAColor.text)
@@ -346,14 +368,15 @@ struct LAAChatsContent: View {
             } else {
                 VStack(spacing: 0) {
                 ForEach(rooms) { room in
-                    Button { openRoom(room) } label: { roomRow(room, selected: isSelected("room.\(room.roomID)")) }
+                    let id = LAAChatsRowID.room(room.roomID)
+                    Button { openRoom(room) } label: { roomRow(room, selected: isSelected(id)) }
                         .buttonStyle(LAAListRowStyle())
                         .disabled(snapshot.groupsState == .offline)
-                        .accessibilityAddTraits(isSelected("room.\(room.roomID)") ? .isSelected : [])
+                        .accessibilityAddTraits(isSelected(id) ? .isSelected : [])
                         .accessibilityIdentifier("laa.chats.group.\(room.roomID)")
-                        .modifier(rowChrome("room.\(room.roomID)"))
-                        .focused($focusedRow, equals: "room.\(room.roomID)")
-                        .onHover(perform: hover("room.\(room.roomID)"))
+                        .modifier(rowChrome(id))
+                        .focused($focusedRow, equals: id)
+                        .onHover(perform: hover(id))
                 }
                 }
                 if snapshot.groupsState != .ready { loadNote(snapshot.groupsState, empty: "") }

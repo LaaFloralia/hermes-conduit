@@ -88,6 +88,15 @@ enum LAAChatsLoadState: Equatable {
     case failed(String)
 }
 
+/// Row identifiers shared by the Mac Chat list's selection, hover and keyboard
+/// focus tracking so every section (Monet, variants, employees, projects,
+/// groups) speaks the same keys.
+enum LAAChatsRowID {
+    static func person(_ profile: String) -> String { "person.\(profile)" }
+    static func room(_ roomID: String) -> String { "room.\(roomID)" }
+    static func project(_ id: UUID) -> String { "project.\(id.uuidString)" }
+}
+
 /// The Mac's list column: which row stays highlighted, and the keyboard
 /// requests the menu bar sends it. The phone passes none of this.
 struct LAAChatsListSelection: Equatable {
@@ -98,6 +107,32 @@ struct LAAChatsListSelection: Equatable {
     var newChat = 0
 
     var isEmpty: Bool { profile == nil && roomID == nil }
+
+    /// Whether `rowID` identifies the row whose conversation is open. Project
+    /// rows open in a sheet/push rather than the conversation detail column, so
+    /// they never match the conversation selection.
+    func matches(rowID: String) -> Bool {
+        if rowID.hasPrefix("person.") {
+            return roomID == nil && profile == String(rowID.dropFirst("person.".count))
+        }
+        if rowID.hasPrefix("room.") {
+            return roomID == String(rowID.dropFirst("room.".count))
+        }
+        return false
+    }
+}
+
+/// Mac Chat list arrow-key navigation: step from the focused row, or from the
+/// currently selected row before keyboard focus has landed on one, clamping at
+/// both ends.
+enum LAAChatsListNavigation {
+    static func nextFocus(current: String?, selected: String?, in rowIDs: [String], delta: Int) -> String? {
+        guard !rowIDs.isEmpty else { return nil }
+        if let anchor = current ?? selected, let index = rowIDs.firstIndex(of: anchor) {
+            return rowIDs[min(max(index + delta, 0), rowIDs.count - 1)]
+        }
+        return delta > 0 ? rowIDs.first : rowIDs.last
+    }
 }
 
 struct LAAChatsSnapshot {
