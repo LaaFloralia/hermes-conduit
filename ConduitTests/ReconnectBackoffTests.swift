@@ -3,8 +3,9 @@
 //  Conduit
 //
 //  A dropped chat socket reconnects on an exponential backoff with full
-//  jitter, capped at 60 s, and waits for a usable network path instead of
-//  retrying into nothing; a path change reconnects at once. An extension
+//  jitter off screen (capped at 60 s) and a fast upper-half curve on screen
+//  (0.3 s to 4 s), and waits for a usable network path instead of retrying
+//  into nothing; a path change reconnects at once. An extension
 //  of CarPlayTransportRecoveryTests: the hosted planner's lanes are full,
 //  so a new class would need another lane.
 //
@@ -47,12 +48,12 @@ extension CarPlayTransportRecoveryTests {
         return appState
     }
 
-    func testOnScreenTheBackoffStopsAtEightSecondsInTheUpperHalf() {
-        XCTAssertEqual(PollCadence.reconnectDelay(attempt: 0, random: 1, onScreen: true), 1)
-        XCTAssertEqual(PollCadence.reconnectDelay(attempt: 3, random: 1, onScreen: true), 8)
-        XCTAssertEqual(PollCadence.reconnectDelay(attempt: 9, random: 1, onScreen: true), 8)
-        XCTAssertEqual(PollCadence.reconnectDelay(attempt: 9, random: 0, onScreen: true), 4)
-        XCTAssertEqual(PollCadence.reconnectDelay(attempt: 0, random: 0, onScreen: true), 0.5)
+    func testOnScreenTheBackoffStopsAtFourSecondsInTheUpperHalf() {
+        XCTAssertEqual(PollCadence.reconnectDelay(attempt: 0, random: 1, onScreen: true), 0.3)
+        XCTAssertEqual(PollCadence.reconnectDelay(attempt: 3, random: 1, onScreen: true), 2.4)
+        XCTAssertEqual(PollCadence.reconnectDelay(attempt: 9, random: 1, onScreen: true), 4)
+        XCTAssertEqual(PollCadence.reconnectDelay(attempt: 9, random: 0, onScreen: true), 2)
+        XCTAssertEqual(PollCadence.reconnectDelay(attempt: 0, random: 0, onScreen: true), 0.15)
     }
 
     func testTheReadinessProbeCountsAnyAnswerButAProxysDownPage() {
@@ -78,7 +79,7 @@ extension CarPlayTransportRecoveryTests {
         for _ in 0..<5 { await recorder.operations.last?() }
         XCTAssertEqual(probes, 5)
         XCTAssertEqual(recorder.executed, 0, "No full reconnect while the gateway doesn't answer")
-        XCTAssertEqual(recorder.delays, [1, 2, 4, 8, 8, 8], "Each unanswered probe is a step")
+        XCTAssertEqual(recorder.delays, [0.3, 0.6, 1.2, 2.4, 4, 4], "Each unanswered probe is a step")
 
         answers = true
         await recorder.operations.last?()
@@ -112,14 +113,14 @@ extension CarPlayTransportRecoveryTests {
         XCTAssertEqual(PollCadence.reconnectDelay(attempt: -1, random: 1), 1)
     }
 
-    func testOnScreenRepeatedFailuresBackOffToEightSeconds() async {
+    func testOnScreenRepeatedFailuresBackOffToFourSeconds() async {
         let recorder = BackoffRecorder()
         let appState = makeBackoffAppState(recorder)
         for _ in 0..<8 {
             appState.scheduleReconnect()
             await recorder.operations.last?()
         }
-        XCTAssertEqual(recorder.delays, [1, 2, 4, 8, 8, 8, 8, 8])
+        XCTAssertEqual(recorder.delays, [0.3, 0.6, 1.2, 2.4, 4, 4, 4, 4])
         XCTAssertEqual(recorder.executed, 8, "No probe in tests that bring their own executor")
     }
 
@@ -166,13 +167,13 @@ extension CarPlayTransportRecoveryTests {
             await recorder.operations.last?()
         }
         appState.scheduleReconnect()
-        XCTAssertEqual(recorder.delays.last, 8)
+        XCTAssertEqual(recorder.delays.last, 4)
 
         appState.networkPathChanged(satisfied: true)
         XCTAssertEqual(recorder.delays.last ?? 0, 0.1, accuracy: 0.001)
         await recorder.operations.last?()
         appState.scheduleReconnect()
-        XCTAssertEqual(recorder.delays.last, 1, "The backoff starts over after a path change")
+        XCTAssertEqual(recorder.delays.last, 0.3, "The backoff starts over after a path change")
     }
 
     func testAPathChangeWhileConnectedLeavesReconnectAlone() {
@@ -227,7 +228,7 @@ extension CarPlayTransportRecoveryTests {
         appState.scheduleReconnect()
         // The same generation (a Low Power change, a replay) is no path change.
         updates.send(DeviceConditions(lowPowerMode: true))
-        XCTAssertEqual(recorder.delays, [1])
+        XCTAssertEqual(recorder.delays, [0.3])
         XCTAssertEqual(recorder.cancelled, 0)
     }
 
@@ -261,7 +262,7 @@ extension CarPlayTransportRecoveryTests {
         appState.scheduleReconnect()
         appState.isConnecting = true
         appState.networkPathChanged(satisfied: true)
-        XCTAssertEqual(recorder.delays, [1])
+        XCTAssertEqual(recorder.delays, [0.3])
         XCTAssertEqual(recorder.cancelled, 0)
     }
 }

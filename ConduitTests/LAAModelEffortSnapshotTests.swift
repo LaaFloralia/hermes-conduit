@@ -330,7 +330,7 @@ final class LAAModelEffortSnapshotTests: XCTestCase {
                 row("Sol · Medium", pickers("gpt-6.2-sol", "codex", "medium"))
                 row("DeepSeek · Low（脈なし）", pickers(#"["opencode-go","deepseek-v4.1-flash"]"#, "dsh", "low"))
                 row("不明 · 不明", pickers(nil, nil, nil))
-                row("最終確認", pickers("gemini-4-neon", "antigravity", "xhigh", current: false))
+                row("前回値（plain）", pickers("gemini-4-neon", "antigravity", "xhigh", current: false))
                 row("依頼と実行の不一致・変更中", pickers("claude-opus-4-8", "claude", "high", attention: true, changing: true))
                 row("狭い行（名前は切らず、推論を次の行へ）", HStack(spacing: LAASpacing.x2) {
                     LAAGlassActionButton(systemImage: "photo", label: "写真", role: .neutral) {}

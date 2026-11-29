@@ -185,10 +185,11 @@ final class LAAWorkSessionUITests: XCTestCase {
     func testFailedObservationMarksValuesAsLastConfirmed() throws {
         let app = try launchFixture()
         open(staleID, app)
-        // The pill is always the menu now; its value still says "最終確認".
+        // The pill is always the menu now; its stale value stays clean while the banner says it is not current.
         let model = app.descendants(matching: .any)["work.session.effort"].firstMatch
         XCTAssertTrue(model.waitForExistence(timeout: 20))
-        XCTAssertTrue((model.value as? String ?? "").contains("最終確認"))
+        XCTAssertEqual(model.value as? String, "High")
+        XCTAssertFalse((model.value as? String ?? "").contains("最終確認"))
         let fast = app.descendants(matching: .any)["work.session.fast"].firstMatch
         XCTAssertTrue(fast.waitForExistence(timeout: 10))
         XCTAssertEqual(fast.value as? String, "Last Verified: On")

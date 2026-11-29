@@ -170,7 +170,7 @@ public struct LAAModelEffortPicker: View {
     }
 
     private func label(_ value: String?) -> String {
-        status.isCurrent ? (value ?? "不明") : "最終確認 " + (value ?? "不明")
+        value ?? "不明"
     }
 
     private var unavailable: some View {
@@ -213,7 +213,7 @@ private struct LAAPickerCapsule: View {
                     .foregroundStyle(palette.second)
                     .accessibilityHidden(true)
             }
-            Text(verbatim: (isModel && !current ? "最終確認 " : "") + (label ?? "不明"))
+            Text(verbatim: label ?? "不明")
                 .fontWeight(isModel ? .semibold : .medium)
                 .foregroundStyle(label != nil && (isModel || current) ? palette.text : palette.textMuted)
                 .multilineTextAlignment(.leading)

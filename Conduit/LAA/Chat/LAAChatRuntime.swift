@@ -74,7 +74,8 @@ struct LAAChatRuntime: Equatable {
 
 /// The model and effort Hermes last reported for an employee on a dashboard,
 /// kept on the device, so an opening chat (or one still waiting for its
-/// `session.info`) shows them as 最終確認 instead of 不明 (D-25). Only values
+/// `session.info`) shows their clean names instead of 不明, with the live
+/// finish withheld (D-25). Only values
 /// Hermes reported are kept; a field a report left out keeps its value.
 enum LAAChatRuntimeCache {
     struct Record: Codable, Equatable {
@@ -127,7 +128,7 @@ enum LAAChatRuntimeCache {
 }
 
 /// What the model and effort capsules show (D-25): Hermes' live report as
-/// soon as there is one; until then the last confirmed values (最終確認);
+/// soon as there is one; until then the last confirmed values by their clean names;
 /// with neither, 確認中… while the chat is still being reached and
 /// 未確認, with its reason in the menu, once it can't be. A report
 /// of none stays 不明.
