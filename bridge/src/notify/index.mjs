@@ -5,10 +5,11 @@ import { spawn } from 'node:child_process';
 import { readFileSync, existsSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { createNotificationPreferences, notificationLevel } from './preferences.mjs';
+import { classifyAudience } from './audience.mjs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createJsonFile } from '../routes/state-file.mjs';
-import { resolveStateDir } from '../config.mjs';
+import { resolveNotifyPolicyEnabled, resolveStateDir } from '../config.mjs';
 import { assertOwnerSurface } from '../owner-surface.mjs';
 
 // Keep complete non-option metadata; only labels may be shortened.
@@ -52,11 +53,12 @@ export function deliverWithPlugin(event) {
     child.stdin.end(JSON.stringify(event));
   });
 }
-export function createOwnerNotifier({ deliver = deliverWithPlugin, file = join(resolveStateDir(), 'owner-notifications.json'), now = () => Date.now(), preferences = createNotificationPreferences({ file: join(dirname(file), 'notification-preferences.json'), now }) } = {}) {
+export function createOwnerNotifier({ deliver = deliverWithPlugin, file = join(resolveStateDir(), 'owner-notifications.json'), now = () => Date.now(), preferences = createNotificationPreferences({ file: join(dirname(file), 'notification-preferences.json'), now }), policyEnabled = () => resolveNotifyPolicyEnabled() } = {}) {
+  const isPolicyEnabled = () => (typeof policyEnabled === 'function' ? policyEnabled() : Boolean(policyEnabled));
   const state = createJsonFile({ file, initial: () => ({ delivered: {}, pending: {} }) });
   // Monet reports are at most once per key for good (C-2.2), so they get their own ledger
   // outside the 7-day / 2000-row window that bounds every other kind's dedupe.
-  const REPORT = 'monet.report', REPORT_LEDGER_MAX = 10_000;
+  const REPORT = 'monet.report', PROACTIVE = 'monet.proactive', REPORT_LEDGER_MAX = 10_000;
   const inflight = new Map();
   async function deliverPending(key, event) {
     if (inflight.has(key)) return inflight.get(key);
@@ -77,14 +79,20 @@ export function createOwnerNotifier({ deliver = deliverWithPlugin, file = join(r
   }
   const notify = async ({ kind, title, body, deepLink, dedupeKey, meta, author } = {}) => {
     if (typeof kind !== 'string' || typeof title !== 'string' || typeof body !== 'string'
-      || typeof deepLink !== 'string' || !/^laa:\/\/(work|today|brain|assets)(\/|$)/.test(deepLink) || deepLink.length > 400
+      || typeof deepLink !== 'string'
+      || !/^(?:laa:\/\/(work|today|brain|assets|drive|chat)(\/|\?|$)|hortensia:\/\/drive(\/|\?|$))/.test(deepLink)
+      || deepLink.length > 400
       || typeof dedupeKey !== 'string' || !dedupeKey) return { delivered: false, reason: 'invalid_notification' };
+    if (isPolicyEnabled()) {
+      const verdict = classifyAudience({ kind, category: meta?.category, impact: meta?.impact });
+      if (!verdict.notify) return { delivered: false, reason: 'blocked_by_policy' };
+    }
     // A report's key is derived from its request, so a replay can never mint a second key.
     if (kind === REPORT && !(typeof meta?.projectId === 'string' && meta.projectId && typeof meta?.requestId === 'string' && meta.requestId
       && dedupeKey === `${REPORT}:${meta.projectId}:${meta.requestId}`)) return { delivered: false, reason: 'invalid_notification' };
     const level = notificationLevel(kind, preferences);
     if (level === 'off') return { delivered: false, reason: 'muted' };
-    if (author === 'agent' || kind === REPORT) {
+    if (author === 'agent' || kind === REPORT || kind === PROACTIVE) {
       assertOwnerSurface(title, 'title');
       assertOwnerSurface(body, 'body');
     }
@@ -105,7 +113,7 @@ export function createOwnerNotifier({ deliver = deliverWithPlugin, file = join(r
           return { reason: 'report_ledger_full' };
         }
       }
-      return { row: (s.pending ??= {})[key] ??= { event, kind, queuedAt: now() } };
+      return { row: (s.pending ??= {})[key] ??= { event, kind, ...(meta?.category ? { category: meta.category } : {}), queuedAt: now() } };
     });
     if (!claim.row) return { delivered: false, reason: claim.reason };
     const result = await deliverPending(key, claim.row.event);
@@ -115,8 +123,14 @@ export function createOwnerNotifier({ deliver = deliverWithPlugin, file = join(r
     const rows = Object.entries(state.read().pending ?? {});
     for (const [key, item] of rows) {
       let kind = item.kind;
-      try { kind ??= JSON.parse(Buffer.from(item.event.session_id.slice(item.event.session_id.lastIndexOf('#') + 1), 'base64url').toString()).k; } catch { /* Legacy queued links have no metadata. */ }
-      if (!mayDeliver(kind, item.event.session_id) || notificationLevel(kind, preferences) === 'off' || now() - item.queuedAt > 7 * 86400_000) {
+      let category = item.category;
+      try {
+        const parsed = JSON.parse(Buffer.from(item.event.session_id.slice(item.event.session_id.lastIndexOf('#') + 1), 'base64url').toString());
+        kind ??= parsed.k;
+        category ??= parsed.category;
+      } catch { /* Legacy queued links have no metadata. */ }
+      const blockedByPolicy = isPolicyEnabled() && !classifyAudience({ kind, category }).notify;
+      if (blockedByPolicy || !mayDeliver(kind, item.event.session_id) || notificationLevel(kind, preferences) === 'off' || now() - item.queuedAt > 7 * 86400_000) {
         state.mutate((s) => {
           // Delivery may have happened without an acknowledgement. Retire
           // old report keys even if their pending row is muted or expires.

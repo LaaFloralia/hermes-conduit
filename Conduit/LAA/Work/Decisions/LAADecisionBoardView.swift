@@ -61,7 +61,16 @@ struct LAADecisionBoardView: View {
                 .laaSheetSize(.page)
             }
             .sensoryFeedback(.success, trigger: retried)
+            .laaMacSectionCommands(LAAMacSectionCommands(
+                canCreate: false,
+                canReload: Self.macReloadEnabled(paired: bridge.status == .paired, loading: board.loading),
+                reload: { Task { await board.load(bridge) } }
+            ))
             .accessibilityIdentifier("work.decisions")
+    }
+
+    static func macReloadEnabled(paired: Bool, loading: Bool) -> Bool {
+        paired && !loading
     }
 
     @ViewBuilder private var content: some View {
@@ -198,52 +207,65 @@ struct LAADecisionBoardView: View {
                 HStack(spacing: LAASpacing.x2) {
                     if board.loading && board.items.isEmpty { LAALoadingDots() }
                     Spacer(minLength: 0)
-                    Button { Task { await board.load(bridge) } } label: { Image(systemName: "arrow.clockwise") }
-                        .frame(width: LAASpacing.minimumTouchTarget, height: LAASpacing.minimumTouchTarget)
-                        .accessibilityLabel(Text(verbatim: "再読み込み"))
-                        .macTooltip("Reload")
-                        .disabled(board.loading)
+                    Button { Task { await board.load(bridge) } } label: {
+                        Image(systemName: "arrow.clockwise")
+                            .frame(width: LAASpacing.minimumTouchTarget, height: LAASpacing.minimumTouchTarget)
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .foregroundStyle(LAAColor.link)
+                    .accessibilityLabel(Text(verbatim: "再読み込み"))
+                    .accessibilityIdentifier("work.decisions.reload")
+                    .macTooltip("Reload (⌘R)")
+                    .disabled(board.loading)
                 }
                 .padding(.horizontal, LAASpacing.x3)
                 .padding(.vertical, LAASpacing.x2)
                 Rectangle().fill(LAAColor.separator).frame(height: 1)
-                ScrollView {
-                    LazyVStack(alignment: .leading, spacing: 0) {
-                        if case .failed(let text) = board.phase {
-                            VStack(alignment: .leading, spacing: LAASpacing.x2) {
-                                Text(verbatim: text).laaTextStyle(.secondary).foregroundStyle(LAAColor.attention)
-                                Button { Task { await board.load(bridge) } } label: { Text(verbatim: "Retry") }
+                ScrollViewReader { proxy in
+                    ScrollView {
+                        LazyVStack(alignment: .leading, spacing: 0) {
+                            if case .failed(let text) = board.phase {
+                                VStack(alignment: .leading, spacing: LAASpacing.x2) {
+                                    Text(verbatim: text).laaTextStyle(.secondary).foregroundStyle(LAAColor.attention)
+                                    Button { Task { await board.load(bridge) } } label: { Text(verbatim: "Retry") }
+                                }
+                                .padding(LAASpacing.x3)
                             }
-                            .padding(LAASpacing.x3)
-                        }
-                        if openItems.isEmpty && inFlightItems.isEmpty {
-                            Text(verbatim: LAADecisionCopy.empty)
-                                .laaTextStyle(.secondary).foregroundStyle(LAAColor.secondaryText)
-                                .padding(.horizontal, LAASpacing.x2 + LAASpacing.x3)
-                                .padding(.vertical, LAASpacing.x3)
-                                .accessibilityIdentifier("work.decisions.empty")
-                        } else {
-                            sectionTitle(LAADecisionCopy.openSection, count: openItems.isEmpty ? nil : openItems.count)
-                            ForEach(openItems + inFlightItems) { item in
-                                row(item, selected: selectedID == item.id)
+                            if openItems.isEmpty && inFlightItems.isEmpty {
+                                Text(verbatim: LAADecisionCopy.empty)
+                                    .laaTextStyle(.secondary).foregroundStyle(LAAColor.secondaryText)
+                                    .padding(.horizontal, LAASpacing.x2 + LAASpacing.x3)
+                                    .padding(.vertical, LAASpacing.x3)
+                                    .accessibilityIdentifier("work.decisions.empty")
+                            } else {
+                                sectionTitle(LAADecisionCopy.openSection, count: openItems.isEmpty ? nil : openItems.count)
+                                ForEach(openItems + inFlightItems) { item in
+                                    row(item, selected: selectedID == item.id).id(item.id)
+                                }
                             }
-                        }
-                        if !settledItems.isEmpty {
-                            settledHeader
-                                .padding(.horizontal, LAASpacing.x2 + LAASpacing.x3)
-                                .padding(.top, LAASpacing.x3)
-                            if settledExpanded {
-                                ForEach(settledItems) { item in
-                                    row(item, selected: selectedID == item.id)
+                            if !settledItems.isEmpty {
+                                settledHeader
+                                    .padding(.horizontal, LAASpacing.x2 + LAASpacing.x3)
+                                    .padding(.top, LAASpacing.x3)
+                                if settledExpanded {
+                                    ForEach(settledItems) { item in
+                                        row(item, selected: selectedID == item.id).id(item.id)
+                                    }
                                 }
                             }
                         }
+                        .padding(.vertical, LAASpacing.x2)
                     }
-                    .padding(.vertical, LAASpacing.x2)
+                    .onChange(of: selectedID) { _, id in
+                        guard let id else { return }
+                        withAnimation(reduceMotion ? nil : .snappy(duration: 0.2)) { proxy.scrollTo(id) }
+                    }
                 }
             }
             .background(LAAColor.background)
             .focusable()
+            .focusEffectDisabled()
             .focused($listFocused)
             .onAppear { listFocused = true }
             // A Mac outline's keys: → opens 回答済み, ← closes it.
@@ -268,9 +290,7 @@ struct LAADecisionBoardView: View {
                     .id(item.id + ":" + (item.delivery?.state ?? "-"))
                     .environment(\.laaDecisionViewerOpen, $viewerOpen)
             } else {
-                Text(verbatim: "判断を選んでください")
-                    .laaTextStyle(.secondary).foregroundStyle(LAAColor.secondaryText)
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                LAAMacEmptyDetail(symbol: "tray", title: "判断を選んでください。")
             }
         }
         .accessibilityIdentifier("work.decisions.desktop")

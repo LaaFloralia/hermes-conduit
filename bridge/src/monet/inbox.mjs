@@ -18,6 +18,7 @@ import { randomBytes } from 'node:crypto';
 import { join } from 'node:path';
 import { createJsonFile } from '../routes/state-file.mjs';
 import { BridgeError, conflict, notFound } from '../errors.mjs';
+import { classifyAudience } from '../notify/audience.mjs';
 
 export const EVENT_ID = /^evt_[0-9a-f]{12}$/;
 export const EVENT_KINDS = ['session.returned', 'session.error', 'session.stalled', 'decision.answered', 'decision.opened',
@@ -28,6 +29,13 @@ const KEEP_TERMINAL = 400;
 const KEEP_MS = 14 * 86400_000;
 
 const idOrNull = (value, pattern) => (typeof value === 'string' && pattern.test(value) ? value : null);
+const claimPriority = (event) => {
+  if (event.kind === 'flow.step' || event.kind === 'decision.answered') return 0;
+  if (event.origin === 'hermes-conduit' || event.flowId || event.requirementId) return 1;
+  if (event.kind === 'finding.delegated' || (event.origin && event.origin !== 'work')) return 2;
+  if (event.kind === 'decision.opened') return 3;
+  return 4;
+};
 
 export function createMonetInbox({ dir, now = () => Date.now(), leaseMs = 600_000, maxAttempts = 3 }) {
   const stamp = () => new Date(now()).toISOString();
@@ -67,11 +75,26 @@ export function createMonetInbox({ dir, now = () => Date.now(), leaseMs = 600_00
       return mutate((doc) => {
         const existing = doc.events.find((row) => row.key === input.key);
         if (existing) return { event: existing, created: false };
+        const sessionId = idOrNull(input.sessionId, /^ses_[0-9a-f]{6,40}$/);
+        if (input.kind === 'session.returned' && sessionId && handler === 'monet') {
+          const ackedAt = stamp();
+          for (const row of doc.events) {
+            if (row.kind === 'session.returned' && row.handler === 'monet' && row.sessionId === sessionId && row.state === 'new') {
+              Object.assign(row, {
+                state: 'acked',
+                verdict: { verdict: 'noted', note: 'より新しい返却に統合', by: 'bridge' },
+                ackedAt,
+                claimedAt: null,
+                error: null,
+              });
+            }
+          }
+        }
         const event = {
-          id: `evt_${randomBytes(6).toString('hex')}`, kind: input.kind, key: input.key, at: stamp(), handler,
+          id: `evt_${randomBytes(6).toString('hex')}`, kind: input.kind, audience: classifyAudience({ kind: input.kind, category: input.category, impact: input.impact }).audience, key: input.key, at: stamp(), handler,
           flowId: idOrNull(input.flowId, /^flw_[0-9a-f]{12}$/), projectId: idOrNull(input.projectId, /^prj_[0-9a-f]{12}$/),
           requirementId: idOrNull(input.requirementId, /^req_[0-9a-f]{12}$/), packageId: typeof input.packageId === 'string' ? input.packageId.slice(0, 24) : null,
-          sessionId: idOrNull(input.sessionId, /^ses_[0-9a-f]{6,40}$/), decisionId: idOrNull(input.decisionId, /^dec_[0-9a-f]{16}$/),
+          sessionId, decisionId: idOrNull(input.decisionId, /^dec_[0-9a-f]{16}$/),
           findingId: idOrNull(input.findingId, /^fnd_[0-9a-f]{16}$/), origin: typeof input.origin === 'string' ? input.origin.slice(0, 40) : null,
           packet: input.packet && typeof input.packet === 'object' ? structuredClone(input.packet) : {},
           // A digest-only event is a record, not work: it is born acknowledged.
@@ -82,21 +105,71 @@ export function createMonetInbox({ dir, now = () => Date.now(), leaseMs = 600_00
         return { event, created: true };
       });
     },
+    reconcile({ isDecisionOpen = null, isSessionLive = null } = {}) {
+      return mutate((doc) => {
+        const ackedAt = stamp();
+        let decisionsAcked = 0;
+        let coalesced = 0;
+        let sessionsAcked = 0;
+        const ackNote = (event, note) => {
+          Object.assign(event, { state: 'acked', verdict: { verdict: 'noted', note, by: 'bridge' }, ackedAt, claimedAt: null, error: null });
+        };
+        if (typeof isDecisionOpen === 'function') {
+          for (const event of doc.events) {
+            if (event.state !== 'new' || event.kind !== 'decision.opened') continue;
+            if (!event.decisionId || !isDecisionOpen(event.decisionId)) {
+              ackNote(event, '判断が既に解決済み');
+              decisionsAcked += 1;
+            }
+          }
+        }
+        const bySession = new Map();
+        doc.events.forEach((event, index) => {
+          if (event.state !== 'new' || event.kind !== 'session.returned' || !event.sessionId) return;
+          const groupKey = `${event.handler}:${event.sessionId}`;
+          const list = bySession.get(groupKey) ?? [];
+          list.push({ event, index, ts: Date.parse(event.at) || 0 });
+          bySession.set(groupKey, list);
+        });
+        for (const list of bySession.values()) {
+          if (list.length <= 1) continue;
+          list.sort((a, b) => (a.ts - b.ts) || (a.index - b.index));
+          for (let i = 0; i < list.length - 1; i += 1) {
+            ackNote(list[i].event, 'より新しい返却に統合');
+            coalesced += 1;
+          }
+        }
+        if (typeof isSessionLive === 'function') {
+          for (const event of doc.events) {
+            if (event.state !== 'new' || event.kind !== 'session.returned' || !event.sessionId) continue;
+            if (!isSessionLive(event.sessionId)) {
+              ackNote(event, '対象会話はアーカイブ・削除済み');
+              sessionsAcked += 1;
+            }
+          }
+        }
+        return { reconciled: decisionsAcked + coalesced + sessionsAcked, decisionsAcked, coalesced, sessionsAcked };
+      });
+    },
     // Lease up to `limit` events to one verification turn. An event whose lease
     // expired is offered again; after `maxAttempts` it fails and is returned in
     // `exhausted` exactly once so the caller can raise one decision-board item.
     claim({ limit = 3, handler = 'monet' } = {}) {
       const size = Math.min(Math.max(Number.isInteger(limit) ? limit : 3, 1), 10);
       return mutate((doc) => {
-        const events = [], exhausted = [];
-        for (const event of doc.events) {
-          if (event.handler !== handler || !(event.state === 'new' || (event.state === 'claimed' && !leaseOpen(event)))) continue;
+        const events = [], exhausted = [], candidates = [];
+        doc.events.forEach((event, index) => {
+          if (event.handler !== handler || !(event.state === 'new' || (event.state === 'claimed' && !leaseOpen(event)))) return;
           if (event.attempts >= maxAttempts) {
             Object.assign(event, { state: 'failed', error: 'verification_unanswered', claimedAt: null, ackedAt: stamp() });
             exhausted.push(event);
-            continue;
+            return;
           }
-          if (events.length >= size) continue;
+          candidates.push({ event, index, priority: claimPriority(event) });
+        });
+        candidates.sort((a, b) => (a.priority - b.priority) || (a.index - b.index));
+        for (const { event } of candidates) {
+          if (events.length >= size) break;
           Object.assign(event, { state: 'claimed', claimedAt: stamp(), attempts: event.attempts + 1 });
           events.push(event);
         }

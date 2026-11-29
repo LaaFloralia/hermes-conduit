@@ -6,6 +6,12 @@ import { join } from 'node:path';
 import { createMonetInbox, monetDigest } from '../src/monet/inbox.mjs';
 import { decisionEvents, findingEvents, sessionEvent, sessionOrigin } from '../src/monet/events.mjs';
 import { lastAssistantText, packetFor } from '../src/monet/evidence.mjs';
+import { createDecisionStore } from '../src/decisions/store.mjs';
+import { createFlowPipeline } from '../src/flow/pipeline.mjs';
+import { createFlowRequirements } from '../src/flow/requirements.mjs';
+import { createFlowStore } from '../src/flow/store.mjs';
+import { loadFlowConfig } from '../src/flow/config.mjs';
+import { createProjectStore } from '../src/routes/projects.mjs';
 
 const T0 = Date.parse('2026-11-28T09:00:00.000Z');
 function harness(t, options = {}) {
@@ -23,10 +29,12 @@ test('one event per key, kept across a restart', (t) => {
   const first = h.inbox.offer(returned(1));
   assert.equal(first.created, true);
   assert.match(first.event.id, /^evt_[0-9a-f]{12}$/);
+  assert.equal(first.event.audience, 'internal');
   assert.equal(first.event.state, 'new');
   assert.equal(h.inbox.offer(returned(1, { packet: { title: '別の文面' } })).created, false);
   const again = h.reopen();
   assert.equal(again.offer(returned(1)).event.id, first.event.id);
+  assert.equal(again.get(first.event.id).audience, 'internal');
   assert.deepEqual(again.counts(), { new: 1, claimed: 0, acked: 0, failed: 0 });
   assert.throws(() => h.inbox.offer({ kind: 'session.exploded', key: 'k' }), /known kind/);
 });
@@ -89,9 +97,12 @@ test('session events: every origin, but not children, routines, archived rows or
     delegate: { sessionId: 'agent-1' }, source: 'paseo', ...extra });
   const event = sessionEvent({ previous: 'running', current: row() });
   assert.equal(event.kind, 'session.returned');
+  assert.equal(event.audience, 'internal');
   assert.equal(event.key, 'ses_00000000000000aa:session.returned:2026-11-28T09:00:00Z');
   assert.equal(event.origin, 'work');
-  assert.equal(sessionEvent({ previous: 'running', current: row({ phase: 'error' }) }).kind, 'session.error');
+  const errEvent = sessionEvent({ previous: 'running', current: row({ phase: 'error' }) });
+  assert.equal(errEvent.kind, 'session.error');
+  assert.equal(errEvent.audience, 'internal');
   assert.equal(sessionEvent({ previous: 'awaiting_review', current: row({ attentionReason: 'finished' }) }).kind, 'session.returned');
   assert.equal(sessionEvent({ previous: 'awaiting_review', current: row() }), null);
   assert.equal(sessionEvent({ current: row(), reconciled: true }).kind, 'session.returned');
@@ -116,6 +127,7 @@ test('decision and finding events: stored answers reach Monet, delivered ones ar
   const records = [answered('a', 'stored'), answered('b', 'delivered'), open, { ...open, id: `dec_${'d'.repeat(16)}`, category: 'owner' },
     answered('e', 'stored', { answer: { ...answered('e', 'stored').answer, answeredAt: '2026-11-27T00:00:00.000Z' } })];
   const events = decisionEvents(records, { since });
+  assert.ok(events.every((event) => event.audience === 'internal'));
   assert.deepEqual(events.map((event) => [event.kind, event.handler, event.key]), [
     ['decision.answered', 'monet', `dec_${'a'.repeat(16)}:answer:1`], ['decision.answered', 'digest', `dec_${'b'.repeat(16)}:answer:1`], ['decision.opened', 'monet', `dec_${'c'.repeat(16)}:open`]]);
   const linked = decisionEvents(records, { since, link: (r) => (/^dec_[ac]+$/.test(r.id) ? { fields: { flowId: 'flw_000000000001' }, answered: 'pipeline', skipOpen: true } : null) });
@@ -124,6 +136,7 @@ test('decision and finding events: stored answers reach Monet, delivered ones ar
   const findings = findingEvents([{ id: `fnd_${'1'.repeat(16)}`, status: 'delegated', pickup: null, delegatedAt: since, title: '気づき', found: 'f', plan: 'p', effort: 'small', source: { sessionId: null } },
     { id: `fnd_${'2'.repeat(16)}`, status: 'delegated', pickup: { at: since, plan: 'x' }, delegatedAt: since, title: '着手済み', source: {} },
     { id: `fnd_${'3'.repeat(16)}`, status: 'open', pickup: null, delegatedAt: null, title: '未委譲', source: {} }], { since });
+  assert.ok(findings.every((event) => event.audience === 'internal'));
   assert.deepEqual(findings.map((event) => [event.kind, event.key, event.packet.title]), [['finding.delegated', `fnd_${'1'.repeat(16)}:delegated`, '気づき']]);
 });
 
@@ -149,8 +162,100 @@ test('digest stays within 600 characters and names what is waiting', (t) => {
   const flows = Array.from({ length: 9 }, (_, n) => ({ id: `flw_${String(n).padStart(12, '0')}`, state: n === 0 ? 'reported' : 'verifying', request: { title: `要件${n}`.repeat(20) },
     packages: [{ state: 'verified' }, { state: 'running' }] }));
   const text = monetDigest({ events: h.inbox.list({ limit: 40 }), flows });
-  assert.ok([...text].length <= 600, String([...text].length));
+  assert.ok(monetDigest({ events: h.inbox.list({ limit: 40 }), flows }).length <= 600);
   assert.match(text, /^受信箱: 未照合12件 \/ 進行中の要件フロー8件/);
   assert.match(text, /照合中 1\/2/);
   assert.equal(monetDigest({}), '受信箱: 未照合0件 / 進行中の要件フロー0件');
+});
+
+test('offer supersedes older new session.returned for same session, reconcile clears stale items, and claim prioritizes hermes-conduit & flow events', (t) => {
+  const h = harness(t);
+  const sesA = `ses_${'a'.repeat(16)}`;
+  const sesB = `ses_${'b'.repeat(16)}`;
+  const sesC = `ses_${'c'.repeat(16)}`;
+
+  // Offering a newer session.returned for sesA supersedes the earlier new one.
+  const firstA = h.inbox.offer({ kind: 'session.returned', key: `${sesA}:ret:1`, sessionId: sesA, origin: 'work', packet: { title: 'A1' } }).event;
+  h.clock.now += 1000;
+  const secondA = h.inbox.offer({ kind: 'session.returned', key: `${sesA}:ret:2`, sessionId: sesA, origin: 'work', packet: { title: 'A2' } }).event;
+  assert.equal(h.inbox.get(firstA.id).state, 'acked');
+  assert.deepEqual(h.inbox.get(firstA.id).verdict, { verdict: 'noted', note: 'より新しい返却に統合', by: 'bridge' });
+  assert.equal(h.inbox.get(secondA.id).state, 'new');
+
+  // Reconcile closes stale decision.opened and archived session.returned.
+  const decOpen = `dec_${'1'.repeat(16)}`;
+  const decClosed = `dec_${'2'.repeat(16)}`;
+  h.inbox.offer({ kind: 'decision.opened', key: `${decOpen}:open`, decisionId: decOpen, packet: { title: '未解決' } });
+  h.inbox.offer({ kind: 'decision.opened', key: `${decClosed}:open`, decisionId: decClosed, packet: { title: '解決済み' } });
+  h.inbox.offer({ kind: 'session.returned', key: `${sesB}:ret:1`, sessionId: sesB, origin: 'hermes-conduit', packet: { title: 'アーカイブ済み' } });
+
+  const rec = h.inbox.reconcile({
+    isDecisionOpen: (id) => id === decOpen,
+    isSessionLive: (id) => id !== sesB,
+  });
+  assert.equal(rec.decisionsAcked, 1);
+  assert.equal(rec.sessionsAcked, 1);
+
+  // Claim prioritizes flow.step / decision.answered and hermes-conduit ahead of generic work returns.
+  h.inbox.offer({ kind: 'session.returned', key: `${sesC}:ret:1`, sessionId: sesC, origin: 'hermes-conduit', packet: { title: 'Conduit依頼' } });
+  h.inbox.offer({ kind: 'flow.step', key: 'flw_1:failed', flowId: 'flw_000000000001', packet: { title: 'フローステップ' } });
+  h.inbox.offer({ kind: 'decision.answered', key: 'dec_ans:1', decisionId: decOpen, packet: { title: '判断回答' } });
+
+  const claimed = h.inbox.claim({ limit: 5 });
+  assert.deepEqual(claimed.events.map((e) => e.packet.title), ['フローステップ', '判断回答', 'Conduit依頼', '未解決', 'A2']);
+});
+
+test('pipeline scan & claim auto-reconcile stale inbox items and raiseUnverified skips decision.opened', async (t) => {
+  const dir = mkdtempSync(join(tmpdir(), 'monet-pipeline-rec-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  let clock = T0;
+  const now = () => clock;
+  const projects = createProjectStore({ file: join(dir, 'projects.json'), now });
+  const flows = createFlowStore({ dir, now });
+  const inbox = createMonetInbox({ dir, now, leaseMs: 1000, maxAttempts: 1 });
+  const requirements = createFlowRequirements({ projects, now });
+  const decisionStore = createDecisionStore({ dir, now });
+  const sessionStore = {
+    all: () => [{ id: `ses_${'a'.repeat(16)}`, name: 'Live', phase: 'awaiting_review' }, { id: `ses_${'b'.repeat(16)}`, name: 'Arch', archivedAt: '2026-11-28T00:00:00Z' }],
+    get: (id) => sessionStore.all().find((r) => r.id === id) ?? null,
+  };
+  const pipeline = createFlowPipeline({
+    flows,
+    inbox,
+    requirements,
+    projects,
+    sessionStore,
+    decisionStore,
+    runners: { startSession: async () => ({}), lastReply: async () => '', send: async () => ({}), stop: async () => {}, runStaff: async () => ({}) },
+    config: () => loadFlowConfig({ file: join(dir, 'none.json') }),
+    now,
+  });
+
+  // Add a decision, then withdraw it; offer a stale decision.opened and an archived session.returned.
+  const dec = decisionStore.add({
+    title: '取り下げられる判断', summary: '説明', impact: '【任せられる】テスト', requestId: 'r-dec',
+    options: [{ label: 'A', recommended: true }, { label: 'B' }], source: {},
+  }).decision;
+  decisionStore.withdraw(dec.id, '解決');
+  inbox.offer({ kind: 'decision.opened', key: `${dec.id}:open`, decisionId: dec.id, packet: { title: '解決済み判断' } });
+  inbox.offer({ kind: 'session.returned', key: `ses_${'b'.repeat(16)}:ret:1`, sessionId: `ses_${'b'.repeat(16)}`, origin: 'work', packet: { title: '古い会話' } });
+
+  // Also test that an exhausted decision.opened NEVER raises Monetが照合できなかった返却.
+  const openDec = decisionStore.add({
+    title: '未回答の判断', summary: '説明', impact: '【任せられる】テスト', requestId: 'r-open',
+    options: [{ label: 'A', recommended: true }, { label: 'B' }], source: {},
+  }).decision;
+  const openEvt = inbox.offer({ kind: 'decision.opened', key: `${openDec.id}:open`, decisionId: openDec.id, packet: { title: '未回答' } }).event;
+
+  pipeline.scan();
+  assert.equal(inbox.get(openEvt.id).state, 'new');
+  // First claim leases openEvt (attempts becomes 1 = maxAttempts), stale ones already auto-acked by scan/claim.
+  const first = await pipeline.claim({ limit: 5 });
+  assert.deepEqual(first.events.map((e) => e.id), [openEvt.id]);
+  clock += 1001;
+  // Second claim exhausts openEvt -> failed, but raiseUnverified returns null (no board item raised).
+  const second = await pipeline.claim({ limit: 5 });
+  assert.equal(second.exhausted.length, 1);
+  assert.equal(second.exhausted[0].decisionId, null);
+  assert.equal(decisionStore.all().filter((d) => d.title === 'Monetが照合できなかった返却').length, 0);
 });

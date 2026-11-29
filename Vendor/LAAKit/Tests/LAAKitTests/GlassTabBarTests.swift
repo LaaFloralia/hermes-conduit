@@ -43,7 +43,7 @@ struct GlassTabBarTests {
         let plain = LAAAppIdentity.main(name: "Hortensia")
         #expect(plain.profile == nil)
         #expect(plain.name == "Hortensia")
-        let legacy = LAAAppIdentity.main(name: "Primula", icon: Image(systemName: "app"))
+        let legacy = LAAAppIdentity.main(name: "Triteleia", icon: Image(systemName: "app"))
         #expect(legacy.profile == nil)
         let made = LAAAppIdentity(name: "Console", version: "1", icon: Image(systemName: "app"))
         #expect(made.profile == nil)
@@ -109,7 +109,7 @@ struct GlassTabBarTests {
     @MainActor @Test func identityShowsOwnerNeverAppName() throws {
         let store = LAAOwnerProfileStore(appGroup: nil, directory: OwnerProfileStoreTests.temporaryDirectory())
         defer { try? FileManager.default.removeItem(at: store.directory) }
-        for appName in ["Primula", "Console", "Hortensia"] {
+        for appName in ["Triteleia", "Console", "Hortensia"] {
             let app = LAAAppIdentity(name: appName, version: "1.0", profile: nil)
             #expect(app.displayedOwnerName(store: store) == "LAA")
             #expect(app.displayedInitial(store: store) == "L")
@@ -118,7 +118,7 @@ struct GlassTabBarTests {
             #expect(!app.settingsAccessibilityLabel(store: store).contains(appName))
         }
         store.saveDisplayName("  saya  ")
-        let app = LAAAppIdentity.main(name: "Primula")
+        let app = LAAAppIdentity.main(name: "Triteleia")
         #expect(app.displayedOwnerName(store: store) == "saya")
         #expect(app.displayedInitial(store: store) == "S")
         // `.owner(store:)` reads the store live, not a snapshot.
@@ -195,6 +195,23 @@ struct GlassTabBarTests {
         #expect(!LAAKeyboardState.covers(endFrame: CGRect(x: 0, y: 852, width: 393, height: 300), screen: screen))
         #expect(!LAAKeyboardState.covers(endFrame: .zero, screen: screen))
         #expect(LAAKeyboardState.minimumHeight == 120)
+    }
+
+    /// Regression (owner 2026-11-28, tab icons glitching on selection): each icon keeps one pairing identity
+    /// whatever is selected, the identities differ per tab, and the Close circle pairs with the selected tab.
+    @Test func tabIconIdentityDoesNotFollowTheSelection() {
+        let tabs = ["chart", "today", "chains"]
+        for tab in tabs {
+            let ids = tabs.map { LAAGlassTabBarLayout.iconMorphID(tab: tab, selection: $0) }
+            #expect(ids.allSatisfy { $0 != nil })
+            #expect(Set(ids.compactMap { $0 }).count == 1)
+        }
+        let perTab = tabs.map { LAAGlassTabBarLayout.iconMorphID(tab: $0, selection: "chart") }
+        #expect(Set(perTab.compactMap { $0 }).count == tabs.count)
+        for selected in tabs {
+            #expect(LAAGlassTabBarLayout.iconMorphID(tab: selected, selection: selected)
+                    == LAAGlassTabBarLayout.iconMorphID(tab: selected, selection: "chart"))
+        }
     }
 
     @Test func atMostFiveTabs() {

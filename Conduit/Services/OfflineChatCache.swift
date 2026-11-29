@@ -29,6 +29,7 @@ struct OfflineCachedMessage: Codable, Equatable {
     let reasoning: String?
     let tool: ToolActivity?
     let displayKind: String?
+    var audience: String? = nil
     // What else the live transcript draws: pictures (kept on the phone),
     // reactions, a thinking step's time, notice and review cards. Rows
     // saved before these were kept have none.
@@ -51,6 +52,7 @@ struct OfflineCachedMessage: Codable, Equatable {
         reasoning = message.reasoning
         tool = message.tool
         displayKind = message.displayKind
+        audience = message.audience
         rawContent = message.rawContent
         review = message.review
         attachments = message.attachments
@@ -73,6 +75,7 @@ struct OfflineCachedMessage: Codable, Equatable {
             attachments: attachments,
             code: code,
             displayKind: displayKind,
+            audience: audience,
             reactions: reactions ?? []
         )
         message.stepDuration = stepDuration

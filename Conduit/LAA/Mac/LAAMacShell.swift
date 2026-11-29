@@ -105,8 +105,28 @@ struct LAAMacShell: View {
                     .laaSheetSize(.page)
             }
             .onChange(of: workLinkRequest.generation, initial: true) { _, _ in
-                guard let host = workLinkRequest.url?.host, let target = LAAMacSection(linkHost: host) else { return }
+                let target: LAAMacSection?
+                if workLinkRequest.driveLink != nil {
+                    target = .drive
+                } else if let host = workLinkRequest.url?.host {
+                    target = LAAMacSection(linkHost: host)
+                } else {
+                    target = nil
+                }
+                guard let target else { return }
                 storedSection = target.rawValue
+                if target == .chats,
+                   workLinkRequest.url?.host == "chat",
+                   workLinkRequest.claim("mac.shell.chat") != nil,
+                   let profile = workLinkRequest.chatProfileTarget {
+                    let dashboardID = appState.activeDashboardID
+                        ?? appState.savedDashboardRegistry.dashboards.first?.id
+                        ?? LAAEmployeeWidgetLinks.unresolvedDashboard
+                    let workspace = WidgetWorkspaceID(dashboardID: dashboardID, profile: profile)
+                    if let link = WidgetLaunchLink(action: .employeeChat, workspace: workspace, reference: nil) {
+                        _ = appState.routeWidgetLaunchURL(link.url)
+                    }
+                }
                 appState.requestSettingsDismissal()
             }
             .onChange(of: dailyRequest.id, initial: true) { _, request in

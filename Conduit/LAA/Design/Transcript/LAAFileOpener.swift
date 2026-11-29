@@ -93,44 +93,21 @@ private extension String {
     }
 }
 
-/// A Drive file named in a reply, in the app's own Drive viewer.
-struct LAADriveLinkSheet: View, Identifiable {
-    let fileID: String
-    var id: String { fileID }
-    @Environment(\.dismiss) private var dismiss
-
-    var body: some View {
-        NavigationStack {
-            LAADriveDetailView(item: LAADriveItem(id: fileID, name: "Google Drive", mimeType: "", kind: "file",
-                                                  version: nil, size: nil, modifiedAt: nil, downloadable: nil,
-                                                  exportFormats: nil, thumbnailLink: nil, owners: nil))
-                .toolbar {
-                    ToolbarItem(placement: .confirmationAction) {
-                        LAACloseButton { dismiss() }.accessibilityIdentifier("laa.file.drive.close")
-                    }
-                }
-        }
-        .laaSheetSize(.page)
-    }
-}
-
-/// Chat: a Drive link a reply names opens in the app's Drive viewer, not in
-/// Safari or the Drive app. Every other link goes where it went.
+/// Chat: a Drive link a reply names opens the Drive tab, not Safari or the
+/// Drive app. Every other link goes where it went.
 struct LAADriveLinkOpener: ViewModifier {
     @Environment(\.openURL) private var outerOpenURL
-    @State private var drive: LAADriveLinkSheet?
 
     func body(content: Content) -> some View {
         content
             .environment(\.openURL, OpenURLAction { url in
-                if let id = LAAFileLinks.driveID(url) {
-                    drive = LAADriveLinkSheet(fileID: id)
+                if LAADriveDeepLink(url: url) != nil {
+                    _ = LAAWorkLinkRequest.shared.open(url)
                 } else {
                     outerOpenURL(url)
                 }
                 return .handled
             })
-            .sheet(item: $drive) { $0 }
     }
 }
 #endif

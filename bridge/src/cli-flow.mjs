@@ -20,7 +20,8 @@ export const FLOW_USAGE = `laa-bridge flow start [--file <json>]      start a re
   laa-bridge monet ack <evt_id> --verdict-file <json|->   apply one verdict
   laa-bridge monet digest                  the short digest for Monet's turn with the owner
   laa-bridge monet replay <ses_id>         offer one session's return again
-  (start, withdraw, --claim, ack, digest and replay need the trusted Monet runner credential)`;
+  laa-bridge monet proactive [--file <json|->]   send one proactive notice through Monet guardrails
+  (start, withdraw, --claim, ack, digest, replay and proactive need the trusted Monet runner credential)`;
 
 const MAX_INPUT = 65_536;
 
@@ -132,6 +133,11 @@ export async function monetCommand(positional, flags, { stateDir = resolveStateD
         only(flags, ['json']);
         if (!SESSION_ID_PATTERN.test(target ?? '')) throw badRequest('flow_operation_invalid', FLOW_USAGE);
         return done(await post('/v1/monet/inbox/replay', { sessionId: target }));
+      }
+      case 'proactive': {
+        only(flags, ['file', 'json']);
+        if (target !== undefined) throw badRequest('flow_operation_invalid', FLOW_USAGE);
+        return done(await post('/v1/monet/proactive', await readObject(flags.file, stdin)));
       }
       default: throw badRequest('flow_operation_invalid', FLOW_USAGE);
     }

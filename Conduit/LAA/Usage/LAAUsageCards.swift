@@ -101,8 +101,8 @@ enum LAAUsageCardModel {
             let tp = item.thirdPartyWindows(at: now)
             if !tp.isEmpty {
                 let byID = Dictionary(uniqueKeysWithValues: tp.compactMap { entry in entry.id.map { ($0, entry) } })
-                for (wid, label) in [(LAAUsageItem.thirdPartyFiveHourID, "Claude & GPT 5h"),
-                                     (LAAUsageItem.thirdPartyWeeklyID, "Claude & GPT 7d")] {
+                for (wid, label) in [(LAAUsageItem.thirdPartyFiveHourID, "Claude (3p) 5h"),
+                                     (LAAUsageItem.thirdPartyWeeklyID, "Claude (3p) 7d")] {
                     if let entry = byID[wid], let remaining = entry.remainingPercent {
                         let resetDate = LAAUsageItem.date(entry.resetsAt)
                         if resetDate.map({ now < $0 }) ?? true {

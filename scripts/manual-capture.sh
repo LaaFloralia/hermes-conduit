@@ -39,7 +39,7 @@ with TemporaryDirectory(prefix='.capture.', dir=out) as temp:
         set -e
         export GIT_TERMINAL_PROMPT=0 GIT_ASKPASS=/usr/bin/false LAA_MAC_SCREENS_BUILD_DRIVER=/usr/bin/env
         "$LAA_MB_SRC/scripts/laa/mac-screens.sh" --out "$LAA_MB_OUT/raw" --build-only --build-log "$LAA_MB_OUT/build.log"
-        ditto "$LAA_MB_SRC/.deriveddata-macdev/Build/Products/Debug-maccatalyst/Conduit.app" "$LAA_MB_OUT/Conduit.app"
+        ditto "$LAA_MB_SRC/.deriveddata-macdev/Build/Products/Debug-maccatalyst/Hortensia.app" "$LAA_MB_OUT/Hortensia.app"
     '''
     artifact = stage / 'artifact'
     result = subprocess.run(['laa-macbook-build', 'dispatch', '--src', root, '--name', 'manual-capture-hortensia',
@@ -50,13 +50,13 @@ with TemporaryDirectory(prefix='.capture.', dir=out) as temp:
         sys.stdout.write((artifact / 'build.log').read_text(errors='replace'))
         sys.stdout.flush()
     result.check_returncode()
-    app = artifact / 'Conduit.app'
+    app = artifact / 'Hortensia.app'
     signature = subprocess.check_output(['/usr/bin/codesign', '-dv', app], stderr=subprocess.STDOUT, text=True)
     bundle_id = subprocess.check_output(['/usr/libexec/PlistBuddy', '-c', 'Print :CFBundleIdentifier',
                                          app / 'Contents/Info.plist'], text=True).strip()
     if 'Signature=adhoc' not in signature or bundle_id != 'com.laa-inc.laa.macdev':
         sys.exit('Expected the isolated ad-hoc macdev app')
-    target = root / '.deriveddata-macdev/Build/Products/Debug-maccatalyst/Conduit.app'
+    target = root / '.deriveddata-macdev/Build/Products/Debug-maccatalyst/Hortensia.app'
     subprocess.run(['/usr/bin/ditto', app, target], check=True)
     subprocess.run(['/usr/bin/codesign', '--verify', target], check=True)
     files = []
@@ -67,9 +67,10 @@ with TemporaryDirectory(prefix='.capture.', dir=out) as temp:
         chat = ' -LAA_MAC_CHAT_FIXTURE -LAA_V2_CHAT_FIXTURE rich -LAA_CAPTURE_SURFACE chat'
         for screen in ids:
             section = 'chats' if screen == 'chats-narrow' else screen
-            size = '900x600' if screen == 'chats-narrow' else '1280x820'
-            extra = chat if section == 'chats' else ' -laa-brain-fixture normal' if section == 'brain' else ''
-            subprocess.run(['/usr/bin/lockf', '-k', sys.argv[4], mac, '--skip-build', '--out', stage,
+            size = '902x602' if screen == 'chats-narrow' else '1280x820'
+            extra = ' -LAA_UI_TEST_CHATS' if screen == 'chats-narrow' else chat if section == 'chats' else ' -laa-brain-fixture normal' if section == 'brain' else ''
+            render_flags = ['--self-render'] if screen == 'chats-narrow' else []
+            subprocess.run(['/usr/bin/lockf', '-k', sys.argv[4], mac, '--skip-build', *render_flags, '--out', stage,
                             '--owner', screen, '--sections', section, '--sizes', size, '--schemes', 'light,dark',
                             '--settle', '1.5', '--lab-fixture-mode', 'normal', '--app-args', common + extra,
                             '--app-env', f'CONDUIT_UITEST=1 LAA_BRIDGE_DEFAULT_ADDRESS=http://127.0.0.1:{port}'],

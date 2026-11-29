@@ -170,7 +170,15 @@ public struct LAAModelEffortPicker: View {
     }
 
     private func label(_ value: String?) -> String {
+        Self.displayValue(value)
+    }
+
+    static func displayValue(_ value: String?) -> String {
         value ?? "不明"
+    }
+
+    static func showsStaleMark(isModel: Bool, current: Bool) -> Bool {
+        isModel && !current
     }
 
     private var unavailable: some View {
@@ -213,9 +221,15 @@ private struct LAAPickerCapsule: View {
                     .foregroundStyle(palette.second)
                     .accessibilityHidden(true)
             }
-            Text(verbatim: label ?? "不明")
+            if LAAModelEffortPicker.showsStaleMark(isModel: isModel, current: current) {
+                Image(systemName: "circle")
+                    .font(.system(size: LAASpace.s8 - LAASpace.s4 / 4, weight: .semibold))
+                    .foregroundStyle(palette.textMuted)
+                    .accessibilityHidden(true)
+            }
+            Text(verbatim: LAAModelEffortPicker.displayValue(label))
                 .fontWeight(isModel ? .semibold : .medium)
-                .foregroundStyle(label != nil && (isModel || current) ? palette.text : palette.textMuted)
+                .foregroundStyle(label != nil && current ? palette.text : palette.textMuted)
                 .multilineTextAlignment(.leading)
                 .lineLimit(isModel ? nil : 1)
                 .fixedSize(horizontal: !isModel, vertical: true)

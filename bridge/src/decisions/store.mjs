@@ -13,6 +13,20 @@ export function text(value, field, max, { optional = false } = {}) {
   if ((!clean && !optional) || [...clean].length > max) throw badRequest('decision_invalid', `${field} exceeds its limit or is empty`);
   return clean || null;
 }
+export function multilineText(value, field, max, { optional = false } = {}) {
+  if (value == null && optional) return null;
+  if (typeof value !== 'string') throw badRequest('decision_invalid', `${field} must be text`);
+  const clean = value
+    .replace(/\r\n?/g, '\n')
+    .replace(/[\x00-\x08\x0b\x0c\x0e-\x1f\x7f-\x9f\p{Cf}\p{Zl}\p{Zp}]/gu, '')
+    .split('\n')
+    .map((line) => line.replace(/[ \t]+$/g, ''))
+    .join('\n')
+    .replace(/\n{3,}/g, '\n\n')
+    .trim();
+  if ((!clean && !optional) || [...clean].length > max) throw badRequest('decision_invalid', `${field} exceeds its limit or is empty`);
+  return clean || null;
+}
 export const requestKey = (value) => text(value, 'requestId', 200);
 
 // Owner-only kinds (2026-11-28 owner: 「やっぱり判断ボードは基本Monetがデザイン案含めて全て回答して」,
@@ -59,7 +73,7 @@ function input(body) {
   if (!Array.isArray(body.options) || body.options.length < 2 || body.options.length > 6) throw badRequest('decision_invalid', 'choose 2..6 options');
   const options = body.options.map((o) => {
     if (!o || typeof o !== 'object' || Array.isArray(o) || (o.recommended !== undefined && typeof o.recommended !== 'boolean')) throw badRequest('decision_invalid', 'invalid option');
-    return { label: text(o.label, 'label', 80), detail: text(o.detail, 'detail', 200, { optional: true }), recommended: o.recommended === true };
+    return { label: text(o.label, 'label', 80), detail: multilineText(o.detail, 'detail', 200, { optional: true }), recommended: o.recommended === true };
   });
   if (options.filter((o) => o.recommended).length > 1) throw badRequest('decision_invalid', 'only one recommended option');
   if (body.allowOther !== undefined && typeof body.allowOther !== 'boolean') throw badRequest('decision_invalid', 'allowOther must be boolean');
@@ -70,9 +84,9 @@ function input(body) {
     if (new Date(`${date}T00:00:00Z`).toISOString().slice(0, 10) !== date) throw badRequest('decision_invalid', 'deadline has an invalid date');
   }
   return {
-    title: text(body.title, 'title', 60), summary: text(body.summary, 'summary', 600),
+    title: text(body.title, 'title', 60), summary: multilineText(body.summary, 'summary', 600),
     options: optionOrder(options).map((i) => options[i]), allowOther: body.allowOther !== false,
-    impact: text(body.impact, 'impact', 200, { optional: true }), deadline: deadline ? new Date(deadline).toISOString() : null,
+    impact: multilineText(body.impact, 'impact', 200, { optional: true }), deadline: deadline ? new Date(deadline).toISOString() : null,
     source: { paseoAgentId: text(body.source?.paseoAgentId, 'agent', 200, { optional: true }),
       sessionId: text(body.source?.sessionId, 'sessionId', 200, { optional: true }), name: text(body.source?.name, 'name', 200, { optional: true }) },
     requestId: requestKey(body.requestId),

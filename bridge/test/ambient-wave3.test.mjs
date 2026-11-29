@@ -100,7 +100,7 @@ test('C-2/C-3: live verified Monet report, two parent finishes, one child finish
   await h.request('/v1/sessions', { token });
   await sink.flush();
   assert.equal(delivered.length, priorEvents);
-  assert.equal(observed.filter((k) => k === 'session.finished').length, 2);
+  assert.equal(observed.filter((k) => k === 'session.finished').length, 0);
   assert.equal((await current()).body.data.requirementSummary.rate, 0);
   const open = await addDecision(h, 'same-project', ['--agent', 'a1', '--impact', '【必ず社長：本人認証】ログインを確かめます']);
   assert.equal(open.status, 0);
@@ -127,7 +127,7 @@ test('C-2/C-3: live verified Monet report, two parent finishes, one child finish
   assert.equal(meta(delivered[1]).lv, undefined);
   for (const kind of ['agent-notification', 'monet.proposal']) {
     const result = await notify({ kind, title: '通知', body: '作業の内部メモ', deepLink: 'laa://work', dedupeKey: kind });
-    assert.equal(result.reason, 'muted');
+    assert.equal(result.reason, 'blocked_by_policy');
   }
   assert.equal(delivered.length, 2);
   const captures = delivered.map((e) => meta(e).k);
@@ -146,7 +146,7 @@ test('C-5: agent fields reject English and handoffs; owner text remains verbatim
     assert.ok(r.data.error.message.startsWith(`${field}:`));
   }
   const notify = createOwnerNotifier({ file: join(h.stateDir, 'c5-notify.json'), deliver: async () => ({ delivered: true }) });
-  const payload = { kind: 'session.error', title: 'Owner title', body: 'Owner wording', deepLink: 'laa://work', dedupeKey: 'surface' };
+  const payload = { kind: 'task', title: 'Owner title', body: 'Owner wording', deepLink: 'laa://work', dedupeKey: 'surface' };
   await assert.rejects(notify({ ...payload, author: 'agent' }), { code: 'owner_surface_language', status: 422 });
   await assert.rejects(notify({ ...payload, author: 'agent', title: '事故の通知' }), { code: 'owner_surface_language', status: 422 });
   assert.equal((await notify({ ...payload, author: 'owner' })).delivered, true);

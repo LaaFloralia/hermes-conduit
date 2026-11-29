@@ -39,7 +39,8 @@ enum LAAMacSection: String, CaseIterable, Identifiable {
         case "work": self = .work
         case "today": self = .today
         case "brain": self = .brain
-        case "assets": self = .drive
+        case "assets", "drive": self = .drive
+        case "chat": self = .chats
         default: return nil
         }
     }

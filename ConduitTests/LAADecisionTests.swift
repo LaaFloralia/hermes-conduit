@@ -519,5 +519,12 @@ final class LAADecisionTests: XCTestCase {
         XCTAssertEqual(board.noteDrafts[item.id], long, "the answer stays to send again")
         XCTAssertNil(board.records[item.id]?.answer)
     }
+
+    func testMacReloadCommandRequiresPairedAndIdle() {
+        XCTAssertTrue(LAADecisionBoardView.macReloadEnabled(paired: true, loading: false))
+        XCTAssertFalse(LAADecisionBoardView.macReloadEnabled(paired: true, loading: true))
+        XCTAssertFalse(LAADecisionBoardView.macReloadEnabled(paired: false, loading: false))
+        XCTAssertFalse(LAADecisionBoardView.macReloadEnabled(paired: false, loading: true))
+    }
 }
 #endif

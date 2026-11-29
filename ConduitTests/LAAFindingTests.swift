@@ -145,5 +145,12 @@ final class LAAFindingTests: XCTestCase {
         XCTAssertEqual(LAAFindingCopy.actionError(httpError(404, nil)),
                        LAAFindingCopy.unsupportedDetail)
     }
+
+    func testMacReloadCommandRequiresPairedAndIdle() {
+        XCTAssertTrue(LAAFindingBoardView.macReloadEnabled(paired: true, loading: false))
+        XCTAssertFalse(LAAFindingBoardView.macReloadEnabled(paired: true, loading: true))
+        XCTAssertFalse(LAAFindingBoardView.macReloadEnabled(paired: false, loading: false))
+        XCTAssertFalse(LAAFindingBoardView.macReloadEnabled(paired: false, loading: true))
+    }
 }
 #endif

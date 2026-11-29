@@ -28,7 +28,109 @@ struct LAARoleBadge: View {
 }
 
 enum LAAChatVisibility {
+    /// Internal `display_kind` tags excluded from owner-facing Chat surfaces.
+    static let internalDisplayKinds: Set<String> = [
+        "internal",
+        "internal_notification",
+        "session_return",
+        "monet_inbox",
+        "session_dispatch",
+        "supervisor_job",
+    ]
+
+    /// Deterministic internal text filter shared by Chat transcripts, in-chat
+    /// search, Chats list previews, cached opening previews, and full-text search.
+    /// Untagged legacy owner/staff messages return `false` (remain visible).
+    static func isInternalText(_ text: String, displayKind: String? = nil, audience: String? = nil) -> Bool {
+        if let audience = audience?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased(),
+           audience == "internal" {
+            return true
+        }
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        if let kind = displayKind?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased(),
+           internalDisplayKinds.contains(kind) {
+            if !(kind == "internal_notification" && MessageNormalizer.isCronReportNote(trimmed)) {
+                return true
+            }
+        }
+        guard !trimmed.isEmpty else { return false }
+        let lower = trimmed.lowercased()
+        if lower.contains("[laa-internal]")
+            || lower.contains("[monet-inbox]")
+            || lower.contains("[session-return]")
+            || lower.contains("[session-dispatch]") {
+            return true
+        }
+        if trimmed.contains("Origin / owner: laa-bridge")
+            || trimmed.contains("Client request ID: laa-bridge-") {
+            return true
+        }
+        if trimmed.contains("You are Monet running an autonomous supervisor job turn")
+            || trimmed.contains("## Event Packet") {
+            return true
+        }
+        if trimmed.contains("\"schema\":\"laa.design.v1\"")
+            || trimmed.contains("\"schema\": \"laa.design.v1\"")
+            || trimmed.contains("\"kind\":\"session.returned\"")
+            || trimmed.contains("\"kind\": \"session.returned\"") {
+            return true
+        }
+        if trimmed.contains("RESULT:") && (
+            trimmed.contains("REQUEST:")
+                || trimmed.contains("CHANGED:")
+                || trimmed.contains("VERIFIED:")
+                || trimmed.contains("RESIDUAL:")
+                || trimmed.contains("NEEDS_OWNER:")
+        ) {
+            return true
+        }
+        return false
+    }
+
+    /// `shows` runs over the whole transcript on every Chat render, and the
+    /// text test trims, lowercases and scans each body. Its answer is kept
+    /// per row and reused only for byte-identical content and tags (a row
+    /// whose text changed, or another chat's row with the same id, is tested
+    /// again), so a render no longer rescans every message (build 2611291448
+    /// was killed by the watchdog mid-render).
+    private final class InternalAnswer {
+        let content: String
+        let rawContent: String?
+        let displayKind: String?
+        let audience: String?
+        let isInternal: Bool
+
+        init(_ message: ChatMessage, isInternal: Bool) {
+            content = message.content
+            rawContent = message.rawContent
+            displayKind = message.displayKind
+            audience = message.audience
+            self.isInternal = isInternal
+        }
+
+        func answers(_ message: ChatMessage) -> Bool {
+            content == message.content && rawContent == message.rawContent
+                && displayKind == message.displayKind && audience == message.audience
+        }
+    }
+
+    private static let internalAnswers: NSCache<NSString, InternalAnswer> = {
+        let cache = NSCache<NSString, InternalAnswer>()
+        cache.countLimit = 20_000
+        return cache
+    }()
+
+    static func isInternal(_ message: ChatMessage) -> Bool {
+        let key = message.id as NSString
+        if let known = internalAnswers.object(forKey: key), known.answers(message) { return known.isInternal }
+        let answer = isInternalText(message.content, displayKind: message.displayKind, audience: message.audience)
+            || message.rawContent.map { isInternalText($0, displayKind: message.displayKind, audience: message.audience) } == true
+        internalAnswers.setObject(InternalAnswer(message, isInternal: answer), forKey: key)
+        return answer
+    }
+
     static func shows(_ message: ChatMessage) -> Bool {
+        if isInternal(message) { return false }
         switch message.role {
         case .reasoning: return false
         case .tool:
@@ -227,7 +329,12 @@ struct LAAConversationSearchView: View {
     var body: some View {
         List {
             if appState.activeRoomSurface != nil {
-                ForEach(appState.activeRoomReplay.events.filter { GroupRoomTurns.isVisible($0) && !query.isEmpty && ($0.messageText ?? "").localizedCaseInsensitiveContains(query) }) { event in
+                ForEach(appState.activeRoomReplay.events.filter {
+                    GroupRoomTurns.isVisible($0)
+                        && !LAAChatVisibility.isInternalText($0.messageText ?? "", displayKind: nil, audience: nil)
+                        && !query.isEmpty
+                        && ($0.messageText ?? "").localizedCaseInsensitiveContains(query)
+                }) { event in
                     Text(verbatim: event.messageText ?? "").textSelection(.enabled)
                 }
             } else {

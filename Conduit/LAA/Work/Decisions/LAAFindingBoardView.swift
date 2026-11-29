@@ -33,7 +33,16 @@ struct LAAFindingBoardView: View {
                 .laaSheetSize(.page)
             }
             .sensoryFeedback(.success, trigger: delegated)
+            .laaMacSectionCommands(LAAMacSectionCommands(
+                canCreate: false,
+                canReload: Self.macReloadEnabled(paired: bridge.status == .paired, loading: board.loading),
+                reload: { Task { await board.load(bridge) } }
+            ))
             .accessibilityIdentifier("work.findings")
+    }
+
+    static func macReloadEnabled(paired: Bool, loading: Bool) -> Bool {
+        paired && !loading
     }
 
     @ViewBuilder private var content: some View {
@@ -56,13 +65,14 @@ struct LAAFindingBoardView: View {
         }
     }
 
+    private var noticeText: String? {
+        if let failure = board.failure { return failure }
+        if case .failed(let text) = board.phase { return text }
+        return nil
+    }
+
     @ViewBuilder private var notice: some View {
-        let text: String? = {
-            if let failure = board.failure { return failure }
-            if case .failed(let text) = board.phase { return text }
-            return nil
-        }()
-        if let text {
+        if let text = noticeText {
             Text(verbatim: text).laaTextStyle(.secondary).foregroundStyle(LAAColor.attention)
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .accessibilityIdentifier("work.findings.notice")
@@ -90,32 +100,47 @@ struct LAAFindingBoardView: View {
                 HStack(spacing: LAASpacing.x2) {
                     if board.loading && board.items.isEmpty { LAALoadingDots() }
                     Spacer(minLength: 0)
-                    Button { Task { await board.load(bridge) } } label: { Image(systemName: "arrow.clockwise") }
-                        .frame(width: LAASpacing.minimumTouchTarget, height: LAASpacing.minimumTouchTarget)
-                        .accessibilityLabel(Text(verbatim: "再読み込み"))
-                        .macTooltip("Reload")
-                        .disabled(board.loading)
-                        .accessibilityIdentifier("work.findings.reload")
+                    Button { Task { await board.load(bridge) } } label: {
+                        Image(systemName: "arrow.clockwise")
+                            .frame(width: LAASpacing.minimumTouchTarget, height: LAASpacing.minimumTouchTarget)
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .foregroundStyle(LAAColor.link)
+                    .accessibilityLabel(Text(verbatim: "再読み込み"))
+                    .macTooltip("Reload (⌘R)")
+                    .disabled(board.loading)
+                    .accessibilityIdentifier("work.findings.reload")
                 }
                 .padding(.horizontal, LAASpacing.x3)
                 .padding(.vertical, LAASpacing.x2)
                 Rectangle().fill(LAAColor.separator).frame(height: 1)
-                ScrollView {
-                    LazyVStack(alignment: .leading, spacing: 0) {
-                        notice.padding(LAASpacing.x3)
-                        ForEach(board.items) { item in
-                            row(item, selected: selectedID == item.id)
+                ScrollViewReader { proxy in
+                    ScrollView {
+                        LazyVStack(alignment: .leading, spacing: 0) {
+                            if noticeText != nil {
+                                notice.padding(LAASpacing.x3)
+                            }
+                            ForEach(board.items) { item in
+                                row(item, selected: selectedID == item.id).id(item.id)
+                            }
                         }
+                        .padding(.vertical, LAASpacing.x2)
                     }
-                    .padding(.vertical, LAASpacing.x2)
+                    .onChange(of: selectedID) { _, id in
+                        guard let id else { return }
+                        withAnimation(reduceMotion ? nil : .snappy(duration: 0.2)) { proxy.scrollTo(id) }
+                    }
                 }
             }
             .background(LAAColor.background)
             .focusable()
+            .focusEffectDisabled()
             .focused($listFocused)
             .onAppear { listFocused = true }
             .onKeyPress(.upArrow) { move(-1); return .handled }
             .onKeyPress(.downArrow) { move(1); return .handled }
+            .onKeyPress(.return) { if selectedID == nil { selectedID = rowIDs.first }; return .handled }
             .onKeyPress(.escape) { guard !viewerOpen else { return .ignored }; selectedID = nil; return .handled }
             .accessibilityIdentifier("work.findings.list")
         } detail: {
@@ -124,9 +149,7 @@ struct LAAFindingBoardView: View {
                     .id(item.id + ":" + (item.status?.rawValue ?? "-"))
                     .environment(\.laaDecisionViewerOpen, $viewerOpen)
             } else {
-                Text(verbatim: LAAFindingCopy.choose)
-                    .laaTextStyle(.secondary).foregroundStyle(LAAColor.secondaryText)
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                LAAMacEmptyDetail(symbol: "lightbulb", title: LAAFindingCopy.choose)
             }
         }
         .accessibilityIdentifier("work.findings.desktop")

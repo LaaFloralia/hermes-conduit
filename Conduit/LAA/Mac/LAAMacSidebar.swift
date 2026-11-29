@@ -3,26 +3,76 @@ import LAAKit
 import SwiftUI
 import UIKit
 
-/// The Mac window's sidebar: the LAA heading, one row per section, and the
+/// The Mac window's sidebar: one row per section (with the
+/// pending decision count on Work, matching the phone's tab bar), and the
 /// Mac's connection state with the app's icon beneath it (it opens the settings card).
 ///
 /// The rows are drawn rather than a `List`'s selection, so the selected row
 /// uses LAA's own colours — `LAAColor.selectionFill` behind `LAAColor.link` —
 /// instead of the system's accent fill. The arrow keys walk the rows and
 /// Return opens the focused one, because each row is a Button.
+enum LAAMacSidebarBadge {
+    /// Pending decision badge shown on the Work row, capped at `99+` like the
+    /// phone's `LAAGlassTabBar`. Non-Work rows and non-positive counts show none.
+    static func label(for section: LAAMacSection, decisionCount: Int) -> String? {
+        guard section == .work, decisionCount > 0 else { return nil }
+        return decisionCount > 99 ? "99+" : "\(decisionCount)"
+    }
+
+    /// Tooltip naming the section and its `⌘1`–`⌘7` shortcut.
+    static func tooltip(for section: LAAMacSection) -> String {
+        "\(section.title) (⌘\(section.shortcutNumber))"
+    }
+}
+
+/// The sidebar footer's Bridge connection state: status shape (`●`, `○`, `▲`)
+/// paired with semantic colour and label, matching `LAAAppSettingsCard` so
+/// status is never conveyed by colour alone.
+struct LAAMacSidebarConnection: Equatable {
+    enum Tone: Equatable { case positive, muted, caution }
+
+    let text: String
+    let mark: String
+    let tone: Tone
+
+    var colour: Color {
+        switch tone {
+        case .positive: return LAAColor.positive
+        case .muted: return LAAColor.secondaryText
+        case .caution: return LAAColor.caution
+        }
+    }
+
+    static func resolve(bridgeStatus: LAABridgeSession.Status, isConnected: Bool, isConnecting: Bool) -> Self {
+        switch bridgeStatus {
+        case .unpaired: return Self(text: LAACopy.macNotPaired, mark: "○", tone: .muted)
+        case .revoked, .unauthorized: return Self(text: LAACopy.macRePairRequired, mark: "▲", tone: .caution)
+        case .keychainError: return Self(text: LAACopy.macKeychainError, mark: "▲", tone: .caution)
+        case .paired:
+            if isConnected { return Self(text: LAACopy.macConnected, mark: "●", tone: .positive) }
+            if isConnecting { return Self(text: LAACopy.macChecking, mark: "○", tone: .muted) }
+            return Self(text: LAACopy.macOffline, mark: "▲", tone: .caution)
+        }
+    }
+}
+
 struct LAAMacSidebar: View {
     @Binding var section: LAAMacSection
     @EnvironmentObject private var appState: AppState
     @EnvironmentObject private var bridge: LAABridgeSession
     let onRequestSettings: () -> Void
 
+    @AppStorage(LAAWatchAmbientSource.decisionCountKey) private var decisionCount = 0
     @State private var hovered: LAAMacSection?
     @FocusState private var focused: LAAMacSection?
 
+    static let showsBrandHeading = false
+    static let listTopPadding: CGFloat = LAASpacing.x3
+
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            heading
             quickSearchButton
+                .padding(.top, Self.listTopPadding)
             ScrollView {
                 VStack(alignment: .leading, spacing: LAASpacing.x1) {
                     ForEach(LAAMacSection.allCases) { item in
@@ -30,7 +80,7 @@ struct LAAMacSidebar: View {
                     }
                 }
                 .padding(.horizontal, LAASpacing.x2)
-                .padding(.top, LAASpacing.x2)
+                .padding(.top, Self.listTopPadding)
             }
             .scrollBounceBehavior(.basedOnSize)
             .onKeyPress(.downArrow) { moveFocus(by: 1) }
@@ -78,17 +128,6 @@ struct LAAMacSidebar: View {
         .help("\(LAASearchCopy.title) (⌘K)")
     }
 
-    private var heading: some View {
-        Text(verbatim: LAACopy.brand)
-            .font(.custom("Georgia", size: LAACanvas.mac.title / LAAMacWindow.scale, relativeTo: .largeTitle))
-            .foregroundStyle(LAAColor.text)
-            .accessibilityAddTraits(.isHeader)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .padding(.horizontal, LAASpacing.x4)
-            .padding(.top, LAASpacing.x4)
-            .padding(.bottom, LAASpacing.x3)
-    }
-
     /// Chat wears Monet's silhouette, the same shape the iPhone bar draws (D-29
     /// item 13): the bar's own artwork, not a speech-bubble symbol. The other
     /// rows keep the app's line icons.
@@ -108,6 +147,7 @@ struct LAAMacSidebar: View {
 
     private func row(_ item: LAAMacSection) -> some View {
         let selected = section == item
+        let badge = LAAMacSidebarBadge.label(for: item, decisionCount: decisionCount)
         return Button {
             section = item
         } label: {
@@ -120,6 +160,14 @@ struct LAAMacSidebar: View {
                     .laaTextStyle(.body)
                     .foregroundStyle(selected ? LAAColor.link : LAAColor.text)
                 Spacer(minLength: 0)
+                if let badge {
+                    Text(verbatim: badge)
+                        .laaTextStyle(.section)
+                        .monospacedDigit()
+                        .foregroundStyle(LAAColor.link)
+                        .fixedSize()
+                        .accessibilityHidden(true)
+                }
             }
             .padding(.horizontal, LAASpacing.x2)
             .frame(maxWidth: .infinity, minHeight: LAASpacing.minimumTouchTarget, alignment: .leading)
@@ -136,9 +184,10 @@ struct LAAMacSidebar: View {
             if inside { hovered = item } else if hovered == item { hovered = nil }
         }
         .accessibilityLabel(Text(verbatim: item.title))
+        .accessibilityValue(badge != nil ? Text(verbatim: "\(decisionCount)") : Text(""))
         .accessibilityAddTraits(selected ? [.isButton, .isSelected] : .isButton)
         .accessibilityIdentifier("laa.mac.section.\(item.rawValue)")
-        .help(item.title)
+        .help(LAAMacSidebarBadge.tooltip(for: item))
     }
 
     private func moveFocus(by delta: Int) -> KeyPress.Result {
@@ -156,10 +205,10 @@ struct LAAMacSidebar: View {
     private var footer: some View {
         VStack(alignment: .leading, spacing: LAASpacing.x2) {
             Rectangle().fill(LAAColor.separator).frame(height: 1)
-            HStack(spacing: LAASpacing.x2) {
-                Circle()
-                    .fill(connection.colour)
-                    .frame(width: 8, height: 8)
+            HStack(alignment: .firstTextBaseline, spacing: LAASpacing.x2) {
+                Text(verbatim: connection.mark)
+                    .laaTextStyle(.secondary)
+                    .foregroundStyle(connection.colour)
                     .accessibilityHidden(true)
                 Text(verbatim: connection.text)
                     .laaTextStyle(.secondary)
@@ -184,18 +233,12 @@ struct LAAMacSidebar: View {
         .padding(.top, LAASpacing.x2)
     }
 
-    /// What the Mac shows about its Bridge: the same states the phone's
-    /// connection line names, and no claim beyond what was read.
-    private var connection: (text: String, colour: Color) {
-        switch bridge.status {
-        case .unpaired: return (LAACopy.macNotPaired, LAAColor.secondaryText)
-        case .revoked, .unauthorized: return (LAACopy.macRePairRequired, LAAColor.attention)
-        case .keychainError: return (LAACopy.macKeychainError, LAAColor.attention)
-        case .paired:
-            if appState.isConnected { return (LAACopy.macConnected, LAAColor.link) }
-            return (appState.isConnecting ? LAACopy.macChecking : LAACopy.macOffline,
-                    appState.isConnecting ? LAAColor.secondaryText : LAAColor.attention)
-        }
+    /// What the Mac shows about its Bridge: the same states and shapes the
+    /// settings card names, and no claim beyond what was read.
+    private var connection: LAAMacSidebarConnection {
+        LAAMacSidebarConnection.resolve(bridgeStatus: bridge.status,
+                                        isConnected: appState.isConnected,
+                                        isConnecting: appState.isConnecting)
     }
 }
 #endif

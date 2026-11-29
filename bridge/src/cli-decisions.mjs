@@ -20,6 +20,10 @@ export const DECISIONS_USAGE = `laa-bridge decide — 判断ボード
              --impact starts with 【必ず社長：本人の操作】 or 【必ず社長：本人認証】 (the owner
              answers: own physical operation, own authentication) or 【任せられる】
              (Monet answers everything else, design and name choices included).
+             --summary, option <detail>, and --impact preserve line breaks (\\n; 3+ newlines collapse to \\n\\n).
+             For owner-required items, NEVER include PC CLI commands (node /Users/..., bash/sh/launchctl/npm/git/curl,
+             端末で実行, op://) or unverified Chrome login prompts without a physical blocker
+             (物理2FA/SMS/生体認証/パスキー必須/個人保管庫/1Password非対応).
              Asking again with the same --title from the same conversation replaces the open item.
   decide status <id|ref> [--json]
   decide images <id|ref> --out <absolute dir> [--json]   (writes the item's images, read-only on the board)

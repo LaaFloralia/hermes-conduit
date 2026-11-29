@@ -10,10 +10,16 @@ struct LAAWorkSectionSelector: View {
     let decisions: Int
     @Environment(\.dynamicTypeSize) private var typeSize
     @Environment(\.laaDesktop) private var desktop
+    @State private var hovered: Section?
 
     static let sections: [Section] = Section.allCases
     private var hit: CGFloat { desktop ? LAAControl.Mac.hitArea : LAAControl.IPhone.hitArea }
     private var control: LAAControlSize { desktop ? LAAControl.Mac.secondary : LAAControl.IPhone.compact }
+
+    static func showsDivider(before index: Int, in sections: [Section], selection: Section) -> Bool {
+        guard index > 0, sections.indices.contains(index) else { return false }
+        return selection != sections[index] && selection != sections[index - 1]
+    }
 
     var body: some View {
         Group {
@@ -43,21 +49,38 @@ struct LAAWorkSectionSelector: View {
     }
 
     private func row(_ sections: ArraySlice<Section>, equal: Bool) -> some View {
-        HStack(spacing: 0) {
-            ForEach(sections) { section in
+        let items = Array(sections)
+        return HStack(spacing: 0) {
+            ForEach(Array(items.enumerated()), id: \.element) { index, section in
                 let selected = selection == section
+                if index > 0 {
+                    Rectangle()
+                        .fill(LAAColor.separator)
+                        .frame(width: LAAStroke.rule, height: desktop ? 14 : 11)
+                        .opacity(Self.showsDivider(before: index, in: items, selection: selection) ? 1 : 0)
+                        .accessibilityHidden(true)
+                }
                 Button { selection = section } label: {
                     Text(verbatim: section.title)
                         .laaFont(control.label, weight: selected ? .semibold : .medium)
                         .foregroundStyle(selected ? LAAColor.link : LAAColor.text)
                         .lineLimit(1)
                         .fixedSize(horizontal: true, vertical: true)
-                        .padding(.horizontal, LAASpace.s8)
+                        .padding(.horizontal, desktop ? LAASpace.s12 : LAASpace.s8)
                         .frame(maxWidth: equal ? .infinity : nil, minHeight: hit)
                         .background {
                             if selected {
                                 RoundedRectangle(cornerRadius: control.radius)
-                                    .fill(LAAColor.selectionFill).frame(height: typeSize.isAccessibilitySize ? nil : control.height)
+                                    .fill(LAAColor.selectionFill)
+                                    .overlay(
+                                        RoundedRectangle(cornerRadius: control.radius)
+                                            .strokeBorder(LAAColor.link.opacity(0.18), lineWidth: 0.5)
+                                    )
+                                    .frame(height: typeSize.isAccessibilitySize ? nil : control.height)
+                            } else if desktop && hovered == section {
+                                RoundedRectangle(cornerRadius: control.radius)
+                                    .fill(LAAColor.subtleSurface)
+                                    .frame(height: typeSize.isAccessibilitySize ? nil : control.height)
                             }
                         }
                         .overlay(alignment: .bottom) {
@@ -66,12 +89,16 @@ struct LAAWorkSectionSelector: View {
                         .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
+                .onHover { inside in
+                    if inside { hovered = section } else if hovered == section { hovered = nil }
+                }
                 .id(section)
                 .accessibilityLabel(Text(verbatim: label(section)))
                 .accessibilityAddTraits(selected ? .isSelected : [])
                 .accessibilityIdentifier("work.section.\(section.rawValue)")
             }
         }
+        .padding(.horizontal, desktop ? LAASpace.s4 : 0)
         .background {
             RoundedRectangle(cornerRadius: control.radius)
                 .fill(.clear)

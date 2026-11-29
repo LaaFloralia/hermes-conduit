@@ -53,7 +53,7 @@ EXAMPLE_KEYS = {
 def is_identifier(value):
     # Match specific forms, not arbitrary punctuation: "Conduit." and
     # "Conduit/LAA" can be display text; conduit:// is an internal link.
-    return bool(re.fullmatch(r"(?:https?://|conduit://)[A-Za-z0-9._~:/?#\[\]@!$&'()*+,;=%+-]+", value, re.I)
+    return bool(re.fullmatch(r"(?:https?://|conduit://|hortensia://|laa://)[A-Za-z0-9._~:/?#\[\]@!$&'()*+,;=%+-]+", value, re.I)
                 or re.fullmatch(r"[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}", value)
                 or re.fullmatch(r"group\.[A-Za-z0-9.-]+", value)
                 or re.fullmatch(r"(?:Conduit|Hermes)[A-Z][a-z0-9]+[A-Z][A-Za-z0-9]*", value))

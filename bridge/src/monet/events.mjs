@@ -4,6 +4,8 @@
 // finding builders read the stores themselves, which also catches records the
 // CLI wrote without going through the HTTP server.
 
+import { classifyAudience } from '../notify/audience.mjs';
+
 // Where a session came from, as Monet needs to know it:
 //   laa-bridge     — started through the Bridge (the Work tab, task dispatch, the requirement flow)
 //   hermes-conduit — handed off by Monet or a staff Chat through the personal-agent wrapper
@@ -28,7 +30,7 @@ export function sessionEvent({ previous = null, current, child = false, labels =
     : phase === 'awaiting_review' && (reconciled || previous === 'running' || current.attentionReason === 'finished') ? 'session.returned' : null;
   if (!kind || (kind === 'session.returned' && hasOpenDecision)) return null;
   return {
-    kind, key: `${current.id}:${kind}:${stampOf(current)}`, sessionId: current.id, projectId: current.projectId ?? null,
+    kind, audience: classifyAudience({ kind }).audience, key: `${current.id}:${kind}:${stampOf(current)}`, sessionId: current.id, projectId: current.projectId ?? null,
     origin: sessionOrigin(current, labels),
     packet: { title: String(current.name ?? '').slice(0, 120), phase, profile: current.profile ?? null },
   };
@@ -47,13 +49,13 @@ export function decisionEvents(records, { since, link = () => null, offerOpen = 
     const { fields = {}, answered = null, skipOpen = false } = link(r) ?? {};
     const base = { decisionId: r.id, sessionId: r.source?.sessionId ?? null, origin: r.source?.paseoAgentId ? 'work' : 'monet', ...fields };
     if (r.status === 'answered' && r.answer && r.delivery && Date.parse(r.answer.answeredAt) >= from) {
-      events.push({ ...base, kind: 'decision.answered', key: `${r.id}:answer:${r.delivery.attempts}`,
+      events.push({ ...base, kind: 'decision.answered', audience: classifyAudience({ kind: 'decision.answered', category: r.category, impact: r.impact }).audience, key: `${r.id}:answer:${r.delivery.attempts}`,
         handler: answered ?? (r.delivery.state === 'stored' ? 'monet' : 'digest'),
         packet: { title: r.title, label: r.answer.label, note: r.answer.note ?? null, answeredBy: r.answer.answeredBy ?? 'owner',
           overturned: r.overturned === true, delivery: r.delivery.state, optionIndex: r.answer.optionIndex } });
     } else if (offerOpen && !skipOpen && r.status === 'open' && r.category === 'delegable' && Date.parse(r.createdAt) >= from) {
       // Monet answers these with the recommended option; the owner can overturn (AGENTS, 2026-11-28).
-      events.push({ ...base, kind: 'decision.opened', key: `${r.id}:open`, handler: 'monet',
+      events.push({ ...base, kind: 'decision.opened', audience: classifyAudience({ kind: 'decision.opened', category: r.category, impact: r.impact }).audience, key: `${r.id}:open`, handler: 'monet',
         packet: { title: r.title, summary: r.summary, options: r.options.map((o) => o.label), recommended: r.options.findIndex((o) => o.recommended), deadline: r.deadline } });
     }
   }
@@ -64,7 +66,7 @@ export function decisionEvents(records, { since, link = () => null, offerOpen = 
 export function findingEvents(rows, { since } = {}) {
   const from = Date.parse(since ?? 0) || 0;
   return rows.filter((row) => row.status === 'delegated' && !row.pickup && Date.parse(row.delegatedAt) >= from).map((row) => ({
-    kind: 'finding.delegated', key: `${row.id}:delegated`, findingId: row.id, sessionId: row.source?.sessionId ?? null, origin: 'owner', handler: 'monet',
+    kind: 'finding.delegated', audience: classifyAudience({ kind: 'finding.delegated' }).audience, key: `${row.id}:delegated`, findingId: row.id, sessionId: row.source?.sessionId ?? null, origin: 'owner', handler: 'monet',
     packet: { title: row.title, found: row.found ?? null, plan: row.plan ?? null, effort: row.effort ?? null },
   }));
 }

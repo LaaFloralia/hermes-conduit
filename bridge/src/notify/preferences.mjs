@@ -2,11 +2,23 @@ import { join } from 'node:path';
 import { createJsonFile } from '../routes/state-file.mjs';
 import { resolveStateDir } from '../config.mjs';
 import { badRequest } from '../errors.mjs';
-// `finished` defaults to off (C-2.1): Monet's `report` is the one completion lane.
+// `finished` and `error` default to off: Monet's `report` / `proactive` and
+// owner-only `decision` / `staff` lanes carry owner pushes.
 // Only kinds the owner explicitly chose are stored; an absent kind follows this table.
-// Old writers materialized quiet even on unrelated updates. Only positive
+// Old writers materialized defaults even on unrelated updates. Only positive
 // provenance (or a value other than the old default) preserves that setting.
-export const DEFAULT_KINDS = Object.freeze({ decision: 'alert', question: 'alert', approval: 'alert', error: 'alert', finished: 'off', report: 'alert', task: 'alert', calendar: 'alert' });
+export const DEFAULT_KINDS = Object.freeze({
+  decision: 'alert',
+  question: 'alert',
+  approval: 'alert',
+  error: 'off',
+  finished: 'off',
+  report: 'alert',
+  proactive: 'alert',
+  staff: 'alert',
+  task: 'alert',
+  calendar: 'alert',
+});
 const SCHEMA = 1;
 const validKinds = (kinds) => kinds && typeof kinds === 'object' && !Array.isArray(kinds)
   && Object.entries(kinds).every(([k, v]) => Object.hasOwn(DEFAULT_KINDS, k) && ['alert', 'quiet', 'off'].includes(v)
@@ -28,6 +40,7 @@ export function createNotificationPreferences({ file = join(resolveStateDir(), '
     if (!validKinds(s.kinds)) throw new Error('invalid notification preferences');
     if (!s.finishedDefaultMigratedAt) {
       if (s.kinds.finished === 'quiet' && s.finishedUpdatedBy !== 'owner' && s.updatedBy !== 'owner') delete s.kinds.finished;
+      if (s.kinds.error === 'alert' && s.updatedBy !== 'owner') delete s.kinds.error;
       s.finishedDefaultMigratedAt = new Date(now()).toISOString();
     }
     return s;
@@ -35,7 +48,7 @@ export function createNotificationPreferences({ file = join(resolveStateDir(), '
   return {
     get() {
       const current = state.read();
-      if (current.finishedDefaultMigratedAt || current.kinds?.finished !== 'quiet') return view(migrate(current));
+      if (current.finishedDefaultMigratedAt || (current.kinds?.finished !== 'quiet' && current.kinds?.error !== 'alert')) return view(migrate(current));
       return state.mutate((s) => view(migrate(s)));
     },
     update(body) {
@@ -54,6 +67,19 @@ export function createNotificationPreferences({ file = join(resolveStateDir(), '
 }
 export function notificationLevel(kind, preferences) {
   if (['agent-notification', 'monet.proposal'].includes(kind)) return 'off';
-  const key = { 'decision.new': 'decision', 'decision.failed': 'decision', 'session.question': 'question', 'session.approval': 'approval', 'session.error': 'error', 'session.finished': 'finished', 'monet.report': 'report', task: 'task', calendar: 'calendar' }[kind];
+  const key = {
+    'decision.new': 'decision',
+    'decision.failed': 'decision',
+    'session.question': 'question',
+    'session.approval': 'approval',
+    'session.error': 'error',
+    'session.finished': 'finished',
+    'monet.report': 'report',
+    'monet.proactive': 'proactive',
+    'staff.chat': 'staff',
+    'staff.message': 'staff',
+    task: 'task',
+    calendar: 'calendar',
+  }[kind];
   return key ? preferences.get().kinds[key] : 'alert';
 }

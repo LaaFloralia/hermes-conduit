@@ -204,6 +204,14 @@ public enum LAAGlassTabBarLayout {
         return x
     }
 
+    /// The matched-geometry identity of `tab`'s icon while `selection` is selected (the Close circle uses the
+    /// selected tab's). It must not depend on the selection: an identity that switched on with the selection
+    /// re-created both icons and flew a ghost of each between the two slots on every tab change. `nil` = the
+    /// icon is not paired.
+    static func iconMorphID<ID: Hashable>(tab: ID, selection: ID) -> AnyHashable? {
+        AnyHashable(MorphIcon(id: tab))
+    }
+
     /// The count starts this far inside the icon's trailing edge and grows outwards, so two and three digits
     /// never cover the glyph ("99+" ends about 21 pt past the icon; the next glyph is at least 29 pt away).
     public static let badgeLeadingInset: Double = 2
@@ -499,7 +507,8 @@ public struct LAAGlassTabBar<ID: Hashable, Card: View>: View {
         // of each between the two slots on every tab change.
         return tabIcon(tab, selected: lit)
             .animation(.easeOut(duration: LAAMotionToken.quick), value: lit)
-            .modifier(Matched(id: MorphIcon(id: tab.id), space: space, enabled: !reduceMotion))
+            .modifier(Matched(id: LAAGlassTabBarLayout.iconMorphID(tab: tab.id, selection: selection), space: space,
+                               enabled: !reduceMotion))
             .overlay(alignment: .topTrailing) { badge(tab.badge) }
             .frame(width: widths.item, height: LAATabBarToken.height - 2 * LAATabBarToken.inset)
             .contentShape(Rectangle())
@@ -624,7 +633,8 @@ public struct LAAGlassTabBar<ID: Hashable, Card: View>: View {
         roundButton(id: "tabs", visual: LAATabBarToken.height, action: { isExpanded = false }) {
             if let current {
                 tabIcon(current, selected: true)
-                    .modifier(Matched(id: MorphIcon(id: current.id), space: space, enabled: !reduceMotion))
+                    .modifier(Matched(id: LAAGlassTabBarLayout.iconMorphID(tab: current.id, selection: current.id),
+                                       space: space, enabled: !reduceMotion))
             }
         }
         .accessibilityLabel(Text("Close"))
@@ -687,8 +697,8 @@ public struct LAAGlassTabBar<ID: Hashable, Card: View>: View {
 /// The card's rows scroll only when they do not fit (large Dynamic Type, landscape).
 /// The rows' natural height is measured once per change and decides plain vs scrolling. No `ViewThatFits`:
 /// inside the morphing glass (GlassEffectLayout sizing every frame of the transition) it measured both
-/// candidates, the ScrollView included, on every pass and kept the main thread busy for seconds (Primula
-/// 2026-11-26, iOS 27 simulator sample: GlassEntryLayout.sizeThatFits → SizeFittingLayoutComputer).
+/// candidates, the ScrollView included, on every pass and kept the main thread busy for seconds (2026-11-26,
+/// iOS 27 simulator sample: GlassEntryLayout.sizeThatFits → SizeFittingLayoutComputer).
 struct LAACardScroll<Content: View>: View {
     let maxHeight: Double
     @ViewBuilder let content: Content

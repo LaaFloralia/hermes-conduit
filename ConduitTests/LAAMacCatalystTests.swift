@@ -38,6 +38,7 @@ final class LAAMacCatalystTests: XCTestCase {
         XCTAssertEqual(LAAMacSection(linkHost: "today"), .today)
         XCTAssertEqual(LAAMacSection(linkHost: "brain"), .brain)
         XCTAssertEqual(LAAMacSection(linkHost: "assets"), .drive)
+        XCTAssertEqual(LAAMacSection(linkHost: "drive"), .drive)
         XCTAssertNil(LAAMacSection(linkHost: "settings"))
     }
 
@@ -192,6 +193,49 @@ final class LAAMacCatalystTests: XCTestCase {
         XCTAssertEqual(buckets[day1]?.map(\.id), ["e1", "e2"])
         XCTAssertEqual(buckets[day2]?.map(\.id), ["e2"])
         XCTAssertNil(buckets[day3])
+    }
+
+    func testSidebarWorkBadgeMatchesTabBarRules() {
+        XCTAssertNil(LAAMacSidebarBadge.label(for: .work, decisionCount: 0))
+        XCTAssertNil(LAAMacSidebarBadge.label(for: .work, decisionCount: -2))
+        XCTAssertEqual(LAAMacSidebarBadge.label(for: .work, decisionCount: 1), "1")
+        XCTAssertEqual(LAAMacSidebarBadge.label(for: .work, decisionCount: 99), "99")
+        XCTAssertEqual(LAAMacSidebarBadge.label(for: .work, decisionCount: 100), "99+")
+        for section in LAAMacSection.allCases where section != .work {
+            XCTAssertNil(LAAMacSidebarBadge.label(for: section, decisionCount: 7),
+                         "only Work should carry the decision badge")
+        }
+        XCTAssertEqual(LAAMacSidebarBadge.tooltip(for: .chats), "Chat (⌘1)")
+        XCTAssertEqual(LAAMacSidebarBadge.tooltip(for: .work), "Work (⌘2)")
+        XCTAssertEqual(LAAMacSidebarBadge.tooltip(for: .usage), "Usage (⌘7)")
+    }
+
+    func testSidebarConnectionUsesShapesAndSemanticTones() {
+        let connected = LAAMacSidebarConnection.resolve(bridgeStatus: .paired, isConnected: true, isConnecting: false)
+        XCTAssertEqual(connected, LAAMacSidebarConnection(text: LAACopy.macConnected, mark: "●", tone: .positive))
+
+        let checking = LAAMacSidebarConnection.resolve(bridgeStatus: .paired, isConnected: false, isConnecting: true)
+        XCTAssertEqual(checking, LAAMacSidebarConnection(text: LAACopy.macChecking, mark: "○", tone: .muted))
+
+        let offline = LAAMacSidebarConnection.resolve(bridgeStatus: .paired, isConnected: false, isConnecting: false)
+        XCTAssertEqual(offline, LAAMacSidebarConnection(text: LAACopy.macOffline, mark: "▲", tone: .caution))
+
+        let unpaired = LAAMacSidebarConnection.resolve(bridgeStatus: .unpaired, isConnected: false, isConnecting: false)
+        XCTAssertEqual(unpaired, LAAMacSidebarConnection(text: LAACopy.macNotPaired, mark: "○", tone: .muted))
+
+        let revoked = LAAMacSidebarConnection.resolve(bridgeStatus: .revoked, isConnected: true, isConnecting: false)
+        XCTAssertEqual(revoked, LAAMacSidebarConnection(text: LAACopy.macRePairRequired, mark: "▲", tone: .caution))
+
+        let unauthorized = LAAMacSidebarConnection.resolve(bridgeStatus: .unauthorized, isConnected: false, isConnecting: false)
+        XCTAssertEqual(unauthorized, LAAMacSidebarConnection(text: LAACopy.macRePairRequired, mark: "▲", tone: .caution))
+
+        let keychain = LAAMacSidebarConnection.resolve(bridgeStatus: .keychainError, isConnected: false, isConnecting: false)
+        XCTAssertEqual(keychain, LAAMacSidebarConnection(text: LAACopy.macKeychainError, mark: "▲", tone: .caution))
+    }
+
+    func testSidebarOmitsRedundantBrandHeadingAndUsesCleanTopPadding() {
+        XCTAssertFalse(LAAMacSidebar.showsBrandHeading)
+        XCTAssertEqual(LAAMacSidebar.listTopPadding, LAASpacing.x3)
     }
 }
 #endif

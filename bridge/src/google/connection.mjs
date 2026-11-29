@@ -143,6 +143,42 @@ export function createGoogleConnection({
     return pendingRefresh;
   }
 
+  // A token narrowed to one scope, for a client that talks to Google itself
+  // (Drive playback). Google issues it from the same refresh token only when
+  // that scope was granted; anything wider than the one scope is refused.
+  const scopedTokens = new Map();
+  const pendingScoped = new Map();
+  async function refreshScoped(scope) {
+    const { clientId, clientSecret, refreshToken } = await credential();
+    const auth = await request(AbortSignal.timeout(REQUEST_TIMEOUT_MS), 'https://oauth2.googleapis.com/token', {
+      method: 'POST', headers: { 'content-type': 'application/x-www-form-urlencoded' },
+      body: new URLSearchParams({ client_id: clientId, client_secret: clientSecret,
+        refresh_token: refreshToken, grant_type: 'refresh_token', scope }),
+    }, 'drive');
+    if (!auth.ok) {
+      throw failure(auth.status >= 500 || auth.status === 429 ? 'drive_unavailable' : 'drive_auth_required',
+        'Google Drive authorization could not be refreshed', auth.status >= 500 || auth.status === 429);
+    }
+    const token = await json(auth, 'drive');
+    const granted = typeof token?.scope === 'string' ? token.scope.trim().split(/\s+/) : [];
+    if (typeof token?.access_token !== 'string' || !token.access_token || granted.length !== 1 || granted[0] !== scope) {
+      throw failure('drive_scope_unavailable', 'Google Drive did not issue a token limited to the requested scope');
+    }
+    const expiresIn = Number(token.expires_in);
+    const lifetimeMs = Number.isFinite(expiresIn) && expiresIn > 0 ? expiresIn * 1000 : 300_000;
+    const value = { value: token.access_token, expiresAt: now() + Math.max(0, lifetimeMs - TOKEN_SKEW_MS) };
+    scopedTokens.set(scope, value);
+    return value;
+  }
+  function scopedAccessToken(scope, { minValidityMs = 10 * 60_000 } = {}) {
+    const cached = scopedTokens.get(scope);
+    if (cached && now() + minValidityMs < cached.expiresAt) return Promise.resolve(cached);
+    if (!pendingScoped.has(scope)) {
+      pendingScoped.set(scope, refreshScoped(scope).finally(() => pendingScoped.delete(scope)));
+    }
+    return pendingScoped.get(scope);
+  }
+
   async function accessToken(area = 'calendar') {
     try { return await sharedAccessToken(); }
     catch (error) {
@@ -164,6 +200,7 @@ export function createGoogleConnection({
   }
   return {
     accessToken,
+    scopedAccessToken,
     async request(url, options = {}, area = 'calendar') {
       let target = targetURL(url);
       const token = await accessToken(area);

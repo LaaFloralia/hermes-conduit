@@ -633,6 +633,9 @@ struct ConduitApp: App {
                 if appState.routeWidgetLaunchURL(url) { return .handled }
                 // A sign-in code Hermes sent in a chat asks before it signs in.
                 if appState.routeConnectLink(url) { return .handled }
+                #if LAA_BUILD
+                if LAADriveDeepLink(url: url) != nil, LAAWorkLinkRequest.shared.open(url) { return .handled }
+                #endif
                 guard let link = ConduitAppLink(url: url) else {
                     // The scheme is registered, so the system would hand a
                     // conduit link Conduit can't read straight back to it.

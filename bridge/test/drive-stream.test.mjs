@@ -1,0 +1,168 @@
+// Direct Drive playback: the grant route and the scope-limited Google token.
+import assert from 'node:assert/strict';
+import { after, before, describe, it } from 'node:test';
+import { startBridge } from './helpers.mjs';
+import { createGoogleConnection } from '../src/google/connection.mjs';
+
+const READONLY = 'https://www.googleapis.com/auth/drive.readonly';
+
+function item(id, mimeType, extra = {}) {
+  return { id, name: `${id}.bin`, mimeType, kind: 'file', size: 4096, parents: [], downloadable: true, version: '42', ...extra };
+}
+
+function fakeDrive({ grantURL = null, withGrant = true } = {}) {
+  const items = [
+    item('file_video_1', 'video/mp4'),
+    item('file_audio_1', 'audio/mpeg'),
+    item('file_pdf_1', 'application/pdf'),
+    item('file_locked_1', 'video/mp4', { downloadable: false }),
+    item('file_nosize_1', 'video/mp4', { size: null }),
+  ];
+  const drive = {
+    async list() { return { items, nextPageToken: null }; },
+    async get(id) {
+      const found = items.find(candidate => candidate.id === id);
+      return found ? { item: found } : null;
+    },
+    async open() { return null; },
+  };
+  if (withGrant) {
+    drive.streamGrant = async (id) => {
+      const found = items.find(candidate => candidate.id === id);
+      return { item: found ?? null, url: grantURL ?? `https://www.googleapis.com/drive/v3/files/${id}?alt=media&supportsAllDrives=true`,
+        token: 'ya29.readonly-test', expiresAt: Date.now() + 59 * 60_000 };
+    };
+  }
+  return drive;
+}
+
+async function pairDevice(bridge) {
+  const { code } = await bridge.pair({});
+  const response = await bridge.enroll(code);
+  assert.equal(response.status, 201);
+  return response.body.data.token;
+}
+
+describe('drive direct playback grant', () => {
+  let bridge;
+  let token;
+  before(async () => {
+    bridge = await startBridge({ drive: fakeDrive() });
+    token = await pairDevice(bridge);
+  });
+  after(async () => bridge.close());
+
+  it('returns the Google media URL and a short-lived token, never cached', async () => {
+    const response = await fetch(`${bridge.base}/v1/drive/files/file_video_1/stream`, { headers: { authorization: `Bearer ${token}` } });
+    assert.equal(response.status, 200);
+    assert.equal(response.headers.get('cache-control'), 'no-store');
+    const { data } = await response.json();
+    assert.equal(data.url, 'https://www.googleapis.com/drive/v3/files/file_video_1?alt=media&supportsAllDrives=true');
+    assert.equal(data.token, 'ya29.readonly-test');
+    assert.ok(data.expiresIn > 3000 && data.expiresIn <= 3600);
+    assert.equal(data.size, 4096);
+    assert.equal(data.mimeType, 'video/mp4');
+    assert.equal(data.version, '42');
+  });
+
+  it('grants audio too', async () => {
+    const response = await fetch(`${bridge.base}/v1/drive/files/file_audio_1/stream`, { headers: { authorization: `Bearer ${token}` } });
+    assert.equal(response.status, 200);
+  });
+
+  it('refuses files that are not audio or video', async () => {
+    const response = await fetch(`${bridge.base}/v1/drive/files/file_pdf_1/stream`, { headers: { authorization: `Bearer ${token}` } });
+    assert.equal(response.status, 409);
+    assert.equal((await response.json()).error.code, 'stream_unsupported');
+  });
+
+  it('refuses files Drive does not let us download', async () => {
+    const response = await fetch(`${bridge.base}/v1/drive/files/file_locked_1/stream`, { headers: { authorization: `Bearer ${token}` } });
+    assert.equal(response.status, 403);
+    assert.equal((await response.json()).error.code, 'download_forbidden');
+  });
+
+  it('refuses a file without a reported size', async () => {
+    const response = await fetch(`${bridge.base}/v1/drive/files/file_nosize_1/stream`, { headers: { authorization: `Bearer ${token}` } });
+    assert.equal(response.status, 409);
+  });
+
+  it('checks the pinned version', async () => {
+    const response = await fetch(`${bridge.base}/v1/drive/files/file_video_1/stream`,
+      { headers: { authorization: `Bearer ${token}`, 'x-laa-drive-version': '41' } });
+    assert.equal(response.status, 409);
+    assert.equal((await response.json()).error.code, 'version_changed');
+  });
+
+  it('requires a paired device', async () => {
+    const response = await fetch(`${bridge.base}/v1/drive/files/file_video_1/stream`);
+    assert.equal(response.status, 401);
+  });
+});
+
+describe('drive direct playback grant failures', () => {
+  it('answers 503 when the adapter cannot grant', async () => {
+    const bridge = await startBridge({ drive: fakeDrive({ withGrant: false }) });
+    try {
+      const token = await pairDevice(bridge);
+      const response = await fetch(`${bridge.base}/v1/drive/files/file_video_1/stream`, { headers: { authorization: `Bearer ${token}` } });
+      assert.equal(response.status, 503);
+      assert.equal((await response.json()).error.code, 'stream_unavailable');
+    } finally { await bridge.close(); }
+  });
+
+  it('never hands out a token for a URL outside the Drive API', async () => {
+    const bridge = await startBridge({ drive: fakeDrive({ grantURL: 'https://evil.example/drive/v3/files/file_video_1' }) });
+    try {
+      const token = await pairDevice(bridge);
+      const response = await fetch(`${bridge.base}/v1/drive/files/file_video_1/stream`, { headers: { authorization: `Bearer ${token}` } });
+      assert.equal(response.status, 503);
+      const body = await response.json();
+      assert.equal(body.error.code, 'stream_unavailable');
+      assert.ok(!JSON.stringify(body).includes('ya29'));
+    } finally { await bridge.close(); }
+  });
+});
+
+describe('scope-limited Google token', () => {
+  const env = { LAA_GOOGLE_CALENDAR_CLIENT_ID: 'id', LAA_GOOGLE_CALENDAR_CLIENT_SECRET: 'secret', LAA_GOOGLE_CALENDAR_REFRESH_TOKEN: 'refresh' };
+  function connectionWith(scope, calls) {
+    const fetchImpl = async (url, options) => {
+      calls.push(new URLSearchParams(String(options.body)));
+      return new Response(JSON.stringify({ access_token: `token-${calls.length}`, scope, expires_in: 3599 }), { status: 200 });
+    };
+    return createGoogleConnection({ env, fetchImpl, readCredential: async () => { throw new Error('unused'); } });
+  }
+
+  it('asks Google for exactly the requested scope and reuses the token', async () => {
+    const calls = [];
+    const connection = connectionWith(READONLY, calls);
+    const first = await connection.scopedAccessToken(READONLY);
+    const second = await connection.scopedAccessToken(READONLY);
+    assert.equal(first.value, 'token-1');
+    assert.equal(second.value, 'token-1');
+    assert.equal(calls.length, 1);
+    assert.equal(calls[0].get('scope'), READONLY);
+    assert.equal(calls[0].get('grant_type'), 'refresh_token');
+  });
+
+  it('refuses a token wider than the requested scope', async () => {
+    const calls = [];
+    const connection = connectionWith(`${READONLY} https://www.googleapis.com/auth/calendar.events`, calls);
+    await assert.rejects(connection.scopedAccessToken(READONLY), error => error.code === 'drive_scope_unavailable');
+  });
+});
+
+describe('drive direct playback grant when Google refuses the token', () => {
+  it('answers 503, never 401, so the device keeps its pairing', async () => {
+    const drive = fakeDrive();
+    drive.streamGrant = async () => { throw Object.assign(new Error('expired'), { code: 'drive_auth_required' }); };
+    const bridge = await startBridge({ drive });
+    try {
+      const token = await pairDevice(bridge);
+      const response = await fetch(`${bridge.base}/v1/drive/files/file_video_1/stream`, { headers: { authorization: `Bearer ${token}` } });
+      assert.equal(response.status, 503);
+      assert.equal((await response.json()).error.code, 'stream_unavailable');
+    } finally { await bridge.close(); }
+  });
+});

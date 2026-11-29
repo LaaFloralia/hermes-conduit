@@ -39,7 +39,8 @@ struct LAANotificationMeta: Equatable {
         guard let sessionID, sessionID.hasPrefix(prefix),
               let mark = sessionID.lastIndex(of: "#") else { return nil }
         let link = String(sessionID[sessionID.index(sessionID.startIndex, offsetBy: prefix.count)..<mark])
-        guard let url = URL(string: link), url.scheme == "laa",
+        guard let url = URL(string: link),
+              (url.scheme == "laa" || (url.scheme == "hortensia" && url.host == "drive")),
               let data = base64URLDecoded(String(sessionID[sessionID.index(after: mark)...])),
               let object = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any],
               (object["v"] as? Int) == 1,
@@ -70,7 +71,12 @@ struct LAANotificationMeta: Equatable {
         default: break
         }
         let deadline = (object["d"] as? Double).flatMap { $0 > 0 ? Date(timeIntervalSince1970: $0) : nil }
-        let staff = (object["st"] as? String).flatMap { LAANotificationMeta.isStaffProfile($0) ? $0 : nil }
+        let staff: String?
+        if let rawStaff = object["st"] {
+            staff = (rawStaff as? String).flatMap { LAANotificationMeta.isStaffProfile($0) ? $0 : nil }
+        } else {
+            staff = LAANotificationMeta.chatLinkStaffProfile(url)
+        }
         return LAANotificationMeta(kind: kind, quiet: (object["lv"] as? String) == "p", link: link,
                                    deadline: deadline, quick: quick, staff: staff)
     }
@@ -89,6 +95,15 @@ struct LAANotificationMeta: Equatable {
     static func isStaffProfile(_ value: String) -> Bool {
         value.hasPrefix("laa-") && (5...44).contains(value.utf8.count)
             && value.dropFirst(4).allSatisfy { "abcdefghijklmnopqrstuvwxyz-".contains($0) }
+    }
+
+    /// Parses `laa://chat/<profile>` and validates `<profile>` with `isStaffProfile`.
+    static func chatLinkStaffProfile(_ url: URL) -> String? {
+        guard url.scheme == "laa", url.host == "chat" else { return nil }
+        let parts = url.pathComponents.filter { $0 != "/" }
+        guard parts.count == 1 else { return nil }
+        let profile = parts[0]
+        return isStaffProfile(profile) ? profile : nil
     }
 
     private static func isHash(_ value: String) -> Bool {
