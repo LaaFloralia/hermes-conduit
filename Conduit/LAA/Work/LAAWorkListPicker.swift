@@ -16,7 +16,7 @@ struct LAAWorkListPicker<Items: View>: View {
             HStack(spacing: LAASpacing.x1) {
                 Text(verbatim: title).laaTextStyle(.section).foregroundStyle(LAAColor.text)
                 Image(systemName: "chevron.up.chevron.down")
-                    .font(.system(size: 11, weight: .semibold))
+                    .font(.system(size: 12, weight: .semibold))
                     .foregroundStyle(LAAColor.secondaryText)
             }
             .frame(minHeight: LAASpacing.minimumTouchTarget, alignment: .leading)

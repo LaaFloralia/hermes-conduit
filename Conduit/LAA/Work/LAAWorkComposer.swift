@@ -72,11 +72,10 @@ struct LAAWorkComposer: View {
                 canSubmitFromReturn: canSubmit, onSubmitFromReturn: { submitFromReturn(closingEditor: true) },
                 attachments: { EmptyView() }, dictateButton: { EmptyView() },
                 actionButton: {
-                    Button { fullEditor = false; onSubmit() } label: {
-                        Text(verbatim: submitLabel).frame(minHeight: LAASpacing.minimumTouchTarget)
+                    LAAWorkSubmitButton(label: submitLabel, enabled: canSubmit, identifier: nil) {
+                        fullEditor = false
+                        onSubmit()
                     }
-                        .buttonStyle(.borderedProminent).tint(LAAColor.filledButton)
-                        .foregroundStyle(LAAColor.filledButtonText).disabled(!canSubmit)
                 }
             ).tint(LAAColor.link)
         }
@@ -147,7 +146,7 @@ struct LAAWorkComposer: View {
     /// A short grabber on the field's top edge. Up makes the field taller, down
     /// shorter; a double tap returns it to following the text.
     private var resizeHandle: some View {
-        Capsule()
+        RoundedRectangle(cornerRadius: 4, style: .continuous)
             .fill(LAAColor.secondaryText.opacity(manualHeight == nil ? 0.35 : 0.6))
             .frame(width: 36, height: 4)
             .frame(width: 88, height: 22)
@@ -185,12 +184,8 @@ struct LAAWorkComposer: View {
     private var sendRow: some View {
         HStack {
             Spacer()
-            Button(action: onSubmit) {
-                Text(verbatim: submitLabel).frame(minHeight: LAASpacing.minimumTouchTarget)
-            }
-                .buttonStyle(.borderedProminent).tint(LAAColor.filledButton)
-                .foregroundStyle(LAAColor.filledButtonText).disabled(!canSubmit)
-                .accessibilityIdentifier("\(accessibilityPrefix).send")
+            LAAWorkSubmitButton(label: submitLabel, enabled: canSubmit,
+                                identifier: "\(accessibilityPrefix).send", action: onSubmit)
         }
     }
 
@@ -208,6 +203,24 @@ struct LAAWorkComposer: View {
             .accessibilityIdentifier("\(accessibilityPrefix).expand")
     }
 
+}
+
+private struct LAAWorkSubmitButton: View {
+    let label: String
+    let enabled: Bool
+    let identifier: String?
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            Text(verbatim: label).frame(minHeight: LAASpacing.minimumTouchTarget)
+        }
+        .buttonStyle(.borderedProminent)
+        .tint(LAAColor.filledButton)
+        .foregroundStyle(LAAColor.filledButtonText)
+        .disabled(!enabled)
+        .accessibilityIdentifier(identifier ?? "")
+    }
 }
 
 /// A separate file using Task 08's durable store. The existing submission

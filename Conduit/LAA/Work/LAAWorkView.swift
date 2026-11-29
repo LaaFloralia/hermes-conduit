@@ -94,8 +94,7 @@ struct LAAWorkView: View {
                     Image(systemName: "plus")
                         .foregroundStyle(LAAColor.link)
                         .frame(width: LAASpacing.minimumTouchTarget, height: LAASpacing.minimumTouchTarget)
-                        .background(LAAColor.surface, in: Circle())
-                        .overlay(Circle().stroke(LAAColor.separator))
+                        .laaGlass(in: Circle())
                 }
                 .buttonStyle(.plain)
                 .accessibilityLabel(Text(verbatim: LAACopy.WorkTab.newProject))

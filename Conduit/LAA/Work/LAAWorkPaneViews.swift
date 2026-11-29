@@ -470,8 +470,8 @@ struct LAAWorkPaneDragPreview: View {
         }
         .padding(.horizontal, LAASpacing.x3)
         .padding(.vertical, LAASpacing.x2)
-        .background(LAAColor.surface, in: Capsule())
-        .overlay(Capsule().stroke(LAAColor.separator))
+        .background(LAAColor.surface, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).stroke(LAAColor.separator))
     }
 }
 

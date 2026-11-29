@@ -60,7 +60,7 @@ try {
     `struct LAAPairingView: View { var body: some View { EmptyView() } }\n` +
     `struct LAASettingsButton: View { let action: () -> Void; var body: some View { Button("Settings", action: action) } }\n` +
     `struct LAAScreenHeader: View { let title: String; var identifier = ""; var body: some View { EmptyView() } }\n` +
-    `extension LAACopy { static let searchClear = "Clear Search"; enum Brain { static let connect = "Connect", retry = "Retry" }; enum Studio { static let unsupported = "Unsupported" } }\n`);
+    `extension LAACopy { static let chatsSearch = "Search"; enum Brain { static let connect = "Connect", retry = "Retry" }; enum Studio { static let unsupported = "Unsupported" } }\n`);
   const source = (...parts) => join(root, 'Conduit/LAA', ...parts);
   const studioWork = readFileSync(source('Studio/LAAStudioWork.swift'), 'utf8');
   const studioStart = studioWork.indexOf('struct LAAStudioPlayerView:');
@@ -75,7 +75,7 @@ try {
     'LAADriveOfflineList', 'LAADriveOfflineFolder', 'LAADriveOfflineOperations', 'LAADriveOfflineScreen',
     'LAADriveShareFiles', 'LAADriveShareSheet'];
   const sources = [stub, studioPlayer, source('LAATab.swift'), source('LAACopy.swift'), source('LAAColors.swift'),
-    source('Design/LAAColorValues.swift'), source('Design/LAAGlass.swift'), source('Mac/LAADesktopLayout.swift'), source('Mac/LAAMacSection.swift'), source('Design/LAATokens.swift'), source('Settings/LAADeviceCopy.swift'), source('Google/LAAGoogleCache.swift'), source('Lab/LAALabNetworkPolicy.swift'), source('LAABridgeClient.swift'), source('LAABridgeStatus.swift'),
+    source('Design/LAAColorValues.swift'), source('Design/LAAGlass.swift'), source('Design/LAASearchField.swift'), source('Mac/LAADesktopLayout.swift'), source('Mac/LAAMacSection.swift'), source('Design/LAATokens.swift'), source('Settings/LAADeviceCopy.swift'), source('Google/LAAGoogleCache.swift'), source('Lab/LAALabNetworkPolicy.swift'), source('LAABridgeClient.swift'), source('LAABridgeStatus.swift'),
     source('Assets/LAAAssetsData.swift'), source('Assets/LAAAssetsView.swift'),
     ...drive.map(name => source(`Drive/${name}.swift`)),
     join(root, 'Conduit/Voice/VoiceAudioSessionCoordinator.swift'),
