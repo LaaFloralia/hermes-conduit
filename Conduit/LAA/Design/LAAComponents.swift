@@ -46,6 +46,7 @@ struct LAASegmentedControl<Value: Hashable>: View {
     var identifier: (Value) -> String = { _ in "" }
     /// A small number after a segment's name (Chat's unread Routines); nil for none.
     var count: (Value) -> Int? = { _ in nil }
+    var compact: Bool = false
 
     @Namespace private var pill
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -56,12 +57,15 @@ struct LAASegmentedControl<Value: Hashable>: View {
     /// read as one word; the owner, 2026-11-11), and a hairline stands between
     /// two unselected neighbours, as in the system control.
     var body: some View {
+        let trackHeight: CGFloat = compact ? (28 * LAAType.platformScale) : 36
+        let innerMinHeight: CGFloat = compact ? (22 * LAAType.platformScale) : 30
+        let tapPad: CGFloat = compact ? max(0, (LAASpacing.minimumTouchTarget - innerMinHeight) / 2) : 7
         HStack(spacing: 0) {
             ForEach(Array(values.enumerated()), id: \.element) { index, value in
                 let selected = selection == value
                 if index > 0 {
                     Rectangle().fill(LAAColor.separator)
-                        .frame(width: 1, height: 14)
+                        .frame(width: 1, height: compact ? 11 : 14)
                         .opacity(selected || selection == values[index - 1] ? 0 : 1)
                         .accessibilityHidden(true)
                 }
@@ -73,18 +77,20 @@ struct LAASegmentedControl<Value: Hashable>: View {
                     // the lists below it and should not outweigh their rows.
                     HStack(alignment: .firstTextBaseline, spacing: LAASpacing.x1) {
                         Text(verbatim: title(value))
-                            .laaTextStyle(.secondary).fontWeight(selected ? .semibold : .medium)
+                            .laaTextStyle(compact ? .note : .secondary).fontWeight(selected ? .semibold : .medium)
                             .monospacedDigit()
                             .foregroundStyle(selected ? LAAColor.link : LAAColor.text)
                         if let number = count(value) {
                             Text(verbatim: "\(number)")
-                                .laaTextStyle(.section).monospacedDigit()
+                                .laaTextStyle(compact ? .note : .section).monospacedDigit()
                                 .foregroundStyle(LAAColor.link)
                         }
                     }
                         .lineLimit(1)
                         .minimumScaleFactor(0.75)
-                        .frame(maxWidth: .infinity, minHeight: 30)
+                        .padding(.horizontal, compact ? LAASpace.s8 : 0)
+                        .frame(maxWidth: compact ? nil : .infinity, minHeight: innerMinHeight)
+                        .fixedSize(horizontal: compact, vertical: false)
                         .background {
                             if selected {
                                 Capsule().fill(LAAColor.selectionFill)
@@ -92,7 +98,7 @@ struct LAASegmentedControl<Value: Hashable>: View {
                                     .matchedGeometryEffect(id: "selection", in: pill)
                             }
                         }
-                        .padding(.vertical, 7)
+                        .padding(.vertical, tapPad)
                         .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
@@ -103,7 +109,7 @@ struct LAASegmentedControl<Value: Hashable>: View {
         }
         .padding(.horizontal, 3)
         .background {
-            Capsule().fill(.clear).frame(height: 36).laaGlass(in: Capsule())
+            Capsule().fill(.clear).frame(height: trackHeight).laaGlass(in: Capsule())
         }
         // The track is one line: past this size the names no longer fit and
         // each one shrank on its own. Touch and hold shows a name large.

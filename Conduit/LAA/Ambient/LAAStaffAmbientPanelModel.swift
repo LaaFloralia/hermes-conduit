@@ -6,8 +6,27 @@ import Foundation
 /// (lowercased role ids such as `cio`); today only `destination` names an
 /// employee (`Sherlockのチャット`), and only for chat-delivered routines.
 struct LAAStaffRoutineRow: Decodable, Identifiable, Equatable {
+    struct StaffRef: Decodable, Equatable {
+        let id: String
+        let name: String
+    }
+
+    struct RecentRun: Decodable, Equatable, Identifiable {
+        let runId: String
+        let startedAt: String
+        var finishedAt: String? = nil
+        let result: String
+        var model: String? = nil
+        var provider: String? = nil
+        var effort: String? = nil
+
+        var id: String { runId }
+    }
+
     let id: String
     let name: String
+    var displayName: String? = nil
+    var matchNames: [String]? = nil
     var schedule: String? = nil
     var nextRunAt: String? = nil
     var lastRunAt: String? = nil
@@ -16,6 +35,73 @@ struct LAAStaffRoutineRow: Decodable, Identifiable, Equatable {
     var ownerRole: String? = nil
     var receiverRole: String? = nil
     var ref: String? = nil
+    var staff: StaffRef? = nil
+    var triggerKind: String? = nil
+    var delivery: String? = nil
+    var scheduledAt: String? = nil
+    var expectedRunAt: String? = nil
+    var startedAt: String? = nil
+    var finishedAt: String? = nil
+    var businessStatus: String? = nil
+    var notificationStatus: String? = nil
+    var result: String? = nil
+    var runId: String? = nil
+    var reasonCode: String? = nil
+    var recentRuns: [RecentRun]? = nil
+
+    init(
+        id: String,
+        name: String,
+        displayName: String? = nil,
+        matchNames: [String]? = nil,
+        schedule: String? = nil,
+        nextRunAt: String? = nil,
+        lastRunAt: String? = nil,
+        state: String? = nil,
+        destination: String? = nil,
+        ownerRole: String? = nil,
+        receiverRole: String? = nil,
+        ref: String? = nil,
+        staff: StaffRef? = nil,
+        triggerKind: String? = nil,
+        delivery: String? = nil,
+        scheduledAt: String? = nil,
+        expectedRunAt: String? = nil,
+        startedAt: String? = nil,
+        finishedAt: String? = nil,
+        businessStatus: String? = nil,
+        notificationStatus: String? = nil,
+        result: String? = nil,
+        runId: String? = nil,
+        reasonCode: String? = nil,
+        recentRuns: [RecentRun]? = nil
+    ) {
+        self.id = id
+        self.name = name
+        self.displayName = displayName
+        self.matchNames = matchNames
+        self.schedule = schedule
+        self.nextRunAt = nextRunAt
+        self.lastRunAt = lastRunAt
+        self.state = state
+        self.destination = destination
+        self.ownerRole = ownerRole
+        self.receiverRole = receiverRole
+        self.ref = ref
+        self.staff = staff
+        self.triggerKind = triggerKind
+        self.delivery = delivery
+        self.scheduledAt = scheduledAt
+        self.expectedRunAt = expectedRunAt
+        self.startedAt = startedAt
+        self.finishedAt = finishedAt
+        self.businessStatus = businessStatus
+        self.notificationStatus = notificationStatus
+        self.result = result
+        self.runId = runId
+        self.reasonCode = reasonCode
+        self.recentRuns = recentRuns
+    }
 }
 
 /// What the Mac's right panel shows for the selected employee (HO-26): the
@@ -59,6 +145,9 @@ struct LAAStaffAmbientPanelModel: Equatable {
 
     static func belongs(_ row: LAAStaffRoutineRow, to staff: LAAStaff) -> Bool {
         let key = roleKey(staff)
+        if let sid = row.staff?.id.trimmingCharacters(in: .whitespaces).lowercased(), !sid.isEmpty {
+            return sid == key
+        }
         let roles = [row.ownerRole, row.receiverRole].compactMap { $0?.trimmingCharacters(in: .whitespaces).lowercased() }
             .filter { !$0.isEmpty }
         if !roles.isEmpty { return roles.contains(key) }
@@ -86,7 +175,8 @@ struct LAAStaffAmbientPanelModel: Equatable {
                 let detail = LAAWorkRoutineTime.date(row.nextRunAt) != nil
                     ? "次回 " + LAAWorkRoutineTime.next(row.nextRunAt, now: now)
                     : (row.schedule ?? "")
-                return Routine(id: row.id, title: row.name, detail: detail, mark: mark(row.state))
+                let title = LAARoutineDisplayName.clean(row.name, displayName: row.displayName)
+                return Routine(id: row.id, title: title, detail: detail, mark: mark(row.state))
             })
         } else {
             list = failed ? .unavailable : .loading

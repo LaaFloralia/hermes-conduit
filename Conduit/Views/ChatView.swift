@@ -32,15 +32,13 @@ struct ChatView: View {
 #if LAA_BUILD
     /// The working capsule's height follows the text size (laaBottomRoom).
     @Environment(\.dynamicTypeSize) private var laaTypeSize
-    /// Chat or Routines (D-47): which thread of the chat shows.
-    @State private var laaThread: LAAChatThread = .chat
-    /// The routine report open in Routines.
-    @State private var laaOpenedRoutineID: String?
+    var laaThreadState: LAAChatThreadState? = nil
+    @StateObject private var laaFallbackThreadState = LAAChatThreadState()
     @ObservedObject private var laaRoutineStore = LAARoutineReportStore.shared
     /// The chat's routine reports, newest first, re-read when the
     /// transcript's targets change rather than on every body.
     @State private var laaRoutineReports: [LAARoutineReport] = []
-    @State private var laaThreadSwitchHeight: CGFloat = 0
+    private var activeLAAThreadState: LAAChatThreadState { laaThreadState ?? laaFallbackThreadState }
 #endif
     /// V2: the composer floats over the transcript, which scrolls on under
     /// it and fades, instead of ending at a hard edge above it.
@@ -169,22 +167,35 @@ struct ChatView: View {
 
 #if LAA_BUILD
     private var laaRoutineScope: String { LAARoutineReportStore.scope(activeOrFallbackScrollSessionKey) }
-    private var laaShowsRoutines: Bool { laaThread == .routines && !laaRoutineReports.isEmpty }
-    private var laaHidesChatThread: Bool { laaShowsRoutines }
 
     private func laaRereadRoutineReports() {
+        let state = activeLAAThreadState
         let reports = LAARoutineReport.reports(in: scrollEngine.targets)
         if reports != laaRoutineReports { laaRoutineReports = reports }
-        if reports.isEmpty, laaThread != .chat { laaThread = .chat; laaOpenedRoutineID = nil }
+        state.reports = reports
+        state.scope = laaRoutineScope
         laaFollowRoutineRoute()
     }
 
     /// A tapped routine notification opened this chat: Routines, on the
     /// newest report of that routine.
     private func laaFollowRoutineRoute() {
+        let state = activeLAAThreadState
         guard laaRoutineStore.route != nil, let report = laaRoutineStore.takeRoute(in: laaRoutineReports) else { return }
-        laaThread = .routines
-        laaOpenedRoutineID = report.id
+        let presentation = LAARoutinesPresenter.present(
+            profile: appState.conversationIdentityProfile,
+            bridgeRows: state.bridgeRows,
+            reports: laaRoutineReports,
+            readIDs: Set(laaRoutineStore.read[laaRoutineScope] ?? [])
+        )
+        if let matched = presentation.allItems.first(where: { $0.matchedReports.contains(where: { $0.id == report.id }) }) {
+            state.openedItemKey = matched.key
+            state.openedReportID = report.id
+        } else {
+            state.openedItemKey = "report:" + report.id
+            state.openedReportID = report.id
+        }
+        state.thread = .routines
     }
 #else
     private var laaHidesChatThread: Bool { false }
@@ -422,22 +433,7 @@ struct ChatView: View {
 
     var body: some View {
         let _ = TranscriptPerf.note(.chatViewBody)
-        VStack(spacing: 0) {
-#if LAA_BUILD
-            // Chat and Routines (D-47): only a chat with routine reports
-            // shows the switch; one column on the Mac too.
-            if !laaRoutineReports.isEmpty {
-                LAAChatThreadSwitch(thread: $laaThread,
-                                    unread: laaRoutineStore.unreadCount(laaRoutineReports, in: laaRoutineScope))
-                    .background(laaShowsRoutines ? LAAColor.background : Color.clear)
-                    // Where the switch ends in the chat's own space: the
-                    // Routines cover starts there (the bar above it is an
-                    // inset the transcript scrolls under).
-                    .onGeometryChange(for: CGFloat.self) {
-                        $0.frame(in: .named(LAAChatRoutinesMetrics.space)).maxY
-                    } action: { laaThreadSwitchHeight = $0 }
-            }
-#endif
+        let mainColumn = VStack(spacing: 0) {
             // Message list
             ScrollViewReader { proxy in
                 sessionObservers(
@@ -452,7 +448,11 @@ struct ChatView: View {
                 )
             }
             // VoiceOver reads only the saved copy while it is up.
+#if LAA_BUILD
+            .accessibilityHidden(showsOfflineCopy || appState.showsPendingNewChat || activeLAAThreadState.thread == .routines)
+#else
             .accessibilityHidden(showsOfflineCopy || appState.showsPendingNewChat || laaHidesChatThread)
+#endif
             // A chat picked in the saved list covers a transcript still up
             // from before (a profile switch): that one is hidden, not drawn
             // under it. It stays laid out, so its scroll position holds.
@@ -476,7 +476,7 @@ struct ChatView: View {
             // controls row. Keep the transcript outside that region.
             bottomBar
                 .fixedSize(horizontal: false, vertical: true)
-                .accessibilityHidden(laaShowsRoutines)
+                .accessibilityHidden(activeLAAThreadState.thread == .routines)
 #if targetEnvironment(macCatalyst)
                 // The Mac window's rounded bottom edge: + and Send keep clear of it.
                 .padding(.bottom, LAASpacing.x2)
@@ -488,34 +488,32 @@ struct ChatView: View {
             }
 #endif
         }
-#if !LAA_BUILD
+#if LAA_BUILD
+        LAAChatThreadHost(
+            state: activeLAAThreadState,
+            profile: appState.conversationIdentityProfile,
+            reports: laaRoutineReports,
+            scope: laaRoutineScope,
+            gatewayResolver: appState.gatewayMediaResolver,
+            content: mainColumn
+        )
+        .onChange(of: viewportInputs.targetsRevision, initial: true) { _, _ in laaRereadRoutineReports() }
+        .onChange(of: activeOrFallbackScrollSessionKey) { _, _ in
+            let state = activeLAAThreadState
+            state.thread = .chat
+            state.openedItemKey = nil
+            state.openedReportID = nil
+            laaRereadRoutineReports()
+        }
+        .onChange(of: laaRoutineStore.route) { _, _ in laaFollowRoutineRoute() }
+#else
+        mainColumn
         .v2EdgeBar(.bottom) {
             if composerFloats {
                 bottomBar
                     .modifier(V2LegacyScrollEdge(edge: .bottom))
             }
         }
-#endif
-#if LAA_BUILD
-        // Routines covers the transcript and the composer under the switch;
-        // both stay mounted, so the chat keeps its place and its draft.
-        .coordinateSpace(.named(LAAChatRoutinesMetrics.space))
-        .overlay {
-            if laaShowsRoutines {
-                LAAChatRoutinesView(reports: laaRoutineReports, scope: laaRoutineScope,
-                                    openedID: $laaOpenedRoutineID, gatewayResolver: appState.gatewayMediaResolver)
-                    .padding(.top, laaThreadSwitchHeight)
-                    .ignoresSafeArea(.container, edges: .top)
-                    .transition(.opacity)
-            }
-        }
-        .onChange(of: viewportInputs.targetsRevision, initial: true) { _, _ in laaRereadRoutineReports() }
-        .onChange(of: activeOrFallbackScrollSessionKey) { _, _ in
-            laaThread = .chat
-            laaOpenedRoutineID = nil
-            laaRereadRoutineReports()
-        }
-        .onChange(of: laaRoutineStore.route) { _, _ in laaFollowRoutineRoute() }
 #endif
         .onPreferenceChange(V2ComposerTypingKey.self) { typing in
             withAnimation(ConduitMotion.ease(reduceMotion: composerReduceMotion)) {
