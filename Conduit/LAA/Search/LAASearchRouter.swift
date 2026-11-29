@@ -23,7 +23,7 @@ import UIKit
     }
 
     @discardableResult
-    func handle(url: URL, appState: AppState, openTab: (LAATab) -> Void) -> Bool {
+    func handle(url: URL, appState: AppState? = nil, openTab: (LAATab) -> Void) -> Bool {
         guard url.scheme == "laa", let host = url.host else { return false }
         let parts = url.pathComponents.filter { $0 != "/" }
         switch host {
@@ -68,7 +68,7 @@ import UIKit
             pendingTab = .chats
             openTab(.chats)
             isPresented = false
-            if let target = parts.first, !target.isEmpty {
+            if let target = parts.first, !target.isEmpty, let appState {
                 if target.hasPrefix("laa-") {
                     let dashboardID = appState.activeDashboardID
                         ?? appState.savedDashboardRegistry.dashboards.first?.id

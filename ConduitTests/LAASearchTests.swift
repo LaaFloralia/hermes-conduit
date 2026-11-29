@@ -72,18 +72,17 @@ final class LAASearchTests: XCTestCase {
     @MainActor
     func testRouterPresentsSearchAndStoresTaskTarget() {
         let router = LAASearchRouter()
-        let fixture = LAABackgroundFixture(defaultsSuiteName: "LAASearchTests.router")
         var tabs: [LAATab] = []
-        XCTAssertTrue(router.handle(url: URL(string: "laa://search?q=abc&domain=session")!, appState: fixture.state) { tabs.append($0) })
+        XCTAssertTrue(router.handle(url: URL(string: "laa://search?q=abc&domain=session")!, appState: nil) { tabs.append($0) })
         XCTAssertTrue(router.isPresented)
         XCTAssertEqual(router.initialQuery, "abc")
         XCTAssertEqual(router.initialDomain, .session)
-        XCTAssertTrue(router.handle(url: URL(string: "laa://work/tasks/task-1")!, appState: fixture.state) { tabs.append($0) })
+        XCTAssertTrue(router.handle(url: URL(string: "laa://work/tasks/task-1")!, appState: nil) { tabs.append($0) })
         XCTAssertEqual(router.pendingTaskID, "task-1")
         XCTAssertEqual(tabs.last, .work)
-        XCTAssertTrue(router.handle(url: URL(string: "laa://search/doc/bf_aHEvcmVhZG1lLm1k")!, appState: fixture.state) { tabs.append($0) })
+        XCTAssertTrue(router.handle(url: URL(string: "laa://search/doc/bf_aHEvcmVhZG1lLm1k")!, appState: nil) { tabs.append($0) })
         XCTAssertEqual(router.pendingHQDocID, "bf_aHEvcmVhZG1lLm1k")
-        XCTAssertTrue(router.handle(url: URL(string: "laa://drive?account=ultra&id=d1&kind=file")!, appState: fixture.state) { tabs.append($0) })
+        XCTAssertTrue(router.handle(url: URL(string: "laa://drive?account=ultra&id=d1&kind=file")!, appState: nil) { tabs.append($0) })
         XCTAssertEqual(tabs.last, .source)
     }
 }
