@@ -601,16 +601,18 @@ test('one turn seen twice (a late or stale row) is not a second return', async (
   assert.equal(h.inbox.list({ kind: 'session.returned', limit: 500 }).length, before);
   assert.equal(h.flows.get(flow.id).packages[0].state, 'running');
 
-  // The real second return, reported twice under two keys: the second verdict changes nothing.
+  // The real second return, reported twice under two keys (e.g., arriving while the first is claimed): the second verdict changes nothing.
   h.returns(sessionId, SLIP);
+  const claimedFirst = (await h.pipeline.claim({ limit: 5, caller: MONET })).events;
+  assert.equal(claimedFirst.length, 1);
   assert.notEqual(late(sessionId, 1), null);
-  const { events } = await h.pipeline.claim({ limit: 5, caller: MONET });
-  assert.equal(events.length, 2);
-  const first = await h.pipeline.applyVerdict(events[0].id, verified(['a1']), { caller: MONET });
+  const first = await h.pipeline.applyVerdict(claimedFirst[0].id, verified(['a1']), { caller: MONET });
   assert.equal(first.requirement, 'completed');
-  const second = await h.pipeline.applyVerdict(events[1].id, verified(['a1']), { caller: MONET });
+  const claimedSecond = (await h.pipeline.claim({ limit: 5, caller: MONET })).events;
+  assert.equal(claimedSecond.length, 1);
+  const second = await h.pipeline.applyVerdict(claimedSecond[0].id, verified(['a1']), { caller: MONET });
   assert.equal(second.applied, 'superseded');
-  assert.equal(h.inbox.get(events[1].id).state, 'acked');
+  assert.equal(h.inbox.get(claimedSecond[0].id).state, 'acked');
   assert.equal(h.calls.reports.length, 1);
   assert.equal(h.flows.get(flow.id).state, 'reported');
 });

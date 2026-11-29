@@ -3,6 +3,28 @@ import { notifyOwner } from '../notify/index.mjs';
 import { classifyAudience } from '../notify/audience.mjs';
 import { BridgeError, badRequest } from '../errors.mjs';
 import { assertOwnerSurface } from '../owner-surface.mjs';
+import { decisionCategory } from './store.mjs';
+
+const RAW_PC_CLI_RE = /\bnode\s+\/Users\/\S+|(?:^|[\s`"'(])(?:bash|sh|zsh|launchctl|npm|pnpm|git|curl)\s+(?:[-./A-Za-z0-9_]+\S*)|(?:^|[\s`"'(])op\s+(?:run|read|item|signin|whoami)\b|op:\/\/[^\s]+|(?:端末|ターミナル)(?:で|から)実行/imu;
+const CHROME_LOGIN_RE = /(?:Chrome|ブラウザ)\s*(?:で|に|から|の)?.{0,24}(?:ログイン|サインイン|再ログイン)|(?:ログイン|サインイン|再ログイン).{0,24}(?:Chrome|ブラウザ)/iu;
+const PHYSICAL_BLOCKER_RE = /(?:物理2FA|SMS|生体認証|パスキー必須|個人保管庫|1Password非対応)/u;
+
+export function assertNoOwnerCliOr1PasswordDump(body) {
+  const combined = [
+    body?.title,
+    body?.summary,
+    body?.impact,
+    ...(Array.isArray(body?.options) ? body.options.flatMap((o) => [o?.label, o?.detail]) : []),
+  ].filter((v) => typeof v === 'string' && v).join('\n');
+  if (RAW_PC_CLI_RE.test(combined)) {
+    throw new BridgeError(422, 'decision_pc_command_forbidden',
+      '社長の判断にPC上のCLIコマンドやターミナル実行手順・1Password参照を含めないでください。');
+  }
+  if (CHROME_LOGIN_RE.test(combined) && !PHYSICAL_BLOCKER_RE.test(combined)) {
+    throw new BridgeError(422, 'decision_pc_command_forbidden',
+      'Chromeログインを社長へ依頼する場合は、1Password Agentsで代行できない物理的理由（物理2FA・SMS・生体認証・パスキー必須・個人保管庫・1Password非対応）を明記してください。');
+  }
+}
 
 const SYNC_RETRY_MS = 5_000, MAX_NOTIFICATION_RETRY_MS = 5 * 60_000;
 
@@ -243,6 +265,9 @@ export function createDecisionService({ store, sessionStore = null, sessions = n
           if (option?.detail) assertOwnerSurface(option.detail, `options[${i}].detail`);
         }
         if (body.source?.name != null) assertOwnerSurface(body.source.name, 'name');
+        if (decisionCategory(body?.impact).category === 'owner') {
+          assertNoOwnerCliOr1PasswordDump(body);
+        }
       }
       let agent = body.source?.paseoAgentId ?? null;
       // A short id (the first 8 characters Paseo prints) is resolved to the

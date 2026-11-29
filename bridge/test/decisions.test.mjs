@@ -927,3 +927,54 @@ test('2026-11-28: the same conversation re-asking the same title replaces its op
   const other = f.service.add(request({ requestId: 'icon-3', title: 'アイコン案', source: { paseoAgentId: 'agent-2' } })).decision;
   assert.equal(f.store.get(again.decision.id).status, 'open'); assert.equal(other.status, 'open');
 });
+
+test('sync: dispatches decision.new push for owner decisions while skipping delegable decisions', async (t) => {
+  const f = fixture(t);
+  const cliStore = createDecisionStore({ dir: f.dir, now: f.now });
+  const owner = cliStore.add(request({ requestId: 'cli-owner', impact: '【必ず社長：本人認証】確認' })).decision;
+  cliStore.add(request({ requestId: 'cli-delegable', impact: '【任せられる】運用判断' }));
+  await f.service.sync();
+  assert.equal(f.notifications.length, 1);
+  assert.equal(f.notifications[0].kind, 'decision.new');
+  assert.equal(f.notifications[0].meta.id, owner.id);
+});
+
+test('multilineText preserves line breaks in summary, option detail, and impact, while rejecting PC CLI / unverified Chrome login dumps', (t) => {
+  const f = fixture(t);
+  const saved = f.service.add(request({
+    requestId: 'multiline-1',
+    summary: '一行目\r\n・項目A  \n\n\n\n・項目B\x07',
+    options: [
+      { label: '案A', detail: '詳細1行目\r\n詳細2行目   ', recommended: true },
+      { label: '案B', detail: '単一行', recommended: false },
+    ],
+    impact: '【必ず社長：本人認証】影響1行目\n影響2行目\n\n\n影響3行目',
+  }), [], { author: 'agent' }).decision;
+  assert.equal(saved.summary, '一行目\n・項目A\n\n・項目B');
+  assert.equal(saved.options[0].detail, '詳細1行目\n詳細2行目');
+  assert.equal(saved.impact, '【必ず社長：本人認証】影響1行目\n影響2行目\n\n影響3行目');
+  assert.equal(f.store.get(saved.id).summary, '一行目\n・項目A\n\n・項目B');
+
+  // Reject raw PC CLI commands and unverified Chrome login prompts on owner-required agent decisions.
+  for (const bad of [
+    { summary: '次の手順を実行してください: node /Users/laa/script.mjs' },
+    { summary: 'ターミナルで実行してください: launchctl kickstart gui/501/com.laa.bridge' },
+    { summary: 'bash setup.sh で設定を更新してください' },
+    { summary: '端末で実行して git status を確認してください' },
+    { summary: 'op://Private/token を確認してください' },
+    { summary: 'Chrome でログインしてください。' },
+  ]) {
+    assert.throws(
+      () => f.service.add(request({ requestId: `bad-${Math.random()}`, ...bad }), [], { author: 'agent' }),
+      { code: 'decision_pc_command_forbidden', status: 422 },
+      JSON.stringify(bad),
+    );
+  }
+
+  // Allow Chrome login when a verified physical blocker is explicitly stated.
+  const allowedPhysical = f.service.add(request({
+    requestId: 'ok-physical',
+    summary: 'Chrome でログインしてください（SMS認証コードの入力が必要なため）。',
+  }), [], { author: 'agent' }).decision;
+  assert.equal(allowedPhysical.category, 'owner');
+});

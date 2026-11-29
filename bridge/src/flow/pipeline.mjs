@@ -434,6 +434,22 @@ export function createFlowPipeline({ flows, inbox, requirements, projects, sessi
     }
   }
 
+  function reconcileInbox() {
+    const openDecisions = new Set(decisionStore.all().filter((row) => row.status === 'open').map((row) => row.id));
+    const hasSessions = typeof sessionStore?.all === 'function';
+    const sessionsById = hasSessions ? new Map(sessionStore.all().map((row) => [row.id, row])) : null;
+    return inbox.reconcile({
+      isDecisionOpen: (id) => Boolean(id && openDecisions.has(id)),
+      isSessionLive: sessionsById
+        ? (id) => {
+          if (!id) return true;
+          const row = sessionsById.get(id);
+          return Boolean(row && !row.archivedAt && !row.daemonArchivedAt && !row.daemonDeletedAt);
+        }
+        : null,
+    });
+  }
+
   // The decision board and the findings list, read from their stores so that a
   // record written by the CLI (another process) is seen too.
   function scan() {
@@ -453,6 +469,7 @@ export function createFlowPipeline({ flows, inbox, requirements, projects, sessi
     let offered = 0;
     for (const input of decisionEvents(decisionStore.all(), { since, link, offerOpen: config().inbox.offerOpenDecisions })) if (inbox.offer(input).created) offered += 1;
     if (findingStore) for (const input of findingEvents(findingStore.all(), { since })) if (inbox.offer(input).created) offered += 1;
+    reconcileInbox();
     return offered;
   }
 
@@ -490,7 +507,7 @@ export function createFlowPipeline({ flows, inbox, requirements, projects, sessi
   const RECHECK = 'もう一度照合する', CLOSE = '記録だけ残して閉じる';
   function raiseUnverified(event) {
     // Asked once per event: a second exhaustion leaves it failed without another board item.
-    if (event.packet?.rearmed || event.decisionId) return null;
+    if (event.kind === 'decision.opened' || event.packet?.rearmed || event.decisionId) return null;
     const decision = raiseDecision({ requestId: `monet-inbox:${event.id}`, title: 'Monetが照合できなかった返却',
       summary: `「${chars(event.packet?.title ?? event.kind, 80)}」の照合が${event.attempts}回とも完了しませんでした（${event.kind}）。`, options: [RECHECK, CLOSE], recommended: 0,
       impact: '【任せられる】返却の照合が止まっています', sessionId: event.sessionId, name: '要件フロー｜受信箱' });
@@ -533,6 +550,7 @@ export function createFlowPipeline({ flows, inbox, requirements, projects, sessi
 
   async function claim({ limit = 3, caller = null } = {}) {
     await settle({ caller });
+    reconcileInbox();
     const { events, exhausted } = inbox.claim({ limit });
     const raised = exhausted.map((event) => ({ id: event.id, decisionId: raiseUnverified(event) }));
     return { events: await Promise.all(events.map(packet)), exhausted: raised };
