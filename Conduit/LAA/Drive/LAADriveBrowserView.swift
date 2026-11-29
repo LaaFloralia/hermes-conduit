@@ -279,24 +279,8 @@ struct LAADriveBrowserView: View {
     }
 
     private var searchField: some View {
-        VStack(alignment: .leading, spacing: LAASpacing.x1) {
-            HStack(spacing: LAASpacing.x3) {
-                Image(systemName: "magnifyingglass").foregroundStyle(LAAColor.secondaryText)
-                    .accessibilityHidden(true)
-                TextField("Search", text: $search)
-                    .focused($searchFocused).submitLabel(.search).onSubmit { searchFocused = false }
-                    .accessibilityIdentifier("laa.drive.browser.search")
-                if !search.isEmpty {
-                    Button { search = "" } label: { Image(systemName: "xmark.circle.fill") }
-                        .accessibilityLabel(Text(verbatim: LAACopy.searchClear))
-                        .frame(minWidth: LAASpacing.minimumTouchTarget, minHeight: LAASpacing.minimumTouchTarget)
-                }
-            }
-            .laaTextStyle(.body).padding(.horizontal, LAASpacing.x4)
-            .frame(minHeight: LAASpacing.minimumTouchTarget)
-            .background(LAAColor.subtleSurface, in: RoundedRectangle(cornerRadius: LAARadius.card))
-
-        }
+        LAASearchField(placeholder: LAACopy.chatsSearch, text: $search,
+                       identifier: "laa.drive.browser.search", focus: $searchFocused)
     }
 
     private var fileMenu: some View {

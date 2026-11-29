@@ -51,7 +51,8 @@ try {
     `@MainActor final class LAABridgeSession: ObservableObject { var deviceID: String?; @Published var revision = 0 }\n` +
     `enum AppLocalization { static func string(_ key: String) -> String { key } }\n` +
     `@MainActor final class AppLanguageStore: ObservableObject { static let shared = AppLanguageStore() }\n` +
-    `enum LAACopy { static let searchClear = "Clear Search"; enum Assets { static let folder = "Folder", image = "Image", document = "Document", file = "File" } }\n` +
+    `enum LAACopy { static let chatsSearch = "Search"; enum Assets { static let folder = "Folder", image = "Image", document = "Document", file = "File" } }\n` +
+    `struct LAASearchField: View { let placeholder: String; @Binding var text: String; let identifier: String; var focus: FocusState<Bool>.Binding? = nil; var glass = true; var body: some View { EmptyView() } }\n` +
     `enum LAADeviceCopy { static let isMac = false; static func shown(_ text: String) -> String { text } }\n` +
     `enum LAADateText { enum Format { case dayTime }; static func relative(_ date: Date) -> String { "" }; static func string(_ date: Date, _ format: Format) -> String { "" } }\n` +
     `struct LAALoadingDots: View { var body: some View { EmptyView() } }\n` +
