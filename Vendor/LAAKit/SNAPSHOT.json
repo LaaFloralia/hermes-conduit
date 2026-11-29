@@ -1,5 +1,5 @@
 {
-  "commit": "1eae5e5ef086d678f35a47847067db187c7477aa",
+  "commit": "6224f32ff26924ec047dd70a1a6979c279adef0f",
   "files": {
     "LICENSES.md": "41d821817bce8a51a37a8a9c01791092d79bb4c79865e7c94e7baf94b9e82365",
     "Package.swift": "bd5633c7965dee359a5e114965572580a5b25a3d267f55ab7fa601281eedef4f",
@@ -47,12 +47,12 @@
     "Sources/LAAKit/Type/LAAType.swift": "eac24791b300882f3e5e6933db5659f26ad885f055f918db04bb16783dd22517",
     "Sources/LAAKit/Usage/LAAUsageCard.swift": "8899d15b700f6d1b813e1211f63546d1ec7d9e0525bfcd8b70101a2b6595cd07",
     "Sources/LAAKit/Working/LAAWorkingStrip.swift": "483528d7a17110e6b013ab89c909d767078a9ac3604b8593bd3a3581486a38dd",
-    "Sources/LAATokens/LAAIcon.generated.swift": "7e8bf298ec160f27845002069f2dd10cdba3fff1ed997155f6851de9c149f83e",
+    "Sources/LAATokens/LAAIcon.generated.swift": "da6b0bac8c75e5613749cd6fb437f50ff29a4698cc0856179da6b70c0a645e5d",
     "Sources/LAATokens/LAAIconImage.swift": "40001e8872093f4337d3e5203f0d73b32f1d74a4a63842f3d4de69eacddc4050",
     "Sources/LAATokens/LAAPalette.swift": "de594ac9389ac27e3ef8e1ad1618e9924259eea19541f10dd60bf64eda9a569c",
     "Sources/LAATokens/LAAThemeStore.swift": "3a2e88181265426b6bc3a0ebf7cd7dec2e7433ca4b83d15e9558f1c9cf16f58d",
     "Sources/LAATokens/LAATokenTypes.swift": "187830c67b7f36409f5bd008d96c826ce2845414ed97cf40a5dcb7deef3c87d0",
-    "Sources/LAATokens/LAATokens.generated.swift": "fcf0f742756478420a68d5ddbbade0e50ef14270399c076a4cced712cff2d56b",
+    "Sources/LAATokens/LAATokens.generated.swift": "694d30b7ac3a3173f03ecbfb0d5f0b636002917dcf183e9c293aca611fa0dc5f",
     "Tests/LAAFontsTests/FontRegistrationTests.swift": "afd21b55d50a9cffb2d4c68d0375aed524b6ab079f91a4024a9d0094c3713691",
     "Tests/LAAKitTests/GlassTabBarTests.swift": "c2ecb592c95b39e9bb5259560eaabcf59cd1e6463cf71fe745dc60dd628d36dd",
     "Tests/LAAKitTests/KitTests.swift": "fc72f6502b22c05435c73cc61480acdcfb88d8155c0f3a9a75df1304a4f9854c",
@@ -60,10 +60,10 @@
     "Tests/LAAKitTests/OwnerProfileStoreTests.swift": "670b45b256929bf8d7e64ad1a81c7c86031b48011d3d5cb90992fbc8f227a838",
     "Tests/LAAKitTests/PickerTests.swift": "b998575793f7b7a5baf8dc936dc5597b7abfefb7618b183c1dbc51c1fd418cd7",
     "Tests/LAATokensTests/TokenTests.swift": "585e0deed64e30ee12a0a46f5412c1d491234cc9124ffe7e5f7103d81ec16334",
-    "VERSION": "97a5d6e540a6120d09c39ddb667e0e8e2bac7fcc2ffef813b82e08fd60365bce",
-    "kit.lock.json": "50907b328c874fa9e1c2de0f61cc0d4cef65bc3afb90a3142ab31b2c9a45f7a2"
+    "VERSION": "967d9afb101346667166f2e76e81910bc190488d7d41d50ca0072e9d92f00e32",
+    "kit.lock.json": "db623786641cbb5390dad8121603c12f565bf8c4896f6527f300ab50bc4689a8"
   },
-  "kitVersion": "0.6.0",
+  "kitVersion": "0.7.0",
   "products": [
     "LAATokens",
     "LAAFonts",
@@ -71,6 +71,6 @@
   ],
   "source": "LaaFloralia/laa-brand-system",
   "sourceDirty": false,
-  "tokenHash": "75026e2f1379e15a24ac0bfa492b10c886fcadccf0f6ab29624c5e80f1fcf6d9",
-  "tokensVersion": "2026.11.4"
+  "tokenHash": "4407a31dc13c2cce33147687bbfd73631d1bfbb2ba7087f96844b95347492902",
+  "tokensVersion": "2026.11.5"
 }
