@@ -244,7 +244,10 @@ function createAccountDrive({ connection, now = Date.now, studioRuleName, accoun
       else if (view === 'my' && !query) q.push("'root' in parents");
       const mediaQueries = { video: "mimeType contains 'video/'", image: "mimeType contains 'image/'", document: "(mimeType contains 'application/' or mimeType contains 'text/') and mimeType != 'application/vnd.google-apps.folder' and mimeType != 'application/vnd.google-apps.shortcut'" };
       if (mediaQueries[fileType]) q.push(mediaQueries[fileType]);
-      if (query) q.push(`fullText contains '${escapeQuery(query)}'`);
+      if (query) {
+        const escaped = escapeQuery(query);
+        q.push(`(name contains '${escaped}' or fullText contains '${escaped}')`);
+      }
       const url = new URL(`${api}/files`);
       url.search = new URLSearchParams({ q: q.join(' and '), pageSize: String(pageSize), spaces: 'drive',
         supportsAllDrives: 'true', includeItemsFromAllDrives: 'true',

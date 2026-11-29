@@ -42,7 +42,7 @@ test('Drive API maps shared drives, shared items, recent, stars, escaped full te
     const page = await drive.list({ view, query: "a'b\\c", pageToken: 'opaque' });
     const u = connection.calls.at(-1).url;
     assert.equal(u.searchParams.get('pageToken'), 'opaque');
-    assert.ok(u.searchParams.get('q').includes("a\\'b\\\\c"));
+    assert.ok(u.searchParams.get('q').includes("(name contains 'a\\'b\\\\c' or fullText contains 'a\\'b\\\\c')"));
     assert.equal(page.items[0].downloadable, true); assert.equal(page.items[0].version, '1');
     assert.equal(page.incompleteSearch, true);
     if (view === 'sharedWithMe') assert.ok(u.searchParams.get('q').includes('sharedWithMe = true'));
