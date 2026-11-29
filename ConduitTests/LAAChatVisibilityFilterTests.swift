@@ -385,8 +385,8 @@ final class LAAChatVisibilityFilterTests: XCTestCase {
             role: .user,
             content: "[Cron job \"Internal\" report: shown in the chat, no reply asked for]\n\nHidden body",
             timestamp: "25",
-            audience: "internal",
-            displayKind: "internal_notification"
+            displayKind: "internal_notification",
+            audience: "internal"
         )
         XCTAssertFalse(LAAChatVisibility.shows(markedAudience))
 
