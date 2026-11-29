@@ -432,6 +432,37 @@ private actor Gate {
         await expectError(.corruptIndex) { try await store.discardIncompleteSaves() }
         await expectError(.corruptIndex) { _ = try await store.remove(pairingID: "pairing-a", id: "file-a") }
         expect(FileManager.default.fileExists(atPath: firstURL.path), "corrupt index cannot erase saved bytes")
+
+        // Multi-account offline isolation (workspace vs ultra) with same file ID.
+        let isoRoot = root.appendingPathComponent("account-isolation")
+        let isoStore = LAADriveOfflineStore(root: isoRoot, capacity: { _ in 10_000_000 })
+        let wsBytes = Data(repeating: 1, count: 1024)
+        let ultraBytes = Data(repeating: 2, count: 1024)
+        let wsRecord = try await isoStore.save(
+            pairingID: "pairing-iso", account: .workspace, id: "shared-id", name: "ws.bin", mimeType: "application/octet-stream",
+            metadata: { LAADriveOfflineMetadata(version: "1", size: 1024, downloadable: true) },
+            range: { _, _, v in LAADriveOfflineChunk(data: wsBytes, total: 1024, version: v) }
+        )
+        let ultraRecord = try await isoStore.save(
+            pairingID: "pairing-iso", account: .ultra, id: "shared-id", name: "ultra.bin", mimeType: "application/octet-stream",
+            metadata: { LAADriveOfflineMetadata(version: "1", size: 1024, downloadable: true) },
+            range: { _, _, v in LAADriveOfflineChunk(data: ultraBytes, total: 1024, version: v) }
+        )
+        expect(wsRecord.effectiveAccount == .workspace && ultraRecord.effectiveAccount == .ultra, "accounts saved separately")
+        let wsListed = try await isoStore.records(pairingID: "pairing-iso", account: .workspace)
+        let ultraListed = try await isoStore.records(pairingID: "pairing-iso", account: .ultra)
+        expect(wsListed.count == 1 && wsListed[0].name == "ws.bin", "workspace listing isolated")
+        expect(ultraListed.count == 1 && ultraListed[0].name == "ultra.bin", "ultra listing isolated")
+        let wsFile = try await isoStore.localFile(pairingID: "pairing-iso", account: .workspace, id: "shared-id")!
+        let ultraFile = try await isoStore.localFile(pairingID: "pairing-iso", account: .ultra, id: "shared-id")!
+        let wsRead = try Data(contentsOf: wsFile)
+        let ultraRead = try Data(contentsOf: ultraFile)
+        expect(wsRead == wsBytes && ultraRead == ultraBytes, "bytes isolated across accounts")
+        _ = try await isoStore.remove(pairingID: "pairing-iso", account: .workspace, id: "shared-id")
+        let wsAfterRemoval = try await isoStore.records(pairingID: "pairing-iso", account: .workspace)
+        let ultraAfterRemoval = try await isoStore.records(pairingID: "pairing-iso", account: .ultra)
+        expect(wsAfterRemoval.isEmpty, "workspace removed")
+        expect(ultraAfterRemoval.count == 1, "ultra untouched when workspace removed")
         print("Drive offline fixture passed")
     }
 }

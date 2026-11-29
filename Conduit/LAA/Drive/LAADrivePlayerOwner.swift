@@ -19,10 +19,10 @@ final class LAADrivePlayerOwner: NSObject, ObservableObject, @preconcurrency AVP
     private var accessTask: Task<Void, Never>?
     private static var pictureInPictureOwners: [ObjectIdentifier: LAADrivePlayerOwner] = [:]
 
-    init(item: LAADriveItem, bridge: LAABridgeSession, studioPath: String?, autoPlay: Bool, localURL: URL? = nil) {
-        let source = LAADrivePlayer(item: item, bridge: bridge, studioPath: studioPath, localURL: localURL)
+    init(item: LAADriveItem, account: LAADriveAccountID = .workspace, bridge: LAABridgeSession, studioPath: String?, autoPlay: Bool, localURL: URL? = nil) {
+        let source = LAADrivePlayer(item: item, account: account, bridge: bridge, studioPath: studioPath, localURL: localURL)
         let audio = LAADriveAudioLease()
-        let contentID = studioPath ?? item.id
+        let contentID = studioPath ?? (account == .workspace ? item.id : "\(account.rawValue):\(item.id)")
         let version = studioPath == nil ? item.version : "content-addressed"
         let identity = LAADrivePlaybackIdentity(pairingID: bridge.deviceID, contentID: contentID, version: version)
         let playback = LAADrivePlaybackCoordinator(

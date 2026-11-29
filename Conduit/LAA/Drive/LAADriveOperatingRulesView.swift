@@ -11,6 +11,7 @@ struct LAADriveOperatingRulesView: View {
     @EnvironmentObject private var bridge: LAABridgeSession
     @Environment(\.dismiss) private var dismiss
     let surface: Surface
+    var account: LAADriveAccountID = .workspace
     @State private var markdown: String?
     @State private var failed = false
     @State private var missing = false
@@ -19,7 +20,7 @@ struct LAADriveOperatingRulesView: View {
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: LAASpacing.x4) {
-                Text(verbatim: surface.source + " / Rules").laaTextStyle(.secondary)
+                Text(verbatim: (surface == .drive ? account.accountName : surface.source) + " / Rules").laaTextStyle(.secondary)
                     .foregroundStyle(LAAColor.secondaryText)
                 if let markdown {
                     MarkdownText(source: markdown, foregroundStyle: LAAColor.text)
@@ -41,7 +42,7 @@ struct LAADriveOperatingRulesView: View {
         .toolbarBackground(LAAColor.surface, for: .navigationBar)
         .toolbarBackground(.visible, for: .navigationBar)
         .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Done") { dismiss() } } }
-        .task(id: [bridge.revision, attempt]) {
+        .task(id: "\(bridge.revision):\(account.rawValue):\(attempt)") {
             markdown = nil; failed = false; missing = false
             do {
                 let source: String
@@ -66,7 +67,7 @@ struct LAADriveOperatingRulesView: View {
     }
 
     private func fetch() async throws -> String {
-        let response: LAABridgeResponse<Rules> = try await bridge.request(method: "GET", path: "/v1/drive/rules/\(surface.rawValue)")
+        let response: LAABridgeResponse<Rules> = try await bridge.request(method: "GET", path: LAADrivePaths.rules(surface.rawValue, account: account))
         return response.data.markdown
     }
 }

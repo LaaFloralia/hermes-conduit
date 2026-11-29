@@ -30,7 +30,7 @@ final class LAADriveBrowseController: ObservableObject {
     func reload(_ requested: LAADriveBrowseQuery, cached: LAADriveListingPage? = nil, using load: Loader) async {
         generation &+= 1
         let expectedGeneration = generation
-        let initial = LAADriveBrowseQuery(section: requested.section, folderID: requested.folderID,
+        let initial = LAADriveBrowseQuery(account: requested.account, section: requested.section, folderID: requested.folderID,
                                           search: requested.search, pageSize: requested.pageSize, fileType: requested.fileType, order: requested.order)
         let previousItems = query == initial ? items : []
         query = initial; items = cached?.items ?? previousItems; cursor = nil; seenCursors = []
@@ -56,7 +56,7 @@ final class LAADriveBrowseController: ObservableObject {
 
     func loadMore(using load: Loader) async {
         guard !loading, let base = query, let previous = cursor else { return }
-        let requested = LAADriveBrowseQuery(section: base.section, folderID: base.folderID,
+        let requested = LAADriveBrowseQuery(account: base.account, section: base.section, folderID: base.folderID,
                                             search: base.search, cursor: previous, pageSize: base.pageSize, fileType: base.fileType, order: base.order)
         let expectedGeneration = generation
         loading = true; error = nil

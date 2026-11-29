@@ -43,6 +43,19 @@ import Foundation
         precondition(page.items[2].version == nil && page.items[2].shortcut?.targetID(visited: []) == nil)
         let oldPage = try JSONDecoder().decode(LAADriveListingPage.self, from: Data("{\"items\":[],\"nextCursor\":null}".utf8))
         precondition(oldPage.incompleteSearch == nil)
+        let ultraQuery = LAADriveBrowseQuery(account: .ultra, section: .my, folderID: "folder_1", search: "clip", pageSize: 10)
+        let ultraFields = Dictionary(uniqueKeysWithValues: URLComponents(string: ultraQuery.path!)!.queryItems!.map { ($0.name, $0.value!) })
+        precondition(ultraFields["account"] == "ultra")
+        let wsDefault = LAADriveBrowseQuery(section: .my)
+        precondition(URLComponents(string: wsDefault.path!)?.queryItems?.contains(where: { $0.name == "account" }) == false)
+        let acctJSON = Data("""
+        {"accounts":[
+          {"id":"workspace","name":"Workspace","role":"company","configured":true,"status":"connected","reason":null},
+          {"id":"ultra","name":"Ultra","role":"personal","configured":false,"status":"not_configured","reason":"drive_not_configured"}
+        ]}
+        """.utf8)
+        let accounts = try JSONDecoder().decode(LAADriveAccountsResponse.self, from: acctJSON)
+        precondition(accounts.accounts.count == 2 && accounts.accounts[1].id == "ultra" && !accounts.accounts[1].configured)
         print("Drive browse models fixture passed")
     }
 }

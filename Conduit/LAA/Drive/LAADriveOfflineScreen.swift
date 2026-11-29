@@ -12,6 +12,7 @@ private struct LAADriveOfflineSelection: Identifiable {
 @MainActor
 struct LAADriveOfflineScreen: View {
     @EnvironmentObject private var bridge: LAABridgeSession
+    var account: LAADriveAccountID = .workspace
     @State private var records: [LAADriveOfflineRecord] = []
     @State private var loading = true
     @State private var busy: Set<String> = []
@@ -21,7 +22,7 @@ struct LAADriveOfflineScreen: View {
 
     var body: some View {
         ScrollView {
-            LAADriveOfflineList(pairingID: (try? operations.pairing(bridge)) ?? "", records: records,
+            LAADriveOfflineList(pairingID: (try? operations.pairing(bridge)) ?? "", account: account, records: records,
                                 loading: loading, busyIDs: busy, error: error,
                                 retry: { Task { await reload() } },
                                 open: { record in Task { await open(record) } },
@@ -29,10 +30,10 @@ struct LAADriveOfflineScreen: View {
                 .padding(LAASpacing.horizontal)
         }
         .background(LAAColor.background.ignoresSafeArea())
-        .navigationTitle("Saved offline")
+        .navigationTitle(Text(verbatim: "\(account.accountName) · Saved offline"))
         .navigationBarTitleDisplayMode(.inline)
         .laaHidesTabBar()
-        .task(id: bridge.revision) { selection = nil; await reload() }
+        .task(id: "\(bridge.revision):\(account.rawValue)") { selection = nil; await reload() }
         .sheet(item: $selection, onDismiss: { Task { await reload() } }) { selected in
             NavigationStack { LAADriveOfflinePreview(opened: selected.opened).environmentObject(bridge) }
         }
@@ -40,7 +41,7 @@ struct LAADriveOfflineScreen: View {
 
     private func reload() async {
         loading = true; error = nil
-        do { records = try await operations.records(bridge: bridge) }
+        do { records = try await operations.records(bridge: bridge, account: account) }
         catch is CancellationError { }
         catch { records = []; self.error = LAADriveOfflineOperations.message(error) }
         loading = false

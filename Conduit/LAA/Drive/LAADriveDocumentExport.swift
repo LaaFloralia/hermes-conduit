@@ -19,10 +19,10 @@ private struct LAADrivePDFErrorEnvelope: Decodable {
 extension LAABridgeClient {
     /// PDF export is a bounded, authenticated 200 response, not a media Range.
     /// The existing Bridge session is ephemeral and refuses redirects.
-    func driveExportPDF(id: String, credentials: LAABridgeCredentials,
+    func driveExportPDF(id: String, account: LAADriveAccountID = .workspace, credentials: LAABridgeCredentials,
                         expectedVersion: String? = nil) async throws -> LAADrivePDFExport {
         let maximum = 10_000_000
-        let path = try LAADrivePaths.metadata(id) + "/export?mimeType=application%2Fpdf"
+        let path = try LAADrivePaths.exportPDF(id, account: account)
         guard expectedVersion.map(Self.validDriveVersion) ?? true,
               let url = URL(string: path, relativeTo: credentials.baseURL)?.absoluteURL,
               url.scheme == credentials.baseURL.scheme, url.host == credentials.baseURL.host,

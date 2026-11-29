@@ -1,14 +1,61 @@
 import { Readable } from 'node:stream';
 import { randomUUID } from 'node:crypto';
 import { BridgeError } from '../errors.mjs';
-import { googleConnection } from '../google/connection.mjs';
+import { createGoogleConnection, googleConnection, readCredentialViaHelper } from '../google/connection.mjs';
 
 const fields = 'id,name,mimeType,size,version,modifiedTime,webViewLink,hasThumbnail,thumbnailLink,thumbnailVersion,capabilities(canDownload,canAddChildren),shortcutDetails,owners(displayName),videoMediaMetadata(durationMillis)';
 const api = 'https://www.googleapis.com/drive/v3';
 const folderType = 'application/vnd.google-apps.folder';
 const rulesByteLimit = 256 * 1024;
+const accountStatusTtlMs = 30_000;
+export const ULTRA_CREDENTIAL_HELPER = '/Users/laa/.config/laa/google-ultra-drive-credential.sh';
+export const DRIVE_ACCOUNTS = [
+  {
+    id: 'workspace',
+    name: 'Workspace',
+    role: 'company',
+    expectedEmail: 'floralia@laa-inc.com',
+    ruleFolder: null,
+    ruleNames: ['Drive運用ルール', 'Drive運用ルール.md'],
+  },
+  {
+    id: 'ultra',
+    name: 'Ultra',
+    role: 'personal',
+    expectedEmail: 'laalabx@gmail.com',
+    ruleFolder: ['LAA-Ultra', '00-Rules'],
+    ruleNames: ['Ultra運用ルール', 'Ultra運用ルール.md'],
+  },
+];
 const escapeQuery = value => value.replaceAll('\\', '\\\\').replaceAll("'", "\\'");
 const fail = (code, message, status = 503) => new BridgeError(status, code, message);
+const parseQuotaInt = value => {
+  if (value === null || value === undefined || value === '') return null;
+  const parsed = Number(value);
+  return Number.isSafeInteger(parsed) && parsed >= 0 ? parsed : null;
+};
+
+export function createUltraGoogleConnection({
+  env = process.env,
+  fetchImpl = fetch,
+  helper = ULTRA_CREDENTIAL_HELPER,
+  readCredential,
+  now = Date.now,
+} = {}) {
+  // Never inherit Workspace LAA_GOOGLE_CALENDAR_* overrides into Ultra.
+  const mappedEnv = {};
+  if (env.LAA_GOOGLE_ULTRA_CLIENT_ID) mappedEnv.LAA_GOOGLE_CALENDAR_CLIENT_ID = env.LAA_GOOGLE_ULTRA_CLIENT_ID;
+  if (env.LAA_GOOGLE_ULTRA_CLIENT_SECRET) mappedEnv.LAA_GOOGLE_CALENDAR_CLIENT_SECRET = env.LAA_GOOGLE_ULTRA_CLIENT_SECRET;
+  if (env.LAA_GOOGLE_ULTRA_REFRESH_TOKEN) mappedEnv.LAA_GOOGLE_CALENDAR_REFRESH_TOKEN = env.LAA_GOOGLE_ULTRA_REFRESH_TOKEN;
+  return createGoogleConnection({
+    env: mappedEnv,
+    fetchImpl,
+    helper,
+    readCredential: readCredential ?? (() => readCredentialViaHelper(helper)),
+    now,
+  });
+}
+
 export function driveItem(f) {
   if (!f || typeof f.id !== 'string' || typeof f.name !== 'string' || typeof f.mimeType !== 'string') throw fail('drive_invalid_response', 'Invalid Google Drive file');
   const workspace = f.mimeType.startsWith('application/vnd.google-apps.') && ![folderType, 'application/vnd.google-apps.shortcut'].includes(f.mimeType);
@@ -21,9 +68,10 @@ export function driveItem(f) {
     shortcut: f.shortcutDetails ? { targetId: f.shortcutDetails.targetId, targetMimeType: f.shortcutDetails.targetMimeType, requiresResourceKey: !!f.shortcutDetails.targetResourceKey } : null, owners: f.owners ?? [],
     exportFormats: workspace ? ['application/pdf'] : [], thumbnailLink: null };
 }
-export function createGoogleDrive({ connection = googleConnection, now = Date.now,
-  studioRuleName = process.env.LAA_STUDIO_RULES_FILE_NAME || 'Studio運用ルール' } = {}) {
+
+function createAccountDrive({ connection, now = Date.now, studioRuleName, accountMeta }) {
   const uploads = new Map();
+  let cachedStatus = null;
   const request = async (url, options = {}) => {
     try { return await connection.request(url, options, 'drive'); }
     catch (error) {
@@ -68,13 +116,72 @@ export function createGoogleDrive({ connection = googleConnection, now = Date.no
   }
   return {
     get,
+    async quota({ signal } = {}) {
+      const url = new URL(`${api}/about`);
+      url.search = new URLSearchParams({ fields: 'user(emailAddress,displayName),storageQuota(limit,usage,usageInDrive,usageInDriveTrash)' });
+      const about = await json(await request(url, { signal }));
+      if (!about || typeof about !== 'object' || Array.isArray(about)) {
+        throw fail('drive_invalid_response', 'Invalid Google Drive about response');
+      }
+      const email = typeof about.user?.emailAddress === 'string' && about.user.emailAddress.trim() !== ''
+        ? about.user.emailAddress.trim() : null;
+      if (accountMeta.expectedEmail && email && email.toLowerCase() !== accountMeta.expectedEmail.toLowerCase()) {
+        throw fail('drive_account_mismatch', 'Google Drive account does not match the configured account', 503);
+      }
+      const storage = about.storageQuota && typeof about.storageQuota === 'object' ? about.storageQuota : {};
+      const limitBytes = parseQuotaInt(storage.limit);
+      const usageBytes = parseQuotaInt(storage.usage);
+      const usageInDriveBytes = parseQuotaInt(storage.usageInDrive);
+      const usageInDriveTrashBytes = parseQuotaInt(storage.usageInDriveTrash);
+      const freeBytes = limitBytes != null && usageBytes != null ? Math.max(0, limitBytes - usageBytes) : null;
+      return {
+        account: accountMeta.id,
+        name: accountMeta.name,
+        role: accountMeta.role,
+        available: true,
+        email,
+        limitBytes,
+        usageBytes,
+        usageInDriveBytes,
+        usageInDriveTrashBytes,
+        freeBytes,
+      };
+    },
+    async accountStatus({ refresh = false } = {}) {
+      if (!refresh && cachedStatus && now() < cachedStatus.expiresAt) return cachedStatus.value;
+      let value;
+      try {
+        await connection.accessToken('drive');
+        value = { id: accountMeta.id, name: accountMeta.name, role: accountMeta.role, configured: true, status: 'connected', reason: null };
+      } catch (error) {
+        if (error?.code === 'drive_not_configured') {
+          value = { id: accountMeta.id, name: accountMeta.name, role: accountMeta.role, configured: false, status: 'not_configured', reason: 'drive_not_configured' };
+        } else if (error?.code === 'drive_auth_required') {
+          value = { id: accountMeta.id, name: accountMeta.name, role: accountMeta.role, configured: true, status: 'auth_required', reason: 'drive_auth_required' };
+        } else {
+          value = { id: accountMeta.id, name: accountMeta.name, role: accountMeta.role, configured: true, status: 'unavailable', reason: error?.code ?? 'drive_unavailable' };
+        }
+      }
+      cachedStatus = { value, expiresAt: now() + accountStatusTtlMs };
+      return value;
+    },
     async operatingRules(surface, { signal } = {}) {
       const studio = surface === 'studio';
-      const folder = studio ? await findRuleItem('root', ['Studio'], signal) : null;
-      if (studio && folder?.kind !== 'folder') return null;
+      let parentId = 'root';
+      if (studio) {
+        const folder = await findRuleItem('root', ['Studio'], signal);
+        if (folder?.kind !== 'folder') return null;
+        parentId = folder.id;
+      } else if (Array.isArray(accountMeta.ruleFolder)) {
+        for (const segment of accountMeta.ruleFolder) {
+          const folder = await findRuleItem(parentId, [segment], signal);
+          if (folder?.kind !== 'folder') return null;
+          parentId = folder.id;
+        }
+      }
       const names = studio ? (studioRuleName.endsWith('.md') ? [studioRuleName] : [studioRuleName, `${studioRuleName}.md`])
-        : ['Drive運用ルール', 'Drive運用ルール.md'];
-      const item = await findRuleItem(folder?.id ?? 'root', names, signal);
+        : accountMeta.ruleNames;
+      const item = await findRuleItem(parentId, names, signal);
       if (!item) return null;
       if (item.downloadable !== true) throw fail('download_forbidden', 'Drive does not permit reading the rules', 403);
       const workspace = item.mimeType === 'application/vnd.google-apps.document';
@@ -88,7 +195,7 @@ export function createGoogleDrive({ connection = googleConnection, now = Date.no
         throw fail('rules_unsupported', 'Drive did not export Markdown', 409);
       }
       const body = await bounded(response, rulesByteLimit);
-      const latest = await findRuleItem(folder?.id ?? 'root', names, signal);
+      const latest = await findRuleItem(parentId, names, signal);
       if (latest?.id !== item.id || latest.version !== item.version || latest.downloadable !== true) {
         throw fail('version_changed', 'The operating rules changed; reload to read the current version', 409);
       }
@@ -231,4 +338,85 @@ export function createGoogleDrive({ connection = googleConnection, now = Date.no
     state.completed = true; state.item = item; state.offset = state.size;
     return { completed: true, offset: state.size, item };
   }
+}
+
+export function createGoogleDrive({
+  connection = googleConnection,
+  ultraConnection,
+  now = Date.now,
+  studioRuleName = process.env.LAA_STUDIO_RULES_FILE_NAME || 'Studio運用ルール',
+} = {}) {
+  const workspaceMeta = DRIVE_ACCOUNTS[0];
+  const ultraMeta = DRIVE_ACCOUNTS[1];
+  const workspaceDrive = createAccountDrive({ connection, now, studioRuleName, accountMeta: workspaceMeta });
+  // Only auto-wire the 1Password Ultra connection in production defaults so
+  // unit tests passing a custom `connection` never invoke `op`.
+  const effectiveUltraConnection = ultraConnection !== undefined
+    ? ultraConnection
+    : (connection === googleConnection ? createUltraGoogleConnection({ now }) : null);
+  const ultraDrive = effectiveUltraConnection
+    ? createAccountDrive({ connection: effectiveUltraConnection, now, studioRuleName, accountMeta: ultraMeta })
+    : null;
+
+  function forAccount(id = 'workspace') {
+    if (id === 'workspace') return workspaceDrive;
+    if (id === 'ultra') {
+      if (!ultraDrive) throw fail('drive_not_configured', 'Ultra Google Drive is not connected', 503);
+      return ultraDrive;
+    }
+    throw new BridgeError(400, 'account_invalid', 'unknown Drive account');
+  }
+
+  async function listAccounts({ refresh = false } = {}) {
+    const [ws, ultra] = await Promise.all([
+      workspaceDrive.accountStatus({ refresh }),
+      ultraDrive
+        ? ultraDrive.accountStatus({ refresh })
+        : Promise.resolve({ id: ultraMeta.id, name: ultraMeta.name, role: ultraMeta.role, configured: false, status: 'not_configured', reason: 'drive_not_configured' }),
+    ]);
+    return [ws, ultra];
+  }
+
+  async function quotaOne(meta, driveAdapter, { signal } = {}) {
+    if (!driveAdapter) {
+      return {
+        account: meta.id, name: meta.name, role: meta.role, available: false,
+        reason: 'drive_not_configured', email: null, limitBytes: null, usageBytes: null,
+        usageInDriveBytes: null, usageInDriveTrashBytes: null, freeBytes: null,
+      };
+    }
+    try {
+      return await driveAdapter.quota({ signal });
+    } catch (error) {
+      const code = error?.code ?? 'drive_unavailable';
+      if (['drive_not_configured', 'drive_auth_required', 'drive_access_denied', 'drive_unavailable', 'drive_invalid_response', 'drive_account_mismatch'].includes(code)) {
+        return {
+          account: meta.id, name: meta.name, role: meta.role, available: false,
+          reason: code, email: null, limitBytes: null, usageBytes: null,
+          usageInDriveBytes: null, usageInDriveTrashBytes: null, freeBytes: null,
+        };
+      }
+      throw error;
+    }
+  }
+
+  async function quota(accountId = 'all', { signal } = {}) {
+    if (accountId === 'all') {
+      const [ws, ultra] = await Promise.all([
+        quotaOne(workspaceMeta, workspaceDrive, { signal }),
+        quotaOne(ultraMeta, ultraDrive, { signal }),
+      ]);
+      return { accounts: [ws, ultra] };
+    }
+    if (accountId === 'workspace') return quotaOne(workspaceMeta, workspaceDrive, { signal });
+    if (accountId === 'ultra') return quotaOne(ultraMeta, ultraDrive, { signal });
+    throw new BridgeError(400, 'account_invalid', 'unknown Drive account');
+  }
+
+  return {
+    ...workspaceDrive,
+    forAccount,
+    listAccounts,
+    quota,
+  };
 }

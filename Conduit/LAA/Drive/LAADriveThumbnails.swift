@@ -13,10 +13,10 @@ private struct LAADriveThumbnailErrorEnvelope: Decodable {
 extension LAABridgeClient {
     /// Fetch only from the authenticated Bridge; never expose its bearer to a
     /// thumbnail URL from Drive. The existing session refuses redirects.
-    func driveThumbnail(id: String, credentials: LAABridgeCredentials) async throws -> Data {
+    func driveThumbnail(id: String, account: LAADriveAccountID = .workspace, credentials: LAABridgeCredentials) async throws -> Data {
         try await LAADriveThumbnailQueue.shared.acquire()
         do {
-            let result = try await fetchDriveThumbnail(id: id, credentials: credentials)
+            let result = try await fetchDriveThumbnail(id: id, account: account, credentials: credentials)
             await LAADriveThumbnailQueue.shared.release()
             return result
         } catch {
@@ -25,10 +25,10 @@ extension LAABridgeClient {
         }
     }
 
-    private func fetchDriveThumbnail(id: String, credentials: LAABridgeCredentials) async throws -> Data {
+    private func fetchDriveThumbnail(id: String, account: LAADriveAccountID, credentials: LAABridgeCredentials) async throws -> Data {
         try Task.checkCancellation()
         let maximum = 2 * 1024 * 1024
-        let path = try LAADrivePaths.metadata(id) + "/thumbnail"
+        let path = try LAADrivePaths.thumbnail(id, account: account)
         guard let url = URL(string: path, relativeTo: credentials.baseURL)?.absoluteURL,
               url.scheme == credentials.baseURL.scheme, url.host == credentials.baseURL.host,
               url.port == credentials.baseURL.port else { throw LAABridgeError.invalidResponse }
@@ -136,17 +136,18 @@ actor LAADriveThumbnailQueue {
 }
 
 /// Strictly bounded compressed bytes. A versionless image is never cached;
-/// a new pairing or thumbnail version has a different key.
+/// a new pairing, account, or thumbnail version has a different key.
 struct LAADriveThumbnailKey: Hashable {
     let pairingID: String
+    let account: LAADriveAccountID
     let fileID: String
     let version: String
 
-    init?(pairingID: String, fileID: String, version: String?) {
+    init?(pairingID: String, account: LAADriveAccountID = .workspace, fileID: String, version: String?) {
         guard (1...200).contains(pairingID.utf8.count), (try? LAADrivePaths.metadata(fileID)) != nil,
               let version, (1...30).contains(version.utf8.count),
               version.utf8.allSatisfy({ (48...57).contains($0) }) else { return nil }
-        self.pairingID = pairingID; self.fileID = fileID; self.version = version
+        self.pairingID = pairingID; self.account = account; self.fileID = fileID; self.version = version
     }
 }
 
@@ -201,9 +202,9 @@ actor LAADriveThumbnailCache {
     }
 
     /// Call when metadata reports access loss, or clear all on pairing changes.
-    func invalidate(pairingID: String, fileID: String) {
-        for key in entries.keys.filter({ $0.pairingID == pairingID && $0.fileID == fileID }) { remove(key) }
-        let prefix = diskPrefix(pairingID: pairingID, fileID: fileID) + "-"
+    func invalidate(pairingID: String, account: LAADriveAccountID = .workspace, fileID: String) {
+        for key in entries.keys.filter({ $0.pairingID == pairingID && $0.account == account && $0.fileID == fileID }) { remove(key) }
+        let prefix = diskPrefix(pairingID: pairingID, account: account, fileID: fileID) + "-"
         for file in diskFiles() where file.lastPathComponent.hasPrefix(prefix) { try? FileManager.default.removeItem(at: file) }
     }
 
@@ -217,13 +218,14 @@ actor LAADriveThumbnailCache {
             .appendingPathComponent("DriveThumbnails-v1", isDirectory: true)
     }
 
-    private func diskPrefix(pairingID: String, fileID: String) -> String {
-        let data = (try? JSONEncoder().encode([pairingID, fileID])) ?? Data()
+    private func diskPrefix(pairingID: String, account: LAADriveAccountID, fileID: String) -> String {
+        let parts = account == .workspace ? [pairingID, fileID] : [pairingID, account.rawValue, fileID]
+        let data = (try? JSONEncoder().encode(parts)) ?? Data()
         return SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()
     }
 
     private func diskURL(_ key: LAADriveThumbnailKey) -> URL? {
-        diskDirectory?.appendingPathComponent(diskPrefix(pairingID: key.pairingID, fileID: key.fileID) + "-" + key.version + ".thumb")
+        diskDirectory?.appendingPathComponent(diskPrefix(pairingID: key.pairingID, account: key.account, fileID: key.fileID) + "-" + key.version + ".thumb")
     }
 
     private func diskFiles() -> [URL] {

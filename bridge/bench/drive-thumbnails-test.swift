@@ -17,6 +17,20 @@ private func expectError<T: Error & Equatable>(_ expected: T, _ run: () async th
         let client = LAABridgeClient()
         let png = try await client.driveThumbnail(id: "file_1", credentials: credentials)
         expect(png.starts(with: [0x89, 0x50, 0x4e, 0x47]), "valid thumbnail")
+        let ultraPng = try await client.driveThumbnail(id: "file_1", account: .ultra, credentials: credentials)
+        expect(ultraPng.starts(with: [0x89, 0x50, 0x4e, 0x47]), "valid ultra thumbnail")
+        let thumbCache = LAADriveThumbnailCache(maximumBytes: 128, maximumEntries: 4)
+        let wsKey = LAADriveThumbnailKey(pairingID: "device1", account: .workspace, fileID: "file_1", version: "1")!
+        let ultraKey = LAADriveThumbnailKey(pairingID: "device1", account: .ultra, fileID: "file_1", version: "1")!
+        await thumbCache.insert(Data([1, 2]), for: wsKey)
+        await thumbCache.insert(Data([3, 4]), for: ultraKey)
+        let wsVal = await thumbCache.value(for: wsKey)
+        let ultraVal = await thumbCache.value(for: ultraKey)
+        expect(wsVal == Data([1, 2]) && ultraVal == Data([3, 4]), "thumbnail accounts isolated")
+        await thumbCache.invalidate(pairingID: "device1", account: .workspace, fileID: "file_1")
+        let wsGone = await thumbCache.value(for: wsKey)
+        let ultraKept = await thumbCache.value(for: ultraKey)
+        expect(wsGone == nil && ultraKept == Data([3, 4]), "invalidating workspace preserves ultra thumbnail")
         await expectError(LAABridgeError.invalidResponse) { _ = try await client.driveThumbnail(id: "../etc", credentials: credentials) }
         await expectError(LAABridgeError.invalidResponse) { _ = try await client.driveThumbnail(id: "file_bad", credentials: credentials) }
         await expectError(LAABridgeError.invalidResponse) { _ = try await client.driveThumbnail(id: "file_wrongmime", credentials: credentials) }

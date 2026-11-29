@@ -20,21 +20,21 @@ struct LAADriveOfflineOpen {
 enum LAADriveOfflineOpener {
     typealias Checker = @MainActor () async throws -> LAADriveOfflineCheckAvailability
 
-    static func open(pairingID: String, id: String, store: LAADriveOfflineStore,
+    static func open(pairingID: String, account: LAADriveAccountID = .workspace, id: String, store: LAADriveOfflineStore,
                      check: Checker) async throws -> LAADriveOfflineOpen {
-        let generation = try await store.accessCheckGeneration(pairingID: pairingID, id: id)
+        let generation = try await store.accessCheckGeneration(pairingID: pairingID, account: account, id: id)
         let availability = try await check()
         try Task.checkCancellation()
         let checkedOnline: Bool
         switch availability {
         case .checked(let result):
-            try await store.recordCheck(pairingID: pairingID, id: id, result: result, expectedGeneration: generation)
+            try await store.recordCheck(pairingID: pairingID, account: account, id: id, result: result, expectedGeneration: generation)
             checkedOnline = true
         case .offline:
             checkedOnline = false
         }
         try Task.checkCancellation()
-        guard let record = try await store.records(pairingID: pairingID).first(where: { $0.id == id }) else {
+        guard let record = try await store.records(pairingID: pairingID, account: account).first(where: { $0.id == id }) else {
             throw LAADriveOfflineError.unavailable
         }
         switch record.access {
@@ -43,7 +43,7 @@ enum LAADriveOfflineOpener {
         case .unknown: throw LAADriveOfflineError.permissionUnknown
         case .verified, .stale: break
         }
-        guard let copy = try await store.localCopy(pairingID: pairingID, id: id) else {
+        guard let copy = try await store.localCopy(pairingID: pairingID, account: account, id: id) else {
             throw LAADriveOfflineError.unavailable
         }
         try Task.checkCancellation()

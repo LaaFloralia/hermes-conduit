@@ -141,11 +141,21 @@ enum LAADriveData {
                                          retryable: false, details: nil, requestId: nil, currentETag: nil)
             }
             let components = URLComponents(string: path)
+            let account = components?.queryItems?.first(where: { $0.name == "account" })?.value ?? "workspace"
+            if fixture == "ultraUnconfigured" && account == "ultra" {
+                throw LAABridgeHTTPError(status: 503, code: "drive_not_configured", message: nil,
+                                         retryable: false, details: nil, requestId: nil, currentETag: nil)
+            }
             let folder = components?.queryItems?.first(where: { $0.name == "folderId" })?.value
             let search = components?.queryItems?.first(where: { $0.name == "query" })?.value
             let type = components?.queryItems?.first(where: { $0.name == "type" })?.value
             let cursor = components?.queryItems?.first(where: { $0.name == "cursor" })?.value
-            var objects: [[String: String]] = fixture == "empty" ? [] : folder == "folder1" ? [
+            var objects: [[String: String]] = fixture == "empty" ? [] : account == "ultra" ? (folder == "ultra_folder_1" ? [
+                ["id": "ultra_doc_2", "name": "Ultra Sample.pdf", "mimeType": "application/pdf", "kind": "file"]
+            ] : [
+                ["id": "ultra_folder_1", "name": "LAA-Ultra", "mimeType": "application/vnd.google-apps.folder", "kind": "folder"],
+                ["id": "ultra_doc_1", "name": "Ultra運用ルール.md", "mimeType": "text/markdown", "kind": "file"]
+            ]) : folder == "folder1" ? [
                 ["id": "doc2", "name": "Inside", "mimeType": "application/pdf", "kind": "file"]
             ] : [
                 ["id": "folder1", "name": "Projects", "mimeType": "application/vnd.google-apps.folder", "kind": "folder"],
@@ -221,8 +231,8 @@ enum LAADriveData {
         return page
     }
 
-    @MainActor static func listingMetadata(_ id: String, bridge: LAABridgeSession) async throws -> LAADriveListingItem {
-        let path = try LAADrivePaths.metadata(id)
+    @MainActor static func listingMetadata(_ id: String, account: LAADriveAccountID = .workspace, bridge: LAABridgeSession) async throws -> LAADriveListingItem {
+        let path = try LAADrivePaths.metadata(id, account: account)
         #if DEBUG
         if fixture != nil {
             let data = try JSONSerialization.data(withJSONObject: ["id": id, "name": id, "mimeType": "application/pdf",
@@ -234,12 +244,12 @@ enum LAADriveData {
         return result.data
     }
 
-    @MainActor static func metadata(_ item: LAADriveItem, bridge: LAABridgeSession) async throws -> LAADriveItem {
+    @MainActor static func metadata(_ item: LAADriveItem, account: LAADriveAccountID = .workspace, bridge: LAABridgeSession) async throws -> LAADriveItem {
         #if DEBUG
         if fixture != nil {
             let fixtureSize: Int64
             if item.isWorkspace { fixtureSize = 0 }
-            else { fixtureSize = (try? await LAADriveContent.range(item, offset: 0, length: 1, bridge: bridge).total) ?? 1024 }
+            else { fixtureSize = (try? await LAADriveContent.range(item, offset: 0, length: 1, account: account, bridge: bridge).total) ?? 1024 }
             let data = try JSONSerialization.data(withJSONObject: [
                 "id": item.id, "name": item.name, "mimeType": item.mimeType, "kind": item.kind,
                 "size": item.isWorkspace ? NSNull() as Any : fixtureSize as Any,
@@ -249,12 +259,12 @@ enum LAADriveData {
             return try JSONDecoder().decode(LAADriveItem.self, from: data)
         }
         #endif
-        let path = try LAADrivePaths.metadata(item.id)
+        let path = try LAADrivePaths.metadata(item.id, account: account)
         let result: LAABridgeResponse<LAADriveItem> = try await bridge.request(method: "GET", path: path)
         return result.data
     }
 
-    @MainActor static func exportPDF(_ item: LAADriveItem, bridge: LAABridgeSession,
+    @MainActor static func exportPDF(_ item: LAADriveItem, account: LAADriveAccountID = .workspace, bridge: LAABridgeSession,
                                      expectedVersion: String?) async throws -> LAADrivePDFExport {
         #if DEBUG
         if fixture != nil {
@@ -266,7 +276,12 @@ enum LAADriveData {
             return LAADrivePDFExport(data: data, version: "1")
         }
         #endif
-        return try await bridge.driveExportPDF(id: item.id, expectedVersion: expectedVersion)
+        if account == .workspace {
+            return try await bridge.driveExportPDF(id: item.id, expectedVersion: expectedVersion)
+        }
+        return try await bridge.withAuthenticatedClient { client, credentials in
+            try await client.driveExportPDF(id: item.id, account: account, credentials: credentials, expectedVersion: expectedVersion)
+        }
     }
 }
 #endif

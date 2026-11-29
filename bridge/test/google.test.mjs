@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createGoogleConnection } from '../src/google/connection.mjs';
-import { createGoogleDrive } from '../src/drive/google.mjs';
+import { createGoogleDrive, createUltraGoogleConnection } from '../src/drive/google.mjs';
 import { createGoogleCalendar } from '../src/calendar/google.mjs';
 import { createCalendarReminders } from '../src/calendar/reminders.mjs';
 import { startBridge } from './helpers.mjs';
@@ -425,4 +425,93 @@ test('Drive filters before pagination and returns video duration without assumin
     assert.equal((await bridge.request('/v1/drive/files?order=unknown', { token })).status, 400);
     assert.equal((await bridge.request('/v1/drive/files?type=unknown', { token })).status, 400);
   } finally { await bridge.close(); }
+});
+
+test('createUltraGoogleConnection isolates env/tokens from Workspace and guards account mismatch and quota', async () => {
+  let wsRefreshes = 0;
+  let ultraRefreshes = 0;
+  let ultraReads = 0;
+  const wsConn = createGoogleConnection({
+    env: {},
+    readCredential: async () => ({ client_id: 'ws-id', client_secret: 'ws-sec', refresh_token: 'ws-ref' }),
+    fetchImpl: async (url) => {
+      const u = new URL(url);
+      if (u.hostname === 'oauth2.googleapis.com') {
+        wsRefreshes += 1;
+        return json({ access_token: `ws-tok-${wsRefreshes}`, expires_in: 3600 });
+      }
+      if (u.pathname === '/drive/v3/about') {
+        return json({
+          user: { emailAddress: 'floralia@laa-inc.com', displayName: 'Workspace' },
+          storageQuota: { limit: '32212254720', usage: '10737418240', usageInDrive: '8589934592', usageInDriveTrash: '1073741824' },
+        });
+      }
+      return json({ files: [{ ...file, id: 'ws_only', name: 'Workspace.pdf' }] });
+    },
+  });
+  const ultraConn = createUltraGoogleConnection({
+    // Workspace env vars must be ignored by Ultra connection.
+    env: {
+      LAA_GOOGLE_CALENDAR_CLIENT_ID: 'ws-env-id',
+      LAA_GOOGLE_CALENDAR_CLIENT_SECRET: 'ws-env-sec',
+      LAA_GOOGLE_CALENDAR_REFRESH_TOKEN: 'ws-env-ref',
+    },
+    readCredential: async () => ({ client_id: 'ultra-id', client_secret: 'ultra-sec', refresh_token: 'ultra-ref' }),
+    fetchImpl: async (url, options) => {
+      const u = new URL(url);
+      if (u.hostname === 'oauth2.googleapis.com') {
+        assert.match(String(options.body), /ultra-ref/);
+        ultraRefreshes += 1;
+        return json({ access_token: `ultra-tok-${ultraRefreshes}`, expires_in: 3600 });
+      }
+      if (u.pathname === '/drive/v3/about') {
+        return json({
+          user: { emailAddress: 'laalabx@gmail.com', displayName: 'Ultra' },
+          storageQuota: { limit: '30000000000000', usage: '1000000000000', usageInDrive: '900000000000', usageInDriveTrash: '0' },
+        });
+      }
+      ultraReads += 1;
+      if (ultraReads === 1) return json({}, 401);
+      return json({ files: [{ ...file, id: 'ultra_only', name: 'Ultra.bin' }] });
+    },
+  });
+
+  const drive = createGoogleDrive({ connection: wsConn, ultraConnection: ultraConn });
+  const wsList = await drive.list();
+  const ultraList = await drive.forAccount('ultra').list();
+  assert.equal(wsList.items[0].id, 'ws_only');
+  assert.equal(ultraList.items[0].id, 'ultra_only');
+  // Ultra recovered from 401 without invalidating Workspace token.
+  assert.equal(wsRefreshes, 1);
+  assert.equal(ultraRefreshes, 2);
+
+  const accounts = await drive.listAccounts({ refresh: true });
+  assert.deepEqual(accounts.map(a => [a.id, a.status, a.configured]), [['workspace', 'connected', true], ['ultra', 'connected', true]]);
+
+  const q = await drive.quota('all');
+  assert.equal(q.accounts[0].freeBytes, 21474836480);
+  assert.equal(q.accounts[1].freeBytes, 29000000000000);
+
+  // Unconfigured ultra reports available:false, reason:drive_not_configured, limitBytes:null (never 0).
+  const unconfiguredUltra = createUltraGoogleConnection({
+    env: {},
+    readCredential: async () => { throw new Error('missing op item'); },
+  });
+  const halfDrive = createGoogleDrive({ connection: wsConn, ultraConnection: unconfiguredUltra });
+  const halfQuota = await halfDrive.quota('all');
+  assert.equal(halfQuota.accounts[0].available, true);
+  assert.equal(halfQuota.accounts[1].available, false);
+  assert.equal(halfQuota.accounts[1].reason, 'drive_not_configured');
+  assert.equal(halfQuota.accounts[1].limitBytes, null);
+
+  // Account email mismatch is detected and rejected cleanly.
+  const wrongEmailConn = mockConnection(() => json({
+    user: { emailAddress: 'wrong@example.com' },
+    storageQuota: { limit: '1000', usage: '10' },
+  }));
+  const mismatchDrive = createGoogleDrive({ connection: wsConn, ultraConnection: wrongEmailConn });
+  await assert.rejects(mismatchDrive.forAccount('ultra').quota(), e => e.code === 'drive_account_mismatch');
+  const mismatchSummary = await mismatchDrive.quota('ultra');
+  assert.equal(mismatchSummary.available, false);
+  assert.equal(mismatchSummary.reason, 'drive_account_mismatch');
 });

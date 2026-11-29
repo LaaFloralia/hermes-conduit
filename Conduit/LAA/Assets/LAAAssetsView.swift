@@ -2,10 +2,11 @@
 import SwiftUI
 
 private struct LAADriveSelection: Hashable, Identifiable {
+    let account: LAADriveAccountID
     let entry: LAADriveListingItem
     let images: [LAADriveItem]
     var poster: UIImage? = nil
-    var id: String { entry.id }
+    var id: String { "\(account.rawValue):\(entry.id)" }
 }
 
 struct LAAAssetsView: View {
@@ -16,6 +17,7 @@ struct LAAAssetsView: View {
     @State private var uploadFolderID: String?
     @State private var driveRevision = 0
     @State private var driveLayoutToggle = 0
+    @State private var driveAccount: LAADriveAccountID = .workspace
     @State private var studioSelected = false
     @ObservedObject private var linkRequest = LAAWorkLinkRequest.shared
     private let initialStudioSection: Int
@@ -57,14 +59,23 @@ struct LAAAssetsView: View {
             }
         }
         .tint(LAAColor.link)
-        .sheet(isPresented: $showUpload) { LAADriveUpload(folderId: uploadFolderID) { driveRevision &+= 1 }.environmentObject(bridge).laaSheetSize(.form) }
+        .sheet(isPresented: $showUpload) { LAADriveUpload(folderId: uploadFolderID, account: driveAccount) { driveRevision &+= 1 }.environmentObject(bridge).laaSheetSize(.form) }
         .sheet(isPresented: $showPairing) { LAAPairingView().environmentObject(bridge) }
         .navigationDestination(item: $selected) { selected in
             if selected.entry.item.isMedia || selected.entry.item.isImage {
-                LAADrivePreviewView(item: selected.entry.item, images: selected.images, poster: selected.poster)
+                LAADrivePreviewView(item: selected.entry.item, account: selected.account, images: selected.images, poster: selected.poster)
             } else {
-                LAADriveDetailView(item: selected.entry.item, webViewURL: selected.entry.safeWebViewURL, images: selected.images)
+                LAADriveDetailView(item: selected.entry.item, account: selected.account, webViewURL: selected.entry.safeWebViewURL, images: selected.images)
             }
+        }
+        .onChange(of: driveAccount) { _, _ in
+            selected = nil
+            desktopSelected = nil
+            folderTask?.cancel()
+            folderTask = nil
+            folderPlan = nil
+            confirmFolder = false
+            folderMessage = nil
         }
         .onChange(of: bridge.revision) { _, _ in
             selected = nil
@@ -162,6 +173,7 @@ struct LAAAssetsView: View {
     @ViewBuilder private var desktopDetail: some View {
         if let desktopSelected {
             LAADriveDetailView(item: desktopSelected.entry.item,
+                               account: desktopSelected.account,
                                webViewURL: desktopSelected.entry.safeWebViewURL,
                                images: desktopSelected.images,
                                contentMaxWidth: LAADesktopMetrics.documentWidth,
@@ -175,7 +187,9 @@ struct LAAAssetsView: View {
     }
 
     private var driveBrowser: some View {
-        LAADriveBrowserView(revision: bridge.revision, refreshID: driveRevision, cached: { query in
+        LAADriveBrowserView(revision: bridge.revision, refreshID: driveRevision, account: driveAccount, onSelectAccount: { next in
+            driveAccount = next
+        }, cached: { query in
             LAADriveData.cachedListing(query, bridge: bridge)
         }, upload: { folderID in uploadFolderID = folderID; showUpload = true }, load: { query in
             try await LAADriveData.listingPage(query, bridge: bridge)
@@ -183,13 +197,14 @@ struct LAAAssetsView: View {
             try await thumbnail(entry)
         }, resolveShortcut: { entry, visited in
             try await LAADriveShortcutResolver.resolve(entry, visitedFolderIDs: visited) { id in
-                try await LAADriveData.listingMetadata(id, bridge: bridge)
+                try await LAADriveData.listingMetadata(id, account: driveAccount, bridge: bridge)
             }
         }, errorMessage: LAADrivePresentation.message, open: { entry, images in
+            let currentAccount = driveAccount
             if laaDesktop {
-                desktopSelected = .init(entry: entry, images: images)
+                desktopSelected = .init(account: currentAccount, entry: entry, images: images)
             } else {
-                selected = .init(entry: entry, images: images, poster: LAADriveDecodedThumbnails.value(entry: entry, revision: bridge.revision))
+                selected = .init(account: currentAccount, entry: entry, images: images, poster: LAADriveDecodedThumbnails.value(entry: entry, revision: bridge.revision, account: currentAccount))
             }
         }, saveFolder: { entry in
             planFolder(entry)
@@ -200,9 +215,10 @@ struct LAAAssetsView: View {
 
     private func saveFile(_ entry: LAADriveListingItem) {
         guard folderTask == nil else { return }
+        let account = driveAccount
         folderTask = Task {
             do {
-                try await LAADriveOfflineOperations.shared.save(entry.item, bridge: bridge)
+                try await LAADriveOfflineOperations.shared.save(entry.item, account: account, bridge: bridge)
                 folderMessage = "この端末に保存しました"
             } catch is CancellationError { }
             catch { folderMessage = LAADriveOfflineOperations.message(error) }
@@ -214,13 +230,14 @@ struct LAAAssetsView: View {
         guard folderTask == nil else { return }
         folderMessage = AppLocalization.string("Preparing…")
         let revision = bridge.revision
+        let account = driveAccount
         folderTask = Task {
             do {
                 let plan = try await LAADriveOfflineFolder.plan(rootID: entry.id) { id, cursor in
-                    try await LAADriveData.listingPage(.init(section: .my, folderID: id, cursor: cursor), bridge: bridge)
+                    try await LAADriveData.listingPage(.init(account: account, section: .my, folderID: id, cursor: cursor), bridge: bridge)
                 }
                 try Task.checkCancellation()
-                guard bridge.revision == revision else { throw CancellationError() }
+                guard bridge.revision == revision, driveAccount == account else { throw CancellationError() }
                 folderPlan = plan
                 folderMessage = nil
                 confirmFolder = true
@@ -233,10 +250,11 @@ struct LAAAssetsView: View {
     private func saveFolder(_ plan: LAADriveOfflineFolderPlan) {
         guard folderTask == nil else { return }
         folderPlan = nil
+        let account = driveAccount
         folderMessage = "\(AppLocalization.string("Saving offline")) 0 / \(plan.files.count)"
         folderTask = Task {
             let result = await LAADriveOfflineFolder.save(plan) { entry in
-                try await LAADriveOfflineOperations.shared.save(entry.item, bridge: bridge)
+                try await LAADriveOfflineOperations.shared.save(entry.item, account: account, bridge: bridge)
             } progress: { completed, total in
                 folderMessage = "\(AppLocalization.string("Saving offline")) \(completed) / \(total)"
             }
@@ -252,20 +270,28 @@ struct LAAAssetsView: View {
     private func thumbnail(_ entry: LAADriveListingItem) async throws -> Data? {
         let pairingID = bridge.deviceID
         let revision = bridge.revision
-        let key = pairingID.flatMap { LAADriveThumbnailKey(pairingID: $0, fileID: entry.id, version: entry.thumbnailVersion ?? entry.version) }
+        let account = driveAccount
+        let key = pairingID.flatMap { LAADriveThumbnailKey(pairingID: $0, account: account, fileID: entry.id, version: entry.thumbnailVersion ?? entry.version) }
         if let cached = await thumbnailCache.value(for: key) {
-            guard bridge.revision == revision, bridge.deviceID == pairingID else { throw CancellationError() }
+            guard bridge.revision == revision, bridge.deviceID == pairingID, driveAccount == account else { throw CancellationError() }
             return cached
         }
         do {
-            let data = try await bridge.driveThumbnail(id: entry.id)
-            guard bridge.revision == revision, bridge.deviceID == pairingID else { throw CancellationError() }
+            let data: Data
+            if account == .workspace {
+                data = try await bridge.driveThumbnail(id: entry.id)
+            } else {
+                data = try await bridge.withAuthenticatedClient { client, credentials in
+                    try await client.driveThumbnail(id: entry.id, account: account, credentials: credentials)
+                }
+            }
+            guard bridge.revision == revision, bridge.deviceID == pairingID, driveAccount == account else { throw CancellationError() }
             await thumbnailCache.insert(data, for: key)
             return data
         } catch {
             if let error = error as? LAABridgeHTTPError, [403, 404].contains(error.status), let pairingID {
-                LAADriveDecodedThumbnails.invalidate(entry: entry, revision: revision)
-                await thumbnailCache.invalidate(pairingID: pairingID, fileID: entry.id)
+                LAADriveDecodedThumbnails.invalidate(entry: entry, revision: revision, account: account)
+                await thumbnailCache.invalidate(pairingID: pairingID, account: account, fileID: entry.id)
             }
             throw error
         }

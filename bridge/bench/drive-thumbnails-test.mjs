@@ -73,10 +73,11 @@ try {
   const process = spawn(binary, [`http://127.0.0.1:${server.address().port}`], { stdio: 'inherit' });
   const [code] = await once(process, 'exit');
   assert.equal(code, 0, 'Swift fixture passed');
-  assert.ok(seen.length >= 28);
+  assert.ok(seen.length >= 29);
   assert.ok(peakThumbnails <= 6 && peakThumbnails > 1, "thumbnail concurrency bounded at six");
   assert.ok(seen.every((item) => item.method === 'GET' && item.authorization === 'Bearer fixture-token' &&
-    item.url.endsWith('/thumbnail') && !item.url.includes('fixture-token') && !item.range));
+    (item.url.endsWith('/thumbnail') || item.url.endsWith('/thumbnail?account=ultra')) && !item.url.includes('fixture-token') && !item.range));
+  assert.ok(seen.some((item) => item.url.endsWith('/thumbnail?account=ultra')), 'ultra thumbnail route tested');
   assert.ok(!seen.some((item) => item.url === '/redirect-target'), 'redirect did not receive the bearer');
   assert.equal(slowClosed, true, 'cancellation closes the local response');
 } catch (error) {

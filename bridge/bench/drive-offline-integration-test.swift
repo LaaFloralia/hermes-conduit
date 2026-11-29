@@ -72,6 +72,16 @@ struct OfflineFixture {
         try await operations.remove(records[0], bridge: bridge)
         let afterRemoval = try await operations.records(bridge: bridge)
         precondition(afterRemoval.isEmpty)
-        print("Offline integration fixture passed: file and PDF save, offline, denial, recovery, version change, pairing and removal")
+        try await operations.save(item, account: .ultra, bridge: bridge)
+        let ultraOnly = try await operations.records(bridge: bridge, account: .ultra)
+        let wsOnly = try await operations.records(bridge: bridge, account: .workspace)
+        precondition(ultraOnly.count == 1 && wsOnly.isEmpty)
+        bridge.requestedAccounts.removeAll()
+        _ = try await operations.open(ultraOnly[0], bridge: bridge)
+        precondition(bridge.requestedAccounts.contains(.ultra) && !bridge.requestedAccounts.contains(.workspace))
+        try await operations.remove(ultraOnly[0], bridge: bridge)
+        let afterUltraRemoval = try await operations.records(bridge: bridge, account: .ultra)
+        precondition(afterUltraRemoval.isEmpty)
+        print("Offline integration fixture passed: file and PDF save, offline, denial, recovery, version change, pairing, account isolation and removal")
     }
 }

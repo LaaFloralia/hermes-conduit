@@ -26,6 +26,7 @@ struct LAADriveUpload: View {
     @EnvironmentObject private var bridge: LAABridgeSession
     @Environment(\.dismiss) private var dismiss
     let folderId: String?
+    let account: LAADriveAccountID
     let completed: () -> Void
     @State private var file: URL?
     @State private var ownsFile = false
@@ -40,9 +41,10 @@ struct LAADriveUpload: View {
     /// A file dropped on the Drive list arrives already chosen: the sheet keeps
     /// the same confirmation and upload path as a picked file. `ownsDroppedFile`
     /// is set for the copy the drop made in the temporary folder.
-    init(folderId: String?, droppedFile: URL? = nil, ownsDroppedFile: Bool = false,
+    init(folderId: String?, account: LAADriveAccountID = .workspace, droppedFile: URL? = nil, ownsDroppedFile: Bool = false,
          completed: @escaping () -> Void) {
         self.folderId = folderId
+        self.account = account
         self.completed = completed
         _file = State(initialValue: droppedFile)
         _ownsFile = State(initialValue: ownsDroppedFile)
@@ -55,7 +57,7 @@ struct LAADriveUpload: View {
                 Button { picker = true } label: { Text(verbatim: "Choose from Files") }.disabled(busy)
                 if let file {
                     Text(verbatim: file.lastPathComponent)
-                    Text(verbatim: folderId == nil ? "Destination: My Drive" : "Destination: Current Folder")
+                    Text(verbatim: folderId == nil ? "Destination: \(account.accountName) · My Drive" : "Destination: \(account.accountName) · Current Folder")
                     Button { confirm = true } label: { Text(verbatim: session == nil ? "Upload" : "Resume") }.disabled(busy)
                 }
                 if busy { ProgressView(value: fraction) }
@@ -74,7 +76,7 @@ struct LAADriveUpload: View {
                     cleanup(); file = media.url; ownsFile = true; session = nil
                 } catch { message = "写真・動画を読み込めませんでした。" }
             }
-            .confirmationDialog(Text(verbatim: "Google Driveにアップロードしますか？"), isPresented: $confirm, titleVisibility: .visible) {
+            .confirmationDialog(Text(verbatim: "Google Drive（\(account.accountName)）にアップロードしますか？"), isPresented: $confirm, titleVisibility: .visible) {
                 Button { Task { await upload() } } label: { Text(verbatim: "Upload") }
             }
         }.interactiveDismissDisabled(busy).onDisappear { cleanup() }
@@ -93,7 +95,7 @@ struct LAADriveUpload: View {
             let size = (try file.resourceValues(forKeys: [.fileSizeKey])).fileSize ?? 0
             guard size > 0 else { message = "空のファイルは追加できません。"; return }
             let type = UTType(filenameExtension: file.pathExtension)?.preferredMIMEType ?? "application/octet-stream"
-            var info: [String: Any] = ["name": file.lastPathComponent, "mimeType": type, "size": size]
+            var info: [String: Any] = ["name": file.lastPathComponent, "mimeType": type, "size": size, "account": account.rawValue]
             if let folderId { info["folderId"] = folderId }
             let resuming = session != nil
             if session == nil {

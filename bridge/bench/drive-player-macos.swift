@@ -27,8 +27,15 @@ enum LAACopy {
     enum Drive { static let invalidPreview = "Invalid preview" }
 }
 enum LAADrivePaths {
-    static func content(_ id: String) throws -> String { "/v1/drive/files/\(id)/content" }
+    static func content(_ id: String, account: LAADriveAccountID = .workspace) throws -> String {
+        let base = "/v1/drive/files/\(id)/content"
+        return account == .workspace ? base : "\(base)?account=\(account.rawValue)"
+    }
     static func validVersion(_ value: String) -> Bool { !value.isEmpty && value.allSatisfy(\.isNumber) }
+}
+enum LAADriveAccountID: String, CaseIterable, Codable, Hashable, Sendable {
+    case workspace, ultra
+    var accountName: String { self == .workspace ? "Workspace" : "Ultra" }
 }
 enum LAAStudioMedia { static func bridgePathIsValid(_ path: String) -> Bool { false } }
 struct RangeResult {
@@ -95,6 +102,7 @@ enum LAADriveContent {
     @MainActor static var requests = 0
     @MainActor static var completedRanges: [[String: Double]] = []
     @MainActor static func range(_ item: LAADriveItem, offset: Int64, length: Int,
+                                 account: LAADriveAccountID = .workspace,
                                  bridge: LAABridgeSession, expectedVersion: String? = nil) async throws -> RangeResult {
         requests += 1
         var request = URLRequest(url: bridge.baseURL.appendingPathComponent("v1/drive/files/\(item.id)/content"))

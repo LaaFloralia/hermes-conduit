@@ -13,6 +13,7 @@ final class LAADrivePlayer: NSObject, ObservableObject, @preconcurrency AVAssetR
     @Published var error: String?
     let player = AVPlayer()
     private let item: LAADriveItem
+    private let account: LAADriveAccountID
     private let bridge: LAABridgeSession
     private let studioPath: String?
     private let localURL: URL?
@@ -21,8 +22,8 @@ final class LAADrivePlayer: NSObject, ObservableObject, @preconcurrency AVAssetR
     private var observer: Any?
     private var statusObservation: NSKeyValueObservation?
 
-    init(item: LAADriveItem, bridge: LAABridgeSession, studioPath: String? = nil, localURL: URL? = nil) {
-        self.item = item; self.bridge = bridge; self.studioPath = studioPath; self.localURL = localURL
+    init(item: LAADriveItem, account: LAADriveAccountID = .workspace, bridge: LAABridgeSession, studioPath: String? = nil, localURL: URL? = nil) {
+        self.item = item; self.account = account; self.bridge = bridge; self.studioPath = studioPath; self.localURL = localURL
         self.resolvedVersion = item.version.flatMap { LAADrivePaths.validVersion($0) ? $0 : nil }
         super.init()
         open()
@@ -36,8 +37,8 @@ final class LAADrivePlayer: NSObject, ObservableObject, @preconcurrency AVAssetR
             url = localURL
         } else {
             guard localURL == nil,
-                  (studioPath.map(LAAStudioMedia.bridgePathIsValid) ?? ((try? LAADrivePaths.content(item.id)) != nil)),
-                  let remoteURL = URL(string: "laa-drive://asset/\(item.id)") else {
+                  (studioPath.map(LAAStudioMedia.bridgePathIsValid) ?? ((try? LAADrivePaths.content(item.id, account: account)) != nil)),
+                  let remoteURL = URL(string: "laa-drive://asset/\(account.rawValue)/\(item.id)") else {
                 error = LAABridgeError.invalidResponse.japaneseText
                 return
             }
@@ -136,7 +137,7 @@ final class LAADrivePlayer: NSObject, ObservableObject, @preconcurrency AVAssetR
         defer { pending.values.forEach { $0.cancel() } }
         func fetch(_ start: Int64, _ length: Int, _ version: String?) async throws -> LAADriveRangeResponse {
             if let studioPath { return try await bridge.driveRange(path: studioPath, offset: start, length: length) }
-            return try await LAADriveContent.range(item, offset: start, length: length, bridge: bridge, expectedVersion: version)
+            return try await LAADriveContent.range(item, offset: start, length: length, account: account, bridge: bridge, expectedVersion: version)
         }
         repeat {
             try Task.checkCancellation()
@@ -191,13 +192,13 @@ struct LAADrivePlayerView: View {
 
     /// Studio paths are validated content-addressed Bridge paths. Drive does
     /// not autoplay by default; callers can opt in and observe player state.
-    init(item: LAADriveItem, bridge: LAABridgeSession, studioPath: String? = nil,
+    init(item: LAADriveItem, account: LAADriveAccountID = .workspace, bridge: LAABridgeSession, studioPath: String? = nil,
          autoPlay: Bool = false, poster: UIImage? = nil, showsDetails: Bool = false, onStateChange: @escaping (LAADrivePlaybackState) -> Void = { _ in }) {
         self.item = item
         self.poster = poster
         self.showsDetails = showsDetails
         self.onStateChange = onStateChange
-        _owner = StateObject(wrappedValue: LAADrivePlayerOwner(item: item, bridge: bridge,
+        _owner = StateObject(wrappedValue: LAADrivePlayerOwner(item: item, account: account, bridge: bridge,
                                                                 studioPath: studioPath, autoPlay: autoPlay))
     }
     var body: some View {

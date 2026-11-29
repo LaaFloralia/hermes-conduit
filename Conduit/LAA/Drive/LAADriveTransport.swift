@@ -5,16 +5,46 @@ import UIKit
 #endif
 
 enum LAADrivePaths {
-    static func metadata(_ id: String) throws -> String {
+    private static func baseMetadata(_ id: String) throws -> String {
         let allowed = CharacterSet(charactersIn: "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_-")
         guard (5...2048).contains(id.utf8.count), id.unicodeScalars.allSatisfy(allowed.contains) else {
             throw LAABridgeError.invalidResponse
         }
         return "/v1/drive/files/\(id)"
     }
-    static func content(_ id: String) throws -> String { try metadata(id) + "/content" }
+    static func metadata(_ id: String, account: LAADriveAccountID = .workspace) throws -> String {
+        let base = try baseMetadata(id)
+        return account == .workspace ? base : "\(base)?account=\(account.rawValue)"
+    }
+    static func content(_ id: String, account: LAADriveAccountID = .workspace) throws -> String {
+        let base = try baseMetadata(id) + "/content"
+        return account == .workspace ? base : "\(base)?account=\(account.rawValue)"
+    }
+    static func thumbnail(_ id: String, account: LAADriveAccountID = .workspace) throws -> String {
+        let base = try baseMetadata(id) + "/thumbnail"
+        return account == .workspace ? base : "\(base)?account=\(account.rawValue)"
+    }
+    static func exportPDF(_ id: String, account: LAADriveAccountID = .workspace) throws -> String {
+        let base = try baseMetadata(id) + "/export?mimeType=application%2Fpdf"
+        return account == .workspace ? base : "\(base)&account=\(account.rawValue)"
+    }
+    static func rules(_ surface: String, account: LAADriveAccountID = .workspace) -> String {
+        let base = "/v1/drive/rules/\(surface)"
+        return account == .workspace ? base : "\(base)?account=\(account.rawValue)"
+    }
     static func validVersion(_ value: String) -> Bool {
         (1...30).contains(value.utf8.count) && value.utf8.allSatisfy { (48...57).contains($0) }
+    }
+}
+
+enum LAADriveAccountID: String, CaseIterable, Codable, Hashable, Sendable {
+    case workspace, ultra
+
+    var accountName: String {
+        switch self {
+        case .workspace: return "Workspace"
+        case .ultra: return "Ultra"
+        }
     }
 }
 
@@ -139,6 +169,7 @@ enum LAADriveContent {
     static let previewLimit: Int64 = 64 * 1024 * 1024
 
     @MainActor static func range(_ item: LAADriveItem, offset: Int64, length: Int,
+                                 account: LAADriveAccountID = .workspace,
                                  bridge: LAABridgeSession, expectedVersion: String? = nil) async throws -> LAADriveRangeResponse {
         #if DEBUG
         if LAADriveData.fixture != nil {
@@ -158,16 +189,16 @@ enum LAADriveContent {
                          version: item.version ?? expectedVersion)
         }
         #endif
-        return try await bridge.driveRange(path: LAADrivePaths.content(item.id), offset: offset, length: length,
+        return try await bridge.driveRange(path: LAADrivePaths.content(item.id, account: account), offset: offset, length: length,
                                            expectedVersion: expectedVersion)
     }
 
-    @MainActor static func preview(_ item: LAADriveItem, bridge: LAABridgeSession) async throws -> Data {
+    @MainActor static func preview(_ item: LAADriveItem, account: LAADriveAccountID = .workspace, bridge: LAABridgeSession) async throws -> Data {
         var data = Data()
         var total: Int64?
         var version = item.version
         repeat {
-            let part = try await range(item, offset: Int64(data.count), length: chunkSize, bridge: bridge,
+            let part = try await range(item, offset: Int64(data.count), length: chunkSize, account: account, bridge: bridge,
                                        expectedVersion: version)
             guard part.total <= previewLimit, total == nil || total == part.total else { throw LAADriveRangeError.tooLarge }
             if let received = part.version {

@@ -10,6 +10,7 @@ const MAX_PAGE_SIZE = 200;
 const DEFAULT_PAGE_SIZE = 50;
 const MAX_QUERY_LENGTH = 200;
 const VIEWS = new Set(['my', 'shared', 'sharedWithMe', 'recent', 'starred']);
+const ACCOUNTS = new Set(['workspace', 'ultra']);
 const CURSOR_TTL_MS = 24 * 60 * 60 * 1000;
 const ID_PATTERN = /^[A-Za-z0-9_-]{5,2048}$/;
 const RELAYED_HEADERS = [
@@ -80,6 +81,8 @@ function driveError(error) {
   switch (error?.code) {
     case 'drive_not_configured':
       return new BridgeError(503, 'drive_not_configured', 'Google Drive is not connected');
+    case 'drive_account_mismatch':
+      return new BridgeError(503, 'drive_account_mismatch', 'Google Drive account does not match the configured account');
     case 'drive_export_too_large':
       return new BridgeError(409, 'export_too_large', 'the exported PDF exceeds the size limit');
     default:
@@ -124,6 +127,14 @@ function checkVersion(item, requestedVersion) {
 }
 
 export function driveRoutes({ adapter = null, now = () => Date.now(), log = defaultDriveLog() } = {}) {
+  const uploadAccounts = new Map();
+
+  function parseAccount(raw) {
+    if (raw === null || raw === undefined || raw === '') return 'workspace';
+    if (!ACCOUNTS.has(raw)) throw badRequest('account_invalid', 'unknown Drive account');
+    return raw;
+  }
+
   function requireAdapter() {
     if (!adapter) {
       throw new BridgeError(503, 'drive_not_configured', 'Google Drive is not connected');
@@ -131,8 +142,74 @@ export function driveRoutes({ adapter = null, now = () => Date.now(), log = defa
     return adapter;
   }
 
+  function requireAccountAdapter(account) {
+    const base = requireAdapter();
+    if (account === 'workspace') {
+      return typeof base.forAccount === 'function' ? base.forAccount('workspace') : base;
+    }
+    if (typeof base.forAccount !== 'function') {
+      throw new BridgeError(503, 'drive_not_configured', 'Ultra Google Drive is not connected');
+    }
+    return base.forAccount(account);
+  }
+
+  async function listAccounts({ req }) {
+    const url = new URL(req.url ?? '/', 'http://127.0.0.1');
+    const refresh = url.searchParams.get('refresh') === '1';
+    if (!adapter) {
+      return {
+        status: 200,
+        data: {
+          accounts: [
+            { id: 'workspace', name: 'Workspace', role: 'company', configured: false, status: 'not_configured', reason: 'drive_not_configured' },
+            { id: 'ultra', name: 'Ultra', role: 'personal', configured: false, status: 'not_configured', reason: 'drive_not_configured' },
+          ],
+        },
+      };
+    }
+    if (typeof adapter.listAccounts === 'function') {
+      return { status: 200, data: { accounts: await adapter.listAccounts({ refresh }) } };
+    }
+    return {
+      status: 200,
+      data: {
+        accounts: [
+          { id: 'workspace', name: 'Workspace', role: 'company', configured: true, status: 'connected', reason: null },
+          { id: 'ultra', name: 'Ultra', role: 'personal', configured: false, status: 'not_configured', reason: 'drive_not_configured' },
+        ],
+      },
+    };
+  }
+
+  async function quotaHandler({ req, res }) {
+    const url = new URL(req.url ?? '/', 'http://127.0.0.1');
+    const raw = url.searchParams.get('account');
+    const account = raw === null || raw === '' ? 'all' : raw;
+    if (account !== 'all' && !ACCOUNTS.has(account)) {
+      throw badRequest('account_invalid', 'unknown Drive account');
+    }
+    const base = requireAdapter();
+    if (typeof base.quota !== 'function') {
+      throw new BridgeError(503, 'quota_unavailable', 'Drive storage quota is unavailable');
+    }
+    const abort = new AbortController();
+    const onClose = () => { if (!res.writableEnded) abort.abort(); };
+    res.on('close', onClose);
+    try {
+      const data = await base.quota(account, { signal: abort.signal });
+      if (abort.signal.aborted) return undefined;
+      return { status: 200, data };
+    } catch (error) {
+      if (abort.signal.aborted) return undefined;
+      throw driveError(error);
+    } finally {
+      res.off('close', onClose);
+    }
+  }
+
   async function listFiles({ req, res }) {
     const url = new URL(req.url ?? '/', 'http://127.0.0.1');
+    const account = parseAccount(url.searchParams.get('account'));
     const query = url.searchParams.get('query') ?? '';
     if (query.length > MAX_QUERY_LENGTH) {
       throw badRequest('query_too_long', `query must be at most ${MAX_QUERY_LENGTH} characters`);
@@ -152,18 +229,27 @@ export function driveRoutes({ adapter = null, now = () => Date.now(), log = defa
     if (!Number.isInteger(pageSize) || pageSize < 1 || pageSize > MAX_PAGE_SIZE) {
       throw badRequest('page_size_invalid', `pageSize must be 1-${MAX_PAGE_SIZE}`);
     }
-    // Preserve old unqualified cursors while binding new cursors to their view.
-    const filter = fingerprint([query, folderId ?? '', String(pageSize), ...(view === null ? [] : [view]), ...(fileType === 'all' ? [] : [fileType]), ...(order === 'name' ? [] : [order])]);
+    // Preserve old unqualified cursors while binding new cursors to their view and account.
+    const filter = fingerprint([
+      query,
+      folderId ?? '',
+      String(pageSize),
+      ...(view === null ? [] : [view]),
+      ...(fileType === 'all' ? [] : [fileType]),
+      ...(order === 'name' ? [] : [order]),
+      ...(account === 'workspace' ? [] : [`account=${account}`]),
+    ]);
     const rawCursor = url.searchParams.get('cursor');
     const pageToken = rawCursor === null ? null : decodeCursor(rawCursor, filter, now());
 
     let page;
+    const drive = requireAccountAdapter(account);
     const abort = new AbortController();
     const onClose = () => { if (!res.writableEnded) abort.abort(); };
     const clientClosed = () => { res.statusCode = 499; return undefined; };
     res.on('close', onClose);
     try {
-      page = await requireAdapter().list({ query, folderId, pageSize, pageToken, view, fileType, order, signal: abort.signal });
+      page = await drive.list({ query, folderId, pageSize, pageToken, view, fileType, order, signal: abort.signal });
       if (abort.signal.aborted) return clientClosed();
     } catch (error) {
       if (abort.signal.aborted) return clientClosed();
@@ -178,8 +264,9 @@ export function driveRoutes({ adapter = null, now = () => Date.now(), log = defa
       incompleteSearch: typeof page.incompleteSearch === 'boolean' ? page.incompleteSearch : null } };
   }
 
-  async function operatingRules({ res, params }) {
-    const drive = requireAdapter();
+  async function operatingRules({ req, res, params }) {
+    const account = parseAccount(new URL(req.url ?? '/', 'http://127.0.0.1').searchParams.get('account'));
+    const drive = requireAccountAdapter(account);
     if (!drive.operatingRules) throw new BridgeError(503, 'rules_unavailable', 'Operating rules are unavailable');
     const abort = new AbortController();
     const onClose = () => { if (!res.writableEnded) abort.abort(); };
@@ -196,11 +283,12 @@ export function driveRoutes({ adapter = null, now = () => Date.now(), log = defa
     } finally { res.off('close', onClose); }
   }
 
-  async function fileMetadata({ params }) {
+  async function fileMetadata({ req, params }) {
+    const account = parseAccount(new URL(req.url ?? '/', 'http://127.0.0.1').searchParams.get('account'));
     const id = params[0];
     let found;
     try {
-      found = await requireAdapter().get(id);
+      found = await requireAccountAdapter(account).get(id);
     } catch (error) {
       throw driveError(error);
     }
@@ -209,7 +297,8 @@ export function driveRoutes({ adapter = null, now = () => Date.now(), log = defa
   }
 
   async function fileThumbnail({ req, res, requestId, params }) {
-    const drive = requireAdapter();
+    const account = parseAccount(new URL(req.url ?? '/', 'http://127.0.0.1').searchParams.get('account'));
+    const drive = requireAccountAdapter(account);
     if (typeof drive.thumbnail !== 'function') throw new BridgeError(503, 'thumbnail_unavailable', 'thumbnail access is unavailable');
     const abort = new AbortController();
     const onClose = () => { if (!res.writableEnded) abort.abort(); };
@@ -244,11 +333,12 @@ export function driveRoutes({ adapter = null, now = () => Date.now(), log = defa
 
   async function fileExport({ req, res, requestId, params }) {
     const url = new URL(req.url ?? '/', 'http://127.0.0.1');
+    const account = parseAccount(url.searchParams.get('account'));
     if (url.searchParams.get('mimeType') !== 'application/pdf') {
       throw badRequest('export_format_invalid', 'only PDF export is supported');
     }
     if (req.headers.range !== undefined) throw badRequest('export_range_unsupported', 'PDF export does not support Range');
-    const drive = requireAdapter();
+    const drive = requireAccountAdapter(account);
     if (typeof drive.exportPdf !== 'function') throw new BridgeError(503, 'export_unavailable', 'PDF export is unavailable');
     const abort = new AbortController();
     const onClose = () => { if (!res.writableEnded) abort.abort(); };
@@ -327,8 +417,9 @@ export function driveRoutes({ adapter = null, now = () => Date.now(), log = defa
 
   async function fileContent({ req, res, requestId, params }) {
     const id = params[0];
+    const account = parseAccount(new URL(req.url ?? '/', 'http://127.0.0.1').searchParams.get('account'));
     const started = now();
-    const drive = requireAdapter();
+    const drive = requireAccountAdapter(account);
     const abort = new AbortController();
     let aborted = false;
     let opened;
@@ -443,7 +534,7 @@ export function driveRoutes({ adapter = null, now = () => Date.now(), log = defa
       await pipeline(opened.stream, counter, res, { signal: abort.signal });
     } catch (error) {
       if (!aborted) {
-        if (log) log({ area: 'drive', level: 'error', requestId, error: 'file stream failed' });
+        if (log) log({ area: 'drive', level: 'error', requestId, account, error: 'file stream failed' });
         res.destroy();
       }
     } finally {
@@ -453,6 +544,7 @@ export function driveRoutes({ adapter = null, now = () => Date.now(), log = defa
           area: 'drive',
           level: 'info',
           requestId,
+          account,
           status: aborted ? 'aborted' : status,
           bytes: sent,
           ms: now() - started,
@@ -473,25 +565,62 @@ export function driveRoutes({ adapter = null, now = () => Date.now(), log = defa
   const exportPattern = /^\/v1\/drive\/files\/([A-Za-z0-9_-]{5,2048})\/export$/;
   const itemPattern = /^\/v1\/drive\/files\/([A-Za-z0-9_-]{5,2048})$/;
 
-  async function beginUpload({ rawBody, device }) {
+  function resolveUploadAccount(req, id) {
+    const currentNow = now();
+    for (const [key, entry] of uploadAccounts) {
+      if (entry.expires < currentNow) uploadAccounts.delete(key);
+    }
+    const raw = new URL(req.url ?? '/', 'http://127.0.0.1').searchParams.get('account');
+    const requested = raw === null || raw === '' ? null : parseAccount(raw);
+    const bound = uploadAccounts.get(id)?.account;
+    if (bound) {
+      if (requested && requested !== bound) {
+        throw new BridgeError(409, 'upload_account_mismatch', 'Upload belongs to a different Drive account');
+      }
+      return bound;
+    }
+    return requested ?? 'workspace';
+  }
+
+  async function beginUpload({ req, rawBody, device }) {
     let p; try { p = JSON.parse(rawBody); } catch { throw badRequest('upload_invalid', 'Invalid upload file'); }
     if (!p || typeof p.name !== 'string' || !p.name.trim() || p.name.length > 255 || /[\x00-\x1f/]/.test(p.name)
       || typeof p.mimeType !== 'string' || !/^[a-zA-Z0-9.+_-]+\/[a-zA-Z0-9.+_-]+$/.test(p.mimeType)
       || !Number.isSafeInteger(p.size) || p.size < 1 || p.size > 5 * 1024 ** 4
       || (p.folderId != null && !ID_PATTERN.test(p.folderId))) throw badRequest('upload_invalid', 'Invalid upload file');
-    const service = requireAdapter();
+    const queryAccount = new URL(req.url ?? '/', 'http://127.0.0.1').searchParams.get('account');
+    if (p.account !== undefined && (typeof p.account !== 'string' || !ACCOUNTS.has(p.account))) {
+      throw badRequest('account_invalid', 'unknown Drive account');
+    }
+    const parsedQueryAccount = queryAccount !== null && queryAccount !== '' ? parseAccount(queryAccount) : null;
+    if (parsedQueryAccount && p.account && parsedQueryAccount !== p.account) {
+      throw badRequest('account_invalid', 'conflicting Drive accounts');
+    }
+    const account = parsedQueryAccount ?? p.account ?? 'workspace';
+    const service = requireAccountAdapter(account);
     if (!service.beginUpload) throw new BridgeError(503, 'upload_unavailable', 'Upload is unavailable');
-    return { status: 201, data: await service.beginUpload({ ...p, deviceId: device.id }) };
+    const { account: _ignoredAccount, ...payload } = p;
+    const result = await service.beginUpload({ ...payload, deviceId: device.id });
+    const currentNow = now();
+    for (const [key, entry] of uploadAccounts) {
+      if (entry.expires < currentNow) uploadAccounts.delete(key);
+    }
+    if (result?.id) uploadAccounts.set(result.id, { account, expires: currentNow + 3600_000 });
+    return { status: 201, data: result };
   }
-  async function uploadChunk({ rawBody, params, device }) {
-    const service = requireAdapter();
+  async function uploadChunk({ req, rawBody, params, device }) {
+    const account = resolveUploadAccount(req, params[0]);
+    const service = requireAccountAdapter(account);
     if (!service.uploadChunk) throw new BridgeError(503, 'upload_unavailable', 'Upload is unavailable');
     return { status: 200, data: await service.uploadChunk({ id: params[0], offset: Number(params[1]), body: rawBody, deviceId: device.id }) };
   }
 
   return [
-    { method: 'GET', pattern: /^\/v1\/drive\/uploads\/([a-f0-9-]{36})$/, auth: true, scope: 'media:write', handler: async ({ params, device }) => {
-      const service = requireAdapter();
+    { method: 'GET', path: '/v1/drive/accounts', auth: true, scope: 'media:read', handler: listAccounts },
+    { method: 'GET', path: '/v1/drive/quota', auth: true, scope: 'media:read', handler: quotaHandler },
+    { method: 'GET', pattern: /^\/v1\/drive\/uploads\/([a-f0-9-]{36})$/, auth: true, scope: 'media:write', handler: async ({ req, params, device }) => {
+      const account = resolveUploadAccount(req, params[0]);
+      const service = requireAccountAdapter(account);
       if (!service.uploadStatus) throw new BridgeError(503, 'upload_unavailable', 'Upload is unavailable');
       return { status: 200, data: await service.uploadStatus({ id: params[0], deviceId: device.id }) };
     } },

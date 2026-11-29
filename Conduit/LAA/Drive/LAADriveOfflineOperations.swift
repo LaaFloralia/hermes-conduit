@@ -32,10 +32,10 @@ final class LAADriveOfflineOperations {
         return store
     }
 
-    func records(bridge: LAABridgeSession) async throws -> [LAADriveOfflineRecord] {
+    func records(bridge: LAABridgeSession, account: LAADriveAccountID? = nil) async throws -> [LAADriveOfflineRecord] {
         let id = try pairing(bridge)
         let revision = bridge.revision
-        let records = try await preparedStore().records(pairingID: id)
+        let records = try await preparedStore().records(pairingID: id, account: account)
         try ensureCurrent(bridge, pairing: id, revision: revision)
         return records
     }
@@ -43,29 +43,29 @@ final class LAADriveOfflineOperations {
     func remove(_ record: LAADriveOfflineRecord, bridge: LAABridgeSession) async throws {
         let id = try pairing(bridge)
         guard record.pairingID == id else { throw LAADriveOfflineError.accessChanged }
-        _ = try await preparedStore().remove(pairingID: id, id: record.id)
+        _ = try await preparedStore().remove(pairingID: id, account: record.effectiveAccount, id: record.id)
     }
 
-    func save(_ item: LAADriveItem, bridge: LAABridgeSession) async throws {
+    func save(_ item: LAADriveItem, account: LAADriveAccountID = .workspace, bridge: LAABridgeSession) async throws {
         let id = try pairing(bridge)
         let revision = bridge.revision
         let store = try await preparedStore()
         let metadata: LAADriveOfflineStore.MetadataReader = { [self] in
-            try await readMetadata(item, bridge: bridge, pairing: id, revision: revision)
+            try await readMetadata(item, account: account, bridge: bridge, pairing: id, revision: revision)
         }
         if item.isWorkspace {
-            _ = try await store.saveWorkspacePDF(pairingID: id, id: item.id, name: item.name, metadata: metadata) { version in
+            _ = try await store.saveWorkspacePDF(pairingID: id, account: account, id: item.id, name: item.name, metadata: metadata) { version in
                 do {
-                    let result = try await LAADriveData.exportPDF(item, bridge: bridge, expectedVersion: version)
+                    let result = try await LAADriveData.exportPDF(item, account: account, bridge: bridge, expectedVersion: version)
                     try await self.ensureCurrent(bridge, pairing: id, revision: revision)
                     return LAADriveOfflinePDF(data: result.data, version: result.version)
                 } catch { throw self.map(error) }
             }
         } else {
-            _ = try await store.save(pairingID: id, id: item.id, name: item.name, mimeType: item.mimeType,
+            _ = try await store.save(pairingID: id, account: account, id: item.id, name: item.name, mimeType: item.mimeType,
                                      metadata: metadata) { offset, length, version in
                 do {
-                    let result = try await LAADriveContent.range(item, offset: offset, length: length, bridge: bridge,
+                    let result = try await LAADriveContent.range(item, offset: offset, length: length, account: account, bridge: bridge,
                                                                  expectedVersion: version)
                     try await self.ensureCurrent(bridge, pairing: id, revision: revision)
                     return LAADriveOfflineChunk(data: result.data, total: result.total, version: result.version)
@@ -79,7 +79,7 @@ final class LAADriveOfflineOperations {
         let id = try pairing(bridge)
         guard record.pairingID == id else { throw LAADriveOfflineError.accessChanged }
         let revision = bridge.revision
-        let result = try await LAADriveOfflineOpener.open(pairingID: id, id: record.id, store: preparedStore()) {
+        let result = try await LAADriveOfflineOpener.open(pairingID: id, account: record.effectiveAccount, id: record.id, store: preparedStore()) {
             try await self.check(record, bridge: bridge, pairing: id, revision: revision)
         }
         try ensureCurrent(bridge, pairing: id, revision: revision)
@@ -92,15 +92,16 @@ final class LAADriveOfflineOperations {
         let id = try pairing(bridge)
         guard record.pairingID == id else { throw LAADriveOfflineError.accessChanged }
         let revision = bridge.revision
+        let account = record.effectiveAccount
         let store = try await preparedStore()
-        let generation = try await store.accessCheckGeneration(pairingID: id, id: record.id)
+        let generation = try await store.accessCheckGeneration(pairingID: id, account: account, id: record.id)
         switch try await check(record, bridge: bridge, pairing: id, revision: revision) {
         case .offline: break
         case .checked(let result):
-            try await store.recordCheck(pairingID: id, id: record.id, result: result, expectedGeneration: generation)
+            try await store.recordCheck(pairingID: id, account: account, id: record.id, result: result, expectedGeneration: generation)
         }
         try ensureCurrent(bridge, pairing: id, revision: revision)
-        guard let current = try await store.records(pairingID: id).first(where: { $0.id == record.id }) else {
+        guard let current = try await store.records(pairingID: id, account: account).first(where: { $0.id == record.id }) else {
             throw LAADriveOfflineError.notFound
         }
         switch current.access {
@@ -126,7 +127,7 @@ final class LAADriveOfflineOperations {
     private func check(_ record: LAADriveOfflineRecord, bridge: LAABridgeSession, pairing: String,
                        revision: Int) async throws -> LAADriveOfflineCheckAvailability {
         do {
-            return .checked(.metadata(try await readMetadata(originalItem(record), bridge: bridge,
+            return .checked(.metadata(try await readMetadata(originalItem(record), account: record.effectiveAccount, bridge: bridge,
                                                               pairing: pairing, revision: revision)))
         } catch let error as LAADriveOfflineError {
             switch error {
@@ -140,11 +141,11 @@ final class LAADriveOfflineOperations {
         }
     }
 
-    private func readMetadata(_ item: LAADriveItem, bridge: LAABridgeSession, pairing: String,
+    private func readMetadata(_ item: LAADriveItem, account: LAADriveAccountID, bridge: LAABridgeSession, pairing: String,
                               revision: Int) async throws -> LAADriveOfflineMetadata {
         try ensureCurrent(bridge, pairing: pairing, revision: revision)
         do {
-            let value = try await LAADriveData.metadata(item, bridge: bridge)
+            let value = try await LAADriveData.metadata(item, account: account, bridge: bridge)
             try ensureCurrent(bridge, pairing: pairing, revision: revision)
             return LAADriveOfflineMetadata(version: value.version, size: value.size, downloadable: value.downloadable)
         } catch { throw map(error) }

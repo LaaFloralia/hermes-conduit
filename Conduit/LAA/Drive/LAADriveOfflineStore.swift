@@ -33,6 +33,7 @@ enum LAADriveOfflineSourceFormat: String, Codable, Sendable { case workspacePDF 
 struct LAADriveOfflineRecord: Codable, Identifiable, Sendable {
     let id: String
     let pairingID: String
+    let account: LAADriveAccountID?
     let name: String
     let mimeType: String
     let version: String
@@ -44,6 +45,8 @@ struct LAADriveOfflineRecord: Codable, Identifiable, Sendable {
     var access: LAADriveOfflineAccess
     fileprivate let bodyName: String
     fileprivate let sha256: String
+
+    var effectiveAccount: LAADriveAccountID { account ?? .workspace }
 }
 
 enum LAADriveOfflineCheck: Sendable {
@@ -88,23 +91,26 @@ actor LAADriveOfflineStore {
             .appendingPathComponent("DriveOffline", isDirectory: true)
     }
 
-    func records(pairingID: String) throws -> [LAADriveOfflineRecord] {
-        try readIndex().filter { $0.pairingID == pairingID }.sorted { $0.savedAt > $1.savedAt }
+    func records(pairingID: String, account: LAADriveAccountID? = nil) throws -> [LAADriveOfflineRecord] {
+        try readIndex()
+            .filter { $0.pairingID == pairingID && (account == nil || $0.effectiveAccount == account) }
+            .sorted { $0.savedAt > $1.savedAt }
     }
 
     /// Only call after the user explicitly removes a saved copy. Index-first
     /// makes a crash leave an orphan for startup cleanup, rather than a record
     /// pointing at bytes that were already deleted.
     @discardableResult
-    func remove(pairingID: String, id: String) throws -> Bool {
+    func remove(pairingID: String, account: LAADriveAccountID = .workspace, id: String) throws -> Bool {
         guard validText(pairingID, maximum: 200), validText(id, maximum: maximumIDBytes) else {
             throw LAADriveOfflineError.invalidItem
         }
-        guard !saving.contains(itemKey(pairingID: pairingID, id: id)) else {
+        let key = itemKey(pairingID: pairingID, account: account, id: id)
+        guard !saving.contains(key) else {
             throw LAADriveOfflineError.alreadySaving
         }
         let previous = try readIndex()
-        guard let entry = previous.first(where: { $0.pairingID == pairingID && $0.id == id }) else { return false }
+        guard let entry = previous.first(where: { $0.pairingID == pairingID && $0.effectiveAccount == account && $0.id == id }) else { return false }
         let body = files.appendingPathComponent(entry.bodyName, isDirectory: false)
         do {
             let attributes = try fileManager.attributesOfItem(atPath: body.path)
@@ -114,8 +120,8 @@ actor LAADriveOfflineStore {
         } catch {
             if !isMissingFile(error) { throw error }
         }
-        try writeIndex(previous.filter { $0.pairingID != pairingID || $0.id != id })
-        accessGeneration[itemKey(pairingID: pairingID, id: id), default: 0] &+= 1
+        try writeIndex(previous.filter { $0.pairingID != pairingID || $0.effectiveAccount != account || $0.id != id })
+        accessGeneration[key, default: 0] &+= 1
         do {
             try fileManager.removeItem(at: body)
         } catch {
@@ -129,14 +135,14 @@ actor LAADriveOfflineStore {
 
     /// Returns no file for known denial, deletion, or unknown permission.
     /// A stale but still permitted version remains available and is marked stale.
-    func localFile(pairingID: String, id: String) throws -> URL? {
-        try localCopy(pairingID: pairingID, id: id)?.url
+    func localFile(pairingID: String, account: LAADriveAccountID = .workspace, id: String) throws -> URL? {
+        try localCopy(pairingID: pairingID, account: account, id: id)?.url
     }
 
     /// The record and URL describe the same saved version, even if a
     /// replacement is committed by another task immediately afterwards.
-    func localCopy(pairingID: String, id: String) throws -> (record: LAADriveOfflineRecord, url: URL)? {
-        guard let record = try readIndex().first(where: { $0.pairingID == pairingID && $0.id == id }),
+    func localCopy(pairingID: String, account: LAADriveAccountID = .workspace, id: String) throws -> (record: LAADriveOfflineRecord, url: URL)? {
+        guard let record = try readIndex().first(where: { $0.pairingID == pairingID && $0.effectiveAccount == account && $0.id == id }),
               record.access == .verified || record.access == .stale else { return nil }
         let url = files.appendingPathComponent(record.bodyName, isDirectory: false)
         let values = try? url.resourceValues(forKeys: [.isRegularFileKey, .fileSizeKey])
@@ -155,17 +161,17 @@ actor LAADriveOfflineStore {
 
     /// Snapshot an access check so a slower response cannot undo a newer denial,
     /// deletion, or replacement of the saved copy.
-    func accessCheckGeneration(pairingID: String, id: String) throws -> UInt64 {
-        guard try readIndex().contains(where: { $0.pairingID == pairingID && $0.id == id }) else {
+    func accessCheckGeneration(pairingID: String, account: LAADriveAccountID = .workspace, id: String) throws -> UInt64 {
+        guard try readIndex().contains(where: { $0.pairingID == pairingID && $0.effectiveAccount == account && $0.id == id }) else {
             throw LAADriveOfflineError.unavailable
         }
-        return accessGeneration[itemKey(pairingID: pairingID, id: id), default: 0]
+        return accessGeneration[itemKey(pairingID: pairingID, account: account, id: id), default: 0]
     }
 
     /// Store a known access result without erasing the user's saved bytes.
-    func recordCheck(pairingID: String, id: String, result: LAADriveOfflineCheck,
+    func recordCheck(pairingID: String, account: LAADriveAccountID = .workspace, id: String, result: LAADriveOfflineCheck,
                      expectedGeneration: UInt64? = nil, now: Date = Date()) throws {
-        let key = itemKey(pairingID: pairingID, id: id)
+        let key = itemKey(pairingID: pairingID, account: account, id: id)
         if let expectedGeneration, accessGeneration[key, default: 0] != expectedGeneration {
             // A known denial or missing file must still block access, even if
             // another check completed first. A fresh check can restore it.
@@ -177,7 +183,7 @@ actor LAADriveOfflineStore {
         }
         accessGeneration[key, default: 0] &+= 1
         var entries = try readIndex()
-        guard let at = entries.firstIndex(where: { $0.pairingID == pairingID && $0.id == id }) else { return }
+        guard let at = entries.firstIndex(where: { $0.pairingID == pairingID && $0.effectiveAccount == account && $0.id == id }) else { return }
         switch result {
         case .denied: entries[at].access = .denied
         case .missing: entries[at].access = .missing
@@ -196,16 +202,16 @@ actor LAADriveOfflineStore {
     }
 
     @discardableResult
-    func save(pairingID: String, id: String, name: String, mimeType: String,
+    func save(pairingID: String, account: LAADriveAccountID = .workspace, id: String, name: String, mimeType: String,
               metadata: @escaping MetadataReader, range: @escaping RangeReader) async throws -> LAADriveOfflineRecord {
         guard validText(pairingID, maximum: 200), validText(id, maximum: maximumIDBytes),
               validText(name, maximum: 2000), validText(mimeType, maximum: 200) else { throw LAADriveOfflineError.invalidItem }
-        let key = itemKey(pairingID: pairingID, id: id)
+        let key = itemKey(pairingID: pairingID, account: account, id: id)
         guard saving.insert(key).inserted else { throw LAADriveOfflineError.alreadySaving }
         defer { saving.remove(key) }
         let generation = accessGeneration[key, default: 0]
         try prepareDirectories()
-        let initial = try await checkedMetadata(metadata, pairingID: pairingID, id: id)
+        let initial = try await checkedMetadata(metadata, pairingID: pairingID, account: account, id: id)
         let (version, size) = try validated(initial)
         guard accessGeneration[key, default: 0] == generation else { throw LAADriveOfflineError.accessChanged }
         try Task.checkCancellation()
@@ -227,7 +233,7 @@ actor LAADriveOfflineStore {
             let part: LAADriveOfflineChunk
             do { part = try await range(offset, count, version) }
             catch {
-                try persistKnownDenial(error, pairingID: pairingID, id: id)
+                try persistKnownDenial(error, pairingID: pairingID, account: account, id: id)
                 throw error
             }
             try Task.checkCancellation()
@@ -240,12 +246,12 @@ actor LAADriveOfflineStore {
         }
         try handle.synchronize()
         try handle.close()
-        let final = try await checkedMetadata(metadata, pairingID: pairingID, id: id)
+        let final = try await checkedMetadata(metadata, pairingID: pairingID, account: account, id: id)
         let (finalVersion, finalSize) = try validated(final)
         guard finalVersion == version, finalSize == size else { throw LAADriveOfflineError.versionChanged }
         try Task.checkCancellation()
         guard accessGeneration[key, default: 0] == generation else { throw LAADriveOfflineError.accessChanged }
-        return try commit(temporary: temporary, pairingID: pairingID, id: id, name: name, mimeType: mimeType,
+        return try commit(temporary: temporary, pairingID: pairingID, account: account, id: id, name: name, mimeType: mimeType,
                           version: version, size: size, sourceFormat: nil,
                           sha256: digest.finalize().map({ String(format: "%02x", $0) }).joined())
     }
@@ -253,23 +259,23 @@ actor LAADriveOfflineStore {
     /// Workspace exports have no source byte size. The export is bounded,
     /// version checked, and only installed after a second metadata check.
     @discardableResult
-    func saveWorkspacePDF(pairingID: String, id: String, name: String,
+    func saveWorkspacePDF(pairingID: String, account: LAADriveAccountID = .workspace, id: String, name: String,
                           metadata: @escaping MetadataReader, export: @escaping PDFReader) async throws -> LAADriveOfflineRecord {
         guard validText(pairingID, maximum: 200), validText(id, maximum: maximumIDBytes),
               validText(name, maximum: 2000) else { throw LAADriveOfflineError.invalidItem }
-        let key = itemKey(pairingID: pairingID, id: id)
+        let key = itemKey(pairingID: pairingID, account: account, id: id)
         guard saving.insert(key).inserted else { throw LAADriveOfflineError.alreadySaving }
         defer { saving.remove(key) }
         let generation = accessGeneration[key, default: 0]
         try prepareDirectories()
-        let initial = try await checkedMetadata(metadata, pairingID: pairingID, id: id)
+        let initial = try await checkedMetadata(metadata, pairingID: pairingID, account: account, id: id)
         let version = try validatedVersion(initial)
         guard accessGeneration[key, default: 0] == generation else { throw LAADriveOfflineError.accessChanged }
         try Task.checkCancellation()
         let pdf: LAADriveOfflinePDF
         do { pdf = try await export(version) }
         catch {
-            try persistKnownDenial(error, pairingID: pairingID, id: id)
+            try persistKnownDenial(error, pairingID: pairingID, account: account, id: id)
             throw error
         }
         try Task.checkCancellation()
@@ -291,16 +297,16 @@ actor LAADriveOfflineStore {
         try handle.write(contentsOf: pdf.data)
         try handle.synchronize()
         try handle.close()
-        let final = try await checkedMetadata(metadata, pairingID: pairingID, id: id)
+        let final = try await checkedMetadata(metadata, pairingID: pairingID, account: account, id: id)
         guard try validatedVersion(final) == version else { throw LAADriveOfflineError.versionChanged }
         try Task.checkCancellation()
         guard accessGeneration[key, default: 0] == generation else { throw LAADriveOfflineError.accessChanged }
         let digest = SHA256.hash(data: pdf.data).map { String(format: "%02x", $0) }.joined()
-        return try commit(temporary: temporary, pairingID: pairingID, id: id, name: name, mimeType: "application/pdf",
+        return try commit(temporary: temporary, pairingID: pairingID, account: account, id: id, name: name, mimeType: "application/pdf",
                           version: version, size: size, sourceFormat: .workspacePDF, sha256: digest)
     }
 
-    private func commit(temporary: URL, pairingID: String, id: String, name: String, mimeType: String,
+    private func commit(temporary: URL, pairingID: String, account: LAADriveAccountID, id: String, name: String, mimeType: String,
                         version: String, size: Int64, sourceFormat: LAADriveOfflineSourceFormat?,
                         sha256: String) throws -> LAADriveOfflineRecord {
         let bodyName = UUID().uuidString
@@ -309,16 +315,16 @@ actor LAADriveOfflineStore {
         var committed = false
         defer { if !committed { try? fileManager.removeItem(at: destination) } }
         var entries = try readIndex()
-        let old = entries.first { $0.pairingID == pairingID && $0.id == id }
+        let old = entries.first { $0.pairingID == pairingID && $0.effectiveAccount == account && $0.id == id }
         let now = Date()
-        let saved = LAADriveOfflineRecord(id: id, pairingID: pairingID, name: name, mimeType: mimeType,
+        let saved = LAADriveOfflineRecord(id: id, pairingID: pairingID, account: account, name: name, mimeType: mimeType,
                                           version: version, size: size, sourceFormat: sourceFormat,
                                           savedAt: now, verifiedAt: now, access: .verified, bodyName: bodyName,
                                           sha256: sha256)
-        entries.removeAll { $0.pairingID == pairingID && $0.id == id }
+        entries.removeAll { $0.pairingID == pairingID && $0.effectiveAccount == account && $0.id == id }
         entries.append(saved)
         try writeIndex(entries)
-        accessGeneration[itemKey(pairingID: pairingID, id: id), default: 0] &+= 1
+        accessGeneration[itemKey(pairingID: pairingID, account: account, id: id), default: 0] &+= 1
         committed = true
         if let old { try? fileManager.removeItem(at: files.appendingPathComponent(old.bodyName)) }
         return saved
@@ -341,33 +347,35 @@ actor LAADriveOfflineStore {
         }
     }
 
-    private func itemKey(pairingID: String, id: String) -> String { "\(pairingID.utf8.count):\(pairingID)\(id)" }
+    private func itemKey(pairingID: String, account: LAADriveAccountID, id: String) -> String {
+        "\(pairingID.utf8.count):\(pairingID):\(account.rawValue):\(id)"
+    }
     private func isMissingFile(_ error: Error) -> Bool {
         let failure = error as NSError
         return (failure.domain == NSCocoaErrorDomain &&
                 (failure.code == NSFileNoSuchFileError || failure.code == NSFileReadNoSuchFileError)) ||
             (failure.domain == NSPOSIXErrorDomain && failure.code == 2)
     }
-    private func checkedMetadata(_ reader: MetadataReader, pairingID: String, id: String) async throws -> LAADriveOfflineMetadata {
+    private func checkedMetadata(_ reader: MetadataReader, pairingID: String, account: LAADriveAccountID, id: String) async throws -> LAADriveOfflineMetadata {
         let result: LAADriveOfflineMetadata
         do { result = try await reader() }
         catch {
-            try persistKnownDenial(error, pairingID: pairingID, id: id)
+            try persistKnownDenial(error, pairingID: pairingID, account: account, id: id)
             throw error
         }
         if result.downloadable == false {
-            try recordCheck(pairingID: pairingID, id: id, result: .denied)
+            try recordCheck(pairingID: pairingID, account: account, id: id, result: .denied)
             throw LAADriveOfflineError.forbidden
         }
         if result.downloadable != true || validVersion(result.version) == nil {
-            try recordCheck(pairingID: pairingID, id: id, result: .metadata(result))
+            try recordCheck(pairingID: pairingID, account: account, id: id, result: .metadata(result))
         }
         return result
     }
-    private func persistKnownDenial(_ error: Error, pairingID: String, id: String) throws {
+    private func persistKnownDenial(_ error: Error, pairingID: String, account: LAADriveAccountID, id: String) throws {
         guard let error = error as? LAADriveOfflineError else { return }
-        if error == .forbidden { try recordCheck(pairingID: pairingID, id: id, result: .denied) }
-        if error == .notFound { try recordCheck(pairingID: pairingID, id: id, result: .missing) }
+        if error == .forbidden { try recordCheck(pairingID: pairingID, account: account, id: id, result: .denied) }
+        if error == .notFound { try recordCheck(pairingID: pairingID, account: account, id: id, result: .missing) }
     }
     private func validText(_ value: String, maximum: Int) -> Bool { (1...maximum).contains(value.utf8.count) }
     private func validVersion(_ version: String?) -> String? {
@@ -413,7 +421,7 @@ actor LAADriveOfflineStore {
                                       validText($0.pairingID, maximum: 200) && validText($0.id, maximum: maximumIDBytes) &&
                                       validVersion($0.version) != nil && $0.sha256.utf8.count == 64 &&
                                       $0.sha256.utf8.allSatisfy({ (48...57).contains($0) || (97...102).contains($0) }) }),
-                  Set(entries.map { itemKey(pairingID: $0.pairingID, id: $0.id) }).count == entries.count,
+                  Set(entries.map { itemKey(pairingID: $0.pairingID, account: $0.effectiveAccount, id: $0.id) }).count == entries.count,
                   Set(entries.map(\.bodyName)).count == entries.count else { throw LAADriveOfflineError.corruptIndex }
             return entries
         } catch { throw LAADriveOfflineError.corruptIndex }

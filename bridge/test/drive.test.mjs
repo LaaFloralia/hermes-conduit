@@ -709,3 +709,174 @@ describe('range parsing', () => {
     assert.deepEqual(parseRange('bytes=abc', 100), { kind: 'ignore' });
   });
 });
+
+describe('multi-account drive routing (workspace vs ultra)', () => {
+  it('lists account status and enforces account isolation across endpoints, cursors, and uploads', async () => {
+    const ws = fakeDrive();
+    const ultraItems = [
+      folder('ultra_root_1', 'LAA-Ultra'),
+      { ...file('ultra_file_1', 'ultra-clip.mp4', Buffer.from('ULTRA-BYTES-12345')), parents: ['ultra_root_1'], version: '5' },
+      { ...file('ultra_doc_1', 'ultra-doc', Buffer.from('%PDF-1.7\nultra\n%%EOF\n'), 'application/vnd.google-apps.document'),
+        kind: 'workspace_document', exportFormats: ['application/pdf'], version: '3', downloadable: true },
+    ];
+    const ultraUploads = new Map();
+    const wsUploads = new Map();
+    const ultraAdapter = {
+      async list({ pageSize = 50, pageToken = null }) {
+        const offset = pageToken === null ? 0 : Number(pageToken.replace('u-', ''));
+        const slice = ultraItems.slice(offset, offset + pageSize);
+        const next = offset + slice.length;
+        return { items: slice, nextPageToken: next < ultraItems.length ? `u-${next}` : null, incompleteSearch: false };
+      },
+      async get(id) {
+        const found = ultraItems.find((candidate) => candidate.id === id);
+        if (!found) return null;
+        const { body, ...pub } = found;
+        return { item: pub };
+      },
+      async open(id, { range }) {
+        const found = ultraItems.find((candidate) => candidate.id === id);
+        if (!found) return null;
+        const parsed = parseRange(range, found.body.length);
+        const start = parsed.kind === 'range' ? parsed.start : 0;
+        const end = parsed.kind === 'range' ? parsed.end : found.body.length - 1;
+        const chunk = found.body.subarray(start, end + 1);
+        const headers = new Headers({ 'content-type': found.mimeType, 'accept-ranges': 'bytes', 'content-length': String(chunk.length) });
+        if (parsed.kind === 'range') headers.set('content-range', `bytes ${start}-${end}/${found.body.length}`);
+        return { status: parsed.kind === 'range' ? 206 : 200, headers, stream: Readable.from(chunk) };
+      },
+      async thumbnail(id) {
+        return id === 'ultra_file_1' ? { mimeType: 'image/png', body: Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]) } : null;
+      },
+      async exportPdf(id) {
+        return id === 'ultra_doc_1' ? { mimeType: 'application/pdf', body: Buffer.from('%PDF-1.7\nultra\n%%EOF\n') } : null;
+      },
+      async beginUpload({ name, size }) {
+        const id = '11111111-1111-4111-8111-111111111111';
+        ultraUploads.set(id, { name, size, offset: 0 });
+        return { id, chunkSize: 256 * 1024 };
+      },
+      async uploadChunk({ id, offset, body }) {
+        const st = ultraUploads.get(id);
+        st.offset = offset + body.length;
+        return { completed: st.offset === st.size, offset: st.offset };
+      },
+      async uploadStatus({ id }) {
+        const st = ultraUploads.get(id);
+        return { completed: st.offset === st.size, offset: st.offset };
+      },
+    };
+    const wsWithUpload = {
+      ...ws,
+      async beginUpload({ name, size }) {
+        const id = '22222222-2222-4222-8222-222222222222';
+        wsUploads.set(id, { name, size, offset: 0 });
+        return { id, chunkSize: 256 * 1024 };
+      },
+      async uploadChunk() { throw new Error('workspace must not receive ultra upload chunks'); },
+      async uploadStatus() { throw new Error('workspace must not receive ultra upload status'); },
+    };
+    let quotaCalls = 0;
+    const multiAdapter = {
+      forAccount(account) {
+        return account === 'ultra' ? ultraAdapter : wsWithUpload;
+      },
+      async listAccounts() {
+        return [
+          { id: 'workspace', name: 'Workspace', role: 'company', configured: true, status: 'connected', reason: null },
+          { id: 'ultra', name: 'Ultra', role: 'personal', configured: true, status: 'connected', reason: null },
+        ];
+      },
+      async quota(account) {
+        quotaCalls += 1;
+        const wsQuota = { account: 'workspace', name: 'Workspace', role: 'company', available: true, email: 'floralia@laa-inc.com', limitBytes: 30, usageBytes: 10, usageInDriveBytes: 9, usageInDriveTrashBytes: 1, freeBytes: 20 };
+        const ultraQuota = { account: 'ultra', name: 'Ultra', role: 'personal', available: false, reason: 'drive_not_configured', email: null, limitBytes: null, usageBytes: null, usageInDriveBytes: null, usageInDriveTrashBytes: null, freeBytes: null };
+        if (account === 'all') return { accounts: [wsQuota, ultraQuota] };
+        return account === 'ultra' ? ultraQuota : wsQuota;
+      },
+    };
+
+    const bridge = await startBridge({ drive: multiAdapter });
+    try {
+      const token = await pairDevice(bridge, ['media:read', 'media:write']);
+      const noToken = await bridge.request('/v1/drive/accounts');
+      assert.equal(noToken.status, 401);
+      const readOnly = await pairDevice(bridge, ['brain:read']);
+      assert.equal((await bridge.request('/v1/drive/accounts', { token: readOnly })).status, 403);
+      assert.equal((await bridge.request('/v1/drive/quota', { token: readOnly })).status, 403);
+
+      const accounts = await bridge.request('/v1/drive/accounts', { token });
+      assert.equal(accounts.status, 200);
+      assert.deepEqual(accounts.body.data.accounts.map((a) => a.id), ['workspace', 'ultra']);
+
+      const quotaAll = await bridge.request('/v1/drive/quota?account=all', { token });
+      assert.equal(quotaAll.status, 200);
+      assert.equal(quotaAll.body.data.accounts[1].available, false);
+      assert.equal(quotaAll.body.data.accounts[1].limitBytes, null);
+      assert.equal((await bridge.request('/v1/drive/quota?account=bad', { token })).status, 400);
+      assert.ok(quotaCalls >= 1);
+
+      const wsPage = await bridge.request('/v1/drive/files?pageSize=1', { token });
+      assert.equal(wsPage.status, 200);
+      assert.equal(wsPage.body.data.items[0].id, 'folder_root_1');
+
+      const ultraPage = await bridge.request('/v1/drive/files?account=ultra&pageSize=1', { token });
+      assert.equal(ultraPage.status, 200);
+      assert.equal(ultraPage.body.data.items[0].id, 'ultra_root_1');
+      assert.equal((await bridge.request(`/v1/drive/files?account=ultra&pageSize=1&cursor=${encodeURIComponent(wsPage.body.data.nextCursor)}`, { token })).status, 400);
+      assert.equal((await bridge.request(`/v1/drive/files?account=ultra&pageSize=1&cursor=${encodeURIComponent(ultraPage.body.data.nextCursor)}`, { token })).status, 200);
+      assert.equal((await bridge.request('/v1/drive/files?account=unknown', { token })).status, 400);
+
+      assert.equal((await bridge.request('/v1/drive/files/ultra_file_1', { token })).status, 404);
+      assert.equal((await bridge.request('/v1/drive/files/ultra_file_1?account=ultra', { token })).status, 200);
+
+      const rangeResp = await fetch(`${bridge.base}/v1/drive/files/ultra_file_1/content?account=ultra`, {
+        headers: { authorization: `Bearer ${token}`, range: 'bytes=0-4' },
+      });
+      assert.equal(rangeResp.status, 206);
+      assert.equal(await rangeResp.text(), 'ULTRA');
+
+      const thumbResp = await fetch(`${bridge.base}/v1/drive/files/ultra_file_1/thumbnail?account=ultra`, {
+        headers: { authorization: `Bearer ${token}` },
+      });
+      assert.equal(thumbResp.status, 200);
+
+      const exportResp = await fetch(`${bridge.base}/v1/drive/files/ultra_doc_1/export?mimeType=application%2Fpdf&account=ultra`, {
+        headers: { authorization: `Bearer ${token}` },
+      });
+      assert.equal(exportResp.status, 200);
+      assert.equal(exportResp.headers.get('content-type'), 'application/pdf');
+      assert.match(await exportResp.text(), /^%PDF-1\.7/);
+
+      const conflict = await bridge.request('/v1/drive/uploads?account=workspace', {
+        method: 'POST', token, key: 'up-conflict', body: { name: 'a.bin', mimeType: 'application/octet-stream', size: 4, account: 'ultra' },
+      });
+      assert.equal(conflict.status, 400);
+
+      const started = await bridge.request('/v1/drive/uploads', {
+        method: 'POST', token, key: 'up-ultra', body: { name: 'u.bin', mimeType: 'application/octet-stream', size: 4, account: 'ultra' },
+      });
+      assert.equal(started.status, 201);
+      const uid = started.body.data.id;
+      const crossChunk = await fetch(`${bridge.base}/v1/drive/uploads/${uid}/chunks/0?account=workspace`, {
+        method: 'PUT',
+        headers: { authorization: `Bearer ${token}`, 'content-type': 'application/json', 'idempotency-key': 'up-cross' },
+        body: Buffer.from('test'),
+      });
+      assert.equal(crossChunk.status, 409);
+      assert.equal((await crossChunk.json()).error.code, 'upload_account_mismatch');
+
+      const okChunk = await fetch(`${bridge.base}/v1/drive/uploads/${uid}/chunks/0`, {
+        method: 'PUT',
+        headers: { authorization: `Bearer ${token}`, 'content-type': 'application/json', 'idempotency-key': 'up-ok' },
+        body: Buffer.from('test'),
+      });
+      assert.equal(okChunk.status, 200);
+      assert.equal((await okChunk.json()).data.completed, true);
+      assert.equal((await bridge.request(`/v1/drive/uploads/${uid}`, { token })).body.data.completed, true);
+      assert.equal((await bridge.request(`/v1/drive/uploads/${uid}?account=workspace`, { token })).status, 409);
+    } finally {
+      await bridge.close();
+    }
+  });
+});

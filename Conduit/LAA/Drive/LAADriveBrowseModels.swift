@@ -13,8 +13,9 @@ enum LAADriveBrowseOrder: String, CaseIterable {
     case name, recent
 }
 
-/// A cursor belongs to this exact section, folder, query and page size.
+/// A cursor belongs to this exact account, section, folder, query and page size.
 struct LAADriveBrowseQuery: Hashable {
+    let account: LAADriveAccountID
     let section: LAADriveBrowseSection
     let folderID: String?
     let search: String
@@ -23,9 +24,9 @@ struct LAADriveBrowseQuery: Hashable {
     let cursor: String?
     let pageSize: Int
 
-    init(section: LAADriveBrowseSection, folderID: String? = nil, search: String = "",
+    init(account: LAADriveAccountID = .workspace, section: LAADriveBrowseSection, folderID: String? = nil, search: String = "",
          cursor: String? = nil, pageSize: Int = 50, fileType: LAADriveFileFilter = .all, order: LAADriveBrowseOrder = .name) {
-        self.section = section; self.folderID = folderID; self.search = search
+        self.account = account; self.section = section; self.folderID = folderID; self.search = search
         self.order = order; self.fileType = fileType; self.cursor = cursor; self.pageSize = pageSize
     }
 
@@ -36,6 +37,7 @@ struct LAADriveBrowseQuery: Hashable {
         components.path = "/v1/drive/files"
         var query = [URLQueryItem(name: "view", value: section.rawValue),
                      URLQueryItem(name: "pageSize", value: String(pageSize))]
+        if account != .workspace { query.append(URLQueryItem(name: "account", value: account.rawValue)) }
         if let folderID { query.append(URLQueryItem(name: "folderId", value: folderID)) }
         if !search.isEmpty { query.append(URLQueryItem(name: "query", value: search)) }
         if fileType != .all { query.append(URLQueryItem(name: "type", value: fileType.rawValue)) }
@@ -46,6 +48,19 @@ struct LAADriveBrowseQuery: Hashable {
         components.percentEncodedQuery = components.percentEncodedQuery?.replacingOccurrences(of: "+", with: "%2B")
         return components.string
     }
+}
+
+struct LAADriveAccountSummary: Decodable, Hashable, Identifiable {
+    let id: String
+    let name: String
+    let role: String
+    let configured: Bool
+    let status: String
+    let reason: String?
+}
+
+struct LAADriveAccountsResponse: Decodable {
+    let accounts: [LAADriveAccountSummary]
 }
 
 struct LAADriveShortcut: Codable, Hashable {

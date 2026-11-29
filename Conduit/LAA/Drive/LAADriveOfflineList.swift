@@ -7,6 +7,7 @@ import SwiftUI
 @MainActor
 struct LAADriveOfflineList: View {
     let pairingID: String
+    let account: LAADriveAccountID?
     let records: [LAADriveOfflineRecord]
     let loading: Bool
     let busyIDs: Set<String>
@@ -15,10 +16,11 @@ struct LAADriveOfflineList: View {
     let open: (LAADriveOfflineRecord) -> Void
     let remove: (LAADriveOfflineRecord) -> Void
 
-    init(pairingID: String, records: [LAADriveOfflineRecord], loading: Bool, busyIDs: Set<String>,
+    init(pairingID: String, account: LAADriveAccountID? = nil, records: [LAADriveOfflineRecord], loading: Bool, busyIDs: Set<String>,
          error: String?, retry: @escaping () -> Void, open: @escaping (LAADriveOfflineRecord) -> Void,
          remove: @escaping (LAADriveOfflineRecord) -> Void) {
         self.pairingID = pairingID
+        self.account = account
         self.records = records
         self.loading = loading
         self.busyIDs = busyIDs
@@ -32,7 +34,9 @@ struct LAADriveOfflineList: View {
     @State private var confirmingRemoval = false
     @State private var showingAll = false
 
-    private var visibleRecords: [LAADriveOfflineRecord] { records.filter { $0.pairingID == pairingID } }
+    private var visibleRecords: [LAADriveOfflineRecord] {
+        records.filter { $0.pairingID == pairingID && (account == nil || $0.effectiveAccount == account) }
+    }
 
     /// On the Mac the saved files share the Drive column, so a growing list
     /// would push the files below it out of view. A few rows stay, and one
@@ -81,6 +85,11 @@ struct LAADriveOfflineList: View {
             Text(verbatim: LAADeviceCopy.shown(AppLocalization.string("The saved copy of \(record.name) will be removed from this iPhone. The file in Drive will not be changed.")))
         }
         .onChange(of: pairingID) { _, _ in
+            confirmingRemoval = false
+            pendingRemoval = nil
+            showingAll = false
+        }
+        .onChange(of: account) { _, _ in
             confirmingRemoval = false
             pendingRemoval = nil
             showingAll = false

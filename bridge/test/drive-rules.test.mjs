@@ -76,3 +76,68 @@ test('rules route requires media:read and exposes only the two named sources', a
     assert.equal((await bridge.request(`${route}/arbitrary`, { token: read })).status, 404);
   } finally { await bridge.close(); }
 });
+
+test('ultra operating rules resolve LAA-Ultra/00-Rules/Ultra運用ルール.md separately from workspace', async () => {
+  const ultraFolder = { id: 'ultra_root', name: 'LAA-Ultra', mimeType: 'application/vnd.google-apps.folder' };
+  const rulesFolder = { id: 'ultra_rules_dir', name: '00-Rules', mimeType: 'application/vnd.google-apps.folder' };
+  const ultraDoc = {
+    id: 'ultra_rules_file',
+    name: 'Ultra運用ルール.md',
+    version: '7',
+    mimeType: 'text/markdown',
+    capabilities: { canDownload: true },
+  };
+  const ultraMd = '# Ultra Rules\n\nNo 01-Models sync to Mac mini.';
+  const makeMultiConnection = ({ withRules = true } = {}) => {
+    const mk = (isUltra) => ({
+      async accessToken() { return { calendarId: 'primary' }; },
+      async request(input) {
+        const url = new URL(input);
+        if (url.pathname === '/drive/v3/files') {
+          const q = url.searchParams.get('q');
+          if (!isUltra) {
+            if (q.includes("name = 'Drive運用ルール'")) return Response.json({ files: [document] });
+            return Response.json({ files: [] });
+          }
+          if (q.includes("'root' in parents") && q.includes("name = 'LAA-Ultra'")) {
+            return Response.json({ files: withRules ? [ultraFolder] : [] });
+          }
+          if (q.includes("'ultra_root' in parents") && q.includes("name = '00-Rules'")) {
+            return Response.json({ files: [rulesFolder] });
+          }
+          if (q.includes("'ultra_rules_dir' in parents") && q.includes("name = 'Ultra運用ルール.md'")) {
+            return Response.json({ files: [ultraDoc] });
+          }
+          return Response.json({ files: [] });
+        }
+        return new Response(isUltra ? ultraMd : markdown, { headers: { 'content-type': 'text/markdown; charset=utf-8' } });
+      },
+      json(response) { return response.json(); },
+    });
+    return createGoogleDrive({ connection: mk(false), ultraConnection: mk(true) });
+  };
+
+  const bridge = await startBridge({ drive: makeMultiConnection({ withRules: true }) });
+  try {
+    const { code } = await bridge.pair({ scopes: ['media:read'] });
+    const token = (await bridge.enroll(code)).body.data.token;
+    const ws = await bridge.request('/v1/drive/rules/drive', { token });
+    assert.equal(ws.status, 200);
+    assert.deepEqual(ws.body.data, { markdown });
+    const ultra = await bridge.request('/v1/drive/rules/drive?account=ultra', { token });
+    assert.equal(ultra.status, 200);
+    assert.deepEqual(ultra.body.data, { markdown: ultraMd });
+    const invalid = await bridge.request('/v1/drive/rules/drive?account=invalid', { token });
+    assert.equal(invalid.status, 400);
+    assert.equal(invalid.body.error.code, 'account_invalid');
+  } finally { await bridge.close(); }
+
+  const missingBridge = await startBridge({ drive: makeMultiConnection({ withRules: false }) });
+  try {
+    const { code } = await missingBridge.pair({ scopes: ['media:read'] });
+    const token = (await missingBridge.enroll(code)).body.data.token;
+    const missing = await missingBridge.request('/v1/drive/rules/drive?account=ultra', { token });
+    assert.equal(missing.status, 404);
+    assert.equal(missing.body.error.code, 'rules_missing');
+  } finally { await missingBridge.close(); }
+});

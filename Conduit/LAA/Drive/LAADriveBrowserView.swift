@@ -17,6 +17,8 @@ struct LAADriveBrowserView: View {
 
     let revision: Int
     let refreshID: Int
+    let account: LAADriveAccountID
+    let onSelectAccount: ((LAADriveAccountID) -> Void)?
     let cached: (LAADriveBrowseQuery) -> LAADriveListingPage?
     let upload: (String?) -> Void
     let load: Loader
@@ -32,7 +34,7 @@ struct LAADriveBrowserView: View {
     var selectedID: String?
     let layoutToggle: Int
 
-    init(revision: Int, refreshID: Int = 0, cached: @escaping (LAADriveBrowseQuery) -> LAADriveListingPage? = { _ in nil }, upload: @escaping (String?) -> Void = { _ in }, load: @escaping Loader, loadThumbnail: @escaping ThumbnailLoader,
+    init(revision: Int, refreshID: Int = 0, account: LAADriveAccountID = .workspace, onSelectAccount: ((LAADriveAccountID) -> Void)? = nil, cached: @escaping (LAADriveBrowseQuery) -> LAADriveListingPage? = { _ in nil }, upload: @escaping (String?) -> Void = { _ in }, load: @escaping Loader, loadThumbnail: @escaping ThumbnailLoader,
          resolveShortcut: @escaping ShortcutLoader,
          errorMessage: @escaping (Error) -> String, open: @escaping (LAADriveListingItem, [LAADriveItem]) -> Void,
          saveFolder: @escaping (LAADriveListingItem) -> Void = { _ in },
@@ -43,6 +45,7 @@ struct LAADriveBrowserView: View {
         self.layoutToggle = layoutToggle
         self.cached = cached; self.upload = upload
         self.revision = revision; self.refreshID = refreshID
+        self.account = account; self.onSelectAccount = onSelectAccount
         self.load = load
         self.loadThumbnail = loadThumbnail
         self.resolveShortcut = resolveShortcut
@@ -72,7 +75,7 @@ struct LAADriveBrowserView: View {
     @State private var availableKinds: Set<LAADriveFileFilter> = []
     @State private var sort: LAADriveBrowseOrder = .name
     private enum Layout: String { case grid, list }
-    private var preferenceKey: String { "drive.presentation." + (bridge.deviceID ?? "none") + "." + section.rawValue + "." + (folders.last?.id ?? "root") }
+    private var preferenceKey: String { "drive.presentation.\(bridge.deviceID ?? "none").\(account.rawValue).\(section.rawValue).\(folders.last?.id ?? "root")" }
     private var visibleItems: [LAADriveListingItem] {
         controller.items.sorted {
             if sort == .recent, $0.item.modifiedAt != $1.item.modifiedAt { return ($0.item.modifiedAt ?? "") > ($1.item.modifiedAt ?? "") }
@@ -87,6 +90,7 @@ struct LAADriveBrowserView: View {
     private struct LoadKey: Equatable {
         let revision: Int
         let refreshID: Int
+        let account: LAADriveAccountID
         let section: LAADriveBrowseSection
         let folderID: String?
         let search: String
@@ -94,7 +98,7 @@ struct LAADriveBrowserView: View {
         let order: LAADriveBrowseOrder
     }
     private var key: LoadKey {
-        .init(revision: revision, refreshID: refreshID, section: section, folderID: folders.last?.id, search: search, fileType: fileType, order: sort)
+        .init(revision: revision, refreshID: refreshID, account: account, section: section, folderID: folders.last?.id, search: search, fileType: fileType, order: sort)
     }
 
     private var columns: [GridItem] {
@@ -112,13 +116,14 @@ struct LAADriveBrowserView: View {
 
     private var browser: some View {
         VStack(alignment: .leading, spacing: LAASpacing.x4) {
+            accountSwitcher
             desktopBreadcrumb
             if desktop { searchField }
             if availableKinds.count > 1 { filters }
             results
         }
         .tint(LAAColor.link)
-        .navigationDestination(isPresented: $showRules) { LAADriveOperatingRulesView(surface: .drive) }
+        .navigationDestination(isPresented: $showRules) { LAADriveOperatingRulesView(surface: .drive, account: account) }
         .refreshable { await reload(key, debounce: false) }
         .task(id: preferenceKey) {
             layout = Layout(rawValue: UserDefaults.standard.string(forKey: preferenceKey + ".layout") ?? "") ?? (desktop ? .list : .grid)
@@ -132,7 +137,7 @@ struct LAADriveBrowserView: View {
         .onDrop(of: [.fileURL, .image], isTargeted: $dropTargeted) { providers in acceptDrop(providers) }
         .overlay { dropTarget }
         .sheet(item: $droppedFile) { dropped in
-            LAADriveUpload(folderId: folders.last?.id, droppedFile: dropped.url, ownsDroppedFile: true) {
+            LAADriveUpload(folderId: folders.last?.id, account: account, droppedFile: dropped.url, ownsDroppedFile: true) {
                 Task { await reload(key, debounce: false) }
             }
             .environmentObject(bridge)
@@ -147,9 +152,19 @@ struct LAADriveBrowserView: View {
             fileType = .all
             availableKinds = []
         }
+        .onChange(of: account) { _, _ in
+            controller.invalidate()
+            folders = []
+            search = ""
+            section = .my
+            fileType = .all
+            availableKinds = []
+            navigationError = nil
+            cancelResolution()
+        }
         .onChange(of: key) { previous, current in
             cancelResolution()
-            if previous.folderID != current.folderID || previous.section != current.section {
+            if previous.account != current.account || previous.folderID != current.folderID || previous.section != current.section {
                 fileType = .all
                 availableKinds = []
             }
@@ -174,6 +189,45 @@ struct LAADriveBrowserView: View {
             canReload: !waiting && !controller.loading,
             reload: { Task { await reload(key, debounce: false) } }
         ))
+    }
+
+    @ViewBuilder private var accountSwitcher: some View {
+        if let onSelectAccount {
+            HStack(spacing: LAASpacing.x4) {
+                ForEach(LAADriveAccountID.allCases, id: \.self) { option in
+                    let isSelected = option == account
+                    Button {
+                        guard option != account else { return }
+                        searchFocused = false
+                        onSelectAccount(option)
+                    } label: {
+                        Text(verbatim: option.accountName)
+                            .laaTextStyle(.body)
+                            .fontWeight(isSelected ? .semibold : .regular)
+                            .foregroundStyle(isSelected ? LAAColor.link : LAAColor.secondaryText)
+                            .padding(.horizontal, LAASpacing.x1)
+                            .frame(minHeight: (desktop ? LAACanvas.mac : .iphone).touchTarget)
+                            .overlay(alignment: .bottom) {
+                                if isSelected {
+                                    Rectangle()
+                                        .fill(LAAColor.link)
+                                        .frame(height: LAAStroke.ruleStrong)
+                                }
+                            }
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityAddTraits(isSelected ? .isSelected : [])
+                    .accessibilityIdentifier("laa.drive.account.\(option.rawValue)")
+                }
+                Spacer(minLength: 0)
+            }
+            .overlay(alignment: .bottom) {
+                Rectangle().fill(LAAColor.separator).frame(height: LAAStroke.rule)
+            }
+            .accessibilityElement(children: .contain)
+            .accessibilityIdentifier("laa.drive.accounts")
+        }
     }
 
     /// Section ▸ folder ▸ subfolder, each step clickable, replaces the phone's
@@ -248,7 +302,7 @@ struct LAADriveBrowserView: View {
     private var fileMenu: some View {
             Menu {
                 Picker("Location", selection: Binding(get: { section }, set: { section = $0; folders = []; search = "" })) {
-                    ForEach(LAADriveBrowseSection.allCases, id: \.self) { $0.label.tag($0) }
+                    ForEach(LAADriveBrowseSection.allCases.filter { account == .workspace || $0 != .shared }, id: \.self) { $0.label.tag($0) }
                 }
                 Picker("Sort", selection: $sort) {
                     ForEach(LAADriveBrowseOrder.allCases, id: \.self) { $0.label.tag($0) }
@@ -259,7 +313,7 @@ struct LAADriveBrowserView: View {
                 if let folder = folders.last {
                     Button(String("Save Offline"), systemImage: "arrow.down.circle") { saveFolder(folder) }
                 }
-                NavigationLink(String("Saved Offline")) { LAADriveOfflineScreen() }
+                NavigationLink(String("Saved Offline")) { LAADriveOfflineScreen(account: account) }
             } label: {
                 Image(systemName: "ellipsis").frame(width: LAASpacing.minimumTouchTarget, height: LAASpacing.minimumTouchTarget)
             }.accessibilityLabel("Drive Menu").accessibilityIdentifier("laa.drive.browser.menu")
@@ -420,7 +474,7 @@ struct LAADriveBrowserView: View {
     }
 
     private func thumbnail(_ entry: LAADriveListingItem) -> some View {
-        LAADriveBrowserThumbnail(entry: entry, revision: revision, load: loadThumbnail)
+        LAADriveBrowserThumbnail(entry: entry, revision: revision, account: account, load: loadThumbnail)
             .accessibilityHidden(true)
     }
 
@@ -480,7 +534,7 @@ struct LAADriveBrowserView: View {
     private func reload(_ requested: LoadKey, debounce: Bool) async {
         guard !Task.isCancelled, key == requested else { return }
         if let previous = displayedKey,
-           previous.revision != requested.revision || previous.section != requested.section ||
+           previous.revision != requested.revision || previous.account != requested.account || previous.section != requested.section ||
            previous.folderID != requested.folderID || previous.search != requested.search || previous.fileType != requested.fileType || previous.order != requested.order {
             controller.invalidate()
         }
@@ -492,7 +546,7 @@ struct LAADriveBrowserView: View {
             try Task.checkCancellation()
             guard key == requested else { return }
             waiting = false
-            let query = LAADriveBrowseQuery(section: requested.section, folderID: requested.folderID, search: requested.search, fileType: requested.fileType, order: requested.order)
+            let query = LAADriveBrowseQuery(account: requested.account, section: requested.section, folderID: requested.folderID, search: requested.search, fileType: requested.fileType, order: requested.order)
             await controller.reload(query, cached: cached(query), using: load)
         } catch is CancellationError {
             if key == requested { waiting = false }
@@ -547,17 +601,19 @@ private extension LAADriveBrowseOrder {
 struct LAADriveBrowserThumbnail: View {
     let entry: LAADriveListingItem
     let revision: Int
+    var account: LAADriveAccountID = .workspace
     let load: LAADriveBrowserView.ThumbnailLoader
     @State private var image: UIImage?
 
     private struct Key: Equatable {
         let revision: Int
+        let account: LAADriveAccountID
         let id: String
         let version: String?
         let hasThumbnail: Bool?
     }
     private var key: Key {
-        .init(revision: revision, id: entry.id, version: entry.thumbnailVersion ?? entry.version, hasThumbnail: entry.hasThumbnail)
+        .init(revision: revision, account: account, id: entry.id, version: entry.thumbnailVersion ?? entry.version, hasThumbnail: entry.hasThumbnail)
     }
 
     var body: some View {
@@ -574,7 +630,7 @@ struct LAADriveBrowserThumbnail: View {
         .task(id: key) {
             image = nil
             guard entry.hasThumbnail == true else { return }
-            image = LAADriveDecodedThumbnails.value(entry: entry, revision: revision)
+            image = LAADriveDecodedThumbnails.value(entry: entry, revision: revision, account: account)
             if image != nil { return }
             do {
                 guard let data = try await load(entry), data.count <= 2 * 1024 * 1024 else { return }
@@ -591,7 +647,7 @@ struct LAADriveBrowserThumbnail: View {
                 try Task.checkCancellation()
                 guard let thumbnail = decoded else { return }
                 image = UIImage(cgImage: thumbnail)
-                if let image { LAADriveDecodedThumbnails.insert(image, entry: entry, revision: revision) }
+                if let image { LAADriveDecodedThumbnails.insert(image, entry: entry, revision: revision, account: account) }
             } catch { }
         }
         .onDisappear { image = nil }
@@ -601,17 +657,19 @@ struct LAADriveBrowserThumbnail: View {
     private static let images: NSCache<NSString, UIImage> = {
         let cache = NSCache<NSString, UIImage>(); cache.countLimit = 100; cache.totalCostLimit = 16 * 1024 * 1024; return cache
     }()
-    private static func key(_ entry: LAADriveListingItem, _ revision: Int) -> NSString {
-        "\(revision):\(entry.id):\(entry.thumbnailVersion ?? entry.version ?? "none")" as NSString
+    private static func key(_ entry: LAADriveListingItem, _ revision: Int, _ account: LAADriveAccountID) -> NSString {
+        "\(revision):\(account.rawValue):\(entry.id):\(entry.thumbnailVersion ?? entry.version ?? "none")" as NSString
     }
-    static func value(entry: LAADriveListingItem, revision: Int) -> UIImage? {
+    static func value(entry: LAADriveListingItem, revision: Int, account: LAADriveAccountID = .workspace) -> UIImage? {
         guard entry.hasThumbnail == true, entry.thumbnailVersion ?? entry.version != nil else { return nil }
-        return images.object(forKey: key(entry, revision))
+        return images.object(forKey: key(entry, revision, account))
     }
-    static func invalidate(entry: LAADriveListingItem, revision: Int) { images.removeObject(forKey: key(entry, revision)) }
-    static func insert(_ image: UIImage, entry: LAADriveListingItem, revision: Int) {
+    static func invalidate(entry: LAADriveListingItem, revision: Int, account: LAADriveAccountID = .workspace) {
+        images.removeObject(forKey: key(entry, revision, account))
+    }
+    static func insert(_ image: UIImage, entry: LAADriveListingItem, revision: Int, account: LAADriveAccountID = .workspace) {
         guard entry.thumbnailVersion ?? entry.version != nil else { return }
-        images.setObject(image, forKey: key(entry, revision), cost: Int(image.size.width * image.size.height * image.scale * image.scale * 4))
+        images.setObject(image, forKey: key(entry, revision, account), cost: Int(image.size.width * image.size.height * image.scale * image.scale * 4))
     }
     static func removeAll() { images.removeAllObjects() }
 }

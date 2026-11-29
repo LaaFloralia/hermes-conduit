@@ -61,6 +61,7 @@ enum LAADrivePresentation {
             if error.code == "drive_not_configured" { return "Google Driveは未連携です。Mac側のGoogle接続を確認してください。" }
             if error.code == "drive_auth_required" { return "Googleの認証が切れています。Mac側で再連携してください。" }
             if error.code == "drive_access_denied" { return "Google Driveのアクセス権限を確認してください。" }
+            if error.code == "drive_account_mismatch" { return "接続されたGoogle Driveアカウントが一致しません。Mac側の接続設定を確認してください。" }
             if error.code == "drive_not_found" { return "ファイルが削除されたか、アクセスできなくなっています。一覧を更新してください。" }
             if error.code == "drive_conflict" { return "Driveで変更されています。開き直してください。" }
             if error.code == "insufficient_scope" { return LAACopy.Assets.scope }
@@ -104,7 +105,14 @@ enum LAADrivePresentation {
 /// a Mac split view always reloads instead of keeping the previous file's state.
 struct LAADriveDetailLoadKey: Equatable {
     let revision: Int
+    let account: LAADriveAccountID
     let itemID: String
+
+    init(revision: Int, account: LAADriveAccountID = .workspace, itemID: String) {
+        self.revision = revision
+        self.account = account
+        self.itemID = itemID
+    }
 
     static func shouldAdopt(requested: LAADriveDetailLoadKey, current: LAADriveDetailLoadKey, isCancelled: Bool) -> Bool {
         !isCancelled && requested == current
@@ -115,6 +123,7 @@ struct LAADriveDetailView: View {
     @EnvironmentObject private var bridge: LAABridgeSession
     @ObservedObject private var appLanguage = AppLanguageStore.shared
     let item: LAADriveItem
+    let account: LAADriveAccountID
     let webViewURL: URL?
     let images: [LAADriveItem]
     @State private var metadata: LAADriveItem?
@@ -129,9 +138,10 @@ struct LAADriveDetailView: View {
     var contentMaxWidth: CGFloat? = nil
     var usesNavigationTitle = true
 
-    init(item: LAADriveItem, webViewURL: URL? = nil, images: [LAADriveItem] = [],
+    init(item: LAADriveItem, account: LAADriveAccountID = .workspace, webViewURL: URL? = nil, images: [LAADriveItem] = [],
          contentMaxWidth: CGFloat? = nil, usesNavigationTitle: Bool = true) {
         self.item = item
+        self.account = account
         self.webViewURL = webViewURL
         self.images = images
         self.contentMaxWidth = contentMaxWidth
@@ -167,7 +177,7 @@ struct LAADriveDetailView: View {
                             .accessibilityHint(Text(verbatim: explanation))
                         Text(verbatim: explanation).laaTextStyle(.secondary).foregroundStyle(LAAColor.secondaryText)
                     } else {
-                        NavigationLink(LAACopy.Drive.open) { LAADrivePreviewView(item: value, images: images) }
+                        NavigationLink(LAACopy.Drive.open) { LAADrivePreviewView(item: value, account: account, images: images) }
                             .buttonStyle(.borderedProminent).tint(LAAColor.filledButton)
                             .foregroundStyle(LAAColor.filledButtonText).accessibilityIdentifier("laa.drive.open")
                     }
@@ -202,7 +212,7 @@ struct LAADriveDetailView: View {
         .navigationTitle(Text(verbatim: usesNavigationTitle ? LAACopy.Drive.details : ""))
         .navigationBarTitleDisplayMode(.inline)
         .laaHidesTabBar()
-        .task(id: LAADriveDetailLoadKey(revision: bridge.revision, itemID: item.id)) { await load() }
+        .task(id: LAADriveDetailLoadKey(revision: bridge.revision, account: account, itemID: item.id)) { await load() }
         .onDisappear { saveTask?.cancel() }
         // The copy is saved on the device the app runs on: this Mac on the Mac.
         .confirmationDialog(Text(verbatim: LAADeviceCopy.shown(AppLocalization.string("Save a copy on this iPhone?"))),
@@ -236,18 +246,18 @@ struct LAADriveDetailView: View {
         return LAADateText.string(date, .dayTime)
     }
     @MainActor private func load() async {
-        let requested = LAADriveDetailLoadKey(revision: bridge.revision, itemID: item.id)
+        let requested = LAADriveDetailLoadKey(revision: bridge.revision, account: account, itemID: item.id)
         loading = true; error = nil; metadata = nil
         do {
-            let loaded = try await LAADriveData.metadata(item, bridge: bridge)
-            let current = LAADriveDetailLoadKey(revision: bridge.revision, itemID: item.id)
+            let loaded = try await LAADriveData.metadata(item, account: account, bridge: bridge)
+            let current = LAADriveDetailLoadKey(revision: bridge.revision, account: account, itemID: item.id)
             guard LAADriveDetailLoadKey.shouldAdopt(requested: requested, current: current, isCancelled: Task.isCancelled) else { return }
             metadata = loaded
             loading = false
         } catch is CancellationError {
             return
         } catch {
-            let current = LAADriveDetailLoadKey(revision: bridge.revision, itemID: item.id)
+            let current = LAADriveDetailLoadKey(revision: bridge.revision, account: account, itemID: item.id)
             guard LAADriveDetailLoadKey.shouldAdopt(requested: requested, current: current, isCancelled: Task.isCancelled) else { return }
             self.error = LAADrivePresentation.message(error)
             loading = false
@@ -258,7 +268,7 @@ struct LAADriveDetailView: View {
         saveMessage = nil
         saveTask = Task {
             do {
-                try await LAADriveOfflineOperations.shared.save(value, bridge: bridge)
+                try await LAADriveOfflineOperations.shared.save(value, account: account, bridge: bridge)
                 saveMessage = AppLocalization.string("Saved offline")
             } catch is CancellationError { saveMessage = AppLocalization.string("Cancelled") }
             catch { saveMessage = LAADriveOfflineOperations.message(error) }
@@ -273,6 +283,7 @@ struct LAADrivePreviewView: View {
     @EnvironmentObject private var bridge: LAABridgeSession
     @ObservedObject private var appLanguage = AppLanguageStore.shared
     let item: LAADriveItem
+    var account: LAADriveAccountID = .workspace
     var images: [LAADriveItem] = []
     var poster: UIImage? = nil
     @State private var currentMediaID: String?
@@ -290,9 +301,9 @@ struct LAADrivePreviewView: View {
             if item.isMedia {
                 ScrollView {
                     VStack(alignment: .leading, spacing: LAASpacing.x4) {
-                        LAADrivePlayerView(item: currentMedia, bridge: bridge, autoPlay: true,
+                        LAADrivePlayerView(item: currentMedia, account: account, bridge: bridge, autoPlay: true,
                             poster: currentMedia.id == item.id ? poster : nil, showsDetails: true)
-                            .id(currentMedia.id)
+                            .id("\(account.rawValue):\(currentMedia.id)")
                         let siblings = media.filter { $0.id != currentMedia.id }
                         if !siblings.isEmpty {
                             VStack(alignment: .leading, spacing: LAASpacing.x2) {
@@ -308,7 +319,7 @@ struct LAADrivePreviewView: View {
                     }
                 }
             } else if item.isImage, images.count > 1 {
-                LAADriveImagePager(items: images, initialID: item.id)
+                LAADriveImagePager(items: images, initialID: item.id, account: account)
             } else if let data {
                 if item.isImage, let image = UIImage(data: data) { LAADriveZoomImage(image: image) }
                 else if (item.isPDF || item.isWorkspace), let document = PDFDocument(data: data) { LAADrivePDF(document: document) }
@@ -338,15 +349,15 @@ struct LAADrivePreviewView: View {
             if let localFile { LAADriveShareSheet(items: [localFile.url], onComplete: { showShare = false }) }
         }
         .onDisappear { releaseLocal() }
-        .task(id: "\(retry):\(bridge.revision)") {
+        .task(id: "\(retry):\(account.rawValue):\(bridge.revision)") {
             guard !item.isMedia, !(item.isImage && images.count > 1) else { return }
             loading = true; error = nil; data = nil; releaseLocal()
             let revision = bridge.revision
             do {
                 if item.isWorkspace {
-                    data = try await LAADriveData.exportPDF(item, bridge: bridge, expectedVersion: item.version).data
+                    data = try await LAADriveData.exportPDF(item, account: account, bridge: bridge, expectedVersion: item.version).data
                 } else {
-                    data = try await LAADriveContent.preview(item, bridge: bridge)
+                    data = try await LAADriveContent.preview(item, account: account, bridge: bridge)
                 }
                 try Task.checkCancellation()
                 guard revision == bridge.revision else { throw CancellationError() }
