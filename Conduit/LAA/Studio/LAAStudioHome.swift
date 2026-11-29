@@ -4,9 +4,16 @@ import SwiftUI
 import UIKit
 import ImageIO
 
+struct LAAStudioPollKey: Equatable {
+    let revision: Int
+    let active: Bool
+    var shouldPoll: Bool { active }
+}
+
 struct LAAStudioHomeView: View {
     @EnvironmentObject private var bridge: LAABridgeSession
     @Environment(\.laaDesktop) private var desktop
+    @Environment(\.scenePhase) private var scenePhase
     @State private var snapshot: LAAStudioSnapshot?
     @State private var loading = false
     @State private var error: String?
@@ -19,12 +26,42 @@ struct LAAStudioHomeView: View {
     init(initialSection: Int = 0) {
         _allWorks = State(initialValue: initialSection == 2)
     }
+
+    nonisolated static func macCommands(available: Bool, loading: Bool,
+                                        reload: @escaping () -> Void) -> LAAMacSectionCommands {
+        LAAMacSectionCommands(
+            newTitle: LAACopy.Studio.newRequest,
+            canCreate: false,
+            canSearch: false,
+            canReload: available && !loading,
+            reload: reload
+        )
+    }
+
     var body: some View {
+        let pollKey = LAAStudioPollKey(revision: bridge.revision, active: scenePhase == .active)
         Group {
             if desktop {
                 ScrollView {
                     VStack(alignment: .leading, spacing: LAASpacing.section) {
-                        LAADocTitle(title: LAACopy.tabTitle(.studio))
+                        HStack(alignment: .firstTextBaseline, spacing: LAASpacing.x2) {
+                            LAADocTitle(title: LAACopy.tabTitle(.studio))
+                            Spacer(minLength: 0)
+                            if LAAStudioData.available(bridge) {
+                                Button { Task { await load(refreshReviews: true) } } label: {
+                                    Image(systemName: "arrow.clockwise")
+                                        .frame(minWidth: LAASpacing.minimumTouchTarget,
+                                               minHeight: LAASpacing.minimumTouchTarget)
+                                        .contentShape(Rectangle())
+                                }
+                                .buttonStyle(.plain)
+                                .foregroundStyle(LAAColor.link)
+                                .disabled(loading)
+                                .help("Reload (⌘R)")
+                                .accessibilityLabel(Text(verbatim: LAACopy.Studio.refresh))
+                                .accessibilityIdentifier("laa.studio.refresh")
+                            }
+                        }
                         contents
                     }
                     .laaDocPaper()
@@ -40,7 +77,9 @@ struct LAAStudioHomeView: View {
             if let record = notice.object as? LAAStudioRecord { submitted = record }
             Task { await load(refreshReviews: true) }
         }
-        .sheet(isPresented: $pairing) { LAAPairingView().environmentObject(bridge) }
+        .sheet(isPresented: $pairing) {
+            LAAPairingView().environmentObject(bridge).laaSheetSize(.form)
+        }
         .sheet(isPresented: $allWorks) {
             NavigationStack {
                 if let snapshot {
@@ -52,18 +91,27 @@ struct LAAStudioHomeView: View {
                 }
             }
             .environmentObject(bridge)
+            .laaSheetSize(.page)
         }
         .onChange(of: allWorks) { _, open in
             if open { Task { await load(refreshReviews: true) } }
         }
         .refreshable { await load(refreshReviews: true) }
-        .task(id: bridge.revision) {
+        .laaMacSectionCommands(Self.macCommands(
+            available: LAAStudioData.available(bridge),
+            loading: loading
+        ) { Task { await load(refreshReviews: true) } })
+        .task(id: pollKey) {
             let next = LAAStudioCache.scope(bridge)
             if next != scope {
                 snapshot = nil; submitted = nil; scope = next; reviewChecks = [:]
                 reviewed = LAAStudioCache.load([String: Int].self, scope: next, item: "reviewed") ?? [:]
             }
             if snapshot == nil { snapshot = LAAStudioCache.loadSnapshot(scope: scope) }
+            guard pollKey.shouldPoll else {
+                if snapshot == nil { await load() }
+                return
+            }
             await load()
             while !Task.isCancelled {
                 do { try await Task.sleep(for: .seconds(8)) } catch { break }
