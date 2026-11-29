@@ -62,13 +62,30 @@ final class LAADecisionFormattingTests: XCTestCase {
             .text(" に "),
             .code("laa-bridge decide"),
             .text(" を使い、"),
-            .link(label: "設定画面", url: url),
+            .link(label: "設定画面（platform.claude.com）", url: url),
             .text(" を開く"),
         ])
         XCTAssertFalse(segments.contains { segment in
             if case .code(let value) = segment { return value.contains("`") }
             return false
         })
+    }
+
+    func testMarkdownLinkLabelsCannotHideTheirTarget() {
+        let url = URL(string: "https://evil.example/login")!
+        for label in ["apple.com", "https://apple.com", "www.apple.com", "Apple ID (appleid.apple.com)", "apple．com",
+                      "ａｐｐｌｅ.ｃｏｍ", "apple。com", "apple｡com", "apple\u{200B}com", "設定\u{202E}moc.elppa", "Apple\u{2066}ID",
+                      "アップル.コム"] {
+            XCTAssertEqual(LAADecisionTextFormatter.inlineSegments(in: "[\(label)](https://evil.example/login)"),
+                           [.link(label: "evil.example/login", url: url)], label)
+        }
+        XCTAssertEqual(LAADecisionTextFormatter.inlineSegments(in: "[Apple ID設定](https://www.evil.example/login)"),
+                       [.link(label: "Apple ID設定（evil.example）", url: URL(string: "https://www.evil.example/login")!)])
+        XCTAssertFalse(LAADecisionTextFormatter.looksLikeAddress("設定画面"))
+        XCTAssertFalse(LAADecisionTextFormatter.looksLikeAddress("v2.0 の手順"))
+        XCTAssertFalse(LAADecisionTextFormatter.looksLikeAddress("手順を見る。"))
+        let reversed = URL(string: "https://evil.example/%E2%80%AEmoc.elppa")!
+        XCTAssertFalse(LAADecisionTextFormatter.compactLinkLabel(for: reversed).unicodeScalars.contains("\u{202E}"))
     }
 
     func testBareURLsUseCompactLabelsAndKeepTheFullURL() {
