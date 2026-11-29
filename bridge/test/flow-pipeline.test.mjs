@@ -132,7 +132,7 @@ test('S without risk: staff expand, no adviser, one session, verified, one repor
   assert.equal(h.calls.start.length, 1);
   const [launch] = h.calls.start;
   assert.equal(launch.requestId, `${flow.id}:wp1`);
-  assert.equal(launch.profile, 'opus-medium');
+  assert.equal(launch.profile, 'neon-orchestrator');
   assert.equal(launch.requirementId, requirement.id);
   assert.match(launch.name, /^実装｜/);
   for (const part of ['TASK:', 'OWNED FILES', 'DONE CONDITION:', 'ACCEPTANCE ITEMS', 'VERIFICATION YOU MUST RUN', 'RESULT: done | partial | blocked', 'ctoが確認できる']) assert.ok(launch.task.prompt.includes(part), part);
@@ -232,8 +232,8 @@ test('M: Mythos advises in a session, the design becomes requirements and briefs
   assert.equal(requirement.details, '一覧の見出しに件数');
   assert.deepEqual(requirement.acceptance.map((item) => item.id), ['a1', 'a2']);
   assert.equal(requirement.design.advisedBy, 'mythos-high');
-  // A Devin profile named by the design falls back to the configured parent.
-  assert.deepEqual(current.packages.map((item) => [item.id, item.profile, item.requestedProfile, item.state]), [['wp1', 'opus-medium', 'opus-medium', 'running'], ['wp2', 'opus-medium', 'swe-high', 'waiting']]);
+  // A non-allowed or Devin profile named by the design falls back to the configured parent.
+  assert.deepEqual(current.packages.map((item) => [item.id, item.profile, item.requestedProfile, item.state]), [['wp1', 'neon-orchestrator', 'opus-medium', 'running'], ['wp2', 'neon-orchestrator', 'swe-high', 'waiting']]);
   assert.equal(current.state, 'dispatching');
 
   // wp2 waits for wp1's verdict.

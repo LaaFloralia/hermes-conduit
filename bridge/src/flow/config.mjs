@@ -15,7 +15,7 @@ const PROFILE = /^[a-z0-9][a-z0-9._-]{0,62}$/;
 // Routes the owner retired or banned in Sessions (2026-11-28 / 2026-11-29 R1-R2):
 // GPT in every form, Devin as a parent/flow default, DeepSeek in Sessions, and API-key Neon/Hydrogen (pi-gemini-api).
 // A profile that names one is refused wherever it appears in this configuration.
-const RETIRED = /^(?:astra|sol|luna|terra|gpt|codex|swe|devin|pi-openai|deepseek|dsh|pi-api|pi-gemini-api)/;
+const RETIRED = /^(?:astra|sol|luna|terra|gpt|codex|swe|devin|pi-openai|deepseek|dsh|pi-api|pi-gemini-api|pi-claude-api)/;
 export const SIZES = ['S', 'M', 'L'];
 export const RISKS = ['money', 'auth', 'delete', 'external_send', 'architecture', 'trade'];
 
