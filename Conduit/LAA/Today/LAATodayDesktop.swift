@@ -10,6 +10,7 @@ struct LAATodayDesktopView: View {
     @Binding var showNewEvent: Bool
     let openBrain: () -> Void
     @State private var hoveredEventID: String?
+    @State private var hoveredDay: Date?
     @FocusState private var listFocused: Bool
 
     private var selectedEvent: LAACalendarEvent? {
@@ -197,57 +198,100 @@ struct LAATodayDesktopView: View {
     private var monthOverview: some View {
         let monthRange = LAACalendarMode.month.range(containing: calendar.selectedDate)
         let days = (0..<42).compactMap { Calendar.current.date(byAdding: .day, value: $0, to: monthRange.start) }
+        let eventsByDay = LAATodayMonthLayout.eventsByDay(calendar.events, days: days)
         let month = LAADateText.string(calendar.selectedDate, .yearMonth)
-        return ScrollView {
-            VStack(alignment: .leading, spacing: LAASpacing.x4) {
-                Text(verbatim: month).font(LAAType.title(month)).foregroundStyle(LAAColor.text)
-                LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 1), count: 7), spacing: 1) {
-                    ForEach(["日", "月", "火", "水", "木", "金", "土"], id: \.self) { symbol in
-                        Text(verbatim: symbol).laaTextStyle(.secondary).fontWeight(.semibold)
-                            .foregroundStyle(LAAColor.secondaryText)
-                            .frame(maxWidth: .infinity, minHeight: 26)
+        return GeometryReader { proxy in
+            let metrics = LAATodayMonthLayout.metrics(for: proxy.size)
+            ScrollView {
+                VStack(alignment: .leading, spacing: LAASpacing.x4) {
+                    Text(verbatim: month).font(LAAType.title(month)).foregroundStyle(LAAColor.text)
+                    LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 1), count: 7), spacing: 1) {
+                        ForEach(["日", "月", "火", "水", "木", "金", "土"], id: \.self) { symbol in
+                            Text(verbatim: symbol).laaTextStyle(.secondary).fontWeight(.semibold)
+                                .foregroundStyle(LAAColor.secondaryText)
+                                .frame(maxWidth: .infinity, minHeight: 28)
+                                .background(LAAColor.surface)
+                        }
+                        ForEach(days, id: \.timeIntervalSince1970) { day in
+                            monthCell(day,
+                                      events: eventsByDay[day] ?? [],
+                                      inMonth: Calendar.current.isDate(day, equalTo: calendar.selectedDate, toGranularity: .month),
+                                      metrics: metrics)
+                        }
                     }
-                    ForEach(days, id: \.timeIntervalSince1970) { day in
-                        monthCell(day, inMonth: Calendar.current.isDate(day, equalTo: calendar.selectedDate, toGranularity: .month))
-                    }
+                    .background(LAAColor.separator)
+                    .clipShape(RoundedRectangle(cornerRadius: LAARadius.card))
+                    .overlay(RoundedRectangle(cornerRadius: LAARadius.card).stroke(LAAColor.separator, lineWidth: 1))
+                    .accessibilityIdentifier("laa.today.month.grid")
                 }
-                .background(LAAColor.separator)
-                .clipShape(RoundedRectangle(cornerRadius: LAARadius.card))
+                .padding(.horizontal, metrics.horizontalPadding)
+                .padding(.vertical, LAASpacing.x6)
+                .frame(maxWidth: .infinity, alignment: .topLeading)
             }
-            .padding(LAASpacing.x8)
-            .laaReadableWidth(LAADesktopMetrics.readingWidth)
+            .background(LAAColor.surface)
         }
-        .background(LAAColor.surface)
     }
 
-    private func monthCell(_ day: Date, inMonth: Bool) -> some View {
-        let end = Calendar.current.date(byAdding: .day, value: 1, to: day) ?? day
-        let count = calendar.events.filter { $0.overlaps(start: day, end: end) }.count
+    private func monthCell(_ day: Date, events: [LAACalendarEvent], inMonth: Bool,
+                           metrics: LAATodayMonthLayout.Metrics) -> some View {
         let selected = Calendar.current.isDate(day, inSameDayAs: calendar.selectedDate)
         let today = Calendar.current.isDateInToday(day)
+        let displayed = LAATodayMonthLayout.displayedEvents(total: events.count, slots: metrics.visibleEventSlots)
         return Button {
             calendar.selectedDate = day; selectedEventID = nil
         } label: {
             VStack(alignment: .leading, spacing: LAASpacing.x1) {
-                Text(verbatim: LAADateText.string(day, .dayNumber))
-                    .laaTextStyle(.body).fontWeight(selected ? .semibold : .regular)
-                    .foregroundStyle(inMonth ? LAAColor.text : LAAColor.secondaryText.opacity(0.55))
-                if count > 0 {
-                    Text(verbatim: "\(count)件")
-                        .laaTextStyle(.note).foregroundStyle(LAAColor.link).lineLimit(1)
+                HStack(spacing: LAASpacing.x1) {
+                    Text(verbatim: LAADateText.string(day, .dayNumber))
+                        .monospacedDigit()
+                        .laaTextStyle(.body).fontWeight(selected || today ? .semibold : .regular)
+                        .foregroundStyle(today ? LAAColor.link : (inMonth ? LAAColor.text : LAAColor.secondaryText.opacity(0.55)))
+                    Spacer(minLength: 0)
+                    if today {
+                        Circle().fill(LAAColor.link).frame(width: 6, height: 6)
+                            .accessibilityHidden(true)
+                    }
+                }
+                if displayed.shown > 0 {
+                    VStack(alignment: .leading, spacing: 3) {
+                        ForEach(events.prefix(displayed.shown)) { event in
+                            HStack(spacing: 4) {
+                                RoundedRectangle(cornerRadius: 4)
+                                    .fill(color(for: event))
+                                    .frame(width: 3, height: 12)
+                                    .accessibilityHidden(true)
+                                Text(verbatim: event.title)
+                                    .laaTextStyle(.note)
+                                    .foregroundStyle(inMonth ? LAAColor.text : LAAColor.secondaryText)
+                                    .lineLimit(1)
+                            }
+                        }
+                    }
+                }
+                if displayed.overflow > 0 {
+                    Text(verbatim: displayed.shown > 0 ? "+\(displayed.overflow)件" : "\(displayed.overflow)件")
+                        .laaTextStyle(.note)
+                        .foregroundStyle(displayed.shown > 0 ? LAAColor.secondaryText : LAAColor.link)
+                        .lineLimit(1)
                 }
                 Spacer(minLength: 0)
             }
             .padding(LAASpacing.x2)
             // laa-design:allow oversized-button month-grid-cell
-            .frame(maxWidth: .infinity, minHeight: 68, alignment: .topLeading)
-            .background(selected ? LAAColor.selectionFill : (today ? LAAColor.subtleSurface : LAAColor.surface))
-            .overlay(alignment: .topTrailing) {
-                if today { Circle().fill(LAAColor.link).frame(width: 5, height: 5).padding(LAASpacing.x2) }
-            }
+            .frame(maxWidth: .infinity, minHeight: metrics.cellHeight, alignment: .topLeading)
+            .background(cellBackground(day: day, selected: selected, today: today))
+            .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .accessibilityLabel(Text(verbatim: LAADateText.string(day, .day) + " · \(count)件"))
+        .onHover { hoveredDay = $0 ? day : (hoveredDay == day ? nil : hoveredDay) }
+        .accessibilityAddTraits(selected ? .isSelected : [])
+        .accessibilityLabel(Text(verbatim: LAADateText.string(day, .day) + " · \(events.count)件"))
+    }
+
+    private func cellBackground(day: Date, selected: Bool, today: Bool) -> Color {
+        if selected { return LAAColor.selectionFill }
+        if hoveredDay == day || today { return LAAColor.subtleSurface }
+        return LAAColor.surface
     }
 
     private func rowBackground(_ id: String) -> Color {
@@ -276,6 +320,74 @@ struct LAATodayDesktopView: View {
               let value = UInt(hex.trimmingCharacters(in: CharacterSet(charactersIn: "#")), radix: 16) else { return LAAColor.link }
         // laa-design:allow hard-colour calendar-provided-event-colour
         return Color(red: Double((value >> 16) & 255) / 255, green: Double((value >> 8) & 255) / 255, blue: Double(value & 255) / 255)
+    }
+}
+
+/// Pure layout and event-bucketing calculations for the Mac Today month grid.
+/// Keeps the 7-column grid filling the detail pane at every desktop window size
+/// instead of clamping it to prose reading width.
+enum LAATodayMonthLayout {
+    struct Metrics: Equatable {
+        let horizontalPadding: CGFloat
+        let gridWidth: CGFloat
+        let columnWidth: CGFloat
+        let cellHeight: CGFloat
+        let visibleEventSlots: Int
+    }
+
+    static let minimumCellHeight: CGFloat = 76
+    static let headerAndWeekdayAllowance: CGFloat = 148
+    static let minimumEventListCellWidth: CGFloat = 112
+    static let dayHeaderHeight: CGFloat = 34
+    static let eventLineHeight: CGFloat = 22
+    static let maximumEventTitles = 4
+    private static let widePaneThreshold: CGFloat = 1100
+
+    static func metrics(for containerSize: CGSize) -> Metrics {
+        let horizontalPadding = containerSize.width >= widePaneThreshold ? LAASpacing.x8 : LAASpacing.x5
+        let gridWidth = max(0, containerSize.width - horizontalPadding * 2)
+        let columnWidth = max(0, (gridWidth - 6) / 7)
+        let availableRowHeight = max(0, containerSize.height - headerAndWeekdayAllowance)
+        let cellHeight = max(minimumCellHeight, floor(availableRowHeight / 6))
+        let visibleEventSlots: Int
+        if columnWidth < minimumEventListCellWidth {
+            visibleEventSlots = 0
+        } else {
+            let raw = Int(floor((cellHeight - dayHeaderHeight) / eventLineHeight))
+            visibleEventSlots = max(0, min(maximumEventTitles, raw))
+        }
+        return Metrics(
+            horizontalPadding: horizontalPadding,
+            gridWidth: gridWidth,
+            columnWidth: columnWidth,
+            cellHeight: cellHeight,
+            visibleEventSlots: visibleEventSlots
+        )
+    }
+
+    /// Splits `total` day events into inline titles and a remaining count.
+    /// Never shows "+N件" without at least one title above it.
+    static func displayedEvents(total: Int, slots: Int) -> (shown: Int, overflow: Int) {
+        guard total > 0 else { return (0, 0) }
+        guard slots > 0 else { return (0, total) }
+        if total <= slots { return (total, 0) }
+        if slots == 1 { return (0, total) }
+        let shown = slots - 1
+        return (shown, total - shown)
+    }
+
+    /// Indexes overlapping events for each day of the 42-cell grid in one pass.
+    static func eventsByDay(_ events: [LAACalendarEvent], days: [Date],
+                            calendar: Calendar = .current) -> [Date: [LAACalendarEvent]] {
+        guard !events.isEmpty else { return [:] }
+        var buckets: [Date: [LAACalendarEvent]] = [:]
+        buckets.reserveCapacity(days.count)
+        for day in days {
+            guard let end = calendar.date(byAdding: .day, value: 1, to: day) else { continue }
+            let matching = events.filter { $0.overlaps(start: day, end: end) }
+            if !matching.isEmpty { buckets[day] = matching }
+        }
+        return buckets
     }
 }
 #endif
