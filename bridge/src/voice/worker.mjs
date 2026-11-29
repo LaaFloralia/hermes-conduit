@@ -38,6 +38,7 @@
 //     not leave an orphan holding the model.
 
 import { spawn } from 'node:child_process';
+import { userInfo } from 'node:os';
 import { VOICE_COLD_TIMEOUT_MS, VOICE_REQUEST_TIMEOUT_MS } from '../config.mjs';
 
 const DEFAULT_REQUEST_TIMEOUT_MS = VOICE_REQUEST_TIMEOUT_MS;
@@ -149,6 +150,7 @@ export function createVoiceWorker({
     PATH: process.env.PATH ?? '/usr/bin:/bin:/usr/sbin:/sbin',
     HOME: process.env.HOME ?? '',
     TMPDIR: process.env.TMPDIR ?? '/tmp',
+    USER: process.env.USER ?? userInfo().username,
   };
 
   let child = null;

@@ -21,17 +21,20 @@ import {
   CANDIDATES_TIMEOUT_MS, VoiceWorkerError, candidateStringWithinLimit, validCandidateItems,
 } from '../voice/worker.mjs';
 
-const POLISH_MODEL = 'qwen3-4b';
+const POLISH_MODEL = 'gemini-4-hydrogen';
 const SUMMARY_MAX_CHARS = 2000;
 const TRANSCRIBE_MODEL = 'haas-ja-v1.0-q8_0';
-// Tidy engines the worker can start from: Gemini 4 Hydrogen (used only while its switch is on in the worker),
-// DeepSeek on LAA DSH, Qwen on this Mac. The worker falls back along that order and reports which one answered.
+// Tidy engines the worker can start from: Gemini 4 Hydrogen (direct API) with
+// DeepSeek fallback on LAA DSH. The worker falls back along that order and reports which one answered.
 const POLISH_MODELS = new Set([
-  'gemini-4-hydrogen', 'deepseek-v4.1-flash', 'qwen3-4b',
-  'mac-haas', 'mac-deepseek', 'mac-qwen3', 'mac-local',
+  'gemini-4-hydrogen', 'deepseek-v4.1-flash',
+  'mac-haas', 'mac-deepseek',
 ]);
-// Ids of the removed ChatGPT subscription. Installed apps may still send them; they mean the standard chain.
-const RETIRED_POLISH_MODELS = new Set(['gpt-6-luna', 'gpt-6.1-terra']);
+// Ids of retired polish engines (removed ChatGPT subscription and retired Qwen models).
+// Installed apps may still send them; they map to the standard chain.
+const RETIRED_POLISH_MODELS = new Set([
+  'gpt-6-luna', 'gpt-6.1-terra', 'qwen3-4b', 'mac-local', 'mac-qwen3',
+]);
 const REPLY_MODEL = /^[a-z0-9.\-]{1,40}$/;
 const LANGUAGES = new Set(['ja', 'zh', 'en', 'auto']);
 // The recogniser is Japanese-only; accepting another language would silently
@@ -42,8 +45,9 @@ const TRANSCRIBE_FIELDS = new Set(['pcm16', 'sampleRate', 'language', 'model', '
 // Speech models the worker can run (D-31: Haas is the default, Hydrogen stays selectable).
 const TRANSCRIBE_MODELS = new Set([
   'haas-ja-v1.0-q8_0', 'gemini-4-hydrogen',
-  'mac-haas-local', 'mac-haas', 'mac-lfm3', 'mac-whisper',
+  'mac-haas-local', 'mac-haas',
 ]);
+const RETIRED_TRANSCRIBE_MODELS = new Set(['mac-lfm3', 'mac-whisper']);
 const VOCABULARY_MAX_ITEMS = 40;
 const VOCABULARY_MAX_UTF16 = 80;
 const CANDIDATES_FIELDS = new Set(['reading', 'candidates']);
@@ -142,7 +146,8 @@ function validateTranscribe(payload) {
   if (typeof language !== 'string' || !TRANSCRIBE_LANGUAGES.has(language)) {
     throw badRequest('payload_invalid', 'language must be ja');
   }
-  const { model, vocabulary } = payload;
+  const { vocabulary } = payload;
+  const model = RETIRED_TRANSCRIBE_MODELS.has(payload.model) ? 'haas-ja-v1.0-q8_0' : payload.model;
   if (model !== undefined && (typeof model !== 'string' || !TRANSCRIBE_MODELS.has(model))) {
     throw badRequest('payload_invalid', 'model is not supported');
   }

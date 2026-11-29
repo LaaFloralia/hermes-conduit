@@ -8,8 +8,9 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { spawn } from 'node:child_process';
+import { EventEmitter } from 'node:events';
 import { existsSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { tmpdir, userInfo } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { startBridge } from './helpers.mjs';
@@ -78,7 +79,7 @@ test('summary is scoped, bounded, text-only and reaches the summary worker', asy
   const res = await api.request(path, { method: 'POST', token, body: { text: '本文', language: 'ja' } });
   assert.equal(res.status, 200);
   assert.equal(res.body.data.text, 'summary: 本文');
-  assert.equal(res.body.data.model, 'qwen3-4b');
+  assert.equal(res.body.data.model, 'gemini-4-hydrogen');
   assert.deepEqual(api.store.read().idempotency, {});
   for (const body of [{ text: 'あ'.repeat(2001) }, { text: '本文', language: 'en' },
                       { text: '本文', messages: [] }]) {
@@ -110,7 +111,7 @@ test('polished text comes back alone, and the request leaves no ledger row', asy
   });
   assert.equal(res.status, 200);
   assert.deepEqual(Object.keys(res.body.data).sort(), ['model', 'text']);
-  assert.equal(res.body.data.model, 'qwen3-4b');
+  assert.equal(res.body.data.model, 'gemini-4-hydrogen');
   assert.equal(res.body.data.text, `polished: ${secret}`);
   assert.deepEqual(api.store.read().idempotency, {});
 });
@@ -132,7 +133,7 @@ test('the body is text-only: an arbitrary model, audio or chat messages are refu
 test('polish and summarize pass every allowed model through to the worker', async (t) => {
   const { api, token } = await bridge(t, { worker: stubWorker() });
   for (const kind of ['polish', 'summarize']) {
-    for (const model of ['gemini-4-hydrogen', 'deepseek-v4.1-flash', 'qwen3-4b']) {
+    for (const model of ['gemini-4-hydrogen', 'deepseek-v4.1-flash', 'mac-haas', 'mac-deepseek']) {
       const res = await api.request(`/v1/voice/${kind}`, { method: 'POST', token, body: { text: 'sample', model } });
       assert.equal(res.status, 200);
       // The stub only reports this value if it saw it on stdin.
@@ -141,10 +142,10 @@ test('polish and summarize pass every allowed model through to the worker', asyn
   }
 });
 
-test('the removed ChatGPT model ids from installed apps reach the worker as the standard engine', async (t) => {
+test('the retired polish model ids from installed apps reach the worker as the standard engine', async (t) => {
   const { api, token } = await bridge(t, { worker: stubWorker() });
   for (const kind of ['polish', 'summarize']) {
-    for (const model of ['gpt-6-luna', 'gpt-6.1-terra']) {
+    for (const model of ['gpt-6-luna', 'gpt-6.1-terra', 'qwen3-4b', 'mac-local', 'mac-qwen3']) {
       const res = await api.request(`/v1/voice/${kind}`, { method: 'POST', token, body: { text: 'sample', model } });
       assert.equal(res.status, 200);
       assert.equal(res.body.data.model, 'gemini-4-hydrogen');
@@ -204,8 +205,8 @@ test('responses report the actual worker model, including a polish no-op and tra
 test('text routes preserve legacy model labels for missing or malformed reply models', async (t) => {
   const { api, token } = await bridge(t, { worker: withReply({ text: 'sample' }), scopes: ['voice:polish', 'voice:transcribe'] });
   const eachRoute = [
-    ['polish', { text: 'sample', model: 'deepseek-v4.1-flash' }, 'qwen3-4b'],
-    ['summarize', { text: 'sample', model: 'deepseek-v4.1-flash' }, 'qwen3-4b'],
+    ['polish', { text: 'sample', model: 'deepseek-v4.1-flash' }, 'gemini-4-hydrogen'],
+    ['summarize', { text: 'sample', model: 'deepseek-v4.1-flash' }, 'gemini-4-hydrogen'],
     ['transcribe', { pcm16: pcm(), sampleRate: 16000 }, 'haas-ja-v1.0-q8_0'],
   ];
   for (const [kind, body, fallback] of eachRoute) {
@@ -607,7 +608,7 @@ test('a nothing reply is a successful no-op, not text', async (t) => {
     body: { text: '嗯 那个 就是 呃' },
   });
   assert.equal(res.status, 200);
-  assert.deepEqual(res.body.data, { text: '', nothing: true, model: 'qwen3-4b' });
+  assert.deepEqual(res.body.data, { text: '', nothing: true, model: 'gemini-4-hydrogen' });
 });
 
 test('a nothing reply carrying text is a protocol failure', async (t) => {
@@ -640,7 +641,7 @@ test('the route returns an empty 200 for a nothing worker result', async () => {
   const route = voiceRoutes({ worker: { request: async () => ({ nothing: true }) } })[0];
   const res = { destroyed: false, writableEnded: false, once() {}, off() {} };
   const result = await route.handler({ rawBody: Buffer.from(JSON.stringify({ text: '嗯' })), res });
-  assert.deepEqual(result, { status: 200, data: { text: '', nothing: true, model: 'qwen3-4b' } });
+  assert.deepEqual(result, { status: 200, data: { text: '', nothing: true, model: 'gemini-4-hydrogen' } });
 });
 
 test('the route refuses a nothing result that also carries text', async () => {
@@ -1221,6 +1222,75 @@ test('transcribe refuses an unknown model or malformed vocabulary', async (t) =>
   }
 });
 
+
+test('transcribe migrates retired LFM3 and Whisper ids to Haas while rejecting unknown models', async (t) => {
+  let seen = null;
+  const worker = { async request(payload) { seen = payload; return { text: 'ok', model: payload.model }; } };
+  const { api, token } = await bridge(t, { worker, scopes: ['voice:transcribe'] });
+  for (const retired of ['mac-lfm3', 'mac-whisper']) {
+    const res = await api.request('/v1/voice/transcribe', {
+      method: 'POST', token, body: { pcm16: pcm(), sampleRate: 16000, model: retired },
+    });
+    assert.equal(res.status, 200, retired);
+    assert.equal(seen.model, 'haas-ja-v1.0-q8_0');
+    assert.equal(res.body.data.model, 'haas-ja-v1.0-q8_0');
+  }
+  for (const unknown of ['whisper', 'deepseek-v4.1-flash']) {
+    const res = await api.request('/v1/voice/transcribe', {
+      method: 'POST', token, body: { pcm16: pcm(), sampleRate: 16000, model: unknown },
+    });
+    assert.equal(res.status, 400, unknown);
+    assert.equal(res.body.error.code, 'payload_invalid');
+  }
+});
+
+test('worker childEnv forwards USER (falling back to os.userInfo().username)', async (t) => {
+  function fakeSpawnCapture() {
+    let capturedEnv = null;
+    const spawnImpl = (_cmd, _args, options) => {
+      capturedEnv = options.env;
+      const proc = new EventEmitter();
+      proc.exitCode = null;
+      proc.pid = 99999;
+      proc.stdout = new EventEmitter();
+      proc.stderr = Object.assign(new EventEmitter(), { resume() {} });
+      proc.stdin = Object.assign(new EventEmitter(), {
+        write(line) {
+          const msg = JSON.parse(line);
+          queueMicrotask(() => {
+            proc.stdout.emit('data', Buffer.from(`${JSON.stringify({ id: msg.id, ok: true, text: 'ok' })}\n`));
+          });
+        },
+      });
+      proc.kill = () => {
+        proc.exitCode = 0;
+        queueMicrotask(() => proc.emit('exit', 0));
+      };
+      return proc;
+    };
+    return { spawnImpl, getEnv: () => capturedEnv };
+  }
+
+  const savedUser = process.env.USER;
+  t.after(() => {
+    if (savedUser === undefined) delete process.env.USER;
+    else process.env.USER = savedUser;
+  });
+
+  process.env.USER = 'custom-user';
+  const withEnv = fakeSpawnCapture();
+  const w1 = createVoiceWorker({ command: 'voice-worker', spawnImpl: withEnv.spawnImpl });
+  t.after(() => w1.stop());
+  await w1.request({ text: 'hello', language: 'ja' });
+  assert.equal(withEnv.getEnv().USER, 'custom-user');
+
+  delete process.env.USER;
+  const withoutEnv = fakeSpawnCapture();
+  const w2 = createVoiceWorker({ command: 'voice-worker', spawnImpl: withoutEnv.spawnImpl });
+  t.after(() => w2.stop());
+  await w2.request({ text: 'hello', language: 'ja' });
+  assert.equal(withoutEnv.getEnv().USER, userInfo().username);
+});
 
 test('the stdio worker wire keeps transcribe model and vocabulary', async (t) => {
   const worker = stubWorker({ STUB_ECHO_TRANSCRIBE: '1' });
