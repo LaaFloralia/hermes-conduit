@@ -229,7 +229,7 @@ enum LAAWorkDrafts {
             .appendingPathComponent("Work", isDirectory: true)
             .appendingPathComponent("drafts-v1.json")
     }
-    @MainActor static func makeStore(fileURL: URL = LAAWorkDrafts.fileURL) -> ComposerDraftStore {
+    @MainActor static func makeStore(fileURL: URL = LAAWorkDrafts.fileURL, asyncLoad: Bool = false) -> ComposerDraftStore {
         #if DEBUG
         // The UI tests need a launch with no remembered conversation and no
         // draft; the store is otherwise carried across launches on purpose.
@@ -239,9 +239,17 @@ enum LAAWorkDrafts {
             UserDefaults.standard.removeObject(forKey: LAALinearTaskFilter.storageKey)
         }
         #endif
-        let store = ComposerDraftStore(capacity: .max, fileURL: fileURL)
-        // Retired Linear writes cannot be repeated or reconciled by this version.
-        // Remove their local records before the store is exposed to the UI.
+        let store = ComposerDraftStore(capacity: ComposerDraftStore.defaultDraftCapacity,
+                                       fileURL: fileURL, asyncLoad: asyncLoad) { store in
+            cleanupRetiredLinearMutations(store)
+        }
+        if !asyncLoad { cleanupRetiredLinearMutations(store) }
+        return store
+    }
+
+    /// Retired Linear writes cannot be repeated or reconciled by this version.
+    /// Remove their local records before the store is exposed to the UI.
+    @MainActor private static func cleanupRetiredLinearMutations(_ store: ComposerDraftStore) {
         for item in store.submissions where item.key.profile == "laa-bridge"
             && item.key.dashboardID == dashboardID && item.key.sessionID.hasSuffix(":linear-owner-operation") {
             guard let (bytes, _) = request(item),
@@ -249,7 +257,6 @@ enum LAAWorkDrafts {
                   mutation.isRetired else { continue }
             _ = store.finishSubmission(item.id, restoring: false)
         }
-        return store
     }
     static func key(deviceID: String, target: String) -> ComposerDraftKey {
         ComposerDraftKey(profile: "laa-bridge", sessionID: "\(deviceID):\(target)", dashboardID: dashboardID)

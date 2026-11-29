@@ -765,6 +765,77 @@ final class ComposerDraftStoreTests: XCTestCase {
         XCTAssertEqual(store.draft(for: submittedKey), newerDraft)
     }
 
+
+    func testAsyncLoadMergesPreloadEditsWithoutClobberingThem() async throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let url = directory.appendingPathComponent("drafts.json")
+        let dashboard = UUID()
+        let oldKey = ComposerDraftKey(profile: "work", sessionID: "old", dashboardID: dashboard)
+        let newKey = ComposerDraftKey(profile: "work", sessionID: "new", dashboardID: dashboard)
+        XCTAssertTrue(ComposerDraftStore(capacity: .max, fileURL: url)
+            .save(ComposerDraft(text: "disk", attachments: []), for: oldKey))
+
+        let store = ComposerDraftStore(capacity: .max, fileURL: url, asyncLoad: true)
+        XCTAssertFalse(store.isLoaded)
+        // Same actor turn as construction: this is deliberately ahead of the merge.
+        XCTAssertTrue(store.save(ComposerDraft(text: "typed", attachments: []), for: newKey))
+        await store.waitUntilLoaded()
+        store.flushPendingWrites()
+
+        XCTAssertTrue(store.isLoaded)
+        XCTAssertEqual(store.draft(for: oldKey).text, "disk")
+        XCTAssertEqual(store.draft(for: newKey).text, "typed")
+        let relaunched = ComposerDraftStore(capacity: .max, fileURL: url)
+        XCTAssertEqual(relaunched.draft(for: oldKey).text, "disk")
+        XCTAssertEqual(relaunched.draft(for: newKey).text, "typed")
+    }
+
+    func testAsyncLoadTrimsLegacyCacheEntriesAndCapacityInMruOrder() async throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let url = directory.appendingPathComponent("drafts.json")
+        let seed = ComposerDraftStore(capacity: .max, fileURL: url)
+        for index in 0..<6 {
+            let key = ComposerDraftKey(profile: "work", sessionID: "session-\(index)")
+            XCTAssertTrue(seed.save(ComposerDraft(text: "draft \(index)", attachments: []), for: key))
+        }
+        let legacy = ComposerDraftKey(profile: "laa-session-cache-v1", sessionID: "device:list")
+        XCTAssertTrue(seed.save(ComposerDraft(text: "[]", attachments: []), for: legacy))
+
+        let store = ComposerDraftStore(capacity: 3, fileURL: url, asyncLoad: true)
+        await store.waitUntilLoaded()
+        store.flushPendingWrites()
+
+        XCTAssertFalse(store.hasDraft(for: legacy))
+        XCTAssertEqual(store.keys.map(\.sessionID), ["session-5", "session-4", "session-3"])
+        let relaunched = ComposerDraftStore(capacity: .max, fileURL: url)
+        XCTAssertFalse(relaunched.hasDraft(for: legacy))
+        XCTAssertEqual(relaunched.keys.map(\.sessionID), ["session-5", "session-4", "session-3"])
+    }
+
+    func testCriticalSubmissionWriteBeforeAsyncLoadKeepsExistingDiskDrafts() async throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let url = directory.appendingPathComponent("drafts.json")
+        let dashboard = UUID()
+        let oldKey = ComposerDraftKey(profile: "work", sessionID: "old", dashboardID: dashboard)
+        let sendKey = ComposerDraftKey(profile: "work", sessionID: "send", dashboardID: dashboard)
+        XCTAssertTrue(ComposerDraftStore(capacity: .max, fileURL: url)
+            .save(ComposerDraft(text: "keep", attachments: []), for: oldKey))
+
+        let store = ComposerDraftStore(capacity: .max, fileURL: url, asyncLoad: true)
+        let submission = ComposerDraftStore.Submission(id: UUID(), key: sendKey, dashboardID: dashboard,
+                                                       draft: ComposerDraft(text: "send", attachments: []), pendingSendID: nil)
+        XCTAssertTrue(store.beginSubmission(submission, clearingDraft: false))
+        await store.waitUntilLoaded()
+        store.flushPendingWrites()
+
+        let relaunched = ComposerDraftStore(capacity: .max, fileURL: url)
+        XCTAssertEqual(relaunched.draft(for: oldKey).text, "keep")
+        XCTAssertEqual(relaunched.unknownSubmissions.map(\.id), [submission.id])
+    }
+
     private func generationMetadataCount(in store: ComposerDraftStore) -> Int {
         let storeMirror = Mirror(reflecting: store)
         guard let generations = storeMirror.children.first(where: { $0.label == "generations" })?.value else {

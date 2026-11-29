@@ -66,7 +66,8 @@ struct LAAWorkProjectHome: View {
         .laaHidesTabBar()
         .accessibilityIdentifier("laa.work.project.detail")
         .navigationDestination(item: $openedID) { id in
-            LAAWorkSessionDetail(id: id, projects: [project], workspaces: [], drafts: drafts)
+            LAAWorkSessionDetail(id: id, projects: [project], workspaces: [], drafts: drafts,
+                                 seed: sessions.first { $0.id == id } ?? archivedSessions?.first { $0.id == id })
         }
         .navigationDestination(item: $openedRequirement) { id in
             let requirement = detail?.requirements?.first { $0.id == id }
@@ -77,7 +78,8 @@ struct LAAWorkProjectHome: View {
                                      canChange: project.etag != nil && !project.isArchived,
                                      setStatus: { status in if let requirement { Task { await setStatus(status, of: requirement) } } },
                                      withdraw: { requirement in Task { await withdraw(requirement) } }) { sessionID in
-                LAAWorkSessionDetail(id: sessionID, projects: [project], workspaces: [], drafts: drafts)
+                LAAWorkSessionDetail(id: sessionID, projects: [project], workspaces: [], drafts: drafts,
+                                     seed: sessions.first { $0.id == sessionID } ?? archivedSessions?.first { $0.id == sessionID })
             }
         }
         .sheet(isPresented: $showEditor, onDismiss: { Task { await load() } }) {
@@ -153,6 +155,8 @@ struct LAAWorkProjectHome: View {
                 let page = try await LAAWorkProjectSessionsAPI.read(bridge, project: project.id, archived: false, atLeast: shown)
                 guard !Task.isCancelled else { return }
                 sessions = page.rows; sessionsCursor = page.cursor
+                LAAPerfSignpost.shared.attach(bridge: bridge)
+                LAAWorkPrefetcher.shared.prefetch(sessions: sessions, bridge: bridge, drafts: drafts)
                 // Kept only once the rows match it, so a failed row read is retried.
                 detailTag = tag
                 if showArchived { await loadArchived() }

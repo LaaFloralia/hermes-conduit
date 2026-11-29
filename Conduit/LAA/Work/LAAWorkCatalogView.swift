@@ -21,7 +21,7 @@ struct LAAWorkCatalogView: View {
     @StateObject private var cache: ComposerDraftStore
 
     @MainActor init() {
-        _cache = StateObject(wrappedValue: LAAWorkDrafts.makeStore(fileURL: LAAWorkDrafts.fileURL.deletingLastPathComponent().appendingPathComponent("catalog-skills-cache-v1.json")))
+        _cache = StateObject(wrappedValue: LAAWorkDrafts.makeStore(fileURL: LAAWorkDrafts.fileURL.deletingLastPathComponent().appendingPathComponent("catalog-skills-cache-v1.json"), asyncLoad: true))
     }
     @State private var skills: [LAAWorkSkill] = []
     @State private var loading = false

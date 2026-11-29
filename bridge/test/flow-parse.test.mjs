@@ -193,7 +193,7 @@ test('prompts: the confidential member gets the title only; briefs carry the han
   assert.ok(!/swe-|sol-|astra|gpt|deepseek-flash/i.test(advisor.prompt));
   const brief = packageTask({ pkg: { id: 'wp1', title: 'Bridge｜件数', prompt: 'do it', repo: '/Users/laa/dev/hermes-conduit', owns: ['bridge/src/x.mjs'], after: [], purpose: 'p', completion: 'c', scope: 's', verification: 'node --test' },
     design: { summary: '要約' }, requirement: { title: '件数を出す', acceptance: [{ id: 'a1', text: '件数が出る', check: '一覧を開く' }] }, decisions: [{ title: '色', answer: '青' }] });
-  for (const needle of ['TASK: Bridge｜件数', 'OWNED FILES', '- bridge/src/x.mjs', 'DONE CONDITION: c', 'a1: 件数が出る — check: 一覧を開く', 'VERIFICATION YOU MUST RUN BEFORE RETURNING: node --test', 'RESULT: done | partial | blocked', '- 色: 青']) {
+  for (const needle of ['TASK: Bridge｜件数', 'OWNED FILES', '- bridge/src/x.mjs', 'DONE CONDITION: c', 'a1: 件数が出る — check: 一覧を開く', 'VERIFICATION YOU MUST RUN BEFORE RETURNING: node --test', 'J57 (dec_329268062cd96875)', 'RESULT: done | partial | blocked', '- 色: 青']) {
     assert.ok(brief.prompt.includes(needle), needle);
   }
   assert.equal(clipBytes('あいうえお', 9), 'あい…');

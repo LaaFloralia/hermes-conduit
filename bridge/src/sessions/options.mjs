@@ -84,12 +84,12 @@ function expandModelId(table, value) {
 // Manual paid routes require an exact manual Work entrance. Other manual
 // profiles may also be named by HQ dispatch.manual_profiles; neither changes
 // the automatic default.
-function manualEntranceExists(table, profile) {
+function entranceExists(table, profile, statuses = ['manual']) {
   const modelId = table.models?.[profile.model]?.modelId;
   const wire = profile.harness === 'dsh' ? modelId : wireModel(profile.harness, modelId);
   return typeof modelId === 'string' && (table.entrances ?? []).some((entry) => {
     const route = workRoute(entry);
-    return entry.status === 'manual' && route?.provider === profile.harness && expandModelId(table, route.model) === wire &&
+    return statuses.includes(entry.status) && route?.provider === profile.harness && expandModelId(table, route.model) === wire &&
       (route.thinking === profile.effort || (['dsh-venice', 'dsh-refuseless', 'pi-gemini-api', 'pi-claude-api', 'antigravity'].includes(profile.harness) && route.thinking == null));
   });
 }
@@ -123,15 +123,16 @@ function pickerOptions(table, availability) {
       const first = choices[0];
       if (typeof provider !== 'string' || (first && first.provider !== provider) || efforts.has(effort)) continue;
       const wire = wireModel(provider, modelId);
-      // Paid/API and Antigravity 3p manual seats remain opt-in with an exact HQ entrance.
+      // Paid/API routes remain manual opt-in; Antigravity 3p seats require a matching active or manual HQ entrance.
       const metered = MANUAL_API_ROUTES.has(provider);
       const agy3p = provider === 'antigravity' && !model.startsWith('gemini-');
-      if ((metered || agy3p) && !(profile.manual === true && manualEntranceExists(table, profile))) continue;
+      if (metered && !(profile.manual === true && entranceExists(table, profile, ['manual']))) continue;
+      if (agy3p && !entranceExists(table, profile, profile.manual === true ? ['manual'] : ['active'])) continue;
       const billing = billingLabel(provider, model);
       choices.push(withAvailability({ id, label: table.models[model].label ?? modelId, provider,
         model: wire, effort, fast: fastSupported(provider, modelId),
         ...(billing ? { billing } : {}),
-        ...(metered ? { manual: true, metered: true } : (provider === 'dsh' || agy3p || profile.manual === true) ? { manual: true, metered: false } : {}) },
+        ...(metered ? { manual: true, metered: true } : (provider === 'dsh' || profile.manual === true) ? { manual: true, metered: false } : {}) },
       availability?.(provider) ?? null));
       efforts.add(effort);
     }
@@ -183,7 +184,7 @@ export function sessionOptionsFrom(table, availability = null) {
   const paidRoute = (profile) => Object.hasOwn(PAID_ROUTES, profile.harness);
   const choices = Object.entries(table?.profiles ?? {})
     .filter(([id, profile]) => profile && !Object.hasOwn(aliases, id) &&
-      (profile.manual !== true || (!paidRoute(profile) && manualProfiles.has(id)) || manualEntranceExists(table, profile)))
+      (profile.manual !== true || (!paidRoute(profile) && manualProfiles.has(id)) || entranceExists(table, profile, ['manual'])))
     .filter(([, profile]) => WORK_HARNESSES.includes(profile.harness) &&
       (!paidRoute(profile) || profile.manual === true) && typeof profile.effort === 'string');
   const automaticIds = choices.filter(([, profile]) => profile.manual !== true).map(([id]) => id);

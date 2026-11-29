@@ -7,6 +7,7 @@ import SwiftUI
 struct LAAWorkSessionsSection: View {
     @EnvironmentObject private var bridge: LAABridgeSession
     @ObservedObject var drafts: ComposerDraftStore
+    @ObservedObject private var sessionCache = LAAWorkSessionCache.shared
     let refreshID: Int
     /// The Work hub's search on the phone; nil keeps this list's own field.
     var query: String? = nil
@@ -120,7 +121,8 @@ struct LAAWorkSessionsSection: View {
             LAAWorkSessionDetail(id: session.id, projects: projects, workspaces: [], drafts: drafts, seed: session)
         }
         .navigationDestination(item: $linkedSessionID) { id in
-            LAAWorkSessionDetail(id: id, projects: projects, workspaces: [], drafts: drafts)
+            LAAWorkSessionDetail(id: id, projects: projects, workspaces: [], drafts: drafts,
+                                 seed: sessions.first { $0.id == id })
         }
         .onChange(of: createID, initial: true) { _, value in
             guard value > 0 else { return }; showLauncher = true; onCreateConsumed()
@@ -147,7 +149,9 @@ struct LAAWorkSessionsSection: View {
         .task(id: "\(bridge.revision)-\(refreshID)") {
             if sessions.isEmpty {
                 sessions = LAAWorkSessionCache.read([LAAWorkSession].self, store: drafts, device: bridge.deviceID, target: showArchived ? "archived" : "list") ?? []
+                LAAWorkPrefetcher.shared.prefetch(sessions: sessions, bridge: bridge, drafts: drafts, archived: showArchived)
             }
+            LAAPerfSignpost.shared.attach(bridge: bridge)
             await load()
             while !Task.isCancelled {
                 do { try await Task.sleep(for: .seconds(5)) } catch { return }
@@ -186,7 +190,8 @@ struct LAAWorkSessionsSection: View {
                                                         tint: LAAColor.link) { Task { await update(session, favorite: !session.isFavorite) } },
                                         onOpen: { opened = session }) {
                             LAAWorkSessionRow(session: session, projectName: projectName(session.projectId), options: options,
-                                              childNeedsDecision: !open && folded.contains(where: \.needsDecision))
+                                              childNeedsDecision: !open && folded.contains(where: \.needsDecision),
+                                              lastMessage: sessionCache.lastMessage(device: bridge.deviceID, sessionID: session.id)?.snippet)
                                 .padding(.leading, CGFloat(LAAWorkSessionOrder.depth(session, in: sessions)) * 16)
                         }
                         .contextMenu {
@@ -261,6 +266,8 @@ struct LAAWorkSessionsSection: View {
             let visible = loaded.filter { $0.isArchived == showArchived }
             sessions = showArchived ? visible : LAAWorkSessionScope.default(visible, projects: loadedProjects)
             LAAWorkSessionCache.save(sessions, store: drafts, device: bridge.deviceID, target: showArchived ? "archived" : "list")
+            LAAPerfSignpost.shared.attach(bridge: bridge)
+            LAAWorkPrefetcher.shared.prefetch(sessions: sessions, bridge: bridge, drafts: drafts, archived: showArchived)
             projects = loadedProjects
             failure = nil
         } catch is CancellationError {
@@ -355,6 +362,8 @@ struct LAAWorkSessionRow: View {
     let projectName: String?
     let options: LAAWorkSessionOptions?
     var childNeedsDecision = false
+    /// Cached final turn, one line; nil simply leaves it out, never a placeholder.
+    var lastMessage: String? = nil
     /// On the Mac with more than one pane, the number of the pane that shows
     /// this session, beside its short number. Nil on the phone.
     var pane: LAAWorkPaneBadge.Value? = nil
@@ -371,6 +380,9 @@ struct LAAWorkSessionRow: View {
                     if session.isFavorite { Image(systemName: "pin.fill").font(.caption2).foregroundStyle(LAAColor.secondaryText) }
                 }
                 Text(verbatim: detail).laaTextStyle(.secondary).foregroundStyle(LAAColor.secondaryText).lineLimit(1)
+                if let lastMessage, !lastMessage.isEmpty {
+                    Text(verbatim: lastMessage).laaTextStyle(.secondary).foregroundStyle(LAAColor.secondaryText).lineLimit(1)
+                }
             }.frame(maxWidth: .infinity, alignment: .leading)
             if let pane { LAAWorkPaneBadge(value: pane) }
             LAAWorkRefLabel(ref: session.ref)
@@ -575,14 +587,36 @@ enum LAAWorkSessionStyle {
         if lower.contains("gpt-6.1-terra") { return "GPT 6.1 Terra" }
         // A Claude wire id the model table does not list ("claude-opus-4-8",
         // the model a provider's own fallback ran on): "Opus 4.8".
-        if let match = lower.firstMatch(of: #/^claude-(opus|sonnet|haiku|fable|mythos)-(\d+)(?:-(\d{1,2}))?(?:-\d{8})?$/#) {
-            return "\(match.1.capitalized) \(match.2)" + (match.3.map { ".\($0)" } ?? "")
+        // Pure string parsing avoids repeated libswift_StringProcessing Regex
+        // bytecode compilation on the main thread (iOS 0x8BADF00D watchdog crash).
+        if let parsed = Self.parseClaudeWireID(lower) {
+            return parsed
         }
         if lower.contains("opus") {
             return shortLabel(raw).replacingOccurrences(of: "claude-opus-", with: "Opus ").replacingOccurrences(of: "-", with: ".")
         }
         if raw.contains("[") || raw.contains("/") || raw.hasPrefix("laa-") { return "AI" }
         return shortLabel(raw)
+    }
+
+    private static func parseClaudeWireID(_ lower: String) -> String? {
+        guard lower.hasPrefix("claude-") else { return nil }
+        var parts = lower.dropFirst("claude-".count).split(separator: "-", omittingEmptySubsequences: false)
+        guard parts.count >= 2 else { return nil }
+        let family = String(parts.removeFirst())
+        guard ["opus", "sonnet", "haiku", "fable", "mythos"].contains(family) else { return nil }
+        if let last = parts.last, last.count == 8, last.allSatisfy(\.isASCII), last.allSatisfy(\.isNumber) {
+            parts.removeLast()
+        }
+        guard (1...2).contains(parts.count) else { return nil }
+        let major = parts[0]
+        guard !major.isEmpty, major.allSatisfy(\.isASCII), major.allSatisfy(\.isNumber) else { return nil }
+        if parts.count == 2 {
+            let minor = parts[1]
+            guard (1...2).contains(minor.count), minor.allSatisfy(\.isASCII), minor.allSatisfy(\.isNumber) else { return nil }
+            return "\(family.capitalized) \(major).\(minor)"
+        }
+        return "\(family.capitalized) \(major)"
     }
 
     /// What the daemon reports as applied, not what the Bridge requested. Nil

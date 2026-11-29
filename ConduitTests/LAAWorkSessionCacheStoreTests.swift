@@ -191,5 +191,52 @@ final class LAAWorkSessionCacheStoreTests: XCTestCase {
         XCTAssertTrue(FileManager.default.fileExists(atPath: recent.path))
         XCTAssertTrue(FileManager.default.fileExists(atPath: outside.path))
     }
+    func testWarmMemoryAsyncMakesLaterReadsMemoryOnly() async throws {
+        let first = makeCache()
+        first.save(["name": "warm"], store: nil, device: "a", target: "list")
+        first.flush()
+
+        let fresh = makeCache()
+        XCTAssertNil(fresh.readMemoryOnly([String: String].self, device: "a", target: "list"))
+        await fresh.warmMemoryAsync(device: "a", targets: ["list"])
+        XCTAssertEqual(fresh.readMemoryOnly([String: String].self, device: "a", target: "list"), ["name": "warm"])
+    }
+
+    func testReadAsyncDecodesOffMainAndPopulatesMemory() async throws {
+        let first = makeCache()
+        first.save(["name": "async"], store: nil, device: "a", target: "list")
+        first.flush()
+
+        let fresh = makeCache()
+        let loaded: [String: String]? = await fresh.readAsync([String: String].self, store: nil, device: "a", target: "list")
+        XCTAssertEqual(loaded, ["name": "async"])
+        XCTAssertEqual(fresh.readMemoryOnly([String: String].self, device: "a", target: "list"), ["name": "async"])
+        XCTAssertNotNil(fresh.memoryAge(device: "a", target: "list"))
+    }
+
+    func testLastMessagePreviewRoundTripsAndSkipsToolRows() async throws {
+        let cache = makeCache()
+        let messages = [
+            LAAWorkConversationMessage(id: "tool", role: "tool", text: "internal", timestamp: nil),
+            LAAWorkConversationMessage(id: "reply", role: "assistant", text: "  first\n\nsecond   third  ", timestamp: "2026-11-29T00:00:00Z"),
+        ]
+        await cache.saveLastMessage(from: messages, store: nil, device: "a", sessionID: "s1")?.value
+        cache.flush()
+        XCTAssertEqual(cache.lastMessage(device: "a", sessionID: "s1")?.snippet, "first second third")
+
+        let fresh = makeCache()
+        let loaded: LAAWorkLastMessagePreview? = await fresh.readAsync(
+            LAAWorkLastMessagePreview.self, store: nil, device: "a", target: "s1:last")
+        XCTAssertEqual(loaded?.id, "reply")
+        XCTAssertEqual(fresh.lastMessage(device: "a", sessionID: "s1")?.snippet, "first second third")
+    }
+
+    func testLastMessageSnippetCollapsesWhitespaceAndCapsAt120Characters() {
+        let long = Array(repeating: "word", count: 40).joined(separator: "   \n")
+        let preview = LAAWorkLastMessagePreview(id: "m", role: "assistant", text: long, timestamp: nil, model: nil)
+        XCTAssertEqual(preview.snippet.count, 120)
+        XCTAssertFalse(preview.snippet.contains("\n"))
+    }
+
 }
 #endif

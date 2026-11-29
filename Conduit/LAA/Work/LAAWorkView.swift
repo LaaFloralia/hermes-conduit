@@ -16,7 +16,7 @@ struct LAAWorkView: View {
         _section = State(initialValue: embeddedSection ?? 0)
     }
 
-    @StateObject private var drafts = LAAWorkDrafts.makeStore()
+    @StateObject private var drafts = LAAWorkDrafts.makeStore(asyncLoad: true)
     @State private var section = 0
     @State private var projects: [LAAWorkProject] = []
     private let workspaces: [LAAWorkWorkspace] = []

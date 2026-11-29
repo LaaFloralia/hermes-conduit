@@ -41,7 +41,7 @@ enum LAAWorkFreshness {
     }
 }
 
-struct LAAWorkConversationMessage: Codable, Identifiable {
+struct LAAWorkConversationMessage: Codable, Identifiable, Sendable {
     let id: String
     let role: String
     let text: String
@@ -342,7 +342,7 @@ struct LAAWorkWorkspace: Decodable, Identifiable, Hashable {
     let repoId: String?
 }
 
-struct LAAWorkModel: Codable, Hashable {
+struct LAAWorkModel: Codable, Hashable, Sendable {
     let provider: String?
     let model: String?
     let effort: String?
@@ -353,7 +353,7 @@ struct LAAWorkModel: Codable, Hashable {
     }
 }
 
-struct LAAWorkSession: Codable, Identifiable, Hashable {
+struct LAAWorkSession: Codable, Identifiable, Hashable, @unchecked Sendable {
     struct Cursor: Codable, Hashable {
         let lastSeq: Int
         let oldestSeq: Int

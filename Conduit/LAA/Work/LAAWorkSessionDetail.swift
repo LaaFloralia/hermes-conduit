@@ -157,6 +157,9 @@ struct LAAWorkSessionDetail: View {
     /// A withdrawn follow-up put back into the (empty) field.
     @State private var restoreRequest: LAAWorkQuoteRequest?
     @State private var openSignpost: OSSignpostIntervalState?
+    @State private var fmpSignpost: LAAPerfSignpost.Interval?
+    @State private var historySignpost: LAAPerfSignpost.Interval?
+    @State private var lastMessagePreview: LAAWorkLastMessagePreview?
     private static let signposter = OSSignposter(subsystem: "com.laa.hortensia", category: "Work")
     /// The list row the page was opened from, shown until the first read
     /// (BUS-575). Never cached: the first read replaces it.
@@ -169,7 +172,11 @@ struct LAAWorkSessionDetail: View {
     init(id: String, projects: [LAAWorkProject], workspaces: [LAAWorkWorkspace], drafts: ComposerDraftStore,
          seed: LAAWorkSession? = nil, onSession: ((LAAWorkSession) -> Void)? = nil) {
         self.id = id; self.projects = projects; self.workspaces = workspaces; self.drafts = drafts
-        self.seed = seed?.id == id ? seed : nil
+        let validSeed = seed?.id == id ? seed : nil
+        self.seed = validSeed
+        // The seed is state from the first frame: navigation title, phase and
+        // model never wait for the session request (BUS-575/FMP).
+        _session = State(initialValue: validSeed)
         self.onSession = onSession
     }
 
@@ -294,9 +301,16 @@ struct LAAWorkSessionDetail: View {
             if ready { place(measuredContent, measuredViewport) }
         }
         .onChange(of: historyReady) { _, ready in
-            if ready { endOpenSignpost() }
+            if ready {
+                endOpenSignpost()
+                endFMPSignpost()
+                LAAPerfSignpost.shared.end(&historySignpost, bridge: bridge)
+            }
         }
-        .onChange(of: messages.count) { _, _ in followNewArrival() }
+        .onChange(of: messages.count) { _, _ in
+            followNewArrival()
+            LAAWorkSessionCache.shared.saveLastMessage(from: messages, store: drafts, device: bridge.deviceID, sessionID: id)
+        }
         .onChange(of: sentEchoes.count) { _, _ in followNewArrival() }
         .onChange(of: messages.last?.text) { _, _ in followNewArrival() }
         .onAppear { transcriptVisible = true }
@@ -345,6 +359,24 @@ struct LAAWorkSessionDetail: View {
                         // (DESIGN.md); the dots say "Loading" to VoiceOver.
                         HStack(spacing: LAASpacing.x2) {
                             LAALoadingDots()
+                        }
+                        if let lastMessagePreview, messages.isEmpty {
+                            LAAWorkMessageRow(
+                                message: LAAWorkConversationMessage(id: lastMessagePreview.id,
+                                                                    role: lastMessagePreview.role,
+                                                                    text: lastMessagePreview.text,
+                                                                    timestamp: lastMessagePreview.timestamp,
+                                                                    model: lastMessagePreview.model),
+                                sessionID: id,
+                                agentName: LAAWorkSpeaker.replyName(
+                                    LAAWorkConversationMessage(id: lastMessagePreview.id, role: lastMessagePreview.role,
+                                                               text: lastMessagePreview.text, timestamp: lastMessagePreview.timestamp,
+                                                               model: lastMessagePreview.model),
+                                    session: session, options: options),
+                                continues: false,
+                                responseSize: responseSize,
+                                model: lastMessagePreview.model,
+                                cwd: session.cwd)
                         }
                     } else if messages.isEmpty && heldItems.isEmpty && sentEchoes.isEmpty && !canStop(session) && !session.needsDecision {
                         // Only a quiet, idle session is empty: while it thinks
@@ -701,7 +733,10 @@ struct LAAWorkSessionDetail: View {
                     lastHistoryData = data
                     // Only the latest page is remembered, so a long session
                     // reopens as fast as a short one.
-                    LAAWorkSessionCache.save(items, store: drafts, device: bridge.deviceID, target: id + ":messages")
+                    Task { @MainActor in
+                        await LAAWorkSessionCache.shared.saveAsync(items, store: drafts, device: bridge.deviceID, target: id + ":messages")
+                    }
+                    LAAWorkSessionCache.shared.saveLastMessage(from: items, store: drafts, device: bridge.deviceID, sessionID: id)
                 } else if !backfilled {
                     // The remembered page matches; only the Bridge knows
                     // whether older pages exist.
@@ -825,6 +860,10 @@ struct LAAWorkSessionDetail: View {
         }
     }
 
+    private func endFMPSignpost() {
+        LAAPerfSignpost.shared.end(&fmpSignpost, bridge: bridge)
+    }
+
     private func endOpenSignpost() {
         guard let state = openSignpost else { return }
         Self.signposter.endInterval("work.session.open", state)
@@ -882,13 +921,27 @@ struct LAAWorkSessionDetail: View {
         let opening = cacheIdentity != identity
         if opening {
             cacheIdentity = identity
+            LAAPerfSignpost.shared.attach(bridge: bridge)
             endOpenSignpost()
+            LAAPerfSignpost.shared.end(&fmpSignpost, bridge: bridge)
+            LAAPerfSignpost.shared.end(&historySignpost, bridge: bridge)
             openSignpost = Self.signposter.beginInterval("work.session.open", id: Self.signposter.makeSignpostID())
+            fmpSignpost = LAAPerfSignpost.shared.begin(.workFMP)
+            historySignpost = LAAPerfSignpost.shared.begin(.workHistory)
             poll = LAAWorkTranscriptPoll()
             restoreTranscriptCache()
-            // The list row stands in until the first read (not cached).
-            if session == nil { session = seed }
-            if historyReady { endOpenSignpost() }
+            if lastMessagePreview != nil || historyReady { endFMPSignpost() }
+            if historyReady {
+                endOpenSignpost()
+                LAAPerfSignpost.shared.end(&historySignpost, bridge: bridge)
+            } else {
+                await restoreTranscriptCacheAsync()
+                if lastMessagePreview != nil || historyReady { endFMPSignpost() }
+                if historyReady {
+                    endOpenSignpost()
+                    LAAPerfSignpost.shared.end(&historySignpost, bridge: bridge)
+                }
+            }
         }
         let retry = observationEpoch != appliedObservationEpoch
         appliedObservationEpoch = observationEpoch
@@ -947,8 +1000,36 @@ struct LAAWorkSessionDetail: View {
     }
 
     private func restoreTranscriptCache() {
-        session = LAAWorkSessionCache.read(LAAWorkSession.self, store: drafts, device: bridge.deviceID, target: id)
-        let cachedHistory = LAAWorkSessionCache.read([LAAWorkConversationMessage].self, store: drafts, device: bridge.deviceID, target: id + ":messages")
+        let cache = LAAWorkSessionCache.shared
+        if let cachedSession: LAAWorkSession = cache.readMemoryOnly(LAAWorkSession.self, device: bridge.deviceID, target: id) {
+            session = cachedSession
+        } else if session?.id != id {
+            session = seed
+        }
+        lastMessagePreview = cache.readMemoryOnly(LAAWorkLastMessagePreview.self, device: bridge.deviceID, target: id + ":last")
+            ?? cache.lastMessage(device: bridge.deviceID, sessionID: id)
+        let cachedHistory: [LAAWorkConversationMessage]? = cache.readMemoryOnly(
+            [LAAWorkConversationMessage].self, device: bridge.deviceID, target: id + ":messages")
+        applyTranscriptCache(cachedHistory)
+    }
+
+    /// The disk path runs before the first network request but off the main
+    /// actor; a RAM hit above already became the first frame synchronously.
+    private func restoreTranscriptCacheAsync() async {
+        let cache = LAAWorkSessionCache.shared
+        if lastMessagePreview == nil,
+           let preview: LAAWorkLastMessagePreview = await cache.readAsync(
+            LAAWorkLastMessagePreview.self, store: drafts, device: bridge.deviceID, target: id + ":last") {
+            lastMessagePreview = preview
+        }
+        if !historyReady {
+            let cachedHistory: [LAAWorkConversationMessage]? = await cache.readAsync(
+                [LAAWorkConversationMessage].self, store: drafts, device: bridge.deviceID, target: id + ":messages")
+            if !historyReady, let cachedHistory { applyTranscriptCache(cachedHistory) }
+        }
+    }
+
+    private func applyTranscriptCache(_ cachedHistory: [LAAWorkConversationMessage]?) {
         // A copy saved before paging may hold the whole history: open on its
         // latest page, and let the first read say whether older ones exist.
         messages = Array((cachedHistory ?? []).filter { $0.role != "tool" }.suffix(LAAWorkTranscriptPages.pageSize))

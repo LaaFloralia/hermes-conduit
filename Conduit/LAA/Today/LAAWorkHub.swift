@@ -1,6 +1,38 @@
 #if LAA_BUILD
 import SwiftUI
 import LAAKit
+import Combine
+
+
+/// Work is one tab in the cold path. Its stores are created only when the tab
+/// (or a direct work link) first asks for them, and child board updates are
+/// forwarded through this one observable owner.
+@MainActor private final class LAAWorkHubStorage: ObservableObject {
+    private(set) var drafts: ComposerDraftStore?
+    private(set) var findings: LAAFindingBoard?
+    private(set) var campaigns: LAACampaignBoard?
+    private var cancellables: Set<AnyCancellable> = []
+
+    init() {}
+
+    func activateIfNeeded() {
+        guard drafts == nil else { return }
+        let drafts = LAAWorkDrafts.makeStore(asyncLoad: true)
+        let findings = LAAFindingBoard()
+        let campaigns = LAACampaignBoard()
+        self.drafts = drafts
+        self.findings = findings
+        self.campaigns = campaigns
+        for publisher in [drafts.objectWillChange.eraseToAnyPublisher(),
+                          findings.objectWillChange.eraseToAnyPublisher(),
+                          campaigns.objectWillChange.eraseToAnyPublisher()] {
+            publisher.sink { [weak self] _ in
+                MainActor.assumeIsolated { self?.objectWillChange.send() }
+            }.store(in: &cancellables)
+        }
+        objectWillChange.send()
+    }
+}
 
 struct LAAWorkHub: View {
     let onRequestSettings: () -> Void
@@ -8,12 +40,10 @@ struct LAAWorkHub: View {
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.laaDesktop) private var laaDesktop
     @ObservedObject private var linkRequest = LAAWorkLinkRequest.shared
-    @StateObject private var drafts = LAAWorkDrafts.makeStore()
+    @StateObject private var storage = LAAWorkHubStorage()
     @EnvironmentObject private var usageState: LAAUsageState
     @EnvironmentObject private var decisions: LAADecisionBoard
     @State private var decisionSection: DecisionSection = .decisions
-    @StateObject private var findings = LAAFindingBoard()
-    @StateObject private var campaigns = LAACampaignBoard()
     @State private var section: Section = .projects
     @State private var showPairing = false
     @State private var showUsage = false
@@ -75,6 +105,20 @@ struct LAAWorkHub: View {
     }
 
     var body: some View {
+        Group {
+            if let drafts = storage.drafts, let findings = storage.findings, let campaigns = storage.campaigns {
+                content(drafts: drafts, findings: findings, campaigns: campaigns)
+            } else {
+                Color.clear
+            }
+        }
+        .onAppear { storage.activateIfNeeded() }
+        .onChange(of: linkRequest.generation, initial: true) { _, _ in
+            if linkRequest.url?.host == "work" { storage.activateIfNeeded() }
+        }
+    }
+
+    private func content(drafts: ComposerDraftStore, findings: LAAFindingBoard, campaigns: LAACampaignBoard) -> some View {
         VStack(alignment: .leading, spacing: LAASpacing.x4) {
             LAAScreenHeader(title: "Work", identifier: "laa.work.title")
                 .padding(.horizontal, LAASpacing.horizontal)
@@ -96,7 +140,8 @@ struct LAAWorkHub: View {
                         .padding(.horizontal, LAASpacing.horizontal)
                         .id(section)
                 }
-                sectionContent.frame(maxWidth: .infinity, maxHeight: .infinity)
+                sectionContent(drafts: drafts, findings: findings, campaigns: campaigns)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
         }
         .padding(.top, LAASpacing.x2)
@@ -189,7 +234,7 @@ struct LAAWorkHub: View {
         }
     }
 
-    @ViewBuilder private var sectionContent: some View {
+    @ViewBuilder private func sectionContent(drafts: ComposerDraftStore, findings: LAAFindingBoard, campaigns: LAACampaignBoard) -> some View {
         switch section {
         case .projects:
             if laaDesktop { LAAWorkDesktopProjectsView(drafts: drafts, refreshID: refreshID, linkedProject: $linkedProject) }
