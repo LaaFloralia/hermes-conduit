@@ -467,9 +467,10 @@ test('a killed worker cannot inject its late answer into the next request', asyn
 
 test('an unavailable worker is retired and the next request can recover', async (t) => {
   const dir = markerDir(t);
+  const termFile = join(dir, 'term');
   const worker = stubWorker(
-    { STUB_ONCE: 'unavailable', STUB_ONCE_FILE: join(dir, 'first') },
-    { killGraceMs: 300 },
+    { STUB_ONCE: 'unavailable', STUB_ONCE_FILE: join(dir, 'first'), STUB_TERM_FILE: termFile },
+    { killGraceMs: 500 },
   );
   const { api, token } = await bridge(t, { worker });
 
@@ -478,10 +479,20 @@ test('an unavailable worker is retired and the next request can recover', async 
   assert.equal(unavailable.body.error.code, 'voice_unavailable');
 
   // The child is retired, not kept around as an unusable worker.
+  // STUB_TERM_FILE traps SIGTERM so the child stays alive until SIGKILL
+  // (killGraceMs), making the 429 window deterministic under full-suite load.
   const during = await api.request('/v1/voice/polish', { method: 'POST', token, body: { text: 'まだ' } });
   assert.equal(during.status, 429);
 
-  await delay(400);
+  const signalDeadline = Date.now() + 600;
+  while (!existsSync(termFile) && Date.now() < signalDeadline) await delay(10);
+  assert.equal(existsSync(termFile), true, 'the Bridge asked the unavailable child to stop');
+
+  // Wait for SIGKILL and exit confirmation instead of assuming a fixed sleep.
+  const retireDeadline = Date.now() + 2000;
+  while (worker.busy && Date.now() < retireDeadline) await delay(20);
+  assert.equal(worker.busy, false, 'the retired child exited');
+
   const after = await api.request('/v1/voice/polish', { method: 'POST', token, body: { text: '回復' } });
   assert.equal(after.status, 200, 'a fresh child may recover after the old one exited');
 });
