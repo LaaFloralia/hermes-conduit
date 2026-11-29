@@ -13,15 +13,28 @@ enum LAANotificationStaffArt {
     static let attachmentIdentifier = "laa-staff"
 
     /// Who the notification speaks for.
-    /// - A Bridge notification (it has sealed metadata, `kind`) is Monet's
-    ///   lane: `monet.report` is Monet, a decision is the asking employee the
-    ///   Bridge names (`staffHint`) or Monet, and everything else the Bridge
-    ///   sends (Work sessions, tasks, calendar) is Monet.
+    /// - A Bridge notification (it has sealed metadata, `kind`):
+    ///   - `monet.report` and `monet.proactive` always resolve to `.monet`.
+    ///   - `staff.chat` and `staff.message` resolve via `staffHint`, else `profile`.
+    ///   - `decision.*` resolves to the asking employee (`staffHint`) or `.monet`.
+    ///   - Everything else the Bridge sends (Work sessions, tasks, calendar) is `.monet`.
     /// - Any other push (a chat reply, a routine's report) is the profile it
     ///   came from, when that profile is an LAA employee.
     /// Nil leaves the notification without an image.
     static func staff(kind: String?, profile: String?, staffHint: String?) -> LAAStaff? {
         if let kind, !kind.isEmpty {
+            if kind == "monet.proactive" || kind == "monet.report" {
+                return .monet
+            }
+            if kind == "staff.chat" || kind == "staff.message" {
+                if let hint = staffHint.flatMap(LAAStaff.init(profile:)) {
+                    return hint
+                }
+                if let fromProfile = profile.flatMap(LAAStaff.init(profile:)) {
+                    return fromProfile
+                }
+                return nil
+            }
             if kind.hasPrefix("decision."), let hint = staffHint.flatMap(LAAStaff.init(profile:)) {
                 return hint
             }

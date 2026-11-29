@@ -29,6 +29,8 @@ struct LAAWorkNotificationPreferences: Codable, Equatable {
         .init(id: "approval", title: "承認", detail: "会話が操作の許可を待っている時", canTurnOff: false),
         .init(id: "error", title: "Error", detail: "会話がエラーで止まった時", canTurnOff: true),
         .init(id: "report", title: "Monetの報告", detail: "依頼ごとに1回、Monetが確かめた完了の報告", canTurnOff: true, needsMacSupport: true),
+        .init(id: "proactive", title: "Monetの能動通知", detail: "Monetが監視から気づいた重要な連絡", canTurnOff: true, needsMacSupport: true),
+        .init(id: "staff", title: "社員からのメッセージ", detail: "AI社員のChatに新しいメッセージが届いた時", canTurnOff: true, needsMacSupport: true),
         .init(id: "finished", title: "手番の終了", detail: "エージェントの手番が終わった時", canTurnOff: true),
         .init(id: "task", title: "タスク", detail: "タスクの通知", canTurnOff: true),
         .init(id: "calendar", title: "予定", detail: "予定のリマインダー", canTurnOff: true),
@@ -155,7 +157,7 @@ struct LAAWorkNotificationSettingsRows: View {
                     }
                 }
                 if model.preferences.shownKinds.count < LAAWorkNotificationPreferences.kinds.count {
-                    caption("Monetの報告は、Macのアップデート後に選べます。")
+                    caption("一部の通知項目は、Macのアップデート後に選べます。")
                 }
                 caption("「静かに」は、音と手首への通知なしで通知センターに入ります。iPhone・Mac・Apple Watchで共通です。")
             }
