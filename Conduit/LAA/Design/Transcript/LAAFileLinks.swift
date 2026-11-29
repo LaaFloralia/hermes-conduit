@@ -12,7 +12,8 @@ struct LAAFileReference: Equatable {
     enum Location: Equatable {
         /// A path on the machine the reply ran on, absolute or relative.
         case path(String)
-        /// A Google Drive file, by its id.
+        /// A Google Drive item token. Files are the item id; a folder keeps
+        /// its kind as `folder:<id>` so its address is not rewritten as a file.
         case drive(String)
     }
 
@@ -81,7 +82,7 @@ enum LAAFileLinks {
                   let path = components.queryItems?.first(where: { $0.name == "path" })?.value, !path.isEmpty else { return nil }
             return LAAFileReference(location: .path(path), line: line(fromFragment: components.fragment))
         }
-        if let id = driveID(url) { return LAAFileReference(location: .drive(id)) }
+        if let token = driveToken(url) { return LAAFileReference(location: .drive(token)) }
         // Chat's own path links open the file in the Folder tab (#1389).
         if let link = ConduitAppLink(url: url), case .file(let path) = link, hasFileName(path) {
             return LAAFileReference(location: .path(path))
@@ -96,6 +97,9 @@ enum LAAFileLinks {
     static func url(for reference: LAAFileReference) -> URL? {
         switch reference.location {
         case .drive(let id):
+            if id.hasPrefix("folder:") {
+                return URL(string: "https://drive.google.com/drive/folders/\(String(id.dropFirst("folder:".count)))")
+            }
             return URL(string: "https://drive.google.com/file/d/\(id)/view")
         case .path(let path):
             var components = URLComponents()
@@ -119,25 +123,17 @@ enum LAAFileLinks {
         return url(for: LAAFileReference(location: .path(standardized), line: reference.line))
     }
 
-    /// A Google Drive file's id from its page: `drive.google.com/file/d/ID`,
-    /// `docs.google.com/{document,spreadsheets,presentation}/d/ID`, `open?id=ID`.
+    /// A Google Drive item's id from its page or app deep link:
+    /// `drive.google.com/file/d/ID`, folder addresses, Docs editors,
+    /// `open?id=ID`, and `hortensia://drive` / `laa://drive`.
     static func driveID(_ url: URL) -> String? {
-        guard let host = url.host?.lowercased(), ["drive.google.com", "docs.google.com"].contains(host) else { return nil }
-        let parts = url.pathComponents.filter { $0 != "/" }
-        if let index = parts.firstIndex(of: "d"), index + 1 < parts.count, validDriveID(parts[index + 1]) {
-            return parts[index + 1]
-        }
-        if parts.last == "open",
-           let id = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems?.first(where: { $0.name == "id" })?.value,
-           validDriveID(id) {
-            return id
-        }
-        return nil
+        LAADriveDeepLink(url: url)?.itemID
     }
 
-    private static func validDriveID(_ id: String) -> Bool {
-        let allowed = CharacterSet(charactersIn: "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_-")
-        return (10...200).contains(id.count) && id.unicodeScalars.allSatisfy(allowed.contains)
+    /// The reference token keeps a folder's kind without changing driveID's meaning.
+    private static func driveToken(_ url: URL) -> String? {
+        guard let link = LAADriveDeepLink(url: url), let id = link.itemID else { return nil }
+        return link.kind == .folder ? "folder:\(id)" : id
     }
 
     private static func line(fromFragment fragment: String?) -> Int? {
@@ -165,7 +161,7 @@ enum LAAFileLinks {
     private static let pathPattern = try! NSRegularExpression(pattern:
         #"(?<![A-Za-z0-9_@+.~/:%-])((?:file://)?(?:~/|\.{1,2}/|/)?[A-Za-z0-9_@+.-]+(?:/[A-Za-z0-9_@+.-]+)+\.[A-Za-z0-9]{1,10})(?::(\d{1,6})(?::\d{1,4})?)?(?![A-Za-z0-9_/])"#)
     private static let drivePattern = try! NSRegularExpression(pattern:
-        #"https://(?:drive|docs)\.google\.com/[A-Za-z0-9_\-./?=&%]+"#)
+        #"(?:https://(?:drive|docs)\.google\.com/[A-Za-z0-9_\-./?=&%]+|(?:hortensia|laa)://(?:drive|assets)[A-Za-z0-9_\-./?=&%+]+)"#)
 
     /// The files plain text names (not code, not links), in order.
     static func matches(in text: String) -> [Match] {
@@ -176,8 +172,8 @@ enum LAAFileLinks {
             var range = match.range
             var token = ns.substring(with: range)
             while let last = token.last, ".,;:!?)".contains(last) { token.removeLast(); range.length -= 1 }
-            if let url = URL(string: token), let id = driveID(url) {
-                found.append(Match(range: range, reference: LAAFileReference(location: .drive(id))))
+            if let url = URL(string: token), let token = driveToken(url) {
+                found.append(Match(range: range, reference: LAAFileReference(location: .drive(token))))
             }
         }
         for match in pathPattern.matches(in: text, range: whole) {

@@ -38,6 +38,7 @@ final class LAAMacCatalystTests: XCTestCase {
         XCTAssertEqual(LAAMacSection(linkHost: "today"), .today)
         XCTAssertEqual(LAAMacSection(linkHost: "brain"), .brain)
         XCTAssertEqual(LAAMacSection(linkHost: "assets"), .drive)
+        XCTAssertEqual(LAAMacSection(linkHost: "drive"), .drive)
         XCTAssertNil(LAAMacSection(linkHost: "settings"))
     }
 

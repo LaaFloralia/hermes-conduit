@@ -7,6 +7,7 @@ import SafariServices
 /// Markdown, so an agent's words show exactly as written.
 enum LAADecisionLinks {
     private static let detector = try? NSDataDetector(types: NSTextCheckingResult.CheckingType.link.rawValue)
+    private static let appLinkPattern = try! NSRegularExpression(pattern: #"(?:hortensia|laa)://(?:drive|assets)[A-Za-z0-9_\-./?=&%+]*"#)
 
     /// The http(s) addresses in `text`, in order, without duplicates.
     static func urls(in text: String) -> [URL] {
@@ -32,12 +33,22 @@ enum LAADecisionLinks {
     static func actionName(_ url: URL) -> String { "リンクを開く \(url.host() ?? url.absoluteString)" }
 
     private static func matches(in text: String) -> [(range: NSRange, url: URL)] {
-        guard let detector, !text.isEmpty else { return [] }
-        return detector.matches(in: text, range: NSRange(text.startIndex..., in: text)).compactMap { match in
+        guard !text.isEmpty else { return [] }
+        let whole = NSRange(text.startIndex..., in: text)
+        var found: [(range: NSRange, url: URL)] = detector?.matches(in: text, range: whole).compactMap { match in
             guard let url = match.url, let scheme = url.scheme?.lowercased(), scheme == "https" || scheme == "http",
                   url.host()?.isEmpty == false else { return nil }
             return (match.range, url)
+        } ?? []
+        let ns = text as NSString
+        for match in appLinkPattern.matches(in: text, range: whole) {
+            var range = match.range
+            var token = ns.substring(with: range)
+            while let last = token.last, ".,;:!?)".contains(last) { token.removeLast(); range.length -= 1 }
+            guard let url = URL(string: token), LAADriveDeepLink(url: url) != nil else { continue }
+            found.append((range, url))
         }
+        return found.sorted { $0.range.location < $1.range.location }
     }
 }
 
@@ -51,6 +62,10 @@ struct LAADecisionLinkOpener: ViewModifier {
 
     /// The one rule for every way a link is opened (tap and VoiceOver action).
     static func open(_ url: URL, page: Binding<LAADecisionBrowserPage?>) -> OpenURLAction.Result {
+        if LAADriveDeepLink(url: url) != nil {
+            _ = LAAWorkLinkRequest.shared.open(url)
+            return .handled
+        }
         guard let scheme = url.scheme?.lowercased(), scheme == "https" || scheme == "http" else { return .discarded }
         #if targetEnvironment(macCatalyst)
         return .systemAction(url)
