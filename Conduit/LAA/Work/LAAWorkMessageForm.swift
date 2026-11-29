@@ -5,30 +5,28 @@ import PhotosUI
 struct LAAWorkMessageForm: View {
     enum Mode: Equatable { case followUp, resume }
     enum Readiness: Equatable {
-        case send, queue, resume, confirmStop, successor, refresh
+        case send, resume, confirmStop, successor, refresh
 
         static func resolve(phase: String, needsDecision: Bool, stopPending: Bool, hasSuccessor: Bool) -> Self {
             if hasSuccessor { return .successor }
             if stopPending || phase == "stop_unconfirmed" { return .confirmStop }
             if phase == "stopped" { return .resume }
-            if needsDecision || phase == "awaiting_decision" { return .queue }
-            if ["awaiting_review", "running"].contains(phase) { return .send }
+            if needsDecision || ["awaiting_decision", "awaiting_review", "running"].contains(phase) { return .send }
             return .refresh
         }
 
         var mode: Mode { self == .resume ? .resume : .followUp }
-        var canSend: Bool { self == .send || self == .queue || self == .resume }
+        var canSend: Bool { self == .send || self == .resume }
     }
     /// `delivery` is how a follow-up meets a running turn: "now" interrupts it
-    /// and delivers at once (the default, owner 2026-11-15), "queue" waits for
-    /// the turn to end and is chosen explicitly from Send's menu.
+    /// and delivers at once (never queued).
     /// `messageId` is "msg_" + the request's idempotency key, so the app knows
     /// which outbox row is its own; a resend with it never becomes a second turn.
     struct Payload: Codable {
         let message: String; let requestId: String?; var images: [LAAWorkImagePayload]? = nil; var delivery: String? = nil
         var messageId: String? = nil
     }
-    static func delivery(mode: Mode, queue: Bool) -> String? { mode == .followUp ? (queue ? "queue" : "now") : nil }
+    static func delivery(mode: Mode, queue: Bool = false) -> String? { mode == .followUp ? "now" : nil }
 
     @EnvironmentObject private var bridge: LAABridgeSession
     @ObservedObject var drafts: ComposerDraftStore
@@ -142,16 +140,8 @@ struct LAAWorkMessageForm: View {
     private var sendButton: some View {
         LAAGlassActionButton(systemImage: "arrow.up", label: LAACopy.WorkTab.send, role: .send,
                              enabled: canSubmit, identifier: "\(composerPrefix).send", action: { submit() })
-            // Send delivers now; waiting for the turn is the explicit choice,
-            // the same long press on iPhone and iPad and secondary click on Mac.
-            .contextMenu {
-                if mode == .followUp && canSubmit {
-                    Button { submit(queue: true) } label: { Label(LAACopy.WorkTab.sendAfterTurn, systemImage: "clock") }
-                        .accessibilityIdentifier("\(composerPrefix).sendAfterTurn")
-                }
-            }
-            // Keep the AX target on the button rather than the context-menu
-            // host that can extend into the keyboard during a cached reopen.
+            // Keep the AX target on the button rather than any host
+            // overlay that can extend into the keyboard during a cached reopen.
             .contentShape(.accessibility, Circle().inset(by: -(LAAGlassActionButton.touch - LAAGlassActionButton.size) / 2))
     }
 
@@ -371,7 +361,7 @@ struct LAAWorkMessageForm: View {
         }
     }
 
-    private func submit(queue: Bool = false) {
+    private func submit() {
         guard let key = draftKey, canSubmit else { return }
         held = nil; refusedForDecision = false
         let message = text
@@ -381,7 +371,7 @@ struct LAAWorkMessageForm: View {
         }
         let idempotency = LAABridgeIdempotencyKey()
         let payload = Payload(message: message, requestId: mode == .resume ? UUID().uuidString.lowercased() : nil, images: images.isEmpty ? nil : images,
-                              delivery: Self.delivery(mode: mode, queue: queue || readiness == .queue),
+                              delivery: Self.delivery(mode: mode),
                               messageId: mode == .followUp ? "msg_" + idempotency.value : nil)
         let encoder = JSONEncoder()
         encoder.outputFormatting = .sortedKeys
@@ -414,8 +404,9 @@ struct LAAWorkMessageForm: View {
                 if result.queued == true {
                     let sentID = (try? JSONDecoder().decode(Payload.self, from: body))?.messageId
                     let row = result.queue?.items?.first { $0.id == sentID }
-                    held = row?.reason == "engine_unreachable" ? LAACopy.WorkTab.followUpHeldEngineDown
-                        : LAACopy.WorkTab.followUpQueued
+                    if row?.reason == "engine_unreachable" {
+                        held = LAACopy.WorkTab.followUpHeldEngineDown
+                    }
                 }
                 onSent?(item.draft.text, item.draft.attachments)
             }

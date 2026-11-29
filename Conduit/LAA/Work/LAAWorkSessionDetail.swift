@@ -381,7 +381,7 @@ struct LAAWorkSessionDetail: View {
                     // below; its echo would draw it twice.
                     let heldTexts = Set(heldItems.compactMap(\.text))
                     ForEach(sentEchoes.filter { !heldTexts.contains($0.text) }) { echo in
-                        LAAWorkSentEchoRow(echo: echo, queued: (session.queue?.count ?? 0) > 0)
+                        LAAWorkSentEchoRow(echo: echo, queued: false)
                     }
                     ForEach(heldItems) { item in
                         LAAWorkHeldMessageRow(item: item, busy: heldBusy,
@@ -765,12 +765,12 @@ struct LAAWorkSessionDetail: View {
         (session?.queue?.items ?? []).filter { $0.status == nil || $0.status == "queued" || $0.status == "failed" }
     }
 
-    /// A failed row goes back into the Mac's queue under its own id, so it
+    /// A failed row goes back to the Mac immediately under its own id, so it
     /// cannot reach the session twice.
     private func resendHeld(_ item: LAAWorkSession.Queue.Item) {
         struct Body: Encodable { let message: String; let messageId: String; let delivery: String }
         guard !heldBusy, let text = item.text,
-              let body = try? JSONEncoder().encode(Body(message: text, messageId: item.id, delivery: "queue")) else { return }
+              let body = try? JSONEncoder().encode(Body(message: text, messageId: item.id, delivery: "now")) else { return }
         heldBusy = true
         Task { @MainActor in
             defer { heldBusy = false }

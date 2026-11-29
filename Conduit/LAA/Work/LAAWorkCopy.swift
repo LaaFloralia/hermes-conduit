@@ -31,8 +31,6 @@ extension LAACopy {
         static let textSize = "Text Size"
         static let fullEditor = "Expand Composer"
         static let send = "Send"
-        /// Send's explicit choice to wait for the running turn (owner 2026-11-15).
-        static let sendAfterTurn = "Send After Turn"
         static let checkSuccessor = "Check Follow-up"
         static let resolveSend = "Check Delivery"
         static let confirmSent = "Confirm Sent"
@@ -47,7 +45,6 @@ extension LAACopy {
         static let resumeNewConversation = "続きは別の会話で開始します。履歴は引き継がれません。"
         static let resumeRemoveImages = "続きの会話を始める前に添付画像を外してください。"
         static let openPendingDecision = "Review Decision"
-        static let followUpQueued = "追加指示を送信待ちに入れました。"
         static let followUpDecisionDraft = "追加指示は下書きに残しました。判断後に送信できます。"
         // Follow-ups held on the Mac while the Work engine does not answer.
         // Buttons stay in the app's English title case; status lines are Japanese.
@@ -56,7 +53,7 @@ extension LAACopy {
         static let engineDownList = "Workエンジンが応答していません。一覧は最後に確認できた状態です。"
         static let modelSwitchChecking = "モデルの引継ぎを確認中です。"
         static let heldEngineDown = "Workエンジンの復旧待ち。復旧後に自動で送ります。"
-        static let heldQueued = "順番待ち。今のターンが終わると送ります。"
+        static let heldQueued = "強制送信済み・反映確認中"
         static let heldFailed = "送信できませんでした"
         static let heldResend = "Resend"
         static let heldWithdraw = "Withdraw to Draft"

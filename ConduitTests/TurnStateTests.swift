@@ -23,11 +23,25 @@ final class TurnStateTests: XCTestCase {
         XCTAssertEqual(TurnState.running.composerAction(hasText: false, hasAttachments: false, busyInputMode: .steer), .stop)
         XCTAssertEqual(TurnState.running.composerAction(hasText: true, hasAttachments: false, busyInputMode: .steer), .steer)
         XCTAssertEqual(TurnState.running.composerAction(hasText: true, hasAttachments: false, busyInputMode: .interrupt), .interrupt)
+        #if LAA_BUILD
+        XCTAssertEqual(TurnState.running.composerAction(hasText: true, hasAttachments: false, busyInputMode: .queue), .interrupt)
+        #else
         XCTAssertEqual(TurnState.running.composerAction(hasText: true, hasAttachments: false, busyInputMode: .queue), .queue)
+        #endif
         XCTAssertEqual(TurnState.running.composerAction(hasText: false, hasAttachments: false, busyInputMode: .queue), .stop)
         XCTAssertEqual(TurnState.unsupportedGateway.composerAction(hasText: true, hasAttachments: false, busyInputMode: .steer), .unavailable)
     }
 
+    #if LAA_BUILD
+    func testAttachmentsWhileRunningInterruptImmediately() {
+        for mode in BusyInputMode.allCases {
+            XCTAssertEqual(TurnState.running.composerAction(hasText: true, hasAttachments: true, busyInputMode: mode), .interrupt)
+            XCTAssertEqual(TurnState.running.composerAction(hasText: false, hasAttachments: true, busyInputMode: mode), .interrupt)
+        }
+        XCTAssertEqual(TurnState.idle.composerAction(hasText: false, hasAttachments: true, busyInputMode: .steer), .send)
+        XCTAssertEqual(ComposerSendChoice.choices(for: .interrupt, hasAttachments: true, isSlashCommand: false), [])
+    }
+    #else
     /// #1146: while Hermes replies, attachments go as Queue in every busy
     /// mode; steer takes text alone.
     func testAttachmentsWhileRunningQueue() {
@@ -38,6 +52,7 @@ final class TurnStateTests: XCTestCase {
         XCTAssertEqual(TurnState.idle.composerAction(hasText: false, hasAttachments: true, busyInputMode: .steer), .send)
         XCTAssertEqual(ComposerSendChoice.choices(for: .queue, hasAttachments: true, isSlashCommand: false), [])
     }
+    #endif
 
     /// Hermes treats an unset or unknown `display.busy_input_mode` as
     /// interrupt, so the app does too.
@@ -45,8 +60,13 @@ final class TurnStateTests: XCTestCase {
         XCTAssertEqual(BusyInputMode.fromGatewayValue("interrupt"), .interrupt)
         XCTAssertEqual(BusyInputMode.fromGatewayValue("steer"), .steer)
         XCTAssertEqual(BusyInputMode.fromGatewayValue(" Steer "), .steer)
+        #if LAA_BUILD
+        XCTAssertEqual(BusyInputMode.fromGatewayValue("queue"), .interrupt)
+        XCTAssertEqual(BusyInputMode.fromGatewayValue("QUEUE"), .interrupt)
+        #else
         XCTAssertEqual(BusyInputMode.fromGatewayValue("queue"), .queue)
         XCTAssertEqual(BusyInputMode.fromGatewayValue("QUEUE"), .queue)
+        #endif
         XCTAssertEqual(BusyInputMode.fromGatewayValue("something-new"), .interrupt)
         XCTAssertEqual(BusyInputMode.fromGatewayValue(""), .interrupt)
         XCTAssertEqual(BusyInputMode.fromGatewayValue(nil), .interrupt)
@@ -55,6 +75,20 @@ final class TurnStateTests: XCTestCase {
     /// Touch and hold on the action button (#816, #817, #842, #962): the
     /// busy modes the tap doesn't use, then the side agents.
     func testSendChoicesOfferEveryOtherWayToSend() {
+        #if LAA_BUILD
+        XCTAssertEqual(
+            ComposerSendChoice.choices(for: .steer, hasAttachments: false, isSlashCommand: false),
+            [.interrupt, .background, .btw]
+        )
+        XCTAssertEqual(
+            ComposerSendChoice.choices(for: .queue, hasAttachments: false, isSlashCommand: false),
+            [.interrupt, .steer, .background, .btw]
+        )
+        XCTAssertEqual(
+            ComposerSendChoice.choices(for: .interrupt, hasAttachments: false, isSlashCommand: false),
+            [.steer, .background, .btw]
+        )
+        #else
         XCTAssertEqual(
             ComposerSendChoice.choices(for: .steer, hasAttachments: false, isSlashCommand: false),
             [.queue, .interrupt, .background, .btw]
@@ -67,6 +101,7 @@ final class TurnStateTests: XCTestCase {
             ComposerSendChoice.choices(for: .interrupt, hasAttachments: false, isSlashCommand: false),
             [.steer, .queue, .background, .btw]
         )
+        #endif
         XCTAssertEqual(ComposerSendChoice.choices(for: .send, hasAttachments: false, isSlashCommand: false), [.background, .btw])
         XCTAssertEqual(ComposerSendChoice.choices(for: .send, hasAttachments: true, isSlashCommand: false), [])
         XCTAssertEqual(ComposerSendChoice.choices(for: .steer, hasAttachments: false, isSlashCommand: true), [])

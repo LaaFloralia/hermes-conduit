@@ -342,15 +342,15 @@ import XCTest
         func resolve(_ phase: String, decision: Bool = false, stopping: Bool = false, successor: Bool = false) -> R {
             .resolve(phase: phase, needsDecision: decision, stopPending: stopping, hasSuccessor: successor)
         }
-        XCTAssertEqual(resolve("awaiting_decision"), .queue)
-        XCTAssertEqual(resolve("running", decision: true), .queue)
+        XCTAssertEqual(resolve("awaiting_decision"), .send)
+        XCTAssertEqual(resolve("running", decision: true), .send)
         XCTAssertEqual(resolve("awaiting_review"), .send)
         XCTAssertEqual(resolve("running", stopping: true), .confirmStop)
         XCTAssertEqual(resolve("stop_unconfirmed"), .confirmStop)
         XCTAssertEqual(resolve("stopped"), .resume)
         XCTAssertEqual(resolve("stopped", successor: true), .successor)
         XCTAssertEqual(resolve("unknown"), .refresh)
-        XCTAssertEqual(LAAWorkMessageForm.delivery(mode: R.queue.mode, queue: true), "queue")
+        XCTAssertEqual(LAAWorkMessageForm.delivery(mode: R.send.mode, queue: true), "now")
         XCTAssertNil(LAAWorkMessageForm.delivery(mode: R.resume.mode, queue: false))
         XCTAssertFalse(R.confirmStop.canSend)
     }

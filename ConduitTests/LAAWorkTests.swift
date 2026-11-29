@@ -829,8 +829,8 @@ final class LAAWorkTests: XCTestCase {
         XCTAssertEqual(LAAWorkSentEcho.pending([older], in: before).count, 1, "the message it was sent after is not it")
     }
 
-    /// A follow-up interrupts a running turn unless the owner chose to wait
-    /// (owner 2026-11-15); a resume carries no delivery at all.
+    /// A follow-up always delivers immediately ("now"), never queued;
+    /// a resume carries no delivery at all.
     func testFollowUpDeliversNowByDefaultAndQueuesOnlyWhenChosen() throws {
         let encoder = JSONEncoder(); encoder.outputFormatting = .sortedKeys
         func body(_ mode: LAAWorkMessageForm.Mode, queue: Bool) throws -> [String: Any] {
@@ -839,8 +839,10 @@ final class LAAWorkTests: XCTestCase {
             return try XCTUnwrap(JSONSerialization.jsonObject(with: encoder.encode(payload)) as? [String: Any])
         }
         XCTAssertEqual(try body(.followUp, queue: false)["delivery"] as? String, "now")
-        XCTAssertEqual(try body(.followUp, queue: true)["delivery"] as? String, "queue")
+        XCTAssertEqual(try body(.followUp, queue: true)["delivery"] as? String, "now")
         XCTAssertNil(try body(.resume, queue: false)["delivery"])
+        XCTAssertFalse(LAACopy.WorkTab.heldQueued.contains("順番待ち"))
+        XCTAssertFalse(LAACopy.WorkTab.heldQueued.contains("送信待ち"))
     }
 }
 #endif

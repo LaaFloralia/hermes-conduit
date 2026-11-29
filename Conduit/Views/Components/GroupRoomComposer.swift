@@ -359,10 +359,14 @@ struct GroupRoomComposer: View {
             notice(LAAChatLabels.text("Uploading files…"), color: .secondary)
         }
         if appState.pendingRoomMessage != nil, !appState.activeRoomSendInFlight {
+            #if LAA_BUILD
+            notice("前のメッセージの送信結果が未確認です。グループから再送信してください。", color: .secondary)
+            #else
             // The pending row owns the composer; say why Send is off
             // instead of leaving a silently disabled button.
             notice(LAAChatLabels.text(
                 "Your previous message is still pending. Retry it from the room, or wait for it to deliver."), color: .secondary)
+            #endif
         }
         UndeliveredDictationNotice(
             inbox: dictationClips,

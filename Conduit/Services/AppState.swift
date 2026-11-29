@@ -1565,7 +1565,11 @@ final class AppState: ObservableObject {
         }
     }
     private var persistedOrderingFrontier = PersistedOrderingFrontier()
+    #if LAA_BUILD
+    @Published private(set) var busyInputMode: BusyInputMode = .interrupt
+    #else
     @Published private(set) var busyInputMode: BusyInputMode = .steer
+    #endif
     @Published private(set) var displayPreferences = ProfileDisplayPreferences() {
         // Kept on the device too, so the saved chats draw as Settings says
         // before the host answers (offline from launch).
@@ -2255,10 +2259,15 @@ final class AppState: ObservableObject {
         }
         switch turnState {
         case .running:
+            #if LAA_BUILD
+            let mode: BusyInputMode = busyInputMode == .steer ? .steer : .interrupt
+            return AppLocalization.string("\(mode.title) \(conversationAgentIdentity.name)…")
+            #else
             if busyInputMode == .queue {
                 return AppLocalization.string("Queue a message for \(conversationAgentIdentity.name)…")
             }
             return AppLocalization.string("\(busyInputMode.title) \(conversationAgentIdentity.name)…")
+            #endif
         case .synchronizing, .reconnecting:
             return AppLocalization.string("Checking agent activity…")
         case .unsupportedGateway:
@@ -12900,9 +12909,13 @@ final class AppState: ObservableObject {
         // text retries with the same event id; DIFFERENT text is refused so
         // no message is ever silently swallowed or silently replaced.
         guard groupRoomOutbox.accepts(text: text) else {
+            #if LAA_BUILD
+            showRoomSendError("前のメッセージの送信結果が未確認です。グループから再送信してください。")
+            #else
             showRoomSendError(AppLocalization.string(
                 "Your previous message is still pending. Retry it from the room, or wait for it to deliver."
             ))
+            #endif
             return false
         }
         let epoch = groupRoomEpoch
@@ -12949,6 +12962,12 @@ final class AppState: ObservableObject {
             }
         }
         do {
+            #if LAA_BUILD
+            if activeRoomDriverStatus?.working == true,
+               groupCapabilities?.supports("groups.stop") == true {
+                _ = try? await groupsStop(client, roomID: surface.room.roomID)
+            }
+            #endif
             let result = try await groupsSend(
                 client,
                 roomID: surface.room.roomID,
@@ -26584,6 +26603,17 @@ final class AppState: ObservableObject {
         mode: BusyInputMode,
         context: ComposerSubmissionContext
     ) async -> Bool {
+        #if LAA_BUILD
+        if !attachments.isEmpty {
+            return await interruptAndSendLegacy(text, attachments: attachments, context: context)
+        }
+        switch mode {
+        case .steer:
+            return await steer(text, context: context)
+        case .interrupt, .queue:
+            return await redirectOrInterruptAndSend(text, context: context)
+        }
+        #else
         if !attachments.isEmpty {
             return await sendMessage(text, attachments: attachments, context: context, queued: true)
         }
@@ -26595,6 +26625,7 @@ final class AppState: ObservableObject {
         case .queue:
             return await sendMessage(text, context: context, queued: true)
         }
+        #endif
     }
 
     /// Read-only authoritative correction of a possibly stale local idle
@@ -29347,7 +29378,13 @@ final class AppState: ObservableObject {
             attachments: [],
             submissionContext: submissionContext,
             onBusy: nil,
-            busyMode: isSteer ? .steer : .queue,
+            busyMode: {
+                #if LAA_BUILD
+                return isSteer ? .steer : .interrupt
+                #else
+                return isSteer ? .steer : .queue
+                #endif
+            }(),
             runsSlashCommands: false
         )
     }
@@ -30350,13 +30387,14 @@ final class AppState: ObservableObject {
 
     private func interruptAndSendLegacy(
         _ text: String,
+        attachments: [Attachment] = [],
         context: ComposerSubmissionContext
     ) async -> Bool {
         guard await interruptForReplacement(context: context) else { return false }
         guard let currentContext = currentComposerSubmissionContextIfOwnedAndAliased(context) else {
             return false
         }
-        return await sendMessage(text, attachments: [], context: currentContext)
+        return await sendMessage(text, attachments: attachments, context: currentContext)
     }
 
     static func isLocalSteerTwin(_ candidate: ChatMessage, of persisted: ChatMessage) -> Bool {
@@ -34438,10 +34476,20 @@ final class AppState: ObservableObject {
     /// (interrupt), so Settings never shows a mode Hermes doesn't use.
     private func loadBusyInputMode(using client: HermesClient) async {
         let key = busyInputModeCacheKey
+        let cached = defaults.string(forKey: key).flatMap(BusyInputMode.init(rawValue:))
+        #if LAA_BUILD
+        busyInputMode = cached == .steer ? .steer : .interrupt
+        #else
         // Shown while Hermes answers, and kept if it can't.
-        busyInputMode = defaults.string(forKey: key).flatMap(BusyInputMode.init(rawValue:)) ?? .interrupt
+        busyInputMode = cached ?? .interrupt
+        #endif
         do {
-            let mode = try await client.busyInputMode()
+            let loaded = try await client.busyInputMode()
+            #if LAA_BUILD
+            let mode: BusyInputMode = loaded == .steer ? .steer : .interrupt
+            #else
+            let mode = loaded
+            #endif
             busyInputMode = mode
             defaults.set(mode.rawValue, forKey: key)
         } catch {}
@@ -34457,6 +34505,9 @@ final class AppState: ObservableObject {
 
     func setBusyInputMode(_ mode: BusyInputMode) async -> Bool {
         guard let client else { return false }
+        #if LAA_BUILD
+        let mode: BusyInputMode = mode == .steer ? .steer : .interrupt
+        #endif
         let previous = busyInputMode
         // The profile that takes the write, captured before it.
         let key = busyInputModeCacheKey
