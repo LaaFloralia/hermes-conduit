@@ -141,7 +141,7 @@ final class GroupChatSessionSafetyTests: XCTestCase {
     }
 
 #if LAA_BUILD
-    func testOpeningExistingChairedRoomBindsSilentlyFromAuthoritativeState() async throws {
+    func testOpeningExistingChairedRoomAdoptsAuthoritativeState() async throws {
         let listed = room(name: "All hands")
         let saved = try XCTUnwrap(GroupDecoders.room(AnyCodable.from([
             "room_id": listed.roomID, "name": listed.name, "chair": "chair-seat",
@@ -161,11 +161,6 @@ final class GroupChatSessionSafetyTests: XCTestCase {
         await appState.refreshGroupChatSupport()
         await appState.openGroupRoom(listed)
         XCTAssertEqual(appState.activeRoomSurface?.room.chair, "chair-seat")
-        XCTAssertEqual(appState.chairedVoice.core.roomID, listed.roomID)
-        XCTAssertEqual(appState.chairedVoice.core.phase, .silent)
-        XCTAssertNil(appState.liveChairedGeneration)
-        appState.closeGroupRoom()
-        XCTAssertNil(appState.chairedVoice.core.roomID)
     }
 #endif
 

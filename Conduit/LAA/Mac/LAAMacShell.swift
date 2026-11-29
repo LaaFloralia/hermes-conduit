@@ -115,7 +115,11 @@ struct LAAMacShell: View {
                 }
                 guard let target else { return }
                 storedSection = target.rawValue
-                if target == .chats,
+                if target == .chats, workLinkRequest.url?.host == "chat",
+                   let group = workLinkRequest.chatGroupTarget,
+                   workLinkRequest.claim("mac.shell.chat") != nil {
+                    appState.laaOpenGroup(id: group)
+                } else if target == .chats,
                    workLinkRequest.url?.host == "chat",
                    workLinkRequest.claim("mac.shell.chat") != nil,
                    let profile = workLinkRequest.chatProfileTarget {

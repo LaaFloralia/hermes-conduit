@@ -9,8 +9,7 @@ struct LAAChatsFixtureView: View {
         let label: String
     }
     @State private var selection: Selection?
-    @State private var showingGroupCreator = false
-    @State private var createdGroup: String?
+    @State private var showingGroupEditor = false
     @Environment(\.laaSettingsAction) private var settings
 
     private var mode: String {
@@ -27,11 +26,24 @@ struct LAAChatsFixtureView: View {
         default: return .ready
         }
     }
-    private var members: [GroupMember] {
-        ["monet", "cto", "cos"].compactMap { LAAStaff(rawValue: $0) }.map {
-            GroupMember(memberID: "laa-\($0.rawValue)", profile: "laa-\($0.rawValue)",
-                        handle: nil, displayName: $0.name, target: nil, extra: [:])
-        }
+    /// All Staff, 定期実行 and one of the owner's own groups, as the
+    /// listing returns them.
+    private var groups: [LAAChatsGroupRow] {
+        guard mode == "normal" else { return [] }
+        let all = LAAGroup.eligible.map(LAAGroup.profile)
+        return [
+            LAAChatsGroupRow(group: LAAGroup(id: LAAGroup.allStaffID, kind: .allStaff, name: "All Staff", members: all,
+                                             main: LAAGroup.monet, context: "", sessionID: "fixture-all-staff"),
+                             lastMessage: "Adaの作業が終わりました。結果を確認しています。",
+                             lastMessageAt: Date().addingTimeInterval(-60), unread: 2),
+            LAAChatsGroupRow(group: LAAGroup(id: LAAGroup.routinesID, kind: .routines, name: "定期実行", members: all,
+                                             main: LAAGroup.monet, context: "", sessionID: "fixture-routines"),
+                             lastMessage: "朝の点検：異常はありません。",
+                             lastMessageAt: Date().addingTimeInterval(-3_600)),
+            LAAChatsGroupRow(group: LAAGroup(id: "team", kind: .custom, name: LAALabCaptureFixture.expanded("LAA team"),
+                                             members: ["laa-monet", "laa-cos", "laa-cto"], main: "laa-cto",
+                                             context: "", sessionID: "fixture-team"))
+        ]
     }
     private var snapshot: LAAChatsSnapshot {
         let people = LAAStaff.allCases.map {
@@ -45,36 +57,21 @@ struct LAAChatsFixtureView: View {
         + [("laa-soap", "薬用石鹸"), ("laa-monet-dots", "Monet（Dots）")].map {
             LAAChatsPerson(profile: $0.0, name: $0.1, role: "", available: mode != "offline")
         }
-        let rooms = mode == "normal" ? [GroupRoom(roomID: "team", name: LAALabCaptureFixture.expanded("LAA team"), members: members,
-            authorityGatewayID: "fixture", authorityEpoch: 1, revision: 1, createdAt: 1, updatedAt: 2,
-            disbandedAt: nil, latestSeq: 1)] : []
-        return LAAChatsSnapshot(people: people, rooms: rooms, groupsState: state,
+        return LAAChatsSnapshot(people: people, rooms: [], groupsState: state,
                                 canCreateChat: mode == "normal", canCreateGroup: mode == "normal",
-                                unreadByProfile: ["laa-monet": 1, "laa-cto": 3])
-    }
-    private var bots: [BotProfile] {
-        LAAWidgetEmployee.allCases.map { employee in
-            BotProfile(name: employee.profile, botTitle: nil, displayName: employee.name, profileDescription: "",
-                       model: nil, provider: nil, hasAvatar: false, isPinned: false, isHiddenByMeta: false,
-                       appearanceColor: nil, canonicalSession: nil, lastActive: nil, lastPreview: nil)
-        }
+                                unreadByProfile: ["laa-monet": 1, "laa-cto": 3], groups: groups)
     }
 
     var body: some View {
         LAAChatsContent(snapshot: snapshot, settingsAvailable: true,
                         openPerson: { selection = Selection(label: "person:\($0.profile)") },
                         callPerson: { selection = Selection(label: "call:\($0.profile)") },
-                        openRoom: { selection = Selection(label: "group:\($0.roomID)") },
+                        openGroup: { selection = Selection(label: "group:\($0.id)") },
                         newChat: { selection = Selection(label: "new-chat") },
-                        newGroup: { showingGroupCreator = true },
+                        newGroup: { showingGroupEditor = true },
                         openSettings: {
                             if let settings { settings() } else { selection = Selection(label: "settings") }
                         }, retry: {}, searchChanged: {}, publishesMacCommands: false)
-        .overlay(alignment: .bottom) {
-            if let createdGroup {
-                Text(verbatim: "created:\(createdGroup)").accessibilityIdentifier("laa.chats.fixture.created")
-            }
-        }
         .sheet(item: $selection) { value in
             NavigationStack {
                 Text(verbatim: value.label).accessibilityIdentifier("laa.chats.fixture.selection")
@@ -84,15 +81,10 @@ struct LAAChatsFixtureView: View {
                     } }
             }
         }
-        .sheet(isPresented: $showingGroupCreator) {
-            NavigationStack {
-                LAAGroupCreateView(roster: bots) { name, _, _, _ in
-                    createdGroup = name
-                    showingGroupCreator = false
-                    return true
-                }
-                .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Cancel") { showingGroupCreator = false } } }
-            }
+        // The production editor; with no Hermes behind the fixture, saving
+        // reports the failure and changes nothing.
+        .sheet(isPresented: $showingGroupEditor) {
+            LAAGroupEditor(group: nil) { showingGroupEditor = false }
         }
     }
 }

@@ -76,8 +76,8 @@ enum LAAChatsPreview {
     }
 }
 
-/// The Chat list's sections, in order: Monet (with its uncensored variant),
-/// then the employees. Groups follow them.
+/// The Chat list's sections, in order: the groups, then one staff list
+/// (Monet, the roster staff, the uncensored Monet last), then Projects.
 enum LAAChatsPlacement {
     static func monet(_ people: [LAAChatsPerson]) -> LAAChatsPerson? {
         people.first { $0.staff == .monet }
@@ -91,6 +91,32 @@ enum LAAChatsPlacement {
     static func people(_ people: [LAAChatsPerson], in placement: LAAStaff.Placement) -> [LAAChatsPerson] {
         people.filter { $0.staff != .monet && $0.placement == placement }
     }
+
+    /// The one staff list (owner, 2026-11-29): Monet first, the roster staff
+    /// in roster order, the uncensored Monet last. Unknown profiles stay out.
+    static func staff(_ people: [LAAChatsPerson]) -> [LAAChatsPerson] {
+        [monet(people)].compactMap { $0 } + Self.people(people, in: .employee) + monetVariants(people)
+    }
+}
+
+/// A group's row in the Chat list: the group, its latest words and unread
+/// count when this device knows them.
+struct LAAChatsGroupRow: Identifiable, Equatable {
+    let group: LAAGroup
+    var lastMessage: String? = nil
+    var lastMessageAt: Date? = nil
+    var unread: Int = 0
+    var id: String { group.id }
+
+    /// All Staff and 定期実行 read their fixed names; the owner's own groups
+    /// read theirs.
+    var name: String {
+        switch group.kind {
+        case .allStaff: return LAACopy.Groups.allStaff
+        case .routines: return LAACopy.Groups.routines
+        case .custom: return group.name
+        }
+    }
 }
 
 enum LAAChatsLoadState: Equatable {
@@ -103,6 +129,7 @@ enum LAAChatsLoadState: Equatable {
 /// groups) speaks the same keys.
 enum LAAChatsRowID {
     static func person(_ profile: String) -> String { "person.\(profile)" }
+    static func group(_ groupID: String) -> String { "group.\(groupID)" }
     static func room(_ roomID: String) -> String { "room.\(roomID)" }
     static func project(_ id: UUID) -> String { "project.\(id.uuidString)" }
 }
@@ -112,18 +139,23 @@ enum LAAChatsRowID {
 struct LAAChatsListSelection: Equatable {
     var profile: String? = nil
     var roomID: String? = nil
+    /// The LAA group whose conversation is open (it is one of Monet's).
+    var groupID: String? = nil
     var focusSearch = 0
     var reload = 0
     var newChat = 0
 
-    var isEmpty: Bool { profile == nil && roomID == nil }
+    var isEmpty: Bool { profile == nil && roomID == nil && groupID == nil }
 
     /// Whether `rowID` identifies the row whose conversation is open. Project
     /// rows open in a sheet/push rather than the conversation detail column, so
     /// they never match the conversation selection.
     func matches(rowID: String) -> Bool {
         if rowID.hasPrefix("person.") {
-            return roomID == nil && profile == String(rowID.dropFirst("person.".count))
+            return roomID == nil && groupID == nil && profile == String(rowID.dropFirst("person.".count))
+        }
+        if rowID.hasPrefix("group.") {
+            return roomID == nil && groupID == String(rowID.dropFirst("group.".count))
         }
         if rowID.hasPrefix("room.") {
             return roomID == String(rowID.dropFirst("room.".count))
@@ -147,12 +179,16 @@ enum LAAChatsListNavigation {
 
 struct LAAChatsSnapshot {
     var people: [LAAChatsPerson]
+    /// Legacy hosted rooms. The list no longer shows them (owner, 2026-11-29).
     var rooms: [GroupRoom]
+    /// The connection and the LAA group listing's read, for the notes.
     var groupsState: LAAChatsLoadState
     var canCreateChat: Bool
     var canCreateGroup: Bool
     /// Unread messages per profile, when the loaded list can count them.
     var unreadByProfile: [String: Int] = [:]
+    /// The LAA groups in the listing's order (All Staff, 定期実行, the owner's).
+    var groups: [LAAChatsGroupRow] = []
     /// The active profile's scheduled jobs and its recent cron runs.
     var cronJobs: [CronJob] = []
     var cronRuns: [SessionSummary] = []
@@ -190,6 +226,10 @@ enum LAAChatsSearch {
 
     static func person(_ person: LAAChatsPerson, matches query: String) -> Bool {
         matches(query, [person.name, person.role, person.profile])
+    }
+
+    static func group(_ row: LAAChatsGroupRow, matches query: String) -> Bool {
+        matches(query, [row.name, row.group.name] + row.group.memberStaff.map(\.name))
     }
 
     static func room(_ room: GroupRoom, matches query: String) -> Bool {

@@ -2,15 +2,19 @@
 import SwiftUI
 import UIKit
 
+/// The Chat tab (owner, 2026-11-29): the groups on top (All Staff, 定期実行,
+/// the owner's own), then one staff list (Monet, the roster staff, the
+/// uncensored Monet last), then Projects, which load when scrolled to.
 struct LAAChatsContent: View {
-    @ScaledMetric(relativeTo: .body) private var japaneseNameSize: CGFloat = 16
     let snapshot: LAAChatsSnapshot
     var settingsAvailable: Bool
     /// The Mac's split list: the highlighted row and the menu bar's requests.
     var selection: LAAChatsListSelection? = nil
     var openPerson: (LAAChatsPerson) -> Void
     var callPerson: ((LAAChatsPerson) -> Void)? = nil
-    var openRoom: (GroupRoom) -> Void
+    /// Legacy hosted rooms are no longer listed; kept for older callers.
+    var openRoom: (GroupRoom) -> Void = { _ in }
+    var openGroup: (LAAGroup) -> Void = { _ in }
     var newChat: () -> Void
     var newGroup: () -> Void
     var openSettings: () -> Void
@@ -21,6 +25,10 @@ struct LAAChatsContent: View {
     var projectsUnavailable = false
     var openProject: ((UUID) -> Void)? = nil
     var newProject: (() -> Void)? = nil
+    /// False until the Projects section first scrolls into view and its
+    /// store is read; the section shows loading dots meanwhile.
+    var projectsLoaded = true
+    var projectsAppeared: (() -> Void)? = nil
 
     @Environment(\.laaDesktop) private var laaDesktop
     @State private var query = ""
@@ -30,28 +38,18 @@ struct LAAChatsContent: View {
     @FocusState private var focusedRow: String?
 
     private var searching: Bool { !query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
-    private var monet: LAAChatsPerson? { LAAChatsPlacement.monet(snapshot.people) }
-    private var employees: [LAAChatsPerson] {
-        LAAChatsPlacement.people(snapshot.people, in: .employee).filter { LAAChatsSearch.person($0, matches: query) }
+    private var groups: [LAAChatsGroupRow] {
+        snapshot.groups.filter { LAAChatsSearch.group($0, matches: query) }
     }
-    private var rooms: [GroupRoom] { snapshot.rooms.filter { LAAChatsSearch.room($0, matches: query) } }
-    private var matchingMonet: LAAChatsPerson? {
-        monet.flatMap { LAAChatsSearch.person($0, matches: query) ? $0 : nil }
+    /// Monet, the roster staff, the uncensored Monet: one list.
+    private var staff: [LAAChatsPerson] {
+        LAAChatsPlacement.staff(snapshot.people).filter { LAAChatsSearch.person($0, matches: query) }
     }
     private var matchingProjects: [LAAChatProject] {
         projects.filter { !searching || $0.name.localizedStandardContains(query) }
     }
     private var hasResults: Bool {
-        matchingMonet != nil || !monetVariants.isEmpty || !employees.isEmpty || !rooms.isEmpty || !matchingProjects.isEmpty
-    }
-
-    private var failure: String? {
-        switch snapshot.groupsState {
-        case .failed(let reason): return reason.isEmpty ? LAACopy.chatsIncomplete : reason
-        case .offline: return LAACopy.chatsOffline
-        case .unsupported: return LAACopy.chatsGroupUnsupported
-        default: return nil
-        }
+        !groups.isEmpty || !staff.isEmpty || !matchingProjects.isEmpty
     }
 
     var body: some View {
@@ -67,24 +65,25 @@ struct LAAChatsContent: View {
                     }
                 }
                 if showSearch { search }
-                if let failure {
+                if snapshot.groupsState == .offline {
                     HStack(spacing: 8) {
-                        Text(verbatim: failure).laaTextStyle(.secondary).foregroundStyle(LAAColor.secondaryText)
+                        Text(verbatim: LAACopy.chatsOffline).laaTextStyle(.secondary).foregroundStyle(LAAColor.secondaryText)
                         Spacer(minLength: 0)
-                        if snapshot.groupsState != .unsupported {
-                            Button(String("Retry"), action: retry).laaTextStyle(.secondary).foregroundStyle(LAAColor.link).frame(minHeight: 44)
-                        }
+                        retryButton
                     }
                 }
                 if searching && !hasResults {
                     searchEmpty
                 } else {
-                    if let monet, matchingMonet != nil || !monetVariants.isEmpty {
-                        monetSection(monet, showPrimary: matchingMonet != nil)
+                    if !searching || !groups.isEmpty { groupSection }
+                    if !searching || !staff.isEmpty { staffSection }
+                    if openProject != nil, !searching || !matchingProjects.isEmpty || !projectsLoaded {
+                        // Lazy, so the projects file is read only when the
+                        // section is scrolled to, not when Chat opens.
+                        LazyVStack(alignment: .leading, spacing: 0) {
+                            projectSection.onAppear { projectsAppeared?() }
+                        }
                     }
-                    if !searching || !employees.isEmpty { employeeSection }
-                    if openProject != nil, !searching || !matchingProjects.isEmpty { projectSection }
-                    if !searching || !rooms.isEmpty { groupSection }
                     if searching { searchIncomplete }
                 }
             }
@@ -125,12 +124,9 @@ struct LAAChatsContent: View {
 
     /// The rows a click or the arrow keys can reach, in the order shown.
     private var rowIDs: [String] {
-        var ids: [String] = []
-        if let monet = matchingMonet, monet.available { ids.append(LAAChatsRowID.person(monet.profile)) }
-        ids += monetVariants.filter(\.available).map { LAAChatsRowID.person($0.profile) }
-        ids += employees.filter(\.available).map { LAAChatsRowID.person($0.profile) }
+        var ids: [String] = groups.map { LAAChatsRowID.group($0.id) }
+        ids += staff.filter(\.available).map { LAAChatsRowID.person($0.profile) }
         ids += matchingProjects.map { LAAChatsRowID.project($0.id) }
-        if snapshot.groupsState != .offline { ids += rooms.map { LAAChatsRowID.room($0.roomID) } }
         return ids
     }
 
@@ -138,19 +134,18 @@ struct LAAChatsContent: View {
         selection?.matches(rowID: id) ?? false
     }
 
-    /// The person or room a row id names, in the rows the list shows now.
+    /// The group, person or project a row id names, in the rows shown now.
     private func rowTarget(_ id: String) -> LAAChatsRowTarget? {
+        if id.hasPrefix("group.") {
+            let groupID = String(id.dropFirst("group.".count))
+            return groups.first { $0.id == groupID }.map { LAAChatsRowTarget.group($0.group) }
+        }
         if id.hasPrefix("person.") {
             let profile = String(id.dropFirst("person.".count))
-            let people = ([matchingMonet].compactMap { $0 } + monetVariants + employees)
-            return people.first { $0.profile == profile }.map(LAAChatsRowTarget.person)
+            return staff.first { $0.profile == profile }.map(LAAChatsRowTarget.person)
         }
         if id.hasPrefix("project."), let projectID = UUID(uuidString: String(id.dropFirst("project.".count))) {
             return matchingProjects.contains { $0.id == projectID } ? .project(projectID) : nil
-        }
-        if id.hasPrefix("room.") {
-            let roomID = String(id.dropFirst("room.".count))
-            return rooms.first { $0.roomID == roomID }.map(LAAChatsRowTarget.room)
         }
         return nil
     }
@@ -160,8 +155,8 @@ struct LAAChatsContent: View {
         guard let id = focusedRow ?? rowIDs.first(where: isSelected),
               let target = rowTarget(id) else { return .ignored }
         switch target {
+        case .group(let group): openGroup(group)
         case .person(let person): openPerson(person)
-        case .room(let room): openRoom(room)
         case .project(let id): openProject?(id)
         }
         return .handled
@@ -204,111 +199,132 @@ struct LAAChatsContent: View {
             }
     }
 
-    private var monetVariants: [LAAChatsPerson] {
-        LAAChatsPlacement.monetVariants(snapshot.people).filter { LAAChatsSearch.person($0, matches: query) }
+    private var retryButton: some View {
+        Button(LAACopy.chatsRetry, action: retry)
+            .buttonStyle(.borderless)
+            .laaTextStyle(.secondary).foregroundStyle(LAAColor.link)
+            .frame(minHeight: LAASpacing.minimumTouchTarget)
     }
 
-    private func monetSection(_ monet: LAAChatsPerson, showPrimary: Bool) -> some View {
-        let monetID = LAAChatsRowID.person(monet.profile)
-        let monetSelected = isSelected(monetID)
-        return VStack(spacing: 0) {
-            if showPrimary {
-                HStack(spacing: 0) {
-                    Button { openPerson(monet) } label: {
-                        // Monet leads the list in the same size as every other
-                        // employee's row (owner, 2026-11-13: not a larger 3D).
-                        HStack(spacing: LAASpacing.x3) {
-                            avatar(profile: monet.profile, name: monet.name, size: Self.personAvatarSize)
-                            VStack(alignment: .leading, spacing: LAASpacing.x1) {
-                                HStack(spacing: 6) {
-                                    LAAChatsNameLine(role: "Secretary") {
-                                        Text(verbatim: "Monet")
-                                            .font(LAAType.title("Monet", size: 17, relativeTo: .body))
-                                            .foregroundStyle(monetSelected ? LAAColor.link : LAAColor.text)
-                                    }
-                                    if let unread = snapshot.unreadByProfile[monet.profile], unread > 0 {
-                                        if unread == 1 { unreadDot(unread) } else { unreadBadge(unread) }
-                                    }
-                                }
-                                if let preview = monet.lastMessage, !preview.isEmpty {
-                                    Text(verbatim: preview).laaTextStyle(.secondary)
-                                        .lineLimit(1).foregroundStyle(LAAColor.secondaryText)
-                                }
-                            }
-                            Spacer(minLength: 0)
-                        }.frame(minHeight: rowHeight).contentShape(Rectangle())
-                    }.buttonStyle(LAAListRowStyle())
-                        .disabled(!monet.available)
-                        .accessibilityHint(Text(verbatim: monet.available ? "" : LAACopy.chatsUnavailable))
-                        .accessibilityAddTraits(monetSelected ? .isSelected : [])
-                        .accessibilityIdentifier("laa.chats.person.\(monet.profile)")
-                        .focused($focusedRow, equals: monetID)
-                    if let callPerson, monet.available {
-                        Button { callPerson(monet) } label: {
-                            LAACompactGlassIcon(icon: .call)
-                        }.buttonStyle(.plain).fixedSize()
-                            .disabled(!monet.available).accessibilityLabel(String("Call Monet"))
-                            .accessibilityIdentifier("laa.chats.monet.call")
+    // MARK: Groups
+
+    private var groupSection: some View {
+        VStack(alignment: .leading, spacing: LAASpacing.x2) {
+            sectionHeader(LAACopy.chatsGroups)
+            if groups.isEmpty {
+                groupsNote
+            } else {
+                VStack(spacing: 0) {
+                    ForEach(groups) { row in
+                        let id = LAAChatsRowID.group(row.id)
+                        Button { openGroup(row.group) } label: {
+                            LAAGroupListRow(row: row, selected: isSelected(id), desktop: selection != nil)
+                        }
+                        .buttonStyle(LAAListRowStyle())
+                        .accessibilityAddTraits(isSelected(id) ? .isSelected : [])
+                        .accessibilityIdentifier("laa.chats.group.\(row.id)")
+                        .modifier(rowChrome(id))
+                        .focused($focusedRow, equals: id)
+                        .onHover(perform: hover(id))
                     }
                 }
-                .modifier(rowChrome(monetID))
-                .onHover(perform: hover(monetID))
             }
-            ForEach(monetVariants) { person in
-                let variantID = LAAChatsRowID.person(person.profile)
-                let variantSelected = isSelected(variantID)
-                Button { openPerson(person) } label: {
-                    HStack(spacing: 12) {
-                        avatar(profile: person.profile, name: person.name, size: 36)
-                        // System type like every sibling row: Georgia set the
-                        // Japanese "無検閲" in a Mincho fallback.
-                        Text(verbatim: LAAChatPerson.name(person.name))
-                            .font(LAAType.chatListName(person.name, japaneseSize: japaneseNameSize))
-                            .foregroundStyle(variantSelected ? LAAColor.link : LAAColor.text)
-                            .lineLimit(1).truncationMode(.middle)
-                        Spacer(minLength: 0)
-                    }.frame(minHeight: 56).contentShape(Rectangle())
-                }.buttonStyle(LAAListRowStyle()).disabled(!person.available)
-                    .accessibilityHint(Text(verbatim: person.available ? "" : LAACopy.chatsUnavailable))
-                    .accessibilityAddTraits(variantSelected ? .isSelected : [])
-                    .accessibilityIdentifier("laa.chats.person.\(person.profile)")
-                    .modifier(rowChrome(variantID))
-                    .focused($focusedRow, equals: variantID)
-                    .onHover(perform: hover(variantID))
-            }
-        }.foregroundStyle(LAAColor.text)
+        }
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("laa.chats.groups")
     }
 
-    private var employeeSection: some View {
+    /// No group rows yet: the listing's read, in the list's note style.
+    @ViewBuilder private var groupsNote: some View {
+        switch snapshot.groupsState {
+        case .loading:
+            LAALoadingDots()
+        case .unsupported:
+            note(LAACopy.chatsGroupUnsupported)
+        case .failed(let reason):
+            HStack(spacing: 8) {
+                note(reason.isEmpty ? LAACopy.Groups.unavailable : reason)
+                retryButton
+            }
+        case .ready:
+            note(LAACopy.chatsNoGroups)
+        case .offline:
+            EmptyView()
+        }
+    }
+
+    // MARK: Staff
+
+    private var staffSection: some View {
         VStack(alignment: .leading, spacing: LAASpacing.x2) {
             sectionHeader(LAACopy.chatsEmployees)
-            if employees.isEmpty && snapshot.groupsState == .loading {
-                LAALoadingDots()
-            } else if employees.isEmpty {
-                note(LAACopy.chatsNoEmployees)
-            } else {
-                personRows(employees)
+            VStack(spacing: 0) {
+                ForEach(staff) { person in staffRow(person) }
+            }
+            // The roster's staff arrive with the first read; Monet is always
+            // listed, so the dots stand under Monet until then.
+            if LAAChatsPlacement.people(snapshot.people, in: .employee).isEmpty {
+                if snapshot.groupsState == .loading { LAALoadingDots() }
+                else if !searching { note(LAACopy.chatsNoEmployees) }
             }
         }
     }
 
-    /// A section of people under its heading, drawn as the employees are.
-    private func personRows(_ people: [LAAChatsPerson]) -> some View {
-        VStack(spacing: 0) {
-            ForEach(people) { employee in
-                let id = LAAChatsRowID.person(employee.profile)
-                Button { openPerson(employee) } label: { personRow(employee, size: Self.personAvatarSize, selected: isSelected(id)) }
-                    .buttonStyle(LAAListRowStyle())
-                    .disabled(!employee.available)
-                    .accessibilityHint(Text(verbatim: employee.available ? "" : LAACopy.chatsUnavailable))
-                    .accessibilityAddTraits(isSelected(id) ? .isSelected : [])
-                    .accessibilityIdentifier("laa.chats.person.\(employee.profile)")
-                    .modifier(rowChrome(id))
-                    .focused($focusedRow, equals: id)
-                    .onHover(perform: hover(id))
+    private func staffRow(_ person: LAAChatsPerson) -> some View {
+        let id = LAAChatsRowID.person(person.profile)
+        return HStack(spacing: 0) {
+            Button { openPerson(person) } label: {
+                personRow(person, selected: isSelected(id))
+            }
+            .buttonStyle(LAAListRowStyle())
+            .disabled(!person.available)
+            .accessibilityHint(Text(verbatim: person.available ? "" : LAACopy.chatsUnavailable))
+            .accessibilityAddTraits(isSelected(id) ? .isSelected : [])
+            .accessibilityIdentifier("laa.chats.person.\(person.profile)")
+            .focused($focusedRow, equals: id)
+            if person.staff == .monet, let callPerson, person.available {
+                Button { callPerson(person) } label: {
+                    LAACompactGlassIcon(icon: .call)
+                }.buttonStyle(.plain).fixedSize()
+                    .accessibilityLabel(String("Call Monet"))
+                    .accessibilityIdentifier("laa.chats.monet.call")
             }
         }
+        .modifier(rowChrome(id))
+        .onHover(perform: hover(id))
     }
+
+    private func personRow(_ person: LAAChatsPerson, selected: Bool = false) -> some View {
+        HStack(spacing: LAASpacing.x3) {
+            LAAChatsAvatar(profile: person.profile, name: person.name, size: Self.personAvatarSize)
+            VStack(alignment: .leading, spacing: LAASpacing.x1) {
+                LAAChatsNameLine(role: LAAChatPerson.role(profile: person.profile, existingRole: person.role)) {
+                    Text(verbatim: LAAChatPerson.name(person.name)).font(LAAType.chatListName(person.name, japaneseSize: japaneseNameSize))
+                        .truncationMode(.middle)
+                        .foregroundStyle(selected ? LAAColor.link : LAAColor.text)
+                }
+                if let preview = person.lastMessage, !preview.isEmpty {
+                    Text(verbatim: preview).laaTextStyle(.secondary).lineLimit(1).foregroundStyle(LAAColor.secondaryText)
+                }
+            }
+            Spacer(minLength: LAASpacing.x2)
+            VStack(alignment: .trailing, spacing: 8) {
+                if let date = person.lastMessageAt { Text(verbatim: LAADateText.relative(date)).laaTextStyle(.note).foregroundStyle(LAAColor.secondaryText) }
+                if let unread = snapshot.unreadByProfile[person.profile], unread > 0 {
+                    LAAChatsUnreadMark(count: unread)
+                }
+            }
+        }
+        .frame(maxWidth: .infinity, minHeight: selection == nil && (person.lastMessage ?? "").isEmpty ? 56 : rowHeight, alignment: .leading)
+        .contentShape(Rectangle())
+    }
+
+    @ScaledMetric(relativeTo: .body) private var japaneseNameSize: CGFloat = 16
+
+    private var rowHeight: CGFloat { selection == nil ? 64 : 72 }
+
+    /// Every person's and group's 3D in the list, Monet's included.
+    static let personAvatarSize: CGFloat = 48
 
     private var newChatButton: some View {
         Button(action: newGroup) {
@@ -323,19 +339,22 @@ struct LAAChatsContent: View {
         .macTooltip(LAACopy.chatsNew)
     }
 
+    // MARK: Projects
+
     private var projectSection: some View {
         VStack(alignment: .leading, spacing: LAASpacing.x1) {
             HStack {
                 sectionHeader(LAACopy.ChatProjects.title)
                 Spacer(minLength: 0)
-                if !searching, let newProject, !projectsUnavailable {
+                if !searching, let newProject, projectsLoaded, !projectsUnavailable {
                     Button(LAACopy.ChatProjects.new, action: newProject)
                         .buttonStyle(.borderless).laaTextStyle(.secondary).foregroundStyle(LAAColor.link)
                         .frame(minHeight: LAASpacing.minimumTouchTarget)
                         .accessibilityIdentifier("laa.chatProject.new")
                 }
             }
-            if projectsUnavailable { note(LAACopy.ChatProjects.storageReadError) }
+            if !projectsLoaded { LAALoadingDots() }
+            else if projectsUnavailable { note(LAACopy.ChatProjects.storageReadError) }
             else if matchingProjects.isEmpty { note(LAACopy.ChatProjects.empty) }
             ForEach(matchingProjects) { project in
                 let id = LAAChatsRowID.project(project.id)
@@ -360,103 +379,7 @@ struct LAAChatsContent: View {
         .accessibilityIdentifier("laa.chatProject.section")
     }
 
-    private var groupSection: some View {
-        VStack(alignment: .leading, spacing: LAASpacing.x2) {
-            sectionHeader(LAACopy.chatsGroups)
-            if rooms.isEmpty {
-                loadNote(snapshot.groupsState, empty: LAACopy.chatsNoGroups)
-            } else {
-                VStack(spacing: 0) {
-                ForEach(rooms) { room in
-                    let id = LAAChatsRowID.room(room.roomID)
-                    Button { openRoom(room) } label: { roomRow(room, selected: isSelected(id)) }
-                        .buttonStyle(LAAListRowStyle())
-                        .disabled(snapshot.groupsState == .offline)
-                        .accessibilityAddTraits(isSelected(id) ? .isSelected : [])
-                        .accessibilityIdentifier("laa.chats.group.\(room.roomID)")
-                        .modifier(rowChrome(id))
-                        .focused($focusedRow, equals: id)
-                        .onHover(perform: hover(id))
-                }
-                }
-                if snapshot.groupsState != .ready { loadNote(snapshot.groupsState, empty: "") }
-            }
-        }
-    }
-
-    private func personRow(_ person: LAAChatsPerson, size: CGFloat, selected: Bool = false) -> some View {
-        HStack(spacing: LAASpacing.x3) {
-            avatar(profile: person.profile, name: person.name, size: size)
-            VStack(alignment: .leading, spacing: LAASpacing.x1) {
-                LAAChatsNameLine(role: LAAChatPerson.role(profile: person.profile, existingRole: person.role)) {
-                    Text(verbatim: LAAChatPerson.name(person.name)).font(LAAType.chatListName(person.name, japaneseSize: japaneseNameSize))
-                        .truncationMode(.middle)
-                        .foregroundStyle(selected ? LAAColor.link : LAAColor.text)
-                }
-                if let preview = person.lastMessage, !preview.isEmpty {
-                    Text(verbatim: preview).laaTextStyle(.secondary).lineLimit(1).foregroundStyle(LAAColor.secondaryText)
-                }
-            }
-            Spacer(minLength: LAASpacing.x2)
-            VStack(alignment: .trailing, spacing: 8) {
-                if let date = person.lastMessageAt { Text(verbatim: LAADateText.relative(date)).laaTextStyle(.note).foregroundStyle(LAAColor.secondaryText) }
-                if let unread = snapshot.unreadByProfile[person.profile], unread > 0 {
-                    if unread == 1 { unreadDot(unread) } else { unreadBadge(unread) }
-                }
-            }
-        }
-        .frame(maxWidth: .infinity, minHeight: selection == nil && (person.lastMessage ?? "").isEmpty ? 56 : rowHeight, alignment: .leading)
-        .contentShape(Rectangle())
-    }
-
-    private var rowHeight: CGFloat { selection == nil ? 64 : 72 }
-
-    /// Every person's 3D in the list, Monet's included.
-    static let personAvatarSize: CGFloat = 48
-
-    private func unreadDot(_ count: Int) -> some View {
-        Circle().fill(LAAColor.link).frame(width: 8, height: 8)
-            .accessibilityLabel(Text(verbatim: LAACopy.chatsUnread(count)))
-    }
-
-    /// A count, as the phone's chat lists show one: messages past the read
-    /// watermark, or one when only the server's flag is known.
-    private func unreadBadge(_ count: Int) -> some View {
-        Text(verbatim: count > 99 ? "99+" : String(count))
-            .laaTextStyle(.secondary).fontWeight(.semibold)
-            .foregroundStyle(.white)
-            .padding(.horizontal, LAASpacing.x2)
-            .frame(minWidth: 22, minHeight: 22)
-            .background(LAAColor.link, in: Capsule())
-            .accessibilityLabel(Text(verbatim: LAACopy.chatsUnread(count)))
-    }
-
-    private func roomRow(_ room: GroupRoom, selected: Bool = false) -> some View {
-        HStack(spacing: LAASpacing.x3) {
-            LAAGroupFaces(members: room.members, size: 40)
-            VStack(alignment: .leading, spacing: LAASpacing.x1) {
-                Text(verbatim: room.name).laaTextStyle(.body)
-                    .foregroundStyle(selected ? LAAColor.link : LAAColor.text)
-                Text(verbatim: "\(room.members.count)人").laaTextStyle(.secondary).foregroundStyle(LAAColor.secondaryText)
-            }
-            Spacer(minLength: LAASpacing.x2)
-
-        }
-        .frame(maxWidth: .infinity, minHeight: rowHeight, alignment: .leading)
-        .contentShape(Rectangle())
-    }
-
-    private func avatar(profile: String, name: String, size: CGFloat) -> some View {
-        Group {
-            if let image = LAAChatsAvatarCache.image(profile: profile) {
-                Image(uiImage: image).resizable().scaledToFill()
-            } else {
-                Text(verbatim: String(name.prefix(1))).laaTextStyle(.body).foregroundStyle(LAAColor.link)
-            }
-        }
-        .frame(width: size, height: size)
-        .accessibilityHidden(true)
-    }
+    // MARK: Shared pieces
 
     private func sectionHeader(_ title: String) -> some View {
         Text(verbatim: title)
@@ -468,10 +391,6 @@ struct LAAChatsContent: View {
     private func note(_ message: String) -> some View {
         Text(verbatim: message).laaTextStyle(.secondary).foregroundStyle(LAAColor.secondaryText)
             .frame(maxWidth: .infinity, alignment: .leading)
-    }
-
-    private var groupUnavailableReason: String {
-        snapshot.groupsState == .unsupported ? LAACopy.chatsGroupUnsupported : LAACopy.chatsUnavailable
     }
 
     @ViewBuilder private func loadNote(_ state: LAAChatsLoadState, empty: String) -> some View {
@@ -497,6 +416,7 @@ struct LAAChatsContent: View {
         if state != .ready { loadNote(state, empty: "") }
     }
 }
+
 
 /// A group's members as overlapping faces in one avatar-sized square, so the
 /// row shows who is in it: two faces on a diagonal, three in a cluster, the
@@ -568,7 +488,7 @@ struct LAAGroupFaces: View {
 /// Resolve each profile once and reuse the bounded, downsampled avatar cache
 /// instead of reading and decoding a 512px file on every chat-list redraw.
 @MainActor
-private enum LAAChatsAvatarCache {
+enum LAAChatsAvatarCache {
     private static var avatarURLs: [String: URL] = [:]
     private static var lookedUp: Set<String> = []
 
@@ -586,8 +506,8 @@ private enum LAAChatsAvatarCache {
 /// What a list row opens. The Mac's list selects the row's conversation in
 /// the detail column; the phone pushes the same screen.
 private enum LAAChatsRowTarget {
+    case group(LAAGroup)
     case person(LAAChatsPerson)
-    case room(GroupRoom)
     case project(UUID)
 }
 

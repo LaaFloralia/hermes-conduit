@@ -35,13 +35,33 @@ class RoutineDeliveryTests(unittest.TestCase):
                                      receipt_path=self.root / 'n.db', muted=muted, for_failure=for_failure,
                                      fix=self.fix, now=lambda: self.clock)
 
-    def test_report_goes_to_the_staff_members_own_chat(self):
+    def test_report_goes_to_routines_as_the_staff_members_message(self):
         receipt = self.report(profile='laa-cfo')
-        self.assertEqual(receipt['destination'], 'bot-chat:laa-cfo')
+        self.assertEqual(receipt['destination'], 'bot-chat:laa-cfo')  # the job's own target keys the receipt
         self.assertEqual(self.notes[0][0], 'laa-cfo')
         self.assertEqual(self.sent[0]['session_id'], 'chat-laa-cfo')
-        self.assertEqual(self.sent[0]['profile'], 'laa-cfo')
+        self.assertEqual((self.sent[0]['profile'], self.sent[0]['speaker']), ('laa-monet', 'laa-cfo'))
         self.assertTrue(self.sent[0]['title'].startswith('Morgan'))
+
+    def test_group_note_names_its_speaker_and_never_another_chat(self):
+        written = []
+
+        class Notes:
+            @staticmethod
+            def write_staff_note(home, chat, key, text, metadata):
+                written.append((str(home), chat, key, metadata))
+                return chat
+
+        chat = delivery.write_group_note(self.root, 'body', 'k1', 'laa-cto', True, chat_of=lambda: 'routines-chat',
+                                         notes=Notes)
+        self.assertEqual(chat, 'routines-chat')
+        meta = written[0][3]
+        self.assertEqual((meta['speaker'], meta['laa_group'], meta['notification_category']),
+                         ('laa-cto', 'routines', 'diagnostic'))
+        self.assertTrue(meta['conduit_cron_report'])
+        with self.assertRaises(LookupError):
+            delivery.write_group_note(self.root, 'body', 'k2', 'laa-cto', chat_of=lambda: None, notes=Notes)
+        self.assertEqual(len(written), 1)
 
     def test_retry_is_one_push_and_keeps_the_decision(self):
         self.report(text='障害: chrome_profile_access_denied', run='r1')

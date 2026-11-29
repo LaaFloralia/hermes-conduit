@@ -140,6 +140,32 @@ final class LAAChatsTests: XCTestCase {
         XCTAssertFalse(collidingRoomSelection.matches(rowID: projectID))
     }
 
+    /// A group row lights while its conversation (one of Monet's) is open;
+    /// Monet's own row does not light then.
+    func testMacSelectionMatchesTheOpenGroupAndNotMonet() {
+        let groupSelected = LAAChatsListSelection(profile: nil, roomID: nil, groupID: LAAGroup.allStaffID)
+        XCTAssertFalse(groupSelected.isEmpty)
+        XCTAssertTrue(groupSelected.matches(rowID: LAAChatsRowID.group(LAAGroup.allStaffID)))
+        XCTAssertFalse(groupSelected.matches(rowID: LAAChatsRowID.group(LAAGroup.routinesID)))
+        XCTAssertFalse(groupSelected.matches(rowID: LAAChatsRowID.person("laa-monet")))
+        let stale = LAAChatsListSelection(profile: "laa-monet", roomID: nil, groupID: "team")
+        XCTAssertFalse(stale.matches(rowID: LAAChatsRowID.person("laa-monet")))
+        XCTAssertFalse(LAAChatsListSelection(profile: "laa-monet", roomID: nil).matches(rowID: LAAChatsRowID.group("team")))
+    }
+
+    func testGroupSearchMatchesNameAndMembers() {
+        let group = LAAGroup(id: "team", kind: .custom, name: "Planning", members: ["laa-monet", "laa-cto"],
+                             main: "laa-cto", context: "", sessionID: "s1")
+        let row = LAAChatsGroupRow(group: group)
+        XCTAssertTrue(LAAChatsSearch.group(row, matches: "plan"))
+        XCTAssertTrue(LAAChatsSearch.group(row, matches: "ada"))
+        XCTAssertFalse(LAAChatsSearch.group(row, matches: "morgan"))
+        let allStaff = LAAChatsGroupRow(group: LAAGroup(id: LAAGroup.allStaffID, kind: .allStaff, name: "", members: ["laa-monet"],
+                                                        main: "laa-monet", context: "", sessionID: "s2"))
+        XCTAssertEqual(allStaff.name, LAACopy.Groups.allStaff)
+        XCTAssertTrue(LAAChatsSearch.group(allStaff, matches: "all staff"))
+    }
+
     func testMacKeyboardNavigationStepsFromSelectedRowWhenUnfocused() {
         let rows = [
             LAAChatsRowID.person("laa-monet"),

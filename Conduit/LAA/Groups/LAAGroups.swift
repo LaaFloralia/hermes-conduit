@@ -1,0 +1,358 @@
+#if LAA_BUILD
+import Foundation
+
+/// LAA Chat groups (owner, 2026-11-29): All Staff, 定期実行 and the owner's
+/// own groups. Each is one of Monet's conversations that Hermes keeps in its
+/// group registry (`tui_gateway/laa_groups.py`, `laa.groups.*`): Monet chairs,
+/// the owner names whom a message is for, and members answer under their own
+/// names. All Staff is Monet's main conversation; 定期実行 receives every
+/// routine report. Nothing here is a hosted room.
+struct LAAGroup: Identifiable, Equatable, Hashable, Codable {
+    enum Kind: String, Codable, Hashable { case allStaff = "all_staff", routines, custom }
+
+    let id: String
+    let kind: Kind
+    var name: String
+    /// Member profiles in roster order (`laa-monet`, `laa-cto`…).
+    var members: [String]
+    /// The main staff: the default addressee and the figure in the header.
+    var main: String
+    /// What every member reads before answering here.
+    var context: String
+    /// The group's conversation (Monet's), as Hermes stores it.
+    var sessionID: String
+
+    static let allStaffID = "all-staff"
+    static let routinesID = "routines"
+    static let monet = "laa-monet"
+    static let nameLimit = 40
+    static let contextLimit = 2000
+    /// Who can be in a group: Monet and the six roster staff. The uncensored
+    /// Monet never is, and no group's data reaches it.
+    static let eligible: [LAAStaff] = [.monet, .argus, .cfo, .cio, .cos, .cso, .cto]
+
+    static func profile(_ staff: LAAStaff) -> String { "laa-\(staff.rawValue)" }
+
+    /// All Staff and 定期実行 always exist; only the owner's own groups go.
+    var deletable: Bool { kind == .custom }
+    var mainStaff: LAAStaff { LAAStaff(profile: main) ?? .monet }
+    var memberStaff: [LAAStaff] {
+        Self.eligible.filter { members.contains(Self.profile($0)) }
+    }
+    /// Members the owner can call: those with a voice line, never the
+    /// uncensored Monet (who is never a member).
+    var callable: [LAAStaff] { memberStaff.filter(\.supportsCalls) }
+
+    /// The main staff when it is a member, else Monet, else the first member.
+    var defaultAddressee: String {
+        if members.contains(main) { return main }
+        if members.contains(Self.monet) { return Self.monet }
+        return members.first ?? Self.monet
+    }
+}
+
+/// A group being made or edited, kept valid as the owner changes it: the
+/// members stay in roster order, the last member stays, and the main staff
+/// is always a member.
+struct LAAGroupDraft: Equatable {
+    var name: String
+    private(set) var members: [String]
+    private(set) var main: String
+    var context: String
+
+    init(_ group: LAAGroup? = nil) {
+        name = group?.name ?? ""
+        members = group?.members ?? [LAAGroup.monet]
+        main = group?.defaultAddressee ?? LAAGroup.monet
+        context = group?.context ?? ""
+    }
+
+    var trimmedName: String { name.trimmingCharacters(in: .whitespacesAndNewlines) }
+
+    func contains(_ staff: LAAStaff) -> Bool { members.contains(LAAGroup.profile(staff)) }
+
+    /// Adds or removes a member; the last member stays, and a removed main
+    /// staff hands over to Monet (else the first member).
+    mutating func toggle(_ staff: LAAStaff) {
+        let profile = LAAGroup.profile(staff)
+        guard LAAGroup.eligible.contains(staff) else { return }
+        if members.contains(profile) {
+            guard members.count > 1 else { return }
+            members.removeAll { $0 == profile }
+            if main == profile { main = members.contains(LAAGroup.monet) ? LAAGroup.monet : members[0] }
+        } else {
+            members = LAAGroup.eligible.map(LAAGroup.profile).filter { members.contains($0) || $0 == profile }
+        }
+    }
+
+    mutating func setMain(_ staff: LAAStaff) {
+        let profile = LAAGroup.profile(staff)
+        if members.contains(profile) { main = profile }
+    }
+
+    var isValid: Bool {
+        !trimmedName.isEmpty && trimmedName.count <= LAAGroup.nameLimit && !members.isEmpty
+            && members.contains(main) && context.count <= LAAGroup.contextLimit
+    }
+
+    func changes(_ group: LAAGroup) -> Bool {
+        trimmedName != group.name || members != group.members || main != group.main
+            || context.trimmingCharacters(in: .whitespacesAndNewlines) != group.context
+    }
+}
+
+struct LAAGroupsListing: Equatable, Codable {
+    var groups: [LAAGroup]
+    /// Each profile's 1:1 conversation Hermes keeps apart from its groups
+    /// (Monet's `Monet｜個別`).
+    var direct: [String: String] = [:]
+
+    func group(id: String) -> LAAGroup? { groups.first { $0.id == id } }
+    var allStaff: LAAGroup? { group(id: LAAGroup.allStaffID) }
+}
+
+enum LAAGroupsDecoder {
+    static func listing(_ value: AnyCodable) -> LAAGroupsListing? {
+        guard let object = value.objectValue, let rows = object["groups"]?.arrayValue else { return nil }
+        let groups = rows.compactMap(group)
+        guard !groups.isEmpty else { return nil }
+        var direct: [String: String] = [:]
+        for (profile, session) in object["direct"]?.objectValue ?? [:] {
+            if let session = session.stringValue, !session.isEmpty { direct[profile] = session }
+        }
+        return LAAGroupsListing(groups: groups, direct: direct)
+    }
+
+    static func group(_ value: AnyCodable) -> LAAGroup? {
+        guard let object = value.objectValue,
+              let id = object["id"]?.stringValue, !id.isEmpty,
+              let kind = object["kind"]?.stringValue.flatMap(LAAGroup.Kind.init(rawValue:)),
+              let name = object["name"]?.stringValue,
+              let session = object["session_id"]?.stringValue, !session.isEmpty else { return nil }
+        let eligible = Set(LAAGroup.eligible.map(LAAGroup.profile))
+        let members = (object["members"]?.arrayValue ?? []).compactMap(\.stringValue).filter(eligible.contains)
+        guard !members.isEmpty else { return nil }
+        return LAAGroup(id: id, kind: kind, name: name, members: members,
+                        main: object["main"]?.stringValue ?? LAAGroup.monet,
+                        context: object["context"]?.stringValue ?? "", sessionID: session)
+    }
+}
+
+/// The groups the open dashboard's Hermes keeps, the owner's addressee pick
+/// per group and who is answering in the open one. Kept per dashboard on
+/// the device, so a link or push opens a group before the first read lands.
+@MainActor
+final class LAAGroupsStore: ObservableObject {
+    static let shared = LAAGroupsStore()
+
+    enum Phase: Equatable { case idle, loading, ready, unsupported, failed(String) }
+
+    @Published private(set) var listing: LAAGroupsListing?
+    @Published private(set) var phase: Phase = .idle
+    @Published private(set) var dashboardID: UUID?
+    /// Whom the next message in a group is for, by group id; absent: its main staff.
+    @Published private(set) var picks: [String: String] = [:]
+    /// Who is answering in a group conversation right now (laa.group.speaker),
+    /// nil while Monet's own turn runs there.
+    @Published private(set) var liveSpeaker: String?
+
+    private var pendingSpeaker: String?
+    private var bySession: [String: String] = [:]
+    private let defaults: UserDefaults
+    private static let cacheKey = "laa.groups.listing.v1"
+
+    init(defaults: UserDefaults = .standard) { self.defaults = defaults }
+
+    // MARK: Listing
+
+    func group(id: String) -> LAAGroup? { listing?.group(id: id) }
+
+    /// The group whose conversation is any of `ids` (a conversation's runtime,
+    /// stored and lineage ids), else nil. A dictionary read per id.
+    func group(forSessionIDs ids: Set<String>) -> LAAGroup? {
+        for id in ids { if let groupID = bySession[id], let group = group(id: groupID) { return group } }
+        return nil
+    }
+
+    func directSession(_ profile: String = LAAGroup.monet) -> String? { listing?.direct[profile] }
+
+    func adopt(_ listing: LAAGroupsListing, dashboardID: UUID) {
+        self.dashboardID = dashboardID
+        if self.listing != listing { self.listing = listing }
+        bySession = Dictionary(listing.groups.map { ($0.sessionID, $0.id) }, uniquingKeysWith: { first, _ in first })
+        phase = .ready
+        picks = picks.filter { listing.group(id: $0.key)?.members.contains($0.value) == true }
+        var cache = (defaults.dictionary(forKey: Self.cacheKey) as? [String: Data]) ?? [:]
+        cache[dashboardID.uuidString] = try? JSONEncoder().encode(listing)
+        defaults.set(cache, forKey: Self.cacheKey)
+    }
+
+    /// The last listing this device read from `dashboardID`, until a read lands.
+    func restore(dashboardID: UUID) {
+        guard self.dashboardID != dashboardID || listing == nil else { return }
+        self.dashboardID = dashboardID
+        let cache = (defaults.dictionary(forKey: Self.cacheKey) as? [String: Data]) ?? [:]
+        let kept = cache[dashboardID.uuidString].flatMap { try? JSONDecoder().decode(LAAGroupsListing.self, from: $0) }
+        listing = kept
+        bySession = Dictionary((kept?.groups ?? []).map { ($0.sessionID, $0.id) }, uniquingKeysWith: { first, _ in first })
+        phase = .idle
+    }
+
+    /// Reads the list (Hermes makes All Staff, 定期実行 and Monet's 1:1 on
+    /// first use). A gateway without groups leaves the kept list alone.
+    func load(_ client: HermesClient, dashboardID: UUID) async {
+        restore(dashboardID: dashboardID)
+        guard client.laaHasGroups else {
+            phase = .unsupported
+            return
+        }
+        if phase != .ready { phase = .loading }
+        do {
+            let wire = try await client.laaGroupsRPC("laa.groups.list")
+            guard let listing = LAAGroupsDecoder.listing(wire) else { throw LAAGroupsFailure.unreadable }
+            guard self.dashboardID == dashboardID else { return }
+            adopt(listing, dashboardID: dashboardID)
+        } catch {
+            guard self.dashboardID == dashboardID else { return }
+            if listing == nil { phase = .failed(LAAGroupsFailure.message(error)) }
+        }
+    }
+
+    /// Creates (no id) or edits a group; returns the saved group.
+    @discardableResult
+    func save(_ client: HermesClient, dashboardID: UUID, id: String?, name: String, members: [String],
+              main: String, context: String) async throws -> LAAGroup {
+        guard client.laaHasGroups else { throw LAAGroupsFailure.unsupported }
+        var params: [String: Any] = ["name": name, "members": members, "main": main, "context": context]
+        if let id { params["id"] = id }
+        let wire = try await client.laaGroupsRPC("laa.groups.save", params: params)
+        if let listing = LAAGroupsDecoder.listing(wire) { adopt(listing, dashboardID: dashboardID) }
+        guard let saved = wire.objectValue?["group"].flatMap(LAAGroupsDecoder.group) else {
+            throw LAAGroupsFailure.unreadable
+        }
+        return saved
+    }
+
+    @discardableResult
+    func save(_ client: HermesClient, dashboardID: UUID, id: String?, draft: LAAGroupDraft) async throws -> LAAGroup {
+        try await save(client, dashboardID: dashboardID, id: id, name: draft.trimmedName, members: draft.members,
+                       main: draft.main, context: draft.context.trimmingCharacters(in: .whitespacesAndNewlines))
+    }
+
+    func delete(_ client: HermesClient, dashboardID: UUID, id: String) async throws {
+        guard client.laaHasGroups else { throw LAAGroupsFailure.unsupported }
+        let wire = try await client.laaGroupsRPC("laa.groups.delete", params: ["id": id])
+        if let listing = LAAGroupsDecoder.listing(wire) { adopt(listing, dashboardID: dashboardID) }
+        picks[id] = nil
+    }
+
+    // MARK: Addressee
+
+    /// Whom the next message in `group` is for: the owner's pick, else the main staff.
+    func addressee(in group: LAAGroup) -> String {
+        if let pick = picks[group.id], group.members.contains(pick) { return pick }
+        return group.defaultAddressee
+    }
+
+    func pick(_ profile: String, in group: LAAGroup) {
+        guard group.members.contains(profile) else { return }
+        picks[group.id] = profile == group.defaultAddressee ? nil : profile
+    }
+
+    /// Back to the main staff: on opening the group and after each send.
+    func resetAddressee(_ group: LAAGroup) {
+        if picks[group.id] != nil { picks[group.id] = nil }
+    }
+
+    // MARK: Who is answering
+
+    func noteSpeaker(_ speaker: String) {
+        pendingSpeaker = LAAGroup.eligible.contains { LAAGroup.profile($0) == speaker } ? speaker : nil
+    }
+
+    /// A turn started in the open conversation: the member named just before
+    /// it, else nobody (Monet's own turn).
+    func turnStarted() {
+        let speaker = pendingSpeaker
+        pendingSpeaker = nil
+        if liveSpeaker != speaker { liveSpeaker = speaker }
+    }
+
+    /// The turn settled: who said it, for its row.
+    func turnSettled() -> String? {
+        let speaker = liveSpeaker
+        if liveSpeaker != nil { liveSpeaker = nil }
+        return speaker
+    }
+
+    func turnAbandoned() {
+        pendingSpeaker = nil
+        if liveSpeaker != nil { liveSpeaker = nil }
+    }
+}
+
+enum LAAGroupsFailure: Error {
+    case unsupported, unreadable
+
+    static func message(_ error: Error) -> String {
+        if let failure = error as? LAAGroupsFailure, failure == .unsupported { return LAACopy.chatsGroupUnsupported }
+        if let rpc = error as? RpcError, rpc.code == 4002, !rpc.message.isEmpty { return LAACopy.Groups.invalid }
+        return LAACopy.Groups.unavailable
+    }
+}
+
+extension AppState {
+    /// The group whose conversation is open, else nil (a 1:1 chat). Looked
+    /// up by the open conversation's ids, never by scanning messages.
+    var laaActiveGroup: LAAGroup? {
+        guard Self.profilesMatch(conversationIdentityProfile, LAAGroup.monet) else { return nil }
+        var ids = activeChatScrollSessionIdentity.equivalentSessionIDs
+        if let activeSessionId { ids.insert(activeSessionId) }
+        return LAAGroupsStore.shared.group(forSessionIDs: ids)
+    }
+
+    /// Opens a group's conversation: Monet's chat at the group's session, on
+    /// the employee chat's fast route (its kept copy shows while it opens).
+    func laaOpenGroup(_ group: LAAGroup) {
+        LAAGroupsStore.shared.resetAddressee(group)
+        laaOpenMonetConversation(group.sessionID)
+    }
+
+    /// Monet's own 1:1 conversation (`Monet｜個別`), else Monet's chat as before.
+    func laaOpenMonetDirect() {
+        laaOpenMonetConversation(LAAGroupsStore.shared.directSession())
+    }
+
+    /// A group by id (`laa://chat/<id>`); `laa-monet` and `all-staff` are All Staff.
+    func laaOpenGroup(id: String) {
+        let key = id == LAAGroup.monet ? LAAGroup.allStaffID : id
+        let store = LAAGroupsStore.shared
+        if let group = store.group(id: key) {
+            laaOpenGroup(group)
+            return
+        }
+        // Not read yet on this device: read the list, then open it; Monet's
+        // chat meanwhile (All Staff once the list is known).
+        laaOpenMonetConversation(nil)
+        guard let client, let dashboardID = activeDashboardID else { return }
+        Task { @MainActor [weak self] in
+            await store.load(client, dashboardID: dashboardID)
+            guard let self, self.activeDashboardID == dashboardID, let group = store.group(id: key) else { return }
+            self.laaOpenGroup(group)
+        }
+    }
+
+    private func laaOpenMonetConversation(_ sessionID: String?) {
+        let dashboardID = activeDashboardID
+            ?? savedDashboardRegistry.dashboards.first?.id
+            ?? LAAEmployeeWidgetLinks.unresolvedDashboard
+        let workspace = WidgetWorkspaceID(dashboardID: dashboardID, profile: LAAGroup.monet)
+        let reference = sessionID.map {
+            WidgetConversationReference(kind: .dashboard, scopeProfile: LAAGroup.monet, botName: nil, botLabel: nil,
+                                        sessionID: $0, isUnverified: false)
+        }
+        guard let link = WidgetLaunchLink(action: .employeeChat, workspace: workspace, reference: reference) else { return }
+        _ = routeWidgetLaunchURL(link.url)
+    }
+}
+#endif

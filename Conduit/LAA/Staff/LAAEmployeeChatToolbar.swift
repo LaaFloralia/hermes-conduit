@@ -6,6 +6,8 @@ struct LAAEmployeeChatToolbar: ToolbarContent {
     @EnvironmentObject private var appState: AppState
     @EnvironmentObject private var bridge: LAABridgeSession
     @EnvironmentObject private var calls: LAAEmployeeCallCoordinator
+    /// A group's list landing or changing redraws the bar.
+    @ObservedObject private var groups = LAAGroupsStore.shared
 
     private var profile: String { appState.conversationIdentityProfile }
     private var name: String {
@@ -30,8 +32,17 @@ struct LAAEmployeeChatToolbar: ToolbarContent {
     }
 
     // Keep the call action in the native trailing slot beside Back.
+    // A group's call button picks whom to call (LAAGroupCallMenu); it is
+    // always there, dimmed with the reason when no call can start.
     @ToolbarContentBuilder var body: some ToolbarContent {
-        if reason == nil, LAAStaff(profile: profile)?.supportsCalls != false {
+        if let group = appState.laaActiveGroup {
+            if #available(iOS 26.0, *) {
+                ToolbarItem(placement: .topBarTrailing) { LAAGroupCallMenu(group: group, reason: reason) }
+                    .sharedBackgroundVisibility(.hidden)
+            } else {
+                ToolbarItem(placement: .topBarTrailing) { LAAGroupCallMenu(group: group, reason: reason) }
+            }
+        } else if reason == nil, LAAStaff(profile: profile)?.supportsCalls != false {
             if #available(iOS 26.0, *) {
                 ToolbarItem(placement: .topBarTrailing) { callButton }.sharedBackgroundVisibility(.hidden)
             } else {
@@ -51,15 +62,15 @@ struct LAAEmployeeChatToolbar: ToolbarContent {
 struct LAAEmployeeConversationHeader: View {
     var screenWidth: CGFloat
     var menu: AnyView? = nil
-    var threadState: LAAChatThreadState? = nil
     @EnvironmentObject private var appState: AppState
     @EnvironmentObject private var calls: LAAEmployeeCallCoordinator
+    /// The open conversation may be a group: its heading follows the group.
+    @ObservedObject private var groups = LAAGroupsStore.shared
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     private var profile: String { appState.conversationIdentityProfile }
     private var name: String {
         LAAStaff(profile: profile)?.name ?? (profile == "default" ? LAACopy.agent : appState.conversationAgentIdentity.name)
     }
-    private var isEmployee: Bool { LAAStaff(profile: profile) != nil }
     private var sameCall: Bool {
         calls.snapshot?.context.profile == profile && calls.snapshot?.context.conversationID == appState.activeSessionId
     }
@@ -94,33 +105,23 @@ struct LAAEmployeeConversationHeader: View {
     /// A Retry starts the clock over.
     private var connectingScope: String { "\(profile)|\(appState.activeSessionId ?? "")|\(retries)" }
 
-    @ViewBuilder
-    private var inlineThreadSwitch: some View {
-        if isEmployee, let threadState {
-            LAAChatThreadSwitch(
-                thread: Binding(get: { threadState.thread }, set: { threadState.thread = $0 }),
-                unread: threadState.unreadCount,
-                compact: true
-            )
+    /// A group's heading (LAAGroupHeader) in a group conversation, else the
+    /// employee's.
+    @ViewBuilder private var header: some View {
+        if let group = appState.laaActiveGroup {
+            LAAGroupHeader(group: group, avatarURL: appState.profileAvatarURL(for: group.main),
+                           status: status, activity: appState.isBusy ? .lively : .resting,
+                           isObscured: calls.isShowingCall, compact: dynamicTypeSize.isAccessibilitySize,
+                           information: menu)
+                .laaPhotoGlassScope()
+        } else {
+            LAAEmployeeHeader(profile: profile, name: name, avatarURL: appState.profileAvatarURL(for: profile),
+                              status: status, activity: appState.isBusy ? .lively : .resting,
+                              isObscured: calls.isShowingCall,
+                              voiceSetting: appState.laaEmployeeVoiceBinding(profile: profile), voiceSettingEnabled: appState.isConnected,
+                              compact: dynamicTypeSize.isAccessibilitySize, information: menu)
+                .laaPhotoGlassScope()
         }
-    }
-
-    private var headerWidth: CGFloat? {
-        guard isEmployee, threadState != nil else {
-            return LAAConversationHeaderLayout.nameWidth(screenWidth: screenWidth)
-        }
-        guard screenWidth > 0 else { return nil }
-        return max(96, screenWidth - 2 * LAASpacing.horizontal)
-    }
-
-    private var header: some View {
-        LAAEmployeeHeader(profile: profile, name: name, avatarURL: appState.profileAvatarURL(for: profile),
-                          status: status, activity: appState.isBusy ? .lively : .resting,
-                          isObscured: calls.isShowingCall,
-                          voiceSetting: appState.laaEmployeeVoiceBinding(profile: profile), voiceSettingEnabled: appState.isConnected,
-                          compact: dynamicTypeSize.isAccessibilitySize, information: menu,
-                          threadSwitch: isEmployee && threadState != nil ? AnyView(inlineThreadSwitch) : nil)
-            .laaPhotoGlassScope()
     }
 
     var body: some View {
@@ -136,7 +137,7 @@ struct LAAEmployeeConversationHeader: View {
                 .accessibilityIdentifier("laa.employee.header.retry")
             }
         }
-            .frame(maxWidth: headerWidth)
+            .frame(maxWidth: LAAConversationHeaderLayout.nameWidth(screenWidth: screenWidth))
             .frame(maxWidth: .infinity)
             // The mascot's top is the navigation controls' top; only what
             // hangs below that row insets the transcript.
@@ -414,7 +415,6 @@ struct LAAEmployeeHeader: View {
     var voiceSettingEnabled = true
     var compact = false
     var information: AnyView? = nil
-    var threadSwitch: AnyView? = nil
     @Environment(\.laaClearGlassControls) private var clearGlass
     @State private var showDetails = false
     /// The mascot sits on the bar's own row, a little taller than the
@@ -432,22 +432,7 @@ struct LAAEmployeeHeader: View {
             .buttonStyle(.plain)
             .accessibilityHidden(true)
 
-            Group {
-                if let threadSwitch {
-                    ViewThatFits(in: .horizontal) {
-                        HStack(alignment: .center, spacing: LAASpace.s8) {
-                            namePillButton
-                            threadSwitch
-                        }
-                        VStack(spacing: LAASpace.s4) {
-                            namePillButton
-                            threadSwitch
-                        }
-                    }
-                } else {
-                    namePillButton
-                }
-            }
+            namePillButton
         }
         .fixedSize(horizontal: false, vertical: true)
             // The mascot opens the employee's introduction, as it did before
@@ -487,7 +472,8 @@ struct LAAEmployeeHeader: View {
 
 }
 
-private struct LAAEmployeeHeaderGlass: ViewModifier {
+/// The heading pill's glass, shared with a group's heading (LAAGroupHeader).
+struct LAAEmployeeHeaderGlass: ViewModifier {
     let clear: Bool
 
     @ViewBuilder func body(content: Content) -> some View {

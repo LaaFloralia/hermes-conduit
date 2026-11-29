@@ -35,9 +35,12 @@ struct WidgetLaunchLink: Equatable {
         case .usage:
             guard workspace == nil, canonicalReference == nil else { return nil }
         case .employeeChat:
+            // A reference names one of the employee's own chats (a group's,
+            // or Monet's 1:1); without one the app picks the chat to open.
             guard let workspace,
-                  LAAWidgetEmployee.forProfile(workspace.profile) != nil,
-                  canonicalReference == nil else { return nil }
+                  LAAWidgetEmployee.forProfile(workspace.profile) != nil else { return nil }
+            if let canonicalReference,
+               canonicalReference.kind != .dashboard || canonicalReference.scopeProfile != workspace.profile { return nil }
         #endif
         }
         guard let encodedURL = Self.makeURL(action: action, workspace: workspace, reference: canonicalReference) else { return nil }

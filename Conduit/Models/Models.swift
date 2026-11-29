@@ -701,6 +701,12 @@ struct ChatMessage: Identifiable, Equatable {
     /// How long a thinking step took, in seconds, when Conduit watched it
     /// stream (tool calls keep theirs on `tool`). Nil when unknown.
     var stepDuration: TimeInterval? = nil
+#if LAA_BUILD
+    /// Who said this in an LAA group (`display_metadata.speaker`, or the
+    /// live `laa.group.speaker`): a staff profile such as `laa-cfo`. Nil
+    /// for the conversation's own agent.
+    var laaSpeaker: String? = nil
+#endif
 
     // Non-codable because it contains closures in some uses; serialization
     // is handled by the gateway, not by us. We construct these from RPC results.

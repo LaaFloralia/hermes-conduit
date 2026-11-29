@@ -604,9 +604,11 @@ struct LAAComposerControlsRow: Layout {
 
 /// The chat composer's model and effort: the shared two capsules
 /// (LAAModelEffortPickers), each opening its own menu. What they show is
-/// what Hermes reports for the chat's agent; a choice is sent to Hermes for
-/// this chat only, and the capsules change when Hermes reports it, never
-/// before. They listen to the few values they need rather than the whole
+/// what Hermes reports for the chat's agent; a choice is sent to Hermes as
+/// this staff member's model and effort, which every group the member is in
+/// follows too (a group's composer shows its addressee instead,
+/// LAAComposerRuntimeSlot). The capsules change when Hermes reports it,
+/// never before. They listen to the few values they need rather than the whole
 /// AppState, so a streaming reply does not redraw the composer row.
 struct LAAChatModelPickers: View {
     let appState: AppState
@@ -678,7 +680,8 @@ struct LAAChatModelPickers: View {
                 model: display.model, provider: display.provider, effort: display.effort, current: display.current,
                 changingModel: switching, changingEffort: writingEffort, effortFixed: effortChoices.count == 1,
                 identifier: "composer.runtime",
-                modelHint: modelLock ?? "この会話のモデルを変更", effortHint: effortLock ?? "この会話の推論の強さを変更",
+                modelHint: modelLock ?? "この社員のモデルを変更（全グループに反映）",
+                effortHint: effortLock ?? "この社員の推論の強さを変更（全グループに反映）",
                 placeholder: display.placeholder
             ) {
                 modelMenu

@@ -17,13 +17,16 @@ struct LAAMacChatsSection: View {
         appState.activeRoomSurface != nil || appState.activeSessionId != nil
     }
 
-    /// The highlighted row: a room by its id, a person by the profile whose
-    /// conversation is open.
+    /// The highlighted row: a group by the conversation open (it is one of
+    /// Monet's), a room by its id, a person by the profile whose 1:1 is open.
     private var selection: LAAChatsListSelection {
-        LAAChatsListSelection(
-            profile: appState.laaOpeningEmployeeChat ?? (conversationShown && appState.activeRoomSurface == nil
+        let openChat = conversationShown && appState.activeRoomSurface == nil
+        let group = openChat && appState.laaOpeningEmployeeChat == nil ? appState.laaActiveGroup : nil
+        return LAAChatsListSelection(
+            profile: appState.laaOpeningEmployeeChat ?? (openChat && group == nil
                 ? appState.conversationIdentityProfile : nil),
-            roomID: conversationShown ? appState.activeRoomSurface?.room.roomID : nil
+            roomID: conversationShown ? appState.activeRoomSurface?.room.roomID : nil,
+            groupID: group?.id
         )
     }
 

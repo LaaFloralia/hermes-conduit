@@ -263,18 +263,9 @@ final class LAABackgroundFixture: ObservableObject {
             }
         }
         if chatFixture == "routines" {
-            // D-47: a conversation with five routine reports among its rows;
-            // the two oldest already opened, so Routines shows 3 unread.
+            // A conversation with five routine reports among its rows,
+            // drawn as report cards in the transcript.
             app.messages = Self.routineFixtureMessages(now: now)
-            let scope = employee + "/" + conversationID
-            for message in app.messages.prefix(4) {
-                if let report = LAARoutineReport(message) { LAARoutineReportStore.shared.markRead(report, in: scope) }
-            }
-            // `-LAA_FIXTURE_ROUTINE_PUSH <name>`: as if that routine's push
-            // was tapped, so the chat lands on its report (no notifier).
-            if let name = args.firstIndex(of: "-LAA_FIXTURE_ROUTINE_PUSH").flatMap({ args.indices.contains($0 + 1) ? args[$0 + 1] : nil }) {
-                LAARoutineReportStore.shared.noteTappedNotification(title: "Cron job \"\(name)\"")
-            }
         }
         if args.contains("-LAA_FIXTURE_PREVIEW_FAILED"), let dashboardID = app.activeDashboardID {
             let link = WidgetLaunchLink(action: .employeeChat, workspace: .init(dashboardID: dashboardID, profile: employee), reference: nil)!

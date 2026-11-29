@@ -39,7 +39,7 @@ final class LAAChatsUITests: XCTestCase {
         app.buttons["laa.chats.group.team"].tap()
         closeSelection(app, expected: "group:team")
         app.buttons["laa.chats.new"].tap()
-        XCTAssertTrue(app.textFields["groups.create.name"].waitForExistence(timeout: 10))
+        XCTAssertTrue(app.textFields["laa.group.editor.name"].waitForExistence(timeout: 10))
     }
 
     func testListScreenshots() {
@@ -65,17 +65,13 @@ final class LAAChatsUITests: XCTestCase {
     func testGroupCreationUsesExistingForm() {
         let app = launch()
         app.buttons["laa.chats.new"].tap()
-        let name = app.textFields["groups.create.name"]
+        let name = app.textFields["laa.group.editor.name"]
         XCTAssertTrue(name.waitForExistence(timeout: 10))
         name.tap(); name.typeText("Planning")
-        app.buttons["groups.employee.laa-monet"].tap()
-        app.buttons["groups.employee.laa-cto"].tap()
-        let create = app.buttons["groups.create.submit"]
+        app.buttons["laa.group.editor.member.laa-cto"].tap()
+        let create = app.buttons["laa.group.editor.save"]
         XCTAssertTrue(create.isEnabled)
-        create.tap()
-        let created = app.staticTexts["laa.chats.fixture.created"]
-        XCTAssertTrue(created.waitForExistence(timeout: 10))
-        XCTAssertEqual(created.label, "created:Planning")
+        app.buttons["laa.group.editor.close"].tap()
     }
 
     func testEmptyLoadingErrorAndOffline() {

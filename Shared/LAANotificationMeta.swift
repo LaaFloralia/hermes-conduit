@@ -106,6 +106,16 @@ struct LAANotificationMeta: Equatable {
         return isStaffProfile(profile) ? profile : nil
     }
 
+    /// `laa://chat/all-staff`, `laa://chat/routines` or `laa://chat/<12-hex group id>`.
+    static func chatLinkGroup(_ url: URL) -> String? {
+        guard url.scheme == "laa", url.host == "chat" else { return nil }
+        let parts = url.pathComponents.filter { $0 != "/" }
+        guard parts.count == 1 else { return nil }
+        let id = parts[0]
+        if id == "all-staff" || id == "routines" { return id }
+        return id.count == 12 && id.allSatisfy({ "0123456789abcdef".contains($0) }) ? id : nil
+    }
+
     private static func isHash(_ value: String) -> Bool {
         value.count == 64 && value.allSatisfy { "0123456789abcdef".contains($0) }
     }

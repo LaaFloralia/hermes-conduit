@@ -1,13 +1,15 @@
-"""Scheduled reports go to the responsible staff member's own Chat, whoever ran them.
+"""Scheduled reports go to the LAA app's 定期実行 group, as the responsible staff member's message.
 
 The job's `deliver: bot-chat:<profile>` names the staff member who reports; the run itself may
-be code or any model. The report is written into that profile's Bot Chat as a note (no AI turn,
-the Conduit "just show it" form the app renders as a report card) and one push opens that chat.
+be code or any model. The report is written into 定期実行 (one of Monet's conversations, named by
+~/.hermes/laa-groups.json through tui_gateway.laa_groups) as a note under that member's name (no AI
+turn, the Conduit "just show it" form the app renders as a report card), and one push opens 定期実行.
+A silent or NO_REPORT run writes nothing.
 
 Repeated failures (hq/tools/RUNTIME.md "定期処理"): the first failure is shown; the second
 identical one opens a fix (Linear, through laa-agent) and says so once; later identical failures
 are silent until a run succeeds, which says it recovered. Every outcome is recorded for Monet's
-daily digest, so Monet's own chat never receives other staff's routine cards.
+daily digest; All Staff and the staff members' own chats never receive routine cards.
 """
 from __future__ import annotations
 
@@ -29,6 +31,7 @@ FIX_ROLE = {'laa-monet': 'COS', 'laa-cos': 'COS', 'laa-cto': 'CTO', 'laa-cfo': '
 FAILURE_MARKS = ('[CRON_FAILURE]', '障害:', '障害：')
 CODE = re.compile(r'\b([A-Za-z][A-Za-z0-9]*(?:_[A-Za-z0-9]+)+)\b')  # snake_case or UPPER_SNAKE reason codes
 LAA_AGENT = Path.home() / '.local/bin/laa-agent'
+MONET, ROUTINES = 'laa-monet', 'routines'
 
 
 def handles(profile):
@@ -125,21 +128,29 @@ def compose(job, content, profile, db, *, for_failure, now, fix):
 NOTE_WAIT_S, NOTE_RETRY_S = 60.0, 5.0
 
 
-def write_bot_chat_note(home, text, key, for_failure=False, *, sleep=time.sleep, clock=time.monotonic):
-    """Append once to the staff Bot Chat; use the same lease fence as other notes."""
-    from . import cron_note_compat
+def routines_chat():
+    """定期実行's conversation, made on first use. Fails closed: a report never lands in another chat."""
+    from tui_gateway import laa_groups
+    return laa_groups.routines_conversation()
+
+
+def write_group_note(home, text, key, speaker, for_failure=False, *, chat_of=routines_chat, notes=None,
+                     sleep=time.sleep, clock=time.monotonic):
+    """Append once to 定期実行 (Monet's `home`) as `speaker`'s report; the same lease fence as other notes."""
+    if notes is None:
+        from . import cron_note_compat as notes
 
     home = Path(home)
-    metadata = {'completion_note': [key], 'conduit_cron_report': True}
+    metadata = {'completion_note': [key], 'conduit_cron_report': True, 'speaker': speaker, 'laa_group': ROUTINES}
     if for_failure:
         metadata['notification_category'] = 'diagnostic'
     deadline = clock() + NOTE_WAIT_S
     while True:
         try:
-            chat = cron_note_compat.bot_chat_tip(home)
+            chat = chat_of()
             if not chat:
-                raise LookupError('no Bot Chat yet')
-            return cron_note_compat.write_staff_note(home, chat, key, text, metadata)
+                raise LookupError('no 定期実行 conversation')
+            return notes.write_staff_note(home, chat, key, text, metadata)
         except (LookupError, ValueError):
             raise
         except Exception:  # noqa: BLE001 - a running turn or a busy database; retried until the wait is up
@@ -150,7 +161,7 @@ def write_bot_chat_note(home, text, key, for_failure=False, *, sleep=time.sleep,
 
 def store_report(job, content, profile, *, write_note, send, receipt_path, muted=False,
                  for_failure=False, fix=open_fix, now=time.time):
-    """Show one run's report in the staff member's chat once; retries never duplicate it."""
+    """Show one run's report in 定期実行 once, as the staff member's; retries never duplicate it."""
     if not handles(profile):
         raise ValueError('unsupported routine owner')
     execution = job.get('execution_id')
@@ -181,7 +192,7 @@ def store_report(job, content, profile, *, write_note, send, receipt_path, muted
         previous = db.execute('SELECT sent_at FROM notifications WHERE event_id=?', (event_id,)).fetchone()
         if previous is None:
             if not muted:
-                send({'event_id': event_id, 'profile': profile, 'session_id': chat,
+                send({'event_id': event_id, 'profile': MONET, 'speaker': profile, 'session_id': chat,
                       'title': f"{STAFF[profile]} · {' '.join(str(job.get('name') or job['id']).split())}",
                       'body': text[:500]})
             db.execute('INSERT INTO notifications VALUES (?,?)', (event_id, None if muted else now()))
@@ -247,7 +258,7 @@ def record_work_run(home, job, *, runs=WORK_RUNS, now=time.time):
 
 
 def show(job, content, profile, *, for_failure=False):
-    """Plugin entry: fail visibly rather than fall back into another chat."""
+    """Plugin entry: fail visibly rather than fall back into another chat (定期実行 only)."""
     try:
         if not __package__:  # Standalone Work CLI; use the installed overlay.
             from conduit_push import routine_delivery
@@ -270,19 +281,21 @@ def show(job, content, profile, *, for_failure=False):
         content = redact(str(content), 'routine report')
         view = {**job, 'name': redact(str(job.get('name') or job['id']), 'job name')}
         running = Path(get_hermes_home())
-        home = cron_bot_chat._target_home(profile)
+        home = cron_bot_chat._target_home(MONET)  # 定期実行 is one of Monet's conversations
         root = home.parent.parent if home.parent.name == 'profiles' else home
 
         def write_note(text, key):
-            return write_bot_chat_note(home, cron_bot_chat.note_text(job, text), key, for_failure)
+            # The staff member's name leads the card's title, so Monet reading 定期実行 knows who reported.
+            titled = {**view, 'name': f"{STAFF[profile]} · {view['name']}"}
+            return write_group_note(home, cron_bot_chat.note_text(titled, text), key, profile, for_failure)
 
         def send(event):
-            # The staff member's own pairing, so the tap opens that member's chat.
+            # Monet's pairing, so the tap opens 定期実行 (the app opens a group by its conversation id).
             token = set_hermes_home_override(str(home))
             try:
                 client.send_now(push_event('response.ready', identifier=event['event_id'],
-                    session_id=event['session_id'], profile=profile, profile_name=STAFF[profile],
-                    title=event['title'], title_label='response.ready', session_title=STAFF[profile],
+                    session_id=event['session_id'], profile=MONET, profile_name=STAFF[profile],
+                    title=event['title'], title_label='response.ready', session_title='定期実行',
                     body=plain_text(event['body'])))
             finally:
                 reset_hermes_home_override(token)
