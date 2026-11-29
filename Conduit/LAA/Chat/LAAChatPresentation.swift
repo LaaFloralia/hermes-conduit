@@ -422,13 +422,13 @@ struct LAAReplyReferenceCard: View {
     var onAccent = false
     var body: some View {
         HStack(spacing: 8) {
-            Rectangle().fill(onAccent ? Color.white.opacity(0.7) : LAAColor.link).frame(width: 3)
+            Rectangle().fill(onAccent ? LAAColor.ownBubbleText.opacity(0.7) : LAAColor.link).frame(width: 3)
             VStack(alignment: .leading, spacing: 3) {
                 Text(verbatim: author.map(LAAChatPerson.name) ?? "Reply").laaTextStyle(.secondary).fontWeight(.semibold)
                 Text(verbatim: excerpt).laaTextStyle(.secondary).lineLimit(1)
             }
             Spacer(minLength: 0)
-        }.foregroundStyle(onAccent ? Color.white : LAAColor.text)
+        }.foregroundStyle(onAccent ? LAAColor.ownBubbleText : LAAColor.text)
             .fixedSize(horizontal: false, vertical: true)
             .accessibilityElement(children: .combine)
     }
@@ -444,7 +444,8 @@ struct LAAComposerReplyReference: View {
             LAAReplyReferenceCard(excerpt: reference.excerpt, author: reference.authorName)
             Button(action: remove) {
                 Image(systemName: "xmark").font(.system(size: 13, weight: .semibold))
-                    .frame(width: 44, height: 44)
+                    .padding(12)
+                    .contentShape(Rectangle())
             }.buttonStyle(.plain).foregroundStyle(LAAColor.secondaryText)
                 .accessibilityLabel(String("Cancel Reply"))
                 .accessibilityIdentifier("composer.reply-reference.remove")
