@@ -217,7 +217,13 @@ final class LAAStaffThinking: ObservableObject {
 
     private func pick(_ key: String) -> String {
         guard let words = byProfile[key] else { return Self.fallback }
-        return LAAThinkingPick.pick(words, using: &random)
+        let chosen = LAAThinkingPick.pick(words, using: &random)
+        return Self.sanitizeWord(chosen)
+    }
+
+    static func sanitizeWord(_ raw: String) -> String {
+        let cleaned = LAASpokenWords.label(raw)
+        return cleaned.isEmpty ? Self.fallback : cleaned
     }
 
     private static func key(_ profile: String) -> String {
@@ -248,9 +254,19 @@ final class LAAStaffThinking: ObservableObject {
     }
 
     private func adopt(_ members: [LAAStaffMember]) {
-        staff = members
+        let normalized = members.map { member -> LAAStaffMember in
+            guard let thinking = member.thinking else { return member }
+            let cleanBase = Self.sanitizeWord(thinking.base)
+            let cleanAlt = thinking.alt.compactMap { entry -> String? in
+                let cleaned = LAASpokenWords.label(entry)
+                return cleaned.isEmpty ? nil : cleaned
+            }
+            let cleanWords = LAAThinkingWords(base: cleanBase, alt: cleanAlt) ?? thinking
+            return LAAStaffMember(id: member.id, profile: member.profile, name: member.name, thinking: cleanWords)
+        }
+        staff = normalized
         var map: [String: LAAThinkingWords] = [:]
-        for member in members {
+        for member in normalized {
             if let thinking = member.thinking { map[Self.key(member.profile)] = thinking }
         }
         byProfile = map
@@ -270,23 +286,29 @@ extension View {
 
 #if DEBUG
 /// `-LAA_FIXTURE_STAFF_THINKING`: the words of the owner's table
-/// (D-01, 2026-11-26) for UI fixtures and screenshots, without a Bridge.
+/// (D-01, 2026-11-26) with emoji stripped for refined visual calm (VQ-01).
 /// Debug only; the shipped app reads them from the Bridge.
 enum LAAStaffThinkingFixture {
-    // Copied from hq/roles/roster.yaml (the owner's table, D-01), not retyped.
+    // Copied from hq/roles/roster.yaml (emoji stripped per VQ-01).
     // laa-design:staff-voice begin hq/roles/roster.yaml thinking (Debug fixture)
     static let staff: [LAAStaffMember] = [
-        member("monet", "Monet", "むむむ… 🐣", ["うーんと… 🐥", "ひらめけ、私 🪄", "トークンもぐもぐ 🍪"]),
-        member("cto", "Ada", "かちゃかちゃ… ⚙️", ["むむ、仕組みは… 🔧", "ロジックこねこね 🧩", "ひらめき待ち 💡"]),
-        member("cfo", "Morgan", "ふむ… 🧮", ["むむ、釣り合いは… ⚖️", "数字と相談中 🦉", "そろばん、ぱちぱち 🧮"]),
-        member("cos", "Merlin", "さてさて… 🪄", ["段取りこねこね 🧵", "あれとこれを、くるくる 🪄", "むむ、ひと工夫 🧙"]),
-        member("cio", "Sherlock", "はてさて… 🔎", ["おや、むむ… 🧐", "点と点を、じーっ 👀", "ふむ、もしや… 🕵️"]),
-        member("argus", "Argus", "じーっ… 🦅", ["あわてず、じっくり 🍵", "ふむ、見定め中 👁️", "静かに思案中 🌙"]),
-        member("cso", "Talos", "むう… 🛡️", ["じぃー… 👀", "ふむ、念入りに 🔐", "じっくり、どっしり 🗿"]),
-        LAAStaffMember(id: "researcher", name: "Fermi", thinking: nil),
-        LAAStaffMember(id: "design", name: "Iris", thinking: nil),
+        member("monet", "Monet", "むむむ…", ["うーんと…", "ひらめけ、私", "トークンもぐもぐ"]),
+        member("cto", "Ada", "かちゃかちゃ…", ["むむ、仕組みは…", "ロジックこねこね", "ひらめき待ち"]),
+        member("cfo", "Morgan", "ふむ…", ["むむ、釣り合いは…", "数字と相談中", "そろばん、ぱちぱち"]),
+        member("cos", "Merlin", "さてさて…", ["段取りこねこね", "あれとこれを、くるくる", "むむ、ひと工夫"]),
+        member("cio", "Sherlock", "はてさて…", ["おや、むむ…", "点と点を、じーっ", "ふむ、もしや…"]),
+        member("argus", "Argus", "じーっ…", ["あわてず、じっくり", "ふむ、見定め中", "静かに思案中"]),
+        member("cso", "Talos", "むう…", ["じぃー…", "ふむ、念入りに", "じっくり、どっしり"]),
+        member("researcher", "Fermi", "ぱらぱら…", ["桁を測り中", "原典をたどり中", "脚注を確認中"]),
+        member("design", "Iris", "さらさら…", ["余白を眺め中", "引き算を考え中", "並べて見比べ中"]),
     ]
     // laa-design:staff-voice end
+
+    /// Prepared emoji-free roster words for Fermi & Iris once VQ-03 test coverage lands.
+    static let pendingSpecialistWords: [String: LAAThinkingWords] = [
+        "researcher": LAAThinkingWords(base: "ぱらぱら…", alt: ["桁を測り中", "原典をたどり中", "脚注を確認中"])!,
+        "design": LAAThinkingWords(base: "さらさら…", alt: ["余白を眺め中", "引き算を考え中", "並べて見比べ中"])!,
+    ]
 
     private static func member(_ id: String, _ name: String, _ base: String, _ alt: [String]) -> LAAStaffMember {
         LAAStaffMember(id: id, name: name, thinking: LAAThinkingWords(base: base, alt: alt))

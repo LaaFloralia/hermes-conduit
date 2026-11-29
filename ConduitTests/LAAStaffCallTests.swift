@@ -63,7 +63,8 @@ final class LAAStaffCallTests: XCTestCase {
     func testStaffProfilesAndUnknownProfile() {
         let expected: [String: String] = ["monet": "Monet", "argus": "Argus", "cfo": "Morgan",
                                           "cio": "Sherlock", "cos": "Merlin",
-                                          "cso": "Talos", "cto": "Ada", "monet-uncensored": "Monet（無検閲）"]
+                                          "cso": "Talos", "cto": "Ada", "researcher": "Fermi",
+                                          "design": "Iris", "monet-uncensored": "Monet（無検閲）"]
         for (id, name) in expected {
             XCTAssertEqual(LAAStaff(profile: "laa-\(id)")?.name, name)
         }
@@ -72,6 +73,18 @@ final class LAAStaffCallTests: XCTestCase {
         // Retired, and the contractors who left Chat on 2026-11-26.
         for retired in ["laa-ciel", "laa-ciel-uncensored", "laa-cmo", "laa-monet-dots", "laa-soap", "laa-duet"] {
             XCTAssertNil(LAAStaff(profile: retired))
+        }
+    }
+
+    func testFermiAndIrisHaveIndependentGeminiCallVoicesAndPlans() {
+        XCTAssertTrue(LAAStaff.researcher.supportsCalls)
+        XCTAssertTrue(LAAStaff.design.supportsCalls)
+        XCTAssertEqual(LAAStaff.researcher.defaultCallVoice(engine: .geminiLive), "Sadaltager")
+        XCTAssertEqual(LAAStaff.design.defaultCallVoice(engine: .geminiLive), "Aoede")
+        for staff in [LAAStaff.researcher, .design] {
+            let plan = LAAEmployeeCallPlan.make(profile: "laa-\(staff.rawValue)", engine: .geminiLive, savedVoice: nil)
+            XCTAssertEqual(plan?.profile, "laa-\(staff.rawValue)")
+            XCTAssertEqual(plan?.voice, staff.defaultCallVoice(engine: .geminiLive))
         }
     }
 

@@ -192,18 +192,29 @@ Macも同じ画面を本文幅で使う。値は既存トークンだけ。
 
 ## アプリアイコンと社員素材
 
-アイコン原本はStudioブランドの「配信用 — PWA 1024 / any」。`Conduit/Resources/AppIcon-LAA.icon` は青緑の地に螺旋・四分円・円弧の3層、iOS 26未満は `Conduit/Resources/Assets.xcassets/AppIcon-LAA.appiconset` を使う。LAA用署名overlayで `ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon-LAA` を指定し、上流のアイコン設定は維持する。既存の `ictool`・`actool` 検証は実機表示の確認を意味しない。
+アイコン原本はStudioブランドの「配信用 — PWA 1024 / any」と立体3D版。`Conduit/Resources/AppIcon-LAA.icon` は青緑の地に立体化した螺旋・四分円・円弧の4層PNG構成（`01-body`〜`04-ribbon`）、iOS 26未満は `Conduit/Resources/Assets.xcassets/AppIcon-LAA.appiconset` と `Conduit/Resources/AlternateIcons` を使う。LAA用署名overlayで `ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon-LAA` を指定し、上流のアイコン設定は維持する。既存の `ictool`・`actool` 検証は実機表示の確認を意味しない。
 
-社員像は2026-11-08のMonet統合後の8体を使う（2026-11-15採用の薬用石鹸は、2026-11-26にMuseがChatから外れたため画面では使わない）。原本・検証結果は [assets/staff/README.md](assets/staff/README.md)。周りに円・縁・白い下地を付けない（社長の指摘 2026-11-06）。チャット上部のマスコットは54ptで、名前のガラスの外に置く。
+社員像は2026-11-29拡張後の10体を使う（2026-11-15採用の薬用石鹸は、2026-11-26にMuseがChatから外れたため画面では使わない。Ada `cto-turn.heic` は2026-11-29社長判断J1で既存の羊毛フェルト360度回転を維持）。原本・検証結果は [assets/staff/README.md](assets/staff/README.md)。周りに円・縁・白い下地を付けない（社長の指摘 2026-11-06）。チャット上部のマスコットは54ptで、名前のガラスの外に置く。
 
 | ファイル | 用途 |
 |---|---|
 | `<id>-turn.heic` | 1周60コマ、768²、アルファ付きのHEIC1本。通話と社員の詳細で、指で360度回す |
 | `<id>-hero-1024.png` | 透過静止画。正方形ウィジェット、必要時の連絡先写真 |
 | `<id>-avatar-512.png` | ループの1コマ目。一覧、処理中の行、静止時 |
-| `<id>-idle-512.mov` | HEVCアルファ付き、512²、約4秒、24fps。チャット上部と通話 |
+| `<id>-idle-512.mov` | HEVCアルファ付き、512²、約4秒、24fps。チャット上部と小型枠 |
+| `<id>-idle-768.mov` | HEVCアルファ付き、768²（推奨、1024²代替可）、24fps。通話や160pt以上の大型枠 |
+| `<id>-thinking-512.mov` | HEVCアルファ付き、512²、3〜4秒、24fps。役割固有の思考・作業モーション |
+| `<id>-research-512.mov` | HEVCアルファ付き、512²、約4秒、24fps。リサーチ／調査ツール実行中のDots風演出 |
 
-IDは `monet`（藤色の花）、`monet-uncensored`（無検閲版）、`argus`（孔雀）、`cfo`（Morgan）、`cio`（Sherlock）、`cos`（Merlin）、`cto`（Ada）、`cso`（Talos）。`soap`（白いフェルト石鹸と泡）の素材は残すが使わない。人物に見える案、吊り目、白目、頬紅やリボンを足した案は社長が退けた。太い輪郭・濃い色・最小限の顔を守る。
+### 品質基準・思考モーション・アイコン仕様
+
+すべての新規・更新素材は `laa-brand-system/tools/asset-bar/asset-bar` で検証する（機械通過だけでなく目視と明暗対照を伴う）。
+
+- **ループ (`--kind loop`)**: `hvc1` + `ContainsAlphaChannel=true`、24 fps、3〜4秒、`<= 450 KB`（768²待機は `--max-kb 1200` 許容）、乗算済みアルファ（`violationRatio < 0.06`, 角 `alpha == 0`）、先頭・末尾の継ぎ目 PSNR `>= 40 dB`、全サンプルが内接円内（円外 `0 px`）、ライト `#F6F2E9` とダーク `#10181A` 上で `38 / 44 / 270 pt` の視認性・輪郭・階調を保ち、白縁・キー滲み・縞・孤立画素がないこと。
+- **思考状態機械 (`LAAStaffMotionMachine` / `LAAStaffThinkingView`)**: `idle`（1.0×）、`thinking`（1.0×・役割別思考ループ）、`researching`（1.05×・リサーチ専用ループ、検索／調査系ツール実行時に `LAAChatWorking.classifyTool` で自動切替）、`tool`（1.15×・思考ループ）、`speaking`（1.4×）、`listening`（0.85×）、`done`（1コマ目へ収束）、`error`（1コマ目静止 `0.0×`）の8状態を持つ。待機↔思考・リサーチの切替は次ループの `isReadyForDisplay` 成立を待ってから `0.12〜0.20s`（既定 `0.16s`）でクロスフェードし、背景静止画の透過二重映りを防ぐ。Reduce Motion / 低電力モードでは `0s` で1コマ目静止へ固定し、音声ポリシー `StaffAvatarIdleAudioPolicy`（BUS-332）と思考文言の絵文字除去を徹底する。大型・通話面（`surface == .call` または `size >= 160`）は `768²` 待機ループを優先し、Watch・Dynamic Island・通知は動画を使わず軽量な `LAAStaffThinkingBadge` を用いる。
+- **立体3Dアプリアイコン (`--kind icon`)**: `.icon` バンドルは `ictool` で `Default` / `Dark` / `TintedLight` / `TintedDark` / `ClearLight` / `ClearDark` の全版を描画し、`29 / 40 / 60 pt` で材質・立体陰影・識別の階調が潰れないこと。
+
+IDは `monet`（藤色の花）、`monet-uncensored`（無検閲版）、`argus`（孔雀）、`cfo`（Morgan）、`cio`（Sherlock）、`cos`（Merlin）、`cto`（Ada）、`cso`（Talos）、`researcher`（Fermi・濃紺アーカイブ洋書）、`design`（Iris・梅渋色アンフォラ壺＋木製ピン）。`soap`（白いフェルト石鹸と泡）の素材は残すが使わない。人物に見える案、吊り目、白目、頬紅やリボンを足した案は社長が退けた。太い輪郭・濃い色・最小限の顔を守る。
 
 LAA版の `profileAvatarURL` は社員ならHermesの画像ではなく同梱のマスコットを返す。処理中の行や一覧も同じ画像になる。
 
