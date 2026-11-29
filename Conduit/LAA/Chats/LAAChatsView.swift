@@ -97,11 +97,25 @@ struct LAAChatsView: View {
         // Monet's profile holds every group too: its row counts its 1:1 only.
         if let direct = monetDirect { unread[LAAGroup.monet] = sessionUnread[direct] ?? 0 }
         let groups = (listing?.groups ?? []).map { group -> LAAChatsGroupRow in
-            let preview = LAAChatsPreview.choose(live: open == .group(group.id) ? live : nil,
-                                                 cached: cachedPreview(group.sessionID), roster: nil)
+            let liveRow: ChatMessage? = open == .group(group.id)
+                ? (group.kind == .routines ? LAAChatsPreview.latestInRoutines(appState.messages) : live)
+                : nil
+            let cachedRow = cachedPreview(group.sessionID)
+            let previewText: String?
+            let previewTimestamp: String?
+            if let liveRow {
+                previewText = LAAChatsPreview.groupExcerpt(role: liveRow.role, text: liveRow.content, speaker: liveRow.laaSpeaker)
+                previewTimestamp = liveRow.timestamp
+            } else if let cachedRow {
+                previewText = LAAChatsPreview.groupExcerpt(role: cachedRow.role, text: cachedRow.content, speaker: cachedRow.laaSpeaker)
+                previewTimestamp = cachedRow.timestamp
+            } else {
+                previewText = nil
+                previewTimestamp = nil
+            }
             return LAAChatsGroupRow(group: group,
-                                    lastMessage: preview.map { ChatQuote.excerpt(of: ReplyQuoteEnvelope.parse($0.text)?.message ?? $0.text) },
-                                    lastMessageAt: preview?.timestamp.flatMap(MessageTimestampFormatter.date(from:)),
+                                    lastMessage: previewText,
+                                    lastMessageAt: previewTimestamp.flatMap(MessageTimestampFormatter.date(from:)),
                                     unread: sessionUnread[group.sessionID] ?? 0)
         }
         return LAAChatsSnapshot(
@@ -267,6 +281,7 @@ struct LAAChatsView: View {
     private func refreshLocalPreviews(_ request: PreviewRequest) async {
         guard request.visible, let dashboard = request.dashboard else { return }
         let monetSessions = request.monetSessions
+        let routinesSession = listing?.group(id: LAAGroup.routinesID)?.sessionID
         // Monet's row reads its 1:1's kept copy once the listing names it.
         let profiles = snapshot.people
             .filter { $0.lastMessage == nil || $0.profile != appState.conversationIdentityProfile }
@@ -287,7 +302,9 @@ struct LAAChatsView: View {
             // Monet's 1:1 and each group: the kept copy of that conversation.
             for sessionID in monetSessions {
                 guard let transcript = store.loadTranscript(sessionID, dashboardID: dashboard, profile: LAAGroup.monet) else { continue }
-                result[sessionID] = LAAChatsPreview.latest(transcript.messages)
+                result[sessionID] = sessionID == routinesSession
+                    ? LAAChatsPreview.latestInRoutines(transcript.messages)
+                    : LAAChatsPreview.latest(transcript.messages)
             }
             return result
         }.value
