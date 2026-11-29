@@ -168,17 +168,7 @@ struct LAAWorkMessageForm: View {
             let position = attachments.prefix(index).compactMap(LAAWorkAttachmentImage.image).count
             preview = .init(images: images, index: min(position, images.count - 1))
         } label: {
-            Group {
-                if let image {
-                    Image(uiImage: image).resizable().scaledToFill()
-                } else {
-                    Image(systemName: "photo").foregroundStyle(LAAColor.secondaryText)
-                }
-            }
-            .frame(width: 56, height: 56)
-            .background(LAAColor.subtleSurface)
-            .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
-            .overlay { RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(LAAColor.separator, lineWidth: 0.5) }
+            LAAWorkAttachmentThumb(image: image)
         }
         .buttonStyle(.plain)
         .accessibilityLabel(Text(verbatim: attachment.name))
@@ -190,11 +180,11 @@ struct LAAWorkMessageForm: View {
                 saveDraft(text)
             } label: {
                 Image(systemName: "xmark")
-                    .font(.system(size: 9, weight: .bold))
+                    .font(.system(size: 12, weight: .bold))
                     .foregroundStyle(LAAColor.text)
-                    .frame(width: 20, height: 20)
-                    .conduitGlassControl(cornerRadius: 10, interactive: true)
-                    // A 20 pt mark inside the platform's full transparent target, off the thumbnail's corner.
+                    .frame(width: 24, height: 24)
+                    .conduitGlassControl(cornerRadius: 12, interactive: true)
+                    // A 24 pt mark inside the platform's full transparent target, off the thumbnail's corner.
                     .frame(width: LAASpacing.minimumTouchTarget, height: LAASpacing.minimumTouchTarget)
                     .contentShape(Rectangle())
             }
@@ -313,8 +303,8 @@ struct LAAWorkMessageForm: View {
     static func samplePictures() -> [UIImage] {
         let size = CGSize(width: 1200, height: 900)
         let palettes: [(UIColor, UIColor, String)] = [
-            (UIColor(red: 0.96, green: 0.93, blue: 0.86, alpha: 1), UIColor(red: 0, green: 0.35, blue: 0.37, alpha: 1), "doc.richtext"),
-            (UIColor(red: 0.09, green: 0.15, blue: 0.16, alpha: 1), UIColor(red: 0.89, green: 0.72, blue: 0.40, alpha: 1), "chart.bar.xaxis"),
+            (UIColor(LAAColor.background), UIColor(LAAColor.link), "doc.richtext"),
+            (UIColor(LAAColor.text), UIColor(LAAColor.decorativeTan), "chart.bar.xaxis"),
         ]
         return palettes.map { paper, ink, symbol in
             UIGraphicsImageRenderer(size: size).image { context in
@@ -450,6 +440,24 @@ struct LAAWorkMessageForm: View {
             error = nil; onSuccess(page.items[0])
         } catch let failure as LAABridgeError { error = failure.japaneseText }
         catch { self.error = "後継セッションを確認できませんでした。" }
+    }
+}
+
+private struct LAAWorkAttachmentThumb: View {
+    let image: UIImage?
+
+    var body: some View {
+        Group {
+            if let image {
+                Image(uiImage: image).resizable().scaledToFill()
+            } else {
+                Image(systemName: "photo").foregroundStyle(LAAColor.secondaryText)
+            }
+        }
+        .frame(width: 56, height: 56)
+        .background(LAAColor.subtleSurface)
+        .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+        .overlay { RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(LAAColor.separator, lineWidth: 0.5) }
     }
 }
 #endif

@@ -1,4 +1,5 @@
 #if LAA_BUILD
+import LAAKit
 import SwiftUI
 import UniformTypeIdentifiers
 
@@ -418,7 +419,7 @@ struct LAAWorkProjectPage: View {
                             .padding(.leading, CGFloat(LAAWorkSessionOrder.depth(session, in: all)) * 16)
                     }
                     .buttonStyle(.plain)
-                    if session.id != all.last?.id { Divider().overlay(LAAColor.separator).padding(.leading, 30) }
+                    if session.id != all.last?.id { Divider().overlay(LAAColor.separator).padding(.leading, LAASpacing.x8) }
                 }
             }
             .background(LAAColor.surface, in: RoundedRectangle(cornerRadius: LAARadius.card, style: .continuous))
@@ -473,7 +474,7 @@ struct LAAWorkProjectPage: View {
                                 Label { Text(verbatim: "Delete") } icon: { Image(systemName: "trash") }
                             }
                         }
-                        if file.id != files.last?.id { Divider().overlay(LAAColor.separator).padding(.leading, 50) }
+                        if file.id != files.last?.id { Divider().overlay(LAAColor.separator).padding(.leading, LAASpace.s48) }
                     }
                 }
                 .background(LAAColor.surface, in: RoundedRectangle(cornerRadius: LAARadius.card, style: .continuous))

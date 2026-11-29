@@ -1,4 +1,5 @@
 #if LAA_BUILD
+import LAATokens
 import SwiftUI
 import UIKit
 
@@ -32,7 +33,7 @@ struct LAAWorkMismatchLine: View {
     var body: some View {
         HStack(alignment: .firstTextBaseline, spacing: LAASpacing.x2) {
             Image(systemName: "triangle.fill")
-                .font(.system(size: 8, weight: .bold))
+                .font(.system(size: 12, weight: .semibold))
                 .foregroundStyle(LAAColor.attention)
                 .alignmentGuide(.firstTextBaseline) { $0[.bottom] - 1 }
             VStack(alignment: .leading, spacing: 2) {
@@ -117,9 +118,7 @@ struct LAAWorkSentEchoRow: View {
                         HStack(spacing: LAASpacing.x2) {
                             ForEach(Array(images.enumerated()), id: \.offset) { index, image in
                                 Button { preview = .init(images: images, index: index) } label: {
-                                    Image(uiImage: image).resizable().scaledToFill()
-                                        .frame(width: 96, height: 96)
-                                        .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+                                    LAAWorkEchoThumb(image: image)
                                 }
                                 .buttonStyle(.plain)
                                 .accessibilityLabel(Text(verbatim: "添付画像 \(index + 1)を開く"))
@@ -140,6 +139,16 @@ struct LAAWorkSentEchoRow: View {
             }
         }
         .laaImagePreview($preview)
+    }
+}
+
+private struct LAAWorkEchoThumb: View {
+    let image: UIImage
+
+    var body: some View {
+        Image(uiImage: image).resizable().scaledToFill()
+            .frame(width: 96, height: 96)
+            .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
     }
 }
 
@@ -217,7 +226,7 @@ struct LAAWorkImagePreview: View {
 
     var body: some View {
         ZStack(alignment: .topTrailing) {
-            Color.black.ignoresSafeArea()
+            Color(laa: LAAThemeSets.laa.dark.bg).ignoresSafeArea()
             TabView(selection: $index) {
                 ForEach(Array(request.images.enumerated()), id: \.offset) { offset, image in
                     LAAZoomableImage(image: image).tag(offset)
@@ -231,9 +240,9 @@ struct LAAWorkImagePreview: View {
             Button { dismiss() } label: {
                 Image(systemName: "xmark")
                     .laaTextStyle(.body).fontWeight(.semibold)
-                    .foregroundStyle(.white)
+                    .foregroundStyle(LAAColor.ivory)
                     .frame(width: 44, height: 44)
-                    .conduitGlassControl(cornerRadius: 22, tint: .black.opacity(0.25), interactive: true)
+                    .laaGlass(in: Circle())
             }
             .buttonStyle(.plain)
             .padding(LAASpacing.x4)

@@ -324,10 +324,10 @@ struct LAADecisionBoardView: View {
                     .laaTextStyle(laaDesktop ? .section : .secondary).monospacedDigit()
                     .foregroundStyle(LAAColor.secondaryText)
                 Spacer(minLength: LAASpacing.x2)
-                Image(systemName: "chevron.right")
+                Image(systemName: "chevron.down")
                     .font(.system(size: 12, weight: .semibold))
                     .foregroundStyle(LAAColor.secondaryText)
-                    .rotationEffect(.degrees(settledExpanded ? 90 : 0))
+                    .rotationEffect(.degrees(settledExpanded ? 0 : -90))
                     .accessibilityHidden(true)
             }
             .frame(minHeight: LAASpacing.minimumTouchTarget)
