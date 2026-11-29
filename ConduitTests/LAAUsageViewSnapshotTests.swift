@@ -105,9 +105,9 @@ final class LAAUsageViewSnapshotTests: XCTestCase {
         return try JSONDecoder().decode([LAAUsageItem].self, from: JSONSerialization.data(withJSONObject: rows))
     }
 
-    func testACreditsLapseDayReadsAsMonthAndDay() {
-        XCTAssertEqual(LAAUsageView.expiryNote("2026-12-13"), "Expires 12/13")
-        XCTAssertEqual(LAAUsageView.expiryNote("2027-01-05"), "Expires 1/5")
+    func testACreditsLapseDayReadsAsYearMonthAndDay() {
+        XCTAssertEqual(LAAUsageView.expiryNote("2026-12-13"), "Expires 2026/12/13")
+        XCTAssertEqual(LAAUsageView.expiryNote("2027-01-05"), "Expires 2027/1/5")
         for text in [nil, "", "soon", "2026-12-13T00:00:00Z", "2026-13-01", "2026-12-00", "20261213ab"] {
             XCTAssertNil(LAAUsageView.expiryNote(text))
         }

@@ -265,18 +265,26 @@ final class LAAUsageV2ModelTests: XCTestCase {
             row("api-credit", 17358.03, unit: "jpy", detail: ["grantedAmount": 17393, "expiresOnUtc": "2027-10-14"]),
             row("month-spend", 3000, unit: "jpy", detail: ["grantedAmount": 15000]),
             row("flow", nil, unit: "credits"),
+            ["id": "provider.google-ai-ultra-others.prepaid", "kind": "balance", "label": "prepaid",
+             "unit": "jpy", "source": "codexbar-usage-proxy", "observedAt": F.iso(-90_000),
+             "availability": "available", "stale": false, "estimated": false, "expired": false,
+             "group": "google-ai-ultra-others", "groupName": "AI Ultra (Others)", "value": 800, "detail": [:]],
         ])
         let rows = LAAUsageCardModel.benefits(items, now: now)
-        XCTAssertEqual(rows.map(\.label), ["API credit", "Prepaid", "This month", "Flow", "Flow Music", "Colab", "Storage"])
+        XCTAssertEqual(rows.map(\.label), ["API credit", "Prepaid", "Monthly cap", "Flow", "Flow Music", "Colab", "Storage"])
         XCTAssertEqual(rows[0].amount, "¥17,358")
         XCTAssertEqual(try XCTUnwrap(rows[0].fraction), 17358.03 / 17393, accuracy: 0.0001)
-        XCTAssertEqual(rows[0].note, "Expires 10/14 · 1h Ago")
-        XCTAssertEqual(rows[2].amount, "¥3,000 / ¥15,000")
+        XCTAssertEqual(rows[0].note, "Expires 2027/10/14 · 1h Ago")
+        XCTAssertFalse(rows[0].isStale)
+        XCTAssertEqual(rows[1].amount, "¥800")
+        XCTAssertTrue(rows[1].isStale, "readings older than 24h must stand out as stale")
+        XCTAssertEqual(rows[1].note, "Stale · 1d Ago")
+        XCTAssertEqual(rows[2].amount, "Left ¥12,000 / ¥15,000")
         XCTAssertEqual(LAACapacityBytes.text(30e12), "30 TB", "Google One sells decimal terabytes")
         XCTAssertEqual(LAACapacityBytes.text(0.52e9), "520 MB")
         XCTAssertEqual(LAACapacityBytes.text(1e30), LAAWidgetUsageBuilder.notFetched, "a value past Int64 never traps")
         XCTAssertEqual(try XCTUnwrap(rows[2].fraction), 0.8, accuracy: 0.0001)
-        for unknown in [rows[1], rows[3], rows[6]] {
+        for unknown in [rows[3], rows[6]] {
             XCTAssertNil(unknown.amount); XCTAssertNil(unknown.fraction); XCTAssertFalse(unknown.isKnown)
         }
     }
@@ -291,7 +299,7 @@ final class LAAUsageV2ModelTests: XCTestCase {
         ])
         let claudeAPI = LAAUsageCardModel.amount(provider: "claude-api", items: items, now: now)
         XCTAssertEqual(claudeAPI.amount, "$160.24")
-        XCTAssertEqual(claudeAPI.note, "Expires 12/13")
+        XCTAssertEqual(claudeAPI.note, "Expires 2099/12/13")
         let refuseless = LAAUsageCardModel.amount(provider: "refuseless", items: items, now: now)
         XCTAssertNil(refuseless.amount, "no reading is unknown, never $0")
         XCTAssertEqual(LAAUsageCardModel.fetched(items[0], now: now), "15d Ago")

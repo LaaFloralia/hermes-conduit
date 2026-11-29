@@ -17,6 +17,8 @@ struct LAAUsageCardWindow: Equatable, Identifiable {
     var amountFraction: Double? = nil
     /// The line under the bar for an amount (expiry, fetch time).
     var note: String? = nil
+    /// True when the reading is older than 24h so the UI highlights it as stale.
+    var isStale: Bool = false
 
     /// Known value: a window's share or an amount's text.
     var isKnown: Bool { remainingPercent != nil || amount != nil }
@@ -132,6 +134,14 @@ enum LAAUsageCardModel {
 
     // MARK: Amount cards
 
+    /// Readings older than 24 hours are highlighted as stale on amount/benefit cards.
+    static let staleReadingAge: TimeInterval = 86_400
+
+    static func isStaleReading(_ item: LAAUsageItem?, now: Date) -> Bool {
+        guard let item, item.availableValue != nil, let observed = LAAUsageItem.date(item.observedAt) else { return false }
+        return now.timeIntervalSince(observed) >= staleReadingAge
+    }
+
     /// When a reading was fetched, always shown on amount rows: the age.
     static func fetched(_ item: LAAUsageItem?, now: Date) -> String? {
         guard let item, item.availableValue != nil, let observed = LAAUsageItem.date(item.observedAt) else { return nil }
@@ -164,17 +174,16 @@ enum LAAUsageCardModel {
     static let benefitRows: [(key: String, label: String)] = [
         ("api-credit", "API credit"),
         ("prepaid", "Prepaid"),
-        ("month-spend", "This month"),
+        ("month-spend", "Monthly cap"),
         ("flow", "Flow"),
         ("flow-music", "Flow Music"),
         ("colab", "Colab"),
         ("storage", "Storage"),
     ]
 
-    /// One row per benefit, known or not: the value, its meter and, under
-    /// the bar, the expiry and when it was fetched. Month spend reads
-    /// `spent / cap` and its meter is what the cap has left; storage reads
-    /// what is free of the total.
+    /// One row per benefit, known or not: every bar measures what remains,
+    /// and its label and text match (remaining / cap for monthly cap, free /
+    /// total for storage). Readings older than 24h are flagged as stale.
     static func benefits(_ items: [LAAUsageItem], now: Date) -> [LAAUsageCardWindow] {
         benefitRows.map { row in
             let item = items.first {
@@ -188,11 +197,17 @@ enum LAAUsageCardModel {
             var fraction = LAAUsageMeterRule.grantFraction(remaining: value, granted: granted)
             switch row.key {
             case "month-spend":
-                if let value, let granted, granted > 0, let spent = text, let cap = LAAUsageValueText.text(granted, unit: unit) {
-                    text = spent + " / " + cap
-                    fraction = min(max(1 - value / granted, 0), 1)
+                if let spent = value, let granted, granted > 0 {
+                    let remaining = max(granted - spent, 0)
+                    if let left = LAAUsageValueText.text(remaining, unit: unit),
+                       let cap = LAAUsageValueText.text(granted, unit: unit) {
+                        text = "Left " + left + " / " + cap
+                        fraction = min(max(remaining / granted, 0), 1)
+                    } else {
+                        text = nil; fraction = nil
+                    }
                 } else {
-                    fraction = nil
+                    text = nil; fraction = nil
                 }
             case "storage":
                 if let used = value, let total = item?.detail?.totalBytes, total.isFinite, total > 0, total < 1e18,
@@ -208,11 +223,14 @@ enum LAAUsageCardModel {
             default:
                 break
             }
+            let stale = text != nil && isStaleReading(item, now: now)
+            let ageNote = text == nil ? nil : fetched(item, now: now).map { stale ? LAACopy.Usage.stale + " · " + $0 : $0 }
             let notes = [lapsed ? LAACopy.Usage.lapsed : LAAUsageValueText.expiry(item?.detail?.expiresOnUtc),
-                         text == nil ? nil : fetched(item, now: now)].compactMap { $0 }
+                         ageNote].compactMap { $0 }
             return LAAUsageCardWindow(id: row.key, label: row.label, remainingPercent: nil, resetsAt: nil,
                                       amount: text, amountFraction: text == nil ? nil : fraction,
-                                      note: notes.isEmpty ? nil : notes.joined(separator: " · "))
+                                      note: notes.isEmpty ? nil : notes.joined(separator: " · "),
+                                      isStale: stale)
         }
     }
 }
@@ -236,14 +254,14 @@ enum LAAUsageValueText {
         }
     }
 
-    /// The day a credit lapses, as its billing page names it (a UTC date).
-    /// Nil for anything that is not such a date.
+    /// The day a credit lapses, as its billing page names it (a UTC date),
+    /// including the year so multi-year credits never read as past dates.
     static func expiry(_ text: String?) -> String? {
         guard let text, text.count == 10 else { return nil }
         let parts = text.split(separator: "-", omittingEmptySubsequences: false).map { Int($0) }
-        guard parts.count == 3, let month = parts[1], let day = parts[2], parts[0] != nil,
-              (1...12).contains(month), (1...31).contains(day) else { return nil }
-        return LAACopy.Usage.expires + " \(month)/\(day)"
+        guard parts.count == 3, let year = parts[0], let month = parts[1], let day = parts[2],
+              (2000...2999).contains(year), (1...12).contains(month), (1...31).contains(day) else { return nil }
+        return LAACopy.Usage.expires + " \(year)/\(month)/\(day)"
     }
 }
 
@@ -271,6 +289,7 @@ struct LAAUsageProviderCard<Accessory: View, Extra: View>: View {
     let name: String
     let windows: [LAAUsageCardWindow]
     let note: String?
+    var noteIsStale: Bool = false
     let now: Date
     @ViewBuilder var accessory: () -> Accessory
     @ViewBuilder var extra: () -> Extra
@@ -285,7 +304,8 @@ struct LAAUsageProviderCard<Accessory: View, Extra: View>: View {
                 Spacer(minLength: LAASpacing.x2)
                 if let note {
                     Text(verbatim: note).laaTextStyle(.note).monospacedDigit()
-                        .foregroundStyle(LAAColor.secondaryText).lineLimit(1)
+                        .fontWeight(noteIsStale ? .medium : .regular)
+                        .foregroundStyle(noteIsStale ? LAAColor.caution : LAAColor.secondaryText).lineLimit(1)
                 }
                 accessory()
             }
@@ -306,9 +326,9 @@ struct LAAUsageProviderCard<Accessory: View, Extra: View>: View {
 }
 
 extension LAAUsageProviderCard where Extra == EmptyView {
-    init(provider: String, name: String, windows: [LAAUsageCardWindow], note: String?, now: Date,
+    init(provider: String, name: String, windows: [LAAUsageCardWindow], note: String?, noteIsStale: Bool = false, now: Date,
          @ViewBuilder accessory: @escaping () -> Accessory) {
-        self.init(provider: provider, name: name, windows: windows, note: note, now: now,
+        self.init(provider: provider, name: name, windows: windows, note: note, noteIsStale: noteIsStale, now: now,
                   accessory: accessory, extra: { EmptyView() })
     }
 }
@@ -369,7 +389,9 @@ struct LAAUsageWindowCell: View {
                     .laaFont(tokens.windowLabel).monospacedDigit().foregroundStyle(LAAColor.secondaryText)
             } else if let note = window.note {
                 Text(verbatim: note)
-                    .laaFont(tokens.windowLabel).monospacedDigit().foregroundStyle(LAAColor.secondaryText)
+                    .laaFont(tokens.windowLabel, weight: window.isStale ? .medium : .regular)
+                    .monospacedDigit()
+                    .foregroundStyle(window.isStale ? LAAColor.caution : LAAColor.secondaryText)
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)

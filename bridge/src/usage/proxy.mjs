@@ -109,7 +109,7 @@ export const BENEFITS = Object.freeze({ id: 'google-ai-ultra-others', name: 'AI 
 const BENEFIT_METERS = Object.freeze([
   { key: 'api-credit', label: 'API credit', unit: 'jpy' },
   { key: 'prepaid', label: 'Prepaid', unit: 'jpy' },
-  { key: 'month-spend', label: 'This month', unit: 'jpy' },
+  { key: 'month-spend', label: 'Monthly cap', unit: 'jpy' },
   { key: 'flow', label: 'Flow', unit: 'credits' },
   { key: 'flow-music', label: 'Flow Music', unit: 'credits' },
   // Item units are a fixed set: Colab's compute units travel as a count named CU.

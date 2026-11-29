@@ -7,6 +7,7 @@ extension LAACopy {
     enum Usage {
         static let expires = "Expires"
         static let lapsed = "Expired"
+        static let stale = "Stale"
         static let lowestWeekly = "Lowest weekly allowance"
         static let inUse = "Active"
         static let expanded = "Expanded"
@@ -281,8 +282,10 @@ struct LAAUsageView: View {
         let open = isOpen(id)
         let rows = LAAUsageCardModel.benefits(items, now: evaluatedAt)
         let known = rows.filter(\.isKnown).count
+        let anyStale = rows.contains(where: \.isStale)
+        let summary = anyStale ? "\(known)/\(rows.count) · \(LAACopy.Usage.stale)" : "\(known)/\(rows.count)"
         LAAUsageProviderCard(provider: slot.provider, name: slot.name, windows: open ? rows : [],
-                             note: open ? nil : "\(known)/\(rows.count)", now: evaluatedAt) {
+                             note: open ? nil : summary, noteIsStale: !open && anyStale, now: evaluatedAt) {
             chevron(open: open, id: id, name: slot.name)
         }
     }
