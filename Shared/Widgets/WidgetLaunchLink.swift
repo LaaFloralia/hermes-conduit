@@ -38,7 +38,7 @@ struct WidgetLaunchLink: Equatable {
             // A reference names one of the employee's own chats (a group's,
             // or Monet's 1:1); without one the app picks the chat to open.
             guard let workspace,
-                  LAAWidgetEmployee.forProfile(workspace.profile) != nil else { return nil }
+                  Self.allowsEmployeeChat(profile: workspace.profile) else { return nil }
             if let canonicalReference,
                canonicalReference.kind != .dashboard || canonicalReference.scopeProfile != workspace.profile { return nil }
         #endif
@@ -115,6 +115,17 @@ struct WidgetLaunchLink: Equatable {
     private static func isValid(_ workspace: WidgetWorkspaceID) -> Bool {
         !workspace.profile.isEmpty && workspace.profile.count <= 512
     }
+
+    #if LAA_BUILD
+    private static func allowsEmployeeChat(profile: String) -> Bool {
+        if LAAWidgetEmployee.forProfile(profile) != nil { return true }
+        #if LAA_WIDGET_EXTENSION
+        return false
+        #else
+        return LAAStaff(profile: profile) != nil
+        #endif
+    }
+    #endif
 
     private static func isValid(_ reference: WidgetConversationReference) -> Bool {
         guard !reference.scopeProfile.isEmpty, reference.scopeProfile.count <= 512,

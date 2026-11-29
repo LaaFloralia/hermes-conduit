@@ -24,6 +24,8 @@ extension LAACopy {
         case .cos: return "次に動く人と条件を明らかにする"
         case .cso: return "再現できる所見と対処を返す"
         case .cto: return "小さく直し、動作と反映を証明する"
+        case .researcher: return "一次情報と反証から判断を支える"
+        case .design: return "一目で伝わる見た目へ引き算で整える"
         }
     }
 
@@ -37,6 +39,8 @@ extension LAACopy {
         case .cos: return "案件の依存・実績・次の行動を整理し、止まっている仕事を動かします。"
         case .cso: return "許可された対象の脆弱性・設定・秘密の露出・過大な権限を点検します。"
         case .cto: return "開発・インフラの不具合を再現し、最小の変更で直します。"
+        case .researcher: return "調査対象の一次情報・出典・反証を監査し、判断に使える確認済みの材料を返します。"
+        case .design: return "デザインの方向づけと納品前の見た目を確認し、余白・階層・ブランドとの一致を返します。"
         }
     }
 }

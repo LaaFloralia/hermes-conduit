@@ -1,9 +1,15 @@
 #if LAA_BUILD
 import Foundation
+#if canImport(SwiftUI)
+import SwiftUI
+#endif
+#if canImport(UIKit)
+import UIKit
+#endif
 
 /// Profile IDs are stable; display names can be changed on the host.
 enum LAAStaff: String, CaseIterable {
-    case monet, monetUncensored = "monet-uncensored", argus, cfo, cio, cos, cso, cto
+    case monet, monetUncensored = "monet-uncensored", argus, cfo, cio, cos, cso, cto, researcher, design
 
     init?(profile: String) {
         let profile = profile.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
@@ -31,7 +37,7 @@ enum LAAStaff: String, CaseIterable {
     var placement: Placement {
         switch self {
         case .monet, .monetUncensored: return .monet
-        case .argus, .cfo, .cio, .cos, .cso, .cto: return .employee
+        case .argus, .cfo, .cio, .cos, .cso, .cto, .researcher, .design: return .employee
         }
     }
 
@@ -51,6 +57,8 @@ enum LAAStaff: String, CaseIterable {
         case .cos: return "Merlin"
         case .cso: return "Talos"
         case .cto: return "Ada"
+        case .researcher: return "Fermi"
+        case .design: return "Iris"
         }
     }
 
@@ -64,16 +72,21 @@ enum LAAStaff: String, CaseIterable {
         case .cos: return "COS"
         case .cso: return "CSO"
         case .cto: return "CTO"
+        case .researcher: return "Researcher"
+        case .design: return "Design Lead"
         }
     }
 }
 
 struct StaffAssets: Equatable {
-    var avatar: URL?
-    var hero: URL?
-    var loop: URL?
-    var turn: URL?
-    var defaultMark: URL?
+    var avatar: URL? = nil
+    var hero: URL? = nil
+    var loop: URL? = nil
+    var thinkingLoop: URL? = nil
+    var researchLoop: URL? = nil
+    var callIdleLoop: URL? = nil
+    var turn: URL? = nil
+    var defaultMark: URL? = nil
 }
 
 struct StaffAssetResolver {
@@ -96,6 +109,10 @@ struct StaffAssetResolver {
             avatar: present(directory.appendingPathComponent("\(name)-avatar-512.png")),
             hero: present(directory.appendingPathComponent("\(name)-hero-1024.png")),
             loop: present(directory.appendingPathComponent("\(name)-idle-512.mov")),
+            thinkingLoop: present(directory.appendingPathComponent("\(name)-thinking-512.mov")),
+            researchLoop: present(directory.appendingPathComponent("\(name)-research-512.mov")),
+            callIdleLoop: present(directory.appendingPathComponent("\(name)-idle-768.mov"))
+                ?? present(directory.appendingPathComponent("\(name)-idle-1024.mov")),
             turn: present(directory.appendingPathComponent("\(name)-turn.heic"))
         )
     }
@@ -105,6 +122,129 @@ struct StaffAssetResolver {
     }
 
     private func present(_ url: URL) -> URL? { exists(url) ? url : nil }
+}
+
+/// Eight-state persona motion vocabulary shared across Chat, Work, Call,
+/// Watch, and Live Activities (VQ-01/VQ-04).
+enum LAAStaffMotionState: String, Codable, Hashable, CaseIterable, Sendable {
+    case idle
+    case thinking
+    case researching
+    case tool
+    case speaking
+    case listening
+    case done
+    case error
+}
+
+/// Presentation surface used to choose clip resolution and still-only fallback.
+enum LAAStaffSurface: String, Codable, Hashable, CaseIterable, Sendable {
+    case chat
+    case work
+    case call
+    case compact
+}
+
+enum LAAStaffClipKind: String, Codable, Hashable, Sendable {
+    case still
+    case idle
+    case thinking
+    case research
+    case callIdle
+}
+
+/// Resolved playback parameters emitted by `LAAStaffMotionMachine`.
+struct LAAStaffMotionDecision: Equatable, Sendable {
+    var clip: LAAStaffClipKind
+    var playbackRate: Float
+    var crossfadeDuration: TimeInterval
+    var shouldPlayVideo: Bool
+    var freezesFrameOne: Bool
+
+    func url(in assets: StaffAssets) -> URL? {
+        switch clip {
+        case .still: return nil
+        case .idle: return assets.loop ?? assets.callIdleLoop
+        case .thinking: return assets.thinkingLoop ?? assets.callIdleLoop ?? assets.loop
+        case .research: return assets.researchLoop ?? assets.thinkingLoop ?? assets.callIdleLoop ?? assets.loop
+        case .callIdle: return assets.callIdleLoop ?? assets.loop
+        }
+    }
+}
+
+/// Pure, deterministic state machine mapping `LAAStaffMotionState` and
+/// surface constraints into clip choice, playback speed, and crossfade timing.
+enum LAAStaffMotionMachine {
+    static let minCrossfadeDuration: TimeInterval = 0.12
+    static let defaultCrossfadeDuration: TimeInterval = 0.16
+    static let maxCrossfadeDuration: TimeInterval = 0.20
+
+    static func clampedCrossfade(_ duration: TimeInterval, reduceMotion: Bool = false, lowPower: Bool = false) -> TimeInterval {
+        guard !reduceMotion, !lowPower else { return 0 }
+        return min(maxCrossfadeDuration, max(minCrossfadeDuration, duration))
+    }
+
+    static func resolve(
+        state: LAAStaffMotionState,
+        surface: LAAStaffSurface = .chat,
+        size: CGFloat = 40,
+        visible: Bool = true,
+        active: Bool = true,
+        reduceMotion: Bool = false,
+        lowPower: Bool = false,
+        scrolling: Bool = false,
+        assets: StaffAssets,
+        requestedCrossfade: TimeInterval = defaultCrossfadeDuration
+    ) -> LAAStaffMotionDecision {
+        let crossfade = clampedCrossfade(requestedCrossfade, reduceMotion: reduceMotion, lowPower: lowPower)
+        let hasLargeSurface = (surface == .call || size >= 160)
+        let idleClip: LAAStaffClipKind? = (hasLargeSurface && assets.callIdleLoop != nil)
+            ? .callIdle
+            : (assets.loop != nil ? .idle : (assets.callIdleLoop != nil ? .callIdle : nil))
+        let thinkingClip: LAAStaffClipKind? = assets.thinkingLoop != nil ? .thinking : idleClip
+        let researchClip: LAAStaffClipKind? = assets.researchLoop != nil ? .research : thinkingClip
+
+        let baseAllowed = visible && active && !reduceMotion && !lowPower && !scrolling && surface != .compact
+
+        switch state {
+        case .idle:
+            guard baseAllowed, let clip = idleClip else {
+                return LAAStaffMotionDecision(clip: .still, playbackRate: 0, crossfadeDuration: crossfade, shouldPlayVideo: false, freezesFrameOne: true)
+            }
+            return LAAStaffMotionDecision(clip: clip, playbackRate: 1.0, crossfadeDuration: crossfade, shouldPlayVideo: true, freezesFrameOne: false)
+        case .thinking:
+            guard baseAllowed, let clip = thinkingClip else {
+                return LAAStaffMotionDecision(clip: .still, playbackRate: 0, crossfadeDuration: crossfade, shouldPlayVideo: false, freezesFrameOne: true)
+            }
+            return LAAStaffMotionDecision(clip: clip, playbackRate: 1.0, crossfadeDuration: crossfade, shouldPlayVideo: true, freezesFrameOne: false)
+        case .researching:
+            guard baseAllowed, let clip = researchClip else {
+                return LAAStaffMotionDecision(clip: .still, playbackRate: 0, crossfadeDuration: crossfade, shouldPlayVideo: false, freezesFrameOne: true)
+            }
+            return LAAStaffMotionDecision(clip: clip, playbackRate: 1.0, crossfadeDuration: crossfade, shouldPlayVideo: true, freezesFrameOne: false)
+        case .tool:
+            guard baseAllowed, let clip = researchClip else {
+                return LAAStaffMotionDecision(clip: .still, playbackRate: 0, crossfadeDuration: crossfade, shouldPlayVideo: false, freezesFrameOne: true)
+            }
+            return LAAStaffMotionDecision(clip: clip, playbackRate: 1.12, crossfadeDuration: crossfade, shouldPlayVideo: true, freezesFrameOne: false)
+        case .speaking:
+            let speakingClip = (surface == .call) ? (idleClip ?? thinkingClip) : (idleClip ?? thinkingClip)
+            guard baseAllowed, let clip = speakingClip else {
+                return LAAStaffMotionDecision(clip: .still, playbackRate: 0, crossfadeDuration: crossfade, shouldPlayVideo: false, freezesFrameOne: true)
+            }
+            return LAAStaffMotionDecision(clip: clip, playbackRate: 1.4, crossfadeDuration: crossfade, shouldPlayVideo: true, freezesFrameOne: false)
+        case .listening:
+            guard baseAllowed, let clip = idleClip else {
+                return LAAStaffMotionDecision(clip: .still, playbackRate: 0, crossfadeDuration: crossfade, shouldPlayVideo: false, freezesFrameOne: true)
+            }
+            return LAAStaffMotionDecision(clip: clip, playbackRate: 0.85, crossfadeDuration: crossfade, shouldPlayVideo: true, freezesFrameOne: false)
+        case .done:
+            // Settles cleanly back onto frame 1 still using the bounded crossfade.
+            return LAAStaffMotionDecision(clip: .still, playbackRate: 1.0, crossfadeDuration: crossfade, shouldPlayVideo: false, freezesFrameOne: true)
+        case .error:
+            return LAAStaffMotionDecision(clip: .still, playbackRate: 0.0, crossfadeDuration: crossfade, shouldPlayVideo: false, freezesFrameOne: true)
+        }
+    }
 }
 
 /// How the mascot's loop runs: `lively` while the employee is answering in
@@ -118,7 +258,113 @@ enum StaffAvatarActivity: Equatable {
         case .lively: return 1.4
         }
     }
+
+    var motionState: LAAStaffMotionState {
+        switch self {
+        case .resting: return .idle
+        case .lively: return .speaking
+        }
+    }
+
+    static func from(_ state: LAAStaffMotionState) -> StaffAvatarActivity {
+        switch state {
+        case .thinking, .researching, .tool, .speaking: return .lively
+        case .idle, .listening, .done, .error: return .resting
+        }
+    }
 }
+
+#if canImport(SwiftUI) && canImport(UIKit)
+/// Compact still-based badge safe for Watch, Dynamic Island, notification, and
+/// compact Work list rows (zero `AVPlayer`, respects Reduce Motion).
+struct LAAStaffThinkingBadge: View {
+    let profile: String
+    var state: LAAStaffMotionState = .idle
+    var size: CGFloat = 24
+
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var pulse = false
+
+    private var staff: LAAStaff? { LAAStaff(profile: profile) }
+    private var shouldBreathe: Bool {
+        !reduceMotion && (state == .thinking || state == .researching || state == .tool || state == .speaking)
+    }
+    private var accentColor: Color {
+        switch state {
+        case .error: return Color.primary
+        case .done: return Color.accentColor
+        case .researching: return Color.accentColor.opacity(0.85)
+        default: return Color.accentColor
+        }
+    }
+    private var badgeBorderColor: Color {
+        Color.primary.opacity(0.22)
+    }
+
+    var body: some View {
+        ZStack(alignment: .bottomTrailing) {
+            stillImage
+                .frame(width: size, height: size)
+                .opacity(shouldBreathe && pulse ? 0.82 : 1.0)
+            if state == .thinking || state == .researching || state == .tool || state == .speaking || state == .error {
+                Circle()
+                    .fill(accentColor)
+                    .frame(width: max(6, size * 0.28), height: max(6, size * 0.28))
+                    .overlay(Circle().strokeBorder(badgeBorderColor, lineWidth: 1))
+                    .scaleEffect(shouldBreathe && pulse ? 1.15 : 1.0)
+            }
+        }
+        .frame(width: size, height: size)
+        .accessibilityHidden(true)
+        .onAppear { syncAnimation() }
+        .onChange(of: shouldBreathe) { _, _ in syncAnimation() }
+    }
+
+    @ViewBuilder private var stillImage: some View {
+        if let uiImage = Self.loadBadgeImage(profile: profile, staff: staff) {
+            Image(uiImage: uiImage)
+                .resizable()
+                .interpolation(.high)
+                .scaledToFit()
+        } else {
+            Circle()
+                .fill(accentColor.opacity(0.16))
+                .overlay(
+                    Text(verbatim: String((staff?.name ?? "L").prefix(1)))
+                        .font(.system(size: max(9, size * 0.44), weight: .semibold))
+                        .foregroundStyle(accentColor)
+                )
+        }
+    }
+
+    private func syncAnimation() {
+        guard shouldBreathe else {
+            pulse = false
+            return
+        }
+        withAnimation(.easeInOut(duration: 1.1).repeatForever(autoreverses: true)) {
+            pulse = true
+        }
+    }
+
+    private static func loadBadgeImage(profile: String, staff: LAAStaff?) -> UIImage? {
+        if let avatarURL = StaffAssetResolver.bundled.resolve(profile: profile).avatar,
+           let img = UIImage(contentsOfFile: avatarURL.path) {
+            return img
+        }
+        if let id = staff?.rawValue {
+            if let path = Bundle.main.path(forResource: id, ofType: "png", inDirectory: "staff"),
+               let img = UIImage(contentsOfFile: path) {
+                return img
+            }
+            if let img = UIImage(named: "LAAStaffAvatar-\(id)") {
+                return img
+            }
+        }
+        return nil
+    }
+}
+#endif
 
 struct StaffAvatarPlaybackPolicy: Equatable {
     var visible: Bool
