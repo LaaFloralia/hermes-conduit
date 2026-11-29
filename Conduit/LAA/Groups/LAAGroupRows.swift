@@ -2,9 +2,29 @@
 import SwiftUI
 import UIKit
 
+/// Which visual emblem a group row draws in the Chat list (iPhone and Mac):
+/// - `定期実行` draws a dedicated routines emblem (never Monet's single icon).
+/// - `All Staff` and multi-member groups draw overlapping member faces.
+/// - A single-member group draws that member's face.
+enum LAAGroupRowIconModel: Equatable {
+    case routinesIcon
+    case memberFaces([LAAStaff])
+    case singleStaff(LAAStaff)
+
+    static func resolve(for group: LAAGroup) -> Self {
+        if group.kind == .routines { return .routinesIcon }
+        var ordered: [LAAStaff] = []
+        let main = group.mainStaff
+        if group.members.contains(LAAGroup.profile(main)) { ordered.append(main) }
+        for staff in group.memberStaff where !ordered.contains(staff) { ordered.append(staff) }
+        if ordered.count > 1 { return .memberFaces(ordered) }
+        return .singleStaff(ordered.first ?? main)
+    }
+}
+
 /// One LAA group in the Chat list, drawn in the person row's sizes and type:
-/// the main staff's 3D, the group's name, its latest words and an unread
-/// mark when this device knows them.
+/// its group emblem (overlapping member faces, or the routines emblem for
+/// 定期実行), name, latest words and unread mark when this device knows them.
 struct LAAGroupListRow: View {
     @ScaledMetric(relativeTo: .body) private var japaneseNameSize: CGFloat = 16
     let row: LAAChatsGroupRow
@@ -16,7 +36,7 @@ struct LAAGroupListRow: View {
 
     var body: some View {
         HStack(spacing: LAASpacing.x3) {
-            LAAChatsAvatar(profile: row.group.main, name: row.name, size: LAAChatsContent.personAvatarSize)
+            LAAGroupListIcon(group: row.group, size: LAAChatsContent.personAvatarSize)
             VStack(alignment: .leading, spacing: LAASpacing.x1) {
                 Text(verbatim: row.name)
                     .font(LAAType.chatListName(row.name, japaneseSize: japaneseNameSize))
@@ -36,6 +56,113 @@ struct LAAGroupListRow: View {
         }
         .frame(maxWidth: .infinity, minHeight: !desktop && (row.lastMessage ?? "").isEmpty ? 56 : rowHeight, alignment: .leading)
         .contentShape(Rectangle())
+    }
+}
+
+/// A group row's icon in the Chat list (iPhone and Mac).
+struct LAAGroupListIcon: View {
+    let group: LAAGroup
+    let size: CGFloat
+
+    var body: some View {
+        switch LAAGroupRowIconModel.resolve(for: group) {
+        case .routinesIcon:
+            Image(systemName: "clock.arrow.2.circlepath")
+                .laaTextStyle(.rowTitle)
+                .foregroundStyle(LAAColor.link)
+                .frame(width: size, height: size)
+                .background(LAAColor.subtleSurface, in: Circle())
+                .overlay { Circle().strokeBorder(LAAColor.separator, lineWidth: 0.5) }
+                .accessibilityHidden(true)
+        case .memberFaces(let members):
+            LAAGroupMemberFaces(members: members, size: size)
+        case .singleStaff(let staff):
+            LAAChatsAvatar(profile: LAAGroup.profile(staff), name: staff.name, size: size)
+        }
+    }
+}
+
+/// Overlapping circular staff faces for multi-member LAA groups (All Staff and
+/// custom groups): two faces on a diagonal, three in a cluster, or two faces
+/// with a `+N` count badge when four or more staff belong to the group.
+struct LAAGroupMemberFaces: View {
+    let members: [LAAStaff]
+    let size: CGFloat
+
+    private enum Slot: Identifiable {
+        case staff(LAAStaff)
+        case more(Int)
+
+        var id: String {
+            switch self {
+            case .staff(let member): return member.rawValue
+            case .more(let count): return "more-\(count)"
+            }
+        }
+    }
+
+    private var slots: [Slot] {
+        guard members.count > 3 else { return members.map(Slot.staff) }
+        return members.prefix(2).map(Slot.staff) + [.more(members.count - 2)]
+    }
+
+    var body: some View {
+        let items = slots
+        ZStack(alignment: .topLeading) {
+            switch items.count {
+            case 0:
+                Image(systemName: "person.2.fill")
+                    .laaTextStyle(.secondary)
+                    .foregroundStyle(LAAColor.link)
+                    .frame(width: size, height: size)
+                    .background(LAAColor.subtleSurface, in: Circle())
+            case 1:
+                slotView(items[0], diameter: size)
+            case 2:
+                let diameter = (size * 0.68).rounded(.down)
+                slotView(items[0], diameter: diameter)
+                slotView(items[1], diameter: diameter)
+                    .offset(x: size - diameter, y: size - diameter)
+            default:
+                let diameter = (size * 0.58).rounded(.down)
+                slotView(items[0], diameter: diameter)
+                    .offset(x: ((size - diameter) / 2).rounded(.down), y: 0)
+                slotView(items[1], diameter: diameter)
+                    .offset(x: 0, y: size - diameter)
+                slotView(items[2], diameter: diameter)
+                    .offset(x: size - diameter, y: size - diameter)
+            }
+        }
+        .frame(width: size, height: size, alignment: .topLeading)
+        .accessibilityHidden(true)
+    }
+
+    private func slotView(_ slot: Slot, diameter: CGFloat) -> some View {
+        Group {
+            switch slot {
+            case .staff(let member):
+                let profile = LAAGroup.profile(member)
+                if let image = LAAChatsAvatarCache.image(profile: profile) {
+                    Image(uiImage: image).resizable().scaledToFill()
+                } else {
+                    Text(verbatim: String(member.name.prefix(1)))
+                        .laaTextStyle(.note).fontWeight(.semibold)
+                        .foregroundStyle(LAAColor.link)
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                        .background(LAAColor.subtleSurface)
+                }
+            case .more(let count):
+                Text(verbatim: "+\(count)")
+                    .laaTextStyle(.note).fontWeight(.semibold)
+                    .foregroundStyle(LAAColor.link)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .background(LAAColor.subtleSurface)
+            }
+        }
+        .frame(width: diameter, height: diameter)
+        .background(LAAColor.background)
+        .clipShape(Circle())
+        .overlay { Circle().strokeBorder(LAAColor.background, lineWidth: 1.5) }
     }
 }
 

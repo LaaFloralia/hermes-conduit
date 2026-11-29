@@ -69,6 +69,23 @@ enum LAASender {
         guard !name.isEmpty, !title.hasPrefix(name) else { return title }
         return name + " · " + title
     }
+
+    /// The staff member responsible for a scheduled-run report row: prefers the
+    /// authoritative `display_metadata.speaker`, and falls back to a leading
+    /// staff name in legacy untagged report titles.
+    static func reportStaff(speaker: String?, title: String) -> LAAStaff? {
+        if let speaker, let staff = LAAStaff(profile: speaker) { return staff }
+        let trimmed = title.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return nil }
+        for staff in LAAGroup.eligible {
+            let name = LAAChatPerson.name(staff.name)
+            guard !name.isEmpty else { continue }
+            for sep in ["｜", ":", "：", " · "] where trimmed.hasPrefix(name + sep) {
+                return staff
+            }
+        }
+        return nil
+    }
 }
 
 /// An owner's message: the header above, the picture beside it on the

@@ -39,6 +39,10 @@ struct OfflineCachedMessage: Codable, Equatable {
     let code: String?
     let reactions: [MessageReaction]?
     let stepDuration: TimeInterval?
+#if LAA_BUILD
+    /// Who said a group reply or reported a routine (`display_metadata.speaker`).
+    var laaSpeaker: String? = nil
+#endif
 
     static let storableRoles: Set<MessageRole> = [.user, .assistant, .reasoning, .system, .tool]
 
@@ -59,6 +63,9 @@ struct OfflineCachedMessage: Codable, Equatable {
         code = message.code
         reactions = message.reactions.isEmpty ? nil : message.reactions
         stepDuration = message.stepDuration
+#if LAA_BUILD
+        laaSpeaker = message.laaSpeaker
+#endif
     }
 
     var chatMessage: ChatMessage {
@@ -79,6 +86,9 @@ struct OfflineCachedMessage: Codable, Equatable {
             reactions: reactions ?? []
         )
         message.stepDuration = stepDuration
+#if LAA_BUILD
+        message.laaSpeaker = laaSpeaker
+#endif
         return message
     }
 }

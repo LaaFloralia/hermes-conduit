@@ -3073,20 +3073,51 @@ struct SystemBubble: View {
         // A cron report shows its routine's name and its report, never the
         // internal header line the note starts with.
         let report = MessageNormalizer.cronReport(message.content)
+#if LAA_BUILD
+        let reportStaff = report.flatMap { LAASender.reportStaff(speaker: message.laaSpeaker, title: $0.title) }
+#endif
         HStack(alignment: .top, spacing: 8) {
+#if LAA_BUILD
+            if let reportStaff {
+                LAAGroupAvatar(profile: LAAGroup.profile(reportStaff), name: reportStaff.name, size: LAASender.avatarSize)
+            } else if report != nil {
+                Image(systemName: "clock.arrow.2.circlepath")
+                    .font(.footnote.weight(.medium))
+                    .foregroundStyle(.conduitAccent)
+                    .padding(.top, 2)
+            } else {
+                Image(systemName: isRuntimeNotice ? "info.circle" : "terminal")
+                    .font(.footnote.weight(.medium))
+                    .foregroundStyle(.conduitAccent)
+                    .padding(.top, 2)
+            }
+#else
             Image(systemName: isRuntimeNotice ? "info.circle" : "terminal")
                 .font(.footnote.weight(.medium))
                 .foregroundStyle(.conduitAccent)
                 .padding(.top, 2)
+#endif
 
             VStack(alignment: .leading, spacing: 4) {
                 HStack(spacing: 8) {
                     if let report {
 #if LAA_BUILD
-                        // 定期実行: whose routine it is leads the title.
-                        Text(verbatim: LAASender.reportTitle(report.title, speaker: message.laaSpeaker))
-                            .font(.caption.weight(.semibold))
-                            .foregroundStyle(.conduitAccent)
+                        if let reportStaff {
+                            let profile = LAAGroup.profile(reportStaff)
+                            HStack(spacing: 6) {
+                                Text(verbatim: LAAChatPerson.name(reportStaff.name))
+                                    .font(.caption.weight(.semibold))
+                                    .foregroundStyle(LAAColor.text)
+                                if let role = LAAChatPerson.role(profile: profile) {
+                                    LAARoleBadge(role: role)
+                                }
+                            }
+                        } else {
+                            // Fallback when a legacy routine report has no speaker tag.
+                            Text(verbatim: LAARoutineDisplayName.clean(report.title))
+                                .font(.caption.weight(.semibold))
+                                .foregroundStyle(.conduitAccent)
+                        }
 #else
                         Text(verbatim: report.title)
                             .font(.caption.weight(.semibold))
@@ -3102,6 +3133,13 @@ struct SystemBubble: View {
                     Spacer(minLength: 8)
                     MessageTimestampLabel(timestamp: message.timestamp, tone: .supporting)
                 }
+#if LAA_BUILD
+                if let report, reportStaff != nil {
+                    Text(verbatim: LAARoutineDisplayName.clean(report.title))
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(.conduitAccent)
+                }
+#endif
 
                 noteText(message.content, report: report)
                     .frame(maxWidth: .infinity, alignment: .leading)

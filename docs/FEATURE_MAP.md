@@ -4601,7 +4601,7 @@ and rollback instructions · the upstream App Store build
 - Tests: `ConduitTests/LAAGroupsTests.swift`, `bridge/test/routine_delivery_test.py`, `bridge/test/notify-audience-proactive.test.mjs`
 
 **Rulings**
-- Owner, 2026-11-29: the Chat tab reads Groups (All Staff, 定期実行, the owner's own groups), then one staff list (Monet first, the six staff, the uncensored Monet last; no separate Monet rows), then Projects, built only when scrolled to. Hosted rooms are no longer listed (their history stays in Hermes).
+- Owner, 2026-11-29: the Chat tab reads Groups (All Staff, 定期実行, the owner's own groups), then one staff list (Monet first, the six staff, the uncensored Monet last; no separate Monet rows), then Projects, built only when scrolled to. Hosted rooms are no longer listed (their history stays in Hermes). In the Chat list (iPhone and Mac), All Staff and multi-member groups draw overlapping member faces (main staff first), and 定期実行 draws a dedicated routines emblem (never Monet's single face); each scheduled-run report card in 定期実行 draws its responsible staff member's avatar, name and role badge, and cached transcripts preserve `laaSpeaker` (`OfflineCachedMessage`).
 - Every group is one of Monet's conversations kept in Hermes' registry (home laa-groups.json under .hermes): All Staff is Monet's main conversation (monet_rotate moves it), 定期実行 receives every routine report as the reporting staff member, a custom group is its own conversation (deleting archives it). Monet's 1:1 in the staff list is a separate conversation (`Monet｜個別`). All Staff and 定期実行 cannot be deleted; name, members, main staff and context are editable everywhere. The uncensored Monet is never a member and no group data reaches it.
 - The addressee selector beside the composer defaults to the main staff and resets on open and after each send. The addressee answers first under its own name; Monet chairs: it may invite 1–3 named members (never everyone), at most 3 non-Monet staff turns and chain depth 2 per owner message (4 when the owner asks for a discussion); a member with nothing to add stays silent.
 - Model and effort are one setting per staff member, changed in that member's 1:1 chat and read by every group on each turn; groups have no model pickers of their own.
@@ -4612,7 +4612,7 @@ and rollback instructions · the upstream App Store build
 - Hermes emits no `user.message` for an owner message addressed to a member, so other devices see it after a reload.
 - Physical-device acceptance of the group screens is pending.
 
-**Checked:** 2026-11-29, 271267f22 (laa/chat-groups: groups, addressee, speaker rows, routing; LAAGroupsTests, Hermes groups tests 15/15, Bridge routine and proactive tests).
+**Checked:** 2026-11-30, 7d0b0ac3e (laa/chat-group-icons: All Staff/multi-member overlapping faces, 定期実行 routines emblem, responsible-staff avatar on cron report cards, cached `laaSpeaker` preservation); 2026-11-29, 271267f22 (laa/chat-groups: groups, addressee, speaker rows, routing; LAAGroupsTests, Hermes groups tests 15/15, Bridge routine and proactive tests).
 
 ## LAA Chats list
 

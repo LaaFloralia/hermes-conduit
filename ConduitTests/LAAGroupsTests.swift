@@ -99,5 +99,42 @@ final class LAAGroupsTests: XCTestCase {
         XCTAssertEqual(LAANotificationMeta.chatLinkGroup(try XCTUnwrap(URL(string: "laa://chat/0123456789ab"))), "0123456789ab")
         XCTAssertNil(LAANotificationMeta.chatLinkGroup(try XCTUnwrap(URL(string: "laa://chat/laa-cfo"))))
     }
+
+    func testGroupListIconsAndRoutineSpeakerResolution() throws {
+        let allMembers = LAAGroup.eligible.map(LAAGroup.profile)
+        let allStaffGroup = LAAGroup(id: LAAGroup.allStaffID, kind: .allStaff, name: "All Staff",
+                                     members: allMembers, main: LAAGroup.monet, context: "", sessionID: "s-all")
+        XCTAssertEqual(LAAGroupRowIconModel.resolve(for: allStaffGroup), .memberFaces(LAAGroup.eligible))
+
+        let routinesGroup = LAAGroup(id: LAAGroup.routinesID, kind: .routines, name: "定期実行",
+                                     members: allMembers, main: LAAGroup.monet, context: "", sessionID: "s-routines")
+        XCTAssertEqual(LAAGroupRowIconModel.resolve(for: routinesGroup), .routinesIcon)
+
+        let customMulti = LAAGroup(id: "abc123def456", kind: .custom, name: "財務",
+                                   members: ["laa-monet", "laa-cfo", "laa-cto"], main: "laa-cfo", context: "", sessionID: "s-c1")
+        XCTAssertEqual(LAAGroupRowIconModel.resolve(for: customMulti), .memberFaces([.cfo, .monet, .cto]))
+
+        let customSolo = LAAGroup(id: "abc123def457", kind: .custom, name: "Solo",
+                                  members: ["laa-cto"], main: "laa-cto", context: "", sessionID: "s-c2")
+        XCTAssertEqual(LAAGroupRowIconModel.resolve(for: customSolo), .singleStaff(.cto))
+
+        // Scheduled-run speaker resolution uses display_metadata.speaker first, then title prefix fallback.
+        XCTAssertEqual(LAASender.reportStaff(speaker: "laa-cfo", title: "キャンペーン・助成金"), .cfo)
+        XCTAssertEqual(LAASender.reportStaff(speaker: "laa-cto", title: "Conduitプラグイン更新の判定"), .cto)
+        XCTAssertEqual(LAASender.reportStaff(speaker: nil, title: "Sherlock｜相場チェック"), .cio)
+        XCTAssertNil(LAASender.reportStaff(speaker: nil, title: "一般チェック"))
+
+        // Offline cache round-trips laaSpeaker so cached group/routine rows keep their speaker avatar.
+        var msg = ChatMessage(id: "r1", role: .system,
+                              content: "[Cron job \"キャンペーン・助成金\" report: shown in the chat, no reply asked for]\n\n確認済み",
+                              timestamp: "2026-11-30T00:00:00Z")
+        msg.laaSpeaker = "laa-cfo"
+        let cached = try XCTUnwrap(OfflineCachedMessage(msg))
+        XCTAssertEqual(cached.laaSpeaker, "laa-cfo")
+        XCTAssertEqual(cached.chatMessage.laaSpeaker, "laa-cfo")
+        XCTAssertEqual(LAAChatsPreview.latestInRoutines([cached])?.id, "r1")
+        XCTAssertEqual(LAAChatsPreview.groupExcerpt(role: .system, text: msg.content, speaker: "laa-cfo"),
+                       "Morgan · キャンペーン・助成金")
+    }
 }
 #endif

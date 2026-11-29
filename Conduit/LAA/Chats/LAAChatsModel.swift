@@ -58,6 +58,40 @@ enum LAAChatsPreview {
         messages.last { shows(role: $0.role, content: $0.content, displayKind: $0.displayKind, audience: $0.audience) }
     }
 
+    /// For the `定期実行` group, routine report cards (`role == .system`,
+    /// `[Cron job "…" report: …]`) are the main content; include them alongside
+    /// normal turns so the Chat list shows the latest scheduled run.
+    static func showsInRoutines(role: MessageRole, content: String, displayKind: String? = nil, audience: String? = nil) -> Bool {
+        if role == .system, MessageNormalizer.isCronReportNote(content) { return true }
+        return shows(role: role, content: content, displayKind: displayKind, audience: audience)
+    }
+
+    static func latestInRoutines(_ messages: [ChatMessage]) -> ChatMessage? {
+        messages.last { showsInRoutines(role: $0.role, content: $0.content, displayKind: $0.displayKind, audience: $0.audience) }
+    }
+
+    static func latestInRoutines(_ messages: [OfflineCachedMessage]) -> OfflineCachedMessage? {
+        messages.last { showsInRoutines(role: $0.role, content: $0.content, displayKind: $0.displayKind, audience: $0.audience) }
+    }
+
+    /// Formats a group's preview line: routine reports show `<Staff> · <Title>`,
+    /// and group replies prefix the speaking staff member when known.
+    static func groupExcerpt(role: MessageRole, text: String, speaker: String?) -> String {
+        if let report = MessageNormalizer.cronReport(text) {
+            let cleaned = LAARoutineDisplayName.clean(report.title)
+            if let staff = LAASender.reportStaff(speaker: speaker, title: report.title) {
+                let name = LAAChatPerson.name(staff.name)
+                return name.isEmpty || cleaned.hasPrefix(name) ? cleaned : "\(name) · \(cleaned)"
+            }
+            return cleaned
+        }
+        let body = ChatQuote.excerpt(of: ReplyQuoteEnvelope.parse(text)?.message ?? text)
+        guard role == .assistant, let speaker = LAASenderRun.groupSpeaker(speaker),
+              let staff = LAAStaff(profile: speaker) else { return body }
+        let name = LAAChatPerson.name(staff.name)
+        return name.isEmpty ? body : "\(name): \(body)"
+    }
+
     /// The roster preview carries no role: exact `[SILENT]` tokens and internal
     /// envelopes are left out.
     static func choose(live: ChatMessage?, cached: OfflineCachedMessage?, roster: String?) -> Choice? {

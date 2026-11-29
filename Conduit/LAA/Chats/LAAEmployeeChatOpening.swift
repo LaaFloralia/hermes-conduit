@@ -136,8 +136,13 @@ struct LAAEmployeeChatOpeningView: View {
                             .laaTranscriptOwnerBubble()
                         }.laaChatColumn(.trailing)
                     } else if message.role == .assistant || message.role == .partial {
-                        LAATranscriptAgentTurn(name: LAAChatPerson.name(name), role: LAAChatPerson.role(profile: profile), timestamp: message.timestamp) {
-                            StaffAvatarView(profile: profile, name: name, size: LAATranscriptMetrics.avatar, scrolling: true)
+                        let author = LAASender.author(
+                            speaker: message.laaSpeaker,
+                            conversation: profile,
+                            identity: ConversationAgentIdentity.workspace(name: name, photoURL: nil)
+                        )
+                        LAATranscriptAgentTurn(name: author.name, role: author.role, timestamp: message.timestamp) {
+                            StaffAvatarView(profile: author.profile, name: author.avatarName, size: LAATranscriptMetrics.avatar, scrolling: true)
                         } content: {
                             MarkdownText(source: message.content)
                         }.laaChatColumn(.leading)
