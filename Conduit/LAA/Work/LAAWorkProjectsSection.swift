@@ -113,6 +113,7 @@ struct LAAWorkProjectsSection: View {
         // Re-read like the session list (every five seconds while shown), so
         // a requirement Monet finishes moves the row's count without a pull.
         .task(id: "\(bridge.revision)-\(refreshID)-\(editorID)-\(showArchived)") {
+            restoreCache(archived: showArchived)
             await load()
             while !Task.isCancelled {
                 do { try await Task.sleep(for: LAAWorkProjectHome.interval) } catch { return }
@@ -125,18 +126,66 @@ struct LAAWorkProjectsSection: View {
         projects.filter { LAAWorkRef.matches(query, ref: $0.ref, text: [$0.name]) }
     }
 
+    private func projectsCacheTarget(archived: Bool) -> String {
+        archived ? "projects:archived" : "projects:list"
+    }
+
+    /// SWR first paint: hydrate cached projects and session activity marks
+    /// immediately so cold launch and tab switches never blank-flash (req_3ac6c391f91f).
+    private func restoreCache(archived: Bool) {
+        let target = projectsCacheTarget(archived: archived)
+        if let cached = LAAWorkSessionCache.read([LAAWorkProject].self, store: drafts, device: bridge.deviceID, target: target) {
+            projects = cached
+            hasLoaded = true
+        } else {
+            projects = []
+            hasLoaded = false
+        }
+        if !archived, sessions.isEmpty,
+           let cachedSessions = LAAWorkSessionCache.read([LAAWorkSession].self, store: drafts, device: bridge.deviceID, target: "list") {
+            sessions = cachedSessions
+            LAAWorkPrefetcher.shared.prefetch(sessions: cachedSessions, bridge: bridge, drafts: drafts)
+        }
+    }
+
     @MainActor private func load() async {
         guard bridge.status == .paired else { return }
+        let archived = showArchived
+        let target = projectsCacheTarget(archived: archived)
         loading = true
         defer { loading = false }
         do {
-            let query = showArchived ? [URLQueryItem(name: "archived", value: "only")] : []
-            let loaded: [LAAWorkProject] = try await LAAWorkPaging.all(bridge, "/v1/projects", query: query)
-            guard !Task.isCancelled else { return }
-            projects = loaded; failure = nil; hasLoaded = true
+            let query = archived ? [URLQueryItem(name: "archived", value: "only")] : []
+            let projectTag = projects.isEmpty ? nil : LAAWorkSessionCache.etag(store: drafts, device: bridge.deviceID, target: target)
+            let result: LAAConditionalPageResult<LAAWorkProject> = try await LAAWorkPaging.pagesConditional(
+                bridge, "/v1/projects", query: query, ifNoneMatch: projectTag)
+            guard !Task.isCancelled, showArchived == archived else { return }
+            switch result {
+            case .unchanged(let tag):
+                if let tag { LAAWorkSessionCache.saveETag(tag, store: drafts, device: bridge.deviceID, target: target) }
+                failure = nil; hasLoaded = true
+            case .updated(let loaded, _, let tag):
+                if loaded != projects { projects = loaded }
+                failure = nil; hasLoaded = true
+                LAAWorkSessionCache.save(loaded, store: drafts, device: bridge.deviceID, target: target)
+                LAAWorkSessionCache.saveETag(tag, store: drafts, device: bridge.deviceID, target: target)
+            }
             // The marks are a hint: a failed session read leaves the last ones.
-            if !showArchived, let rows: [LAAWorkSession] = try? await LAAWorkPaging.all(bridge, "/v1/sessions") {
-                sessions = rows
+            if !archived {
+                let sessionsTag = sessions.isEmpty ? nil : LAAWorkSessionCache.etag(store: drafts, device: bridge.deviceID, target: "list")
+                if let sessionResult: LAAConditionalPageResult<LAAWorkSession> = try? await LAAWorkPaging.pagesConditional(
+                    bridge, "/v1/sessions", ifNoneMatch: sessionsTag), !Task.isCancelled {
+                    switch sessionResult {
+                    case .unchanged(let tag):
+                        if let tag { LAAWorkSessionCache.saveETag(tag, store: drafts, device: bridge.deviceID, target: "list") }
+                    case .updated(let rows, _, let tag):
+                        if rows != sessions { sessions = rows }
+                        let scoped = LAAWorkSessionScope.default(rows.filter { !$0.isArchived }, projects: projects)
+                        LAAWorkSessionCache.save(scoped, store: drafts, device: bridge.deviceID, target: "list")
+                        LAAWorkSessionCache.saveETag(tag, store: drafts, device: bridge.deviceID, target: "list")
+                        LAAWorkPrefetcher.shared.prefetch(sessions: scoped, bridge: bridge, drafts: drafts)
+                    }
+                }
             }
         } catch is CancellationError {
             return

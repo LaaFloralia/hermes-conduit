@@ -82,6 +82,9 @@ struct LAAMacShell: View {
             .laaStaffThinkingSync(bridge, active: scenePhase == .active)
             .task(id: "\(bridge.revision)|\(scenePhase == .active)") {
                 let active = scenePhase == .active
+                if active && bridge.status == .paired {
+                    Task { await LAADeviceBuildReporter.shared.report(trigger: "foreground") }
+                }
                 await usageState.synchronize(bridge: bridge, active: active)
                 guard active else { return }
                 while !Task.isCancelled {

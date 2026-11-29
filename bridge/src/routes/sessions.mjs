@@ -12,6 +12,7 @@
 // client re-reads instead of assuming it saw everything.
 
 import { sessionRefItem } from '../refs/items.mjs';
+import { conditionalJson } from './etag.mjs';
 import { parseObjectBody } from './state-file.mjs';
 
 export function createSessionRoutes({ sessions, sessionOptions, refs = null, daemon = null }) {
@@ -49,10 +50,11 @@ export function createSessionRoutes({ sessions, sessionOptions, refs = null, dae
       scope: url.searchParams.get('scope'),
     });
     observeVisible();
-    return {
-      status: 200,
-      data: { items: sessions.views(page.items).map(decorate), nextCursor: page.nextCursor, ...(page.engine ? { engine: page.engine } : {}) },
-    };
+    return conditionalJson(req, {
+      items: sessions.views(page.items).map(decorate),
+      nextCursor: page.nextCursor,
+      ...(page.engine ? { engine: page.engine } : {}),
+    });
   }
 
   async function create({ device, rawBody }) {
@@ -61,15 +63,12 @@ export function createSessionRoutes({ sessions, sessionOptions, refs = null, dae
     return { status: result.created ? 201 : 200, data: decorate(sessions.view(result.session)) };
   }
 
-  async function detail({ params }) {
+  async function detail({ req, params }) {
     const result = await sessions.getSession(params[0]);
-    return {
-      status: 200,
-      data: {
-        ...decorate(sessions.view(result.session)),
-        observation: result.observation,
-      },
-    };
+    return conditionalJson(req, {
+      ...decorate(sessions.view(result.session)),
+      observation: result.observation,
+    });
   }
 
   async function send({ req, params, rawBody }) {
@@ -183,10 +182,11 @@ export function createSessionRoutes({ sessions, sessionOptions, refs = null, dae
 
   async function conversation({ req, params }) {
     const url = new URL(req.url ?? '/', 'http://127.0.0.1');
-    return { status: 200, data: await sessions.conversation(params[0], {
+    const data = await sessions.conversation(params[0], {
       limit: url.searchParams.get('limit'),
       before: url.searchParams.get('before'),
-    }) };
+    });
+    return conditionalJson(req, data);
   }
 
   return [

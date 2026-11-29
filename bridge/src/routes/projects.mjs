@@ -33,6 +33,7 @@ import { badRequest, BridgeError, conflict, markBeforeWrite, notFound } from '..
 import { parseCursor, parseLimit, encodeCursor } from './pagination.mjs';
 import { createJsonFile, parseObjectBody } from './state-file.mjs';
 import { projectRefItem } from '../refs/items.mjs';
+import { conditionalJson } from './etag.mjs';
 
 import { changeRequirement, parseProgressNote, projectRequirements } from './project-requirements.mjs';
 import { assertOwnerSurface } from '../owner-surface.mjs';
@@ -223,13 +224,10 @@ export function createProjectRoutes({ projects, now = () => Date.now(), refs = n
       .map((project) => view(project));
     const page = items.slice(offset, offset + limit);
     observeVisible();
-    return {
-      status: 200,
-      data: {
-        items: page.map(decorate),
-        nextCursor: offset + limit < items.length ? encodeCursor(offset + limit) : null,
-      },
-    };
+    return conditionalJson(req, {
+      items: page.map(decorate),
+      nextCursor: offset + limit < items.length ? encodeCursor(offset + limit) : null,
+    });
   }
 
   function get({ params, req, internalFullSessions = false }) {

@@ -333,6 +333,11 @@ struct LAABridgeClient {
         #endif
         guard let http = response as? HTTPURLResponse else { throw LAABridgeError.invalidResponse }
         guard (200..<300).contains(http.statusCode) else {
+            if http.statusCode == 304 {
+                throw LAABridgeHTTPError(status: 304, code: nil, message: nil, retryable: nil, details: nil,
+                                         requestId: http.value(forHTTPHeaderField: "X-Request-Id"),
+                                         currentETag: http.value(forHTTPHeaderField: "ETag"))
+            }
             let envelope = try? JSONDecoder().decode(BridgeErrorEnvelope.self, from: data)
             let details = envelope?.error.details
             let currentETag = http.value(forHTTPHeaderField: "ETag") ??

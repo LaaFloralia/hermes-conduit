@@ -147,9 +147,18 @@ struct LAAWorkSessionsSection: View {
             .environmentObject(bridge)
         }
         .task(id: "\(bridge.revision)-\(refreshID)") {
+            let target = showArchived ? "archived" : "list"
             if sessions.isEmpty {
-                sessions = LAAWorkSessionCache.read([LAAWorkSession].self, store: drafts, device: bridge.deviceID, target: showArchived ? "archived" : "list") ?? []
+                let cached = LAAWorkSessionCache.read([LAAWorkSession].self, store: drafts, device: bridge.deviceID, target: target) ?? []
+                if !cached.isEmpty {
+                    sessions = cached
+                    hasLoaded = true
+                }
                 LAAWorkPrefetcher.shared.prefetch(sessions: sessions, bridge: bridge, drafts: drafts, archived: showArchived)
+            }
+            if projects.isEmpty {
+                let cachedProjects = LAAWorkSessionCache.read([LAAWorkProject].self, store: drafts, device: bridge.deviceID, target: "projects:list") ?? []
+                if !cachedProjects.isEmpty { projects = cachedProjects }
             }
             LAAPerfSignpost.shared.attach(bridge: bridge)
             await load()
@@ -252,28 +261,53 @@ struct LAAWorkSessionsSection: View {
 
     @MainActor private func load() async {
         guard bridge.status == .paired else { return }
+        let archived = showArchived
+        let sessionsTarget = archived ? "archived" : "list"
+        let projectsTarget = "projects:list"
         loading = true
         defer { loading = false; hasLoaded = true }
         do {
-            let query = showArchived ? [URLQueryItem(name: "archived", value: "only")] : []
-            async let page: (items: [LAAWorkSession], engineDown: Bool) = LAAWorkPaging.pages(bridge, "/v1/sessions", query: query)
-            async let projectPage: [LAAWorkProject] = LAAWorkPaging.all(bridge, "/v1/projects")
-            let (read, loadedProjects) = try await (page, projectPage)
-            guard !Task.isCancelled else { return }
-            let loaded = read.items
-            engineDown = read.engineDown
-            // An older Bridge ignores the filters: keep worktree and archived rows out here too.
-            let visible = loaded.filter { $0.isArchived == showArchived }
-            sessions = showArchived ? visible : LAAWorkSessionScope.default(visible, projects: loadedProjects)
-            LAAWorkSessionCache.save(sessions, store: drafts, device: bridge.deviceID, target: showArchived ? "archived" : "list")
-            LAAPerfSignpost.shared.attach(bridge: bridge)
-            LAAWorkPrefetcher.shared.prefetch(sessions: sessions, bridge: bridge, drafts: drafts, archived: showArchived)
-            projects = loadedProjects
+            let query = archived ? [URLQueryItem(name: "archived", value: "only")] : []
+            let sessionTag = sessions.isEmpty ? nil : LAAWorkSessionCache.etag(store: drafts, device: bridge.deviceID, target: sessionsTarget)
+            let projectTag = projects.isEmpty ? nil : LAAWorkSessionCache.etag(store: drafts, device: bridge.deviceID, target: projectsTarget)
+            async let page: LAAConditionalPageResult<LAAWorkSession> = LAAWorkPaging.pagesConditional(
+                bridge, "/v1/sessions", query: query, ifNoneMatch: sessionTag)
+            async let projectPage: LAAConditionalPageResult<LAAWorkProject> = LAAWorkPaging.pagesConditional(
+                bridge, "/v1/projects", ifNoneMatch: projectTag)
+            let (read, loadedProjectsResult) = try await (page, projectPage)
+            guard !Task.isCancelled, showArchived == archived else { return }
+            let effectiveProjects: [LAAWorkProject]
+            switch loadedProjectsResult {
+            case .unchanged(let tag):
+                if let tag { LAAWorkSessionCache.saveETag(tag, store: drafts, device: bridge.deviceID, target: projectsTarget) }
+                effectiveProjects = projects
+            case .updated(let loadedProjects, _, let tag):
+                if loadedProjects != projects { projects = loadedProjects }
+                LAAWorkSessionCache.save(loadedProjects, store: drafts, device: bridge.deviceID, target: projectsTarget)
+                LAAWorkSessionCache.saveETag(tag, store: drafts, device: bridge.deviceID, target: projectsTarget)
+                effectiveProjects = loadedProjects
+            }
+            switch read {
+            case .unchanged(let tag):
+                if let tag { LAAWorkSessionCache.saveETag(tag, store: drafts, device: bridge.deviceID, target: sessionsTarget) }
+            case .updated(let loaded, let down, let tag):
+                engineDown = down
+                // An older Bridge ignores the filters: keep worktree and archived rows out here too.
+                let visible = loaded.filter { $0.isArchived == archived }
+                let nextSessions = archived ? visible : LAAWorkSessionScope.default(visible, projects: effectiveProjects)
+                if nextSessions != sessions { sessions = nextSessions }
+                LAAWorkSessionCache.save(nextSessions, store: drafts, device: bridge.deviceID, target: sessionsTarget)
+                LAAWorkSessionCache.saveETag(tag, store: drafts, device: bridge.deviceID, target: sessionsTarget)
+                LAAPerfSignpost.shared.attach(bridge: bridge)
+                LAAWorkPrefetcher.shared.prefetch(sessions: nextSessions, bridge: bridge, drafts: drafts, archived: archived)
+            }
             failure = nil
         } catch is CancellationError {
             return
         } catch let error as LAABridgeError {
             failure = error.japaneseText
+        } catch let error as LAABridgeHTTPError {
+            failure = error.legacyError.japaneseText
         } catch {
             failure = "Macからの応答を読み取れませんでした。"
         }
@@ -760,6 +794,45 @@ enum LAAWorkPaging {
         } while cursor != nil && seen.count < 50
         guard cursor == nil else { throw LAABridgeError.invalidResponse }
         return (all, engineDown)
+    }
+
+    /// Conditional full-list fetch using `If-None-Match` on page 1. A 304 skips
+    /// JSON decoding and list diffing completely; multi-page results return a nil
+    /// ETag so subsequent refreshes always paginate completely.
+    @MainActor static func pagesConditional<T: Decodable>(
+        _ bridge: LAABridgeSession,
+        _ path: String,
+        query: [URLQueryItem] = [],
+        ifNoneMatch: String?
+    ) async throws -> LAAConditionalPageResult<T> {
+        let firstPath = LAAWorkPresentation.path(path, query: query)
+        let firstResponse: LAABridgeResponse<LAAWorkPage<T>>
+        do {
+            firstResponse = try await bridge.request(method: "GET", path: firstPath, ifNoneMatch: ifNoneMatch)
+        } catch let error as LAABridgeHTTPError where error.status == 304 && ifNoneMatch != nil {
+            return .unchanged(etag: error.currentETag ?? ifNoneMatch)
+        } catch let error as LAABridgeHTTPError {
+            throw error.legacyError
+        }
+        let firstPage = firstResponse.data
+        var all = firstPage.items
+        var engineDown = firstPage.engine?.available == false
+        var cursor = firstPage.nextCursor
+        guard cursor != nil else {
+            return .updated(items: all, engineDown: engineDown, etag: firstResponse.etag)
+        }
+        var seen = Set<String>()
+        if let firstCursor = cursor { seen.insert(firstCursor) }
+        while let nextCursor = cursor, seen.count < 50 {
+            let items = query + [URLQueryItem(name: "cursor", value: nextCursor)]
+            let page: LAAWorkPage<T> = try await bridge.read(LAAWorkPresentation.path(path, query: items))
+            all.append(contentsOf: page.items)
+            if page.engine?.available == false { engineDown = true }
+            cursor = page.nextCursor
+            if let cursor, !seen.insert(cursor).inserted { throw LAABridgeError.invalidResponse }
+        }
+        guard cursor == nil else { throw LAABridgeError.invalidResponse }
+        return .updated(items: all, engineDown: engineDown, etag: nil)
     }
 }
 

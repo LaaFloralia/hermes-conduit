@@ -1,9 +1,10 @@
 import { imageNotFound } from '../decisions/images.mjs';
+import { conditionalJson } from './etag.mjs';
 import { parseObjectBody } from './state-file.mjs';
 
 export function createDecisionRoutes({ service }) {
   return [
-    { method: 'GET', path: '/v1/decisions', auth: true, scope: 'sessions:read', handler: async () => ({ status: 200, data: await service.list() }) },
+    { method: 'GET', path: '/v1/decisions', auth: true, scope: 'sessions:read', handler: async ({ req }) => conditionalJson(req, await service.list()) },
     { method: 'GET', pattern: /^\/v1\/decisions\/(dec_[0-9a-f]{16})$/, auth: true, scope: 'sessions:read', handler: ({ params }) => ({ status: 200, data: service.get(params[0]) }) },
     { method: 'GET', pattern: /^\/v1\/decisions\/(dec_[0-9a-f]{16})\/images\/(img_[0-9a-f]{12})$/, auth: true, scope: 'sessions:read',
       handler: ({ req, params: [id, imgId] }) => {

@@ -103,6 +103,9 @@ struct LAAWorkSessionDetail: View {
     @State private var sentEchoes: [LAAWorkSentEcho] = []
     @State private var lastDetailData: Data?
     @State private var lastHistoryData: Data?
+    @State private var detailETag: String?
+    @State private var historyETag: String?
+    @State private var detailFromCacheOrLive = false
     @State private var conversationUnavailable = false
     @State private var cursor: String?
     @State private var notice: String?
@@ -313,7 +316,10 @@ struct LAAWorkSessionDetail: View {
         }
         .onChange(of: sentEchoes.count) { _, _ in followNewArrival() }
         .onChange(of: messages.last?.text) { _, _ in followNewArrival() }
-        .onAppear { transcriptVisible = true }
+        .onAppear {
+            transcriptVisible = true
+            if cacheIdentity == nil { restoreTranscriptCache() }
+        }
         .onDisappear { transcriptVisible = false }
         .task(id: observationKey) {
             guard transcriptVisible, scenePhase == .active else { return }
@@ -699,15 +705,34 @@ struct LAAWorkSessionDetail: View {
             // full engine directory read) waits until the history is shown
             // (BUS-575).
             let bridge = self.bridge, sessionID = id
-            async let historyRead = Self.latestHistory(bridge, sessionID)
-            let response: LAABridgeResponse<LAAWorkSession> = try await bridge.request(
-                method: "GET", path: "/v1/sessions/\(id)")
-            try Task.checkCancellation()
-            let detail = response.data
-            let detailData = try? snapshotData(detail)
-            if detailData != lastDetailData {
-                session = detail; lastDetailData = detailData
-                LAAWorkSessionCache.save(detail, store: drafts, device: bridge.deviceID, target: id)
+            let sentDetailTag = detailFromCacheOrLive ? detailETag : nil
+            let sentHistoryTag = historyReady ? historyETag : nil
+            async let historyRead = Self.latestHistory(bridge, sessionID, ifNoneMatch: sentHistoryTag)
+            let detail: LAAWorkSession
+            do {
+                let response: LAABridgeResponse<LAAWorkSession> = try await bridge.request(
+                    method: "GET", path: "/v1/sessions/\(id)", ifNoneMatch: sentDetailTag)
+                try Task.checkCancellation()
+                detail = response.data
+                detailFromCacheOrLive = true
+                detailETag = response.etag
+                LAAWorkSessionCache.saveETag(response.etag, store: drafts, device: bridge.deviceID, target: id)
+                let detailData = try? snapshotData(detail)
+                if detailData != lastDetailData {
+                    session = detail; lastDetailData = detailData
+                    LAAWorkSessionCache.save(detail, store: drafts, device: bridge.deviceID, target: id)
+                }
+            } catch let error as LAABridgeHTTPError where error.status == 304 && sentDetailTag != nil {
+                try Task.checkCancellation()
+                if let freshTag = error.currentETag {
+                    detailETag = freshTag
+                    LAAWorkSessionCache.saveETag(freshTag, store: drafts, device: bridge.deviceID, target: id)
+                }
+                guard let existing = session else {
+                    detailETag = nil
+                    return false
+                }
+                detail = existing
             }
             let retired = detail.isArchived || ["retired", "closed"].contains(detail.phase) || detail.resumedTo != nil
             if retired { poll.complete(.stopped) }
@@ -719,28 +744,38 @@ struct LAAWorkSessionDetail: View {
                 failure = nil; return true
             }
             do {
-                let history = try await historyRead.get()
+                let historyOutcome = try await historyRead.get()
                 try Task.checkCancellation()
                 if !retired { poll.complete(.success) }
-                compacting = history.compacting == true
-                // An older Bridge still sends tool rows; they are not part of
-                // the conversation the owner reads.
-                let items = history.items.filter { $0.role != "tool" }
-                let data = try? snapshotData(items)
-                if data != lastHistoryData {
-                    let shown = LAAWorkTranscriptPages.latest(items, hasOlder: history.hasOlder, onto: shownPages)
-                    messages = shown.messages; canLoadOlder = shown.canLoadOlder; backfilled = shown.backfilled
-                    lastHistoryData = data
-                    // Only the latest page is remembered, so a long session
-                    // reopens as fast as a short one.
-                    Task { @MainActor in
-                        await LAAWorkSessionCache.shared.saveAsync(items, store: drafts, device: bridge.deviceID, target: id + ":messages")
+                switch historyOutcome {
+                case .unchanged(let tag):
+                    if let tag {
+                        historyETag = tag
+                        LAAWorkSessionCache.saveETag(tag, store: drafts, device: bridge.deviceID, target: id + ":messages")
                     }
-                    LAAWorkSessionCache.shared.saveLastMessage(from: items, store: drafts, device: bridge.deviceID, sessionID: id)
-                } else if !backfilled {
-                    // The remembered page matches; only the Bridge knows
-                    // whether older pages exist.
-                    canLoadOlder = history.hasOlder ?? false
+                case .updated(let history, let tag):
+                    historyETag = tag
+                    LAAWorkSessionCache.saveETag(tag, store: drafts, device: bridge.deviceID, target: id + ":messages")
+                    compacting = history.compacting == true
+                    // An older Bridge still sends tool rows; they are not part of
+                    // the conversation the owner reads.
+                    let items = history.items.filter { $0.role != "tool" }
+                    let data = try? snapshotData(items)
+                    if data != lastHistoryData {
+                        let shown = LAAWorkTranscriptPages.latest(items, hasOlder: history.hasOlder, onto: shownPages)
+                        messages = shown.messages; canLoadOlder = shown.canLoadOlder; backfilled = shown.backfilled
+                        lastHistoryData = data
+                        // Only the latest page is remembered, so a long session
+                        // reopens as fast as a short one.
+                        Task { @MainActor in
+                            await LAAWorkSessionCache.shared.saveAsync(items, store: drafts, device: bridge.deviceID, target: id + ":messages")
+                        }
+                        LAAWorkSessionCache.shared.saveLastMessage(from: items, store: drafts, device: bridge.deviceID, sessionID: id)
+                    } else if !backfilled {
+                        // The remembered page matches; only the Bridge knows
+                        // whether older pages exist.
+                        canLoadOlder = history.hasOlder ?? false
+                    }
                 }
                 sentEchoes = LAAWorkSentEcho.pending(sentEchoes, in: messages)
                 historyReady = true
@@ -782,12 +817,22 @@ struct LAAWorkSessionDetail: View {
         }
     }
 
-    @MainActor private static func latestHistory(_ bridge: LAABridgeSession, _ id: String) async
-        -> Result<LAAWorkConversationPage, Error> {
+    private enum LatestHistoryFetch {
+        case unchanged(etag: String?)
+        case updated(LAAWorkConversationPage, etag: String?)
+    }
+
+    @MainActor private static func latestHistory(
+        _ bridge: LAABridgeSession,
+        _ id: String,
+        ifNoneMatch: String?
+    ) async -> Result<LatestHistoryFetch, Error> {
         do {
             let response: LAABridgeResponse<LAAWorkConversationPage> = try await bridge.request(
-                method: "GET", path: LAAWorkTranscriptPages.latestPath(id))
-            return .success(response.data)
+                method: "GET", path: LAAWorkTranscriptPages.latestPath(id), ifNoneMatch: ifNoneMatch)
+            return .success(.updated(response.data, etag: response.etag))
+        } catch let error as LAABridgeHTTPError where error.status == 304 && ifNoneMatch != nil {
+            return .success(.unchanged(etag: error.currentETag ?? ifNoneMatch))
         } catch {
             return .failure(error)
         }
@@ -905,7 +950,7 @@ struct LAAWorkSessionDetail: View {
             } catch let error as LAABridgeHTTPError where error.status == 410 {
                 // The history was rewritten under the page: start again from
                 // the latest page.
-                lastHistoryData = nil; backfilled = false
+                lastHistoryData = nil; historyETag = nil; backfilled = false
                 await refreshSnapshot()
             } catch {}
         }
@@ -1003,13 +1048,20 @@ struct LAAWorkSessionDetail: View {
         let cache = LAAWorkSessionCache.shared
         if let cachedSession: LAAWorkSession = cache.readMemoryOnly(LAAWorkSession.self, device: bridge.deviceID, target: id) {
             session = cachedSession
+            detailFromCacheOrLive = true
+            detailETag = cache.etag(store: drafts, device: bridge.deviceID, target: id)
         } else if session?.id != id {
             session = seed
+            detailFromCacheOrLive = false
+            detailETag = nil
         }
         lastMessagePreview = cache.readMemoryOnly(LAAWorkLastMessagePreview.self, device: bridge.deviceID, target: id + ":last")
             ?? cache.lastMessage(device: bridge.deviceID, sessionID: id)
         let cachedHistory: [LAAWorkConversationMessage]? = cache.readMemoryOnly(
             [LAAWorkConversationMessage].self, device: bridge.deviceID, target: id + ":messages")
+        if cachedHistory != nil {
+            historyETag = cache.etag(store: drafts, device: bridge.deviceID, target: id + ":messages")
+        }
         applyTranscriptCache(cachedHistory)
     }
 
@@ -1017,6 +1069,14 @@ struct LAAWorkSessionDetail: View {
     /// actor; a RAM hit above already became the first frame synchronously.
     private func restoreTranscriptCacheAsync() async {
         let cache = LAAWorkSessionCache.shared
+        if !detailFromCacheOrLive,
+           let cachedSession: LAAWorkSession = await cache.readAsync(
+            LAAWorkSession.self, store: drafts, device: bridge.deviceID, target: id) {
+            session = cachedSession
+            detailFromCacheOrLive = true
+            detailETag = cache.etag(store: drafts, device: bridge.deviceID, target: id)
+            lastDetailData = try? snapshotData(cachedSession)
+        }
         if lastMessagePreview == nil,
            let preview: LAAWorkLastMessagePreview = await cache.readAsync(
             LAAWorkLastMessagePreview.self, store: drafts, device: bridge.deviceID, target: id + ":last") {
@@ -1025,7 +1085,10 @@ struct LAAWorkSessionDetail: View {
         if !historyReady {
             let cachedHistory: [LAAWorkConversationMessage]? = await cache.readAsync(
                 [LAAWorkConversationMessage].self, store: drafts, device: bridge.deviceID, target: id + ":messages")
-            if !historyReady, let cachedHistory { applyTranscriptCache(cachedHistory) }
+            if !historyReady, let cachedHistory {
+                historyETag = cache.etag(store: drafts, device: bridge.deviceID, target: id + ":messages")
+                applyTranscriptCache(cachedHistory)
+            }
         }
     }
 

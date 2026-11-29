@@ -238,5 +238,100 @@ final class LAAWorkSessionCacheStoreTests: XCTestCase {
         XCTAssertFalse(preview.snippet.contains("\n"))
     }
 
+    func testProjectListRoundTripsThroughSessionCacheStore() {
+        let first = makeCache()
+        let project = LAAWorkProject(
+            id: "prj_0123456789ab",
+            name: "Hortensia",
+            ref: "P1",
+            etag: "W/\"1-abc\"",
+            updatedAt: "2026-11-29T15:00:00Z",
+            requirementSummary: LAAWorkRequirementSummary(completed: 3, total: 5),
+            progressNote: "In progress"
+        )
+        first.save([project], store: nil, device: "dev_a", target: "projects:list")
+        first.flush()
+
+        let fresh = makeCache()
+        let restored = fresh.read([LAAWorkProject].self, store: nil, device: "dev_a", target: "projects:list")
+        XCTAssertEqual(restored, [project])
+        XCTAssertNil(fresh.read([LAAWorkProject].self, store: nil, device: "dev_b", target: "projects:list"))
+    }
+
+    func testETagsPersistAcrossFreshInstancesAndStayPerDevice() {
+        let log = WriteLog()
+        let first = makeCache(log: log)
+        first.saveETag("W/\"aaa111\"", store: nil, device: "dev_a", target: "projects:list")
+        first.saveETag("W/\"bbb222\"", store: nil, device: "dev_a", target: "list")
+        first.saveETag("W/\"ccc333\"", store: nil, device: "dev_b", target: "list")
+        first.flush()
+
+        let writesAfterSave = log.count
+        // Saving the same ETag does not trigger redundant disk I/O.
+        first.saveETag("W/\"aaa111\"", store: nil, device: "dev_a", target: "projects:list")
+        first.flush()
+        XCTAssertEqual(log.count, writesAfterSave)
+
+        let fresh = makeCache()
+        XCTAssertEqual(fresh.etag(store: nil, device: "dev_a", target: "projects:list"), "W/\"aaa111\"")
+        XCTAssertEqual(fresh.etag(store: nil, device: "dev_a", target: "list"), "W/\"bbb222\"")
+        XCTAssertEqual(fresh.etag(store: nil, device: "dev_b", target: "list"), "W/\"ccc333\"")
+        XCTAssertNil(fresh.etag(store: nil, device: nil, target: "list"))
+
+        fresh.saveETag(nil, store: nil, device: "dev_a", target: "projects:list")
+        fresh.flush()
+        XCTAssertNil(makeCache().etag(store: nil, device: "dev_a", target: "projects:list"))
+    }
+
+    func testSWRReconciler304SkipsMutationAndOfflinePreservesCacheUntilReconnect() {
+        let log = WriteLog()
+        let cache = makeCache(log: log)
+        let initial = ["P1", "P2"]
+        cache.save(initial, store: nil, device: "dev_a", target: "projects:list")
+        cache.saveETag("W/\"tag1\"", store: nil, device: "dev_a", target: "projects:list")
+        cache.flush()
+        let baselineWrites = log.count
+
+        // 1) 304 Not Modified returns unchanged with zero disk writes or mutations.
+        let notModified = LAASWRReconciler.apply(
+            current: initial,
+            result: .success(.unchanged(etag: "W/\"tag1\"")),
+            cache: cache,
+            store: nil,
+            device: "dev_a",
+            target: "projects:list"
+        )
+        cache.flush()
+        XCTAssertEqual(notModified, .unchanged(initial))
+        XCTAssertEqual(log.count, baselineWrites)
+
+        // 2) Offline error preserves cached snapshot and ETag.
+        let offline = LAASWRReconciler.apply(
+            current: initial,
+            result: .failure(LAABridgeError.networkUnreachable),
+            cache: cache,
+            store: nil,
+            device: "dev_a",
+            target: "projects:list"
+        )
+        XCTAssertEqual(offline, .keptCachedOnError(initial))
+        XCTAssertEqual(cache.etag(store: nil, device: "dev_a", target: "projects:list"), "W/\"tag1\"")
+
+        // 3) Reconnect with new ETag merges updated list and persists new snapshot + ETag.
+        let updated = ["P1", "P2", "P3"]
+        let merged = LAASWRReconciler.apply(
+            current: initial,
+            result: .success(.updated(updated, etag: "W/\"tag2\"")),
+            cache: cache,
+            store: nil,
+            device: "dev_a",
+            target: "projects:list"
+        )
+        cache.flush()
+        XCTAssertEqual(merged, .updated(updated, etag: "W/\"tag2\""))
+        XCTAssertEqual(makeCache().read([String].self, store: nil, device: "dev_a", target: "projects:list"), updated)
+        XCTAssertEqual(makeCache().etag(store: nil, device: "dev_a", target: "projects:list"), "W/\"tag2\"")
+    }
+
 }
 #endif

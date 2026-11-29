@@ -414,6 +414,9 @@ enum LAAUsageBackground {
                     success = await refreshFromPush()
                 } else {
                     await state.refreshAndPublish(bridge: bridge)
+                    if bridge.status == .paired {
+                        _ = await LAADeviceBuildReporter.shared.report(trigger: "background")
+                    }
                     success = bridge.status == .paired && state.usage.error == nil
                 }
                 task.setTaskCompleted(success: !Task.isCancelled && success)
