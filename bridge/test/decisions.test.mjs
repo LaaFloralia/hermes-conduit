@@ -387,7 +387,7 @@ test('notifications: CLI file is detected, new is deduplicated across restart, f
   f.service.withdraw(r.id, '自分で解決');
   status = 'running'; f.advance(1000); await sessions.syncDaemon();
   status = 'idle'; f.advance(1000); await sessions.syncDaemon();
-  assert.equal(notifications[0].kind, 'session.finished');
+  assert.equal(notifications.length, 0);
 });
 
 test('history: retain closed 30 days; prune closed records, operations, notifications; retain open', async (t) => {

@@ -18,6 +18,7 @@ import { randomBytes } from 'node:crypto';
 import { join } from 'node:path';
 import { createJsonFile } from '../routes/state-file.mjs';
 import { BridgeError, conflict, notFound } from '../errors.mjs';
+import { classifyAudience } from '../notify/audience.mjs';
 
 export const EVENT_ID = /^evt_[0-9a-f]{12}$/;
 export const EVENT_KINDS = ['session.returned', 'session.error', 'session.stalled', 'decision.answered', 'decision.opened',
@@ -68,7 +69,7 @@ export function createMonetInbox({ dir, now = () => Date.now(), leaseMs = 600_00
         const existing = doc.events.find((row) => row.key === input.key);
         if (existing) return { event: existing, created: false };
         const event = {
-          id: `evt_${randomBytes(6).toString('hex')}`, kind: input.kind, key: input.key, at: stamp(), handler,
+          id: `evt_${randomBytes(6).toString('hex')}`, kind: input.kind, audience: classifyAudience({ kind: input.kind, category: input.category, impact: input.impact }).audience, key: input.key, at: stamp(), handler,
           flowId: idOrNull(input.flowId, /^flw_[0-9a-f]{12}$/), projectId: idOrNull(input.projectId, /^prj_[0-9a-f]{12}$/),
           requirementId: idOrNull(input.requirementId, /^req_[0-9a-f]{12}$/), packageId: typeof input.packageId === 'string' ? input.packageId.slice(0, 24) : null,
           sessionId: idOrNull(input.sessionId, /^ses_[0-9a-f]{6,40}$/), decisionId: idOrNull(input.decisionId, /^dec_[0-9a-f]{16}$/),

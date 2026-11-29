@@ -41,8 +41,8 @@ test('ordinary alerts cannot replay a stale decision badge', async (t) => {
   const notify = createOwnerNotifier({ file: join(dirFor(t), 'owner-notifications.json'),
     deliver: async (event) => { events.push(event); return { delivered: true }; } });
   const message = { title: '題', body: '本文', deepLink: 'laa://work/decisions/dec_0123456789abcdef' };
-  await notify({ ...message, kind: 'decision.new', ownerBadgeCount: 3, dedupeKey: 'new' });
-  await notify({ ...message, kind: 'decision.failed', ownerBadgeCount: 0, dedupeKey: 'failed' });
+  await notify({ ...message, kind: 'decision.new', meta: { category: 'owner' }, ownerBadgeCount: 3, dedupeKey: 'new' });
+  await notify({ ...message, kind: 'decision.failed', meta: { category: 'owner' }, ownerBadgeCount: 0, dedupeKey: 'failed' });
   await notify({ ...message, kind: 'task', ownerBadgeCount: 7, dedupeKey: 'task' });
   assert.deepEqual(events.map((event) => decode(event.session_id).b), [undefined, undefined, undefined]);
 });
@@ -51,7 +51,7 @@ test('preferences: defaults, partial updates, 0600, validation, quiet and muted 
   const dir = dirFor(t), file = join(dir, 'notification-preferences.json');
   const preferences = createNotificationPreferences({ file, now: () => 1000 });
   assert.deepEqual(preferences.get(), { kinds: DEFAULT_KINDS, updatedAt: null });
-  preferences.update({ kinds: { task: 'off', error: 'quiet' } });
+  preferences.update({ kinds: { task: 'off', calendar: 'quiet' } });
   assert.equal(preferences.get().kinds.question, 'alert'); assert.equal(preferences.get().updatedAt, new Date(1000).toISOString());
   assert.equal(statSync(file).mode & 0o777, 0o600);
   for (const kinds of [{ decision: 'off' }, { question: 'off' }, { approval: 'off' }, { other: 'alert' }, { task: 'loud' }, [], null]) assert.throws(() => preferences.update({ kinds }), code('notification_preferences_invalid'));
@@ -59,11 +59,11 @@ test('preferences: defaults, partial updates, 0600, validation, quiet and muted 
   const notify = createOwnerNotifier({ file: join(dir, 'notifications.json'), preferences, deliver: async (e) => { events.push(e); return { delivered: false }; } });
   const payload = { title: '題', body: '本文', deepLink: 'laa://work', dedupeKey: 'one' };
   assert.equal((await notify({ ...payload, kind: 'task' })).reason, 'muted'); assert.equal(events.length, 0);
-  await notify({ ...payload, kind: 'session.error' });
+  await notify({ ...payload, kind: 'calendar' });
   assert.equal(decode(events[0].session_id).lv, 'p');
   await notify.flush(); assert.equal(events[0].session_id, events[1].session_id);
-  await notify({ ...payload, kind: 'session.error', meta: { id: 'changed' } }); assert.equal(events[2].session_id, events[0].session_id);
-  preferences.update({ kinds: { error: 'off' } });
+  await notify({ ...payload, kind: 'calendar', meta: { id: 'changed' } }); assert.equal(events[2].session_id, events[0].session_id);
+  preferences.update({ kinds: { calendar: 'off' } });
   await notify.flush(); assert.equal(events.length, 3);
   assert.deepEqual(JSON.parse(readFileSync(join(dir, 'notifications.json'))).pending, {});
 });
@@ -255,9 +255,10 @@ test('the outbox does not retry previously queued unclassified or delegated deci
     if (online) sent.push(event.session_id);
     return { delivered: online };
   } });
-  for (const [kind, path] of [['decision.new', `decisions/${owner}`], ['decision.new', `decisions/${delegated}`],
-    ['session.question', `sessions/${daemonSessionID('native')}`]]) {
-    await notify({ kind, title: '題', body: '本文', deepLink: `laa://work/${path}`, dedupeKey: path });
+  const legacySeed = createOwnerNotifier({ file, policyEnabled: false, deliver: async () => ({ delivered: false }) });
+  for (const [kind, path, meta] of [['decision.new', `decisions/${owner}`, { category: 'owner' }], ['decision.new', `decisions/${delegated}`, { category: 'delegable' }],
+    ['session.question', `sessions/${daemonSessionID('native')}`, undefined]]) {
+    await legacySeed({ kind, title: '題', body: '本文', deepLink: `laa://work/${path}`, dedupeKey: path, meta });
   }
   online = true;
   await notify.flush((kind, link) => mayDeliverDecisionNotice(kind, link, store));

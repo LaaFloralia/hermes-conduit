@@ -23,10 +23,12 @@ test('one event per key, kept across a restart', (t) => {
   const first = h.inbox.offer(returned(1));
   assert.equal(first.created, true);
   assert.match(first.event.id, /^evt_[0-9a-f]{12}$/);
+  assert.equal(first.event.audience, 'internal');
   assert.equal(first.event.state, 'new');
   assert.equal(h.inbox.offer(returned(1, { packet: { title: '別の文面' } })).created, false);
   const again = h.reopen();
   assert.equal(again.offer(returned(1)).event.id, first.event.id);
+  assert.equal(again.get(first.event.id).audience, 'internal');
   assert.deepEqual(again.counts(), { new: 1, claimed: 0, acked: 0, failed: 0 });
   assert.throws(() => h.inbox.offer({ kind: 'session.exploded', key: 'k' }), /known kind/);
 });
@@ -89,9 +91,12 @@ test('session events: every origin, but not children, routines, archived rows or
     delegate: { sessionId: 'agent-1' }, source: 'paseo', ...extra });
   const event = sessionEvent({ previous: 'running', current: row() });
   assert.equal(event.kind, 'session.returned');
+  assert.equal(event.audience, 'internal');
   assert.equal(event.key, 'ses_00000000000000aa:session.returned:2026-11-28T09:00:00Z');
   assert.equal(event.origin, 'work');
-  assert.equal(sessionEvent({ previous: 'running', current: row({ phase: 'error' }) }).kind, 'session.error');
+  const errEvent = sessionEvent({ previous: 'running', current: row({ phase: 'error' }) });
+  assert.equal(errEvent.kind, 'session.error');
+  assert.equal(errEvent.audience, 'internal');
   assert.equal(sessionEvent({ previous: 'awaiting_review', current: row({ attentionReason: 'finished' }) }).kind, 'session.returned');
   assert.equal(sessionEvent({ previous: 'awaiting_review', current: row() }), null);
   assert.equal(sessionEvent({ current: row(), reconciled: true }).kind, 'session.returned');
@@ -116,6 +121,7 @@ test('decision and finding events: stored answers reach Monet, delivered ones ar
   const records = [answered('a', 'stored'), answered('b', 'delivered'), open, { ...open, id: `dec_${'d'.repeat(16)}`, category: 'owner' },
     answered('e', 'stored', { answer: { ...answered('e', 'stored').answer, answeredAt: '2026-11-27T00:00:00.000Z' } })];
   const events = decisionEvents(records, { since });
+  assert.ok(events.every((event) => event.audience === 'internal'));
   assert.deepEqual(events.map((event) => [event.kind, event.handler, event.key]), [
     ['decision.answered', 'monet', `dec_${'a'.repeat(16)}:answer:1`], ['decision.answered', 'digest', `dec_${'b'.repeat(16)}:answer:1`], ['decision.opened', 'monet', `dec_${'c'.repeat(16)}:open`]]);
   const linked = decisionEvents(records, { since, link: (r) => (/^dec_[ac]+$/.test(r.id) ? { fields: { flowId: 'flw_000000000001' }, answered: 'pipeline', skipOpen: true } : null) });
@@ -124,6 +130,7 @@ test('decision and finding events: stored answers reach Monet, delivered ones ar
   const findings = findingEvents([{ id: `fnd_${'1'.repeat(16)}`, status: 'delegated', pickup: null, delegatedAt: since, title: '気づき', found: 'f', plan: 'p', effort: 'small', source: { sessionId: null } },
     { id: `fnd_${'2'.repeat(16)}`, status: 'delegated', pickup: { at: since, plan: 'x' }, delegatedAt: since, title: '着手済み', source: {} },
     { id: `fnd_${'3'.repeat(16)}`, status: 'open', pickup: null, delegatedAt: null, title: '未委譲', source: {} }], { since });
+  assert.ok(findings.every((event) => event.audience === 'internal'));
   assert.deepEqual(findings.map((event) => [event.kind, event.key, event.packet.title]), [['finding.delegated', `fnd_${'1'.repeat(16)}:delegated`, '気づき']]);
 });
 
