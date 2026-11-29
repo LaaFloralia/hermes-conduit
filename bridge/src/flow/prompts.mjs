@@ -139,7 +139,7 @@ export function packageTask({ pkg, design, requirement, decisions = [] }) {
     '- R1: No DeepSeek seat in any Session (parent, child, or fallback).',
     '- R2: No Neon/Hydrogen via API key (pi-gemini-api); Neon/Hydrogen Sessions run on Antigravity subscription only.',
     '- R3: Seat by difficulty with effort stated; fallback Claude <-> Google only, never DeepSeek or metered API.',
-    '- R4: Whenever using sub-agents, use exactly one SWE-2.1 (not zero, not two or more; until 2026-12-08); others Hydrogen natives under Neon or Sonnet/Opus under Claude (Rule G: no agy child under Claude). Read back provider, model, effort of every start.',
+    '- R4 / J57 (dec_329268062cd96875): Until 2026-12-08 PT (2026-12-09 17:00 JST), at most one SWE-2.1 child per Session (P0 priority, default High, global cap 2, overflow to Hydrogen/Antigravity 3p). After 2026-12-08 PT, mandatory SWE-2.1 retires (0 auto SWE-2.1): route children to Hydrogen under Neon parents and Sonnet/Opus for hard/look/Claude parents ($0/day; Rule G: no agy child under Claude; Devin Pro manual-only through 12-27 then Free 12-28). Read back provider, model, effort of every start.',
     '',
     'RETURN FORMAT — end your last message with this hand-off slip (hq/roles/PROTOCOL.md). RESULT is your claim; Monet verifies CHANGED and VERIFIED against the real thing.',
     'RESULT: done | partial | blocked',

@@ -10,7 +10,7 @@
   "implementation": {
     "defaultProfile": "neon-orchestrator",
     "allowedProfiles": ["neon-orchestrator", "neon-xhigh", "neon-high", "neon-medium", "hydrogen-high", "hydrogen-medium"],
-    "comment": "S11 / R1-R4 (owner 2026-11-29 master plan): default parent neon-orchestrator (hard neon-xhigh, large neon-high, medium neon-medium/hydrogen-high, light hydrogen-medium). Opus is look-judge child only (X-MONET queue after 12-02 18:00 JST). DeepSeek, API-key Neon/Hydrogen/Claude (pi-gemini-api/pi-claude-api), GPT/Codex/Pi and Devin parent profiles are refused."
+    "comment": "S11 / R1-R4 / J57 (dec_329268062cd96875): default parent neon-orchestrator (hard neon-xhigh, large neon-high, medium neon-medium/hydrogen-high, light hydrogen-medium). Post-12-08 PT (2026-12-09 17:00 JST) per J57 Option 1: retire mandatory SWE-2.1 child rule (0 auto SWE-2.1; children route to Hydrogen under Neon + Sonnet/Opus for hard/look/Claude at $0/day; Devin Pro manual-only through 12-27 then Free 12-28). Opus is look-judge child only (X-MONET queue after 12-02 18:00 JST). DeepSeek, API-key Neon/Hydrogen/Claude (pi-gemini-api/pi-claude-api), GPT/Codex/Pi and Devin parent profiles are refused."
   },
   "session": { "mode": "bypass" },
   "staff": {
