@@ -43,6 +43,7 @@ export function createBrainRoutes({
   createPrefixes,
   journalFile,
   search = null,
+  ownerSearch = null,
   gates = null,
   syncthing = {},
   now = () => Date.now(),
@@ -54,6 +55,7 @@ export function createBrainRoutes({
     createPrefixes,
     journalFile,
     search,
+    ownerSearch,
     now,
     gates: gates ?? {
       git: createGitGate({ vaultRoot }),
@@ -104,16 +106,20 @@ export function createBrainRoutes({
   // adapter as the route handler.
   async function searchNotes({ req, device }) {
     const q = url(req);
+    const owner = ownerAudience(q, device);
+    const maxK = owner ? 50 : 10;
     const rawK = q.searchParams.get('k');
     const k = rawK === null || rawK === '' ? 5 : Number(rawK);
-    if (!Number.isInteger(k) || k < 1 || k > 10) throw badRequest('k_invalid', 'k must be an integer between 1 and 10');
+    if (!Number.isInteger(k) || k < 1 || k > maxK) {
+      throw badRequest('k_invalid', `k must be an integer between 1 and ${maxK}`);
+    }
     const data = await brain.search({
       query: q.searchParams.get('q') ?? '',
       k,
       areas: parseAreas(q),
       adopted: parseFlag(q.searchParams.get('adopted')),
       rerank: parseFlag(q.searchParams.get('rerank')),
-      owner: ownerAudience(q, device),
+      owner,
     });
     return { status: 200, data };
   }
@@ -166,6 +172,7 @@ export function brainRoutes({ store, now = () => Date.now(), options = {} } = {}
     createPrefixes: options.createPrefixes ?? resolveBrainCreatePrefixes(),
     journalFile: options.journalFile ?? join(store.dir, 'brain-create', 'journal.jsonl'),
     search: options.search ?? null,
+    ownerSearch: options.ownerSearch ?? null,
     gates: options.gates ?? null,
     syncthing: {
       configPath: options.syncthing?.configPath ?? resolveSyncthingConfigPath(),

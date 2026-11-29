@@ -7,6 +7,9 @@
 //
 
 import Combine
+#if LAA_BUILD
+import CoreSpotlight
+#endif
 import Darwin
 import SwiftUI
 import UIKit
@@ -648,6 +651,8 @@ struct ConduitApp: App {
             // the same route as an in-app link once Hermes is connected.
             .onOpenURL { url in
                 #if LAA_BUILD
+                if url.scheme == "laa", ["search", "studio", "drive", "brain"].contains(url.host ?? ""),
+                   LAASearchRouter.shared.handle(url: url, appState: appState, openTab: { _ in }) { return }
                 if LAAWorkLinkRequest.shared.open(url) { return }
                 #endif
                 if appState.routeWidgetLaunchURL(url) { return }
@@ -657,6 +662,11 @@ struct ConduitApp: App {
                 guard let link = ConduitAppLink(externalURL: url) else { return }
                 pendingExternalLink = link
             }
+            #if LAA_BUILD
+            .onContinueUserActivity(CSSearchableItemActionType) { activity in
+                _ = LAASearchRouter.shared.handleSpotlightActivity(activity, appState: appState) { _ in }
+            }
+            #endif
             .task(id: externalLinkRouteKey) {
                 guard appState.isConnected, let link = pendingExternalLink else { return }
                 pendingExternalLink = nil

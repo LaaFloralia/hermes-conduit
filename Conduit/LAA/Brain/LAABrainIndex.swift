@@ -71,14 +71,9 @@ struct LAABrainIndex {
         let term = query.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !term.isEmpty else { return [] }
         return entries.compactMap { entry in
-            let options: String.CompareOptions = [.caseInsensitive, .diacriticInsensitive, .widthInsensitive]
-            if let range = entry.text.range(of: term, options: options, locale: Locale(identifier: "ja_JP")) {
-                let start = entry.text.index(range.lowerBound, offsetBy: -40, limitedBy: entry.text.startIndex) ?? entry.text.startIndex
-                let end = entry.text.index(range.upperBound, offsetBy: 80, limitedBy: entry.text.endIndex) ?? entry.text.endIndex
-                return LAABrainHit(path: entry.file.path, section: "", text: String(entry.text[start..<end]))
-            }
-            return entry.file.path.range(of: term, options: options, locale: Locale(identifier: "ja_JP")) != nil
-                ? LAABrainHit(path: entry.file.path, section: "", text: "") : nil
+            guard LAASearchNormalizer.matches(term, ref: nil, in: [entry.text, entry.file.path]) else { return nil }
+            let snippet = LAASearchNormalizer.snippet(in: entry.text, query: term, maxLength: 160)
+            return LAABrainHit(path: entry.file.path, section: "", text: snippet)
         }
     }
 

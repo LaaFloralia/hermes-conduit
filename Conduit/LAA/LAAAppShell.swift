@@ -11,6 +11,7 @@ struct LAAAppShell: View {
     let onRequestSettings: () -> Void
 
     @ObservedObject private var workLinkRequest = LAAWorkLinkRequest.shared
+    @ObservedObject private var searchRouter = LAASearchRouter.shared
     @StateObject private var usageState = LAAUsageState()
     @ObservedObject private var dailyRequest = LAABrainDailyRequest.shared
     @ObservedObject var employeeCalls: LAAEmployeeCallCoordinator
@@ -112,6 +113,40 @@ struct LAAAppShell: View {
                 guard request != nil else { return }
                 selectedTab = .brain
                 appState.requestSettingsDismissal()
+            }
+            .onChange(of: searchRouter.pendingTab, initial: true) { _, tab in
+                guard let tab else { return }
+                searchRouter.pendingTab = nil
+                selectedTab = (tab == .source ? .studio : tab)
+                appState.requestSettingsDismissal()
+            }
+            .onChange(of: searchRouter.pendingBrainPath, initial: true) { _, path in
+                guard let path, !path.isEmpty else { return }
+                selectedTab = .brain
+                appState.requestSettingsDismissal()
+            }
+            .onChange(of: searchRouter.pendingStudioID, initial: true) { _, id in
+                guard let id, !id.isEmpty else { return }
+                selectedTab = .studio
+                appState.requestSettingsDismissal()
+            }
+            .onChange(of: searchRouter.pendingTaskID, initial: true) { _, id in
+                guard let id, !id.isEmpty else { return }
+                selectedTab = .work
+                appState.requestSettingsDismissal()
+            }
+            .sheet(isPresented: $searchRouter.isPresented) {
+                NavigationStack {
+                    LAAUnifiedSearchView(onSelectTab: { tab in
+                        selectedTab = (tab == .source ? .studio : tab)
+                    })
+                }
+                .environmentObject(appState)
+                .environmentObject(bridge)
+            }
+            .task(id: "\(bridge.revision)|\(scenePhase == .active)|\(appState.botRoster.count)|\(appState.sessions.count)") {
+                guard scenePhase == .active else { return }
+                await LAASpotlightIndexer.syncFromApp(appState: appState, bridge: bridge)
             }
             .environment(\.v2Shell, V2ShellContext(
                 pickProfile: { profile in
@@ -275,6 +310,19 @@ struct LAAAppShell: View {
                 // settings button); a title here would repeat the "Chat"
                 // heading in the body.
                 LAAChatsView(appState: appState, showsGlassTabBar: !barHidden)
+                    .toolbar {
+                        if !settingsCardOpen {
+                            ToolbarItem(placement: .topBarLeading) {
+                                Button { searchRouter.present() } label: {
+                                    Image(systemName: "magnifyingglass")
+                                        .frame(width: 44, height: 44)
+                                }
+                                .accessibilityLabel(Text(verbatim: LAASearchCopy.title))
+                                .accessibilityIdentifier("laa.chats.unifiedSearch")
+                                .laaHiddenBehindSettingsCard()
+                            }
+                        }
+                    }
                     .navigationDestination(for: V2Route.self) { route in
                         switch route {
                         case .conversation:

@@ -22,6 +22,7 @@ struct LAAMacSidebar: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             heading
+            quickSearchButton
             ScrollView {
                 VStack(alignment: .leading, spacing: LAASpacing.x1) {
                     ForEach(LAAMacSection.allCases) { item in
@@ -39,6 +40,42 @@ struct LAAMacSidebar: View {
         // No background of its own: the split view's floating sidebar is
         // system glass, and the window supplies the paper behind it.
         .accessibilityIdentifier("laa.mac.sidebar")
+    }
+
+    private var quickSearchButton: some View {
+        Button {
+            LAAMacCommandsModel.shared.quickSearch += 1
+        } label: {
+            HStack(spacing: LAASpacing.x2) {
+                LAAIconImage(.search, size: LAAIconSize.inline / LAAMacWindow.scale)
+                    .foregroundStyle(LAAColor.secondaryText)
+                    .accessibilityHidden(true)
+                Text(verbatim: LAASearchCopy.title)
+                    .laaTextStyle(.secondary)
+                    .foregroundStyle(LAAColor.secondaryText)
+                Spacer(minLength: 0)
+                Text(verbatim: "⌘K")
+                    .laaTextStyle(.note)
+                    .foregroundStyle(LAAColor.secondaryText)
+            }
+            .padding(.horizontal, LAASpacing.x3)
+            .frame(maxWidth: .infinity, minHeight: LAASpacing.minimumTouchTarget, alignment: .leading)
+            .background(
+                RoundedRectangle(cornerRadius: LAARadius.card)
+                    .fill(LAAColor.subtleSurface)
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: LAARadius.card)
+                    .stroke(LAAColor.separator, lineWidth: 1)
+            )
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .padding(.horizontal, LAASpacing.x2)
+        .padding(.bottom, LAASpacing.x1)
+        .accessibilityLabel(Text(verbatim: "\(LAASearchCopy.title) (⌘K)"))
+        .accessibilityIdentifier("laa.mac.quickSearch")
+        .help("\(LAASearchCopy.title) (⌘K)")
     }
 
     private var heading: some View {

@@ -98,6 +98,7 @@ final class LAAMacCommandsModel: ObservableObject {
     @Published var openSettings = 0
     @Published var closeConversation = 0
     @Published var fitWindow = 0
+    @Published var quickSearch = 0
 }
 
 extension LAACopy {
@@ -112,6 +113,7 @@ extension LAACopy {
 
     static let macMenuGo = "Go"
     static let macToggleSidebar = "Toggle Sidebar"
+    static let macQuickSearch = "Quick Search"
     static let macSearch = "Search"
     static let macReload = "Reload"
     static let macSettingsMenu = "Settings…"

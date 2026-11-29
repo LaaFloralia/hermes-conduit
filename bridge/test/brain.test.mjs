@@ -297,7 +297,7 @@ test('owner UI lists and reads restricted and conflict notes without exposing hi
 
 test('owner full text search stays local even when rerank is requested', async (t) => {
   const logs = [];
-  const { api, calls } = await startBrain(t, { log: (entry) => logs.push(entry) });
+  const { api, calls, root } = await startBrain(t, { log: (entry) => logs.push(entry) });
   const token = await api.token([...DEFAULT_SCOPES, 'brain:owner']);
   const res = await api.request('/v1/brain/search?audience=owner&q=あとで&k=10&rerank=1', { token });
   assert.equal(res.status, 200);
@@ -306,6 +306,19 @@ test('owner full text search stays local even when rerank is requested', async (
   assert.equal(calls.length, 0, 'owner search must not invoke the agent search adapter');
   await api.request(`/v1/brain/files/${fileId('Inbox/Draft.md')}?audience=owner`, { token });
   assert.ok(!JSON.stringify(logs).includes('あとで確認'), 'note body must never appear in Bridge request logs');
+
+  // Owner search supports up to k=50 (for complete 【記入】 lists) and Japanese NFKC/kana matching.
+  for (let i = 1; i <= 15; i += 1) {
+    writeFileSync(join(root, `Company/Unfilled-${i}.md`), `# Unfilled ${i}\n状態: 未記入\n【記入】 スクリーンショット\n`);
+  }
+  const ownerMany = await api.request('/v1/brain/search?audience=owner&q=%E3%80%90%E8%A8%98%E5%85%A5%E3%80%91&k=50', { token });
+  assert.equal(ownerMany.status, 200);
+  assert.equal(ownerMany.body.data.results.length, 15);
+  const ownerKana = await api.request('/v1/brain/search?audience=owner&q=%E3%81%99%E3%81%8F%E3%82%8A%E3%83%BC%E3%82%93%E3%81%97%E3%82%87%E3%81%A3%E3%81%A8&k=20', { token });
+  assert.equal(ownerKana.status, 200);
+  assert.equal(ownerKana.body.data.results.length, 15);
+  const ownerTooBig = await api.request('/v1/brain/search?audience=owner&q=x&k=51', { token });
+  assert.equal(ownerTooBig.status, 400);
 });
 
 test('revoking or removing the owner grant invalidates full-vault access', async (t) => {

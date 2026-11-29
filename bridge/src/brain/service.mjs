@@ -25,6 +25,20 @@ function failClosed(name) {
   };
 }
 
+function foldJapanese(text) {
+  let out = '';
+  const folded = String(text).normalize('NFKC').toLowerCase();
+  for (let i = 0; i < folded.length; i += 1) {
+    const code = folded.charCodeAt(i);
+    if (code >= 0x3041 && code <= 0x3096) {
+      out += String.fromCharCode(code + 0x60);
+    } else {
+      out += folded[i];
+    }
+  }
+  return out;
+}
+
 export function createBrainService({
   vaultRoot,
   policyFile,
@@ -32,6 +46,7 @@ export function createBrainService({
   createPrefixes = ['Inbox/'],
   journalFile = null,
   search = null,
+  ownerSearch = null,
   gates = {},
   now = () => Date.now(),
   policyLoader = loadPolicy,
@@ -116,18 +131,34 @@ export function createBrainService({
       // Owner UI is a direct, literal vault search. It never invokes a model
       // or inherits the narrower policy for agent/automatic processing.
       if (owner) {
+        if (typeof ownerSearch === 'function') {
+          const hits = ownerSearch({ query: text, k, policy: policy(), vault: vault() });
+          if (hits) {
+            return { query: text, found: hits.length > 0, matchBasis: 'lexical_only',
+              areas: [], optionalAreas: [], rerank: false, results: hits, nextCursor: null };
+          }
+        }
         const source = vault();
-        const needle = text.toLocaleLowerCase();
+        const needle = foldJapanese(text);
+        const looseNeedle = needle.replace(/\u30fc/g, '');
         const results = [];
         for (const file of source.list({ allowedAreas: null, owner: true })) {
           if (file.unreadable) continue;
           let note;
           try { note = source.read({ path: file.path, allowedAreas: null }); } catch { continue; }
-          const index = note.text.toLocaleLowerCase().indexOf(needle);
-          if (index < 0 && !note.path.toLocaleLowerCase().includes(needle)) continue;
+          const foldedText = foldJapanese(note.text);
+          const foldedPath = foldJapanese(note.path);
+          let index = foldedText.indexOf(needle);
+          const inPath = foldedPath.includes(needle)
+            || (looseNeedle.length > 0 && foldedPath.replace(/\u30fc/g, '').includes(looseNeedle));
+          if (index < 0 && !inPath && looseNeedle.length > 0) {
+            index = foldedText.replace(/\u30fc/g, '').indexOf(looseNeedle);
+          }
+          if (index < 0 && !inPath) continue;
+          const start = index >= 0 ? Math.max(0, index - 100) : 0;
           results.push({ path: note.path, section: '', lines: null, zone: note.area,
             status: note.status, checked: note.checked, relevance: null,
-            relevanceStatus: 'unjudged', text: note.text.slice(Math.max(0, index - 100), Math.max(0, index - 100) + 4000) });
+            relevanceStatus: 'unjudged', text: note.text.slice(start, start + 4000) });
           if (results.length >= k) break;
         }
         return { query: text, found: results.length > 0, matchBasis: 'lexical_only',

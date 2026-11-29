@@ -29,6 +29,8 @@ struct LAAMacCommands: Commands {
         // `.pasteboard` keeps Undo/Redo and Cut/Copy/Paste/Delete/Select All,
         // drops the inert Find submenu, and puts Search (⌘F) in Edit.
         CommandGroup(after: .pasteboard) {
+            Button(LAACopy.macQuickSearch) { model.quickSearch += 1 }
+                .keyboardShortcut("k", modifiers: .command)
             Button(LAACopy.macSearch) { section?.focusSearch() }
                 .keyboardShortcut("f", modifiers: .command)
                 .disabled(section?.canSearch != true)

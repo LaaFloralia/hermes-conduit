@@ -20,6 +20,7 @@ struct LAAMacShell: View {
 
     @ObservedObject private var commands = LAAMacCommandsModel.shared
     @ObservedObject private var workLinkRequest = LAAWorkLinkRequest.shared
+    @ObservedObject private var searchRouter = LAASearchRouter.shared
     @ObservedObject private var dailyRequest = LAABrainDailyRequest.shared
     @StateObject private var usageState = LAAUsageState()
 
@@ -121,7 +122,43 @@ struct LAAMacShell: View {
             .onChange(of: commands.toggleSidebar) { _, _ in
                 columnVisibility = columnVisibility == .detailOnly ? .all : .detailOnly
             }
+            .onChange(of: commands.quickSearch) { _, _ in searchRouter.present() }
             .onChange(of: commands.openSettings) { _, _ in onRequestSettings() }
+            .onChange(of: searchRouter.pendingTab, initial: true) { _, tab in
+                guard let tab else { return }
+                searchRouter.pendingTab = nil
+                let target = (tab == .source ? LAAMacSection.drive : LAAMacSection.allCases.first { $0.tab == tab } ?? .chats)
+                storedSection = target.rawValue
+                appState.requestSettingsDismissal()
+            }
+            .onChange(of: searchRouter.pendingBrainPath, initial: true) { _, path in
+                guard let path, !path.isEmpty else { return }
+                storedSection = LAAMacSection.brain.rawValue
+                appState.requestSettingsDismissal()
+            }
+            .onChange(of: searchRouter.pendingStudioID, initial: true) { _, id in
+                guard let id, !id.isEmpty else { return }
+                storedSection = LAAMacSection.studio.rawValue
+                appState.requestSettingsDismissal()
+            }
+            .onChange(of: searchRouter.pendingTaskID, initial: true) { _, id in
+                guard let id, !id.isEmpty else { return }
+                storedSection = LAAMacSection.work.rawValue
+                appState.requestSettingsDismissal()
+            }
+            .sheet(isPresented: $searchRouter.isPresented) {
+                LAAUnifiedSearchView(onSelectTab: { tab in
+                    let target = (tab == .source ? LAAMacSection.drive : LAAMacSection.allCases.first { $0.tab == tab } ?? .chats)
+                    storedSection = target.rawValue
+                })
+                .environmentObject(appState)
+                .environmentObject(bridge)
+                .laaSheetSize(.page)
+            }
+            .task(id: "\(bridge.revision)|\(scenePhase == .active)|\(appState.botRoster.count)|\(appState.sessions.count)") {
+                guard scenePhase == .active else { return }
+                await LAASpotlightIndexer.syncFromApp(appState: appState, bridge: bridge)
+            }
             .onChange(of: commands.closeConversation) { _, _ in appState.showSidebar = true }
             // Another section has no conversation on screen, so the chat
             // stops counting as seen and its streaming rows stop redrawing.
@@ -141,6 +178,9 @@ struct LAAMacShell: View {
                 if !seededDailyFixture && ProcessInfo.processInfo.arguments.contains("-laa-brain-daily-fixture") {
                     seededDailyFixture = true
                     dailyRequest.enqueue()
+                }
+                if ProcessInfo.processInfo.arguments.contains("-laa-search-fixture") {
+                    searchRouter.present()
                 }
                 #endif
             }

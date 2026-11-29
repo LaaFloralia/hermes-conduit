@@ -5048,3 +5048,30 @@ the contract (`bridge/docs/habits.md`) · the upstream App Store build (has no H
 - The Mac layout was built for Catalyst but not yet opened on a Mac; the owner's iPhone has not run it.
 
 **Checked:** 2026-11-27, laa/v2-design-polish (Today's mode control reads Agenda, Week, Month, Habits); 2026-11-14, wt-habits-20261114, baseline 38a21578 (Bridge 903 tests, LAA habits unit, snapshot and UI tests, LAA/Catalyst/default builds).
+
+## Search
+
+Unified cross-domain search, per-surface search fields, Spotlight indexing, and App Intents entities in the LAA app (Hortensia) and Bridge.
+
+**Siblings:** iPhone unified search sheet (Chats top bar magnifying glass) · Mac unified search sheet (`⌘K` and sidebar Quick Search) · Chats full-text search · In-chat search · Doc (Brain and HQ notes) search · Drive search (Workspace and Ultra kept separate) · Core Spotlight and App Intents (`IndexedEntity`, `LAASearchAppIntent`) · Alstroemeria cross-cutting search of tools, models, routines and skills (external link only, never duplicated)
+
+**Code**
+- Client normalizer, internal filter, models, router, Spotlight, intents, settings and unified UI: `Conduit/LAA/Search/LAASearchCopy.swift`, `Conduit/LAA/Search/LAASearchNormalizer.swift`, `Conduit/LAA/Search/LAASearchInternalFilter.swift`, `Conduit/LAA/Search/LAASearchModels.swift`, `Conduit/LAA/Search/LAASearchEngine.swift`, `Conduit/LAA/Search/LAASearchRouter.swift`, `Conduit/LAA/Search/LAAUnifiedSearchView.swift`, `Conduit/LAA/Search/LAASpotlightIndexer.swift`, `Conduit/LAA/Search/LAASearchAppIntents.swift`, `Conduit/LAA/Search/LAASearchSettingsRow.swift`
+- Shared search field and Brain local normalization: `Conduit/LAA/Design/LAASearchField.swift`, `Conduit/LAA/Brain/LAABrainIndex.swift`, `Conduit/LAA/Brain/LAABrainView.swift`
+- App shell, Mac commands/sidebar, Settings, Shortcuts and URL routing: `Conduit/ConduitApp.swift`, `Conduit/LAA/LAAAppShell.swift`, `Conduit/LAA/Mac/LAAMacSection.swift`, `Conduit/LAA/Mac/LAAMacCommands.swift`, `Conduit/LAA/Mac/LAAMacSidebar.swift`, `Conduit/LAA/Mac/LAAMacShell.swift`, `Conduit/Views/AuxiliaryViews.swift`, `Conduit/Intents/StartVoiceConversationIntent.swift`, `Conduit/LAA/Assets/LAAAssetsView.swift`
+- Bridge FTS5 index, service and routes: `bridge/src/search/normalize.mjs`, `bridge/src/search/internal-filter.mjs`, `bridge/src/search/index.mjs`, `bridge/src/search/service.mjs`, `bridge/src/routes/search.mjs`, `bridge/src/routes/brain.mjs`, `bridge/src/routes/index.mjs`, `bridge/src/http.mjs`, `bridge/src/brain/service.mjs`
+- Tests: `bridge/test/search.test.mjs`, `ConduitTests/LAASearchTests.swift`, `ConduitTests/LAASearchSnapshotTests.swift`
+
+**Rulings**
+- Internal machine turns (`audience == "internal"`, internal `displayKind`, Bridge origin headers, `RESULT:` slips) never appear in unified search, snippets, or Core Spotlight (`LAASearchInternalFilter` and `bridge/src/search/internal-filter.mjs`).
+- Japanese queries fold NFKC/case/hiragana-to-katakana and strip prolonged vowel marks (`ー`) consistently across client, Bridge SQLite FTS5 trigram index, and Brain local vault search. Typing `【記入】` in owner search returns up to 50 unfilled Brain notes without truncation.
+- Workspace Drive (`drive_workspace`) and Ultra Drive 30TB (`drive_ultra`) remain separated in domains, UI filter chips, result groups, deep links, and offline caches (hq/tools/STORAGE.md).
+- Brain local-only notes (`!zone.jev`) never leak body snippets into Core Spotlight or `IndexedEntity` caches (`contentDescription = nil`), restricted Brain areas require `includeRestricted=1` + `brain:owner`, Triteleia/Journal (`/Users/laa/dev/journal`) is never indexed, and one master Settings toggle clears all Spotlight items and AppEntities immediately when disabled.
+- Tool/feature/model/schedule/skill search lives in Alstroemeria; unified search renders only an external link card when configured via `LAA_ALSTROEMERIA_URL` and never duplicates that index.
+
+**Open gaps**
+- Live calendar and Studio search results populate once those cached adapters return a warm snapshot; cold first fetches do not block search past the latency budget.
+- Core Spotlight continuation relies on `CSSearchableItemActionType` handling at runtime on iOS/macOS; Xcode Catalyst unit/snapshot tests verify attributes, clearing, and deep-link routing in-process.
+
+**Checked:** 2026-11-29, d3d0e8aa0 (laa/hortensia-search-20261129)
+

@@ -18,6 +18,7 @@ struct LAABrainView: View {
     @StateObject private var readingPositions = LAABrainReadingPositions()
     @StateObject private var local = LAABrainLocalVault()
     @ObservedObject private var dailyRequest = LAABrainDailyRequest.shared
+    @ObservedObject private var searchRouter = LAASearchRouter.shared
     let onRequestSettings: () -> Void
     @Environment(\.laaDesktop) private var laaDesktop
     @State private var path: [LAABrainRoute] = []
@@ -191,6 +192,11 @@ struct LAABrainView: View {
         }
         .onChange(of: editorIsOpen) { _, isOpen in
             if !isOpen { Task { await refreshRecoveryAvailability() } }
+        }
+        .onChange(of: searchRouter.pendingBrainPath, initial: true) { _, targetPath in
+            guard let targetPath, !targetPath.isEmpty else { return }
+            searchRouter.pendingBrainPath = nil
+            open(.note(LAABrainReference(path: targetPath, includeInbox: true)))
         }
         // Include presented sheets: upstream keys otherwise turn only some actions English.
         .environment(\.locale, Locale(identifier: "ja_JP"))
@@ -823,7 +829,7 @@ struct LAABrainView: View {
     @ViewBuilder private var searchResults: some View {
         if let searchError { failure(searchError) }
         else if isSearching || (local.isReady && isIndexing) { ProgressView().accessibilityLabel(Text(verbatim: "Searching")) }
-        else if hits.isEmpty { Text(verbatim: "検索結果はありません。 ").foregroundStyle(LAAColor.secondaryText) }
+        else if hits.isEmpty { Text(verbatim: "検索結果はありません。").foregroundStyle(LAAColor.secondaryText) }
         else {
             Text(verbatim: "Search Results").laaTextStyle(.secondary).foregroundStyle(LAAColor.secondaryText)
             ForEach(hits) { hit in
@@ -963,7 +969,7 @@ struct LAABrainView: View {
         hits = []; searchError = nil; isSearching = true
         do {
             try await Task.sleep(for: .milliseconds(350))
-            guard let route = LAABrainPaths.request("/v1/brain/search", items: [URLQueryItem(name: "q", value: term), URLQueryItem(name: "k", value: "10")], includeInbox: inbox) else { throw LAABridgeError.invalidResponse }
+            guard let route = LAABrainPaths.request("/v1/brain/search", items: [URLQueryItem(name: "q", value: term), URLQueryItem(name: "k", value: "50")], includeInbox: inbox) else { throw LAABridgeError.invalidResponse }
             let result: LAABrainSearch = try await LAABrainData.read(route, bridge: bridge)
             try Task.checkCancellation()
             guard term == query.trimmingCharacters(in: .whitespacesAndNewlines), inbox == includeInbox else { return }

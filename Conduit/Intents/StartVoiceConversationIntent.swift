@@ -131,6 +131,15 @@ struct ConduitVoiceShortcuts: AppShortcutsProvider {
             shortTitle: "今日のデイリーノートを開く",
             systemImageName: "calendar.badge.plus"
         )
+        AppShortcut(
+            intent: LAASearchAppIntent(),
+            phrases: [
+                "Search \(.applicationName)",
+                "\(.applicationName)を検索",
+            ],
+            shortTitle: "Search LAA",
+            systemImageName: "magnifyingglass"
+        )
         #else
         AppShortcut(
             intent: StartVoiceConversationIntent(),

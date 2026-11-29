@@ -90,7 +90,12 @@ struct LAAAssetsView: View {
         .onDisappear { folderTask?.cancel() }
         // A Drive link (laa://assets) opens the Studio tab on its Drive page.
         .onChange(of: linkRequest.generation) { _, _ in
-            if linkRequest.url?.host == "assets" { studioSelected = false }
+            guard let url = linkRequest.url, url.host == "assets" else { return }
+            studioSelected = false
+            if let account = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems?.first(where: { $0.name == "account" })?.value {
+                if account == "ultra" { driveAccount = .ultra }
+                else if account == "workspace" { driveAccount = .workspace }
+            }
         }
         .confirmationDialog(String("このフォルダを端末に保存しますか？"), isPresented: $confirmFolder, titleVisibility: .visible) {
             Button(String("Save Files")) { if let folderPlan { saveFolder(folderPlan) } }

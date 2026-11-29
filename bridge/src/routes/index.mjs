@@ -11,6 +11,8 @@
 // groups arrive as the handler's `params` array (same shape as drive.mjs).
 // Handlers return `{status, data, headers?}` or throw a BridgeError.
 
+import { homedir } from 'node:os';
+import { join } from 'node:path';
 import { notificationRoutes } from './notifications.mjs';
 import { notifyOwner, flushOwnerNotifications } from '../notify/index.mjs';
 import { daemonAdapter } from '../sessions/daemon.mjs';
@@ -64,6 +66,11 @@ import { createPhoneUse } from '../phone-use/service.mjs';
 import { phoneUseRoutes } from '../phone-use/routes.mjs';
 import { deviceReportRoutes } from './device-reports.mjs';
 import { campaignRoutes } from './campaigns.mjs';
+import { createReadCache } from '../cache.mjs';
+import { resolveBrainPolicyPath, resolveBrainRoot } from '../config.mjs';
+import { createSearchService } from '../search/service.mjs';
+import { createSearchRoutes } from './search.mjs';
+import { createStudioBackend } from '../studio/backend.mjs';
 
 export function businessRoutes({ store, now = () => Date.now(), options = {}, lane = null } = {}) {
   const projectStore = createProjectStore({ file: `${store.dir}/projects.json`, now });
@@ -225,12 +232,65 @@ export function businessRoutes({ store, now = () => Date.now(), options = {}, la
       sessions: () => sessionService, decisionStore, decisions, findingStore, reporter: report, tokenHash: monetTokenHash, log: options.log ?? null });
     if (liveReports && !sessionOptions.service) monetFlow.start(sessionOptions.registerCleanup);
   }
+  const searchOptions = options.search ?? {};
+  const liveRemoteReaders = !lane && sessionOptions.live === true;
+  const cachedLinearTasks = liveRemoteReaders && linearTasks
+    ? createReadCache({
+      read: async () => { try { return await linearTasks.listOwnerTasks({ status: 'open' }); } catch { return []; } },
+      freshMs: 60_000, waitMs: 150, firstWaitMs: 150, cooldownMs: 30_000, fallbackOn: () => true, now,
+    })
+    : null;
+  const cachedCalendar = liveRemoteReaders && calendarService
+    ? createReadCache({
+      read: async () => {
+        try {
+          const range = { start: new Date(now() - 7 * 86_400_000).toISOString(), end: new Date(now() + 60 * 86_400_000).toISOString() };
+          return (await calendarService.list(range))?.items ?? [];
+        } catch { return []; }
+      },
+      freshMs: 120_000, waitMs: 150, firstWaitMs: 150, cooldownMs: 30_000, fallbackOn: () => true, now,
+    })
+    : null;
+  const studioSearchBackend = liveRemoteReaders ? (options.studio?.backend ?? createStudioBackend()) : null;
+  const cachedStudio = studioSearchBackend
+    ? createReadCache({
+      read: async () => { try { return (await studioSearchBackend.snapshot())?.projects ?? []; } catch { return []; } },
+      freshMs: 120_000, waitMs: 150, firstWaitMs: 150, cooldownMs: 30_000, fallbackOn: () => true, now,
+    })
+    : null;
+
+  const searchService = createSearchService({
+    storeDir: searchOptions.storeDir ?? store.dir,
+    brainRoot: lane ? null : (options.brain?.vaultRoot ?? resolveBrainRoot()),
+    policyFile: lane ? null : (options.brain?.policyFile ?? resolveBrainPolicyPath()),
+    hqRoot: lane ? null : (searchOptions.hqRoot ?? join(homedir(), 'hq')),
+    readSessions: searchOptions.readSessions ?? (() => sessionService.visibleRecords()),
+    readDecisions: searchOptions.readDecisions ?? (() => decisionStore.all()),
+    readProjects: searchOptions.readProjects ?? (() => projectStore.list().filter((row) => !row.archivedAt)),
+    readFindings: searchOptions.readFindings ?? (() => findingStore.all()),
+    readOwnerTasks: searchOptions.readOwnerTasks ?? (() => {
+      try { return Object.values(ownerTaskStore.readOptional()?.tasks ?? {}); } catch { return []; }
+    }),
+    readLinearTasks: searchOptions.readLinearTasks ?? (cachedLinearTasks ? async () => (await cachedLinearTasks.get()).value ?? [] : null),
+    readCalendar: searchOptions.readCalendar ?? (cachedCalendar ? async () => (await cachedCalendar.get()).value ?? [] : null),
+    readStudio: searchOptions.readStudio ?? (cachedStudio ? async () => (await cachedStudio.get()).value ?? [] : null),
+    readDrive: lane || !options.driveAdapter
+      ? null
+      : searchOptions.readDrive ?? (({ account, query, limit }) => options.driveAdapter.forAccount(account).list({ query, pageSize: limit, view: 'my' })),
+    refs,
+    lane,
+    now,
+    alstroemeriaUrl: searchOptions.alstroemeriaUrl ?? (process.env.LAA_ALSTROEMERIA_URL || null),
+  });
+  sessionOptions.registerCleanup?.(() => searchService.close());
+
   const routes = [
     ...monetRoutes({ reporter: report, tokenHash: monetTokenHash }),
     ...(monetFlow?.routes ?? []),
     ...notificationRoutes({ file: `${store.dir}/notification-preferences.json`, now }),
     ...createDecisionRoutes({ service: decisions }),
     ...createFindingRoutes({ service: findings }),
+    ...createSearchRoutes({ service: searchService }),
     ...(!lane ? [
       ...taskRoutes({ ...(options.tasks ?? {}), now }),
       ...linearOwnerTaskRoutes({ ...linearOptions, source: linearTasks, dispatch: taskDispatch, refs }),
@@ -241,7 +301,14 @@ export function businessRoutes({ store, now = () => Date.now(), options = {}, la
     ...callEngineRoutes({ ...options.calls, log: options.log, lane }),
     ...ownerTaskRoutes({ service: ownerTaskService }),
     ...habitRoutes({ dir: store.dir, now, ...options.habits }),
-    ...(!lane ? brainRoutes({ store, now, options: options.brain ?? {} }) : []),
+    ...(!lane ? brainRoutes({
+      store,
+      now,
+      options: {
+        ...(options.brain ?? {}),
+        ...(!options.brain?.ownerSearch ? { ownerSearch: ({ query, k, policy }) => searchService.searchBrainOwner({ query, k, policy }) } : {}),
+      },
+    }) : []),
     ...createProjectRoutes({ projects: projectStore, now, refs, choices: sessionChoices,
       projectSessions: (id) => projectSessionViews(sessionStore, id,
         decisionStore.all().filter((row) => row.status === 'open' || isWaiting(row)

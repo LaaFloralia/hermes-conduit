@@ -332,6 +332,7 @@ export function createBridge({
     };
   }
 
+  const driveAdapter = lane ? null : (drive === undefined ? createGoogleDrive() : drive);
   const ROUTES = [
     { method: 'GET', path: '/v1/health', auth: false, handler: health },
     { method: 'GET', path: '/v1/status', auth: true, scope: 'usage:read', handler: status },
@@ -340,8 +341,8 @@ export function createBridge({
     { method: 'POST', path: '/v1/devices/enroll', auth: false, idempotent: false, handler: enroll },
     { method: 'GET', path: '/v1/me', auth: true, handler: me },
     { method: 'POST', path: '/v1/_test/echo', auth: true, scope: 'sessions:write', idempotent: true, testOnly: true, handler: testEcho },
-    ...(lane ? [] : driveRoutes({ adapter: drive === undefined ? createGoogleDrive() : drive, now, log })),
-    ...businessRoutes({ store, now, lane, options: { ...routeOptions, log,
+    ...(lane ? [] : driveRoutes({ adapter: driveAdapter, now, log })),
+    ...businessRoutes({ store, now, lane, options: { ...routeOptions, log, driveAdapter,
       sessions: { ...routeOptions.sessions, registerCleanup: (fn) => cleanup.push(fn) },
       calendar: { ...routeOptions.calendar, registerCleanup: (fn) => cleanup.push(fn) },
       usage: { ...routeOptions.usage, registerCleanup: (fn) => cleanup.push(fn) },
