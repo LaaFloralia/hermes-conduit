@@ -86,6 +86,19 @@ final class LAADecisionFormattingTests: XCTestCase {
         XCTAssertFalse(LAADecisionTextFormatter.looksLikeAddress("手順を見る。"))
         let reversed = URL(string: "https://evil.example/%E2%80%AEmoc.elppa")!
         XCTAssertFalse(LAADecisionTextFormatter.compactLinkLabel(for: reversed).unicodeScalars.contains("\u{202E}"))
+        let encodedHost = URL(string: "https://evil%E2%80%AE.example/x")!
+        XCTAssertEqual(LAADecisionTextFormatter.markdownLinkLabel("設定", for: encodedHost), "設定（evil%E2%80%AE.example）")
+    }
+
+    func testCompactLabelsNeverShortenTheHost() {
+        let host = "appleid.apple.com.secure-account-verification-center-login-now.evil.example"
+        let long = URL(string: "https://\(host)/very/long/path/that/keeps/going/and/going/past/the/limit?x=1")!
+        XCTAssertEqual(LAADecisionTextFormatter.compactLinkLabel(for: long), host + "/…")
+        let path = URL(string: "https://example.com/" + String(repeating: "abcdefghij/", count: 10) + "final.pdf")!
+        let label = LAADecisionTextFormatter.compactLinkLabel(for: path)
+        XCTAssertTrue(label.hasPrefix("example.com/abcdefghij/"), label)
+        XCTAssertTrue(label.hasSuffix("final.pdf"), label)
+        XCTAssertEqual(label.count, 72)
     }
 
     func testBareURLsUseCompactLabelsAndKeepTheFullURL() {
