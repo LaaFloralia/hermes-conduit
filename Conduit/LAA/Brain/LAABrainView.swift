@@ -5,6 +5,10 @@ import UniformTypeIdentifiers
 
 private struct BrainLoadKey: Equatable { let revision: Int; let localRevision: Int; let inbox: Bool; let mac: Bool }
 private struct BrainSearchKey: Equatable { let revision: Int; let localRevision: Int; let indexRevision: Int; let inbox: Bool; let query: String; let count: Int }
+private enum BrainLoadedSource: Equatable {
+    case local(LAABrainLocalVault.Location?)
+    case remote(inbox: Bool)
+}
 
 struct LAABrainPending: Codable {
     let request: LAABrainCreateBody
@@ -54,6 +58,7 @@ struct LAABrainView: View {
     @State private var pins = Set<String>()
     @State private var selectedTag: String?
     @State private var pending: LAABrainPending?
+    @State private var loadedSource: BrainLoadedSource?
 
     var body: some View {
         NavigationStack(path: $path) {
@@ -429,6 +434,7 @@ struct LAABrainView: View {
 
     private func resetLocalNavigation() {
         path = []; desktopSelection = nil; desktopFolder = ""; files = []; folderPaths = []
+        loadedSource = nil
         index = nil; indexRevision += 1; hits = []; query = ""; selectedTag = nil
         pins = []; localMode = 1; autoEditPath = nil; localError = nil; hasRecoveryItems = false
         isLoading = false; isIndexing = false; isSearching = false; localReadFailed = false
@@ -458,7 +464,23 @@ struct LAABrainView: View {
             }
             if local.isReady && hasRecoveryItems { recoveryAction }
         } label: {
-            Label(local.location?.rawValue ?? "Source", systemImage: "folder")
+            HStack(spacing: LAASpace.s4) {
+                Image(systemName: "folder")
+                    .foregroundStyle(LAAColor.link)
+                    .accessibilityHidden(true)
+                Text(verbatim: local.location?.rawValue ?? "Source")
+                    .laaFont(LAAControl.Mac.secondary.label, weight: .medium)
+                    .foregroundStyle(LAAColor.text)
+                Image(systemName: "chevron.down")
+                    .font(.system(size: LAAType.canvas.label, weight: .semibold))
+                    .foregroundStyle(LAAColor.secondaryText)
+                    .accessibilityHidden(true)
+            }
+            .padding(.horizontal, LAASpace.s12)
+            .frame(minHeight: LAAControl.Mac.secondary.height)
+            .background(RoundedRectangle(cornerRadius: LAAControl.Mac.secondary.radius).fill(LAAColor.subtleSurface))
+            .overlay(RoundedRectangle(cornerRadius: LAAControl.Mac.secondary.radius).strokeBorder(LAAColor.separator, lineWidth: LAAStroke.rule))
+            .contentShape(RoundedRectangle(cornerRadius: LAAControl.Mac.secondary.radius))
         }
         .accessibilityIdentifier("laa.brain.source")
     }
@@ -885,6 +907,8 @@ struct LAABrainView: View {
     @MainActor private func load() async {
         if local.isSelected {
             let selectedRoot = try? local.snapshot()
+            let targetSource = BrainLoadedSource.local(local.location)
+            if loadedSource != targetSource { files = []; folderPaths = [] }
             listError = nil; localReadFailed = false; isLoading = true; isIndexing = false
             do {
                 let root = try local.snapshot()
@@ -894,7 +918,8 @@ struct LAABrainView: View {
                 try Task.checkCancellation()
                 guard (try? local.snapshot()) == root else { return }
                 let result = listing.files
-                files = result; folderPaths = listing.folders; hasRecoveryItems = hasRecovery; isLoading = false; localError = nil; isIndexing = true
+                files = result; folderPaths = listing.folders; loadedSource = targetSource
+                hasRecoveryItems = hasRecovery; isLoading = false; localError = nil; isIndexing = true
                 do { pins = try LAABrainPins.load(root: root) }
                 catch { localError = "ピンを読み込めませんでした。" }
                 let job = Task.detached(priority: .utility) {
@@ -915,9 +940,13 @@ struct LAABrainView: View {
         index = nil; isIndexing = false; hasRecoveryItems = false
         do { pins = try LAABrainPins.load(root: nil) }
         catch { localError = "ピンを読み込めませんでした。" }
-        guard (showMacSource || useBridgeFixture), LAABrainData.available(bridge) else { files = []; listError = nil; isLoading = false; return }
+        guard (showMacSource || useBridgeFixture), LAABrainData.available(bridge) else {
+            files = []; loadedSource = nil; listError = nil; isLoading = false; return
+        }
         let inbox = includeInbox
-        files = []; listError = nil; isLoading = true
+        let targetSource = BrainLoadedSource.remote(inbox: inbox)
+        if loadedSource != targetSource { files = [] }
+        listError = nil; isLoading = true
         do {
             var result: [LAABrainFile] = []
             var cursor: String?
@@ -933,7 +962,7 @@ struct LAABrainView: View {
                 if let cursor, !seen.insert(cursor).inserted || seen.count > 100 { throw LAABridgeError.invalidResponse }
             } while cursor != nil
             guard includeInbox == inbox else { return }
-            files = result; isLoading = false
+            files = result; loadedSource = targetSource; isLoading = false
         } catch is CancellationError { return }
         catch let error as LAABridgeError { listError = error; isLoading = false }
         catch { listError = .invalidResponse; isLoading = false }

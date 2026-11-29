@@ -202,27 +202,85 @@ struct LAABrainDesktopBreadcrumb: View {
         return result
     }
 
+    /// Shows `root > sub1 > current` directly; collapses older middle segments
+    /// into a menu only when the path is deeper than three folder levels.
+    static func segments(for parts: [(String, String)]) -> (collapsed: [(String, String)], visible: [(String, String)]) {
+        guard parts.count > 3 else { return ([], parts) }
+        return (Array(parts.dropLast(2)), Array(parts.suffix(2)))
+    }
+
     var body: some View {
         let target = (desktop ? LAACanvas.mac : .iphone).touchTarget
-        HStack(spacing: LAASpacing.x2) {
-            Menu {
-                Button(rootName) { open("") }
-                    .accessibilityIdentifier("laa.brain.desktop.root")
-                ForEach(parts.dropLast(), id: \.1) { name, path in
-                    Button(name) { open(path) }
+        let layout = Self.segments(for: parts)
+        HStack(spacing: LAASpacing.x1) {
+            if parts.isEmpty {
+                Text(verbatim: rootName)
+                    .foregroundStyle(LAAColor.text)
+                    .lineLimit(1)
+                    .accessibilityIdentifier("laa.brain.folder.current")
+            } else {
+                Button { open("") } label: {
+                    Text(verbatim: rootName)
+                        .laaTextStyle(.secondary)
+                        .foregroundStyle(LAAColor.link)
+                        .lineLimit(1)
+                        .frame(minHeight: target)
+                        .contentShape(Rectangle())
                 }
-            } label: {
-                Text(verbatim: parts.count > 1 ? rootName + " / …" : rootName)
-                    .laaTextStyle(.secondary).foregroundStyle(LAAColor.link)
-                    .frame(minHeight: target).contentShape(Rectangle())
+                .buttonStyle(.plain)
+                .accessibilityIdentifier("laa.brain.desktop.root")
+
+                if !layout.collapsed.isEmpty {
+                    chevron
+                    Menu {
+                        ForEach(layout.collapsed, id: \.1) { name, path in
+                            Button(name) { open(path) }
+                        }
+                    } label: {
+                        Text(verbatim: "…")
+                            .laaTextStyle(.secondary)
+                            .foregroundStyle(LAAColor.link)
+                            .frame(minHeight: target)
+                            .contentShape(Rectangle())
+                    }
+                    .accessibilityLabel("Folders")
+                    .accessibilityIdentifier("laa.brain.folder.parents")
+                }
+
+                ForEach(layout.visible.dropLast(), id: \.1) { name, path in
+                    chevron
+                    Button { open(path) } label: {
+                        Text(verbatim: name)
+                            .laaTextStyle(.secondary)
+                            .foregroundStyle(LAAColor.link)
+                            .lineLimit(1)
+                            .truncationMode(.tail)
+                            .frame(minHeight: target)
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityIdentifier("laa.brain.folder.crumb.\(path)")
+                }
+
+                if let current = layout.visible.last {
+                    chevron
+                    Text(verbatim: current.0)
+                        .foregroundStyle(LAAColor.text)
+                        .lineLimit(1)
+                        .truncationMode(.head)
+                        .accessibilityIdentifier("laa.brain.folder.current")
+                }
             }
-            .accessibilityLabel("Folders").accessibilityIdentifier("laa.brain.folder.parents")
-            Text("/").foregroundStyle(LAAColor.secondaryText).accessibilityHidden(true)
-            Text(verbatim: parts.last?.0 ?? rootName).foregroundStyle(LAAColor.text).lineLimit(1)
-                .truncationMode(.head).accessibilityIdentifier("laa.brain.folder.current")
         }
         .laaTextStyle(.secondary)
         .frame(maxWidth: .infinity, minHeight: target, alignment: .leading)
+    }
+
+    private var chevron: some View {
+        Image(systemName: "chevron.forward")
+            .laaTextStyle(.section)
+            .foregroundStyle(LAAColor.secondaryText)
+            .accessibilityHidden(true)
     }
 }
 

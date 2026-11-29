@@ -347,7 +347,7 @@ final class LAAUsageV2ModelTests: XCTestCase {
         let claudeItem = try claude(items)
         XCTAssertEqual(ultra.thirdPartyWindows(at: now).map(\.remainingPercent), [98.8, 99.4])
         XCTAssertEqual(LAAUsageCardModel.windows(provider: "google-ai-pro", item: sub2, now: now).map(\.label),
-                       ["5h", "7d", "Claude & GPT 5h", "Claude & GPT 7d"])
+                       ["5h", "7d", "Claude (3p) 5h", "Claude (3p) 7d"])
         XCTAssertEqual(LAAUsageCardModel.windows(provider: "google-ai-pro", item: sub2, now: now).map(\.remainingPercent),
                        [0, 0, 88.2, 94.1])
         XCTAssertTrue(sub3.thirdPartyWindows(at: now).isEmpty)

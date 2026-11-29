@@ -844,5 +844,16 @@ final class LAAWorkTests: XCTestCase {
         XCTAssertFalse(LAACopy.WorkTab.heldQueued.contains("順番待ち"))
         XCTAssertFalse(LAACopy.WorkTab.heldQueued.contains("送信待ち"))
     }
+
+    func testWorkSectionSelectorDividersAppearOnlyBetweenUnselectedNeighbors() {
+        let sections = LAAWorkSectionSelector.sections
+        XCTAssertEqual(sections, [.projects, .sessions, .decisions, .tasks])
+        XCTAssertFalse(LAAWorkSectionSelector.showsDivider(before: 0, in: sections, selection: .decisions))
+        XCTAssertTrue(LAAWorkSectionSelector.showsDivider(before: 1, in: sections, selection: .decisions))
+        XCTAssertFalse(LAAWorkSectionSelector.showsDivider(before: 2, in: sections, selection: .decisions))
+        XCTAssertFalse(LAAWorkSectionSelector.showsDivider(before: 3, in: sections, selection: .decisions))
+        XCTAssertTrue(LAAWorkSectionSelector.showsDivider(before: 2, in: sections, selection: .projects))
+        XCTAssertTrue(LAAWorkSectionSelector.showsDivider(before: 3, in: sections, selection: .projects))
+    }
 }
 #endif

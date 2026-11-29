@@ -31,11 +31,11 @@ enum LAAUsageFixtures {
                            fiveReset: TimeInterval? = nil, weeklyReset: TimeInterval? = 5 * 86_400) -> [[String: Any]] {
         var rows: [[String: Any]] = []
         if let fiveHour {
-            rows.append(["id": LAAUsageItem.thirdPartyFiveHourID, "label": "Claude & GPT 5h", "windowMinutes": 300,
+            rows.append(["id": LAAUsageItem.thirdPartyFiveHourID, "label": "Claude (3p) 5h", "windowMinutes": 300,
                          "remainingPercent": fiveHour, "resetsAt": fiveReset.map { iso($0) } ?? NSNull()])
         }
         if let weekly {
-            rows.append(["id": LAAUsageItem.thirdPartyWeeklyID, "label": "Claude & GPT 7d", "windowMinutes": 10_080,
+            rows.append(["id": LAAUsageItem.thirdPartyWeeklyID, "label": "Claude (3p) 7d", "windowMinutes": 10_080,
                          "remainingPercent": weekly, "resetsAt": weeklyReset.map { iso($0) } ?? NSNull()])
         }
         return rows
