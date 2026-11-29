@@ -61,10 +61,11 @@ enum PollCadence {
     /// dashboard pings the socket itself every 20 s on a non-loopback bind
     /// (uvicorn's ws_ping_interval), and the shortest idle limit between the
     /// two is a proxy's 60 s (nginx's proxy_read_timeout, a load balancer's
-    /// default); Cloudflare's is 100 s. One ping every 30 s finds a dead path
-    /// while nobody waits on it and keeps a path Hermes doesn't ping (a
-    /// loopback bind behind a local proxy) under 60 s.
-    static let keepaliveForeground: TimeInterval = 30
+    /// default); Cloudflare's is 100 s. One ping every 15 s finds a dead path
+    /// while nobody waits on it, keeps a path Hermes doesn't ping (a loopback
+    /// bind behind a local proxy) under 60 s, and lets a foreground drop be
+    /// noticed soon enough for sub-second reconnect recovery.
+    static let keepaliveForeground: TimeInterval = 15
     /// Off screen, while audio keeps Conduit running (Read Aloud, a locked
     /// listen, a call, CarPlay): nothing on screen waits on the socket, and
     /// 45 s still stays under a 60 s proxy limit.
@@ -76,27 +77,31 @@ enum PollCadence {
     /// listen)...
     static let reconnectBase: TimeInterval = 1
     static let reconnectCap: TimeInterval = 60
-    /// ...and at 8 s while someone looks at Conduit, with the jitter in the
-    /// upper half: a gateway restarting while the app is open is noticed
-    /// within 8 s, and each step there is a cheap readiness probe first
-    /// (GatewayReadinessProbe), not a full reconnect.
-    static let reconnectCapOnScreen: TimeInterval = 8
+    /// ...and from 0.3 s up to 4 s while someone looks at Conduit, with the
+    /// jitter in the upper half: a transient drop while the app is open starts
+    /// recovering sub-second, a gateway restarting is noticed within 4 s, and
+    /// each step there is a cheap readiness probe first (GatewayReadinessProbe),
+    /// not a full reconnect.
+    static let reconnectBaseOnScreen: TimeInterval = 0.3
+    static let reconnectCapOnScreen: TimeInterval = 4
     /// Even the luckiest jitter waits this long, so a gateway that refuses
     /// at once isn't asked in a tight loop.
     static let reconnectFloor: TimeInterval = 0.5
+    static let reconnectFloorOnScreen: TimeInterval = 0.15
 
     /// The wait before reconnect attempt `attempt` (0 for the first):
-    /// anywhere up to `min(60, 2^attempt)` seconds, so devices that lost the
-    /// same gateway spread out instead of returning on one beat. `random` is
-    /// in 0..<1.
+    /// anywhere up to the interval's cap, so devices that lost the same
+    /// gateway spread out instead of returning on one beat. `random` is in 0..<1.
     static func reconnectDelay(attempt: Int, random: Double, onScreen: Bool = false) -> TimeInterval {
+        let base = onScreen ? reconnectBaseOnScreen : reconnectBase
         let cap = onScreen ? reconnectCapOnScreen : reconnectCap
-        let ceiling = min(cap, reconnectBase * pow(2, Double(min(max(attempt, 0), 16))))
+        let floor = onScreen ? reconnectFloorOnScreen : reconnectFloor
+        let ceiling = min(cap, base * pow(2, Double(min(max(attempt, 0), 16))))
         let jitter = min(max(random, 0), 1)
         // On screen the wait stays in the step's upper half, so a gateway
-        // that is down is probed about every 6 s rather than 4.
+        // that is down is probed promptly without becoming a tight loop.
         let share = onScreen ? 0.5 + 0.5 * jitter : jitter
-        return max(reconnectFloor, ceiling * share)
+        return max(floor, ceiling * share)
     }
 
     /// `interval` under these conditions.

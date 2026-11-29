@@ -49,7 +49,8 @@ extension ChatSyncTests {
     }
 
     func testPowerTheKeepaliveStaysUnderASixtySecondProxyLimit() {
-        XCTAssertEqual(HermesClient.defaultKeepaliveInterval, 30)
+        XCTAssertEqual(HermesClient.defaultKeepaliveInterval, 15,
+                       "owner directive: foreground socket loss is noticed quickly enough for sub-second reconnect recovery")
         XCTAssertEqual(HermesClient.defaultBackgroundKeepaliveInterval, 45)
         // The ping goes out at the deadline; even unanswered once, a second
         // one is on the wire before a 60 s idle limit.

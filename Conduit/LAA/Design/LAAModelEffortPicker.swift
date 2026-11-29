@@ -41,7 +41,7 @@ struct LAAModelEffortPickers<ModelMenu: View, EffortMenu: View>: View {
     /// A name to show instead of the one read from `model` (a model table's label).
     var name: String? = nil
     /// False when the values are the last confirmed ones, not the current
-    /// setting: the name is prefixed 最終確認, the finish and movement are withheld.
+    /// setting: the finish and movement are withheld while the names stay clean.
     var current = true
     /// A plum ▲ before the model's name: what runs differs from what was asked for.
     var attention = false
@@ -205,11 +205,10 @@ struct LAAModelCapsule: View {
     static func text(model: String?, provider: String?, name: String?, current: Bool,
                      placeholder: String? = nil) -> String {
         guard let known = name.map(fullName) ?? displayName(model: model, provider: provider) else {
-            // A placeholder is not a confirmed value: no 最終確認 before it.
             if let placeholder { return placeholder }
-            return current ? unknown : "最終確認 " + unknown
+            return unknown
         }
-        return current ? known : "最終確認 " + known
+        return known
     }
 
     @State private var start: Date?
@@ -367,9 +366,9 @@ struct LAAEffortCapsule: View {
     static func text(effort: String?, current: Bool, placeholder: String? = nil) -> String {
         guard let shown = LAAEffort.name(effort) else {
             if let placeholder { return placeholder }
-            return current ? LAAModelCapsule.unknown : "最終確認 " + LAAModelCapsule.unknown
+            return LAAModelCapsule.unknown
         }
-        return current ? shown : "最終確認 " + shown
+        return shown
     }
 
     private var known: String? { effort.flatMap { LAAEffort.name($0) == nil ? nil : $0 } }
