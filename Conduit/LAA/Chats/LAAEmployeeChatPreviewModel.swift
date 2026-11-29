@@ -35,9 +35,10 @@ final class LAAEmployeeChatPreview: ObservableObject {
     var networkClass: @MainActor () -> LAAEmployeeOpenMetrics.NetworkClass = { .wifi }
 
     /// The rows the opening screen draws, exactly: the owner's and the
-    /// employee's turns with something to read. Its empty check (the 132 pt
-    /// avatar) uses the same list, so system and tool rows can never hide
-    /// the avatar and leave the body blank (D-25: a tool-heavy Monet tail).
+    /// employee's visible turns with something to read, hiding internal
+    /// Session/Bridge rows via `LAAChatVisibility.shows`. Its empty check
+    /// (the 132 pt avatar) uses the same list, so system, tool, and internal
+    /// rows can never hide the avatar and leave the body blank (D-25).
     nonisolated static func renderable(_ messages: [ChatMessage]) -> [ChatMessage] {
         messages.filter { message in
             switch message.role {

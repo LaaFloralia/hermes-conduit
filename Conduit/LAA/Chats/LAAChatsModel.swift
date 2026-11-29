@@ -33,11 +33,13 @@ enum LAAChatsPreview {
         text.trimmingCharacters(in: .whitespacesAndNewlines) == noReplySentinel
     }
 
-    /// Someone's words: a user or assistant row with text, except an
-    /// assistant row that is only the token. A person's own "[SILENT]" stays.
-    static func shows(role: MessageRole, content: String) -> Bool {
+    /// Someone's words: a user or assistant row with text, except internal
+    /// Session/Bridge envelopes, tagged internal rows, or an assistant row
+    /// that is only the `[SILENT]` token. A person's own "[SILENT]" stays.
+    static func shows(role: MessageRole, content: String, displayKind: String? = nil, audience: String? = nil) -> Bool {
         guard role == .user || role == .assistant, !content.isEmpty else { return false }
         guard !isInternalNotice(content) else { return false }
+        guard !LAAChatVisibility.isInternalText(content, displayKind: displayKind, audience: audience) else { return false }
         return !(role == .assistant && isNoReplySentinel(content))
     }
 
@@ -49,18 +51,26 @@ enum LAAChatsPreview {
     }
 
     static func latest(_ messages: [ChatMessage]) -> ChatMessage? {
-        messages.last { shows(role: $0.role, content: $0.content) }
+        messages.last { shows(role: $0.role, content: $0.content, displayKind: $0.displayKind, audience: $0.audience) }
     }
 
     static func latest(_ messages: [OfflineCachedMessage]) -> OfflineCachedMessage? {
-        messages.last { shows(role: $0.role, content: $0.content) }
+        messages.last { shows(role: $0.role, content: $0.content, displayKind: $0.displayKind, audience: $0.audience) }
     }
 
-    /// The roster preview carries no role: only the exact token is left out.
+    /// The roster preview carries no role: exact `[SILENT]` tokens and internal
+    /// envelopes are left out.
     static func choose(live: ChatMessage?, cached: OfflineCachedMessage?, roster: String?) -> Choice? {
-        if let live { return Choice(text: live.content, timestamp: live.timestamp) }
-        if let cached { return Choice(text: cached.content, timestamp: cached.timestamp) }
-        guard let roster, !isNoReplySentinel(roster), !isInternalNotice(roster) else { return nil }
+        if let live, shows(role: live.role, content: live.content, displayKind: live.displayKind, audience: live.audience) {
+            return Choice(text: live.content, timestamp: live.timestamp)
+        }
+        if let cached, shows(role: cached.role, content: cached.content, displayKind: cached.displayKind, audience: cached.audience) {
+            return Choice(text: cached.content, timestamp: cached.timestamp)
+        }
+        guard let roster,
+              !isNoReplySentinel(roster),
+              !isInternalNotice(roster),
+              !LAAChatVisibility.isInternalText(roster, displayKind: nil, audience: nil) else { return nil }
         // A cron report never shows its internal header line.
         return Choice(text: MessageNormalizer.cronReport(roster)?.body ?? roster, timestamp: nil)
     }

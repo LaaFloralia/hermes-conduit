@@ -47,26 +47,31 @@ final class LAACallPolicyTests: XCTestCase {
 
     func testWhatTheOwnerMustAnswerCannotBeTurnedOff() {
         let kinds = LAAWorkNotificationPreferences.kinds
-        XCTAssertEqual(kinds.map(\.id), ["decision", "question", "approval", "error", "report", "finished", "task", "calendar"])
+        XCTAssertEqual(kinds.map(\.id), ["decision", "question", "approval", "error", "report", "proactive", "staff", "finished", "task", "calendar"])
         for kind in kinds where ["decision", "question", "approval"].contains(kind.id) {
             XCTAssertEqual(kind.levels, [.alert, .quiet])
         }
         XCTAssertEqual(kinds.first { $0.id == "finished" }?.levels, [.alert, .quiet, .off])
     }
 
-    /// A Bridge with Monet's report lane: its own defaults (finished off) and
+    /// A Bridge with Monet's report, proactive and staff lanes: its own defaults (finished off) and
     /// the owner's explicit choices are shown as the Mac holds them.
     func testTheReportRowFollowsTheMacAndKeepsTheOwnersChoices() throws {
         let fresh = try JSONDecoder().decode(LAAWorkNotificationPreferences.self, from: Data("""
         { "kinds": { "decision": "alert", "question": "alert", "approval": "alert", "error": "alert",
-                     "finished": "off", "report": "alert", "task": "alert", "calendar": "alert" }, "updatedAt": null }
+                     "finished": "off", "report": "alert", "proactive": "alert", "staff": "alert",
+                     "task": "alert", "calendar": "alert" }, "updatedAt": null }
         """.utf8))
         XCTAssertEqual(fresh.shownKinds.map(\.id), LAAWorkNotificationPreferences.kinds.map(\.id))
         XCTAssertEqual(fresh.level("finished"), .off)
         XCTAssertEqual(fresh.level("report"), .alert)
         XCTAssertEqual(fresh.shownKinds.first { $0.id == "report" }?.title, "Monetの報告")
+        XCTAssertEqual(fresh.shownKinds.first { $0.id == "proactive" }?.title, "Monetの能動通知")
+        XCTAssertEqual(fresh.shownKinds.first { $0.id == "staff" }?.title, "社員からのメッセージ")
         XCTAssertTrue(fresh.canChange("report", to: .quiet))
         XCTAssertTrue(fresh.canChange("report", to: .off))
+        XCTAssertTrue(fresh.canChange("proactive", to: .off))
+        XCTAssertTrue(fresh.canChange("staff", to: .quiet))
 
         let chosen = try JSONDecoder().decode(LAAWorkNotificationPreferences.self, from: Data("""
         { "kinds": { "decision": "quiet", "question": "alert", "approval": "alert", "error": "off",

@@ -4499,10 +4499,9 @@ enum MessageNormalizer {
             // multi-megabyte, so it is dropped before Markdown, compaction
             // scans, reasoning extraction, or tool interpretation — and
             // regardless of its physical role.
-            let displayKind = HermesDisplayKind(
-                rawValue: (obj["display_kind"]?.stringValue ?? "")
-                    .trimmingCharacters(in: .whitespacesAndNewlines)
-            )
+            let rawDisplayKind = (obj["display_kind"]?.stringValue ?? "")
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+            let displayKind = HermesDisplayKind(rawValue: rawDisplayKind)
             if displayKind == .hidden { continue }
 
             let rawRole = (obj["role"]?.stringValue ?? obj["type"]?.stringValue ?? "").lowercased()
@@ -4700,6 +4699,13 @@ enum MessageNormalizer {
             let review = role == .system && displayKind == nil
                 ? reviewActivity(from: obj, eventSessionId: nil)
                 : nil
+            #if LAA_BUILD
+            let preservedInternalDisplayKind: String? = Self.laaInternalDisplayKinds.contains(rawDisplayKind.lowercased())
+                ? rawDisplayKind.lowercased()
+                : nil
+            #else
+            let preservedInternalDisplayKind: String? = nil
+            #endif
             let base = ChatMessage(
                 id: id,
                 role: role,
@@ -4711,7 +4717,9 @@ enum MessageNormalizer {
                 review: review,
                 attachments: userContent.attachments,
                 displayKind: displayKind?.rawValue
+                    ?? preservedInternalDisplayKind
                     ?? (isSteerRow && role == .user ? ChatMessage.steerDisplayKind : nil),
+                audience: extractAudience(in: obj),
                 rowId: rowId,
                 reactions: messageReactions(fromMetadata: obj["display_metadata"])
             )
@@ -4751,6 +4759,27 @@ enum MessageNormalizer {
     private static func projectedDisplayContent(in obj: [String: AnyCodable]) -> String? {
         guard let value = obj["display_content"] else { return nil }
         return extractContent(value)
+    }
+
+    #if LAA_BUILD
+    private static let laaInternalDisplayKinds: Set<String> = [
+        "internal",
+        "session_return",
+        "monet_inbox",
+        "session_dispatch",
+        "supervisor_job",
+    ]
+    #endif
+
+    /// Optional audience metadata (`obj["audience"]` or `obj["metadata"]["audience"]`).
+    /// Untagged legacy messages stay `nil`.
+    private static func extractAudience(in obj: [String: AnyCodable]) -> String? {
+        let raw = obj["audience"]?.stringValue
+            ?? displayMetadataObject(obj["metadata"])?["audience"]?.stringValue
+        guard let trimmed = raw?.trimmingCharacters(in: .whitespacesAndNewlines), !trimmed.isEmpty else {
+            return nil
+        }
+        return trimmed
     }
 
     /// `display_metadata` may arrive as a JSON object (current servers) or as
