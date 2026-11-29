@@ -155,6 +155,8 @@ struct StaffMascotView: View {
     var fallbackURL: URL? = nil
     var size: CGFloat
     var activity: StaffAvatarActivity = .resting
+    var motionState: LAAStaffMotionState? = nil
+    var surface: LAAStaffSurface = .chat
     var level: Float = 0
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -166,7 +168,15 @@ struct StaffMascotView: View {
 
     var body: some View {
         ZStack {
-            StaffAvatarView(profile: profile, name: name, fallbackURL: fallbackURL, size: size, activity: activity)
+            StaffAvatarView(
+                profile: profile,
+                name: name,
+                fallbackURL: fallbackURL,
+                size: size,
+                activity: activity,
+                motionState: motionState,
+                surface: surface
+            )
                 .opacity(showsTurn ? 0 : 1)
             if let frame = turner.frame {
                 Image(decorative: frame, scale: 1)

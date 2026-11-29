@@ -12,6 +12,29 @@ enum LAAChatWorking {
     /// While a tool runs, whoever answers (never mixed with an employee's words).
     static let toolRunning = "Working"
 
+    static func classifyTool(_ toolName: String?, input: String? = nil) -> LAAStaffMotionState {
+        let trimmedTool = toolName?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        let classificationText = trimmedTool.isEmpty
+            ? (input?.trimmingCharacters(in: .whitespacesAndNewlines) ?? "")
+            : trimmedTool
+        guard !classificationText.isEmpty else { return .thinking }
+        let lowered = classificationText.lowercased()
+        let researchKeywords = [
+            "search", "research", "browse", "fetch", "web", "brain", "read", "grep", "glob", "find",
+            "lookup", "inspect", "query", "list", "view", "x-fetch", "note", "youtube", "docs", "knowledge",
+        ]
+        return researchKeywords.contains(where: lowered.contains) ? .researching : .tool
+    }
+
+    static func motionState(isBusy: Bool, toolRunning: Bool, failed: Bool = false, runningToolName: String? = nil) -> LAAStaffMotionState {
+        if failed { return .error }
+        guard isBusy else { return .idle }
+        if let runningToolName, !runningToolName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            return classifyTool(runningToolName)
+        }
+        return toolRunning ? .tool : .thinking
+    }
+
     /// The pill's state. With no tool running an employee's chat says that
     /// employee's word for this wait (LAAStaffThinking, D-01 2026-11-26),
     /// the same one through the whole wait; a tool running says Working.
@@ -23,7 +46,7 @@ enum LAAChatWorking {
         if toolRunning {
             word = Self.toolRunning
         } else if let profile {
-            word = words.word(profile: profile)
+            word = LAAStaffThinking.sanitizeWord(words.word(profile: profile))
         } else {
             word = thinking
         }
@@ -36,7 +59,7 @@ enum LAAChatWorking {
     /// words of its own keeps 考え中.
     static func rowPhrase(profile: String?, words: LAAStaffThinking = .shared) -> String {
         guard let profile, words.words(forProfile: profile) != nil else { return LAACopy.chatThinking }
-        return words.word(profile: profile)
+        return LAAStaffThinking.sanitizeWord(words.word(profile: profile))
     }
 
     /// The turn's children: every agent still queued or running, and the

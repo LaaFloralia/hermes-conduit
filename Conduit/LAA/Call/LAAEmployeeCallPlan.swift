@@ -74,6 +74,8 @@ extension LAAStaff {
         case .cos: return "Sulafat"
         case .cso: return "Orus"
         case .cto: return "Puck"
+        case .researcher: return "Sadaltager"
+        case .design: return "Aoede"
         }
     }
 

@@ -43,42 +43,79 @@ struct StaffAvatarIdleAudioPolicy: Equatable {
     }
 }
 
-/// Each visible avatar owns its own muted looper; the idle audio policy above
-/// keeps it from taking another app's audio. The still shows until the video's
-/// first frame is on screen, and is also the Reduce Motion fallback.
-struct StaffAvatarView: View {
+/// Reusable crossfading mascot renderer driven by `LAAStaffMotionMachine`.
+/// Keeps the outgoing video layer visible until the incoming `AVPlayerLayer` is
+/// ready, crossfades smoothly in `0.12...0.20s`, prefers 768px `callIdleLoop` on
+/// large/call surfaces (VQ-10), preserves `StaffAvatarIdleAudioPolicy` (BUS-332),
+/// and freezes frame 1 cleanly under Reduce Motion / Low Power / `.error` / `.done`.
+@MainActor
+struct LAAStaffThinkingView: View {
     let profile: String
     let name: String
     var fallbackURL: URL? = nil
     var size: CGFloat = 40
     var scrolling = false
-    var activity: StaffAvatarActivity = .resting
+    var state: LAAStaffMotionState = .idle
+    var surface: LAAStaffSurface = .chat
+    var crossfadeDuration: TimeInterval = LAAStaffMotionMachine.defaultCrossfadeDuration
 
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var visible = false
     @State private var lowPower = ProcessInfo.processInfo.isLowPowerModeEnabled
-    @State private var videoOnScreen = false
-    @StateObject private var loop = StaffAvatarLoop()
 
     @State private var assets = StaffAssets()
     @State private var stillImage: UIImage?
-    private var policy: StaffAvatarPlaybackPolicy {
-        StaffAvatarPlaybackPolicy(visible: visible, active: scenePhase == .active,
-                                  reduceMotion: reduceMotion, lowPower: lowPower,
-                                  scrolling: scrolling, hasLoop: assets.loop != nil && assets.avatar != nil)
+
+    @StateObject private var primaryLoop = StaffAvatarLoop()
+    @StateObject private var secondaryLoop = StaffAvatarLoop()
+    @State private var activeSlot = 0
+    @State private var slotURLs: [URL?] = [nil, nil]
+    @State private var slotReady: [Bool] = [false, false]
+    @State private var retireTask: Task<Void, Never>?
+
+    private var decision: LAAStaffMotionDecision {
+        LAAStaffMotionMachine.resolve(
+            state: state,
+            surface: surface,
+            size: size,
+            visible: visible,
+            active: scenePhase == .active,
+            reduceMotion: reduceMotion,
+            lowPower: lowPower,
+            scrolling: scrolling,
+            assets: assets,
+            requestedCrossfade: crossfadeDuration
+        )
+    }
+
+    private var anyVideoReady: Bool {
+        (slotURLs[0] != nil && slotReady[0]) || (slotURLs[1] != nil && slotReady[1])
+    }
+
+    private var showStill: Bool {
+        !(decision.shouldPlayVideo && assets.avatar != nil && anyVideoReady)
     }
 
     var body: some View {
         ZStack {
             still
-                .opacity(policy.showsStill(videoOnScreen: videoOnScreen) ? 1 : 0)
-            if let player = loop.player, policy.shouldPlay {
-                StaffVideoLayer(player: player) { videoOnScreen = $0 }
+                .opacity(showStill ? 1 : 0)
+            if let player0 = primaryLoop.player, shouldRenderSlot(0) {
+                StaffVideoLayer(player: player0) { onSlotReady(0, ready: $0) }
+                    .opacity(slotOpacity(0))
                     .accessibilityHidden(true)
-                    .onDisappear { videoOnScreen = false }
+                    .onDisappear { slotReady[0] = false }
+            }
+            if let player1 = secondaryLoop.player, shouldRenderSlot(1) {
+                StaffVideoLayer(player: player1) { onSlotReady(1, ready: $0) }
+                    .opacity(slotOpacity(1))
+                    .accessibilityHidden(true)
+                    .onDisappear { slotReady[1] = false }
             }
         }
+        .animation(decision.crossfadeDuration > 0 ? .easeInOut(duration: decision.crossfadeDuration) : nil, value: activeSlot)
+        .animation(decision.crossfadeDuration > 0 ? .easeInOut(duration: decision.crossfadeDuration) : nil, value: showStill)
         .frame(width: size, height: size)
         .accessibilityHidden(true)
         .task(id: profile) {
@@ -89,13 +126,25 @@ struct StaffAvatarView: View {
             syncPlayback()
         }
         .onAppear { visible = true; syncPlayback() }
-        .onDisappear { visible = false; loop.stop() }
-        .onChange(of: policy) { _, _ in syncPlayback() }
-        .onChange(of: activity) { _, _ in loop.setRate(activity.playbackRate) }
-        .onChange(of: profile) { _, _ in videoOnScreen = false; assets = StaffAssets(); stillImage = nil; loop.stop() }
+        .onDisappear { visible = false; stopAll() }
+        .onChange(of: decision) { _, _ in syncPlayback() }
+        .onChange(of: profile) { _, _ in
+            stopAll()
+            assets = StaffAssets()
+            stillImage = nil
+        }
         .onReceive(NotificationCenter.default.publisher(for: .NSProcessInfoPowerStateDidChange)) { _ in
             lowPower = ProcessInfo.processInfo.isLowPowerModeEnabled
         }
+    }
+
+    private func shouldRenderSlot(_ idx: Int) -> Bool {
+        slotURLs[idx] != nil && (decision.shouldPlayVideo || slotReady[idx])
+    }
+
+    private func slotOpacity(_ idx: Int) -> Double {
+        guard !showStill else { return 0 }
+        return (activeSlot == idx && slotReady[idx]) ? 1 : 0
     }
 
     @ViewBuilder private var still: some View {
@@ -114,11 +163,110 @@ struct StaffAvatarView: View {
         }
     }
 
+    private func loopForSlot(_ idx: Int) -> StaffAvatarLoop {
+        idx == 0 ? primaryLoop : secondaryLoop
+    }
+
+    private func onSlotReady(_ idx: Int, ready: Bool) {
+        guard slotReady[idx] != ready else { return }
+        slotReady[idx] = ready
+        guard ready, decision.shouldPlayVideo, let targetURL = decision.url(in: assets), slotURLs[idx] == targetURL else {
+            return
+        }
+        if activeSlot != idx {
+            let previous = activeSlot
+            activeSlot = idx
+            retireSlotAfterCrossfade(previous, delay: decision.crossfadeDuration + 0.04)
+        }
+    }
+
+    private func retireSlotAfterCrossfade(_ idx: Int, delay: TimeInterval) {
+        retireTask?.cancel()
+        guard slotURLs[idx] != nil else { return }
+        retireTask = Task { @MainActor in
+            if delay > 0 {
+                try? await Task.sleep(for: .seconds(delay))
+            }
+            guard !Task.isCancelled, activeSlot != idx else { return }
+            loopForSlot(idx).stop()
+            slotURLs[idx] = nil
+            slotReady[idx] = false
+        }
+    }
+
+    private func stopAll() {
+        retireTask?.cancel()
+        retireTask = nil
+        primaryLoop.stop()
+        secondaryLoop.stop()
+        slotURLs = [nil, nil]
+        slotReady = [false, false]
+        activeSlot = 0
+    }
+
     private func syncPlayback() {
-        let audio = StaffAvatarIdleAudioPolicy.current(shouldPlay: policy.shouldPlay)
-        guard audio.startsVideo, let url = assets.loop else { loop.stop(); return }
-        loop.setRate(activity.playbackRate)
-        loop.play(url)
+        let current = decision
+        let audio = StaffAvatarIdleAudioPolicy.current(shouldPlay: current.shouldPlayVideo)
+        guard audio.startsVideo, assets.avatar != nil, let targetURL = current.url(in: assets) else {
+            // Stop immediately if instant (Reduce Motion / Low Power / disappear), else fade cleanly to frame 1 still.
+            if current.crossfadeDuration <= 0 || !anyVideoReady {
+                stopAll()
+            } else {
+                let fade = current.crossfadeDuration + 0.04
+                retireTask?.cancel()
+                retireTask = Task { @MainActor in
+                    try? await Task.sleep(for: .seconds(fade))
+                    guard !Task.isCancelled, !decision.shouldPlayVideo else { return }
+                    stopAll()
+                }
+            }
+            return
+        }
+
+        if slotURLs[activeSlot] == targetURL {
+            retireTask?.cancel()
+            loopForSlot(activeSlot).setRate(current.playbackRate)
+            loopForSlot(activeSlot).play(targetURL)
+            return
+        }
+
+        // Start incoming URL on standby slot while keeping outgoing slot visible until ready.
+        let hasActiveReady = slotURLs[activeSlot] != nil && slotReady[activeSlot]
+        let targetSlot = hasActiveReady ? (1 - activeSlot) : activeSlot
+        slotURLs[targetSlot] = targetURL
+        slotReady[targetSlot] = false
+        let targetLoop = loopForSlot(targetSlot)
+        targetLoop.setRate(current.playbackRate)
+        targetLoop.play(targetURL)
+        if !hasActiveReady {
+            activeSlot = targetSlot
+        }
+    }
+}
+
+/// Each visible avatar owns its own muted looper; the idle audio policy above
+/// keeps it from taking another app's audio. The still shows until the video's
+/// first frame is on screen, and is also the Reduce Motion fallback.
+struct StaffAvatarView: View {
+    let profile: String
+    let name: String
+    var fallbackURL: URL? = nil
+    var size: CGFloat = 40
+    var scrolling = false
+    var activity: StaffAvatarActivity = .resting
+    var motionState: LAAStaffMotionState? = nil
+    var surface: LAAStaffSurface = .chat
+
+    var body: some View {
+        LAAStaffThinkingView(
+            profile: profile,
+            name: name,
+            fallbackURL: fallbackURL,
+            size: size,
+            scrolling: scrolling,
+            state: motionState ?? activity.motionState,
+            surface: surface
+        )
     }
 }
 

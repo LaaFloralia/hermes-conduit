@@ -125,7 +125,7 @@ final class LAAStaffThinkingTests: XCTestCase {
         XCTAssertEqual(LAAChatWorking.rowPhrase(profile: "laa-monet", words: words), next, "The row follows the same pick")
         XCTAssertEqual(LAAChatWorking.rowPhrase(profile: "default", words: words), LAACopy.chatThinking)
         XCTAssertEqual(pill("default"), "Thinking")
-        XCTAssertEqual(LAAChatWorking.rowPhrase(profile: "laa-researcher", words: words), LAACopy.chatThinking, "An employee with no words")
+        XCTAssertEqual(LAAChatWorking.rowPhrase(profile: "laa-monet-uncensored", words: words), LAACopy.chatThinking, "An employee with no words")
         XCTAssertEqual(LAAChatWorking.rowPhrase(profile: nil, words: words), LAACopy.chatThinking)
     }
 
@@ -172,7 +172,10 @@ final class LAAStaffThinkingTests: XCTestCase {
 
     func testThinkingWithoutWordsAndWorkingWhileAToolRuns() {
         let words = store()
-        XCTAssertEqual(words.word(profile: "laa-researcher"), "Thinking", "An employee with no thinking yet")
+        let fermi = LAAStaffThinkingFixture.staff.first { $0.id == "researcher" }?.thinking
+        let iris = LAAStaffThinkingFixture.staff.first { $0.id == "design" }?.thinking
+        XCTAssertTrue((([fermi?.base].compactMap { $0 }) + (fermi?.alt ?? [])).contains(words.word(profile: "laa-researcher")), "Fermi's word comes from Fermi's words")
+        XCTAssertTrue((([iris?.base].compactMap { $0 }) + (iris?.alt ?? [])).contains(words.word(profile: "laa-design")), "Iris's word comes from Iris's words")
         XCTAssertEqual(words.word(profile: "default"), "Thinking", "A profile that is not an employee")
         XCTAssertEqual(words.word(profile: "laa-monet-uncensored"), "Thinking", "No profile match")
         XCTAssertNil(words.liveActivityWord(profile: "default"), "The Live Activity's own Thinking")
