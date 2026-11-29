@@ -304,7 +304,7 @@ struct LAADriveBrowserView: View {
     private var fileMenu: some View {
             Menu {
                 Picker("Location", selection: Binding(get: { section }, set: { section = $0; folders = []; search = "" })) {
-                    ForEach(LAADriveBrowseSection.allCases.filter { account == .workspace || $0 != .shared }, id: \.self) { $0.label.tag($0) }
+                    ForEach(LAADriveBrowseSection.allCases.filter { $0 != .recent && (account == .workspace || $0 != .shared) }, id: \.self) { $0.label.tag($0) }
                 }
                 Picker("Sort", selection: $sort) {
                     ForEach(LAADriveBrowseOrder.allCases, id: \.self) { $0.label.tag($0) }

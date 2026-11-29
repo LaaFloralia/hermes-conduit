@@ -128,5 +128,16 @@ struct PickerTests {
         #expect(LAAWrapRow.lines(widths, available: 230, spacing: 8) == [0, 0])
         #expect(LAAWrapRow.lines(widths, available: 229, spacing: 8) == [0, 1])
     }
+
+    @Test @MainActor func staleValuesDropPrefixAndShowCircleMarkForModelOnly() {
+        #expect(LAAModelEffortPicker.displayValue("Claude Opus 5.5") == "Claude Opus 5.5")
+        #expect(LAAModelEffortPicker.displayValue("High") == "High")
+        #expect(LAAModelEffortPicker.displayValue(nil) == "不明")
+        #expect(!LAAModelEffortPicker.displayValue("High").contains("最終確認"))
+        #expect(LAAModelEffortPicker.showsStaleMark(isModel: true, current: false))
+        #expect(!LAAModelEffortPicker.showsStaleMark(isModel: true, current: true))
+        #expect(!LAAModelEffortPicker.showsStaleMark(isModel: false, current: false))
+        #expect(!LAAModelEffortPicker.showsStaleMark(isModel: false, current: true))
+    }
 }
 #endif

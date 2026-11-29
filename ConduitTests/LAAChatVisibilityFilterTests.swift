@@ -360,5 +360,41 @@ final class LAAChatVisibilityFilterTests: XCTestCase {
         XCTAssertFalse(legacy.canChange("proactive", to: .quiet))
         XCTAssertFalse(legacy.canChange("staff", to: .off))
     }
+
+    func testCronReportOwnerNotesRemainVisibleWhileInternalEnvelopesStayHidden() {
+        let visibleOwnerNote = ChatMessage(
+            id: "owner-note-1",
+            role: .user,
+            content: "[Cron job \"PR動画・Studio成果物リンク速報\" report: shown in the chat, no reply asked for]\n\nPR動画のリンクをまとめました。",
+            timestamp: "23",
+            displayKind: "internal_notification"
+        )
+        XCTAssertTrue(LAAChatVisibility.shows(visibleOwnerNote))
+
+        let markedInternalBody = ChatMessage(
+            id: "owner-note-int",
+            role: .user,
+            content: "[Cron job \"Internal\" report: shown in the chat, no reply asked for]\n\n[laa-internal] hidden",
+            timestamp: "24",
+            displayKind: "internal_notification"
+        )
+        XCTAssertFalse(LAAChatVisibility.shows(markedInternalBody))
+
+        let markedAudience = ChatMessage(
+            id: "owner-note-aud",
+            role: .user,
+            content: "[Cron job \"Internal\" report: shown in the chat, no reply asked for]\n\nHidden body",
+            timestamp: "25",
+            audience: "internal",
+            displayKind: "internal_notification"
+        )
+        XCTAssertFalse(LAAChatVisibility.shows(markedAudience))
+
+        let driveMeta = LAANotificationMeta.parse(
+            sessionID("hortensia://drive?account=workspace&id=folder123&kind=folder", ["v": 1, "k": "monet.proactive"])
+        )
+        XCTAssertEqual(driveMeta?.kind, "monet.proactive")
+        XCTAssertEqual(driveMeta?.link, "hortensia://drive?account=workspace&id=folder123&kind=folder")
+    }
 }
 #endif

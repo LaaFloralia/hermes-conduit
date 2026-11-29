@@ -39,7 +39,8 @@ struct LAANotificationMeta: Equatable {
         guard let sessionID, sessionID.hasPrefix(prefix),
               let mark = sessionID.lastIndex(of: "#") else { return nil }
         let link = String(sessionID[sessionID.index(sessionID.startIndex, offsetBy: prefix.count)..<mark])
-        guard let url = URL(string: link), url.scheme == "laa",
+        guard let url = URL(string: link),
+              (url.scheme == "laa" || (url.scheme == "hortensia" && url.host == "drive")),
               let data = base64URLDecoded(String(sessionID[sessionID.index(after: mark)...])),
               let object = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any],
               (object["v"] as? Int) == 1,

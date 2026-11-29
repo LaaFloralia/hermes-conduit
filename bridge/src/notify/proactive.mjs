@@ -26,7 +26,7 @@ export const DEFAULT_PROACTIVE_LIMITS = Object.freeze({
   maxSuppressions: 500,
 });
 
-const ALLOWED_DEEP_LINK = /^laa:\/\/(?:work\/(?:decisions|projects)\/[A-Za-z0-9][A-Za-z0-9_-]{0,79}|chat\/[A-Za-z0-9][A-Za-z0-9._-]{0,79})$/;
+const ALLOWED_DEEP_LINK = /^(?:laa:\/\/(?:work\/(?:decisions|projects)\/[A-Za-z0-9][A-Za-z0-9_-]{0,79}|chat\/[A-Za-z0-9][A-Za-z0-9._-]{0,79}|(?:drive|assets)(?:\/[A-Za-z0-9._/-]{0,120})?(?:\?[A-Za-z0-9_=&.%+-]{1,360})?)|hortensia:\/\/drive(?:\?[A-Za-z0-9_=&.%+-]{1,360})?)$/;
 const CONTROL_CHARS = /[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/u;
 
 export function proactiveHash({ topic, subjectKey = '', body }) {
@@ -43,8 +43,8 @@ export function isJstNightQuiet(timestampMs, { nightStartHourJst = 22, nightEndH
 
 function validateDeepLink(value) {
   if (value === undefined || value === null || value === '') return DEFAULT_PROACTIVE_DEEP_LINK;
-  if (typeof value !== 'string' || value.length > 200 || value.includes('..') || !ALLOWED_DEEP_LINK.test(value)) {
-    throw badRequest('proactive_invalid', 'deepLink must target laa://chat/<profile>, laa://work/decisions/<id>, or laa://work/projects/<id>');
+  if (typeof value !== 'string' || value.length > 400 || value.includes('..') || !ALLOWED_DEEP_LINK.test(value)) {
+    throw badRequest('proactive_invalid', 'deepLink must target laa://chat/<profile>, laa://work/decisions/<id>, laa://work/projects/<id>, laa://drive|assets, or hortensia://drive');
   }
   return value;
 }

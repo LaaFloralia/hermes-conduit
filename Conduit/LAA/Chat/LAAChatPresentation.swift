@@ -46,11 +46,13 @@ enum LAAChatVisibility {
            audience == "internal" {
             return true
         }
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
         if let kind = displayKind?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased(),
            internalDisplayKinds.contains(kind) {
-            return true
+            if !(kind == "internal_notification" && MessageNormalizer.isCronReportNote(trimmed)) {
+                return true
+            }
         }
-        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return false }
         let lower = trimmed.lowercased()
         if lower.contains("[laa-internal]")

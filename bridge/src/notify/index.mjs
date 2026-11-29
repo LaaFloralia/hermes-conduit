@@ -79,7 +79,9 @@ export function createOwnerNotifier({ deliver = deliverWithPlugin, file = join(r
   }
   const notify = async ({ kind, title, body, deepLink, dedupeKey, meta, author } = {}) => {
     if (typeof kind !== 'string' || typeof title !== 'string' || typeof body !== 'string'
-      || typeof deepLink !== 'string' || !/^laa:\/\/(work|today|brain|assets|chat)(\/|$)/.test(deepLink) || deepLink.length > 400
+      || typeof deepLink !== 'string'
+      || !/^(?:laa:\/\/(work|today|brain|assets|drive|chat)(\/|\?|$)|hortensia:\/\/drive(\/|\?|$))/.test(deepLink)
+      || deepLink.length > 400
       || typeof dedupeKey !== 'string' || !dedupeKey) return { delivered: false, reason: 'invalid_notification' };
     if (isPolicyEnabled()) {
       const verdict = classifyAudience({ kind, category: meta?.category, impact: meta?.impact });

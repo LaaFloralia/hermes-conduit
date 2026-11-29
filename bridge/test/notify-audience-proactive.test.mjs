@@ -426,7 +426,7 @@ test('proactive notifier: JST night quiet 22:00-07:00 boundaries, shadow mode, o
     live({ caller: MONET_CALLER, topic: 'brief', title: '日本語の題', body: 'RESULT: done' }),
     { code: 'owner_surface_language', status: 422 },
   );
-  for (const badLink of ['laa://work/sessions/ses_1', 'https://example.com', 'laa://chat/../etc', 'laa://today']) {
+  for (const badLink of ['laa://work/sessions/ses_1', 'https://example.com', 'laa://chat/../etc', 'laa://today', 'hortensia://work/decisions/dec_1']) {
     await assert.rejects(
       live({ caller: MONET_CALLER, topic: 'brief', title: '確認', body: '日本語の本文です。', deepLink: badLink }),
       { code: 'proactive_invalid', status: 400 },
@@ -442,6 +442,25 @@ test('proactive notifier: JST night quiet 22:00-07:00 boundaries, shadow mode, o
 
   const ledger = JSON.parse(readFileSync(file, 'utf8'));
   assert.deepEqual(ledger.suppressions.map((s) => s.reason), ['shadow_mode', 'disabled', 'night_quiet']);
+
+  for (const okLink of [
+    'hortensia://drive?account=workspace&id=1cr1z44jWQ54OrTM5M5v0PMZ2LkIaYcWl&kind=file',
+    'laa://drive?id=folder123',
+    'laa://assets/abc',
+  ]) {
+    const driveSent = [];
+    const driveLive = createProactiveNotifier({
+      notify: async (event) => { driveSent.push(event); return { delivered: true }; },
+      file: join(dirFor(t), `proactive-${Buffer.from(okLink).toString('hex').slice(0, 12)}.json`),
+      now: () => clock,
+      mode: 'live',
+      resolveCaller: async () => MONET_CALLER,
+    });
+    const res = await driveLive({ caller: MONET_CALLER, topic: 'drive-link', subjectKey: okLink, title: '成果物', body: 'ドライブに保存しました。', deepLink: okLink });
+    assert.equal(res.sent, true, okLink);
+    assert.equal(res.deepLink, okLink);
+    assert.equal(driveSent.length, 1);
+  }
 });
 
 test('HTTP POST /v1/monet/proactive and CLI laa-bridge monet proactive enforce Monet-only auth and guardrails', async (t) => {

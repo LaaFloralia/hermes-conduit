@@ -80,9 +80,12 @@ test('fresh install: session.finished and session.error are blocked by policy, s
   assert.equal((await notify(finished())).reason, 'blocked_by_policy');
   assert.equal((await notify({ ...finished('err'), kind: 'session.error' })).reason, 'blocked_by_policy');
   assert.equal((await notify(staff())).delivered, true);
+  assert.equal((await notify({ kind: 'staff.chat', title: 'Ada', body: '確認しました。', deepLink: 'hortensia://drive?account=workspace&id=1cr1z44jWQ54OrTM5M5v0PMZ2LkIaYcWl&kind=file', dedupeKey: 'drive-deeplink' })).delivered, true);
+  assert.equal((await notify({ kind: 'monet.proactive', title: '共有', body: '確認しました。', deepLink: 'laa://drive?id=folder123', dedupeKey: 'laa-drive-deeplink' })).delivered, true);
+  assert.equal((await notify({ kind: 'staff.chat', title: 'Ada', body: '確認しました。', deepLink: 'hortensia://unknown/path', dedupeKey: 'bad-hortensia-host' })).reason, 'invalid_notification');
   assert.equal((await notify(report())).delivered, true);
-  assert.deepEqual(sent.map((e) => decode(e).k), ['staff.chat', 'monet.report']);
-  assert.equal(decode(sent[1]).lv, undefined);
+  assert.deepEqual(sent.map((e) => decode(e).k), ['staff.chat', 'staff.chat', 'monet.proactive', 'monet.report']);
+  assert.equal(decode(sent[3]).lv, undefined);
 });
 
 test('report dedupe survives restarts and the 7-day / 2000-row window of other kinds', async (t) => {
