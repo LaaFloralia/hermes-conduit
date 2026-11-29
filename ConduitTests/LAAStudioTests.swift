@@ -14,13 +14,46 @@ final class LAAStudioTests: XCTestCase {
                   syncedAt: nil, driveUrl: nil, deliveredRevision: nil)
         }
         XCTAssertEqual(LAAStudioWorkKind(project: project([], pages: true)), .documents)
-        XCTAssertEqual(LAAStudioWorkKind(project: project(["image", "photo"])), .images)
-        XCTAssertEqual(LAAStudioWorkKind(project: project(["video"])), .videos)
+        XCTAssertEqual(LAAStudioWorkKind(project: project(["deck", "html"])), .documents)
+        XCTAssertEqual(LAAStudioWorkKind(project: project(["image", "photo", "svg", "icon"])), .images)
+        XCTAssertEqual(LAAStudioWorkKind(project: project(["video", "clip"])), .videos)
         XCTAssertEqual(LAAStudioWorkKind(project: project(["motion"])), .motion)
-        XCTAssertEqual(LAAStudioWorkKind(project: project(["usdz"])), .models)
-        XCTAssertEqual(LAAStudioWorkKind(project: project(["music"])), .audio)
+        XCTAssertEqual(LAAStudioWorkKind(project: project(["usdz", "glb"])), .models)
+        XCTAssertEqual(LAAStudioWorkKind(project: project(["music", "voice", "sfx"])), .audio)
         XCTAssertEqual(LAAStudioWorkKind(project: project(["image", "audio"])), .mixed)
         XCTAssertEqual(LAAStudioWorkKind(project: project(["unknown"])), .other)
+    }
+
+    func testWorkGroupAvailableKindsAndGroupedSorting() {
+        func work(_ id: String, kind: String? = nil, pages: Bool = false, syncedAt: String? = nil) -> LAAStudioProject {
+            .init(id: id, title: id, revision: 1,
+                  pages: pages ? [.init(id: "cover", name: "Cover", preview: "/api/studio/media/\(id)/\(String(repeating: "a", count: 64)).png")] : [],
+                  assets: kind.map { [.init(id: $0, name: $0, kind: $0, url: nil, poster: nil, unavailable: nil, previewOnly: nil)] } ?? [],
+                  syncedAt: syncedAt, driveUrl: nil, deliveredRevision: nil)
+        }
+        let docOld = work("doc-b", pages: true, syncedAt: "2026-11-01T00:00:00Z")
+        let docNew = work("doc-a", pages: true, syncedAt: "2026-11-03T00:00:00Z")
+        let docTie1 = work("doc-c", pages: true, syncedAt: nil)
+        let docTie2 = work("doc-d", pages: true, syncedAt: nil)
+        let img = work("img-1", kind: "svg", syncedAt: "2026-11-02T00:00:00Z")
+        let motion = work("motion-1", kind: "motion")
+        let projects = [motion, docTie2, docOld, img, docTie1, docNew]
+
+        XCTAssertEqual(LAAStudioWorkGroup.availableKinds(in: projects), [.documents, .images, .motion])
+
+        let allGroups = LAAStudioWorkGroup.grouped(projects: projects, kind: nil)
+        XCTAssertEqual(allGroups.map(\.kind), [.documents, .images, .motion])
+        XCTAssertEqual(allGroups[0].projects.map(\.id), ["doc-a", "doc-b", "doc-c", "doc-d"])
+        XCTAssertEqual(allGroups[1].projects.map(\.id), ["img-1"])
+        XCTAssertEqual(allGroups[2].projects.map(\.id), ["motion-1"])
+
+        let imagesOnly = LAAStudioWorkGroup.grouped(projects: projects, kind: .images)
+        XCTAssertEqual(imagesOnly.map(\.kind), [.images])
+        XCTAssertEqual(imagesOnly.first?.projects.map(\.id), ["img-1"])
+
+        XCTAssertTrue(LAAStudioWorkGroup.grouped(projects: projects, kind: .audio).isEmpty)
+        XCTAssertEqual(LAAStudioPresentation.thumbnail(docOld), "/api/studio/media/doc-b/\(String(repeating: "a", count: 64)).png")
+        XCTAssertEqual(LAAStudioPresentation.symbol(motion), "play.rectangle.on.rectangle")
     }
 
     func testWorksPageFiltersThenSortsNewestFirstAndClamps() {

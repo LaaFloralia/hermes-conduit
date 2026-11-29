@@ -20,9 +20,13 @@ struct LAAStudioHomeView: View {
     @State private var pairing = false
     @State private var submitted: LAAStudioRecord?
     @State private var allWorks = false
+    @State private var showingLibrary = false
+    @State private var showingRules = false
+    @State private var selectedKind: LAAStudioWorkKind?
     @State private var scope = ""
     @State private var reviewed: [String: Int] = [:]
     @State private var reviewChecks: [String: Date] = [:]
+
     init(initialSection: Int = 0) {
         _allWorks = State(initialValue: initialSection == 2)
     }
@@ -73,12 +77,32 @@ struct LAAStudioHomeView: View {
             }
         }
         .tint(LAAColor.link)
+        .navigationDestination(isPresented: $showingRules) { LAADriveOperatingRulesView(surface: .studio) }
         .onReceive(NotificationCenter.default.publisher(for: .laaStudioChanged)) { notice in
             if let record = notice.object as? LAAStudioRecord { submitted = record }
             Task { await load(refreshReviews: true) }
         }
         .sheet(isPresented: $pairing) {
             LAAPairingView().environmentObject(bridge).laaSheetSize(.form)
+        }
+        .sheet(isPresented: $showingLibrary) {
+            NavigationStack {
+                if let snapshot {
+                    ScrollView {
+                        LAAStudioCatalogView(snapshot: snapshot, showsPrinciples: false)
+                            .padding(LAASpacing.horizontal)
+                    }
+                    .background(LAAColor.background.ignoresSafeArea())
+                    .navigationTitle("Library")
+                    .navigationBarTitleDisplayMode(.inline)
+                    .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Done") { showingLibrary = false } } }
+                } else {
+                    LAALoadingDots()
+                        .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Done") { showingLibrary = false } } }
+                }
+            }
+            .environmentObject(bridge)
+            .laaSheetSize(.page)
         }
         .sheet(isPresented: $allWorks) {
             NavigationStack {
@@ -96,6 +120,11 @@ struct LAAStudioHomeView: View {
         .onChange(of: allWorks) { _, open in
             if open { Task { await load(refreshReviews: true) } }
         }
+        .onChange(of: snapshot?.projects) { _, projects in
+            if let selectedKind, let projects, !LAAStudioWorkGroup.availableKinds(in: projects).contains(selectedKind) {
+                self.selectedKind = nil
+            }
+        }
         .refreshable { await load(refreshReviews: true) }
         .laaMacSectionCommands(Self.macCommands(
             available: LAAStudioData.available(bridge),
@@ -104,7 +133,7 @@ struct LAAStudioHomeView: View {
         .task(id: pollKey) {
             let next = LAAStudioCache.scope(bridge)
             if next != scope {
-                snapshot = nil; submitted = nil; scope = next; reviewChecks = [:]
+                snapshot = nil; submitted = nil; scope = next; reviewChecks = [:]; selectedKind = nil
                 reviewed = LAAStudioCache.load([String: Int].self, scope: next, item: "reviewed") ?? [:]
             }
             if snapshot == nil { snapshot = LAAStudioCache.loadSnapshot(scope: scope) }
@@ -133,28 +162,106 @@ struct LAAStudioHomeView: View {
                     LAAStudioConnectionLine(message: "Studioに接続できません") { Task { await load() } }
                 }
                 if let snapshot {
+                    LAAStudioProgressSection(snapshot: snapshot, submitted: submitted)
+                    worksSection(snapshot)
                     if snapshot.supportsV2 {
                         LAAStudioCatalogView(snapshot: snapshot)
                     } else {
-                        LAASectionHeader("Design Principles")
-                        ForEach(snapshot.principles) { principle in
-                            Text(verbatim: principle.name).laaTextStyle(.body)
+                        VStack(alignment: .leading, spacing: LAASpacing.x2) {
+                            LAASectionHeader("Design Principles")
+                            ForEach(snapshot.principles) { principle in
+                                Text(verbatim: principle.name).laaTextStyle(.body)
+                            }
                         }
                     }
-                    Button { allWorks = true } label: {
-                        Text("All Works")
-                            .laaTextStyle(.body)
-                            .frame(maxWidth: .infinity, minHeight: desktop ? LAACanvas.mac.rowMinHeight : LAACanvas.iphone.rowMinHeight, alignment: .leading)
-                            .contentShape(Rectangle())
-                    }
-                    .buttonStyle(.plain)
-                    .accessibilityIdentifier("laa.studio.allWorks")
                 } else if loading {
                     LAALoadingDots()
                 }
             }
         }
     }
+
+    @ViewBuilder private func worksSection(_ snapshot: LAAStudioSnapshot) -> some View {
+        let touchTarget = (desktop ? LAACanvas.mac : .iphone).touchTarget
+        let availableKinds = LAAStudioWorkGroup.availableKinds(in: snapshot.projects)
+        let groups = LAAStudioWorkGroup.grouped(projects: snapshot.projects, kind: selectedKind)
+        let awaitingReview = Set(LAAStudioPresentation.awaitingReview(snapshot).filter { reviewed[$0.id] != $0.revision }.map(\.id))
+
+        VStack(alignment: .leading, spacing: LAASpacing.x4) {
+            HStack(spacing: LAASpacing.x2) {
+                LAASectionHeader("Works")
+                Spacer(minLength: 0)
+                NavigationLink {
+                    LAAStudioCreateView(snapshot: snapshot)
+                } label: {
+                    Image(systemName: "plus")
+                        .frame(minWidth: touchTarget, minHeight: touchTarget)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .foregroundStyle(LAAColor.link)
+                .accessibilityLabel("New")
+                .accessibilityIdentifier("laa.studio.new")
+                Menu {
+                    if snapshot.supportsV2 {
+                        Button("Library", systemImage: "books.vertical") { showingLibrary = true }
+                            .accessibilityIdentifier("laa.studio.library.open")
+                    }
+                    Button("Rules", systemImage: "doc.text") { showingRules = true }
+                        .accessibilityIdentifier("laa.studio.rules")
+                    Button("All Works", systemImage: "square.grid.2x2") { allWorks = true }
+                        .accessibilityIdentifier("laa.studio.allWorks")
+                } label: {
+                    Image(systemName: "ellipsis")
+                        .frame(minWidth: touchTarget, minHeight: touchTarget)
+                        .contentShape(Rectangle())
+                }
+                .foregroundStyle(LAAColor.link)
+                .accessibilityLabel("Works Menu")
+                .accessibilityIdentifier("laa.studio.menu")
+            }
+
+            if availableKinds.count > 1 {
+                LAAStudioKindFilterBar(available: availableKinds, selection: $selectedKind, desktop: desktop)
+            }
+
+            if groups.isEmpty {
+                Text(verbatim: LAACopy.Studio.emptyWorks).laaTextStyle(.body).foregroundStyle(LAAColor.secondaryText)
+            } else {
+                ForEach(groups) { group in
+                    let visible = selectedKind == nil ? Array(group.projects.prefix(6)) : group.projects
+                    VStack(alignment: .leading, spacing: LAASpacing.x2) {
+                        Text(verbatim: "\(group.kind.rawValue) · \(group.projects.count)")
+                            .laaTextStyle(.section)
+                            .foregroundStyle(LAAColor.secondaryText)
+                            .accessibilityAddTraits(.isHeader)
+                            .accessibilityIdentifier("laa.studio.kind.\(group.kind.rawValue)")
+                        VStack(spacing: 0) {
+                            ForEach(visible) { project in
+                                NavigationLink { LAAStudioWorkView(project: project, snapshot: snapshot) } label: {
+                                    LAAStudioWorkRow(project: project, needsReview: awaitingReview.contains(project.id), desktop: desktop)
+                                }
+                                .buttonStyle(.plain)
+                                .accessibilityIdentifier("laa.studio.work.\(project.id)")
+                            }
+                            if selectedKind == nil && group.projects.count > 6 {
+                                Button { selectedKind = group.kind } label: {
+                                    Text(verbatim: "Show All (\(group.projects.count))")
+                                        .laaTextStyle(.secondary)
+                                        .foregroundStyle(LAAColor.link)
+                                        .frame(maxWidth: .infinity, minHeight: touchTarget, alignment: .leading)
+                                        .contentShape(Rectangle())
+                                }
+                                .buttonStyle(.plain)
+                                .accessibilityIdentifier("laa.studio.showAll.\(group.kind.rawValue)")
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
     @MainActor private func load(refreshReviews: Bool = false) async {
         guard !loading, LAAStudioData.available(bridge) else { return }
         loading = true; defer { loading = false }
@@ -165,7 +272,7 @@ struct LAAStudioHomeView: View {
             snapshot = result; error = nil
             if let submitted, result.requests.contains(where: { $0.id == submitted.id }) { self.submitted = nil }
             LAAStudioCache.saveSnapshot(result, scope: LAAStudioCache.scope(bridge))
-            if result.supportsV2, allWorks {
+            if result.supportsV2 {
                 for project in LAAStudioPresentation.awaitingReview(result) {
                     let key = project.id + "-" + String(project.revision)
                     if !refreshReviews, let checked = reviewChecks[key], Date().timeIntervalSince(checked) < 60 { continue }
@@ -242,6 +349,85 @@ private struct LAAStudioProgressRow: View {
     }
 }
 
+private struct LAAStudioKindFilterBar: View {
+    let available: [LAAStudioWorkKind]
+    @Binding var selection: LAAStudioWorkKind?
+    let desktop: Bool
+
+    private var options: [LAAStudioWorkKind?] { [nil] + available.map { Optional($0) } }
+
+    var body: some View {
+        Group {
+            if desktop {
+                LAAMacFlowLayout(spacing: LAASpacing.x2) { filterButtons }
+            } else {
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: LAASpacing.x2) { filterButtons }
+                }
+            }
+        }
+    }
+
+    @ViewBuilder private var filterButtons: some View {
+        ForEach(options, id: \.self) { option in
+            let isSelected = option == selection
+            Button { selection = option } label: {
+                Text(verbatim: option?.rawValue ?? "All")
+                    .laaTextStyle(.secondary)
+                    .foregroundStyle(isSelected ? LAAColor.link : LAAColor.secondaryText)
+                    .padding(.horizontal, LAASpacing.x2)
+                    .frame(minHeight: (desktop ? LAACanvas.mac : .iphone).touchTarget)
+                    .overlay(alignment: .bottom) {
+                        if isSelected { Rectangle().fill(LAAColor.link).frame(height: LAAStroke.rule) }
+                    }
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityAddTraits(isSelected ? .isSelected : [])
+            .accessibilityIdentifier("laa.studio.filter.\(option?.rawValue ?? "all")")
+        }
+    }
+}
+
+private struct LAAStudioWorkRow: View {
+    let project: LAAStudioProject
+    let needsReview: Bool
+    let desktop: Bool
+
+    var body: some View {
+        let canvas = desktop ? LAACanvas.mac : .iphone
+        let thumbSize: CGFloat = desktop ? 36 : 40
+        HStack(spacing: LAASpacing.x3) {
+            LAAStudioThumbnail(
+                path: LAAStudioPresentation.thumbnail(project),
+                symbol: LAAStudioPresentation.symbol(project),
+                cornerRadius: LAASpacing.x2
+            )
+            .frame(width: thumbSize, height: thumbSize)
+            .accessibilityHidden(true)
+            Text(verbatim: project.title)
+                .laaTextStyle(.body)
+                .foregroundStyle(LAAColor.text)
+                .lineLimit(2)
+                .multilineTextAlignment(.leading)
+            Spacer(minLength: LAASpacing.x2)
+            if needsReview {
+                Text("Review")
+                    .laaTextStyle(.secondary)
+                    .foregroundStyle(LAAColor.attention)
+            } else {
+                Text(verbatim: LAAStudioPresentation.relativeDate(project.syncedAt))
+                    .laaTextStyle(.secondary)
+                    .foregroundStyle(LAAColor.secondaryText)
+            }
+        }
+        .padding(.vertical, LAASpacing.x1)
+        .frame(minHeight: canvas.rowMinHeight)
+        .overlay(alignment: .bottom) { Rectangle().fill(LAAColor.separator).frame(height: LAAStroke.rule) }
+        .contentShape(Rectangle())
+    }
+}
+
 private struct LAAStudioAllWorksView: View {
     private enum Panel: Hashable { case library, rules }
 
@@ -256,26 +442,23 @@ private struct LAAStudioAllWorksView: View {
 
     var body: some View {
         let works = LAAStudioWorksPage(projects: snapshot.projects, kind: kind, requestedPage: page)
+        let availableKinds = LAAStudioWorkGroup.availableKinds(in: snapshot.projects)
         let awaitingReview = Set(LAAStudioPresentation.awaitingReview(snapshot).filter { reviewed[$0.id] != $0.revision }.map(\.id))
         ScrollViewReader { proxy in
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 0) {
+                    Color.clear.frame(height: 0).id(top)
                     LAAStudioProgressSection(snapshot: snapshot, submitted: submitted)
-                    Picker("Kind", selection: $kind) {
-                        Text("All").tag(nil as LAAStudioWorkKind?)
-                        ForEach(LAAStudioWorkKind.allCases, id: \.self) { kind in
-                            Text(verbatim: kind.rawValue).tag(Optional(kind))
-                        }
+                    if availableKinds.count > 1 {
+                        LAAStudioKindFilterBar(available: availableKinds, selection: $kind, desktop: desktop)
+                            .padding(.vertical, LAASpacing.x2)
                     }
-                    .accessibilityIdentifier("laa.studio.work.filter")
-                    .padding(.vertical, LAASpacing.x2)
-                    .id(top)
                     if works.projects.isEmpty {
                         Text("No Works").laaTextStyle(.body).foregroundStyle(LAAColor.secondaryText)
                     }
                     ForEach(works.projects) { project in
                         NavigationLink { LAAStudioWorkView(project: project, snapshot: snapshot) } label: {
-                            workRow(project, needsReview: awaitingReview.contains(project.id))
+                            LAAStudioWorkRow(project: project, needsReview: awaitingReview.contains(project.id), desktop: desktop)
                         }
                         .buttonStyle(.plain)
                         .accessibilityIdentifier("laa.studio.work.\(project.id)")
@@ -329,34 +512,18 @@ private struct LAAStudioAllWorksView: View {
             }
         }
     }
-
-    private func workRow(_ project: LAAStudioProject, needsReview: Bool) -> some View {
-        HStack(spacing: LAASpacing.x2) {
-            Text(verbatim: project.title).laaTextStyle(.body).foregroundStyle(LAAColor.text)
-                .lineLimit(2).multilineTextAlignment(.leading)
-            Spacer(minLength: LAASpacing.x2)
-            if needsReview {
-                Text("Review").laaTextStyle(.secondary).foregroundStyle(LAAColor.attention)
-            } else {
-                Text(verbatim: LAAStudioPresentation.relativeDate(project.syncedAt))
-                    .laaTextStyle(.secondary).foregroundStyle(LAAColor.secondaryText)
-            }
-        }
-        .frame(minHeight: (desktop ? LAACanvas.mac : .iphone).rowMinHeight)
-        .overlay(alignment: .bottom) { Rectangle().fill(LAAColor.separator).frame(height: LAAStroke.rule) }
-        .contentShape(Rectangle())
-    }
 }
 
 struct LAAStudioThumbnail: View {
     @EnvironmentObject private var bridge: LAABridgeSession
     let path: String?
     let symbol: String
+    var cornerRadius: CGFloat = LAARadius.card
     @State private var image: UIImage?
     var body: some View {
         ZStack {
-            RoundedRectangle(cornerRadius: LAARadius.card).fill(LAAColor.subtleSurface)
-            if let image { Image(uiImage: image).resizable().scaledToFit().clipShape(RoundedRectangle(cornerRadius: LAARadius.card)) }
+            RoundedRectangle(cornerRadius: cornerRadius).fill(LAAColor.subtleSurface)
+            if let image { Image(uiImage: image).resizable().scaledToFit().clipShape(RoundedRectangle(cornerRadius: cornerRadius)) }
             else { Image(systemName: symbol).foregroundStyle(LAAColor.link) }
         }.task(id: path) { await load() }
     }

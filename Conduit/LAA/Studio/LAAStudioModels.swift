@@ -33,17 +33,47 @@ enum LAAStudioWorkKind: String, CaseIterable {
     init(project: LAAStudioProject) {
         let kinds = Set((project.assets ?? []).map { asset -> Self in
             switch asset.kind.lowercased() {
-            case "document", "presentation", "slides", "pdf", "page": .documents
-            case "image", "photo", "illustration", "photoalbum": .images
-            case "video", "film": .videos
+            case "document", "presentation", "slides", "pdf", "page", "deck", "html": .documents
+            case "image", "photo", "illustration", "photoalbum", "svg", "icon": .images
+            case "video", "film", "clip": .videos
             case "motion", "animation": .motion
-            case "3d", "model", "model3d", "usdz": .models
-            case "audio", "music", "sound", "voice": .audio
+            case "3d", "model", "model3d", "usdz", "glb": .models
+            case "audio", "music", "sound", "voice", "sfx": .audio
             default: .other
             }
         })
         if kinds.count > 1 { self = .mixed }
         else { self = kinds.first ?? (project.pages.isEmpty ? .other : .documents) }
+    }
+}
+
+struct LAAStudioWorkGroup: Identifiable, Equatable {
+    let kind: LAAStudioWorkKind
+    let projects: [LAAStudioProject]
+    var id: LAAStudioWorkKind { kind }
+
+    static func availableKinds(in projects: [LAAStudioProject]) -> [LAAStudioWorkKind] {
+        let present = Set(projects.map(LAAStudioWorkKind.init(project:)))
+        return LAAStudioWorkKind.allCases.filter { present.contains($0) }
+    }
+
+    static func grouped(projects: [LAAStudioProject], kind: LAAStudioWorkKind?) -> [LAAStudioWorkGroup] {
+        let filtered = kind.map { selected in projects.filter { LAAStudioWorkKind(project: $0) == selected } } ?? projects
+        let byKind = Dictionary(grouping: sortedNewestFirst(filtered), by: LAAStudioWorkKind.init(project:))
+        return LAAStudioWorkKind.allCases.compactMap { candidate in
+            guard let items = byKind[candidate], !items.isEmpty else { return nil }
+            return LAAStudioWorkGroup(kind: candidate, projects: items)
+        }
+    }
+
+    static func sortedNewestFirst(_ projects: [LAAStudioProject]) -> [LAAStudioProject] {
+        let dated: [(project: LAAStudioProject, date: Date)] = projects.map { project in
+            (project, project.syncedAt.flatMap { MessageTimestampFormatter.date(from: $0) } ?? .distantPast)
+        }
+        return dated.sorted { left, right in
+            if left.date == right.date { return left.project.id < right.project.id }
+            return right.date < left.date
+        }.map(\.project)
     }
 }
 
@@ -55,16 +85,10 @@ struct LAAStudioWorksPage {
 
     init(projects: [LAAStudioProject], kind: LAAStudioWorkKind?, requestedPage: Int) {
         let filtered = kind.map { kind in projects.filter { LAAStudioWorkKind(project: $0) == kind } } ?? projects
-        let dated: [(project: LAAStudioProject, date: Date)] = filtered.map { project in
-            (project, project.syncedAt.flatMap { MessageTimestampFormatter.date(from: $0) } ?? .distantPast)
-        }
-        let sorted = dated.sorted { left, right in
-            if left.date == right.date { return left.project.id < right.project.id }
-            return right.date < left.date
-        }
+        let sorted = LAAStudioWorkGroup.sortedNewestFirst(filtered)
         pageCount = max(1, (sorted.count + Self.size - 1) / Self.size)
         index = min(max(0, requestedPage), pageCount - 1)
-        self.projects = sorted.dropFirst(index * Self.size).prefix(Self.size).map { $0.project }
+        self.projects = Array(sorted.dropFirst(index * Self.size).prefix(Self.size))
     }
 }
 
@@ -119,11 +143,26 @@ enum LAAStudioPresentation {
         guard let date = MessageTimestampFormatter.date(from: stamp) else { return "" }
         return LAADateText.relative(date, now: now)
     }
+    static func thumbnail(_ project: LAAStudioProject) -> String? {
+        if let preview = project.pages.compactMap(\.preview).first { return preview }
+        return project.assets?.compactMap { asset in
+            if let poster = asset.poster { return poster }
+            if ["image", "photo", "illustration", "photoalbum", "svg", "icon"].contains(asset.kind.lowercased()) {
+                return asset.url
+            }
+            return nil
+        }.first
+    }
     static func symbol(_ project: LAAStudioProject) -> String {
-        if project.assets?.contains(where: { $0.kind == "video" }) == true { return "play.rectangle" }
-        if !project.pages.isEmpty { return "doc.richtext" }
-        if project.assets?.contains(where: { $0.kind == "image" }) == true { return "photo" }
-        return "square.stack.3d.up"
+        switch LAAStudioWorkKind(project: project) {
+        case .documents: return "doc.richtext"
+        case .images: return "photo"
+        case .videos: return "play.rectangle"
+        case .motion: return "play.rectangle.on.rectangle"
+        case .models: return "cube"
+        case .audio: return "waveform"
+        case .mixed, .other: return "square.stack.3d.up"
+        }
     }
     static func awaitingReview(_ snapshot: LAAStudioSnapshot) -> [LAAStudioProject] {
         let latest = Dictionary(grouping: snapshot.requests, by: { $0.request.projectId })

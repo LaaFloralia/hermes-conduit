@@ -44,6 +44,7 @@ struct LAABrainView: View {
     @State private var showPairing = false
     @State private var showCreate = false
     @State private var showRecovery = false
+    @State private var hasRecoveryItems = false
     @State private var chooseFolder = false
     @State private var localError: String?
     @State private var localReadFailed = false
@@ -185,6 +186,12 @@ struct LAABrainView: View {
         .onChange(of: dailyRequest.id, initial: true) { _, _ in openDailyIfPossible() }
         .onChange(of: local.state) { _, _ in openDailyIfPossible() }
         .onChange(of: dailyBlocked) { _, _ in openDailyIfPossible() }
+        .onChange(of: showRecovery) { _, isPresented in
+            if !isPresented { Task { await refreshRecoveryAvailability() } }
+        }
+        .onChange(of: editorIsOpen) { _, isOpen in
+            if !isOpen { Task { await refreshRecoveryAvailability() } }
+        }
         // Include presented sheets: upstream keys otherwise turn only some actions English.
         .environment(\.locale, Locale(identifier: "ja_JP"))
     }
@@ -423,7 +430,7 @@ struct LAABrainView: View {
     private func resetLocalNavigation() {
         path = []; desktopSelection = nil; desktopFolder = ""; files = []; folderPaths = []
         index = nil; indexRevision += 1; hits = []; query = ""; selectedTag = nil
-        pins = []; localMode = 1; autoEditPath = nil; localError = nil
+        pins = []; localMode = 1; autoEditPath = nil; localError = nil; hasRecoveryItems = false
         isLoading = false; isIndexing = false; isSearching = false; localReadFailed = false
     }
 
@@ -449,7 +456,7 @@ struct LAABrainView: View {
                     .disabled(dailyBlocked || dailyOpening)
                     .accessibilityIdentifier("laa.brain.chooseFolder")
             }
-            if local.isReady { recoveryAction }
+            if local.isReady && hasRecoveryItems { recoveryAction }
         } label: {
             Label(local.location?.rawValue ?? "Source", systemImage: "folder")
         }
@@ -560,7 +567,7 @@ struct LAABrainView: View {
                         if !laaDesktop && local.isReady {
                             Divider()
                             Button("Choose Folder") { chooseFolder = true }
-                            recoveryAction
+                            if hasRecoveryItems { recoveryAction }
                             Button("Use Mac") {
                                 do { try local.disconnect(); showMacSource = true; path = []; query = "" }
                                 catch { localError = LAABrainVaultError.unreadable.message }
@@ -588,6 +595,27 @@ struct LAABrainView: View {
     private var recoveryAction: some View {
         Button("Recovery", systemImage: "clock.arrow.circlepath") { showRecovery = true }
             .accessibilityIdentifier("laa.brain.recovery.open")
+    }
+
+    nonisolated static func hasRecoveryEntries(root: URL, journal: LAABrainSaveJournal = LAABrainSaveJournal()) -> Bool {
+        do {
+            let catalogue = try journal.catalogue(vault: LAABrainSaveJournal.vaultID(root))
+            return !catalogue.notes.isEmpty || catalogue.unreadable > 0
+        } catch {
+            return false
+        }
+    }
+
+    @MainActor private func refreshRecoveryAvailability() async {
+        guard local.isReady, let root = try? local.snapshot() else {
+            hasRecoveryItems = false
+            return
+        }
+        let hasRecovery = await Task.detached(priority: .utility) {
+            Self.hasRecoveryEntries(root: root)
+        }.value
+        guard (try? local.snapshot()) == root else { return }
+        hasRecoveryItems = hasRecovery
     }
 
     private var sourceSelector: some View {
@@ -860,11 +888,13 @@ struct LAABrainView: View {
             listError = nil; localReadFailed = false; isLoading = true; isIndexing = false
             do {
                 let root = try local.snapshot()
-                let listing = try await Task.detached(priority: .userInitiated) { try LAABrainVaultIO.listing(root: root) }.value
+                let (listing, hasRecovery) = try await Task.detached(priority: .userInitiated) {
+                    (try LAABrainVaultIO.listing(root: root), Self.hasRecoveryEntries(root: root))
+                }.value
                 try Task.checkCancellation()
                 guard (try? local.snapshot()) == root else { return }
                 let result = listing.files
-                files = result; folderPaths = listing.folders; isLoading = false; localError = nil; isIndexing = true
+                files = result; folderPaths = listing.folders; hasRecoveryItems = hasRecovery; isLoading = false; localError = nil; isIndexing = true
                 do { pins = try LAABrainPins.load(root: root) }
                 catch { localError = "ピンを読み込めませんでした。" }
                 let job = Task.detached(priority: .utility) {
@@ -882,7 +912,7 @@ struct LAABrainView: View {
             }
             return
         }
-        index = nil; isIndexing = false
+        index = nil; isIndexing = false; hasRecoveryItems = false
         do { pins = try LAABrainPins.load(root: nil) }
         catch { localError = "ピンを読み込めませんでした。" }
         guard (showMacSource || useBridgeFixture), LAABrainData.available(bridge) else { files = []; listError = nil; isLoading = false; return }

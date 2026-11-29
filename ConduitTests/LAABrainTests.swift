@@ -99,5 +99,24 @@ final class LAABrainTests: XCTestCase {
         XCTAssertEqual(conflict.conflictOriginalPath, "Folder/Note.md")
         XCTAssertNil(try file("Folder/Note.md").conflictOriginalPath)
     }
+
+    func testHasRecoveryEntriesReflectsSaveJournalContents() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("brain-recovery-vis-\(UUID().uuidString)", isDirectory: true)
+        let otherRoot = FileManager.default.temporaryDirectory.appendingPathComponent("brain-recovery-other-\(UUID().uuidString)", isDirectory: true)
+        let journalDir = FileManager.default.temporaryDirectory.appendingPathComponent("brain-recovery-journal-\(UUID().uuidString)", isDirectory: true)
+        defer {
+            try? FileManager.default.removeItem(at: root)
+            try? FileManager.default.removeItem(at: otherRoot)
+            try? FileManager.default.removeItem(at: journalDir)
+        }
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(at: otherRoot, withIntermediateDirectories: true)
+        let journal = LAABrainSaveJournal(directory: journalDir)
+
+        XCTAssertFalse(LAABrainView.hasRecoveryEntries(root: root, journal: journal))
+        _ = try journal.record(vault: LAABrainSaveJournal.vaultID(root), path: "Note.md", kind: .displaced, bytes: Data("saved".utf8))
+        XCTAssertTrue(LAABrainView.hasRecoveryEntries(root: root, journal: journal))
+        XCTAssertFalse(LAABrainView.hasRecoveryEntries(root: otherRoot, journal: journal))
+    }
 }
 #endif

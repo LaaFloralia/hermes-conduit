@@ -26,6 +26,13 @@ final class LAADocRulesAndStudioUITests: XCTestCase {
         XCTAssertTrue(app.staticTexts["laa.studio.kind.Documents"].waitForExistence(timeout: 15))
         XCTAssertTrue(app.staticTexts["laa.studio.kind.Images"].exists)
         XCTAssertTrue(app.buttons["laa.studio.work.fixture-image"].exists)
+        let imagesFilter = app.buttons["laa.studio.filter.Images"].firstMatch
+        XCTAssertTrue(imagesFilter.exists)
+        imagesFilter.tap()
+        XCTAssertFalse(app.staticTexts["laa.studio.kind.Documents"].exists)
+        XCTAssertTrue(app.staticTexts["laa.studio.kind.Images"].exists)
+        app.buttons["laa.studio.filter.all"].firstMatch.tap()
+        XCTAssertTrue(app.staticTexts["laa.studio.kind.Documents"].waitForExistence(timeout: 5))
         capture(app, "studio-grouped-" + variant)
         openRules(app, menu: studioMenu, entry: "laa.studio.rules")
         capture(app, "studio-rules-" + variant)
