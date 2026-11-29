@@ -101,9 +101,21 @@ enum LAADecisionTextFormatter {
     /// compiling a pattern on the main thread.
     static func markdownLinkLabel(_ label: String, for url: URL) -> String {
         if looksLikeAddress(label) { return compactLinkLabel(for: url) }
-        var host = url.host ?? ""
-        if host.lowercased().hasPrefix("www.") { host = String(host.dropFirst(4)) }
+        let host = displayHost(for: url)
         return host.isEmpty ? compactLinkLabel(for: url) : "\(label)（\(host)）"
+    }
+
+    /// The target host as typed (percent-encoded, so ASCII), without `www.` and without invisible characters.
+    static func displayHost(for url: URL) -> String {
+        var host = url.host(percentEncoded: true) ?? ""
+        if host.lowercased().hasPrefix("www.") { host = String(host.dropFirst(4)) }
+        return withoutInvisible(host)
+    }
+
+    static func withoutInvisible(_ text: String) -> String {
+        var visible = String.UnicodeScalarView()
+        visible.append(contentsOf: text.unicodeScalars.filter { !isInvisible($0) })
+        return String(visible)
     }
 
     static func looksLikeAddress(_ label: String) -> Bool {
@@ -140,23 +152,28 @@ enum LAADecisionTextFormatter {
         }
     }
 
+    /// Host first and never shortened, so the registrable domain always shows; only the path and query are cut.
     static func compactLinkLabel(for url: URL) -> String {
-        var host = url.host ?? ""
-        if host.lowercased().hasPrefix("www.") { host = String(host.dropFirst(4)) }
-        var label = host
-        if !url.path.isEmpty, url.path != "/" { label += url.path }
-        if let query = url.query, !query.isEmpty {
-            let withQuery = label + "?" + query
-            if withQuery.count <= 64 { label = withQuery }
+        let host = displayHost(for: url)
+        guard !host.isEmpty else {
+            var text = url.absoluteString
+            if let scheme = text.range(of: "://") { text = String(text[scheme.upperBound...]) }
+            return withoutInvisible(text)
         }
-        if label.isEmpty { label = url.absoluteString.replacingOccurrences(of: #"^https?://"#, with: "", options: .regularExpression) }
-        var visible = String.UnicodeScalarView()
-        visible.append(contentsOf: label.unicodeScalars.filter { !isInvisible($0) })
-        label = String(visible)
-        if label.count > 72 {
-            label = String(label.prefix(40)) + "…" + String(label.suffix(24))
+        var rest = ""
+        if !url.path.isEmpty, url.path != "/" { rest = url.path }
+        if let query = url.query, !query.isEmpty, (host + rest).count + query.count + 1 <= 64 { rest += "?" + query }
+        rest = withoutInvisible(rest)
+        let room = max(0, 72 - host.count)
+        if rest.count > room {
+            if room >= 12 {
+                let head = (room - 1) / 2
+                rest = String(rest.prefix(head)) + "…" + String(rest.suffix(room - 1 - head))
+            } else {
+                rest = rest.isEmpty ? "" : "/…"
+            }
         }
-        return label
+        return host + rest
     }
 
     private static let inlinePattern = try! NSRegularExpression(pattern:
