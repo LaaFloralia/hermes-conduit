@@ -330,8 +330,13 @@ struct LAAWorkLastMessagePreview: Codable, Equatable, Sendable {
     static let shared = LAAWorkLinkRequest()
     @Published var url: URL?
     @Published private(set) var generation: UInt64 = 0
+    var driveLink: LAADriveDeepLink? {
+        guard let url else { return nil }
+        return LAADriveDeepLink(url: url)
+    }
     @discardableResult func open(_ url: URL) -> Bool {
-        guard url.scheme == "laa", ["work", "today", "brain", "assets"].contains(url.host ?? "") else { return false }
+        let legacy = url.scheme == "laa" && ["work", "today", "brain", "assets"].contains(url.host ?? "")
+        guard legacy || LAADriveDeepLink(url: url) != nil else { return false }
         self.url = url
         generation &+= 1
         return true

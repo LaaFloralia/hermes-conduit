@@ -98,13 +98,17 @@ struct LAAAppShell: View {
                     .environmentObject(bridge)
             }
             .onChange(of: workLinkRequest.generation, initial: true) { _, _ in
-                guard let host = workLinkRequest.url?.host else { return }
-                switch host {
-                case "work": selectedTab = .work
-                case "today": selectedTab = .today
-                case "brain": selectedTab = .brain
-                case "assets": selectedTab = .studio
-                default: return
+                if workLinkRequest.driveLink != nil {
+                    selectedTab = .studio
+                } else {
+                    guard let host = workLinkRequest.url?.host else { return }
+                    switch host {
+                    case "work": selectedTab = .work
+                    case "today": selectedTab = .today
+                    case "brain": selectedTab = .brain
+                    case "assets": selectedTab = .studio
+                    default: return
+                    }
                 }
                 appState.requestSettingsDismissal()
             }
@@ -223,7 +227,7 @@ struct LAAAppShell: View {
                               generation: workLinkRequest.generation,
                               eventID: workLinkRequest.calendarEvent?.id,
                               calendarID: workLinkRequest.calendarEvent?.calendarID,
-                              initialStudioSelected: workLinkRequest.url?.host != "assets",
+                              initialStudioSelected: !(workLinkRequest.driveLink != nil || workLinkRequest.url?.host == "assets"),
                               usageState: usageState, selectedTab: $selectedTab,
                               onRequestSettings: onRequestSettings)
                     .equatable()

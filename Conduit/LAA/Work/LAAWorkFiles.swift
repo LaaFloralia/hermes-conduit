@@ -159,7 +159,6 @@ struct LAAWorkFileLinkOpener: ViewModifier {
     @State private var failed = false
     @State private var page: Page?
     @State private var document: LAAFileDocumentSheet?
-    @State private var drive: LAADriveLinkSheet?
     @State private var task: Task<Void, Never>?
 
     struct Page: Identifiable { let id = UUID(); let name: String; let html: String }
@@ -167,11 +166,16 @@ struct LAAWorkFileLinkOpener: ViewModifier {
     func body(content: Content) -> some View {
         content
             .environment(\.openURL, OpenURLAction { url in
-                // A file the reply names (LAAFileLinks): Drive in the app's
-                // Drive viewer, a Mac path read through the Bridge.
+                // A file the reply names (LAAFileLinks): Drive in the Drive
+                // tab, a Mac path read through the Bridge.
+                if LAADriveDeepLink(url: url) != nil {
+                    _ = LAAWorkLinkRequest.shared.open(url)
+                    return .handled
+                }
                 if let reference = LAAFileLinks.reference(for: url) {
                     switch reference.location {
-                    case .drive(let id): drive = LAADriveLinkSheet(fileID: id)
+                    case .drive:
+                        break
                     case .path(let path):
                         if path.hasPrefix("/") { open(path, reference: reference) } else { failed = true }
                     }
@@ -194,7 +198,6 @@ struct LAAWorkFileLinkOpener: ViewModifier {
             }
             .sheet(item: $page) { page in HTMLPreviewSheet(name: page.name, html: page.html) }
             .sheet(item: $document) { $0 }
-            .sheet(item: $drive) { $0 }
             .onDisappear { task?.cancel(); task = nil; opening = false }
     }
 

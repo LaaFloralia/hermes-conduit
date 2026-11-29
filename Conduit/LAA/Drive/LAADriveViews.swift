@@ -182,7 +182,7 @@ struct LAADriveDetailView: View {
                             .foregroundStyle(LAAColor.filledButtonText).accessibilityIdentifier("laa.drive.open")
                     }
                     if let webViewURL {
-                        Link("Open in Google Drive", destination: webViewURL)
+                        Button("Open in Google Drive") { UIApplication.shared.open(webViewURL) }
                             .accessibilityHint("Opens Google Drive or a browser.")
                             .accessibilityIdentifier("laa.drive.open-in-drive")
                         ShareLink("Share Drive link", item: webViewURL)

@@ -33,16 +33,20 @@ struct LAADriveBrowserView: View {
     var desktop = false
     var selectedID: String?
     let layoutToggle: Int
+    let deepLinkTrail: [LAADriveListingItem]?
+    let deepLinkToken: UInt64
 
     init(revision: Int, refreshID: Int = 0, account: LAADriveAccountID = .workspace, onSelectAccount: ((LAADriveAccountID) -> Void)? = nil, cached: @escaping (LAADriveBrowseQuery) -> LAADriveListingPage? = { _ in nil }, upload: @escaping (String?) -> Void = { _ in }, load: @escaping Loader, loadThumbnail: @escaping ThumbnailLoader,
          resolveShortcut: @escaping ShortcutLoader,
          errorMessage: @escaping (Error) -> String, open: @escaping (LAADriveListingItem, [LAADriveItem]) -> Void,
          saveFolder: @escaping (LAADriveListingItem) -> Void = { _ in },
          saveFile: @escaping (LAADriveListingItem) -> Void = { _ in },
-         desktop: Bool = false, selectedID: String? = nil, layoutToggle: Int = 0) {
+         desktop: Bool = false, selectedID: String? = nil, layoutToggle: Int = 0, deepLinkTrail: [LAADriveListingItem]? = nil, deepLinkToken: UInt64 = 0) {
         self.desktop = desktop
         self.selectedID = selectedID
         self.layoutToggle = layoutToggle
+        self.deepLinkTrail = deepLinkTrail
+        self.deepLinkToken = deepLinkToken
         self.cached = cached; self.upload = upload
         self.revision = revision; self.refreshID = refreshID
         self.account = account; self.onSelectAccount = onSelectAccount
@@ -66,6 +70,7 @@ struct LAADriveBrowserView: View {
     @State private var resolvingID: String?
     @State private var resolutionGeneration: UInt64 = 0
     @State private var resolutionTask: Task<Void, Never>?
+    @State private var consumedDeepLinkToken: UInt64 = 0
     @FocusState private var searchFocused: Bool
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @State private var dropTargeted = false
@@ -154,13 +159,26 @@ struct LAADriveBrowserView: View {
         }
         .onChange(of: account) { _, _ in
             controller.invalidate()
-            folders = []
             search = ""
             section = .my
             fileType = .all
             availableKinds = []
             navigationError = nil
             cancelResolution()
+            if deepLinkToken != consumedDeepLinkToken, let deepLinkTrail {
+                folders = deepLinkTrail
+                consumedDeepLinkToken = deepLinkToken
+            } else {
+                folders = []
+            }
+        }
+        .onChange(of: deepLinkToken, initial: true) { _, _ in
+            guard deepLinkToken != 0, deepLinkToken != consumedDeepLinkToken, let deepLinkTrail else { return }
+            section = .my
+            search = ""
+            folders = deepLinkTrail
+            navigationError = nil
+            consumedDeepLinkToken = deepLinkToken
         }
         .onChange(of: key) { previous, current in
             cancelResolution()
@@ -388,7 +406,7 @@ struct LAADriveBrowserView: View {
             if let url = entry.safeWebViewURL {
                 ShareLink(item: url) { Label(String("Share"), systemImage: "square.and.arrow.up") }
                 Button(String("Copy Link"), systemImage: "link") { UIPasteboard.general.url = url }
-                Link(destination: url) { Label(String("Open in Drive"), systemImage: "arrow.up.right.square") }
+                Button(String("Open in Drive"), systemImage: "arrow.up.right.square") { UIApplication.shared.open(url) }
             }
             if entry.item.isFolder {
                 Button(String("Save Offline"), systemImage: "arrow.down.circle") { saveFolder(entry) }

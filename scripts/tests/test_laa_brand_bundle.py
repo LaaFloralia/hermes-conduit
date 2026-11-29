@@ -289,6 +289,8 @@ class LAABrandBundleTests(unittest.TestCase):
             bundle = self.make_app_bundle(Path(tmp))
             with (bundle / "ja.lproj/Localizable.strings").open("wb") as stream:
                 plistlib.dump({"identifier": "conduit://keep",
+                               "drive_identifier": "hortensia://drive/files/file123",
+                               "assets_identifier": "laa://assets",
                                "group": "group.com.milim.relay.launcher",
                                "address": "ops@conduit.example",
                                "symbol": "ConduitAppGroup",
@@ -297,6 +299,8 @@ class LAABrandBundleTests(unittest.TestCase):
             with (bundle / "ja.lproj/Localizable.strings").open("rb") as stream:
                 localized = plistlib.load(stream)
             self.assertEqual(localized["identifier"], "conduit://keep")
+            self.assertEqual(localized["drive_identifier"], "hortensia://drive/files/file123")
+            self.assertEqual(localized["assets_identifier"], "laa://assets")
             self.assertEqual(localized["group"], "group.com.milim.relay.launcher")
             self.assertEqual(localized["address"], "ops@conduit.example")
             self.assertEqual(localized["symbol"], "ConduitAppGroup")

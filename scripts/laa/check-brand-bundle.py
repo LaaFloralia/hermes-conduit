@@ -37,10 +37,10 @@ METADATA_IDENTIFIER = re.compile(r"[A-Za-z0-9_.$]+")
 # Registered app links and App Group IDs are identifiers, not display copy.
 # Do not exempt web links: an upstream web address in a compiled display
 # value is still an upstream link, even when it is the entire value.
-INTERNAL_VALUE = re.compile(r"^(?:(?:conduit|conduitwatch)://[A-Za-z0-9._~:/?#\[\]@!$&'()*+,;=%+-]+|group\.[A-Za-z0-9.-]+)$", re.I)
+INTERNAL_VALUE = re.compile(r"^(?:(?:conduit|conduitwatch|hortensia|laa)://[A-Za-z0-9._~:/?#\[\]@!$&'()*+,;=%+-]+|group\.[A-Za-z0-9.-]+)$", re.I)
 # The retained deep-link scheme can occur inside a model-facing prompt.
 # Ignore only the link, never neighboring visible product names.
-INTERNAL_LINK = re.compile(r"(?<![A-Za-z0-9_])conduit://[A-Za-z0-9._~:/?#\[\]@!$&'()*+,;=%+-]+", re.I)
+INTERNAL_LINK = re.compile(r"(?<![A-Za-z0-9_])(?:conduit|hortensia|laa)://[A-Za-z0-9._~:/?#\[\]@!$&'()*+,;=%+-]+", re.I)
 # Xcode's shortcut YAML uses these type names to connect utterances to the
 # already-registered intent. They are not words spoken or displayed to users.
 YAML_INTERNAL_NAME = re.compile(r"\s*-?\s*name:\s*(?:SendToHermesIntent_\d+|ConduitProfileEntity)\s*")

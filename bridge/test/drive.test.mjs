@@ -7,6 +7,7 @@ import { Readable } from 'node:stream';
 import { after, before, describe, it } from 'node:test';
 import { startBridge } from './helpers.mjs';
 import { parseRange } from '../src/routes/drive.mjs';
+import { driveItem } from '../src/drive/google.mjs';
 class DriveNotConfiguredError extends Error { code = 'drive_not_configured'; }
 class DriveExportTooLargeError extends Error { code = 'drive_export_too_large'; }
 
@@ -134,6 +135,15 @@ describe('drive list and metadata', () => {
     token = await pairDevice(bridge);
   });
   after(async () => bridge.close());
+
+  it('maps Drive parents through metadata items', () => {
+    const mapped = driveItem({
+      id: 'file_parented_1', name: 'parented.pdf', mimeType: 'application/pdf',
+      parents: ['folder_parent_1'], capabilities: { canDownload: true },
+    });
+    assert.deepEqual(mapped.parents, ['folder_parent_1']);
+    assert.deepEqual(driveItem({ id: 'file_orphan_1', name: 'orphan.pdf', mimeType: 'application/pdf' }).parents, []);
+  });
 
   it('requires a device token', async () => {
     const response = await bridge.request('/v1/drive/files');

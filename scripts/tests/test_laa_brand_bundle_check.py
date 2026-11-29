@@ -33,9 +33,9 @@ class LAABrandCheckTests(unittest.TestCase):
         for identifier, part in self.parts.items():
             write_plist(part / "Info.plist", {"CFBundleIdentifier": identifier,
                         "CFBundleName": "LAA", "CFBundleDisplayName": "LAA",
-                        "CFBundleExecutable": "Conduit", "CFBundleURLSchemes": ["conduit"]})
+                        "CFBundleExecutable": "Conduit", "CFBundleURLSchemes": ["conduit", "hortensia", "laa"]})
             write_plist(part / "en.lproj/Localizable.strings", {
-                "Open Conduit": "Open LAA", "link": "conduit://widget"})
+                "Open Conduit": "Open LAA", "link": "conduit://widget", "drive": "hortensia://drive/files/file123", "assets": "laa://assets"})
             if identifier in checker.INTENTS:
                 write_plist(part / "Metadata.appintents/extract.actionsdata", {
                     "typeName": "ConduitProfileEntity", "title": "Talk to LAA"})

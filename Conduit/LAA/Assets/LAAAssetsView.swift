@@ -31,6 +31,12 @@ struct LAAAssetsView: View {
     @Environment(\.laaDesktop) private var laaDesktop
     @Environment(\.laaBehindSettingsCard) private var behindSettingsCard
     @State private var desktopSelected: LAADriveSelection?
+    @State private var deepLinkTask: Task<Void, Never>?
+    @State private var deepLinkTrail: [LAADriveListingItem]?
+    @State private var deepLinkToken: UInt64 = 0
+    @State private var deepLinkExternalURL: URL?
+    @State private var deepLinkFailed = false
+    @State private var preserveSelectionOnAccountChange = false
 
     init(onRequestSettings: @escaping () -> Void, initialStudioSelected: Bool = false, initialStudioSection: Int = 0) {
         self.onRequestSettings = onRequestSettings
@@ -69,8 +75,12 @@ struct LAAAssetsView: View {
             }
         }
         .onChange(of: driveAccount) { _, _ in
-            selected = nil
-            desktopSelected = nil
+            if preserveSelectionOnAccountChange {
+                preserveSelectionOnAccountChange = false
+            } else {
+                selected = nil
+                desktopSelected = nil
+            }
             folderTask?.cancel()
             folderTask = nil
             folderPlan = nil
@@ -87,11 +97,11 @@ struct LAAAssetsView: View {
             LAADriveDecodedThumbnails.removeAll()
             Task { await thumbnailCache.removeAll() }
         }
-        .onDisappear { folderTask?.cancel() }
-        // A Drive link (laa://assets) opens the Studio tab on its Drive page.
-        .onChange(of: linkRequest.generation) { _, _ in
-            if linkRequest.url?.host == "assets" { studioSelected = false }
-        }
+        .onDisappear { folderTask?.cancel(); deepLinkTask?.cancel() }
+        // A Drive link opens the Studio tab on its Drive page, then resolves
+        // to the exact folder or file once.
+        .task { openWorkLink() }
+        .onChange(of: linkRequest.generation) { _, _ in openWorkLink() }
         .confirmationDialog(String("このフォルダを端末に保存しますか？"), isPresented: $confirmFolder, titleVisibility: .visible) {
             Button(String("Save Files")) { if let folderPlan { saveFolder(folderPlan) } }
             Button(String("Cancel"), role: .cancel) { folderPlan = nil }
@@ -117,9 +127,11 @@ struct LAAAssetsView: View {
                         LAAStudioHomeView(initialSection: initialStudioSection)
                     } else if LAADriveData.available(bridge) {
                         driveBrowser
+                        deepLinkStatus
                         folderStatus
                     } else {
                         connection
+                        deepLinkStatus
                     }
                 }
                 .padding(.horizontal, 20)
@@ -148,9 +160,11 @@ struct LAAAssetsView: View {
                 LAATabHeading(title: LAACopy.Assets.drive, identifier: "laa.assets.title")
                 if LAADriveData.available(bridge) {
                     driveBrowser
+                    deepLinkStatus
                     folderStatus
                 } else {
                     connection
+                    deepLinkStatus
                 }
             }
             .padding(.horizontal, LAASpacing.x4)
@@ -210,7 +224,75 @@ struct LAAAssetsView: View {
             planFolder(entry)
         }, saveFile: { entry in
             saveFile(entry)
-        }, desktop: laaDesktop, selectedID: desktopSelected?.id, layoutToggle: driveLayoutToggle)
+        }, desktop: laaDesktop, selectedID: desktopSelected?.id, layoutToggle: driveLayoutToggle,
+           deepLinkTrail: deepLinkTrail, deepLinkToken: deepLinkToken)
+    }
+
+    @ViewBuilder private var deepLinkStatus: some View {
+        if deepLinkFailed {
+            HStack(spacing: LAASpacing.x3) {
+                Text(verbatim: "Driveリンクを開けませんでした").laaTextStyle(.secondary).foregroundStyle(LAAColor.attention)
+                if let deepLinkExternalURL {
+                    Button(String("Google Driveで開く")) { UIApplication.shared.open(deepLinkExternalURL) }
+                }
+                Button(String("閉じる")) { deepLinkFailed = false }
+            }
+            .accessibilityIdentifier("laa.drive.deepLink.error")
+        }
+    }
+
+    private func openWorkLink() {
+        guard linkRequest.claim("assets.drive") != nil, let link = linkRequest.driveLink else { return }
+        studioSelected = false
+        deepLinkFailed = false
+        deepLinkExternalURL = link.externalURL
+        deepLinkTask?.cancel()
+        deepLinkTask = Task { @MainActor in
+            do {
+                let resolution = try await LAADriveDeepLinkResolver.resolve(link, fetchMetadata: { id, account in
+                    try await LAADriveData.listingMetadata(id, account: account, bridge: bridge)
+                }, fetchListing: { query in
+                    try await LAADriveData.listingPage(query, bridge: bridge)
+                })
+                try Task.checkCancellation()
+                apply(resolution)
+            } catch is CancellationError {
+            } catch {
+                guard !Task.isCancelled else { return }
+                deepLinkFailed = true
+            }
+            deepLinkTask = nil
+        }
+    }
+
+    private func apply(_ resolution: LAADriveDeepLinkResolver.Resolution) {
+        let account: LAADriveAccountID
+        let trail: [LAADriveListingItem]
+        var file: LAADriveListingItem?
+        switch resolution {
+        case .root(let resolvedAccount):
+            account = resolvedAccount
+            trail = []
+        case .folder(let resolvedAccount, let resolvedTrail):
+            account = resolvedAccount
+            trail = resolvedTrail
+        case .file(let resolvedAccount, let resolvedTrail, let item):
+            account = resolvedAccount
+            trail = resolvedTrail
+            file = item
+        }
+        deepLinkTrail = trail
+        deepLinkToken &+= 1
+        if driveAccount != account {
+            preserveSelectionOnAccountChange = file != nil
+            driveAccount = account
+        }
+        if let file {
+            let images = file.item.isMedia || file.item.isImage ? [file.item] : []
+            let selection = LAADriveSelection(account: account, entry: file, images: images,
+                                              poster: LAADriveDecodedThumbnails.value(entry: file, revision: bridge.revision, account: account))
+            if laaDesktop { desktopSelected = selection } else { selected = selection }
+        }
     }
 
     private func saveFile(_ entry: LAADriveListingItem) {
