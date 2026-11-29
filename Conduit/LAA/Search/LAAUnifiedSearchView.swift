@@ -279,7 +279,6 @@ struct LAAUnifiedSearchView: View {
         .padding(.horizontal, LAASpacing.x3)
         .padding(.vertical, LAASpacing.x3)
         .frame(minHeight: LAASpacing.minimumTouchTarget)
-        .background(selectedItemID == item.id ? LAAColor.selectionFill : Color.clear)
         .contentShape(Rectangle())
     }
 
