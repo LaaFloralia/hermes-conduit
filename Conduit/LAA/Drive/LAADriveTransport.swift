@@ -20,6 +20,10 @@ enum LAADrivePaths {
         let base = try baseMetadata(id) + "/content"
         return account == .workspace ? base : "\(base)?account=\(account.rawValue)"
     }
+    static func stream(_ id: String, account: LAADriveAccountID = .workspace) throws -> String {
+        let base = try baseMetadata(id) + "/stream"
+        return account == .workspace ? base : "\(base)?account=\(account.rawValue)"
+    }
     static func thumbnail(_ id: String, account: LAADriveAccountID = .workspace) throws -> String {
         let base = try baseMetadata(id) + "/thumbnail"
         return account == .workspace ? base : "\(base)?account=\(account.rawValue)"

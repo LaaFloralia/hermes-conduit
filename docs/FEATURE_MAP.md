@@ -5000,15 +5000,17 @@ Work presents Projects, Sessions, Decisions, Campaigns, Tasks and Routines and o
 
 **Code**
 - `Conduit/LAA/Drive/`, `Conduit/LAA/Assets/`, `bridge/src/drive/google.mjs`, `bridge/src/routes/drive.mjs`
+- Direct playback from Google: `Conduit/LAA/Drive/LAADriveDirectStream.swift`, `Conduit/LAA/Drive/LAADrivePlayer.swift`, `Conduit/LAA/LAABridgeStatus.swift`, `bridge/src/google/connection.mjs` (`scopedAccessToken`), `bridge/test/drive-stream.test.mjs`
 - `bridge/bench/drive-browse-models-test.mjs`, `bridge/bench/drive-thumbnails-test.mjs`, `bridge/bench/drive-native-playback-test.mjs`, `bridge/bench/drive-integration-typecheck.mjs`
 
 **Rulings**
 - Drive keeps the previous listing during refresh and stores layout and order per folder. Media opens with the cached poster. Playback uses bounded ranges with permission and version validation; reads can retry once after OAuth refresh. Thumbnail transfers have bounded concurrency and a protected disk cache.
+- Drive audio and video stream straight from Google with a Bridge grant: the media URL and a `drive.readonly`-only token (about an hour), never cached or logged; the Bridge ranges are the fallback, and Studio media (files on the Mac) stay on the Bridge (2026-11-29, the owner). A Google token problem answers 503, never 401, so the device keeps its pairing.
 
 **Open gaps**
 - Physical-device acceptance covers Wi-Fi latency, full playback, Picture in Picture, AirPlay and background audio. See `docs/laa/DRIVE-PLAYER-API.md`.
 
-**Checked:** 2026-11-11, 13b2feac (Drive stage 2 contracts).
+**Checked:** 2026-11-29, laa/drive-direct-stream, baseline ba75dbdf0 (Bridge drive-stream, drive and google tests; a real Drive video answered 206 from `www.googleapis.com` with no redirect).
 
 ## LAA iPhone Use permission (Dynamic Island)
 
