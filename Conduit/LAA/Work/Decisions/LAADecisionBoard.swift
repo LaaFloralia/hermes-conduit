@@ -42,6 +42,11 @@ import UserNotifications
     private var writeRevisions: [String: Int] = [:]
 
     private var loadedAt: Date?
+    /// Last ETag returned by `GET /v1/decisions` for conditional 304 polls.
+    private(set) var currentETag: String?
+    /// Full last-loaded decision page for SWR snapshot persistence.
+    private(set) var cachedSnapshot: [LAADecision] = []
+    private var hasRestoredCache = false
     /// Board reads started so far, and the start number of the last read
     /// that finished. A row answered here leaves Answered once a read that
     /// began after the answer has come back (2026-11-23: answered rows stayed
@@ -60,11 +65,15 @@ import UserNotifications
     func reset() {
         loadsStarted += 1 // Discard a read initiated for the previous pairing.
         items = []; settled = []; records = [:]; phase = .idle; loadedAt = nil; answeredHere = []
+        currentETag = nil; cachedSnapshot = []; hasRestoredCache = false
     }
 
-    func restoreIfNeeded(_ cached: [LAADecision]) {
+    func restoreIfNeeded(_ cached: [LAADecision], etag: String? = nil) {
         guard phase == .idle, items.isEmpty else { return }
-        items = LAADecisionOrder.sorted(cached.filter { !$0.isSettled })
+        cachedSnapshot = cached
+        currentETag = etag
+        hasRestoredCache = true
+        apply(cached)
     }
 
     /// The hub's first read: true once, when the board has something waiting
@@ -83,19 +92,33 @@ import UserNotifications
     }
 
     func load(_ bridge: LAABridgeSession) async {
-        guard bridge.status == .paired else { items = []; phase = .idle; return }
+        guard bridge.status == .paired else { items = []; phase = .idle; currentETag = nil; return }
         loading = true
         defer { loading = false }
         loadsStarted += 1
         let start = loadsStarted
+        let sentTag = (phase == .loaded || hasRestoredCache) ? currentETag : nil
         do {
-            let page: LAADecisionPage = try await bridge.read("/v1/decisions")
+            let response: LAABridgeResponse<LAADecisionPage> = try await bridge.request(
+                method: "GET", path: "/v1/decisions", ifNoneMatch: sentTag)
             guard !Task.isCancelled, start == loadsStarted else { return }
-            apply(page.items)
+            currentETag = response.etag
+            cachedSnapshot = response.data.items
+            apply(response.data.items)
             phase = .loaded
             loadedAt = Date()
             if start > lastLoadStart { lastLoadStart = start }
         } catch is CancellationError {
+        } catch let error as LAABridgeHTTPError where error.status == 304 && sentTag != nil {
+            guard !Task.isCancelled, start == loadsStarted else { return }
+            if let freshTag = error.currentETag { currentETag = freshTag }
+            phase = .loaded
+            loadedAt = Date()
+            if start > lastLoadStart { lastLoadStart = start }
+        } catch let error as LAABridgeHTTPError {
+            guard start == loadsStarted, !Task.isCancelled else { return }
+            if error.status == 404 { items = []; phase = .unsupported }
+            else { phase = .failed(error.legacyError.japaneseText) }
         } catch let error as LAABridgeError {
             guard start == loadsStarted, !Task.isCancelled else { return }
             if case .other(status: 404, code: _) = error { items = []; phase = .unsupported }
@@ -369,7 +392,8 @@ struct LAADecisionBadgeSync: ViewModifier {
                     board.reset()
                     if let cached = LAAWorkSessionCache.read([LAADecision].self, store: drafts,
                                                               device: device, target: "decisions") {
-                        board.restoreIfNeeded(cached)
+                        let cachedTag = LAAWorkSessionCache.etag(store: drafts, device: device, target: "decisions")
+                        board.restoreIfNeeded(cached, etag: cachedTag)
                     }
                 }
                 guard active, bridge.status == .paired else { return }
@@ -378,9 +402,10 @@ struct LAADecisionBadgeSync: ViewModifier {
                     do { try await Task.sleep(for: .seconds(15)) } catch { return }
                 }
             }
-            .onChange(of: board.items) { _, items in
+            .onChange(of: board.lastLoadStart) { _, _ in
                 guard board.phase == .loaded, device == bridge.deviceID else { return }
-                LAAWorkSessionCache.save(items, store: drafts, device: device, target: "decisions")
+                LAAWorkSessionCache.save(board.cachedSnapshot, store: drafts, device: device, target: "decisions")
+                LAAWorkSessionCache.saveETag(board.currentETag, store: drafts, device: device, target: "decisions")
             }
             .onChange(of: currentCount, initial: true) { _, count in
                 if let count { Task { await LAADecisionIconBadge.apply(count) } }

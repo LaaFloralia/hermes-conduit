@@ -208,7 +208,9 @@ and no pending decision for the project.
 | `GET /v1/health` | 不要 | `{version, uptimeSeconds}` のみ |
 | `GET /v1/status` | Bearer + `usage:read` | Bridge version and uptime plus a read-only `supervisor` summary: `ok`/`degraded`/`stalled`/`stale`/`missing`, a bounded `reason` token list for `degraded`, timestamps and safe counters. No text, model IDs or action payloads from the supervisor file. |
 | `POST /v1/devices/enroll` | ペアリングコード | `{deviceId, token, scopes, createdAt}`（201） |
-| `GET /v1/me` | Bearer | `{deviceId, name, scopes, platform, createdAt}` |
+| `GET /v1/me` | Bearer | `{deviceId, name, scopes, platform, createdAt, installedBuild}` |
+| `POST /v1/devices/build` | Bearer | `{build, version?, bundleId?, platform?, osVersion?, trigger?}` → `{deviceId, installedBuild}`。端末自身が導入済みビルド番号を受動報告する（`laa-bridge devices [--json]` で確認可） |
+| `GET /v1/devices/build` | Bearer | `{deviceId, installedBuild}`。呼出端末自身の最新報告値のみ返す |
 | `POST /v1/voice/transcribe` | Bearer + `voice:transcribe` | `{pcm16,sampleRate:16000,language?:ja}` → `{text,model}`。PCM16LE mono base64、25秒まで |
 | `POST /v1/voice/polish` | Bearer + `voice:polish` | `{text,language?,model?}` → `{text,model,nothing?,degraded?}`。4,000 UTF-16文字まで。`model`: `gemini-4-hydrogen`（worker側のスイッチがOFFの間はDeepSeekから開始）/ `deepseek-v4.1-flash` / `qwen3-4b`。応答の`model`は実際に答えたエンジン。どれも答えず原文を返した時は`model: passthrough`と`degraded: true`。旧`gpt-6-luna` / `gpt-6.1-terra`は`gemini-4-hydrogen`として受ける |
 | `POST /v1/voice/summarize` | Bearer + `voice:polish` | `{text,language:ja,model?}` → `{text,model}`。日本語、2,000 UTF-16単位まで。要約は下書き。`model`はpolishと同じ |

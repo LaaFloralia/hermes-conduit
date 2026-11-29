@@ -145,7 +145,7 @@ struct LAAWorkSource: Decodable {
     let truncated: Bool?
 }
 
-struct LAAWorkProject: Decodable, Identifiable, Hashable {
+struct LAAWorkProject: Codable, Identifiable, Hashable {
     let id: String
     let name: String
     let nameSource: String?
@@ -221,6 +221,39 @@ struct LAAWorkProject: Decodable, Identifiable, Hashable {
         nextSessionsCursor = (try? box.decodeIfPresent(String.self, forKey: .nextSessionsCursor)) ?? nil
     }
 
+    func encode(to encoder: Encoder) throws {
+        var box = encoder.container(keyedBy: CodingKeys.self)
+        try box.encode(id, forKey: .id)
+        try box.encode(name, forKey: .name)
+        try box.encodeIfPresent(nameSource, forKey: .nameSource)
+        if hasDefaultProfile {
+            if let defaultProfile { try box.encode(defaultProfile, forKey: .defaultProfile) }
+            else { try box.encodeNil(forKey: .defaultProfile) }
+        }
+        try box.encodeIfPresent(instructionRef, forKey: .instructionRef)
+        try box.encodeIfPresent(instructionHash, forKey: .instructionHash)
+        try box.encodeIfPresent(instructionVersion, forKey: .instructionVersion)
+        if hasInstructionBody {
+            if let instructions { try box.encode(instructions, forKey: .instructions) }
+            else { try box.encodeNil(forKey: .instructions) }
+        }
+        try box.encodeIfPresent(instructionError, forKey: .instructionError)
+        try box.encodeIfPresent(version, forKey: .version)
+        try box.encodeIfPresent(etag, forKey: .etag)
+        try box.encodeIfPresent(updatedAt, forKey: .updatedAt)
+        try box.encodeIfPresent(archivedAt, forKey: .archivedAt)
+        try box.encodeIfPresent(fileCount, forKey: .fileCount)
+        try box.encodeIfPresent(files, forKey: .files)
+        try box.encodeIfPresent(ref, forKey: .ref)
+        try box.encodeIfPresent(requirementSummary, forKey: .requirementSummary)
+        try box.encodeIfPresent(requirementDenominatorLog, forKey: .requirementDenominatorLog)
+        try box.encodeIfPresent(progressNote, forKey: .progressNote)
+        try box.encodeIfPresent(requirements, forKey: .requirements)
+        try box.encodeIfPresent(sessions, forKey: .sessions)
+        try box.encodeIfPresent(sessionCounts, forKey: .sessionCounts)
+        try box.encodeIfPresent(nextSessionsCursor, forKey: .nextSessionsCursor)
+    }
+
     /// A project as the screens show it before the detail arrives (fixtures
     /// and tests). The Bridge's own answer goes through the decoder above.
     init(id: String, name: String, ref: String? = nil, etag: String? = nil, updatedAt: String? = nil,
@@ -246,7 +279,7 @@ struct LAAWorkProject: Decodable, Identifiable, Hashable {
 }
 
 /// A project's reference file on the Mac. The phone sees its name and size only.
-struct LAAWorkProjectFile: Decodable, Identifiable, Hashable {
+struct LAAWorkProjectFile: Codable, Identifiable, Hashable {
     let id: String
     let name: String
     let size: Int?

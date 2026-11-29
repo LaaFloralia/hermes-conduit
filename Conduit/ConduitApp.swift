@@ -195,6 +195,7 @@ final class ConduitAppDelegate: NSObject, UIApplicationDelegate, UNUserNotificat
             LiveTurnActivities.shared.adoptExisting()
             MetricKitReports.shared.start()
             LAADeviceReportUpload.start()
+            LAADeviceBuildReporter.shared.start()
         }
         #else
         // iOS's daily usage and hang reports, kept on this device for
@@ -203,6 +204,7 @@ final class ConduitAppDelegate: NSObject, UIApplicationDelegate, UNUserNotificat
         #if LAA_BUILD
         // Crash and hang diagnostics also go to the paired Mac once each.
         LAADeviceReportUpload.start()
+        LAADeviceBuildReporter.shared.start()
         #endif
         #endif
         if let payload = launchOptions?[.remoteNotification] as? [AnyHashable: Any] {

@@ -314,6 +314,7 @@ export function createBridge({
         scopes: device.scopes,
         platform: device.platform,
         createdAt: device.createdAt,
+        installedBuild: device.installedBuild ?? null,
       },
     };
   }

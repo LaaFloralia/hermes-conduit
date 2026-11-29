@@ -40,6 +40,57 @@ struct LAAWorkLastMessagePreview: Codable, Equatable, Sendable {
     static func save<T: Encodable>(_ value: T, store: ComposerDraftStore, device: String?, target: String) {
         shared.save(value, store: store, device: device, target: target)
     }
+    static func etag(store: ComposerDraftStore?, device: String?, target: String) -> String? {
+        shared.etag(store: store, device: device, target: target)
+    }
+    static func saveETag(_ etag: String?, store: ComposerDraftStore?, device: String?, target: String) {
+        shared.saveETag(etag, store: store, device: device, target: target)
+    }
+}
+
+/// Result of a conditional GET (`If-None-Match`) against Bridge.
+enum LAAConditionalPageResult<Item> {
+    case unchanged(etag: String?)
+    case updated(items: [Item], engineDown: Bool, etag: String?)
+}
+
+/// Pure SWR + ETag reconciliation helper shared across Work lists and unit tests
+/// (req_3ac6c391f91f): a 304 Not Modified leaves cached state untouched with zero
+/// JSON decoding or UI mutation; a 200 updates and persists both data and ETag;
+/// offline errors keep the cached snapshot intact until reconnect merges cleanly.
+@MainActor enum LAASWRReconciler {
+    enum Outcome<Value: Equatable>: Equatable {
+        case unchanged(Value)
+        case updated(Value, etag: String?)
+        case keptCachedOnError(Value)
+    }
+
+    static func apply<Value: Codable & Equatable>(
+        current: Value,
+        result: Result<LAAConditionalRead<Value>, Error>,
+        cache: LAAWorkSessionCacheStore,
+        store: ComposerDraftStore?,
+        device: String?,
+        target: String
+    ) -> Outcome<Value> {
+        switch result {
+        case .success(.unchanged(let etag)):
+            if let etag { cache.saveETag(etag, store: store, device: device, target: target) }
+            return .unchanged(current)
+        case .success(.updated(let value, let etag)):
+            cache.save(value, store: store, device: device, target: target)
+            cache.saveETag(etag, store: store, device: device, target: target)
+            if value == current { return .unchanged(current) }
+            return .updated(value, etag: etag)
+        case .failure:
+            return .keptCachedOnError(current)
+        }
+    }
+}
+
+enum LAAConditionalRead<Value> {
+    case unchanged(etag: String?)
+    case updated(Value, etag: String?)
 }
 
 /// One protected file per (device, target), written off the main thread.
@@ -61,6 +112,9 @@ struct LAAWorkLastMessagePreview: Codable, Equatable, Sendable {
     /// right after a save sees it before the write lands.
     private var memory: [String: Data] = [:]
     private var memoryDates: [String: Date] = [:]
+    /// Per-device map of `target -> ETag`, persisted in one small index file so
+    /// cold launches can revalidate cached snapshots with `If-None-Match` (304).
+    private var etagIndex: [String: [String: String]] = [:]
     private var started = false
     private let cleanedStores = NSHashTable<ComposerDraftStore>.weakObjects()
     @Published private(set) var lastMessages: [String: LAAWorkLastMessagePreview] = [:]
@@ -222,6 +276,31 @@ struct LAAWorkLastMessagePreview: Codable, Equatable, Sendable {
 
     func lastMessage(device: String?, sessionID: String) -> LAAWorkLastMessagePreview? {
         lastMessages[Self.lastMessageKey(device: device, sessionID: sessionID)]
+    }
+
+    private static let etagIndexTarget = "__etag-index-v1"
+
+    func etag(store: ComposerDraftStore?, device: String?, target: String) -> String? {
+        guard let device else { return nil }
+        return loadETagIndex(store: store, device: device)[target]
+    }
+
+    func saveETag(_ etag: String?, store: ComposerDraftStore?, device: String?, target: String) {
+        guard let device else { return }
+        var map = loadETagIndex(store: store, device: device)
+        let normalized = etag?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let value = normalized?.isEmpty == false ? normalized : nil
+        if map[target] == value { return }
+        if let value { map[target] = value } else { map.removeValue(forKey: target) }
+        etagIndex[device] = map
+        save(map, store: store, device: device, target: Self.etagIndexTarget)
+    }
+
+    private func loadETagIndex(store: ComposerDraftStore?, device: String) -> [String: String] {
+        if let existing = etagIndex[device] { return existing }
+        let loaded = read([String: String].self, store: store, device: device, target: Self.etagIndexTarget) ?? [:]
+        etagIndex[device] = loaded
+        return loaded
     }
 
     private static func lastMessageKey(device: String?, sessionID: String) -> String {
