@@ -11,10 +11,16 @@ struct LAAUnifiedSearchView: View {
     @State private var selectedItemID: String?
     private let onOpenURL: ((URL) -> Void)?
     private let onSelectTab: ((LAATab) -> Void)?
+    private let isFixture: Bool
 
     init(onOpenURL: ((URL) -> Void)? = nil, onSelectTab: ((LAATab) -> Void)? = nil) {
         self.onOpenURL = onOpenURL
         self.onSelectTab = onSelectTab
+        #if DEBUG
+        self.isFixture = ProcessInfo.processInfo.arguments.contains("-laa-search-fixture")
+        #else
+        self.isFixture = false
+        #endif
         _engine = StateObject(wrappedValue: LAASearchEngine())
     }
 
@@ -22,6 +28,7 @@ struct LAAUnifiedSearchView: View {
     init(fixtureState: LAASearchViewState, desktop: Bool = false) {
         self.onOpenURL = nil
         self.onSelectTab = nil
+        self.isFixture = true
         let engine = LAASearchEngine()
         engine.applyFixture(state: fixtureState)
         _engine = StateObject(wrappedValue: engine)
@@ -67,12 +74,21 @@ struct LAAUnifiedSearchView: View {
                 .environmentObject(bridge)
         }
         .onAppear {
+            guard !isFixture else { return }
             if engine.query.isEmpty, !router.initialQuery.isEmpty { engine.query = router.initialQuery }
             if engine.selectedDomain == nil { engine.selectedDomain = router.initialDomain }
             engine.search(appState: appState, bridge: bridge)
         }
-        .onChange(of: engine.query) { _, _ in selectedItemID = nil; engine.search(appState: appState, bridge: bridge) }
-        .onChange(of: engine.selectedDomain) { _, _ in selectedItemID = nil; engine.search(appState: appState, bridge: bridge) }
+        .onChange(of: engine.query) { _, _ in
+            guard !isFixture else { return }
+            selectedItemID = nil
+            engine.search(appState: appState, bridge: bridge)
+        }
+        .onChange(of: engine.selectedDomain) { _, _ in
+            guard !isFixture else { return }
+            selectedItemID = nil
+            engine.search(appState: appState, bridge: bridge)
+        }
         .onDisappear { engine.cancel() }
     }
 
