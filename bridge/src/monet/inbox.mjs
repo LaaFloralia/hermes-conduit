@@ -141,11 +141,29 @@ export function createMonetInbox({ dir, now = () => Date.now(), leaseMs = 600_00
         }
         if (typeof isSessionLive === 'function') {
           for (const event of doc.events) {
-            if (event.state !== 'new' || event.kind !== 'session.returned' || !event.sessionId) continue;
+            if (!['new', 'failed'].includes(event.state) || !['session.returned', 'session.error'].includes(event.kind) || !event.sessionId) continue;
             if (!isSessionLive(event.sessionId)) {
               ackNote(event, '対象会話はアーカイブ・削除済み');
               sessionsAcked += 1;
             }
+          }
+        }
+        // A historical failed session event superseded by a newer acked event of the same
+        // session is already resolved; close it so monetDigest and proactive alerts stay accurate.
+        const newestAckedBySession = new Map();
+        for (const event of doc.events) {
+          if (event.state !== 'acked' || !event.sessionId || !['session.returned', 'session.error'].includes(event.kind)) continue;
+          const groupKey = `${event.handler}:${event.sessionId}`;
+          const ts = Date.parse(event.at) || 0;
+          if (ts > (newestAckedBySession.get(groupKey) ?? 0)) newestAckedBySession.set(groupKey, ts);
+        }
+        for (const event of doc.events) {
+          if (event.state !== 'failed' || !event.sessionId || !['session.returned', 'session.error'].includes(event.kind)) continue;
+          const groupKey = `${event.handler}:${event.sessionId}`;
+          const newerTs = newestAckedBySession.get(groupKey) ?? 0;
+          if (newerTs > (Date.parse(event.at) || 0)) {
+            ackNote(event, 'より新しい照合済み返却で解消');
+            coalesced += 1;
           }
         }
         return { reconciled: decisionsAcked + coalesced + sessionsAcked, decisionsAcked, coalesced, sessionsAcked };

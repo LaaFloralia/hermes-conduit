@@ -52,6 +52,14 @@ enum LAAChatVisibility {
             if !(kind == "internal_notification" && MessageNormalizer.isCronReportNote(trimmed)) {
                 return true
             }
+            // Pre-verification raw Session relay notices must never surface in All Staff
+            // (owner ruling 2026-11-30). Scoped to `internal_notification` so normal
+            // owner/Monet dialogue mentioning these terms remains visible.
+            if trimmed.contains("Monet｜Sessionからの報告")
+                || trimmed.contains("Monetの照合前")
+                || trimmed.contains("monet_followup_unacked") {
+                return true
+            }
         }
         guard !trimmed.isEmpty else { return false }
         let lower = trimmed.lowercased()

@@ -395,6 +395,35 @@ final class LAAChatVisibilityFilterTests: XCTestCase {
         )
         XCTAssertEqual(driveMeta?.kind, "monet.proactive")
         XCTAssertEqual(driveMeta?.link, "hortensia://drive?account=workspace&id=folder123&kind=folder")
+
+        // Pre-verification Session relay cards (`Monet｜Sessionからの報告` / `Monetの照合前`)
+        // are hidden from All Staff even when wrapped in a cron report envelope.
+        let rawSessionRelay = ChatMessage(
+            id: "session-relay-1",
+            role: .user,
+            content: "[Cron job \"Monet｜Sessionからの報告\" report: shown in the chat, no reply asked for]\n\nSessionから1件の報告が届きました（Monetの照合前）。\n\n・完了：Gazania｜Neon親（S102）",
+            timestamp: "26",
+            displayKind: "internal_notification"
+        )
+        XCTAssertFalse(LAAChatVisibility.shows(rawSessionRelay))
+
+        let verifiedResultNote = ChatMessage(
+            id: "monet-result-1",
+            role: .user,
+            content: "[Cron job \"Monet｜依頼結果\" report: shown in the chat, no reply asked for]\n\nStudio 0.15.9の反映を実物照合で確認しました。",
+            timestamp: "27",
+            displayKind: "internal_notification"
+        )
+        XCTAssertTrue(LAAChatVisibility.shows(verifiedResultNote))
+
+        // Normal dialogue mentioning these phrases stays visible.
+        let ownerComplaint = ChatMessage(
+            id: "owner-msg-1",
+            role: .user,
+            content: "Sessionからの報告（Monetの照合前）がAll Staffに表示されています。直して。",
+            timestamp: "28"
+        )
+        XCTAssertTrue(LAAChatVisibility.shows(ownerComplaint))
     }
 }
 #endif

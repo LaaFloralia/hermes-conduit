@@ -203,6 +203,18 @@ test('offer supersedes older new session.returned for same session, reconcile cl
 
   const claimed = h.inbox.claim({ limit: 5 });
   assert.deepEqual(claimed.events.map((e) => e.packet.title), ['フローステップ', '判断回答', 'Conduit依頼', '未解決', 'A2']);
+
+  // Reconcile closes superseded historical failed session events once a newer event for that session is acked.
+  const sesD = `ses_${'d'.repeat(16)}`;
+  const oldFail = h.inbox.offer({ kind: 'session.returned', key: `${sesD}:ret:1`, sessionId: sesD, origin: 'hermes-conduit', packet: { title: '旧失敗' } }).event;
+  h.inbox.fail(oldFail.id, 'verification_unanswered');
+  h.clock.now += 2000;
+  const newerOk = h.inbox.offer({ kind: 'session.returned', key: `${sesD}:ret:2`, sessionId: sesD, origin: 'hermes-conduit', packet: { title: '新成功' } }).event;
+  h.inbox.ack(newerOk.id, { verdict: 'verified', note: '照合済み' });
+  const rec2 = h.inbox.reconcile();
+  assert.equal(rec2.coalesced, 1);
+  assert.equal(h.inbox.get(oldFail.id).state, 'acked');
+  assert.equal(h.inbox.get(oldFail.id).verdict.note, 'より新しい照合済み返却で解消');
 });
 
 test('pipeline scan & claim auto-reconcile stale inbox items and raiseUnverified skips decision.opened', async (t) => {

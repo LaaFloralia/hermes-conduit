@@ -10,6 +10,7 @@ struct LAAChatsFixtureView: View {
     }
     @State private var selection: Selection?
     @State private var showingGroupEditor = false
+    @EnvironmentObject private var appState: AppState
     @Environment(\.laaSettingsAction) private var settings
 
     private var mode: String {
@@ -85,6 +86,7 @@ struct LAAChatsFixtureView: View {
         // reports the failure and changes nothing.
         .sheet(isPresented: $showingGroupEditor) {
             LAAGroupEditor(group: nil) { showingGroupEditor = false }
+                .environmentObject(appState)
         }
     }
 }
