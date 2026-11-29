@@ -211,11 +211,11 @@ enum LAARoutinesPresenter {
 
         var title: String {
             switch self {
-            case .today: return "今日の予定"
-            case .otherScheduled: return "その他の予定"
-            case .monitoring: return "定期監視"
-            case .paused: return "停止中"
-            case .otherReports: return "その他の報告"
+            case .today: return String("今日の予定")
+            case .otherScheduled: return String("その他の予定")
+            case .monitoring: return String("定期監視")
+            case .paused: return String("停止中")
+            case .otherReports: return String("その他の報告")
             }
         }
     }
@@ -234,12 +234,12 @@ enum LAARoutinesPresenter {
 
         var label: String {
             switch self {
-            case .unread: return "未読"
-            case .doneToday: return "済"
-            case .running: return "実行中"
-            case .pendingToday: return "未実行"
-            case .error: return "要確認"
-            case .paused: return "停止中"
+            case .unread: return String("未読")
+            case .doneToday: return String("済")
+            case .running: return String("実行中")
+            case .pendingToday: return String("未実行")
+            case .error: return String("要確認")
+            case .paused: return String("停止中")
             }
         }
     }
