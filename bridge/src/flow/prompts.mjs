@@ -88,7 +88,7 @@ export function advisorTask({ flow, config }) {
     '',
     'RULES',
     `- Split the work into 1–8 packages that can each be given to one implementation session. Each package names the files it owns; two packages never own the same file. Use "after" for real dependencies only.`,
-    `- "profile" is one of: ${profiles.join(', ')}. Default ${config.implementation.defaultProfile}. R3 parents by scale: hard (e.g. Gazania) -> neon-xhigh; large -> neon-high or neon-orchestrator; medium -> neon-medium / opus-medium / hydrogen-high (visual on opus-medium); light -> hydrogen-medium; urgent/hard Claude-side -> opus-high. R1/R2: never DeepSeek, never API-key Neon/Hydrogen (pi-gemini-api).`,
+    `- "profile" is one of: ${profiles.join(', ')}. Default ${config.implementation.defaultProfile}. S11/R1-R4 master plan: default parent neon-orchestrator; hard -> neon-xhigh; large -> neon-high; medium -> neon-medium or hydrogen-high; light -> hydrogen-medium. Opus is look-judge child only. Never DeepSeek, API-key seats, or retired seats.`,
     '- Every requirement carries 1–12 acceptance items a verifier can check without asking anyone: an observable result plus the command or the thing to look at.',
     '- Put a choice only the owner or Monet can make in ownerDecisions (2–6 options, one recommended). Do not ask for confirmation of ordinary engineering choices.',
     '- Trading: never design order placement, modification or live-account switches. Secrets: never put one in a prompt.',
