@@ -108,11 +108,7 @@ private struct OfflineChatRows: View {
         _ = stepToggleRevision
         let preferences = appState.displayPreferences
         return rows.filter { row in
-#if LAA_BUILD
-            // Routine reports live in the chat's Routines (D-47).
-            if row.isCronReport { return false }
-#endif
-            return row.drawsRow(preferences: preferences, isBusy: appState.isBusy, disclosure: disclosure)
+            row.drawsRow(preferences: preferences, isBusy: appState.isBusy, disclosure: disclosure)
         }
     }
 

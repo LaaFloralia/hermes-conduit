@@ -122,27 +122,6 @@ struct GroupChatView: View {
         VStack(spacing: 0) {
             pendingApprovals
             MinimisedLiveVoiceBar()
-#if LAA_BUILD
-            if let roomID = surface?.room.roomID, roomID == appState.chairedVoice.core.roomID,
-               LAAChairedVoiceSurface.playbackWired || LAAMeetingLab.isEnabled {
-                LAAMeetingControls(
-                    meeting: appState.chairedMeeting, members: members,
-                    queue: { appState.chairedVoice.core },
-                    hasCompetingAudio: { appState.chairedVoiceAudioOwner != .none },
-                    talk: { await appState.requestChairedVoiceTalk() },
-                    releaseTalk: appState.requestChairedVoiceListen,
-                    mute: { appState.chairedVoice.toggleMute(generation: appState.groupRoomEpoch) },
-                    skip: { appState.chairedVoice.skip(generation: appState.groupRoomEpoch) },
-                    end: { Task { await appState.endChairedMeeting() } },
-                    stop: appState.stopChairedMeeting,
-                    ownerChanged: appState.chairedVoiceAudioOwnerMayHaveChanged)
-                .id(roomID)
-                .onDisappear {
-                    if appState.chairedVoice.core.roomID == roomID { appState.stopChairedMeeting() }
-                }
-                .onChange(of: appState.isVoiceInUse) { _, _ in appState.chairedVoiceAudioOwnerMayHaveChanged() }
-            }
-#endif
             GroupRoomComposer(members: members)
         }
         .overlay(alignment: .topTrailing) {

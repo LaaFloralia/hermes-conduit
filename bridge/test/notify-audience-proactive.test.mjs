@@ -281,11 +281,12 @@ test('proactive notifier: deterministic hash dedupe (6h), hourly cap (4/h), glob
   assert.equal(first.sent, true);
   assert.equal(first.suppressed, false);
   assert.equal(first.deepLink, DEFAULT_PROACTIVE_DEEP_LINK);
+  assert.equal(DEFAULT_PROACTIVE_DEEP_LINK, 'laa://chat/all-staff');
   assert.equal(first.hash, proactiveHash({ topic: 'health', subjectKey: 'water-10', body: '水分補給の時間です。' }));
   assert.equal(first.hash, sha256('health|water-10|水分補給の時間です。'));
   assert.equal(statSync(file).mode & 0o777, 0o600);
   assert.equal(sent.length, 1);
-  assert.equal(sent[0].session_id.split('#')[0], 'laa-bridge:laa://chat/laa-monet');
+  assert.equal(sent[0].session_id.split('#')[0], `laa-bridge:${DEFAULT_PROACTIVE_DEEP_LINK}`);
 
   // 2. Duplicate hash suppressed even across restart within 6h.
   clock += 20 * 60_000; // 10:20 JST (past global cooldown)

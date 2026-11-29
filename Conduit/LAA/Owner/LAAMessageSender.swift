@@ -39,6 +39,36 @@ enum LAASender {
     static func agentName(profile: String, identity: ConversationAgentIdentity) -> String {
         LAAStaff(profile: profile)?.name ?? (profile == "default" ? LAACopy.agent : identity.name)
     }
+
+    /// Who an agent row names: the staff member who said it in a group
+    /// (`ChatMessage.laaSpeaker`, or the store's live speaker while it
+    /// streams), else the conversation's own agent.
+    struct Author: Equatable {
+        let profile: String
+        let name: String
+        let role: String?
+        /// The picture's accessibility name; the agent's own for the
+        /// conversation's agent.
+        let avatarName: String
+    }
+
+    static func author(speaker: String?, conversation profile: String, identity: ConversationAgentIdentity) -> Author {
+        guard let speaker = LAASenderRun.groupSpeaker(speaker) else {
+            return Author(profile: profile, name: LAAChatPerson.name(agentName(profile: profile, identity: identity)),
+                          role: LAAChatPerson.role(profile: profile), avatarName: identity.name)
+        }
+        let name = LAAChatPerson.name(LAAStaff(profile: speaker)?.name ?? speaker)
+        return Author(profile: speaker, name: name, role: LAAChatPerson.role(profile: speaker), avatarName: name)
+    }
+
+    /// A routine report card's title in a group (定期実行): led by the staff
+    /// member whose routine it is, unless the title already names them.
+    static func reportTitle(_ title: String, speaker: String?) -> String {
+        guard let speaker, let staff = LAAStaff(profile: speaker) else { return title }
+        let name = LAAChatPerson.name(staff.name)
+        guard !name.isEmpty, !title.hasPrefix(name) else { return title }
+        return name + " · " + title
+    }
 }
 
 /// An owner's message: the header above, the picture beside it on the
@@ -107,9 +137,23 @@ struct LAAAgentPlaceholderAvatar: View {
 }
 
 /// Which rows start a run. A row continues the run when the row right
-/// before it is the same speaker's message bubble.
+/// before it is the same speaker's message bubble. In a group, each staff
+/// member who answers is a speaker of their own (`member`), so a reply by
+/// another member starts a new run with its own header.
 enum LAASenderRun {
-    enum Speaker: Equatable { case owner, agent, other }
+    enum Speaker: Equatable { case owner, agent, member(String), other }
+
+    /// A group row's staff profile; nil for the conversation's own agent
+    /// (Monet chairs every group, so her rows stay `agent`).
+    static func groupSpeaker(_ profile: String?) -> String? {
+        guard let profile, !profile.isEmpty, profile != LAAGroup.monet else { return nil }
+        return profile
+    }
+
+    /// An agent row's speaker: the group member who said it, else the agent.
+    static func agent(_ speaker: String?) -> Speaker {
+        groupSpeaker(speaker).map(Speaker.member) ?? .agent
+    }
 
     static func continues(_ speakers: [Speaker], at index: Int) -> Bool {
         guard index > 0, speakers.indices.contains(index), speakers[index] != .other else { return false }
@@ -122,7 +166,7 @@ enum LAASenderRun {
         guard target.step == nil, !target.isStep else { return .other }
         switch target.message.role {
         case .user: return target.message.isSteer ? .other : .owner
-        case .assistant: return .agent
+        case .assistant: return agent(target.message.laaSpeaker)
         default: return .other
         }
     }

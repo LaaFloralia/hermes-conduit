@@ -23,6 +23,18 @@ final class LAAStaffPlacementTests: XCTestCase {
         XCTAssertEqual(LAAStaff.Placement.allCases, [.monet, .employee])
     }
 
+    /// One staff list (owner, 2026-11-29): Monet first, the roster staff,
+    /// the uncensored Monet last; profiles LAA does not know stay out.
+    func testTheStaffListPutsMonetFirstAndTheUncensoredMonetLast() {
+        let people = LAAStaff.allCases.reversed().map { person($0) }
+            + [LAAChatsPerson(profile: "laa-soap", name: "薬用石鹸", role: "", available: true)]
+        XCTAssertEqual(LAAChatsPlacement.staff(people).map(\.staff),
+                       [.monet, .cto, .cso, .cos, .cio, .cfo, .argus, .monetUncensored])
+        let ordered = LAAStaff.allCases.map { person($0) }
+        XCTAssertEqual(LAAChatsPlacement.staff(ordered).map(\.staff),
+                       [.monet, .argus, .cfo, .cio, .cos, .cso, .cto, .monetUncensored])
+    }
+
     /// The profile IDs decide the place (Hermes names no group). The
     /// contractors' profiles still on the host match no one: no place, no
     /// link (their conversations stay on the host, owner 2026-11-26).

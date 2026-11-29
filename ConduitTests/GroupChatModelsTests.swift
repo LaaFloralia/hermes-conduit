@@ -57,20 +57,6 @@ final class GroupChatModelsTests: XCTestCase {
         XCTAssertNotEqual(GroupCreateAttempt.roomID(for: changed, current: "room-1", attempted: original), "room-1")
     }
 
-    func testVoiceEligibilityUsesTheMonetSeatAndDoesNotRequireAMagicRoomName() throws {
-        func room(name: String, chair: String? = nil) throws -> GroupRoom {
-            var payload: [String: Any] = ["room_id": "r", "name": name,
-                "members": [["profile": "laa-monet", "member_id": "chair-seat"],
-                            ["profile": "laa-cfo", "member_id": "finance"]]]
-            payload["chair"] = chair
-            return try XCTUnwrap(GroupDecoders.room(any(payload)))
-        }
-        XCTAssertTrue(try room(name: "All hands", chair: "chair-seat").supportsChairedVoice)
-        XCTAssertFalse(try room(name: "All hands").supportsChairedVoice)
-        XCTAssertFalse(try room(name: "壁打ち Voice", chair: "finance").supportsChairedVoice)
-        XCTAssertTrue(try room(name: "壁打ち Voice").supportsChairedVoice)
-    }
-
     func testCreateNegotiatesChairAndPrivacyIndependently() {
         let members = [["profile": "laa-monet", "member_id": "chair-seat"]]
             + ["cto", "cfo", "cos", "cio", "argus", "cso"].map { ["profile": "laa-\($0)", "member_id": $0] }

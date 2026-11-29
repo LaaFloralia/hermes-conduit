@@ -1024,7 +1024,8 @@ struct ComposerBar: View, Equatable {
     private var laaControlsRow: some View {
         LAAComposerControlsRow {
             attachmentButton
-            LAAChatModelPickers(appState: appState)
+            // A group's addressee, else the chat's model and effort.
+            LAAComposerRuntimeSlot(appState: appState)
             // One child, whatever the slot holds (Stop and Send while a reply runs).
             HStack(spacing: LAASpacing.x2) { trailingSlot(size: ComposerShared.rowControlSize) }
         }

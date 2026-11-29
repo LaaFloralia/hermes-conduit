@@ -12,35 +12,54 @@ struct LAAChatsView: View {
     /// menu bar's search, reload and new-chat requests. The phone passes none.
     var selection: LAAChatsListSelection? = nil
     var showsGlassTabBar = false
-    @State private var projects = LAAChatProjectStore.shared
+    /// Read only once the Projects section scrolls into view, so opening
+    /// Chat does not read the projects file.
+    @State private var projectsActive = false
+    @ObservedObject private var groupsStore = LAAGroupsStore.shared
     @State private var selectedProject: UUID?
     @State private var sheetProject: LAAChatProject?
     @State private var showingProjectCreator = false
     @Environment(\.v2Shell) private var shell
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.laaSettingsAction) private var settings
-    @State private var showingGroupCreator = false
+    @State private var showingGroupEditor = false
     @State private var createdProject: UUID?
-    @State private var groupReadID = UUID()
-    @State private var groupReadDashboard: UUID?
-    @State private var groupReadState: LAAChatsLoadState = .loading
-    @State private var loadedRooms: [GroupRoom] = []
+    /// Kept previews: a staff profile's latest chat by profile, and Monet's
+    /// conversations (its 1:1 and every group) by session id.
     @State private var cachedPreviews: [String: OfflineCachedMessage] = [:]
     @State private var previewDashboard: UUID?
 
     private struct PreviewRequest: Hashable {
         let dashboard: UUID?
         let profiles: [String]
+        /// Monet's conversations whose kept copy gives a row its preview.
+        let monetSessions: [String]
         let visible: Bool
     }
 
     private var previewRequest: PreviewRequest {
-        PreviewRequest(dashboard: appState.activeDashboardID, profiles: appState.profiles, visible: shown)
+        PreviewRequest(dashboard: appState.activeDashboardID, profiles: appState.profiles,
+                       monetSessions: monetSessionIDs, visible: shown)
     }
+
+    /// The listing, when it is this dashboard's.
+    private var listing: LAAGroupsListing? {
+        groupsStore.dashboardID == appState.activeDashboardID ? groupsStore.listing : nil
+    }
+
+    private var monetSessionIDs: [String] {
+        guard let listing else { return [] }
+        return [listing.direct[LAAGroup.monet]].compactMap { $0 } + listing.groups.map(\.sessionID)
+    }
+
+    private var projectStore: LAAChatProjectStore? { projectsActive ? LAAChatProjectStore.shared : nil }
 
     private var shown: Bool { shell.isTabActive && !shell.isRootCovered }
 
     private var snapshot: LAAChatsSnapshot {
+        let open = openRow
+        let live = open == nil ? nil : LAAChatsPreview.latest(appState.messages)
+        let monetDirect = self.monetDirect
         let people = LAAStaff.allCases.compactMap { staff -> LAAChatsPerson? in
             let expected = "laa-\(staff.rawValue)"
             let found = appState.profiles.first { AppState.profilesMatch($0, expected) }
@@ -49,10 +68,13 @@ struct LAAChatsView: View {
             guard staff == .monet || found != nil else { return nil }
             let profile = found ?? expected
             let name = staff.name
-            let localMessage = appState.activeRoomSurface == nil && appState.conversationIdentityProfile == profile
-                ? LAAChatsPreview.latest(appState.messages) : nil
-            let cached = previewDashboard == appState.activeDashboardID ? cachedPreviews[profile] : nil
-            let rosterPreview = appState.botRoster.first(where: { AppState.profilesMatch($0.name, profile) })?.lastPreview
+            // Monet's row is its 1:1 (`Monet｜個別`) once the listing names
+            // it: a group's words never stand under Monet.
+            let direct = staff == .monet ? monetDirect : nil
+            let localMessage = open == .person(profile) ? live : nil
+            let cached = cachedPreview(direct ?? profile)
+            let rosterPreview = direct != nil ? nil
+                : appState.botRoster.first(where: { AppState.profilesMatch($0.name, profile) })?.lastPreview
             let preview = LAAChatsPreview.choose(live: localMessage, cached: cached, roster: rosterPreview)
             return LAAChatsPerson(profile: profile, name: name, role: staff.role,
                                   available: found == expected,
@@ -63,24 +85,68 @@ struct LAAChatsView: View {
         if !appState.isConnected {
             groupsState = appState.isConnecting ? .loading : .offline
         } else {
-            switch appState.groupChatPhase {
-            case .idle, .loading: groupsState = .loading
-            case .available:
-                groupsState = groupReadDashboard == appState.activeDashboardID ? groupReadState : .loading
-            case .gatewayUnsupported: groupsState = .unsupported
+            switch groupsStore.phase {
+            case .idle, .loading: groupsState = listing == nil ? .loading : .ready
+            case .ready: groupsState = .ready
+            case .unsupported: groupsState = .unsupported
             case .failed(let message): groupsState = .failed(message)
             }
         }
-        let unread = appState.unreadChatCounts(profiles: Set(people.map(\.profile)))
-            .filter { $0.value > 0 }
+        let sessionUnread = unreadBySession(Set(monetSessionIDs))
+        var unread = appState.unreadChatCounts(profiles: Set(people.map(\.profile)))
+        // Monet's profile holds every group too: its row counts its 1:1 only.
+        if let direct = monetDirect { unread[LAAGroup.monet] = sessionUnread[direct] ?? 0 }
+        let groups = (listing?.groups ?? []).map { group -> LAAChatsGroupRow in
+            let preview = LAAChatsPreview.choose(live: open == .group(group.id) ? live : nil,
+                                                 cached: cachedPreview(group.sessionID), roster: nil)
+            return LAAChatsGroupRow(group: group,
+                                    lastMessage: preview.map { ChatQuote.excerpt(of: ReplyQuoteEnvelope.parse($0.text)?.message ?? $0.text) },
+                                    lastMessageAt: preview?.timestamp.flatMap(MessageTimestampFormatter.date(from:)),
+                                    unread: sessionUnread[group.sessionID] ?? 0)
+        }
         return LAAChatsSnapshot(
             people: people,
-            rooms: groupReadDashboard == appState.activeDashboardID ? loadedRooms : [],
+            rooms: [],
             groupsState: groupsState,
             canCreateChat: appState.canTapNewChat,
-            canCreateGroup: appState.isConnected && appState.groupChatPhase == .available,
-            unreadByProfile: unread
+            canCreateGroup: appState.isConnected && (appState.client?.laaHasGroups ?? false),
+            unreadByProfile: unread.filter { $0.value > 0 },
+            groups: groups
         )
+    }
+
+    private enum OpenRow: Equatable { case person(String), group(String) }
+
+    /// The row whose conversation is open in this app: a group (one of
+    /// Monet's conversations), else the profile's 1:1. Rooms open none.
+    private var openRow: OpenRow? {
+        guard appState.activeRoomSurface == nil else { return nil }
+        if let group = appState.laaActiveGroup { return .group(group.id) }
+        return .person(appState.conversationIdentityProfile)
+    }
+
+    private var monetDirect: String? { listing?.direct[LAAGroup.monet] }
+
+    private func cachedPreview(_ key: String) -> OfflineCachedMessage? {
+        previewDashboard == appState.activeDashboardID ? cachedPreviews[key] : nil
+    }
+
+    /// Unread messages in Monet's 1:1 and each group, by session id, from the
+    /// chat lists already loaded (no extra read). Absent: not loaded.
+    private func unreadBySession(_ ids: Set<String>) -> [String: Int] {
+        guard !ids.isEmpty else { return [:] }
+        var counts: [String: Int] = [:]
+        func add(_ row: SessionSummary) {
+            guard !row.isArchived,
+                  let key = ([row.id, row.storedSessionId].compactMap { $0 } + row.alternateIds).first(where: ids.contains),
+                  counts[key] == nil else { return }
+            counts[key] = appState.chatReadState.unreadCount(row, profile: appState.rowProfile(row)) ?? 0
+        }
+        appState.sessions.forEach(add)
+        if appState.allProfilesCatalog.isLoaded, appState.allProfilesCatalog.dashboardID == appState.activeDashboardID {
+            appState.allProfilesCatalog.sessions.forEach(add)
+        }
+        return counts
     }
 
     var body: some View {
@@ -111,65 +177,56 @@ struct LAAChatsView: View {
                   let link = WidgetLaunchLink(action: .talk,
                     workspace: WidgetWorkspaceID(dashboardID: dashboard, profile: person.profile), reference: nil) else { return }
             _ = appState.routeWidgetLaunchURL(link.url)
-        }, openRoom: { room in
-            Task { await appState.openGroupRoom(room) }
+        }, openGroup: { group in
+            appState.laaOpenGroup(group)
         }, newChat: {
             appState.startNewChat()
         }, newGroup: {
-            showingGroupCreator = true
+            showingGroupEditor = true
         }, openSettings: {
             settings?()
         }, retry: {
             Task { await refresh() }
         }, searchChanged: {
             if shown { appState.noteChatListInteraction() }
-        }, projects: projects.projects, projectsUnavailable: projects.unavailable,
-                        openProject: openProject, newProject: { showingProjectCreator = true })
+        }, projects: projectStore?.projects ?? [], projectsUnavailable: projectStore?.unavailable ?? false,
+                        openProject: openProject, newProject: { showingProjectCreator = true },
+                        projectsLoaded: projectsActive, projectsAppeared: {
+            if !projectsActive { projectsActive = true }
+        })
         .laaTabBarClearance(showsGlassTabBar)
         .navigationDestination(item: $selectedProject) { id in
-            LAAChatProjectDetail(store: projects, id: id, runtime: HermesChatProjectRuntime { [weak appState] in appState?.client },
+            LAAChatProjectDetail(store: LAAChatProjectStore.shared, id: id, runtime: HermesChatProjectRuntime { [weak appState] in appState?.client },
                                  showsGlassTabBar: showsGlassTabBar)
         }
         .sheet(item: $sheetProject) { project in
             NavigationStack {
-                LAAChatProjectDetail(store: projects, id: project.id,
+                LAAChatProjectDetail(store: LAAChatProjectStore.shared, id: project.id,
                                      runtime: HermesChatProjectRuntime { [weak appState] in appState?.client })
                     .toolbar { ToolbarItem(placement: .cancellationAction) { Button(LAACopy.ChatProjects.done) { sheetProject = nil } } }
             }
             .laaSheetSize(.form)
         }
         .sheet(isPresented: $showingProjectCreator, onDismiss: openNewProject) {
-            LAAChatProjectEditor(store: projects) { id in createdProject = id }
+            LAAChatProjectEditor(store: LAAChatProjectStore.shared) { id in createdProject = id }
         }
-        .sheet(isPresented: $showingGroupCreator) {
-            NavigationStack {
-                LAAGroupCreateView(roster: appState.botRoster, capabilities: appState.groupCapabilities) { name, bots, roomID, confidential in
-                    let created = await appState.createGroupRoom(name: name, bots: bots, roomID: roomID, confidential: confidential)
-                    if created { showingGroupCreator = false }
-                    return created
-                }
-                .toolbar {
-                    ToolbarItem(placement: .cancellationAction) {
-                        Button(LAACopy.chatsCancel) { showingGroupCreator = false }
-                    }
-                }
-                .laaSheetSize(.form)
-            }
+        .sheet(isPresented: $showingGroupEditor) {
+            LAAGroupEditor(group: nil) { showingGroupEditor = false }
+                .environmentObject(appState)
         }
         .task(id: "\(appState.activeDashboardID?.uuidString ?? "-")|\(appState.activeProfile)|\(appState.isConnected)|\(appState.turnState == .synchronizing)|\(shown)") {
             guard shown else { return }
-            // The catalog and roster are independent reads:
+            // The catalog, roster and group listing are independent reads:
             // start them together instead of waiting for each round trip in
-            // turn. The group capability and the room list are one read (the
-            // list is only read when the gateway advertises groups), and that
-            // read's own rooms are what this list shows.
+            // turn. The listing kept on this device shows until its read lands.
+            if let dashboard = appState.activeDashboardID { groupsStore.restore(dashboardID: dashboard) }
             async let catalog: Void = appState.loadSessionCatalogIfNeeded()
             guard appState.isConnected else {
                 await catalog
                 return
             }
             async let roster: Void = appState.refreshBotRoster()
-            await readRooms()
+            await loadGroups()
             _ = await (catalog, roster)
         }
         .task(id: "\(appState.activeProfile)|\(shown)") {
@@ -195,52 +252,26 @@ struct LAAChatsView: View {
         }
         await appState.loadSessions(forceRefresh: true)
         await appState.refreshBotRoster()
-        await readRooms()
+        await loadGroups()
         if appState.isAllProfilesChatsOn { appState.refreshAllProfilesCatalog() }
     }
 
-    /// The room section's one read: the same probe-and-list call the group
-    /// screens use, so the rooms on screen are the rooms this read found.
-    /// The outcome is kept apart from an empty list: a failed first read is
-    /// `.failed` (with the last list, if any, left on screen), never "no
-    /// rooms". A read whose epoch, dashboard or connection changed, or that
-    /// was cancelled, is not adopted.
-    private func readRooms() async {
+    /// The groups section's one read: All Staff, 定期実行 and the owner's
+    /// own groups, with Monet's 1:1, from the dashboard's Hermes.
+    private func loadGroups() async {
         guard appState.isConnected, let client = appState.client,
               let dashboard = appState.activeDashboardID else { return }
-        let read = UUID()
-        groupReadID = read
-        if groupReadDashboard != dashboard {
-            // Another dashboard's rooms are not this one's, and neither is
-            // its readiness: an empty list must never read as loaded.
-            loadedRooms = []
-            groupReadDashboard = dashboard
-            groupReadState = .loading
-        } else if groupReadState != .ready {
-            // A ready list already on screen stays while it refreshes: going
-            // back to loading would blank the section and redraw the whole
-            // list. The read still runs on every entry, so a new room arrives.
-            groupReadState = .loading
-        }
-        let outcome = await appState.refreshGroupChatSupport()
-        guard !Task.isCancelled, groupReadID == read, appState.client === client,
-              appState.activeDashboardID == dashboard else { return }
-        switch outcome {
-        case .read(let rooms):
-            loadedRooms = rooms
-            groupReadState = .ready
-        case .failed(let message):
-            groupReadState = .failed(message)
-        case .unavailable, .cancelled, .superseded:
-            // The snapshot's own state (offline, unsupported) or a newer read
-            // owns the section; this answer is not the one to show.
-            break
-        }
+        await groupsStore.load(client, dashboardID: dashboard)
     }
 
     private func refreshLocalPreviews(_ request: PreviewRequest) async {
         guard request.visible, let dashboard = request.dashboard else { return }
-        let profiles = snapshot.people.filter { $0.lastMessage == nil || $0.profile != appState.conversationIdentityProfile }.map(\.profile)
+        let monetSessions = request.monetSessions
+        // Monet's row reads its 1:1's kept copy once the listing names it.
+        let profiles = snapshot.people
+            .filter { $0.lastMessage == nil || $0.profile != appState.conversationIdentityProfile }
+            .map(\.profile)
+            .filter { monetSessions.isEmpty || !AppState.profilesMatch($0, LAAGroup.monet) }
         let directory = appState.laaChatPreviewDirectory
         let result = await Task.detached(priority: .utility) {
             let store = OfflineChatCacheStore(directory: directory)
@@ -253,6 +284,11 @@ struct LAAChatsView: View {
                       let transcript = store.loadTranscript(entry.sessionID, dashboardID: dashboard, profile: profile) else { continue }
                 result[profile] = LAAChatsPreview.latest(transcript.messages)
             }
+            // Monet's 1:1 and each group: the kept copy of that conversation.
+            for sessionID in monetSessions {
+                guard let transcript = store.loadTranscript(sessionID, dashboardID: dashboard, profile: LAAGroup.monet) else { continue }
+                result[sessionID] = LAAChatsPreview.latest(transcript.messages)
+            }
             return result
         }.value
         guard !Task.isCancelled, request == previewRequest else { return }
@@ -261,7 +297,7 @@ struct LAAChatsView: View {
     }
 
     private func openProject(_ id: UUID) {
-        if selection != nil { sheetProject = projects.project(id) } else { selectedProject = id }
+        if selection != nil { sheetProject = LAAChatProjectStore.shared.project(id) } else { selectedProject = id }
     }
 
     private func openNewProject() {
@@ -271,6 +307,11 @@ struct LAAChatsView: View {
     }
 
     private func openPerson(_ person: LAAChatsPerson) {
+        // Monet's row is its own 1:1, apart from All Staff (owner, 2026-11-29).
+        if LAAStaff(profile: person.profile) == .monet, person.available {
+            appState.laaOpenMonetDirect()
+            return
+        }
         guard person.available, LAAStaff(profile: person.profile) != nil,
               let dashboardID = appState.activeDashboardID,
               let link = WidgetLaunchLink(action: .employeeChat,

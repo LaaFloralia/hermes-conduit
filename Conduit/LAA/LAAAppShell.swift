@@ -109,7 +109,9 @@ struct LAAAppShell: View {
                     case "assets": selectedTab = .studio
                     case "chat":
                         selectedTab = .chats
-                        if workLinkRequest.claim("app.shell.chat") != nil,
+                        if let group = workLinkRequest.chatGroupTarget, workLinkRequest.claim("app.shell.chat") != nil {
+                            appState.laaOpenGroup(id: group)
+                        } else if workLinkRequest.claim("app.shell.chat") != nil,
                            let profile = workLinkRequest.chatProfileTarget {
                             let dashboardID = appState.activeDashboardID
                                 ?? appState.savedDashboardRegistry.dashboards.first?.id

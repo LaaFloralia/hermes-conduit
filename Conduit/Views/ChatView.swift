@@ -5,6 +5,7 @@
 //  The main chat screen. This is THE APP — everything else is a drawer.
 //
 
+import Combine
 import SwiftUI
 import UIKit
 import ImageIO
@@ -32,13 +33,6 @@ struct ChatView: View {
 #if LAA_BUILD
     /// The working capsule's height follows the text size (laaBottomRoom).
     @Environment(\.dynamicTypeSize) private var laaTypeSize
-    var laaThreadState: LAAChatThreadState? = nil
-    @StateObject private var laaFallbackThreadState = LAAChatThreadState()
-    @ObservedObject private var laaRoutineStore = LAARoutineReportStore.shared
-    /// The chat's routine reports, newest first, re-read when the
-    /// transcript's targets change rather than on every body.
-    @State private var laaRoutineReports: [LAARoutineReport] = []
-    private var activeLAAThreadState: LAAChatThreadState { laaThreadState ?? laaFallbackThreadState }
 #endif
     /// V2: the composer floats over the transcript, which scrolls on under
     /// it and fades, instead of ending at a hard edge above it.
@@ -146,8 +140,9 @@ struct ChatView: View {
     /// Without such a step, the targets themselves, uncopied.
     private var drawnMessageScrollTargets: [ChatMessageScrollTarget] {
 #if LAA_BUILD
-        // Routine reports show in Routines only (D-47), never in the chat.
-        let targets = chatMessageScrollTargets.filter { !$0.isCronReport && LAAChatVisibility.shows($0.message) }
+        // Routine reports stay in the transcript as report cards
+        // (the per-chat Routines tab is gone; they also land in 定期実行).
+        let targets = chatMessageScrollTargets.filter { LAAChatVisibility.shows($0.message) }
 #else
         let targets = chatMessageScrollTargets
 #endif
@@ -165,39 +160,7 @@ struct ChatView: View {
         Self.bottomAnchorID(for: activeOrFallbackScrollSessionKey)
     }
 
-#if LAA_BUILD
-    private var laaRoutineScope: String { LAARoutineReportStore.scope(activeOrFallbackScrollSessionKey) }
-
-    private func laaRereadRoutineReports() {
-        let state = activeLAAThreadState
-        let reports = LAARoutineReport.reports(in: scrollEngine.targets)
-        if reports != laaRoutineReports { laaRoutineReports = reports }
-        state.reports = reports
-        state.scope = laaRoutineScope
-        laaFollowRoutineRoute()
-    }
-
-    /// A tapped routine notification opened this chat: Routines, on the
-    /// newest report of that routine.
-    private func laaFollowRoutineRoute() {
-        let state = activeLAAThreadState
-        guard laaRoutineStore.route != nil, let report = laaRoutineStore.takeRoute(in: laaRoutineReports) else { return }
-        let presentation = LAARoutinesPresenter.present(
-            profile: appState.conversationIdentityProfile,
-            bridgeRows: state.bridgeRows,
-            reports: laaRoutineReports,
-            readIDs: Set(laaRoutineStore.read[laaRoutineScope] ?? [])
-        )
-        if let matched = presentation.allItems.first(where: { $0.matchedReports.contains(where: { $0.id == report.id }) }) {
-            state.openedItemKey = matched.key
-            state.openedReportID = report.id
-        } else {
-            state.openedItemKey = "report:" + report.id
-            state.openedReportID = report.id
-        }
-        state.thread = .routines
-    }
-#else
+#if !LAA_BUILD
     private var laaHidesChatThread: Bool { false }
 #endif
 
@@ -449,7 +412,7 @@ struct ChatView: View {
             }
             // VoiceOver reads only the saved copy while it is up.
 #if LAA_BUILD
-            .accessibilityHidden(showsOfflineCopy || appState.showsPendingNewChat || activeLAAThreadState.thread == .routines)
+            .accessibilityHidden(showsOfflineCopy || appState.showsPendingNewChat)
 #else
             .accessibilityHidden(showsOfflineCopy || appState.showsPendingNewChat || laaHidesChatThread)
 #endif
@@ -476,7 +439,6 @@ struct ChatView: View {
             // controls row. Keep the transcript outside that region.
             bottomBar
                 .fixedSize(horizontal: false, vertical: true)
-                .accessibilityHidden(activeLAAThreadState.thread == .routines)
 #if targetEnvironment(macCatalyst)
                 // The Mac window's rounded bottom edge: + and Send keep clear of it.
                 .padding(.bottom, LAASpacing.x2)
@@ -489,23 +451,7 @@ struct ChatView: View {
 #endif
         }
 #if LAA_BUILD
-        let rootView = LAAChatThreadHost(
-            state: activeLAAThreadState,
-            profile: appState.conversationIdentityProfile,
-            reports: laaRoutineReports,
-            scope: laaRoutineScope,
-            gatewayResolver: appState.gatewayMediaResolver,
-            content: mainColumn
-        )
-        .onChange(of: viewportInputs.targetsRevision, initial: true) { _, _ in laaRereadRoutineReports() }
-        .onChange(of: activeOrFallbackScrollSessionKey) { _, _ in
-            let state = activeLAAThreadState
-            state.thread = .chat
-            state.openedItemKey = nil
-            state.openedReportID = nil
-            laaRereadRoutineReports()
-        }
-        .onChange(of: laaRoutineStore.route) { _, _ in laaFollowRoutineRoute() }
+        let rootView = mainColumn
 #else
         let rootView = mainColumn
         .v2EdgeBar(.bottom) {
@@ -2981,13 +2927,15 @@ struct AssistantBubble: View {
         let _ = TranscriptPerf.note(.settledBubbleBody)
 #if LAA_BUILD
         // The employee's turn in the shared transcript (LAATranscript): the
-        // speaker line, then the prose on the paper, no bubble.
-        LAATranscriptAgentTurn(name: LAAChatPerson.name(LAASender.agentName(profile: appState.conversationIdentityProfile,
-                                                         identity: rowState.agentIdentity)),
+        // speaker line, then the prose on the paper, no bubble. In a group
+        // the staff member who said it (laaSpeaker) heads the row.
+        let author = LAASender.author(speaker: message.laaSpeaker, conversation: appState.conversationIdentityProfile,
+                                      identity: rowState.agentIdentity)
+        LAATranscriptAgentTurn(name: author.name,
                                continues: continuesRun,
-                               role: LAAChatPerson.role(profile: appState.conversationIdentityProfile),
+                               role: author.role,
                                timestamp: message.timestamp) {
-            StaffAvatarView(profile: appState.conversationIdentityProfile, name: rowState.agentIdentity.name,
+            StaffAvatarView(profile: author.profile, name: author.avatarName,
                             size: LAATranscriptMetrics.avatar, scrolling: true)
         } content: {
             let text = ReplyQuoteEnvelope.parse(message.content)?.message ?? message.content
@@ -3134,9 +3082,16 @@ struct SystemBubble: View {
             VStack(alignment: .leading, spacing: 4) {
                 HStack(spacing: 8) {
                     if let report {
+#if LAA_BUILD
+                        // 定期実行: whose routine it is leads the title.
+                        Text(verbatim: LAASender.reportTitle(report.title, speaker: message.laaSpeaker))
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(.conduitAccent)
+#else
                         Text(verbatim: report.title)
                             .font(.caption.weight(.semibold))
                             .foregroundStyle(.conduitAccent)
+#endif
                     } else {
                         Text(isRuntimeNotice ? AppLocalization.string("System") : AppLocalization.string("Command"))
                             .font(.caption.weight(.semibold))
@@ -5174,22 +5129,37 @@ struct StreamingBubble: View {
     @Environment(\.chatRowActions) private var rowActions
     /// Acted on, not observed: what a row shows comes from `rowState`.
     private var appState: AppState { rowActions.required }
+#if LAA_BUILD
+    /// The group member answering now (nil = the conversation's agent),
+    /// observed alone rather than the whole groups store: a change only
+    /// re-runs this row's body, which reads the store's current value.
+    @State private var liveSpeakerSeen: String?
+#endif
 
     var body: some View {
 #if LAA_BUILD
         // The same turn the settled reply draws (LAATranscriptAgentTurn), so
         // the reply settling in does not move the transcript. The working
         // control above the composer says the turn is running.
-        LAATranscriptAgentTurn(name: LAAChatPerson.name(LAASender.agentName(profile: appState.conversationIdentityProfile,
-                                                         identity: rowState.agentIdentity)),
-            continues: appState.messages.last(where: LAAChatVisibility.shows)?.role == .assistant,
-            role: LAAChatPerson.role(profile: appState.conversationIdentityProfile),
+        let _ = liveSpeakerSeen
+        let liveSpeaker = LAAGroupsStore.shared.liveSpeaker
+        let author = LAASender.author(speaker: liveSpeaker, conversation: appState.conversationIdentityProfile,
+                                      identity: rowState.agentIdentity)
+        // Continues the run only after the same speaker's reply.
+        let previous = appState.messages.last(where: LAAChatVisibility.shows)
+        LAATranscriptAgentTurn(name: author.name,
+            continues: previous?.role == .assistant
+                && LAASenderRun.agent(previous?.laaSpeaker) == LAASenderRun.agent(liveSpeaker),
+            role: author.role,
             timestamp: startedAt.map { ISO8601DateFormatter().string(from: $0) }) {
-                StaffAvatarView(profile: appState.conversationIdentityProfile, name: rowState.agentIdentity.name,
+                StaffAvatarView(profile: author.profile, name: author.avatarName,
                                 size: LAATranscriptMetrics.avatar, scrolling: true)
             } content: {
                 streamingContent
             }.laaChatColumn(.leading)
+            .onReceive(LAAGroupsStore.shared.$liveSpeaker.removeDuplicates()) { speaker in
+                if liveSpeakerSeen != speaker { liveSpeakerSeen = speaker }
+            }
 #else
         let identity = rowState.agentIdentity
         return VStack(alignment: .leading, spacing: 6) {

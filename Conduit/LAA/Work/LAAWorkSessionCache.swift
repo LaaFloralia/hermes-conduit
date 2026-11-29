@@ -386,5 +386,10 @@ struct LAAWorkLastMessagePreview: Codable, Equatable, Sendable {
         guard let url else { return nil }
         return LAANotificationMeta.chatLinkStaffProfile(url)
     }
+    /// `laa://chat/all-staff|routines|<group id>`.
+    var chatGroupTarget: String? {
+        guard let url else { return nil }
+        return LAANotificationMeta.chatLinkGroup(url)
+    }
 }
 #endif

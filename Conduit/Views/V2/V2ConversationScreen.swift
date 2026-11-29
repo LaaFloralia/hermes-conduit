@@ -51,7 +51,6 @@ struct V2ConversationScreen: View {
     @EnvironmentObject private var laaBridge: LAABridgeSession
     @Environment(\.dismiss) private var dismiss
     @Environment(\.laaDesktop) private var laaDesktop
-    @StateObject private var laaThreadState = LAAChatThreadState()
     private var usesLAAChatBack: Bool { shell.isRootCovered && !shell.isSplit && !laaDesktop }
     #endif
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -102,13 +101,8 @@ struct V2ConversationScreen: View {
                 .environment(\.v2ComposerRests, true)
 #endif
         } else {
-#if LAA_BUILD
-            ChatView(laaThreadState: laaThreadState)
-                .environment(\.v2ComposerRests, true)
-#else
             ChatView()
                 .environment(\.v2ComposerRests, true)
-#endif
         }
     }
 
@@ -162,9 +156,6 @@ struct V2ConversationScreen: View {
         // Hiding the system Back for LAA's also turns off the edge swipe;
         // the chat keeps it (owner, 2026-11-12).
         .laaEdgeSwipeBack(usesLAAChatBack)
-        .task(id: "\(appState.conversationIdentityProfile)-\(laaBridge.status)-\(laaBridge.revision)-\(laaThreadState.reloadToken)") {
-            await loadLAARoutines()
-        }
 #endif
         .laaConversationFeatures()
         .sheet(item: $artifactSessionIDs) { sheet in
@@ -198,51 +189,8 @@ struct V2ConversationScreen: View {
     private var separatesEmployeeHeader: Bool { laaDesktop || dynamicTypeSize.isAccessibilitySize }
 
     private var employeeHeader: some View {
-        LAAEmployeeConversationHeader(screenWidth: screenWidth, menu: AnyView(conversationMenu), threadState: laaThreadState)
+        LAAEmployeeConversationHeader(screenWidth: screenWidth, menu: AnyView(conversationMenu))
             .fixedSize(horizontal: false, vertical: true)
-    }
-
-    private func loadLAARoutines() async {
-        let profile = appState.conversationIdentityProfile
-        guard LAAStaff(profile: profile) != nil else {
-            laaThreadState.bridgeRows = nil
-            laaThreadState.bridgeFailed = false
-            laaThreadState.isLoadingBridge = false
-            return
-        }
-        laaThreadState.onRetry = { laaThreadState.reloadToken &+= 1 }
-        #if DEBUG
-        let args = ProcessInfo.processInfo.arguments
-        if args.contains("-LAA_FIXTURE_ROUTINES_FAILED") {
-            laaThreadState.bridgeRows = nil
-            laaThreadState.bridgeFailed = true
-            laaThreadState.isLoadingBridge = false
-            return
-        }
-        if let idx = args.firstIndex(of: "-LAA_V2_CHAT_FIXTURE"), args.indices.contains(idx + 1), args[idx + 1] == "routines" {
-            laaThreadState.bridgeRows = LAABackgroundFixture.routineRowsFixture(profile: profile)
-            laaThreadState.bridgeFailed = false
-            laaThreadState.isLoadingBridge = false
-            return
-        }
-        #endif
-        guard laaBridge.status == .paired else {
-            laaThreadState.bridgeRows = nil
-            laaThreadState.bridgeFailed = true
-            laaThreadState.isLoadingBridge = false
-            return
-        }
-        laaThreadState.isLoadingBridge = true
-        defer { laaThreadState.isLoadingBridge = false }
-        do {
-            let page: LAAWorkPage<LAAStaffRoutineRow> = try await laaBridge.read("/v1/routines")
-            guard !Task.isCancelled else { return }
-            laaThreadState.bridgeRows = page.items
-            laaThreadState.bridgeFailed = false
-        } catch is CancellationError {
-        } catch {
-            laaThreadState.bridgeFailed = true
-        }
     }
 #endif
 
@@ -307,7 +255,8 @@ struct V2ConversationScreen: View {
 
     #if LAA_BUILD
     private var employeeComposerCall: (() -> Void)? {
-        guard LAAStaff(profile: appState.conversationIdentityProfile) != nil else { return nil }
+        // A group calls through its header's callee picker, never the chat's agent here.
+        guard LAAStaff(profile: appState.conversationIdentityProfile) != nil, appState.laaActiveGroup == nil else { return nil }
         return { _ = employeeCalls.startEmployeeConversation(appState) }
     }
 

@@ -1156,6 +1156,23 @@ final class HermesClient: ObservableObject {
     func laaProjectRPC(_ method: String, params: [String: Any]) async throws -> AnyCodable {
         try await rpc(method, params: params, timeout: 12, scoped: false)
     }
+
+    /// Advertised on `gateway.ready` by a gateway that serves `laa.groups.*`
+    /// (All Staff, 定期実行 and the owner's own groups). An older gateway is
+    /// never sent a group's addressee: it refuses unknown `prompt.submit` keys.
+    private(set) var laaHasGroups = false
+    /// `laa.group.speaker`: who answers next in a group conversation (runtime
+    /// session id, speaker profile). It precedes that member's `message.start`.
+    var onLAAGroupSpeaker: ((String, String) -> Void)?
+    /// The member the next message in this runtime session is for, when it is
+    /// a group conversation (`prompt.submit`'s `laa_addressee`); nil otherwise.
+    var laaAddressee: ((String) -> String?)?
+    /// The gateway serves LAA groups: read the list.
+    var onLAAGroupsReady: (() -> Void)?
+
+    func laaGroupsRPC(_ method: String, params: [String: Any] = [:]) async throws -> AnyCodable {
+        try await rpc(method, params: params, timeout: 12, scoped: false)
+    }
 #endif
     var onDisconnected: (() -> Void)?
 
@@ -1695,8 +1712,15 @@ final class HermesClient: ObservableObject {
             laaAdmitReasoningAdvertisement(payload?["reasoning_delta_optin"]?.boolValue)
             laaHasClientTurnID = payload?["client_turn_id"]?.boolValue == true
             laaHasChatProjects = payload?["laa_chat_projects"]?.boolValue == true
+            laaHasGroups = payload?["laa_groups"]?.boolValue == true
+            if laaHasGroups { onLAAGroupsReady?() }
         }
         guard laaReplay.admit(eventObject) else { return }
+        // After the replay gate, before the member's message.start it names.
+        if eventObject["type"]?.stringValue == "laa.group.speaker",
+           let speaker = eventObject["payload"]?.objectValue?["speaker"]?.stringValue {
+            onLAAGroupSpeaker?(eventObject["session_id"]?.stringValue ?? "", speaker)
+        }
         #endif
         switch eventObject["type"]?.stringValue {
         case "gateway.ready":
@@ -2845,6 +2869,8 @@ final class HermesClient: ObservableObject {
         if let surface { params["surface"] = surface }
         #if LAA_BUILD
         if laaHasClientTurnID, let clientTurnID { params["client_turn_id"] = clientTurnID.uuidString }
+        // A group conversation's message names whom it is for (owner's pick, else the main staff).
+        if laaHasGroups, !hidden, let addressee = laaAddressee?(sessionId) { params["laa_addressee"] = addressee }
         #endif
         // Seen by the model, never shown as the user's (Predictive follow-ups).
         if hidden {
@@ -3265,10 +3291,17 @@ final class HermesClient: ObservableObject {
     /// context) comes back as `confirm_required` and nothing is applied until
     /// the client repeats the call with `confirm_expensive_model`.
     func setModel(_ sessionId: String, model: String, provider: String, confirmed: Bool = false) async throws -> ModelSwitchOutcome {
+        #if LAA_BUILD
+        // One setting per staff member (2026-11-29): a pick in the 1:1 chat is the
+        // profile's own, which every group turn of that member reads.
+        let scope = "--global"
+        #else
+        let scope = "--session"
+        #endif
         var params: [String: Any] = [
             "key": "model",
             "session_id": sessionId,
-            "value": "\(model) --provider \(provider) --session"
+            "value": "\(model) --provider \(provider) \(scope)"
         ]
         if confirmed { params["confirm_expensive_model"] = true }
         let result = try await rpc("config.set", params: params)
@@ -3276,11 +3309,15 @@ final class HermesClient: ObservableObject {
     }
 
     func setReasoning(_ sessionId: String, effort: String) async throws {
-        _ = try await rpc("config.set", params: [
+        var params: [String: Any] = [
             "key": "reasoning",
             "session_id": sessionId,
             "value": effort
-        ])
+        ]
+        #if LAA_BUILD
+        params["scope"] = "global"  // the member's one setting, as the model is
+        #endif
+        _ = try await rpc("config.set", params: params)
     }
 
     /// Session-scoped `/fast`. A gateway older than Ultrafast refuses
@@ -4706,7 +4743,7 @@ enum MessageNormalizer {
             #else
             let preservedInternalDisplayKind: String? = nil
             #endif
-            let base = ChatMessage(
+            var base = ChatMessage(
                 id: id,
                 role: role,
                 content: content,
@@ -4723,6 +4760,9 @@ enum MessageNormalizer {
                 rowId: rowId,
                 reactions: messageReactions(fromMetadata: obj["display_metadata"])
             )
+            #if LAA_BUILD
+            base.laaSpeaker = Self.laaSpeaker(in: obj)
+            #endif
 
             // External session history occasionally includes a role-less
             // metadata envelope after the last real message. It normalizes to
@@ -4781,6 +4821,15 @@ enum MessageNormalizer {
         }
         return trimmed
     }
+
+    #if LAA_BUILD
+    /// The staff member who said a row in an LAA group conversation.
+    static func laaSpeaker(in obj: [String: AnyCodable]) -> String? {
+        let speaker = (displayMetadataObject(obj["display_metadata"]) ?? displayMetadataObject(obj["metadata"]))?["speaker"]?.stringValue
+        guard let speaker, speaker.hasPrefix("laa-"), speaker.count <= 64 else { return nil }
+        return speaker
+    }
+    #endif
 
     /// `display_metadata` may arrive as a JSON object (current servers) or as
     /// unparsed JSON text (older backends). Anything malformed degrades to

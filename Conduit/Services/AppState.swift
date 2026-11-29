@@ -5464,6 +5464,10 @@ final class AppState: ObservableObject {
         /// already (`message.complete`'s `response_previewed` /
         /// `response_reused`); the completion settles onto it.
         let shownRowID: String?
+#if LAA_BUILD
+        /// The group member who said it (nil: the conversation's agent).
+        var laaSpeaker: String? = nil
+#endif
     }
 
     /// One live reasoning segment as projected to the UI: the identity and
@@ -5527,6 +5531,10 @@ final class AppState: ObservableObject {
     /// character reveal can drain instead of jumping straight to the result.
     private var streamingCompletionTask: Task<Void, Never>?
     private var pendingStreamingCompletion: PendingStreamingCompletion?
+#if LAA_BUILD
+    /// The speaker of the completion being settled (finalizeStreamingCompletion).
+    private var laaFinalizingSpeaker: String?
+#endif
     private var hasScheduledStreamingPublish = false
     private var lastStreamingPublishBurst = 0
     private var lastStreamingPublishDate: Date?
@@ -6468,8 +6476,8 @@ final class AppState: ObservableObject {
             if laaEmployeeChatPreview.workspace != workspace { laaReleaseEmployeeOpeningSend() }
             laaEmployeeTransportLoss = nil
             laaOpeningEmployeeChat = workspace.profile
-            let saved = workspace.dashboardID == activeDashboardID
-                ? chatResumeWidgetReference(for: workspace.profile).map(Self.widgetReference(from:)) : nil
+            let saved = laaEmployeeChatReference(link, workspace: workspace) ?? (workspace.dashboardID == activeDashboardID
+                ? chatResumeWidgetReference(for: workspace.profile).map(Self.widgetReference(from:)) : nil)
             laaEmployeeChatPreview.begin(workspace: workspace, directory: offlineChatCache.laaPreviewDirectory,
                 preferredSessionID: saved.flatMap {
                     $0.kind == .dashboard && $0.scopeProfile == workspace.profile && !$0.isUnverified ? $0.sessionID : nil
@@ -11948,264 +11956,6 @@ final class AppState: ObservableObject {
     /// a dashboard switch, and when a session open takes the viewport back.
     private(set) var groupRoomEpoch = 0
     private var groupRoomPollTask: Task<Void, Never>?
-#if LAA_BUILD
-    /// Chaired-room (壁打ち) Voice, bound to `groupRoomEpoch`. Silent until
-    /// the owner's explicit Voice tap in the meeting controls (`engage`).
-    let chairedVoice = LAAChairedVoiceBinding()
-    let chairedMeeting = LAAMeetingSession()
-    var chairedMeetingEndCapture: ((Bool) -> Void)?
-    private var chairedMeetingReadyEpoch: Int?
-    #if DEBUG && targetEnvironment(simulator)
-    private var chairedFixtureCapture: VoiceAudioLease?
-    #endif
-
-    /// Strong owner: the binding holds its handler weakly. Created only for a
-    /// bound chaired room (openGroupRoom), never at launch or scenePhase.
-    private(set) lazy var chairedVoiceExecutor: LAAChairedVoiceEffectExecutor = {
-        let level: (Double) -> Void = { [weak self] in self?.chairedMeeting.speechLevel = $0 }
-        var speaker: LAAChairedVoiceSpeaking = LAAChairedVoiceReadAloudSpeaker(
-            gateway: { [weak self] speaker in self?.chairedMeetingGateway(speaker: speaker) },
-            endpointGeneration: { [weak self] in self?.liveChairedGeneration }, onLevel: level)
-        #if DEBUG && targetEnvironment(simulator)
-        if LAAMeetingLab.isEnabled { speaker = LAAMeetingLab.Speaker(level: level) }
-        #endif
-        let executor = LAAChairedVoiceEffectExecutor(
-            leasing: LAAChairedVoiceCoordinatorLeasing { [weak self] in self?.liveChairedGeneration != nil },
-            speaker: speaker,
-            audioOwner: { [weak self] in self?.chairedVoiceAudioOwner ?? .staffCall })
-        executor.sink = chairedVoice
-        chairedVoice.setHandler(executor)
-        chairedVoice.onChange = { [weak self] in self?.updateChairedMeeting() }
-        chairedMeeting.endpoint.onLoss = { [weak self] in
-            self?.stopChairedMeeting()
-            self?.chairedMeeting.note = "音声接続が切れました。履歴で確認できます。"
-        }
-        chairedMeeting.onTimeout = { [weak self] in
-            guard let self else { return }
-            self.chairedVoice.flushRound(generation: self.groupRoomEpoch)
-        }
-        return executor
-    }()
-
-    /// Bumped by the bar's Talk tap; the room composer starts its own
-    /// dictation on it (the one capture path, no second mic).
-    @Published private(set) var chairedVoiceTalkRequest = 0
-
-    var liveChairedGeneration: String? {
-        guard isSceneActive, chairedMeeting.endpoint.canUseAudio else { return nil }
-        return chairedMeeting.endpoint.generation
-    }
-
-    private func chairedMeetingGateway(speaker: String) -> HermesVoiceGateway? {
-        guard let member = activeRoomSurface?.room.members.first(where: { $0.memberID == speaker || $0.profile == speaker }),
-              (member.target?["kind"]?.stringValue ?? "local") == "local",
-              let profile = member.profile, let bridge = dashboardTicketBridge, let connection else { return nil }
-        // Reuse the roster member's existing Hermes voice, not the owner's
-        // active profile or a generic fallback voice.
-        return HermesVoiceGateway(bridge: bridge, baseURL: connection.baseUrl, profile: profile,
-                                  profileParameter: notifierPlugin.dashboardProfileParameter, speechOutput: { .hermes })
-    }
-
-    /// Silent followers claim only on explicit Talk; a late grant cannot
-    /// start the mic after release, room change, or backgrounding.
-    func requestChairedVoiceTalk() async {
-        guard let room = activeRoomSurface?.room, room.roomID == chairedVoice.core.roomID,
-              chairedMeetingReadyEpoch == groupRoomEpoch, chairedMeetingEndCapture != nil,
-              isSceneActive, chairedVoiceAudioOwner == .none,
-              !chairedMeeting.claiming, !chairedMeeting.turn.ownerTalking else { return }
-        let epoch = groupRoomEpoch
-        chairedMeeting.note = nil
-        if liveChairedGeneration == nil {
-            chairedMeeting.claiming = true
-            defer { if epoch == groupRoomEpoch { chairedMeeting.claiming = false } }
-            do {
-                let client: LAAMeetingLeaseClient
-                #if DEBUG && targetEnvironment(simulator)
-                client = try LAAMeetingLab.isEnabled ? LAAMeetingLab.leaseClient() : LAAMeetingLeaseClient.bridge()
-                #else
-                client = try LAAMeetingLeaseClient.bridge()
-                #endif
-                guard try await chairedMeeting.endpoint.claim(room: room.roomID, using: client),
-                      epoch == groupRoomEpoch, liveChairedGeneration != nil else { return }
-            } catch {
-                guard epoch == groupRoomEpoch, chairedMeeting.claiming else { return }
-                chairedMeeting.note = (error as? LAABridgeHTTPError)?.code == "meeting_audio_busy"
-                    ? "別の端末が音声を使っています。" : "音声に接続できません。文字で参加できます。"
-                return
-            }
-            guard chairedVoice.engage(generation: epoch, backlogThroughSeq: max(activeRoomReplay.cursor, room.latestSeq ?? 0),
-                                      owner: chairedVoiceAudioOwner) == nil else { stopChairedMeeting(); return }
-            chairedMeeting.apply(.join)
-        }
-        chairedMeeting.apply(chairedVoice.core.current == nil ? .tapTalk : .bargeIn)
-        chairedVoice.talk(generation: epoch)
-        #if DEBUG && targetEnvironment(simulator)
-        if LAAMeetingLab.isEnabled {
-            chairedFixtureCapture = try? VoiceAudioSessionCoordinator.shared.acquire(.meetingCapture)
-            return
-        }
-        #endif
-        chairedVoiceTalkRequest &+= 1
-    }
-
-    func stopChairedMeeting() {
-        #if DEBUG && targetEnvironment(simulator)
-        releaseChairedFixtureCapture()
-        #endif
-        chairedVoice.stop(generation: chairedVoice.core.generation)
-        chairedMeetingEndCapture?(false)
-        chairedMeeting.endpoint.leave()
-        chairedMeeting.claiming = false
-        chairedMeeting.apply(.leave)
-    }
-
-    func endChairedMeeting() async {
-        guard chairedMeeting.endpoint.canUseAudio else { return }
-        stopChairedMeeting()
-        let epoch = groupRoomEpoch
-        let accepted = await sendGroupRoomMessage("会議を終了。要点を3行で")
-        if !accepted, groupRoomEpoch == epoch { chairedMeeting.note = "議事録を依頼できませんでした。" }
-    }
-
-    private func updateChairedMeeting() {
-        if chairedVoice.core.phase == .silent, chairedMeeting.endpoint.generation != nil {
-            chairedMeetingEndCapture?(false)
-            chairedMeeting.endpoint.leave()
-            chairedMeeting.apply(.leave)
-        }
-        let roundStillOpen = chairedMeeting.roundID.map { round in
-            !activeRoomReplay.events.contains { event in
-                event.kind == "room.activity" && event.payload["discussion_event_id"]?.stringValue == round
-                    && GroupRoomTurns.roomActivityOutcome(event) != .other
-            }
-        } ?? false
-        chairedMeeting.update(chairedVoice.core, memberRunning: roundStillOpen || activeRoomSendInFlight)
-    }
-
-    /// The room composer's dictation began or ended (send, stop, cancel,
-    /// typing, disappear). Engaged rooms hold lines meanwhile; a silent
-    /// room is untouched (both calls are no-ops in the core).
-    func chairedVoiceDictationChanged(active: Bool) {
-        if active {
-            // M2d: idempotent. A second Talk edge must not re-flush lines held since the first.
-            guard chairedVoice.core.phase != .ownerTalking else { return }
-            chairedVoice.talk(generation: groupRoomEpoch)
-        } else {
-            chairedMeeting.apply(.vadEnd)
-            chairedVoice.talkEnded(generation: groupRoomEpoch)
-        }
-    }
-
-    /// A staff call / Voice started or ended: an engaged room stops and stays
-    /// silent until a new explicit engage. Never takes audio back.
-    func chairedVoiceAudioOwnerMayHaveChanged() {
-        if chairedVoiceYieldOwner != .none || chairedVoiceAudioOwner != .none { stopChairedMeeting() }
-    }
-
-    /// End capture while keeping the final words editable in the room draft.
-    func requestChairedVoiceListen() {
-        if chairedMeeting.claiming { stopChairedMeeting(); return }
-        guard chairedMeeting.turn.ownerTalking else { return }
-        #if DEBUG && targetEnvironment(simulator)
-        if LAAMeetingLab.isEnabled {
-            releaseChairedFixtureCapture()
-            chairedVoiceDictationChanged(active: false)
-            Task { _ = await sendGroupRoomMessage("合成の質問です。") }
-            return
-        }
-        #endif
-        chairedMeetingEndCapture?(true)
-    }
-
-    #if DEBUG && targetEnvironment(simulator)
-    private func releaseChairedFixtureCapture() {
-        if let lease = chairedFixtureCapture {
-            chairedFixtureCapture = nil
-            VoiceAudioSessionCoordinator.shared.release(lease)
-        }
-    }
-
-    private func installChairedMeetingFixture() {
-        groupRoomEpoch &+= 1
-        let room = LAAMeetingLab.room
-        activeRoomSurface = GroupRoomSurface(dashboardID: activeDashboardID ?? UUID(), room: room)
-        activeRoomReplay = GroupRoomReplay(roomID: room.roomID)
-        chairedVoice.bind(roomID: room.roomID, generation: groupRoomEpoch)
-        _ = chairedVoiceExecutor
-        chairedMeetingReadyEpoch = groupRoomEpoch
-        appendChairedFixtureEvents(LAAMeetingLab.settled(seq: 1, text: "これは履歴です。"))
-    }
-
-    private func appendChairedFixtureEvents(_ events: [GroupEvent]) {
-        let cursor = events.last?.seq ?? 0
-        let page = GroupLogPage(events: events, cursor: cursor, latestSeq: cursor, hasMore: false,
-                                authorityGatewayID: "fixture", authorityEpoch: 1)
-        var replay = activeRoomReplay
-        if replay.cursor == 0 { replay.adoptInitialTail(page: page) } else { replay.adopt(page: page) }
-        activeRoomReplay = replay
-        feedChairedVoice(epoch: groupRoomEpoch)
-    }
-    #endif
-
-    /// M1 rule, pure for tests. Stop side only: while the owner talks, the
-    /// room's own dictation applies the conversation policy, so the policy
-    /// alone is not a staff call. A native call or staff Voice always is.
-    nonisolated static func chairedVoiceYieldOwner(
-        ownerTalking: Bool, nativeCall: Bool, conversationPolicy: Bool, voiceInUse: Bool
-    ) -> LAAChairedVoiceAudioOwner {
-        if nativeCall || voiceInUse { return .staffCall }
-        if ownerTalking { return .none }
-        return conversationPolicy ? .staffCall : .none
-    }
-
-    /// Stop-side owner (ingest, owner changes). The executor and engage keep
-    /// the strict `chairedVoiceAudioOwner`.
-    var chairedVoiceYieldOwner: LAAChairedVoiceAudioOwner {
-        let audio = VoiceAudioSessionCoordinator.shared
-        return Self.chairedVoiceYieldOwner(
-            ownerTalking: chairedVoice.core.phase == .ownerTalking,
-            nativeCall: audio.isInNativeCall,
-            conversationPolicy: audio.appliedPolicy == .conversation,
-            voiceInUse: isVoiceInUse)
-    }
-
-    /// A staff Voice Conversation or a native call owns audio: chaired Voice
-    /// never takes it over.
-    var chairedVoiceAudioOwner: LAAChairedVoiceAudioOwner {
-        let audio = VoiceAudioSessionCoordinator.shared
-        return isVoiceInUse || audio.isInNativeCall || audio.appliedPolicy == .conversation ||
-            audio.appliedPolicy == .standalonePlayback ? .staffCall : .none
-    }
-
-    private func prepareChairedVoice(for room: GroupRoom, epoch: Int) {
-        guard room.supportsChairedVoice else {
-            stopChairedMeeting()
-            chairedVoice.leaveRoom()
-            chairedMeetingReadyEpoch = nil
-            return
-        }
-        if chairedVoice.core.roomID != room.roomID || chairedVoice.core.generation != epoch {
-            chairedVoice.bind(roomID: room.roomID, generation: epoch)
-            _ = chairedVoiceExecutor
-        }
-        chairedMeetingReadyEpoch = epoch
-    }
-
-    /// Re-feed the whole current replay; the core dedupes. A silent core
-    /// never speaks, so the audio owner is read only once Voice is engaged.
-    private func feedChairedVoice(epoch: Int) {
-        guard groupRoomEpoch == epoch else { return }
-        let owner: LAAChairedVoiceAudioOwner = chairedVoice.core.phase == .silent ? .none : chairedVoiceYieldOwner
-        let replay = activeRoomReplay.events
-        let settled = replay.filter { event in
-            guard let round = chairedMeeting.roundID else { return false }
-            return event.kind == "turn.settled" && event.payload["discussion_event_id"]?.stringValue == round
-        }
-        let messageIDs = Set(settled.compactMap { $0.payload["message_event_id"]?.stringValue })
-        let eligible = replay.filter { $0.isMemberMessage && messageIDs.contains($0.eventID) } + settled
-        chairedVoice.ingest(eligible, generation: epoch, owner: owner)
-    }
-#endif
 
     // Group Chat RPC routing: the injectable seam first (tests), then the
     // production client call.
@@ -12573,11 +12323,6 @@ final class AppState: ObservableObject {
         if parkingPendingSend {
             parkActiveRoomSend()
         }
-#if LAA_BUILD
-        stopChairedMeeting()
-        chairedVoice.leaveRoom()
-        chairedMeeting.note = nil
-#endif
         groupRoomEpoch &+= 1
         groupRoomPollTask?.cancel()
         groupRoomPollTask = nil
@@ -12692,12 +12437,6 @@ final class AppState: ObservableObject {
         // A newer destination than a New Chat or widget action on its way.
         widgetLaunchCoordinator.supersede()
 
-#if LAA_BUILD
-        stopChairedMeeting()
-        chairedMeeting.note = nil
-        chairedMeetingReadyEpoch = nil
-        chairedVoice.leaveRoom()
-#endif
         groupRoomEpoch &+= 1
         let epoch = groupRoomEpoch
         groupRoomPollTask?.cancel()
@@ -12763,17 +12502,11 @@ final class AppState: ObservableObject {
             guard groupRoomEpoch == epoch else { return }
             var replay = GroupRoomReplay(roomID: room.roomID)
             replay.adoptInitialTail(page: page)
-#if LAA_BUILD
-            prepareChairedVoice(for: state, epoch: epoch)
-#endif
             activeRoomReplay = replay
             if let report, replay.events.contains(where: { $0.eventID == report.eventID && $0.seq == report.seq }) {
                 roomNotificationFocusEventID = report.eventID
             }
             settlePendingRoomSend(from: replay.events)
-#if LAA_BUILD
-            feedChairedVoice(epoch: epoch)
-#endif
             startRoomPolling()
         } catch is CancellationError {
             return
@@ -12839,9 +12572,6 @@ final class AppState: ObservableObject {
             if !fresh.isEmpty {
                 activeRoomReplay.adopt(page: page, preserving: roomNotificationFocusEventID)
                 settlePendingRoomSend(from: fresh)
-#if LAA_BUILD
-                feedChairedVoice(epoch: epoch)
-#endif
             }
             // Driver status tracks the DRIVER, not the log: refresh even on
             // an eventless tick, or a settled room keeps offering Stop and
@@ -12894,20 +12624,6 @@ final class AppState: ObservableObject {
     ) async -> Bool {
         let text = rawText.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !text.isEmpty else { return false }
-        #if LAA_BUILD && DEBUG && targetEnvironment(simulator)
-        if LAAMeetingLab.isEnabled, activeRoomSurface?.room.roomID == LAAMeetingLab.roomID {
-            let seq = activeRoomReplay.cursor + 1
-            let clientEventID = "u\(seq)"
-            let event = LAAMeetingLab.user(seq: seq, text: text)
-            chairedMeeting.registerRound(clientEventID: clientEventID)
-            appendChairedFixtureEvents([event])
-            if text != "会議を終了。要点を3行で" {
-                appendChairedFixtureEvents(LAAMeetingLab.settled(seq: seq + 1, text: "合成の返事です。短い確認です。", roundID: event.eventID))
-            }
-            onRegistered?()
-            return true
-        }
-        #endif
         guard let surface = activeRoomSurface, let client, isConnected,
               groupCapabilities?.supports("groups.send") == true,
               !activeRoomSendInFlight else { return false }
@@ -12952,9 +12668,6 @@ final class AppState: ObservableObject {
             }
         }
         pendingRoomMessage = groupRoomOutbox.pending
-#if LAA_BUILD
-        chairedMeeting.registerRound(clientEventID: logical.eventID)
-#endif
         onRegistered?()
         let sendKey = Self.roomKey(dashboardID: surface.dashboardID, roomID: surface.room.roomID)
         activeRoomSendInFlight = true
@@ -13092,14 +12805,8 @@ final class AppState: ObservableObject {
                 client, roomID: state.roomID, sinceSeq: start, limit: window)
             guard groupRoomEpoch == epoch else { return }
             fresh.adoptInitialTail(page: tail)
-#if LAA_BUILD
-            prepareChairedVoice(for: state, epoch: epoch)
-#endif
             activeRoomReplay = fresh
             settlePendingRoomSend(from: fresh.events)
-#if LAA_BUILD
-            feedChairedVoice(epoch: epoch)
-#endif
         } catch {
             // A failed resync keeps the current transcript; the next poll's
             // gap flag retries.
@@ -14111,15 +13818,6 @@ final class AppState: ObservableObject {
                 lifecycleLog.notice("UI-test profile roster seeded: \(seededProfiles.count, privacy: .public) profiles")
                 profiles = orderedProfiles(seededProfiles + [activeProfile, "default"])
             }
-            #if LAA_BUILD && targetEnvironment(simulator)
-            if LAAMeetingLab.isEnabled {
-                Task { [weak self] in
-                    // Let the real Chats shell mount its room-change observer.
-                    try? await Task.sleep(for: .seconds(1))
-                    self?.installChairedMeetingFixture()
-                }
-            }
-            #endif
             return
         }
         if LAALabNetworkPolicy.current.isActive {
@@ -15496,6 +15194,26 @@ final class AppState: ObservableObject {
                 self.handleDisconnect()
             }
         }
+        #if LAA_BUILD
+        // LAA groups: who answers next in the open group, and whom the
+        // owner's message is for (read and reset at send).
+        client.onLAAGroupSpeaker = { [weak self] sessionID, speaker in
+            guard let self, self.activeClientEpoch == epoch, self.eventBelongsToActiveSession(sessionID) else { return }
+            LAAGroupsStore.shared.noteSpeaker(speaker)
+        }
+        client.onLAAGroupsReady = { [weak self, weak client] in
+            guard let self, let client, self.activeClientEpoch == epoch, let dashboardID = self.activeDashboardID else { return }
+            Task { @MainActor in await LAAGroupsStore.shared.load(client, dashboardID: dashboardID) }
+        }
+        client.laaAddressee = { [weak self] sessionID in
+            guard let self, self.activeClientEpoch == epoch, self.eventBelongsToActiveSession(sessionID),
+                  let group = self.laaActiveGroup else { return nil }
+            let store = LAAGroupsStore.shared
+            let addressee = store.addressee(in: group)
+            store.resetAddressee(group)
+            return addressee
+        }
+        #endif
         return client
     }
 
@@ -35180,6 +34898,9 @@ final class AppState: ObservableObject {
             // transcript.
             settleReasoningSegmentIntoTranscript()
             resetReasoningTurn()
+#if LAA_BUILD
+            LAAGroupsStore.shared.turnStarted()
+#endif
             setRunning(true)
             notifyVoiceAssistant(.started(sessionID: streamSessionId))
 
@@ -35226,6 +34947,9 @@ final class AppState: ObservableObject {
             applyAgentReaction(rowId: rowId, reactions: reactions, role: role)
 
         case .messageError(_, let message):
+#if LAA_BUILD
+            LAAGroupsStore.shared.turnAbandoned()
+#endif
             settleReasoningSegmentIntoTranscript()
             resetReasoningTurn()
             clearStreamingText()
@@ -35239,6 +34963,9 @@ final class AppState: ObservableObject {
             notifyVoiceAssistant(.failed(sessionID: streamSessionId, message: message))
 
         case .messageInterrupted:
+#if LAA_BUILD
+            LAAGroupsStore.shared.turnAbandoned()
+#endif
             settleReasoningSegmentIntoTranscript()
             resetReasoningTurn()
             clearStreamingText()
@@ -39088,6 +38815,9 @@ final class AppState: ObservableObject {
             reasoning: reasoning,
             shownRowID: shownRowID
         )
+#if LAA_BUILD
+        pendingStreamingCompletion?.laaSpeaker = LAAGroupsStore.shared.liveSpeaker
+#endif
         // The gateway turn is complete immediately; only its final visual tail
         // remains buffered. This keeps Send/Stop/Steer state truthful.
         setRunning(false)
@@ -39123,6 +38853,10 @@ final class AppState: ObservableObject {
         streamingCompletionTask?.cancel()
         streamingCompletionTask = nil
         self.pendingStreamingCompletion = nil
+#if LAA_BUILD
+        laaFinalizingSpeaker = pendingStreamingCompletion.laaSpeaker
+        defer { laaFinalizingSpeaker = nil }
+#endif
         finalizeStreamingCompletion(
             sessionId: pendingStreamingCompletion.sessionId,
             messageId: pendingStreamingCompletion.messageId,
@@ -39173,6 +38907,11 @@ final class AppState: ObservableObject {
                 messages[existingIndex].content = displayContent
                 messages[existingIndex].rawContent = systemNotice == nil ? nil : finalContent
             }
+#if LAA_BUILD
+            if let speaker = laaFinalizingSpeaker, messages[existingIndex].laaSpeaker == nil {
+                messages[existingIndex].laaSpeaker = speaker
+            }
+#endif
         } else if let shownRowID,
                   let shownIndex = messages.lastIndex(where: { $0.id == shownRowID }) {
             // Hermes says this answer is the one its interim already showed.
@@ -39182,14 +38921,18 @@ final class AppState: ObservableObject {
             }
         } else if !displayContent.isEmpty,
                   (messages.last?.role != displayRole || messages.last?.content != displayContent) {
-            messages.append(ChatMessage(
+            var settled = ChatMessage(
                 id: resolvedMessageID,
                 role: displayRole,
                 content: displayContent,
                 rawContent: systemNotice == nil ? nil : finalContent,
                 timestamp: Self.localTimestamp(),
                 author: activeProfile
-            ))
+            )
+#if LAA_BUILD
+            settled.laaSpeaker = laaFinalizingSpeaker
+#endif
+            messages.append(settled)
         }
 
         clearStreamingText()

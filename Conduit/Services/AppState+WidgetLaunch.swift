@@ -224,8 +224,22 @@ extension AppState {
             let liveSocket = client.flatMap { $0.isConnected ? $0 : nil }
             // Prefer the profile's saved dashboard chat, then its latest
             // available chat. Create only after a successful empty catalog.
-            let rows = activeProfileSessions.filter { !$0.isArchived && $0.source == .chat }
-            let saved = chatResumeWidgetReference(for: workspace.profile).map(Self.widgetReference(from:))
+            var rows = activeProfileSessions.filter { !$0.isArchived && $0.source == .chat }
+            // A named chat (a group's, Monet's 1:1, All Staff for Monet) opens
+            // that chat or nothing: never another of the employee's chats.
+            let named = laaEmployeeChatReference(link, workspace: workspace)
+            if let named, !rows.contains(where: { $0.id == named.sessionID || $0.storedSessionId == named.sessionID
+                                                  || $0.alternateIds.contains(named.sessionID) }) {
+                // A group made a moment ago may not be in the catalog yet.
+                await loadSessions(forceRefresh: true)
+                guard lease.isCurrent else { return .deferred }
+                rows = activeProfileSessions.filter { !$0.isArchived && $0.source == .chat }
+                guard rows.contains(where: { $0.id == named.sessionID || $0.storedSessionId == named.sessionID
+                                             || $0.alternateIds.contains(named.sessionID) }) else {
+                    return .failed(AppLocalization.string("WidgetLaunch.ConversationUnavailable"))
+                }
+            }
+            let saved = named ?? chatResumeWidgetReference(for: workspace.profile).map(Self.widgetReference(from:))
             let selection: (row: SessionSummary, reference: WidgetConversationReference)?
             if let saved, saved.kind == .dashboard, saved.scopeProfile == workspace.profile,
                let row = rows.first(where: { $0.id == saved.sessionID || $0.storedSessionId == saved.sessionID })
@@ -280,3 +294,21 @@ extension AppState {
         dismissChatCallTranscript()
     }
 }
+
+#if LAA_BUILD
+extension AppState {
+    /// The chat an employee link names: its own reference, else All Staff
+    /// for Monet once this dashboard's groups are known (owner, 2026-11-29:
+    /// Monet's main conversation is All Staff). Nil: the employee's latest.
+    func laaEmployeeChatReference(_ link: WidgetLaunchLink, workspace: WidgetWorkspaceID) -> WidgetConversationReference? {
+        if let reference = link.reference, reference.kind == .dashboard, reference.scopeProfile == workspace.profile {
+            return reference
+        }
+        let store = LAAGroupsStore.shared
+        guard Self.profilesMatch(workspace.profile, LAAGroup.monet), store.dashboardID == workspace.dashboardID,
+              let allStaff = store.listing?.allStaff else { return nil }
+        return WidgetConversationReference(kind: .dashboard, scopeProfile: workspace.profile, botName: nil,
+                                           botLabel: nil, sessionID: allStaff.sessionID, isUnverified: false)
+    }
+}
+#endif

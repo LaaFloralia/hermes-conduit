@@ -12,7 +12,8 @@ import { assertOwnerSurface } from '../owner-surface.mjs';
 import { refuseAllCallers } from './completion-report.mjs';
 
 export const PROACTIVE_KIND = 'monet.proactive';
-export const DEFAULT_PROACTIVE_DEEP_LINK = 'laa://chat/laa-monet';
+// Monet speaks to the owner in All Staff (2026-11-29), so a notice opens it.
+export const DEFAULT_PROACTIVE_DEEP_LINK = 'laa://chat/all-staff';
 
 export const DEFAULT_PROACTIVE_LIMITS = Object.freeze({
   dedupeWindowMs: 6 * 3600_000,
@@ -44,7 +45,7 @@ export function isJstNightQuiet(timestampMs, { nightStartHourJst = 22, nightEndH
 function validateDeepLink(value) {
   if (value === undefined || value === null || value === '') return DEFAULT_PROACTIVE_DEEP_LINK;
   if (typeof value !== 'string' || value.length > 400 || value.includes('..') || !ALLOWED_DEEP_LINK.test(value)) {
-    throw badRequest('proactive_invalid', 'deepLink must target laa://chat/<profile>, laa://work/decisions/<id>, laa://work/projects/<id>, laa://drive|assets, or hortensia://drive');
+    throw badRequest('proactive_invalid', 'deepLink must target laa://chat/<profile|group>, laa://work/decisions/<id>, laa://work/projects/<id>, laa://drive|assets, or hortensia://drive');
   }
   return value;
 }

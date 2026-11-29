@@ -19,21 +19,31 @@ extension LAACopy {
     static let groupAgenda = "議題"
     static let groupConclusion = "結論"
 
-    enum GroupVoice {
-        static let title = "壁打ち Voice"
-        static let talk = "話す"
-        static let finish = "発話を終える"
-        static let cancelConnection = "接続を中止"
-        static let connecting = "接続中"
-        static let ownerTurn = "社長の発言"
-        static let review = "発言を確認して送信"
-        static let waiting = "返答を待っています"
-        static let mute = "消音"
-        static let unmute = "消音を解除"
-        static let skip = "次の発言"
-        static let end = "会議を終了"
-        static func speaking(_ name: String) -> String { "\(name)が発言中" }
+    /// Chat groups (owner, 2026-11-29): All Staff, 定期実行 and the owner's own.
+    enum Groups {
+        static let allStaff = "All Staff"
+        static let routines = "定期実行"
+        static let previous = "以前のグループ"
+        static let addressee = "宛先"
+        static func addresseeLabel(_ name: String) -> String { "宛先：\(name)" }
+        static let members = "Members"
+        static let main = "メイン"
+        static let mainNote = "メインの社員が既定の宛先になり、グループの3Dに表示されます。"
+        static let context = "Context"
+        static let contextNote = "このグループで社員が前提にする内容です。"
+        static let name = "Group Name"
+        static let save = "Save"
+        static let create = "作成"
+        static let delete = "Delete Group"
+        static let deleteTitle = "グループを削除しますか？"
+        static let deleteNote = "一覧から外れます。会話はアーカイブに残ります。"
+        static let call = "電話する相手"
+        static let fixed = "All Staffと定期実行は削除できません。"
+        static let invalid = "入力内容を確認してください。"
+        static let unavailable = "グループを読み込めません。"
+        static let saveFailed = "保存できませんでした。接続を確認して再試行してください。"
     }
+
     static let groupStaffTurns = "社員の発言"
     static let groupStaffExpanded = "Expanded"
     static let groupStaffCollapsed = "Collapsed"
