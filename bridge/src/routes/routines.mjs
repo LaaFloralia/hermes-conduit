@@ -13,14 +13,95 @@ import { execFile } from 'node:child_process';
 import { dirname } from 'node:path';
 import { promisify } from 'node:util';
 import { createReadCache } from '../cache.mjs';
-import { BridgeError } from '../errors.mjs';
+import { BridgeError, badRequest } from '../errors.mjs';
 import { routineRefItem } from '../refs/items.mjs';
 const exec = promisify(execFile);
 
 const STAFF_NAMES = Object.freeze({ monet: 'Monet', cos: 'Merlin', cto: 'Ada', cfo: 'Morgan',
   cio: 'Sherlock', cso: 'Talos', argus: 'Argus' });
 const ROLE_NAMES = Object.freeze({ ...STAFF_NAMES, soap: '薬用石鹸' });
+const DISPLAY_NAMES = Object.freeze({
+  'job:hermes-personal-mail': '朝のブリーフ（メール・予定・判断）',
+  'job:brain-daily': 'Brainデイリーノート作成',
+  'job:monet-chat-retention': '会話の控えと切替確認',
+  'job:monet-session-orchestration': '全会話の統括',
+  'job:com.laa.supervisor-tick': '実行統括の監視',
+  'job:monet-supervisor': '統括判断',
+  'job:laa-completion-v2': '自律統括・2台Mac並列',
+  'job:work-followup': 'Work完了の確認・報告',
+  'job:task-proposals': '社長タスクの検知・提案',
+  'job:knowledge-inbox': '社員知識の夜間収集',
+  'job:inspiration-intake': 'インスピレーション収集',
+  'job:morning-x-brief': '朝のX・制作参考ブリーフ',
+  'job:pokemon-go': 'Pokémon GO イベント情報',
+  'job:daily': 'XAUUSD 日次分析',
+  'job:weekly': 'XAUUSD 週次分析',
+  'job:btcusd-daily': 'BTCUSD 日次分析',
+  'job:btcusd-weekly': 'BTCUSD 週次分析',
+  'job:git-sweep': '変更漏れ確認（自動保存）',
+  'job:app-updates-ciel': '毎朝のアプリ・CLI更新確認',
+  'job:app-updates': '週次の更新確認（詳細）',
+  'job:current-work-slack': '業務Slackの通知確認',
+  'job:current-work-kaonavi': 'カオナビのお知らせ確認',
+  'job:session-ledger': '完了Session台帳の更新',
+  'job:maintenance': '環境点検',
+  'job:technology-audit': '技術調査',
+  'job:instructions-review': '指示書・環境の最適化',
+  'job:conduit-plugin-update': 'プラグイン更新の確認',
+  'job:employee-quota': '社員Chatモデル枠の切替',
+  'job:availability-watch': '社員・定期実行の稼働監視',
+  'job:child-reaper': '完了子セッションの保管',
+  'job:storage-guard': 'ストレージ監視・整理',
+  'job:storage-sweep': 'ゴミ箱・Driveキャッシュ整理',
+  'job:security-check': 'セキュリティ点検',
+  'job:campaign-hunt': 'キャンペーン・助成金の確認',
+  'job:gazania-f1': 'Gazania F1 定時校正',
+  'job:gazania-parity': 'Gazania 日次パリティ照合',
+  'job:gazania-analyst': 'Gazania 定時分析',
+  'job:trade-journal-economic-calendar': '重要経済指標の収集',
+  'job:trade-journal-gazania-lab-sync': '取引日誌・デモ約定同期',
+  'job:usage-daily': 'API残高・特典の確認',
+  'job:vault-git-sync': 'Brain・HQのGitHub同期',
+  'job:mt5-journal-terminal': '取引日誌用MT5の起動確認',
+  'job:gazania-demo-terminal': 'Gazania デモMT5の起動確認',
+  'job:gazania-live-terminal': 'Gazania 実口座MT5の起動確認',
+  'job:gazania-watch': 'Gazania 停止検知・再起動',
+  'job:gazania-live-watch': 'Gazania 稼働監視',
+});
+
 const boundedString = (value, limit = 500) => typeof value === 'string' && value.length <= limit ? value : null;
+const cleanDisplaySlice = (value, limit = 80) => {
+  if (typeof value !== 'string') return '';
+  const trimmed = value.replace(/\s+/g, ' ').trim();
+  return trimmed.length <= limit ? trimmed : trimmed.slice(0, limit).trim();
+};
+
+export function normalizeRoutineName(raw) {
+  if (typeof raw !== 'string') return '';
+  let text = raw.replace(/\s+/g, ' ').trim();
+  // Strip redundant "<Staff/Category>｜" or "<Prefix>：" prefixes repeatedly if chained cleanly.
+  text = text.replace(/^(?:Monet|Merlin|Ada|Morgan|Sherlock|Talos|Argus|現職業務|Studio|キャンペーン・助成金|LAA完成 v2|Pokémon GO)\s*[｜:]\s*/i, '');
+  // Strip trailing parenthesized internal slugs/IDs/schedule notes.
+  text = text.replace(/（(?:[A-Za-z0-9._:-]{3,}|毎日[^）]*|全repo[^）]*)）\s*$/u, '');
+  text = text.replace(/\(([A-Za-z0-9._:-]{3,})\)\s*$/u, '');
+  return cleanDisplaySlice(text, 80) || cleanDisplaySlice(raw, 80);
+}
+
+export function routineDisplayName(job) {
+  if (job && Object.hasOwn(DISPLAY_NAMES, job.id)) return cleanDisplaySlice(DISPLAY_NAMES[job.id], 80);
+  return normalizeRoutineName(job?.name) || cleanDisplaySlice(job?.name ?? '', 80);
+}
+
+export function routineMatchNames(job, displayName) {
+  const candidates = [displayName, normalizeRoutineName(job?.name), cleanDisplaySlice(job?.name ?? '', 120)];
+  const out = [];
+  for (const c of candidates) {
+    const clean = cleanDisplaySlice(c, 120);
+    if (clean && !out.includes(clean)) out.push(clean);
+    if (out.length >= 6) break;
+  }
+  return out;
+}
 const modelSetting = (value) => typeof value === 'string' && /^[a-zA-Z0-9][a-zA-Z0-9._-]{0,119}$/.test(value) ? value : null;
 const deliveryMode = (value) => ['chat', 'local', 'none'].includes(value) ? value : null;
 const routineStaff = (value) => typeof value?.id === 'string' && Object.hasOwn(STAFF_NAMES, value.id) && value.name === STAFF_NAMES[value.id]
@@ -108,7 +189,9 @@ export function projectRoutineRows(document) {
   for (const job of document.data) {
     if (typeof job?.id !== 'string' || typeof job?.name !== 'string') { skipped += 1; continue; }
     const reading = job.reading && typeof job.reading === 'object' ? job.reading : {};
-    items.push({ id: job.id, name: job.name, schedule: boundedString(job.schedule),
+    const displayName = routineDisplayName(job);
+    const matchNames = routineMatchNames(job, displayName);
+    items.push({ id: job.id, name: job.name, displayName, matchNames, schedule: boundedString(job.schedule),
       triggerKind: routineKind(job), destination: routineDestination(job), state: routineState(job, reading),
       staff: routineStaff(job.staff), run: plannedRun(job.run), delivery: deliveryMode(job.delivery),
       recentRuns: recentRuns(reading.recentRuns),
@@ -160,7 +243,15 @@ export function routineRoutes({
   };
   // Warm at startup so the app does not pay for the first Console run.
   keepWarm();
-  return [{ method: 'GET', path: '/v1/routines', auth: true, scope: 'sessions:read', handler: async () => {
+  return [{ method: 'GET', path: '/v1/routines', auth: true, scope: 'sessions:read', handler: async ({ req } = {}) => {
+    const staffParam = new URL(req?.url ?? '/v1/routines', 'http://127.0.0.1').searchParams.get('staff');
+    let staffId = null;
+    if (staffParam !== null) {
+      staffId = staffParam === 'monet-uncensored' ? 'monet' : staffParam;
+      if (!Object.hasOwn(STAFF_NAMES, staffId)) {
+        throw badRequest('invalid_staff', 'choose a known staff member');
+      }
+    }
     let entry = null;
     try { entry = await cache.get(); } catch { /* nothing has ever been read */ }
     if (entry === null || entry.fetchedAt === null) {
@@ -168,9 +259,13 @@ export function routineRoutes({
       throw new BridgeError(503, 'routines_unavailable', 'routine observations unavailable', { retryable: true });
     }
     if (refs && entry.value.skipped === 0) refs.observe('routine', entry.value.items.map(routineRefItem));
-    const items = refs
-      ? entry.value.items.map((item) => ({ ...item, ref: refs.refFor('routine', item.id) }))
+    const destinationFilter = staffId ? `${STAFF_NAMES[staffId]}のチャット` : null;
+    const filtered = staffId
+      ? entry.value.items.filter((item) => item.staff?.id === staffId || item.destination === destinationFilter)
       : entry.value.items;
+    const items = refs
+      ? filtered.map((item) => ({ ...item, ref: refs.refFor('routine', item.id) }))
+      : filtered;
     return { status: 200, data: { items, skipped: entry.value.skipped, nextCursor: null, fetchedAt: new Date(entry.fetchedAt).toISOString() } };
   } }];
 }

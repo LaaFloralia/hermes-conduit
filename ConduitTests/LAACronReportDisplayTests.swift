@@ -563,5 +563,86 @@ final class LAACronReportDisplayTests: XCTestCase {
         XCTAssertTrue(LAAEmployeeChatPreview.acceptsWarmCopy(warm, preferredSessionID: "b"), "No copy for b: the last chat shows, as load() falls back")
         XCTAssertFalse(LAAEmployeeChatPreview.acceptsWarmCopy(warm, preferredSessionID: "c"), "c has its own copy")
     }
+
+    // MARK: - Execution-order Routines Presenter & Display Names
+
+    func testRoutineDisplayNameStripsRedundantPrefixesAndInternalSlugs() {
+        XCTAssertEqual(LAARoutineDisplayName.clean("Monet｜朝のブリーフ（メール）", displayName: "朝のブリーフ"), "朝のブリーフ")
+        XCTAssertEqual(LAARoutineDisplayName.clean("現職業務｜業務Slack（T022FD5NWQN）", displayName: nil), "業務Slack")
+        XCTAssertEqual(LAARoutineDisplayName.clean("Sherlock｜相場チェック（毎日09:00）", displayName: "  "), "相場チェック")
+    }
+
+    func testPresenterOrdersTodayChronologicallyAndIncludesUnexecutedAndPaused() throws {
+        var jst = Calendar(identifier: .gregorian)
+        jst.timeZone = TimeZone(identifier: "Asia/Tokyo")!
+        let now = try XCTUnwrap(jst.date(from: DateComponents(year: 2026, month: 11, day: 29, hour: 12, minute: 0)))
+        let iso = ISO8601DateFormatter()
+        let morningDone = LAAStaffRoutineRow(
+            id: "job:morning", name: "Monet｜朝の確認", displayName: "朝の確認",
+            schedule: "毎日 07:00 JST", nextRunAt: iso.string(from: now.addingTimeInterval(19 * 3600)),
+            lastRunAt: iso.string(from: now.addingTimeInterval(-5 * 3600)),
+            state: "scheduled", staff: .init(id: "monet", name: "Monet"), triggerKind: "scheduled", delivery: "chat"
+        )
+        let eveningPending = LAAStaffRoutineRow(
+            id: "job:evening", name: "Monet｜夕方の確認", displayName: "夕方の確認",
+            schedule: "毎日 18:00 JST", nextRunAt: iso.string(from: now.addingTimeInterval(6 * 3600)),
+            lastRunAt: nil,
+            state: "scheduled", staff: .init(id: "monet", name: "Monet"), triggerKind: "scheduled", delivery: "chat"
+        )
+        let intervalWatch = LAAStaffRoutineRow(
+            id: "job:watch", name: "Work監視", displayName: "Work完了の確認",
+            schedule: "2分ごと", state: "scheduled",
+            staff: .init(id: "monet", name: "Monet"), triggerKind: "scheduled", delivery: "local"
+        )
+        let pausedJob = LAAStaffRoutineRow(
+            id: "job:paused", name: "停止予定", displayName: "停止予定",
+            schedule: "停止", state: "paused",
+            staff: .init(id: "monet", name: "Monet"), triggerKind: "scheduled", delivery: "local"
+        )
+        let internalService = LAAStaffRoutineRow(
+            id: "job:svc", name: "Bridgeサービス",
+            schedule: "常駐", state: "running",
+            staff: .init(id: "monet", name: "Monet"), triggerKind: "service", delivery: "none"
+        )
+        let otherStaff = LAAStaffRoutineRow(
+            id: "job:other", name: "Sherlock｜分析",
+            schedule: "毎日 09:00", state: "scheduled",
+            staff: .init(id: "cio", name: "Sherlock"), triggerKind: "scheduled", delivery: "chat"
+        )
+
+        let matchedReport = try XCTUnwrap(LAARoutineReport(Self.cron("r-morning", "朝の確認", body: "すべて正常です。")))
+        let orphanReport = try XCTUnwrap(LAARoutineReport(Self.cron("r-orphan", "引継ぎメモ", body: "前回の結果")))
+
+        let presentation = LAARoutinesPresenter.present(
+            profile: "laa-monet",
+            bridgeRows: [eveningPending, pausedJob, internalService, morningDone, otherStaff, intervalWatch],
+            reports: [orphanReport, matchedReport],
+            readIDs: [],
+            now: now
+        )
+        XCTAssertTrue(presentation.showSectionHeaders)
+        XCTAssertEqual(presentation.sections.map(\.kind), [.today, .monitoring, .paused, .otherReports])
+        let today = presentation.sections[0].items
+        XCTAssertEqual(today.map(\.title), ["朝の確認", "夕方の確認"])
+        XCTAssertEqual(today[0].status, .unread)
+        XCTAssertEqual(today[0].matchedReports.map(\.id), [matchedReport.id])
+        XCTAssertEqual(today[1].status, .pendingToday)
+        XCTAssertTrue(today[1].matchedReports.isEmpty)
+        XCTAssertEqual(presentation.sections[1].items.map(\.title), ["Work完了の確認"])
+        XCTAssertEqual(presentation.sections[2].items.map(\.title), ["停止予定"])
+        XCTAssertEqual(presentation.sections[2].items[0].status, .paused)
+        XCTAssertEqual(presentation.sections[3].items.map(\.title), ["引継ぎメモ"])
+    }
+
+    func testNormalizedNotificationRouteMatchesPrefixedReportTitle() throws {
+        let suite = "LAACronReportDisplayTests.normroute.\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        addTeardownBlock { defaults.removePersistentDomain(forName: suite) }
+        let store = LAARoutineReportStore(defaults: defaults)
+        let reports = [Self.cron("1", "Monet｜朝のブリーフ（07:00）")].compactMap(LAARoutineReport.init)
+        let tapped = Date()
+        store.noteTappedNotification(title: "Cron job \"朝のブリーフ\"", now: tapped)
+        XCTAssertEqual(store.takeRoute(in: reports, now: tapped)?.message.id, "1")
+    }
 }
 #endif

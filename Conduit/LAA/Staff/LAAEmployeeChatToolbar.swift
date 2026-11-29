@@ -1,4 +1,5 @@
 #if LAA_BUILD
+import LAAKit
 import SwiftUI
 
 struct LAAEmployeeChatToolbar: ToolbarContent {
@@ -50,6 +51,7 @@ struct LAAEmployeeChatToolbar: ToolbarContent {
 struct LAAEmployeeConversationHeader: View {
     var screenWidth: CGFloat
     var menu: AnyView? = nil
+    var threadState: LAAChatThreadState? = nil
     @EnvironmentObject private var appState: AppState
     @EnvironmentObject private var calls: LAAEmployeeCallCoordinator
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
@@ -57,6 +59,7 @@ struct LAAEmployeeConversationHeader: View {
     private var name: String {
         LAAStaff(profile: profile)?.name ?? (profile == "default" ? LAACopy.agent : appState.conversationAgentIdentity.name)
     }
+    private var isEmployee: Bool { LAAStaff(profile: profile) != nil }
     private var sameCall: Bool {
         calls.snapshot?.context.profile == profile && calls.snapshot?.context.conversationID == appState.activeSessionId
     }
@@ -91,12 +94,32 @@ struct LAAEmployeeConversationHeader: View {
     /// A Retry starts the clock over.
     private var connectingScope: String { "\(profile)|\(appState.activeSessionId ?? "")|\(retries)" }
 
+    @ViewBuilder
+    private var inlineThreadSwitch: some View {
+        if isEmployee, let threadState {
+            LAAChatThreadSwitch(
+                thread: Binding(get: { threadState.thread }, set: { threadState.thread = $0 }),
+                unread: threadState.unreadCount,
+                compact: true
+            )
+        }
+    }
+
+    private var headerWidth: CGFloat? {
+        guard isEmployee, threadState != nil else {
+            return LAAConversationHeaderLayout.nameWidth(screenWidth: screenWidth)
+        }
+        guard screenWidth > 0 else { return nil }
+        return max(96, screenWidth - 2 * LAASpacing.horizontal)
+    }
+
     private var header: some View {
         LAAEmployeeHeader(profile: profile, name: name, avatarURL: appState.profileAvatarURL(for: profile),
                           status: status, activity: appState.isBusy ? .lively : .resting,
                           isObscured: calls.isShowingCall,
                           voiceSetting: appState.laaEmployeeVoiceBinding(profile: profile), voiceSettingEnabled: appState.isConnected,
-                          compact: dynamicTypeSize.isAccessibilitySize, information: menu)
+                          compact: dynamicTypeSize.isAccessibilitySize, information: menu,
+                          threadSwitch: isEmployee && threadState != nil ? AnyView(inlineThreadSwitch) : nil)
             .laaPhotoGlassScope()
     }
 
@@ -113,7 +136,7 @@ struct LAAEmployeeConversationHeader: View {
                 .accessibilityIdentifier("laa.employee.header.retry")
             }
         }
-            .frame(maxWidth: LAAConversationHeaderLayout.nameWidth(screenWidth: screenWidth))
+            .frame(maxWidth: headerWidth)
             .frame(maxWidth: .infinity)
             // The mascot's top is the navigation controls' top; only what
             // hangs below that row insets the transcript.
@@ -391,6 +414,7 @@ struct LAAEmployeeHeader: View {
     var voiceSettingEnabled = true
     var compact = false
     var information: AnyView? = nil
+    var threadSwitch: AnyView? = nil
     @Environment(\.laaClearGlassControls) private var clearGlass
     @State private var showDetails = false
     /// The mascot sits on the bar's own row, a little taller than the
@@ -399,15 +423,33 @@ struct LAAEmployeeHeader: View {
     private var mascotSize: CGFloat { compact ? LAAConversationHeaderLayout.compactMascotSize : LAAConversationHeaderLayout.mascotSize }
 
     var body: some View {
-        headerLabel
-            .overlay(alignment: .top) {
-                Button { showDetails = true } label: {
-                    Color.clear.frame(maxWidth: .infinity, maxHeight: .infinity)
-                        .contentShape(Rectangle())
-                }.buttonStyle(.plain)
-                    .accessibilityLabel(Text(verbatim: LAACopy.staffIntroHeaderLabel(name)))
-                    .accessibilityIdentifier("laa.employee.header")
+        VStack(spacing: 0) {
+            Button { showDetails = true } label: {
+                StaffAvatarView(profile: profile, name: name, fallbackURL: avatarURL, size: mascotSize,
+                                scrolling: showDetails || isObscured, activity: activity)
+                    .contentShape(Rectangle())
             }
+            .buttonStyle(.plain)
+            .accessibilityHidden(true)
+
+            Group {
+                if let threadSwitch {
+                    ViewThatFits(in: .horizontal) {
+                        HStack(alignment: .center, spacing: LAASpace.s8) {
+                            namePillButton
+                            threadSwitch
+                        }
+                        VStack(spacing: LAASpace.s4) {
+                            namePillButton
+                            threadSwitch
+                        }
+                    }
+                } else {
+                    namePillButton
+                }
+            }
+        }
+        .fixedSize(horizontal: false, vertical: true)
             // The mascot opens the employee's introduction, as it did before
             // the header took the conversation menu (owner, 2026-11-11); the
             // conversation's information is a row inside it.
@@ -418,23 +460,29 @@ struct LAAEmployeeHeader: View {
             }
     }
 
-    private var headerLabel: some View {
-        VStack(spacing: 0) {
-            StaffAvatarView(profile: profile, name: name, fallbackURL: avatarURL, size: mascotSize,
-                            scrolling: showDetails || isObscured, activity: activity)
-            VStack(spacing: 3) {
-                HStack(spacing: 6) {
-                    Text(verbatim: LAAChatPerson.name(name)).laaTextStyle(.body)
-                        .lineLimit(1).minimumScaleFactor(0.8)
-                    if let role = LAAChatPerson.role(profile: profile) { LAATranscriptRoleLabel(role: role) }
-                }
-                if !status.isEmpty {
-                    Text(verbatim: status).laaTextStyle(.note).foregroundStyle(LAAColor.secondaryText).lineLimit(1)
-                }
-            }.modifier(LAAEmployeeHeaderGlass(clear: clearGlass))
-        }.fixedSize(horizontal: false, vertical: true)
-            .accessibilityHidden(true)
-            .allowsHitTesting(false)
+    private var namePillButton: some View {
+        Button { showDetails = true } label: {
+            namePillLabel
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(Text(verbatim: LAACopy.staffIntroHeaderLabel(name)))
+        .accessibilityIdentifier("laa.employee.header")
+    }
+
+    private var namePillLabel: some View {
+        VStack(spacing: 3) {
+            HStack(spacing: 6) {
+                Text(verbatim: LAAChatPerson.name(name)).laaTextStyle(.body)
+                    .lineLimit(1).minimumScaleFactor(0.8)
+                if let role = LAAChatPerson.role(profile: profile) { LAATranscriptRoleLabel(role: role) }
+            }
+            if !status.isEmpty {
+                Text(verbatim: status).laaTextStyle(.note).foregroundStyle(LAAColor.secondaryText).lineLimit(1)
+            }
+        }
+        .fixedSize(horizontal: true, vertical: true)
+        .modifier(LAAEmployeeHeaderGlass(clear: clearGlass))
+        .contentShape(Rectangle())
     }
 
 }

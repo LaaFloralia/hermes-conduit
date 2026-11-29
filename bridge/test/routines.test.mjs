@@ -10,7 +10,7 @@ test('routine endpoint requires read access and projects only public fields', as
   const token = await bridge.token();
   const response = await bridge.request('/v1/routines', { token });
   assert.equal(response.status, 200);
-  assert.deepEqual(response.body.data.items, [{ id: 'job:a', name: 'Daily', schedule: 'daily', nextRunAt: '2026-11-01T03:00:00Z', lastRunAt: null, result: 'ok', triggerKind: 'unknown', destination: null, state: 'unknown', businessStatus: null, notificationStatus: null, staff: null, run: null, delivery: null, recentRuns: null, ...Object.fromEntries(['runId', 'reasonCode', 'observationStatus', 'scheduledAt', 'expectedRunAt', 'startedAt', 'finishedAt', 'notificationAcceptedAt', 'notificationSentAt', 'notificationReceivedAt'].map((key) => [key, null])), ref: 'R1' }]);
+  assert.deepEqual(response.body.data.items, [{ id: 'job:a', name: 'Daily', displayName: 'Daily', matchNames: ['Daily'], schedule: 'daily', nextRunAt: '2026-11-01T03:00:00Z', lastRunAt: null, result: 'ok', triggerKind: 'unknown', destination: null, state: 'unknown', businessStatus: null, notificationStatus: null, staff: null, run: null, delivery: null, recentRuns: null, ...Object.fromEntries(['runId', 'reasonCode', 'observationStatus', 'scheduledAt', 'expectedRunAt', 'startedAt', 'finishedAt', 'notificationAcceptedAt', 'notificationSentAt', 'notificationReceivedAt'].map((key) => [key, null])), ref: 'R1' }]);
 });
 
 test('unavailable routine source returns an error rather than an empty list', async (t) => {
@@ -305,4 +305,45 @@ test('Soap is a readable chat destination without an automatic task assignee', a
   assert.equal(Object.hasOwn(TASK_STAFF, 'soap'), false);
   assert.throws(() => taskAssignee({ assignee: { kind: 'staff', staff: 'soap' }, profile: 'laa-soap' },
     { profiles: [{ id: 'laa-soap' }] }), { code: 'task_assignee_invalid' });
+});
+
+test('routines project clean Japanese displayName, bounded matchNames, and preserve id/name/refs', async (t) => {
+  const { routineDisplayName, routineMatchNames } = await import('../src/routes/routines.mjs');
+  const jobs = [
+    { id: 'job:hermes-personal-mail', name: 'Monet｜朝のブリーフ（メール・予定・判断ボード・社長タスク）', staff: { id: 'monet', name: 'Monet' }, delivery: 'chat', triggerKind: 'scheduled', reading: { enabled: true } },
+    { id: 'job:current-work-slack', name: '現職業務｜業務Slack（T022FD5NWQN）のメンション確認', staff: { id: 'cos', name: 'Merlin' }, delivery: 'chat', triggerKind: 'scheduled', reading: { enabled: true } },
+    { id: 'job:custom-unmapped', name: 'Sherlock｜週次チェック（custom-slug-1）', staff: { id: 'cio', name: 'Sherlock' }, delivery: 'chat', triggerKind: 'scheduled', reading: { enabled: true } },
+  ];
+  assert.equal(routineDisplayName(jobs[0]), '朝のブリーフ（メール・予定・判断）');
+  assert.equal(routineDisplayName(jobs[1]), '業務Slackの通知確認');
+  assert.equal(routineDisplayName(jobs[2]), '週次チェック');
+  assert.ok(routineMatchNames(jobs[2], '週次チェック').includes('Sherlock｜週次チェック（custom-slug-1）'));
+
+  const bridge = await startBridge({ routines: { read: async () => ({ data: jobs }) } });
+  t.after(() => bridge.close());
+  const token = await bridge.token();
+
+  const all = await bridge.request('/v1/routines', { token });
+  assert.equal(all.status, 200);
+  assert.deepEqual(all.body.data.items.map((r) => ({ id: r.id, name: r.name, displayName: r.displayName })), [
+    { id: 'job:hermes-personal-mail', name: jobs[0].name, displayName: '朝のブリーフ（メール・予定・判断）' },
+    { id: 'job:current-work-slack', name: jobs[1].name, displayName: '業務Slackの通知確認' },
+    { id: 'job:custom-unmapped', name: jobs[2].name, displayName: '週次チェック' },
+  ]);
+  const refsById = new Map(all.body.data.items.map((r) => [r.id, r.ref]));
+  assert.equal(new Set(refsById.values()).size, 3);
+
+  const cosOnly = await bridge.request('/v1/routines?staff=cos', { token });
+  assert.equal(cosOnly.status, 200);
+  assert.deepEqual(cosOnly.body.data.items.map((r) => ({ id: r.id, ref: r.ref })), [
+    { id: 'job:current-work-slack', ref: refsById.get('job:current-work-slack') },
+  ]);
+
+  const monetAlias = await bridge.request('/v1/routines?staff=monet-uncensored', { token });
+  assert.equal(monetAlias.status, 200);
+  assert.deepEqual(monetAlias.body.data.items.map((r) => r.id), ['job:hermes-personal-mail']);
+
+  const invalid = await bridge.request('/v1/routines?staff=nonexistent', { token });
+  assert.equal(invalid.status, 400);
+  assert.equal(invalid.body.error.code, 'invalid_staff');
 });
