@@ -1,4 +1,5 @@
 #if LAA_BUILD && targetEnvironment(macCatalyst)
+import SwiftUI
 import XCTest
 import UIKit
 @testable import Conduit
@@ -236,6 +237,107 @@ final class LAAMacCatalystTests: XCTestCase {
     func testSidebarOmitsRedundantBrandHeadingAndUsesCleanTopPadding() {
         XCTAssertFalse(LAAMacSidebar.showsBrandHeading)
         XCTAssertEqual(LAAMacSidebar.listTopPadding, LAASpacing.x3)
+    }
+
+    /// BUS-596: `LAASettingsAction` must stay `Equatable`-equal across parent
+    /// re-renders when backed by the same box while dispatching the latest
+    /// closure, so `EnvironmentValues` updates do not loop on Mac Catalyst.
+    func testSettingsActionEqualityIsStableAcrossClosureUpdates() {
+        var calls: [Int] = []
+        let box = LAASettingsAction.Box { calls.append(1) }
+        let first = LAASettingsAction(box: box)
+        first()
+
+        box.action = { calls.append(2) }
+        let second = LAASettingsAction(box: box)
+        second()
+
+        XCTAssertEqual(first, second)
+        XCTAssertEqual(calls, [1, 2])
+        XCTAssertNotEqual(first, LAASettingsAction {})
+    }
+
+    /// BUS-596: `LAAMacSectionCommands` must only compare unequal when menu
+    /// titles, shortcuts or enabled flags change — never because fresh closures
+    /// were constructed on re-render.
+    func testMacSectionCommandsEqualityTracksMetadataNotClosures() {
+        var calls: [String] = []
+        let handlers = LAAMacSectionCommands.Handlers()
+        let rawFirst = LAAMacSectionCommands(
+            newTitle: "New Chat", canCreate: true, create: { calls.append("c1") },
+            canSearch: true, focusSearch: { calls.append("s1") },
+            canReload: false, reload: { calls.append("r1") }
+        )
+        handlers.create = rawFirst.handlers.create
+        handlers.focusSearch = rawFirst.handlers.focusSearch
+        handlers.reload = rawFirst.handlers.reload
+        let first = LAAMacSectionCommands(copying: rawFirst, handlers: handlers)
+
+        let rawSecond = LAAMacSectionCommands(
+            newTitle: "New Chat", canCreate: true, create: { calls.append("c2") },
+            canSearch: true, focusSearch: { calls.append("s2") },
+            canReload: false, reload: { calls.append("r2") }
+        )
+        handlers.create = rawSecond.handlers.create
+        handlers.focusSearch = rawSecond.handlers.focusSearch
+        handlers.reload = rawSecond.handlers.reload
+        let second = LAAMacSectionCommands(copying: rawSecond, handlers: handlers)
+
+        XCTAssertEqual(first, second)
+        first.create()
+        first.focusSearch()
+        first.reload()
+        XCTAssertEqual(calls, ["c2", "s2", "r2"])
+
+        var renamed = rawSecond
+        renamed.newTitle = "New Note"
+        XCTAssertNotEqual(first, LAAMacSectionCommands(copying: renamed, handlers: handlers))
+
+        var searchDisabled = rawSecond
+        searchDisabled.canSearch = false
+        XCTAssertNotEqual(first, LAAMacSectionCommands(copying: searchDisabled, handlers: handlers))
+    }
+
+    /// BUS-596: `LAAWorkPaneCommands` uses the same `Equatable` + stable
+    /// handler-box contract for `.focusedSceneValue(\.laaWorkPaneCommands, _)`.
+    func testWorkPaneCommandsEqualityTracksMetadataNotClosures() {
+        var events: [String] = []
+        let handlers = LAAWorkPaneCommands.Handlers()
+        let rawFirst = LAAWorkPaneCommands(
+            canSplitRight: true, canSplitDown: true, canClose: true, many: false, zoomed: false,
+            split: { _ in events.append("split1") }, close: { events.append("close1") },
+            next: { events.append("next1") }, previous: { events.append("prev1") },
+            focus: { _ in events.append("focus1") }, toggleZoom: { events.append("zoom1") },
+            equalize: { events.append("eq1") }
+        )
+        handlers.split = rawFirst.handlers.split
+        handlers.close = rawFirst.handlers.close
+        handlers.next = rawFirst.handlers.next
+        handlers.previous = rawFirst.handlers.previous
+        handlers.focus = rawFirst.handlers.focus
+        handlers.toggleZoom = rawFirst.handlers.toggleZoom
+        handlers.equalize = rawFirst.handlers.equalize
+        let first = LAAWorkPaneCommands(copying: rawFirst, handlers: handlers)
+
+        let rawSecond = LAAWorkPaneCommands(
+            canSplitRight: true, canSplitDown: true, canClose: true, many: false, zoomed: false,
+            split: { _ in events.append("split2") }, close: { events.append("close2") },
+            next: { events.append("next2") }, previous: { events.append("prev2") },
+            focus: { _ in events.append("focus2") }, toggleZoom: { events.append("zoom2") },
+            equalize: { events.append("eq2") }
+        )
+        handlers.split = rawSecond.handlers.split
+        handlers.close = rawSecond.handlers.close
+        let second = LAAWorkPaneCommands(copying: rawSecond, handlers: handlers)
+
+        XCTAssertEqual(first, second)
+        first.split(.trailing)
+        first.close()
+        XCTAssertEqual(events, ["split2", "close2"])
+
+        var zoomed = rawSecond
+        zoomed.zoomed = true
+        XCTAssertNotEqual(first, LAAWorkPaneCommands(copying: zoomed, handlers: handlers))
     }
 }
 #endif

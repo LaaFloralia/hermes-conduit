@@ -81,7 +81,7 @@ struct LAAWorkPaneArea: View {
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("work.panes")
         .accessibilityValue(Text(verbatim: "\(layout.panes.count)"))
-        .focusedSceneValue(\.laaWorkPaneCommands, commands)
+        .laaWorkPaneCommands(commands)
     }
 
     // MARK: Dividers
@@ -609,19 +609,92 @@ enum LAAWorkPanePreset {
 // MARK: - Menu commands
 
 /// What the Pane menu can do in the pane area the window shows.
-struct LAAWorkPaneCommands {
+struct LAAWorkPaneCommands: Equatable {
+    final class Handlers {
+        var split: (LAAWorkPaneLayout.Edge) -> Void
+        var close: () -> Void
+        var next: () -> Void
+        var previous: () -> Void
+        var focus: (LAAWorkPaneLayout.Direction) -> Void
+        var toggleZoom: () -> Void
+        var equalize: () -> Void
+        init(split: @escaping (LAAWorkPaneLayout.Edge) -> Void = { _ in },
+             close: @escaping () -> Void = {},
+             next: @escaping () -> Void = {},
+             previous: @escaping () -> Void = {},
+             focus: @escaping (LAAWorkPaneLayout.Direction) -> Void = { _ in },
+             toggleZoom: @escaping () -> Void = {},
+             equalize: @escaping () -> Void = {}) {
+            self.split = split
+            self.close = close
+            self.next = next
+            self.previous = previous
+            self.focus = focus
+            self.toggleZoom = toggleZoom
+            self.equalize = equalize
+        }
+    }
+
     var canSplitRight: Bool
     var canSplitDown: Bool
     var canClose: Bool
     var many: Bool
     var zoomed: Bool
-    var split: (LAAWorkPaneLayout.Edge) -> Void
-    var close: () -> Void
-    var next: () -> Void
-    var previous: () -> Void
-    var focus: (LAAWorkPaneLayout.Direction) -> Void
-    var toggleZoom: () -> Void
-    var equalize: () -> Void
+    let handlers: Handlers
+
+    var split: (LAAWorkPaneLayout.Edge) -> Void { { handlers.split($0) } }
+    var close: () -> Void { { handlers.close() } }
+    var next: () -> Void { { handlers.next() } }
+    var previous: () -> Void { { handlers.previous() } }
+    var focus: (LAAWorkPaneLayout.Direction) -> Void { { handlers.focus($0) } }
+    var toggleZoom: () -> Void { { handlers.toggleZoom() } }
+    var equalize: () -> Void { { handlers.equalize() } }
+
+    init(canSplitRight: Bool,
+         canSplitDown: Bool,
+         canClose: Bool,
+         many: Bool,
+         zoomed: Bool,
+         split: @escaping (LAAWorkPaneLayout.Edge) -> Void,
+         close: @escaping () -> Void,
+         next: @escaping () -> Void,
+         previous: @escaping () -> Void,
+         focus: @escaping (LAAWorkPaneLayout.Direction) -> Void,
+         toggleZoom: @escaping () -> Void,
+         equalize: @escaping () -> Void) {
+        self.canSplitRight = canSplitRight
+        self.canSplitDown = canSplitDown
+        self.canClose = canClose
+        self.many = many
+        self.zoomed = zoomed
+        self.handlers = Handlers(
+            split: split,
+            close: close,
+            next: next,
+            previous: previous,
+            focus: focus,
+            toggleZoom: toggleZoom,
+            equalize: equalize
+        )
+    }
+
+    init(copying other: LAAWorkPaneCommands, handlers: Handlers) {
+        self.canSplitRight = other.canSplitRight
+        self.canSplitDown = other.canSplitDown
+        self.canClose = other.canClose
+        self.many = other.many
+        self.zoomed = other.zoomed
+        self.handlers = handlers
+    }
+
+    static func == (lhs: Self, rhs: Self) -> Bool {
+        lhs.canSplitRight == rhs.canSplitRight
+            && lhs.canSplitDown == rhs.canSplitDown
+            && lhs.canClose == rhs.canClose
+            && lhs.many == rhs.many
+            && lhs.zoomed == rhs.zoomed
+            && lhs.handlers === rhs.handlers
+    }
 }
 
 private struct LAAWorkPaneCommandsKey: FocusedValueKey {
@@ -632,6 +705,31 @@ extension FocusedValues {
     var laaWorkPaneCommands: LAAWorkPaneCommands? {
         get { self[LAAWorkPaneCommandsKey.self] }
         set { self[LAAWorkPaneCommandsKey.self] = newValue }
+    }
+}
+
+private struct LAAWorkPaneCommandsModifier: ViewModifier {
+    let commands: LAAWorkPaneCommands
+    @State private var handlers = LAAWorkPaneCommands.Handlers()
+
+    func body(content: Content) -> some View {
+        handlers.split = commands.handlers.split
+        handlers.close = commands.handlers.close
+        handlers.next = commands.handlers.next
+        handlers.previous = commands.handlers.previous
+        handlers.focus = commands.handlers.focus
+        handlers.toggleZoom = commands.handlers.toggleZoom
+        handlers.equalize = commands.handlers.equalize
+        return content.focusedSceneValue(
+            \.laaWorkPaneCommands,
+            LAAWorkPaneCommands(copying: commands, handlers: handlers)
+        )
+    }
+}
+
+extension View {
+    func laaWorkPaneCommands(_ commands: LAAWorkPaneCommands) -> some View {
+        modifier(LAAWorkPaneCommandsModifier(commands: commands))
     }
 }
 

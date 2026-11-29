@@ -64,7 +64,7 @@ struct LoginView: View {
             #endif
             .toolbar {
                 if let laaSettings, LAASettingsEntry.showsToolbarGear {
-                    ToolbarItem(placement: .topBarTrailing) { LAASettingsButton(action: laaSettings) }
+                    ToolbarItem(placement: .topBarTrailing) { LAASettingsButton(action: { laaSettings() }) }
                 }
             }
             #else

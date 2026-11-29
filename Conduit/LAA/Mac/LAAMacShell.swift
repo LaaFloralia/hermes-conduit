@@ -76,7 +76,7 @@ struct LAAMacShell: View {
             }
             .tint(LAAColor.link)
             .background(LAAColor.background.ignoresSafeArea())
-            .environment(\.laaSettingsAction, onRequestSettings)
+            .laaSettingsAction(onRequestSettings)
             .environment(\.laaDesktop, true)
             .laaOwnerAvatarSync(bridge, active: scenePhase == .active)
             .laaStaffThinkingSync(bridge, active: scenePhase == .active)

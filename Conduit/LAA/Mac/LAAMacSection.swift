@@ -132,17 +132,70 @@ extension LAACopy {
 /// each of ⌘N, ⌘F and ⌘R has one implementation: the one the shown section
 /// provides. A section that publishes nothing — or has nothing to do the
 /// command acts on — leaves the item greyed instead of silently doing nothing.
-struct LAAMacSectionCommands {
+struct LAAMacSectionCommands: Equatable {
+    final class Handlers {
+        var create: () -> Void
+        var focusSearch: () -> Void
+        var reload: () -> Void
+        init(create: @escaping () -> Void = {},
+             focusSearch: @escaping () -> Void = {},
+             reload: @escaping () -> Void = {}) {
+            self.create = create
+            self.focusSearch = focusSearch
+            self.reload = reload
+        }
+    }
+
     /// The File menu's new item names what it creates here.
     var newTitle: String = LAACopy.macNewChat
     var newShortcut: KeyEquivalent = "n"
     var newModifiers: EventModifiers = .command
     var canCreate = true
-    var create: () -> Void = {}
     var canSearch = false
-    var focusSearch: () -> Void = {}
     var canReload = false
-    var reload: () -> Void = {}
+    let handlers: Handlers
+
+    var create: () -> Void { { handlers.create() } }
+    var focusSearch: () -> Void { { handlers.focusSearch() } }
+    var reload: () -> Void { { handlers.reload() } }
+
+    init(newTitle: String = LAACopy.macNewChat,
+         newShortcut: KeyEquivalent = "n",
+         newModifiers: EventModifiers = .command,
+         canCreate: Bool = true,
+         create: @escaping () -> Void = {},
+         canSearch: Bool = false,
+         focusSearch: @escaping () -> Void = {},
+         canReload: Bool = false,
+         reload: @escaping () -> Void = {}) {
+        self.newTitle = newTitle
+        self.newShortcut = newShortcut
+        self.newModifiers = newModifiers
+        self.canCreate = canCreate
+        self.canSearch = canSearch
+        self.canReload = canReload
+        self.handlers = Handlers(create: create, focusSearch: focusSearch, reload: reload)
+    }
+
+    init(copying other: LAAMacSectionCommands, handlers: Handlers) {
+        self.newTitle = other.newTitle
+        self.newShortcut = other.newShortcut
+        self.newModifiers = other.newModifiers
+        self.canCreate = other.canCreate
+        self.canSearch = other.canSearch
+        self.canReload = other.canReload
+        self.handlers = handlers
+    }
+
+    static func == (lhs: Self, rhs: Self) -> Bool {
+        lhs.newTitle == rhs.newTitle
+            && lhs.newShortcut == rhs.newShortcut
+            && lhs.newModifiers == rhs.newModifiers
+            && lhs.canCreate == rhs.canCreate
+            && lhs.canSearch == rhs.canSearch
+            && lhs.canReload == rhs.canReload
+            && lhs.handlers === rhs.handlers
+    }
 }
 
 private struct LAAMacSectionCommandsKey: FocusedValueKey {
@@ -156,6 +209,26 @@ extension FocusedValues {
     }
 }
 
+#if targetEnvironment(macCatalyst)
+/// Publishes `LAAMacSectionCommands` with a stable handler box so SwiftUI's
+/// `focusedSceneValue` only invalidates the Mac menu bar when titles,
+/// shortcuts or enabled flags actually change (BUS-596).
+private struct LAAMacSectionCommandsModifier: ViewModifier {
+    let commands: LAAMacSectionCommands
+    @State private var handlers = LAAMacSectionCommands.Handlers()
+
+    func body(content: Content) -> some View {
+        handlers.create = commands.handlers.create
+        handlers.focusSearch = commands.handlers.focusSearch
+        handlers.reload = commands.handlers.reload
+        return content.focusedSceneValue(
+            \.laaMacSectionCommands,
+            LAAMacSectionCommands(copying: commands, handlers: handlers)
+        )
+    }
+}
+#endif
+
 extension View {
     /// Offers this section's menu commands to the window's menu bar. Scene
     /// scope, not focus scope: the list keeps its own keyboard focus, and the
@@ -166,7 +239,7 @@ extension View {
     func laaMacSectionCommands(_ commands: LAAMacSectionCommands, enabled: Bool = true) -> some View {
         #if targetEnvironment(macCatalyst)
         if enabled {
-            focusedSceneValue(\.laaMacSectionCommands, commands)
+            modifier(LAAMacSectionCommandsModifier(commands: commands))
         } else {
             self
         }
