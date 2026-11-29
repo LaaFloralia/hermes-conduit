@@ -2427,13 +2427,16 @@ Settings > Chat · chat and group responses · Japanese input methods
 - An unchanged binding revision never replaces the text or selection while an
   input method is composing. An intentional replacement or font change waits
   until marked text commits. Input and response sizes are independent.
+- Focus follows the binding outside the SwiftUI update: becoming or resigning
+  first responder runs on the next main-queue turn, coalesced, never inside
+  `updateUIView` (2026-11-29, watchdog kill in build 2611291448).
 
 **Open gaps**
 - Simeji must be checked on a physical iPhone; the simulator cannot install it.
   The marked-text tests exercise the UIKit bridge but cannot reproduce every
   third-party keyboard behavior. Device steps: `docs/laa/COMPOSER-DEVICE-CHECKS.md`.
 
-**Checked:** 2026-11-12, worktree-agent-af8a4f32c5bd7c018 (expand control at every height in the chat and group composers); 2026-11-11, laa/s2-integ (LAA stage 2); 2026-10-29, d7e98a56 (LAA Task 08).
+**Checked:** 2026-11-29, laa/composer-focus-hang (focus sync leaves the view update); 2026-11-12, worktree-agent-af8a4f32c5bd7c018 (expand control at every height in the chat and group composers); 2026-11-11, laa/s2-integ (LAA stage 2); 2026-10-29, d7e98a56 (LAA Task 08).
 
 ## Composer drafts
 

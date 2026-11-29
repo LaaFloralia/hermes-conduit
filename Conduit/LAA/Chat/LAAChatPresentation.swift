@@ -87,15 +87,46 @@ enum LAAChatVisibility {
         return false
     }
 
+    /// `shows` runs over the whole transcript on every Chat render, and the
+    /// text test trims, lowercases and scans each body. Its answer is kept
+    /// per row and reused only for byte-identical content and tags (a row
+    /// whose text changed, or another chat's row with the same id, is tested
+    /// again), so a render no longer rescans every message (build 2611291448
+    /// was killed by the watchdog mid-render).
+    private final class InternalAnswer {
+        let content: String
+        let rawContent: String?
+        let displayKind: String?
+        let audience: String?
+        let isInternal: Bool
+
+        init(_ message: ChatMessage, isInternal: Bool) {
+            content = message.content
+            rawContent = message.rawContent
+            displayKind = message.displayKind
+            audience = message.audience
+            self.isInternal = isInternal
+        }
+
+        func answers(_ message: ChatMessage) -> Bool {
+            content == message.content && rawContent == message.rawContent
+                && displayKind == message.displayKind && audience == message.audience
+        }
+    }
+
+    private static let internalAnswers: NSCache<NSString, InternalAnswer> = {
+        let cache = NSCache<NSString, InternalAnswer>()
+        cache.countLimit = 20_000
+        return cache
+    }()
+
     static func isInternal(_ message: ChatMessage) -> Bool {
-        if isInternalText(message.content, displayKind: message.displayKind, audience: message.audience) {
-            return true
-        }
-        if let raw = message.rawContent,
-           isInternalText(raw, displayKind: message.displayKind, audience: message.audience) {
-            return true
-        }
-        return false
+        let key = message.id as NSString
+        if let known = internalAnswers.object(forKey: key), known.answers(message) { return known.isInternal }
+        let answer = isInternalText(message.content, displayKind: message.displayKind, audience: message.audience)
+            || message.rawContent.map { isInternalText($0, displayKind: message.displayKind, audience: message.audience) } == true
+        internalAnswers.setObject(InternalAnswer(message, isInternal: answer), forKey: key)
+        return answer
     }
 
     static func shows(_ message: ChatMessage) -> Bool {
