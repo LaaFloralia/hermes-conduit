@@ -305,32 +305,25 @@ struct LAAModelCapsule: View {
         // The 1M-context route of the same model: "claude-opus-5-5[1m]".
         if raw.hasSuffix("[1m]") { raw = String(raw.dropLast("[1m]".count)) }
         let lower = raw.lowercased()
-        if let match = lower.firstMatch(of: #/^claude-(opus|sonnet|haiku|fable|mythos)-(\d+)(?:-(\d{1,2}))?(?:-\d{8})?$/#) {
-            return "\(match.1.capitalized) \(match.2)" + (match.3.map { ".\($0)" } ?? "")
+        if let parsed = parseClaudeWireID(lower) {
+            return parsed
         }
-        if let match = lower.firstMatch(of: #/^gpt-([\d.]+)-([a-z]+)$/#) {
-            return "GPT \(match.1) \(match.2.capitalized)"
+        if let parsed = parseGPTWireID(lower) {
+            return parsed
         }
-        // GPT API ids: "gpt-5.5", "gpt-5.4-mini", "gpt-4o"; and the o-series, "o3", "o4-mini".
-        if let match = lower.firstMatch(of: #/^gpt-([\da-z.]+)((?:-[a-z][a-z0-9]*)*)$/#) {
-            let words = match.2.split(separator: "-").map { $0.prefix(1).uppercased() + $0.dropFirst() }
-            return (["GPT", String(match.1)] + words).joined(separator: " ")
-        }
-        if let match = lower.firstMatch(of: #/^(o\d+)((?:-[a-z]+)*)$/#) {
-            let words = match.2.split(separator: "-").map { $0.prefix(1).uppercased() + $0.dropFirst() }
-            return ([String(match.1)] + words).joined(separator: " ")
+        if let parsed = parseOSeriesWireID(lower) {
+            return parsed
         }
         if lower == "gemini-pro-orchestrator-neon" {
             return "Orchestrator（Neon＋Hydrogen）"
         }
         // "gemini-4-neon" → "Gemini 4 Neon"; an effort suffix ("-high") is the effort's, not the name's.
-        if let match = lower.firstMatch(of: #/^gemini-([\d.]+)((?:-[a-z]+)*?)(?:-(?:low|medium|high|xhigh|max))?$/#) {
-            let words = match.2.split(separator: "-").map { $0.prefix(1).uppercased() + $0.dropFirst() }
-            return (["Gemini", String(match.1)] + words).joined(separator: " ")
+        if let parsed = parseGeminiWireID(lower) {
+            return parsed
         }
         // Cognition's models: "swe-2-1-medium" → "SWE-2.1" (the effort suffix is the effort's).
-        if let match = lower.firstMatch(of: #/^swe-(\d+)(?:-(\d+))?(?:-(?:low|medium|high|xhigh|max))?$/#) {
-            return "SWE-\(match.1)" + (match.2.map { ".\($0)" } ?? "")
+        if let parsed = parseSWEWireID(lower) {
+            return parsed
         }
         if lower.hasPrefix("deepseek") {
             // "deepseek-v4.1-flash" → "DeepSeek V4.1 Flash", "deepseek-v4.1-flash-abliterated-fast" → "DeepSeek V4.1 Flash Abliterated".
@@ -344,6 +337,86 @@ struct LAAModelCapsule: View {
         // Already a display name ("Opus 5.5", "GPT-6 Astra").
         if raw.contains(" ") && !raw.contains("/") && !raw.contains("[") { return raw }
         return nil
+    }
+
+    private static let effortSuffixes: Set<Substring> = ["low", "medium", "high", "xhigh", "max"]
+
+    private static func isASCIIDigits(_ s: Substring) -> Bool {
+        !s.isEmpty && s.allSatisfy { $0.isASCII && $0.isNumber }
+    }
+
+    private static func isASCIILowerLetters(_ s: Substring) -> Bool {
+        !s.isEmpty && s.allSatisfy { $0 >= "a" && $0 <= "z" }
+    }
+
+    private static func parseClaudeWireID(_ lower: String) -> String? {
+        guard lower.hasPrefix("claude-") else { return nil }
+        var parts = lower.dropFirst("claude-".count).split(separator: "-", omittingEmptySubsequences: false)
+        guard parts.count >= 2 else { return nil }
+        let family = String(parts.removeFirst())
+        guard ["opus", "sonnet", "haiku", "fable", "mythos"].contains(family) else { return nil }
+        if let last = parts.last, last.count == 8, isASCIIDigits(last) { parts.removeLast() }
+        guard (1...2).contains(parts.count), isASCIIDigits(parts[0]) else { return nil }
+        if parts.count == 2 {
+            guard (1...2).contains(parts[1].count), isASCIIDigits(parts[1]) else { return nil }
+            return "\(family.capitalized) \(parts[0]).\(parts[1])"
+        }
+        return "\(family.capitalized) \(parts[0])"
+    }
+
+    private static func parseGPTWireID(_ lower: String) -> String? {
+        guard lower.hasPrefix("gpt-") else { return nil }
+        let parts = lower.dropFirst("gpt-".count).split(separator: "-", omittingEmptySubsequences: false)
+        guard let first = parts.first, !first.isEmpty else { return nil }
+        if parts.count == 2,
+           first.allSatisfy({ ($0 >= "0" && $0 <= "9") || $0 == "." }),
+           isASCIILowerLetters(parts[1]) {
+            return "GPT \(first) \(parts[1].capitalized)"
+        }
+        guard first.allSatisfy({ ($0 >= "0" && $0 <= "9") || ($0 >= "a" && $0 <= "z") || $0 == "." }) else {
+            return nil
+        }
+        let tail = parts.dropFirst()
+        guard tail.allSatisfy({
+            guard let head = $0.first, head >= "a", head <= "z" else { return false }
+            return $0.allSatisfy { ($0 >= "a" && $0 <= "z") || ($0 >= "0" && $0 <= "9") }
+        }) else { return nil }
+        let words = tail.map { $0.prefix(1).uppercased() + $0.dropFirst() }
+        return (["GPT", String(first)] + words).joined(separator: " ")
+    }
+
+    private static func parseOSeriesWireID(_ lower: String) -> String? {
+        guard lower.hasPrefix("o") else { return nil }
+        let parts = lower.split(separator: "-", omittingEmptySubsequences: false)
+        guard let first = parts.first, first.count >= 2, isASCIIDigits(first.dropFirst()) else { return nil }
+        let tail = parts.dropFirst()
+        guard tail.allSatisfy(isASCIILowerLetters) else { return nil }
+        let words = tail.map { $0.prefix(1).uppercased() + $0.dropFirst() }
+        return ([String(first)] + words).joined(separator: " ")
+    }
+
+    private static func parseGeminiWireID(_ lower: String) -> String? {
+        guard lower.hasPrefix("gemini-") else { return nil }
+        var parts = lower.dropFirst("gemini-".count).split(separator: "-", omittingEmptySubsequences: false)
+        guard let first = parts.first, !first.isEmpty,
+              first.allSatisfy({ ($0 >= "0" && $0 <= "9") || $0 == "." }) else { return nil }
+        parts.removeFirst()
+        if let last = parts.last, effortSuffixes.contains(last) { parts.removeLast() }
+        guard parts.allSatisfy(isASCIILowerLetters) else { return nil }
+        let words = parts.map { $0.prefix(1).uppercased() + $0.dropFirst() }
+        return (["Gemini", String(first)] + words).joined(separator: " ")
+    }
+
+    private static func parseSWEWireID(_ lower: String) -> String? {
+        guard lower.hasPrefix("swe-") else { return nil }
+        var parts = lower.dropFirst("swe-".count).split(separator: "-", omittingEmptySubsequences: false)
+        if let last = parts.last, effortSuffixes.contains(last) { parts.removeLast() }
+        guard (1...2).contains(parts.count), isASCIIDigits(parts[0]) else { return nil }
+        if parts.count == 2 {
+            guard isASCIIDigits(parts[1]) else { return nil }
+            return "SWE-\(parts[0]).\(parts[1])"
+        }
+        return "SWE-\(parts[0])"
     }
 }
 

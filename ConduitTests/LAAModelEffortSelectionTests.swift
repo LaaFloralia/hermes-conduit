@@ -426,5 +426,41 @@ final class LAAModelEffortSelectionTests: XCTestCase {
         XCTAssertEqual(LAAModelCapsule.readableName("claude-opus-5-5[1m]"), "Opus 5.5", "the 1M route reads as its model")
         XCTAssertEqual(LAAModelCapsule.displayName(model: "claude-opus-5-5[1m]", provider: "claude"), "Claude Opus 5.5")
     }
+
+    /// Regression for iOS 0x8BADF00D watchdog crash (2026-11-29 15:27 JST, build 2611291446):
+    /// inline Swift Regex literals in model-display helpers compiled bytecode repeatedly on the
+    /// main thread inside LAAModelEffortPickers.body. Pure string parsing must stay exact and sub-millisecond.
+    func testModelDisplayAndAllowListParsersStayExactAndFastWithoutRegexCompile() {
+        XCTAssertEqual(LAAWorkSessionStyle.displayModel("claude-opus-4-8"), "Opus 4.8")
+        XCTAssertEqual(LAAWorkSessionStyle.displayModel("claude-sonnet-4-5-20250929"), "Sonnet 4.5")
+        XCTAssertEqual(LAAWorkSessionStyle.displayModel("claude-mythos-5-2"), "Mythos 5.2")
+        XCTAssertEqual(LAAWorkSessionStyle.displayModel("gpt-oss-120b-medium"), "GPT-OSS 120B")
+        XCTAssertEqual(LAAModelCapsule.readableName("claude-opus-4-8-20260101"), "Opus 4.8")
+        XCTAssertEqual(LAAModelCapsule.readableName("gpt-6.2-sol"), "GPT 6.2 Sol")
+        XCTAssertEqual(LAAModelCapsule.readableName("gpt-5.4-mini"), "GPT 5.4 Mini")
+        XCTAssertEqual(LAAModelCapsule.readableName("o3"), "o3")
+        XCTAssertEqual(LAAModelCapsule.readableName("o4-mini"), "o4 Mini")
+        XCTAssertEqual(LAAModelCapsule.readableName("gemini-4-neon-xhigh"), "Gemini 4 Neon")
+        XCTAssertEqual(LAAModelCapsule.readableName("swe-2-1-medium"), "SWE-2.1")
+        XCTAssertEqual(LAAModelCapsule.readableName("swe-2-high"), "SWE-2")
+        XCTAssertEqual(LAAModelDisplay.name("swe-2-1-medium"), "SWE-2.1")
+        XCTAssertEqual(LAAChatModelAllowList.key("claude-sonnet-5-5-20261001"), "claude-sonnet-5-5")
+
+        let samples = [
+            "claude-opus-5-5", "claude-sonnet-5-5", "claude-mythos-5-2", "claude-opus-4-8-20260101",
+            "gpt-6.2-sol", "gpt-oss-120b-medium", "o4-mini", "gemini-4-neon-high", "swe-2-1-medium",
+        ]
+        let start = CFAbsoluteTimeGetCurrent()
+        for _ in 0..<2_000 {
+            for sample in samples {
+                _ = LAAWorkSessionStyle.displayModel(sample)
+                _ = LAAModelCapsule.readableName(sample)
+                _ = LAAModelDisplay.name(sample)
+                _ = LAAChatModelAllowList.key(sample)
+            }
+        }
+        let elapsed = CFAbsoluteTimeGetCurrent() - start
+        XCTAssertLessThan(elapsed, 1.0, "model display formatting must stay far below the 5s iOS watchdog limit")
+    }
 }
 #endif

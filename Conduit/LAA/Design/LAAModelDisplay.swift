@@ -21,8 +21,15 @@ enum LAAModelDisplay {
                 .filter { !["low", "medium", "high", "xhigh", "max"].contains($0.lowercased()) }
             return (["Gemini"] + words.map { $0.prefix(1).uppercased() + $0.dropFirst() }).joined(separator: " ")
         }
-        if let match = lower.firstMatch(of: #/^swe-(\d+)(?:-(\d+))?(?:-(?:low|medium|high|xhigh|max))?$/#) {
-            return "SWE-\(match.1)" + (match.2.map { ".\($0)" } ?? "")
+        if lower.hasPrefix("swe-") {
+            var parts = lower.dropFirst("swe-".count).split(separator: "-", omittingEmptySubsequences: false)
+            if let last = parts.last, ["low", "medium", "high", "xhigh", "max"].contains(last) {
+                parts.removeLast()
+            }
+            if (1...2).contains(parts.count),
+               parts.allSatisfy({ !$0.isEmpty && $0.allSatisfy { $0.isASCII && $0.isNumber } }) {
+                return "SWE-\(parts[0])" + (parts.count == 2 ? ".\(parts[1])" : "")
+            }
         }
         if lower.hasPrefix("deepseek-v") {
             return "DeepSeek V" + model.dropFirst("deepseek-v".count).split(separator: "-").map { $0.prefix(1).uppercased() + $0.dropFirst() }.joined(separator: " ")

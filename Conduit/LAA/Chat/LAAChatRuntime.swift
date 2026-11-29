@@ -402,15 +402,20 @@ struct LAAChatModelAllowList: Equatable, Codable {
         if let colon = raw.lastIndex(of: ":") { raw = String(raw[raw.index(after: colon)...]) }
         if let slash = raw.lastIndex(of: "/") { raw = String(raw[raw.index(after: slash)...]) }
         raw = raw.replacingOccurrences(of: ".", with: "-")
-        if let date = raw.firstMatch(of: #/-\d{8}$/#) { raw.removeSubrange(date.range) }
+        if raw.count > 9 {
+            let tail = raw.suffix(9)
+            if tail.first == "-", tail.dropFirst().allSatisfy({ $0.isASCII && $0.isNumber }) {
+                raw.removeLast(9)
+            }
+        }
         return raw
     }
 
     private static func withoutEffort(_ key: String) -> String {
-        guard let suffix = key.firstMatch(of: #/-(?:low|medium|high|xhigh|max)$/#) else { return key }
-        var trimmed = key
-        trimmed.removeSubrange(suffix.range)
-        return trimmed
+        for suffix in ["-low", "-medium", "-high", "-xhigh", "-max"] where key.hasSuffix(suffix) {
+            return String(key.dropLast(suffix.count))
+        }
+        return key
     }
 
     // MARK: The device's copy
