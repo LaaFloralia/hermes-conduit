@@ -489,7 +489,7 @@ struct ChatView: View {
 #endif
         }
 #if LAA_BUILD
-        LAAChatThreadHost(
+        let rootView = LAAChatThreadHost(
             state: activeLAAThreadState,
             profile: appState.conversationIdentityProfile,
             reports: laaRoutineReports,
@@ -507,7 +507,7 @@ struct ChatView: View {
         }
         .onChange(of: laaRoutineStore.route) { _, _ in laaFollowRoutineRoute() }
 #else
-        mainColumn
+        let rootView = mainColumn
         .v2EdgeBar(.bottom) {
             if composerFloats {
                 bottomBar
@@ -515,6 +515,7 @@ struct ChatView: View {
             }
         }
 #endif
+        rootView
         .onPreferenceChange(V2ComposerTypingKey.self) { typing in
             withAnimation(ConduitMotion.ease(reduceMotion: composerReduceMotion)) {
                 composerTyping = typing

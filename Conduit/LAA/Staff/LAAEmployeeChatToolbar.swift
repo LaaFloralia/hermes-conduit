@@ -1,4 +1,5 @@
 #if LAA_BUILD
+import LAAKit
 import SwiftUI
 
 struct LAAEmployeeChatToolbar: ToolbarContent {
@@ -438,7 +439,7 @@ struct LAAEmployeeHeader: View {
                             namePillButton
                             threadSwitch
                         }
-                        VStack(spacing: LAASpace.x1) {
+                        VStack(spacing: LAASpace.s4) {
                             namePillButton
                             threadSwitch
                         }
