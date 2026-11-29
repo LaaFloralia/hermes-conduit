@@ -151,3 +151,135 @@ test('the staff one-shot runs hermes with the profile and the prompt, bounds the
   assert.deepEqual([big.state, big.reason], ['done', 'output_truncated']);
   assert.equal((await runHermesOneshot({ bin: '/nonexistent/hermes', profile: 'laa-cto', prompt: 'P', timeoutMs: 100 })).reason, 'hermes_missing');
 });
+
+test('internal flow: true allows unlisted subscription profile neon-medium via retainedProfile while HTTP flow in body is rejected', async (t) => {
+  const { startBridge } = await import('./helpers.mjs');
+  const { sessionOptionsReader } = await import('../src/sessions/options.mjs');
+  const dir = mkdtempSync(join(tmpdir(), 'flow-internal-profile-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const modelsFile = join(dir, 'models.json');
+  writeFileSync(modelsFile, JSON.stringify({
+    models: {
+      'claude-opus-5-5': { label: 'Claude Opus 5.5', modelId: 'claude-opus-5-5' },
+      'gemini-4-neon': { label: 'Gemini 4 Neon', modelId: 'gemini-4-neon' },
+    },
+    profiles: {
+      'opus-medium': { model: 'claude-opus-5-5', harness: 'claude', effort: 'medium' },
+      'neon-medium': { model: 'gemini-4-neon', harness: 'antigravity', effort: 'medium' },
+      'neon-manual': { model: 'gemini-4-neon', harness: 'antigravity', effort: 'xhigh', manual: true },
+    },
+    picker: {
+      defaultProfile: 'opus-medium',
+      harnesses: [
+        { id: 'claude', name: 'Claude Code', order: 10 },
+        { id: 'antigravity', name: 'Antigravity', order: 20 },
+      ],
+      models: [
+        { harnessId: 'claude', model: 'claude-opus-5-5', profiles: ['opus-medium'], defaultEffort: 'medium', surfaces: ['session'] },
+      ],
+    },
+  }));
+  const choices = sessionOptionsReader({ file: modelsFile });
+  const adapter = delegation();
+  const bridge = await startBridge({ sessions: { adapter, choices } });
+  t.after(() => bridge.close());
+  const token = await bridge.token();
+
+  // External HTTP POST /v1/sessions ignores body.flow and rejects unlisted neon-medium.
+  const ext = await bridge.request('/v1/sessions', {
+    method: 'POST', token, key: 'k-ext-neon',
+    body: { requestId: 'req-ext-neon', profile: 'neon-medium', prompt: 'test', flow: true },
+  });
+  assert.equal(ext.status, 400);
+  assert.equal(ext.body.error.code, 'model_choice_invalid');
+
+  // Internal flow: true path (and createMonetFlow wiring) resolves neon-medium through retainedProfile,
+  // while manual/unknown remain rejected, and flow runner send uses delivery: 'now'.
+  const sessions = createSessionService({
+    sessionStore: createSessionStore({ file: join(dir, 'sessions.json') }),
+    adapter,
+    choices,
+    findWorkspace: async () => null,
+    notify: async () => {},
+  });
+  t.after(() => sessions.close());
+  const created = await sessions.createSession({
+    deviceId: 'requirement-flow',
+    flow: true,
+    body: { requestId: 'req-flow-neon', profile: 'neon-medium', prompt: 'flow prompt', mode: 'bypass' },
+  });
+  assert.equal(created.created, true);
+  assert.equal(created.session.profile, 'neon-medium');
+  await assert.rejects(
+    sessions.createSession({ deviceId: 'requirement-flow', flow: true, body: { requestId: 'req-flow-manual', profile: 'neon-manual', prompt: 'x' } }),
+    { status: 400, code: 'model_choice_invalid' },
+  );
+  await assert.rejects(
+    sessions.createSession({ deviceId: 'requirement-flow', flow: true, body: { requestId: 'req-flow-unknown', profile: 'missing-prof', prompt: 'x' } }),
+    { status: 400, code: 'model_choice_invalid' },
+  );
+  const { createRunners } = await import('../src/flow/runners.mjs');
+  const seenCreates = [];
+  const seenSends = [];
+  const projects = createProjectStore({ file: join(dir, 'projects.json'), now: () => Date.now() });
+  const iso = new Date().toISOString();
+  projects.mutate((all) => { all[P] = { id: P, name: '案件A', nameSource: 'owner', version: 1, createdAt: iso, updatedAt: iso, requirements: [] }; });
+  writeFileSync(join(dir, 'roster.yaml'), 'roles:\n  - id: cto\n    name: Ada\n    company: { seat: member, work: [implementation], lens: "実現性" }\n');
+  const flowSessions = createSessionStore({ file: join(dir, 'flow-sessions.json') });
+  const flowService = createSessionService({
+    sessionStore: flowSessions,
+    adapter,
+    choices,
+    findProject: (id) => projects.get(id),
+    activeProjectIds: () => new Set([P]),
+    moveProject: (input) => assignSessionProject({ projects, sessionStore: flowSessions, ...input }),
+    findWorkspace: async () => null,
+    notify: async () => {},
+  });
+  t.after(() => flowService.close());
+  const flow = createMonetFlow({
+    dir,
+    now: () => Date.now(),
+    projects,
+    sessionStore: flowSessions,
+    sessions: () => ({
+      createSession: async (input) => {
+        seenCreates.push(input);
+        return flowService.createSession(input);
+      },
+      conversation: (id, page) => flowService.conversation(id, page),
+      sendMessage: (input) => { seenSends.push(input); return flowService.sendMessage(input); },
+      stopSession: (id) => flowService.stopSession(id),
+    }),
+    decisionStore: createDecisionStore({ dir, now: () => Date.now() }),
+    decisions: { hasOpen: () => false },
+    options: {
+      oneshot: async () => ({ state: 'done', text: STAFF, reason: null, ms: 4 }),
+      config: {
+        advisorProfiles: [{ profile: 'opus-medium', enabled: true, reason: null }],
+        advisorWhen: { minSize: 'L', risk: [] },
+        implementation: { defaultProfile: 'neon-medium', allowedProfiles: ['neon-medium'] },
+        session: { mode: 'bypass' },
+        staff: { max: 2, min: 1, timeoutMs: 5000, outputLimitBytes: 1024, hermesBin: null, toolsets: null, rosterFile: join(dir, 'roster.yaml') },
+        maxRunningPackages: 1, maxRework: 1, tickMs: 5000, retryMs: 0,
+        inbox: { leaseMs: 60000, maxAttempts: 3, verifyOrigins: [], offerOpenDecisions: false },
+        verifier: {},
+      },
+    },
+  });
+  await flow.pipeline.start({ projectId: P, requestId: 'req-wire-1', title: 'Neonフロー', details: '詳細', size: 'S', repo: '/Users/laa/dev/hermes-conduit', dryStaff: true });
+  for (let i = 0; i < 3; i += 1) {
+    await flow.pipeline.idle();
+    await flow.pipeline.tick();
+    await flow.pipeline.idle();
+  }
+  assert.equal(seenCreates.length, 1);
+  assert.equal(seenCreates[0].flow, true);
+  assert.equal(seenCreates[0].body.profile, 'neon-medium');
+  const runner = createRunners({
+    config: () => ({ session: { mode: 'bypass' } }),
+    sessions: { sendMessage: async (input) => { seenSends.push(input); return { queued: false }; } },
+  });
+  await runner.send({ sessionId: 'ses_1111111111111111', messageId: 'm-wire', text: 'rework' });
+  assert.equal(seenSends[0].body.delivery, 'now');
+});
