@@ -114,7 +114,8 @@ struct LAAMacShell: View {
                 }
                 guard let target else { return }
                 storedSection = target.rawValue
-                if host == "chat",
+                if target == .chats,
+                   workLinkRequest.url?.host == "chat",
                    workLinkRequest.claim("mac.shell.chat") != nil,
                    let profile = workLinkRequest.chatProfileTarget {
                     let dashboardID = appState.activeDashboardID
