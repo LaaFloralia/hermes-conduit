@@ -28,7 +28,76 @@ struct LAARoleBadge: View {
 }
 
 enum LAAChatVisibility {
+    /// Internal `display_kind` tags excluded from owner-facing Chat surfaces.
+    static let internalDisplayKinds: Set<String> = [
+        "internal",
+        "internal_notification",
+        "session_return",
+        "monet_inbox",
+        "session_dispatch",
+        "supervisor_job",
+    ]
+
+    /// Deterministic internal text filter shared by Chat transcripts, in-chat
+    /// search, Chats list previews, cached opening previews, and full-text search.
+    /// Untagged legacy owner/staff messages return `false` (remain visible).
+    static func isInternalText(_ text: String, displayKind: String? = nil, audience: String? = nil) -> Bool {
+        if let audience = audience?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased(),
+           audience == "internal" {
+            return true
+        }
+        if let kind = displayKind?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased(),
+           internalDisplayKinds.contains(kind) {
+            return true
+        }
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return false }
+        let lower = trimmed.lowercased()
+        if lower.contains("[laa-internal]")
+            || lower.contains("[monet-inbox]")
+            || lower.contains("[session-return]")
+            || lower.contains("[session-dispatch]") {
+            return true
+        }
+        if trimmed.contains("Origin / owner: laa-bridge")
+            || trimmed.contains("Client request ID: laa-bridge-") {
+            return true
+        }
+        if trimmed.contains("You are Monet running an autonomous supervisor job turn")
+            || trimmed.contains("## Event Packet") {
+            return true
+        }
+        if trimmed.contains("\"schema\":\"laa.design.v1\"")
+            || trimmed.contains("\"schema\": \"laa.design.v1\"")
+            || trimmed.contains("\"kind\":\"session.returned\"")
+            || trimmed.contains("\"kind\": \"session.returned\"") {
+            return true
+        }
+        if trimmed.contains("RESULT:") && (
+            trimmed.contains("REQUEST:")
+                || trimmed.contains("CHANGED:")
+                || trimmed.contains("VERIFIED:")
+                || trimmed.contains("RESIDUAL:")
+                || trimmed.contains("NEEDS_OWNER:")
+        ) {
+            return true
+        }
+        return false
+    }
+
+    static func isInternal(_ message: ChatMessage) -> Bool {
+        if isInternalText(message.content, displayKind: message.displayKind, audience: message.audience) {
+            return true
+        }
+        if let raw = message.rawContent,
+           isInternalText(raw, displayKind: message.displayKind, audience: message.audience) {
+            return true
+        }
+        return false
+    }
+
     static func shows(_ message: ChatMessage) -> Bool {
+        if isInternal(message) { return false }
         switch message.role {
         case .reasoning: return false
         case .tool:
@@ -227,7 +296,12 @@ struct LAAConversationSearchView: View {
     var body: some View {
         List {
             if appState.activeRoomSurface != nil {
-                ForEach(appState.activeRoomReplay.events.filter { GroupRoomTurns.isVisible($0) && !query.isEmpty && ($0.messageText ?? "").localizedCaseInsensitiveContains(query) }) { event in
+                ForEach(appState.activeRoomReplay.events.filter {
+                    GroupRoomTurns.isVisible($0)
+                        && !LAAChatVisibility.isInternalText($0.messageText ?? "", displayKind: nil, audience: nil)
+                        && !query.isEmpty
+                        && ($0.messageText ?? "").localizedCaseInsensitiveContains(query)
+                }) { event in
                     Text(verbatim: event.messageText ?? "").textSelection(.enabled)
                 }
             } else {
