@@ -17,7 +17,7 @@ export function createMonetFlow({ dir, now, options = {}, projects, sessionStore
   const inbox = options.inbox ?? createMonetInbox({ dir, now, leaseMs: config().inbox.leaseMs, maxAttempts: config().inbox.maxAttempts });
   const flows = options.store ?? createFlowStore({ dir, now });
   const requirements = createFlowRequirements({ projects, now });
-  const runners = options.runners ?? createRunners({ config, sessions: { createSession: (input) => sessions().createSession(input),
+  const runners = options.runners ?? createRunners({ config, sessions: { createSession: (input) => sessions().createSession({ ...input, flow: true }),
     conversation: (id, page) => sessions().conversation(id, page), sendMessage: (input) => sessions().sendMessage(input), stopSession: (id) => sessions().stopSession(id) },
   attach: (input) => assignSessionProject({ projects, sessionStore, ...input }), ...(options.oneshot ? { oneshot: options.oneshot } : {}) });
   const pipeline = createFlowPipeline({ flows, inbox, requirements, projects, sessionStore, decisionStore, decisions, findingStore, runners, config, reporter, now, log });

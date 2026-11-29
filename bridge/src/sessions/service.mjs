@@ -155,7 +155,7 @@ export function createSessionService({
 
   // `owner`: the request came from a paired device (a route), not from automation such as task
   // dispatch; only then does the first instruction carry the owner's mark (work-origin.mjs).
-  async function createSession({ deviceId, body = {}, resumedFrom = null, owner = false, ownerName = owner }) {
+  async function createSession({ deviceId, body = {}, resumedFrom = null, owner = false, ownerName = owner, flow = false }) {
     const requestId = parseRequestId(body.requestId);
     const prompt = asText(body.prompt, 'prompt', { verbatim: true });
     const workspaceId = body.workspaceId === undefined || body.workspaceId === null || body.workspaceId === HOME_WORKSPACE_ID
@@ -225,7 +225,7 @@ export function createSessionService({
       if (!offered) throw conflict('project_default_unavailable', 'the project model is no longer offered; choose another model');
     } else {
       offered = options.profiles.find(matchesProfile) ?? options.switchProfiles?.find(matchesProfile);
-      if (!offered && resumedFrom && requireSession(resumedFrom).profile === profile) {
+      if (!offered && ((resumedFrom && requireSession(resumedFrom).profile === profile) || flow)) {
         offered = choices.retainedProfile?.(profile, { sameProfileResume: true });
       }
     }
@@ -860,13 +860,13 @@ export function createSessionService({
     while (ownerMessages.size > OWNER_MESSAGES_MAX) ownerMessages.delete(ownerMessages.keys().next().value);
   }
 
-  async function deliver(record, entry) {
+  async function deliver(record, entry, { force = true } = {}) {
     const owned = ownerMessages.get(entry.id) === sha(entry.text);
     const origin = owned ? signWorkOrigin({ agentId: record.delegate.sessionId, messageId: entry.id, text: entry.text }) : null;
     if (daemon) {
-      await daemon.send(record.delegate.sessionId, { text: entry.text, messageId: entry.id, images: stagedImages(record.id, entry.id), origin });
+      await daemon.send(record.delegate.sessionId, { text: entry.text, messageId: entry.id, images: stagedImages(record.id, entry.id), origin, force });
     } else {
-      await adapter.send({ requestId: record.delegate.requestId, messageId: entry.id, text: entry.text, ...(origin ? { ownerSignature: origin } : {}) });
+      await adapter.send({ requestId: record.delegate.requestId, messageId: entry.id, text: entry.text, ...(origin ? { ownerSignature: origin } : {}), force, interrupt: force });
     }
     ownerMessages.delete(entry.id);
   }
@@ -884,7 +884,7 @@ export function createSessionService({
 
   /// Offer the oldest unsent message to its session. Returns without sending
   /// while the turn is still working, and the next tick tries again.
-  async function flushQueue(id) {
+  async function flushQueue(id, { force = false } = {}) {
     if (flushing.has(id)) return;
     const known = sessionStore.get(id);
     if (!known || nextQueued(known) === null) {
@@ -914,7 +914,7 @@ export function createSessionService({
         // The row may have been withdrawn while the status was read.
         if (nextQueued(current)?.id !== entry.id) continue;
         try {
-          await deliver(current, entry);
+          await deliver(current, entry, { force });
         } catch (err) {
           const code = err instanceof BridgeError ? err.code : 'send_failed';
           // The engine is down or draining: nothing was refused, so the row
@@ -968,25 +968,42 @@ export function createSessionService({
 
   /// Send now into a running turn. The message is written to the queue first,
   /// so a failed or unconfirmed interruption leaves it held, never lost; the
-  /// turn is then interrupted (the same confirmed cancel as the Stop button,
-  /// which leaves the session resumable) and the queue drains at once. The
-  /// stable message id keeps a retry from delivering it twice.
+  /// turn is then interrupted (or delivered with immediate interrupt on adapters
+  /// that handle interruption in `send`) and marked sent at once. The stable
+  /// message id keeps a retry from delivering it twice.
   async function sendNow(id, { messageId, text }) {
     let session = enqueue(id, { messageId, text, reason: 'interrupt' });
-    const record = requireSession(id);
-    if (record.source !== 'paseo' || !daemon) return { session, queued: true };
+    if (daemon || typeof adapter?.interrupt === 'function') {
+      try {
+        await interruptSession(id, { protectDecision: true });
+      } catch (err) {
+        if (err instanceof BridgeError && err.code === 'pending_decision_requires_reply') {
+          await observe(id, { force: true }).catch(() => null);
+        }
+        session = requireSession(id);
+        return { session, queued: queuedEntries(session).some((row) => row.id === messageId) };
+      }
+      await flushQueue(id, { force: true }).catch(() => {});
+      session = requireSession(id);
+      return { session, queued: queuedEntries(session).some((row) => row.id === messageId) };
+    }
+    const current = requireFollowUpTarget(id);
     try {
-      await interruptSession(id, { protectDecision: true });
+      await deliver(current, { id: messageId, text }, { force: true });
     } catch (err) {
-      if (err instanceof BridgeError && err.code === 'pending_decision_requires_reply') {
+      const code = err instanceof BridgeError ? err.code : 'send_failed';
+      if (code === 'pending_decision_requires_reply') {
         await observe(id, { force: true }).catch(() => null);
+      } else if (code === 'session_stopped' || code === 'agent_archived' || code === 'not_found') {
+        throw err;
+      } else if (!['session_busy', 'paseo_unavailable', 'delegation_unavailable', 'delegation_busy', 'delegation_timeout'].includes(code)) {
+        markAttempt(id, messageId, err instanceof BridgeError ? err.message : String(err?.message ?? err));
       }
       session = requireSession(id);
       return { session, queued: queuedEntries(session).some((row) => row.id === messageId) };
     }
-    await flushQueue(id).catch(() => {});
-    session = requireSession(id);
-    return { session, queued: queuedEntries(session).some((row) => row.id === messageId) };
+    session = markSent(id, messageId, text);
+    return { session, queued: false };
   }
 
   async function sendMessage({ id, body = {}, key, owner = false }) {
@@ -997,9 +1014,9 @@ export function createSessionService({
       ? `msg_${sha(`${id}|${key ?? ''}`).slice(0, 24)}`
       : asText(body.messageId, 'messageId', { max: 200 });
 
-    // "now" (the app's default since 2026-11-15) interrupts a running turn and
-    // delivers at once; anything else waits for the turn to end.
-    const delivery = body.delivery === undefined || body.delivery === null ? 'queue' : asText(body.delivery, 'delivery', { max: 10 });
+    // Force-send default: omitted, "now", and legacy "queue" all interrupt and
+    // deliver immediately when no human decision gate is pending.
+    const delivery = body.delivery === undefined || body.delivery === null ? 'now' : asText(body.delivery, 'delivery', { max: 10 });
     if (delivery !== 'now' && delivery !== 'queue') throw badRequest('payload_invalid', 'delivery is now or queue');
     const attachments = parseImages(body.images);
     // A retried request carries the same message id: it is already held or
@@ -1010,8 +1027,8 @@ export function createSessionService({
     if (!held && attachments?.length) images.stage(id, messageId, attachments);
     if (owner) rememberOwnerMessage(messageId, text);
     if (held?.status === 'failed') {
-      // The owner sends an undeliverable message again: queue it afresh.
-      // The engine accepts a message id once, so this cannot become two turns.
+      // The owner sends an undeliverable message again: clear failure state and
+      // immediately interrupt/deliver unless a genuine decision or engine outage holds it.
       const updated = sessionStore.update(id, (current) => {
         const entry = outboxEntries(current).find((row) => row?.id === messageId);
         if (!entry || entry.status !== 'failed') return [];
@@ -1023,7 +1040,32 @@ export function createSessionService({
         return [{ type: 'session.message.queued', payload: { messageId, chars: count(entry.text ?? ''), reason: 'retry' } }];
       });
       queuedSessions.add(id);
-      return { session: updated?.record ?? requireSession(id), queued: true };
+      const before = await observe(id, { force: true }).catch((err) => ({ available: false, code: err instanceof BridgeError ? err.code : 'delegation_failed' }));
+      if (before.code === 'not_found') throw notFound('session not found');
+      const current = requireFollowUpTarget(id, before.status);
+      const state = readiness(before.status);
+      if (state === 'decision' || (daemon && before.available === false && ENGINE_DOWN.has(before.code))) {
+        return { session: updated?.record ?? requireSession(id), queued: true };
+      }
+      if (state === 'working') {
+        return sendNow(id, { messageId, text });
+      }
+      try {
+        await deliver(current, { id: messageId, text }, { force: true });
+      } catch (err) {
+        if (err instanceof BridgeError && err.code === 'pending_decision_requires_reply') {
+          await observe(id, { force: true }).catch(() => null);
+          return { session: requireSession(id), queued: true };
+        }
+        if (err instanceof BridgeError && err.code === 'session_busy') {
+          return sendNow(id, { messageId, text });
+        }
+        if (daemon && err instanceof BridgeError && err.code === 'paseo_unavailable') {
+          return { session: requireSession(id), queued: true };
+        }
+        throw err;
+      }
+      return { session: markSent(id, messageId, text), queued: false };
     }
     if (held) return { session: record, queued: held.status === 'queued' };
 
@@ -1038,7 +1080,6 @@ export function createSessionService({
       throw conflict('pending_decision_requires_reply', 'answer the pending decision first');
     }
     if (state === 'working') {
-      if (delivery === 'queue') return { session: enqueue(id, { messageId, text }), queued: true };
       return sendNow(id, { messageId, text });
     }
     // The Work engine is down or draining (a restart): hold the message on the
@@ -1049,7 +1090,7 @@ export function createSessionService({
     }
 
     try {
-      await deliver(current, { id: messageId, text });
+      await deliver(current, { id: messageId, text }, { force: true });
     } catch (err) {
       // A decision appeared after the preflight. Hold the text, never answer it.
       if (err instanceof BridgeError && err.code === 'pending_decision_requires_reply') {
@@ -1060,10 +1101,9 @@ export function createSessionService({
         }
         throw err;
       }
-      // The turn started between the read and the send. Hold the message
-      // instead of reporting a failure the owner would have to retype.
+      // The turn started between the read and the send: interrupt and deliver immediately.
       if (err instanceof BridgeError && err.code === 'session_busy') {
-        return { session: enqueue(id, { messageId, text, reason: 'session_busy' }), queued: true };
+        return sendNow(id, { messageId, text });
       }
       if (daemon && err instanceof BridgeError && err.code === 'paseo_unavailable') {
         return { session: enqueue(id, { messageId, text, reason: 'engine_unreachable' }), queued: true };
@@ -1219,12 +1259,16 @@ export function createSessionService({
   async function interruptSession(id, { protectDecision = false } = {}) {
     switcher.assertUnlocked(id);
     const record = protectDecision ? requireFollowUpTarget(id) : requireSession(id);
-    if (!daemon) throw new BridgeError(503, 'paseo_unavailable', 'Paseo interruption is unavailable');
-    const result = await daemon.stop(record.delegate.sessionId, { protectDecision });
+    if (!daemon && typeof adapter?.interrupt !== 'function') {
+      throw new BridgeError(503, 'paseo_unavailable', 'Paseo interruption is unavailable');
+    }
+    const result = daemon
+      ? await daemon.stop(record.delegate.sessionId, { protectDecision })
+      : await adapter.interrupt({ requestId: record.delegate.requestId, protectDecision });
     const updated = sessionStore.update(id, (current) => {
-      current.daemonStatus = result.daemonStatus;
+      current.daemonStatus = result?.daemonStatus ?? current.daemonStatus;
       current.phase = 'awaiting_review';
-      return [{ type: 'session.interrupted', payload: { daemonStatus: result.daemonStatus } }];
+      return [{ type: 'session.interrupted', payload: { daemonStatus: current.daemonStatus } }];
     });
     observations.delete(id);
     return { session: updated.record };

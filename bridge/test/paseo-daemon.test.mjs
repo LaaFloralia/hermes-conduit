@@ -46,17 +46,21 @@ function fixture(options = {}) {
   return { rows, calls, client, daemon: daemonAdapter({ connect: async () => client, now: () => 1000 }) };
 }
 
-test('directory follows every daemon page; an idle send carries steer, a stable ID and images, and a working agent is never handed one', async () => {
+test('directory follows every daemon page; busy send cancels and delivers with interrupt: true; explicit force: false refuses busy', async () => {
   const f = fixture();
   assert.equal((await f.daemon.list()).length, 2);
-  // The Bridge never hands a prompt to an agent with a turn running: the
-  // provider replaced or refused that turn and the owner's message went with it
-  // (2026-11-09). The message waits in the session's queue instead.
-  await assert.rejects(f.daemon.send('parent', { text: '追加', messageId: 'm-1' }), { code: 'session_busy' });
-  assert.equal(f.calls.filter((c) => c[0] === 'send').length, 0);
+  // Force-send (default) interrupts the running turn and delivers immediately with zero session_busy.
+  assert.deepEqual(await f.daemon.send('parent', { text: '追加', messageId: 'm-0' }), { queued: false });
+  assert.equal(f.calls.filter((c) => c[0] === 'cancel').length, 1);
+  const forced = f.calls.find((c) => c[0] === 'send');
+  assert.equal(forced[3].interrupt, true);
+  assert.equal(forced[3].messageId, 'm-0');
+  // Explicit force: false preserves non-interrupting busy refusal.
+  f.rows[0].status = 'running';
+  await assert.rejects(f.daemon.send('parent', { text: '追加', messageId: 'm-noforce', force: false }), { code: 'session_busy' });
   f.rows[0].status = 'idle';
   await f.daemon.send('parent', { text: '追加', messageId: 'm-1', images: [{ data: 'YWJj', mimeType: 'image/png' }] });
-  const send = f.calls.find((c) => c[0] === 'send');
+  const send = f.calls.filter((c) => c[0] === 'send')[1];
   assert.equal(send[3].activeTurnBehavior, 'steer');
   assert.equal(send[3].messageId, 'm-1');
   assert.equal(send[3].images.length, 1);
@@ -64,16 +68,22 @@ test('directory follows every daemon page; an idle send carries steer, a stable 
   await assert.rejects(f.daemon.send('parent', { text: 'extra' }), { code: 'pending_decision_requires_reply' });
 });
 
-test('a queued send goes to a working Work engine session only; a Paseo session still refuses it (2026-11-26)', async () => {
+test('force-send delivers immediately on both Paseo and Work engine sessions; force: false keeps engine queue option', async () => {
   const f = fixture();
   f.rows[0].status = 'running';
-  // A working Paseo session: queue is not honoured, the caller keeps holding.
-  await assert.rejects(f.daemon.send('parent', { text: '回答', messageId: 'm-q', queue: true }), { code: 'session_busy' });
+  // Paseo session with default force-send cancels & delivers immediately.
+  assert.deepEqual(await f.daemon.send('parent', { text: '回答', messageId: 'm-paseo', queue: true }), { queued: false });
+  assert.equal(f.calls.filter((c) => c[0] === 'cancel').length, 1);
+  // Explicit force: false refuses Paseo busy and passes queue: true to laa-work.
+  f.rows[0].status = 'running';
+  await assert.rejects(f.daemon.send('parent', { text: '回答', messageId: 'm-q', queue: true, force: false }), { code: 'session_busy' });
   f.rows[0].engine = 'laa-work';
-  await assert.rejects(f.daemon.send('parent', { text: '回答', messageId: 'm-q' }), { code: 'session_busy' });
-  assert.equal(f.calls.filter((c) => c[0] === 'send').length, 0);
-  assert.deepEqual(await f.daemon.send('parent', { text: '回答', messageId: 'm-q', queue: true }), { queued: true });
-  assert.equal(f.calls.filter((c) => c[0] === 'send')[0][3].messageId, 'm-q');
+  await assert.rejects(f.daemon.send('parent', { text: '回答', messageId: 'm-q', force: false }), { code: 'session_busy' });
+  assert.deepEqual(await f.daemon.send('parent', { text: '回答', messageId: 'm-q', queue: true, force: false }), { queued: true });
+  assert.equal(f.calls.filter((c) => c[0] === 'send')[1][3].messageId, 'm-q');
+  // Default force-send on Work engine interrupts & delivers with interrupt: true.
+  assert.deepEqual(await f.daemon.send('parent', { text: '即時', messageId: 'm-now' }), { queued: false });
+  assert.equal(f.calls.at(-1)[3].interrupt, true);
   assert.equal((await f.daemon.status('parent')).engine, 'laa-work');
   f.rows[0].pendingPermissions = [{ id: 'p1' }];
   await assert.rejects(f.daemon.send('parent', { text: '回答', messageId: 'm-r', queue: true }), { code: 'pending_decision_requires_reply' });
@@ -991,32 +1001,31 @@ test('a proper agent name wins over the old workspace prompt in both list and de
   assert.equal(detail.session.name,'Journal｜手法の図解');
 });
 
-test('a "now" send interrupts the running turn and delivers once; "queue" and a missing field still wait', async (t) => {
+test('omitted, "now", and legacy "queue" sends all interrupt the running turn and deliver immediately once', async (t) => {
   const dir = mkdtempSync(join(tmpdir(), 'paseo-send-now-')); t.after(() => rmSync(dir, { recursive: true, force: true }));
   const f = fixture(), service = createSessionService({ sessionStore: createSessionStore({ file: join(dir, 'sessions.json') }), daemon: f.daemon, adapter: {}, findWorkspace: async () => null, notify: async () => {}, outboxPollMs: 0 });
   t.after(() => service.close());
   await service.syncDaemon(); const id = daemonSessionID('parent');
   const sends = () => f.calls.filter((c) => c[0] === 'send');
 
-  // Explicit queue, and an older client that sends no field: held, the turn untouched.
-  assert.equal((await service.sendMessage({ id, key: 'q1', body: { message: '後で', delivery: 'queue' } })).queued, true);
-  assert.equal((await service.sendMessage({ id, key: 'q2', body: { message: '後で2' } })).queued, true);
-  assert.equal(f.calls.filter((c) => c[0] === 'cancel').length, 0);
-  assert.equal(sends().length, 0);
-
-  // "now": the running turn is cancelled and the queue drains at once, oldest
-  // first, so nothing the owner wrote earlier is skipped or lost.
+  // Legacy 'queue' and omitted delivery both interrupt and deliver immediately (no 送信待ち).
+  const legacyQueue = await service.sendMessage({ id, key: 'q1', body: { message: '後で', delivery: 'queue' } });
+  assert.equal(legacyQueue.queued, false);
+  f.rows[0].status = 'running';
+  const omitted = await service.sendMessage({ id, key: 'q2', body: { message: '省略' } });
+  assert.equal(omitted.queued, false);
+  f.rows[0].status = 'running';
   const now = await service.sendMessage({ id, key: 'n1', body: { message: '今すぐ', delivery: 'now' } });
-  assert.equal(f.calls.filter((c) => c[0] === 'cancel').length, 1);
   assert.equal(now.queued, false);
-  assert.deepEqual(sends().map((c) => c[2]), ['後で', '後で2', '今すぐ']);
+  assert.equal(f.calls.filter((c) => c[0] === 'cancel').length, 3);
+  assert.deepEqual(sends().map((c) => c[2]), ['後で', '省略', '今すぐ']);
 
   // A retry of the same request (unknown outcome on the phone) is not a second delivery.
   f.rows[0].status = 'running';
   const retried = await service.sendMessage({ id, key: 'n1', body: { message: '今すぐ', delivery: 'now' } });
   assert.equal(retried.queued, false);
   assert.equal(sends().filter((c) => c[2] === '今すぐ').length, 1);
-  assert.equal(f.calls.filter((c) => c[0] === 'cancel').length, 1);
+  assert.equal(f.calls.filter((c) => c[0] === 'cancel').length, 3);
   await assert.rejects(service.sendMessage({ id, key: 'bad', body: { message: 'x', delivery: 'later' } }), { code: 'payload_invalid' });
 });
 
@@ -1080,8 +1089,8 @@ test('a follow-up sent while the Work engine is down is held on the Mac, verbati
   assert.equal(sends().length, 1);
 });
 
-test('a send the engine drops mid-call is held; a failed row sent again is queued afresh; held rows can be withdrawn', async (t) => {
-  const { f, service, sessionStore, sends } = outageFixture(t, 'paseo-outage2-');
+test('a send the engine drops mid-call is held; a failed row sent again delivers immediately; held rows can be withdrawn', async (t) => {
+  const { f, service, sessionStore, down, up, sends } = outageFixture(t, 'paseo-outage2-');
   await service.syncDaemon(); const id = daemonSessionID('child');
   const sendMessage = f.client.sendMessage;
   f.client.sendMessage = async () => { throw new Error('socket hang up'); };
@@ -1092,39 +1101,89 @@ test('a send the engine drops mid-call is held; a failed row sent again is queue
   assert.equal(service.view(sessionStore.get(id)).queue.items[0].attempts, 0, 'a transport failure is not a refusal');
   f.client.sendMessage = sendMessage;
 
-  // A row that ran out of attempts shows as failed, with its text, and comes back on a re-send.
+  // A row that ran out of attempts shows as failed, with its text, and delivers immediately on a re-send.
   sessionStore.update(id, (record) => { Object.assign(record.outbox[0], { status: 'failed', attempts: 30, error: 'refused' }); return []; });
   let queue = service.view(sessionStore.get(id)).queue;
   assert.deepEqual([queue.count, queue.failed, queue.items[0].status, queue.items[0].text], [0, 1, 'failed', 'a\nb']);
   const again = await service.sendMessage({ id, key: 'k3', body: { message: 'a\nb', messageId: 'msg_drop' } });
-  assert.equal(again.queued, true);
-  queue = service.view(again.session).queue;
-  assert.deepEqual([queue.count, queue.failed, queue.items[0].attempts, queue.items[0].reason], [1, 0, 0, 'retry']);
+  assert.equal(again.queued, false);
+  assert.equal(sends().filter((c) => c[3].messageId === 'msg_drop').length, 1);
 
-  // Withdraw: the text comes back and the row is gone; unknown and sent ids are refused.
-  const taken = service.withdrawQueued(id, 'msg_drop');
-  assert.equal(taken.text, 'a\nb');
+  // Withdraw: an outage-held row comes back and is gone; unknown and sent ids are refused.
+  down();
+  const held2 = await service.sendMessage({ id, key: 'k-w', body: { message: 'c\nd', messageId: 'msg_withdraw' } });
+  assert.equal(held2.queued, true);
+  const taken = service.withdrawQueued(id, 'msg_withdraw');
+  assert.equal(taken.text, 'c\nd');
   assert.equal(service.view(taken.session).queue.count, 0);
-  assert.throws(() => service.withdrawQueued(id, 'msg_drop'), { code: 'not_found' });
+  assert.throws(() => service.withdrawQueued(id, 'msg_withdraw'), { code: 'not_found' });
+  up();
   await service.sendMessage({ id, key: 'k4', body: { message: 'sent', messageId: 'msg_sent' } });
   assert.equal(sends().filter((c) => c[3].messageId === 'msg_sent').length, 1);
   assert.throws(() => service.withdrawQueued(id, 'msg_sent'), { code: 'message_sent' });
 });
 
-test('a resend of a held follow-up keeps the pictures staged with its first send', async (t) => {
+test('a resend of a decision-held follow-up keeps the pictures staged with its first send', async (t) => {
   const dir = mkdtempSync(join(tmpdir(), 'paseo-held-images-')); t.after(() => rmSync(dir, { recursive: true, force: true }));
   const images = sessionImageStore(join(dir, 'images'));
   const f = fixture(), service = createSessionService({ sessionStore: createSessionStore({ file: join(dir, 'sessions.json') }), daemon: f.daemon, adapter: {}, images, findWorkspace: async () => null, notify: async () => {}, outboxPollMs: 0 });
   t.after(() => service.close());
   await service.syncDaemon(); const id = daemonSessionID('parent');
-  // The fixture's parent is mid-turn, so a queued follow-up is held.
-  const first = { message: '画像つき', messageId: 'msg_held', delivery: 'queue', images: [{ data: 'YWJj', mimeType: 'image/png' }] };
-  assert.equal((await service.sendMessage({ id, key: 'h1', body: first })).queued, true);
+  // A pending human decision holds the follow-up without interrupting or answering.
+  f.rows[0].pendingPermissions = [{ id: 'p-img', kind: 'tool', name: 'Read' }];
+  const first = { message: '画像つき', messageId: 'msg_held', images: [{ data: 'YWJj', mimeType: 'image/png' }] };
+  assert.equal((await service.sendMessage({ id, key: 'h1', owner: true, body: first })).queued, true);
   const staged = images.references(id).msg_held;
   assert.equal(staged.length, 1);
   // The app's Resend carries no images; another picture under the same id is not restaged either.
-  assert.equal((await service.sendMessage({ id, key: 'h2', body: { message: '画像つき', messageId: 'msg_held', delivery: 'queue' } })).queued, true);
-  assert.equal((await service.sendMessage({ id, key: 'h3', body: { ...first, images: [{ data: 'ZGVm', mimeType: 'image/png' }] } })).queued, true);
+  assert.equal((await service.sendMessage({ id, key: 'h2', owner: true, body: { message: '画像つき', messageId: 'msg_held' } })).queued, true);
+  assert.equal((await service.sendMessage({ id, key: 'h3', owner: true, body: { ...first, images: [{ data: 'ZGVm', mimeType: 'image/png' }] } })).queued, true);
   assert.deepEqual(images.references(id).msg_held, staged);
   assert.equal(f.calls.filter((c) => c[0] === 'send').length, 0);
+});
+
+test('non-paseo adapter force-sends on busy without delivery and retries immediately on session_busy race', async (t) => {
+  const { BridgeError } = await import('../src/errors.mjs');
+  const dir = mkdtempSync(join(tmpdir(), 'non-paseo-forcesend-')); t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const calls = [];
+  let daemonStatus = 'idle';
+  let throwBusyOnce = true;
+  const adapter = {
+    origin: 'laa-bridge',
+    async create({ requestId, profile }) {
+      calls.push({ op: 'create', requestId });
+      return { sessionId: 'agent-1', requested: { profile, provider: 'claude', model: 'claude-opus-5-5', effort: 'high' } };
+    },
+    async status() {
+      return {
+        phase: daemonStatus === 'idle' ? 'awaiting_review' : 'running',
+        daemonStatus,
+        pending: [],
+      };
+    },
+    async send({ requestId, messageId, text, force }) {
+      calls.push({ op: 'send', requestId, messageId, text, force });
+      if (throwBusyOnce) {
+        throwBusyOnce = false;
+        daemonStatus = 'running';
+        throw new BridgeError(409, 'session_busy', 'busy');
+      }
+      return { sent: true, interrupted: true };
+    },
+  };
+  const choices = () => ({ profiles: [{ id: 'opus-high', label: 'Opus', provider: 'claude', model: 'claude-opus-5-5', effort: 'high', fast: true }], switchProfiles: [], defaultProfile: 'opus-high', defaultMode: 'bypass' });
+  const service = createSessionService({ sessionStore: createSessionStore({ file: join(dir, 'sessions.json') }), adapter, choices, findWorkspace: async () => null, notify: async () => {}, outboxPollMs: 0 });
+  t.after(() => service.close());
+  const { session } = await service.createSession({ deviceId: 'dev_1', body: { requestId: 'req-np', profile: 'opus-high', prompt: 'hello' } });
+  // Race: preflight saw idle, adapter.send threw session_busy -> immediately invokes sendNow instead of parking in queue.
+  const first = await service.sendMessage({ id: session.id, key: 'k-race', owner: true, body: { message: 'race follow-up' } });
+  assert.equal(first.queued, false);
+  // Busy preflight without delivery -> immediately invokes sendNow and delivers without queued: true.
+  const second = await service.sendMessage({ id: session.id, key: 'k-busy', owner: true, body: { message: 'busy follow-up' } });
+  assert.equal(second.queued, false);
+  assert.deepEqual(calls.filter((c) => c.op === 'send').map((c) => [c.text, c.force]), [
+    ['race follow-up', true],
+    ['race follow-up', true],
+    ['busy follow-up', true],
+  ]);
 });

@@ -182,8 +182,15 @@ export function personalAgentAdapter({
     status({ requestId }) {
       return call('status', { requestId });
     },
-    send({ requestId, messageId, text, ownerSignature = null }) {
-      return call('send', { requestId, messageId, text, ...(ownerSignature ? { ownerSignature } : {}) });
+    send({ requestId, messageId, text, ownerSignature = null, force = true, interrupt = true }) {
+      return call('send', {
+        requestId,
+        messageId,
+        text,
+        ...(ownerSignature ? { ownerSignature } : {}),
+        ...(force ? { force: true } : {}),
+        ...(interrupt ? { interrupt: true } : {}),
+      });
     },
     stop({ requestId }) {
       return call('stop', { requestId });
