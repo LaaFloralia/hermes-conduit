@@ -130,8 +130,8 @@ struct LAAWorkSentEchoRow: View {
                 }
                 .laaTranscriptOwnerBubble()
                 .opacity(0.86)
-                Label { Text(verbatim: queued ? "順番待ち・この手番の後に届けます" : "送信済み・会話への反映を確認中") }
-                    icon: { Image(systemName: queued ? "clock" : "checkmark") }
+                Label { Text(verbatim: "送信済み・会話への反映を確認中") }
+                    icon: { Image(systemName: "checkmark") }
                     .laaTextStyle(.note)
                     .foregroundStyle(LAAColor.secondaryText)
                     // On the caption, not the row: a row's identifier would
@@ -170,7 +170,7 @@ struct LAAWorkHeldMessageRow: View {
                     .laaTranscriptOwnerBubble()
                     .opacity(0.86)
                 Label { Text(verbatim: caption) }
-                    icon: { Image(systemName: item.isFailed ? "exclamationmark.triangle.fill" : "clock") }
+                    icon: { Image(systemName: item.isFailed ? "exclamationmark.triangle.fill" : (item.reason == "engine_unreachable" ? "clock" : "checkmark")) }
                     .laaTextStyle(.note)
                     .foregroundStyle(item.isFailed ? LAAColor.attention : LAAColor.secondaryText)
                     .fixedSize(horizontal: false, vertical: true)

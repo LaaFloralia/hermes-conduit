@@ -316,9 +316,14 @@ private struct LegacySettingsView: View {
 
             ConduitGlassGroup(spacing: 10) {
                 AdaptiveStack(spacing: 10) {
+                    #if LAA_BUILD
+                    busyModeChoice(.interrupt, symbol: BusyInputMode.interrupt.symbol, detail: AppLocalization.string("Stop and correct"))
+                    busyModeChoice(.steer, symbol: BusyInputMode.steer.symbol, detail: AppLocalization.string("Guide safely"))
+                    #else
                     busyModeChoice(.steer, symbol: BusyInputMode.steer.symbol, detail: AppLocalization.string("Guide safely"))
                     busyModeChoice(.queue, symbol: BusyInputMode.queue.symbol, detail: AppLocalization.string("Send next"))
                     busyModeChoice(.interrupt, symbol: BusyInputMode.interrupt.symbol, detail: AppLocalization.string("Stop and correct"))
+                    #endif
                 }
             }
             .disabled(!isConnected || isSavingBusyInputMode)
@@ -2320,11 +2325,25 @@ private struct ResponseBehaviorSettings: View {
     init(initialMode: BusyInputMode, save: @escaping (BusyInputMode) async -> Bool) {
         self.initialMode = initialMode
         self.save = save
+        #if LAA_BUILD
+        _mode = State(initialValue: initialMode == .steer ? .steer : .interrupt)
+        #else
         _mode = State(initialValue: initialMode)
+        #endif
     }
 
     var body: some View {
-        ConduitSettingsSection(title: AppLocalization.string("During a response"), symbol: BusyInputMode.steer.symbol, tint: .conduitAccent) {
+        ConduitSettingsSection(title: AppLocalization.string("During a response"), symbol: BusyInputMode.interrupt.symbol, tint: .conduitAccent) {
+            #if LAA_BUILD
+            Text(verbatim: "中断は実行中の応答を止めて新しいメッセージを送ります。軌道修正は実行中のターンに指示を追加します。")
+                .font(.footnote).foregroundStyle(.secondary)
+            Picker("Messages during a response", selection: Binding(get: { mode }, set: choose)) {
+                Text("Interrupt").tag(BusyInputMode.interrupt)
+                Text("Steer").tag(BusyInputMode.steer)
+            }
+            .pickerStyle(.segmented)
+            .disabled(saving)
+            #else
             Text("Steer adds guidance to the active turn. Queue sends the message once it finishes. Interrupt stops it before handling the new message.")
                 .font(.footnote).foregroundStyle(.secondary)
             Picker("Messages during a response", selection: Binding(get: { mode }, set: choose)) {
@@ -2334,6 +2353,7 @@ private struct ResponseBehaviorSettings: View {
             }
             .pickerStyle(.segmented)
             .disabled(saving)
+            #endif
             if let error { Text(error).font(.caption).foregroundStyle(.red) }
         }
     }

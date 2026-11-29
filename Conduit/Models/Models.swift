@@ -1132,12 +1132,18 @@ enum TurnState: Equatable {
         case .idle:
             return hasText || hasAttachments ? .send : .unavailable
         case .running:
+            #if LAA_BUILD
+            if hasAttachments { return .interrupt }
+            guard hasText else { return .stop }
+            return busyInputMode == .steer ? .steer : .interrupt
+            #else
             // Attachments go only as Queue (#1146): Hermes' steer takes
             // text alone, and a busy prompt.submit carrying staged images
             // always queues them as their own turn, whatever the mode.
             if hasAttachments { return .queue }
             guard hasText else { return .stop }
             return busyInputMode.composerAction
+            #endif
         }
     }
 }
@@ -1212,7 +1218,11 @@ enum ComposerSendChoice: String, CaseIterable, Identifiable {
         case .send:
             return [.background, .btw]
         case .steer, .interrupt, .queue:
+            #if LAA_BUILD
+            let busyModes: [ComposerSendChoice] = [.interrupt, .steer]
+            #else
             let busyModes: [ComposerSendChoice] = [.steer, .queue, .interrupt]
+            #endif
             return busyModes.filter { $0.busyInputMode?.composerAction != action } + [.background, .btw]
         case .stop, .unavailable:
             return []
@@ -1262,7 +1272,9 @@ enum BusyInputMode: String, CaseIterable, Codable, Identifiable {
     static func fromGatewayValue(_ value: String?) -> BusyInputMode {
         switch value?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() {
         case BusyInputMode.steer.rawValue: return .steer
+        #if !LAA_BUILD
         case BusyInputMode.queue.rawValue: return .queue
+        #endif
         default: return .interrupt
         }
     }

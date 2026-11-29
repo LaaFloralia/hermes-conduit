@@ -16,8 +16,15 @@ extension AppState {
         switch composerAction(hasText: true, hasAttachments: true) {
         case .send:
             return nil
+        #if LAA_BUILD
+        case .steer, .interrupt:
+            return nil
+        case .queue, .stop:
+            return AppLocalization.string("Voice messages send once the reply has finished.")
+        #else
         case .steer, .interrupt, .queue, .stop:
             return AppLocalization.string("Voice messages send once the reply has finished.")
+        #endif
         case .unavailable:
             return AppLocalization.string("Voice messages send once Conduit is connected to the chat.")
         }
