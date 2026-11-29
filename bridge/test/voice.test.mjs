@@ -8,7 +8,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { spawn } from 'node:child_process';
-import { existsSync, mkdtempSync, rmSync } from 'node:fs';
+import { existsSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -37,8 +37,8 @@ function stubWorker(env = {}, options = {}) {
 
 const withReply = (reply) => stubWorker({ STUB_REPLY: JSON.stringify(reply) });
 
-async function bridge(t, { worker = null, scopes = ['voice:polish'], timeoutMs = 2000, log = null } = {}) {
-  const api = await startBridge({ voice: { worker, timeoutMs }, log });
+async function bridge(t, { worker = null, scopes = ['voice:polish'], timeoutMs = 2000, log = null, dataDir = null } = {}) {
+  const api = await startBridge({ voice: { worker, timeoutMs, ...(dataDir ? { dataDir } : {}) }, log });
   t.after(async () => {
     await worker?.stop?.();
     await api.close();
@@ -1219,4 +1219,145 @@ test('transcribe refuses an unknown model or malformed vocabulary', async (t) =>
     const res = await api.request('/v1/voice/transcribe', { method: 'POST', token, body: { pcm16: pcm(), sampleRate: 16000, ...extra } });
     assert.equal(res.status, 400, JSON.stringify(Object.keys(extra)));
   }
+});
+
+
+test('the stdio worker wire keeps transcribe model and vocabulary', async (t) => {
+  const worker = stubWorker({ STUB_ECHO_TRANSCRIBE: '1' });
+  const { api, token } = await bridge(t, { worker, scopes: ['voice:transcribe'] });
+  const res = await api.request('/v1/voice/transcribe', {
+    method: 'POST', token,
+    body: { pcm16: pcm(), sampleRate: 16000, model: 'mac-haas', vocabulary: ['Campanula', 'LAA'] },
+  });
+  assert.equal(res.status, 200);
+  assert.deepEqual(JSON.parse(res.body.data.text), { model: 'mac-haas', vocabulary: ['Campanula', 'LAA'] });
+});
+
+// --- dictionary synchronization --------------------------------------------
+
+function voiceRow(id, updatedAt, text = `voice-${id}`) {
+  return { id, text, misheard: [], origin: 'manual', added: updatedAt, updatedAt };
+}
+
+function keyboardRow(id, updatedAt, surface = `word-${id}`) {
+  return { id, reading: 'よみ', surface, kind: 'word', updatedAt, deletedAt: null };
+}
+
+async function syncDictionary(api, token, body) {
+  return api.request('/v1/voice/dictionary/sync', { method: 'POST', token, body });
+}
+
+test('dictionary routes use only the voice polish scope and return empty state', async (t) => {
+  const dataDir = markerDir(t);
+  const { api, token } = await bridge(t, { dataDir });
+  const transcribeOnly = await api.token(['voice:transcribe']);
+  const refused = await api.request('/v1/voice/dictionary', { token: transcribeOnly });
+  assert.equal(refused.status, 403);
+  assert.equal(refused.body.error.code, 'insufficient_scope');
+
+  const res = await api.request('/v1/voice/dictionary', { token });
+  assert.equal(res.status, 200);
+  assert.deepEqual(res.body.data, {
+    entries: [], tombstones: [], keyboardEntries: [], keyboardTombstones: [],
+    versions: { voice: 0, keyboard: 0 },
+  });
+});
+
+test('legacy Mac voice terms without updatedAt remain readable and restore', async (t) => {
+  const dataDir = markerDir(t);
+  writeFileSync(join(dataDir, 'dictionary.json'), `${JSON.stringify({
+    terms: [{ id: '77777777-7777-4777-8777-777777777777', text: 'Legacy', misheard: [], origin: 'manual', added: '2026-10-31T07:32:36Z' }],
+  }, null, 2)}\n`, { mode: 0o600 });
+  const { api, token } = await bridge(t, { dataDir });
+  const res = await api.request('/v1/voice/dictionary', { token });
+  assert.equal(res.status, 200);
+  assert.equal(res.body.data.entries.length, 1);
+  assert.equal(res.body.data.entries[0].updatedAt, '2026-10-31T07:32:36.000Z');
+  const restored = await syncDictionary(api, token, { entries: [], tombstones: [], keyboardEntries: [], keyboardTombstones: [] });
+  assert.equal(restored.status, 200);
+  assert.deepEqual(restored.body.data.entries.map((row) => row.text), ['Legacy']);
+});
+
+test('empty reinstall state merges without deleting Mac voice or keyboard words', async (t) => {
+  const dataDir = markerDir(t);
+  const { api, token } = await bridge(t, { dataDir });
+  const voice = voiceRow('11111111-1111-4111-8111-111111111111', '2026-01-01T00:00:01.000Z', 'Campanula');
+  const keyboard = keyboardRow('22222222-2222-4222-8222-222222222222', '2026-01-01T00:00:02.000Z', '風鈴草');
+  const first = await syncDictionary(api, token, {
+    entries: [voice], tombstones: [], keyboardEntries: [keyboard], keyboardTombstones: [],
+  });
+  assert.equal(first.status, 200);
+  assert.equal(first.body.data.entries.length, 1);
+  assert.equal(first.body.data.keyboardEntries.length, 1);
+
+  // This is the reinstall shape: no rows and no tombstones. It must restore,
+  // never truncate the Mac copy.
+  const restored = await syncDictionary(api, token, { entries: [], tombstones: [], keyboardEntries: [], keyboardTombstones: [] });
+  assert.equal(restored.status, 200);
+  assert.deepEqual(restored.body.data.entries.map((row) => row.text), ['Campanula']);
+  assert.deepEqual(restored.body.data.keyboardEntries.map((row) => row.surface), ['風鈴草']);
+  assert.equal(restored.body.data.versions.voice >= 1, true);
+  assert.equal(restored.body.data.versions.keyboard >= 1, true);
+});
+
+test('keyboard tombstones win deletion ties and newer re-additions restore the row', async (t) => {
+  const dataDir = markerDir(t);
+  const { api, token } = await bridge(t, { dataDir });
+  const id = '33333333-3333-4333-8333-333333333333';
+  const created = keyboardRow(id, '2026-01-01T00:00:01.000Z', 'LAA');
+  let res = await syncDictionary(api, token, { keyboardEntries: [created] });
+  assert.equal(res.status, 200);
+  assert.equal(res.body.data.keyboardEntries.length, 1);
+
+  const tombstone = { id, deletedAt: '2026-01-01T00:00:02.000Z' };
+  res = await syncDictionary(api, token, { keyboardEntries: [], keyboardTombstones: [tombstone] });
+  assert.equal(res.status, 200);
+  assert.deepEqual(res.body.data.keyboardEntries, []);
+  assert.equal(res.body.data.keyboardTombstones.length, 1);
+
+  // A stale copy of the row cannot resurrect it.
+  res = await syncDictionary(api, token, { keyboardEntries: [created], keyboardTombstones: [] });
+  assert.equal(res.status, 200);
+  assert.deepEqual(res.body.data.keyboardEntries, []);
+
+  // A strictly newer re-addition is explicit user intent and wins.
+  const readded = keyboardRow(id, '2026-01-01T00:00:03.000Z', 'LAA');
+  res = await syncDictionary(api, token, { keyboardEntries: [readded], keyboardTombstones: [tombstone] });
+  assert.equal(res.status, 200);
+  assert.deepEqual(res.body.data.keyboardEntries.map((row) => row.surface), ['LAA']);
+});
+
+test('voice lexicon tombstones propagate without zombie resurrection', async (t) => {
+  const dataDir = markerDir(t);
+  const { api, token } = await bridge(t, { dataDir });
+  const id = '44444444-4444-4444-8444-444444444444';
+  const created = voiceRow(id, '2026-01-01T00:00:01.000Z', 'Vercel');
+  let res = await syncDictionary(api, token, { entries: [created] });
+  assert.equal(res.status, 200);
+  const tombstone = { id, deletedAt: '2026-01-01T00:00:02.000Z' };
+  res = await syncDictionary(api, token, { entries: [], tombstones: [tombstone] });
+  assert.deepEqual(res.body.data.entries, []);
+  res = await syncDictionary(api, token, { entries: [created], tombstones: [] });
+  assert.deepEqual(res.body.data.entries, []);
+  const readded = voiceRow(id, '2026-01-01T00:00:03.000Z', 'Vercel');
+  res = await syncDictionary(api, token, { entries: [readded], tombstones: [tombstone] });
+  assert.deepEqual(res.body.data.entries.map((row) => row.text), ['Vercel']);
+});
+
+test('dictionary sync rejects malformed rows before touching storage', async (t) => {
+  const dataDir = markerDir(t);
+  const { api, token } = await bridge(t, { dataDir });
+  for (const body of [
+    { entries: [{}] },
+    { keyboardEntries: [{ id: 'x', reading: 'よみ', surface: 'word', kind: 'word', updatedAt: 'bad' }] },
+    { keyboardTombstones: [{ id: 'x' }] },
+    { keyboardEntries: [], unexpected: true },
+  ]) {
+    const res = await syncDictionary(api, token, body);
+    assert.equal(res.status, 400, JSON.stringify(body));
+    assert.equal(res.body.error.code, 'payload_invalid');
+  }
+  const after = await api.request('/v1/voice/dictionary', { token });
+  assert.deepEqual(after.body.data.entries, []);
+  assert.deepEqual(after.body.data.keyboardEntries, []);
 });

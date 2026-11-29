@@ -27,6 +27,7 @@ const staleMs = Number(process.env.STUB_STALE_MS ?? 120);
 const termFile = process.env.STUB_TERM_FILE ?? '';
 const hangAfter = Number(process.env.STUB_HANG_AFTER ?? 0);
 const replyFields = JSON.parse(process.env.STUB_REPLY ?? 'null');
+const echoTranscribe = process.env.STUB_ECHO_TRANSCRIBE === '1';
 let served = 0;
 
 // A registered SIGTERM handler keeps Node alive, which is how `ignore_term`
@@ -143,9 +144,12 @@ lines.on('line', (line) => {
   if (message.kind === 'transcribe') {
     const pcm = Buffer.from(typeof message.pcm16 === 'string' ? message.pcm16 : '', 'base64');
     const silence = pcm.length === 0 || pcm.every((byte) => byte === 0);
-    const text = silence ? '' : `transcribed ${pcm.length} bytes at ${message.sampleRate}`;
+    const echo = echoTranscribe && !silence;
+    const text = silence ? '' : echo
+      ? JSON.stringify({ model: message.model ?? null, vocabulary: message.vocabulary ?? null })
+      : `transcribed ${pcm.length} bytes at ${message.sampleRate}`;
     setTimeout(() => {
-      process.stdout.write(`${JSON.stringify({ id: message.id, ok: true, text })}\n`);
+      process.stdout.write(`${JSON.stringify({ id: message.id, ok: true, text, model: message.model })}\n`);
     }, delayMs);
     return;
   }

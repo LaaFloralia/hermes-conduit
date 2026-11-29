@@ -6,6 +6,9 @@
 // None of these requests is idempotent. The access log and idempotency ledger
 // never see the request body or worker output; errors use fixed strings.
 
+import { chmodSync, closeSync, existsSync, mkdirSync, openSync, readFileSync, renameSync, rmSync, statSync, writeSync, fsyncSync } from 'node:fs';
+import { homedir, tmpdir } from 'node:os';
+import { join } from 'node:path';
 import {
   VOICE_POLISH_MAX_CHARS,
   VOICE_REQUEST_TIMEOUT_MS,
@@ -23,7 +26,10 @@ const SUMMARY_MAX_CHARS = 2000;
 const TRANSCRIBE_MODEL = 'haas-ja-v1.0-q8_0';
 // Tidy engines the worker can start from: Gemini 4 Hydrogen (used only while its switch is on in the worker),
 // DeepSeek on LAA DSH, Qwen on this Mac. The worker falls back along that order and reports which one answered.
-const POLISH_MODELS = new Set(['gemini-4-hydrogen', 'deepseek-v4.1-flash', 'qwen3-4b']);
+const POLISH_MODELS = new Set([
+  'gemini-4-hydrogen', 'deepseek-v4.1-flash', 'qwen3-4b',
+  'mac-haas', 'mac-deepseek', 'mac-qwen3', 'mac-local',
+]);
 // Ids of the removed ChatGPT subscription. Installed apps may still send them; they mean the standard chain.
 const RETIRED_POLISH_MODELS = new Set(['gpt-6-luna', 'gpt-6.1-terra']);
 const REPLY_MODEL = /^[a-z0-9.\-]{1,40}$/;
@@ -34,7 +40,10 @@ const TRANSCRIBE_LANGUAGES = new Set(['ja']);
 const POLISH_FIELDS = new Set(['text', 'language', 'model']);
 const TRANSCRIBE_FIELDS = new Set(['pcm16', 'sampleRate', 'language', 'model', 'vocabulary']);
 // Speech models the worker can run (D-31: Haas is the default, Hydrogen stays selectable).
-const TRANSCRIBE_MODELS = new Set(['haas-ja-v1.0-q8_0', 'gemini-4-hydrogen']);
+const TRANSCRIBE_MODELS = new Set([
+  'haas-ja-v1.0-q8_0', 'gemini-4-hydrogen',
+  'mac-haas-local', 'mac-haas', 'mac-lfm3', 'mac-whisper',
+]);
 const VOCABULARY_MAX_ITEMS = 40;
 const VOCABULARY_MAX_UTF16 = 80;
 const CANDIDATES_FIELDS = new Set(['reading', 'candidates']);
@@ -151,6 +160,275 @@ function validateTranscribe(payload) {
   return out;
 }
 
+
+// --- PC-synced dictionaries -------------------------------------------------
+
+const DICTIONARY_SYNC_FIELDS = new Set(['entries', 'tombstones', 'keyboardEntries', 'keyboardTombstones']);
+const VOICE_ENTRY_FIELDS = new Set(['id', 'text', 'misheard', 'origin', 'added', 'updatedAt']);
+const KEYBOARD_ENTRY_FIELDS = new Set(['id', 'reading', 'surface', 'kind', 'updatedAt', 'createdAt', 'english', 'note', 'deletedAt']);
+const TOMBSTONE_FIELDS = new Set(['id', 'deletedAt']);
+const VOICE_SYNC_LIMIT = 5_000;
+const KEYBOARD_SYNC_LIMIT = 2_000;
+const DICTIONARY_BODY_LIMIT_BYTES = 1_200_000;
+const SAFE_ID = /^[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}$/;
+
+function defaultVoiceDataDir() {
+  // The node test runner must never open the paired Mac's real dictionary.
+  if (process.env.NODE_TEST_CONTEXT) return join(tmpdir(), `laa-bridge-voice-test-${process.pid}`);
+  return join(homedir(), 'Library', 'Application Support', 'LAA Voice');
+}
+
+function dateMs(value) {
+  if (typeof value === 'number' && Number.isFinite(value)) return value > 10_000_000_000 ? value : value * 1000;
+  if (typeof value === 'string') {
+    const parsed = Date.parse(value);
+    if (Number.isFinite(parsed)) return parsed;
+  }
+  return null;
+}
+
+function isoDate(ms) {
+  return new Date(ms).toISOString();
+}
+
+function validText(value, max, { required = true, singleLine = true } = {}) {
+  if (typeof value !== 'string' || value.length > max) return false;
+  if (required && value.trim() === '') return false;
+  if (singleLine && /[\p{Cc}\p{Cf}\p{Cs}\p{Zl}\p{Zp}]/u.test(value)) return false;
+  return true;
+}
+
+function validId(value) {
+  return typeof value === 'string' && SAFE_ID.test(value);
+}
+
+function ownFields(value, allowed) {
+  return value !== null && typeof value === 'object' && !Array.isArray(value)
+    && Object.keys(value).every((key) => allowed.has(key));
+}
+
+function cleanTombstone(value) {
+  if (!ownFields(value, TOMBSTONE_FIELDS) || !validId(value.id)) return null;
+  const deletedAt = dateMs(value.deletedAt);
+  return deletedAt === null ? null : { id: value.id, deletedAt };
+}
+
+function cleanVoiceEntry(value) {
+  if (!ownFields(value, VOICE_ENTRY_FIELDS) || !validId(value.id) || !validText(value.text, 160)) return null;
+  const added = dateMs(value.added) ?? dateMs(value.updatedAt);
+  const updatedAt = dateMs(value.updatedAt) ?? added;
+  if (added === null || updatedAt === null) return null;
+  if (value.misheard !== undefined && (!Array.isArray(value.misheard) || value.misheard.length > 12
+    || !value.misheard.every((item) => validText(item, 160)))) return null;
+  if (![undefined, 'manual', 'learned'].includes(value.origin)) return null;
+  return {
+    id: value.id,
+    text: value.text,
+    misheard: value.misheard ?? [],
+    origin: value.origin ?? 'manual',
+    added: isoDate(added),
+    updatedAt: isoDate(updatedAt),
+  };
+}
+
+function cleanKeyboardEntry(value) {
+  if (!ownFields(value, KEYBOARD_ENTRY_FIELDS) || !validId(value.id)
+    || !validText(value.reading, 40) || !validText(value.surface, 120)) return null;
+  const updatedAt = dateMs(value.updatedAt);
+  if (updatedAt === null) return null;
+  if (value.kind !== undefined && !validText(value.kind, 32)) return null;
+  if (value.english !== undefined && !validText(value.english, 120, { required: false })) return null;
+  if (value.note !== undefined && !validText(value.note, 240, { required: false })) return null;
+  const createdAt = dateMs(value.createdAt);
+  const deletedAt = dateMs(value.deletedAt);
+  // Active rows may carry an explicit null deletedAt from older writers; a real
+  // deletion belongs in the tombstone list and is not an active row.
+  if (deletedAt !== null) return null;
+  const out = {
+    id: value.id,
+    reading: value.reading,
+    surface: value.surface,
+    kind: value.kind ?? 'word',
+    updatedAt: isoDate(updatedAt),
+    deletedAt: null,
+  };
+  if (createdAt !== null) out.createdAt = isoDate(createdAt);
+  if (typeof value.english === 'string' && value.english !== '') out.english = value.english;
+  if (typeof value.note === 'string' && value.note !== '') out.note = value.note;
+  return out;
+}
+
+function cleanList(value, limit, clean, name) {
+  if (value === undefined) return [];
+  if (!Array.isArray(value) || value.length > limit) {
+    throw badRequest('payload_invalid', `${name} must be a bounded array`);
+  }
+  const out = value.map(clean);
+  if (out.some((item) => item === null)) throw badRequest('payload_invalid', `${name} contains an invalid row`);
+  return out;
+}
+
+function parseDictionarySync(rawBody) {
+  const payload = parseObject(rawBody, DICTIONARY_SYNC_FIELDS);
+  return {
+    entries: cleanList(payload.entries, VOICE_SYNC_LIMIT, cleanVoiceEntry, 'entries'),
+    tombstones: cleanList(payload.tombstones, VOICE_SYNC_LIMIT, cleanTombstone, 'tombstones'),
+    keyboardEntries: cleanList(payload.keyboardEntries, KEYBOARD_SYNC_LIMIT, cleanKeyboardEntry, 'keyboardEntries'),
+    keyboardTombstones: cleanList(payload.keyboardTombstones, KEYBOARD_SYNC_LIMIT, cleanTombstone, 'keyboardTombstones'),
+  };
+}
+
+function mergeLww(storedEntries, storedTombstones, incomingEntries, incomingTombstones) {
+  const entries = new Map();
+  const tombs = new Map();
+  const addEntry = (entry) => {
+    const updatedAt = dateMs(entry.updatedAt);
+    const current = entries.get(entry.id);
+    if (!current || updatedAt > dateMs(current.updatedAt)) entries.set(entry.id, entry);
+  };
+  const addTomb = (tomb) => {
+    const current = tombs.get(tomb.id);
+    if (!current || tomb.deletedAt > current.deletedAt) tombs.set(tomb.id, tomb);
+  };
+  for (const entry of storedEntries) addEntry(entry);
+  for (const entry of incomingEntries) addEntry(entry);
+  for (const tomb of storedTombstones) addTomb(tomb);
+  for (const tomb of incomingTombstones) addTomb(tomb);
+
+  const active = [];
+  for (const [id, entry] of entries) {
+    const deletedAt = tombs.get(id)?.deletedAt;
+    // Equal time goes to the deletion; a re-added word must use a strictly
+    // newer updatedAt, which is the LWW rule the clients also apply.
+    if (deletedAt === undefined || dateMs(entry.updatedAt) > deletedAt) active.push(entry);
+  }
+  return { entries: active, tombstones: [...tombs.values()] };
+}
+
+function writeAtomic(file, value) {
+  const temporary = `${file}.${process.pid}.${Math.random().toString(16).slice(2)}.tmp`;
+  const fd = openSync(temporary, 'wx', 0o600);
+  try {
+    const data = `${JSON.stringify(value, null, 2)}\n`;
+    writeSync(fd, data, 0, 'utf8');
+    fsyncSync(fd);
+  } finally {
+    closeSync(fd);
+  }
+  renameSync(temporary, file);
+  try { chmodSync(file, 0o600); } catch {}
+}
+
+function readJson(file) {
+  if (!existsSync(file)) return null;
+  try {
+    return JSON.parse(readFileSync(file, 'utf8'));
+  } catch {
+    throw new BridgeError(503, 'voice_dictionary_unavailable', 'the voice dictionary could not be read', { retryable: true });
+  }
+}
+
+function voiceData(dataDir) {
+  const raw = readJson(join(dataDir, 'dictionary.json'));
+  if (raw === null) return { entries: [], tombstones: [], version: 0 };
+  const rows = raw.terms ?? raw.entries ?? [];
+  const rawTombstones = raw.tombstones ?? [];
+  if (!Array.isArray(rows) || !Array.isArray(rawTombstones)) {
+    throw new BridgeError(503, 'voice_dictionary_unavailable', 'the voice dictionary could not be read', { retryable: true });
+  }
+  const entries = rows.map(cleanVoiceEntry);
+  const tombstones = rawTombstones.map(cleanTombstone);
+  if (entries.some((row) => row === null) || tombstones.some((row) => row === null)) {
+    throw new BridgeError(503, 'voice_dictionary_unavailable', 'the voice dictionary could not be read', { retryable: true });
+  }
+  return { entries, tombstones, version: Number.isSafeInteger(raw.syncVersion) ? raw.syncVersion : 0 };
+}
+
+function keyboardData(dataDir) {
+  const raw = readJson(join(dataDir, 'keyboard-dictionary.json'));
+  if (raw === null) return { entries: [], tombstones: [], version: 0 };
+  const rows = raw.entries ?? [];
+  const rawTombstones = raw.tombstones ?? [];
+  if (!Array.isArray(rows) || !Array.isArray(rawTombstones)) {
+    throw new BridgeError(503, 'voice_dictionary_unavailable', 'the keyboard dictionary could not be read', { retryable: true });
+  }
+  const entries = rows.map(cleanKeyboardEntry);
+  const tombstones = rawTombstones.map(cleanTombstone);
+  if (entries.some((row) => row === null) || tombstones.some((row) => row === null)) {
+    throw new BridgeError(503, 'voice_dictionary_unavailable', 'the keyboard dictionary could not be read', { retryable: true });
+  }
+  return { entries, tombstones, version: Number.isSafeInteger(raw.syncVersion) ? raw.syncVersion : 0 };
+}
+
+function withDictionaryLock(dataDir, body) {
+  mkdirSync(dataDir, { recursive: true, mode: 0o700 });
+  const lockFile = join(dataDir, '.dictionary-sync.lock');
+  const deadline = Date.now() + 2000;
+  for (;;) {
+    try {
+      const fd = openSync(lockFile, 'wx', 0o600);
+      try { return body(); } finally {
+        closeSync(fd);
+        rmSync(lockFile, { force: true });
+      }
+    } catch (error) {
+      if (error.code !== 'EEXIST') throw error;
+      try {
+        if (Date.now() - statSync(lockFile).mtimeMs > 10_000) {
+          rmSync(lockFile, { force: true });
+          continue;
+        }
+      } catch { continue; }
+      if (Date.now() > deadline) {
+        throw new BridgeError(503, 'voice_dictionary_unavailable', 'the voice dictionary is busy', { retryable: true });
+      }
+      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 5);
+    }
+  }
+}
+
+function dictionaryPayload(voice, keyboard) {
+  return {
+    entries: voice.entries,
+    tombstones: voice.tombstones,
+    keyboardEntries: keyboard.entries,
+    keyboardTombstones: keyboard.tombstones,
+    versions: { voice: voice.version, keyboard: keyboard.version },
+  };
+}
+
+function loadDictionaries(dataDir) {
+  return withDictionaryLock(dataDir, () => ({ voice: voiceData(dataDir), keyboard: keyboardData(dataDir) }));
+}
+
+function syncDictionaries(dataDir, incoming) {
+  return withDictionaryLock(dataDir, () => {
+    const voice = voiceData(dataDir);
+    const keyboard = keyboardData(dataDir);
+    const nextVoice = mergeLww(voice.entries, voice.tombstones, incoming.entries, incoming.tombstones);
+    const nextKeyboard = mergeLww(keyboard.entries, keyboard.tombstones, incoming.keyboardEntries, incoming.keyboardTombstones);
+    const voiceChanged = JSON.stringify(nextVoice) !== JSON.stringify({ entries: voice.entries, tombstones: voice.tombstones });
+    const keyboardChanged = JSON.stringify(nextKeyboard) !== JSON.stringify({ entries: keyboard.entries, tombstones: keyboard.tombstones });
+    const mergedVoice = { ...nextVoice, version: voice.version + (voiceChanged ? 1 : 0) };
+    const mergedKeyboard = { ...nextKeyboard, version: keyboard.version + (keyboardChanged ? 1 : 0) };
+    if (voiceChanged) {
+      writeAtomic(join(dataDir, 'dictionary.json'), {
+        terms: mergedVoice.entries,
+        tombstones: mergedVoice.tombstones,
+        syncVersion: mergedVoice.version,
+      });
+    }
+    if (keyboardChanged) {
+      writeAtomic(join(dataDir, 'keyboard-dictionary.json'), {
+        entries: mergedKeyboard.entries,
+        tombstones: mergedKeyboard.tombstones,
+        syncVersion: mergedKeyboard.version,
+      });
+    }
+    return { voice: mergedVoice, keyboard: mergedKeyboard };
+  });
+}
+
 function failure(error) {
   if (error instanceof VoiceWorkerError) {
     if (error.kind === 'busy') {
@@ -234,6 +512,7 @@ async function run(worker, payload, { res, timeoutMs }) {
 
 export function voiceRoutes({
   worker = null,
+  dataDir = defaultVoiceDataDir(),
   maxChars = VOICE_POLISH_MAX_CHARS,
   timeoutMs = VOICE_REQUEST_TIMEOUT_MS,
   maxOutputChars = 16_000,
@@ -311,6 +590,30 @@ export function voiceRoutes({
         const text = typeof result?.text === 'string' ? result.text.trim() : null;
         if (text === null || text.length > maxOutputChars) throw badReply();
         return { status: 200, data: { text, model: replyModel(result.model, TRANSCRIBE_MODEL) } };
+      },
+    },
+    {
+      method: 'GET',
+      path: '/v1/voice/dictionary',
+      auth: true,
+      scope: 'voice:polish',
+      idempotent: false,
+      handler() {
+        const { voice, keyboard } = loadDictionaries(dataDir);
+        return { status: 200, data: dictionaryPayload(voice, keyboard) };
+      },
+    },
+    {
+      method: 'POST',
+      path: '/v1/voice/dictionary/sync',
+      auth: true,
+      scope: 'voice:polish',
+      idempotent: false,
+      bodyLimit: DICTIONARY_BODY_LIMIT_BYTES,
+      handler({ rawBody }) {
+        const incoming = parseDictionarySync(rawBody);
+        const { voice, keyboard } = syncDictionaries(dataDir, incoming);
+        return { status: 200, data: dictionaryPayload(voice, keyboard) };
       },
     },
   ];

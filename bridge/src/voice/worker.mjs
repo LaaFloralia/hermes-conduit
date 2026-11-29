@@ -116,7 +116,10 @@ export class VoiceWorkerError extends Error {
 // Leave PCM untouched and let JSON.stringify omit an unspecified model.
 function wireMessage(id, entry) {
   if (entry.kind === 'transcribe') {
-    return { id, kind: 'transcribe', pcm16: entry.pcm16, sampleRate: entry.sampleRate, language: entry.language };
+    const message = { id, kind: 'transcribe', pcm16: entry.pcm16, sampleRate: entry.sampleRate, language: entry.language };
+    if (entry.model !== undefined) message.model = entry.model;
+    if (entry.vocabulary !== undefined) message.vocabulary = entry.vocabulary;
+    return message;
   }
   if (entry.kind === 'candidates') {
     return { id, kind: 'candidates', reading: entry.reading, candidates: entry.candidates };
