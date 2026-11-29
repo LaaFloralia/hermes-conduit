@@ -587,14 +587,36 @@ enum LAAWorkSessionStyle {
         if lower.contains("gpt-6.1-terra") { return "GPT 6.1 Terra" }
         // A Claude wire id the model table does not list ("claude-opus-4-8",
         // the model a provider's own fallback ran on): "Opus 4.8".
-        if let match = lower.firstMatch(of: #/^claude-(opus|sonnet|haiku|fable|mythos)-(\d+)(?:-(\d{1,2}))?(?:-\d{8})?$/#) {
-            return "\(match.1.capitalized) \(match.2)" + (match.3.map { ".\($0)" } ?? "")
+        // Pure string parsing avoids repeated libswift_StringProcessing Regex
+        // bytecode compilation on the main thread (iOS 0x8BADF00D watchdog crash).
+        if let parsed = Self.parseClaudeWireID(lower) {
+            return parsed
         }
         if lower.contains("opus") {
             return shortLabel(raw).replacingOccurrences(of: "claude-opus-", with: "Opus ").replacingOccurrences(of: "-", with: ".")
         }
         if raw.contains("[") || raw.contains("/") || raw.hasPrefix("laa-") { return "AI" }
         return shortLabel(raw)
+    }
+
+    private static func parseClaudeWireID(_ lower: String) -> String? {
+        guard lower.hasPrefix("claude-") else { return nil }
+        var parts = lower.dropFirst("claude-".count).split(separator: "-", omittingEmptySubsequences: false)
+        guard parts.count >= 2 else { return nil }
+        let family = String(parts.removeFirst())
+        guard ["opus", "sonnet", "haiku", "fable", "mythos"].contains(family) else { return nil }
+        if let last = parts.last, last.count == 8, last.allSatisfy(\.isASCII), last.allSatisfy(\.isNumber) {
+            parts.removeLast()
+        }
+        guard (1...2).contains(parts.count) else { return nil }
+        let major = parts[0]
+        guard !major.isEmpty, major.allSatisfy(\.isASCII), major.allSatisfy(\.isNumber) else { return nil }
+        if parts.count == 2 {
+            let minor = parts[1]
+            guard (1...2).contains(minor.count), minor.allSatisfy(\.isASCII), minor.allSatisfy(\.isNumber) else { return nil }
+            return "\(family.capitalized) \(major).\(minor)"
+        }
+        return "\(family.capitalized) \(major)"
     }
 
     /// What the daemon reports as applied, not what the Bridge requested. Nil
