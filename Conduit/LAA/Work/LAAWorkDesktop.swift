@@ -149,6 +149,7 @@ struct LAAWorkDesktopSessionsView: View {
     @EnvironmentObject private var bridge: LAABridgeSession
     @Environment(\.scenePhase) private var scenePhase
     @ObservedObject var drafts: ComposerDraftStore
+    @ObservedObject private var sessionCache = LAAWorkSessionCache.shared
     let refreshID: Int
     var createID = 0
     var onCreateConsumed: () -> Void = {}
@@ -361,6 +362,7 @@ struct LAAWorkDesktopSessionsView: View {
                     target: LAAWorkDesktopList.sessionsCacheTarget(archived: targetArchived)
                 )
                 sessions = cached ?? []
+                LAAWorkPrefetcher.shared.prefetch(sessions: sessions, bridge: bridge, drafts: drafts, archived: targetArchived)
                 hasLoaded = cached != nil
                 loadedArchived = targetArchived
             }
@@ -394,6 +396,7 @@ struct LAAWorkDesktopSessionsView: View {
         } label: {
             LAAWorkSessionRow(session: session, projectName: projectName, options: options,
                               childNeedsDecision: !open && children.contains(where: \.needsDecision),
+                              lastMessage: sessionCache.lastMessage(device: bridge.deviceID, sessionID: session.id)?.snippet,
                               pane: paneBadge(session.id))
                 .padding(.leading, CGFloat(depth) * 16)
                 .modifier(LAAWorkDesktopRowBackground(selected: selectedID == session.id))
@@ -475,6 +478,8 @@ struct LAAWorkDesktopSessionsView: View {
             loadedArchived = archived
             LAAWorkSessionCache.save(sessions, store: drafts, device: bridge.deviceID,
                                      target: LAAWorkDesktopList.sessionsCacheTarget(archived: archived))
+            LAAPerfSignpost.shared.attach(bridge: bridge)
+            LAAWorkPrefetcher.shared.prefetch(sessions: sessions, bridge: bridge, drafts: drafts, archived: archived)
             projects = loadedProjects
             failure = nil
             #if targetEnvironment(macCatalyst)

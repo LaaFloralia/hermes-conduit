@@ -7,6 +7,7 @@
 //
 
 import Combine
+import Darwin
 import SwiftUI
 import UIKit
 import UserNotifications
@@ -34,6 +35,19 @@ enum LAALaunchSignpost {
         }
         func end() { LAALaunchSignpost.signposter.endInterval(name, state) }
     }
+}
+#endif
+
+#if LAA_BUILD && targetEnvironment(macCatalyst)
+/// Kernel process start time: launch services' callback is already tens or
+/// hundreds of milliseconds into the cold start this number is meant to see.
+private func laaProcessStartDate() -> Date {
+    var mib: [Int32] = [CTL_KERN, KERN_PROC, KERN_PROC_PID, getpid()]
+    var process = kinfo_proc()
+    var size = MemoryLayout<kinfo_proc>.stride
+    guard sysctl(&mib, u_int(mib.count), &process, &size, nil, 0) == 0 else { return Date() }
+    let started = process.kp_proc.p_starttime
+    return Date(timeIntervalSince1970: TimeInterval(started.tv_sec) + TimeInterval(started.tv_usec) / 1_000_000)
 }
 #endif
 
@@ -104,11 +118,16 @@ final class ConduitAppDelegate: NSObject, UIApplicationDelegate, UNUserNotificat
             #if !LAA_BUILD || !targetEnvironment(macCatalyst)
             WatchVoiceLink.shared.activate()
             #endif
+            #if LAA_BUILD && targetEnvironment(macCatalyst)
+            // On the Mac these wait for the first frame (below); iPhone
+            // keeps them synchronous so a background wake cannot miss one.
+            #else
             // Calls from Hermes ring through PushKit (#449): a call that
             // launched Conduit is delivered once the registry is up.
             HermesNativeCalls.shared.activate()
             // The relay needs this launch's push token if it changed.
             PushNotificationService.shared.refreshDeviceTokenAtLaunch()
+            #endif
             // Apple Health wakes Conduit when shared data changes, and a
             // background refresh catches up.
             #if !LAA_BUILD || !targetEnvironment(macCatalyst)
@@ -134,7 +153,7 @@ final class ConduitAppDelegate: NSObject, UIApplicationDelegate, UNUserNotificat
             #endif
             // Calendar, reminders and phone status: a background refresh, and
             // the calendar changing while Conduit runs.
-            #if LAA_BUILD
+            #if LAA_BUILD && !targetEnvironment(macCatalyst)
             LAAUsageBackground.register()
             LAAUsageBackground.schedule()
             #endif
@@ -143,6 +162,9 @@ final class ConduitAppDelegate: NSObject, UIApplicationDelegate, UNUserNotificat
             // Activity's buttons can launch the app in the background.
             LAAPhoneUseService.shared.start()
             #endif
+            #if LAA_BUILD && targetEnvironment(macCatalyst)
+            // Deferred below with the other non-first-draw activations.
+            #else
             AppState.registerPhoneSyncTask()
             if PhoneSyncPreferences.load().isOn {
                 AppStateRuntimeRegistry.shared.appState.resumePhoneSyncAtLaunch()
@@ -150,6 +172,7 @@ final class ConduitAppDelegate: NSObject, UIApplicationDelegate, UNUserNotificat
             // Lock Screen progress of a turn sent before a relaunch (#605):
             // the chat's stream can still update and end it.
             LiveTurnActivities.shared.adoptExisting()
+            #endif
             // Hermes dictations whose words never came, from this run's
             // predecessor too: offered in the composer for Retry.
             Task { await DictationClipInbox.shared.load() }
@@ -157,12 +180,30 @@ final class ConduitAppDelegate: NSObject, UIApplicationDelegate, UNUserNotificat
         Task.detached(priority: .background) {
             AttachmentStaging.sweepStaleFiles()
         }
+        #if LAA_BUILD && targetEnvironment(macCatalyst)
+        // Everything here is useful after the first frame, not before it.
+        Task { @MainActor in
+            await Task.yield()
+            HermesNativeCalls.shared.activate()
+            PushNotificationService.shared.refreshDeviceTokenAtLaunch()
+            LAAUsageBackground.register()
+            LAAUsageBackground.schedule()
+            AppState.registerPhoneSyncTask()
+            if PhoneSyncPreferences.load().isOn {
+                AppStateRuntimeRegistry.shared.appState.resumePhoneSyncAtLaunch()
+            }
+            LiveTurnActivities.shared.adoptExisting()
+            MetricKitReports.shared.start()
+            LAADeviceReportUpload.start()
+        }
+        #else
         // iOS's daily usage and hang reports, kept on this device for
         // Diagnostics & logs. Subscribes on its own background queue.
         MetricKitReports.shared.start()
         #if LAA_BUILD
         // Crash and hang diagnostics also go to the paired Mac once each.
         LAADeviceReportUpload.start()
+        #endif
         #endif
         if let payload = launchOptions?[.remoteNotification] as? [AnyHashable: Any] {
             Task { @MainActor in
@@ -431,6 +472,7 @@ struct ConduitApp: App {
     /// until Hermes is connected: a cold launch opens it once connecting
     /// finishes instead of failing against an empty session list.
     @State private var pendingExternalLink: ConduitAppLink?
+    @State private var coldLaunchRecorded = false
 
     var body: some Scene {
         // Multi-scene support is enabled in the manifest so the CarPlay
@@ -516,6 +558,14 @@ struct ConduitApp: App {
             .frame(minWidth: LAAMacWindow.minimumWidth)
             .background(LAAColor.background.ignoresSafeArea())
             .background(LAAMacWindowConstraints())
+            #endif
+            #if LAA_BUILD && targetEnvironment(macCatalyst)
+            .onAppear {
+                guard !coldLaunchRecorded else { return }
+                coldLaunchRecorded = true
+                LAAPerfSignpost.shared.record(.macColdLaunch,
+                                              durationMs: Date().timeIntervalSince(laaProcessStartDate()) * 1_000)
+            }
             #endif
             .environmentObject(appState)
             // In-app App Language: literal SwiftUI keys resolve through the

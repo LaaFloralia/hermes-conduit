@@ -3,6 +3,25 @@ import Foundation
 import Combine
 import CryptoKit
 
+
+/// The newest owner/AI turn kept separately from a page of history: enough
+/// for the list and the first meaningful paint, never the whole transcript.
+struct LAAWorkLastMessagePreview: Codable, Equatable, Sendable {
+    let id: String
+    let role: String
+    let text: String
+    let timestamp: String?
+    let model: LAAWorkModel?
+
+    var snippet: String {
+        let collapsed = text.components(separatedBy: .whitespacesAndNewlines)
+            .filter { !$0.isEmpty }
+            .joined(separator: " ")
+        guard collapsed.count > 120 else { return collapsed }
+        return String(collapsed.prefix(119)) + "…"
+    }
+}
+
 /// Snapshots of what Work last read (session lists, a session's detail and
 /// history, decisions, project snapshots, skills), shown before the network
 /// answers. They never authorize a mutation: decisions are fetched again
@@ -11,6 +30,12 @@ import CryptoKit
     static let shared = LAAWorkSessionCacheStore(directory: LAAWorkSessionCacheStore.defaultDirectory)
     static func read<T: Decodable>(_ type: T.Type, store: ComposerDraftStore, device: String?, target: String) -> T? {
         shared.read(type, store: store, device: device, target: target)
+    }
+    static func readMemoryOnly<T: Decodable>(_ type: T.Type, device: String?, target: String) -> T? {
+        shared.readMemoryOnly(type, device: device, target: target)
+    }
+    static func readAsync<T: Decodable & Sendable>(_ type: T.Type, store: ComposerDraftStore?, device: String?, target: String) async -> T? {
+        await shared.readAsync(type, store: store, device: device, target: target)
     }
     static func save<T: Encodable>(_ value: T, store: ComposerDraftStore, device: String?, target: String) {
         shared.save(value, store: store, device: device, target: target)
@@ -21,7 +46,7 @@ import CryptoKit
 /// Until D-16 every snapshot was a draft in the Work draft store, so any changed
 /// poll (and every keystroke beside it) rewrote that whole multi-MB file on the
 /// main actor, and snapshots competed with the owner's drafts for its slots.
-@MainActor final class LAAWorkSessionCacheStore {
+@MainActor final class LAAWorkSessionCacheStore: ObservableObject {
     static let legacyProfile = "laa-session-cache-v1"
     /// Files not written for this long belong to sessions no longer opened.
     static let retention: TimeInterval = 14 * 24 * 60 * 60
@@ -35,8 +60,10 @@ import CryptoKit
     /// The last bytes per file name: unchanged saves skip disk, and a read
     /// right after a save sees it before the write lands.
     private var memory: [String: Data] = [:]
+    private var memoryDates: [String: Date] = [:]
     private var started = false
     private let cleanedStores = NSHashTable<ComposerDraftStore>.weakObjects()
+    @Published private(set) var lastMessages: [String: LAAWorkLastMessagePreview] = [:]
 
     init(directory: URL, queue: DispatchQueue = DispatchQueue(label: "laa.work.session-cache", qos: .utility),
          write: @escaping @Sendable (Data, URL) throws -> Void = { try LAAWorkSessionCacheStore.writeFile($0, to: $1) }) {
@@ -63,11 +90,89 @@ import CryptoKit
         if let held = memory[name] {
             data = held
         } else {
-            guard let stored = try? Data(contentsOf: directory.appendingPathComponent(name)) else { return nil }
+            let url = directory.appendingPathComponent(name)
+            guard let stored = try? Data(contentsOf: url) else { return nil }
             memory[name] = stored
+            memoryDates[name] = modificationDate(url) ?? Date()
             data = stored
         }
         return try? JSONDecoder().decode(type, from: data)
+    }
+
+    /// RAM only: the O(1) read a first paint may make without any disk I/O.
+    func readMemoryOnly<T: Decodable>(_ type: T.Type, device: String?, target: String) -> T? {
+        guard let device, let data = memory[Self.fileName(device: device, target: target)] else { return nil }
+        return try? JSONDecoder().decode(type, from: data)
+    }
+
+    /// Disk bytes and decoding stay off the main actor; the memory copy is
+    /// then available to every later synchronous first paint.
+    func readAsync<T: Decodable & Sendable>(_ type: T.Type, store: ComposerDraftStore?, device: String?, target: String) async -> T? {
+        prepare(store)
+        guard let device else { return nil }
+        let name = Self.fileName(device: device, target: target)
+        if let held = memory[name] { return try? JSONDecoder().decode(type, from: held) }
+        let url = directory.appendingPathComponent(name)
+        let loaded = await Task.detached(priority: .userInitiated) { () -> (Data, Date?, T?)? in
+            guard let data = try? Data(contentsOf: url) else { return nil }
+            let modified = (try? FileManager.default.attributesOfItem(atPath: url.path))?[.modificationDate] as? Date
+            return (data, modified, try? JSONDecoder().decode(T.self, from: data))
+        }.value
+        guard let loaded, let decoded = loaded.2 else { return nil }
+        memory[name] = loaded.0
+        memoryDates[name] = loaded.1 ?? Date()
+        noteLoadedPreview(device: device, target: target, data: loaded.0)
+        return decoded
+    }
+
+    /// Preloads the files for the sessions most likely to be opened. Network
+    /// prefetching writes them afterwards; this only removes disk latency.
+    func warmMemoryAsync(device: String?, targets: [String]) async {
+        guard let device, !targets.isEmpty else { return }
+        let names = targets.map { Self.fileName(device: device, target: $0) }
+        let missing = names.filter { memory[$0] == nil }
+        guard !missing.isEmpty else { return }
+        let folder = directory
+        let loaded = await Task.detached(priority: .utility) { () -> [String: (Data, Date?)] in
+            var result: [String: (Data, Date?)] = [:]
+            for name in missing {
+                let url = folder.appendingPathComponent(name)
+                guard let data = try? Data(contentsOf: url) else { continue }
+                let modified = (try? FileManager.default.attributesOfItem(atPath: url.path))?[.modificationDate] as? Date
+                result[name] = (data, modified)
+            }
+            return result
+        }.value
+        for (name, value) in loaded {
+            memory[name] = value.0
+            memoryDates[name] = value.1 ?? Date()
+        }
+        // Warming may have loaded a preview whose owner never opens the
+        // session; the row needs it in the published index immediately.
+        for target in targets where target.hasSuffix(":last") {
+            let sessionID = String(target.dropLast(5))
+            if let data = memory[Self.fileName(device: device, target: target)],
+               let preview = try? JSONDecoder().decode(LAAWorkLastMessagePreview.self, from: data) {
+                lastMessages[Self.lastMessageKey(device: device, sessionID: sessionID)] = preview
+            }
+        }
+    }
+
+    private func noteLoadedPreview(device: String, target: String, data: Data) {
+        guard target.hasSuffix(":last"),
+              let preview = try? JSONDecoder().decode(LAAWorkLastMessagePreview.self, from: data) else { return }
+        lastMessages[Self.lastMessageKey(device: device, sessionID: String(target.dropLast(5)))] = preview
+    }
+
+    /// Age of the bytes in memory, from the file's modification time when one
+    /// was read. Nil means this target has no remembered bytes here.
+    func memoryAge(device: String?, target: String) -> TimeInterval? {
+        guard let device, let written = memoryDates[Self.fileName(device: device, target: target)] else { return nil }
+        return max(0, Date().timeIntervalSince(written))
+    }
+
+    private func modificationDate(_ url: URL) -> Date? {
+        (try? FileManager.default.attributesOfItem(atPath: url.path))?[.modificationDate] as? Date
     }
 
     func save<T: Encodable>(_ value: T, store: ComposerDraftStore?, device: String?, target: String) {
@@ -79,7 +184,48 @@ import CryptoKit
         // Long polls often return the same history; that costs no I/O.
         guard memory[name] != data || writer.failed(name) else { return }
         memory[name] = data
+        memoryDates[name] = Date()
         writer.enqueue(data, name: name)
+    }
+
+    /// Same write path as `save`, with encoding outside the main actor. Use it
+    /// for transcript-sized values a poll can produce while the owner scrolls.
+    func saveAsync<T: Encodable & Sendable>(_ value: T, store: ComposerDraftStore?, device: String?, target: String) async {
+        let data = await Task.detached(priority: .utility) { () -> Data? in
+            let encoder = JSONEncoder()
+            encoder.outputFormatting = .sortedKeys
+            return try? encoder.encode(value)
+        }.value
+        guard let data else { return }
+        prepare(store)
+        guard let device else { return }
+        let name = Self.fileName(device: device, target: target)
+        guard memory[name] != data || writer.failed(name) else { return }
+        memory[name] = data
+        memoryDates[name] = Date()
+        writer.enqueue(data, name: name)
+    }
+
+    /// Stores the latest renderable turn under `<session>:last` and in the
+    /// published list-row index. A malformed or absent device simply does not
+    /// write; the in-memory row is still useful for the current device key.
+    @discardableResult
+    func saveLastMessage(from messages: [LAAWorkConversationMessage], store: ComposerDraftStore?, device: String?, sessionID: String) -> Task<Void, Never>? {
+        guard let message = messages.last(where: { $0.role != "tool" }) else { return nil }
+        let preview = LAAWorkLastMessagePreview(id: message.id, role: message.role, text: message.text,
+                                                timestamp: message.timestamp, model: message.model)
+        lastMessages[Self.lastMessageKey(device: device, sessionID: sessionID)] = preview
+        return Task { @MainActor [weak self] in
+            await self?.saveAsync(preview, store: store, device: device, target: sessionID + ":last")
+        }
+    }
+
+    func lastMessage(device: String?, sessionID: String) -> LAAWorkLastMessagePreview? {
+        lastMessages[Self.lastMessageKey(device: device, sessionID: sessionID)]
+    }
+
+    private static func lastMessageKey(device: String?, sessionID: String) -> String {
+        (device ?? "") + "\u{0}" + sessionID
     }
 
     /// Waits until every queued write and the eviction have finished (tests).
@@ -159,7 +305,7 @@ import CryptoKit
                 guard let files = try? FileManager.default.contentsOfDirectory(at: directory, includingPropertiesForKeys: keys) else { return }
                 for file in files {
                     guard let values = try? file.resourceValues(forKeys: Set(keys)), values.isRegularFile == true,
-                          let modified = values.contentModificationDate, modified < cutoff else { continue }
+                          let modified = values.contentModificationDate, modified.timeIntervalSince(cutoff) < 0 else { continue }
                     try? FileManager.default.removeItem(at: file)
                 }
             }

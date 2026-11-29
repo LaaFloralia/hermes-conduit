@@ -7,6 +7,7 @@ import SwiftUI
 struct LAAWorkSessionsSection: View {
     @EnvironmentObject private var bridge: LAABridgeSession
     @ObservedObject var drafts: ComposerDraftStore
+    @ObservedObject private var sessionCache = LAAWorkSessionCache.shared
     let refreshID: Int
     /// The Work hub's search on the phone; nil keeps this list's own field.
     var query: String? = nil
@@ -120,7 +121,8 @@ struct LAAWorkSessionsSection: View {
             LAAWorkSessionDetail(id: session.id, projects: projects, workspaces: [], drafts: drafts, seed: session)
         }
         .navigationDestination(item: $linkedSessionID) { id in
-            LAAWorkSessionDetail(id: id, projects: projects, workspaces: [], drafts: drafts)
+            LAAWorkSessionDetail(id: id, projects: projects, workspaces: [], drafts: drafts,
+                                 seed: sessions.first { $0.id == id })
         }
         .onChange(of: createID, initial: true) { _, value in
             guard value > 0 else { return }; showLauncher = true; onCreateConsumed()
@@ -147,7 +149,9 @@ struct LAAWorkSessionsSection: View {
         .task(id: "\(bridge.revision)-\(refreshID)") {
             if sessions.isEmpty {
                 sessions = LAAWorkSessionCache.read([LAAWorkSession].self, store: drafts, device: bridge.deviceID, target: showArchived ? "archived" : "list") ?? []
+                LAAWorkPrefetcher.shared.prefetch(sessions: sessions, bridge: bridge, drafts: drafts, archived: showArchived)
             }
+            LAAPerfSignpost.shared.attach(bridge: bridge)
             await load()
             while !Task.isCancelled {
                 do { try await Task.sleep(for: .seconds(5)) } catch { return }
@@ -186,7 +190,8 @@ struct LAAWorkSessionsSection: View {
                                                         tint: LAAColor.link) { Task { await update(session, favorite: !session.isFavorite) } },
                                         onOpen: { opened = session }) {
                             LAAWorkSessionRow(session: session, projectName: projectName(session.projectId), options: options,
-                                              childNeedsDecision: !open && folded.contains(where: \.needsDecision))
+                                              childNeedsDecision: !open && folded.contains(where: \.needsDecision),
+                                              lastMessage: sessionCache.lastMessage(device: bridge.deviceID, sessionID: session.id)?.snippet)
                                 .padding(.leading, CGFloat(LAAWorkSessionOrder.depth(session, in: sessions)) * 16)
                         }
                         .contextMenu {
@@ -261,6 +266,8 @@ struct LAAWorkSessionsSection: View {
             let visible = loaded.filter { $0.isArchived == showArchived }
             sessions = showArchived ? visible : LAAWorkSessionScope.default(visible, projects: loadedProjects)
             LAAWorkSessionCache.save(sessions, store: drafts, device: bridge.deviceID, target: showArchived ? "archived" : "list")
+            LAAPerfSignpost.shared.attach(bridge: bridge)
+            LAAWorkPrefetcher.shared.prefetch(sessions: sessions, bridge: bridge, drafts: drafts, archived: showArchived)
             projects = loadedProjects
             failure = nil
         } catch is CancellationError {
@@ -355,6 +362,8 @@ struct LAAWorkSessionRow: View {
     let projectName: String?
     let options: LAAWorkSessionOptions?
     var childNeedsDecision = false
+    /// Cached final turn, one line; nil simply leaves it out, never a placeholder.
+    var lastMessage: String? = nil
     /// On the Mac with more than one pane, the number of the pane that shows
     /// this session, beside its short number. Nil on the phone.
     var pane: LAAWorkPaneBadge.Value? = nil
@@ -371,6 +380,9 @@ struct LAAWorkSessionRow: View {
                     if session.isFavorite { Image(systemName: "pin.fill").font(.caption2).foregroundStyle(LAAColor.secondaryText) }
                 }
                 Text(verbatim: detail).laaTextStyle(.secondary).foregroundStyle(LAAColor.secondaryText).lineLimit(1)
+                if let lastMessage, !lastMessage.isEmpty {
+                    Text(verbatim: lastMessage).laaTextStyle(.secondary).foregroundStyle(LAAColor.secondaryText).lineLimit(1)
+                }
             }.frame(maxWidth: .infinity, alignment: .leading)
             if let pane { LAAWorkPaneBadge(value: pane) }
             LAAWorkRefLabel(ref: session.ref)

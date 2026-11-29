@@ -36,6 +36,8 @@ struct ComposerDraftSubmissionBucket: Equatable {
 
 @MainActor
 final class ComposerDraftStore: ObservableObject {
+    static let defaultDraftCapacity = 64
+
     struct Submission: Codable, Equatable, Identifiable {
         let id: UUID
         var key: ComposerDraftKey
@@ -57,11 +59,17 @@ final class ComposerDraftStore: ObservableObject {
         let draft: ComposerDraft
     }
 
-    private struct Snapshot: Codable {
+    private struct Snapshot: Codable, @unchecked Sendable {
         let version: Int
         let drafts: [Entry]
         let submissions: [Submission]
         let restoredPendingIDs: [UUID]?
+    }
+
+    private enum LoadResult: @unchecked Sendable {
+        case missing
+        case loaded(Snapshot)
+        case unreadable
     }
 
     private let capacity: Int
@@ -75,13 +83,61 @@ final class ComposerDraftStore: ObservableObject {
     private var restoredPendingIDs: Set<UUID> = []
     private var unreadableSnapshot = false
     private var attachmentCopies: [String: URL] = [:]
+    @Published private(set) var isLoaded = false
+    private let asyncLoad: Bool
+    private let onLoaded: (@MainActor (ComposerDraftStore) -> Void)?
+    private var loadingTask: Task<LoadResult, Never>?
+    private var loadContinuations: [CheckedContinuation<Void, Never>] = []
+    private var mutatedKeys: Set<ComposerDraftKey> = []
+    private var removedKeys: Set<ComposerDraftKey> = []
+    private var mutatedSubmissionIDs: Set<UUID> = []
+    private var removedSubmissionIDs: Set<UUID> = []
+    private var preloadRemovalPredicates: [(ComposerDraftKey) -> Bool] = []
+    private var clearedBeforeLoad = false
+    private var dirtyWhileLoading = false
+    private var writer: BackgroundSnapshotWriter?
     /// How many times `removeAll` ran: a composer loaded before a clear
     /// doesn't put its draft back after it.
     private(set) var clearCount: UInt64 = 0
 
-    init(capacity: Int = 12, fileURL: URL? = nil) {
+    init(capacity: Int = 12, fileURL: URL? = nil, asyncLoad: Bool = false,
+         onLoaded: (@MainActor (ComposerDraftStore) -> Void)? = nil) {
         self.capacity = max(0, capacity)
         self.fileURL = fileURL
+        self.asyncLoad = asyncLoad
+        self.onLoaded = onLoaded
+        writer = nil
+        if asyncLoad, let fileURL {
+            writer = BackgroundSnapshotWriter(fileURL: fileURL) { [weak self] succeeded in
+                Task { @MainActor [weak self] in
+                    self?.persistenceFailed = !succeeded
+                }
+            }
+        }
+        guard asyncLoad, let fileURL else {
+            isLoaded = true
+            loadSynchronously()
+            return
+        }
+        let task = Task.detached(priority: .userInitiated) { () -> LoadResult in
+            guard FileManager.default.fileExists(atPath: fileURL.path) else { return .missing }
+            do {
+                let snapshot = try JSONDecoder().decode(Snapshot.self, from: Data(contentsOf: fileURL))
+                guard snapshot.version == 1 else { throw CocoaError(.fileReadCorruptFile) }
+                return .loaded(snapshot)
+            } catch {
+                return .unreadable
+            }
+        }
+        loadingTask = task
+        Task { @MainActor [weak self] in
+            guard let self else { return }
+            let result = await task.value
+            self.finishAsyncLoad(result)
+        }
+    }
+
+    private func loadSynchronously() {
         guard let fileURL, FileManager.default.fileExists(atPath: fileURL.path) else { return }
         #if LAA_BUILD
         let loadInterval = LAALaunchSignpost.Interval("Drafts.load")
@@ -90,13 +146,7 @@ final class ComposerDraftStore: ObservableObject {
         do {
             let snapshot = try JSONDecoder().decode(Snapshot.self, from: Data(contentsOf: fileURL))
             guard snapshot.version == 1 else { throw CocoaError(.fileReadCorruptFile) }
-            for entry in snapshot.drafts where !entry.draft.isEmpty {
-                drafts[entry.key] = entry.draft
-                order.append(entry.key)
-                refreshGeneration(for: entry.key)
-            }
-            submissions = snapshot.submissions
-            restoredPendingIDs = Set(snapshot.restoredPendingIDs ?? [])
+            applyInitial(snapshot)
             cleanupUnreferencedAttachments()
         } catch {
             // Never overwrite a file that could not be read (including while
@@ -104,6 +154,147 @@ final class ComposerDraftStore: ObservableObject {
             unreadableSnapshot = true
             persistenceFailed = true
         }
+    }
+
+    private func applyInitial(_ snapshot: Snapshot) {
+        for entry in snapshot.drafts where !entry.draft.isEmpty {
+            drafts[entry.key] = entry.draft
+            order.append(entry.key)
+            refreshGeneration(for: entry.key)
+        }
+        submissions = snapshot.submissions
+        restoredPendingIDs = Set(snapshot.restoredPendingIDs ?? [])
+    }
+
+    /// Awaits the background disk read exactly once (tests and callers whose
+    /// next write must reconcile with a submission from the last launch).
+    func waitUntilLoaded() async {
+        guard !isLoaded else { return }
+        await withCheckedContinuation { continuation in
+            loadContinuations.append(continuation)
+        }
+    }
+
+    /// Waits for the coalesced ordinary-draft writer (tests).
+    func flushPendingWrites() {
+        writer?.flush()
+    }
+
+    private func finishAsyncLoad(_ result: LoadResult) {
+        var needsPersist = dirtyWhileLoading
+        switch result {
+        case .missing:
+            break
+        case .unreadable:
+            unreadableSnapshot = true
+            persistenceFailed = true
+        case .loaded(let snapshot):
+            guard !unreadableSnapshot else { break }
+            if !clearedBeforeLoad { mergeLoadedSnapshot(snapshot) }
+        }
+
+        // The merged snapshot is normalized once: empty rows, the retired
+        // session-cache draft profile and overflow beyond capacity leave.
+        for key in Array(drafts.keys) where drafts[key]?.isEmpty == true {
+            drafts.removeValue(forKey: key)
+            generations.removeValue(forKey: key)
+            order.removeAll { $0 == key }
+            needsPersist = true
+        }
+        let legacy = Set(drafts.keys.filter { $0.profile == "laa-session-cache-v1" })
+        if !legacy.isEmpty {
+            for key in legacy {
+                drafts.removeValue(forKey: key)
+                generations.removeValue(forKey: key)
+            }
+            order.removeAll { legacy.contains($0) }
+            needsPersist = true
+        }
+        if order.count > capacity { needsPersist = true }
+        evictIfNeeded()
+        cleanupUnreferencedAttachments()
+        preloadRemovalPredicates.removeAll()
+        mutatedKeys.removeAll(); removedKeys.removeAll()
+        mutatedSubmissionIDs.removeAll(); removedSubmissionIDs.removeAll()
+        dirtyWhileLoading = false
+        isLoaded = true
+        if needsPersist, !unreadableSnapshot { _ = persistOrdinary() }
+        let continuations = loadContinuations
+        loadContinuations.removeAll()
+        for continuation in continuations { continuation.resume() }
+        onLoaded?(self)
+        objectWillChange.send()
+    }
+
+    /// Adds disk entries not superseded by a pre-load edit. Used by the
+    /// normal merge and, once, by a critical send write that must not erase
+    /// what the background load has not reached yet.
+    private func mergeLoadedSnapshot(_ snapshot: Snapshot) {
+        var mergedOrder: [ComposerDraftKey] = []
+        for entry in snapshot.drafts where !entry.draft.isEmpty {
+            guard !mutatedKeys.contains(entry.key), !removedKeys.contains(entry.key),
+                  !preloadRemovalPredicates.contains(where: { $0(entry.key) }) else { continue }
+            if drafts[entry.key] == nil {
+                drafts[entry.key] = entry.draft
+                if generations[entry.key] == nil { refreshGeneration(for: entry.key) }
+            }
+            if !mergedOrder.contains(entry.key) { mergedOrder.append(entry.key) }
+        }
+        for key in order where !mergedOrder.contains(key) { mergedOrder.append(key) }
+        order = mergedOrder
+
+        let existing = Set(submissions.map(\.id))
+        let loaded = snapshot.submissions.filter {
+            !existing.contains($0.id) && !mutatedSubmissionIDs.contains($0.id) && !removedSubmissionIDs.contains($0.id)
+        }
+        submissions = loaded + submissions
+        restoredPendingIDs.formUnion(snapshot.restoredPendingIDs ?? [])
+    }
+
+    /// A send reservation is synchronous by contract. If typing beat the
+    /// background load by a few milliseconds, fold the file into memory before
+    /// that reservation's write; never overwrite the still-unread snapshot.
+    private func catchUpSnapshotBeforeCriticalWrite() {
+        guard asyncLoad, !isLoaded, !unreadableSnapshot, let fileURL,
+              FileManager.default.fileExists(atPath: fileURL.path),
+              let snapshot = try? JSONDecoder().decode(Snapshot.self, from: Data(contentsOf: fileURL)),
+              snapshot.version == 1, !clearedBeforeLoad else { return }
+        mergeLoadedSnapshot(snapshot)
+    }
+
+    private func notePreloadMutation() {
+        guard asyncLoad, !isLoaded else { return }
+        dirtyWhileLoading = true
+    }
+
+    private func noteDraftMutation(_ key: ComposerDraftKey, removed: Bool) {
+        guard asyncLoad, !isLoaded else { return }
+        dirtyWhileLoading = true
+        if removed {
+            removedKeys.insert(key)
+            mutatedKeys.remove(key)
+        } else {
+            mutatedKeys.insert(key)
+            removedKeys.remove(key)
+        }
+    }
+
+    private func noteSubmissionMutation(_ id: UUID, removed: Bool) {
+        guard asyncLoad, !isLoaded else { return }
+        dirtyWhileLoading = true
+        if removed {
+            removedSubmissionIDs.insert(id)
+            mutatedSubmissionIDs.remove(id)
+        } else {
+            mutatedSubmissionIDs.insert(id)
+            removedSubmissionIDs.remove(id)
+        }
+    }
+
+    private func noteWholeStoreMutation() {
+        guard asyncLoad, !isLoaded else { return }
+        dirtyWhileLoading = true
+        clearedBeforeLoad = true
     }
 
     static var defaultFileURL: URL {
@@ -129,11 +320,12 @@ final class ComposerDraftStore: ObservableObject {
         }
 
         guard let durable = durableDraft(draft) else { persistenceFailed = true; return false }
+        noteDraftMutation(key, removed: false)
         drafts[key] = durable
         refreshGeneration(for: key)
         touch(key)
         evictIfNeeded()
-        return persist()
+        return persistOrdinary()
     }
 
     func hasDraft(for key: ComposerDraftKey) -> Bool {
@@ -160,6 +352,7 @@ final class ComposerDraftStore: ObservableObject {
         guard !restoredPendingIDs.contains(id) else { return true }
         guard let durable = durableDraft(draft) else { persistenceFailed = true; return false }
         let oldDrafts = drafts, oldOrder = order, oldGenerations = generations
+        noteDraftMutation(key, removed: false)
         drafts[key] = durable
         refreshGeneration(for: key)
         touch(key)
@@ -196,6 +389,8 @@ final class ComposerDraftStore: ObservableObject {
         // resolved. Moving only the words would strand an unknown send on the
         // old key and allow the same message to be sent from the new chat.
         let oldDrafts = drafts, oldOrder = order, oldGenerations = generations
+        noteDraftMutation(source, removed: true)
+        noteDraftMutation(destination, removed: false)
         drafts.removeValue(forKey: source)
         generations.removeValue(forKey: source)
         order.removeAll { $0 == source }
@@ -215,27 +410,30 @@ final class ComposerDraftStore: ObservableObject {
 
     @discardableResult
     func removeDraft(for key: ComposerDraftKey) -> Bool {
+        noteDraftMutation(key, removed: true)
         drafts.removeValue(forKey: key)
         generations.removeValue(forKey: key)
         order.removeAll { $0 == key }
-        return persist()
+        return persistOrdinary()
     }
 
     /// Remove every draft whose key matches in one snapshot write; the other
     /// drafts keep their order. Nothing is written when nothing matches, and
     /// an unreadable snapshot is left alone. True when no match remains on disk.
     @discardableResult
-    func removeDrafts(where matches: (ComposerDraftKey) -> Bool) -> Bool {
+    func removeDrafts(where matches: @escaping (ComposerDraftKey) -> Bool) -> Bool {
         guard !unreadableSnapshot else { return false }
+        if asyncLoad, !isLoaded { preloadRemovalPredicates.append(matches); dirtyWhileLoading = true }
         let removed = Set(drafts.keys.filter(matches))
         guard !removed.isEmpty else { return true }
+        for key in removed { noteDraftMutation(key, removed: true) }
         let oldDrafts = drafts, oldOrder = order, oldGenerations = generations
         for key in removed {
             drafts.removeValue(forKey: key)
             generations.removeValue(forKey: key)
         }
         order.removeAll { removed.contains($0) }
-        guard persist() else {
+        guard persistOrdinary() else {
             drafts = oldDrafts; order = oldOrder; generations = oldGenerations
             return false
         }
@@ -249,6 +447,7 @@ final class ComposerDraftStore: ObservableObject {
     }
 
     func removeAll() {
+        noteWholeStoreMutation()
         clearCount &+= 1
         drafts.removeAll()
         generations.removeAll()
@@ -266,6 +465,7 @@ final class ComposerDraftStore: ObservableObject {
     }
 
     func removeDashboard(_ dashboardID: UUID) {
+        noteWholeStoreMutation()
         clearCount &+= 1
         // Legacy/unscoped drafts cannot safely be attributed to another
         // signed-in dashboard after this identity is removed.
@@ -299,6 +499,8 @@ final class ComposerDraftStore: ObservableObject {
                                     personalOrigin: submission.personalOrigin,
                                     reservedAt: submission.reservedAt ?? Date())
         let oldDrafts = drafts, oldOrder = order, oldGenerations = generations
+        noteSubmissionMutation(submission.id, removed: false)
+        if clearingDraft { noteDraftMutation(submission.key, removed: remaining == nil) }
         submissions.append(submission)
         if clearingDraft {
             drafts.removeValue(forKey: submission.key)
@@ -334,6 +536,7 @@ final class ComposerDraftStore: ObservableObject {
               submissions[index].dashboardID == key.dashboardID else { return false }
         let oldKey = submissions[index].key
         let oldOutboundText = submissions[index].groupOutboundText
+        noteSubmissionMutation(id, removed: false)
         submissions[index].key = key
         if let groupOutboundText { submissions[index].groupOutboundText = groupOutboundText }
         guard persist() else {
@@ -354,6 +557,7 @@ final class ComposerDraftStore: ObservableObject {
               !submissions.contains(where: { $0.id != id && $0.key == destination }),
               !hasDraft(for: destination) else { return false }
         let previous = submissions[index]
+        noteSubmissionMutation(id, removed: false)
         submissions[index].personalOrigin = previous.personalOrigin ?? previous.key
         submissions[index].key = destination
         guard persist() else { submissions[index] = previous; return false }
@@ -372,9 +576,11 @@ final class ComposerDraftStore: ObservableObject {
         guard let index = submissions.firstIndex(where: { $0.id == id }) else { return false }
         let item = submissions[index]
         let oldDrafts = drafts, oldOrder = order, oldGenerations = generations
+        noteSubmissionMutation(id, removed: true)
         submissions.remove(at: index)
         if restoring {
             let key = destination ?? item.key
+            noteDraftMutation(key, removed: false)
             drafts[key] = (drafts[key] ?? .empty).restoring(restoreDraft ?? item.draft)
             refreshGeneration(for: key)
             touch(key)
@@ -434,9 +640,30 @@ final class ComposerDraftStore: ObservableObject {
             for file in files where !retained.contains(file.standardizedFileURL.path) {
                 guard let values = try? file.resourceValues(forKeys: [.contentModificationDateKey, .isRegularFileKey]),
                       values.isRegularFile == true, let modified = values.contentModificationDate,
-                      modified < cutoff else { continue }
+                      modified.timeIntervalSince(cutoff) < 0 else { continue }
                 try? FileManager.default.removeItem(at: file)
             }
+        }
+    }
+
+    /// Ordinary draft edits coalesce in the background while async loading is
+    /// on. Send reservations and their reconciliation below stay synchronous:
+    /// their return value must mean the durable record exists.
+    @discardableResult
+    private func persistOrdinary() -> Bool {
+        guard fileURL != nil else { return true }
+        guard !unreadableSnapshot else { persistenceFailed = true; return false }
+        guard asyncLoad, let writer else { return persist() }
+        // Until the merge lands there is no complete in-memory snapshot;
+        // writing it would erase drafts still only on disk. The mutation is
+        // already tracked and the merge's one clean write persists it.
+        guard isLoaded else { dirtyWhileLoading = true; return true }
+        do {
+            writer.enqueue(try snapshotData())
+            return true
+        } catch {
+            persistenceFailed = true
+            return false
         }
     }
 
@@ -445,24 +672,96 @@ final class ComposerDraftStore: ObservableObject {
         guard let fileURL else { return true }
         guard !unreadableSnapshot else { persistenceFailed = true; return false }
         do {
-            var folder = fileURL.deletingLastPathComponent()
-            try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-            var resourceValues = URLResourceValues()
-            resourceValues.isExcludedFromBackup = true
-            try folder.setResourceValues(resourceValues)
-            let snapshot = Snapshot(
-                version: 1,
-                drafts: order.compactMap { key in drafts[key].map { Entry(key: key, draft: $0) } },
-                submissions: submissions,
-                restoredPendingIDs: Array(restoredPendingIDs)
-            )
-            let data = try JSONEncoder().encode(snapshot)
-            try data.write(to: fileURL, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
-            persistenceFailed = false
-            return true
+            catchUpSnapshotBeforeCriticalWrite()
+            let data = try snapshotData()
+            let succeeded: Bool
+            if asyncLoad, let writer {
+                succeeded = writer.writeSync(data)
+            } else {
+                try Self.writeSnapshot(data, to: fileURL)
+                succeeded = true
+            }
+            persistenceFailed = !succeeded
+            return succeeded
         } catch {
             persistenceFailed = true
             return false
+        }
+    }
+
+    private func snapshotData() throws -> Data {
+        let snapshot = Snapshot(
+            version: 1,
+            drafts: order.compactMap { key in drafts[key].map { Entry(key: key, draft: $0) } },
+            submissions: submissions,
+            restoredPendingIDs: Array(restoredPendingIDs)
+        )
+        return try JSONEncoder().encode(snapshot)
+    }
+
+    nonisolated private static func writeSnapshot(_ data: Data, to fileURL: URL) throws {
+        var folder = fileURL.deletingLastPathComponent()
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        var resourceValues = URLResourceValues()
+        resourceValues.isExcludedFromBackup = true
+        try folder.setResourceValues(resourceValues)
+        try data.write(to: fileURL, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
+    }
+
+    /// Serial coalescing snapshot writes. A synchronous critical write joins
+    /// the same queue, so a stale ordinary write can never land after it.
+    private final class BackgroundSnapshotWriter: @unchecked Sendable {
+        private let fileURL: URL
+        private let queue = DispatchQueue(label: "laa.composer-drafts", qos: .utility)
+        private let completion: @Sendable (Bool) -> Void
+        private let lock = NSLock()
+        private var pending: Data?
+        private var running = false
+
+        init(fileURL: URL, completion: @escaping @Sendable (Bool) -> Void) {
+            self.fileURL = fileURL
+            self.completion = completion
+        }
+
+        func enqueue(_ data: Data) {
+            lock.lock()
+            pending = data
+            let start = !running
+            running = true
+            lock.unlock()
+            guard start else { return }
+            queue.async { [self] in drain() }
+        }
+
+        func writeSync(_ data: Data) -> Bool {
+            lock.lock()
+            // The critical snapshot includes every ordinary mutation before it,
+            // so any still-queued older bytes are superseded by definition.
+            pending = nil
+            lock.unlock()
+            var succeeded = false
+            queue.sync {
+                succeeded = (try? ComposerDraftStore.writeSnapshot(data, to: fileURL)) != nil
+            }
+            completion(succeeded)
+            return succeeded
+        }
+
+        func flush() { queue.sync {} }
+
+        private func drain() {
+            while true {
+                lock.lock()
+                guard let data = pending else {
+                    running = false
+                    lock.unlock()
+                    return
+                }
+                pending = nil
+                lock.unlock()
+                let succeeded = (try? ComposerDraftStore.writeSnapshot(data, to: fileURL)) != nil
+                completion(succeeded)
+            }
         }
     }
 

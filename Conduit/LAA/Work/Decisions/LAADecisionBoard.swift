@@ -348,7 +348,7 @@ struct LAADecisionBadgeSync: ViewModifier {
     @ObservedObject var bridge: LAABridgeSession
     let active: Bool
     @StateObject private var board = LAADecisionBoard()
-    @StateObject private var drafts = LAAWorkDrafts.makeStore()
+    @StateObject private var drafts = LAAWorkDrafts.makeStore(asyncLoad: true)
     @State private var device: String?
 
     private var currentCount: Int? {

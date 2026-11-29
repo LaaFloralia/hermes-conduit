@@ -2320,6 +2320,13 @@ final class AppState: ObservableObject {
         }
         laaEmployeeChatPreview.onMetricsFinished = { [weak self] metrics in
             self?.noteConnectionStep(metrics.summary)
+            let outcome = metrics.outcome ?? "ok"
+            if metrics.scenario == .switch, let milliseconds = metrics.cachedTranscriptMs ?? metrics.totalMs {
+                LAAPerfSignpost.shared.record(.staffSwitch, durationMs: Double(milliseconds), outcome: outcome)
+            }
+            if let milliseconds = metrics.composerEditableMs {
+                LAAPerfSignpost.shared.record(.inputReady, durationMs: Double(milliseconds), outcome: outcome)
+            }
         }
     }
 #if DEBUG
@@ -7072,7 +7079,8 @@ final class AppState: ObservableObject {
             ?? { duration in try await Task.sleep(for: duration) }
         self.defaults = defaults
         self.composerDraftStore = composerDraftStore ?? (defaults === UserDefaults.standard
-            ? ComposerDraftStore(capacity: .max, fileURL: ComposerDraftStore.defaultFileURL)
+            ? ComposerDraftStore(capacity: ComposerDraftStore.defaultDraftCapacity,
+                                 fileURL: ComposerDraftStore.defaultFileURL, asyncLoad: true)
             : ComposerDraftStore())
         self.notifierPluginNoticeChannel = NotifierPluginNoticeChannel.load(from: defaults)
         self.appInstallSource = AppInstallSource.lastKnown(in: defaults)
@@ -7086,7 +7094,7 @@ final class AppState: ObservableObject {
         // registry is empty. A locked phone that can't read the registry at
         // all decides on a later launch.
         if defaults.string(forKey: ProjectChatsInChats.deviceDefaultKey) == nil,
-           preloadedRegistry != nil || SavedDashboardRegistryStore.load() != nil {
+           preloadedRegistry != nil || !initialRegistry.dashboards.isEmpty || SavedDashboardRegistryStore.load() != nil {
             ProjectChatsInChats.settleDefault(
                 in: defaults,
                 existingInstall: !initialRegistry.dashboards.isEmpty
@@ -7205,14 +7213,21 @@ final class AppState: ObservableObject {
             .sink { [weak self] conditions in
                 MainActor.assumeIsolated { self?.deviceConditionsChanged(conditions) }
             }
-        // After init's own defaults reads, so they don't queue behind it.
-        sessionPresentationCache.prewarm()
         #if LAA_BUILD
         laaConfigureEmployeeOpenMetrics()
-        laaPrewarmEmployeeTranscripts()
-        refreshSpeechAvailabilityOffMain()
         launchInterval.end()
         #endif
+        // Presentation, employee transcript and speech preparation cost no part
+        // of the first frame; they run immediately after it has been yielded.
+        Task { @MainActor [weak self] in
+            await Task.yield()
+            guard let self else { return }
+            self.sessionPresentationCache.prewarm()
+            #if LAA_BUILD
+            self.laaPrewarmEmployeeTranscripts()
+            self.refreshSpeechAvailabilityOffMain()
+            #endif
+        }
     }
 
     func deviceConditionsChanged(_ conditions: DeviceConditions) {
