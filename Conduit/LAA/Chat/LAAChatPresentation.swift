@@ -85,15 +85,23 @@ enum LAAChatVisibility {
         return false
     }
 
+    /// `shows` runs over the whole transcript on every Chat render, and the
+    /// text test trims, lowercases and scans each body. Its answer is kept
+    /// per row, content length and tags, so a render no longer rescans every
+    /// message (build 2611291448 was killed by the watchdog mid-render).
+    private static let internalAnswers: NSCache<NSString, NSNumber> = {
+        let cache = NSCache<NSString, NSNumber>()
+        cache.countLimit = 20_000
+        return cache
+    }()
+
     static func isInternal(_ message: ChatMessage) -> Bool {
-        if isInternalText(message.content, displayKind: message.displayKind, audience: message.audience) {
-            return true
-        }
-        if let raw = message.rawContent,
-           isInternalText(raw, displayKind: message.displayKind, audience: message.audience) {
-            return true
-        }
-        return false
+        let key = "\(message.id)|\(message.content.utf8.count)|\(message.rawContent?.utf8.count ?? -1)|\(message.displayKind ?? "")|\(message.audience ?? "")" as NSString
+        if let known = internalAnswers.object(forKey: key) { return known.boolValue }
+        let answer = isInternalText(message.content, displayKind: message.displayKind, audience: message.audience)
+            || message.rawContent.map { isInternalText($0, displayKind: message.displayKind, audience: message.audience) } == true
+        internalAnswers.setObject(NSNumber(value: answer), forKey: key)
+        return answer
     }
 
     static func shows(_ message: ChatMessage) -> Bool {

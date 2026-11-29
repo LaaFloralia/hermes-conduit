@@ -177,8 +177,7 @@ struct ComposerPasteTextView: UIViewRepresentable {
         uiView.returnKeySends = returnKeySends
         uiView.canSubmitFromReturn = canSubmitFromReturn
         uiView.onSubmitFromReturn = onSubmitFromReturn
-        if isFocused, !uiView.isFirstResponder { uiView.becomeFirstResponder() }
-        if !isFocused, uiView.isFirstResponder { _ = uiView.resignFirstResponder() }
+        context.coordinator.scheduleFocusSync(on: uiView)
     }
 
     /// Assigning a font rewrites text attributes on UITextView. Never do it
@@ -238,9 +237,9 @@ struct ComposerPasteTextView: UIViewRepresentable {
         }
         func textViewDidBeginEditing(_ textView: UITextView) {
             guard isActive, !isApplyingProgrammaticState else { return }
-            // updateUIView's own becomeFirstResponder lands here mid-update:
-            // the binding already says so, and writing it again is a state
-            // change during a view update (BUS-464).
+            // The focus sync's own becomeFirstResponder lands here: the
+            // binding already says so, and writing it again would be a
+            // redundant state change (BUS-464).
             if !parent.isFocused { parent.isFocused = true }
         }
         func textViewDidEndEditing(_ textView: UITextView) {
@@ -248,6 +247,30 @@ struct ComposerPasteTextView: UIViewRepresentable {
             if parent.isFocused { parent.isFocused = false }
             flushPendingProgrammaticIfCompositionEnded(textView)
             if let view = textView as? ImagePasteTextView { parent.updateTypography(view) }
+        }
+
+        /// First-responder changes never run inside a SwiftUI update. UIKit
+        /// answers become/resign synchronously with focus, keyboard and layout
+        /// callbacks that re-enter the view graph mid-update; on a long chat
+        /// that nested update held the main thread past the 5 s exit deadline
+        /// and the watchdog killed the app (0x8BADF00D, build 2611291448).
+        /// The change lands on the next main-queue turn, coalesced, against
+        /// the binding's value at that moment.
+        private var focusSyncScheduled = false
+
+        func scheduleFocusSync(on textView: UITextView) {
+            guard !focusSyncScheduled, parent.isFocused != textView.isFirstResponder else { return }
+            focusSyncScheduled = true
+            DispatchQueue.main.async { [weak self, weak textView] in
+                guard let self else { return }
+                self.focusSyncScheduled = false
+                guard self.isActive, let textView else { return }
+                if self.parent.isFocused {
+                    if !textView.isFirstResponder { textView.becomeFirstResponder() }
+                } else if textView.isFirstResponder {
+                    _ = textView.resignFirstResponder()
+                }
+            }
         }
 
         func updateMeasuredHeight(_ height: CGFloat) {
