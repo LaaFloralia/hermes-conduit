@@ -1120,8 +1120,9 @@ private struct LAAWorkSessionHeaderGlass: ViewModifier {
             .padding(.horizontal, LAASpace.s8)
             .padding(.vertical, LAASpace.s4)
             .background {
-                if clear { Capsule().fill(LAAColor.surface) }
+                if clear { LAAColor.surface }
             }
+            .clipShape(Capsule())
             .laaGlassCapsule(interactive: false, tinted: false)
     }
 }

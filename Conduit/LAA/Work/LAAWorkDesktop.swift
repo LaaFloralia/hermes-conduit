@@ -592,7 +592,7 @@ struct LAAWorkDesktopProjectsView: View {
                                 .frame(minHeight: LAASpacing.minimumTouchTarget)
                         }
                         .buttonStyle(.plain)
-                        .background(LAAColor.filledButton, in: Capsule())
+                        .background(LAAColor.filledButton, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
                         .accessibilityIdentifier("work.projects.new")
                         Spacer(minLength: 0)
                         Button { reloadID += 1 } label: { Image(systemName: "arrow.clockwise") }

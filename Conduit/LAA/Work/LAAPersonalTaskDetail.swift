@@ -315,8 +315,8 @@ struct LAAPersonalTaskDetailView: View {
     }
 
     private func genreChip(_ genre: LAATaskGenre) -> some View {
-        HStack(spacing: 4) {
-            Image(systemName: genre.symbol).font(.caption2.weight(.semibold))
+        HStack(spacing: LAASpacing.x1) {
+            Image(systemName: genre.symbol).laaTextStyle(.section)
             Text(verbatim: genre.title)
         }
         .laaTextStyle(.secondary)

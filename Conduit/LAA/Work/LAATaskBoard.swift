@@ -1,5 +1,6 @@
 #if LAA_BUILD
 import Foundation
+import LAATokens
 import SwiftUI
 import UIKit
 
@@ -27,23 +28,23 @@ struct LAATaskGenre: Hashable, Identifiable {
     /// Muted tints from the LAA paper palette: each reads on the paper and the
     /// teal night, and none outshouts the row text.
     static let app = LAATaskGenre(id: "app", title: "LAAアプリ", symbol: "apps.iphone",
-                                  tint: tint(0x00585E, 0x75C3C3), aliases: ["LAAアプリ", "LAA アプリ", "AIアプリ"], rank: 0)
+                                  tint: LAAColor.link, aliases: ["LAAアプリ", "LAA アプリ", "AIアプリ"], rank: 0)
     static let ai = LAATaskGenre(id: "ai", title: "AI・道具", symbol: "wrench.and.screwdriver",
-                                 tint: tint(0x5A4B86, 0xB8ABE3), aliases: ["AI"], rank: 1)
+                                 tint: LAAColor.link, aliases: ["AI"], rank: 1)
     static let security = LAATaskGenre(id: "security", title: "セキュリティ", symbol: "lock.shield",
-                                       tint: tint(0x6C244C, 0xD49AB6), aliases: ["セキュリティ"], rank: 2)
+                                       tint: LAAColor.attention, aliases: ["セキュリティ"], rank: 2)
     static let environment = LAATaskGenre(id: "environment", title: "Mac・環境", symbol: "desktopcomputer",
-                                          tint: tint(0x3D5873, 0x9FBAD3), aliases: ["Mac", "環境"], rank: 3)
+                                          tint: LAAColor.secondaryText, aliases: ["Mac", "環境"], rank: 3)
     static let trade = LAATaskGenre(id: "trade", title: "トレード", symbol: "chart.line.uptrend.xyaxis",
-                                    tint: tint(0x86661C, 0xDCC07A), aliases: ["トレード", "取引"], rank: 4)
+                                    tint: LAAColor.caution, aliases: ["トレード", "取引"], rank: 4)
     static let company = LAATaskGenre(id: "company", title: "会社・法人化", symbol: "building.columns",
-                                      tint: tint(0x7A5634, 0xCDA680), aliases: ["法人化", "会社"], rank: 5)
+                                      tint: LAAColor.decorativeTan, aliases: ["法人化", "会社"], rank: 5)
     static let creative = LAATaskGenre(id: "creative", title: "制作・発信", symbol: "paintbrush.pointed",
-                                       tint: tint(0x9A4A2E, 0xE39E80), aliases: ["制作", "発信"], rank: 6)
+                                       tint: LAAColor.second, aliases: ["制作", "発信"], rank: 6)
     static let life = LAATaskGenre(id: "life", title: "学び・暮らし", symbol: "leaf",
-                                   tint: tint(0x3E6B48, 0x96C7A3), aliases: ["学び", "暮らし"], rank: 7)
+                                   tint: LAAColor.positive, aliases: ["学び", "暮らし"], rank: 7)
     static let other = LAATaskGenre(id: "other", title: "その他", symbol: "tray",
-                                    tint: tint(0x66706E, 0xA8B7B4), rank: 1_000)
+                                    tint: LAAColor.secondaryText, rank: 1_000)
 
     static let builtIn: [LAATaskGenre] = [app, ai, security, environment, trade, company, creative, life, other]
 
@@ -159,18 +160,10 @@ struct LAATaskGenre: Hashable, Identifiable {
         return result.isEmpty ? title : result
     }
 
-    private static func tint(_ light: Int, _ dark: Int) -> Color {
-        Color(uiColor: UIColor { traits in
-            let value = traits.userInterfaceStyle == .dark ? dark : light
-            return UIColor(red: CGFloat((value >> 16) & 0xFF) / 255, green: CGFloat((value >> 8) & 0xFF) / 255,
-                           blue: CGFloat(value & 0xFF) / 255, alpha: 1)
-        })
-    }
-
     static func color(hex: String) -> Color? {
         let digits = hex.hasPrefix("#") ? String(hex.dropFirst()) : hex
-        guard digits.count == 6, let value = Int(digits, radix: 16) else { return nil }
-        return tint(value, value)
+        guard digits.count == 6, let value = UInt32(digits, radix: 16) else { return nil }
+        return Color(laa: LAARGB(value))
     }
 }
 

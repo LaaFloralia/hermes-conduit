@@ -377,7 +377,7 @@ struct LAAWorkSessionRow: View {
                         .foregroundStyle(LAAColor.text).lineLimit(2).truncationMode(.middle)
                         .multilineTextAlignment(.leading).fixedSize(horizontal: false, vertical: true)
                         .accessibilityIdentifier("work.session.\(session.id)")
-                    if session.isFavorite { Image(systemName: "pin.fill").font(.caption2).foregroundStyle(LAAColor.secondaryText) }
+                    if session.isFavorite { Image(systemName: "pin.fill").laaTextStyle(.note).foregroundStyle(LAAColor.secondaryText) }
                 }
                 Text(verbatim: detail).laaTextStyle(.secondary).foregroundStyle(LAAColor.secondaryText).lineLimit(1)
                 if let lastMessage, !lastMessage.isEmpty {
@@ -387,7 +387,7 @@ struct LAAWorkSessionRow: View {
             if let pane { LAAWorkPaneBadge(value: pane) }
             LAAWorkRefLabel(ref: session.ref)
         }
-        .padding(.horizontal, LAASpacing.x4).padding(.vertical, 10)
+        .padding(.horizontal, LAASpacing.x4).padding(.vertical, LAASpacing.x3)
         .frame(maxWidth: .infinity, minHeight: LAASpacing.minimumRowHeight, alignment: .leading).contentShape(Rectangle())
     }
 
@@ -432,9 +432,9 @@ struct LAAWorkChildDisclosure: View {
         Button(action: toggle) {
             HStack(spacing: LAASpacing.x1) {
                 Text(verbatim: "\(count)").laaTextStyle(.secondary).foregroundStyle(LAAColor.secondaryText)
-                Image(systemName: "chevron.right").font(.caption.weight(.semibold))
+                Image(systemName: "chevron.down").font(.caption.weight(.semibold))
                     .foregroundStyle(LAAColor.secondaryText)
-                    .rotationEffect(.degrees(open ? 90 : 0))
+                    .rotationEffect(.degrees(open ? 0 : -90))
             }
             .padding(.horizontal, LAASpacing.x2)
             .frame(minWidth: LAASpacing.minimumTouchTarget, minHeight: LAASpacing.minimumTouchTarget)
