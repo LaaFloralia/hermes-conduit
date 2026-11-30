@@ -10,6 +10,7 @@ import { resolvePaseoBin } from '../config.mjs';
 import { BridgeError } from '../errors.mjs';
 import { providerAvailability, withAvailability } from './availability.mjs';
 import { entranceProfiles, workRoute } from './entrance-profiles.mjs';
+import { geminiApiOverrideActive } from './gemini-api-override.mjs';
 
 const DEFAULT_PROFILE = 'opus-high';
 // The harnesses a Work session can run on; one that cannot run now keeps its place with the
@@ -171,8 +172,14 @@ function pickerOptions(table, availability) {
   }
   const published = validDefault ? [...profiles.values()] : [];
   const usedHarnesses = new Set(models.flatMap((row) => [row.harnessId, row.fastHarness]));
+  const apiOverride = geminiApiOverrideActive();
+  const effectiveDefault = validDefault
+    ? (apiOverride && profiles.has('pi-api-neon-high') && profiles.get('pi-api-neon-high')?.available !== false
+      ? 'pi-api-neon-high'
+      : defaultProfile)
+    : null;
   return { profiles: published, switchProfiles: published,
-    defaultProfile: validDefault ? defaultProfile : null, defaultMode: 'bypass',
+    defaultProfile: effectiveDefault, defaultMode: 'bypass',
     harnesses: validDefault ? harnesses.filter((row) => usedHarnesses.has(row.id)) : [], models: validDefault ? models : [],
     chat: { harnesses: validDefault && chatModels.size ? [chatHarness] : [], models: validDefault ? [...chatModels.values()] : [] } };
 }

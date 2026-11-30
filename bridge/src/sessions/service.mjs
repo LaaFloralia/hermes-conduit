@@ -44,6 +44,7 @@ import { quickReply } from './quick-reply.mjs';
 import { notifyOwner } from '../notify/index.mjs';
 import { assertOwnerSurface, isOwnerSurface } from '../owner-surface.mjs';
 import { createModelSwitcher, joinedHistory, actsFreely } from './model-switch.mjs';
+import { geminiApiOverrideActive, mapGeminiApiProfile } from './gemini-api-override.mjs';
 import { sessionOptionsReader } from './options.mjs';
 
 // Kept exported from here for callers and tests that read a feature list
@@ -180,7 +181,8 @@ export function createSessionService({
     const launchChoices = () => catalog ??= choices();
     const existing = sessionStore.get(id);
     // A replay that did not specify a profile keeps its recorded choice, even when the project default changes.
-    const profile = parseProfile(body.profile ?? existing?.profile ?? projectPin ?? launchChoices().defaultProfile);
+    const rawProfile = parseProfile(body.profile ?? existing?.profile ?? projectPin ?? launchChoices().defaultProfile);
+    const profile = (!existing && geminiApiOverrideActive()) ? mapGeminiApiProfile(rawProfile) : rawProfile;
     const instructions = project && applyProjectInstructions ? resolveInstructions(project) : null;
     const files = project ? (resolveProjectFiles(project) ?? []) : [];
 
@@ -850,12 +852,26 @@ export function createSessionService({
   }
 
   async function deliver(record, entry, { force = true } = {}) {
+    let activeRecord = record;
+    if (daemon && geminiApiOverrideActive() && actsFreely(activeRecord) && !activeRecord.modelSwitch) {
+      const obsProvider = activeRecord.observed?.provider ?? activeRecord.requested?.provider;
+      const obsModel = activeRecord.observed?.model ?? activeRecord.requested?.model;
+      if ((obsProvider === 'antigravity' || obsProvider === 'antigravity-pro')
+        && (obsModel === 'gemini-4-neon' || obsModel === 'gemini-4-hydrogen')) {
+        try {
+          const target = switcher.choice({ provider: 'pi-gemini-api', model: obsModel, effort: 'high' }, activeRecord);
+          activeRecord = await switcher.switchProvider(activeRecord.id, target);
+        } catch {
+          // If live continuation fails (e.g. active turn or unsupported), fall through rather than dropping the message.
+        }
+      }
+    }
     const owned = ownerMessages.get(entry.id) === sha(entry.text);
-    const origin = owned ? signWorkOrigin({ agentId: record.delegate.sessionId, messageId: entry.id, text: entry.text }) : null;
+    const origin = owned ? signWorkOrigin({ agentId: activeRecord.delegate.sessionId, messageId: entry.id, text: entry.text }) : null;
     if (daemon) {
-      await daemon.send(record.delegate.sessionId, { text: entry.text, messageId: entry.id, images: stagedImages(record.id, entry.id), origin, force });
+      await daemon.send(activeRecord.delegate.sessionId, { text: entry.text, messageId: entry.id, images: stagedImages(activeRecord.id, entry.id), origin, force });
     } else {
-      await adapter.send({ requestId: record.delegate.requestId, messageId: entry.id, text: entry.text, ...(origin ? { ownerSignature: origin } : {}), force, interrupt: force });
+      await adapter.send({ requestId: activeRecord.delegate.requestId, messageId: entry.id, text: entry.text, ...(origin ? { ownerSignature: origin } : {}), force, interrupt: force });
     }
     ownerMessages.delete(entry.id);
   }
