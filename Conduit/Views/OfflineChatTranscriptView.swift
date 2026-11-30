@@ -56,7 +56,10 @@ struct OfflineChatTranscriptView: View {
                             .foregroundStyle(.secondary)
                             .padding(.top, 60)
                     }
-                    OfflineChatRows(rows: presentation.displayedRows)
+                    OfflineChatRows(
+                        rows: presentation.displayedRows,
+                        sessionIDs: presentation.chatSessionIDs
+                    )
                     // A message sent while the chat is on its way waits
                     // below the copy.
                     if let pending = appState.pendingComposerSendOnScreen {
@@ -96,6 +99,7 @@ struct OfflineChatTranscriptView: View {
 /// card with their times, pictures kept on the phone, reactions.
 private struct OfflineChatRows: View {
     let rows: [ChatMessageScrollTarget]
+    let sessionIDs: Set<String>
     @EnvironmentObject var appState: AppState
     /// Which step cards are open, for this conversation only: the scroll
     /// view's `.id` starts the next one with its own.
@@ -108,12 +112,44 @@ private struct OfflineChatRows: View {
         _ = stepToggleRevision
         let preferences = appState.displayPreferences
         return rows.filter { row in
-            row.drawsRow(preferences: preferences, isBusy: appState.isBusy, disclosure: disclosure)
+#if LAA_BUILD
+            guard LAAChatVisibility.shows(row.message) else { return false }
+#endif
+            return row.drawsRow(preferences: preferences, isBusy: appState.isBusy, disclosure: disclosure)
         }
     }
 
     var body: some View {
-        ForEach(drawnRows) { row in
+        let visible = drawnRows
+#if LAA_BUILD
+        let activeGroup = appState.laaActiveGroup ?? LAAGroupsStore.shared.group(forSessionIDs: sessionIDs)
+        let isGroupChat = activeGroup != nil
+        let groupMain = activeGroup?.main
+#endif
+        ForEach(visible) { row in
+#if LAA_BUILD
+            let senderContinues = LAASenderRun.continues(
+                row,
+                in: visible,
+                inGroup: isGroupChat,
+                groupMain: groupMain
+            )
+            MessageBubble(
+                message: row.message,
+                gatewayResolver: appState.gatewayMediaResolver,
+                step: row.step,
+                stepsAbove: row.stepsAbove,
+                laaSenderContinues: senderContinues,
+                laaIsGroupChat: isGroupChat,
+                laaGroupMain: groupMain
+            )
+            .equatable()
+            .environment(\.laaSenderContinues, senderContinues)
+            .laaChatDaySection(
+                date: MessageTimestampFormatter.date(from: row.message.timestamp),
+                previous: LAAChatDay.previousDate(before: row.order, in: visible)
+            )
+#else
             MessageBubble(
                 message: row.message,
                 gatewayResolver: appState.gatewayMediaResolver,
@@ -121,6 +157,7 @@ private struct OfflineChatRows: View {
                 stepsAbove: row.stepsAbove
             )
             .equatable()
+#endif
         }
         .environment(\.chatRowDisclosure, disclosure)
         .onReceive(disclosure.groupToggles.$revision) { stepToggleRevision = $0 }

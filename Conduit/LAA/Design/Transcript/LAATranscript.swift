@@ -19,6 +19,8 @@ enum LAATranscriptMetrics {
     static var ownerBubbleMacMax: CGFloat { Tokens.bubbleMaxWidthMac * scale }
 
     static var avatar: CGFloat { Tokens.mascot * scale }
+    /// Fixed-frame 30 pt speaker/source avatar for settled transcript rows and group headers.
+    static var speakerAvatar: CGFloat { LAASender.avatarSize * scale }
     static var speakerSpacing: CGFloat { Tokens.speakerGap * scale }
     static var speakerNameSize: CGFloat { Tokens.speakerName * scale }
     static var speakerRoleSize: CGFloat { Tokens.speakerRole * scale }
@@ -73,14 +75,69 @@ struct LAAOwnerBubbleWidth: Layout {
     }
 }
 
-/// The speaker line above a turn: the 24 pt picture, the name in 13/500 and
-/// the role as a muted 12 pt label (`Administration`, `Secretary`), and the
-/// message's time. The owner's line trails, mirrored.
+/// Fixed-frame SF Symbol tile for non-staff notification sources
+/// (`decision_board`, `proactive_alert`, `system_notice`).
+struct LAASourceAvatarTile: View {
+    let symbolName: String
+    var size: CGFloat = LAASender.avatarSize
+
+    var body: some View {
+        ZStack {
+            Circle()
+                .fill(LAAColor.subtleSurface)
+            Circle()
+                .strokeBorder(LAAColor.separator, lineWidth: LAAStroke.rule)
+            Image(systemName: symbolName)
+                .font(.system(size: size * 0.45, weight: .medium))
+                .foregroundStyle(LAAColor.secondaryText)
+        }
+        .frame(width: size, height: size)
+        .accessibilityHidden(true)
+    }
+}
+
+/// Fixed-frame 30 pt local cached avatar for settled transcript rows and previews.
+/// Strictly resolves bundled local assets via `LAAChatsAvatarCache` (zero network
+/// URLs, zero `StaffAvatarLoop`/`AVQueuePlayer`), renders `LAASourceAvatarTile`
+/// for notification sources, and renders `LAAAgentPlaceholderAvatar` for invalid
+/// or neutral speakers.
+struct LAATranscriptAvatar: View {
+    let author: LAASender.Author
+    var size: CGFloat = LAASender.avatarSize
+
+    var body: some View {
+        Group {
+            if let sourceKind = author.sourceKind, sourceKind.usesSourceTile {
+                LAASourceAvatarTile(symbolName: sourceKind.symbolName, size: size)
+            } else if author.isNeutral {
+                LAAAgentPlaceholderAvatar(size: size)
+            } else if let profile = author.profile,
+                      let image = LAAChatsAvatarCache.image(profile: profile) {
+                Image(uiImage: image)
+                    .resizable()
+                    .scaledToFill()
+                    .frame(width: size, height: size)
+                    .clipShape(Circle())
+            } else {
+                LAAAgentPlaceholderAvatar(size: size)
+            }
+        }
+        .frame(width: size, height: size)
+        .accessibilityHidden(true)
+    }
+}
+
+/// The speaker line above a turn: the picture, the name in 13/500 and
+/// the role as a muted 12 pt label (`Administration`, `Secretary`), optional
+/// report source label (`完了報告`, `定期実行`), and the message's time.
+/// The owner's line trails, mirrored.
 struct LAATranscriptSpeakerLine<Avatar: View>: View {
     let name: String
     var role: String? = nil
+    var sourceKind: LAAMessageSourceKind? = nil
     var timestamp: String? = nil
     var trailing = false
+    var avatarSize: CGFloat = LAATranscriptMetrics.avatar
     var nameIdentifier = "chat.sender.agent"
     @ViewBuilder let avatar: Avatar
 
@@ -95,14 +152,18 @@ struct LAATranscriptSpeakerLine<Avatar: View>: View {
                 avatarView
                 nameText
                 if let role { LAATranscriptRoleLabel(role: role) }
+                if let sourceKind, !sourceKind.usesSourceTile {
+                    LAATranscriptRoleLabel(role: sourceKind.label)
+                        .accessibilityIdentifier("chat.sender.source")
+                }
                 LAATranscriptTime(timestamp: timestamp)
             }
         }
-        .frame(minHeight: LAATranscriptMetrics.avatar)
+        .frame(minHeight: avatarSize)
     }
 
     private var avatarView: some View {
-        avatar.frame(width: LAATranscriptMetrics.avatar, height: LAATranscriptMetrics.avatar)
+        avatar.frame(width: avatarSize, height: avatarSize)
             .accessibilityHidden(true)
     }
 
@@ -177,14 +238,22 @@ struct LAATranscriptAgentTurn<Avatar: View, Content: View>: View {
     let name: String
     var continues = false
     var role: String? = nil
+    var sourceKind: LAAMessageSourceKind? = nil
     var timestamp: String? = nil
+    var avatarSize: CGFloat = LAATranscriptMetrics.avatar
     @ViewBuilder let avatar: Avatar
     @ViewBuilder let content: Content
 
     var body: some View {
         VStack(alignment: .leading, spacing: LAATranscriptMetrics.speakerToProse) {
             if !continues {
-                LAATranscriptSpeakerLine(name: name, role: role, timestamp: timestamp) { avatar }
+                LAATranscriptSpeakerLine(
+                    name: name,
+                    role: role,
+                    sourceKind: sourceKind,
+                    timestamp: timestamp,
+                    avatarSize: avatarSize
+                ) { avatar }
             }
             content
                 .frame(maxWidth: LAATranscriptMetrics.proseMeasure ?? .infinity, alignment: .leading)

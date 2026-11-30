@@ -40,41 +40,140 @@ enum LAASender {
         LAAStaff(profile: profile)?.name ?? (profile == "default" ? LAACopy.agent : identity.name)
     }
 
-    /// Who an agent row names: the staff member who said it in a group
-    /// (`ChatMessage.laaSpeaker`, or the store's live speaker while it
-    /// streams), else the conversation's own agent.
+    /// Neutral label rendered for invalid/spoofed speakers or unattributed legacy
+    /// rows in custom groups whose main staff is not Monet.
+    static let neutralSpeakerLabel = "AI社員"
+
+    /// Who an agent row names: a notification source (`decision_board`,
+    /// `proactive_alert`, `system_notice`), an allowlisted group staff member,
+    /// the conversation's own agent, or a neutral fallback when anti-spoofing
+    /// rejects an invalid speaker or a custom group row has nil speaker.
     struct Author: Equatable {
-        let profile: String
+        let profile: String?
         let name: String
         let role: String?
         /// The picture's accessibility name; the agent's own for the
         /// conversation's agent.
         let avatarName: String
+        /// Non-nil when the row carries a closed `LAAMessageSourceKind`.
+        let sourceKind: LAAMessageSourceKind?
+        /// True when the row must render the neutral placeholder avatar
+        /// (never attributed to Monet).
+        let isNeutral: Bool
     }
 
-    static func author(speaker: String?, conversation profile: String, identity: ConversationAgentIdentity) -> Author {
-        guard let speaker = LAASenderRun.groupSpeaker(speaker) else {
-            return Author(profile: profile, name: LAAChatPerson.name(agentName(profile: profile, identity: identity)),
-                          role: LAAChatPerson.role(profile: profile), avatarName: identity.name)
+    static func author(
+        speaker: String?,
+        speakerInvalid: Bool = false,
+        sourceKind: LAAMessageSourceKind? = nil,
+        conversation profile: String,
+        identity: ConversationAgentIdentity,
+        group: LAAGroup? = nil
+    ) -> Author {
+        author(
+            speaker: speaker,
+            speakerInvalid: speakerInvalid,
+            sourceKind: sourceKind,
+            conversation: profile,
+            identity: identity,
+            inGroup: group != nil,
+            groupMain: group?.main
+        )
+    }
+
+    static func author(
+        speaker: String?,
+        speakerInvalid: Bool = false,
+        sourceKind: LAAMessageSourceKind? = nil,
+        conversation profile: String,
+        identity: ConversationAgentIdentity,
+        inGroup: Bool,
+        groupMain: String? = nil
+    ) -> Author {
+        // 1. Notification/system sources render fixed-frame SF Symbol tile + source label.
+        if let sourceKind, sourceKind.usesSourceTile {
+            return Author(
+                profile: nil,
+                name: sourceKind.label,
+                role: nil,
+                avatarName: sourceKind.label,
+                sourceKind: sourceKind,
+                isNeutral: false
+            )
         }
-        let name = LAAChatPerson.name(LAAStaff(profile: speaker)?.name ?? speaker)
-        return Author(profile: speaker, name: name, role: LAAChatPerson.role(profile: speaker), avatarName: name)
+
+        // 2. Anti-spoofing: speaker present but outside closed 7-staff allowlist
+        // NEVER falls back to Monet.
+        let trimmedSpeaker = speaker?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let validatedSpeaker = LAAGroup.validatedSpeaker(trimmedSpeaker)
+        let rejected = speakerInvalid || (trimmedSpeaker != nil && !trimmedSpeaker!.isEmpty && validatedSpeaker == nil)
+        if rejected {
+            return Author(
+                profile: nil,
+                name: neutralSpeakerLabel,
+                role: nil,
+                avatarName: neutralSpeakerLabel,
+                sourceKind: sourceKind,
+                isNeutral: true
+            )
+        }
+
+        // 3. Valid allowlisted speaker (any of the 7 eligible staff).
+        if let valid = validatedSpeaker {
+            let name = LAAChatPerson.name(LAAStaff(profile: valid)?.name ?? valid)
+            return Author(
+                profile: valid,
+                name: name,
+                role: LAAChatPerson.role(profile: valid),
+                avatarName: name,
+                sourceKind: sourceKind,
+                isNeutral: false
+            )
+        }
+
+        // 4. Legacy nil speaker in a custom group where main != laa-monet -> neutral.
+        if inGroup, let groupMain, groupMain != LAAGroup.monet {
+            return Author(
+                profile: nil,
+                name: neutralSpeakerLabel,
+                role: nil,
+                avatarName: neutralSpeakerLabel,
+                sourceKind: sourceKind,
+                isNeutral: true
+            )
+        }
+
+        // 5. Legacy nil speaker in All Staff (group.main == laa-monet) or 1:1 chat -> conversation agent.
+        let resolvedName = LAAChatPerson.name(agentName(profile: profile, identity: identity))
+        return Author(
+            profile: profile,
+            name: resolvedName,
+            role: LAAChatPerson.role(profile: profile),
+            avatarName: identity.name,
+            sourceKind: sourceKind,
+            isNeutral: false
+        )
     }
 
     /// A routine report card's title in a group (定期実行): led by the staff
     /// member whose routine it is, unless the title already names them.
     static func reportTitle(_ title: String, speaker: String?) -> String {
-        guard let speaker, let staff = LAAStaff(profile: speaker) else { return title }
+        guard let valid = LAAGroup.validatedSpeaker(speaker), let staff = LAAStaff(profile: valid) else { return title }
         let name = LAAChatPerson.name(staff.name)
         guard !name.isEmpty, !title.hasPrefix(name) else { return title }
         return name + " · " + title
     }
 
     /// The staff member responsible for a scheduled-run report row: prefers the
-    /// authoritative `display_metadata.speaker`, and falls back to a leading
-    /// staff name in legacy untagged report titles.
-    static func reportStaff(speaker: String?, title: String) -> LAAStaff? {
-        if let speaker, let staff = LAAStaff(profile: speaker) { return staff }
+    /// authoritative `display_metadata.speaker` (validated against the closed
+    /// 7-staff allowlist), and falls back to a leading staff name in legacy
+    /// untagged report titles when speaker was not rejected.
+    static func reportStaff(speaker: String?, speakerInvalid: Bool = false, title: String) -> LAAStaff? {
+        if speakerInvalid { return nil }
+        if let valid = LAAGroup.validatedSpeaker(speaker), let staff = LAAStaff(profile: valid) { return staff }
+        if let speaker, !speaker.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            return nil
+        }
         let trimmed = title.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return nil }
         for staff in LAAGroup.eligible {
@@ -139,32 +238,44 @@ struct LAAAgentMessageRow<Avatar: View, Content: View>: View {
     }
 }
 
-/// A neutral face for an AI that has no employee mascot: the model is named
-/// beside it, and nothing about the picture claims an employee.
+/// A neutral face for an AI that has no employee mascot or failed speaker
+/// allowlist validation: nothing about the picture claims an employee.
 struct LAAAgentPlaceholderAvatar: View {
     var size: CGFloat = LAASender.avatarSize
     var body: some View {
-        Image(systemName: "sparkle")
-            .font(.system(size: size * 0.45, weight: .semibold))
-            .foregroundStyle(LAAColor.link)
-            .frame(width: size, height: size)
-            .background(LAAColor.selectionFill, in: Circle())
-            .overlay { Circle().strokeBorder(LAAColor.separator, lineWidth: 0.5) }
+        ZStack {
+            Circle()
+                .fill(LAAColor.subtleSurface)
+            Circle()
+                .strokeBorder(LAAColor.separator, lineWidth: LAAStroke.rule)
+            Image(systemName: "sparkle")
+                .font(.system(size: size * 0.45, weight: .semibold))
+                .foregroundStyle(LAAColor.secondaryText)
+        }
+        .frame(width: size, height: size)
+        .accessibilityHidden(true)
     }
 }
 
 /// Which rows start a run. A row continues the run when the row right
-/// before it is the same speaker's message bubble. In a group, each staff
-/// member who answers is a speaker of their own (`member`), so a reply by
-/// another member starts a new run with its own header.
+/// before it is the same speaker's ordinary message bubble within the
+/// run-collapsing window, on the same calendar day, with no notification
+/// source, owner-note, or invalid-speaker boundary.
 enum LAASenderRun {
     enum Speaker: Equatable { case owner, agent, member(String), other }
 
-    /// A group row's staff profile; nil for the conversation's own agent
-    /// (Monet chairs every group, so her rows stay `agent`).
+    /// Maximum gap between consecutive same-speaker turns in a group chat
+    /// before showing the header again (3 minutes).
+    static let groupBreakInterval: TimeInterval = 180
+    /// Maximum gap between consecutive same-speaker turns in a 1:1 chat
+    /// before showing the header again (15 minutes).
+    static let directBreakInterval: TimeInterval = 900
+
+    /// A group row's validated non-Monet staff profile; nil for Monet or
+    /// absent/invalid speakers.
     static func groupSpeaker(_ profile: String?) -> String? {
-        guard let profile, !profile.isEmpty, profile != LAAGroup.monet else { return nil }
-        return profile
+        guard let valid = LAAGroup.validatedSpeaker(profile), valid != LAAGroup.monet else { return nil }
+        return valid
     }
 
     /// An agent row's speaker: the group member who said it, else the agent.
@@ -177,28 +288,129 @@ enum LAASenderRun {
         return speakers[index - 1] == speakers[index]
     }
 
-    /// The chat transcript's rows: steps (thinking, tools) break a run, so the
-    /// reply after them names its speaker again.
-    static func speaker(of target: ChatMessageScrollTarget) -> Speaker {
+    /// Resolves a message's run-collapsing speaker identity. Returns `.other`
+    /// (always starts a fresh header) for steps, steers, system/tool rows,
+    /// non-nil `laaSourceKind`, `laaOwnerNote`, invalid speakers, or legacy
+    /// nil-speaker rows inside a custom non-Monet group.
+    static func speaker(
+        of target: ChatMessageScrollTarget,
+        inGroup: Bool = false,
+        groupMain: String? = nil
+    ) -> Speaker {
         guard target.step == nil, !target.isStep else { return .other }
-        switch target.message.role {
-        case .user: return target.message.isSteer ? .other : .owner
-        case .assistant: return agent(target.message.laaSpeaker)
-        default: return .other
+        return speaker(of: target.message, inGroup: inGroup, groupMain: groupMain)
+    }
+
+    static func speaker(
+        of message: ChatMessage,
+        inGroup: Bool = false,
+        groupMain: String? = nil
+    ) -> Speaker {
+        if message.laaSourceKind != nil || message.laaOwnerNote || message.laaSpeakerInvalid {
+            return .other
+        }
+        switch message.role {
+        case .user:
+            return message.isSteer ? .other : .owner
+        case .assistant:
+            if let raw = message.laaSpeaker?.trimmingCharacters(in: .whitespacesAndNewlines), !raw.isEmpty {
+                guard let valid = LAAGroup.validatedSpeaker(raw) else { return .other }
+                return valid == LAAGroup.monet ? .agent : .member(valid)
+            }
+            if inGroup, let groupMain, groupMain != LAAGroup.monet {
+                return .other
+            }
+            return .agent
+        default:
+            return .other
         }
     }
 
-    /// The previous visible row, found by order like the day separator.
-    static func continues(_ target: ChatMessageScrollTarget, in visible: [ChatMessageScrollTarget]) -> Bool {
-        let speaker = speaker(of: target)
-        guard speaker != .other else { return false }
+    /// True when `target` may omit its header because the immediately preceding
+    /// visible row is the same speaker without crossing a day boundary,
+    /// notification source, standalone owner-note, invalid speaker, or time gap
+    /// (`>= 180s` in groups, `>= 900s` in 1:1).
+    static func continues(
+        _ target: ChatMessageScrollTarget,
+        in visible: [ChatMessageScrollTarget],
+        inGroup: Bool = false,
+        groupMain: String? = nil,
+        calendar: Calendar = .current
+    ) -> Bool {
+        let currentSpeaker = speaker(of: target, inGroup: inGroup, groupMain: groupMain)
+        guard currentSpeaker != .other else { return false }
         var lower = 0, upper = visible.count
         while lower < upper {
             let middle = lower + (upper - lower) / 2
             if visible[middle].order < target.order { lower = middle + 1 } else { upper = middle }
         }
         guard lower > 0 else { return false }
-        return self.speaker(of: visible[lower - 1]) == speaker
+        let previous = visible[lower - 1]
+        if previous.message.laaSourceKind != nil
+            || previous.message.laaOwnerNote
+            || previous.message.laaSpeakerInvalid {
+            return false
+        }
+        guard speaker(of: previous, inGroup: inGroup, groupMain: groupMain) == currentSpeaker else {
+            return false
+        }
+        let currentDate = MessageTimestampFormatter.date(from: target.message.timestamp)
+        let previousDate = MessageTimestampFormatter.date(from: previous.message.timestamp)
+        if LAAChatDay.startsSection(currentDate, after: previousDate, calendar: calendar) {
+            return false
+        }
+        if let currentDate, let previousDate {
+            let threshold = inGroup ? groupBreakInterval : directBreakInterval
+            let elapsed = abs(currentDate.timeIntervalSince(previousDate))
+            if !(elapsed < threshold) {
+                return false
+            }
+        }
+        return true
+    }
+
+    /// Matching run-continuation check for `StreamingBubble` so headers never
+    /// flicker or misattribute while a turn streams before settling.
+    static func streamingContinues(
+        previous: ChatMessage?,
+        liveAttribution: LAAGroupsStore.LiveTurnAttribution,
+        startedAt: Date? = nil,
+        inGroup: Bool,
+        groupMain: String? = nil,
+        calendar: Calendar = .current
+    ) -> Bool {
+        guard let previous, previous.role == .assistant else { return false }
+        if liveAttribution.speakerInvalid || liveAttribution.sourceKind != nil || liveAttribution.isOwnerNote {
+            return false
+        }
+        if previous.laaSpeakerInvalid || previous.laaSourceKind != nil || previous.laaOwnerNote {
+            return false
+        }
+        let liveSpeaker: Speaker
+        if let valid = LAAGroup.validatedSpeaker(liveAttribution.speaker) {
+            liveSpeaker = valid == LAAGroup.monet ? .agent : .member(valid)
+        } else if inGroup, let groupMain, groupMain != LAAGroup.monet {
+            return false
+        } else {
+            liveSpeaker = .agent
+        }
+        guard speaker(of: previous, inGroup: inGroup, groupMain: groupMain) == liveSpeaker else {
+            return false
+        }
+        let previousDate = MessageTimestampFormatter.date(from: previous.timestamp)
+        if let startedAt {
+            if LAAChatDay.startsSection(startedAt, after: previousDate, calendar: calendar) {
+                return false
+            }
+            if let previousDate {
+                let threshold = inGroup ? groupBreakInterval : directBreakInterval
+                let elapsed = abs(startedAt.timeIntervalSince(previousDate))
+                if !(elapsed < threshold) {
+                    return false
+                }
+            }
+        }
+        return true
     }
 }
 

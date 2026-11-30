@@ -667,6 +667,49 @@ struct InputPromptActivity: Equatable {
 
 // MARK: - ChatMessage
 
+#if LAA_BUILD
+/// Closed set of non-ordinary / structured message sources in LAA chats and groups.
+/// Matches the backend wire contract (`display_metadata.source_kind` and `laa.group.speaker`).
+enum LAAMessageSourceKind: String, Codable, Equatable, Hashable, CaseIterable, Sendable {
+    case decisionBoard = "decision_board"
+    case proactiveAlert = "proactive_alert"
+    case systemNotice = "system_notice"
+    case workReport = "work_report"
+    case routineReport = "routine_report"
+
+    var label: String {
+        switch self {
+        case .decisionBoard: return "判断ボード"
+        case .proactiveAlert: return "通知"
+        case .systemNotice: return "システム通知"
+        case .workReport: return "完了報告"
+        case .routineReport: return "定期実行"
+        }
+    }
+
+    var symbolName: String {
+        switch self {
+        case .decisionBoard: return "bell.badge"
+        case .proactiveAlert: return "bell"
+        case .systemNotice: return "info.circle"
+        case .workReport: return "checkmark.circle"
+        case .routineReport: return "clock"
+        }
+    }
+
+    /// True for non-staff notification sources that render a fixed-frame SF Symbol
+    /// tile and source label instead of a staff avatar.
+    var usesSourceTile: Bool {
+        switch self {
+        case .decisionBoard, .proactiveAlert, .systemNotice:
+            return true
+        case .workReport, .routineReport:
+            return false
+        }
+    }
+}
+#endif
+
 struct ChatMessage: Identifiable, Equatable {
     let id: String
     let role: MessageRole
@@ -703,9 +746,19 @@ struct ChatMessage: Identifiable, Equatable {
     var stepDuration: TimeInterval? = nil
 #if LAA_BUILD
     /// Who said this in an LAA group (`display_metadata.speaker`, or the
-    /// live `laa.group.speaker`): a staff profile such as `laa-cfo`. Nil
-    /// for the conversation's own agent.
+    /// live `laa.group.speaker`): a staff profile in the closed 7-staff
+    /// allowlist (`LAAGroup.eligible`), e.g. `laa-cfo`. Nil when absent or
+    /// rejected (see `laaSpeakerInvalid`).
     var laaSpeaker: String? = nil
+    /// Closed notification/report source classification (`display_metadata.source_kind`,
+    /// or legacy `laa-owner-note:proactive-*` fallback when `source_kind` is absent).
+    var laaSourceKind: LAAMessageSourceKind? = nil
+    /// True when persisted with `display_metadata.laa_owner_note == true`.
+    /// Standalone owner-note posts always break sender runs.
+    var laaOwnerNote: Bool = false
+    /// True when `display_metadata.speaker` was present and failed the closed
+    /// 7-staff allowlist validation. Prevents fallback attribution to Monet.
+    var laaSpeakerInvalid: Bool = false
 #endif
 
     // Non-codable because it contains closures in some uses; serialization

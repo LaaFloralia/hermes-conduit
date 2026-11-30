@@ -1,4 +1,5 @@
 #if LAA_BUILD
+import LAAKit
 import SwiftUI
 
 extension AppState {
@@ -113,45 +114,90 @@ struct LAAEmployeeChatOpeningView: View {
             if draft.isEmpty { Text(verbatim: LAACopy.chatMessage).foregroundStyle(LAAColor.secondaryText).allowsHitTesting(false) }
         }
     }
+    private var activeGroup: LAAGroup? {
+        if let active = appState.laaActiveGroup { return active }
+        if let sessionIDs = preview.presentation?.chatSessionIDs,
+           let matched = LAAGroupsStore.shared.group(forSessionIDs: sessionIDs) {
+            return matched
+        }
+        if let queuedID = preview.queueTargetSessionID,
+           let matched = LAAGroupsStore.shared.group(forSessionIDs: [queuedID]) {
+            return matched
+        }
+        return nil
+    }
+    private var previewTargets: [ChatMessageScrollTarget] {
+        var cache = ChatMessageScrollTargetCache()
+        cache.update(for: messages)
+        return cache.targets
+    }
     var body: some View {
+        let group = activeGroup
+        let isGroupChat = group != nil
+        let groupMain = group?.main
+        let targets = previewTargets
         VStack(spacing: 0) {
             ScrollView {
             LazyVStack(spacing: LAATranscriptMetrics.rowGap) {
                 if messages.isEmpty {
-                    VStack(spacing: 8) {
+                    VStack(spacing: LAASpace.s8) {
                         StaffAvatarView(profile: profile, name: name, size: 132)
                         Text(verbatim: name).font(LAAType.employeeName)
-                    }.padding(.top, 100)
+                    }.padding(.top, LAASpace.s96)
                 }
-                ForEach(messages) { message in
+                ForEach(targets) { target in
+                    let message = target.message
+                    let continues = LAASenderRun.continues(
+                        target,
+                        in: targets,
+                        inGroup: isGroupChat,
+                        groupMain: groupMain
+                    )
                     // The live conversation's own rows (LAATranscript), so the
                     // preview hands over to it without a jump.
-                    if message.role == .user {
-                        LAATranscriptOwnerTurn(timestamp: message.timestamp) {
-                            // Selectable text, as in the conversation: a hold selects it.
-                            HugsIdealWidth {
-                                OwnerVerbatimText(text: ReplyQuoteEnvelope.parse(message.content)?.message ?? message.content,
-                                                  foregroundStyle: LAAColor.text)
-                            }
-                            .laaTranscriptOwnerBubble()
-                        }.laaChatColumn(.trailing)
-                    } else if message.role == .assistant || message.role == .partial {
-                        let author = LAASender.author(
-                            speaker: message.laaSpeaker,
-                            conversation: profile,
-                            identity: ConversationAgentIdentity.workspace(name: name, photoURL: nil)
-                        )
-                        LAATranscriptAgentTurn(name: author.name, role: author.role, timestamp: message.timestamp) {
-                            StaffAvatarView(profile: author.profile, name: author.avatarName, size: LAATranscriptMetrics.avatar, scrolling: true)
-                        } content: {
-                            MarkdownText(source: message.content)
-                        }.laaChatColumn(.leading)
+                    Group {
+                        if message.role == .user {
+                            LAATranscriptOwnerTurn(continues: continues, timestamp: message.timestamp) {
+                                // Selectable text, as in the conversation: a hold selects it.
+                                HugsIdealWidth {
+                                    OwnerVerbatimText(text: ReplyQuoteEnvelope.parse(message.content)?.message ?? message.content,
+                                                      foregroundStyle: LAAColor.text)
+                                }
+                                .laaTranscriptOwnerBubble()
+                            }.laaChatColumn(.trailing)
+                        } else if message.role == .assistant || message.role == .partial {
+                            let author = LAASender.author(
+                                speaker: message.laaSpeaker,
+                                speakerInvalid: message.laaSpeakerInvalid,
+                                sourceKind: message.laaSourceKind,
+                                conversation: profile,
+                                identity: ConversationAgentIdentity.workspace(name: name, photoURL: nil),
+                                inGroup: isGroupChat,
+                                groupMain: groupMain
+                            )
+                            LAATranscriptAgentTurn(
+                                name: author.name,
+                                continues: continues,
+                                role: author.role,
+                                sourceKind: author.sourceKind,
+                                timestamp: message.timestamp,
+                                avatarSize: LAATranscriptMetrics.speakerAvatar
+                            ) {
+                                LAATranscriptAvatar(author: author, size: LAATranscriptMetrics.speakerAvatar)
+                            } content: {
+                                MarkdownText(source: message.content)
+                            }.laaChatColumn(.leading)
+                        }
                     }
+                    .laaChatDaySection(
+                        date: MessageTimestampFormatter.date(from: message.timestamp),
+                        previous: LAAChatDay.previousDate(before: target.order, in: targets)
+                    )
                 }
                 if let pending = preview.queuedSend {
                     PendingComposerSendBubble(pending: pending)
                 }
-            }.padding(.horizontal, 20).padding(.top, 18).padding(.bottom, 12)
+            }.padding(.horizontal, LAASpace.s16 + LAASpace.s4).padding(.top, LAASpace.s16).padding(.bottom, LAASpace.s12)
             }.defaultScrollAnchor(.bottom)
                 .onChange(of: preview.queuedSend?.id) { old, new in
                     if old != nil, new == nil, let savedKey { adoptStoredDraft(savedKey) }
@@ -189,7 +235,7 @@ struct LAAEmployeeChatOpeningView: View {
                         }.accessibilityIdentifier("laa.chats.preview.retry")
                     }
                     previewComposer
-                        .padding(.horizontal, 18).padding(.vertical, 11)
+                        .padding(.horizontal, LAASpace.s16).padding(.vertical, LAASpace.s12)
                         .laaComposerGlass(in: LAAComposerShape.field, interactive: false)
                         .accessibilityIdentifier("laa.chats.preview.composer")
                     HStack(spacing: LAASpacing.x2) {

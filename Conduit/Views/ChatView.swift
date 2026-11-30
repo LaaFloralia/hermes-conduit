@@ -584,6 +584,11 @@ struct ChatView: View {
                 // deep sessions. Row identity (target.id) and the transcript
                 // order needed by row geometry (target.order, maintained by
                 // the scroll-target cache) are unchanged.
+#if LAA_BUILD
+                let laaGroup = appState.laaActiveGroup
+                let laaIsGroupChat = laaGroup != nil
+                let laaGroupMain = laaGroup?.main
+#endif
                 ForEach(visibleTargets) { target in
 #if LAA_BUILD
                     if target.id == firstLiveTargetID {
@@ -593,7 +598,13 @@ struct ChatView: View {
                         }
                         .id("detached-history-divider")
                     }
-#endif
+                    settledMessageBubble(
+                        for: target,
+                        in: visibleTargets,
+                        isGroupChat: laaIsGroupChat,
+                        groupMain: laaGroupMain
+                    )
+#else
                     MessageBubble(
                         message: target.message,
                         gatewayResolver: appState.gatewayMediaResolver,
@@ -601,16 +612,8 @@ struct ChatView: View {
                         stepsAbove: target.stepsAbove
                     )
                         .equatable()
-#if LAA_BUILD
-                        .environment(\.laaSenderContinues, LAASenderRun.continues(target, in: visibleTargets))
-                        .laaChatDaySection(date: MessageTimestampFormatter.date(from: target.message.timestamp),
-                            previous: LAAChatDay.previousDate(before: target.order, in: visibleTargets))
-#endif
                         .id(target.id)
                         .background {
-                            // Measured in the stack's own coordinate space,
-                            // so the value changes only when layout does,
-                            // never on a scroll tick.
                             GeometryReader { geometry in
                                 let frame = geometry.frame(
                                     in: CoordinateSpace.named(ChatScrollEngine.coordinateSpaceName)
@@ -627,6 +630,7 @@ struct ChatView: View {
                                 )
                             }
                         }
+#endif
                 }
 
                 // The running turn's live tail observes only the live
@@ -731,6 +735,58 @@ struct ChatView: View {
             ChatPlanDock(cards: appState.chatCards, isCompact: composerTyping)
         }
     }
+
+#if LAA_BUILD
+    private func settledMessageBubble(
+        for target: ChatMessageScrollTarget,
+        in visibleTargets: [ChatMessageScrollTarget],
+        isGroupChat: Bool,
+        groupMain: String?
+    ) -> some View {
+        let senderContinues = LAASenderRun.continues(
+            target,
+            in: visibleTargets,
+            inGroup: isGroupChat,
+            groupMain: groupMain
+        )
+        return MessageBubble(
+            message: target.message,
+            gatewayResolver: appState.gatewayMediaResolver,
+            step: target.step,
+            stepsAbove: target.stepsAbove,
+            laaSenderContinues: senderContinues,
+            laaIsGroupChat: isGroupChat,
+            laaGroupMain: groupMain
+        )
+        .equatable()
+        .environment(\.laaSenderContinues, senderContinues)
+        .laaChatDaySection(
+            date: MessageTimestampFormatter.date(from: target.message.timestamp),
+            previous: LAAChatDay.previousDate(before: target.order, in: visibleTargets)
+        )
+        .id(target.id)
+        .background {
+            // Measured in the stack's own coordinate space,
+            // so the value changes only when layout does,
+            // never on a scroll tick.
+            GeometryReader { geometry in
+                let frame = geometry.frame(
+                    in: CoordinateSpace.named(ChatScrollEngine.coordinateSpaceName)
+                )
+                Color.clear.preference(
+                    key: ChatScrollRowFramesPreferenceKey.self,
+                    value: [
+                        target.id: ChatScrollRowFrame(
+                            minY: frame.minY,
+                            maxY: frame.maxY,
+                            order: target.order
+                        ),
+                    ]
+                )
+            }
+        }
+    }
+#endif
 
     private func lifecycleObservers(proxy: ScrollViewProxy, content: some View) -> some View {
         content
@@ -1401,10 +1457,25 @@ struct MessageBubble: View, Equatable {
     /// On a reply, the run of steps above it when it has thinking (the
     /// reply's Show thinking). Nil outside the chat transcript.
     var stepsAbove: ChatStepGroup? = nil
+#if LAA_BUILD
+    /// Explicit Equatable header/group props so `.equatable()` never serves
+    /// a stale speaker header when preceding rows or group context change.
+    var laaSenderContinues: Bool = false
+    var laaIsGroupChat: Bool = false
+    var laaGroupMain: String? = nil
+#endif
 
     nonisolated static func == (lhs: MessageBubble, rhs: MessageBubble) -> Bool {
-        lhs.message == rhs.message && lhs.gatewayResolver === rhs.gatewayResolver && lhs.step == rhs.step
-            && lhs.stepsAbove == rhs.stepsAbove
+        let base = lhs.message == rhs.message && lhs.gatewayResolver === rhs.gatewayResolver
+            && lhs.step == rhs.step && lhs.stepsAbove == rhs.stepsAbove
+#if LAA_BUILD
+        return base
+            && lhs.laaSenderContinues == rhs.laaSenderContinues
+            && lhs.laaIsGroupChat == rhs.laaIsGroupChat
+            && lhs.laaGroupMain == rhs.laaGroupMain
+#else
+        return base
+#endif
     }
     @Environment(\.chatRowState) private var rowState
     @Environment(\.chatRowActions) private var rowActions
@@ -1459,30 +1530,16 @@ struct MessageBubble: View, Equatable {
                     name: BotTeammateMessages.displayName(for: sender, in: appState.botRoster),
                     disclosureID: message.id
                 ) {
-                    AssistantBubble(
-                        message: message,
-                        readAloudController: appState.messageReadAloudController,
-                        gatewayResolver: gatewayResolver
-                    )
+                    assistantBubble(stepsAbove: nil)
                 }
             } else if let why = rowState.followUpReasons[message.id] {
                 // A reply Hermes wrote on its own (Predictive follow-ups).
                 VStack(alignment: .leading, spacing: 4) {
                     PredictiveFollowUpTag(why: why)
-                    AssistantBubble(
-                        message: message,
-                        readAloudController: appState.messageReadAloudController,
-                        gatewayResolver: gatewayResolver,
-                        stepsAbove: stepsAbove
-                    )
+                    assistantBubble(stepsAbove: stepsAbove)
                 }
             } else {
-                AssistantBubble(
-                    message: message,
-                    readAloudController: appState.messageReadAloudController,
-                    gatewayResolver: gatewayResolver,
-                    stepsAbove: stepsAbove
-                )
+                assistantBubble(stepsAbove: stepsAbove)
             }
         case .reasoning:
             if let step {
@@ -1550,12 +1607,30 @@ struct MessageBubble: View, Equatable {
                 SystemBubble(message: message, gatewayResolver: gatewayResolver)
             }
         case .partial:
-            AssistantBubble(
-                message: message,
-                readAloudController: appState.messageReadAloudController,
-                gatewayResolver: gatewayResolver
-            )
+            assistantBubble(stepsAbove: nil)
         }
+    }
+
+    @ViewBuilder
+    private func assistantBubble(stepsAbove: ChatStepGroup?) -> some View {
+#if LAA_BUILD
+        AssistantBubble(
+            message: message,
+            readAloudController: appState.messageReadAloudController,
+            gatewayResolver: gatewayResolver,
+            stepsAbove: stepsAbove,
+            laaIsGroupChat: laaIsGroupChat,
+            laaGroupMain: laaGroupMain
+        )
+        .environment(\.laaSenderContinues, laaSenderContinues)
+#else
+        AssistantBubble(
+            message: message,
+            readAloudController: appState.messageReadAloudController,
+            gatewayResolver: gatewayResolver,
+            stepsAbove: stepsAbove
+        )
+#endif
     }
 }
 
@@ -2916,6 +2991,10 @@ struct AssistantBubble: View {
     let gatewayResolver: GatewayMediaDataURLResolver?
     /// The run of steps above the reply, when it has thinking.
     var stepsAbove: ChatStepGroup? = nil
+#if LAA_BUILD
+    var laaIsGroupChat: Bool = false
+    var laaGroupMain: String? = nil
+#endif
     @Environment(\.chatRowState) private var rowState
     @Environment(\.chatRowActions) private var rowActions
     @Environment(\.chatRowDisclosure) private var disclosure
@@ -2938,15 +3017,28 @@ struct AssistantBubble: View {
 #if LAA_BUILD
         // The employee's turn in the shared transcript (LAATranscript): the
         // speaker line, then the prose on the paper, no bubble. In a group
-        // the staff member who said it (laaSpeaker) heads the row.
-        let author = LAASender.author(speaker: message.laaSpeaker, conversation: appState.conversationIdentityProfile,
-                                      identity: rowState.agentIdentity)
-        LAATranscriptAgentTurn(name: author.name,
-                               continues: continuesRun,
-                               role: author.role,
-                               timestamp: message.timestamp) {
-            StaffAvatarView(profile: author.profile, name: author.avatarName,
-                            size: LAATranscriptMetrics.avatar, scrolling: true)
+        // the validated staff member or notification source heads the row
+        // using a fixed-frame 30 pt cached local avatar (no StaffAvatarLoop).
+        let effectiveIsGroup = laaIsGroupChat || appState.laaActiveGroup != nil
+        let effectiveGroupMain = laaGroupMain ?? appState.laaActiveGroup?.main
+        let author = LAASender.author(
+            speaker: message.laaSpeaker,
+            speakerInvalid: message.laaSpeakerInvalid,
+            sourceKind: message.laaSourceKind,
+            conversation: appState.conversationIdentityProfile,
+            identity: rowState.agentIdentity,
+            inGroup: effectiveIsGroup,
+            groupMain: effectiveGroupMain
+        )
+        LAATranscriptAgentTurn(
+            name: author.name,
+            continues: continuesRun,
+            role: author.role,
+            sourceKind: author.sourceKind,
+            timestamp: message.timestamp,
+            avatarSize: LAATranscriptMetrics.speakerAvatar
+        ) {
+            LAATranscriptAvatar(author: author, size: LAATranscriptMetrics.speakerAvatar)
         } content: {
             let text = ReplyQuoteEnvelope.parse(message.content)?.message ?? message.content
             VStack(alignment: .leading, spacing: 0) {
@@ -3084,7 +3176,13 @@ struct SystemBubble: View {
         // internal header line the note starts with.
         let report = MessageNormalizer.cronReport(message.content)
 #if LAA_BUILD
-        let reportStaff = report.flatMap { LAASender.reportStaff(speaker: message.laaSpeaker, title: $0.title) }
+        let reportStaff = report.flatMap {
+            LAASender.reportStaff(
+                speaker: message.laaSpeaker,
+                speakerInvalid: message.laaSpeakerInvalid,
+                title: $0.title
+            )
+        }
 #endif
         HStack(alignment: .top, spacing: 8) {
 #if LAA_BUILD
@@ -5178,10 +5276,9 @@ struct StreamingBubble: View {
     /// Acted on, not observed: what a row shows comes from `rowState`.
     private var appState: AppState { rowActions.required }
 #if LAA_BUILD
-    /// The group member answering now (nil = the conversation's agent),
-    /// observed alone rather than the whole groups store: a change only
-    /// re-runs this row's body, which reads the store's current value.
-    @State private var liveSpeakerSeen: String?
+    /// Live turn attribution (`speaker`, `speakerInvalid`, `sourceKind`,
+    /// `isOwnerNote`), observed alone rather than the whole groups store.
+    @State private var liveAttributionSeen: LAAGroupsStore.LiveTurnAttribution = .none
 #endif
 
     var body: some View {
@@ -5189,25 +5286,41 @@ struct StreamingBubble: View {
         // The same turn the settled reply draws (LAATranscriptAgentTurn), so
         // the reply settling in does not move the transcript. The working
         // control above the composer says the turn is running.
-        let _ = liveSpeakerSeen
-        let liveSpeaker = LAAGroupsStore.shared.liveSpeaker
-        let author = LAASender.author(speaker: liveSpeaker, conversation: appState.conversationIdentityProfile,
-                                      identity: rowState.agentIdentity)
-        // Continues the run only after the same speaker's reply.
+        let _ = liveAttributionSeen
+        let liveAttribution = LAAGroupsStore.shared.liveAttribution
+        let activeGroup = appState.laaActiveGroup
+        let author = LAASender.author(
+            speaker: liveAttribution.speaker,
+            speakerInvalid: liveAttribution.speakerInvalid,
+            sourceKind: liveAttribution.sourceKind,
+            conversation: appState.conversationIdentityProfile,
+            identity: rowState.agentIdentity,
+            group: activeGroup
+        )
         let previous = appState.messages.last(where: LAAChatVisibility.shows)
-        LAATranscriptAgentTurn(name: author.name,
-            continues: previous?.role == .assistant
-                && LAASenderRun.agent(previous?.laaSpeaker) == LAASenderRun.agent(liveSpeaker),
+        let effectiveStart = startedAt ?? LAAGroupsStore.shared.liveTurnStartedAt
+        let continues = LAASenderRun.streamingContinues(
+            previous: previous,
+            liveAttribution: liveAttribution,
+            startedAt: effectiveStart,
+            inGroup: activeGroup != nil,
+            groupMain: activeGroup?.main
+        )
+        LAATranscriptAgentTurn(
+            name: author.name,
+            continues: continues,
             role: author.role,
-            timestamp: startedAt.map { ISO8601DateFormatter().string(from: $0) }) {
-                StaffAvatarView(profile: author.profile, name: author.avatarName,
-                                size: LAATranscriptMetrics.avatar, scrolling: true)
-            } content: {
-                streamingContent
-            }.laaChatColumn(.leading)
-            .onReceive(LAAGroupsStore.shared.$liveSpeaker.removeDuplicates()) { speaker in
-                if liveSpeakerSeen != speaker { liveSpeakerSeen = speaker }
-            }
+            sourceKind: author.sourceKind,
+            timestamp: startedAt.map { ISO8601DateFormatter().string(from: $0) },
+            avatarSize: LAATranscriptMetrics.speakerAvatar
+        ) {
+            LAATranscriptAvatar(author: author, size: LAATranscriptMetrics.speakerAvatar)
+        } content: {
+            streamingContent
+        }.laaChatColumn(.leading)
+        .onReceive(LAAGroupsStore.shared.$liveAttribution.removeDuplicates()) { attribution in
+            if liveAttributionSeen != attribution { liveAttributionSeen = attribution }
+        }
 #else
         let identity = rowState.agentIdentity
         return VStack(alignment: .leading, spacing: 6) {

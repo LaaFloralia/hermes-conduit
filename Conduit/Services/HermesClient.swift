@@ -1162,8 +1162,9 @@ final class HermesClient: ObservableObject {
     /// never sent a group's addressee: it refuses unknown `prompt.submit` keys.
     private(set) var laaHasGroups = false
     /// `laa.group.speaker`: who answers next in a group conversation (runtime
-    /// session id, speaker profile). It precedes that member's `message.start`.
-    var onLAAGroupSpeaker: ((String, String) -> Void)?
+    /// session id, optional speaker profile, optional closed source_kind,
+    /// and whether this turn is a standalone owner note). Precedes `message.start`.
+    var onLAAGroupSpeaker: ((String, String?, LAAMessageSourceKind?, Bool) -> Void)?
     /// The member the next message in this runtime session is for, when it is
     /// a group conversation (`prompt.submit`'s `laa_addressee`); nil otherwise.
     var laaAddressee: ((String) -> String?)?
@@ -1718,8 +1719,21 @@ final class HermesClient: ObservableObject {
         guard laaReplay.admit(eventObject) else { return }
         // After the replay gate, before the member's message.start it names.
         if eventObject["type"]?.stringValue == "laa.group.speaker",
-           let speaker = eventObject["payload"]?.objectValue?["speaker"]?.stringValue {
-            onLAAGroupSpeaker?(eventObject["session_id"]?.stringValue ?? "", speaker)
+           let payload = eventObject["payload"]?.objectValue {
+            let speaker = payload["speaker"]?.stringValue
+            let sourceKind = payload["source_kind"]?.stringValue
+                .map { $0.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() }
+                .flatMap(LAAMessageSourceKind.init(rawValue:))
+            let isOwnerNote = MessageNormalizer.laaTruthyFlag(payload["is_owner_note"])
+                || MessageNormalizer.laaTruthyFlag(payload["laa_owner_note"])
+            if speaker != nil || sourceKind != nil || isOwnerNote {
+                onLAAGroupSpeaker?(
+                    eventObject["session_id"]?.stringValue ?? "",
+                    speaker,
+                    sourceKind,
+                    isOwnerNote
+                )
+            }
         }
         #endif
         switch eventObject["type"]?.stringValue {
@@ -4761,7 +4775,11 @@ enum MessageNormalizer {
                 reactions: messageReactions(fromMetadata: obj["display_metadata"])
             )
             #if LAA_BUILD
-            base.laaSpeaker = Self.laaSpeaker(in: obj)
+            let attribution = Self.laaAttribution(in: obj, text: content)
+            base.laaSpeaker = attribution.speaker
+            base.laaSpeakerInvalid = attribution.speakerInvalid
+            base.laaSourceKind = attribution.sourceKind
+            base.laaOwnerNote = attribution.isOwnerNote
             #endif
 
             // External session history occasionally includes a role-less
@@ -4823,11 +4841,95 @@ enum MessageNormalizer {
     }
 
     #if LAA_BUILD
-    /// The staff member who said a row in an LAA group conversation.
+    struct LAAMessageAttribution: Equatable {
+        var speaker: String?
+        var speakerInvalid: Bool
+        var sourceKind: LAAMessageSourceKind?
+        var isOwnerNote: Bool
+    }
+
+    static let laaDecisionBoardLegacyPrompt = "判断ボードから回答してください"
+    static let laaProactiveLegacyKeyPrefix = "laa-owner-note:proactive-"
+
+    static func laaTruthyFlag(_ value: AnyCodable?) -> Bool {
+        guard let value else { return false }
+        switch value {
+        case .bool(let flag):
+            return flag
+        case .number(let num):
+            return num != 0
+        case .string(let text):
+            let lower = text.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+            return lower == "true" || lower == "1"
+        default:
+            return false
+        }
+    }
+
+    private static func laaCompletionNotes(in metadata: [String: AnyCodable]) -> [String] {
+        guard let value = metadata["completion_note"] else { return [] }
+        if let single = value.stringValue { return [single] }
+        if let array = value.arrayValue { return array.compactMap(\.stringValue) }
+        return []
+    }
+
+    /// Parses `display_metadata` (or legacy `metadata`) for LAA group speaker,
+    /// closed 7-staff allowlist anti-spoofing, `laa_owner_note`, and `source_kind`
+    /// (with legacy `laa-owner-note:proactive-*` fallback when `source_kind` is absent).
+    static func laaAttribution(in obj: [String: AnyCodable], text: String) -> LAAMessageAttribution {
+        let meta = displayMetadataObject(obj["display_metadata"])
+            ?? displayMetadataObject(obj["metadata"])
+            ?? [:]
+
+        // 1. Closed 7-staff allowlist validation (anti-spoofing).
+        var speaker: String? = nil
+        var speakerInvalid = false
+        if let rawSpeaker = meta["speaker"], rawSpeaker != .null {
+            if let str = rawSpeaker.stringValue {
+                let trimmed = str.trimmingCharacters(in: .whitespacesAndNewlines)
+                if !trimmed.isEmpty {
+                    if let valid = LAAGroup.validatedSpeaker(trimmed) {
+                        speaker = valid
+                    } else {
+                        speakerInvalid = true
+                    }
+                }
+            } else {
+                // Present non-null, non-string speaker fails validation.
+                speakerInvalid = true
+            }
+        }
+
+        // 2. Owner-note flag.
+        let isOwnerNote = laaTruthyFlag(meta["laa_owner_note"]) || laaTruthyFlag(meta["is_owner_note"])
+
+        // 3. Closed source_kind enum, with legacy fallback ONLY when source_kind is absent.
+        let rawSourceKind = meta["source_kind"]?.stringValue?
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        var sourceKind: LAAMessageSourceKind? = nil
+        if let rawSourceKind, !rawSourceKind.isEmpty {
+            sourceKind = LAAMessageSourceKind(rawValue: rawSourceKind.lowercased())
+        } else if isOwnerNote {
+            let keys = laaCompletionNotes(in: meta)
+            if keys.contains(where: { $0.hasPrefix(laaProactiveLegacyKeyPrefix) }) {
+                sourceKind = text.contains(laaDecisionBoardLegacyPrompt)
+                    ? .decisionBoard
+                    : .proactiveAlert
+            }
+        }
+
+        return LAAMessageAttribution(
+            speaker: speaker,
+            speakerInvalid: speakerInvalid,
+            sourceKind: sourceKind,
+            isOwnerNote: isOwnerNote
+        )
+    }
+
+    /// The staff member who said a row in an LAA group conversation, validated
+    /// against the closed 7-staff allowlist (`LAAGroup.eligible`).
     static func laaSpeaker(in obj: [String: AnyCodable]) -> String? {
-        let speaker = (displayMetadataObject(obj["display_metadata"]) ?? displayMetadataObject(obj["metadata"]))?["speaker"]?.stringValue
-        guard let speaker, speaker.hasPrefix("laa-"), speaker.count <= 64 else { return nil }
-        return speaker
+        laaAttribution(in: obj, text: "").speaker
     }
     #endif
 

@@ -30,8 +30,19 @@ struct LAAGroup: Identifiable, Equatable, Hashable, Codable {
     /// Who can be in a group: Monet and the six roster staff. The uncensored
     /// Monet never is, and no group's data reaches it.
     static let eligible: [LAAStaff] = [.monet, .argus, .cfo, .cio, .cos, .cso, .cto]
+    /// Closed 7-staff allowlist of valid group speaker profiles.
+    static let eligibleProfiles: Set<String> = Set(eligible.map(profile))
 
     static func profile(_ staff: LAAStaff) -> String { "laa-\(staff.rawValue)" }
+
+    /// Returns the normalized profile when `speaker` is in the closed 7-staff
+    /// allowlist, else nil.
+    static func validatedSpeaker(_ speaker: String?) -> String? {
+        guard let speaker else { return nil }
+        let normalized = speaker.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        guard eligibleProfiles.contains(normalized) else { return nil }
+        return normalized
+    }
 
     /// All Staff and 定期実行 always exist; only the owner's own groups go.
     var deletable: Bool { kind == .custom }
@@ -147,16 +158,33 @@ final class LAAGroupsStore: ObservableObject {
 
     enum Phase: Equatable { case idle, loading, ready, unsupported, failed(String) }
 
+    struct LiveTurnAttribution: Equatable {
+        var speaker: String? = nil
+        var speakerInvalid: Bool = false
+        var sourceKind: LAAMessageSourceKind? = nil
+        var isOwnerNote: Bool = false
+
+        static let none = LiveTurnAttribution()
+    }
+
     @Published private(set) var listing: LAAGroupsListing?
     @Published private(set) var phase: Phase = .idle
     @Published private(set) var dashboardID: UUID?
     /// Whom the next message in a group is for, by group id; absent: its main staff.
     @Published private(set) var picks: [String: String] = [:]
     /// Who is answering in a group conversation right now (laa.group.speaker),
-    /// nil while Monet's own turn runs there.
+    /// nil while Monet's own turn runs there or when speaker failed validation.
     @Published private(set) var liveSpeaker: String?
+    /// Full live turn attribution (`speaker`, `speakerInvalid`, `sourceKind`, `isOwnerNote`).
+    @Published private(set) var liveAttribution: LiveTurnAttribution = .none
+    /// Timestamp recorded when the active streaming turn started.
+    private(set) var liveTurnStartedAt: Date?
 
-    private var pendingSpeaker: String?
+    var liveSourceKind: LAAMessageSourceKind? { liveAttribution.sourceKind }
+    var liveIsOwnerNote: Bool { liveAttribution.isOwnerNote }
+    var liveSpeakerInvalid: Bool { liveAttribution.speakerInvalid }
+
+    private var pendingAttribution: LiveTurnAttribution?
     private var bySession: [String: String] = [:]
     private let defaults: UserDefaults
     private static let cacheKey = "laa.groups.listing.v1"
@@ -266,27 +294,47 @@ final class LAAGroupsStore: ObservableObject {
 
     // MARK: Who is answering
 
-    func noteSpeaker(_ speaker: String) {
-        pendingSpeaker = LAAGroup.eligible.contains { LAAGroup.profile($0) == speaker } ? speaker : nil
+    func noteSpeaker(
+        _ speaker: String?,
+        sourceKind: LAAMessageSourceKind? = nil,
+        isOwnerNote: Bool = false
+    ) {
+        let trimmed = speaker?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let validated = LAAGroup.validatedSpeaker(trimmed)
+        let invalid = trimmed != nil && !trimmed!.isEmpty && validated == nil
+        pendingAttribution = LiveTurnAttribution(
+            speaker: validated,
+            speakerInvalid: invalid,
+            sourceKind: sourceKind,
+            isOwnerNote: isOwnerNote
+        )
     }
 
-    /// A turn started in the open conversation: the member named just before
-    /// it, else nobody (Monet's own turn).
-    func turnStarted() {
-        let speaker = pendingSpeaker
-        pendingSpeaker = nil
-        if liveSpeaker != speaker { liveSpeaker = speaker }
+    /// A turn started in the open conversation: the member/source named just before
+    /// it, else nobody (conversation agent's own turn).
+    func turnStarted(at now: Date = Date()) {
+        let attribution = pendingAttribution ?? .none
+        pendingAttribution = nil
+        liveTurnStartedAt = now
+        if liveAttribution != attribution { liveAttribution = attribution }
+        if liveSpeaker != attribution.speaker { liveSpeaker = attribution.speaker }
     }
 
-    /// The turn settled: who said it, for its row.
+    /// The turn settled: who said it, for its row. Clears live state while
+    /// preserving any `pendingAttribution` queued for the next turn.
+    @discardableResult
     func turnSettled() -> String? {
-        let speaker = liveSpeaker
+        let speaker = liveAttribution.speaker
+        liveTurnStartedAt = nil
+        if liveAttribution != .none { liveAttribution = .none }
         if liveSpeaker != nil { liveSpeaker = nil }
         return speaker
     }
 
     func turnAbandoned() {
-        pendingSpeaker = nil
+        pendingAttribution = nil
+        liveTurnStartedAt = nil
+        if liveAttribution != .none { liveAttribution = .none }
         if liveSpeaker != nil { liveSpeaker = nil }
     }
 }

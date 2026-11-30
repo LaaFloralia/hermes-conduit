@@ -42,9 +42,49 @@ struct OfflineCachedMessage: Codable, Equatable {
 #if LAA_BUILD
     /// Who said a group reply or reported a routine (`display_metadata.speaker`).
     var laaSpeaker: String? = nil
+    /// Closed notification/report source classification.
+    var laaSourceKind: LAAMessageSourceKind? = nil
+    /// Standalone owner-note flag (`display_metadata.laa_owner_note`).
+    var laaOwnerNote: Bool = false
+    /// Anti-spoofing flag when speaker was present but failed allowlist check.
+    var laaSpeakerInvalid: Bool = false
 #endif
 
     static let storableRoles: Set<MessageRole> = [.user, .assistant, .reasoning, .system, .tool]
+
+    private enum CodingKeys: String, CodingKey {
+        case id, role, content, timestamp, author, reasoning, tool, displayKind, audience
+        case rawContent, review, attachments, code, reactions, stepDuration
+#if LAA_BUILD
+        case laaSpeaker, laaSourceKind, laaOwnerNote, laaSpeakerInvalid
+#endif
+    }
+
+    init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        id = try container.decode(String.self, forKey: .id)
+        role = try container.decode(MessageRole.self, forKey: .role)
+        content = try container.decode(String.self, forKey: .content)
+        timestamp = try container.decode(String.self, forKey: .timestamp)
+        author = try container.decodeIfPresent(String.self, forKey: .author)
+        reasoning = try container.decodeIfPresent(String.self, forKey: .reasoning)
+        tool = try container.decodeIfPresent(ToolActivity.self, forKey: .tool)
+        displayKind = try container.decodeIfPresent(String.self, forKey: .displayKind)
+        audience = try container.decodeIfPresent(String.self, forKey: .audience)
+        rawContent = try container.decodeIfPresent(String.self, forKey: .rawContent)
+        review = try container.decodeIfPresent(ReviewActivity.self, forKey: .review)
+        attachments = try container.decodeIfPresent([Attachment].self, forKey: .attachments)
+        code = try container.decodeIfPresent(String.self, forKey: .code)
+        reactions = try container.decodeIfPresent([MessageReaction].self, forKey: .reactions)
+        stepDuration = try container.decodeIfPresent(TimeInterval.self, forKey: .stepDuration)
+#if LAA_BUILD
+        laaSpeaker = try container.decodeIfPresent(String.self, forKey: .laaSpeaker)
+        laaSourceKind = try container.decodeIfPresent(String.self, forKey: .laaSourceKind)
+            .flatMap(LAAMessageSourceKind.init(rawValue:))
+        laaOwnerNote = try container.decodeIfPresent(Bool.self, forKey: .laaOwnerNote) ?? false
+        laaSpeakerInvalid = try container.decodeIfPresent(Bool.self, forKey: .laaSpeakerInvalid) ?? false
+#endif
+    }
 
     init?(_ message: ChatMessage) {
         guard Self.storableRoles.contains(message.role) else { return nil }
@@ -65,6 +105,9 @@ struct OfflineCachedMessage: Codable, Equatable {
         stepDuration = message.stepDuration
 #if LAA_BUILD
         laaSpeaker = message.laaSpeaker
+        laaSourceKind = message.laaSourceKind
+        laaOwnerNote = message.laaOwnerNote
+        laaSpeakerInvalid = message.laaSpeakerInvalid
 #endif
     }
 
@@ -88,6 +131,9 @@ struct OfflineCachedMessage: Codable, Equatable {
         message.stepDuration = stepDuration
 #if LAA_BUILD
         message.laaSpeaker = laaSpeaker
+        message.laaSourceKind = laaSourceKind
+        message.laaOwnerNote = laaOwnerNote
+        message.laaSpeakerInvalid = laaSpeakerInvalid
 #endif
         return message
     }

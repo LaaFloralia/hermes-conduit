@@ -89,6 +89,21 @@ final class LAAOwnerIdentityTests: XCTestCase {
         let speakers: [LAASenderRun.Speaker] = [.owner, .owner, .agent, .agent, .other, .agent, .owner]
         XCTAssertEqual(speakers.indices.map { LAASenderRun.continues(speakers, at: $0) },
                        [false, true, false, true, false, false, false])
+
+        // 1:1 owner messages remain concise within 900s and break on >= 900s gap.
+        let ownerRows = [
+            ChatMessage(id: "o1", role: .user, content: "一つ目", timestamp: "2026-11-30T03:00:00Z"),
+            ChatMessage(id: "o2", role: .user, content: "二つ目", timestamp: "2026-11-30T03:10:00Z"),
+            ChatMessage(id: "o3", role: .user, content: "三つ目", timestamp: "2026-11-30T03:25:00Z"),
+        ]
+        var cache = ChatMessageScrollTargetCache()
+        cache.update(for: ownerRows)
+        var utc = Calendar(identifier: .gregorian)
+        utc.timeZone = TimeZone(secondsFromGMT: 0) ?? .gmt
+        XCTAssertEqual(
+            cache.targets.map { LAASenderRun.continues($0, in: cache.targets, inGroup: false, calendar: utc) },
+            [false, true, false]
+        )
     }
 
     func testWorkSpeakersAndAgentName() throws {

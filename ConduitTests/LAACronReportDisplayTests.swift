@@ -551,6 +551,10 @@ final class LAACronReportDisplayTests: XCTestCase {
         XCTAssertEqual(LAASender.author(speaker: "laa-cfo", conversation: "laa-monet", identity: identity).profile, "laa-cfo")
         XCTAssertEqual(LAASender.author(speaker: "laa-cfo", conversation: "laa-monet", identity: identity).name, name)
         XCTAssertEqual(LAASender.author(speaker: nil, conversation: "laa-monet", identity: identity).profile, "laa-monet")
+        // Spoofed/non-allowlisted speaker must never resolve to a staff member or fall back to title prefix.
+        XCTAssertNil(LAASender.reportStaff(speaker: "laa-fake", title: "Sherlock｜相場チェック"))
+        XCTAssertNil(LAASender.reportStaff(speaker: nil, speakerInvalid: true, title: "Sherlock｜相場チェック"))
+        XCTAssertEqual(LAASender.reportTitle("朝の確認", speaker: "laa-fake"), "朝の確認")
     }
 
     // MARK: - Display names

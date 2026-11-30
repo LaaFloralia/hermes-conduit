@@ -424,6 +424,17 @@ final class LAAChatVisibilityFilterTests: XCTestCase {
             timestamp: "28"
         )
         XCTAssertTrue(LAAChatVisibility.shows(ownerComplaint))
+
+        // Decision board / proactive alert / work report owner-notes remain visible with attribution intact.
+        var decisionBoardAlert = ChatMessage(
+            id: "db-alert-1",
+            role: .assistant,
+            content: "「【必ず社長：本人認証】Chrome再サインイン」が60分以上確認待ちです。判断ボードから回答してください。",
+            timestamp: "29"
+        )
+        decisionBoardAlert.laaSourceKind = .decisionBoard
+        decisionBoardAlert.laaOwnerNote = true
+        XCTAssertTrue(LAAChatVisibility.shows(decisionBoardAlert))
     }
 }
 #endif

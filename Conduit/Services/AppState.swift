@@ -5479,8 +5479,8 @@ final class AppState: ObservableObject {
         /// `response_reused`); the completion settles onto it.
         let shownRowID: String?
 #if LAA_BUILD
-        /// The group member who said it (nil: the conversation's agent).
-        var laaSpeaker: String? = nil
+        /// Live group speaker/source/owner-note attribution captured at completion.
+        var laaAttribution: LAAGroupsStore.LiveTurnAttribution = .none
 #endif
     }
 
@@ -5546,8 +5546,11 @@ final class AppState: ObservableObject {
     private var streamingCompletionTask: Task<Void, Never>?
     private var pendingStreamingCompletion: PendingStreamingCompletion?
 #if LAA_BUILD
-    /// The speaker of the completion being settled (finalizeStreamingCompletion).
-    private var laaFinalizingSpeaker: String?
+    /// The group speaker/source attribution of the completion being settled
+    /// (`finalizeStreamingCompletion`).
+#if LAA_BUILD
+    private var laaFinalizingAttribution: LAAGroupsStore.LiveTurnAttribution = .none
+#endif
 #endif
     private var hasScheduledStreamingPublish = false
     private var lastStreamingPublishBurst = 0
@@ -15211,9 +15214,9 @@ final class AppState: ObservableObject {
         #if LAA_BUILD
         // LAA groups: who answers next in the open group, and whom the
         // owner's message is for (read and reset at send).
-        client.onLAAGroupSpeaker = { [weak self] sessionID, speaker in
+        client.onLAAGroupSpeaker = { [weak self] sessionID, speaker, sourceKind, isOwnerNote in
             guard let self, self.activeClientEpoch == epoch, self.eventBelongsToActiveSession(sessionID) else { return }
-            LAAGroupsStore.shared.noteSpeaker(speaker)
+            LAAGroupsStore.shared.noteSpeaker(speaker, sourceKind: sourceKind, isOwnerNote: isOwnerNote)
         }
         client.onLAAGroupsReady = { [weak self, weak client] in
             guard let self, let client, self.activeClientEpoch == epoch, let dashboardID = self.activeDashboardID else { return }
@@ -38831,7 +38834,7 @@ final class AppState: ObservableObject {
             shownRowID: shownRowID
         )
 #if LAA_BUILD
-        pendingStreamingCompletion?.laaSpeaker = LAAGroupsStore.shared.liveSpeaker
+        pendingStreamingCompletion?.laaAttribution = LAAGroupsStore.shared.liveAttribution
 #endif
         // The gateway turn is complete immediately; only its final visual tail
         // remains buffered. This keeps Send/Stop/Steer state truthful.
@@ -38869,8 +38872,8 @@ final class AppState: ObservableObject {
         streamingCompletionTask = nil
         self.pendingStreamingCompletion = nil
 #if LAA_BUILD
-        laaFinalizingSpeaker = pendingStreamingCompletion.laaSpeaker
-        defer { laaFinalizingSpeaker = nil }
+        laaFinalizingAttribution = pendingStreamingCompletion.laaAttribution
+        defer { laaFinalizingAttribution = .none }
 #endif
         finalizeStreamingCompletion(
             sessionId: pendingStreamingCompletion.sessionId,
@@ -38923,8 +38926,17 @@ final class AppState: ObservableObject {
                 messages[existingIndex].rawContent = systemNotice == nil ? nil : finalContent
             }
 #if LAA_BUILD
-            if let speaker = laaFinalizingSpeaker, messages[existingIndex].laaSpeaker == nil {
+            if let speaker = laaFinalizingAttribution.speaker, messages[existingIndex].laaSpeaker == nil {
                 messages[existingIndex].laaSpeaker = speaker
+            }
+            if laaFinalizingAttribution.speakerInvalid {
+                messages[existingIndex].laaSpeakerInvalid = true
+            }
+            if let sourceKind = laaFinalizingAttribution.sourceKind, messages[existingIndex].laaSourceKind == nil {
+                messages[existingIndex].laaSourceKind = sourceKind
+            }
+            if laaFinalizingAttribution.isOwnerNote {
+                messages[existingIndex].laaOwnerNote = true
             }
 #endif
         } else if let shownRowID,
@@ -38934,6 +38946,20 @@ final class AppState: ObservableObject {
             if !shownText.isEmpty, systemNotice == nil {
                 messages[shownIndex].content = shownText
             }
+#if LAA_BUILD
+            if let speaker = laaFinalizingAttribution.speaker, messages[shownIndex].laaSpeaker == nil {
+                messages[shownIndex].laaSpeaker = speaker
+            }
+            if laaFinalizingAttribution.speakerInvalid {
+                messages[shownIndex].laaSpeakerInvalid = true
+            }
+            if let sourceKind = laaFinalizingAttribution.sourceKind, messages[shownIndex].laaSourceKind == nil {
+                messages[shownIndex].laaSourceKind = sourceKind
+            }
+            if laaFinalizingAttribution.isOwnerNote {
+                messages[shownIndex].laaOwnerNote = true
+            }
+#endif
         } else if !displayContent.isEmpty,
                   (messages.last?.role != displayRole || messages.last?.content != displayContent) {
             var settled = ChatMessage(
@@ -38945,7 +38971,10 @@ final class AppState: ObservableObject {
                 author: activeProfile
             )
 #if LAA_BUILD
-            settled.laaSpeaker = laaFinalizingSpeaker
+            settled.laaSpeaker = laaFinalizingAttribution.speaker
+            settled.laaSpeakerInvalid = laaFinalizingAttribution.speakerInvalid
+            settled.laaSourceKind = laaFinalizingAttribution.sourceKind
+            settled.laaOwnerNote = laaFinalizingAttribution.isOwnerNote
 #endif
             messages.append(settled)
         }
@@ -38978,6 +39007,9 @@ final class AppState: ObservableObject {
                 assistantMessage: finalContent
             )
         }
+#if LAA_BUILD
+        _ = LAAGroupsStore.shared.turnSettled()
+#endif
     }
 
     /// Flush any accumulated streaming text as a .partial message so tool cards
@@ -38985,12 +39017,20 @@ final class AppState: ObservableObject {
     private func flushStreamingPartial() {
         let buffer = streamingBuffer.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !buffer.isEmpty else { return }
-        messages.append(ChatMessage(
+        var partial = ChatMessage(
             id: "partial-\(Date().timeIntervalSince1970)",
             role: .partial,
             content: buffer,
             timestamp: Self.localTimestamp()
-        ))
+        )
+#if LAA_BUILD
+        let live = LAAGroupsStore.shared.liveAttribution
+        partial.laaSpeaker = live.speaker
+        partial.laaSpeakerInvalid = live.speakerInvalid
+        partial.laaSourceKind = live.sourceKind
+        partial.laaOwnerNote = live.isOwnerNote
+#endif
+        messages.append(partial)
         streamingBuffer = ""
         streamingText = ""
     }
@@ -39018,13 +39058,21 @@ final class AppState: ObservableObject {
             flushStreamingPartial()
         }
         let id = "interim-\(Date().timeIntervalSince1970)"
-        messages.append(ChatMessage(
+        var interim = ChatMessage(
             id: id,
             role: .assistant,
             content: content,
             timestamp: Self.localTimestamp(),
             author: activeProfile
-        ))
+        )
+#if LAA_BUILD
+        let live = LAAGroupsStore.shared.liveAttribution
+        interim.laaSpeaker = live.speaker
+        interim.laaSpeakerInvalid = live.speakerInvalid
+        interim.laaSourceKind = live.sourceKind
+        interim.laaOwnerNote = live.isOwnerNote
+#endif
+        messages.append(interim)
         interimRowID = id
 #if LAA_BUILD
         if !content.isEmpty { client?.chatRuntime.visible(runtimeID: activeSessionId) }

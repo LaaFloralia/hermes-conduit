@@ -124,14 +124,20 @@ final class LAAGroupsTests: XCTestCase {
         XCTAssertEqual(LAASender.reportStaff(speaker: nil, title: "Sherlock｜相場チェック"), .cio)
         XCTAssertNil(LAASender.reportStaff(speaker: nil, title: "一般チェック"))
 
-        // Offline cache round-trips laaSpeaker so cached group/routine rows keep their speaker avatar.
+        // Offline cache round-trips laaSpeaker and additive attribution fields.
         var msg = ChatMessage(id: "r1", role: .system,
                               content: "[Cron job \"キャンペーン・助成金\" report: shown in the chat, no reply asked for]\n\n確認済み",
                               timestamp: "2026-11-30T00:00:00Z")
         msg.laaSpeaker = "laa-cfo"
+        msg.laaSourceKind = .routineReport
+        msg.laaOwnerNote = true
         let cached = try XCTUnwrap(OfflineCachedMessage(msg))
         XCTAssertEqual(cached.laaSpeaker, "laa-cfo")
+        XCTAssertEqual(cached.laaSourceKind, .routineReport)
+        XCTAssertTrue(cached.laaOwnerNote)
         XCTAssertEqual(cached.chatMessage.laaSpeaker, "laa-cfo")
+        XCTAssertEqual(cached.chatMessage.laaSourceKind, .routineReport)
+        XCTAssertTrue(cached.chatMessage.laaOwnerNote)
         XCTAssertEqual(LAAChatsPreview.latestInRoutines([cached])?.id, "r1")
         XCTAssertEqual(LAAChatsPreview.groupExcerpt(role: .system, text: msg.content, speaker: "laa-cfo"),
                        "Morgan · キャンペーン・助成金")
