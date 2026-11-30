@@ -45,6 +45,7 @@ import { notifyOwner } from '../notify/index.mjs';
 import { assertOwnerSurface, isOwnerSurface } from '../owner-surface.mjs';
 import { createModelSwitcher, joinedHistory, actsFreely } from './model-switch.mjs';
 import { geminiApiOverrideActive, mapGeminiApiProfile } from './gemini-api-override.mjs';
+import { checkQuotaGate, quotaBlockedError } from './quota-gate.mjs';
 import { sessionOptionsReader } from './options.mjs';
 
 // Kept exported from here for callers and tests that read a feature list
@@ -111,6 +112,7 @@ export function createSessionService({
   resolveProjectInstructions = () => null,
   resolveProjectFiles = () => [],
   homeCwd = homedir(),
+  quotaGate = checkQuotaGate,
   now = () => Date.now(),
   retentionMs = 24 * 60 * 60 * 1000,
   pollMs = 2500,
@@ -264,6 +266,35 @@ export function createSessionService({
       throw badRequest('model_choice_invalid', 'dsh-refuseless is blocked for child, flow, and non-owner sessions');
     }
 
+    let effectiveProfile = profile;
+    let quotaSubstitution = null;
+    if (typeof quotaGate === 'function' && !isRefuseless) {
+      const verdict = quotaGate({
+        profile,
+        role: parentId ? 'coding-child' : 'parent',
+        isChild: parentId !== null,
+      });
+      if (verdict?.decision === 'block') {
+        throw quotaBlockedError(verdict);
+      }
+      if (verdict?.decision === 'substitute' && verdict.profile && verdict.profile !== profile) {
+        const subOffered = options.profiles.find((item) => item.id === verdict.profile)
+          ?? options.switchProfiles?.find((item) => item.id === verdict.profile)
+          ?? choices.retainedProfile?.(verdict.profile, { sameProfileResume: true });
+        if (subOffered && subOffered.available !== false) {
+          effectiveProfile = verdict.profile;
+          offered = subOffered;
+          quotaSubstitution = verdict.substitution ?? {
+            requestedProfile: profile,
+            resolvedProfile: effectiveProfile,
+            reason: verdict.reason ?? null,
+            detail: verdict.detail ?? null,
+            resetsAt: verdict.resetsAt ?? null,
+          };
+        }
+      }
+    }
+
     const workspace = workspaceId === HOME_WORKSPACE_ID ? { path: homeCwd } : await findWorkspace(workspaceId);
     if (!workspace) throw notFound('workspace not found under an allowlisted root');
     const parent = parentId ? sessionStore.get(parentId) : null;
@@ -302,11 +333,11 @@ export function createSessionService({
     const delegateRequestId = delegateIdFor(requestId);
     const created = await adapter.create({
       requestId: delegateRequestId,
-      profile,
+      profile: effectiveProfile,
       cwd: workspace.path,
       task,
       title,
-      ...(isDsh ? { env: { LAA_DSH_TOOLS_PROFILE: 'worker' } } : {}),
+      ...(offered.provider === 'dsh' ? { env: { LAA_DSH_TOOLS_PROFILE: 'worker' } } : {}),
       ...(owner ? { ownerSignature: ownerSignatureFor(offered, task.prompt, prompt) } : {}),
       ...(mode === 'bypass' ? { mode } : {}),
       ...(fast ? { fast } : {}),
@@ -316,7 +347,7 @@ export function createSessionService({
       throw new BridgeError(503, 'delegation_inconsistent', 'the delegation path returned no session id');
     }
 
-    const requested = normalizeRequested(created.requested, { profile });
+    const requested = normalizeRequested(created.requested, { profile: effectiveProfile });
     const record = {
       id,
       requestId,
@@ -330,7 +361,8 @@ export function createSessionService({
       nameSource,
       sentTitle: title,
       initialInstruction: { text: body.prompt, createdAt: new Date(now()).toISOString(), source: "Bridge" },
-      profile,
+      profile: effectiveProfile,
+      ...(quotaSubstitution ? { quotaSubstitution } : {}),
       mode,
       fast,
       favorite: false,
@@ -366,8 +398,9 @@ export function createSessionService({
         type: 'session.created',
         payload: {
           name,
-          profile,
+          profile: effectiveProfile,
           requested,
+          ...(quotaSubstitution ? { quotaSubstitution } : {}),
           workspaceId,
           parentId,
           resumedFrom,
@@ -2013,7 +2046,9 @@ function parseWait(raw) {
 }
 
 function assertSameRequest(record, { profile, workspaceId, parentId, projectId, requestDigest, legacyRequestDigest }) {
-  if (record.profile !== profile || record.workspaceId !== workspaceId
+  const profileMatches = record.profile === profile
+    || (record.quotaSubstitution?.requestedProfile === profile);
+  if (!profileMatches || record.workspaceId !== workspaceId
     || (record.parentId ?? null) !== parentId
     || (Object.hasOwn(record, 'launchProjectId') ? record.launchProjectId : record.projectId ?? null) !== projectId
     || (record.requestDigest !== requestDigest && record.requestDigest !== legacyRequestDigest)) {

@@ -51,7 +51,7 @@ export function createRunners({ config, sessions, attach = null, oneshot = runHe
     // Start (or find again) a Work session of the flow. `requestId` makes a
     // retried step reconcile with the session it already started.
     async startSession({ requestId, projectId, requirementId = null, profile, name, task }) {
-      const { session, created } = await sessions.createSession({ deviceId: 'requirement-flow', body: {
+      const { session, created } = await sessions.createSession({ deviceId: 'requirement-flow', flow: true, body: {
         requestId, projectId, profile, name, mode: config().session.mode,
         prompt: task.prompt, purpose: task.purpose, completion: task.completion, scope: task.scope, returnTo: task.returnTo,
       } });

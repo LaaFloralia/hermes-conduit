@@ -69,6 +69,8 @@ const ERROR_MAP = new Map(Object.entries({
   // The engine cannot run this provider now (a Dot whose contract ended, Muse before its
   // contract); the model list carries the reason, so the app says to read it again.
   provider_unavailable: [409, 'model_choice_invalid'],
+  quota_exhausted: [409, 'quota_exhausted', true],
+  quota_blocked: [409, 'quota_exhausted', true],
   plain_prompt_invalid: [400, 'payload_invalid'],
 }));
 
