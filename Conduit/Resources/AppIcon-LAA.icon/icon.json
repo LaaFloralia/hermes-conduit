@@ -2,19 +2,13 @@
   "fill-specializations": [
     {
       "value": {
-        "solid": "srgb:0.08627,0.29020,0.36078,1.00000"
+        "solid": "srgb:0.16471,0.36078,0.46275,1.00000"
       }
     },
     {
       "appearance": "dark",
       "value": {
-        "solid": "srgb:0.05882,0.10588,0.10980,1.00000"
-      }
-    },
-    {
-      "appearance": "tinted",
-      "value": {
-        "solid": "srgb:0.12000,0.12000,0.12000,1.00000"
+        "solid": "srgb:0.05882,0.08627,0.12549,1.00000"
       }
     }
   ],
@@ -24,13 +18,21 @@
       "layers": [
         {
           "name": "04-ribbon",
-          "image-name": "04-ribbon.png",
-          "glass": false
+          "image-name": "04-ribbon.svg",
+          "glass": true,
+          "fill-specializations": [
+            {
+              "appearance": "tinted",
+              "value": {
+                "solid": "srgb:0.22745,0.22745,0.22745,1.00000"
+              }
+            }
+          ]
         }
       ],
       "shadow": {
         "kind": "neutral",
-        "opacity": 0.45
+        "opacity": 0.5
       },
       "specular": true,
       "translucency": {
@@ -43,13 +45,21 @@
       "layers": [
         {
           "name": "03-hat",
-          "image-name": "03-hat.png",
-          "glass": true
+          "image-name": "03-hat.svg",
+          "glass": true,
+          "fill-specializations": [
+            {
+              "appearance": "tinted",
+              "value": {
+                "solid": "srgb:0.43137,0.43137,0.43137,1.00000"
+              }
+            }
+          ]
         }
       ],
       "shadow": {
         "kind": "neutral",
-        "opacity": 0.45
+        "opacity": 0.5
       },
       "specular": true,
       "translucency": {
@@ -62,13 +72,13 @@
       "layers": [
         {
           "name": "02-face",
-          "image-name": "02-face.png",
-          "glass": false
+          "image-name": "02-face.svg",
+          "glass": true
         }
       ],
       "shadow": {
         "kind": "neutral",
-        "opacity": 0.3
+        "opacity": 0.5
       },
       "specular": true,
       "translucency": {
@@ -81,8 +91,16 @@
       "layers": [
         {
           "name": "01-body",
-          "image-name": "01-body.png",
-          "glass": true
+          "image-name": "01-body.svg",
+          "glass": true,
+          "fill-specializations": [
+            {
+              "appearance": "tinted",
+              "value": {
+                "solid": "srgb:0.72157,0.72157,0.72157,1.00000"
+              }
+            }
+          ]
         }
       ],
       "shadow": {
