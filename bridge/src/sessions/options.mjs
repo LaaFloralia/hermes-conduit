@@ -39,11 +39,11 @@ function billingLabel(provider, model) {
     case 'antigravity': return ['claude-opus-5-5', 'claude-sonnet-5-5', 'gpt-oss-120b'].includes(model)
       ? 'Pro優先 → Ultra · Claude & GPT別枠'
       : 'Pro優先 → Ultra · 開始時固定';
-    case 'pi-gemini-api': return 'Gemini API（月上限¥15,000）';
+    case 'pi-gemini-api': return 'Gemini API（月上限解除・自動チャージOFF）';
     case 'pi-claude-api': return 'Claude APIクレジット（12-13期限）';
     case 'dsh': return 'OpenCode Go 定額 · DSH Worker';
     case 'dsh-refuseless': return 'Refuseless 従量 · DSH Orchestrator';
-    case 'devin': return model === 'swe-2.1' ? 'Devin Pro（12-08まで無料）' : 'Devin Pro（12-08終了）';
+    case 'devin': return model === 'swe-2.1' ? 'Devin Pro（12-08まで無料）' : model === 'swe-2' ? 'Devin Pro（12-08終了）' : 'Devin Pro（従量枠）';
     default: return null;
   }
 }
