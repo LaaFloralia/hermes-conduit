@@ -83,7 +83,7 @@ test('verdict: each kind carries what applying it needs', () => {
 });
 
 test('config: Mythos, Neon, and Opus High advise; implementation allows R3 seats only (no DeepSeek, no pi-gemini-api)', () => {
-  const config = loadFlowConfig({ file: '/nonexistent/requirement-flow.json' });
+  const config = loadFlowConfig({ file: '/nonexistent/requirement-flow.json', apiOverride: false });
   assert.deepEqual(config.advisorProfiles.map((item) => [item.profile, item.enabled]), [['mythos-high', true], ['neon-high', true], ['opus-high', true]]);
   assert.equal(pickAdvisor(config), 'mythos-high');
   assert.equal(pickAdvisor(config, { after: 'mythos-high' }), 'neon-high');
@@ -100,30 +100,30 @@ test('config: Mythos, Neon, and Opus High advise; implementation allows R3 seats
 });
 
 test('config: retired/R1/R2 routes and unexplained switches are refused; a broken override keeps the defaults', () => {
-  const base = JSON.parse(JSON.stringify(loadFlowConfig({ file: '/nonexistent' })));
+  const base = JSON.parse(JSON.stringify(loadFlowConfig({ file: '/nonexistent', apiOverride: false })));
   const raw = (over) => ({ ...base, advisorProfiles: base.advisorProfiles.map((item) => ({ ...item })), ...over });
   for (const profile of ['swe-high', 'sol-high', 'astra-xhigh', 'gpt-6.2-sol-api-high', 'devin-neon-high', 'terra-fast', 'luna-high', 'deepseek-flash-high', 'deepseek-flash-max', 'pi-api-neon-high', 'pi-gemini-api-neon', 'pi-claude-api-opus']) {
-    assert.throws(() => validateFlowConfig(raw({ implementation: { defaultProfile: profile, allowedProfiles: [profile] } })), /allowedProfiles_invalid/);
-    assert.throws(() => validateFlowConfig(raw({ advisorProfiles: [{ profile, enabled: true }] })), /advisorProfile_invalid/);
+    assert.throws(() => validateFlowConfig(raw({ implementation: { defaultProfile: profile, allowedProfiles: [profile] } }), { apiOverride: false }), /allowedProfiles_invalid/);
+    assert.throws(() => validateFlowConfig(raw({ advisorProfiles: [{ profile, enabled: true }] }), { apiOverride: false }), /advisorProfile_invalid/);
   }
-  assert.throws(() => validateFlowConfig(raw({ verifier: { profile: 'laa-monet', route: 'neon-high', fallbackRoute: 'deepseek-flash-high' } })), /verifier_fallbackRoute_invalid/);
-  assert.throws(() => validateFlowConfig(raw({ advisorProfiles: [{ profile: 'mythos-high', enabled: true }, { profile: 'neon-high', enabled: false }] })), /neon-high_reason_required/);
-  assert.throws(() => validateFlowConfig(raw({ advisorProfiles: [{ profile: 'neon-high', enabled: false, reason: 'x' }] })), /none_enabled/);
+  assert.throws(() => validateFlowConfig(raw({ verifier: { profile: 'laa-monet', route: 'neon-high', fallbackRoute: 'deepseek-flash-high' } }), { apiOverride: false }), /verifier_fallbackRoute_invalid/);
+  assert.throws(() => validateFlowConfig(raw({ advisorProfiles: [{ profile: 'mythos-high', enabled: true }, { profile: 'neon-high', enabled: false }] }), { apiOverride: false }), /neon-high_reason_required/);
+  assert.throws(() => validateFlowConfig(raw({ advisorProfiles: [{ profile: 'neon-high', enabled: false, reason: 'x' }] }), { apiOverride: false }), /none_enabled/);
   const dir = mkdtempSync(join(tmpdir(), 'flow-config-'));
   try {
     const file = join(dir, 'requirement-flow.json');
     writeFileSync(file, JSON.stringify({ maxRework: 1, implementation: { defaultProfile: 'neon-xhigh' } }));
-    const merged = loadFlowConfig({ file });
+    const merged = loadFlowConfig({ file, apiOverride: false });
     assert.equal(merged.maxRework, 1);
     assert.equal(merged.implementation.defaultProfile, 'neon-xhigh');
     assert.deepEqual(merged.problems, []);
     writeFileSync(file, JSON.stringify({ implementation: { defaultProfile: 'swe-max', allowedProfiles: ['swe-max'] } }));
-    const kept = loadFlowConfig({ file });
+    const kept = loadFlowConfig({ file, apiOverride: false });
     assert.equal(kept.implementation.defaultProfile, 'neon-orchestrator');
     assert.match(kept.problems[0], /override_ignored/);
     // Switching the adviser to Neon after the contract is one edit.
     writeFileSync(file, JSON.stringify({ advisorProfiles: [{ profile: 'neon-high', enabled: true }, { profile: 'mythos-high', enabled: true }] }));
-    assert.equal(pickAdvisor(loadFlowConfig({ file })), 'neon-high');
+    assert.equal(pickAdvisor(loadFlowConfig({ file, apiOverride: false })), 'neon-high');
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });
 
@@ -185,12 +185,13 @@ test('prompts: the confidential member gets the title only; briefs carry the han
   assert.ok(!cfo.includes('12,345'));
   assert.ok(cfo.includes('定額を見直す') && cfo.includes('ACCEPTANCE:'));
   assert.ok(staffPrompt({ member: { role: 'cto', name: 'Ada', lens: '実現性', titleOnly: false }, flow }).includes('12,345'));
-  const config = loadFlowConfig({ file: '/nonexistent' });
+  const config = loadFlowConfig({ file: '/nonexistent', apiOverride: false });
   const big = { ...flow, request: { ...flow.request, details: 'あ'.repeat(2700), ownerText: 'い'.repeat(2700) } };
   const advisor = advisorTask({ flow: big, config });
   assert.ok(Buffer.byteLength(advisor.prompt) <= 16_384);
   assert.ok(advisor.prompt.includes('laa.design.v1') && advisor.prompt.includes('neon-orchestrator, neon-xhigh, neon-high, neon-medium, hydrogen-high, hydrogen-medium'));
-  assert.ok(!/swe-|sol-|astra|gpt|deepseek-flash/i.test(advisor.prompt));
+  assert.ok(advisor.prompt.includes('child-only SWE-2.1 (swe-high) + DSH (deepseek-flash-high'));
+  assert.ok(!/sol-|astra|\bgpt\b/i.test(advisor.prompt));
   const brief = packageTask({ pkg: { id: 'wp1', title: 'Bridge｜件数', prompt: 'do it', repo: '/Users/laa/dev/hermes-conduit', owns: ['bridge/src/x.mjs'], after: [], purpose: 'p', completion: 'c', scope: 's', verification: 'node --test' },
     design: { summary: '要約' }, requirement: { title: '件数を出す', acceptance: [{ id: 'a1', text: '件数が出る', check: '一覧を開く' }] }, decisions: [{ title: '色', answer: '青' }] });
   for (const needle of ['TASK: Bridge｜件数', 'OWNED FILES', '- bridge/src/x.mjs', 'DONE CONDITION: c', 'a1: 件数が出る — check: 一覧を開く', 'VERIFICATION YOU MUST RUN BEFORE RETURNING: node --test', 'J57 (dec_329268062cd96875)', 'RESULT: done | partial | blocked', '- 色: 青']) {

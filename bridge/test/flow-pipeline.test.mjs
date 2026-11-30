@@ -15,6 +15,7 @@ import { createCompletionReporter } from '../src/notify/completion-report.mjs';
 import { createMonetInbox } from '../src/monet/inbox.mjs';
 import { loadFlowConfig } from '../src/flow/config.mjs';
 import { createFlowPipeline } from '../src/flow/pipeline.mjs';
+import { advisorTask } from '../src/flow/prompts.mjs';
 import { createFlowRequirements } from '../src/flow/requirements.mjs';
 import { createFlowStore } from '../src/flow/store.mjs';
 
@@ -615,4 +616,52 @@ test('one turn seen twice (a late or stale row) is not a second return', async (
   assert.equal(h.inbox.get(claimedSecond[0].id).state, 'acked');
   assert.equal(h.calls.reports.length, 1);
   assert.equal(h.flows.get(flow.id).state, 'reported');
+});
+
+test('override maps agy-opus/agy-sonnet packages to pi-api-hydrogen-high, blocks dsh/dsh-refuseless packages, and advises child-only SWE-2.1 + DSH', async (t) => {
+  const prev = process.env.LAA_GEMINI_API_OVERRIDE;
+  process.env.LAA_GEMINI_API_OVERRIDE = '1';
+  t.after(() => {
+    if (prev === undefined) delete process.env.LAA_GEMINI_API_OVERRIDE;
+    else process.env.LAA_GEMINI_API_OVERRIDE = prev;
+  });
+  const h = harness(t, {
+    config: {
+      advisorProfiles: [{ profile: 'neon-high', enabled: true }],
+      implementation: { defaultProfile: 'agy-opus-high', allowedProfiles: ['agy-opus-high', 'agy-sonnet-high', 'neon-high'] },
+    },
+  });
+  const cfg = h.config();
+  assert.equal(cfg.implementation.defaultProfile, 'pi-api-hydrogen-high');
+  assert.deepEqual(cfg.implementation.allowedProfiles, ['pi-api-hydrogen-high', 'pi-api-neon-high']);
+
+  const { flow } = await h.start({ size: 'M', dryStaff: true });
+  await h.settle(); await h.settle();
+  const adviseCall = h.calls.start.at(-1);
+  assert.equal(adviseCall.profile, 'pi-api-neon-high');
+  assert.ok(adviseCall.task.prompt.includes('pi-api-neon-high'));
+  assert.ok(adviseCall.task.prompt.includes('pi-api-hydrogen-high'));
+  assert.ok(adviseCall.task.prompt.includes('swe-high'));
+  assert.ok(adviseCall.task.prompt.includes('deepseek-flash-high'));
+  assert.ok(adviseCall.task.prompt.includes('LAA_DSH_TOOLS_PROFILE=worker'));
+  assert.ok(adviseCall.task.prompt.includes('dsh-refuseless'));
+
+  const advisor = h.flows.get(flow.id).advisor;
+  h.returns(advisor.sessionId, designReply({
+    packages: [
+      { id: 'wp1', requirement: 0, title: 'Bridge｜3p指定', profile: 'agy-sonnet-high', repo: '/Users/laa/dev/hermes-conduit', owns: ['bridge/src/a.mjs'], after: [], purpose: 'p1', completion: 'c1', scope: 's1', prompt: 'do wp1' },
+      { id: 'wp2', requirement: 0, title: 'Bridge｜DSH拒否', profile: 'deepseek-flash-high', repo: '/Users/laa/dev/hermes-conduit', owns: ['bridge/src/b.mjs'], after: [], purpose: 'p2', completion: 'c2', scope: 's2', prompt: 'do wp2' },
+      { id: 'wp3', requirement: 0, title: 'Bridge｜Refuseless拒否', profile: 'deepseek-uncensored-high', repo: '/Users/laa/dev/hermes-conduit', owns: ['bridge/src/c.mjs'], after: [], purpose: 'p3', completion: 'c3', scope: 's3', prompt: 'do wp3' },
+    ],
+  }));
+  await h.settle();
+  const dispatched = h.flows.get(flow.id);
+  // None of agy-sonnet-high, deepseek-flash-high, or deepseek-uncensored-high leak through as parent flow packages.
+  assert.deepEqual(dispatched.packages.map((p) => [p.id, p.profile]), [
+    ['wp1', 'pi-api-hydrogen-high'],
+    ['wp2', 'pi-api-hydrogen-high'],
+    ['wp3', 'pi-api-hydrogen-high'],
+  ]);
+  const promptText = advisorTask({ flow: { ...dispatched, size: 'M', risk: [] }, config: cfg }).prompt;
+  assert.ok(promptText.includes('deepseek-flash-high') && promptText.includes('swe-high'));
 });

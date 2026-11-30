@@ -12,6 +12,10 @@ const HYDROGEN_PROFILES = new Set([
   'hydrogen-low', 'hydrogen-medium', 'hydrogen-high', 'hydrogen-xhigh',
   'pro-hydrogen-high', 'pi-hydrogen-high',
 ]);
+const AGY_3P_PROFILES = new Set([
+  'agy-opus-low', 'agy-opus-medium', 'agy-opus-high',
+  'agy-sonnet-low', 'agy-sonnet-medium', 'agy-sonnet-high',
+]);
 
 export function geminiApiOverrideActive(env = process.env) {
   const raw = env?.LAA_GEMINI_API_OVERRIDE;
@@ -34,7 +38,7 @@ export function mapGeminiApiProfile(profile, { includeAgy3p = false } = {}) {
   const pid = profile.trim();
   if (NEON_PROFILES.has(pid)) return 'pi-api-neon-high';
   if (HYDROGEN_PROFILES.has(pid)) return 'pi-api-hydrogen-high';
-  if (includeAgy3p && (pid === 'agy-opus-high' || pid === 'agy-opus-medium' || pid === 'agy-opus-low')) {
+  if (includeAgy3p && (AGY_3P_PROFILES.has(pid) || pid.startsWith('agy-opus-') || pid.startsWith('agy-sonnet-'))) {
     return 'pi-api-hydrogen-high';
   }
   return pid;

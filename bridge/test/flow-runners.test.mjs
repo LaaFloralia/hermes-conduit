@@ -153,6 +153,12 @@ test('the staff one-shot runs hermes with the profile and the prompt, bounds the
 });
 
 test('internal flow: true allows unlisted subscription profile neon-medium via retainedProfile while HTTP flow in body is rejected', async (t) => {
+  const prevOverride = process.env.LAA_GEMINI_API_OVERRIDE;
+  process.env.LAA_GEMINI_API_OVERRIDE = '0';
+  t.after(() => {
+    if (prevOverride === undefined) delete process.env.LAA_GEMINI_API_OVERRIDE;
+    else process.env.LAA_GEMINI_API_OVERRIDE = prevOverride;
+  });
   const { startBridge } = await import('./helpers.mjs');
   const { sessionOptionsReader } = await import('../src/sessions/options.mjs');
   const dir = mkdtempSync(join(tmpdir(), 'flow-internal-profile-'));

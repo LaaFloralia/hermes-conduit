@@ -102,16 +102,16 @@ function readJson(file) {
   return JSON.parse(readFileSync(file, 'utf8'));
 }
 
-export function loadFlowConfig({ file = resolveFlowConfigFile(), defaults = DEFAULT_FILE } = {}) {
+export function loadFlowConfig({ file = resolveFlowConfigFile(), defaults = DEFAULT_FILE, apiOverride = geminiApiOverrideActive() } = {}) {
   const base = readJson(defaults);
   const problems = [];
   let merged = base;
   let override = null;
   try { override = readJson(file); } catch (error) { if (error.code !== 'ENOENT') problems.push('override_unreadable'); }
   if (override) {
-    try { validateFlowConfig(merge(base, override)); merged = merge(base, override); } catch (error) { problems.push(`override_ignored:${error.message}`); }
+    try { validateFlowConfig(merge(base, override), { apiOverride }); merged = merge(base, override); } catch (error) { problems.push(`override_ignored:${error.message}`); }
   }
-  return { ...validateFlowConfig(merged), problems, source: override && !problems.length ? file : defaults };
+  return { ...validateFlowConfig(merged, { apiOverride }), problems, source: override && !problems.length ? file : defaults };
 }
 
 // A reader that reloads when either file's mtime changes.

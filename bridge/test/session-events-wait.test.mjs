@@ -24,7 +24,7 @@ function fixture() {
         archivedAt: null,
         phase: state.phase,
         pending: [],
-        modelCheck: { observed: { provider: 'dsh', model: 'm', effort: 'high' }, runtimeVerified: true },
+        modelCheck: { observed: { provider: 'claude', model: 'm', effort: 'high' }, runtimeVerified: true },
         features: null,
         updatedAt: '2026-11-09T00:00:00Z',
         observedAt: new Date(0).toISOString(),
@@ -45,7 +45,7 @@ function fixture() {
   const adapter = {
     origin: 'laa-bridge',
     async create() {
-      return { sessionId: 'agent-1', requested: { provider: 'dsh', model: 'm', effort: 'high' }, phase: 'created', reused: false };
+      return { sessionId: 'agent-1', requested: { provider: 'claude', model: 'm', effort: 'high' }, phase: 'created', reused: false };
     },
   };
   return { state, daemon, adapter };
@@ -61,7 +61,7 @@ async function boot(t, requestId) {
   const token = await bridge.token();
   const created = await bridge.request('/v1/sessions', {
     method: 'POST', token, key: `${requestId}-create`,
-    body: { requestId, profile: 'deepseek-flash-high', prompt: 'bench' },
+    body: { requestId, profile: 'opus-medium', prompt: 'bench' },
   });
   assert.ok([200, 201].includes(created.status), `create failed: ${created.status} ${JSON.stringify(created.body)}`);
   const id = created.body.data.id;

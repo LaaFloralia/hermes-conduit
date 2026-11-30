@@ -78,6 +78,17 @@ const TIDY_INTERVAL_MS = 5 * 60 * 1000;
 const sha =(value) => createHash('sha256').update(value, 'utf8').digest('hex');
 const count = (text) => [...text].length;
 
+function defaultSessionLog() {
+  if (process.env.LAA_BRIDGE_QUIET === '1' || process.env.NODE_TEST_CONTEXT !== undefined) return null;
+  return (entry) => {
+    try {
+      process.stderr.write(`${JSON.stringify({ ts: new Date().toISOString(), ...entry })}\n`);
+    } catch {
+      // Telemetry logging must never break session operations.
+    }
+  };
+}
+
 export function createSessionService({
   sessionStore,
   adapter,
@@ -112,7 +123,16 @@ export function createSessionService({
   // Time kept back from a long-poll's wait for the last look at the delegation
   // path, so the reply lands inside the client's wait instead of after it.
   observeReserveMs = 120,
+  log = defaultSessionLog(),
 }) {
+  function emitLog(entry) {
+    if (typeof log !== 'function') return;
+    try {
+      log(entry);
+    } catch {
+      // Telemetry logging must never break session operations.
+    }
+  }
   // An observation cache keeps a detail read and an events long-poll from
   // spawning the delegation CLI twice in the same second.
   const observations = new Map();
@@ -182,7 +202,7 @@ export function createSessionService({
     const existing = sessionStore.get(id);
     // A replay that did not specify a profile keeps its recorded choice, even when the project default changes.
     const rawProfile = parseProfile(body.profile ?? existing?.profile ?? projectPin ?? launchChoices().defaultProfile);
-    const profile = (!existing && geminiApiOverrideActive()) ? mapGeminiApiProfile(rawProfile) : rawProfile;
+    const profile = (!existing && geminiApiOverrideActive()) ? mapGeminiApiProfile(rawProfile, { includeAgy3p: true }) : rawProfile;
     const instructions = project && applyProjectInstructions ? resolveInstructions(project) : null;
     const files = project ? (resolveProjectFiles(project) ?? []) : [];
 
@@ -235,6 +255,14 @@ export function createSessionService({
     if (offered.available === false) {
       throw badRequest('model_choice_invalid', offered.usageNote ?? offered.unavailableReason ?? 'this provider cannot take a session now');
     }
+    const isDsh = offered.provider === 'dsh';
+    const isRefuseless = offered.provider === 'dsh-refuseless';
+    if (isDsh && (flow || parentId === null)) {
+      throw badRequest('model_choice_invalid', 'DSH is only allowed for non-flow subagent child sessions');
+    }
+    if (isRefuseless && (flow || parentId !== null || !owner)) {
+      throw badRequest('model_choice_invalid', 'dsh-refuseless is blocked for child, flow, and non-owner sessions');
+    }
 
     const workspace = workspaceId === HOME_WORKSPACE_ID ? { path: homeCwd } : await findWorkspace(workspaceId);
     if (!workspace) throw notFound('workspace not found under an allowlisted root');
@@ -278,6 +306,7 @@ export function createSessionService({
       cwd: workspace.path,
       task,
       title,
+      ...(isDsh ? { env: { LAA_DSH_TOOLS_PROFILE: 'worker' } } : {}),
       ...(owner ? { ownerSignature: ownerSignatureFor(offered, task.prompt, prompt) } : {}),
       ...(mode === 'bypass' ? { mode } : {}),
       ...(fast ? { fast } : {}),
@@ -856,13 +885,33 @@ export function createSessionService({
     if (daemon && geminiApiOverrideActive() && actsFreely(activeRecord) && !activeRecord.modelSwitch) {
       const obsProvider = activeRecord.observed?.provider ?? activeRecord.requested?.provider;
       const obsModel = activeRecord.observed?.model ?? activeRecord.requested?.model;
-      if ((obsProvider === 'antigravity' || obsProvider === 'antigravity-pro')
-        && (obsModel === 'gemini-4-neon' || obsModel === 'gemini-4-hydrogen')) {
+      const isAgyProvider = obsProvider === 'antigravity' || obsProvider === 'antigravity-pro';
+      const targetModel = isAgyProvider
+        ? (obsModel === 'gemini-4-neon'
+          ? 'gemini-4-neon'
+          : (obsModel === 'gemini-4-hydrogen' || obsModel === 'claude-opus-5-5' || obsModel === 'claude-sonnet-5-5')
+            ? 'gemini-4-hydrogen'
+            : null)
+        : null;
+      if (targetModel) {
         try {
-          const target = switcher.choice({ provider: 'pi-gemini-api', model: obsModel, effort: 'high' }, activeRecord);
+          const target = switcher.choice({ provider: 'pi-gemini-api', model: targetModel, effort: 'high' }, activeRecord);
           activeRecord = await switcher.switchProvider(activeRecord.id, target);
-        } catch {
-          // If live continuation fails (e.g. active turn or unsupported), fall through rather than dropping the message.
+        } catch (err) {
+          // If live continuation fails (e.g. active turn or unsupported), log structured telemetry and fall through rather than dropping the message.
+          emitLog({
+            level: 'warn',
+            event: 'gemini_api_override_switch_failed',
+            sessionId: activeRecord.id,
+            delegateSessionId: activeRecord.delegate?.sessionId ?? null,
+            fromProvider: obsProvider,
+            fromModel: obsModel,
+            targetProvider: 'pi-gemini-api',
+            targetModel,
+            errorCode: err instanceof BridgeError ? err.code : (typeof err?.code === 'string' ? err.code : 'switch_failed'),
+            errorName: err?.name ?? 'Error',
+            message: typeof err?.message === 'string' ? err.message.slice(0, 200) : String(err ?? 'unknown'),
+          });
         }
       }
     }
@@ -1155,6 +1204,12 @@ export function createSessionService({
     if (body.provider !== undefined) {
       if (model === undefined) throw badRequest('payload_invalid', 'provider requires a model');
       const target = switcher.choice(body, existing);
+      if (target.provider === 'dsh' && !existing.parentId) {
+        throw badRequest('model_choice_invalid', 'DSH is only allowed for subagent child sessions');
+      }
+      if (target.provider === 'dsh-refuseless' && (existing.parentId || !owner)) {
+        throw badRequest('model_choice_invalid', 'dsh-refuseless is blocked for child and non-owner sessions');
+      }
       if (target.provider !== (existing.observed?.provider ?? existing.requested?.provider)) {
         if (Object.keys(body).some((key) => !['provider', 'model', 'effort'].includes(key))) {
           throw badRequest('payload_invalid', 'a provider change must be saved separately');

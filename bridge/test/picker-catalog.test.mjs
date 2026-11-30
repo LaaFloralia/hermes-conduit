@@ -278,7 +278,13 @@ test('Bridge create enforces published choices while preserving trusted legacy p
   assert.equal(calls.length, 7);
 });
 
-test('unified 5-group picker exposes billing labels, both DeepSeek seats, Pi API seats, and never defaults to DeepSeek or API', () => {
+test('unified 5-group picker exposes billing labels, both DeepSeek seats, Pi API seats, and never defaults to DeepSeek or API', (t) => {
+  const prevOverride = process.env.LAA_GEMINI_API_OVERRIDE;
+  process.env.LAA_GEMINI_API_OVERRIDE = '0';
+  t.after(() => {
+    if (prevOverride === undefined) delete process.env.LAA_GEMINI_API_OVERRIDE;
+    else process.env.LAA_GEMINI_API_OVERRIDE = prevOverride;
+  });
   const table = {
     models: {
       'claude-opus-5-5': { label: 'Claude Opus 5.5', modelId: 'claude-opus-5-5' },
