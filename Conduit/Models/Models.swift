@@ -679,11 +679,11 @@ enum LAAMessageSourceKind: String, Codable, Equatable, Hashable, CaseIterable, S
 
     var label: String {
         switch self {
-        case .decisionBoard: return "判断ボード"
-        case .proactiveAlert: return "通知"
-        case .systemNotice: return "システム通知"
-        case .workReport: return "完了報告"
-        case .routineReport: return "定期実行"
+        case .decisionBoard: return AppLocalization.string("判断ボード")
+        case .proactiveAlert: return AppLocalization.string("通知")
+        case .systemNotice: return AppLocalization.string("システム通知")
+        case .workReport: return AppLocalization.string("完了報告")
+        case .routineReport: return AppLocalization.string("定期実行")
         }
     }
 
