@@ -1,7 +1,15 @@
-// Google credentials are read at runtime from the owner's
-// existing wrapper; they are never cached to disk, logged, or returned.
+// Google credentials (client_id, client_secret, refresh_token) are read at
+// runtime from the owner's existing wrapper; they are never cached to disk,
+// logged, or returned. Short-lived OAuth access tokens are cached in memory and
+// in a mode-0600 file in the state directory so Bridge restarts avoid cold OAuth
+// round-trips.
 import { execFile } from 'node:child_process';
+import { createHash } from 'node:crypto';
+import { chmodSync, closeSync, mkdirSync, openSync, readFileSync, renameSync, writeSync } from 'node:fs';
+import { dirname, join, resolve } from 'node:path';
+import { resolveStateDir } from '../config.mjs';
 import { BridgeError } from '../errors.mjs';
+import { assertTestStateDir, laneEnabled } from '../lane/guard.mjs';
 
 export const DEFAULT_CREDENTIAL_HELPER = '/Users/laa/.config/laa/google-calendar-credential.sh';
 const HELPER_TIMEOUT_MS = 10_000;
@@ -12,6 +20,11 @@ const TOKEN_SKEW_MS = 60_000;
 const failure = (code, message, retryable = false) => new BridgeError(503, code, message, { retryable });
 const unavailable = () => failure('calendar_not_configured', 'Google Calendar credentials are unavailable');
 const nonEmpty = (value) => (typeof value === 'string' && value.trim() !== '' ? value : null);
+const invalidGrantError = (area) => failure(
+  `${area}_invalid_grant`,
+  `Google ${area === 'drive' ? 'Drive' : 'Calendar'} authorization expired or revoked (invalid_grant; re-authorize if Testing-mode 7-day expiry elapsed)`,
+  false,
+);
 
 // Executes the helper directly: no shell, no arguments, bounded output. The
 // helper's stdout is a secret and stderr is discarded, so neither can reach a
@@ -48,9 +61,85 @@ export function createGoogleConnection({
   helper = DEFAULT_CREDENTIAL_HELPER,
   readCredential = () => readCredentialViaHelper(helper),
   now = Date.now,
+  stateDir,
+  tokenCacheFile,
+  cacheKey = 'default',
 } = {}) {
   let cachedToken = null;
   let pendingRefresh = null;
+
+  const cacheFile = (() => {
+    const safeKey = typeof cacheKey === 'string' && /^[a-z0-9_-]{1,32}$/i.test(cacheKey) ? cacheKey : 'default';
+    const filename = safeKey === 'default' ? 'google-token-cache.json' : `google-token-cache-${safeKey}.json`;
+    if (typeof tokenCacheFile === 'string' && tokenCacheFile.trim() !== '') {
+      const target = resolve(tokenCacheFile.trim());
+      assertTestStateDir(dirname(target), env, [target]);
+      return target;
+    }
+    if (typeof stateDir === 'string' && stateDir.trim() !== '') {
+      const target = join(resolve(stateDir.trim()), filename);
+      assertTestStateDir(dirname(target), env, [target]);
+      return target;
+    }
+    if (nonEmpty(env.LAA_BRIDGE_STATE_DIR)) {
+      const target = join(resolve(env.LAA_BRIDGE_STATE_DIR), filename);
+      assertTestStateDir(dirname(target), env, [target]);
+      return target;
+    }
+    if (process.env.NODE_TEST_CONTEXT === undefined && !laneEnabled(env)) {
+      return join(resolveStateDir(env), filename);
+    }
+    return null;
+  })();
+
+  function sourceHash() {
+    const envClientId = nonEmpty(env.LAA_GOOGLE_CALENDAR_CLIENT_ID);
+    const envClientSecret = nonEmpty(env.LAA_GOOGLE_CALENDAR_CLIENT_SECRET);
+    const envRefreshToken = nonEmpty(env.LAA_GOOGLE_CALENDAR_REFRESH_TOKEN);
+    const calendarOverride = nonEmpty(env.LAA_GOOGLE_CALENDAR_ID) ?? '';
+    const raw = (envClientId && envClientSecret && envRefreshToken)
+      ? `env:${envClientId}\0${envRefreshToken}\0${calendarOverride}`
+      : `helper:${helper}\0${calendarOverride}`;
+    return createHash('sha256').update(raw, 'utf8').digest('hex');
+  }
+
+  function readDiskCache() {
+    if (!cacheFile) return null;
+    try {
+      const parsed = JSON.parse(readFileSync(cacheFile, 'utf8'));
+      if (!parsed || typeof parsed !== 'object' || parsed.schema !== 1 || parsed.sourceHash !== sourceHash()) return null;
+      return parsed;
+    } catch {
+      return null;
+    }
+  }
+
+  function writeDiskCache(update) {
+    if (!cacheFile) return;
+    try {
+      const existing = readDiskCache() ?? { schema: 1, sourceHash: sourceHash(), shared: null, scoped: {} };
+      const next = {
+        schema: 1,
+        sourceHash: sourceHash(),
+        shared: existing.shared ?? null,
+        scoped: existing.scoped && typeof existing.scoped === 'object' ? { ...existing.scoped } : {},
+      };
+      update(next);
+      const dir = dirname(cacheFile);
+      mkdirSync(dir, { recursive: true, mode: 0o700 });
+      const tmp = `${cacheFile}.${process.pid}.${Math.random().toString(16).slice(2)}.tmp`;
+      const fd = openSync(tmp, 'wx', 0o600);
+      try {
+        writeSync(fd, `${JSON.stringify(next)}\n`, 0, 'utf8');
+      } finally {
+        closeSync(fd);
+      }
+      renameSync(tmp, cacheFile);
+      chmodSync(cacheFile, 0o600);
+    } catch {
+      // Disk token caching is strictly best-effort; never fail a Google call.
+    }
+  }
 
   async function credential() {
     const envClientId = nonEmpty(env.LAA_GOOGLE_CALENDAR_CLIENT_ID);
@@ -112,6 +201,8 @@ export function createGoogleConnection({
         refresh_token: refreshToken, grant_type: 'refresh_token' }),
     });
     if (!auth.ok) {
+      const errBody = auth.status < 500 && auth.status !== 429 ? await auth.json().catch(() => null) : null;
+      if (errBody?.error === 'invalid_grant') throw invalidGrantError('calendar');
       throw failure(auth.status >= 500 || auth.status === 429 ? 'calendar_unavailable' : 'calendar_auth_required',
         'Google Calendar authorization could not be refreshed', auth.status >= 500 || auth.status === 429);
     }
@@ -126,11 +217,17 @@ export function createGoogleConnection({
       calendarId,
       expiresAt: now() + Math.max(0, lifetimeMs - TOKEN_SKEW_MS),
     };
+    writeDiskCache((data) => { data.shared = cachedToken; });
     return cachedToken;
   }
 
   function sharedAccessToken() {
     if (cachedToken && now() < cachedToken.expiresAt) return Promise.resolve(cachedToken);
+    const disk = readDiskCache()?.shared;
+    if (disk && typeof disk.value === 'string' && disk.value && Number.isFinite(disk.expiresAt) && now() < disk.expiresAt) {
+      cachedToken = { value: disk.value, calendarId: nonEmpty(disk.calendarId) ?? 'primary', expiresAt: disk.expiresAt };
+      return Promise.resolve(cachedToken);
+    }
     if (!pendingRefresh) {
       pendingRefresh = (async () => {
         try {
@@ -156,6 +253,8 @@ export function createGoogleConnection({
         refresh_token: refreshToken, grant_type: 'refresh_token', scope }),
     }, 'drive');
     if (!auth.ok) {
+      const errBody = auth.status < 500 && auth.status !== 429 ? await auth.json().catch(() => null) : null;
+      if (errBody?.error === 'invalid_grant') throw invalidGrantError('drive');
       throw failure(auth.status >= 500 || auth.status === 429 ? 'drive_unavailable' : 'drive_auth_required',
         'Google Drive authorization could not be refreshed', auth.status >= 500 || auth.status === 429);
     }
@@ -168,11 +267,18 @@ export function createGoogleConnection({
     const lifetimeMs = Number.isFinite(expiresIn) && expiresIn > 0 ? expiresIn * 1000 : 300_000;
     const value = { value: token.access_token, expiresAt: now() + Math.max(0, lifetimeMs - TOKEN_SKEW_MS) };
     scopedTokens.set(scope, value);
+    writeDiskCache((data) => { data.scoped[scope] = value; });
     return value;
   }
   function scopedAccessToken(scope, { minValidityMs = 10 * 60_000 } = {}) {
     const cached = scopedTokens.get(scope);
     if (cached && now() + minValidityMs < cached.expiresAt) return Promise.resolve(cached);
+    const disk = readDiskCache()?.scoped?.[scope];
+    if (disk && typeof disk.value === 'string' && disk.value && Number.isFinite(disk.expiresAt) && now() + minValidityMs < disk.expiresAt) {
+      const entry = { value: disk.value, expiresAt: disk.expiresAt };
+      scopedTokens.set(scope, entry);
+      return Promise.resolve(entry);
+    }
     if (!pendingScoped.has(scope)) {
       pendingScoped.set(scope, refreshScoped(scope).finally(() => pendingScoped.delete(scope)));
     }
@@ -183,7 +289,9 @@ export function createGoogleConnection({
     try { return await sharedAccessToken(); }
     catch (error) {
       if (area !== 'calendar' && error instanceof BridgeError && error.code?.startsWith('calendar_')) {
-        throw new BridgeError(error.status, error.code.replace('calendar_', `${area}_`), `Google ${area} connection failed`, { retryable: error.retryable });
+        throw new BridgeError(error.status, error.code.replace('calendar_', `${area}_`),
+          error.code === 'calendar_invalid_grant' ? invalidGrantError(area).message : `Google ${area} connection failed`,
+          { retryable: error.retryable });
       }
       throw error;
     }
@@ -222,7 +330,10 @@ export function createGoogleConnection({
         target = targetURL(next);
       }
       if (!response.ok && response.status !== 308 && response.status !== 416) {
-        if (response.status === 401 && cachedToken === token) cachedToken = null;
+        if (response.status === 401 && cachedToken === token) {
+          cachedToken = null;
+          writeDiskCache((data) => { data.shared = null; });
+        }
         const conflict = [409,412].includes(response.status);
         const code = response.status === 401 ? `${area}_auth_required`
           : response.status === 403 ? `${area}_access_denied`

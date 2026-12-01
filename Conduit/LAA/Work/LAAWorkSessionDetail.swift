@@ -102,7 +102,29 @@ struct LAAWorkSessionDetail: View {
     /// Paseo's history, so without these it looked lost, pictures and all.
     @State private var sentEchoes: [LAAWorkSentEcho] = []
     @State private var lastDetailData: Data?
-    @State private var lastHistoryData: Data?
+    private struct HistoryFingerprint: Equatable {
+        let count: Int
+        let firstID: String?
+        let lastID: String?
+        let lastRole: String?
+        let lastTextCount: Int
+        let lastTimestamp: String?
+        let lastImagesCount: Int
+        let lastModel: LAAWorkModel?
+
+        init(_ items: [LAAWorkConversationMessage]) {
+            self.count = items.count
+            self.firstID = items.first?.id
+            self.lastID = items.last?.id
+            self.lastRole = items.last?.role
+            self.lastTextCount = items.last?.text.utf8.count ?? 0
+            self.lastTimestamp = items.last?.timestamp
+            self.lastImagesCount = items.last?.images?.count ?? 0
+            self.lastModel = items.last?.model
+        }
+    }
+
+    @State private var lastHistoryFingerprint: HistoryFingerprint?
     @State private var detailETag: String?
     @State private var historyETag: String?
     @State private var detailFromCacheOrLive = false
@@ -760,11 +782,11 @@ struct LAAWorkSessionDetail: View {
                     // An older Bridge still sends tool rows; they are not part of
                     // the conversation the owner reads.
                     let items = history.items.filter { $0.role != "tool" }
-                    let data = try? snapshotData(items)
-                    if data != lastHistoryData {
+                    let fingerprint = HistoryFingerprint(items)
+                    if fingerprint != lastHistoryFingerprint {
                         let shown = LAAWorkTranscriptPages.latest(items, hasOlder: history.hasOlder, onto: shownPages)
                         messages = shown.messages; canLoadOlder = shown.canLoadOlder; backfilled = shown.backfilled
-                        lastHistoryData = data
+                        lastHistoryFingerprint = fingerprint
                         // Only the latest page is remembered, so a long session
                         // reopens as fast as a short one.
                         Task { @MainActor in
@@ -950,7 +972,7 @@ struct LAAWorkSessionDetail: View {
             } catch let error as LAABridgeHTTPError where error.status == 410 {
                 // The history was rewritten under the page: start again from
                 // the latest page.
-                lastHistoryData = nil; historyETag = nil; backfilled = false
+                lastHistoryFingerprint = nil; historyETag = nil; backfilled = false
                 await refreshSnapshot()
             } catch {}
         }
@@ -1101,7 +1123,7 @@ struct LAAWorkSessionDetail: View {
         sentEchoes = []
         compacting = false
         lastDetailData = session.flatMap { try? snapshotData($0) }
-        lastHistoryData = try? snapshotData(messages)
+        lastHistoryFingerprint = HistoryFingerprint(messages)
         cursor = nil
         events.removeAll()
         // The remembered conversation is enough to place the page: waiting for

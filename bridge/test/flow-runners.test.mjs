@@ -9,6 +9,7 @@ import { join } from 'node:path';
 import { createDecisionStore } from '../src/decisions/store.mjs';
 import { createDecisionService } from '../src/decisions/service.mjs';
 import { runHermesOneshot } from '../src/flow/runners.mjs';
+import { geminiApiOverrideActive } from '../src/sessions/gemini-api-override.mjs';
 import { createMonetFlow } from '../src/flow/wire.mjs';
 import { createProjectStore } from '../src/routes/projects.mjs';
 import { projectRequirements } from '../src/routes/project-requirements.mjs';
@@ -91,7 +92,7 @@ test('staff one-shot, session start with the brief, reply read-back, rework mess
   // The session: created once by the real service, in the project, linked to the requirement, with the brief as its first instruction.
   const creates = adapter.calls.filter((call) => call.op === 'create');
   assert.equal(creates.length, 1);
-  assert.equal(creates[0].profile, 'pi-api-hydrogen-high');
+  assert.equal(creates[0].profile, geminiApiOverrideActive() ? 'pi-api-hydrogen-high' : 'hydrogen-high');
   const pkg = current.packages[0];
   const row = sessionStore.get(pkg.sessionId);
   assert.equal(row.projectId, P);

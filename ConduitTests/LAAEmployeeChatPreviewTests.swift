@@ -111,5 +111,52 @@ final class LAAEmployeeChatPreviewTests: XCTestCase {
         XCTAssertFalse(coordinator.hasPendingRequest)
         XCTAssertEqual(WidgetLaunchCoordinator.launchTimeout, .seconds(30))
     }
+
+    @MainActor func testEmployeePreviewCacheKeysDistinctSessionsSeparatelyAndPreservesLegacyWorkspaceEntry() {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("LAAEmployeeMultiSessionTests-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let store = OfflineChatCacheStore(directory: dir)
+        let dashboard = UUID()
+        let workspace = WidgetWorkspaceID(dashboardID: dashboard, profile: "laa-monet")
+
+        let sessions: [(id: String, title: String, reply: String)] = [
+            ("s-direct", "Monet｜個別", "Direct reply"),
+            ("s-all", "All Staff", "All Staff reply"),
+            ("s-routine", "定期実行", "Routine reply")
+        ]
+        let sessionRows = sessions.map {
+            SessionSummary(
+                id: $0.id,
+                alternateIds: [],
+                title: $0.title,
+                model: "Hermes",
+                updatedLabel: "now",
+                profile: "laa-monet",
+                source: .chat,
+                isActive: $0.id == "s-direct",
+                isArchived: false,
+                lineageRootId: nil
+            )
+        }
+        for item in sessions {
+            store.record(
+                dashboardID: dashboard,
+                profile: "laa-monet",
+                sessionID: item.id,
+                title: item.title,
+                messages: [ChatMessage(id: "m-\(item.id)", role: .assistant, content: item.reply, timestamp: "now")],
+                sessions: sessionRows
+            )
+        }
+
+        for item in sessions {
+            let loaded = LAAEmployeeChatPreview.load(workspace: workspace, directory: dir, preferredSessionID: item.id)
+            XCTAssertEqual(loaded?.composerSessionID, item.id)
+            XCTAssertEqual(loaded?.displayedTranscript?.messages.last?.content, item.reply)
+            let key = LAAEmployeeChatPreview.WarmKey(dashboardID: dashboard, profile: "laa-monet", sessionID: item.id)
+            XCTAssertEqual(LAAEmployeeChatPreview.warmedBySession[key]?.displayedTranscript?.messages.last?.content, item.reply)
+        }
+        XCTAssertNotNil(LAAEmployeeChatPreview.warmed[workspace])
+    }
 }
 #endif

@@ -578,7 +578,7 @@ export function driveRoutes({ adapter = null, now = () => Date.now(), log = defa
         if (abort.signal.aborted) return undefined;
         // A Google token problem is not the device's Bridge pairing failing:
         // never answer 401 here. The app then plays through the Bridge.
-        if (['drive_auth_required', 'drive_scope_unavailable', 'drive_unavailable', 'drive_invalid_response'].includes(error?.code)) {
+        if (['drive_auth_required', 'drive_invalid_grant', 'drive_scope_unavailable', 'drive_unavailable', 'drive_invalid_response'].includes(error?.code)) {
           throw new BridgeError(503, 'stream_unavailable', 'direct playback is unavailable');
         }
         throw driveError(error);

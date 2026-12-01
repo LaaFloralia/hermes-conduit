@@ -28,7 +28,7 @@ export function operationFingerprint({ method, path, viewerId, ifMatch, rawBody 
 export function createTaskOperationLedger({ store, now = () => Date.now() }) {
   if (!store?.dir) throw new Error('task operation ledger requires a Bridge store');
   const file = join(store.dir, 'task-operations.json');
-  const data = createJsonFile({ file, initial: () => ({ entries: {}, tombstones: {} }) });
+  const data = createJsonFile({ file, initial: () => ({ entries: {}, tombstones: {} }), cache: false });
   const unavailable = () => new BridgeError(503, 'task_ledger_unavailable', 'the task operation ledger requires operator recovery');
   const compacted = (record, deviceId, viewerId) => new BridgeError(410, 'task_operation_compacted',
     'the completed operation was compacted', { details: { tombstone: true,

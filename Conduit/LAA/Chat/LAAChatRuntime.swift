@@ -125,6 +125,35 @@ enum LAAChatRuntimeCache {
         }
         if let data = try? JSONEncoder().encode(records) { defaults.set(data, forKey: defaultsKey) }
     }
+
+    /// Seeds cached runtime values from `laa.groups.list` or `laa.groups.member_options` / `set_runtime`.
+    static func seed(model: String?, provider: String?, effort: String?, dashboardID: UUID, profile: String,
+                     defaults: UserDefaults = .standard) {
+        let cleanModel = model?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let cleanProvider = provider?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let cleanEffort = effort?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let hasModel = cleanModel?.isEmpty == false
+        let hasEffort = cleanEffort?.isEmpty == false
+        guard hasModel || hasEffort else { return }
+        var records = all(defaults)
+        let key = key(dashboardID: dashboardID, profile: profile)
+        var record = records[key] ?? Record()
+        if let cleanModel, !cleanModel.isEmpty {
+            record.model = cleanModel
+            if let cleanProvider, !cleanProvider.isEmpty { record.provider = cleanProvider }
+        }
+        if let cleanEffort, !cleanEffort.isEmpty {
+            record.effort = cleanEffort
+        }
+        guard records[key] != record else { return }
+        records[key] = record
+        if records.count > maximumRecords {
+            for other in records.keys where other != key && records.count > maximumRecords {
+                records[other] = nil
+            }
+        }
+        if let data = try? JSONEncoder().encode(records) { defaults.set(data, forKey: defaultsKey) }
+    }
 }
 
 /// What the model and effort capsules show (D-25): Hermes' live report as
@@ -238,6 +267,7 @@ enum LAAChatModelCatalog {
     /// the newest name, and an uncensored model outside the uncensored
     /// Monet's own chat (laa-dsh lists one for every profile).
     static func offered(_ id: String, uncensoredProfile: Bool) -> Bool {
+        if LAAModelFilter.isHiddenByPolicy(id) { return false }
         let key = LAAChatModelAllowList.key(id)
         if key.hasSuffix("-900k") { return false }
         if key.contains("uncensored") || key.contains("abliterated") { return uncensoredProfile }
@@ -299,6 +329,13 @@ enum LAAChatModelCatalog {
         }
     }
 
+    @MainActor private(set) static var cachedProviders: [ProviderInfo] = []
+
+    @MainActor static func recordProviders(_ providers: [ProviderInfo]) {
+        guard !providers.isEmpty else { return }
+        cachedProviders = providers
+    }
+
     /// True for a section of LAA's API routes (billed per use).
     static func meteredSection(_ choices: [Choice]) -> Bool {
         !choices.isEmpty && choices.allSatisfy { LAAHarness.metered(chatProvider: $0.provider) }
@@ -342,6 +379,68 @@ enum LAAChatModelCatalog {
         }
         guard let current, !current.isEmpty, !LAAEffort.order.contains(current) else { return LAAEffort.order }
         return LAAEffort.order + [current]
+    }
+
+    static func pickerSnapshot(
+        title: String = "Model",
+        choices: [Choice],
+        runningHarness: LAAHarness?,
+        currentChoiceID: String?,
+        identifier: String,
+        notices: [LAAModelPickerSnapshot.Notice] = [],
+        topActions: [LAAModelPickerSnapshot.Action] = [],
+        lock: String? = nil,
+        pick: @escaping @MainActor (Choice) -> Void
+    ) -> LAAModelPickerSnapshot {
+        var allNotices = notices
+        if let lock {
+            allNotices.append(.init(id: "lock", text: lock, isAttention: false))
+        }
+        var groups = harnesses(choices)
+        if let runningHarness, let index = groups.firstIndex(where: { $0.harness.id == runningHarness.id }) {
+            groups.insert(groups.remove(at: index), at: 0)
+        }
+        var categorized: [(kind: LAAModelPickerCategory.Kind, item: LAAModelPickerCategory.Item)] = []
+        for group in groups {
+            let groupSections = sections(group.choices)
+            let other = runningHarness != nil && group.harness.id != runningHarness?.id
+            for section in groupSections {
+                let isMetered = meteredSection(section.choices)
+                let route = groupSections.count > 1 || isMetered
+                    ? (isMetered ? section.name + " · Metered" : section.name)
+                    : group.harness.name
+                for choice in section.choices {
+                    let isCurrent = choice.id == currentChoiceID
+                    if LAAModelFilter.isHiddenByPolicy(choice.model) && !isCurrent { continue }
+                    let notes = [route, other ? "Hands over" : nil].compactMap { $0 }
+                    let kind = LAAModelPickerCategorizer.category(
+                        harness: group.harness,
+                        model: choice.model,
+                        provider: choice.provider,
+                        metered: isMetered
+                    )
+                    let item = LAAModelPickerCategory.Item(
+                        id: "\(group.harness.id)|\(choice.id)",
+                        title: choice.label,
+                        subtitle: notes.isEmpty ? nil : notes.joined(separator: " · "),
+                        harness: group.harness,
+                        model: choice.model,
+                        provider: choice.provider,
+                        isCurrent: isCurrent,
+                        isDisabled: lock != nil || isCurrent,
+                        accessibilityIdentifier: "\(identifier).harness.\(group.harness.id).\(choice.model)",
+                        onSelect: { pick(choice) }
+                    )
+                    categorized.append((kind: kind, item: item))
+                }
+            }
+        }
+        return LAAModelPickerSnapshot(
+            title: title,
+            notices: allNotices,
+            topActions: topActions,
+            categories: LAAModelPickerCategorizer.group(categorized)
+        )
     }
 
     enum Phase: Equatable {
@@ -685,10 +784,9 @@ struct LAAChatModelPickers: View {
                 placeholder: display.placeholder,
                 menuKey: [String(describing: harnessGroups.map { ($0.harness.id, $0.choices) }), currentChoice?.id ?? "",
                           modelLock ?? "", effortLock ?? "", display.reason ?? "", "\(connected)\(phase == .failed)",
-                          shown.effort ?? "", effortChoices.joined(separator: ",")].joined(separator: "\u{1E}")
+                          shown.effort ?? "", effortChoices.joined(separator: ",")].joined(separator: "\u{1E}"),
+                sheetBuilder: .init { modelPickerSnapshot }
             ) {
-                modelMenu
-            } effortMenu: {
                 effortMenu
             }
             if let fast {
@@ -726,44 +824,35 @@ struct LAAChatModelPickers: View {
         return out
     }
 
-    @ViewBuilder private var modelMenu: some View {
-        if let modelLock { LAAMenuReason(text: modelLock) }
-        if let reason = display.reason, reason != modelLock { LAAMenuReason(text: reason) }
+    private var modelPickerSnapshot: LAAModelPickerSnapshot {
+        var notices: [LAAModelPickerSnapshot.Notice] = []
+        if let reason = display.reason, reason != modelLock {
+            notices.append(.init(id: "reason", text: reason, isAttention: true))
+        }
+        var actions: [LAAModelPickerSnapshot.Action] = []
         if !connected, display.reason != nil {
-            Button { Task { await appState.reconnect() } } label: {
-                Label { Text(verbatim: "接続を再試行") } icon: { Image(systemName: "arrow.clockwise") }
-            }
+            actions.append(.init(id: "reconnect", title: "接続を再試行", systemImage: "arrow.clockwise",
+                                 accessibilityIdentifier: nil) {
+                Task { await appState.reconnect() }
+            })
         }
         if phase == .failed {
-            Button { Task { await load() } } label: {
-                Label { Text(verbatim: "読み直す") } icon: { Image(systemName: "arrow.clockwise") }
-            }
+            actions.append(.init(id: "reload", title: "読み直す", systemImage: "arrow.clockwise",
+                                 accessibilityIdentifier: nil) {
+                Task { await load() }
+            })
         }
-        ForEach(harnessGroups, id: \.harness.id) { group in
-            let sections = LAAChatModelCatalog.sections(group.choices)
-            let other = harness != nil && group.harness.id != harness?.id
-            Section {
-                LAAHarnessHeading(harness: group.harness)
-                ForEach(sections, id: \.name) { section in
-                    let route = sections.count > 1 || LAAChatModelCatalog.meteredSection(section.choices)
-                        ? sectionTitle(section) : nil
-                    ForEach(section.choices) { choice in
-                        let isCurrent = choice.id == currentChoice?.id
-                        let note = [route, other ? "Hands over" : nil].compactMap { $0 }
-                        LAAHarnessModelRow(title: choice.label, route: note.isEmpty ? nil : note.joined(separator: " · "),
-                                           model: choice.model, provider: choice.provider,
-                                           current: isCurrent) { switchModel(choice) }
-                            .disabled(modelLock != nil || isCurrent)
-                            .accessibilityIdentifier("composer.runtime.harness.\(group.harness.id).\(choice.model)")
-                    }
-                }
-            }
+        return LAAChatModelCatalog.pickerSnapshot(
+            choices: choices,
+            runningHarness: harness,
+            currentChoiceID: currentChoice?.id,
+            identifier: "composer.runtime",
+            notices: notices,
+            topActions: actions,
+            lock: modelLock
+        ) { choice in
+            switchModel(choice)
         }
-    }
-
-    /// A metered route's heading says so (LAAHarness.metered).
-    private func sectionTitle(_ section: (name: String, choices: [LAAChatModelCatalog.Choice])) -> String {
-        LAAChatModelCatalog.meteredSection(section.choices) ? section.name + " · Metered" : section.name
     }
 
     private var effortChoices: [String] {
@@ -799,6 +888,7 @@ struct LAAChatModelPickers: View {
         do {
             let result = try await operations.options(sessionID)
             guard !Task.isCancelled, sessionID == appState.activeSessionId else { return }
+            LAAChatModelCatalog.recordProviders(result.providers)
             capability = LAAChatFastControl.capability(result.providers, model: result.model, provider: result.provider)
             phase = .ready(LAAChatModelCatalog.choices(result.providers, visibility: appState.modelVisibility,
                                                        runningModel: result.model, runningProvider: result.provider,
@@ -837,6 +927,7 @@ struct LAAChatModelPickers: View {
 
     @MainActor private func readBack(_ operations: LAAChatModelOperations, sessionID: String) async {
         guard let report = try? await operations.options(sessionID), sessionID == appState.activeSessionId else { return }
+        LAAChatModelCatalog.recordProviders(report.providers)
         appState.laaApplyChatModelReport(sessionID: sessionID, model: report.model, provider: report.provider, effort: nil)
         capability = LAAChatFastControl.capability(report.providers, model: report.model, provider: report.provider)
         phase = .ready(LAAChatModelCatalog.choices(report.providers, visibility: appState.modelVisibility,

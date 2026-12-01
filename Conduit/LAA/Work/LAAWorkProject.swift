@@ -177,13 +177,29 @@ struct LAAWorkProjectEditor: View {
                                  model: selected?.model, provider: selected?.provider, effort: selected?.effort,
                                  name: model?.label ?? (defaultProfile.isEmpty ? "共通の既定値" : "現在は選べないモデル"),
                                  effortFixed: (model?.efforts.count ?? 0) == 1,
-                                 identifier: "work.project.default") {
-                Button { defaultProfile = "" } label: { Text(verbatim: "共通の既定値") }
-                LAAWorkHarnessMenu(groups: groups, current: group, chosen: model,
-                                   identifier: "work.project.default.harness") { _, choice in
-                    if let next = LAAWorkModelSelection.profile(switchingTo: choice, from: selected) { defaultProfile = next.id }
+                                 identifier: "work.project.default",
+                                 menuKey: [defaultProfile, String(describing: groups), model?.id ?? "", group?.id ?? ""]
+                                     .joined(separator: "\u{1E}"),
+                                 sheetBuilder: .init {
+                let resetAction = LAAModelPickerSnapshot.Action(
+                    id: "default",
+                    title: "共通の既定値",
+                    systemImage: defaultProfile.isEmpty ? "checkmark" : nil,
+                    accessibilityIdentifier: "work.project.default.common"
+                ) {
+                    defaultProfile = ""
                 }
-            } effortMenu: {
+                return LAAWorkModelSelection.pickerSnapshot(
+                    groups: groups,
+                    current: group,
+                    chosen: model,
+                    identifier: "work.project.default.harness",
+                    topActions: [resetAction],
+                    pick: { _, choice in
+                        if let next = LAAWorkModelSelection.profile(switchingTo: choice, from: selected) { defaultProfile = next.id }
+                    }
+                )
+            }) {
                 ForEach(model?.efforts ?? [], id: \.self) { effort in
                     LAAEffortMenu.Row(effort: effort, selected: effort == selected?.effort) {
                         if let next = LAAWorkModelSelection.profile(effort: effort, of: defaultProfile, in: choices) { defaultProfile = next.id }

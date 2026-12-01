@@ -5545,12 +5545,17 @@ final class AppState: ObservableObject {
     /// character reveal can drain instead of jumping straight to the result.
     private var streamingCompletionTask: Task<Void, Never>?
     private var pendingStreamingCompletion: PendingStreamingCompletion?
+    private struct RecentCompletedReply {
+        let sessionIDs: Set<String>
+        let message: ChatMessage
+        let userTurnCount: Int
+        let completedAt: Date
+    }
+    private var recentCompletedReply: RecentCompletedReply?
 #if LAA_BUILD
     /// The group speaker/source attribution of the completion being settled
     /// (`finalizeStreamingCompletion`).
-#if LAA_BUILD
     private var laaFinalizingAttribution: LAAGroupsStore.LiveTurnAttribution = .none
-#endif
 #endif
     private var hasScheduledStreamingPublish = false
     private var lastStreamingPublishBurst = 0
@@ -6384,6 +6389,53 @@ final class AppState: ObservableObject {
             displayedTranscript: saved,
             picked: OfflineChatPresentation.PickedChat(title: session.title, sessionIDs: ids, durableSessionID: durableID)
         )
+    }
+
+    private func presentSavedCopyForSessionIDWhileOpening(
+        _ sessionID: String,
+        acceptedSessionIDs: Set<String>,
+        title: String?
+    ) {
+        guard let dashboardID = activeDashboardID else { return }
+        guard botStoreProfile(forSessionIDs: Array(acceptedSessionIDs)) == nil else { return }
+        if let picked = offlineChatPresentation?.picked, !picked.sessionIDs.isDisjoint(with: acceptedSessionIDs) { return }
+        #if LAA_BUILD
+        if let previewCopy = laaEmployeeChatPreview.presentation,
+           previewCopy.dashboardID == dashboardID,
+           previewCopy.profile == activeProfile,
+           let saved = previewCopy.displayedTranscript,
+           !previewCopy.chatSessionIDs.isDisjoint(with: acceptedSessionIDs) {
+            offlineChatPresentation = OfflineChatPresentation(
+                dashboardID: dashboardID,
+                profile: activeProfile,
+                snapshot: previewCopy.snapshot,
+                displayedTranscript: saved,
+                picked: OfflineChatPresentation.PickedChat(
+                    title: title ?? saved.title,
+                    sessionIDs: acceptedSessionIDs.union(previewCopy.chatSessionIDs),
+                    durableSessionID: saved.sessionID
+                )
+            )
+            return
+        }
+        #endif
+        let candidateIDs = [sessionID] + acceptedSessionIDs.filter { $0 != sessionID }
+        for candidate in candidateIDs {
+            if let saved = offlineChatCache.loadTranscript(candidate, dashboardID: dashboardID, profile: activeProfile) {
+                offlineChatPresentation = OfflineChatPresentation(
+                    dashboardID: dashboardID,
+                    profile: activeProfile,
+                    snapshot: OfflineChatSnapshot(lastSessionID: nil, sessions: [], transcripts: []),
+                    displayedTranscript: saved,
+                    picked: OfflineChatPresentation.PickedChat(
+                        title: title ?? saved.title,
+                        sessionIDs: acceptedSessionIDs.union([saved.sessionID]),
+                        durableSessionID: saved.sessionID
+                    )
+                )
+                return
+            }
+        }
     }
 
     /// A Bot Chat has no row of its own, so it keeps no copy on the phone:
@@ -18249,17 +18301,61 @@ final class AppState: ObservableObject {
             sessionId: result.sessionId,
             messages: messages
         )
-        clearStreamingText()
-        if result.snapshot.hasLiveProjection {
-            let recoveredText = Self.unpersistedInflightAssistantText(
-                result.snapshot.inflightAssistantText,
-                after: messages
-            )
-            streamingBuffer = recoveredText
-            streamingText = recoveredText
+        let pendingForSameChat: PendingStreamingCompletion? = {
+            guard isSameChat, let pending = pendingStreamingCompletion,
+                  resumedIDs.contains(pending.sessionId) else { return nil }
+            let trimmedID = pending.messageId?.trimmingCharacters(in: .whitespacesAndNewlines)
+            let pendingNotice = MessageNormalizer.systemNoticeText(fromText: pending.finalContent)
+            let pendingContent = pendingNotice ?? pending.finalContent
+            guard !pendingContent.isEmpty else { return nil }
+            let alreadyPresent = (trimmedID?.isEmpty == false && messages.contains { $0.id == trimmedID })
+                || messages.last(where: { $0.role == .assistant || $0.role == .system })?.content == pendingContent
+            return alreadyPresent ? nil : pending
+        }()
+        if let pendingForSameChat {
+            // Keep the just-completed reply draining into `messages` instead of
+            // discarding it when a concurrent resume read lags behind persistence.
+            if result.snapshot.hasLiveProjection && streamingText.isEmpty {
+                let recoveredText = Self.unpersistedInflightAssistantText(
+                    result.snapshot.inflightAssistantText,
+                    after: messages
+                )
+                if !recoveredText.isEmpty {
+                    streamingBuffer = recoveredText
+                    streamingText = recoveredText
+                }
+            }
+            _ = pendingForSameChat
+        } else {
+            if isSameChat,
+               let recent = recentCompletedReply,
+               !recent.sessionIDs.isDisjoint(with: resumedIDs),
+               Date().timeIntervalSince(recent.completedAt) < 15 {
+                let alreadyPresent = messages.contains {
+                    $0.id == recent.message.id || ($0.role == recent.message.role && $0.content == recent.message.content)
+                }
+                if alreadyPresent {
+                    recentCompletedReply = nil
+                } else if !result.messages.isEmpty,
+                          result.messages.filter({ $0.role == .user }).count == recent.userTurnCount,
+                          result.snapshot.running != true {
+                    messages.append(recent.message)
+                }
+            } else if !isSameChat {
+                recentCompletedReply = nil
+            }
+            clearStreamingText()
+            if result.snapshot.hasLiveProjection {
+                let recoveredText = Self.unpersistedInflightAssistantText(
+                    result.snapshot.inflightAssistantText,
+                    after: messages
+                )
+                streamingBuffer = recoveredText
+                streamingText = recoveredText
+            }
+            activeAssistantMessageId = nil
+            resetReasoningTurn()
         }
-        activeAssistantMessageId = nil
-        resetReasoningTurn()
         applyRuntime(
             result.snapshot,
             for: result.sessionId
@@ -24537,18 +24633,20 @@ final class AppState: ObservableObject {
         // cold launch still restores exactly what was on screen. Ownership
         // comes from the bot registry (seeded above), never the id's shape.
         guard botChatOpenContextIsCurrent(botChatOpenContext) else { return (.superseded, false) }
+        let previousSessionIDs = activeSessionId.map { knownSessionIDs(for: $0) } ?? []
+        let isSameConversation = !previousSessionIDs.isDisjoint(with: acceptedSessionIDs)
         setActiveSessionState(id: sessionId)
         keepDelegateAgents(of: acceptedSessionIDs)
-        messages = []
         // A chat with a saved copy shows it while Hermes sends the transcript
         // (#1352): a Bot Chat the copy kept when it was left, any other the
-        // one on the phone.
-        // A known Bot Chat opened the ordinary way (a notification, a link)
-        // is still the bot's: the registry names it.
+        // one on the phone. Present the cached copy BEFORE clearing `messages`
+        // so the surface never flashes blank/"loading" between conversations.
         if let bot = conversationProfile ?? botConversationProfile(for: sessionId) {
             presentKeptBotChatCopy(bot: bot, openedAs: sessionId, title: preferredTitle)
         } else if let listedSession {
             presentSavedCopyWhileOpening(listedSession, openedAs: sessionId)
+        } else {
+            presentSavedCopyForSessionIDWhileOpening(sessionId, acceptedSessionIDs: acceptedSessionIDs, title: preferredTitle)
         }
         // Explicit navigation owns the chat surface from here. A chat picked
         // in the saved list, or opened with a saved copy, keeps that copy up
@@ -24556,6 +24654,9 @@ final class AppState: ObservableObject {
         // than blanking first.
         if offlineChatPresentation?.picked?.sessionIDs.contains(sessionId) != true {
             dismissOfflineChatPresentation()
+        }
+        if offlineChatPresentation?.picked?.sessionIDs.contains(sessionId) == true || !isSameConversation {
+            messages = []
         }
         persistedTranscriptWindow = nil
         // Freshness evidence belongs to the conversation it was captured
@@ -24621,8 +24722,12 @@ final class AppState: ObservableObject {
             // Read before any await: the flags describe the reconcile above.
             return (.failed, reconciliationWasIdentityRejected || reconciliationSessionWasNotFound)
         }
+        #if LAA_BUILD
+        chatOpenLatestRequest &+= 1
+        #else
         if opensUnreadReply { chatReplyStartLandingRequest &+= 1 }
         else { chatOpenLatestRequest &+= 1 }
+        #endif
         return (.opened, false)
     }
 
@@ -25288,7 +25393,7 @@ final class AppState: ObservableObject {
               activeRoomSurface == nil, offlineChatPresentation == nil, reconciliation == nil, !turnStateIsStale,
               turnState == .idle || turnState == .running else { return false }
         cancelChatResumeRestoration()
-        if isSessionUnread(row) { chatReplyStartLandingRequest &+= 1 }
+        chatOpenLatestRequest &+= 1
         noteActiveChatSeen()
         return true
     }
@@ -38977,6 +39082,14 @@ final class AppState: ObservableObject {
             settled.laaOwnerNote = laaFinalizingAttribution.isOwnerNote
 #endif
             messages.append(settled)
+            if displayRole == .assistant {
+                recentCompletedReply = RecentCompletedReply(
+                    sessionIDs: knownSessionIDs(for: sessionId).union([sessionId]),
+                    message: settled,
+                    userTurnCount: messages.filter { $0.role == .user }.count,
+                    completedAt: Date()
+                )
+            }
         }
 
         clearStreamingText()

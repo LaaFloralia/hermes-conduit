@@ -29,11 +29,28 @@ export class StateFileError extends Error {
   }
 }
 
-// One JSON document per area, re-read per operation and replaced atomically
-// with an exclusive lock. Corrupt files are never reset silently: the caller
-// surfaces 500 and the operator has to look, because a lost project or
-// workspace record is an authorization-relevant loss of identity.
-export function createJsonFile({ file, schema = 1, initial = () => ({}), migrate = (doc) => doc }) {
+export const SKIP_WRITE = Symbol('skipWrite');
+
+export function skipWrite(value) {
+  return { [SKIP_WRITE]: true, value };
+}
+
+function statKey(st) {
+  return `${st.mtimeMs}:${st.size}:${st.ino}`;
+}
+
+// One JSON document per area, cached in memory by stat key (mtimeMs + size + ino)
+// and replaced atomically with an exclusive lock on writes. Corrupt files are never
+// reset silently: the caller surfaces 500 and the operator has to look, because a
+// lost project or workspace record is an authorization-relevant loss of identity.
+export function createJsonFile({
+  file,
+  schema = 1,
+  initial = () => ({}),
+  migrate = (doc) => doc,
+  compact = false,
+  cache: useCache = true,
+}) {
   const dir = dirname(file);
   const lockFile = `${file}.lock`;
   assertTestStateDir(dir, process.env, [file, lockFile]);
@@ -42,6 +59,7 @@ export function createJsonFile({ file, schema = 1, initial = () => ({}), migrate
   // re-reading the file on a timer. Only this process's writes are announced; a
   // write from another process is still seen on the next read.
   const listeners = new Set();
+  let cache = null;
 
   function announce(tag) {
     for (const listener of [...listeners]) {
@@ -62,38 +80,69 @@ export function createJsonFile({ file, schema = 1, initial = () => ({}), migrate
     }
   }
 
-  function read() {
-    let raw;
+  function read({ clone = true } = {}) {
+    let st;
     try {
-      raw = readFileSync(file, 'utf8');
+      st = statSync(file);
     } catch (err) {
-      if (err.code === 'ENOENT') return { schema, ...initial() };
+      if (err.code === 'ENOENT') {
+        cache = null;
+        return { schema, ...initial() };
+      }
       throw new StateFileError('state_unreadable', `cannot read ${file}: ${err.code}`);
     }
-    let parsed;
-    try {
-      parsed = JSON.parse(raw);
-    } catch {
-      throw new StateFileError('state_corrupt', `state file is not valid JSON: ${file}`);
+    const key = statKey(st);
+    if (!useCache || !cache || cache.key !== key) {
+      let raw;
+      try {
+        raw = readFileSync(file, 'utf8');
+      } catch (err) {
+        if (err.code === 'ENOENT') {
+          cache = null;
+          return { schema, ...initial() };
+        }
+        throw new StateFileError('state_unreadable', `cannot read ${file}: ${err.code}`);
+      }
+      let parsed;
+      try {
+        parsed = JSON.parse(raw);
+      } catch {
+        throw new StateFileError('state_corrupt', `state file is not valid JSON: ${file}`);
+      }
+      if (parsed?.schema !== schema) parsed = migrate(parsed);
+      if (!parsed || typeof parsed !== 'object' || parsed.schema !== schema) {
+        throw new StateFileError('state_corrupt', `unsupported state schema in ${file}`);
+      }
+      if (useCache) cache = { key, doc: parsed };
+      else return parsed;
     }
-    if (parsed?.schema !== schema) parsed = migrate(parsed);
-    if (!parsed || typeof parsed !== 'object' || parsed.schema !== schema) {
-      throw new StateFileError('state_corrupt', `unsupported state schema in ${file}`);
-    }
-    return parsed;
+    return clone ? structuredClone(cache.doc) : cache.doc;
+  }
+
+  function readView() {
+    return read({ clone: false });
   }
 
   function write(state) {
     ensureDir();
     const tmp = `${file}.${process.pid}.${Math.random().toString(16).slice(2)}.tmp`;
+    const serialized = compact ? `${JSON.stringify(state)}\n` : `${JSON.stringify(state, null, 2)}\n`;
     const fd = openSync(tmp, 'wx', 0o600);
     try {
-      writeSync(fd, `${JSON.stringify(state, null, 2)}\n`, 0, 'utf8');
+      writeSync(fd, serialized, 0, 'utf8');
       fsyncSync(fd);
     } finally {
       closeSync(fd);
     }
     renameSync(tmp, file);
+    if (useCache) {
+      try {
+        const st = statSync(file);
+        cache = { key: statKey(st), doc: structuredClone(state) };
+      } catch {
+        cache = null;
+      }
+    }
   }
 
   function withLock(fn) {
@@ -129,14 +178,21 @@ export function createJsonFile({ file, schema = 1, initial = () => ({}), migrate
   return {
     file,
     read,
+    readView,
     // `tag` names the record the write belongs to (`null` when it can be any),
     // so a waiter for one record is not woken by another one's writes.
     mutate(fn, { tag = null } = {}) {
       return withLock(() => {
-        const state = read();
-        const result = fn(state);
-        write(state);
-        announce(tag);
+        const state = read({ clone: true });
+        let shouldWrite = true;
+        const raw = fn(state, { skipWrite() { shouldWrite = false; } });
+        const hasSentinel = raw !== null && typeof raw === 'object' && Object.hasOwn(raw, SKIP_WRITE);
+        if (hasSentinel) shouldWrite = false;
+        const result = hasSentinel ? raw.value : raw;
+        if (shouldWrite) {
+          write(state);
+          announce(tag);
+        }
         return result;
       });
     },

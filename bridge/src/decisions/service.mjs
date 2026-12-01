@@ -214,6 +214,7 @@ export function createDecisionService({ store, sessionStore = null, sessions = n
     if (error === 'session_busy' && (record.delivery.holds ?? 0) < limits.maxHolds) return store.hold(record.id, record.delivery.messageId);
     let updated = store.settle(record.id, record.delivery.messageId, error ? 'failed' : 'delivered', error === 'session_busy' ? 'delivery_wait_expired' : error, { queued });
     if (GONE.includes(error)) updated = store.retire(record.id, error, record.delivery.messageId);
+    sessions?.invalidateSync?.();
     await sync();
     return updated;
   }
@@ -288,9 +289,15 @@ export function createDecisionService({ store, sessionStore = null, sessions = n
         if (new Set(matches).size === 1) agent = matches[0];
       }
       const session = agent && sessionStore?.all().find((r) => r.delegate?.sessionId === agent);
-      return store.add({ ...body, source: { paseoAgentId: agent, sessionId: session?.id ?? (agent ? daemonSessionID(agent) : null), name: body.source?.name ?? session?.name ?? null } }, imageInputs);
+      const added = store.add({ ...body, source: { paseoAgentId: agent, sessionId: session?.id ?? (agent ? daemonSessionID(agent) : null), name: body.source?.name ?? session?.name ?? null } }, imageInputs);
+      sessions?.invalidateSync?.();
+      return added;
     },
-    withdraw: (id, reason) => view(store.withdraw(id, reason)),
+    withdraw: (id, reason) => {
+      const result = view(store.withdraw(id, reason));
+      sessions?.invalidateSync?.();
+      return result;
+    },
     stats(since) {
       const cutoff = sinceTime(since);
       const within = (answer) => answer && Date.parse(answer.answeredAt) >= cutoff;

@@ -462,5 +462,66 @@ final class LAAModelEffortSelectionTests: XCTestCase {
         let elapsed = CFAbsoluteTimeGetCurrent() - start
         XCTAssertLessThan(elapsed, 1.0, "model display formatting must stay far below the 5s iOS watchdog limit")
     }
+
+    func testModelFilterHidesRegularKimiAndLegacySWE2AndFormatsKimiQwenLocal() throws {
+        XCTAssertTrue(LAAModelFilter.isHiddenByPolicy("kimi-k2.5"))
+        XCTAssertTrue(LAAModelFilter.isHiddenByPolicy("[\"openrouter\",\"moonshotai/kimi-k2.5\"]"))
+        XCTAssertFalse(LAAModelFilter.isHiddenByPolicy("kimi-k2.5-abliterated"))
+        XCTAssertTrue(LAAModelFilter.isHiddenByPolicy("swe-2"))
+        XCTAssertTrue(LAAModelFilter.isHiddenByPolicy("swe-2-high"))
+        XCTAssertFalse(LAAModelFilter.isHiddenByPolicy("swe-2.1"))
+        XCTAssertFalse(LAAModelFilter.isHiddenByPolicy("swe-2-1-medium"))
+
+        XCTAssertEqual(LAAModelCapsule.readableName("kimi-k2.5-abliterated-fast"), "Kimi K2.5 Abliterated")
+        XCTAssertEqual(LAAModelCapsule.readableName("qwen3-coder-plus"), "Qwen3 Coder Plus")
+        XCTAssertEqual(LAAModelCapsule.readableName("local-qwen3-coder"), "Local Qwen3 Coder")
+
+        XCTAssertEqual(LAAHarness.work("pi-local")?.kind, .pi)
+        XCTAssertEqual(LAAHarness.work("pi-refuseless")?.kind, .pi)
+        XCTAssertEqual(LAAHarness.work("local")?.kind, .pi)
+        XCTAssertTrue(LAAHarness.metered(workProvider: "pi-refuseless"))
+
+        let claudeHarness = try XCTUnwrap(LAAHarness.work("claude"))
+        let piGeminiHarness = try XCTUnwrap(LAAHarness.work("pi-gemini-api"))
+        let piLocalHarness = try XCTUnwrap(LAAHarness.work("pi-local"))
+        let devinHarness = try XCTUnwrap(LAAHarness.work("devin"))
+
+        XCTAssertEqual(
+            LAAModelPickerCategorizer.category(
+                harness: claudeHarness,
+                model: "claude-opus-5-5",
+                provider: "claude",
+                metered: false
+            ),
+            .mainSubscription
+        )
+        XCTAssertEqual(
+            LAAModelPickerCategorizer.category(
+                harness: piGeminiHarness,
+                model: "gemini-4-neon",
+                provider: "pi-gemini-api",
+                metered: true
+            ),
+            .piAndApi
+        )
+        XCTAssertEqual(
+            LAAModelPickerCategorizer.category(
+                harness: piLocalHarness,
+                model: "local-qwen3",
+                provider: "pi-local",
+                metered: false
+            ),
+            .uncensoredLocal
+        )
+        XCTAssertEqual(
+            LAAModelPickerCategorizer.category(
+                harness: devinHarness,
+                model: "swe-2.1",
+                provider: "devin",
+                metered: false
+            ),
+            .limitedTime
+        )
+    }
 }
 #endif

@@ -155,13 +155,100 @@ extension LAAGroupsTests {
             "@Monet please ask @CFO. @nobody stays plain, owner@example.com and a@all too. `@cto`",
             group: group
         )
-        XCTAssertTrue(linked.contains("[@Monet](conduit-mention://agent?p=laa-monet)"))
-        XCTAssertTrue(linked.contains("[@CFO](conduit-mention://agent?p=laa-cfo)"))
+        XCTAssertTrue(linked.contains("[@Monet](conduit-mention://agent?"))
+        XCTAssertTrue(linked.contains("p=laa-monet)"))
+        XCTAssertTrue(linked.contains("[@CFO](conduit-mention://agent?"))
+        XCTAssertTrue(linked.contains("p=laa-cfo)"))
         XCTAssertTrue(linked.contains("@nobody stays plain"))
         XCTAssertTrue(linked.contains("owner@example.com"))
         XCTAssertTrue(linked.contains("a@all"))
         XCTAssertTrue(linked.contains("`@cto`"), "inline code is not a mention")
-        XCTAssertEqual(GroupRoomMentions.profile(ofLink: try XCTUnwrap(URL(string: "conduit-mention://agent?p=laa-cfo"))), "laa-cfo")
+        let cfoURL = try XCTUnwrap(URL(string: "conduit-mention://agent?c=0D7A5F&p=laa-cfo"))
+        XCTAssertEqual(GroupRoomMentions.profile(ofLink: cfoURL), "laa-cfo")
+        XCTAssertEqual(GroupRoomMentions.tint(ofLink: cfoURL)?.hex, "#0D7A5F")
+        XCTAssertNotNil(LAAGroupChatMentions.staffTints["laa-monet"])
+        XCTAssertNotNil(LAAGroupChatMentions.staffTints["laa-cso"])
+    }
+
+    func testGroupMentionLegacyPrefixStrippingAndOwnerVerbatimInlineIcon() throws {
+        let group = LAAGroup(id: LAAGroup.allStaffID, kind: .allStaff, name: "All Staff",
+                             members: LAAGroup.eligible.map(LAAGroup.profile), main: LAAGroup.monet,
+                             context: "", sessionID: "s-all")
+        let raw = "[LAAグループ「All Staff」での発言です。宛先: Monet][議長ルール: 通常返信]\n\n@Monet *literal* check"
+        let stripped = LAAGroupChatMentions.strippingLegacyPrefix(raw)
+        XCTAssertEqual(stripped, "@Monet *literal* check")
+
+        let ownerMessage = ChatMessage(id: "owner-1", role: .user, content: raw, timestamp: "2026-12-01T00:00:00Z")
+        let presented = LAAGroupChatMentions.presenting(ownerMessage, group: group)
+        XCTAssertTrue(presented.content.contains("[@Monet](conduit-mention://agent?"))
+        XCTAssertTrue(presented.content.contains("*literal* check"))
+
+        let attributed = OwnerVerbatimText.attributed(
+            presented.content,
+            font: .preferredFont(forTextStyle: .body),
+            color: .label
+        )
+        XCTAssertFalse(attributed.string.contains("conduit-mention://"))
+        XCTAssertTrue(attributed.string.contains("@Monet"))
+        XCTAssertTrue(attributed.string.contains("*literal* check"), "Owner text keeps markdown syntax verbatim")
+        var attachments: [NSTextAttachment] = []
+        attributed.enumerateAttribute(.attachment, in: NSRange(location: 0, length: attributed.length)) { value, _, _ in
+            if let attachment = value as? NSTextAttachment { attachments.append(attachment) }
+        }
+        XCTAssertEqual(attachments.count, 1)
+    }
+
+    @MainActor func testGroupsDecoderParsesMemberRuntimeAndBackwardCompatListing() throws {
+        let payloadJSON = """
+        {
+          "groups": [
+            {
+              "id": "all_staff",
+              "kind": "all_staff",
+              "name": "All Staff",
+              "members": ["laa-monet", "laa-cto"],
+              "main": "laa-monet",
+              "context": "",
+              "session_id": "s-all"
+            }
+          ],
+          "direct": { "laa-monet": "s-direct" },
+          "runtime": {
+            "laa-cto": {
+              "provider": "claude",
+              "model": "claude-opus-5-5",
+              "effort": "high"
+            }
+          }
+        }
+        """
+        let payload = try JSONDecoder().decode(AnyCodable.self, from: Data(payloadJSON.utf8))
+        let decoded = try XCTUnwrap(LAAGroupsDecoder.listing(payload))
+        XCTAssertEqual(decoded.direct["laa-monet"], "s-direct")
+        XCTAssertEqual(decoded.runtime["laa-cto"], LAAGroupMemberRuntime(provider: "claude", model: "claude-opus-5-5", effort: "high"))
+
+        let suite = "LAAGroupMemberRuntimeTests." + UUID().uuidString
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let store = LAAGroupsStore(defaults: defaults)
+        let dashboardID = UUID()
+        store.adopt(decoded, dashboardID: dashboardID)
+        let seeded = try XCTUnwrap(LAAChatRuntimeCache.last(dashboardID: dashboardID, profile: "laa-cto", defaults: defaults))
+        XCTAssertEqual(seeded.model, "claude-opus-5-5")
+        XCTAssertEqual(seeded.provider, "claude")
+        XCTAssertEqual(seeded.effort, "high")
+
+        store.updateMemberRuntime(profile: "laa-cto", model: "gemini-4-neon", provider: "antigravity", effort: "xhigh")
+        XCTAssertEqual(store.listing?.runtime["laa-cto"]?.model, "gemini-4-neon")
+        let updated = try XCTUnwrap(LAAChatRuntimeCache.last(dashboardID: dashboardID, profile: "laa-cto", defaults: defaults))
+        XCTAssertEqual(updated.model, "gemini-4-neon")
+        XCTAssertEqual(updated.effort, "xhigh")
+
+        // Backward-compatible cache decode without `runtime` or `direct`.
+        let legacyJSON = #"{"groups":[{"id":"all_staff","kind":"all_staff","name":"All Staff","members":["laa-monet"],"main":"laa-monet","context":"","sessionID":"s-all"}]}"#
+        let legacy = try JSONDecoder().decode(LAAGroupsListing.self, from: Data(legacyJSON.utf8))
+        XCTAssertTrue(legacy.direct.isEmpty)
+        XCTAssertTrue(legacy.runtime.isEmpty)
     }
 
     func testGroupAddresseeSwipeSelectionWrapsInStaffOrder() {

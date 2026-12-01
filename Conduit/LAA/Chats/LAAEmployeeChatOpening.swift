@@ -157,10 +157,11 @@ struct LAAEmployeeChatOpeningView: View {
                     // preview hands over to it without a jump.
                     Group {
                         if message.role == .user {
+                            let displayed = LAAGroupChatMentions.presenting(message, group: group)
                             LAATranscriptOwnerTurn(continues: continues, timestamp: message.timestamp) {
                                 // Selectable text, as in the conversation: a hold selects it.
                                 HugsIdealWidth {
-                                    OwnerVerbatimText(text: ReplyQuoteEnvelope.parse(message.content)?.message ?? message.content,
+                                    OwnerVerbatimText(text: ReplyQuoteEnvelope.parse(displayed.content)?.message ?? displayed.content,
                                                       foregroundStyle: LAAColor.text)
                                 }
                                 .laaTranscriptOwnerBubble()
@@ -244,7 +245,9 @@ struct LAAEmployeeChatOpeningView: View {
                             model: runtime.model, provider: runtime.provider, effort: runtime.effort,
                             current: runtime.current,
                             identifier: "laa.chats.preview.runtime", modelHint: "接続後に変更できます", effortHint: "接続後に変更できます",
-                            placeholder: runtime.placeholder) {
+                            placeholder: runtime.placeholder,
+                            menuKey: [profile, runtime.model ?? "", runtime.provider ?? "", runtime.effort ?? "",
+                                      runtime.reason ?? "", runtime.placeholder ?? ""].joined(separator: "\u{1E}")) {
                             if let reason = runtime.reason { LAAMenuReason(text: reason) }
                             LAAMenuReason(text: "接続後にモデルを変更できます")
                         } effortMenu: {

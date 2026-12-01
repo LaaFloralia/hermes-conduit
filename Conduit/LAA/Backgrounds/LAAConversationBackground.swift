@@ -69,11 +69,38 @@ enum LAAWallpaperReadability {
 struct LAABackgroundCanvas: View {
     let value: LAABackground
     let image: UIImage?
+
+    static func shouldUseNaturalFit(imageSize: CGSize, viewSize: CGSize, fitMode: LAABackground.FitMode) -> Bool {
+        switch fitMode {
+        case .fit:
+            return true
+        case .fill:
+            return false
+        case .auto:
+            guard imageSize.width > 0, imageSize.height > 0,
+                  viewSize.width > 0, viewSize.height > 0 else { return false }
+            let ratio = (imageSize.width / imageSize.height) / (viewSize.width / viewSize.height)
+            return ratio > 1.25 || ratio < 0.75
+        }
+    }
+
+    var body: some View {
+        LAABackgroundArtwork(value: value, image: image)
+            .ignoresSafeArea()
+            .allowsHitTesting(false)
+            .accessibilityHidden(true)
+    }
+}
+
+struct LAABackgroundArtwork: View {
+    let value: LAABackground
+    let image: UIImage?
     @Environment(\.colorScheme) private var scheme
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
 
     var body: some View {
         GeometryReader { geometry in
+            let size = geometry.size
             ZStack {
                 LAAColors.paper
                 switch value.kind {
@@ -85,10 +112,26 @@ struct LAABackgroundCanvas: View {
                     Color(red: 0.055, green: 0.075, blue: 0.08)
                 case .photo:
                     if let image {
-                        Image(uiImage: image).resizable().scaledToFill()
-                            .frame(width: geometry.size.width, height: geometry.size.height)
-                            .blur(radius: value.blur, opaque: true)
-                            .clipped()
+                        if LAABackgroundCanvas.shouldUseNaturalFit(imageSize: image.size, viewSize: size, fitMode: value.fitMode) {
+                            Image(uiImage: image).resizable().scaledToFill()
+                                .frame(width: size.width, height: size.height)
+                                .blur(radius: max(22, value.blur + 16), opaque: true)
+                                .overlay(Color.black.opacity(0.22))
+                                .clipped()
+                            Image(uiImage: image).resizable().scaledToFit()
+                                .frame(width: size.width, height: size.height)
+                                .scaleEffect(value.photoScale)
+                                .offset(y: value.photoOffsetY * size.height)
+                                .blur(radius: value.blur)
+                                .clipped()
+                        } else {
+                            Image(uiImage: image).resizable().scaledToFill()
+                                .frame(width: size.width, height: size.height)
+                                .scaleEffect(value.photoScale)
+                                .offset(y: value.photoOffsetY * size.height)
+                                .blur(radius: value.blur, opaque: true)
+                                .clipped()
+                        }
                         Color.black.opacity(value.safeDim)
                     }
                 }
@@ -96,12 +139,9 @@ struct LAABackgroundCanvas: View {
                     LAAColor.surface.opacity(reduceTransparency ? 1 : LAAWallpaperReadability.surfaceOpacity(dark: scheme == .dark))
                 }
             }
-            .frame(width: geometry.size.width, height: geometry.size.height)
+            .frame(width: size.width, height: size.height)
             .clipped()
         }
-        .ignoresSafeArea()
-        .allowsHitTesting(false)
-        .accessibilityHidden(true)
     }
 }
 
@@ -254,7 +294,63 @@ struct LAABackgroundPicker: View {
                     if loading { ProgressView().accessibilityLabel(Text(verbatim: "Loading photo")) }
                 }
                 if value.kind == .photo {
+                    if let previewImage = store.image(for: key) {
+                        Section {
+                            HStack {
+                                Spacer()
+                                LAABackgroundArtwork(value: value, image: previewImage)
+                                    .aspectRatio(9.0 / 19.5, contentMode: .fit)
+                                    .frame(height: 210)
+                                    .clipShape(RoundedRectangle(cornerRadius: LAARadius.card, style: .continuous))
+                                    .overlay {
+                                        RoundedRectangle(cornerRadius: LAARadius.card, style: .continuous)
+                                            .strokeBorder(LAAColor.separator, lineWidth: 1)
+                                    }
+                                Spacer()
+                            }
+                            .listRowBackground(Color.clear)
+                        } header: {
+                            Text(verbatim: "プレビュー")
+                        }
+                    }
                     Section {
+                        Picker(selection: Binding(get: { value.fitMode }, set: { value.fitMode = $0; persist() })) {
+                            Text(verbatim: "自動（自然サイズ）").tag(LAABackground.FitMode.auto)
+                            Text(verbatim: "全体表示").tag(LAABackground.FitMode.fit)
+                            Text(verbatim: "画面いっぱい").tag(LAABackground.FitMode.fill)
+                        } label: {
+                            Text(verbatim: "表示サイズ")
+                        }
+                        .pickerStyle(.segmented)
+                        .accessibilityIdentifier("background.photo.fitMode")
+
+                        VStack(alignment: .leading, spacing: LAASpacing.x1) {
+                            HStack {
+                                Text(verbatim: "拡大率 \(String(format: "%.2fx", value.photoScale))")
+                                Spacer()
+                                if abs(value.photoScale - 1.0) > 0.01 || abs(value.photoOffsetY) > 0.005 {
+                                    Button {
+                                        value.photoScale = 1.0
+                                        value.photoOffsetY = 0.0
+                                        persist()
+                                    } label: {
+                                        Text(verbatim: "リセット")
+                                    }
+                                    .laaTextStyle(.secondary)
+                                }
+                            }
+                            Slider(value: Binding(get: { value.photoScale }, set: { value.photoScale = $0; persist() }), in: 0.5...2.5, step: 0.05)
+                                .accessibilityLabel(Text(verbatim: "拡大率"))
+                                .accessibilityIdentifier("background.photo.scale")
+                        }
+
+                        VStack(alignment: .leading, spacing: LAASpacing.x1) {
+                            Text(verbatim: "上下位置 \(Int((value.photoOffsetY * 100).rounded()))%")
+                            Slider(value: Binding(get: { value.photoOffsetY }, set: { value.photoOffsetY = $0; persist() }), in: -0.5...0.5)
+                                .accessibilityLabel(Text(verbatim: "上下位置"))
+                                .accessibilityIdentifier("background.photo.offsetY")
+                        }
+
                         Slider(value: Binding(get: { value.dim }, set: { value.dim = $0; persist() }), in: 0...0.6)
                             .accessibilityLabel(Text(verbatim: LAACopy.chatPhotoDim))
                             .accessibilityIdentifier("background.photo.dim")
@@ -306,7 +402,8 @@ struct LAABackgroundPicker: View {
                 Task {
                     do {
                         guard let data = try await item.loadTransferable(type: Data.self) else { throw LAABackgroundError.invalidPhoto }
-                        try store.savePhoto(data, for: key, dim: value.dim, blur: value.blur)
+                        try store.savePhoto(data, for: key, dim: value.dim, blur: value.blur,
+                                            fitMode: value.fitMode, photoScale: value.photoScale, photoOffsetY: value.photoOffsetY)
                         value = store.setting(for: key)
                         error = nil
                     } catch { self.error = "写真を保存できませんでした。別の写真をお試しください。" }

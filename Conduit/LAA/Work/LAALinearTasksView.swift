@@ -954,13 +954,21 @@ struct LAALinearTaskEditor: View {
                     model: selectedProfile?.model, provider: selectedProfile?.provider,
                     effort: selectedProfile?.effort, name: chosen?.label ?? "Select Model",
                     effortFixed: (chosen?.profiles.count ?? 0) == 1,
-                    identifier: "work.linear"
-                ) {
-                    LAAWorkHarnessMenu(groups: groups, current: group, chosen: chosen,
-                                       identifier: "work.linear.harness") { _, item in
-                        if let next = LAAWorkModelSelection.profile(switchingTo: item, from: selectedProfile) { profile = next.id }
+                    identifier: "work.linear",
+                    menuKey: [profile, String(describing: groups), chosen?.id ?? "", group?.id ?? ""]
+                        .joined(separator: "\u{1E}"),
+                    sheetBuilder: .init {
+                        LAAWorkModelSelection.pickerSnapshot(
+                            groups: groups,
+                            current: group,
+                            chosen: chosen,
+                            identifier: "work.linear.harness",
+                            pick: { _, item in
+                                if let next = LAAWorkModelSelection.profile(switchingTo: item, from: selectedProfile) { profile = next.id }
+                            }
+                        )
                     }
-                } effortMenu: {
+                ) {
                     if let chosen {
                         if chosen.profiles.count < 2 { LAAMenuReason(text: "このモデルで選べる推論はこれだけです。") }
                         Section {

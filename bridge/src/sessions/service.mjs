@@ -75,6 +75,7 @@ const PRESENT_RECHECK_MS = 10 * 60 * 1000;
 const ROUTINE_LABEL = 'laa-cron';
 // How often the regular sync also archives workspaces left behind by Paseo.
 const TIDY_INTERVAL_MS = 5 * 60 * 1000;
+export const SYNC_FRESH_MS = 2000;
 
 const sha =(value) => createHash('sha256').update(value, 'utf8').digest('hex');
 const count = (text) => [...text].length;
@@ -117,6 +118,7 @@ export function createSessionService({
   retentionMs = 24 * 60 * 60 * 1000,
   pollMs = 2500,
   observationTtlMs = 1500,
+  syncFreshMs = SYNC_FRESH_MS,
   // How often a held follow-up is offered to its session again. Each tick costs
   // nothing while nothing is queued (see flushQueues), so this stays short
   // enough that the owner sees their message go out right after the turn ends.
@@ -258,12 +260,12 @@ export function createSessionService({
       throw badRequest('model_choice_invalid', offered.usageNote ?? offered.unavailableReason ?? 'this provider cannot take a session now');
     }
     const isDsh = offered.provider === 'dsh';
-    const isRefuseless = offered.provider === 'dsh-refuseless';
+    const isRefuseless = offered.provider === 'dsh-refuseless' || offered.provider === 'pi-refuseless';
     if (isDsh && (flow || parentId === null)) {
       throw badRequest('model_choice_invalid', 'DSH is only allowed for non-flow subagent child sessions');
     }
     if (isRefuseless && (flow || parentId !== null || !owner)) {
-      throw badRequest('model_choice_invalid', 'dsh-refuseless is blocked for child, flow, and non-owner sessions');
+      throw badRequest('model_choice_invalid', 'refuseless is blocked for child, flow, and non-owner sessions');
     }
 
     let effectiveProfile = profile;
@@ -415,6 +417,7 @@ export function createSessionService({
 
     // Best effort: record the real provider/model/effort as soon as the agent
     // reports them. A failed observation must not fail the create.
+    invalidateSync();
     await observe(stored.record.id).catch(() => null);
     return { session: sessionStore.get(stored.record.id) ?? stored.record, created: stored.created };
   }
@@ -470,10 +473,15 @@ export function createSessionService({
     await daemon.tidyWorkspaces({ now: now() }).catch(() => {});
   }
 
+  let lastSyncAt = -Infinity;
   let syncInFlight;
-  async function syncDaemon() {
+  function invalidateSync() {
+    lastSyncAt = -Infinity;
+  }
+  async function syncDaemon({ force = false } = {}) {
     await decisions?.sync();
     if (!daemon) return;
+    if (!force && now() - lastSyncAt < syncFreshMs) return;
     if (syncInFlight) return syncInFlight;
     syncInFlight = (async () => {
       await switcher.recover();
@@ -525,8 +533,22 @@ export function createSessionService({
           workspaceTitle, workspaceRootCount: rootAgents,
           requested: model, observed: state.modelCheck.observed, phase: state.phase,
           // Which model was running when: the conversation names a reply only
-          // from these spans (model-log.mjs).
-          modelLog: foldModelLog(previous?.modelLog, state.modelCheck.observed, new Date(now()).toISOString()),
+          // from these spans (model-log.mjs). Avoid rewriting sessions.json on
+          // every few-second poll of an unchanged idle session by extending the
+          // tail span at most once per minute while idle unless the session
+          // updated or changed model/phase.
+          modelLog: (() => {
+            const prevLog = previous?.modelLog;
+            const lastSpan = Array.isArray(prevLog) ? prevLog.at(-1) : null;
+            const obs = state.modelCheck.observed;
+            const sameHead = lastSpan && obs && lastSpan.provider === (obs.provider ?? null) && lastSpan.model === obs.model;
+            const lastToMs = lastSpan ? Date.parse(lastSpan.to) : -Infinity;
+            const updatedMs = Date.parse(a.updatedAt ?? '');
+            const shouldFold = !sameHead || state.phase === 'running'
+              || (Number.isFinite(updatedMs) && updatedMs > lastToMs)
+              || (now() - lastToMs >= 60_000);
+            return shouldFold ? foldModelLog(prevLog, obs, new Date(now()).toISOString()) : prevLog;
+          })(),
           pending: summarizePending(state.pending), runtimeVerified: state.modelCheck.runtimeVerified,
           permissionLevel: state.permissionLevel ?? previous?.permissionLevel ?? null,
           observedFast: fastValue(state.features), fastAvailable: fastAvailable(state.features),
@@ -560,6 +582,7 @@ export function createSessionService({
         try { onTransition?.({ previous, current, child: Boolean(current.parentId) || children.has(current.id), labels: agents.find((a) => a.id === current.delegate?.sessionId)?.labels ?? null }); } catch { /* The inbox must never stop a sync. */ }
       }
       await tidyWorkspaces();
+      lastSyncAt = now();
     })().finally(() => { syncInFlight = null; });
     return syncInFlight;
   }
@@ -571,6 +594,7 @@ export function createSessionService({
   async function reply({ id, body }) {
     if (!daemon) throw new BridgeError(503, 'paseo_unavailable', 'Paseo decision support is unavailable');
     await daemon.reply(requireSession(id).delegate.sessionId, body);
+    invalidateSync();
     await observe(id, { force: true });
     return { session: requireSession(id) };
   }
@@ -785,7 +809,7 @@ export function createSessionService({
       throw conflict('queue_delivering', 'the message is being delivered now');
     }
     let text = entry.text ?? '';
-    sessionStore.update(id, (current) => {
+    const updated = sessionStore.update(id, (current) => {
       const rows = outboxEntries(current);
       const index = rows.findIndex((row) => row?.id === messageId && (row.status === 'queued' || row.status === 'failed'));
       if (index < 0) return [];
@@ -793,6 +817,7 @@ export function createSessionService({
       rows.splice(index, 1);
       return [{ type: 'session.message.withdrawn', payload: { messageId, chars: count(text) } }];
     });
+    if (updated?.events?.length) invalidateSync();
     const session = rememberQueue(id) ?? requireSession(id);
     return { session, text };
   }
@@ -843,6 +868,7 @@ export function createSessionService({
       }];
     });
     queuedSessions.add(id);
+    invalidateSync();
     return updated?.record ?? requireSession(id);
   }
 
@@ -877,6 +903,7 @@ export function createSessionService({
       events.push({ type: 'session.message.sent', payload: { messageId, chars: count(text ?? ''), ...(queuedMs !== null ? { queuedMs } : {}) } });
       return events;
     });
+    invalidateSync();
     return rememberQueue(id) ?? updated?.record ?? requireSession(id);
   }
 
@@ -893,6 +920,7 @@ export function createSessionService({
       entry.status = 'failed';
       return [{ type: 'session.message.queue_failed', payload: { messageId, attempts: entry.attempts, error } }];
     });
+    invalidateSync();
   }
 
   /// The staged pictures of one message, read back from the session's own image
@@ -1219,7 +1247,9 @@ export function createSessionService({
       if (!moveProject || Object.keys(body).length !== 1 || typeof body.projectId !== 'string' || !/^prj_[0-9a-f]{12}$/.test(body.projectId)) {
         throw badRequest('payload_invalid', 'supply projectId alone as a valid project ID');
       }
-      return { session: moveProject({ sessionId: id, projectId: body.projectId }) };
+      const moved = moveProject({ sessionId: id, projectId: body.projectId });
+      invalidateSync();
+      return { session: moved };
     }
     const existing = requireSession(id);
     const favorite = body.favorite === undefined ? undefined : parseBoolean(body.favorite, 'favorite');
@@ -1240,8 +1270,8 @@ export function createSessionService({
       if (target.provider === 'dsh' && !existing.parentId) {
         throw badRequest('model_choice_invalid', 'DSH is only allowed for subagent child sessions');
       }
-      if (target.provider === 'dsh-refuseless' && (existing.parentId || !owner)) {
-        throw badRequest('model_choice_invalid', 'dsh-refuseless is blocked for child and non-owner sessions');
+      if ((target.provider === 'dsh-refuseless' || target.provider === 'pi-refuseless') && (existing.parentId || !owner)) {
+        throw badRequest('model_choice_invalid', 'refuseless is blocked for child and non-owner sessions');
       }
       if (target.provider !== (existing.observed?.provider ?? existing.requested?.provider)) {
         if (Object.keys(body).some((key) => !['provider', 'model', 'effort'].includes(key))) {
@@ -1249,7 +1279,9 @@ export function createSessionService({
         }
         if (decisions?.hasOpen(existing)) throw conflict('pending_decision_requires_reply', 'answer the pending decision before switching provider');
         await initialInstruction(id);
-        return { session: await switcher.switchProvider(id, target) };
+        const switched = await switcher.switchProvider(id, target);
+        invalidateSync();
+        return { session: switched };
       }
     }
     // The model goes first: an effort sent with it is the new model's option.
@@ -1346,6 +1378,7 @@ export function createSessionService({
         throw new BridgeError(503, 'paseo_unavailable', 'Paseo could not record the pin', { retryable: true });
       }
     }
+    invalidateSync();
     return { session: updated?.record ?? requireSession(id) };
   }
 
@@ -1364,6 +1397,7 @@ export function createSessionService({
       return [{ type: 'session.interrupted', payload: { daemonStatus: current.daemonStatus } }];
     });
     observations.delete(id);
+    invalidateSync();
     return { session: updated.record };
   }
 
@@ -1381,6 +1415,7 @@ export function createSessionService({
           current.phase = 'stop_unconfirmed';
           return [{ type: 'session.stop_unconfirmed', payload: { daemonStatus: current.daemonStatus } }];
         });
+        invalidateSync();
       }
       throw err;
     }
@@ -1391,6 +1426,7 @@ export function createSessionService({
       current.phase = 'stopped';
       return [{ type: 'session.stopped', payload: { daemonStatus: current.daemonStatus } }];
     });
+    invalidateSync();
     return { session: updated?.record ?? requireSession(id) };
   }
 
@@ -1605,7 +1641,7 @@ export function createSessionService({
     const result = summarizeResult(status.result);
     const stored = sessionStore.get(id);
     const phase = stored?.stopRequestedAt ? stored.phase : mapPhase(status);
-    sessionStore.update(id, (record) => {
+    const updated = sessionStore.update(id, (record) => {
       const events = [];
       if (status.modelCheck) record.modelCheck = status.modelCheck;
       if (status.modelCheck?.observed) {
@@ -1666,6 +1702,7 @@ export function createSessionService({
       record.observedAt = new Date(now()).toISOString();
       return events;
     });
+    if (updated?.events?.length) invalidateSync();
   }
 
   // `seqs` carries the journal positions already read for this request (see
@@ -1770,6 +1807,7 @@ export function createSessionService({
   return {
     createSession,
     syncDaemon,
+    invalidateSync,
     decision,
     reply,
     quickReply: ({ id, body }) => quickReply({ id, body, decision, reply }),

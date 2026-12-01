@@ -697,6 +697,7 @@ struct ChatView: View {
             }
         }
 #if LAA_BUILD
+        .defaultScrollAnchor(.bottom)
         .accessibilityIdentifier("chat.transcript")
 #endif
         .scrollDismissesKeyboard(.interactively)
@@ -1650,7 +1651,8 @@ struct UserBubble: View {
     var body: some View {
         // The owner's turn in the shared transcript (LAATranscript), as in Work.
         LAATranscriptOwnerTurn(continues: continuesRun, timestamp: message.timestamp) {
-            let text = ReplyQuoteEnvelope.parse(message.content)?.message ?? message.content
+            let rawText = ReplyQuoteEnvelope.parse(message.content)?.message ?? message.content
+            let text = LAAGroupChatMentions.strippingLegacyPrefix(rawText)
             VStack(alignment: .trailing, spacing: 0) {
                 // A hold on the text selects it; the actions are the row below.
                 stack.accessibilityIdentifier("chat.message.user")

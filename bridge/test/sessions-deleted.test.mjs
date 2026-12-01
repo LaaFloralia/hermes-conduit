@@ -41,7 +41,7 @@ async function makeService(t, options = {}) {
   const now = () => clock;
   const f = fixture({ createdAt: new Date(clock - (options.ageMs ?? 60 * 60 * 1000)).toISOString(), ...options });
   const store = createSessionStore({ file: join(dir, 'sessions.json'), now });
-  const service = createSessionService({ sessionStore: store, daemon: f.daemon, adapter: {}, findWorkspace: async () => null, notify: async () => {}, now });
+  const service = createSessionService({ sessionStore: store, daemon: f.daemon, adapter: {}, findWorkspace: async () => null, notify: async () => {}, now, syncFreshMs: 0 });
   return { dir, f, store, service, id: daemonSessionID('live'), advance: (ms) => { clock += ms; } };
 }
 
@@ -124,7 +124,7 @@ test('one sync checks at most twenty departed sessions', async (t) => {
 test('a session gone from Paseo releases its short number', async (t) => {
   const f = fixture({ createdAt: '2026-11-01T00:00:00Z' });
   const bridge = await startBridge({
-    sessions: { daemon: f.daemon, notify: async () => {} },
+    sessions: { daemon: f.daemon, notify: async () => {}, syncFreshMs: 0 },
     refs: (stateDir) => createRefService({ file: join(stateDir, 'refs.json') }),
   });
   t.after(() => bridge.close());

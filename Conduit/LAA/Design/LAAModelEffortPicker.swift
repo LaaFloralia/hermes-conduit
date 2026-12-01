@@ -69,6 +69,28 @@ struct LAAModelEffortPickers<ModelMenu: View, EffortMenu: View>: View {
     var menuKey: String? = nil
     var modelMenu: () -> ModelMenu
     var effortMenu: () -> EffortMenu
+    var sheetBuilder: LAAModelPickerSnapshot.Builder?
+    @State private var frozenSnapshot: LAAModelPickerSnapshot?
+
+    private init(harness: LAAHarness?,
+                 model: String?, provider: String?, effort: String?, name: String?, current: Bool,
+                 attention: Bool, changingModel: Bool, changingEffort: Bool,
+                 effortFixed: Bool, identifier: String,
+                 modelValueSuffix: String?, modelHint: String, effortHint: String,
+                 placeholder: String?, menuKey: String?,
+                 sheetBuilder: LAAModelPickerSnapshot.Builder?,
+                 @ViewBuilder modelMenu: @escaping () -> ModelMenu,
+                 @ViewBuilder effortMenu: @escaping () -> EffortMenu) {
+        self.harness = harness
+        self.model = model; self.provider = provider; self.effort = effort; self.name = name; self.current = current
+        self.attention = attention; self.changingModel = changingModel; self.changingEffort = changingEffort
+        self.effortFixed = effortFixed
+        self.identifier = identifier; self.modelValueSuffix = modelValueSuffix
+        self.modelHint = modelHint; self.effortHint = effortHint; self.placeholder = placeholder
+        self.menuKey = menuKey
+        self.sheetBuilder = sheetBuilder
+        self.modelMenu = modelMenu; self.effortMenu = effortMenu
+    }
 
     init(harness: LAAHarness? = nil,
          model: String?, provider: String?, effort: String?, name: String? = nil, current: Bool = true,
@@ -78,14 +100,11 @@ struct LAAModelEffortPickers<ModelMenu: View, EffortMenu: View>: View {
          placeholder: String? = nil, menuKey: String? = nil,
          @ViewBuilder modelMenu: @escaping () -> ModelMenu,
          @ViewBuilder effortMenu: @escaping () -> EffortMenu) {
-        self.harness = harness
-        self.model = model; self.provider = provider; self.effort = effort; self.name = name; self.current = current
-        self.attention = attention; self.changingModel = changingModel; self.changingEffort = changingEffort
-        self.effortFixed = effortFixed
-        self.identifier = identifier; self.modelValueSuffix = modelValueSuffix
-        self.modelHint = modelHint; self.effortHint = effortHint; self.placeholder = placeholder
-        self.menuKey = menuKey
-        self.modelMenu = modelMenu; self.effortMenu = effortMenu
+        self.init(harness: harness, model: model, provider: provider, effort: effort, name: name, current: current,
+                  attention: attention, changingModel: changingModel, changingEffort: changingEffort,
+                  effortFixed: effortFixed, identifier: identifier, modelValueSuffix: modelValueSuffix,
+                  modelHint: modelHint, effortHint: effortHint, placeholder: placeholder, menuKey: menuKey,
+                  sheetBuilder: nil, modelMenu: modelMenu, effortMenu: effortMenu)
     }
 
     private var modelText: String {
@@ -103,22 +122,42 @@ struct LAAModelEffortPickers<ModelMenu: View, EffortMenu: View>: View {
     }
 
     var body: some View {
-        LAAStableContent(key: stableKey) { row }.equatable()
+        LAAStableContent(key: stableKey) { row }
+            .equatable()
+            .sheet(item: $frozenSnapshot) { snapshot in
+                LAAModelPickerSheet(snapshot: snapshot) { frozenSnapshot = nil }
+            }
     }
 
     private var row: some View {
         LAAWrapRow {
-            Menu { modelMenu() } label: {
-                LAAModelCapsule(model: model, provider: provider, name: name, current: current,
-                                attention: attention, changing: changingModel, harness: harness,
-                                placeholder: placeholder)
+            if let sheetBuilder {
+                Button {
+                    Haptics.selection()
+                    frozenSnapshot = sheetBuilder.build()
+                } label: {
+                    LAAModelCapsule(model: model, provider: provider, name: name, current: current,
+                                    attention: attention, changing: changingModel, harness: harness,
+                                    placeholder: placeholder)
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel(Text(verbatim: "Model"))
+                .accessibilityValue(Text(verbatim: spokenModel))
+                .accessibilityHint(Text(verbatim: modelHint))
+                .accessibilityIdentifier(identifier + ".model")
+            } else {
+                Menu { modelMenu() } label: {
+                    LAAModelCapsule(model: model, provider: provider, name: name, current: current,
+                                    attention: attention, changing: changingModel, harness: harness,
+                                    placeholder: placeholder)
+                }
+                .menuStyle(.button)
+                .buttonStyle(.plain)
+                .accessibilityLabel(Text(verbatim: "Model"))
+                .accessibilityValue(Text(verbatim: spokenModel))
+                .accessibilityHint(Text(verbatim: modelHint))
+                .accessibilityIdentifier(identifier + ".model")
             }
-            .menuStyle(.button)
-            .buttonStyle(.plain)
-            .accessibilityLabel(Text(verbatim: "Model"))
-            .accessibilityValue(Text(verbatim: spokenModel))
-            .accessibilityHint(Text(verbatim: modelHint))
-            .accessibilityIdentifier(identifier + ".model")
 
             if effortFixed {
                 LAAEffortCapsule(effort: effort, current: current, changing: changingEffort,
@@ -152,6 +191,24 @@ struct LAAStableContent<Content: View>: View, Equatable {
     @ViewBuilder let content: () -> Content
     var body: some View { content() }
     static func == (lhs: Self, rhs: Self) -> Bool { lhs.key != nil && lhs.key == rhs.key }
+}
+
+extension LAAModelEffortPickers where ModelMenu == EmptyView {
+    /// Categorized Model Picker Sheet paired with an Effort menu (zero lag,
+    /// immune to background poll resets).
+    init(harness: LAAHarness? = nil, model: String?, provider: String?, effort: String?, name: String? = nil,
+         current: Bool = true, attention: Bool = false, changingModel: Bool = false, changingEffort: Bool = false,
+         effortFixed: Bool = false, identifier: String,
+         modelValueSuffix: String? = nil, modelHint: String = "Change Model", effortHint: String = "Change Effort",
+         placeholder: String? = nil, menuKey: String? = nil,
+         sheetBuilder: LAAModelPickerSnapshot.Builder,
+         @ViewBuilder effortMenu: @escaping () -> EffortMenu) {
+        self.init(harness: harness, model: model, provider: provider, effort: effort, name: name, current: current,
+                  attention: attention, changingModel: changingModel, changingEffort: changingEffort,
+                  effortFixed: effortFixed, identifier: identifier, modelValueSuffix: modelValueSuffix,
+                  modelHint: modelHint, effortHint: effortHint, placeholder: placeholder, menuKey: menuKey,
+                  sheetBuilder: sheetBuilder, modelMenu: { EmptyView() }, effortMenu: effortMenu)
+    }
 }
 
 extension LAAModelEffortPickers where EffortMenu == EmptyView {
@@ -361,9 +418,55 @@ struct LAAModelCapsule: View {
             let words = parts.map { $0.prefix(1).uppercased() + $0.dropFirst() }
             return (["DeepSeek"] + words).joined(separator: " ")
         }
+        if let parsed = parseKimiWireID(raw) {
+            return parsed
+        }
+        if let parsed = parseQwenWireID(raw) {
+            return parsed
+        }
+        if let parsed = parseLocalWireID(raw) {
+            return parsed
+        }
         // Already a display name ("Opus 5.5", "GPT-6 Astra").
         if raw.contains(" ") && !raw.contains("/") && !raw.contains("[") { return raw }
         return nil
+    }
+
+    private static func parseKimiWireID(_ raw: String) -> String? {
+        let lower = raw.lowercased()
+        guard lower.hasPrefix("kimi-") else { return nil }
+        var parts = raw.dropFirst("kimi-".count).split(separator: "-")
+        if parts.contains(where: { $0.lowercased() == "abliterated" }), parts.last?.lowercased() == "fast" {
+            parts.removeLast()
+        }
+        guard !parts.isEmpty else { return "Kimi" }
+        let words = parts.map { $0.prefix(1).uppercased() + $0.dropFirst() }
+        return (["Kimi"] + words).joined(separator: " ")
+    }
+
+    private static func parseQwenWireID(_ raw: String) -> String? {
+        let lower = raw.lowercased()
+        guard lower.hasPrefix("qwen") else { return nil }
+        let parts = raw.split(separator: "-")
+        guard let head = parts.first else { return nil }
+        let headLabel = "Qwen" + head.dropFirst("qwen".count)
+        let tailWords = parts.dropFirst().map { part -> String in
+            let s = String(part)
+            if s.allSatisfy({ $0.isNumber || $0 == "." }) { return s }
+            return s.prefix(1).uppercased() + s.dropFirst()
+        }
+        return ([headLabel] + tailWords).joined(separator: " ")
+    }
+
+    private static func parseLocalWireID(_ raw: String) -> String? {
+        let lower = raw.lowercased()
+        guard lower.hasPrefix("local-") else { return nil }
+        let rest = String(raw.dropFirst("local-".count))
+        guard !rest.isEmpty else { return nil }
+        if rest.lowercased() == "tts" { return nil }
+        if let inner = readableName(rest) { return "Local \(inner)" }
+        let words = rest.split(separator: "-").map { $0.prefix(1).uppercased() + $0.dropFirst() }
+        return words.isEmpty ? nil : (["Local"] + words).joined(separator: " ")
     }
 
     private static let effortSuffixes: Set<Substring> = ["low", "medium", "high", "xhigh", "max"]
@@ -566,6 +669,280 @@ struct LAAWrapRow: Layout {
             subview.place(at: CGPoint(x: bounds.minX + frame.minX, y: bounds.minY + frame.minY),
                           anchor: .topLeading, proposal: ProposedViewSize(frame.size))
         }
+    }
+}
+
+/// Defense-in-depth policy filter hiding regular Kimi (non-abliterated) and
+/// legacy SWE-2 across all LAA model pickers.
+enum LAAModelFilter {
+    static func isHiddenByPolicy(_ modelID: String) -> Bool {
+        let key = normalizeKey(modelID)
+        if key.contains("kimi") && !key.contains("abliterated") {
+            return true
+        }
+        if key == "swe-2" || (key.hasPrefix("swe-2-") && !key.hasPrefix("swe-2-1")) {
+            return true
+        }
+        return false
+    }
+
+    static func normalizeKey(_ id: String) -> String {
+        var raw = id.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        if raw.hasPrefix("["), let data = raw.data(using: .utf8),
+           let route = try? JSONDecoder().decode([String].self, from: data), let last = route.last {
+            raw = last.lowercased()
+        }
+        if let bracket = raw.firstIndex(of: "[") { raw = String(raw[..<bracket]) }
+        if let colon = raw.lastIndex(of: ":") { raw = String(raw[raw.index(after: colon)...]) }
+        if let slash = raw.lastIndex(of: "/") { raw = String(raw[raw.index(after: slash)...]) }
+        raw = raw.replacingOccurrences(of: ".", with: "-")
+        if raw.count > 9 {
+            let tail = raw.suffix(9)
+            if tail.first == "-", tail.dropFirst().allSatisfy({ $0.isASCII && $0.isNumber }) {
+                raw.removeLast(9)
+            }
+        }
+        return raw
+    }
+}
+
+/// Categorized snapshot captured at tap time for `LAAModelPickerSheet`.
+/// Because it is frozen when the sheet opens, background 2s/5s polling cannot
+/// rebuild the list or reset scroll position while the owner is browsing.
+struct LAAModelPickerSnapshot: Identifiable {
+    struct Builder {
+        let build: () -> LAAModelPickerSnapshot
+        init(_ build: @escaping () -> LAAModelPickerSnapshot) { self.build = build }
+    }
+
+    struct Notice: Identifiable {
+        let id: String
+        let text: String
+        let isAttention: Bool
+    }
+
+    struct Action: Identifiable {
+        let id: String
+        let title: String
+        let systemImage: String?
+        let accessibilityIdentifier: String?
+        let handler: @MainActor () -> Void
+    }
+
+    struct ToggleOption {
+        let title: String
+        let isOn: Binding<Bool>
+        let accessibilityIdentifier: String
+    }
+
+    let id = UUID()
+    let title: String
+    var notices: [Notice] = []
+    var topActions: [Action] = []
+    var categories: [LAAModelPickerCategory]
+    var toggle: ToggleOption? = nil
+}
+
+struct LAAModelPickerCategory: Identifiable {
+    enum Kind: String, CaseIterable {
+        case mainSubscription
+        case piAndApi
+        case uncensoredLocal
+        case limitedTime
+
+        var heading: String {
+            switch self {
+            case .mainSubscription: return "メイン（定額）"
+            case .piAndApi: return "Pi（API・専用）"
+            case .uncensoredLocal: return "無検閲 / ローカル"
+            case .limitedTime: return "期間限定（12-08迄）"
+            }
+        }
+    }
+
+    struct Item: Identifiable {
+        let id: String
+        let title: String
+        let subtitle: String?
+        let harness: LAAHarness
+        let model: String?
+        let provider: String?
+        let isCurrent: Bool
+        let isDisabled: Bool
+        let accessibilityIdentifier: String
+        let onSelect: @MainActor () -> Void
+    }
+
+    let id: String
+    let title: String
+    let items: [Item]
+}
+
+enum LAAModelPickerCategorizer {
+    static func category(
+        harness: LAAHarness,
+        model: String?,
+        provider: String?,
+        metered: Bool,
+        billing: String? = nil
+    ) -> LAAModelPickerCategory.Kind {
+        let rawModel = (model ?? "").lowercased()
+        let rawProvider = (provider ?? "").lowercased()
+        let rawHarness = harness.raw.lowercased()
+        let rawTitle = harness.name.lowercased()
+        let rawBilling = (billing ?? "").lowercased()
+
+        if harness.kind == .devin
+            || rawHarness.contains("12-08")
+            || rawTitle.contains("12-08")
+            || rawBilling.contains("12-08") {
+            return .limitedTime
+        }
+        if harness.kind == .dshOrchestrator
+            || rawProvider == "laa-monet-uncensored"
+            || rawProvider == "dsh-refuseless"
+            || rawProvider == "pi-local"
+            || rawProvider == "local"
+            || rawModel.contains("uncensored")
+            || rawModel.contains("abliterated")
+            || rawModel.hasPrefix("local-")
+            || rawModel.contains("\"local\"") {
+            return .uncensoredLocal
+        }
+        if harness.kind == .pi || metered || rawProvider == "pi-refuseless" {
+            return .piAndApi
+        }
+        return .mainSubscription
+    }
+
+    static func group(_ items: [(kind: LAAModelPickerCategory.Kind, item: LAAModelPickerCategory.Item)]) -> [LAAModelPickerCategory] {
+        LAAModelPickerCategory.Kind.allCases.compactMap { kind in
+            let matching = items.filter { $0.kind == kind }.map(\.item)
+            guard !matching.isEmpty else { return nil }
+            return LAAModelPickerCategory(id: kind.rawValue, title: kind.heading, items: matching)
+        }
+    }
+}
+
+struct LAAModelPickerSheet: View {
+    let snapshot: LAAModelPickerSnapshot
+    let onDismiss: () -> Void
+    @State private var toggleValue: Bool
+
+    init(snapshot: LAAModelPickerSnapshot, onDismiss: @escaping () -> Void) {
+        self.snapshot = snapshot
+        self.onDismiss = onDismiss
+        _toggleValue = State(initialValue: snapshot.toggle?.isOn.wrappedValue ?? false)
+    }
+
+    var body: some View {
+        NavigationStack {
+            List {
+                if !snapshot.notices.isEmpty || !snapshot.topActions.isEmpty {
+                    Section {
+                        ForEach(snapshot.notices) { notice in
+                            Text(verbatim: notice.text)
+                                .laaTextStyle(.secondary)
+                                .foregroundStyle(notice.isAttention ? LAAColor.attention : LAAColor.secondaryText)
+                        }
+                        ForEach(snapshot.topActions) { action in
+                            Button {
+                                action.handler()
+                                onDismiss()
+                            } label: {
+                                if let image = action.systemImage {
+                                    Label { Text(verbatim: action.title) } icon: { Image(systemName: image) }
+                                } else {
+                                    Text(verbatim: action.title)
+                                }
+                            }
+                            .tint(LAAColor.link)
+                            .accessibilityIdentifier(action.accessibilityIdentifier ?? "")
+                        }
+                    }
+                }
+
+                if snapshot.categories.isEmpty && snapshot.notices.isEmpty {
+                    Section {
+                        Text(verbatim: "選べるモデルがありません。")
+                            .laaTextStyle(.secondary)
+                            .foregroundStyle(LAAColor.secondaryText)
+                    }
+                }
+
+                ForEach(snapshot.categories) { category in
+                    Section {
+                        ForEach(category.items) { item in
+                            Button {
+                                guard !item.isDisabled else { return }
+                                Haptics.selection()
+                                item.onSelect()
+                                onDismiss()
+                            } label: {
+                                HStack(spacing: LAASpacing.x3) {
+                                    LAAHarnessMark(harness: item.harness, size: 22)
+                                    VStack(alignment: .leading, spacing: 2) {
+                                        Text(verbatim: item.title)
+                                            .laaTextStyle(.body)
+                                            .fontWeight(item.isCurrent ? .semibold : .regular)
+                                            .foregroundStyle(item.isDisabled && !item.isCurrent ? LAAColor.secondaryText : LAAColor.text)
+                                        if let subtitle = item.subtitle, !subtitle.isEmpty {
+                                            Text(verbatim: subtitle)
+                                                .laaTextStyle(.note)
+                                                .foregroundStyle(LAAColor.secondaryText)
+                                                .lineLimit(2)
+                                        }
+                                    }
+                                    Spacer(minLength: LAASpacing.x2)
+                                    if item.isCurrent {
+                                        Image(systemName: "checkmark.circle.fill")
+                                            .foregroundStyle(LAAColor.link)
+                                            .accessibilityHidden(true)
+                                    }
+                                }
+                                .contentShape(Rectangle())
+                            }
+                            .buttonStyle(.plain)
+                            .disabled(item.isDisabled && !item.isCurrent)
+                            .accessibilityIdentifier(item.accessibilityIdentifier)
+                            .accessibilityAddTraits(item.isCurrent ? .isSelected : [])
+                        }
+                    } header: {
+                        Text(verbatim: category.title)
+                    }
+                }
+
+                if let toggle = snapshot.toggle {
+                    Section {
+                        Toggle(isOn: Binding(
+                            get: { toggleValue },
+                            set: { newValue in
+                                toggleValue = newValue
+                                toggle.isOn.wrappedValue = newValue
+                            }
+                        )) {
+                            Text(verbatim: toggle.title)
+                        }
+                        .tint(LAAColor.link)
+                        .accessibilityIdentifier(toggle.accessibilityIdentifier)
+                    }
+                }
+            }
+            .listStyle(.insetGrouped)
+            .scrollContentBackground(.hidden)
+            .background(LAAColor.background.ignoresSafeArea())
+            .navigationTitle(Text(verbatim: snapshot.title))
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .topBarTrailing) {
+                    LAACloseButton(action: onDismiss)
+                        .accessibilityIdentifier("laa.modelPicker.close")
+                }
+            }
+        }
+        .tint(LAAColor.link)
+        .presentationDetents([.medium, .large])
+        .presentationDragIndicator(.visible)
     }
 }
 #endif

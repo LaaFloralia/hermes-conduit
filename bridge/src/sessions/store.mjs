@@ -7,12 +7,43 @@
 // pruned, so a cursor below `oldestSeq` is an explicit gap and never a silent
 // "no new events".
 
-import { createJsonFile } from '../routes/state-file.mjs';
+import { createJsonFile, skipWrite } from '../routes/state-file.mjs';
 import { conflict, notFound } from '../errors.mjs';
 
 export const SESSION_SCHEMA = 1;
 export const SESSION_ID_PATTERN = /^ses_[0-9a-f]{16}$/;
 export const EVENT_RETENTION_MS = 24 * 60 * 60 * 1000;
+
+function deepEqual(a, b) {
+  if (Object.is(a, b)) return true;
+  if (a === null || b === null || typeof a !== 'object' || typeof b !== 'object') return false;
+  if (Array.isArray(a) !== Array.isArray(b)) return false;
+  if (Array.isArray(a)) {
+    if (a.length !== b.length) return false;
+    for (let i = 0; i < a.length; i += 1) {
+      if (!deepEqual(a[i], b[i])) return false;
+    }
+    return true;
+  }
+  const keysA = Object.keys(a);
+  const keysB = Object.keys(b);
+  if (keysA.length !== keysB.length) return false;
+  for (const key of keysA) {
+    if (!Object.hasOwn(b, key) || !deepEqual(a[key], b[key])) return false;
+  }
+  return true;
+}
+
+function sessionsMeaningfullyEqual(previous, current) {
+  if (previous === current) return true;
+  if (!previous || !current) return false;
+  const keys = new Set([...Object.keys(previous), ...Object.keys(current)]);
+  for (const key of keys) {
+    if (key === 'observedAt') continue;
+    if (!deepEqual(previous[key], current[key])) return false;
+  }
+  return true;
+}
 
 export function createSessionStore({
   file,
@@ -23,29 +54,54 @@ export function createSessionStore({
     file,
     schema: SESSION_SCHEMA,
     initial: () => ({ sessions: {}, streams: {} }),
+    compact: true,
   });
 
   function cutoff() {
     return now() - retentionMs;
   }
 
+  function liveStreamEvents(stream, limit) {
+    const events = stream?.events;
+    if (!Array.isArray(events) || events.length === 0) return [];
+    return events.filter((event) => Date.parse(event.occurredAt) >= limit);
+  }
+
+  function effectiveStream(doc, id, limit) {
+    const stream = doc.streams?.[id];
+    if (!stream) return { stream: null, events: [] };
+    const events = liveStreamEvents(stream, limit);
+    if (events.length === 0 && doc.sessions?.[id] === undefined) {
+      return { stream: null, events: [] };
+    }
+    return { stream, events };
+  }
+
   // Pruning never removes a stream's lastSeq: a cursor issued before the prune
   // must still be recognisable as expired instead of looking like "new stream".
   function prune(doc) {
     const limit = cutoff();
-    doc.sessions ??= {};
-    doc.streams ??= {};
+    let pruned = false;
+    if (!doc.sessions) { doc.sessions = {}; pruned = true; }
+    if (!doc.streams) { doc.streams = {}; pruned = true; }
     for (const [id, stream] of Object.entries(doc.streams)) {
-      const events = (stream.events ?? []).filter((event) => Date.parse(event.occurredAt) >= limit);
-      stream.events = events;
-      if (events.length === 0 && doc.sessions[id] === undefined) delete doc.streams[id];
+      const orig = stream.events ?? [];
+      const events = orig.filter((event) => Date.parse(event.occurredAt) >= limit);
+      if (events.length !== orig.length) {
+        stream.events = events;
+        pruned = true;
+      }
+      if (events.length === 0 && doc.sessions[id] === undefined) {
+        delete doc.streams[id];
+        pruned = true;
+      }
     }
+    return pruned;
   }
 
   function readEvents(doc, id, { afterSeq = 0, limit = 100 } = {}) {
-    prune(doc);
-    const stream = doc.streams[id];
-    const events = (stream?.events ?? []).filter((event) => event.seq > afterSeq);
+    const { stream, events: live } = effectiveStream(doc, id, cutoff());
+    const events = live.filter((event) => event.seq > afterSeq);
     return {
       items: events.slice(0, limit),
       headSeq: stream?.lastSeq ?? 0,
@@ -56,11 +112,11 @@ export function createSessionStore({
   return {
     file,
     get(id) {
-      const doc = state.read();
+      const doc = state.readView();
       return doc.sessions?.[id] ?? null;
     },
     all() {
-      const doc = state.read();
+      const doc = state.readView();
       return Object.values(doc.sessions ?? {});
     },
     // Create a session and its first events atomically. Returns
@@ -68,9 +124,12 @@ export function createSessionStore({
     // that already exists instead of producing a second session.
     create({ record, events = [] }) {
       return state.mutate((doc) => {
-        prune(doc);
+        const pruned = prune(doc);
         const existing = doc.sessions?.[record.id];
-        if (existing) return { record: existing, created: false };
+        if (existing) {
+          const result = { record: existing, created: false };
+          return pruned ? result : skipWrite(result);
+        }
         const stream = (doc.streams[record.id] ??= { lastSeq: 0, events: [] });
         doc.sessions[record.id] = record;
         for (const event of events) {
@@ -91,9 +150,9 @@ export function createSessionStore({
     // per change set; unchanged observations only refresh `observedAt`.
     update(id, mutate) {
       return state.mutate((doc) => {
-        prune(doc);
+        const pruned = prune(doc);
         const record = doc.sessions?.[id];
-        if (!record) return null;
+        if (!record) return pruned ? null : skipWrite(null);
         const stream = (doc.streams[id] ??= { lastSeq: 0, events: [] });
         const events = mutate(record) ?? [];
         const appended = [];
@@ -117,11 +176,13 @@ export function createSessionStore({
       }, { tag: id });
     },
     backfillProjects(defaultId) {
-      if (!Object.values(state.read().sessions ?? {}).some((row) => !row.projectId)) return;
-      state.mutate((doc) => {
+      if (!Object.values(state.readView().sessions ?? {}).some((row) => !row.projectId)) return;
+      state.mutate((doc, controls) => {
         const rows = doc.sessions ?? {};
+        let changed = false;
         const inherit = (row, seen = new Set()) => {
           if (row.projectId) return row.projectId;
+          changed = true;
           if (seen.has(row.id)) return defaultId;
           seen.add(row.id);
           const parent = rows[row.parentId];
@@ -129,6 +190,7 @@ export function createSessionStore({
           return row.projectId = parent ? inherit(parent, seen) : defaultId;
         };
         for (const row of Object.values(rows)) inherit(row);
+        if (!changed) controls.skipWrite();
       });
     },
     moveProject(id, projectId, validate) {
@@ -171,8 +233,9 @@ export function createSessionStore({
     // One atomic directory snapshot, rather than rewriting the complete file
     // once per agent. Directory input contains metadata only.
     importDirectory(rows) {
-      return state.mutate((doc) => {
-        prune(doc);
+      return state.mutate((doc, controls) => {
+        const pruned = prune(doc);
+        let dirty = pruned;
         const transitions = [];
         const incoming = new Map(rows.map((row) => [row.id, row]));
         function importedProject(row, seen = new Set()) {
@@ -203,31 +266,36 @@ export function createSessionStore({
             requestId: previous.requestId ?? row.requestId,
             source: previous.source ?? row.source,
             projectId: importedProject(row),
-          } : { ...row, projectId: importedProject(row) };
+          } : { ...row, daemonDeletedAt: row.daemonDeletedAt ?? null, projectId: importedProject(row) };
           if (previous?.stopRequestedAt) current.phase = previous.phase;
           const changed = previous && (previous.phase !== current.phase || previous.pending?.hash !== current.pending?.hash || (current.requiresAttention && previous.attentionTimestamp !== current.attentionTimestamp));
-          const stream = (doc.streams[row.id] ??= { lastSeq: 0, events: [] });
           if (changed) {
+            const stream = (doc.streams[row.id] ??= { lastSeq: 0, events: [] });
             current.version = (previous.version ?? 1) + 1;
             stream.events.push({ seq: ++stream.lastSeq, type: 'session.phase', version: current.version,
               occurredAt: new Date(now()).toISOString(), payload: { phase: current.phase, previous: previous.phase } });
             transitions.push({ previous: previous.phase, current });
+            dirty = true;
           }
           if (!previous && ['awaiting_decision', 'error'].includes(current.phase)) transitions.push({ previous: null, current });
-          doc.sessions[row.id] = current;
+          if (!previous || changed || !sessionsMeaningfullyEqual(previous, current)) {
+            doc.sessions[row.id] = current;
+            dirty = true;
+          }
         }
+        if (!dirty) controls.skipWrite();
         return transitions;
       });
     },
     readEvents(id, options) {
-      const doc = state.read();
+      const doc = state.readView();
       return readEvents(doc, id, options);
     },
     // One read for the three things a long-poll needs on arrival: the record,
     // the oldest sequence the journal still covers, and the page itself. The
-    // 2.4 MB document is parsed once instead of once per field.
+    // cached document is shared read-only without re-parsing or cloning.
     eventPage(id, options) {
-      const doc = state.read();
+      const doc = state.readView();
       const record = doc.sessions?.[id];
       if (!record) return null;
       return { record, ...readEvents(doc, id, options) };
@@ -239,34 +307,30 @@ export function createSessionStore({
     },
     // Journal-only read used by the log artifact: no write, same retention.
     allEvents(id) {
-      const doc = state.read();
-      prune(doc);
-      return [...(doc.streams[id]?.events ?? [])];
+      const doc = state.readView();
+      return effectiveStream(doc, id, cutoff()).events;
     },
     headSeq(id) {
-      return state.read().streams?.[id]?.lastSeq ?? 0;
+      return state.readView().streams?.[id]?.lastSeq ?? 0;
     },
     oldestSeq(id) {
-      const doc = state.read();
-      prune(doc);
-      const events = doc.streams?.[id]?.events ?? [];
-      return events[0]?.seq ?? (doc.streams?.[id]?.lastSeq ?? 0) + 1;
+      const doc = state.readView();
+      const { stream, events } = effectiveStream(doc, id, cutoff());
+      return events[0]?.seq ?? (stream?.lastSeq ?? 0) + 1;
     },
     // The two journal positions a list row shows, for many sessions from one
-    // read: a row's own `headSeq` + `oldestSeq` parsed the whole document twice
+    // read: a row's own `headSeq` + `oldestSeq` used to parse the whole document twice
     // (2.4 MB, 1297 sessions) and that cost scaled with the number of rows.
-    // Only reading the file once per request keeps the answer current: nothing
-    // is remembered between requests.
     seqInfo(ids) {
-      const doc = state.read();
-      prune(doc);
+      const doc = state.readView();
+      const limit = cutoff();
       const info = new Map();
       for (const id of ids) {
-        const stream = doc.streams?.[id];
+        const { stream, events } = effectiveStream(doc, id, limit);
         const lastSeq = stream?.lastSeq ?? 0;
         info.set(id, {
           lastSeq,
-          oldestSeq: (stream?.events ?? [])[0]?.seq ?? lastSeq + 1,
+          oldestSeq: events[0]?.seq ?? lastSeq + 1,
         });
       }
       return info;

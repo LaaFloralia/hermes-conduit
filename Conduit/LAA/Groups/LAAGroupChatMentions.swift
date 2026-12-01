@@ -27,22 +27,69 @@ enum LAAGroupChatMentions {
         }
     }
 
+    /// Distinct, high-contrast, WCAG-readable per-staff accent colors so each
+    /// employee's `@mention` stands out clearly in both assistant and owner bubbles.
+    static let staffTints: [String: CustomAccentColor] = {
+        let hexes: [LAAStaff: String] = [
+            .monet: "#7A4BB8",
+            .monetUncensored: "#9333EA",
+            .cto: "#2563EB",
+            .cfo: "#0D7A5F",
+            .cio: "#B45309",
+            .cos: "#4338CA",
+            .cso: "#B91C1C",
+            .argus: "#0E7490",
+            .researcher: "#6D28D9",
+            .design: "#BE185D",
+        ]
+        var result: [String: CustomAccentColor] = [:]
+        for (staff, hex) in hexes {
+            if let color = CustomAccentColor(hex: hex) {
+                result[LAAGroup.profile(staff)] = color
+            }
+        }
+        return result
+    }()
+
     /// The display copy with recognized mentions linked for styling. Unknown
     /// tokens, e-mail addresses, code spans/blocks and links keep the exact
     /// prose they had, as in GroupRoomMentions.
     static func linkingMarkdown(_ text: String, group: LAAGroup?) -> String {
         guard let group, text.contains("@") else { return text }
-        return GroupRoomMentions.linkingMarkdown(text, members: members(of: group))
+        return GroupRoomMentions.linkingMarkdown(text, members: members(of: group), tints: staffTints)
+    }
+
+    private static let legacyGroupPrefixRegex = try? NSRegularExpression(
+        pattern: #"^\s*\[LAAグループ「[^」\n]*」での発言です。[^\]]*\](?:\s*\[(?:このグループの前提|議長ルール):[^\]]*\])*\s*"#,
+        options: []
+    )
+
+    /// Strips any legacy DB-persisted group routing preamble from owner messages
+    /// (`[LAAグループ「...」での発言です。...][議長ルール:...]`) when followed by the
+    /// owner's actual message text.
+    static func strippingLegacyPrefix(_ text: String) -> String {
+        guard text.contains("[LAAグループ「"), let regex = legacyGroupPrefixRegex else { return text }
+        let full = NSRange(text.startIndex..., in: text)
+        guard let match = regex.firstMatch(in: text, range: full),
+              match.range.location == 0,
+              let swiftRange = Range(match.range, in: text) else {
+            return text
+        }
+        let remainder = String(text[swiftRange.upperBound...])
+        return remainder.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? text : remainder
     }
 
     /// A shallow display copy of `message`; the stored/raw content is not
-    /// changed. Nil or ordinary chats return the original value unchanged.
+    /// changed. Strips legacy group prefixes for owner rows and links group
+    /// mentions when `group` is non-nil.
     static func presenting(_ message: ChatMessage, group: LAAGroup?) -> ChatMessage {
-        guard let group else { return message }
-        let linked = linkingMarkdown(message.content, group: group)
-        guard linked != message.content else { return message }
+        var content = message.role == .user ? strippingLegacyPrefix(message.content) : message.content
+        if let group {
+            content = linkingMarkdown(content, group: group)
+        }
+        guard content != message.content else { return message }
         var copy = message
-        copy.content = linked
+        copy.content = content
         return copy
     }
 }

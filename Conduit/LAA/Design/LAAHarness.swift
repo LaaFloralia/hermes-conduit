@@ -55,22 +55,26 @@ struct LAAHarness: Hashable, Identifiable {
     /// Hermes' own ACP.
     static func work(_ id: String?) -> LAAHarness? {
         guard let id = id?.trimmingCharacters(in: .whitespaces).lowercased(), !id.isEmpty else { return nil }
-        let kind: Kind = switch id {
-        case "claude", "claude-api": .claudeCode
-        case "codex": .codex
-        case "pi", "pi-openai-api", "pi-gemini-api", "pi-claude-api", "pi-google": .pi
-        case "antigravity", "antigravity-pro": .antigravity
-        // D-37: the Devin CLI over ACP (SWE-2.1, SWE-2 and the models Devin hosts).
-        case "devin": .devin
-        // Unified DeepSeek runtime (official DeepSeek icon for both DSH Worker & DSH Orchestrator).
-        case "dsh-refuseless", "dsh-orchestrator": .dshOrchestrator
-        case "deepseek", "dsh", "dsh-worker", "dsh-venice": .dsh
-        case "hermes", "hermes-claude-api", "hermes-openai-api": .hermes
-        case "muse": .muse
-        case "dots": .dots
-        // The lab lane's isolated engine runs only its built-in Echo (`lab`).
-        case "echo", "lab": .echo
-        default: .other
+        let kind: Kind
+        if id == "pi" || id.hasPrefix("pi-") || id == "local" {
+            kind = .pi
+        } else {
+            kind = switch id {
+            case "claude", "claude-api": .claudeCode
+            case "codex": .codex
+            case "antigravity", "antigravity-pro": .antigravity
+            // D-37: the Devin CLI over ACP (SWE-2.1, SWE-2 and the models Devin hosts).
+            case "devin": .devin
+            // Unified DeepSeek runtime (official DeepSeek icon for both DSH Worker & DSH Orchestrator).
+            case "dsh-refuseless", "dsh-orchestrator": .dshOrchestrator
+            case "deepseek", "dsh", "dsh-worker", "dsh-venice": .dsh
+            case "hermes", "hermes-claude-api", "hermes-openai-api": .hermes
+            case "muse": .muse
+            case "dots": .dots
+            // The lab lane's isolated engine runs only its built-in Echo (`lab`).
+            case "echo", "lab": .echo
+            default: .other
+            }
         }
         return LAAHarness(kind: kind, raw: id)
     }
@@ -87,7 +91,8 @@ struct LAAHarness: Hashable, Identifiable {
     /// (`metered`, LAAWorkModelSelection.metered). Offered only by hand and
     /// labelled so.
     static func metered(workProvider id: String) -> Bool {
-        ["claude-api", "pi-openai-api", "pi-gemini-api", "pi-claude-api", "hermes-claude-api", "hermes-openai-api", "dsh-venice", "dsh-refuseless"]
+        ["claude-api", "pi-openai-api", "pi-gemini-api", "pi-claude-api", "pi-refuseless",
+         "hermes-claude-api", "hermes-openai-api", "dsh-venice", "dsh-refuseless"]
             .contains(id.lowercased())
     }
 

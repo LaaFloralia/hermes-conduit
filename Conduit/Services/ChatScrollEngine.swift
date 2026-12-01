@@ -238,7 +238,11 @@ final class ChatScrollEngine: ObservableObject {
     /// How long after following puts the offset on the latest message an
     /// offset written back above it is taken for SwiftUI's answer to that
     /// pin, not the reader's doing.
+    #if LAA_BUILD
+    static let pinHoldDuration: TimeInterval = 2.0
+    #else
     static let pinHoldDuration: TimeInterval = 0.5
+    #endif
     /// How long a card's announced growth waits for the layout pass that
     /// lands it before it is dropped.
     static let cardGrowthDeadline: TimeInterval = 1
@@ -1833,14 +1837,16 @@ final class ChatScrollEngine: ObservableObject {
 enum ChatReplyStartPreference {
     static let key = "conduit.chat.stopAtReplyStart"
     #if LAA_BUILD
-    // Owner 2026-12-01: an opened chat lands at its latest message and the composer,
-    // not at the start of the last reply (which left a long reply to scroll down).
+    // Owner 2026-12-01: an opened chat always lands at its latest message and the composer,
+    // not at the start of the last reply, even if older defaults stored `true`.
     static let defaultOn = false
+
+    static var isOn: Bool { false }
     #else
     static let defaultOn = true
-    #endif
 
     static var isOn: Bool {
         UserDefaults.standard.object(forKey: key) as? Bool ?? defaultOn
     }
+    #endif
 }

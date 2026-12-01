@@ -1174,6 +1174,46 @@ final class HermesClient: ObservableObject {
     func laaGroupsRPC(_ method: String, params: [String: Any] = [:]) async throws -> AnyCodable {
         try await rpc(method, params: params, timeout: 12, scoped: false)
     }
+
+    func laaGroupsMemberOptions(profile: String) async throws -> LAAGroupMemberOptionsResult {
+        let result = try await laaGroupsRPC("laa.groups.member_options", params: ["profile": profile])
+        let obj = result.objectValue ?? [:]
+        let resolvedProfile = obj["profile"]?.stringValue?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let model = obj["model"]?.stringValue?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let provider = obj["provider"]?.stringValue?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let effort = obj["effort"]?.stringValue?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let providers = (obj["providers"]?.arrayValue ?? []).compactMap { ProviderInfo(from: $0) }
+        return LAAGroupMemberOptionsResult(
+            profile: (resolvedProfile?.isEmpty == false ? resolvedProfile : nil) ?? profile,
+            model: model?.isEmpty == false ? model : nil,
+            provider: provider?.isEmpty == false ? provider : nil,
+            effort: effort?.isEmpty == false ? effort : nil,
+            providers: providers
+        )
+    }
+
+    func laaGroupsSetRuntime(profile: String,
+                             model: String? = nil,
+                             provider: String? = nil,
+                             effort: String? = nil) async throws -> LAAGroupMemberRuntime {
+        var params: [String: Any] = ["profile": profile]
+        let cleanModel = model?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let cleanProvider = provider?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let cleanEffort = effort?.trimmingCharacters(in: .whitespacesAndNewlines)
+        if let cleanModel, !cleanModel.isEmpty { params["model"] = cleanModel }
+        if let cleanProvider, !cleanProvider.isEmpty { params["provider"] = cleanProvider }
+        if let cleanEffort, !cleanEffort.isEmpty { params["effort"] = cleanEffort }
+        let result = try await laaGroupsRPC("laa.groups.set_runtime", params: params)
+        let obj = result.objectValue ?? [:]
+        let outProvider = obj["provider"]?.stringValue?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let outModel = obj["model"]?.stringValue?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let outEffort = obj["effort"]?.stringValue?.trimmingCharacters(in: .whitespacesAndNewlines)
+        return LAAGroupMemberRuntime(
+            provider: (outProvider?.isEmpty == false ? outProvider : nil) ?? (cleanProvider?.isEmpty == false ? cleanProvider : nil),
+            model: (outModel?.isEmpty == false ? outModel : nil) ?? (cleanModel?.isEmpty == false ? cleanModel : nil),
+            effort: (outEffort?.isEmpty == false ? outEffort : nil) ?? (cleanEffort?.isEmpty == false ? cleanEffort : nil)
+        )
+    }
 #endif
     var onDisconnected: (() -> Void)?
 

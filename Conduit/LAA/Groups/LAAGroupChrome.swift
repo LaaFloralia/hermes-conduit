@@ -2,6 +2,7 @@
 import Combine
 import LAAKit
 import SwiftUI
+import UIKit
 
 /// The chrome of a group conversation (owner, 2026-11-29): the heading with
 /// the main staff's 3D and the group's name, the member sheet behind it,
@@ -19,9 +20,11 @@ extension LAACopy.Groups {
 
 // MARK: - Heading
 
-/// The group's heading, laid out as the 1:1 heading (LAAEmployeeHeader):
-/// the main staff's 3D on the bar's row and the group's name in the same
-/// pill under it. Either opens the member sheet (LAAGroupEditor).
+/// The group's heading: a swipeable 3D mascot stage (the current addressee in
+/// front with neighboring group members peeking faintly on both sides) above
+/// the group's name pill. Swiping horizontally or tapping a side neighbor
+/// switches the addressee; tapping the center mascot or name pill opens the
+/// member sheet (LAAGroupEditor).
 struct LAAGroupHeader: View {
     let group: LAAGroup
     var avatarURL: URL? = nil
@@ -32,24 +35,34 @@ struct LAAGroupHeader: View {
     /// The conversation's information page, a row in the member sheet.
     var information: AnyView? = nil
     @EnvironmentObject private var appState: AppState
+    @ObservedObject private var groups = LAAGroupsStore.shared
     @Environment(\.laaClearGlassControls) private var clearGlass
     @State private var showEditor = false
+    @State private var dragOffset: CGFloat = 0
 
     private var mascotSize: CGFloat {
         compact ? LAAConversationHeaderLayout.compactMascotSize : LAAConversationHeaderLayout.mascotSize
     }
-    /// The connection or call status when there is one, else how many are in it.
-    private var line: String { status.isEmpty ? LAACopy.Groups.memberCount(group.members.count) : status }
+    private var sideSize: CGFloat { mascotSize * 0.68 }
+    private var peekOffset: CGFloat { mascotSize * 0.56 }
+    private var current: String { groups.addressee(in: group) }
+    private var currentStaff: LAAStaff { LAAStaff(profile: current) ?? group.mainStaff }
+    private var currentName: String { LAAChatPerson.name(currentStaff.name) }
+    private var prevProfile: String? {
+        guard group.memberStaff.count >= 3 else { return nil }
+        return LAAGroupAddresseeSelection.profile(movingFrom: current, offset: -1, in: group)
+    }
+    private var nextProfile: String? {
+        LAAGroupAddresseeSelection.profile(movingFrom: current, offset: 1, in: group)
+    }
+    /// The connection or call status when there is one, else `@<Addressee> · <N>人`.
+    private var line: String {
+        status.isEmpty ? "@\(currentName) · \(LAACopy.Groups.memberCount(group.members.count))" : status
+    }
 
     var body: some View {
         VStack(spacing: 0) {
-            Button { showEditor = true } label: {
-                StaffAvatarView(profile: group.main, name: group.mainStaff.name, fallbackURL: avatarURL,
-                                size: mascotSize, scrolling: showEditor || isObscured, activity: activity)
-                    .contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
-            .accessibilityHidden(true)
+            carouselStage
 
             Button { showEditor = true } label: { namePill }
                 .buttonStyle(.plain)
@@ -61,6 +74,82 @@ struct LAAGroupHeader: View {
         .sheet(isPresented: $showEditor) {
             LAAGroupEditor(group: group, information: information, onClose: { showEditor = false })
                 .environmentObject(appState)
+        }
+    }
+
+    private var carouselStage: some View {
+        ZStack {
+            if let prevProfile, let prevStaff = LAAStaff(profile: prevProfile) {
+                Button { selectAddressee(prevProfile) } label: {
+                    LAAStaffStill(staff: prevStaff, size: sideSize)
+                }
+                .buttonStyle(.plain)
+                .opacity(0.32)
+                .scaleEffect(0.75)
+                .offset(x: -peekOffset + dragOffset * 0.35)
+                .zIndex(1)
+                .accessibilityLabel(Text(verbatim: "@\(LAAChatPerson.name(prevStaff.name)) に切り替え"))
+                .accessibilityIdentifier("laa.group.header.prev")
+            }
+
+            if let nextProfile, let nextStaff = LAAStaff(profile: nextProfile) {
+                Button { selectAddressee(nextProfile) } label: {
+                    LAAStaffStill(staff: nextStaff, size: sideSize)
+                }
+                .buttonStyle(.plain)
+                .opacity(0.32)
+                .scaleEffect(0.75)
+                .offset(x: peekOffset + dragOffset * 0.35)
+                .zIndex(1)
+                .accessibilityLabel(Text(verbatim: "@\(LAAChatPerson.name(nextStaff.name)) に切り替え"))
+                .accessibilityIdentifier("laa.group.header.next")
+            }
+
+            Button { showEditor = true } label: {
+                StaffAvatarView(profile: current,
+                                name: currentStaff.name,
+                                fallbackURL: appState.profileAvatarURL(for: current) ?? avatarURL,
+                                size: mascotSize,
+                                scrolling: showEditor || isObscured,
+                                activity: activity)
+                    .id(current)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .offset(x: dragOffset * 0.55)
+            .zIndex(2)
+            .accessibilityHidden(true)
+        }
+        .frame(minWidth: mascotSize * 2.0, minHeight: mascotSize)
+        .contentShape(Rectangle())
+        .gesture(
+            DragGesture(minimumDistance: 12)
+                .onChanged { value in
+                    let dx = value.translation.width
+                    let dy = value.translation.height
+                    guard abs(dx) >= abs(dy) || dragOffset != 0 else { return }
+                    dragOffset = max(-36, min(36, dx))
+                }
+                .onEnded { value in
+                    let width = value.predictedEndTranslation.width
+                    withAnimation(.spring(response: 0.28, dampingFraction: 0.82)) {
+                        dragOffset = 0
+                    }
+                    if width <= -24 { moveAddressee(1) }
+                    else if width >= 24 { moveAddressee(-1) }
+                }
+        )
+    }
+
+    private func moveAddressee(_ offset: Int) {
+        guard let next = LAAGroupAddresseeSelection.profile(movingFrom: current, offset: offset, in: group) else { return }
+        selectAddressee(next)
+    }
+
+    private func selectAddressee(_ profile: String) {
+        Haptics.selection()
+        withAnimation(.spring(response: 0.28, dampingFraction: 0.82)) {
+            groups.pick(profile, in: group)
         }
     }
 
@@ -397,7 +486,7 @@ struct LAAComposerRuntimeSlot: View {
     var body: some View {
         Group {
             if let group {
-                LAAGroupAddresseePicker(group: group, dashboardID: appState.activeDashboardID)
+                LAAGroupAddresseePicker(group: group, dashboardID: appState.activeDashboardID, appState: appState)
             } else {
                 LAAChatModelPickers(appState: appState)
             }
@@ -426,12 +515,11 @@ enum LAAGroupAddresseeSelection {
 
 /// The composer's group control: a swipeable staff carousel (the chosen
 /// employee in front, the neighbours faint at its sides) beside that
-/// employee's model and effort. The model/effort capsules are read-only:
-/// they show the values Hermes last confirmed in the employee's own chat,
-/// while selection still happens there (owner requirement, 2026-12-01).
+/// employee's interactive model and effort pickers.
 struct LAAGroupAddresseePicker: View {
     let group: LAAGroup
     let dashboardID: UUID?
+    let appState: AppState
     @ObservedObject private var store = LAAGroupsStore.shared
 
     private enum Metrics {
@@ -449,7 +537,7 @@ struct LAAGroupAddresseePicker: View {
     var body: some View {
         LAAWrapRow {
             selector
-            LAAGroupEmployeeRuntimeReadout(profile: current, dashboardID: dashboardID)
+            LAAGroupEmployeeModelPickers(profile: current, dashboardID: dashboardID, appState: appState)
         }
     }
 
@@ -530,46 +618,341 @@ struct LAAGroupAddresseePicker: View {
     }
 }
 
-/// The selected employee's confirmed model and effort in the employee chat's
-/// own capsule presentation, without menus or writes. The cache is the same
-/// last-confirmed state an opening individual chat reads (D-25); when there
-/// is no confirmed value yet, the capsules honestly read 不明.
-struct LAAGroupEmployeeRuntimeReadout: View {
+/// Interactive Model & Effort pickers for the currently selected addressee in
+/// a group composer: Monet delegates directly to `LAAChatModelPickers`, while
+/// any other member loads/updates its runtime via `laa.groups.member_options`
+/// and `laa.groups.set_runtime` (keeping `LAAChatRuntimeCache` in sync).
+struct LAAGroupEmployeeModelPickers: View {
     let profile: String
     let dashboardID: UUID?
+    let appState: AppState
 
-    private var record: LAAChatRuntimeCache.Record? {
-        guard let dashboardID, let staff = LAAStaff(profile: profile) else { return nil }
-        return LAAChatRuntimeCache.last(dashboardID: dashboardID, profile: LAAGroup.profile(staff))
+    var body: some View {
+        if profile == LAAGroup.monet {
+            LAAChatModelPickers(appState: appState)
+        } else {
+            LAAGroupMemberRuntimePickers(profile: profile, dashboardID: dashboardID, appState: appState)
+        }
+    }
+}
+
+private struct LAAGroupMemberRuntimePickers: View {
+    let profile: String
+    let dashboardID: UUID?
+    let appState: AppState
+    @ObservedObject private var groups = LAAGroupsStore.shared
+
+    @State private var optionsByProfile: [String: LAAGroupMemberOptionsResult] = [:]
+    @State private var loadingProfile: String?
+    @State private var failedProfiles: Set<String> = []
+    @State private var switching = false
+    @State private var writingEffort = false
+    @State private var connected = false
+    @State private var cachedRecord: LAAChatRuntimeCache.Record?
+
+    private var listingRuntime: LAAGroupMemberRuntime? { groups.listing?.runtime[profile] }
+    private var currentOptions: LAAGroupMemberOptionsResult? { optionsByProfile[profile] }
+
+    private var activeModel: String? {
+        currentOptions?.model ?? listingRuntime?.model ?? cachedRecord?.model
+    }
+    private var activeProvider: String? {
+        currentOptions?.provider ?? listingRuntime?.provider ?? cachedRecord?.provider
+    }
+    private var activeEffort: String? {
+        currentOptions?.effort ?? listingRuntime?.effort ?? cachedRecord?.effort
+    }
+
+    private var shown: LAAChatRuntime.Shown {
+        LAAChatRuntime.Shown(
+            model: activeModel,
+            provider: activeProvider,
+            effort: activeEffort,
+            speed: nil,
+            modelReported: activeModel != nil,
+            effortReported: activeEffort != nil
+        )
+    }
+
+    private var wait: LAAChatRuntimeDisplay.Wait {
+        if !connected {
+            return appState.isRecoveringConnection ? .checking : .unavailable(appState.laaConnectionStallReason)
+        }
+        if failedProfiles.contains(profile) && providers.isEmpty {
+            return .unavailable(LAAChatRuntimeCopy.modelsUnavailableReason)
+        }
+        return loadingProfile == profile && providers.isEmpty ? .checking : .settled
     }
 
     private var display: LAAChatRuntimeDisplay.Value {
-        LAAChatRuntimeDisplay.resolve(live: LAAChatRuntime().shown(for: []), lastConfirmed: record, wait: .settled)
+        LAAChatRuntimeDisplay.resolve(live: shown, lastConfirmed: cachedRecord, wait: wait)
+    }
+
+    private var providers: [ProviderInfo] {
+        if let listed = currentOptions?.providers, !listed.isEmpty { return listed }
+        return LAAChatModelCatalog.cachedProviders
+    }
+
+    private var choices: [LAAChatModelCatalog.Choice] {
+        LAAChatModelCatalog.choices(
+            providers,
+            visibility: appState.modelVisibility,
+            runningModel: display.model,
+            runningProvider: display.provider,
+            allowed: LAAChatModelAllowList.current(),
+            profile: profile
+        )
+    }
+
+    private var currentChoice: LAAChatModelCatalog.Choice? {
+        choices.first { $0.model == display.model && $0.provider == display.provider } ?? choices.first(where: \.current)
     }
 
     private var harness: LAAHarness? {
-        display.provider.map { LAAHarness.chat(provider: $0) }
+        if let currentChoice { return LAAChatModelCatalog.harness(of: currentChoice) }
+        return display.provider.map { LAAHarness.chat(provider: $0) }
+    }
+
+    private var effortChoices: [String] {
+        LAAChatModelCatalog.efforts(
+            current: display.effort,
+            model: display.model,
+            provider: display.provider,
+            table: LAAChatModelAllowList.current()
+        )
+    }
+
+    private var modelLock: String? {
+        if switching { return "モデルを切り替えています…" }
+        if !connected { return "Macに接続すると変更できます" }
+        if choices.isEmpty && loadingProfile == profile { return "モデルの一覧を読んでいます…" }
+        if choices.isEmpty { return "選べるモデルがありません" }
+        return nil
+    }
+
+    private var effortLock: String? {
+        if writingEffort { return "推論の強さを変えています…" }
+        if !connected { return "Macに接続すると変更できます" }
+        if let currentChoice, !currentChoice.reasoning { return "このモデルは推論の強さを選びません" }
+        if effortChoices.count <= 1 { return "このモデルでは変更できません" }
+        return nil
     }
 
     var body: some View {
-        LAAModelCapsule(model: display.model, provider: display.provider, current: display.current,
-                        harness: harness, placeholder: display.placeholder)
-            .fixedSize()
-            .accessibilityElement(children: .ignore)
-            .accessibilityLabel(Text(verbatim: "Model"))
-            .accessibilityValue(Text(verbatim: LAAModelCapsule.text(model: display.model, provider: display.provider,
-                                                                    name: nil, current: display.current,
-                                                                    placeholder: display.placeholder)))
-            .accessibilityIdentifier("composer.group.employee.model")
-        LAAEffortCapsule(effort: display.effort, current: display.current,
-                         tone: LAAModelRank.of(display.model).tone,
-                         placeholder: display.placeholder, chevron: false)
-            .fixedSize()
-            .accessibilityElement(children: .ignore)
-            .accessibilityLabel(Text(verbatim: "Effort"))
-            .accessibilityValue(Text(verbatim: LAAEffortCapsule.text(effort: display.effort, current: display.current,
-                                                                    placeholder: display.placeholder)))
-            .accessibilityIdentifier("composer.group.employee.effort")
+        LAAModelEffortPickers(
+            harness: harness,
+            model: display.model,
+            provider: display.provider,
+            effort: display.effort,
+            current: display.current,
+            changingModel: switching,
+            changingEffort: writingEffort,
+            effortFixed: effortChoices.count == 1,
+            identifier: "composer.group.employee",
+            modelHint: modelLock ?? "この社員のモデルを変更（全グループに反映）",
+            effortHint: effortLock ?? "この社員の推論の強さを変更（全グループに反映）",
+            placeholder: display.placeholder,
+            menuKey: [
+                profile,
+                display.model ?? "",
+                display.provider ?? "",
+                display.effort ?? "",
+                modelLock ?? "",
+                effortLock ?? "",
+                "\(connected)|\(choices.count)|\(effortChoices.joined(separator: ","))"
+            ].joined(separator: "\u{1E}"),
+            sheetBuilder: .init { modelPickerSnapshot }
+        ) {
+            effortMenu
+        }
+        .onAppear { readCachedRecord() }
+        .onChange(of: profile) { _, _ in readCachedRecord() }
+        .onChange(of: dashboardID) { _, _ in readCachedRecord() }
+        .onReceive(appState.$client.map { $0 != nil }.removeDuplicates()) { connected = $0 }
+        .task(id: "\(profile)|\(connected)|\(dashboardID?.uuidString ?? "")") {
+            await loadOptions(for: profile)
+        }
+    }
+
+    private var modelPickerSnapshot: LAAModelPickerSnapshot {
+        var notices: [LAAModelPickerSnapshot.Notice] = []
+        if let reason = display.reason, reason != modelLock {
+            notices.append(.init(id: "reason", text: reason, isAttention: true))
+        }
+        var actions: [LAAModelPickerSnapshot.Action] = []
+        if !connected, display.reason != nil {
+            actions.append(.init(id: "reconnect", title: "接続を再試行", systemImage: "arrow.clockwise",
+                                 accessibilityIdentifier: nil) {
+                Task { await appState.reconnect() }
+            })
+        }
+        if failedProfiles.contains(profile) {
+            actions.append(.init(id: "reload", title: "読み直す", systemImage: "arrow.clockwise",
+                                 accessibilityIdentifier: nil) {
+                Task { await loadOptions(for: profile) }
+            })
+        }
+        return LAAChatModelCatalog.pickerSnapshot(
+            choices: choices,
+            runningHarness: harness,
+            currentChoiceID: currentChoice?.id,
+            identifier: "composer.group.employee",
+            notices: notices,
+            topActions: actions,
+            lock: modelLock
+        ) { choice in
+            switchModel(choice)
+        }
+    }
+
+    @ViewBuilder private var effortMenu: some View {
+        if let effortLock { LAAMenuReason(text: effortLock) }
+        if let reason = display.reason, reason != effortLock { LAAMenuReason(text: reason) }
+        Section {
+            ForEach(effortChoices, id: \.self) { effort in
+                LAAEffortMenu.Row(effort: effort,
+                                  selected: effort == display.effort,
+                                  identifier: "composer.group.employee.effort.\(effort)") {
+                    changeEffort(effort)
+                }
+                .disabled(effortLock != nil || effort == display.effort || !LAAEffort.order.contains(effort))
+            }
+        }
+    }
+
+    @MainActor private func readCachedRecord() {
+        cachedRecord = dashboardID.flatMap { LAAChatRuntimeCache.last(dashboardID: $0, profile: profile) }
+    }
+
+    @MainActor private func loadOptions(for targetProfile: String) async {
+        readCachedRecord()
+        guard connected, let client = appState.client else { return }
+        loadingProfile = targetProfile
+        defer {
+            if loadingProfile == targetProfile { loadingProfile = nil }
+        }
+        Task { await LAAChatModelAllowList.refresh() }
+        do {
+            let result = try await client.laaGroupsMemberOptions(profile: targetProfile)
+            guard !Task.isCancelled else { return }
+            optionsByProfile[targetProfile] = result
+            failedProfiles.remove(targetProfile)
+            if !result.providers.isEmpty { LAAChatModelCatalog.recordProviders(result.providers) }
+            groups.updateMemberRuntime(profile: result.profile,
+                                      model: result.model,
+                                      provider: result.provider,
+                                      effort: result.effort,
+                                      dashboardID: dashboardID)
+            if targetProfile == profile { readCachedRecord() }
+        } catch {
+            guard !Task.isCancelled else { return }
+            if let sessionID = appState.activeSessionId,
+               let operations = appState.laaChatModelOperations,
+               let fallback = try? await operations.options(sessionID),
+               !fallback.providers.isEmpty {
+                LAAChatModelCatalog.recordProviders(fallback.providers)
+                if optionsByProfile[targetProfile] == nil {
+                    optionsByProfile[targetProfile] = LAAGroupMemberOptionsResult(
+                        profile: targetProfile,
+                        model: activeModel,
+                        provider: activeProvider,
+                        effort: activeEffort,
+                        providers: fallback.providers
+                    )
+                }
+                failedProfiles.remove(targetProfile)
+            } else if LAAChatModelCatalog.cachedProviders.isEmpty {
+                failedProfiles.insert(targetProfile)
+            }
+        }
+    }
+
+    private func switchModel(_ choice: LAAChatModelCatalog.Choice) {
+        let targetProfile = profile
+        guard !switching else { return }
+        guard let client = appState.client else {
+            notify("Macに接続すると変更できます", symbol: "exclamationmark.triangle")
+            return
+        }
+        switching = true
+        Task { @MainActor in
+            defer { switching = false }
+            do {
+                let updated = try await client.laaGroupsSetRuntime(
+                    profile: targetProfile,
+                    model: choice.model,
+                    provider: choice.provider,
+                    effort: nil
+                )
+                let newModel = updated.model ?? choice.model
+                let newProvider = updated.provider ?? choice.provider
+                let newEffort = updated.effort ?? optionsByProfile[targetProfile]?.effort
+                var nextResult = optionsByProfile[targetProfile] ?? LAAGroupMemberOptionsResult(
+                    profile: targetProfile,
+                    model: newModel,
+                    provider: newProvider,
+                    effort: newEffort,
+                    providers: LAAChatModelCatalog.cachedProviders
+                )
+                nextResult.model = newModel
+                nextResult.provider = newProvider
+                if let newEffort { nextResult.effort = newEffort }
+                optionsByProfile[targetProfile] = nextResult
+                groups.updateMemberRuntime(profile: targetProfile,
+                                          model: newModel,
+                                          provider: newProvider,
+                                          effort: updated.effort,
+                                          dashboardID: dashboardID)
+                if targetProfile == profile { readCachedRecord() }
+                await loadOptions(for: targetProfile)
+            } catch {
+                notify((error as? ChatRuntimeFailure ?? .init(.internal)).localizedDescription,
+                       symbol: "exclamationmark.triangle")
+            }
+        }
+    }
+
+    private func changeEffort(_ effort: String) {
+        let targetProfile = profile
+        guard !writingEffort else { return }
+        guard let client = appState.client else {
+            notify("Macに接続すると変更できます", symbol: "exclamationmark.triangle")
+            return
+        }
+        writingEffort = true
+        Task { @MainActor in
+            defer { writingEffort = false }
+            do {
+                let updated = try await client.laaGroupsSetRuntime(
+                    profile: targetProfile,
+                    model: nil,
+                    provider: nil,
+                    effort: effort
+                )
+                let appliedEffort = updated.effort ?? effort
+                if var existing = optionsByProfile[targetProfile] {
+                    existing.effort = appliedEffort
+                    if let model = updated.model { existing.model = model }
+                    if let provider = updated.provider { existing.provider = provider }
+                    optionsByProfile[targetProfile] = existing
+                }
+                groups.updateMemberRuntime(profile: targetProfile,
+                                          model: updated.model,
+                                          provider: updated.provider,
+                                          effort: appliedEffort,
+                                          dashboardID: dashboardID)
+                if targetProfile == profile { readCachedRecord() }
+            } catch {
+                notify((error as? ChatRuntimeFailure ?? .init(.internal)).localizedDescription,
+                       symbol: "exclamationmark.triangle")
+            }
+        }
+    }
+
+    @MainActor private func notify(_ message: String, symbol: String) {
+        appState.composerNotice = message
+        appState.composerNoticeSystemImage = symbol
+        UIAccessibility.post(notification: .announcement, argument: message)
     }
 }
 

@@ -78,7 +78,9 @@ struct LAAChatProjectDetail: View {
         // The Hermes Projects contract allows one effort per route: the
         // effort shows as a value only (D-33 effortFixed).
         LAAModelEffortPickers(model: project.model.rawValue, provider: project.model.provider, effort: project.model.effort,
-                              name: project.model.name, identifier: "laa.chatProject") {
+                              name: project.model.name, current: true, effortFixed: true, identifier: "laa.chatProject",
+                              menuKey: project.model.rawValue,
+                              modelMenu: {
             ForEach(LAAChatProject.Model.choices, id: \.self) { model in
                 Button {
                     do { try store.selectModel(model, in: id); issue = nil }
@@ -89,7 +91,7 @@ struct LAAChatProjectDetail: View {
                 }
                 .disabled(project.model == model)
             }
-        }
+        }, effortMenu: { EmptyView() })
     }
 
     private func transcript(_ project: LAAChatProject) -> some View {

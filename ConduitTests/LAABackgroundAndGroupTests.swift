@@ -267,5 +267,64 @@ final class LAABackgroundAndGroupTests: XCTestCase {
         XCTAssertEqual(GroupCreateAttempt.roomID(for: first, current: id, attempted: first), id)
         XCTAssertNotEqual(GroupCreateAttempt.roomID(for: edited, current: id, attempted: first), id)
     }
+
+    func testBackgroundFitModeBackwardCompatNormalizationAndNaturalFit() throws {
+        // Legacy JSON missing fitMode, photoScale, photoOffsetY decodes with defaults.
+        let legacyJSON = #"{"kind":"photo","dim":0.35,"blur":4,"bubble":"frosted","brightestComponent":0.8}"#
+        let decoded = try JSONDecoder().decode(LAABackground.self, from: Data(legacyJSON.utf8))
+        XCTAssertEqual(decoded.fitMode, .auto)
+        XCTAssertEqual(decoded.photoScale, 1.0)
+        XCTAssertEqual(decoded.photoOffsetY, 0.0)
+
+        var clamped = LAABackground(kind: .photo, fitMode: .fit, photoScale: 9.0, photoOffsetY: -2.0)
+        clamped.normalize()
+        XCTAssertEqual(clamped.photoScale, 3.0)
+        XCTAssertEqual(clamped.photoOffsetY, -0.5)
+
+        // Landscape photo on portrait phone screen triggers natural fit in `.auto` (ratio ~3.9 > 1.25).
+        let phone = CGSize(width: 390, height: 844)
+        let landscape = CGSize(width: 1600, height: 900)
+        let matchingPortrait = CGSize(width: 900, height: 1950)
+        XCTAssertTrue(LAABackgroundCanvas.shouldUseNaturalFit(imageSize: landscape, viewSize: phone, fitMode: .auto))
+        XCTAssertFalse(LAABackgroundCanvas.shouldUseNaturalFit(imageSize: matchingPortrait, viewSize: phone, fitMode: .auto))
+        XCTAssertTrue(LAABackgroundCanvas.shouldUseNaturalFit(imageSize: matchingPortrait, viewSize: phone, fitMode: .fit))
+        XCTAssertFalse(LAABackgroundCanvas.shouldUseNaturalFit(imageSize: landscape, viewSize: phone, fitMode: .fill))
+    }
+
+    @MainActor func testBackgroundStoreCachesSettingAndImageAndInvalidatesOnSaveAndDelete() throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("LAABgCacheTests-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let store = LAABackgroundStore(directory: dir)
+        let key = LAABackgroundKey(dashboard: UUID(), profile: "laa-monet", conversation: "s-1", surface: .chat)
+
+        let renderer = UIGraphicsImageRenderer(size: CGSize(width: 24, height: 24))
+        let image = renderer.image { ctx in
+            UIColor.systemTeal.setFill()
+            ctx.fill(CGRect(x: 0, y: 0, width: 24, height: 24))
+        }
+        let imageData = try XCTUnwrap(image.pngData())
+        try store.savePhoto(imageData, for: key, dim: 0.35, blur: 0, fitMode: .fit, photoScale: 1.4, photoOffsetY: 0.1)
+        let loadedSetting = store.setting(for: key)
+        XCTAssertEqual(loadedSetting.kind, .photo)
+        XCTAssertEqual(loadedSetting.fitMode, .fit)
+        XCTAssertEqual(loadedSetting.photoScale, 1.4, accuracy: 0.001)
+        let firstImage = store.image(for: key)
+        let cachedImage = store.image(for: key)
+        XCTAssertNotNil(firstImage)
+        XCTAssertTrue(firstImage === cachedImage, "repeated reads return cached UIImage instance")
+
+        // Updating setting keeps/refreshes cache cleanly.
+        try store.save(LAABackground(kind: .tealNight), for: key)
+        XCTAssertEqual(store.setting(for: key).kind, .tealNight)
+        XCTAssertNil(store.image(for: key))
+
+        // Saving a photo again then removing the jpg externally invalidates gracefully.
+        try store.savePhoto(imageData, for: key, dim: 0.35, blur: 0)
+        let photoID = try XCTUnwrap(store.setting(for: key).photoID)
+        XCTAssertNotNil(store.image(for: key))
+        try FileManager.default.removeItem(at: dir.appendingPathComponent("\(photoID).jpg"))
+        XCTAssertEqual(store.setting(for: key).kind, .paper)
+        XCTAssertNil(store.image(for: key))
+    }
 }
 #endif

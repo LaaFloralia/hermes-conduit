@@ -252,7 +252,7 @@ test('new sessions forward explicit Max and Refuseless profile keys unchanged', 
   const calls = [];
   const requested = {
     'mythos-max': { provider: 'claude', model: 'claude-mythos-5-2', effort: 'max' },
-    'deepseek-uncensored-max': { provider: 'dsh-refuseless', model: '["refuseless","deepseek-v4.1-flash-abliterated-fast"]', effort: 'max' },
+    'pi-kimi-abliterated-high': { provider: 'pi-refuseless', model: 'kimi-k3.1-pro-abliterated', effort: 'high' },
   };
   const bridge = await startBridge({ sessions: { adapter: {
     create: async ({ profile }) => {

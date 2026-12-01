@@ -91,6 +91,12 @@ struct OwnerVerbatimText: View {
     @Environment(\.sizeCategory) private var sizeCategory
 
     private static let detector = try? NSDataDetector(types: NSTextCheckingResult.CheckingType.link.rawValue)
+#if LAA_BUILD
+    private static let mentionLinkRegex = try? NSRegularExpression(
+        pattern: #"\[(@[^\]]+)\]\((conduit-mention://[^\s)]+)\)"#,
+        options: []
+    )
+#endif
 
     /// What is drawn: the text with its outer whitespace trimmed, inner
     /// line breaks, blank lines and spaces untouched.
@@ -99,16 +105,74 @@ struct OwnerVerbatimText: View {
     }
 
     static func attributed(_ text: String, font: UIFont, color: UIColor,
+                           usesAccentSurface: Bool = false,
                            links: ((String) -> [Link])? = nil) -> NSAttributedString {
         let shown = displayed(text)
-        let result = NSMutableAttributedString(string: shown, attributes: [.font: font, .foregroundColor: color])
+#if LAA_BUILD
+        var unwrapped = ""
+        var mentionRuns: [(range: NSRange, url: URL)] = []
+        if shown.contains("conduit-mention://"), let regex = mentionLinkRegex {
+            let nsShown = shown as NSString
+            let matches = regex.matches(in: shown, range: NSRange(location: 0, length: nsShown.length))
+            var cursor = 0
+            for match in matches {
+                if match.range.location > cursor {
+                    unwrapped += nsShown.substring(with: NSRange(location: cursor, length: match.range.location - cursor))
+                }
+                let label = nsShown.substring(with: match.range(at: 1))
+                let urlText = nsShown.substring(with: match.range(at: 2))
+                if let url = URL(string: urlText), GroupRoomMentions.kind(ofLink: url) != nil {
+                    let start = (unwrapped as NSString).length
+                    unwrapped += label
+                    let length = (label as NSString).length
+                    mentionRuns.append((NSRange(location: start, length: length), url))
+                } else {
+                    unwrapped += nsShown.substring(with: match.range)
+                }
+                cursor = NSMaxRange(match.range)
+            }
+            if cursor < nsShown.length {
+                unwrapped += nsShown.substring(from: cursor)
+            }
+        } else {
+            unwrapped = shown
+        }
+#else
+        let unwrapped = shown
+#endif
+        let result = NSMutableAttributedString(string: unwrapped, attributes: [.font: font, .foregroundColor: color])
         let whole = NSRange(location: 0, length: result.length)
-        for match in detector?.matches(in: shown, range: whole) ?? [] {
+        for match in detector?.matches(in: unwrapped, range: whole) ?? [] {
             if let url = match.url { result.addAttribute(.link, value: url, range: match.range) }
         }
-        for link in links?(shown) ?? [] where NSMaxRange(link.range) <= result.length {
+        for link in links?(unwrapped) ?? [] where NSMaxRange(link.range) <= result.length {
             result.addAttribute(.link, value: link.url, range: link.range)
         }
+#if LAA_BUILD
+        var mentionIcons: [(range: NSRange, profile: String)] = []
+        let mentionFont = UIFont.systemFont(ofSize: font.pointSize, weight: .semibold)
+        for mention in mentionRuns {
+            let tint = usesAccentSurface ? nil : GroupRoomMentions.tint(ofLink: mention.url)?.readableColor
+            let fg: UIColor = usesAccentSurface ? .white : (tint ?? UIColor.conduitAccent)
+            let bg: UIColor = usesAccentSurface
+                ? UIColor.white.withAlphaComponent(0.22)
+                : (tint?.withAlphaComponent(0.14) ?? UIColor.conduitAccent.withAlphaComponent(0.12))
+            result.addAttribute(.font, value: mentionFont, range: mention.range)
+            result.addAttribute(.foregroundColor, value: fg, range: mention.range)
+            result.addAttribute(.backgroundColor, value: bg, range: mention.range)
+            if let profile = GroupRoomMentions.profile(ofLink: mention.url) {
+                mentionIcons.append((mention.range, profile))
+            }
+        }
+        for item in mentionIcons.sorted(by: { $0.range.location > $1.range.location }) {
+            guard let image = LAAMentionIconCache.image(profile: item.profile, pointSize: font.pointSize) else { continue }
+            let side = max(12, font.pointSize * 0.9)
+            let attachment = NSTextAttachment()
+            attachment.image = image
+            attachment.bounds = CGRect(x: 0, y: font.descender, width: side, height: side)
+            result.insert(NSAttributedString(attachment: attachment), at: NSMaxRange(item.range))
+        }
+#endif
         return result
     }
 
@@ -122,7 +186,7 @@ struct OwnerVerbatimText: View {
         let linkColor = MarkdownRichPalette.link(usesAccentSurface: usesAccentSurface, usesLAARichContentStyle: false)
 #endif
         SelectableTextView(
-            attributedText: Self.attributed(text, font: font, color: color, links: links),
+            attributedText: Self.attributed(text, font: font, color: color, usesAccentSurface: usesAccentSurface, links: links),
             font: font,
             textColor: color,
             lineSpacing: 4,

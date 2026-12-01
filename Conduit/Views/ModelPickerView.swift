@@ -230,6 +230,7 @@ struct ModelPickerView: View {
     @State private var expandedVisibilityProvider: String?
     @State private var showAllModelsFor: Set<String> = []
     @State private var visibility = ModelVisibility()
+    @State private var cachedVisibleProviders: [ProviderInfo] = []
     /// The row being switched to, while Hermes answers.
     @State private var switchingRow: ModelPickerSelection?
     @State private var modelError: String?
@@ -262,7 +263,7 @@ struct ModelPickerView: View {
 
                 ScrollViewReader { scroller in
                     ScrollView {
-                        VStack(alignment: .leading, spacing: 24) {
+                        LazyVStack(alignment: .leading, spacing: 24) {
                             if editingVisibility {
                                 visibilityEditor
                             } else {
@@ -327,7 +328,11 @@ struct ModelPickerView: View {
             // leave it empty for Done to save, and a late one would replace
             // edits already made.
             visibility = appState.modelVisibility
+            refreshVisibleProviders()
         }
+        .onChange(of: visibility) { _, _ in refreshVisibleProviders() }
+        .onChange(of: selectedModel) { _, _ in refreshVisibleProviders() }
+        .onChange(of: selectedProvider) { _, _ in refreshVisibleProviders() }
         .task { await loadModels() }
         .task {
             // On a Mac or with a hardware keyboard, typing a model's name
@@ -581,12 +586,14 @@ struct ModelPickerView: View {
                     .overlay(rowStroke)
                     .padding(.leading, 46)
 
-                ForEach(provider.models, id: \.id) { model in
-                    modelRow(model, provider: provider)
-                    if model.id != provider.models.last?.id {
-                        Divider()
-                            .overlay(rowStroke)
-                            .padding(.leading, 46)
+                LazyVStack(spacing: 0) {
+                    ForEach(provider.models, id: \.id) { model in
+                        modelRow(model, provider: provider)
+                        if model.id != provider.models.last?.id {
+                            Divider()
+                                .overlay(rowStroke)
+                                .padding(.leading, 46)
+                        }
                     }
                 }
             }
@@ -825,16 +832,40 @@ struct ModelPickerView: View {
     }
 
     private var visibleProviders: [ProviderInfo] {
-        providers.map { provider in
-            ProviderInfo(
+        cachedVisibleProviders.isEmpty && !providers.isEmpty ? computeVisibleProviders() : cachedVisibleProviders
+    }
+
+    private func refreshVisibleProviders() {
+        let computed = computeVisibleProviders()
+        if computed != cachedVisibleProviders {
+            cachedVisibleProviders = computed
+        }
+    }
+
+    private func computeVisibleProviders() -> [ProviderInfo] {
+        providers.compactMap { provider in
+            guard !visibility.hiddenProviders.contains(provider.name) else { return nil }
+            let filtered = provider.models.filter { model in
+                if visibility.hiddenModels.contains(modelVisibilityKey(provider: provider.name, model: model.id)) {
+                    return false
+                }
+                #if LAA_BUILD
+                let isSelected = selectedModel == model.id && provider.matches(selectedProvider)
+                if !isSelected && LAAModelFilter.isHiddenByPolicy(model.id) {
+                    return false
+                }
+                #endif
+                return true
+            }
+            return ProviderInfo(
                 name: provider.name,
-                models: provider.models.filter { !visibility.hiddenModels.contains(modelVisibilityKey(provider: provider.name, model: $0.id)) },
+                models: filtered,
                 // Kept so a saved provider spelled by alias still matches.
                 displayName: provider.displayName,
                 aliases: provider.aliases,
                 isCurrent: provider.isCurrent
             )
-        }.filter { !visibility.hiddenProviders.contains($0.name) }
+        }
     }
 
     private var visibilityEditor: some View {
@@ -1004,6 +1035,7 @@ struct ModelPickerView: View {
             catalogLoaded = true
             selectedModel = appState.runtime.model
             selectedProvider = appState.runtime.provider
+            refreshVisibleProviders()
         } catch {
             // Model options are supplementary to the current session state,
             // but the list says it didn't load rather than that there are

@@ -26,6 +26,8 @@ struct LAABackground: Codable, Equatable {
     /// (`standard`) or Liquid Glass (owner, 2026-11-16). Saved with the
     /// background, per conversation.
     enum Bubble: String, Codable, CaseIterable { case standard, glass }
+    /// How a photo background fits the screen (`auto` adapts portrait vs landscape like iOS Wallpaper).
+    enum FitMode: String, Codable, CaseIterable { case auto, fit, fill }
     var kind: Kind = .paper
     var dim: Double = 0
     var blur: Double = 0
@@ -35,17 +37,24 @@ struct LAABackground: Codable, Equatable {
     var photoID: String? = nil
     /// The bubbles the owner chose in the sheet; nil follows the background.
     var bubbleChoice: Bubble? = nil
+    var fitMode: FitMode = .auto
+    var photoScale: Double = 1.0
+    var photoOffsetY: Double = 0.0
 
     /// The bubbles drawn: the owner's choice, otherwise Liquid Glass over a
     /// picture and the standard bubbles elsewhere (owner, 2026-11-16 07:00).
     var bubble: Bubble { bubbleChoice ?? (kind == .photo ? .glass : .standard) }
 
-    private enum CodingKeys: String, CodingKey { case kind, dim, blur, brightestComponent, photoID, bubbleChoice, bubble }
+    private enum CodingKeys: String, CodingKey {
+        case kind, dim, blur, brightestComponent, photoID, bubbleChoice, bubble, fitMode, photoScale, photoOffsetY
+    }
 
     init(kind: Kind = .paper, dim: Double = 0, blur: Double = 0, brightestComponent: Double = 1,
-         photoID: String? = nil, bubbleChoice: Bubble? = nil) {
+         photoID: String? = nil, bubbleChoice: Bubble? = nil,
+         fitMode: FitMode = .auto, photoScale: Double = 1.0, photoOffsetY: Double = 0.0) {
         self.kind = kind; self.dim = dim; self.blur = blur
         self.brightestComponent = brightestComponent; self.photoID = photoID; self.bubbleChoice = bubbleChoice
+        self.fitMode = fitMode; self.photoScale = photoScale; self.photoOffsetY = photoOffsetY
     }
 
     /// Records saved before the choice have no `bubbleChoice` and follow the
@@ -64,6 +73,9 @@ struct LAABackground: Codable, Equatable {
         } else if (try? container.decodeIfPresent(Bubble.self, forKey: .bubble)) == .glass {
             bubbleChoice = .glass
         }
+        fitMode = (try? container.decodeIfPresent(FitMode.self, forKey: .fitMode)) ?? .auto
+        photoScale = (try? container.decodeIfPresent(Double.self, forKey: .photoScale)) ?? 1.0
+        photoOffsetY = (try? container.decodeIfPresent(Double.self, forKey: .photoOffsetY)) ?? 0.0
     }
 
     func encode(to encoder: Encoder) throws {
@@ -74,6 +86,9 @@ struct LAABackground: Codable, Equatable {
         try container.encode(brightestComponent, forKey: .brightestComponent)
         try container.encodeIfPresent(photoID, forKey: .photoID)
         try container.encodeIfPresent(bubbleChoice, forKey: .bubbleChoice)
+        try container.encode(fitMode, forKey: .fitMode)
+        try container.encode(photoScale, forKey: .photoScale)
+        try container.encode(photoOffsetY, forKey: .photoOffsetY)
     }
 
     var safeDim: Double {
@@ -92,6 +107,8 @@ struct LAABackground: Codable, Equatable {
         dim = dim.isFinite ? dim.clamped(to: 0...0.6) : 0
         blur = blur.isFinite ? blur.clamped(to: 0...20) : 0
         brightestComponent = brightestComponent.isFinite ? brightestComponent.clamped(to: 0...1) : 1
+        photoScale = photoScale.isFinite ? photoScale.clamped(to: 0.5...3.0) : 1.0
+        photoOffsetY = photoOffsetY.isFinite ? photoOffsetY.clamped(to: -0.5...0.5) : 0.0
     }
 }
 
@@ -110,6 +127,8 @@ final class LAABackgroundStore: ObservableObject {
     static let shared = LAABackgroundStore()
     @Published private(set) var revision = 0
     private let directory: URL
+    private var settingCache: [LAABackgroundKey: LAABackground] = [:]
+    private var imageCache: [String: UIImage] = [:]
 
     init(directory: URL? = nil) {
         self.directory = directory ?? FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
@@ -119,22 +138,64 @@ final class LAABackgroundStore: ObservableObject {
         }
     }
 
+    private func isValidPhotoID(_ id: String?) -> Bool {
+        guard let id, id.count == 64, id.allSatisfy({ "0123456789abcdef".contains($0) }) else { return false }
+        return true
+    }
+
+    private func photoURL(_ id: String) -> URL {
+        directory.appendingPathComponent(id + ".jpg")
+    }
+
     func setting(for key: LAABackgroundKey) -> LAABackground {
+        if let cached = settingCache[key] {
+            if cached.kind == .photo {
+                if let photoID = cached.photoID, isValidPhotoID(photoID),
+                   FileManager.default.fileExists(atPath: photoURL(photoID).path) {
+                    return cached
+                }
+                if let photoID = cached.photoID { imageCache.removeValue(forKey: photoID) }
+                let fallback = LAABackground(bubbleChoice: cached.bubbleChoice)
+                settingCache[key] = fallback
+                return fallback
+            }
+            return cached
+        }
         guard let data = try? Data(contentsOf: settingURL(key)),
               let record = try? JSONDecoder().decode(Record.self, from: data),
-              record.key == key else { return LAABackground() }
+              record.key == key else {
+            let fallback = LAABackground()
+            settingCache[key] = fallback
+            return fallback
+        }
         var value = record.background
         value.normalize()
-        if value.kind == .photo && image(named: value.photoID) == nil { return LAABackground(bubbleChoice: value.bubbleChoice) }
+        if value.kind == .photo && image(named: value.photoID) == nil {
+            let fallback = LAABackground(bubbleChoice: value.bubbleChoice)
+            settingCache[key] = fallback
+            return fallback
+        }
+        settingCache[key] = value
         return value
     }
 
-    func image(for key: LAABackgroundKey) -> UIImage? { image(named: setting(for: key).photoID) }
+    func image(for key: LAABackgroundKey) -> UIImage? {
+        let value = setting(for: key)
+        guard value.kind == .photo else { return nil }
+        return image(named: value.photoID)
+    }
 
     private func image(named id: String?) -> UIImage? {
-        guard let id, id.count == 64, id.allSatisfy({ "0123456789abcdef".contains($0) }),
-              let data = try? Data(contentsOf: directory.appendingPathComponent(id + ".jpg")) else { return nil }
-        return UIImage(data: data)
+        guard let id, isValidPhotoID(id) else { return nil }
+        let url = photoURL(id)
+        if let cached = imageCache[id] {
+            if FileManager.default.fileExists(atPath: url.path) { return cached }
+            imageCache.removeValue(forKey: id)
+            return nil
+        }
+        guard let data = try? Data(contentsOf: url), let image = UIImage(data: data) else { return nil }
+        imageCache[id] = image
+        return image
     }
 
     func save(_ value: LAABackground, for key: LAABackgroundKey) throws {
@@ -144,18 +205,27 @@ final class LAABackgroundStore: ObservableObject {
         if normalized.kind != .photo { normalized.photoID = nil }
         if normalized.kind == .photo && image(named: normalized.photoID) == nil { throw LAABackgroundError.missingPhoto }
         try JSONEncoder().encode(Record(key: key, background: normalized)).write(to: settingURL(key), options: .atomic)
+        settingCache[key] = normalized
         revision += 1
         try removeUnreferencedPhotos()
     }
 
-    func savePhoto(_ data: Data, for key: LAABackgroundKey, dim: Double, blur: Double) throws {
+    func savePhoto(_ data: Data, for key: LAABackgroundKey, dim: Double, blur: Double,
+                   fitMode: LAABackground.FitMode? = nil, photoScale: Double? = nil, photoOffsetY: Double? = nil) throws {
         let photo = try LAABackgroundPhoto.prepare(data)
         try ensureDirectory()
+        let existing = setting(for: key)
         let photoID = SHA256.hash(data: photo.data).map { String(format: "%02x", $0) }.joined()
-        try photo.data.write(to: directory.appendingPathComponent(photoID + ".jpg"), options: .atomic)
+        try photo.data.write(to: photoURL(photoID), options: .atomic)
+        if let decoded = UIImage(data: photo.data) {
+            imageCache[photoID] = decoded
+        }
         do {
             try save(LAABackground(kind: .photo, dim: dim, blur: blur, brightestComponent: photo.maxComponent, photoID: photoID,
-                                   bubbleChoice: setting(for: key).bubbleChoice), for: key)
+                                   bubbleChoice: existing.bubbleChoice,
+                                   fitMode: fitMode ?? existing.fitMode,
+                                   photoScale: photoScale ?? existing.photoScale,
+                                   photoOffsetY: photoOffsetY ?? existing.photoOffsetY), for: key)
         } catch {
             try? removeUnreferencedPhotos()
             throw error
@@ -163,6 +233,7 @@ final class LAABackgroundStore: ObservableObject {
     }
 
     func removeAll(dashboardID: UUID) throws {
+        settingCache = settingCache.filter { $0.key.dashboard != dashboardID }
         guard FileManager.default.fileExists(atPath: directory.path) else { return }
         defer { revision += 1 }
         for url in try FileManager.default.contentsOfDirectory(at: directory, includingPropertiesForKeys: nil)
@@ -197,8 +268,8 @@ final class LAABackgroundStore: ObservableObject {
         }
         for url in files where url.pathExtension == "jpg" {
             let id = url.deletingPathExtension().lastPathComponent
-            guard id.count == 64, id.allSatisfy({ "0123456789abcdef".contains($0) }),
-                  !references.contains(id) else { continue }
+            guard isValidPhotoID(id), !references.contains(id) else { continue }
+            imageCache.removeValue(forKey: id)
             try FileManager.default.removeItem(at: url)
         }
     }

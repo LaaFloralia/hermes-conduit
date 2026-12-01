@@ -112,11 +112,48 @@ struct LAAGroupDraft: Equatable {
     }
 }
 
+struct LAAGroupMemberRuntime: Equatable, Codable {
+    var provider: String?
+    var model: String?
+    var effort: String?
+}
+
+struct LAAGroupMemberOptionsResult: Equatable {
+    var profile: String
+    var model: String?
+    var provider: String?
+    var effort: String?
+    var providers: [ProviderInfo]
+}
+
 struct LAAGroupsListing: Equatable, Codable {
     var groups: [LAAGroup]
     /// Each profile's 1:1 conversation Hermes keeps apart from its groups
     /// (Monet's `Monet｜個別`).
     var direct: [String: String] = [:]
+    /// Per-staff configured runtime `{provider, model, effort}` returned by `laa.groups.list`.
+    var runtime: [String: LAAGroupMemberRuntime] = [:]
+
+    enum CodingKeys: String, CodingKey {
+        case groups
+        case direct
+        case runtime
+    }
+
+    init(groups: [LAAGroup],
+         direct: [String: String] = [:],
+         runtime: [String: LAAGroupMemberRuntime] = [:]) {
+        self.groups = groups
+        self.direct = direct
+        self.runtime = runtime
+    }
+
+    init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        self.groups = try container.decode([LAAGroup].self, forKey: .groups)
+        self.direct = try container.decodeIfPresent([String: String].self, forKey: .direct) ?? [:]
+        self.runtime = try container.decodeIfPresent([String: LAAGroupMemberRuntime].self, forKey: .runtime) ?? [:]
+    }
 
     func group(id: String) -> LAAGroup? { groups.first { $0.id == id } }
     var allStaff: LAAGroup? { group(id: LAAGroup.allStaffID) }
@@ -131,7 +168,22 @@ enum LAAGroupsDecoder {
         for (profile, session) in object["direct"]?.objectValue ?? [:] {
             if let session = session.stringValue, !session.isEmpty { direct[profile] = session }
         }
-        return LAAGroupsListing(groups: groups, direct: direct)
+        var runtime: [String: LAAGroupMemberRuntime] = [:]
+        for (profile, raw) in object["runtime"]?.objectValue ?? [:] {
+            guard let item = raw.objectValue else { continue }
+            let cleanProvider = item["provider"]?.stringValue?.trimmingCharacters(in: .whitespacesAndNewlines)
+            let cleanModel = item["model"]?.stringValue?.trimmingCharacters(in: .whitespacesAndNewlines)
+            let cleanEffort = item["effort"]?.stringValue?.trimmingCharacters(in: .whitespacesAndNewlines)
+            let entry = LAAGroupMemberRuntime(
+                provider: cleanProvider?.isEmpty == false ? cleanProvider : nil,
+                model: cleanModel?.isEmpty == false ? cleanModel : nil,
+                effort: cleanEffort?.isEmpty == false ? cleanEffort : nil
+            )
+            if entry.provider != nil || entry.model != nil || entry.effort != nil {
+                runtime[profile] = entry
+            }
+        }
+        return LAAGroupsListing(groups: groups, direct: direct, runtime: runtime)
     }
 
     static func group(_ value: AnyCodable) -> LAAGroup? {
@@ -210,9 +262,62 @@ final class LAAGroupsStore: ObservableObject {
         bySession = Dictionary(listing.groups.map { ($0.sessionID, $0.id) }, uniquingKeysWith: { first, _ in first })
         phase = .ready
         picks = picks.filter { listing.group(id: $0.key)?.members.contains($0.value) == true }
+        seedRuntimeCache(from: listing, dashboardID: dashboardID)
         var cache = (defaults.dictionary(forKey: Self.cacheKey) as? [String: Data]) ?? [:]
         cache[dashboardID.uuidString] = try? JSONEncoder().encode(listing)
         defaults.set(cache, forKey: Self.cacheKey)
+    }
+
+    /// Updates a member's cached runtime after `laa.groups.set_runtime` or `member_options`.
+    func updateMemberRuntime(profile: String,
+                             model: String?,
+                             provider: String?,
+                             effort: String?,
+                             dashboardID: UUID? = nil) {
+        let targetDashboard = dashboardID ?? self.dashboardID
+        let cleanModel = model?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let cleanProvider = provider?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let cleanEffort = effort?.trimmingCharacters(in: .whitespacesAndNewlines)
+        if let targetDashboard {
+            LAAChatRuntimeCache.seed(
+                model: cleanModel,
+                provider: cleanProvider,
+                effort: cleanEffort,
+                dashboardID: targetDashboard,
+                profile: profile,
+                defaults: defaults
+            )
+        }
+        guard var currentListing = listing else { return }
+        var entry = currentListing.runtime[profile] ?? LAAGroupMemberRuntime()
+        if let cleanModel, !cleanModel.isEmpty {
+            entry.model = cleanModel
+            if let cleanProvider, !cleanProvider.isEmpty { entry.provider = cleanProvider }
+        }
+        if let cleanEffort, !cleanEffort.isEmpty {
+            entry.effort = cleanEffort
+        }
+        guard currentListing.runtime[profile] != entry else { return }
+        currentListing.runtime[profile] = entry
+        listing = currentListing
+        if let targetDashboard {
+            var cache = (defaults.dictionary(forKey: Self.cacheKey) as? [String: Data]) ?? [:]
+            cache[targetDashboard.uuidString] = try? JSONEncoder().encode(currentListing)
+            defaults.set(cache, forKey: Self.cacheKey)
+        }
+    }
+
+    private func seedRuntimeCache(from listing: LAAGroupsListing, dashboardID: UUID) {
+        for (profile, entry) in listing.runtime {
+            LAAChatRuntimeCache.seed(
+                model: entry.model,
+                provider: entry.provider,
+                effort: entry.effort,
+                dashboardID: dashboardID,
+                profile: profile,
+                defaults: defaults
+            )
+        }
     }
 
     /// The last listing this device read from `dashboardID`, until a read lands.
@@ -223,6 +328,7 @@ final class LAAGroupsStore: ObservableObject {
         let kept = cache[dashboardID.uuidString].flatMap { try? JSONDecoder().decode(LAAGroupsListing.self, from: $0) }
         listing = kept
         bySession = Dictionary((kept?.groups ?? []).map { ($0.sessionID, $0.id) }, uniquingKeysWith: { first, _ in first })
+        if let kept { seedRuntimeCache(from: kept, dashboardID: dashboardID) }
         phase = .idle
     }
 

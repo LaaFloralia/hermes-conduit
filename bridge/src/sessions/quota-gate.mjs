@@ -26,7 +26,7 @@ export function checkQuotaGate({
   role = 'parent',
   isChild = false,
   bin = null,
-  timeoutMs = 4000,
+  timeoutMs = 10000,
   env = process.env,
   spawnSyncImpl = spawnSync,
 } = {}) {

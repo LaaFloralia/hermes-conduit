@@ -43,7 +43,7 @@ test('scheduled runs leave the Work list and its S numbers, and stay readable', 
     agent('cron-kid', '子｜調査', { 'paseo.parent-agent-id': 'cron' }),
     agent('cron-done', '技術調査 2026-11-07', { 'laa-cron': 'tech-audit-2026-11-07' }, { status: 'closed', archivedAt: '2026-11-07T00:00:00Z' })];
   const bridge = await startBridge({
-    sessions: { daemon: daemonFor(rows), notify: async () => {} },
+    sessions: { daemon: daemonFor(rows), notify: async () => {}, syncFreshMs: 0 },
     refs: (stateDir) => createRefService({ file: join(stateDir, 'refs.json') }),
   });
   t.after(() => bridge.close());
@@ -63,7 +63,7 @@ test('scheduled runs leave the Work list and its S numbers, and stay readable', 
 test('a session that held an S number before the change gives it back', async (t) => {
   const rows = [agent('cron', 'チャート外分析 Daily 20261109-0900')];
   const bridge = await startBridge({
-    sessions: { daemon: daemonFor(rows), notify: async () => {} },
+    sessions: { daemon: daemonFor(rows), notify: async () => {}, syncFreshMs: 0 },
     refs: (stateDir) => createRefService({ file: join(stateDir, 'refs.json') }),
   });
   t.after(() => bridge.close());
@@ -89,7 +89,7 @@ test('a scheduled run sends no notice', async (t) => {
   const notices = [], transitions = [];
   const service = createSessionService({ sessionStore: createSessionStore({ file: join(dir, 'sessions.json'), now }), daemon,
     adapter: {}, findWorkspace: async () => null, notify: async (notice) => { notices.push(notice); },
-    onTransition: (tr) => { if (!tr.current.routine) transitions.push(tr.current.name); }, now });
+    onTransition: (tr) => { if (!tr.current.routine) transitions.push(tr.current.name); }, now, syncFreshMs: 0 });
   await service.syncDaemon();
   status = 'idle';
   clock += 1000;

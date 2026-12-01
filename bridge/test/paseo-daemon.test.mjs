@@ -417,7 +417,7 @@ test('a parent left on its sent title shows the title Paseo gave its workspace',
     fetchAgents: async () => ({ entries: agents.map((agent) => ({ agent })), pageInfo: { nextCursor: null } }),
     fetchWorkspaces: async () => ({ entries: ['wks_a', 'wks_b', 'wks_c', 'wks_d', 'wks_e'].map((id) => ({ id, title: 'Paseoの題名' })) }) };
   const store = createSessionStore({ file: join(dir, 'sessions.json') });
-  const service = createSessionService({ sessionStore: store, daemon: daemonAdapter({ connect: async () => client, now: () => 1000 }), adapter: {}, findWorkspace: async () => null, notify: async () => {} });
+  const service = createSessionService({ sessionStore: store, daemon: daemonAdapter({ connect: async () => client, now: () => 1000 }), adapter: {}, findWorkspace: async () => null, notify: async () => {}, syncFreshMs: 0 });
   await service.syncDaemon();
   store.update(daemonSessionID('plain'), (r) => { r.sentTitle = '依頼の一行目'; });
   store.update(daemonSessionID('named'), (r) => { r.sentTitle = '依頼'; });
@@ -546,7 +546,7 @@ test('a session Paseo brought back leaves the LAA archive too', async (t) => {
   const dir = mkdtempSync(join(tmpdir(), 'paseo-bridge-')); t.after(() => rmSync(dir, { recursive: true, force: true }));
   const f = archiveFixture();
   const store = createSessionStore({ file: join(dir, 'sessions.json') });
-  const service = createSessionService({ sessionStore: store, daemon: f.daemon, adapter: {}, findWorkspace: async () => null, notify: async () => {} });
+  const service = createSessionService({ sessionStore: store, daemon: f.daemon, adapter: {}, findWorkspace: async () => null, notify: async () => {}, syncFreshMs: 0 });
   await service.listSessions();
   await service.updateSession({ id: daemonSessionID('other'), body: { archived: true } });
   await service.syncDaemon();
@@ -583,7 +583,7 @@ test('a failed workspace lookup keeps the last confirmed title in list and detai
   const f = fixture({ workspaceTitle: '短い題名', workspaceId: 'ws-parent' });
   f.rows[0].title = 'LAAアプリの各社員やっぱり人ではなく、とても長い依頼文';
   const store = createSessionStore({ file: join(dir, 'sessions.json') });
-  const service = createSessionService({ sessionStore: store, daemon: f.daemon, adapter: {}, findWorkspace: async () => null, notify: async () => {}, observationTtlMs: 0 });
+  const service = createSessionService({ sessionStore: store, daemon: f.daemon, adapter: {}, findWorkspace: async () => null, notify: async () => {}, observationTtlMs: 0, syncFreshMs: 0 });
   await service.listSessions();
   const id = daemonSessionID('parent');
   assert.equal(store.get(id).name, '短い題名');

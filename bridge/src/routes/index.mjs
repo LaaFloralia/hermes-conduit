@@ -116,7 +116,7 @@ export function businessRoutes({ store, now = () => Date.now(), options = {}, la
     refs: (kind, key) => refs.refFor(kind, key), observeRefs: () => refs.observeSource('decision'), log: options.log,
     refreshBadge: badgePublisher?.refresh,
     ...decisionsOptions, store: decisionStore, sessionStore,
-    sessions: { syncDaemon: () => sessionService.syncDaemon(), decision: (id) => sessionService.decision(id) }, daemon, now,
+    sessions: { syncDaemon: () => sessionService.syncDaemon(), invalidateSync: () => sessionService.invalidateSync(), decision: (id) => sessionService.decision(id) }, daemon, now,
   });
   sessionService = sessionOptions.service ?? createSessionService({
     ...sessionOptions,

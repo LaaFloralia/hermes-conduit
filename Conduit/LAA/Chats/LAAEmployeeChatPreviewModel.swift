@@ -51,9 +51,18 @@ final class LAAEmployeeChatPreview: ObservableObject {
         }
     }
 
+    struct WarmKey: Hashable {
+        let dashboardID: UUID
+        let profile: String
+        let sessionID: String?
+    }
+
     /// Copies read ahead for the staff, so a tap shows one at once (D-25).
-    /// Each is replaced by the disk read every open still runs.
+    /// Keyed per `(dashboardID, profile, sessionID)` in `warmedBySession` so
+    /// Monet's Direct, All Staff, and 定期実行 never clobber each other, with
+    /// `warmed` as the per-workspace fallback.
     private(set) static var warmed: [WidgetWorkspaceID: OfflineChatPresentation] = [:]
+    private(set) static var warmedBySession: [WarmKey: OfflineChatPresentation] = [:]
     private static var warming: Task<Void, Never>?
 
     /// Reads every seated employee's copy for `dashboardID` off the main
@@ -66,18 +75,37 @@ final class LAAEmployeeChatPreview: ObservableObject {
         warming = Task {
             let loaded = await Task.detached(priority: .utility) {
                 var copies: [WidgetWorkspaceID: OfflineChatPresentation] = [:]
+                var bySession: [WarmKey: OfflineChatPresentation] = [:]
+                let store = OfflineChatCacheStore(directory: directory)
                 for profile in profiles {
                     if Task.isCancelled { break }
                     let workspace = WidgetWorkspaceID(dashboardID: dashboardID, profile: profile)
+                    let preferredID = preferred[profile] ?? nil
                     if let copy = LAAEmployeeChatPreview.load(workspace: workspace, directory: directory,
-                                       preferredSessionID: preferred[profile] ?? nil) {
+                                       preferredSessionID: preferredID) {
                         copies[workspace] = copy
+                        if let sid = copy.displayedSessionID {
+                            bySession[WarmKey(dashboardID: dashboardID, profile: profile, sessionID: sid)] = copy
+                        }
+                    }
+                    if let snapshot = store.load(dashboardID: dashboardID, profile: profile) {
+                        for entry in snapshot.transcripts {
+                            if Task.isCancelled { break }
+                            let key = WarmKey(dashboardID: dashboardID, profile: profile, sessionID: entry.sessionID)
+                            if bySession[key] != nil { continue }
+                            if let copy = LAAEmployeeChatPreview.load(workspace: workspace, directory: directory,
+                                                                      preferredSessionID: entry.sessionID),
+                               copy.displayedSessionID == entry.sessionID {
+                                bySession[key] = copy
+                            }
+                        }
                     }
                 }
-                return copies
+                return (copies, bySession)
             }.value
             guard !Task.isCancelled else { return }
-            warmed = warmed.filter { $0.key.dashboardID != dashboardID }.merging(loaded) { $1 }
+            warmed = warmed.filter { $0.key.dashboardID != dashboardID }.merging(loaded.0) { $1 }
+            warmedBySession = warmedBySession.filter { $0.key.dashboardID != dashboardID }.merging(loaded.1) { $1 }
         }
     }
 
@@ -85,6 +113,7 @@ final class LAAEmployeeChatPreview: ObservableObject {
         warming?.cancel()
         warming = nil
         warmed = [:]
+        warmedBySession = [:]
     }
 
     func noteComposerEditable() {
@@ -128,7 +157,7 @@ final class LAAEmployeeChatPreview: ObservableObject {
     static let unavailable = "Macの会話サービスから応答がありません。接続を確認して再試行してください。"
 
     func begin(workspace: WidgetWorkspaceID, directory: URL, preferredSessionID: String?) {
-        if self.workspace != workspace { clear() }
+        if self.workspace != workspace || self.preferredSessionID != preferredSessionID { clear() }
         self.workspace = workspace
         self.preferredSessionID = preferredSessionID
         recoversAfterTransportLoss = false
@@ -145,7 +174,10 @@ final class LAAEmployeeChatPreview: ObservableObject {
         guard presentation == nil, read == nil else { return }
         // A copy read ahead shows in this same frame; the read below still
         // replaces it with the newest one on disk.
-        if let warm = Self.warmed[workspace],
+        let sessionWarm = preferredSessionID.flatMap {
+            Self.warmedBySession[WarmKey(dashboardID: workspace.dashboardID, profile: workspace.profile, sessionID: $0)]
+        }
+        if let warm = sessionWarm ?? Self.warmed[workspace],
            Self.acceptsWarmCopy(warm, preferredSessionID: preferredSessionID) {
             presentation = warm
             metrics?.mark(.cachedTranscript)
@@ -163,7 +195,12 @@ final class LAAEmployeeChatPreview: ObservableObject {
             if let presentation {
                 let first = self.presentation == nil
                 if self.presentation != presentation { self.presentation = presentation }
-                Self.warmed[workspace] = presentation
+                if let sid = presentation.displayedSessionID ?? preferredSessionID {
+                    Self.warmedBySession[WarmKey(dashboardID: workspace.dashboardID, profile: workspace.profile, sessionID: sid)] = presentation
+                }
+                if preferredSessionID == nil || Self.warmed[workspace] == nil {
+                    Self.warmed[workspace] = presentation
+                }
                 if first {
                     self.metrics?.mark(.cachedTranscript)
                     if let interval = self.interval {

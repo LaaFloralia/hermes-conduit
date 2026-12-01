@@ -54,6 +54,7 @@ export function createUltraGoogleConnection({
     helper,
     readCredential: readCredential ?? (() => readCredentialViaHelper(helper)),
     now,
+    cacheKey: 'ultra',
   });
 }
 
@@ -158,8 +159,8 @@ function createAccountDrive({ connection, now = Date.now, studioRuleName, accoun
       } catch (error) {
         if (error?.code === 'drive_not_configured') {
           value = { id: accountMeta.id, name: accountMeta.name, role: accountMeta.role, configured: false, status: 'not_configured', reason: 'drive_not_configured' };
-        } else if (error?.code === 'drive_auth_required') {
-          value = { id: accountMeta.id, name: accountMeta.name, role: accountMeta.role, configured: true, status: 'auth_required', reason: 'drive_auth_required' };
+        } else if (error?.code === 'drive_auth_required' || error?.code === 'drive_invalid_grant') {
+          value = { id: accountMeta.id, name: accountMeta.name, role: accountMeta.role, configured: true, status: 'auth_required', reason: error.code };
         } else {
           value = { id: accountMeta.id, name: accountMeta.name, role: accountMeta.role, configured: true, status: 'unavailable', reason: error?.code ?? 'drive_unavailable' };
         }
@@ -407,7 +408,7 @@ export function createGoogleDrive({
       return await driveAdapter.quota({ signal });
     } catch (error) {
       const code = error?.code ?? 'drive_unavailable';
-      if (['drive_not_configured', 'drive_auth_required', 'drive_access_denied', 'drive_unavailable', 'drive_invalid_response', 'drive_account_mismatch'].includes(code)) {
+      if (['drive_not_configured', 'drive_auth_required', 'drive_invalid_grant', 'drive_access_denied', 'drive_unavailable', 'drive_invalid_response', 'drive_account_mismatch'].includes(code)) {
         return {
           account: meta.id, name: meta.name, role: meta.role, available: false,
           reason: code, email: null, limitBytes: null, usageBytes: null,

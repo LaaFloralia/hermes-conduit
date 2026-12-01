@@ -155,23 +155,30 @@ struct LAAWorkSessionControls: View {
             modelValueSuffix: mismatch.map { "、依頼 " + $0.requested },
             modelHint: modelLock ?? "Change Model", effortHint: effortLock ?? "Change Effort",
             menuKey: [String(describing: harnessGroups), chosen?.id ?? "", currentGroup?.id ?? "", currentEffort ?? "",
-                      String(describing: choices), "\(canChangeEffort)\(mismatch?.seen ?? "")",
+                      String(describing: choices), "\(canChangeEffort)", mismatch?.requested ?? "", mismatch?.running ?? "",
                       String(describing: choices.map(offered)), String(describing: harnessGroups.flatMap(\.models).map { targetProfile($0)?.id ?? "" })]
-                .joined(separator: "\u{1E}")
-        ) {
-            if let mismatch {
-                // Why the capsule says another model than the one asked for.
-                Section {
-                    Button {} label: {
-                        Text(verbatim: "依頼 \(mismatch.requested) → 実行 \(mismatch.running)")
-                        if let seen = mismatch.seen { Text(verbatim: seen) }
-                    }.disabled(true)
+                .joined(separator: "\u{1E}"),
+            sheetBuilder: .init {
+                var notices: [LAAModelPickerSnapshot.Notice] = []
+                if let mismatch {
+                    let detail = mismatch.seen.map { "（\($0)）" } ?? ""
+                    notices.append(.init(id: "mismatch",
+                                         text: "依頼 \(mismatch.requested) → 実行 \(mismatch.running)\(detail)",
+                                         isAttention: true))
                 }
+                return LAAWorkModelSelection.pickerSnapshot(
+                    groups: harnessGroups,
+                    current: currentGroup,
+                    chosen: chosen,
+                    identifier: "work.session.harness",
+                    notices: notices,
+                    lock: modelLock,
+                    handsOver: true,
+                    disabled: { !$0.available || $0.id == chosen?.id || targetProfile($0) == nil },
+                    pick: { _, model in changeModel(model) }
+                )
             }
-            LAAWorkHarnessMenu(groups: harnessGroups, current: currentGroup, chosen: chosen,
-                               identifier: "work.session.harness", lock: modelLock, handsOver: true,
-                               disabled: { !$0.available || $0.id == chosen?.id || targetProfile($0) == nil }) { _, model in changeModel(model) }
-        } effortMenu: {
+        ) {
             if let effortLock { LAAMenuReason(text: effortLock) }
             Section {
                 ForEach(choices, id: \.self) { choice in

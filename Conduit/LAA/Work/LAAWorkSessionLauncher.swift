@@ -209,16 +209,24 @@ struct LAAWorkSessionLauncher: View {
                 model: selected?.model, provider: selected?.provider, effort: selected?.effort,
                 name: chosen?.label ?? "Model",
                 effortFixed: (chosen?.profiles.count ?? 0) == 1,
-                identifier: "work.launch"
-            ) {
-                if options == nil { LAAMenuReason(text: "モデルの一覧を準備中です。") }
-                LAAWorkHarnessMenu(groups: harnesses, current: running, chosen: chosen,
-                                   identifier: "work.launch.harness") { group, model in chooseModel(model, in: group) }
-                Section {
-                    Toggle(isOn: $bypass) { Text(verbatim: "確認なしで実行") }
-                        .accessibilityIdentifier("work.launch.bypass")
+                identifier: "work.launch",
+                menuKey: [profile, "\(fast)\(bypass)", String(describing: harnesses), running?.id ?? "", chosen?.id ?? ""]
+                    .joined(separator: "\u{1E}"),
+                sheetBuilder: .init {
+                    let notices = options == nil
+                        ? [LAAModelPickerSnapshot.Notice(id: "loading", text: "モデルの一覧を準備中です。", isAttention: false)]
+                        : []
+                    return LAAWorkModelSelection.pickerSnapshot(
+                        groups: harnesses,
+                        current: running,
+                        chosen: chosen,
+                        identifier: "work.launch.harness",
+                        notices: notices,
+                        toggle: .init(title: "確認なしで実行", isOn: $bypass, accessibilityIdentifier: "work.launch.bypass"),
+                        pick: { group, model in chooseModel(model, in: group) }
+                    )
                 }
-            } effortMenu: {
+            ) {
                 if let chosen {
                     Section {
                         ForEach(chosen.profiles) { item in

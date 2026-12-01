@@ -123,7 +123,7 @@ export function createCapacitySource({ host, now = Date.now, cacheMs = CACHE_MS,
       if (index === 3 && [3, 4].some(i => project(definitions[i], { ...value[i === 3 ? 'memory' : 'ssd'], observedAt }, now()).availability !== 'available')) throw new Error('invalid sample');
       if (!closed) cached[index] = { ...value, observedAt };
     }).catch(error => {
-      if (!closed) cached[index] = { reason: /auth_required|access_denied/.test(error?.code ?? '') ? 'auth_required' : 'fetch_failed' };
+      if (!closed) cached[index] = { reason: /auth_required|invalid_grant|access_denied/.test(error?.code ?? '') ? 'auth_required' : 'fetch_failed' };
     }).finally(() => { inflight[index] = null; });
     return inflight[index];
   }

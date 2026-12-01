@@ -26,6 +26,7 @@ enum LAAWorkModelSelection {
         var order: [String] = []
         var byKey: [String: [LAAWorkSessionOptions.Profile]] = [:]
         for item in options.profiles {
+            if LAAModelFilter.isHiddenByPolicy(item.model) { continue }
             let key = item.provider + "\u{1F}" + item.model
             if byKey[key] == nil { order.append(key) }
             byKey[key, default: []].append(item)
@@ -291,6 +292,73 @@ struct LAAWorkHarnessMenu: View {
                 }
             }
         }
+    }
+}
+
+extension LAAWorkModelSelection {
+    /// Builds a frozen categorized snapshot for `LAAModelPickerSheet`.
+    static func pickerSnapshot(
+        title: String = "Model",
+        groups: [HarnessGroup],
+        current: HarnessGroup?,
+        chosen: Model?,
+        identifier: String,
+        notices: [LAAModelPickerSnapshot.Notice] = [],
+        topActions: [LAAModelPickerSnapshot.Action] = [],
+        toggle: LAAModelPickerSnapshot.ToggleOption? = nil,
+        lock: String? = nil,
+        handsOver: Bool = false,
+        disabled: (Model) -> Bool = { !$0.available },
+        pick: @escaping @MainActor (HarnessGroup, Model) -> Void
+    ) -> LAAModelPickerSnapshot {
+        var allNotices = notices
+        if let lock {
+            allNotices.append(.init(id: "lock", text: lock, isAttention: false))
+        }
+        var categorized: [(kind: LAAModelPickerCategory.Kind, item: LAAModelPickerCategory.Item)] = []
+        let ordered = LAAWorkHarnessMenu.ordered(groups, current: current)
+        for group in ordered {
+            let sections = providers(group.models)
+            let other = handsOver && current != nil && group.id != current?.id
+            for section in sections {
+                for model in section.models {
+                    if LAAModelFilter.isHiddenByPolicy(model.model) && model.id != chosen?.id { continue }
+                    let isMetered = metered(model)
+                    let reason = model.available ? nil : (model.profiles.compactMap(\.unavailableReason).first ?? "Unavailable")
+                    let routeNote = model.billing ?? (sections.count > 1 || isMetered ? section.name + (isMetered ? " · Metered" : "") : group.harness.name)
+                    let switchesProvider = handsOver && chosen != nil && (other || model.provider != chosen?.provider)
+                    let notes = [routeNote, switchesProvider ? "Hands over" : nil, reason].compactMap { $0 }
+                    let isCurrent = group.id == current?.id && model.id == chosen?.id
+                    let kind = LAAModelPickerCategorizer.category(
+                        harness: group.harness,
+                        model: model.model,
+                        provider: model.provider,
+                        metered: isMetered,
+                        billing: model.billing
+                    )
+                    let item = LAAModelPickerCategory.Item(
+                        id: "\(group.id)|\(model.id)",
+                        title: model.label,
+                        subtitle: notes.isEmpty ? nil : notes.joined(separator: " · "),
+                        harness: group.harness,
+                        model: model.model,
+                        provider: model.provider,
+                        isCurrent: isCurrent,
+                        isDisabled: lock != nil || isCurrent || disabled(model),
+                        accessibilityIdentifier: "\(identifier).\(group.id).\(model.provider).\(model.model)",
+                        onSelect: { pick(group, model) }
+                    )
+                    categorized.append((kind: kind, item: item))
+                }
+            }
+        }
+        return LAAModelPickerSnapshot(
+            title: title,
+            notices: allNotices,
+            topActions: topActions,
+            categories: LAAModelPickerCategorizer.group(categorized),
+            toggle: toggle
+        )
     }
 }
 #endif

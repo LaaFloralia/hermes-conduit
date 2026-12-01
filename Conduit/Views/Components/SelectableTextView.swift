@@ -5,7 +5,7 @@ import UIKit
 /// Small copies of the bundled 3D staff avatars for inline mention tags.
 /// The 512 px originals are decoded once per profile and size; the mention
 /// itself remains text, so selection and VoiceOver keep the spoken name.
-private enum LAAMentionIconCache {
+enum LAAMentionIconCache {
     private static let lock = NSLock()
     private static var images: [String: UIImage] = [:]
 
