@@ -50,7 +50,7 @@ export function createFlowPipeline({ flows, inbox, requirements, projects, sessi
       if (CLOSED_STATES.includes(draft.state)) return;
       const same = draft.failure?.step === step && draft.failure.code === code;
       draft.failure = { step, code, count: same ? draft.failure.count + 1 : 1, at: stamp() };
-      draft.retryAt = new Date(now() + config().retryMs).toISOString();
+      draft.retryAt = error?.retryAt ?? new Date(now() + config().retryMs).toISOString();
       if (final || draft.failure.count >= 2 || NO_RETRY.includes(code)) stopped = true;
     });
     report('flow_step_failed', { flowId, step, code });
@@ -337,9 +337,11 @@ export function createFlowPipeline({ flows, inbox, requirements, projects, sessi
             decisions: current.decisions.filter((item) => item.purpose === 'design') });
           flows.setPackage(flow.id, ready.id, (draft) => { draft.task = task; });
         }
-        const { sessionId } = await runners.startSession({ requestId: `${flow.id}:${ready.id}`, projectId: current.projectId, requirementId: ready.requirementId,
+        const { sessionId, session } = await runners.startSession({ requestId: `${flow.id}:${ready.id}`, projectId: current.projectId, requirementId: ready.requirementId,
           profile: ready.profile, name: sessionName('実装', chars(ready.title, 28)), task });
-        flows.setPackage(flow.id, ready.id, (draft, whole) => { Object.assign(draft, { sessionId, state: 'running', startedAt: stamp() }); Object.assign(whole, ok); });
+        flows.setPackage(flow.id, ready.id, (draft, whole) => { Object.assign(draft, { sessionId, state: 'running', startedAt: stamp(),
+          ...(session?.profile && session.profile !== ready.profile ? { effectiveProfile: session.profile } : {}),
+          ...(session?.quotaSubstitution ? { quotaSubstitution: session.quotaSubstitution } : {}) }); Object.assign(whole, ok); });
       } catch (error) {
         fail(flow.id, `dispatch:${ready.id}`, error);
         return;

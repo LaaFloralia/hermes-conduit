@@ -56,7 +56,7 @@ export function createRunners({ config, sessions, attach = null, oneshot = runHe
         prompt: task.prompt, purpose: task.purpose, completion: task.completion, scope: task.scope, returnTo: task.returnTo,
       } });
       if (requirementId && attach) attach({ projectId, sessionId: session.id, requirementId });
-      return { sessionId: session.id, created };
+      return { sessionId: session.id, session, created };
     },
     async lastReply(sessionId) {
       const page = await sessions.conversation(sessionId, { limit: 8 });

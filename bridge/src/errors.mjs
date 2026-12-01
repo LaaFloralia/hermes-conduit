@@ -11,7 +11,7 @@
 // `message`.
 
 export class BridgeError extends Error {
-  constructor(status, code, message, { retryable = false, details = undefined, writeStarted = undefined } = {}) {
+  constructor(status, code, message, { retryable = false, details = undefined, writeStarted = undefined, retryAt = undefined } = {}) {
     super(message);
     this.name = 'BridgeError';
     this.status = status;
@@ -19,6 +19,7 @@ export class BridgeError extends Error {
     this.retryable = retryable;
     this.details = details;
     if (writeStarted !== undefined) this.writeStarted = writeStarted;
+    if (retryAt !== undefined) this.retryAt = retryAt;
   }
 }
 

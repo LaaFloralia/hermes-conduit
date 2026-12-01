@@ -2,17 +2,49 @@
   "schema": "laa.requirement-flow.v1",
   "comment": "Requirement flow routing. The Bridge ships this file as its defaults; hq/harness/requirement-flow.json (or LAA_BRIDGE_FLOW_CONFIG) overrides key by key. Changing the adviser or an implementation model is an edit here, not a code change. An entry with enabled:false is never used and must carry the reason.",
   "advisorProfiles": [
-    { "profile": "mythos-high", "enabled": true, "note": "Design adviser (Claude Code, Mythos High)." },
-    { "profile": "neon-high", "enabled": true, "note": "Fallback design adviser (Google AI Ultra via Antigravity, Neon High)." },
-    { "profile": "opus-high", "enabled": true, "note": "Claude-side fallback design adviser (Opus High)." }
+    {
+      "profile": "mythos-high",
+      "enabled": true,
+      "note": "Design adviser (Claude Code, Mythos High)."
+    },
+    {
+      "profile": "neon-high",
+      "enabled": true,
+      "note": "Fallback design adviser (Google AI Ultra via Antigravity, Neon High)."
+    },
+    {
+      "profile": "opus-high",
+      "enabled": true,
+      "note": "Claude-side fallback design adviser (Opus High)."
+    }
   ],
-  "advisorWhen": { "minSize": "M", "risk": ["money", "auth", "delete", "external_send", "architecture", "trade"] },
-  "implementation": {
-    "defaultProfile": "neon-orchestrator",
-    "allowedProfiles": ["neon-orchestrator", "neon-xhigh", "neon-high", "neon-medium", "hydrogen-high", "hydrogen-medium"],
-    "comment": "S11 / R1-R4 / J57 (dec_329268062cd96875): default parent neon-orchestrator (hard neon-xhigh, large neon-high, medium neon-medium/hydrogen-high, light hydrogen-medium). Post-12-08 PT (2026-12-09 17:00 JST) per J57 Option 1: retire mandatory SWE-2.1 child rule (0 auto SWE-2.1; children route to Hydrogen under Neon + Sonnet/Opus for hard/look/Claude at $0/day; Devin Pro manual-only through 12-27 then Free 12-28). Opus is look-judge child only (X-MONET queue after 12-02 18:00 JST). DeepSeek, API-key Neon/Hydrogen/Claude (pi-gemini-api/pi-claude-api), GPT/Codex/Pi and Devin parent profiles are refused."
+  "advisorWhen": {
+    "minSize": "M",
+    "risk": [
+      "money",
+      "auth",
+      "delete",
+      "external_send",
+      "architecture",
+      "trade"
+    ]
   },
-  "session": { "mode": "bypass" },
+  "implementation": {
+    "defaultProfile": "hydrogen-high",
+    "allowedProfiles": [
+      "neon-xhigh",
+      "neon-high",
+      "neon-medium",
+      "hydrogen-high",
+      "hydrogen-medium",
+      "agy-opus-high",
+      "agy-opus-medium"
+    ],
+    "comment": "2026-12-01 owner quota rule: default parent hydrogen-high. Antigravity 3p Opus profiles are allowed only when laa-quota-gate confirms live 3p headroom immediately before launch; exhausted or unreadable 3p substitutes to SWE-2.1 within cap or Hydrogen. neon-orchestrator/custom agents, DeepSeek, GPT/Codex/Pi and ungated API-key Claude/Gemini routes are refused."
+  },
+  "session": {
+    "mode": "bypass"
+  },
   "staff": {
     "max": 4,
     "min": 2,
@@ -29,9 +61,15 @@
   "inbox": {
     "leaseMs": 600000,
     "maxAttempts": 3,
-    "verifyOrigins": ["hermes-conduit"],
+    "verifyOrigins": [
+      "hermes-conduit"
+    ],
     "offerOpenDecisions": true,
     "comment": "Every root session's return lands in the inbox. A verification turn is spent on sessions linked to a requirement or flow, on errors of such sessions, and on origins listed in verifyOrigins; the rest is recorded for the digest."
   },
-  "verifier": { "profile": "laa-monet", "route": "neon-high", "fallbackRoute": "opus-medium" }
+  "verifier": {
+    "profile": "laa-monet",
+    "route": "neon-high",
+    "fallbackRoute": "opus-medium"
+  }
 }
