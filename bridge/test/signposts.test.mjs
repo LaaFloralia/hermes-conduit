@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { readFileSync, statSync } from 'node:fs';
+import { existsSync, readFileSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 import { startBridge } from './helpers.mjs';
 
@@ -50,6 +50,54 @@ test('signposts: accepts batch, writes 0600 JSONL with UTC/JST and optional corr
   assert.equal(rows[0].bridge_recv_utc, '2026-11-29T12:34:56.789Z');
   assert.equal(rows[0].bridge_recv_jst, '2026-11-29T21:34:56.789+09:00');
   assert.match(rows[0].device_id, /^dev_[0-9a-f]+$/);
+});
+
+test('signposts: voice-only devices may submit campanula items only', async (t) => {
+  const api = await startBridge();
+  t.after(() => api.close());
+  const campanula = {
+    ts: '2026-12-01T06:00:00.000Z',
+    app: 'campanula',
+    surface: 'campanula.candidate.latency',
+    duration_ms: 12.5,
+    platform: 'ios',
+    outcome: 'ok',
+  };
+  const hortensia = {
+    ts: '2026-12-01T06:00:01.000Z',
+    app: 'hortensia',
+    surface: 'hortensia.work.fmp',
+    duration_ms: 95,
+    platform: 'ios',
+    outcome: 'ok',
+  };
+  const polish = await api.token(['voice:polish']);
+  const signpostsDir = join(api.stateDir, 'signposts');
+  const campanulaFile = join(signpostsDir, 'campanula.jsonl');
+  const lines = () => readFileSync(campanulaFile, 'utf8').trim().split('\n').length;
+
+  let res = await api.request('/v1/signposts', { method: 'POST', token: polish, body: { items: [hortensia] } });
+  assert.deepEqual([res.status, res.body.error.code], [403, 'insufficient_scope']);
+  assert.equal(existsSync(signpostsDir), false);
+
+  res = await api.request('/v1/signposts', { method: 'POST', token: polish, body: { items: [campanula, hortensia] } });
+  assert.deepEqual([res.status, res.body.error.code], [403, 'insufficient_scope']);
+  assert.equal(existsSync(signpostsDir), false);
+
+  res = await api.request('/v1/signposts', { method: 'POST', token: polish, body: { items: [campanula] } });
+  assert.deepEqual([res.status, res.body.data], [200, { accepted: 1 }]);
+  assert.equal(lines(), 1);
+  assert.equal(existsSync(join(signpostsDir, 'hortensia.jsonl')), false);
+
+  const transcribe = await api.token(['voice:transcribe']);
+  res = await api.request('/v1/signposts', { method: 'POST', token: transcribe, body: { items: [campanula] } });
+  assert.deepEqual([res.status, res.body.data], [200, { accepted: 1 }]);
+  assert.equal(lines(), 2);
+
+  const broader = await api.token(['voice:polish', 'sessions:read']);
+  res = await api.request('/v1/signposts', { method: 'POST', token: broader, body: { items: [campanula] } });
+  assert.deepEqual([res.status, res.body.error.code], [403, 'insufficient_scope']);
+  assert.equal(lines(), 2);
 });
 
 test('signposts: rejects malformed payloads, unknown apps, bad scopes and unauthenticated callers', async (t) => {

@@ -7,7 +7,8 @@
 
 import { chmodSync, existsSync, mkdirSync, appendFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { badRequest } from '../errors.mjs';
+import { BridgeError, badRequest } from '../errors.mjs';
+import { hasScope } from '../auth.mjs';
 import { parseObjectBody } from './state-file.mjs';
 
 export const SIGNPOST_BODY_LIMIT_BYTES = 64 * 1024;
@@ -19,6 +20,7 @@ const SURFACE_RE = /^[a-z0-9][a-z0-9._-]{1,79}$/;
 const CORR_ID_RE = /^[A-Za-z0-9._:-]{1,80}$/;
 const DIGEST_RE = /^[0-9a-f]{8,64}$/;
 const HOP_KEY_RE = /^[a-z0-9_]{1,40}$/;
+const VOICE_SCOPES = new Set(['voice:polish', 'voice:transcribe']);
 
 function formatUtc(ms) {
   return new Date(ms).toISOString();
@@ -96,10 +98,23 @@ export function signpostRoutes({ dir, now = () => Date.now() }) {
   const root = join(dir, 'signposts');
 
   function post({ device, requestId, rawBody }) {
+    // Full writers keep the previous scope gate. A voice-only device may submit
+    // campanula numeric signposts only; anything broader still needs sessions:write.
+    const fullAccess = hasScope(device, 'sessions:write');
+    const scopes = Array.isArray(device?.scopes) ? device.scopes : [];
+    const voiceOnly = scopes.length > 0 && scopes.every((scope) => VOICE_SCOPES.has(scope));
+    if (!fullAccess && !voiceOnly) {
+      throw new BridgeError(403, 'insufficient_scope', 'device is missing scope sessions:write');
+    }
     const body = parseObjectBody(rawBody);
     if (!Array.isArray(body.items) || body.items.length === 0 || body.items.length > SIGNPOST_MAX_ITEMS) {
       throw badRequest('signposts_items_invalid', `items must be an array of 1..${SIGNPOST_MAX_ITEMS} signpost records`);
     }
+    // Refuse the whole voice-only batch before validation or any filesystem write.
+    if (!fullAccess && body.items.some((item) => item?.app !== 'campanula')) {
+      throw new BridgeError(403, 'insufficient_scope', 'voice-only devices may submit campanula signposts only');
+    }
+    const cleanItems = body.items.map((item, index) => validateItem(item, index));
     const recvMs = Math.trunc(now());
     const stamp = {
       bridge_recv_epoch_ms: recvMs,
@@ -109,8 +124,7 @@ export function signpostRoutes({ dir, now = () => Date.now() }) {
       request_id: requestId ?? null,
     };
     const byApp = new Map();
-    for (let i = 0; i < body.items.length; i += 1) {
-      const clean = validateItem(body.items[i], i);
+    for (const clean of cleanItems) {
       const record = { ...clean, ...stamp };
       if (!byApp.has(clean.app)) byApp.set(clean.app, []);
       byApp.get(clean.app).push(JSON.stringify(record));
@@ -131,7 +145,6 @@ export function signpostRoutes({ dir, now = () => Date.now() }) {
       method: 'POST',
       path: '/v1/signposts',
       auth: true,
-      scope: 'sessions:write',
       idempotent: false,
       bodyLimit: SIGNPOST_BODY_LIMIT_BYTES,
       handler: post,
