@@ -59,9 +59,11 @@ private struct LAAConversationBackgroundModifier: ViewModifier {
 }
 
 enum LAAWallpaperReadability {
-    // The paper is composited over even the brightest or darkest wallpaper.
-    // Dark mode needs a stronger backing to protect the muted ink from white.
-    static func surfaceOpacity(dark: Bool) -> Double { dark ? 0.97 : 0.92 }
+    // The theme's paper remains the reading veil, but it is translucent: the
+    // owner's photograph must stay visibly present instead of becoming a
+    // nearly opaque flat color. Dark mode keeps a little more veil for the
+    // light ink; the photo's own dim/blur controls remain beside it.
+    static func surfaceOpacity(dark: Bool) -> Double { dark ? 0.70 : 0.58 }
 }
 
 struct LAABackgroundCanvas: View {
@@ -290,7 +292,7 @@ struct LAABackgroundPicker: View {
                         }
                     }
                 }
-                if let error { Text(error).foregroundStyle(.red) }
+                if let error { Text(error).foregroundStyle(LAAColor.critical) }
             }
             .navigationTitle(Text(verbatim: LAACopy.chatBackground))
             .navigationBarTitleDisplayMode(.inline)

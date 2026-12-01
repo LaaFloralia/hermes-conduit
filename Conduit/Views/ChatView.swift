@@ -1674,8 +1674,13 @@ struct UserBubble: View {
 
     private var stack: some View {
             VStack(alignment: .trailing, spacing: 4) {
+#if LAA_BUILD
+                let displayed = LAAGroupChatMentions.presenting(message, group: laaRowActions.required.laaActiveGroup)
+#else
+                let displayed = message
+#endif
                 UserMessageContent(
-                    message: message,
+                    message: displayed,
                     gatewayResolver: gatewayResolver,
                     sizeCategory: sizeCategory,
                     chatTextSize: chatTextSize
@@ -3086,9 +3091,14 @@ struct AssistantBubble: View {
 
     private var reply: some View {
         let identity = rowState.agentIdentity
+#if LAA_BUILD
+        let displayed = LAAGroupChatMentions.presenting(message, group: appState.laaActiveGroup)
+#else
+        let displayed = message
+#endif
         return VStack(alignment: .leading, spacing: 6) {
             SettledAssistantMessageContent(
-                message: message,
+                message: displayed,
                 identity: identity,
                 gatewayResolver: gatewayResolver,
                 sizeCategory: sizeCategory,
@@ -5360,7 +5370,7 @@ struct StreamingBubble: View {
     @ViewBuilder private var streamingContent: some View {
 #if LAA_BUILD
         // 50 ms commits, frozen blocks and a live tail (LAAStreamingText).
-        LAAStreamingText(text: text, active: active, gatewayMediaDataURL: { path in
+        LAAStreamingText(text: LAAGroupChatMentions.linkingMarkdown(text, group: appState.laaActiveGroup), active: active, gatewayMediaDataURL: { path in
             await appState.gatewayMediaDataURL(for: path, profile: rowState.activeProfile)
         })
 #else

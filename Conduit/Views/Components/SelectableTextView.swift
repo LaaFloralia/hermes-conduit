@@ -1,6 +1,39 @@
 import SwiftUI
 import UIKit
 
+#if LAA_BUILD
+/// Small copies of the bundled 3D staff avatars for inline mention tags.
+/// The 512 px originals are decoded once per profile and size; the mention
+/// itself remains text, so selection and VoiceOver keep the spoken name.
+private enum LAAMentionIconCache {
+    private static let lock = NSLock()
+    private static var images: [String: UIImage] = [:]
+
+    static func image(profile: String, pointSize: CGFloat) -> UIImage? {
+        let side = max(12, pointSize * 0.9)
+        let key = "\(profile)|\(Int(side.rounded()))"
+        lock.lock()
+        if let cached = images[key] {
+            lock.unlock()
+            return cached
+        }
+        lock.unlock()
+        guard let url = StaffAssetResolver.bundled.resolve(profile: profile).avatar,
+              let original = UIImage(contentsOfFile: url.path) else { return nil }
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = 3
+        format.opaque = false
+        let rendered = UIGraphicsImageRenderer(size: CGSize(width: side, height: side), format: format).image { _ in
+            original.draw(in: CGRect(x: 0, y: 0, width: side, height: side))
+        }
+        lock.lock()
+        images[key] = rendered
+        lock.unlock()
+        return rendered
+    }
+}
+#endif
+
 /// A non-editable UIKit text surface gives chat text true character-range
 /// selection on the iOS versions Conduit supports. SwiftUI's native text
 /// selection API is intentionally kept for controls outside this surface,
@@ -720,6 +753,9 @@ struct SelectableTextView: UIViewRepresentable {
                 .foregroundColor: defaultColor
             ]
         )
+#if LAA_BUILD
+        var mentionIcons: [(range: NSRange, profile: String)] = []
+#endif
 
         for run in value.runs {
             let range = NSRange(run.range, in: value)
@@ -761,6 +797,11 @@ struct SelectableTextView: UIViewRepresentable {
                     let onAccent = linkColor == .white
                     // A bot's tag takes the bot's own color.
                     let tint = onAccent ? nil : GroupRoomMentions.tint(ofLink: link)?.readableColor
+#if LAA_BUILD
+                    if let profile = GroupRoomMentions.profile(ofLink: link) {
+                        mentionIcons.append((range, profile))
+                    }
+#endif
                     bridged.addAttribute(
                         .foregroundColor,
                         value: onAccent ? UIColor.white : tint ?? UIColor.conduitAccent,
@@ -792,6 +833,19 @@ struct SelectableTextView: UIViewRepresentable {
                 }
             }
         }
+#if LAA_BUILD
+        // The face is an attachment immediately after the mention's last
+        // character. Insert from the end so the original run ranges stay
+        // valid; the message's stored Markdown and routing text are untouched.
+        for item in mentionIcons.sorted(by: { $0.range.location > $1.range.location }) {
+            guard let image = LAAMentionIconCache.image(profile: item.profile, pointSize: defaultFont.pointSize) else { continue }
+            let side = max(12, defaultFont.pointSize * 0.9)
+            let attachment = NSTextAttachment()
+            attachment.image = image
+            attachment.bounds = CGRect(x: 0, y: defaultFont.descender, width: side, height: side)
+            bridged.insert(NSAttributedString(attachment: attachment), at: NSMaxRange(item.range))
+        }
+#endif
         return bridged
     }
 

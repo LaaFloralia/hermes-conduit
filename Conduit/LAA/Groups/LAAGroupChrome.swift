@@ -397,7 +397,7 @@ struct LAAComposerRuntimeSlot: View {
     var body: some View {
         Group {
             if let group {
-                LAAGroupAddresseePicker(group: group)
+                LAAGroupAddresseePicker(group: group, dashboardID: appState.activeDashboardID)
             } else {
                 LAAChatModelPickers(appState: appState)
             }
@@ -409,37 +409,64 @@ struct LAAComposerRuntimeSlot: View {
     }
 }
 
-/// 宛先 + the addressee's face and name in the composer's capsule, opening
-/// the members. Always shown in a group; the pick goes back to the main
-/// staff on opening the group and after each send (LAAGroupsStore).
+/// Circular addressee movement for the group composer's horizontal swipe.
+/// Pure and tiny on purpose: the gesture only chooses an offset, and this
+/// keeps the pick inside the group's member order.
+enum LAAGroupAddresseeSelection {
+    static func profile(movingFrom current: String, offset: Int, in group: LAAGroup) -> String? {
+        let staff = group.memberStaff
+        guard staff.count > 1, offset != 0 else { return nil }
+        let profiles = staff.map(LAAGroup.profile)
+        let index = profiles.firstIndex(of: current) ?? 0
+        let count = profiles.count
+        let next = (index + offset % count + count) % count
+        return profiles[next]
+    }
+}
+
+/// The composer's group control: a swipeable staff carousel (the chosen
+/// employee in front, the neighbours faint at its sides) beside that
+/// employee's model and effort. The model/effort capsules are read-only:
+/// they show the values Hermes last confirmed in the employee's own chat,
+/// while selection still happens there (owner requirement, 2026-12-01).
 struct LAAGroupAddresseePicker: View {
     let group: LAAGroup
+    let dashboardID: UUID?
     @ObservedObject private var store = LAAGroupsStore.shared
 
-    /// The model capsule's own metrics (LAAPickerMetrics in
-    /// LAAModelEffortPicker.swift, private there), so the capsules in the
-    /// composer row read and press alike. Keep the two in step.
     private enum Metrics {
         static let height: CGFloat = 36
         static let radius: CGFloat = 18
         static let face: CGFloat = 22
+        static let sideFace: CGFloat = 17
     }
 
     private var current: String { store.addressee(in: group) }
     private var currentStaff: LAAStaff { LAAStaff(profile: current) ?? group.mainStaff }
     private var currentName: String { LAAChatPerson.name(currentStaff.name) }
+    private var staff: [LAAStaff] { group.memberStaff }
 
     var body: some View {
+        LAAWrapRow {
+            selector
+            LAAGroupEmployeeRuntimeReadout(profile: current, dashboardID: dashboardID)
+        }
+    }
+
+    /// A tap still opens the complete member menu; a horizontal drag moves
+    /// the carousel without opening it. The side faces are the previous and
+    /// next members in the group's fixed staff order.
+    private var selector: some View {
         Menu {
             Section {
-                ForEach(group.memberStaff, id: \.self) { staff in
-                    let profile = LAAGroup.profile(staff)
+                ForEach(staff, id: \.self) { member in
+                    let profile = LAAGroup.profile(member)
                     Toggle(isOn: Binding(get: { profile == current },
                                          set: { if $0 { store.pick(profile, in: group) } })) {
                         Label {
-                            Text(verbatim: LAAChatPerson.name(staff.name))
+                            Text(verbatim: LAAChatPerson.name(member.name))
                         } icon: {
-                            LAAGroupMenuAvatar.image(staff)
+                            LAAGroupMenuAvatar.image(member)
                         }
                     }
                     .accessibilityIdentifier("composer.group.addressee.\(profile)")
@@ -448,7 +475,12 @@ struct LAAGroupAddresseePicker: View {
                 Text(verbatim: LAACopy.Groups.addressee)
             }
         } label: {
-            capsule
+            carousel
+                .contentShape(Capsule())
+                .gesture(DragGesture(minimumDistance: 10).onEnded { value in
+                    let width = value.predictedEndTranslation.width
+                    if width <= -18 { move(1) } else if width >= 18 { move(-1) }
+                })
         }
         .menuStyle(.button)
         .buttonStyle(.plain)
@@ -459,26 +491,85 @@ struct LAAGroupAddresseePicker: View {
         .accessibilityIdentifier("composer.group.addressee")
     }
 
-    private var capsule: some View {
-        HStack(spacing: 6) {
-            Text(verbatim: LAACopy.Groups.addressee).foregroundStyle(LAAColor.secondaryText)
-            LAAGroupAvatar(profile: LAAGroup.profile(currentStaff), name: currentStaff.name, size: Metrics.face)
-            Text(verbatim: currentName)
-                .foregroundStyle(LAAColor.text)
-                .fontWeight(.semibold)
-                .lineLimit(1)
-            Image(systemName: "chevron.up.chevron.down")
-                .font(.system(size: 12, weight: .semibold))
-                .scaleEffect(10.0 / 12.0)
-                .foregroundStyle(LAAColor.secondaryText)
-                .accessibilityHidden(true)
+    private var carousel: some View {
+        HStack(spacing: -3) {
+            sideFace(offset: -1)
+            HStack(spacing: 6) {
+                LAAGroupAvatar(profile: LAAGroup.profile(currentStaff), name: currentStaff.name, size: Metrics.face)
+                Text(verbatim: currentName)
+                    .foregroundStyle(LAAColor.text)
+                    .fontWeight(.semibold)
+                    .lineLimit(1)
+                    .fixedSize()
+            }
+            .laaTextStyle(.secondary)
+            .padding(.horizontal, LAASpacing.x3)
+            .frame(minHeight: Metrics.height)
+            .laaGlassSelection(step: .plain, motion: .live(nil), cornerRadius: Metrics.radius)
+            .zIndex(1)
+            sideFace(offset: 1)
         }
-        .laaTextStyle(.secondary)
-        .padding(.leading, LAASpacing.x3)
-        .padding(.trailing, LAASpacing.x3)
-        .frame(minHeight: Metrics.height)
-        .contentShape(Capsule())
-        .laaGlassSelection(step: .plain, motion: .live(nil), cornerRadius: Metrics.radius)
+    }
+
+    @ViewBuilder private func sideFace(offset: Int) -> some View {
+        if let profile = LAAGroupAddresseeSelection.profile(movingFrom: current, offset: offset, in: group),
+           let member = LAAStaff(profile: profile) {
+            LAAGroupAvatar(profile: profile, name: member.name, size: Metrics.sideFace)
+                .opacity(0.28)
+                .saturation(0.65)
+                .accessibilityHidden(true)
+        } else {
+            Color.clear.frame(width: Metrics.sideFace, height: Metrics.sideFace)
+        }
+    }
+
+    private func move(_ offset: Int) {
+        guard let next = LAAGroupAddresseeSelection.profile(movingFrom: current, offset: offset, in: group) else { return }
+        Haptics.selection()
+        store.pick(next, in: group)
+    }
+}
+
+/// The selected employee's confirmed model and effort in the employee chat's
+/// own capsule presentation, without menus or writes. The cache is the same
+/// last-confirmed state an opening individual chat reads (D-25); when there
+/// is no confirmed value yet, the capsules honestly read 不明.
+struct LAAGroupEmployeeRuntimeReadout: View {
+    let profile: String
+    let dashboardID: UUID?
+
+    private var record: LAAChatRuntimeCache.Record? {
+        guard let dashboardID, let staff = LAAStaff(profile: profile) else { return nil }
+        return LAAChatRuntimeCache.last(dashboardID: dashboardID, profile: LAAGroup.profile(staff))
+    }
+
+    private var display: LAAChatRuntimeDisplay.Value {
+        LAAChatRuntimeDisplay.resolve(live: LAAChatRuntime().shown(for: []), lastConfirmed: record, wait: .settled)
+    }
+
+    private var harness: LAAHarness? {
+        display.provider.map { LAAHarness.chat(provider: $0) }
+    }
+
+    var body: some View {
+        LAAModelCapsule(model: display.model, provider: display.provider, current: display.current,
+                        harness: harness, placeholder: display.placeholder)
+            .fixedSize()
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel(Text(verbatim: "Model"))
+            .accessibilityValue(Text(verbatim: LAAModelCapsule.text(model: display.model, provider: display.provider,
+                                                                    name: nil, current: display.current,
+                                                                    placeholder: display.placeholder)))
+            .accessibilityIdentifier("composer.group.employee.model")
+        LAAEffortCapsule(effort: display.effort, current: display.current,
+                         tone: LAAModelRank.of(display.model).tone,
+                         placeholder: display.placeholder, chevron: false)
+            .fixedSize()
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel(Text(verbatim: "Effort"))
+            .accessibilityValue(Text(verbatim: LAAEffortCapsule.text(effort: display.effort, current: display.current,
+                                                                    placeholder: display.placeholder)))
+            .accessibilityIdentifier("composer.group.employee.effort")
     }
 }
 

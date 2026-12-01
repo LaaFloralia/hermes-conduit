@@ -725,6 +725,17 @@ enum GroupRoomMentions {
         return CustomAccentColor(hex: "#" + value)
     }
 
+    /// The staff profile an agent mention link carries (`p`), when the
+    /// member is one of LAA's employees. LAA uses it to put the employee's
+    /// existing 3D face immediately after the mention; other rooms omit it.
+    static func profile(ofLink url: URL) -> String? {
+        guard kind(ofLink: url) == .agent,
+              let value = URLComponents(url: url, resolvingAgainstBaseURL: false)?
+                .queryItems?.first(where: { $0.name == "p" })?.value,
+              value.hasPrefix("laa-") else { return nil }
+        return value
+    }
+
     /// `text` with every recognized mention turned into a mention link, so
     /// the full Markdown renderer can style them. Code (fenced blocks and
     /// inline spans) is left alone: a tag there is code, not a mention.
@@ -771,9 +782,17 @@ enum GroupRoomMentions {
         var result = prose
         let range = NSRange(prose.startIndex..., in: prose)
         for match in regex.matches(in: prose, range: range).reversed() {
-            guard let tokenRange = Range(match.range(at: 1), in: prose),
-                  let fullRange = Range(match.range, in: result) else { continue }
-            let token = String(prose[tokenRange])
+            guard let tokenRange = Range(match.range(at: 1), in: prose) else { continue }
+            var token = String(prose[tokenRange])
+            var linkedRange = match.range
+            // The scan's handle characters include `.` and `:`, so a mention
+            // at the end of a sentence otherwise swallows its punctuation and
+            // fails to resolve. Trailing sentence punctuation stays prose.
+            while let last = token.last, ".,:;!?".contains(last), token.count > 1 {
+                token.removeLast()
+                linkedRange.length -= 1
+            }
+            guard let fullRange = Range(linkedRange, in: result) else { continue }
             guard let resolved = resolve(token: token, members: members) else { continue }
             var target: String
             switch resolved.kind {
@@ -781,9 +800,14 @@ enum GroupRoomMentions {
             case .broadcast: target = "broadcast"
             case .human: target = "human"
             }
+            var query: [String] = []
             if let key = resolved.member?.identityKey, let tint = tints[key] {
-                target += "?c=" + String(tint.hex.dropFirst())
+                query.append("c=" + String(tint.hex.dropFirst()))
             }
+            if let profile = resolved.member?.profile?.lowercased(), profile.hasPrefix("laa-") {
+                query.append("p=" + profile)
+            }
+            if !query.isEmpty { target += "?" + query.joined(separator: "&") }
             result.replaceSubrange(fullRange, with: "[@\(token)](\(linkScheme)://\(target))")
         }
         return result

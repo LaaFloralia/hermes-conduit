@@ -144,3 +144,68 @@ final class LAAGroupsTests: XCTestCase {
     }
 }
 #endif
+
+#if LAA_BUILD
+extension LAAGroupsTests {
+    func testGroupMentionPresentationLinksStaffAndLeavesUnsafeTokensPlain() throws {
+        let group = LAAGroup(id: LAAGroup.allStaffID, kind: .allStaff, name: "All Staff",
+                             members: LAAGroup.eligible.map(LAAGroup.profile), main: LAAGroup.monet,
+                             context: "", sessionID: "s-all")
+        let linked = LAAGroupChatMentions.linkingMarkdown(
+            "@Monet please ask @CFO. @nobody stays plain, owner@example.com and a@all too. `@cto`",
+            group: group
+        )
+        XCTAssertTrue(linked.contains("[@Monet](conduit-mention://agent?p=laa-monet)"))
+        XCTAssertTrue(linked.contains("[@CFO](conduit-mention://agent?p=laa-cfo)"))
+        XCTAssertTrue(linked.contains("@nobody stays plain"))
+        XCTAssertTrue(linked.contains("owner@example.com"))
+        XCTAssertTrue(linked.contains("a@all"))
+        XCTAssertTrue(linked.contains("`@cto`"), "inline code is not a mention")
+        XCTAssertEqual(GroupRoomMentions.profile(ofLink: try XCTUnwrap(URL(string: "conduit-mention://agent?p=laa-cfo"))), "laa-cfo")
+    }
+
+    func testGroupAddresseeSwipeSelectionWrapsInStaffOrder() {
+        let group = LAAGroup(id: LAAGroup.allStaffID, kind: .allStaff, name: "All Staff",
+                             members: LAAGroup.eligible.map(LAAGroup.profile), main: LAAGroup.monet,
+                             context: "", sessionID: "s-all")
+        let order = LAAGroup.eligible.map(LAAGroup.profile)
+        XCTAssertEqual(LAAGroupAddresseeSelection.profile(movingFrom: "laa-monet", offset: 1, in: group), order[1])
+        XCTAssertEqual(LAAGroupAddresseeSelection.profile(movingFrom: "laa-monet", offset: -1, in: group), order.last)
+        XCTAssertEqual(LAAGroupAddresseeSelection.profile(movingFrom: order.last!, offset: 1, in: group), "laa-monet")
+        let solo = LAAGroup(id: "0123456789ab", kind: .custom, name: "Solo", members: ["laa-cfo"], main: "laa-cfo",
+                            context: "", sessionID: "s-solo")
+        XCTAssertNil(LAAGroupAddresseeSelection.profile(movingFrom: "laa-cfo", offset: 1, in: solo))
+    }
+
+    func testGroupEmployeeModelEffortReadoutUsesIndividualChatConfirmedValues() throws {
+        let suite = "LAAGroupRuntimeTests." + UUID().uuidString
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        var runtime = LAAChatRuntime()
+        runtime.apply(sessionID: "employee-session", model: "claude-opus-5-5", provider: "claude-subscription-directsdk", effort: "high")
+        let dashboardID = UUID()
+        LAAChatRuntimeCache.record(runtime.shown(for: ["employee-session"]), dashboardID: dashboardID,
+                                   profile: "laa-cfo", defaults: defaults)
+        let record = try XCTUnwrap(LAAChatRuntimeCache.last(dashboardID: dashboardID, profile: "laa-cfo", defaults: defaults))
+        XCTAssertEqual(record.model, "claude-opus-5-5")
+        XCTAssertEqual(record.provider, "claude-subscription-directsdk")
+        XCTAssertEqual(record.effort, "high")
+    }
+
+    func testRecognizedStaffMentionBridgingAddsAnInlineFaceAfterTheName() throws {
+        var attributed = AttributedString("@Monet")
+        attributed.link = try XCTUnwrap(URL(string: "conduit-mention://agent?p=laa-monet"))
+        let bridged = SelectableTextView.bridge(attributed, defaultFont: .preferredFont(forTextStyle: .body),
+                                                defaultColor: .label, linkColor: .link)
+        var attachments: [(NSTextAttachment, NSRange)] = []
+        bridged.enumerateAttribute(.attachment, in: NSRange(location: 0, length: bridged.length)) { value, range, _ in
+            if let attachment = value as? NSTextAttachment { attachments.append((attachment, range)) }
+        }
+        XCTAssertEqual(attachments.count, 1)
+        XCTAssertEqual(attachments.first?.1.location, "@Monet".count)
+        XCTAssertNotNil(attachments.first?.0.image)
+        let objectIndex = try XCTUnwrap(bridged.string.firstIndex(of: "\u{fffc}"))
+        XCTAssertEqual(objectIndex, bridged.string.index(bridged.string.startIndex, offsetBy: "@Monet".count))
+    }
+}
+#endif
