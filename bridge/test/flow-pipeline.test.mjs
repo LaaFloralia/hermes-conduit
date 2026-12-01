@@ -72,7 +72,13 @@ function harness(t, { config: over = {}, staff = null, reporterFails = false } =
     async startSession(input) {
       calls.start.push(structuredClone(input));
       const code = failStart.get(input.profile) ?? failStart.get(input.requestId);
-      if (code) { const error = new Error(code); error.message = code; throw error; }
+      if (code) {
+        const spec = typeof code === 'object' ? code : { code };
+        const error = new Error(spec.code);
+        error.message = spec.code;
+        if (spec.retryAt) error.retryAt = spec.retryAt;
+        throw error;
+      }
       const id = `ses_${createHash('sha256').update(input.requestId).digest('hex').slice(0, 16)}`;
       const created = !rows.has(id);
       if (created) rows.set(id, { id, name: input.name, phase: 'running', projectId: input.projectId, profile: input.profile, delegate: { origin: 'laa-bridge', sessionId: `agent-${id}` }, attentionTimestamp: null });
@@ -133,7 +139,7 @@ test('S without risk: staff expand, no adviser, one session, verified, one repor
   assert.equal(h.calls.start.length, 1);
   const [launch] = h.calls.start;
   assert.equal(launch.requestId, `${flow.id}:wp1`);
-  assert.equal(launch.profile, 'neon-orchestrator');
+  assert.equal(launch.profile, 'pi-api-hydrogen-high');
   assert.equal(launch.requirementId, requirement.id);
   assert.match(launch.name, /^実装｜/);
   for (const part of ['TASK:', 'OWNED FILES', 'DONE CONDITION:', 'ACCEPTANCE ITEMS', 'VERIFICATION YOU MUST RUN', 'RESULT: done | partial | blocked', 'ctoが確認できる']) assert.ok(launch.task.prompt.includes(part), part);
@@ -234,7 +240,7 @@ test('M: Mythos advises in a session, the design becomes requirements and briefs
   assert.deepEqual(requirement.acceptance.map((item) => item.id), ['a1', 'a2']);
   assert.equal(requirement.design.advisedBy, 'mythos-high');
   // A non-allowed or Devin profile named by the design falls back to the configured parent.
-  assert.deepEqual(current.packages.map((item) => [item.id, item.profile, item.requestedProfile, item.state]), [['wp1', 'neon-orchestrator', 'opus-medium', 'running'], ['wp2', 'neon-orchestrator', 'swe-high', 'waiting']]);
+  assert.deepEqual(current.packages.map((item) => [item.id, item.profile, item.requestedProfile, item.state]), [['wp1', 'pi-api-hydrogen-high', 'opus-medium', 'running'], ['wp2', 'pi-api-hydrogen-high', 'swe-high', 'waiting']]);
   assert.equal(current.state, 'dispatching');
 
   // wp2 waits for wp1's verdict.
@@ -322,6 +328,30 @@ test('an adviser that cannot take a session: the next enabled one is used; Neon 
   await alone.settle(); await alone.settle();
   assert.equal(alone.flows.get(lone.flow.id).state, 'failed');
   assert.deepEqual(alone.calls.start.map((call) => call.profile), ['mythos-high']);
+});
+
+
+test('a quota-blocked package defers until the gate retryAt instead of the generic retry clock', async (t) => {
+  const h = harness(t);
+  const retryAt = new Date(T0 + 60_000).toISOString();
+  for (const profile of ['pi-api-hydrogen-high', 'hydrogen-high']) h.failStart.set(profile, { code: 'quota_exhausted', retryAt });
+  const { flow } = await h.start();
+  await h.settle();
+  let current = h.flows.get(flow.id);
+  assert.equal(current.failure.code, 'quota_exhausted');
+  assert.equal(current.retryAt, retryAt);
+  const starts = h.calls.start.length;
+  h.clock.now += 30_000;
+  await h.pipeline.tick();
+  assert.equal(h.calls.start.length, starts);
+  h.clock.now += 31_000;
+  for (const profile of ['pi-api-hydrogen-high', 'hydrogen-high']) h.failStart.delete(profile);
+  await h.pipeline.tick();
+  await h.pipeline.idle();
+  assert.equal(h.calls.start.length, starts + 1);
+  current = h.flows.get(flow.id);
+  assert.equal(current.failure, null);
+  assert.equal(current.packages[0].state, 'running');
 });
 
 test('rework goes back to the same session, twice at most; then it is a board item', async (t) => {

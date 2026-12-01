@@ -89,8 +89,8 @@ test('config: Mythos, Neon, and Opus High advise; implementation allows R3 seats
   assert.equal(pickAdvisor(config, { after: 'mythos-high' }), 'neon-high');
   assert.equal(pickAdvisor(config, { after: 'neon-high' }), 'opus-high');
   assert.equal(pickAdvisor(config, { after: 'opus-high' }), null);
-  assert.equal(config.implementation.defaultProfile, 'neon-orchestrator');
-  assert.deepEqual(config.implementation.allowedProfiles, ['neon-orchestrator', 'neon-xhigh', 'neon-high', 'neon-medium', 'hydrogen-high', 'hydrogen-medium']);
+  assert.equal(config.implementation.defaultProfile, 'hydrogen-high');
+  assert.deepEqual(config.implementation.allowedProfiles, ['neon-xhigh', 'neon-high', 'neon-medium', 'hydrogen-high', 'hydrogen-medium', 'agy-opus-high', 'agy-opus-medium']);
   assert.ok(!config.implementation.allowedProfiles.some((p) => /^(?:deepseek|dsh|pi-api|pi-gemini-api|pi-claude-api|opus|gpt|codex|swe)/.test(p)));
   assert.equal(config.verifier.route, 'neon-high');
   assert.equal(config.verifier.fallbackRoute, 'opus-medium');
@@ -119,7 +119,7 @@ test('config: retired/R1/R2 routes and unexplained switches are refused; a broke
     assert.deepEqual(merged.problems, []);
     writeFileSync(file, JSON.stringify({ implementation: { defaultProfile: 'swe-max', allowedProfiles: ['swe-max'] } }));
     const kept = loadFlowConfig({ file, apiOverride: false });
-    assert.equal(kept.implementation.defaultProfile, 'neon-orchestrator');
+    assert.equal(kept.implementation.defaultProfile, 'hydrogen-high');
     assert.match(kept.problems[0], /override_ignored/);
     // Switching the adviser to Neon after the contract is one edit.
     writeFileSync(file, JSON.stringify({ advisorProfiles: [{ profile: 'neon-high', enabled: true }, { profile: 'mythos-high', enabled: true }] }));
@@ -189,7 +189,7 @@ test('prompts: the confidential member gets the title only; briefs carry the han
   const big = { ...flow, request: { ...flow.request, details: 'あ'.repeat(2700), ownerText: 'い'.repeat(2700) } };
   const advisor = advisorTask({ flow: big, config });
   assert.ok(Buffer.byteLength(advisor.prompt) <= 16_384);
-  assert.ok(advisor.prompt.includes('laa.design.v1') && advisor.prompt.includes('neon-orchestrator, neon-xhigh, neon-high, neon-medium, hydrogen-high, hydrogen-medium'));
+  assert.ok(advisor.prompt.includes('laa.design.v1') && advisor.prompt.includes('neon-xhigh, neon-high, neon-medium, hydrogen-high, hydrogen-medium, agy-opus-high, agy-opus-medium'));
   assert.ok(advisor.prompt.includes('child-only SWE-2.1 (swe-high) + DSH (deepseek-flash-high'));
   assert.ok(!/sol-|astra|\bgpt\b/i.test(advisor.prompt));
   const brief = packageTask({ pkg: { id: 'wp1', title: 'Bridge｜件数', prompt: 'do it', repo: '/Users/laa/dev/hermes-conduit', owns: ['bridge/src/x.mjs'], after: [], purpose: 'p', completion: 'c', scope: 's', verification: 'node --test' },
