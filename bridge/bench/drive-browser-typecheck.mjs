@@ -78,6 +78,14 @@ try {
     source('Drive/LAADriveOfflineStore.swift'),
     source('Drive/LAADriveOfflineAccess.swift'), source('Drive/LAADriveOfflineList.swift'),
     source('Drive/LAADriveShareFiles.swift'), source('Drive/LAADriveShareSheet.swift')], { stdio: 'inherit' });
+  const browserSource = readFileSync(source('Drive/LAADriveBrowserView.swift'), 'utf8');
+  for (const field of ['account', 'revision']) {
+    const match = new RegExp(`\\.onChange\\(of:\\s*${field}\\)[\\s\\S]*?\\n\\s*\\}`).exec(browserSource);
+    if (!match) throw new Error(`Missing .onChange(of: ${field}) in LAADriveBrowserView.swift`);
+    if (match[0].includes('controller.invalidate()')) {
+      throw new Error(`Regression: .onChange(of: ${field}) must not call controller.invalidate() (runs after .task(id: key) and drops in-flight loads)`);
+    }
+  }
   console.log('Drive browser and offline list iOS typecheck passed');
 } finally {
   rmSync(temporary, { recursive: true, force: true });

@@ -150,7 +150,6 @@ struct LAADriveBrowserView: View {
         }
         .task(id: key) { [requested = key] in await reload(requested, debounce: true) }
         .onChange(of: revision) { _, _ in
-            controller.invalidate()
             folders = []
             search = ""
             section = .my
@@ -158,7 +157,6 @@ struct LAADriveBrowserView: View {
             availableKinds = []
         }
         .onChange(of: account) { _, _ in
-            controller.invalidate()
             search = ""
             section = .my
             fileType = .all
@@ -217,6 +215,13 @@ struct LAADriveBrowserView: View {
                     Button {
                         guard option != account else { return }
                         searchFocused = false
+                        folders = []
+                        search = ""
+                        section = .my
+                        fileType = .all
+                        availableKinds = []
+                        navigationError = nil
+                        cancelResolution()
                         onSelectAccount(option)
                     } label: {
                         Text(verbatim: option.accountName)
