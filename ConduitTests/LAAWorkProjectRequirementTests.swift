@@ -231,5 +231,45 @@ final class LAAWorkProjectRequirementTests: XCTestCase {
         let kept = #"{"progressNote":null,"requirements":[],"sessions":[],"savedAt":0}"#
         XCTAssertNil(try JSONDecoder().decode(LAAWorkProjectSnapshot.self, from: Data(kept.utf8)).sessionCounts)
     }
+
+    func testOwnerApprovalLockDecodesEncodesAndUsesNoEmoji() throws {
+        let legacy = try JSONDecoder().decode(LAAWorkRequirement.self, from: Data(#"{"id":"req_000000000001","title":"旧要件","status":"not_started","order":0}"#.utf8))
+        XCTAssertFalse(legacy.requiresOwnerApproval)
+        XCTAssertFalse(legacy.isApprovalLocked)
+        XCTAssertFalse(legacy.isOwnerApproved)
+
+        let locked = try JSONDecoder().decode(LAAWorkRequirement.self, from: Data(#"""
+        {"id":"req_000000000002","title":"Gazania","status":"not_started","order":1,
+         "requiresOwnerApproval":true,"ownerApprovalState":"pending","ownerApprovedAt":null,
+         "approvalReason":"他の残要件を先に完了してから着手する"}
+        """#.utf8))
+        XCTAssertTrue(locked.requiresOwnerApproval)
+        XCTAssertTrue(locked.isApprovalLocked)
+        XCTAssertFalse(locked.isOwnerApproved)
+        XCTAssertEqual(locked.approvalReason, "他の残要件を先に完了してから着手する")
+
+        let approved = try JSONDecoder().decode(LAAWorkRequirement.self, from: Data(#"""
+        {"id":"req_000000000003","title":"承認済","status":"not_started","order":2,
+         "requiresOwnerApproval":true,"ownerApprovalState":"approved","ownerApprovedAt":"2026-12-02T00:00:00Z",
+         "ownerApprovedBy":"owner","ownerApprovalNote":"承認済み"}
+        """#.utf8))
+        XCTAssertTrue(approved.requiresOwnerApproval)
+        XCTAssertFalse(approved.isApprovalLocked)
+        XCTAssertTrue(approved.isOwnerApproved)
+        XCTAssertEqual(approved.ownerApprovalNote, "承認済み")
+
+        let encoder = JSONEncoder(); encoder.outputFormatting = .sortedKeys
+        let payload = String(decoding: try encoder.encode(LAAWorkRequirementAPI.ApprovalChange(action: "approve", reason: nil)), as: UTF8.self)
+        XCTAssertEqual(payload, #"{"action":"approve"}"#)
+        XCTAssertEqual(LAAWorkRequirementAPI.approvalPath("prj_000000000001", "req_0123456789ab"),
+                       "/v1/projects/prj_000000000001/requirements/req_0123456789ab/approval")
+
+        for label in [LAACopy.WorkProject.approvalLocked, LAACopy.WorkProject.approvalApproved,
+                      LAACopy.WorkProject.approveStart, LAACopy.WorkProject.unlockApproval,
+                      LAACopy.WorkProject.requireApproval, LAACopy.WorkProject.lockAgain] {
+            XCTAssertTrue(label.allSatisfy(\.isASCII), label)
+            XCTAssertFalse(label.unicodeScalars.contains { $0.properties.isEmojiPresentation }, label)
+        }
+    }
 }
 #endif

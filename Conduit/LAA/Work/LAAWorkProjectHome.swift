@@ -77,6 +77,7 @@ struct LAAWorkProjectHome: View {
                                      busy: busyRequirement == id,
                                      canChange: project.etag != nil && !project.isArchived,
                                      setStatus: { status in if let requirement { Task { await setStatus(status, of: requirement) } } },
+                                     setApproval: { action in if let requirement { Task { await setApproval(action, of: requirement) } } },
                                      withdraw: { requirement in Task { await withdraw(requirement) } }) { sessionID in
                 LAAWorkSessionDetail(id: sessionID, projects: [project], workspaces: [], drafts: drafts,
                                      seed: sessions.first { $0.id == sessionID } ?? archivedSessions?.first { $0.id == sessionID })
@@ -116,6 +117,7 @@ struct LAAWorkProjectHome: View {
         LAAWorkProjectActions(
             openSession: { openedID = $0 },
             setStatus: { requirement, status in Task { await setStatus(status, of: requirement) } },
+            setApproval: { requirement, action in Task { await setApproval(action, of: requirement) } },
             withdraw: { requirement in Task { await withdraw(requirement) } },
             openRequirement: { openedRequirement = $0 },
             addRequirement: { actionError = nil; showAddRequirement = true },
@@ -228,6 +230,18 @@ struct LAAWorkProjectHome: View {
         defer { busyRequirement = nil }
         do {
             apply(try await LAAWorkRequirementAPI.setStatus(status, of: requirement, in: project, bridge: bridge))
+            actionError = nil
+        } catch {
+            actionError = LAAWorkRequirementAPI.message(error)
+            await load()
+        }
+    }
+
+    @MainActor private func setApproval(_ action: String, of requirement: LAAWorkRequirement) async {
+        busyRequirement = requirement.id
+        defer { busyRequirement = nil }
+        do {
+            apply(try await LAAWorkRequirementAPI.setApproval(action, of: requirement, in: project, bridge: bridge))
             actionError = nil
         } catch {
             actionError = LAAWorkRequirementAPI.message(error)

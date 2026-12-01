@@ -13,6 +13,7 @@ struct LAAWorkRequirementDetail<SessionView: View>: View {
     var busy = false
     var canChange = true
     let setStatus: (LAAWorkRequirementStatus) -> Void
+    var setApproval: (String) -> Void = { _ in }
     let withdraw: (LAAWorkRequirement) -> Void
     @ViewBuilder let session: (String) -> SessionView
 
@@ -57,10 +58,21 @@ struct LAAWorkRequirementDetail<SessionView: View>: View {
                     .accessibilityIdentifier("laa.work.requirement.title")
                 HStack(spacing: LAASpacing.x2) {
                     LAAWorkRequirementStatusControl(requirement: requirement, busy: busy, canChange: canChange,
-                                                    setStatus: setStatus, withdraw: { confirmingWithdraw = true })
+                                                    setStatus: setStatus, setApproval: setApproval, withdraw: { confirmingWithdraw = true })
                     Text(verbatim: requirement.status.label).laaTextStyle(.secondary).fontWeight(.semibold)
                         .foregroundStyle(requirement.status == .awaitingDecision ? LAAColor.attention : LAAColor.text)
                         .padding(.leading, -LAASpacing.x2)
+                    if requirement.isApprovalLocked {
+                        Label { Text(verbatim: LAACopy.WorkProject.approvalLocked) } icon: { Image(systemName: "lock.fill") }
+                            .laaTextStyle(.secondary).fontWeight(.semibold)
+                            .foregroundStyle(LAAColor.attention)
+                            .accessibilityIdentifier("laa.work.requirement.lockBadge")
+                    } else if requirement.isOwnerApproved {
+                        Label { Text(verbatim: LAACopy.WorkProject.approvalApproved) } icon: { Image(systemName: "lock.open.fill") }
+                            .laaTextStyle(.secondary).fontWeight(.semibold)
+                            .foregroundStyle(LAAColor.link)
+                            .accessibilityIdentifier("laa.work.requirement.approvedBadge")
+                    }
                     Text(verbatim: requirement.addedByAI ? LAACopy.WorkProject.addedByAI : LAACopy.WorkProject.owner)
                         .laaTextStyle(.secondary).foregroundStyle(LAAColor.secondaryText)
                     Spacer(minLength: 0)
@@ -71,6 +83,9 @@ struct LAAWorkRequirementDetail<SessionView: View>: View {
                 }
                 .opacity(busy ? 0.5 : 1)
                 .accessibilityIdentifier("laa.work.requirement.status")
+                if requirement.isApprovalLocked || requirement.isOwnerApproved {
+                    approvalPanel(requirement)
+                }
             }
             if let details = requirement.details {
                 VStack(alignment: .leading, spacing: LAASpacing.x2) {
@@ -96,19 +111,89 @@ struct LAAWorkRequirementDetail<SessionView: View>: View {
                 .accessibilityIdentifier("laa.work.requirement.sessions")
             }
             if canChange {
-                Button(role: .destructive) { confirmingWithdraw = true } label: {
-                    Label { Text(verbatim: LAACopy.WorkProject.withdraw) } icon: { Image(systemName: "minus.circle") }
-                        .laaTextStyle(.secondary)
-                        .frame(minHeight: LAASpacing.minimumTouchTarget)
+                HStack(spacing: LAASpacing.x4) {
+                    if !requirement.isApprovalLocked && requirement.status != .completed {
+                        Button { setApproval("lock") } label: {
+                            Label { Text(verbatim: requirement.isOwnerApproved ? LAACopy.WorkProject.lockAgain : LAACopy.WorkProject.requireApproval) } icon: { Image(systemName: "lock.fill") }
+                                .laaTextStyle(.secondary)
+                                .frame(minHeight: LAASpacing.minimumTouchTarget)
+                        }
+                        .buttonStyle(.plain)
+                        .foregroundStyle(LAAColor.link)
+                        .disabled(busy)
+                        .accessibilityIdentifier("laa.work.requirement.lock")
+                    }
+                    Button(role: .destructive) { confirmingWithdraw = true } label: {
+                        Label { Text(verbatim: LAACopy.WorkProject.withdraw) } icon: { Image(systemName: "minus.circle") }
+                            .laaTextStyle(.secondary)
+                            .frame(minHeight: LAASpacing.minimumTouchTarget)
+                    }
+                    .buttonStyle(.plain)
+                    .foregroundStyle(LAAColor.attention)
+                    .accessibilityIdentifier("laa.work.requirement.withdraw")
                 }
-                .buttonStyle(.plain)
-                .foregroundStyle(LAAColor.attention)
-                .accessibilityIdentifier("laa.work.requirement.withdraw")
             }
         }
         .padding(.horizontal, LAASpacing.horizontal).padding(.vertical, LAASpacing.x4)
         .frame(maxWidth: laaDesktop ? LAADesktopMetrics.documentWidth : 720, alignment: .leading)
         .frame(maxWidth: .infinity, alignment: laaDesktop ? .center : .leading)
+    }
+
+    private func approvalPanel(_ requirement: LAAWorkRequirement) -> some View {
+        let locked = requirement.isApprovalLocked
+        return HStack(alignment: .top, spacing: LAASpacing.x3) {
+            Rectangle().fill(locked ? LAAColor.attention : LAAColor.link).frame(width: 2).accessibilityHidden(true)
+            VStack(alignment: .leading, spacing: LAASpacing.x2) {
+                HStack(spacing: LAASpacing.x2) {
+                    Image(systemName: locked ? "lock.fill" : "lock.open.fill")
+                        .font(.system(size: 13, weight: .semibold))
+                        .foregroundStyle(locked ? LAAColor.attention : LAAColor.link)
+                    Text(verbatim: locked ? LAACopy.WorkProject.approvalLockedNotice : LAACopy.WorkProject.approvalApprovedNotice)
+                        .laaTextStyle(.secondary)
+                        .foregroundStyle(locked ? LAAColor.attention : LAAColor.text)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                if locked, let reason = requirement.approvalReason {
+                    Text(verbatim: reason)
+                        .laaTextStyle(.secondary).foregroundStyle(LAAColor.secondaryText)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .accessibilityIdentifier("laa.work.requirement.approvalReason")
+                }
+                if !locked, let note = requirement.ownerApprovalNote {
+                    Text(verbatim: note)
+                        .laaTextStyle(.secondary).foregroundStyle(LAAColor.secondaryText)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                if locked && canChange {
+                    HStack(spacing: LAASpacing.x3) {
+                        Button { setApproval("approve") } label: {
+                            Label { Text(verbatim: LAACopy.WorkProject.approveStart) } icon: { Image(systemName: "lock.open.fill") }
+                                .laaTextStyle(.secondary).fontWeight(.semibold)
+                                .foregroundStyle(LAAColor.link)
+                                .frame(minHeight: LAASpacing.minimumTouchTarget)
+                                .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                        .disabled(busy)
+                        .accessibilityIdentifier("laa.work.requirement.approve")
+                        Button { setApproval("unlock") } label: {
+                            Label { Text(verbatim: LAACopy.WorkProject.unlockApproval) } icon: { Image(systemName: "lock.open") }
+                                .laaTextStyle(.secondary)
+                                .foregroundStyle(LAAColor.secondaryText)
+                                .frame(minHeight: LAASpacing.minimumTouchTarget)
+                                .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                        .disabled(busy)
+                        .accessibilityIdentifier("laa.work.requirement.unlock")
+                    }
+                    .padding(.vertical, -8)
+                }
+            }
+        }
+        .fixedSize(horizontal: false, vertical: true)
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("laa.work.requirement.approvalPanel")
     }
 
     private func heading(_ text: String) -> some View {

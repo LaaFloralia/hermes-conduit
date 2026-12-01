@@ -11,7 +11,7 @@
 
 import { BridgeError, badRequest, conflict, notFound } from '../errors.mjs';
 import { isOwnerSurface } from '../owner-surface.mjs';
-import { REQUEST_ID_PATTERN } from '../routes/project-requirements.mjs';
+import { assertOwnerApprovalUnlocked, isOwnerApprovalBlocked, projectRequirements, REQUIREMENT_ID, REQUEST_ID_PATTERN } from '../routes/project-requirements.mjs';
 import { isVerified } from '../notify/completion-report.mjs';
 import { decisionEvents, findingEvents, sessionEvent } from '../monet/events.mjs';
 import { monetDigest } from '../monet/inbox.mjs';
@@ -27,7 +27,7 @@ const ROOT = '/Users/laa';
 const ACTIVE = ['dispatching', 'verifying'];
 const STAFF_DONE = ['done', 'absent', 'timeout'];
 const PACKAGE_BUSY = ['running', 'returned', 'blocked'];
-const NO_RETRY = ['model_choice_invalid', 'profile_unsupported', 'payload_invalid', 'project_default_unavailable'];
+const NO_RETRY = ['model_choice_invalid', 'profile_unsupported', 'payload_invalid', 'project_default_unavailable', 'owner_approval_required'];
 const chars = (value, max) => { const all = [...String(value ?? '')]; return all.length > max ? `${all.slice(0, max - 1).join('')}…` : all.join(''); };
 const codeOf = (error) => (error instanceof BridgeError ? error.code : error?.message && /^[a-z0-9_:.-]{1,80}$/i.test(error.message) ? error.message : 'internal_error');
 
@@ -67,7 +67,7 @@ export function createFlowPipeline({ flows, inbox, requirements, projects, sessi
 
   function parseStart(input) {
     if (!input || typeof input !== 'object' || Array.isArray(input)) throw badRequest('flow_invalid', 'expected a JSON object');
-    const allowed = ['projectId', 'requestId', 'title', 'details', 'ownerText', 'size', 'risk', 'repo', 'refs', 'dryStaff'];
+    const allowed = ['projectId', 'requestId', 'requirementId', 'title', 'details', 'ownerText', 'size', 'risk', 'repo', 'refs', 'dryStaff'];
     if (Object.keys(input).some((key) => !allowed.includes(key))) throw badRequest('flow_invalid', `expected fields: ${allowed.join(', ')}`);
     const text = (value, field, bytes, optional) => {
       if (value == null || value === '') { if (optional) return null; throw badRequest('flow_invalid', `${field} is required`); }
@@ -76,6 +76,11 @@ export function createFlowPipeline({ flows, inbox, requirements, projects, sessi
     };
     if (typeof input.projectId !== 'string' || !/^prj_[0-9a-f]{12}$/.test(input.projectId)) throw badRequest('flow_invalid', 'projectId is required');
     if (typeof input.requestId !== 'string' || !REQUEST_ID_PATTERN.test(input.requestId)) throw badRequest('flow_invalid', 'requestId is required (letters, digits, . _ : -)');
+    let requirementId = null;
+    if (input.requirementId !== undefined && input.requirementId !== null) {
+      if (typeof input.requirementId !== 'string' || !REQUIREMENT_ID.test(input.requirementId)) throw badRequest('flow_invalid', 'invalid requirementId');
+      requirementId = input.requirementId;
+    }
     const size = input.size ?? 'M';
     if (!SIZES.includes(size)) throw badRequest('flow_invalid', 'size is S, M or L');
     const risk = input.risk ?? [];
@@ -87,7 +92,7 @@ export function createFlowPipeline({ flows, inbox, requirements, projects, sessi
     const title = text(input.title, 'title', 600, false);
     // The title becomes the owner's requirement, shown to the owner as written.
     if (!isOwnerSurface(title)) throw new BridgeError(422, 'owner_surface_language', 'title: 社長の言葉（日本語）で入力してください。');
-    return { projectId: input.projectId, requestId: input.requestId, size, risk: [...new Set(risk)], dryStaff: input.dryStaff === true,
+    return { projectId: input.projectId, requestId: input.requestId, requirementId, size, risk: [...new Set(risk)], dryStaff: input.dryStaff === true,
       request: { title, details: text(input.details, 'details', 8192, true), ownerText: text(input.ownerText, 'ownerText', 8192, true), repo, refs } };
   }
 
@@ -96,6 +101,16 @@ export function createFlowPipeline({ flows, inbox, requirements, projects, sessi
     const project = projects.get(parsed.projectId);
     if (!project) throw notFound('project not found');
     if (project.archivedAt) throw conflict('project_archived', 'choose an active project');
+    const activeRequirements = projectRequirements(project);
+    if (parsed.requirementId) {
+      const target = activeRequirements.find((item) => item.id === parsed.requirementId);
+      if (!target) throw notFound('requirement not found');
+      assertOwnerApprovalUnlocked(target);
+    } else {
+      const matched = activeRequirements.find((item) => isOwnerApprovalBlocked(item)
+        && ((item.requestId && item.requestId === parsed.requestId) || item.title.trim() === parsed.request.title.trim()));
+      if (matched) assertOwnerApprovalUnlocked(matched);
+    }
     const { flow, created } = flows.create({ ...parsed, by });
     if (flow.state === 'intake') await run(flow.id);
     // The consults start now, not at the next tick; the caller already has its answer.
@@ -105,9 +120,20 @@ export function createFlowPipeline({ flows, inbox, requirements, projects, sessi
 
   function stepIntake(flow) {
     // A retry after a crash finds the requirement it already added by its flowId.
-    let requirement = requirements.list(flow.projectId).find((item) => item.flowId === flow.id) ?? null;
-    requirement ??= requirements.add(flow.projectId, { title: flow.request.title, details: flow.request.details, source: 'owner',
-      status: 'in_progress', requestId: flow.requestId, flowId: flow.id, reason: '要件フローで受付' });
+    let requirement = (flow.requirementId ? requirements.get(flow.projectId, flow.requirementId) : null)
+      ?? requirements.list(flow.projectId).find((item) => item.flowId === flow.id) ?? null;
+    if (requirement) {
+      assertOwnerApprovalUnlocked(requirement);
+      if (requirement.flowId !== flow.id || requirement.status === 'not_started') {
+        requirement = requirements.update(flow.projectId, requirement.id, {
+          flowId: flow.id,
+          ...(requirement.status === 'not_started' ? { status: 'in_progress' } : {}),
+        });
+      }
+    } else {
+      requirement = requirements.add(flow.projectId, { title: flow.request.title, details: flow.request.details, source: 'owner',
+        status: 'in_progress', requestId: flow.requestId, flowId: flow.id, reason: '要件フローで受付' });
+    }
     const cfg = config();
     const staff = pickStaff({ request: flow.request, size: flow.size, risk: flow.risk, roster: readRoster(cfg.staff.rosterFile), max: cfg.staff.max, min: cfg.staff.min })
       .map((member) => ({ ...member, state: flow.dryStaff ? 'absent' : 'pending', reason: flow.dryStaff ? 'dry' : null, attempts: 0, startedAt: null, ms: 0 }));
@@ -152,14 +178,16 @@ export function createFlowPipeline({ flows, inbox, requirements, projects, sessi
     const advisor = flow.advisor;
     if (advisor.state === 'pending') {
       try {
+        for (const rid of flow.requirementIds ?? []) assertOwnerApprovalUnlocked(requirements.get(flow.projectId, rid));
         const { sessionId } = await runners.startSession({ requestId: `${flow.id}:advise${advisor.attempt ? `:${advisor.attempt}` : ''}`, projectId: flow.projectId,
           profile: advisor.profile, name: sessionName('設計', chars(flow.request.title, 24)), task: advisorTask({ flow, config: config() }) });
         flows.advance(flow.id, 'advising', 'advising', { advisor: { ...advisor, sessionId, state: 'running', startedAt: stamp() }, ...ok });
       } catch (error) {
-        const next = NO_RETRY.includes(codeOf(error)) ? pickAdvisor(config(), { after: advisor.profile }) : null;
+        const code = codeOf(error);
+        const next = code !== 'owner_approval_required' && NO_RETRY.includes(code) ? pickAdvisor(config(), { after: advisor.profile }) : null;
         // This adviser cannot take a session now: the next enabled one is the configured fallback.
-        if (next) flows.advance(flow.id, 'advising', 'advising', { advisor: { ...advisor, profile: next, attempt: advisor.attempt + 1, reason: `${advisor.profile}:${codeOf(error)}` } });
-        else fail(flow.id, 'advise', error);
+        if (next) flows.advance(flow.id, 'advising', 'advising', { advisor: { ...advisor, profile: next, attempt: advisor.attempt + 1, reason: `${advisor.profile}:${code}` } });
+        else fail(flow.id, 'advise', error, { final: code === 'owner_approval_required' });
       }
       return;
     }
@@ -330,10 +358,12 @@ export function createFlowPipeline({ flows, inbox, requirements, projects, sessi
     const ready = current.packages.find((item) => item.state === 'waiting' && item.after.every((id) => verified.has(id)));
     if (ready && running < cfg.maxRunningPackages) {
       try {
+        const reqRow = requirements.get(current.projectId, ready.requirementId);
+        assertOwnerApprovalUnlocked(reqRow);
         // The brief is fixed before the first attempt, so a retry sends the same request.
         let task = ready.task;
         if (!task) {
-          task = packageTask({ pkg: ready, design: current.design, requirement: requirements.get(current.projectId, ready.requirementId),
+          task = packageTask({ pkg: ready, design: current.design, requirement: reqRow,
             decisions: current.decisions.filter((item) => item.purpose === 'design') });
           flows.setPackage(flow.id, ready.id, (draft) => { draft.task = task; });
         }

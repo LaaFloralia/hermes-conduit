@@ -71,16 +71,28 @@ struct LAAWorkRequirement: Codable, Hashable, Identifiable {
     var verifiedBy: String? = nil
     var note: String? = nil
     var requestId: String? = nil
+    var requiresOwnerApproval: Bool = false
+    var ownerApprovalState: String? = nil
+    var ownerApprovedAt: String? = nil
+    var ownerApprovedBy: String? = nil
+    var ownerApprovalNote: String? = nil
+    var approvalReason: String? = nil
 
     enum CodingKeys: String, CodingKey {
         case id, title, details, source, sessionIds, order, updatedAt, verifiedAt, verifiedBy, note, requestId
+        case requiresOwnerApproval, ownerApprovalState, ownerApprovedAt, ownerApprovedBy, ownerApprovalNote, approvalReason
         case statusValue = "status"
     }
 
     init(id: String, title: String, details: String? = nil, source: String = "owner",
-         status: LAAWorkRequirementStatus, sessionIds: [String] = [], order: Int, updatedAt: String? = nil) {
+         status: LAAWorkRequirementStatus, sessionIds: [String] = [], order: Int, updatedAt: String? = nil,
+         requiresOwnerApproval: Bool = false, ownerApprovalState: String? = nil, ownerApprovedAt: String? = nil,
+         ownerApprovedBy: String? = nil, ownerApprovalNote: String? = nil, approvalReason: String? = nil) {
         self.id = id; self.title = title; self.details = details; self.source = source
         statusValue = status.rawValue; self.sessionIds = sessionIds; self.order = order; self.updatedAt = updatedAt
+        self.requiresOwnerApproval = requiresOwnerApproval; self.ownerApprovalState = ownerApprovalState
+        self.ownerApprovedAt = ownerApprovedAt; self.ownerApprovedBy = ownerApprovedBy
+        self.ownerApprovalNote = ownerApprovalNote; self.approvalReason = approvalReason
     }
 
     init(from decoder: Decoder) throws {
@@ -98,10 +110,21 @@ struct LAAWorkRequirement: Codable, Hashable, Identifiable {
         verifiedBy = try? box.decodeIfPresent(String.self, forKey: .verifiedBy)
         note = try? box.decodeIfPresent(String.self, forKey: .note)
         requestId = try? box.decodeIfPresent(String.self, forKey: .requestId)
+        requiresOwnerApproval = (try? box.decodeIfPresent(Bool.self, forKey: .requiresOwnerApproval)) ?? false
+        ownerApprovalState = try? box.decodeIfPresent(String.self, forKey: .ownerApprovalState)
+        ownerApprovedAt = try? box.decodeIfPresent(String.self, forKey: .ownerApprovedAt)
+        ownerApprovedBy = try? box.decodeIfPresent(String.self, forKey: .ownerApprovedBy)
+        let approvalNote = try? box.decodeIfPresent(String.self, forKey: .ownerApprovalNote)
+        ownerApprovalNote = approvalNote.flatMap { $0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? nil : $0 }
+        let reason = try? box.decodeIfPresent(String.self, forKey: .approvalReason)
+        approvalReason = reason.flatMap { $0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? nil : $0 }
     }
 
     var status: LAAWorkRequirementStatus { LAAWorkRequirementStatus(raw: statusValue) }
     var addedByAI: Bool { source == "ai" }
+    /// Locked and waiting for explicit owner approval before any Session or flow may start.
+    var isApprovalLocked: Bool { requiresOwnerApproval && !(ownerApprovalState == "approved" && ownerApprovedAt != nil) }
+    var isOwnerApproved: Bool { requiresOwnerApproval && ownerApprovalState == "approved" && ownerApprovedAt != nil }
 }
 
 /// A project's sessions before paging: unarchived and archived. `active` is
@@ -349,9 +372,17 @@ enum LAAWorkRequirementAPI {
         enum CodingKeys: String, CodingKey { case title, details, source }
     }
     struct StatusChange: Encodable { let status: String }
+    struct ApprovalChange: Encodable, Equatable {
+        let action: String
+        let reason: String?
+    }
 
     static func path(_ projectID: String, _ requirementID: String? = nil) -> String {
         "/v1/projects/\(projectID)/requirements" + (requirementID.map { "/\($0)" } ?? "")
+    }
+
+    static func approvalPath(_ projectID: String, _ requirementID: String) -> String {
+        "/v1/projects/\(projectID)/requirements/\(requirementID)/approval"
     }
 
     @MainActor static func add(_ addition: Addition, to project: LAAWorkProject, key: LAABridgeIdempotencyKey,
@@ -369,6 +400,14 @@ enum LAAWorkRequirementAPI {
                                            key: LAABridgeIdempotencyKey(), method: "PATCH", etag: etag)
     }
 
+    @MainActor static func setApproval(_ action: String, reason: String? = nil, of requirement: LAAWorkRequirement,
+                                       in project: LAAWorkProject, bridge: LAABridgeSession) async throws -> LAAWorkProject {
+        guard let etag = project.etag else { throw LAABridgeError.invalidResponse }
+        return try await LAAWorkHTTP.write(bridge, path: approvalPath(project.id, requirement.id),
+                                           body: JSONEncoder().encode(ApprovalChange(action: action, reason: reason)),
+                                           key: LAABridgeIdempotencyKey(), method: "POST", etag: etag)
+    }
+
     @MainActor static func withdraw(_ requirement: LAAWorkRequirement, in project: LAAWorkProject,
                                     bridge: LAABridgeSession) async throws -> LAAWorkProject {
         guard let etag = project.etag else { throw LAABridgeError.invalidResponse }
@@ -382,6 +421,8 @@ enum LAAWorkRequirementAPI {
             switch failure.code {
             case "requirement_limit": return LAACopy.WorkProject.limitReached
             case "project_archived": return LAACopy.WorkProject.archivedProject
+            case "owner_approval_required": return LAACopy.WorkProject.ownerApprovalRequired
+            case "owner_approval_unlock_forbidden": return LAACopy.WorkProject.ownerApprovalUnlockForbidden
             default: break
             }
             if failure.status == 404 || failure.status == 405 { return LAACopy.WorkProject.bridgeTooOld }

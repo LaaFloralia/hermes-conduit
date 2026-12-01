@@ -52,7 +52,7 @@ export function createRunners({ config, sessions, attach = null, oneshot = runHe
     // retried step reconcile with the session it already started.
     async startSession({ requestId, projectId, requirementId = null, profile, name, task }) {
       const { session, created } = await sessions.createSession({ deviceId: 'requirement-flow', flow: true, body: {
-        requestId, projectId, profile, name, mode: config().session.mode,
+        requestId, projectId, ...(requirementId ? { requirementId } : {}), profile, name, mode: config().session.mode,
         prompt: task.prompt, purpose: task.purpose, completion: task.completion, scope: task.scope, returnTo: task.returnTo,
       } });
       if (requirementId && attach) attach({ projectId, sessionId: session.id, requirementId });

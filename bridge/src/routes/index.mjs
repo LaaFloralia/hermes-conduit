@@ -348,6 +348,7 @@ export function businessRoutes({ store, now = () => Date.now(), options = {}, la
       },
     }) : []),
     ...createProjectRoutes({ projects: projectStore, now, refs, choices: sessionChoices,
+      monetTokenHash,
       projectSessions: (id) => projectSessionViews(sessionStore, id,
         decisionStore.all().filter((row) => row.status === 'open' || isWaiting(row)
           || (row.status === 'answered' && row.delivery?.state === 'failed'))),

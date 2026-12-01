@@ -63,6 +63,7 @@ export function createFlowStore({ dir, now = () => Date.now() }) {
         const at = stamp();
         const flow = {
           schema: 'laa.flow.v1', id: `flw_${randomBytes(6).toString('hex')}`, requestId: input.requestId, projectId: input.projectId,
+          ...(input.requirementId ? { requirementId: input.requirementId } : {}),
           state: 'intake', size: input.size, risk: input.risk, request: input.request, dryStaff: input.dryStaff === true,
           requirementIds: [], staff: [], advisor: null, design: null, packages: [], decisions: [], failure: null, retryAt: null,
           steps: [{ at, state: 'intake', by: input.by ?? 'monet', note: null }], createdAt: at, updatedAt: at, reportedAt: null, report: null,

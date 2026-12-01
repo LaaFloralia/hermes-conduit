@@ -31,6 +31,7 @@ import { dirname, join } from 'node:path';
 import { sessionImageStore } from './images.mjs';
 import { readOwnerFile } from './owner-files.mjs';
 import { BridgeError, badRequest, conflict, notFound } from '../errors.mjs';
+import { assertOwnerApprovalUnlocked, projectRequirements, REQUIREMENT_ID } from '../routes/project-requirements.mjs';
 import { encodeEventCursor, parseEventCursor } from './cursor.mjs';
 import { DELEGATION_ORIGIN } from './adapter.mjs';
 import { ownerText, readConversation } from './history.mjs';
@@ -192,6 +193,13 @@ export function createSessionService({
     const projectId = body.projectId === undefined || body.projectId === null
       ? null
       : asText(body.projectId, 'projectId', { max: 100 });
+    const requirementId = body.requirementId === undefined || body.requirementId === null
+      ? null
+      : asText(body.requirementId, 'requirementId', { max: 40 });
+    if (requirementId !== null) {
+      if (!REQUIREMENT_ID.test(requirementId)) throw badRequest('payload_invalid', 'invalid requirementId');
+      if (!projectId) throw badRequest('payload_invalid', 'requirementId requires projectId');
+    }
     const applyProjectInstructions = parseApplyProjectInstructions(body);
     const id = sessionIdFor(requestId);
 
@@ -200,10 +208,13 @@ export function createSessionService({
     // be refused as a different request, not silently re-run under new text.
     const project = projectId ? findProject(projectId) : null;
     if (projectId && !project) throw notFound('project not found');
+    const requirement = requirementId ? projectRequirements(project).find((row) => row.id === requirementId) : null;
+    if (requirementId && !requirement) throw notFound('requirement not found');
     const projectPin = body.profile == null ? project?.defaultProfile : null;
     let catalog;
     const launchChoices = () => catalog ??= choices();
     const existing = sessionStore.get(id);
+    if (!existing && requirement) assertOwnerApprovalUnlocked(requirement);
     // A replay that did not specify a profile keeps its recorded choice, even when the project default changes.
     const rawProfile = parseProfile(body.profile ?? existing?.profile ?? projectPin ?? launchChoices().defaultProfile);
     const profile = (!existing && geminiApiOverrideActive()) ? mapGeminiApiProfile(rawProfile, { includeAgy3p: true }) : rawProfile;

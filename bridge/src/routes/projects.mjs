@@ -27,7 +27,7 @@
 // can never replace it; `auto` marks a generated name that may be recomputed.
 
 import { createHash, randomBytes } from 'node:crypto';
-import { chmodSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { appendFileSync, chmodSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { badRequest, BridgeError, conflict, markBeforeWrite, notFound } from '../errors.mjs';
 import { parseCursor, parseLimit, encodeCursor } from './pagination.mjs';
@@ -36,6 +36,7 @@ import { projectRefItem } from '../refs/items.mjs';
 import { conditionalJson } from './etag.mjs';
 
 import { changeRequirement, parseProgressNote, projectRequirements } from './project-requirements.mjs';
+import { monetAuthorizer } from './monet.mjs';
 import { assertOwnerSurface } from '../owner-surface.mjs';
 
 const PROJECT_SCHEMA = 3;
@@ -148,9 +149,27 @@ function upgradeProjectRecord(legacy) {
 // --- routes -----------------------------------------------------------------
 
 export function createProjectRoutes({ projects, now = () => Date.now(), refs = null, choices = () => ({ profiles: [] }),
-  projectSessions = () => [], sessionMembership = () => new Map(),
+  projectSessions = () => [], sessionMembership = () => new Map(), monetTokenHash = null,
 }) {
   const releasesReservation = (error) => error?.writeStarted === false;
+  const authorizeMonet = monetAuthorizer(monetTokenHash);
+  const auditFile = projects.file ? join(dirname(projects.file), 'owner-approval-audit.jsonl') : null;
+  function writeApprovalAudit(entry) {
+    if (!auditFile) return;
+    try {
+      mkdirSync(dirname(auditFile), { recursive: true, mode: 0o700 });
+      appendFileSync(auditFile, `${JSON.stringify(entry)}\n`, { mode: 0o600 });
+      chmodSync(auditFile, 0o600);
+    } catch { /* Best effort; state write already committed. */ }
+  }
+  const approvalSnapshot = (row) => row ? {
+    requiresOwnerApproval: row.requiresOwnerApproval === true,
+    ownerApprovalState: row.ownerApprovalState ?? (row.requiresOwnerApproval === true ? 'pending' : 'none'),
+    ownerApprovedAt: row.ownerApprovedAt ?? null,
+    ownerApprovedBy: row.ownerApprovedBy ?? null,
+    ownerApprovalNote: row.ownerApprovalNote ?? null,
+    approvalReason: row.approvalReason ?? null,
+  } : null;
 
   function parseDefaultProfile(value) {
     if (value === undefined || value === null) return null;
@@ -430,20 +449,42 @@ export function createProjectRoutes({ projects, now = () => Date.now(), refs = n
   function requirement(action) {
     return ({ device, rawBody, params, req, internalFullSessions = false, author = 'owner' }) => {
       let updated;
+      let auditEntry = null;
       try {
         const current = requireProject(params[0]);
         const expected = requireIfMatch(req.headers['if-match'], current, mismatch);
         const body = parseObjectBody(rawBody);
         const iso = new Date(now()).toISOString();
+        const changeBody = action === 'approval' && body.approvedBy === undefined
+          ? { ...body, approvedBy: device?.id ?? author }
+          : body;
         updated = projects.mutate((all) => {
           const record = all[current.id];
           if (!record || record.version !== expected) throw mismatch(record ?? current);
           if (record.archivedAt) throw conflict('project_archived', 'restore the project before changing requirements');
+          const beforeRow = params[1] ? projectRequirements(record).find((row) => row.id === params[1]) : null;
+          const before = approvalSnapshot(beforeRow);
           const membership = sessionMembership();
-          if (changeRequirement(record, { action, id: params[1], body, iso, author, belongs: (id) => membership.get(id) === record.id })) {
+          if (changeRequirement(record, { action, id: params[1], body: changeBody, iso, author, belongs: (id) => membership.get(id) === record.id })) {
             record.version += 1;
             record.updatedAt = iso;
             record.updatedBy = device?.id ?? null;
+            const afterRow = params[1]
+              ? projectRequirements(record).find((row) => row.id === params[1])
+              : action === 'add' ? projectRequirements(record).at(-1) : null;
+            const after = approvalSnapshot(afterRow);
+            if (afterRow && JSON.stringify(before) !== JSON.stringify(after)) {
+              auditEntry = {
+                at: iso,
+                projectId: record.id,
+                requirementId: afterRow.id,
+                route: action === 'approval' ? 'owner_device_approval' : `requirement_${action}`,
+                author,
+                by: device?.id ?? author,
+                before,
+                after,
+              };
+            }
           }
           return record;
         });
@@ -451,8 +492,82 @@ export function createProjectRoutes({ projects, now = () => Date.now(), refs = n
         if (error instanceof BridgeError) throw markBeforeWrite(error);
         throw error;
       }
+      if (auditEntry) writeApprovalAudit(auditEntry);
       return { status: action === 'add' ? 201 : 200, data: decorate({ ...detail(updated, internalFullSessions), ...sessionPage(projectSessions(updated.id), undefined, internalFullSessions) }),
         headers: { etag: etagFor(updated.version) } };
+    };
+  }
+
+  // Path B: explicit owner-instruction unlock/approval via the trusted Monet credential.
+  // Autonomous AI calls to generic requirement_update remain hard-blocked (403); this route
+  // requires both the Monet bearer token AND an explicit ownerInstruction audit reason.
+  function monetOwnerApproval({ req, rawBody, params }) {
+    authorizeMonet(req);
+    let updated;
+    let updatedRow;
+    let auditEntry = null;
+    try {
+      const current = requireProject(params[0]);
+      const body = parseObjectBody(rawBody);
+      const allowedKeys = ['action', 'ownerInstruction', 'reason'];
+      if (!Object.keys(body).length || Object.keys(body).some((key) => !allowedKeys.includes(key))) {
+        throw badRequest('payload_invalid', `expected fields: ${allowedKeys.join(', ')}`);
+      }
+      if (!['approve', 'unlock', 'lock'].includes(body.action)) {
+        throw badRequest('payload_invalid', 'action must be approve, unlock or lock');
+      }
+      const ownerInstruction = typeof body.ownerInstruction === 'string' ? body.ownerInstruction.trim() : '';
+      if (['approve', 'unlock'].includes(body.action) && (ownerInstruction.length < 4 || Buffer.byteLength(ownerInstruction) > 600 || ownerInstruction.includes('\0'))) {
+        throw badRequest('owner_instruction_required', 'explicit ownerInstruction (4-600 bytes) is required to approve or unlock a requirement');
+      }
+      const iso = new Date(now()).toISOString();
+      const changeBody = {
+        action: body.action,
+        approvedBy: 'owner_instruction',
+        ...(ownerInstruction ? { ownerInstruction } : {}),
+        ...(body.reason !== undefined ? { reason: body.reason } : {}),
+      };
+      updated = projects.mutate((all) => {
+        const record = all[current.id];
+        if (!record) throw notFound('project not found');
+        if (record.archivedAt) throw conflict('project_archived', 'restore the project before changing requirements');
+        const beforeRow = projectRequirements(record).find((row) => row.id === params[1]);
+        const before = approvalSnapshot(beforeRow);
+        if (changeRequirement(record, { action: 'approval', id: params[1], body: changeBody, iso, author: 'owner_instruction', belongs: () => true })) {
+          record.version += 1;
+          record.updatedAt = iso;
+          record.updatedBy = 'owner_instruction';
+        }
+        updatedRow = projectRequirements(record).find((row) => row.id === params[1]);
+        const after = approvalSnapshot(updatedRow);
+        auditEntry = {
+          at: iso,
+          projectId: record.id,
+          requirementId: params[1],
+          route: 'monet_owner_instruction',
+          action: body.action,
+          author: 'owner_instruction',
+          by: 'owner_instruction',
+          ownerInstruction: ownerInstruction || null,
+          reason: typeof body.reason === 'string' ? body.reason : null,
+          before,
+          after,
+        };
+        return record;
+      });
+    } catch (error) {
+      if (error instanceof BridgeError) throw markBeforeWrite(error);
+      throw error;
+    }
+    if (auditEntry) writeApprovalAudit(auditEntry);
+    return {
+      status: 200,
+      data: {
+        project: decorate(detail(updated)),
+        requirement: updatedRow,
+        auditLogged: true,
+      },
+      headers: { etag: etagFor(updated.version) },
     };
   }
 
@@ -545,9 +660,17 @@ export function createProjectRoutes({ projects, now = () => Date.now(), refs = n
       ['POST', /^\/v1\/projects\/(prj_[0-9a-f]{12})\/requirements$/, 'add'],
       ['PUT', /^\/v1\/projects\/(prj_[0-9a-f]{12})\/requirements\/order$/, 'order'],
       ['PATCH', /^\/v1\/projects\/(prj_[0-9a-f]{12})\/requirements\/(req_[0-9a-f]{12})$/, 'update'],
+      ['POST', /^\/v1\/projects\/(prj_[0-9a-f]{12})\/requirements\/(req_[0-9a-f]{12})\/approval$/, 'approval'],
       ['DELETE', /^\/v1\/projects\/(prj_[0-9a-f]{12})\/requirements\/(req_[0-9a-f]{12})$/, 'withdraw'],
     ].map(([method, pattern, action]) => ({ method, pattern, auth: true, scope: 'sessions:write',
       idempotent: true, handler: requirement(action), releaseOnError: releasesReservation })),
+    {
+      method: 'POST',
+      pattern: /^\/v1\/monet\/projects\/(prj_[0-9a-f]{12})\/requirements\/(req_[0-9a-f]{12})\/owner-approval$/,
+      auth: false,
+      bodyLimit: 8192,
+      handler: monetOwnerApproval,
+    },
     { method: 'GET', path: '/v1/projects', auth: true, scope: 'sessions:read', handler: list },
     {
       method: 'POST',

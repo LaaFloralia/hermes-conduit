@@ -133,6 +133,7 @@ enum LAAWorkProjectPhase: Equatable {
 struct LAAWorkProjectActions {
     var openSession: (String) -> Void = { _ in }
     var setStatus: (LAAWorkRequirement, LAAWorkRequirementStatus) -> Void = { _, _ in }
+    var setApproval: (LAAWorkRequirement, String) -> Void = { _, _ in }
     var withdraw: (LAAWorkRequirement) -> Void = { _ in }
     /// Opens one requirement's own page (full text, notes and sessions).
     var openRequirement: (String) -> Void = { _ in }
@@ -308,6 +309,7 @@ struct LAAWorkProjectPage: View {
                     LAAWorkRequirementRow(requirement: requirement,
                                           busy: busyRequirement == requirement.id, canChange: canChange,
                                           setStatus: { actions.setStatus(requirement, $0) },
+                                          setApproval: { actions.setApproval(requirement, $0) },
                                           withdraw: { withdrawing = requirement },
                                           open: { actions.openRequirement(requirement.id) })
                     if requirement.id != group.items.last?.id {
@@ -634,6 +636,7 @@ struct LAAWorkRequirementRow: View {
     var busy = false
     var canChange = true
     let setStatus: (LAAWorkRequirementStatus) -> Void
+    var setApproval: (String) -> Void = { _ in }
     let withdraw: () -> Void
     let open: () -> Void
 
@@ -642,24 +645,35 @@ struct LAAWorkRequirementRow: View {
     var body: some View {
         HStack(alignment: .center, spacing: LAASpacing.x1) {
             LAAWorkRequirementStatusControl(requirement: requirement, busy: busy, canChange: canChange,
-                                            setStatus: setStatus, withdraw: withdraw)
+                                            setStatus: setStatus, setApproval: setApproval, withdraw: withdraw)
             Button(action: open) {
-                Text(verbatim: LAAWorkRequirementName.short(requirement.title))
-                    .laaTextStyle(.body).fontWeight(done ? .regular : .medium)
-                    .foregroundStyle(done ? LAAColor.secondaryText : LAAColor.text)
-                    .lineLimit(1).truncationMode(.tail)
-                    .frame(maxWidth: .infinity, minHeight: LAASpacing.minimumTouchTarget, alignment: .leading)
-                    .contentShape(Rectangle())
+                HStack(alignment: .center, spacing: LAASpacing.x2) {
+                    if requirement.isApprovalLocked {
+                        Image(systemName: "lock.fill")
+                            .font(.system(size: 12, weight: .semibold))
+                            .foregroundStyle(LAAColor.attention)
+                            .accessibilityLabel(Text(verbatim: LAACopy.WorkProject.approvalLocked))
+                            .accessibilityIdentifier("laa.work.project.requirement.lock.\(requirement.id)")
+                    }
+                    Text(verbatim: LAAWorkRequirementName.short(requirement.title))
+                        .laaTextStyle(.body).fontWeight(done ? .regular : .medium)
+                        .foregroundStyle(done ? LAAColor.secondaryText : LAAColor.text)
+                        .lineLimit(1).truncationMode(.tail)
+                }
+                .frame(maxWidth: .infinity, minHeight: LAASpacing.minimumTouchTarget, alignment: .leading)
+                .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
             .accessibilityLabel(Text(verbatim: requirement.title))
-            .accessibilityValue(Text(verbatim: requirement.status.label))
+            .accessibilityValue(Text(verbatim: requirement.isApprovalLocked
+                ? "\(requirement.status.label), \(LAACopy.WorkProject.approvalLocked)"
+                : requirement.status.label))
             .accessibilityIdentifier("laa.work.project.requirement.title.\(requirement.id)")
         }
         .opacity(busy ? 0.5 : 1)
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("laa.work.project.requirement.\(requirement.id)")
-        .contextMenu { if canChange { LAAWorkRequirementMenu(requirement: requirement, setStatus: setStatus, withdraw: withdraw) } }
+        .contextMenu { if canChange { LAAWorkRequirementMenu(requirement: requirement, setStatus: setStatus, setApproval: setApproval, withdraw: withdraw) } }
     }
 }
 
@@ -669,10 +683,11 @@ struct LAAWorkRequirementStatusControl: View {
     var busy = false
     var canChange = true
     let setStatus: (LAAWorkRequirementStatus) -> Void
+    var setApproval: (String) -> Void = { _ in }
     let withdraw: () -> Void
 
     var body: some View {
-        Menu { LAAWorkRequirementMenu(requirement: requirement, setStatus: setStatus, withdraw: withdraw) } label: {
+        Menu { LAAWorkRequirementMenu(requirement: requirement, setStatus: setStatus, setApproval: setApproval, withdraw: withdraw) } label: {
             LAAWorkStatusMark(status: requirement.status.mark)
                 .frame(width: LAASpacing.minimumTouchTarget, height: LAASpacing.minimumTouchTarget)
                 .contentShape(Rectangle())
@@ -690,6 +705,7 @@ struct LAAWorkRequirementStatusControl: View {
 struct LAAWorkRequirementMenu: View {
     let requirement: LAAWorkRequirement
     let setStatus: (LAAWorkRequirementStatus) -> Void
+    var setApproval: (String) -> Void = { _ in }
     let withdraw: () -> Void
 
     var body: some View {
@@ -703,6 +719,23 @@ struct LAAWorkRequirementMenu: View {
                     }
                 }
                 .accessibilityIdentifier("laa.work.project.requirement.set.\(status.rawValue)")
+            }
+        }
+        Section {
+            if requirement.isApprovalLocked {
+                Button { setApproval("approve") } label: {
+                    Label { Text(verbatim: LAACopy.WorkProject.approveStart) } icon: { Image(systemName: "lock.open.fill") }
+                }
+                .accessibilityIdentifier("laa.work.project.requirement.approve")
+                Button { setApproval("unlock") } label: {
+                    Label { Text(verbatim: LAACopy.WorkProject.unlockApproval) } icon: { Image(systemName: "lock.open") }
+                }
+                .accessibilityIdentifier("laa.work.project.requirement.unlock")
+            } else if requirement.status != .completed {
+                Button { setApproval("lock") } label: {
+                    Label { Text(verbatim: requirement.isOwnerApproved ? LAACopy.WorkProject.lockAgain : LAACopy.WorkProject.requireApproval) } icon: { Image(systemName: "lock.fill") }
+                }
+                .accessibilityIdentifier("laa.work.project.requirement.lock")
             }
         }
         Button(role: .destructive, action: withdraw) {

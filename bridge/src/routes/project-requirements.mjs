@@ -13,12 +13,111 @@ const VERIFY_FIELDS = ['verifiedBy', 'note', 'evidence', 'requestId'];
 // implementation session must not be able to rewrite what it will be checked against.
 const DESIGN_FIELDS = ['acceptance', 'design', 'flowId'];
 const DESIGN_AUTHORS = new Set(['monet', 'bridge']);
+// Owner-approval start lock: a locked & unapproved requirement cannot start a Session
+// or requirement flow. AI/agent callers may lock a requirement, never unlock or approve it.
+const APPROVAL_FIELDS = ['requiresOwnerApproval', 'ownerApprovalState', 'ownerApprovedAt', 'ownerApprovedBy', 'ownerApprovalNote', 'approvalReason'];
+const OWNER_APPROVAL_STATES = new Set(['none', 'pending', 'approved']);
+const APPROVAL_AUTHORS = new Set(['owner', 'owner_instruction']);
 export const FLOW_ID = /^flw_[0-9a-f]{12}$/;
 const MAX_ACCEPTANCE = 12;
 const ACCEPTANCE_STATES = new Set(['open', 'passed', 'failed']);
 export const REQUEST_ID_PATTERN = /^[A-Za-z0-9._:-]{1,200}$/;
 export const isVerifier = (value) => value === 'monet' || (typeof value === 'string' && SESSION_ID_PATTERN.test(value));
 export const validVerificationNote = (value) => typeof value === 'string' && Boolean(value.trim()) && [...value].length <= 200 && !/[\r\n\u2028\u2029\0]/u.test(value);
+
+export function isOwnerApprovalBlocked(item) {
+  if (!item || item.requiresOwnerApproval !== true) return false;
+  return !(item.ownerApprovalState === 'approved' && Boolean(item.ownerApprovedAt));
+}
+
+export function assertOwnerApprovalUnlocked(item) {
+  if (!isOwnerApprovalBlocked(item)) return;
+  const reason = item.approvalReason ? ` (${item.approvalReason})` : '';
+  throw new BridgeError(
+    403,
+    'owner_approval_required',
+    `requirement ${item.id} requires explicit owner approval before starting${reason}`,
+    {
+      details: {
+        requirementId: item.id,
+        title: item.title ?? null,
+        requiresOwnerApproval: true,
+        ownerApprovalState: item.ownerApprovalState ?? 'pending',
+        approvalReason: item.approvalReason ?? null,
+      },
+    },
+  );
+}
+
+function approvalFields(item, next, body, iso, author) {
+  if (!APPROVAL_FIELDS.some((key) => body[key] !== undefined)) return;
+  const canApprove = APPROVAL_AUTHORS.has(author);
+  const currentlyLocked = item?.requiresOwnerApproval === true;
+  if (body.requiresOwnerApproval !== undefined && typeof body.requiresOwnerApproval !== 'boolean') {
+    throw badRequest('payload_invalid', 'requiresOwnerApproval must be a boolean');
+  }
+  if (body.ownerApprovalState !== undefined && !OWNER_APPROVAL_STATES.has(body.ownerApprovalState)) {
+    throw badRequest('payload_invalid', 'ownerApprovalState must be none, pending or approved');
+  }
+  if (body.ownerApprovedAt !== undefined && body.ownerApprovedAt !== null && !isoTime(body.ownerApprovedAt)) {
+    throw badRequest('payload_invalid', 'ownerApprovedAt must be null or an ISO time');
+  }
+  if (body.ownerApprovedBy !== undefined && body.ownerApprovedBy !== null
+    && (typeof body.ownerApprovedBy !== 'string' || !body.ownerApprovedBy.trim() || body.ownerApprovedBy.length > 64 || /[\r\n\0]/u.test(body.ownerApprovedBy))) {
+    throw badRequest('payload_invalid', 'ownerApprovedBy must be null or text up to 64 characters');
+  }
+  const approvalReason = body.approvalReason === undefined ? undefined : text(body.approvalReason, 'approvalReason', 600, true);
+  const ownerApprovalNote = body.ownerApprovalNote === undefined ? undefined : text(body.ownerApprovalNote, 'ownerApprovalNote', 600, true);
+
+  if (!canApprove) {
+    const triesUnlock = (currentlyLocked && body.requiresOwnerApproval === false)
+      || body.ownerApprovalState === 'approved'
+      || (currentlyLocked && body.ownerApprovalState === 'none')
+      || body.ownerApprovedAt !== undefined
+      || body.ownerApprovedBy !== undefined
+      || body.ownerApprovalNote !== undefined;
+    if (triesUnlock) {
+      throw new BridgeError(
+        403,
+        'owner_approval_unlock_forbidden',
+        'only the owner or an explicit owner-authorized approval path may approve or unlock a locked requirement',
+      );
+    }
+  }
+
+  if (body.ownerApprovalState === 'approved' || (canApprove && body.ownerApprovedAt)) {
+    next.requiresOwnerApproval = true;
+    next.ownerApprovalState = 'approved';
+    next.ownerApprovedAt = body.ownerApprovedAt ?? iso;
+    next.ownerApprovedBy = body.ownerApprovedBy ?? author;
+    if (ownerApprovalNote !== undefined) next.ownerApprovalNote = ownerApprovalNote;
+    if (approvalReason !== undefined) next.approvalReason = approvalReason;
+    return;
+  }
+
+  if (body.requiresOwnerApproval === false || body.ownerApprovalState === 'none') {
+    next.requiresOwnerApproval = false;
+    next.ownerApprovalState = 'none';
+    next.ownerApprovedAt = null;
+    next.ownerApprovedBy = canApprove ? (body.ownerApprovedBy ?? author) : null;
+    if (ownerApprovalNote !== undefined) next.ownerApprovalNote = ownerApprovalNote;
+    next.approvalReason = approvalReason === undefined ? null : approvalReason;
+    return;
+  }
+
+  if (body.requiresOwnerApproval === true || body.ownerApprovalState === 'pending') {
+    next.requiresOwnerApproval = true;
+    next.ownerApprovalState = 'pending';
+    next.ownerApprovedAt = null;
+    next.ownerApprovedBy = null;
+    next.ownerApprovalNote = null;
+    if (approvalReason !== undefined) next.approvalReason = approvalReason;
+    return;
+  }
+
+  if (approvalReason !== undefined) next.approvalReason = approvalReason;
+  if (canApprove && ownerApprovalNote !== undefined) next.ownerApprovalNote = ownerApprovalNote;
+}
 
 function verification(next, body, iso, author) {
   const agent = author === 'agent';
@@ -110,10 +209,14 @@ function assertAcceptancePassed(acceptance, statusValue, author, flowId = null) 
   if (open.length) throw new BridgeError(422, 'acceptance_open', `acceptance items are not passed: ${open.join(', ')}`, { details: { open } });
 }
 
-// Withdrawing must not be a way around acceptance: only the owner or the flow itself removes a
-// requirement that carries a flowId or acceptance items.
+// Withdrawing must not be a way around acceptance or an owner-approval lock: only the owner
+// (or the flow itself for non-locked flow requirements) removes them.
 function assertWithdrawAllowed(item, author) {
-  if (author === 'owner' || DESIGN_AUTHORS.has(author)) return;
+  if (author === 'owner') return;
+  if (isOwnerApprovalBlocked(item)) {
+    throw new BridgeError(403, 'requirement_withdraw_forbidden', 'a locked requirement waiting for owner approval is withdrawn by the owner only');
+  }
+  if (DESIGN_AUTHORS.has(author)) return;
   if (item.flowId || (Array.isArray(item.acceptance) && item.acceptance.length)) {
     throw new BridgeError(403, 'requirement_withdraw_forbidden', 'a requirement of the requirement flow is withdrawn by the owner or the flow only');
   }
@@ -176,7 +279,7 @@ export function changeRequirement(project, { action, id, body, iso, belongs, aut
     return changed;
   }
   if (action === 'add') {
-    fields(body, ['title', 'details', 'source', 'status', 'sessionIds', 'reason', ...VERIFY_FIELDS, ...DESIGN_FIELDS]);
+    fields(body, ['title', 'details', 'source', 'status', 'sessionIds', 'reason', ...VERIFY_FIELDS, ...DESIGN_FIELDS, ...APPROVAL_FIELDS]);
     if (!SOURCES.has(body.source)) throw badRequest('payload_invalid', 'source must be owner or ai');
     if ((project.requirements ?? []).length >= MAX_REQUIREMENTS) {
       throw conflict('requirement_limit', `a project holds up to ${MAX_REQUIREMENTS} requirements including withdrawals`);
@@ -184,20 +287,27 @@ export function changeRequirement(project, { action, id, body, iso, belongs, aut
     const next = {};
     verification(next, body, iso, author);
     designFields(next, body, author);
+    approvalFields(null, next, body, iso, author);
     assertAcceptancePassed(next.acceptance, body.status, author, next.flowId ?? null);
     if (author === 'agent' && body.reason !== undefined) assertOwnerSurface(body.reason, 'reason');
-    logDenominator(project, iso, 1, body.reason);
-    (project.requirements ??= []).push({
+    const nextStatus = body.status === undefined ? 'not_started' : status(body.status);
+    const nextSessions = body.sessionIds === undefined ? [] : sessionIds(body.sessionIds, belongs);
+    const draft = {
       id: `req_${randomBytes(6).toString('hex')}`,
       title: text(body.title, 'title', 600, false),
       details: body.details === undefined ? null : text(body.details, 'details', 8192, true),
       source: body.source,
-      status: body.status === undefined ? 'not_started' : status(body.status),
-      sessionIds: body.sessionIds === undefined ? [] : sessionIds(body.sessionIds, belongs),
+      status: nextStatus,
+      sessionIds: nextSessions,
       order: (active.at(-1)?.order ?? -1) + 1,
       updatedAt: iso,
       ...next,
-    });
+    };
+    if (author !== 'owner' && isOwnerApprovalBlocked(draft) && (nextStatus === 'in_progress' || nextSessions.length > 0)) {
+      assertOwnerApprovalUnlocked(draft);
+    }
+    logDenominator(project, iso, 1, body.reason);
+    (project.requirements ??= []).push(draft);
     return true;
   }
   const item = active.find((entry) => entry.id === id);
@@ -212,12 +322,55 @@ export function changeRequirement(project, { action, id, body, iso, belongs, aut
   }
   const next = {};
   if (action === 'attach') {
+    assertOwnerApprovalUnlocked(item);
     next.sessionIds = sessionIds([...new Set([...item.sessionIds, body.sessionId])], belongs);
     if (item.status === 'not_started') next.status = 'in_progress';
+  } else if (action === 'approval') {
+    if (!APPROVAL_AUTHORS.has(author)) {
+      throw new BridgeError(
+        403,
+        'owner_approval_unlock_forbidden',
+        'only the owner or an explicit owner-authorized approval path may approve or unlock a locked requirement',
+      );
+    }
+    fields(body, ['action', 'reason', 'ownerInstruction', 'approvedBy']);
+    if (!['approve', 'unlock', 'lock'].includes(body.action)) {
+      throw badRequest('payload_invalid', 'action must be approve, unlock or lock');
+    }
+    const reason = body.reason === undefined ? undefined : text(body.reason, 'reason', 600, true);
+    const ownerInstruction = body.ownerInstruction === undefined ? undefined : text(body.ownerInstruction, 'ownerInstruction', 600, true);
+    const approvedBy = body.approvedBy === undefined
+      ? author
+      : (typeof body.approvedBy === 'string' && body.approvedBy.trim() && body.approvedBy.length <= 64 && !/[\r\n\0]/u.test(body.approvedBy))
+        ? body.approvedBy.trim()
+        : (() => { throw badRequest('payload_invalid', 'approvedBy must be text up to 64 characters'); })();
+    const note = ownerInstruction !== undefined ? ownerInstruction : (reason !== undefined ? reason : null);
+    if (body.action === 'approve') {
+      next.requiresOwnerApproval = true;
+      next.ownerApprovalState = 'approved';
+      next.ownerApprovedAt = iso;
+      next.ownerApprovedBy = approvedBy;
+      next.ownerApprovalNote = note;
+    } else if (body.action === 'unlock') {
+      next.requiresOwnerApproval = false;
+      next.ownerApprovalState = 'none';
+      next.ownerApprovedAt = null;
+      next.ownerApprovedBy = approvedBy;
+      next.ownerApprovalNote = note;
+      next.approvalReason = null;
+    } else {
+      next.requiresOwnerApproval = true;
+      next.ownerApprovalState = 'pending';
+      next.ownerApprovedAt = null;
+      next.ownerApprovedBy = null;
+      next.ownerApprovalNote = null;
+      if (reason !== undefined) next.approvalReason = reason;
+    }
   } else {
-    fields(body, ['title', 'details', 'status', 'sessionIds', ...VERIFY_FIELDS, ...DESIGN_FIELDS]);
+    fields(body, ['title', 'details', 'status', 'sessionIds', ...VERIFY_FIELDS, ...DESIGN_FIELDS, ...APPROVAL_FIELDS]);
     verification(next, body, iso, author);
     designFields(next, body, author);
+    approvalFields(item, next, body, iso, author);
     assertAcceptancePassed(next.acceptance ?? item.acceptance, body.status, author, next.flowId ?? item.flowId ?? null);
     // Replaying the same verified transition must not re-date the evidence.
     if (next.verifiedAt && next.verifiedBy === item.verifiedBy && next.note === item.note
@@ -231,6 +384,14 @@ export function changeRequirement(project, { action, id, body, iso, belongs, aut
     if (body.details !== undefined) next.details = text(body.details, 'details', 8192, true);
     if (body.status !== undefined) next.status = status(body.status);
     if (body.sessionIds !== undefined) next.sessionIds = sessionIds(body.sessionIds, belongs);
+    const merged = { ...item, ...next };
+    if (author !== 'owner' && isOwnerApprovalBlocked(merged)) {
+      if (next.status === 'in_progress') assertOwnerApprovalUnlocked(merged);
+      if (next.sessionIds !== undefined) {
+        const existingSessions = new Set(item.sessionIds ?? []);
+        if (next.sessionIds.some((sid) => !existingSessions.has(sid))) assertOwnerApprovalUnlocked(merged);
+      }
+    }
   }
   if (!Object.keys(next).some((key) => JSON.stringify(next[key]) !== JSON.stringify(item[key]))) return false;
   Object.assign(item, next, { updatedAt: iso });

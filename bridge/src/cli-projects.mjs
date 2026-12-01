@@ -8,7 +8,7 @@ import { badRequest, conflict, notFound } from './errors.mjs';
 import { createDecisionStore } from './decisions/store.mjs';
 import { isWaiting } from './decisions/service.mjs';
 import { createProjectRoutes, createProjectStore } from './routes/projects.mjs';
-import { REQUIREMENT_ID, projectRequirements } from './routes/project-requirements.mjs';
+import { assertOwnerApprovalUnlocked, REQUIREMENT_ID, projectRequirements } from './routes/project-requirements.mjs';
 import { sessionOptionsReader } from './sessions/options.mjs';
 import { composePrompt } from './sessions/service.mjs';
 import { createSessionStore, SESSION_ID_PATTERN } from './sessions/store.mjs';
@@ -16,6 +16,9 @@ import { assignSessionProject, projectSessionViews, resolveProject } from './ses
 
 export const PROJECTS_USAGE = `laa-bridge projects assign <project name|id> <Work agent UUID|Bridge session ID>
   laa-bridge projects list|get [project] [--json]
+  laa-bridge projects lock <project name|id> <req_id> [--reason <text>] [--json]
+  laa-bridge projects approve <project name|id> <req_id> --owner-instruction <text> [--unlock] [--json]  trusted Monet runner only
+  laa-bridge projects unlock <project name|id> <req_id> --owner-instruction <text> [--json]  trusted Monet runner only
   laa-bridge projects sessions [--json]      export Work session project membership
   laa-bridge projects report <project-id> --request-id <id> [--json]  trusted Monet runner only
   laa-bridge projects rpc                 read an internal project-tool request from stdin`;
@@ -50,14 +53,28 @@ async function readInput() {
   throw badRequest('payload_invalid', 'expected a JSON object');
 }
 
-export async function projectsCommand(positional, flags, { stateDir = resolveStateDir(), input = readInput } = {}) {
+export async function projectsCommand(positional, flags, { stateDir = resolveStateDir(), input = readInput, post = monetPost } = {}) {
   const [command, target, sessionId] = positional;
   try {
     if (flags.help) { console.log(PROJECTS_USAGE); return 0; }
     if (command === 'report') {
       if (sessionId !== undefined || !/^prj_[0-9a-f]{12}$/.test(target ?? '') || typeof flags['request-id'] !== 'string'
         || Object.keys(flags).some((flag) => !['request-id', 'json'].includes(flag))) throw badRequest('project_operation_invalid', PROJECTS_USAGE);
-      console.log(JSON.stringify({ ok: true, data: await monetPost('/v1/monet/completion-report', { projectId: target, requestId: flags['request-id'] }) }));
+      console.log(JSON.stringify({ ok: true, data: await post('/v1/monet/completion-report', { projectId: target, requestId: flags['request-id'] }) }));
+      return 0;
+    }
+    if (command === 'approve' || command === 'unlock') {
+      const allowed = command === 'approve' ? ['owner-instruction', 'unlock', 'json'] : ['owner-instruction', 'json'];
+      if (!target || !REQUIREMENT_ID.test(sessionId ?? '') || typeof flags['owner-instruction'] !== 'string'
+        || Object.keys(flags).some((flag) => !allowed.includes(flag))) throw badRequest('project_operation_invalid', PROJECTS_USAGE);
+      const projects = createProjectStore({ file: join(stateDir, 'projects.json') });
+      const project = resolveProject(projects, target);
+      const action = command === 'unlock' || flags.unlock === true ? 'unlock' : 'approve';
+      const data = await post(`/v1/monet/projects/${project.id}/requirements/${sessionId}/owner-approval`, {
+        action,
+        ownerInstruction: flags['owner-instruction'],
+      });
+      console.log(JSON.stringify({ ok: true, data }));
       return 0;
     }
     const sessionStore = createSessionStore({ file: join(stateDir, 'sessions.json') });
@@ -70,6 +87,7 @@ export async function projectsCommand(positional, flags, { stateDir = resolveSta
     }
     const request = command === 'rpc' ? await input()
       : command === 'assign' ? { op: 'assign', project: target, sessionId }
+      : command === 'lock' ? { op: 'lock', project: target, requirementId: sessionId, reason: flags.reason }
       : { op: command, project: target, cursor: flags.cursor ?? null };
     const projects = createProjectStore({ file: join(stateDir, 'projects.json') });
     const decisions = createDecisionStore({ dir: stateDir });
@@ -105,11 +123,25 @@ export async function projectsCommand(positional, flags, { stateDir = resolveSta
       case 'requirement_update': result = handle('PATCH', requirementPath(), request.body); break;
       case 'requirement_order': result = handle('PUT', `${pathFor()}/requirements/order`, request.body); break;
       case 'requirement_withdraw': result = handle('DELETE', requirementPath(), request.body); break;
+      case 'lock': {
+        if (typeof request.requirementId !== 'string' || !REQUIREMENT_ID.test(request.requirementId)) {
+          throw badRequest('requirement_invalid', 'specify a requirement ID');
+        }
+        const project = resolve();
+        request.etag = `"${project.version}"`;
+        result = handle('PATCH', `/v1/projects/${project.id}/requirements/${request.requirementId}`, {
+          requiresOwnerApproval: true,
+          ...(request.reason !== undefined ? { approvalReason: request.reason } : {}),
+        });
+        break;
+      }
       case 'prepare': {
         const project = resolve();
         if (project.archivedAt) throw conflict('project_archived', 'choose an active project');
-        if (request.requirementId != null && !projectRequirements(project).some((row) => row.id === request.requirementId)) {
-          throw notFound('requirement not found');
+        if (request.requirementId != null) {
+          const reqRow = projectRequirements(project).find((row) => row.id === request.requirementId);
+          if (!reqRow) throw notFound('requirement not found');
+          assertOwnerApprovalUnlocked(reqRow);
         }
         if (typeof request.prompt !== 'string' || !request.prompt.trim() || Buffer.byteLength(request.prompt) > 8192) {
           throw badRequest('task_prompt_required', 'expected task prompt up to 8192 bytes');
@@ -144,7 +176,12 @@ export async function projectsCommand(positional, flags, { stateDir = resolveSta
     return 0;
   } catch (error) {
     const safeCode = error.status === 404 ? 'project_or_session_not_found' : error.status ? error.code : 'projects_unavailable';
-    console.log(JSON.stringify({ ok: false, error: safeCode, ...(error.status === 422 ? { status: 422, message: error.message } : {}) }));
+    const withDetail = [403, 409, 422].includes(error.status);
+    console.log(JSON.stringify({
+      ok: false,
+      error: safeCode,
+      ...(withDetail ? { status: error.status, message: error.message, ...(error.details ? { details: error.details } : {}) } : {}),
+    }));
     return error.status === 404 ? 3 : error.status === 409 || error.status === 412 ? 4 : 1;
   }
 }
