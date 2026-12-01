@@ -62,6 +62,11 @@ struct LAAModelEffortPickers<ModelMenu: View, EffortMenu: View>: View {
     /// Shown for a value not known yet in place of 不明: 確認中… while it is
     /// being read, 未確認 when it can't be (D-25). Nil keeps 不明.
     var placeholder: String? = nil
+    /// What the menus list, as a value. Given, the capsules and their menus are
+    /// rebuilt only when it or a shown value changes: a screen that re-reads
+    /// every few seconds (a running session, Chat) otherwise rebuilt an open
+    /// menu and threw its scroll back to the top (owner, 2026-12-01).
+    var menuKey: String? = nil
     var modelMenu: () -> ModelMenu
     var effortMenu: () -> EffortMenu
 
@@ -70,7 +75,7 @@ struct LAAModelEffortPickers<ModelMenu: View, EffortMenu: View>: View {
          attention: Bool = false, changingModel: Bool = false, changingEffort: Bool = false,
          effortFixed: Bool = false, identifier: String,
          modelValueSuffix: String? = nil, modelHint: String = "Change Model", effortHint: String = "Change Effort",
-         placeholder: String? = nil,
+         placeholder: String? = nil, menuKey: String? = nil,
          @ViewBuilder modelMenu: @escaping () -> ModelMenu,
          @ViewBuilder effortMenu: @escaping () -> EffortMenu) {
         self.harness = harness
@@ -79,6 +84,7 @@ struct LAAModelEffortPickers<ModelMenu: View, EffortMenu: View>: View {
         self.effortFixed = effortFixed
         self.identifier = identifier; self.modelValueSuffix = modelValueSuffix
         self.modelHint = modelHint; self.effortHint = effortHint; self.placeholder = placeholder
+        self.menuKey = menuKey
         self.modelMenu = modelMenu; self.effortMenu = effortMenu
     }
 
@@ -88,7 +94,19 @@ struct LAAModelEffortPickers<ModelMenu: View, EffortMenu: View>: View {
     private var effortText: String { LAAEffortCapsule.text(effort: effort, current: current, placeholder: placeholder) }
     private var spokenModel: String { (harness.map { $0.name + ", " } ?? "") + modelText + (modelValueSuffix ?? "") }
 
+    private var stableKey: String? {
+        menuKey.map { key in
+            [key, model ?? "", provider ?? "", effort ?? "", name ?? "", harness.map { String(describing: $0) } ?? "",
+             "\(current)\(attention)\(changingModel)\(changingEffort)\(effortFixed)",
+             placeholder ?? "", modelValueSuffix ?? "", modelHint, effortHint].joined(separator: "\u{1F}")
+        }
+    }
+
     var body: some View {
+        LAAStableContent(key: stableKey) { row }.equatable()
+    }
+
+    private var row: some View {
         LAAWrapRow {
             Menu { modelMenu() } label: {
                 LAAModelCapsule(model: model, provider: provider, name: name, current: current,
@@ -125,6 +143,15 @@ struct LAAModelEffortPickers<ModelMenu: View, EffortMenu: View>: View {
             }
         }
     }
+}
+
+/// Re-evaluates its content only when `key` changes; with no key it always
+/// does, as a plain view would.
+struct LAAStableContent<Content: View>: View, Equatable {
+    let key: String?
+    @ViewBuilder let content: () -> Content
+    var body: some View { content() }
+    static func == (lhs: Self, rhs: Self) -> Bool { lhs.key != nil && lhs.key == rhs.key }
 }
 
 extension LAAModelEffortPickers where EffortMenu == EmptyView {

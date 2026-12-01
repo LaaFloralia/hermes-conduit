@@ -1832,7 +1832,13 @@ final class ChatScrollEngine: ObservableObject {
 /// Sync across devices; on by default.
 enum ChatReplyStartPreference {
     static let key = "conduit.chat.stopAtReplyStart"
+    #if LAA_BUILD
+    // Owner 2026-12-01: an opened chat lands at its latest message and the composer,
+    // not at the start of the last reply (which left a long reply to scroll down).
+    static let defaultOn = false
+    #else
     static let defaultOn = true
+    #endif
 
     static var isOn: Bool {
         UserDefaults.standard.object(forKey: key) as? Bool ?? defaultOn

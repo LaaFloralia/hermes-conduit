@@ -150,11 +150,22 @@ export function createDecisionService({ store, sessionStore = null, sessions = n
       }
     }
   }
+  // Every device polls the board; one full pass (engine sync, asker checks)
+  // serves them all for a few seconds instead of costing ~350 ms per read.
+  const LIST_FRESH_MS = 5_000;
+  let listSyncedAt = -Infinity;
+  let listSyncing = null;
   async function list({ local = false } = {}) {
-    if (!local) {
-      await sessions?.syncDaemon();
-      await reconcile();
-      await sync();
+    if (!local && now() - listSyncedAt >= LIST_FRESH_MS) {
+      listSyncing ??= (async () => {
+        try {
+          await sessions?.syncDaemon();
+          await reconcile();
+          await sync();
+          listSyncedAt = now();
+        } finally { listSyncing = null; }
+      })();
+      await listSyncing;
     }
     const items = store.all().filter((r) => onDecisionBoard(r, now())).map((r) => ({ kind: 'board', ...view(r) }));
     for (const r of (local || sessions) ? sessionStore?.all() ?? [] : []) {

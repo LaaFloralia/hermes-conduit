@@ -28,7 +28,7 @@ const PAID_ROUTES = { 'hermes-claude-api': { prefix: 'anthropic:', suffix: '（A
   'hermes-openai-api': { prefix: 'openai-api:', suffix: '（API）' }, 'dsh-venice': { prefix: '', suffix: '（Venice）' },
   'claude-api': { prefix: '', suffix: '（API）' }, 'pi-openai-api': { prefix: '', suffix: '（API）' },
   'pi-gemini-api': { prefix: '', suffix: '（API）' }, 'pi-claude-api': { prefix: '', suffix: '（API）' } };
-const MANUAL_API_ROUTES = new Set(['dsh-refuseless', 'pi-gemini-api', 'pi-claude-api', 'claude-api', 'pi-openai-api', 'hermes-claude-api', 'hermes-openai-api', 'dsh-venice']);
+const MANUAL_API_ROUTES = new Set(['dsh-refuseless', 'pi-opencode-go', 'pi-gemini-api', 'pi-claude-api', 'claude-api', 'pi-openai-api', 'hermes-claude-api', 'hermes-openai-api', 'dsh-venice']);
 const NON_DEFAULT_PROVIDERS = new Set([...MANUAL_API_ROUTES, 'dsh']);
 // The model id a Work entrance and the launch body carry for a profile.
 const DSH_ROUTES = { dsh: 'opencode-go', 'dsh-venice': 'venice', 'dsh-refuseless': 'refuseless' };
@@ -42,6 +42,7 @@ function billingLabel(provider, model) {
     case 'pi-gemini-api': return 'Gemini API（月上限解除・自動チャージOFF）';
     case 'pi-claude-api': return 'Claude APIクレジット（12-13期限）';
     case 'dsh': return 'OpenCode Go 定額 · DSH Worker';
+    case 'pi-opencode-go': return 'OpenCode Go 定額 · Pi（手動）';
     case 'dsh-refuseless': return 'Refuseless 従量 · DSH Orchestrator';
     case 'devin': return model === 'swe-2.1' ? 'Devin Pro（12-08まで無料）' : model === 'swe-2' ? 'Devin Pro（12-08終了）' : 'Devin Pro（従量枠）';
     default: return null;

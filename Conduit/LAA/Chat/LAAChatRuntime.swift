@@ -682,7 +682,10 @@ struct LAAChatModelPickers: View {
                 identifier: "composer.runtime",
                 modelHint: modelLock ?? "この社員のモデルを変更（全グループに反映）",
                 effortHint: effortLock ?? "この社員の推論の強さを変更（全グループに反映）",
-                placeholder: display.placeholder
+                placeholder: display.placeholder,
+                menuKey: [String(describing: harnessGroups.map { ($0.harness.id, $0.choices) }), currentChoice?.id ?? "",
+                          modelLock ?? "", effortLock ?? "", display.reason ?? "", "\(connected)\(phase == .failed)",
+                          shown.effort ?? "", effortChoices.joined(separator: ",")].joined(separator: "\u{1E}")
             ) {
                 modelMenu
             } effortMenu: {

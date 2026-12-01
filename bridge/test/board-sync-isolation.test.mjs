@@ -229,6 +229,9 @@ test('an uncorroborated 404 keeps the decision open; the same lookup plus confir
       daemonDeletedAt: deleted ? new Date(epoch).toISOString() : null })) } });
   assert.equal((await f.service.list()).items.length, 2);
   deleted = true;
+  // A read inside the freshness window reuses the last pass.
+  assert.equal((await f.service.list()).items.length, 2);
+  f.advance(5_000);
   assert.equal((await f.service.list()).items.length, 0);
   assert(f.store.all().every((r) => r.status === 'withdrawn'));
 });

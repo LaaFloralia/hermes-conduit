@@ -1078,6 +1078,33 @@ test('a create that never finished runs again under the same key once the in-fli
 });
 
 
+// 2026-12-01: 16 of 31 manual creates met 409 idempotency_key_in_flight because a refused
+// or failed create kept its key reserved; the app showed 「開始結果を確認できていません」.
+test('a refused or failed create frees its key so the same-key retry runs at once', async (t) => {
+  for (const failure of [new BridgeError(503, 'delegation_failed', 'x', { retryable: true }),
+    new BridgeError(409, 'quota_exhausted', 'x', { retryable: true }), new BridgeError(400, 'model_choice_invalid', 'x')]) {
+    const ctx = await boot(t);
+    const create = ctx.adapter.create;
+    ctx.adapter.create = async () => { throw failure; };
+    const refused = await createSession(ctx);
+    assert.equal(refused.body.error.code, failure.code);
+    ctx.adapter.create = create;
+    const again = await createSession(ctx);
+    assert.equal(again.status, 201, JSON.stringify(again.body));
+    assert.equal(ctx.adapter.calls.filter((call) => call.op === 'create').length, 1);
+  }
+});
+
+test('an ambiguous create outcome keeps its key reserved for reconciliation', async (t) => {
+  const ctx = await boot(t);
+  const create = ctx.adapter.create;
+  ctx.adapter.create = async () => { throw new BridgeError(409, 'creation_outcome_unknown', 'x', { retryable: true }); };
+  await createSession(ctx);
+  ctx.adapter.create = create;
+  const early = await createSession(ctx);
+  assert.equal(early.body.error.code, 'idempotency_key_in_flight');
+});
+
 test('initial instruction is private, exact, persisted across restart and independent of later history', async (t) => {
   const ctx = await boot(t);
   const prompt = '  LAAアプリについて、会話名を整理してください。\n最初の依頼の全文。  ';

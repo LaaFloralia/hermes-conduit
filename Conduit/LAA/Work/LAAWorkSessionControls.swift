@@ -153,7 +153,11 @@ struct LAAWorkSessionControls: View {
             current: observing, attention: mismatch != nil, changingModel: (changing && changingWhat == .model) || session.modelSwitch != nil,
             changingEffort: changing && changingWhat != .model, effortFixed: choices.count < 2, identifier: "work.session",
             modelValueSuffix: mismatch.map { "、依頼 " + $0.requested },
-            modelHint: modelLock ?? "Change Model", effortHint: effortLock ?? "Change Effort"
+            modelHint: modelLock ?? "Change Model", effortHint: effortLock ?? "Change Effort",
+            menuKey: [String(describing: harnessGroups), chosen?.id ?? "", currentGroup?.id ?? "", currentEffort ?? "",
+                      String(describing: choices), "\(canChangeEffort)\(mismatch?.seen ?? "")",
+                      String(describing: choices.map(offered)), String(describing: harnessGroups.flatMap(\.models).map { targetProfile($0)?.id ?? "" })]
+                .joined(separator: "\u{1E}")
         ) {
             if let mismatch {
                 // Why the capsule says another model than the one asked for.
