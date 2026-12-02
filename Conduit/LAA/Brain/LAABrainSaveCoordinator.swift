@@ -128,9 +128,26 @@ struct LAABrainSaveCoordinator {
                         #endif
                         try Self.verifyNoteParent(root: root, path: snapshot.path, expected: sourceFD)
                         try Self.verifyNoteParent(root: root, path: destination, expected: targetFD, allowTrash: toTrash)
-                        guard renameatx_np(sourceFD, sourceName, targetFD, targetName, UInt32(RENAME_EXCL)) == 0 else {
-                            if errno == EEXIST { throw SaveError.destinationExists }
-                            throw SaveError.storage
+                        if renameatx_np(sourceFD, sourceName, targetFD, targetName, UInt32(RENAME_EXCL)) != 0 {
+                            if errno == EEXIST {
+                                // On case-insensitive APFS, changing only casing hits EEXIST on RENAME_EXCL
+                                // because source and destination resolve to the same inode.
+                                var srcStat = stat()
+                                var dstStat = stat()
+                                if !toTrash,
+                                   fstatat(sourceFD, sourceName, &srcStat, AT_SYMLINK_NOFOLLOW) == 0,
+                                   fstatat(targetFD, targetName, &dstStat, AT_SYMLINK_NOFOLLOW) == 0,
+                                   srcStat.st_dev == dstStat.st_dev,
+                                   srcStat.st_ino == dstStat.st_ino {
+                                    guard renameat(sourceFD, sourceName, targetFD, targetName) == 0 else {
+                                        throw SaveError.storage
+                                    }
+                                } else {
+                                    throw SaveError.destinationExists
+                                }
+                            } else {
+                                throw SaveError.storage
+                            }
                         }
                         coordinator.item(at: source, didMoveTo: target)
                         guard fsync(sourceFD) == 0, fsync(targetFD) == 0 else { throw SaveError.durabilityUncertain }

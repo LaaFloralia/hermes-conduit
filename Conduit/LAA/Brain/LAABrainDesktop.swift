@@ -211,20 +211,28 @@ struct LAABrainDesktopBreadcrumb: View {
 
     var body: some View {
         let target = (desktop ? LAACanvas.mac : .iphone).touchTarget
+        let textRole: LAAType.TextRole = desktop ? .secondary : .body
+        let segmentPadding: CGFloat = desktop ? 0 : LAASpace.s8
+        let minWidth: CGFloat? = desktop ? nil : target
         let layout = Self.segments(for: parts)
-        HStack(spacing: LAASpacing.x1) {
+        HStack(spacing: desktop ? LAASpacing.x1 : LAASpace.s4) {
             if parts.isEmpty {
                 Text(verbatim: rootName)
+                    .laaTextStyle(textRole)
+                    .fontWeight(desktop ? .regular : .semibold)
                     .foregroundStyle(LAAColor.text)
                     .lineLimit(1)
+                    .frame(minHeight: target, alignment: .leading)
                     .accessibilityIdentifier("laa.brain.folder.current")
             } else {
                 Button { open("") } label: {
                     Text(verbatim: rootName)
-                        .laaTextStyle(.secondary)
+                        .laaTextStyle(textRole)
+                        .fontWeight(desktop ? .regular : .medium)
                         .foregroundStyle(LAAColor.link)
                         .lineLimit(1)
-                        .frame(minHeight: target)
+                        .padding(.horizontal, segmentPadding)
+                        .frame(minWidth: minWidth, minHeight: target)
                         .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
@@ -238,9 +246,11 @@ struct LAABrainDesktopBreadcrumb: View {
                         }
                     } label: {
                         Text(verbatim: "…")
-                            .laaTextStyle(.secondary)
+                            .laaTextStyle(textRole)
+                            .fontWeight(desktop ? .regular : .medium)
                             .foregroundStyle(LAAColor.link)
-                            .frame(minHeight: target)
+                            .padding(.horizontal, segmentPadding)
+                            .frame(minWidth: minWidth, minHeight: target)
                             .contentShape(Rectangle())
                     }
                     .accessibilityLabel("Folders")
@@ -251,11 +261,13 @@ struct LAABrainDesktopBreadcrumb: View {
                     chevron
                     Button { open(path) } label: {
                         Text(verbatim: name)
-                            .laaTextStyle(.secondary)
+                            .laaTextStyle(textRole)
+                            .fontWeight(desktop ? .regular : .medium)
                             .foregroundStyle(LAAColor.link)
                             .lineLimit(1)
                             .truncationMode(.tail)
-                            .frame(minHeight: target)
+                            .padding(.horizontal, segmentPadding)
+                            .frame(minWidth: minWidth, minHeight: target)
                             .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
@@ -265,14 +277,17 @@ struct LAABrainDesktopBreadcrumb: View {
                 if let current = layout.visible.last {
                     chevron
                     Text(verbatim: current.0)
+                        .laaTextStyle(textRole)
+                        .fontWeight(desktop ? .regular : .semibold)
                         .foregroundStyle(LAAColor.text)
                         .lineLimit(1)
                         .truncationMode(.head)
+                        .frame(minHeight: target)
                         .accessibilityIdentifier("laa.brain.folder.current")
                 }
             }
         }
-        .laaTextStyle(.secondary)
+        .laaTextStyle(textRole)
         .frame(maxWidth: .infinity, minHeight: target, alignment: .leading)
     }
 

@@ -23,6 +23,7 @@ struct LAABrainSaveEditor: View {
     let didSave: () -> Void
     var inline = false
     var showsBackButton = true
+    var backTitle = "Back"
     var isPinned = false
     var togglePin: () -> Void = {}
     var leave: (() -> Void)? = nil
@@ -67,7 +68,7 @@ struct LAABrainSaveEditor: View {
     #endif
 
     init(root: URL, path: String, autoFocus: Bool = false, inline: Bool = false, updatedAt: Date? = nil,
-         showsBackButton: Bool = true, isPinned: Bool = false, togglePin: @escaping () -> Void = {},
+         showsBackButton: Bool = true, backTitle: String = "Back", isPinned: Bool = false, togglePin: @escaping () -> Void = {},
          leave: (() -> Void)? = nil, manage: (() -> Void)? = nil,
          readingPositions: LAABrainReadingPositions? = nil, onOpenLink: ((String) -> Void)? = nil,
          attachments: ((String) -> AnyView)? = nil,
@@ -78,7 +79,7 @@ struct LAABrainSaveEditor: View {
         self.autoFocus = autoFocus
         self.updatedAt = updatedAt
         self.didSave = didSave
-        self.inline = inline; self.showsBackButton = showsBackButton
+        self.inline = inline; self.showsBackButton = showsBackButton; self.backTitle = backTitle
         self.isPinned = isPinned; self.togglePin = togglePin; self.leave = leave; self.manage = manage
         self.readingPositions = readingPositions; self.onOpenLink = onOpenLink; self.attachments = attachments
         self.relatedNotes = relatedNotes
@@ -152,10 +153,19 @@ struct LAABrainSaveEditor: View {
             .toolbar {
                 if inline {
                     if showsBackButton {
-                        ToolbarItem(placement: .topBarLeading) {
-                            Button { Task { await close() } } label: { Image(systemName: "chevron.left") }
-                                .accessibilityLabel("Back").accessibilityIdentifier("laa.brain.back")
-                                .disabled(saving || busy)
+                        if #available(iOS 26.0, *) {
+                            ToolbarItem(placement: .topBarLeading) {
+                                LAADocBackButton(title: backTitle, disabled: saving || busy) {
+                                    Task { await close() }
+                                }
+                            }
+                            .sharedBackgroundVisibility(.hidden)
+                        } else {
+                            ToolbarItem(placement: .topBarLeading) {
+                                LAADocBackButton(title: backTitle, disabled: saving || busy) {
+                                    Task { await close() }
+                                }
+                            }
                         }
                     }
                     ToolbarItem(placement: .topBarTrailing) {

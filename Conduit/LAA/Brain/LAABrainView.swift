@@ -48,6 +48,9 @@ struct LAABrainView: View {
     @State private var searchError: LAABridgeError?
     @State private var showPairing = false
     @State private var showCreate = false
+    @State private var renameTarget: LAABrainItemTarget?
+    @State private var deleteTarget: LAABrainItemTarget?
+    @State private var deleting = false
     @State private var showRecovery = false
     @State private var hasRecoveryItems = false
     @State private var chooseFolder = false
@@ -97,13 +100,43 @@ struct LAABrainView: View {
             .toolbarBackground(.hidden, for: .navigationBar)
             .toolbar {
                 if local.isReady {
-                    ToolbarItem(placement: .topBarTrailing) { createMenu(parent: "") }
+                    if #available(iOS 26.0, *) {
+                        ToolbarItem(placement: .topBarTrailing) {
+                            LAAToolbarIconButton(systemName: "plus", label: LAACopy.Brain.newNote, identifier: "laa.brain.create") {
+                                localCreate = LAABrainLocalCreateTarget(
+                                    parent: LAABrainHierarchy.inboxParent(in: folderPaths),
+                                    kind: .note,
+                                    ensureParent: true
+                                )
+                            }
+                        }
+                        .sharedBackgroundVisibility(.hidden)
+                    } else {
+                        ToolbarItem(placement: .topBarTrailing) {
+                            LAAToolbarIconButton(systemName: "plus", label: LAACopy.Brain.newNote, identifier: "laa.brain.create") {
+                                localCreate = LAABrainLocalCreateTarget(
+                                    parent: LAABrainHierarchy.inboxParent(in: folderPaths),
+                                    kind: .note,
+                                    ensureParent: true
+                                )
+                            }
+                        }
+                    }
                 }
                 if !local.isSelected && (showMacSource || useBridgeFixture) && LAABrainData.available(bridge) {
-                    ToolbarItem(placement: .topBarTrailing) {
-                        Button { showCreate = true } label: { Image(systemName: "plus").frame(width: 44, height: 44) }
-                            .accessibilityLabel(Text(verbatim: LAACopy.Brain.newNote))
-                            .accessibilityIdentifier("laa.brain.create")
+                    if #available(iOS 26.0, *) {
+                        ToolbarItem(placement: .topBarTrailing) {
+                            LAAToolbarIconButton(systemName: "plus", label: LAACopy.Brain.newNote, identifier: "laa.brain.create") {
+                                showCreate = true
+                            }
+                        }
+                        .sharedBackgroundVisibility(.hidden)
+                    } else {
+                        ToolbarItem(placement: .topBarTrailing) {
+                            LAAToolbarIconButton(systemName: "plus", label: LAACopy.Brain.newNote, identifier: "laa.brain.create") {
+                                showCreate = true
+                            }
+                        }
                     }
                 }
                 LAASettingsToolbar(action: onRequestSettings)
@@ -114,33 +147,38 @@ struct LAABrainView: View {
             .navigationDestination(for: LAABrainRoute.self) { route in
                 switch route {
                 case .folder(let folder):
-                    ZStack {
-                        LAAColor.background.ignoresSafeArea()
-                        ScrollView {
-                            VStack(alignment: .leading, spacing: LAASpacing.x2) {
-                                LAABrainDesktopBreadcrumb(folder: folder, rootName: local.location?.rawValue ?? "Brain") { parent in
-                                    if parent.isEmpty { path = []; return }
-                                    if let index = path.firstIndex(of: .folder(parent)) { path = Array(path.prefix(index + 1)) }
+                    folderDestination(folder)
+                        .navigationTitle("")
+                        .navigationBarBackButtonHidden(true)
+                        .toolbar {
+                            if #available(iOS 26.0, *) {
+                                ToolbarItem(placement: .topBarLeading) {
+                                    LAADocBackButton(title: LAABrainHierarchy.backTitle(for: folder)) {
+                                        if !path.isEmpty { path.removeLast() }
+                                    }
                                 }
-                                folderContents(folder)
+                                .sharedBackgroundVisibility(.hidden)
+                            } else {
+                                ToolbarItem(placement: .topBarLeading) {
+                                    LAADocBackButton(title: LAABrainHierarchy.backTitle(for: folder)) {
+                                        if !path.isEmpty { path.removeLast() }
+                                    }
+                                }
                             }
-                            .padding(.horizontal, LAACanvas.iphone.margin)
-                            .padding(.vertical, LAASpacing.x2)
-                            .laaPageWidth()
+                            if local.isReady {
+                                let ensureHQ = folder.caseInsensitiveCompare("HQ") == .orderedSame
+                                if #available(iOS 26.0, *) {
+                                    ToolbarItem(placement: .topBarTrailing) {
+                                        createMenu(parent: folder, ensureParent: ensureHQ)
+                                    }
+                                    .sharedBackgroundVisibility(.hidden)
+                                } else {
+                                    ToolbarItem(placement: .topBarTrailing) {
+                                        createMenu(parent: folder, ensureParent: ensureHQ)
+                                    }
+                                }
+                            }
                         }
-                    }
-                    .navigationTitle("")
-                    .navigationBarBackButtonHidden(true)
-                    .toolbar {
-                        ToolbarItem(placement: .topBarLeading) {
-                            Button { if !path.isEmpty { path.removeLast() } } label: {
-                                Label { Text("Back") } icon: { Image(systemName: "chevron.left") }
-                            }.accessibilityIdentifier("laa.brain.back")
-                        }
-                        if local.isReady {
-                            ToolbarItem(placement: .topBarTrailing) { createMenu(parent: folder) }
-                        }
-                    }
                 case .note(let reference):
                     LAABrainNoteView(reference: reference, files: files, local: local, isLocal: local.isReady,
                                      index: index, isPinned: pins.contains(reference.path),
@@ -170,6 +208,36 @@ struct LAABrainView: View {
                     Task { await load() }
                 }
                 .laaSheetSize(.form)
+            }
+        }
+        .sheet(item: $renameTarget) { target in
+            if let root = try? local.snapshot() {
+                LAABrainRenameView(root: root, rootName: local.location?.rawValue ?? root.lastPathComponent,
+                                   target: target) { destination in
+                    applyRename(target: target, destination: destination, root: root)
+                    Task { await load() }
+                }
+                .laaSheetSize(.form)
+            }
+        }
+        .confirmationDialog(
+            Text(verbatim: deleteDialogTitle),
+            isPresented: Binding(get: { deleteTarget != nil }, set: { if !$0 { deleteTarget = nil } }),
+            titleVisibility: .visible
+        ) {
+            if let target = deleteTarget {
+                Button(role: .destructive) {
+                    deleteTarget = nil
+                    Task { await performDelete(target) }
+                } label: { Text(verbatim: "削除") }
+                    .accessibilityIdentifier("laa.brain.delete.confirm")
+                Button(role: .cancel) { deleteTarget = nil } label: { Text(verbatim: LAACopy.Brain.cancel) }
+            }
+        } message: {
+            if let target = deleteTarget {
+                Text(verbatim: target.isFolder
+                     ? "このフォルダと中の項目を .trash に移動します。"
+                     : "このノートを .trash に移動します。復元履歴にも残ります。")
             }
         }
         .sheet(isPresented: $showRecovery) {
@@ -507,15 +575,28 @@ struct LAABrainView: View {
     /// phone's device name would be wrong there.
     private var localFolderLabel: String { LAADeviceCopy.shown("このiPhoneのフォルダ") }
 
-    private func createMenu(parent: String) -> some View {
+    private func createMenu(parent: String, ensureParent: Bool = false) -> some View {
         Menu {
-            Button(String("Today's Note")) { dailyRequest.enqueue() }
-                .accessibilityIdentifier("laa.brain.daily")
-            Button("新規ノート", systemImage: "square.and.pencil") { localCreate = LAABrainLocalCreateTarget(parent: parent, kind: .note) }
-                .accessibilityIdentifier("laa.brain.localCreate.note")
-            Button("新規フォルダ", systemImage: "folder.badge.plus") { localCreate = LAABrainLocalCreateTarget(parent: parent, kind: .folder) }
-                .accessibilityIdentifier("laa.brain.localCreate.folder")
-        } label: { Image(systemName: "plus").accessibilityLabel("新規作成") }
+            Button {
+                localCreate = LAABrainLocalCreateTarget(parent: parent, kind: .note, ensureParent: ensureParent)
+            } label: {
+                Label { Text(verbatim: "新規ノート") } icon: { Image(systemName: "square.and.pencil") }
+            }
+            .accessibilityIdentifier("laa.brain.localCreate.note")
+            Button {
+                localCreate = LAABrainLocalCreateTarget(parent: parent, kind: .folder, ensureParent: ensureParent)
+            } label: {
+                Label { Text(verbatim: "新規フォルダ") } icon: { Image(systemName: "folder.badge.plus") }
+            }
+            .accessibilityIdentifier("laa.brain.localCreate.folder")
+        } label: {
+            if laaDesktop {
+                Image(systemName: "plus").accessibilityLabel(Text(verbatim: "新規作成"))
+            } else {
+                LAACompactGlassIcon(icon: .new, systemName: "plus", tint: LAAColor.link)
+                    .accessibilityLabel(Text(verbatim: "新規作成"))
+            }
+        }
         .accessibilityIdentifier("laa.brain.localCreate")
     }
 
@@ -559,62 +640,140 @@ struct LAABrainView: View {
     private var noteHome: some View {
         let pinned = files.filter { pins.contains($0.path) }.sorted { $0.modifiedAt > $1.modifiedAt }
         return VStack(alignment: .leading, spacing: LAASpacing.section) {
-            if local.isReady {
-                VStack(alignment: .leading, spacing: LAASpacing.x2) {
-                    sectionHeading("Today")
-                    paperPanel {
-                        Button { dailyRequest.enqueue() } label: {
-                            HStack(spacing: LAASpacing.x3) {
-                                Image(systemName: "calendar").foregroundStyle(LAAColor.link)
-                                Text(verbatim: LAADateText.string(.now, .day)).laaTextStyle(.body)
-                                Spacer()
-                                Image(systemName: "square.and.pencil").foregroundStyle(LAAColor.secondaryText)
-                            }
-                            .frame(minHeight: LAASpacing.minimumRowHeight)
-                            .contentShape(Rectangle())
-                        }.buttonStyle(.plain).accessibilityIdentifier("laa.brain.daily")
+            if laaDesktop {
+                if local.isReady {
+                    VStack(alignment: .leading, spacing: LAASpacing.x2) {
+                        sectionHeading("Today")
+                        paperPanel { todayDailyRow }
                     }
                 }
-            }
-            if !pinned.isEmpty {
-                VStack(alignment: .leading, spacing: LAASpacing.x2) {
-                    sectionHeading("Pinned")
-                    paperPanel { ForEach(pinned) { noteLink($0) } }
+                if !pinned.isEmpty {
+                    VStack(alignment: .leading, spacing: LAASpacing.x2) {
+                        sectionHeading("Pinned")
+                        paperPanel { ForEach(pinned) { noteLink($0) } }
+                    }
                 }
-            }
-            VStack(alignment: .leading, spacing: LAASpacing.x2) {
-                HStack {
-                    sectionHeading("Folders")
-                    Spacer()
-                    Menu {
-                        Button("Tags") { localMode = 2; selectedTag = nil }.accessibilityIdentifier("laa.brain.filter.tags")
-                        Button("Gallery") { localMode = 4 }.accessibilityIdentifier("laa.brain.filter.gallery")
-                        if files.contains(where: { $0.conflictOriginalPath != nil }) { Button("Conflicts") { localMode = 3 } }
-                        Divider()
-                        Button("Sort by Name") { folderSortNewest = false }
-                        Button("Sort by Date") { folderSortNewest = true }
-                        if !laaDesktop && local.isReady {
-                            Divider()
-                            Button("Choose Folder") { chooseFolder = true }
-                            if hasRecoveryItems { recoveryAction }
-                            Button("Use Mac") {
-                                do { try local.disconnect(); showMacSource = true; path = []; query = "" }
-                                catch { localError = LAABrainVaultError.unreadable.message }
-                            }
+                VStack(alignment: .leading, spacing: LAASpacing.x2) {
+                    HStack {
+                        sectionHeading("Folders")
+                        Spacer()
+                        localOptionsMenu
+                    }
+                    if files.isEmpty && folderNames("").isEmpty {
+                        Text(verbatim: "ノートはありません。").laaTextStyle(.body).foregroundStyle(LAAColor.secondaryText)
+                    } else {
+                        paperPanel { folderContents("", excluding: pins) }
+                    }
+                }
+            } else {
+                let extraFolders = LAABrainHierarchy.extraRootFolders(in: folderNames(""))
+                let rootNotes = folderNotes("").filter { !pins.contains($0.path) }
+                paperPanel {
+                    todayDailyRow
+                    rootContainerRow(
+                        title: "Brain",
+                        destination: LAABrainHierarchy.brainDestination(in: folderPaths),
+                        identifier: "laa.brain.folder.Brain"
+                    )
+                    rootContainerRow(
+                        title: "HQ",
+                        destination: LAABrainHierarchy.hqDestination(in: folderPaths),
+                        identifier: "laa.brain.folder.HQ"
+                    )
+                }
+                if !pinned.isEmpty {
+                    VStack(alignment: .leading, spacing: LAASpacing.x2) {
+                        sectionHeading("Pinned")
+                        paperPanel { ForEach(pinned) { noteLink($0) } }
+                    }
+                }
+                if !extraFolders.isEmpty || !rootNotes.isEmpty {
+                    VStack(alignment: .leading, spacing: LAASpacing.x2) {
+                        HStack {
+                            sectionHeading("Folders")
+                            Spacer()
+                            if local.isReady { localOptionsMenu }
                         }
-                    } label: {
-                        let target = (laaDesktop ? LAACanvas.mac : .iphone).touchTarget
-                        Image(systemName: "ellipsis").frame(width: target, height: target)
+                        paperPanel {
+                            ForEach(extraFolders, id: \.self) { name in folderLink(name, parent: "") }
+                            ForEach(rootNotes) { file in noteLink(file) }
+                        }
                     }
-                    .accessibilityLabel("Folder Menu").accessibilityIdentifier("laa.brain.localOptions")
-                }
-                if files.isEmpty && folderNames("").isEmpty {
-                    Text(verbatim: "ノートはありません。").laaTextStyle(.body).foregroundStyle(LAAColor.secondaryText)
-                } else {
-                    paperPanel { folderContents("", excluding: pins) }
+                } else if local.isReady {
+                    HStack {
+                        sectionHeading("Tools")
+                        Spacer()
+                        localOptionsMenu
+                    }
                 }
             }
         }
+    }
+
+    private var todayDailyRow: some View {
+        Button { dailyRequest.enqueue() } label: {
+            HStack(spacing: LAASpacing.x3) {
+                Image(systemName: "calendar").foregroundStyle(LAAColor.link)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(verbatim: "Today's Daily Note").laaTextStyle(.body).foregroundStyle(LAAColor.text)
+                    Text(verbatim: LAADateText.string(.now, .day)).laaTextStyle(.secondary).foregroundStyle(LAAColor.secondaryText)
+                }
+                Spacer()
+                Image(systemName: "square.and.pencil").foregroundStyle(LAAColor.secondaryText)
+            }
+            .padding(.vertical, LAASpacing.x2)
+            .frame(minHeight: LAACanvas.iphone.rowMinHeight)
+            .overlay(alignment: .bottom) {
+                if !laaDesktop {
+                    Rectangle().fill(LAAColor.separator).frame(height: LAAStroke.rule)
+                }
+            }
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityIdentifier("laa.brain.daily")
+    }
+
+    private func rootContainerRow(title: String, destination: String, identifier: String) -> some View {
+        NavigationLink(value: LAABrainRoute.folder(destination)) {
+            HStack(spacing: LAASpacing.x3) {
+                Image(systemName: "folder").foregroundStyle(LAAColor.link)
+                Text(verbatim: title).laaTextStyle(.body).foregroundStyle(LAAColor.text)
+                Spacer(minLength: 0)
+                Image(systemName: "chevron.forward")
+                    .font(.system(size: LAAType.canvas.label, weight: .semibold))
+                    .foregroundStyle(LAAColor.secondaryText)
+            }
+            .frame(maxWidth: .infinity, minHeight: LAACanvas.iphone.rowMinHeight, alignment: .leading)
+            .overlay(alignment: .bottom) { Rectangle().fill(LAAColor.separator).frame(height: LAAStroke.rule) }
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityIdentifier(identifier)
+    }
+
+    private var localOptionsMenu: some View {
+        Menu {
+            Button("Tags") { localMode = 2; selectedTag = nil }.accessibilityIdentifier("laa.brain.filter.tags")
+            Button("Gallery") { localMode = 4 }.accessibilityIdentifier("laa.brain.filter.gallery")
+            if files.contains(where: { $0.conflictOriginalPath != nil }) { Button("Conflicts") { localMode = 3 } }
+            Divider()
+            Button("Sort by Name") { folderSortNewest = false }
+            Button("Sort by Date") { folderSortNewest = true }
+            if !laaDesktop && local.isReady {
+                Divider()
+                Button("Choose Folder") { chooseFolder = true }
+                if hasRecoveryItems { recoveryAction }
+                Button("Use Mac") {
+                    do { try local.disconnect(); showMacSource = true; path = []; query = "" }
+                    catch { localError = LAABrainVaultError.unreadable.message }
+                }
+            }
+        } label: {
+            let target = (laaDesktop ? LAACanvas.mac : .iphone).touchTarget
+            Image(systemName: "ellipsis").frame(width: target, height: target)
+        }
+        .accessibilityLabel("Folder Menu").accessibilityIdentifier("laa.brain.localOptions")
     }
 
     private func localErrorText(_ message: String) -> some View {
@@ -762,6 +921,247 @@ struct LAABrainView: View {
         }
     }
 
+    @ViewBuilder private func folderDestination(_ folder: String) -> some View {
+        if !local.isReady && folder.caseInsensitiveCompare("HQ") == .orderedSame {
+            ZStack {
+                LAAColor.background.ignoresSafeArea()
+                VStack(alignment: .leading, spacing: LAASpacing.x3) {
+                    LAABrainDesktopBreadcrumb(folder: folder, rootName: "Doc") { parent in
+                        if parent.isEmpty { path = []; return }
+                        path = LAABrainHierarchy.routePath(to: parent)
+                    }
+                    Text(verbatim: "HQを表示するにはこのiPhoneのフォルダを選択してください。")
+                        .laaTextStyle(.body)
+                        .foregroundStyle(LAAColor.text)
+                    Button { chooseFolder = true } label: { Text(verbatim: LAACopy.Brain.chooseFolder) }
+                        .laaGlassButton(prominent: true)
+                        .accessibilityIdentifier("laa.brain.chooseFolder")
+                    Spacer(minLength: 0)
+                }
+                .padding(.horizontal, LAACanvas.iphone.margin)
+                .padding(.vertical, LAASpacing.x2)
+                .laaPageWidth()
+            }
+        } else {
+            let children = folderNames(folder)
+            let notes = folderNotes(folder)
+            List {
+                LAABrainDesktopBreadcrumb(folder: folder, rootName: folder.isEmpty ? "Brain" : "Doc") { parent in
+                    if parent.isEmpty { path = []; return }
+                    path = LAABrainHierarchy.routePath(to: parent)
+                }
+                .listRowInsets(EdgeInsets(top: LAASpacing.x1, leading: LAACanvas.iphone.margin,
+                                          bottom: LAASpacing.x1, trailing: LAACanvas.iphone.margin))
+                .listRowBackground(Color.clear)
+                .listRowSeparator(.hidden)
+
+                if let localError {
+                    localErrorText(localError)
+                        .listRowInsets(EdgeInsets(top: LAASpacing.x1, leading: LAACanvas.iphone.margin,
+                                                  bottom: LAASpacing.x1, trailing: LAACanvas.iphone.margin))
+                        .listRowBackground(Color.clear)
+                        .listRowSeparator(.hidden)
+                }
+
+                if local.isReady && children.isEmpty && notes.isEmpty && !isLoading {
+                    Text(verbatim: "このフォルダは空です。右上の＋から作成できます。")
+                        .laaTextStyle(.secondary)
+                        .foregroundStyle(LAAColor.secondaryText)
+                        .accessibilityIdentifier("laa.brain.emptyFolder")
+                        .listRowInsets(EdgeInsets(top: LAASpacing.x2, leading: LAACanvas.iphone.margin,
+                                                  bottom: LAASpacing.x2, trailing: LAACanvas.iphone.margin))
+                        .listRowBackground(Color.clear)
+                        .listRowSeparator(.hidden)
+                }
+
+                ForEach(children, id: \.self) { name in
+                    folderListRow(name, parent: folder)
+                }
+                ForEach(notes) { file in
+                    noteListRow(file)
+                }
+            }
+            .listStyle(.plain)
+            .scrollContentBackground(.hidden)
+            .background(LAAColor.background.ignoresSafeArea())
+            .environment(\.defaultMinListRowHeight, LAACanvas.iphone.rowMinHeight)
+            .refreshable { await load() }
+        }
+    }
+
+    @ViewBuilder private func folderListRow(_ name: String, parent: String) -> some View {
+        let child = parent.isEmpty ? name : parent + "/" + name
+        let target = LAABrainItemTarget.folder(path: child, name: name)
+        Button { open(.folder(child)) } label: {
+            HStack(spacing: LAASpacing.x3) {
+                Image(systemName: "folder").foregroundStyle(LAAColor.link)
+                Text(verbatim: name).laaTextStyle(.body).foregroundStyle(LAAColor.text)
+                Spacer(minLength: 0)
+                Image(systemName: "chevron.forward")
+                    .font(.system(size: LAAType.canvas.label, weight: .semibold))
+                    .foregroundStyle(LAAColor.secondaryText)
+            }
+            .frame(maxWidth: .infinity, minHeight: LAACanvas.iphone.rowMinHeight, alignment: .leading)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityIdentifier("laa.brain.folder.\(child)")
+        .listRowInsets(EdgeInsets(top: 0, leading: LAACanvas.iphone.margin, bottom: 0, trailing: LAACanvas.iphone.margin))
+        .listRowBackground(Color.clear)
+        .listRowSeparatorTint(LAAColor.separator)
+        .alignmentGuide(.listRowSeparatorLeading) { $0[.leading] }
+        .contextMenu {
+            if local.isReady { itemContextMenu(target) }
+        }
+        .swipeActions(edge: .trailing, allowsFullSwipe: false) {
+            if local.isReady { itemSwipeActions(target) }
+        }
+        .accessibilityActions {
+            if local.isReady {
+                Button { renameTarget = target } label: { Text(verbatim: "名前を変更") }
+                Button(role: .destructive) { deleteTarget = target } label: { Text(verbatim: "削除") }
+            }
+        }
+    }
+
+    @ViewBuilder private func noteListRow(_ file: LAABrainFile) -> some View {
+        let reference = LAABrainReference(file: file, includeInbox: includeInbox)
+        let target = LAABrainItemTarget.note(file)
+        Button { open(.note(reference)) } label: {
+            noteRowContent(file)
+        }
+        .buttonStyle(.plain)
+        .accessibilityIdentifier("laa.brain.note")
+        .listRowInsets(EdgeInsets(top: 0, leading: LAACanvas.iphone.margin, bottom: 0, trailing: LAACanvas.iphone.margin))
+        .listRowBackground(Color.clear)
+        .listRowSeparatorTint(LAAColor.separator)
+        .alignmentGuide(.listRowSeparatorLeading) { $0[.leading] }
+        .contextMenu {
+            if local.isReady { itemContextMenu(target, file: file) }
+        }
+        .swipeActions(edge: .trailing, allowsFullSwipe: false) {
+            if local.isReady { itemSwipeActions(target) }
+        }
+        .accessibilityActions {
+            if local.isReady {
+                Button { renameTarget = target } label: { Text(verbatim: "名前を変更") }
+                Button { togglePin(file.path) } label: {
+                    Text(verbatim: pins.contains(file.path) ? LAACopy.Brain.unpin : LAACopy.Brain.pin)
+                }
+                Button(role: .destructive) { deleteTarget = target } label: { Text(verbatim: "削除") }
+            }
+        }
+    }
+
+    @ViewBuilder private func itemSwipeActions(_ target: LAABrainItemTarget) -> some View {
+        Button(role: .destructive) { deleteTarget = target } label: {
+            Label { Text(verbatim: "削除") } icon: { Image(systemName: "trash") }
+        }
+        .disabled(deleting)
+        .accessibilityIdentifier(target.isFolder ? "laa.brain.folder.delete" : "laa.brain.note.delete")
+
+        Button { renameTarget = target } label: {
+            Label { Text(verbatim: "名前を変更") } icon: { Image(systemName: "pencil") }
+        }
+        .tint(LAAColor.link)
+        .disabled(deleting)
+        .accessibilityIdentifier(target.isFolder ? "laa.brain.folder.rename" : "laa.brain.note.rename")
+    }
+
+    @ViewBuilder private func itemContextMenu(_ target: LAABrainItemTarget, file: LAABrainFile? = nil) -> some View {
+        Button { renameTarget = target } label: {
+            Label { Text(verbatim: "名前を変更") } icon: { Image(systemName: "pencil") }
+        }
+        .disabled(deleting)
+        if let file {
+            let pinned = pins.contains(file.path)
+            Button { togglePin(file.path) } label: {
+                Label { Text(verbatim: pinned ? LAACopy.Brain.unpin : LAACopy.Brain.pin) }
+                    icon: { Image(systemName: pinned ? "pin.slash" : "pin") }
+            }
+        }
+        Divider()
+        Button(role: .destructive) { deleteTarget = target } label: {
+            Label { Text(verbatim: "削除") } icon: { Image(systemName: "trash") }
+        }
+        .disabled(deleting)
+    }
+
+    private func noteRowContent(_ file: LAABrainFile) -> some View {
+        HStack(alignment: .top, spacing: LAASpacing.x4) {
+            Image(systemName: "doc.text").foregroundStyle(LAAColor.link)
+            VStack(alignment: .leading, spacing: LAASpacing.x1) {
+                Text(verbatim: LAADateText.noteTitle(file.title)).laaTextStyle(.body).foregroundStyle(LAAColor.text)
+                if !local.isReady { Text(verbatim: file.path).laaTextStyle(.secondary).foregroundStyle(LAAColor.secondaryText) }
+                if file.conflictOriginalPath != nil { Text(verbatim: local.isReady ? "Conflict Copy" : "Sync conflict").laaTextStyle(.secondary).foregroundStyle(LAAColor.attention) }
+                if file.unreadable != nil { Text(verbatim: "本文を読み込めません").laaTextStyle(.secondary).foregroundStyle(LAAColor.attention) }
+            }
+            Spacer(minLength: 0)
+            if !local.isReady, let date = MessageTimestampFormatter.date(from: file.modifiedAt) {
+                Text(verbatim: LAADateText.string(date, .monthDay)).laaTextStyle(.secondary).foregroundStyle(LAAColor.secondaryText)
+            }
+        }
+        .padding(.vertical, LAASpacing.x2)
+        .frame(maxWidth: .infinity, minHeight: LAACanvas.iphone.rowMinHeight, alignment: .leading)
+        .contentShape(Rectangle())
+    }
+
+    private var deleteDialogTitle: String {
+        guard let target = deleteTarget else { return "" }
+        return target.isFolder
+            ? "フォルダ「\(target.displayName)」を削除しますか？"
+            : "「\(target.displayName)」を削除しますか？"
+    }
+
+    @MainActor private func applyRename(target: LAABrainItemTarget, destination: String, root: URL) {
+        let updated = LAABrainHierarchy.updatedPins(pins, renamingItem: target.path, to: destination, isFolder: target.isFolder)
+        if updated != pins {
+            do {
+                try LAABrainPins.save(updated, root: root)
+                pins = updated
+            } catch { localError = "ピンを保存できませんでした。" }
+        }
+        if target.isFolder {
+            path = LAABrainHierarchy.updatedRoutePath(path, renamingFolder: target.path, to: destination)
+        }
+    }
+
+    @MainActor private func performDelete(_ target: LAABrainItemTarget) async {
+        guard !deleting, let root = try? local.snapshot() else { return }
+        deleting = true
+        localError = nil
+        let sourcePath = target.path
+        let isFolder = target.isFolder
+        do {
+            _ = try await Task.detached(priority: .userInitiated) {
+                if isFolder {
+                    return try LAABrainFolderStore.trashFolder(root: root, path: sourcePath)
+                } else {
+                    return try LAABrainFolderStore.trashNote(root: root, path: sourcePath)
+                }
+            }.value
+            let updated = LAABrainHierarchy.updatedPins(pins, removingItem: sourcePath, isFolder: isFolder)
+            if updated != pins {
+                try? LAABrainPins.save(updated, root: root)
+                pins = updated
+            }
+            if isFolder {
+                path = LAABrainHierarchy.updatedRoutePath(path, removingFolder: sourcePath)
+            }
+            deleting = false
+            await load()
+        } catch LAABrainSaveCoordinator.SaveError.pendingRecovery {
+            deleting = false
+            localError = "未完了の保存履歴があります。先に復元履歴を確認してください。"
+        } catch LAABrainSaveCoordinator.SaveError.sourceChanged {
+            deleting = false
+            localError = "別の変更があります。読み込み直してからやり直してください。"
+        } catch {
+            deleting = false
+            localError = isFolder ? "フォルダを削除できませんでした。" : "ノートを削除できませんでした。"
+        }
+    }
+
     @ViewBuilder private func folderLink(_ name: String, parent: String) -> some View {
         let child = parent.isEmpty ? name : parent + "/" + name
         if let desktop = desktopActions {
@@ -777,7 +1177,12 @@ struct LAABrainView: View {
                 .frame(maxWidth: .infinity, minHeight: LAACanvas.iphone.rowMinHeight, alignment: .leading)
                 .overlay(alignment: .bottom) { Rectangle().fill(LAAColor.separator).frame(height: LAAStroke.rule) }
                 .contentShape(Rectangle())
-            }.buttonStyle(.plain).accessibilityIdentifier("laa.brain.folder.\(child)")
+            }
+            .buttonStyle(.plain)
+            .accessibilityIdentifier("laa.brain.folder.\(child)")
+            .contextMenu {
+                if local.isReady { itemContextMenu(.folder(path: child, name: name)) }
+            }
         }
     }
 
@@ -828,24 +1233,14 @@ struct LAABrainView: View {
                                    togglePin: { togglePin(file.path) })
         } else {
             NavigationLink(value: LAABrainRoute.note(reference)) {
-                HStack(alignment: .top, spacing: LAASpacing.x4) {
-                    Image(systemName: "doc.text").foregroundStyle(LAAColor.link)
-                    VStack(alignment: .leading, spacing: LAASpacing.x1) {
-                        Text(verbatim: LAADateText.noteTitle(file.title)).laaTextStyle(.body).foregroundStyle(LAAColor.text)
-                        if !local.isReady { Text(verbatim: file.path).laaTextStyle(.secondary).foregroundStyle(LAAColor.secondaryText) }
-                        if file.conflictOriginalPath != nil { Text(verbatim: local.isReady ? "Conflict Copy" : "Sync conflict").laaTextStyle(.secondary).foregroundStyle(LAAColor.attention) }
-                        if file.unreadable != nil { Text(verbatim: "本文を読み込めません").laaTextStyle(.secondary).foregroundStyle(LAAColor.attention) }
-                    }
-                    Spacer(minLength: 0)
-                    if !local.isReady, let date = MessageTimestampFormatter.date(from: file.modifiedAt) {
-                        Text(verbatim: LAADateText.string(date, .monthDay)).laaTextStyle(.secondary).foregroundStyle(LAAColor.secondaryText)
-                    }
-                }
-                .padding(.vertical, LAASpacing.x2)
-                .frame(maxWidth: .infinity, minHeight: LAACanvas.iphone.rowMinHeight, alignment: .leading)
-                .overlay(alignment: .bottom) { Rectangle().fill(LAAColor.separator).frame(height: LAAStroke.rule) }
-                .contentShape(Rectangle())
-            }.buttonStyle(.plain).accessibilityIdentifier("laa.brain.note")
+                noteRowContent(file)
+                    .overlay(alignment: .bottom) { Rectangle().fill(LAAColor.separator).frame(height: LAAStroke.rule) }
+            }
+            .buttonStyle(.plain)
+            .accessibilityIdentifier("laa.brain.note")
+            .contextMenu {
+                if local.isReady { itemContextMenu(.note(file), file: file) }
+            }
         }
     }
 

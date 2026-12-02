@@ -118,5 +118,67 @@ final class LAABrainTests: XCTestCase {
         XCTAssertTrue(LAABrainView.hasRecoveryEntries(root: root, journal: journal))
         XCTAssertFalse(LAABrainView.hasRecoveryEntries(root: otherRoot, journal: journal))
     }
+
+    func testHierarchyDestinationsInboxParentAndExtraFolders() {
+        let folders = ["Brain", "Brain/Inbox", "Brain/Company", "HQ", "HQ/tools"]
+        XCTAssertEqual(LAABrainHierarchy.brainDestination(in: folders), "Brain")
+        XCTAssertEqual(LAABrainHierarchy.hqDestination(in: folders), "HQ")
+        XCTAssertEqual(LAABrainHierarchy.inboxParent(in: folders), "Brain/Inbox")
+        XCTAssertEqual(LAABrainHierarchy.extraRootFolders(in: ["Brain", "HQ"]), [])
+        XCTAssertEqual(LAABrainHierarchy.extraRootFolders(in: ["Brain", "HQ", "Misc"]), ["Misc"])
+
+        let lowercaseHQ = ["Brain", "hq", "hq/roles"]
+        XCTAssertEqual(LAABrainHierarchy.hqDestination(in: lowercaseHQ), "hq")
+        XCTAssertEqual(LAABrainHierarchy.inboxParent(in: lowercaseHQ), "Brain/Inbox")
+        XCTAssertEqual(LAABrainHierarchy.extraRootFolders(in: ["Brain", "hq", "Other"]), ["Other"])
+
+        let directVault = ["Company", "Assets"]
+        XCTAssertEqual(LAABrainHierarchy.brainDestination(in: directVault), "")
+        XCTAssertEqual(LAABrainHierarchy.hqDestination(in: directVault), "HQ")
+        XCTAssertEqual(LAABrainHierarchy.inboxParent(in: directVault), "Inbox")
+    }
+
+    func testBackTitlesRoutePathsPinsAndRouteUpdates() {
+        XCTAssertEqual(LAABrainHierarchy.backTitle(for: ""), "Doc")
+        XCTAssertEqual(LAABrainHierarchy.backTitle(for: "Brain"), "Doc")
+        XCTAssertEqual(LAABrainHierarchy.backTitle(for: "HQ"), "Doc")
+        XCTAssertEqual(LAABrainHierarchy.backTitle(for: "Brain/Company"), "Brain")
+        XCTAssertEqual(LAABrainHierarchy.backTitle(for: "Brain/Company/Sub"), "Company")
+
+        XCTAssertEqual(LAABrainHierarchy.backTitle(for: [LAABrainRoute]()), "Doc")
+        XCTAssertEqual(LAABrainHierarchy.backTitle(for: [.note(LAABrainReference(path: "Brain/daily journal/2026-12/2026-12-02.md", includeInbox: true))]), "Doc")
+        XCTAssertEqual(LAABrainHierarchy.backTitle(for: [.folder("Brain"), .note(LAABrainReference(path: "Brain/Start.md", includeInbox: true))]), "Brain")
+        XCTAssertEqual(LAABrainHierarchy.backTitle(for: [.folder("Brain"), .folder("Brain/Company"), .note(LAABrainReference(path: "Brain/Company/Start.md", includeInbox: true))]), "Company")
+
+        XCTAssertEqual(
+            LAABrainHierarchy.routePath(to: "Brain/Company/Sub"),
+            [.folder("Brain"), .folder("Brain/Company"), .folder("Brain/Company/Sub")]
+        )
+        XCTAssertEqual(LAABrainHierarchy.routePath(to: ""), [.folder("")])
+
+        let pins: Set<String> = ["Brain/Company/A.md", "Brain/Company/Sub/B.md", "HQ/C.md"]
+        XCTAssertEqual(
+            LAABrainHierarchy.updatedPins(pins, renamingItem: "Brain/Company/A.md", to: "Brain/Company/Alpha.md", isFolder: false),
+            ["Brain/Company/Alpha.md", "Brain/Company/Sub/B.md", "HQ/C.md"]
+        )
+        XCTAssertEqual(
+            LAABrainHierarchy.updatedPins(pins, renamingItem: "Brain/Company", to: "Brain/Org", isFolder: true),
+            ["Brain/Org/A.md", "Brain/Org/Sub/B.md", "HQ/C.md"]
+        )
+        XCTAssertEqual(
+            LAABrainHierarchy.updatedPins(pins, removingItem: "Brain/Company", isFolder: true),
+            ["HQ/C.md"]
+        )
+
+        let routes: [LAABrainRoute] = [.folder("Brain"), .folder("Brain/Company"), .folder("Brain/Company/Sub")]
+        XCTAssertEqual(
+            LAABrainHierarchy.updatedRoutePath(routes, renamingFolder: "Brain/Company", to: "Brain/Org"),
+            [.folder("Brain"), .folder("Brain/Org"), .folder("Brain/Org/Sub")]
+        )
+        XCTAssertEqual(
+            LAABrainHierarchy.updatedRoutePath(routes, removingFolder: "Brain/Company"),
+            [.folder("Brain")]
+        )
+    }
 }
 #endif

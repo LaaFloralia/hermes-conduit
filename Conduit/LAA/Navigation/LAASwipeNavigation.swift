@@ -393,6 +393,15 @@ struct LAAInteractivePopEnabler: UIViewControllerRepresentable {
             }
             return LAASwipeNavigation.isSwipeActionRecognizer(otherGestureRecognizer)
         }
+
+        func gestureRecognizer(
+            _ gestureRecognizer: UIGestureRecognizer,
+            shouldBeRequiredToFailBy otherGestureRecognizer: UIGestureRecognizer
+        ) -> Bool {
+            guard let scroll = otherGestureRecognizer.view as? UIScrollView,
+                  otherGestureRecognizer === scroll.panGestureRecognizer else { return false }
+            return scroll.contentSize.width <= scroll.bounds.width + 2
+        }
     }
 
     final class EdgeDelegate: NSObject, UIGestureRecognizerDelegate {
@@ -409,6 +418,15 @@ struct LAAInteractivePopEnabler: UIViewControllerRepresentable {
                   nav.presentedViewController == nil else { return false }
             let location = gestureRecognizer.location(in: nav.view)
             return !LAASwipeNavigation.containsInteractiveControlOrExclusion(at: location, in: nav.view)
+        }
+
+        func gestureRecognizer(
+            _ gestureRecognizer: UIGestureRecognizer,
+            shouldBeRequiredToFailBy otherGestureRecognizer: UIGestureRecognizer
+        ) -> Bool {
+            guard let scroll = otherGestureRecognizer.view as? UIScrollView,
+                  otherGestureRecognizer === scroll.panGestureRecognizer else { return false }
+            return scroll.contentSize.width <= scroll.bounds.width + 2
         }
     }
 }
