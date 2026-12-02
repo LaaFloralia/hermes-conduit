@@ -33,6 +33,8 @@ struct ChatView: View {
 #if LAA_BUILD
     /// The working capsule's height follows the text size (laaBottomRoom).
     @Environment(\.dynamicTypeSize) private var laaTypeSize
+    /// Group live turn speaker so All Staff shows mentioned staff thinking motion.
+    @ObservedObject private var laaGroups = LAAGroupsStore.shared
 #endif
     /// V2: the composer floats over the transcript, which scrolls on under
     /// it and fades, instead of ending at a hard edge above it.
@@ -304,12 +306,29 @@ struct ChatView: View {
     }
 
 #if LAA_BUILD
+    private var laaEffectiveGroupSpeaker: String? {
+        guard appState.laaActiveGroup != nil else { return nil }
+        return laaGroups.liveSpeaker
+    }
+
+    private var laaEffectiveIsBusy: Bool {
+        appState.isBusy || laaEffectiveGroupSpeaker != nil
+    }
+
+    private var laaEffectiveTurnStartedAt: Date? {
+        turnStartedAt ?? (laaEffectiveGroupSpeaker != nil ? laaGroups.liveTurnStartedAt : nil)
+    }
+
+    private var laaEffectiveProfile: String {
+        laaEffectiveGroupSpeaker ?? appState.laaActiveGroup?.main ?? appState.conversationIdentityProfile
+    }
+
     /// The pill while a turn runs: its word, the turn's stable start, and
     /// the delegate agents Hermes reports for this conversation.
     private var laaWorkingStatus: LAAWorkingStatus? {
-        LAAChatWorking.status(isBusy: appState.isBusy, startedAt: turnStartedAt,
+        LAAChatWorking.status(isBusy: laaEffectiveIsBusy, startedAt: laaEffectiveTurnStartedAt,
                               toolRunning: runningToolName != nil || runningToolTitle != nil,
-                              agents: appState.delegateAgents, profile: appState.conversationIdentityProfile)
+                              agents: appState.delegateAgents, profile: laaEffectiveProfile)
     }
 
     /// A child opens its live output in the app.
@@ -344,8 +363,8 @@ struct ChatView: View {
     /// free while a turn runs, so the pill never covers the latest line.
     private var laaBottomRoom: CGFloat {
 #if LAA_BUILD
-        appState.isBusy
-            ? LAAWorkingControlMetrics.coverage(children: LAAChatWorking.children(appState.delegateAgents, since: turnStartedAt).count,
+        laaEffectiveIsBusy
+            ? LAAWorkingControlMetrics.coverage(children: LAAChatWorking.children(appState.delegateAgents, since: laaEffectiveTurnStartedAt).count,
                                                 typeSize: laaTypeSize)
             : 1
 #else
@@ -636,6 +655,18 @@ struct ChatView: View {
                 // The running turn's live tail observes only the live
                 // projection, so a streaming tick re-renders these rows and
                 // never this body, the composer, or an open sheet.
+#if LAA_BUILD
+                ChatLiveTurnRows(
+                    projection: appState.liveTurn,
+                    isBusy: laaEffectiveIsBusy,
+                    author: appState.activeProfile,
+                    currentToolName: runningToolName,
+                    currentToolInput: runningToolInput,
+                    currentToolTitle: runningToolTitle,
+                    turnStartedAt: laaEffectiveTurnStartedAt,
+                    repliesElsewhere: appState.activeChatRepliesElsewhere
+                )
+#else
                 ChatLiveTurnRows(
                     projection: appState.liveTurn,
                     isBusy: appState.isBusy,
@@ -646,6 +677,7 @@ struct ChatView: View {
                     turnStartedAt: turnStartedAt,
                     repliesElsewhere: appState.activeChatRepliesElsewhere
                 )
+#endif
 
 #if LAA_BUILD
                 // The turn's delegate agents as one card in the transcript

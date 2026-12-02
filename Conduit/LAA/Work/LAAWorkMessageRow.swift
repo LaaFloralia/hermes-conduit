@@ -49,6 +49,8 @@ struct LAAWorkMessageRow: View {
     let responseSize: Int
     /// The model the AI turns are drawn with (its face beside the name).
     var model: LAAWorkModel? = nil
+    /// Resolved execution harness for this turn (overrides `model?.provider`).
+    var harness: LAAHarness? = nil
     /// Puts this message into the follow-up field as a quote.
     var onQuote: ((String) -> Void)? = nil
     /// The session's folder on the Mac: a relative path a reply names is
@@ -70,7 +72,7 @@ struct LAAWorkMessageRow: View {
                 // Every reply names its model, the in-between progress notes
                 // too (owner, 2026-11-12): a run does not fold the header.
                 LAATranscriptAgentTurn(name: agentName, continues: false, timestamp: message.timestamp) {
-                    LAAHarnessMark(harness: LAAHarness.work(model?.provider), size: LAATranscriptMetrics.avatar)
+                    LAAHarnessMark(harness: harness ?? LAAHarness.work(model?.provider), size: LAATranscriptMetrics.avatar)
                 } content: {
                     VStack(alignment: .leading, spacing: 0) {
                         content

@@ -279,6 +279,7 @@ struct LAAChatTypingRow: View {
     var repliesElsewhere = false
     @EnvironmentObject private var appState: AppState
     @Environment(\.chatRowState) private var rowState
+    @ObservedObject private var groups = LAAGroupsStore.shared
     @State private var showingRecords = false
     var body: some View {
         // The thinking row of the shared transcript (HO-05): the orb and one
@@ -304,14 +305,21 @@ struct LAAChatTypingRow: View {
         if repliesElsewhere { return .idle }
         return currentToolName != nil || currentToolTitle != nil ? .tool : .thinking
     }
+    private var activeProfile: String {
+        if let group = appState.laaActiveGroup {
+            return groups.liveSpeaker ?? group.main
+        }
+        return appState.conversationIdentityProfile
+    }
+
     private var phrase: String {
         if repliesElsewhere { return AppLocalization.string("Replying on another device") }
         if let currentToolTitle { return currentToolTitle }
         if let currentToolName {
             return ChatStepLabel(toolName: currentToolName, input: currentToolInput, catalog: rowState.toolCatalog).runningTitle
         }
-        // An employee's chat: the pill's word for this wait (D-01).
-        return LAAChatWorking.rowPhrase(profile: appState.conversationIdentityProfile)
+        // An employee's chat (or group live speaker): the pill's word for this wait (D-01).
+        return LAAChatWorking.rowPhrase(profile: activeProfile)
     }
     /// What VoiceOver reads: the employee's word without its emoji.
     private var spokenPhrase: String {

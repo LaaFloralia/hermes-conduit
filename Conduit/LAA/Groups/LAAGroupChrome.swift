@@ -30,6 +30,8 @@ struct LAAGroupHeader: View {
     var avatarURL: URL? = nil
     let status: String
     var activity: StaffAvatarActivity = .resting
+    var motionState: LAAStaffMotionState? = nil
+    var activeSpeaker: String? = nil
     var isObscured = false
     var compact = false
     /// The conversation's information page, a row in the member sheet.
@@ -48,12 +50,25 @@ struct LAAGroupHeader: View {
     private var current: String { groups.addressee(in: group) }
     private var currentStaff: LAAStaff { LAAStaff(profile: current) ?? group.mainStaff }
     private var currentName: String { LAAChatPerson.name(currentStaff.name) }
+    private var isLiveSpeaking: Bool { activity == .lively || activeSpeaker != nil }
+    private var displayedProfile: String {
+        if isLiveSpeaking, let activeSpeaker, !activeSpeaker.isEmpty {
+            return activeSpeaker
+        }
+        return current
+    }
+    private var displayedStaff: LAAStaff { LAAStaff(profile: displayedProfile) ?? currentStaff }
+    private var resolvedMotionState: LAAStaffMotionState? {
+        guard isLiveSpeaking else { return motionState }
+        if let motionState, motionState != .idle { return motionState }
+        return .thinking
+    }
     private var prevProfile: String? {
         guard group.memberStaff.count >= 3 else { return nil }
-        return LAAGroupAddresseeSelection.profile(movingFrom: current, offset: -1, in: group)
+        return LAAGroupAddresseeSelection.profile(movingFrom: displayedProfile, offset: -1, in: group)
     }
     private var nextProfile: String? {
-        LAAGroupAddresseeSelection.profile(movingFrom: current, offset: 1, in: group)
+        LAAGroupAddresseeSelection.profile(movingFrom: displayedProfile, offset: 1, in: group)
     }
     /// The connection or call status when there is one, else `@<Addressee> · <N>人`.
     private var line: String {
@@ -106,13 +121,15 @@ struct LAAGroupHeader: View {
             }
 
             Button { showEditor = true } label: {
-                StaffAvatarView(profile: current,
-                                name: currentStaff.name,
-                                fallbackURL: appState.profileAvatarURL(for: current) ?? avatarURL,
+                StaffAvatarView(profile: displayedProfile,
+                                name: displayedStaff.name,
+                                fallbackURL: appState.profileAvatarURL(for: displayedProfile) ?? avatarURL,
                                 size: mascotSize,
                                 scrolling: showEditor || isObscured,
-                                activity: activity)
-                    .id(current)
+                                activity: activity,
+                                motionState: resolvedMotionState,
+                                surface: .chat)
+                    .id(displayedProfile)
                     .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
@@ -122,6 +139,7 @@ struct LAAGroupHeader: View {
         }
         .frame(minWidth: mascotSize * 2.0, minHeight: mascotSize)
         .contentShape(Rectangle())
+        .laaSwipeNavigationExcluded()
         .gesture(
             DragGesture(minimumDistance: 12)
                 .onChanged { value in
@@ -565,6 +583,7 @@ struct LAAGroupAddresseePicker: View {
         } label: {
             carousel
                 .contentShape(Capsule())
+                .laaSwipeNavigationExcluded()
                 .gesture(DragGesture(minimumDistance: 10).onEnded { value in
                     let width = value.predictedEndTranslation.width
                     if width <= -18 { move(1) } else if width >= 18 { move(-1) }
@@ -740,7 +759,7 @@ private struct LAAGroupMemberRuntimePickers: View {
 
     var body: some View {
         LAAModelEffortPickers(
-            harness: harness,
+            harness: .hermes,
             model: display.model,
             provider: display.provider,
             effort: display.effort,

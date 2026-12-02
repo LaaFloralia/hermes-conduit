@@ -129,6 +129,20 @@ class RoutineDeliveryTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             self.report(profile='laa-soap')
 
+    def test_promoted_researcher_and_design_are_handled(self):
+        self.assertTrue(delivery.handles('laa-researcher'))
+        self.assertTrue(delivery.handles('laa-design'))
+        self.assertEqual(delivery.STAFF['laa-researcher'], 'Fermi')
+        self.assertEqual(delivery.STAFF['laa-design'], 'Iris')
+        self.assertEqual(delivery.FIX_ROLE['laa-researcher'], 'CIO')
+        self.assertEqual(delivery.FIX_ROLE['laa-design'], 'Monet')
+        fermi = self.report(run='r-fermi', profile='laa-researcher')
+        iris = self.report(run='r-iris', profile='laa-design')
+        self.assertEqual(fermi['status'], 'shown')
+        self.assertEqual(iris['status'], 'shown')
+        self.assertTrue(self.sent[0]['title'].startswith('Fermi'))
+        self.assertTrue(self.sent[1]['title'].startswith('Iris'))
+
     def test_schema_is_readable_by_plain_sqlite(self):
         self.report()
         with sqlite3.connect(self.root / 'n.db') as db:

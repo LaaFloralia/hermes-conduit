@@ -217,7 +217,9 @@ private struct LAAWorkPaneView: View {
                 onSplit: onSplit, onClose: onClose, onZoom: onZoom
             )
             .onDrag { LAAWorkPaneDrag.provider(.pane(pane.id)) } preview: {
-                LAAWorkPaneDragPreview(title: session?.name ?? LAACopy.paneEmptyTitle, model: session?.observed ?? session?.requested)
+                LAAWorkPaneDragPreview(title: session?.name ?? LAACopy.paneEmptyTitle,
+                                       model: session?.observed ?? session?.requested,
+                                       harness: session.flatMap(LAAHarness.sessionHarness(for:)))
             }
             content
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -355,7 +357,7 @@ private struct LAAWorkPaneHeader: View {
         HStack(spacing: LAASpacing.x2) {
             if many { LAAWorkPaneBadge(value: .init(number: number, focused: focused)) }
             if let session {
-                LAAHarnessMark(harness: LAAHarness.work(session.harness ?? model?.provider), size: 24)
+                LAAHarnessMark(harness: LAAHarness.sessionHarness(for: session), size: 24)
                     .accessibilityHidden(true)
                 VStack(alignment: .leading, spacing: 1) {
                     HStack(spacing: LAASpacing.x1) {
@@ -461,10 +463,11 @@ private struct LAAWorkPaneHeader: View {
 struct LAAWorkPaneDragPreview: View {
     let title: String
     let model: LAAWorkModel?
+    var harness: LAAHarness? = nil
 
     var body: some View {
         HStack(spacing: LAASpacing.x2) {
-            LAAHarnessMark(harness: LAAHarness.work(model?.provider), size: 20)
+            LAAHarnessMark(harness: harness ?? LAAHarness.work(model?.provider), size: 20)
             Text(verbatim: title).laaTextStyle(.secondary).fontWeight(.semibold)
                 .foregroundStyle(LAAColor.text).lineLimit(1)
         }

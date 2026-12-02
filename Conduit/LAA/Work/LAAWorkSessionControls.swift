@@ -132,18 +132,23 @@ struct LAAWorkSessionControls: View {
     private var harnessGroups: [LAAWorkModelSelection.HarnessGroup] {
         LAAWorkModelSelection.harnesses(models, picker: options?.switchingOptions).filter { !$0.fast }
     }
+    private var reportedHarness: LAAHarness? {
+        LAAHarness.sessionHarness(for: session)
+    }
     /// The section the session runs in: the one holding its model whose
     /// harness is the one the daemon reports (DSH's Orchestrator for a `dsh`
     /// session), else the first holding its model.
     private var currentGroup: LAAWorkModelSelection.HarnessGroup? {
-        let reported = LAAHarness.work(session.harness ?? session.observed?.provider)
         let holding = harnessGroups.filter { group in group.models.contains { $0.id == chosen?.id } }
-        return holding.first { $0.harness.kind == reported?.kind } ?? holding.first
+        return holding.first { $0.harness.kind == reportedHarness?.kind } ?? holding.first
     }
-    /// The harness the session runs on: its section's, else what the daemon
-    /// reports, else the provider's own.
+    /// The harness the session runs on: the session's resolved execution harness
+    /// first (matching its catalog section if present), else the group's own.
     private var harness: LAAHarness? {
-        currentGroup?.harness ?? LAAHarness.work(session.harness ?? session.observed?.provider)
+        if let reported = reportedHarness {
+            return harnessGroups.first { $0.harness.kind == reported.kind }?.harness ?? reported
+        }
+        return currentGroup?.harness
     }
 
     private func pickers(_ modelText: String, name: String, effort: String) -> some View {

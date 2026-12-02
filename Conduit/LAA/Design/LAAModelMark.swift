@@ -199,6 +199,38 @@ enum LAAModelInk {
     static let gemini = LAAColorValues.modelGemini
     static let geminiDisc = LAAColorValues.modelGeminiDisc
     static let grokDisc = LAAColorValues.modelGrokDisc
+
+    static let uncensoredAccent = Color(uiColor: LAAColorValues.dynamicUIColor(
+        light: LAAColorValues.uncensoredLight,
+        dark: LAAColorValues.uncensoredDark
+    ))
+    static let uncensoredFill = Color(uiColor: LAAColorValues.dynamicUIColor(
+        light: LAAColorValues.uncensoredLight,
+        dark: LAAColorValues.uncensoredDark,
+        lightAlpha: 0.12,
+        darkAlpha: 0.18
+    ))
+    static let uncensoredBorder = Color(uiColor: LAAColorValues.dynamicUIColor(
+        light: LAAColorValues.uncensoredLight,
+        dark: LAAColorValues.uncensoredDark,
+        lightAlpha: 0.38,
+        darkAlpha: 0.48
+    ))
+
+    static let burstDisc = Color(uiColor: LAAColorValues.dynamicUIColor(
+        light: LAAColorValues.burstDiscHex,
+        dark: LAAColorValues.burstDiscHex,
+        lightAlpha: 0.92,
+        darkAlpha: 0.60
+    ))
+    static let burstRim = Color(uiColor: LAAColorValues.dynamicUIColor(
+        light: LAAColorValues.burstRimLightHex,
+        dark: LAAColorValues.burstRimDarkHex,
+        lightAlpha: 0.38,
+        darkAlpha: 0.24
+    ))
+    static let burstCoreWhite = LAAColorValues.color(LAAColorValues.burstCoreWhiteHex)
+    static let burstIceTint = LAAColorValues.color(LAAColorValues.burstIceTintHex)
 }
 /// The menu keeps the provider mark and the model name; standing is shown
 /// by the selected glass control, without ring ornaments in the list.

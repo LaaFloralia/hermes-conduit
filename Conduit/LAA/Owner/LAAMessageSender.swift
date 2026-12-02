@@ -102,7 +102,7 @@ enum LAASender {
             )
         }
 
-        // 2. Anti-spoofing: speaker present but outside closed 7-staff allowlist
+        // 2. Anti-spoofing: speaker present but outside closed 9-staff allowlist
         // NEVER falls back to Monet.
         let trimmedSpeaker = speaker?.trimmingCharacters(in: .whitespacesAndNewlines)
         let validatedSpeaker = LAAGroup.validatedSpeaker(trimmedSpeaker)
@@ -118,7 +118,7 @@ enum LAASender {
             )
         }
 
-        // 3. Valid allowlisted speaker (any of the 7 eligible staff).
+        // 3. Valid allowlisted speaker (any of the 9 eligible staff).
         if let valid = validatedSpeaker {
             let name = LAAChatPerson.name(LAAStaff(profile: valid)?.name ?? valid)
             return Author(
@@ -166,7 +166,7 @@ enum LAASender {
 
     /// The staff member responsible for a scheduled-run report row: prefers the
     /// authoritative `display_metadata.speaker` (validated against the closed
-    /// 7-staff allowlist), and falls back to a leading staff name in legacy
+    /// 9-staff allowlist), and falls back to a leading staff name in legacy
     /// untagged report titles when speaker was not rejected.
     static func reportStaff(speaker: String?, speakerInvalid: Bool = false, title: String) -> LAAStaff? {
         if speakerInvalid { return nil }

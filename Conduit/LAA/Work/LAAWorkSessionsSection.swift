@@ -405,6 +405,7 @@ struct LAAWorkSessionRow: View {
     var body: some View {
         HStack(alignment: .center, spacing: LAASpacing.x3) {
             LAAWorkStatusMark(phase: session.needsDecision || childNeedsDecision ? "awaiting_decision" : session.phase)
+            LAAHarnessMark(harness: LAAHarness.sessionHarness(for: session), size: 20)
             VStack(alignment: .leading, spacing: 2) {
                 HStack(spacing: LAASpacing.x1) {
                     Text(verbatim: session.name).laaTextStyle(.body).fontWeight(.medium)
@@ -908,6 +909,7 @@ struct LAAWorkSwipeRow<Content: View>: View {
                 }
         }
         .clipped()
+        .laaSwipeNavigationExcluded()
         .onChange(of: openID) { _, value in
             if value != id && offset != 0 { withAnimation(.snappy) { offset = 0 }; settled = 0 }
         }

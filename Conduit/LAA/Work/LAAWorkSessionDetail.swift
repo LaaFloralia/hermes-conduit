@@ -404,6 +404,7 @@ struct LAAWorkSessionDetail: View {
                                 continues: false,
                                 responseSize: responseSize,
                                 model: lastMessagePreview.model,
+                                harness: LAAHarness.sessionHarness(for: session),
                                 cwd: session.cwd)
                         }
                     } else if messages.isEmpty && heldItems.isEmpty && sentEchoes.isEmpty && !canStop(session) && !session.needsDecision {
@@ -429,6 +430,7 @@ struct LAAWorkSessionDetail: View {
                                           continues: LAASenderRun.continues(speakers, at: index),
                                           responseSize: responseSize,
                                           model: LAAWorkSpeaker.replyModel(message, session: session),
+                                          harness: LAAHarness.sessionHarness(for: session),
                                           onQuote: { text in
                                               quote = LAAWorkQuoteRequest(text: text, token: (quote?.token ?? 0) &+ 1)
                                           }, cwd: session.cwd)
@@ -1173,7 +1175,7 @@ struct LAAWorkSessionHeaderPill: View {
     var body: some View {
         HStack(spacing: 8) {
             // Who the owner is talking to, as in the transcript below.
-            LAAHarnessMark(harness: LAAHarness.work(session.harness ?? (session.observed ?? session.requested)?.provider), size: 26)
+            LAAHarnessMark(harness: LAAHarness.sessionHarness(for: session), size: 26)
             VStack(alignment: .center, spacing: 2) {
                 Text(verbatim: session.name)
                     .laaTextStyle(.body).fontWeight(.semibold)

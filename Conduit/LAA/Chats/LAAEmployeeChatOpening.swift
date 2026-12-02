@@ -241,7 +241,7 @@ struct LAAEmployeeChatOpeningView: View {
                         .accessibilityIdentifier("laa.chats.preview.composer")
                     HStack(spacing: LAASpacing.x2) {
                         let runtime = runtimeDisplay
-                        LAAModelEffortPickers(harness: runtime.provider.map { LAAHarness.chat(provider: $0) },
+                        LAAModelEffortPickers(harness: .hermes,
                             model: runtime.model, provider: runtime.provider, effort: runtime.effort,
                             current: runtime.current,
                             identifier: "laa.chats.preview.runtime", modelHint: "接続後に変更できます", effortHint: "接続後に変更できます",

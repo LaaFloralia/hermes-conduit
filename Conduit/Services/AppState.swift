@@ -35045,6 +35045,9 @@ final class AppState: ObservableObject {
 
         case .reasoningDelta(_, let text):
             finalizePendingStreamingCompletion()
+            #if LAA_BUILD
+            LAAGroupsStore.shared.promotePendingIfNeeded()
+            #endif
             receivedReasoningForCurrentTurn = true
             appendReasoning(text)
             setRunning(true)
@@ -35052,6 +35055,7 @@ final class AppState: ObservableObject {
         case .thinkingStatus:
             #if LAA_BUILD
             finalizePendingStreamingCompletion()
+            LAAGroupsStore.shared.promotePendingIfNeeded()
             if liveTurn.thinkingStatus == nil { liveTurn.thinkingStatus = LAACopy.chatThinking }
             setRunning(true)
             #endif

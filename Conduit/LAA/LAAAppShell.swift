@@ -292,6 +292,7 @@ struct LAAAppShell: View {
         // live outside the card's modal scope in UIKit) leaves the accessibility tree; the card and Close stay.
         .accessibilityHidden(settingsCardOpen)
         .environment(\.laaBehindSettingsCard, settingsCardOpen)
+        .laaTabSwipeNavigation(selection: $selectedTab, enabled: !barHidden && !settingsCardOpen)
         // Kit 0.5.0's bar draws the owner's picture in the right capsule and the card's header
         // (owner name + Administration) itself; the host supplies only the rows.
         .laaGlassTabBar(glassTabs, selection: $selectedTab, isExpanded: $settingsCardOpen,
@@ -331,6 +332,7 @@ struct LAAAppShell: View {
                 // settings button); a title here would repeat the "Chat"
                 // heading in the body.
                 LAAChatsView(appState: appState, showsGlassTabBar: !barHidden)
+                    .laaInteractivePopEnabled()
                     .toolbar {
                         if !settingsCardOpen {
                             ToolbarItem(placement: .topBarLeading) {
@@ -397,19 +399,22 @@ private struct LAANonChatTab: View, Equatable {
             LAABrainView(onRequestSettings: onRequestSettings)
         } else {
             NavigationStack {
-                if tab == .today {
-                    LAATodayView(openBrain: { selectedTab = .brain }, onRequestSettings: onRequestSettings,
-                                 initialEventID: eventID, initialCalendarID: calendarID)
-                        .id(generation)
-                } else if tab == .studio {
-                    LAAAssetsView(onRequestSettings: onRequestSettings, initialStudioSelected: initialStudioSelected)
-                } else if tab == .usage {
-                    LAAUsageView(state: usageState)
-                } else if tab == .work {
-                    LAAWorkHub(onRequestSettings: onRequestSettings)
-                } else {
-                    LAAAssetsView(onRequestSettings: onRequestSettings)
+                Group {
+                    if tab == .today {
+                        LAATodayView(openBrain: { selectedTab = .brain }, onRequestSettings: onRequestSettings,
+                                     initialEventID: eventID, initialCalendarID: calendarID)
+                            .id(generation)
+                    } else if tab == .studio {
+                        LAAAssetsView(onRequestSettings: onRequestSettings, initialStudioSelected: initialStudioSelected)
+                    } else if tab == .usage {
+                        LAAUsageView(state: usageState)
+                    } else if tab == .work {
+                        LAAWorkHub(onRequestSettings: onRequestSettings)
+                    } else {
+                        LAAAssetsView(onRequestSettings: onRequestSettings)
+                    }
                 }
+                .laaInteractivePopEnabled()
             }
         }
     }

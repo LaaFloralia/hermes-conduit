@@ -612,17 +612,52 @@ struct ModelPickerView: View {
         // the same model id.
         let isSelected = selectedModel == model.id && provider.matches(selectedProvider)
         let isSwitching = switchingRow.map { $0.model == model.id && provider.matches($0.provider) } ?? false
+        #if LAA_BUILD
+        let isUncensored = LAAModelFilter.isUncensored(model: model.id, provider: provider.name)
+        #else
+        let isUncensored = false
+        #endif
         return Button {
             pick(model, provider: provider)
         } label: {
             HStack(spacing: 10) {
                 if showsProvider {
                     ModelSearchResultText(title: model.id, detail: model.label, provider: provider.title)
+                        #if LAA_BUILD
+                        .foregroundStyle(isUncensored ? LAAModelInk.uncensoredAccent : LAAColor.text)
+                        #endif
+                    #if LAA_BUILD
+                    if isUncensored {
+                        Text(verbatim: "無検閲")
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(LAAModelInk.uncensoredAccent)
+                            .padding(.horizontal, 6)
+                            .padding(.vertical, 2)
+                            .background(LAAModelInk.uncensoredFill, in: Capsule())
+                            .overlay(Capsule().strokeBorder(LAAModelInk.uncensoredBorder, lineWidth: 0.75))
+                    }
+                    #endif
                 } else {
                     VStack(alignment: .leading, spacing: 3) {
-                        Text(model.id)
-                            .font(.subheadline.weight(.medium))
-                            .lineLimit(1)
+                        HStack(spacing: 6) {
+                            Text(model.id)
+                                .font(.subheadline.weight(isUncensored ? .semibold : .medium))
+                                #if LAA_BUILD
+                                .foregroundStyle(isUncensored ? LAAModelInk.uncensoredAccent : LAAColor.text)
+                                #endif
+                                .lineLimit(1)
+                            #if LAA_BUILD
+                            if isUncensored {
+                                Text(verbatim: "無検閲")
+                                    .font(.caption.weight(.semibold))
+                                    .foregroundStyle(LAAModelInk.uncensoredAccent)
+                                    .padding(.horizontal, 6)
+                                    .padding(.vertical, 2)
+                                    .background(LAAModelInk.uncensoredFill, in: Capsule())
+                                    .overlay(Capsule().strokeBorder(LAAModelInk.uncensoredBorder, lineWidth: 0.75))
+                            }
+                            #endif
+                        }
                         if let label = model.label {
                             Text(label)
                                 .font(.caption)

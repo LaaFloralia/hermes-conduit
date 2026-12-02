@@ -193,6 +193,7 @@ struct StaffMascotView: View {
         .animation(reduceMotion ? nil : .easeOut(duration: 0.12), value: level)
         .contentShape(Rectangle())
         .gesture(turnGesture)
+        .laaSwipeNavigationExcluded()
         .onDisappear { turner.stop() }
     }
 

@@ -60,7 +60,7 @@ final class LAAWorkingControlLayoutTests: XCTestCase {
         XCTAssertNil(layout.moreText)
         XCTAssertEqual(layout.lines, 0)
         #if !targetEnvironment(macCatalyst)
-        XCTAssertEqual(layout.height(), 36)
+        XCTAssertEqual(layout.height(), 42)
         XCTAssertEqual(layout.hitExtent(), 44)
         XCTAssertEqual(LAAWorkingControlMetrics.coverage(children: 0), 52)
         #endif
@@ -73,7 +73,8 @@ final class LAAWorkingControlLayoutTests: XCTestCase {
         XCTAssertEqual(layout.countText, "Agent 1")
         XCTAssertNil(layout.moreText)
         #if !targetEnvironment(macCatalyst)
-        XCTAssertEqual(layout.height(), 36 + 20 + 12)
+        let rowHeight = LAAWorkingLayout.rowHeight(.large)
+        XCTAssertEqual(layout.height(), 42 + rowHeight + 12)
         #endif
     }
 
@@ -84,7 +85,8 @@ final class LAAWorkingControlLayoutTests: XCTestCase {
         XCTAssertEqual(layout.countText, "Agents 3")
         XCTAssertEqual(layout.lines, 3)
         #if !targetEnvironment(macCatalyst)
-        XCTAssertEqual(layout.height(), 36 + 3 * 20 + 2 * 4 + 12)
+        let rowHeight = LAAWorkingLayout.rowHeight(.large)
+        XCTAssertEqual(layout.height(), 42 + 3 * rowHeight + 2 * 4 + 12)
         #endif
     }
 
@@ -97,7 +99,8 @@ final class LAAWorkingControlLayoutTests: XCTestCase {
         XCTAssertEqual(layout.countText, "Agents 5")
         XCTAssertEqual(layout.lines, 4)
         #if !targetEnvironment(macCatalyst)
-        XCTAssertEqual(layout.height(), 36 + 4 * 20 + 3 * 4 + 12)
+        let rowHeight = LAAWorkingLayout.rowHeight(.large)
+        XCTAssertEqual(layout.height(), 42 + 4 * rowHeight + 3 * 4 + 12)
         #endif
         XCTAssertEqual(LAAWorkingLayout(count: 5), LAAWorkingLayout(count: 5))
         XCTAssertEqual(LAAWorkingLayout(count: 5).height(), layout.height(), "The transcript's room matches the drawn capsule")
@@ -111,8 +114,8 @@ final class LAAWorkingControlLayoutTests: XCTestCase {
         XCTAssertGreaterThan(layout.height(typeSize: .accessibility2), layout.height(typeSize: .large))
         XCTAssertEqual(layout.height(typeSize: .accessibility5), layout.height(typeSize: .accessibility2),
                        "Held at accessibility2")
-        XCTAssertEqual(LAAWorkingLayout.scaled(13, .large), 13, accuracy: 0.01)
-        XCTAssertGreaterThanOrEqual(LAAWorkingLayout.topHeight(.xSmall), 36, "Never under the control height")
+        XCTAssertEqual(LAAWorkingLayout.scaled(14, .large), 14, accuracy: 0.01)
+        XCTAssertGreaterThanOrEqual(LAAWorkingLayout.topHeight(.xSmall), 42, "Never under the control height")
         #endif
     }
 

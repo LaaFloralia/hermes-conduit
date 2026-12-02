@@ -409,7 +409,9 @@ struct LAAWorkDesktopSessionsView: View {
         #if targetEnvironment(macCatalyst)
         // A row dragged onto a pane opens there; onto a pane's edge, beside it.
         .onDrag { LAAWorkPaneDrag.provider(.session(session.id)) } preview: {
-            LAAWorkPaneDragPreview(title: session.name, model: session.observed ?? session.requested)
+            LAAWorkPaneDragPreview(title: session.name,
+                                   model: session.observed ?? session.requested,
+                                   harness: LAAHarness.sessionHarness(for: session))
         }
         #endif
         .contextMenu {

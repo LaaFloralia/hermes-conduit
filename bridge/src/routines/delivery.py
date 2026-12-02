@@ -24,10 +24,12 @@ import sys
 import time
 
 STAFF = {'laa-monet': 'Monet', 'laa-cos': 'Merlin', 'laa-cto': 'Ada', 'laa-cfo': 'Morgan',
-         'laa-cio': 'Sherlock', 'laa-cso': 'Talos', 'laa-argus': 'Argus'}
+         'laa-cio': 'Sherlock', 'laa-cso': 'Talos', 'laa-argus': 'Argus',
+         'laa-researcher': 'Fermi', 'laa-design': 'Iris'}
 # laa-agent files Linear issues for these roles only.
 FIX_ROLE = {'laa-monet': 'COS', 'laa-cos': 'COS', 'laa-cto': 'CTO', 'laa-cfo': 'CFO',
-            'laa-cio': 'CIO', 'laa-cso': 'CTO', 'laa-argus': 'CIO'}
+            'laa-cio': 'CIO', 'laa-cso': 'CTO', 'laa-argus': 'CIO',
+            'laa-researcher': 'CIO', 'laa-design': 'Monet'}
 FAILURE_MARKS = ('[CRON_FAILURE]', '障害:', '障害：')
 CODE = re.compile(r'\b([A-Za-z][A-Za-z0-9]*(?:_[A-Za-z0-9]+)+)\b')  # snake_case or UPPER_SNAKE reason codes
 LAA_AGENT = Path.home() / '.local/bin/laa-agent'

@@ -4,7 +4,7 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'nod
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
-import { createStaffMessageNotifier, isLocalRelay } from '../src/notify/staff-messages.mjs';
+import { createStaffMessageNotifier, isLocalRelay, loadStaffProfiles } from '../src/notify/staff-messages.mjs';
 
 function setupEnv(t) {
   const root = mkdtempSync(join(tmpdir(), 'staff-msg-notify-'));
@@ -165,4 +165,12 @@ test('staff-messages: initializes cursor at current time without replaying histo
   });
   await reopened.poll();
   assert.equal(sent.length, 3);
+});
+
+test('staff-messages: fallback staff includes laa-researcher (Fermi) and laa-design (Iris)', () => {
+  const fallback = loadStaffProfiles('/nonexistent-roster-for-test.yaml');
+  assert.deepEqual(fallback.slice(-2), [
+    { profile: 'laa-researcher', name: 'Fermi' },
+    { profile: 'laa-design', name: 'Iris' },
+  ]);
 });

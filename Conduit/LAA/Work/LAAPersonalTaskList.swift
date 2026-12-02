@@ -290,6 +290,7 @@ private struct LAAPersonalTaskRow<Destination: View>: View {
             if showActions { Button(LAACopy.WorkTab.edit, action: edit).buttonStyle(.bordered) }
         }
         .contentShape(Rectangle())
+        .laaSwipeNavigationExcluded()
         .simultaneousGesture(DragGesture(minimumDistance: 25).onEnded { value in
             if let action = LAAPersonalTaskSwipe.action(width: value.translation.width, height: value.translation.height) {
                 showActions = action

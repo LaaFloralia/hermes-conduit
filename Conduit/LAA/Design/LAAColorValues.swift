@@ -3,6 +3,9 @@ import SwiftUI
 #if canImport(LAATokens)
 import LAATokens
 #endif
+#if canImport(UIKit) && !os(watchOS)
+import UIKit
+#endif
 
 /// Cross-platform values for surfaces that cannot use UIColor, such as Watch.
 /// Keep these semantic values shared with the adaptive iPhone tokens.
@@ -33,10 +36,34 @@ enum LAAColorValues {
     static let modelGrokDisc = color(0x0F0F12)
     static let modelGrokStroke = color(0xFFFFFF)
 
+    static let uncensoredLight = 0xB91C50
+    static let uncensoredDark = 0xFF5C93
+    static let burstDiscHex = 0x0F141C
+    static let burstRimDarkHex = 0xD1EBFF
+    static let burstRimLightHex = 0x1A2433
+    static let burstCoreWhiteHex = 0xFFFFFF
+    static let burstIceTintHex = 0xC7EBFF
+
     static func color(_ rgb: Int) -> Color {
         Color(red: Double((rgb >> 16) & 0xFF) / 255,
               green: Double((rgb >> 8) & 0xFF) / 255,
               blue: Double(rgb & 0xFF) / 255)
     }
+
+    #if canImport(UIKit) && !os(watchOS)
+    static func dynamicUIColor(light: Int, dark: Int, lightAlpha: CGFloat = 1, darkAlpha: CGFloat = 1) -> UIColor {
+        UIColor { traits in
+            let darkMode = traits.userInterfaceStyle == .dark
+            let hex = darkMode ? dark : light
+            let alpha = darkMode ? darkAlpha : lightAlpha
+            return UIColor(
+                red: CGFloat((hex >> 16) & 0xFF) / 255.0,
+                green: CGFloat((hex >> 8) & 0xFF) / 255.0,
+                blue: CGFloat(hex & 0xFF) / 255.0,
+                alpha: alpha
+            )
+        }
+    }
+    #endif
 }
 #endif

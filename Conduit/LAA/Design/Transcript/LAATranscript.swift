@@ -28,8 +28,8 @@ enum LAATranscriptMetrics {
     static var turnGap: CGFloat { Tokens.turnGap * scale }
     static var rowGap: CGFloat { Tokens.paragraphGap * scale }
 
-    static var thoughtOrb: CGFloat { LAAComponentToken.WorkingStrip.iphone.orb * scale }
-    static var thoughtTextSize: CGFloat { LAAType.canvas.small * scale }
+    static var thoughtOrb: CGFloat { 24 * scale }
+    static var thoughtTextSize: CGFloat { 14 * scale }
     static var thoughtMinHeight: CGFloat { LAAControl.Mac.iconButton.visual * scale }
 
     /// The widest the prose runs: the Mac's 680 pt measure, left-anchored.
@@ -283,10 +283,11 @@ struct LAAThoughtLine: View {
             Text(verbatim: text)
                 .id(streams ? "live" : text)
                 .font(.system(size: LAATranscriptMetrics.thoughtTextSize))
-                .foregroundStyle(LAAColor.secondaryText)
+                .foregroundStyle(isLive ? LAAColor.text : LAAColor.secondaryText)
                 .lineLimit(1)
                 .truncationMode(streams ? .head : .tail)
                 .contentTransition(streams ? .identity : .opacity)
+                .modifier(LAAShimmerTextModifier(active: isLive))
             Spacer(minLength: 0)
         }
         .frame(minHeight: LAATranscriptMetrics.thoughtMinHeight)

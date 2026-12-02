@@ -110,6 +110,7 @@ struct LAABrainView: View {
             }
             }
             }
+            .laaInteractivePopEnabled()
             .navigationDestination(for: LAABrainRoute.self) { route in
                 switch route {
                 case .folder(let folder):

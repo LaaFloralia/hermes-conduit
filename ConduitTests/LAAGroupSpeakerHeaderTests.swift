@@ -49,14 +49,15 @@ final class LAAGroupSpeakerHeaderTests: XCTestCase {
         return cache.targets
     }
 
-    // MARK: - Closed 7-staff allowlist & anti-spoofing
+    // MARK: - Closed 9-staff allowlist & anti-spoofing
 
     func testClosedSevenStaffAllowlistAcceptsAllEligibleAndRejectsOthers() {
         let expected: Set<String> = [
             "laa-monet", "laa-argus", "laa-cfo", "laa-cio", "laa-cos", "laa-cso", "laa-cto",
+            "laa-researcher", "laa-design",
         ]
         XCTAssertEqual(LAAGroup.eligibleProfiles, expected)
-        XCTAssertEqual(LAAGroup.eligibleProfiles.count, 7)
+        XCTAssertEqual(LAAGroup.eligibleProfiles.count, 9)
 
         for profile in expected {
             XCTAssertEqual(LAAGroup.validatedSpeaker(profile), profile)
@@ -72,7 +73,7 @@ final class LAAGroupSpeakerHeaderTests: XCTestCase {
             XCTAssertNil(author.sourceKind)
         }
 
-        for rejected in ["laa-monet-uncensored", "laa-researcher", "laa-design", "laa-fake", "someone-else", "admin"] {
+        for rejected in ["laa-monet-uncensored", "laa-fake", "someone-else", "admin"] {
             XCTAssertNil(LAAGroup.validatedSpeaker(rejected), "\(rejected) must not pass allowlist")
         }
     }

@@ -775,7 +775,7 @@ struct LAAChatModelPickers: View {
         // long (LAAWrapRow); none is ever cut.
         LAAWrapRow {
             LAAModelEffortPickers(
-                harness: harness,
+                harness: .hermes,
                 model: display.model, provider: display.provider, effort: display.effort, current: display.current,
                 changingModel: switching, changingEffort: writingEffort, effortFixed: effortChoices.count == 1,
                 identifier: "composer.runtime",

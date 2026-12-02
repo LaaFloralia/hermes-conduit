@@ -105,13 +105,17 @@ struct LAAEmployeeConversationHeader: View {
     /// A Retry starts the clock over.
     private var connectingScope: String { "\(profile)|\(appState.activeSessionId ?? "")|\(retries)" }
 
+    private var effectiveBusy: Bool {
+        appState.isBusy || (appState.laaActiveGroup != nil && groups.liveSpeaker != nil)
+    }
+
     private var motionState: LAAStaffMotionState {
         if sameCall, case .failed = calls.snapshot?.phase { return .error }
         let runningChatTool = ChatView.runningTool(in: appState.messages)?.name
         let activeDelegate = appState.delegateAgents.first(where: { $0.status.isActive })
         let toolName = runningChatTool ?? activeDelegate?.currentTool
         let toolActive = runningChatTool != nil || activeDelegate != nil
-        return LAAChatWorking.motionState(isBusy: appState.isBusy, toolRunning: toolActive, runningToolName: toolName)
+        return LAAChatWorking.motionState(isBusy: effectiveBusy, toolRunning: toolActive, runningToolName: toolName)
     }
 
     /// A group's heading (LAAGroupHeader) in a group conversation, else the
@@ -119,13 +123,14 @@ struct LAAEmployeeConversationHeader: View {
     @ViewBuilder private var header: some View {
         if let group = appState.laaActiveGroup {
             LAAGroupHeader(group: group, avatarURL: appState.profileAvatarURL(for: group.main),
-                           status: status, activity: appState.isBusy ? .lively : .resting,
+                           status: status, activity: effectiveBusy ? .lively : .resting,
+                           motionState: motionState, activeSpeaker: groups.liveSpeaker,
                            isObscured: calls.isShowingCall, compact: dynamicTypeSize.isAccessibilitySize,
                            information: menu)
                 .laaPhotoGlassScope()
         } else {
             LAAEmployeeHeader(profile: profile, name: name, avatarURL: appState.profileAvatarURL(for: profile),
-                              status: status, activity: appState.isBusy ? .lively : .resting,
+                              status: status, activity: effectiveBusy ? .lively : .resting,
                               motionState: motionState,
                               isObscured: calls.isShowingCall,
                               voiceSetting: appState.laaEmployeeVoiceBinding(profile: profile), voiceSettingEnabled: appState.isConnected,

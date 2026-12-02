@@ -1,4 +1,5 @@
 #if LAA_BUILD
+import LAAKit
 import SwiftUI
 
 /// The model and its effort as two Liquid Glass capsules side by side, each
@@ -299,6 +300,7 @@ struct LAAModelCapsule: View {
 
     private var rank: LAAModelRank { current ? LAAModelRank.of(model) : .none }
     private var shown: String { Self.text(model: model, provider: provider, name: name, current: current, placeholder: placeholder) }
+    private var isUncensored: Bool { LAAModelFilter.isUncensored(model: model, provider: provider, harness: harness) }
 
     var body: some View {
         content(motion: .live(start))
@@ -329,6 +331,12 @@ struct LAAModelCapsule: View {
             .contentShape(Capsule())
             .laaGlassSelection(step: rank.step, tone: rank.tone, seed: LAAMarble.seed(model), motion: motion,
                                cornerRadius: LAAPickerMetrics.radius)
+            .overlay {
+                if isUncensored {
+                    RoundedRectangle(cornerRadius: LAAPickerMetrics.radius, style: .continuous)
+                        .strokeBorder(LAAModelInk.uncensoredBorder, lineWidth: 1)
+                }
+            }
     }
 
     private var row: some View {
@@ -346,7 +354,7 @@ struct LAAModelCapsule: View {
                     .accessibilityHidden(true)
             }
             Text(verbatim: shown)
-                .foregroundStyle(LAAColor.text)
+                .foregroundStyle(isUncensored ? LAAModelInk.uncensoredAccent : LAAColor.text)
                 .fontWeight(.semibold)
                 .multilineTextAlignment(.leading)
                 .fixedSize(horizontal: false, vertical: true)
@@ -686,6 +694,33 @@ enum LAAModelFilter {
         return false
     }
 
+    static func isUncensored(model: String?, provider: String? = nil, harness: LAAHarness? = nil) -> Bool {
+        if harness?.kind == .dshOrchestrator { return true }
+        let normalizedHarnessRaw = harness?.raw.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() ?? ""
+        if normalizedHarnessRaw.contains("refuseless") || normalizedHarnessRaw.contains("uncensored") {
+            return true
+        }
+        let normalizedModel = model.map(normalizeKey) ?? ""
+        if normalizedModel.contains("abliterat")
+            || normalizedModel.contains("obliterat")
+            || normalizedModel.contains("uncensored")
+            || normalizedModel.contains("refuseless")
+            || normalizedModel.contains("heretic")
+            || normalizedModel.contains("dolphin")
+            || normalizedModel.contains("josiefied") {
+            return true
+        }
+        let normalizedProvider = provider.map {
+            $0.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+                .replacingOccurrences(of: "custom:", with: "")
+        } ?? ""
+        return normalizedProvider == "laa-monet-uncensored"
+            || normalizedProvider == "venice"
+            || normalizedProvider == "laa-venice"
+            || normalizedProvider.contains("refuseless")
+            || normalizedProvider.contains("uncensored")
+    }
+
     static func normalizeKey(_ id: String) -> String {
         var raw = id.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
         if raw.hasPrefix("["), let data = raw.data(using: .utf8),
@@ -879,13 +914,37 @@ struct LAAModelPickerSheet: View {
                                 item.onSelect()
                                 onDismiss()
                             } label: {
+                                let isUncensored = LAAModelFilter.isUncensored(
+                                    model: item.model,
+                                    provider: item.provider,
+                                    harness: item.harness
+                                )
                                 HStack(spacing: LAASpacing.x3) {
                                     LAAHarnessMark(harness: item.harness, size: 22)
+                                        .overlay {
+                                            if isUncensored {
+                                                Circle().strokeBorder(LAAModelInk.uncensoredBorder, lineWidth: 1.25)
+                                            }
+                                        }
                                     VStack(alignment: .leading, spacing: 2) {
-                                        Text(verbatim: item.title)
-                                            .laaTextStyle(.body)
-                                            .fontWeight(item.isCurrent ? .semibold : .regular)
-                                            .foregroundStyle(item.isDisabled && !item.isCurrent ? LAAColor.secondaryText : LAAColor.text)
+                                        HStack(spacing: LAASpacing.x2) {
+                                            Text(verbatim: item.title)
+                                                .laaTextStyle(.body)
+                                                .fontWeight(isUncensored || item.isCurrent ? .semibold : .regular)
+                                                .foregroundStyle(isUncensored
+                                                    ? LAAModelInk.uncensoredAccent
+                                                    : (item.isDisabled && !item.isCurrent ? LAAColor.secondaryText : LAAColor.text))
+                                            if isUncensored {
+                                                Text(verbatim: "無検閲")
+                                                    .laaTextStyle(.note)
+                                                    .fontWeight(.semibold)
+                                                    .foregroundStyle(LAAModelInk.uncensoredAccent)
+                                                    .padding(.horizontal, 6)
+                                                    .padding(.vertical, 2)
+                                                    .background(LAAModelInk.uncensoredFill, in: RoundedRectangle(cornerRadius: LAAKit.LAARadius.small, style: .continuous))
+                                                    .overlay(RoundedRectangle(cornerRadius: LAAKit.LAARadius.small, style: .continuous).strokeBorder(LAAModelInk.uncensoredBorder, lineWidth: 0.75))
+                                            }
+                                        }
                                         if let subtitle = item.subtitle, !subtitle.isEmpty {
                                             Text(verbatim: subtitle)
                                                 .laaTextStyle(.note)
@@ -896,7 +955,7 @@ struct LAAModelPickerSheet: View {
                                     Spacer(minLength: LAASpacing.x2)
                                     if item.isCurrent {
                                         Image(systemName: "checkmark.circle.fill")
-                                            .foregroundStyle(LAAColor.link)
+                                            .foregroundStyle(isUncensored ? LAAModelInk.uncensoredAccent : LAAColor.link)
                                             .accessibilityHidden(true)
                                     }
                                 }

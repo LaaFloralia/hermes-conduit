@@ -27,15 +27,15 @@ struct LAAGroup: Identifiable, Equatable, Hashable, Codable {
     static let monet = "laa-monet"
     static let nameLimit = 40
     static let contextLimit = 2000
-    /// Who can be in a group: Monet and the six roster staff. The uncensored
+    /// Who can be in a group: Monet and all active roster staff. The uncensored
     /// Monet never is, and no group's data reaches it.
-    static let eligible: [LAAStaff] = [.monet, .argus, .cfo, .cio, .cos, .cso, .cto]
-    /// Closed 7-staff allowlist of valid group speaker profiles.
+    static let eligible: [LAAStaff] = [.monet, .argus, .cfo, .cio, .cos, .cso, .cto, .researcher, .design]
+    /// Closed 9-staff allowlist of valid group speaker profiles.
     static let eligibleProfiles: Set<String> = Set(eligible.map(profile))
 
     static func profile(_ staff: LAAStaff) -> String { "laa-\(staff.rawValue)" }
 
-    /// Returns the normalized profile when `speaker` is in the closed 7-staff
+    /// Returns the normalized profile when `speaker` is in the closed 9-staff
     /// allowlist, else nil.
     static func validatedSpeaker(_ speaker: String?) -> String? {
         guard let speaker else { return nil }
@@ -424,6 +424,13 @@ final class LAAGroupsStore: ObservableObject {
         liveTurnStartedAt = now
         if liveAttribution != attribution { liveAttribution = attribution }
         if liveSpeaker != attribution.speaker { liveSpeaker = attribution.speaker }
+    }
+
+    /// Promotes a queued speaker attribution if thinking/reasoning arrives
+    /// before `message.start` so All Staff shows the active speaker immediately.
+    func promotePendingIfNeeded(at now: Date = Date()) {
+        guard pendingAttribution != nil, liveSpeaker == nil else { return }
+        turnStarted(at: now)
     }
 
     /// The turn settled: who said it, for its row. Clears live state while

@@ -421,7 +421,7 @@ struct LAALoadingDots: View {
     var body: some View {
         Color.clear
             .frame(maxWidth: .infinity, minHeight: 88)
-            .overlay { if visible { LAAActivityDots() } }
+            .overlay { if visible { LAAOrbView(state: .thinking, diameter: 26) } }
             .accessibilityElement(children: .ignore)
             .accessibilityLabel(Text(verbatim: "Loading"))
             #if DEBUG

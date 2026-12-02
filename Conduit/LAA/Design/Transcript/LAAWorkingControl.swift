@@ -13,20 +13,20 @@ import UIKit
 /// for its input cluster (C8).
 enum LAAWorkingControlMetrics {
     static var scale: CGFloat { LAAReadingStyle.platformScale }
-    /// `control.iphone.floating.height` 36 (Mac 28 Mac points).
+    /// `control.iphone.floating.height` 42 (Mac 34 Mac points).
     static var pillHeight: CGFloat {
         #if targetEnvironment(macCatalyst)
-        28 * scale
+        34 * scale
         #else
-        36
+        42
         #endif
     }
-    /// `canvas.small` 13: the status word, the time, the count, agent names.
-    static var labelSize: CGFloat { 13 * scale }
+    /// 14 pt: the status word, the time, the count, agent names.
+    static var labelSize: CGFloat { 14 * scale }
     /// `canvas.label` 12: an agent's shape, model and `+N`.
     static var detailSize: CGFloat { 12 * scale }
     static var paddingH: CGFloat { 12 * scale }
-    static var orb: CGFloat { 16 * scale }
+    static var orb: CGFloat { 24 * scale }
     /// The jump button: a 36 pt circle with a 20 pt arrow (Mac 28 / 16).
     static var jumpDiameter: CGFloat { pillHeight }
     static var jumpIcon: CGFloat {
@@ -403,7 +403,7 @@ struct LAAWorkingPill: View {
                 .foregroundStyle(LAAColor.text)
                 .lineLimit(1)
                 .truncationMode(.tail)
-                .modifier(LAABreathing())
+                .modifier(LAAShimmerTextModifier())
                 // An employee's emoji and kaomoji are for the eye only.
                 .accessibilityLabel(Text(verbatim: status.spokenWord))
                 .accessibilityIdentifier(identifier + ".word")
@@ -492,17 +492,70 @@ struct LAAWorkingJumpButton: View {
     }
 }
 
-/// The working word breathes by opacity; still under Reduce Motion. No shimmer.
-private struct LAABreathing: ViewModifier {
+/// Luminous left-to-right sweep matching the reference choreography (~40% dim base
+/// with a ~36% width highlight beam sweeping in 1.25s + 0.45s pause = 1.7s cycle).
+/// Static full-contrast readable text under Reduce Motion.
+struct LAAShimmerTextModifier: ViewModifier {
+    var active: Bool = true
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @State private var dim = false
+    @Environment(\.scenePhase) private var scenePhase
+    @State private var lowPower = ProcessInfo.processInfo.isLowPowerModeEnabled
+    @State private var anchor = Date()
+
+    private static let sweepDuration: TimeInterval = 1.25
+    private static let pauseDuration: TimeInterval = 0.45
+    private static let cycleDuration: TimeInterval = sweepDuration + pauseDuration
+    private static let halfBand: CGFloat = 0.18 // 36% beam width
+
+    private var shouldAnimate: Bool {
+        active && !reduceMotion && scenePhase == .active
+    }
+
+    @ViewBuilder
     func body(content: Content) -> some View {
-        content
-            .opacity(reduceMotion ? 1 : (dim ? 0.62 : 1))
-            .onAppear {
-                guard !reduceMotion else { return }
-                withAnimation(.easeInOut(duration: 1.6).repeatForever(autoreverses: true)) { dim = true }
+        if !active || reduceMotion {
+            content
+        } else {
+            TimelineView(.animation(minimumInterval: lowPower ? (1.0 / 20.0) : (1.0 / 60.0), paused: !shouldAnimate)) { context in
+                let elapsed = shouldAnimate
+                    ? max(0, context.date.timeIntervalSince(anchor)).truncatingRemainder(dividingBy: Self.cycleDuration)
+                    : 0.45
+                let sweeping = elapsed <= Self.sweepDuration
+                let progress = sweeping ? CGFloat(elapsed / Self.sweepDuration) : 1.0
+                let center: CGFloat = -0.22 + 1.44 * progress
+
+                content
+                    .opacity(0.40)
+                    .overlay {
+                        if sweeping {
+                            content
+                                .mask {
+                                    Canvas { canvas, size in
+                                        guard size.width > 0, size.height > 0 else { return }
+                                        let start = CGPoint(x: size.width * (center - Self.halfBand), y: size.height * 0.5)
+                                        let end = CGPoint(x: size.width * (center + Self.halfBand), y: size.height * 0.5)
+                                        let gradient = Gradient(stops: [
+                                            .init(color: LAAModelInk.burstCoreWhite.opacity(0.0), location: 0.0),
+                                            .init(color: LAAModelInk.burstCoreWhite.opacity(0.45), location: 0.25),
+                                            .init(color: LAAModelInk.burstCoreWhite, location: 0.50),
+                                            .init(color: LAAModelInk.burstCoreWhite.opacity(0.45), location: 0.75),
+                                            .init(color: LAAModelInk.burstCoreWhite.opacity(0.0), location: 1.0),
+                                        ])
+                                        canvas.fill(
+                                            Path(CGRect(origin: .zero, size: size)),
+                                            with: .linearGradient(gradient, startPoint: start, endPoint: end)
+                                        )
+                                    }
+                                }
+                                .allowsHitTesting(false)
+                                .accessibilityHidden(true)
+                        }
+                    }
             }
+            .onReceive(NotificationCenter.default.publisher(for: .NSProcessInfoPowerStateDidChange)) { _ in
+                lowPower = ProcessInfo.processInfo.isLowPowerModeEnabled
+            }
+        }
     }
 }
 

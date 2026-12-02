@@ -59,11 +59,17 @@ final class LAAChatWorkingTests: XCTestCase {
 
     func testMetricsFollowTheControlContract() {
         #if !targetEnvironment(macCatalyst)
-        XCTAssertEqual(LAAWorkingControlMetrics.pillHeight, 36)
-        XCTAssertEqual(LAAWorkingControlMetrics.jumpDiameter, 36)
+        XCTAssertEqual(LAAWorkingControlMetrics.pillHeight, 42)
+        XCTAssertEqual(LAAWorkingControlMetrics.jumpDiameter, 42)
         XCTAssertEqual(LAAWorkingControlMetrics.jumpIcon, 20)
+        XCTAssertEqual(LAAWorkingControlMetrics.orb, 24)
+        XCTAssertEqual(LAAWorkingControlMetrics.labelSize, 14)
+        XCTAssertEqual(LAATranscriptMetrics.thoughtOrb, 24)
+        XCTAssertEqual(LAATranscriptMetrics.thoughtTextSize, 14)
         #else
-        XCTAssertEqual(LAAWorkingControlMetrics.pillHeight, 28 / 0.77, accuracy: 0.5)
+        XCTAssertEqual(LAAWorkingControlMetrics.pillHeight, 34 / 0.77, accuracy: 0.5)
+        XCTAssertEqual(LAAWorkingControlMetrics.orb, 24 / 0.77, accuracy: 0.5)
+        XCTAssertEqual(LAAWorkingControlMetrics.labelSize, 14 / 0.77, accuracy: 0.5)
         #endif
         XCTAssertGreaterThanOrEqual(LAAWorkingControlMetrics.hitHeight, 44)
         XCTAssertEqual(LAAWorkingControlMetrics.mergeSpacing, 12)

@@ -17,6 +17,28 @@ final class LAAOrbTests: XCTestCase {
         }
     }
 
+    func testBurstOrbAndShimmerTextAndLoadingDotsRenderAtExactDimensions() {
+        for style in [ColorScheme.light, .dark] {
+            for state: LAAOrbState in [.idle, .thinking, .tool, .listening, .speaking] {
+                let burst = LAABurstOrbView(state: state, level: 0.7, size: 24, isOnScreen: false)
+                    .environment(\.colorScheme, style)
+                let renderer = ImageRenderer(content: burst)
+                renderer.render { size, _ in
+                    XCTAssertEqual(size, CGSize(width: 24, height: 24))
+                }
+            }
+            let shimmer = Text(verbatim: "考え中")
+                .modifier(LAAShimmerTextModifier(active: true))
+                .environment(\.colorScheme, style)
+            ImageRenderer(content: shimmer).render { size, _ in
+                XCTAssertGreaterThan(size.width, 0)
+                XCTAssertGreaterThan(size.height, 0)
+            }
+        }
+        XCTAssertEqual(LAATranscriptMetrics.thoughtOrb, 24 * LAATranscriptMetrics.scale)
+        XCTAssertEqual(LAATranscriptMetrics.thoughtTextSize, 14 * LAATranscriptMetrics.scale)
+    }
+
     func testTheRimReflectionIsOneClosedLoopOfLight() {
         let stops = LAAGlassRimReflection.stops
         XCTAssertEqual(stops.first?.at, 0)

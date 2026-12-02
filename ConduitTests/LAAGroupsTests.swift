@@ -168,6 +168,46 @@ extension LAAGroupsTests {
         XCTAssertEqual(GroupRoomMentions.tint(ofLink: cfoURL)?.hex, "#0D7A5F")
         XCTAssertNotNil(LAAGroupChatMentions.staffTints["laa-monet"])
         XCTAssertNotNil(LAAGroupChatMentions.staffTints["laa-cso"])
+        XCTAssertNotNil(LAAGroupChatMentions.staffTints["laa-researcher"])
+        XCTAssertNotNil(LAAGroupChatMentions.staffTints["laa-design"])
+    }
+
+    func testPromotedResearcherAndDesignAreEligibleAndMentionLinked() throws {
+        XCTAssertTrue(LAAGroup.eligible.contains(.researcher))
+        XCTAssertTrue(LAAGroup.eligible.contains(.design))
+        XCTAssertEqual(LAAGroup.validatedSpeaker("laa-researcher"), "laa-researcher")
+        XCTAssertEqual(LAAGroup.validatedSpeaker("laa-design"), "laa-design")
+        XCTAssertNotNil(WidgetLaunchLink(
+            action: .employeeChat,
+            workspace: WidgetWorkspaceID(dashboardID: UUID(), profile: "laa-researcher"),
+            reference: nil
+        ))
+        XCTAssertNotNil(WidgetLaunchLink(
+            action: .employeeChat,
+            workspace: WidgetWorkspaceID(dashboardID: UUID(), profile: "laa-design"),
+            reference: nil
+        ))
+
+        let group = LAAGroup(id: LAAGroup.allStaffID, kind: .allStaff, name: "All Staff",
+                             members: LAAGroup.eligible.map(LAAGroup.profile), main: LAAGroup.monet,
+                             context: "", sessionID: "s-all")
+        let linked = LAAGroupChatMentions.linkingMarkdown("@Iris and @Fermi please check @laa-design @laa-researcher", group: group)
+        XCTAssertTrue(linked.contains("[@Iris](conduit-mention://agent?"))
+        XCTAssertTrue(linked.contains("p=laa-design)"))
+        XCTAssertTrue(linked.contains("[@Fermi](conduit-mention://agent?"))
+        XCTAssertTrue(linked.contains("p=laa-researcher)"))
+        XCTAssertTrue(linked.contains("[@laa-design](conduit-mention://agent?"))
+        XCTAssertTrue(linked.contains("[@laa-researcher](conduit-mention://agent?"))
+
+        let store = store()
+        store.noteSpeaker("laa-design")
+        store.turnStarted()
+        XCTAssertEqual(store.liveSpeaker, "laa-design")
+        _ = store.turnSettled()
+        store.noteSpeaker("laa-researcher")
+        store.promotePendingIfNeeded()
+        XCTAssertEqual(store.liveSpeaker, "laa-researcher")
+        _ = store.turnSettled()
     }
 
     func testGroupMentionLegacyPrefixStrippingAndOwnerVerbatimInlineIcon() throws {

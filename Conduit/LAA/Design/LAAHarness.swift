@@ -47,6 +47,8 @@ struct LAAHarness: Hashable, Identifiable {
         }
     }
 
+    static let hermes = LAAHarness(kind: .hermes, raw: "hermes")
+
     // MARK: Work
 
     /// A Work harness id (the engine's catalog key) as a harness. The paid
@@ -56,19 +58,23 @@ struct LAAHarness: Hashable, Identifiable {
     static func work(_ id: String?) -> LAAHarness? {
         guard let id = id?.trimmingCharacters(in: .whitespaces).lowercased(), !id.isEmpty else { return nil }
         let kind: Kind
-        if id == "pi" || id.hasPrefix("pi-") || id == "local" {
+        if id == "pi" || id.hasPrefix("pi-") || id == "local" || id.hasPrefix("ollama") {
             kind = .pi
+        } else if id == "antigravity" || id.hasPrefix("antigravity-") || id == "agy" || id.hasPrefix("agy-") {
+            kind = .antigravity
+        } else if id == "claude" || id.hasPrefix("claude-") {
+            kind = .claudeCode
+        } else if id == "devin" || id.hasPrefix("devin-") || id.hasPrefix("swe-") {
+            kind = .devin
+        } else if id == "dsh-refuseless" || id == "dsh-orchestrator" {
+            kind = .dshOrchestrator
+        } else if id == "dsh" || id.hasPrefix("dsh-") || id == "deepseek" || id.hasPrefix("opencode") {
+            kind = .dsh
+        } else if id == "hermes" || id.hasPrefix("hermes-") {
+            kind = .hermes
         } else {
             kind = switch id {
-            case "claude", "claude-api": .claudeCode
             case "codex": .codex
-            case "antigravity", "antigravity-pro": .antigravity
-            // D-37: the Devin CLI over ACP (SWE-2.1, SWE-2 and the models Devin hosts).
-            case "devin": .devin
-            // Unified DeepSeek runtime (official DeepSeek icon for both DSH Worker & DSH Orchestrator).
-            case "dsh-refuseless", "dsh-orchestrator": .dshOrchestrator
-            case "deepseek", "dsh", "dsh-worker", "dsh-venice": .dsh
-            case "hermes", "hermes-claude-api", "hermes-openai-api": .hermes
             case "muse": .muse
             case "dots": .dots
             // The lab lane's isolated engine runs only its built-in Echo (`lab`).
@@ -77,6 +83,41 @@ struct LAAHarness: Hashable, Identifiable {
             }
         }
         return LAAHarness(kind: kind, raw: id)
+    }
+
+    /// Resolves the execution harness of a Work session, preferring non-empty
+    /// `session.harness`, then explicit execution-harness prefixes on `session.profile`,
+    /// then `session.observed?.provider`, then `session.requested?.provider`.
+    static func sessionHarness(for session: LAAWorkSession) -> LAAHarness? {
+        if let raw = session.harness?.trimmingCharacters(in: .whitespacesAndNewlines),
+           !raw.isEmpty,
+           let resolved = work(raw) {
+            return resolved
+        }
+        if let profileHarness = workProfileHarness(session.profile) {
+            return profileHarness
+        }
+        for raw in [session.observed?.provider, session.requested?.provider] {
+            if let trimmed = raw?.trimmingCharacters(in: .whitespacesAndNewlines),
+               !trimmed.isEmpty,
+               let resolved = work(trimmed) {
+                return resolved
+            }
+        }
+        return nil
+    }
+
+    private static func workProfileHarness(_ profile: String) -> LAAHarness? {
+        let p = profile.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        guard !p.isEmpty else { return nil }
+        if p == "pi" || p.hasPrefix("pi-") || p.hasPrefix("ollama") { return work(p) }
+        if p == "dsh-refuseless" || p == "dsh-orchestrator" || p == "dsh" || p.hasPrefix("dsh-") || p.hasPrefix("opencode") {
+            return work(p)
+        }
+        if p == "antigravity" || p.hasPrefix("antigravity-") || p == "agy" || p.hasPrefix("agy-") { return work(p) }
+        if p == "devin" || p.hasPrefix("devin-") || p.hasPrefix("swe-") { return work(p) }
+        if p == "hermes" || p.hasPrefix("hermes-") { return work(p) }
+        return nil
     }
 
     /// The harness a new session on `profile` starts on: the engine's move
@@ -117,6 +158,9 @@ struct LAAHarness: Hashable, Identifiable {
         }
         if names.contains(where: { $0 == "laa-agy" || $0.hasPrefix("laa-agy-") }) {
             return LAAHarness(kind: .antigravity, raw: name)
+        }
+        if names.contains(where: { $0 == "laa-pi" || $0.hasPrefix("pi-") }) {
+            return LAAHarness(kind: .pi, raw: name)
         }
         if names.contains("laa-monet-uncensored") { return LAAHarness(kind: .dshOrchestrator, raw: name) }
         if names.contains("laa-dsh") { return LAAHarness(kind: .dsh, raw: name) }
@@ -227,11 +271,13 @@ struct LAAHarnessModelRow: View {
     @Environment(\.colorScheme) private var scheme
 
     var body: some View {
+        let uncensored = LAAModelFilter.isUncensored(model: model, provider: provider)
+        let displayTitle = uncensored ? "\(title) · 無検閲" : title
         Toggle(isOn: Binding(get: { current }, set: { if $0 { pick() } })) {
             if let mark = LAAModelMark.officialMenuImage(model: model, provider: provider, dark: scheme == .dark) {
-                Label { Text(verbatim: title) } icon: { mark }
+                Label { Text(verbatim: displayTitle) } icon: { mark }
             } else {
-                Text(verbatim: title)
+                Text(verbatim: displayTitle)
             }
             if let route { Text(verbatim: route) }
         }

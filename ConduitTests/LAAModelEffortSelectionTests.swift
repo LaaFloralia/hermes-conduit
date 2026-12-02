@@ -523,5 +523,100 @@ final class LAAModelEffortSelectionTests: XCTestCase {
             .limitedTime
         )
     }
+
+    func testSessionHarnessResolutionAndUncensoredDistinction() throws {
+        XCTAssertEqual(LAAHarness.hermes.kind, .hermes)
+        XCTAssertEqual(LAAHarness.work("pi-refuseless")?.kind, .pi)
+        XCTAssertEqual(LAAHarness.work("pi-local")?.kind, .pi)
+        XCTAssertEqual(LAAHarness.work("ollama-local")?.kind, .pi)
+        XCTAssertEqual(LAAHarness.work("opencode-go")?.kind, .dsh)
+        XCTAssertEqual(LAAHarness.work("dsh-refuseless")?.kind, .dshOrchestrator)
+        XCTAssertEqual(LAAHarness.work("agy")?.kind, .antigravity)
+        XCTAssertEqual(LAAHarness.work("swe-2.1")?.kind, .devin)
+        XCTAssertEqual(LAAHarness.work("hermes")?.kind, .hermes)
+        XCTAssertEqual(LAAHarness.chat(provider: "laa-pi").kind, .pi)
+        XCTAssertEqual(LAAHarness.chat(provider: "pi-local").kind, .pi)
+
+        func makeSession(harness: String?, observedProvider: String?, requestedProvider: String?) throws -> LAAWorkSession {
+            var json: [String: Any] = [
+                "id": "s1",
+                "name": "Session",
+                "nameSource": "owner",
+                "requestId": "req-1",
+                "workspaceId": "ws-1",
+                "profile": "p1",
+                "phase": "running",
+                "createdAt": "2026-12-01T00:00:00Z",
+                "updatedAt": "2026-12-01T00:00:00Z",
+                "events": ["lastSeq": 1, "oldestSeq": 1, "cursor": "c"],
+            ]
+            if let harness { json["harness"] = harness }
+            if let observedProvider {
+                json["observed"] = ["provider": observedProvider, "model": "m", "effort": "high"]
+            } else {
+                json["observed"] = NSNull()
+            }
+            if let requestedProvider {
+                json["requested"] = ["provider": requestedProvider, "model": "m", "effort": "high"]
+            }
+            return try JSONDecoder().decode(LAAWorkSession.self, from: JSONSerialization.data(withJSONObject: json))
+        }
+
+        // Prefers non-empty session.harness -> profile harness prefix -> observed?.provider -> requested?.provider
+        func makeProfileSession(profile: String, harness: String?, observedProvider: String?, requestedProvider: String?) throws -> LAAWorkSession {
+            var json: [String: Any] = [
+                "id": "s2",
+                "name": "Pi Session",
+                "nameSource": "owner",
+                "requestId": "req-2",
+                "workspaceId": "ws-1",
+                "profile": profile,
+                "phase": "running",
+                "createdAt": "2026-12-01T00:00:00Z",
+                "updatedAt": "2026-12-01T00:00:00Z",
+                "events": ["lastSeq": 1, "oldestSeq": 1, "cursor": "c"],
+            ]
+            if let harness { json["harness"] = harness }
+            if let observedProvider {
+                json["observed"] = ["provider": observedProvider, "model": "m", "effort": "high"]
+            } else {
+                json["observed"] = NSNull()
+            }
+            if let requestedProvider {
+                json["requested"] = ["provider": requestedProvider, "model": "m", "effort": "high"]
+            }
+            return try JSONDecoder().decode(LAAWorkSession.self, from: JSONSerialization.data(withJSONObject: json))
+        }
+        XCTAssertEqual(
+            LAAHarness.sessionHarness(for: try makeProfileSession(profile: "pi-opus-high", harness: nil, observedProvider: "claude", requestedProvider: "claude"))?.kind,
+            .pi
+        )
+        XCTAssertEqual(
+            LAAHarness.sessionHarness(for: try makeSession(harness: "claude", observedProvider: "pi-local", requestedProvider: "codex"))?.kind,
+            .claudeCode
+        )
+        XCTAssertEqual(
+            LAAHarness.sessionHarness(for: try makeSession(harness: " ", observedProvider: "pi-refuseless", requestedProvider: "claude"))?.kind,
+            .pi
+        )
+        XCTAssertEqual(
+            LAAHarness.sessionHarness(for: try makeSession(harness: nil, observedProvider: nil, requestedProvider: "opencode-go"))?.kind,
+            .dsh
+        )
+
+        // Uncensored distinction across Kimi, DeepSeek, Gemma (standard vs abliterated/uncensored)
+        XCTAssertTrue(LAAModelFilter.isUncensored(model: "kimi-k2.5-abliterated", provider: "pi-refuseless"))
+        XCTAssertFalse(LAAModelFilter.isUncensored(model: "kimi-k2.5", provider: "openrouter"))
+
+        XCTAssertTrue(LAAModelFilter.isUncensored(model: "deepseek-v4-1-flash-1017-uncensored", provider: "laa-dsh"))
+        XCTAssertTrue(LAAModelFilter.isUncensored(model: "deepseek-v4.1-flash", provider: "dsh-refuseless", harness: LAAHarness.work("dsh-refuseless")))
+        XCTAssertFalse(LAAModelFilter.isUncensored(model: "deepseek-v4.1-flash", provider: "dsh", harness: LAAHarness.work("dsh")))
+
+        XCTAssertTrue(LAAModelFilter.isUncensored(model: "gemma-3-27b-abliterated", provider: "pi-local"))
+        XCTAssertTrue(LAAModelFilter.isUncensored(model: "gemma-3-27b-it", provider: "pi-refuseless"))
+        XCTAssertFalse(LAAModelFilter.isUncensored(model: "gemma-3-27b-it", provider: "pi-local"))
+
+        XCTAssertTrue(LAAModelFilter.isUncensored(model: nil, provider: "laa-monet-uncensored"))
+    }
 }
 #endif
