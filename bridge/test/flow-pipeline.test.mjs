@@ -16,6 +16,7 @@ import { createMonetInbox } from '../src/monet/inbox.mjs';
 import { geminiApiOverrideActive } from '../src/sessions/gemini-api-override.mjs';
 import { loadFlowConfig } from '../src/flow/config.mjs';
 import { createFlowPipeline } from '../src/flow/pipeline.mjs';
+import { createSupervisorWaker } from '../src/flow/wire.mjs';
 import { advisorTask } from '../src/flow/prompts.mjs';
 import { createFlowRequirements } from '../src/flow/requirements.mjs';
 import { createFlowStore } from '../src/flow/store.mjs';
@@ -697,4 +698,73 @@ test('override maps agy-opus/agy-sonnet packages to pi-api-hydrogen-high, blocks
   ]);
   const promptText = advisorTask({ flow: { ...dispatched, size: 'M', risk: [] }, config: cfg }).prompt;
   assert.ok(promptText.includes('deepseek-flash-high') && promptText.includes('swe-high'));
+});
+
+test('onMonetEvent fires once for new monet session.returned events and createSupervisorWaker debounces launchctl kicks', async (t) => {
+  const dir = mkdtempSync(join(tmpdir(), 'flow-waker-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  let clock = T0;
+  const now = () => clock;
+  const projects = createProjectStore({ file: join(dir, 'projects.json'), now });
+  projects.mutate((all) => {
+    all[P] = { id: P, name: '案件A', nameSource: 'owner', version: 1, createdAt: new Date(T0).toISOString(), updatedAt: new Date(T0).toISOString(), requirements: [] };
+  });
+  const inbox = createMonetInbox({ dir, now });
+  const flows = createFlowStore({ dir, now });
+  const requirements = createFlowRequirements({ projects, now });
+  const decisionStore = createDecisionStore({ dir, now });
+  const rows = new Map();
+  const sessionStore = { get: (id) => rows.get(id) ?? null, all: () => [...rows.values()] };
+  writeFileSync(join(dir, 'roster.yaml'), ROSTER);
+  writeFileSync(join(dir, 'override.json'), JSON.stringify({ retryMs: 0, staff: { rosterFile: join(dir, 'roster.yaml') } }));
+  const config = () => loadFlowConfig({ file: join(dir, 'override.json') });
+
+  const seen = [];
+  const pipeline = createFlowPipeline({
+    flows,
+    inbox,
+    requirements,
+    projects,
+    sessionStore,
+    decisionStore,
+    runners: {},
+    config,
+    onMonetEvent: (ev) => seen.push(ev),
+    now,
+  });
+
+  const session = {
+    id: 'ses_aabbccddeeff',
+    name: 'テスト完了セッション',
+    phase: 'awaiting_review',
+    projectId: P,
+    attentionReason: 'finished',
+    updatedAt: new Date(T0).toISOString(),
+    delegate: { origin: 'hermes-conduit' },
+  };
+  rows.set(session.id, session);
+  const ev1 = pipeline.onTransition({ previous: 'running', current: session });
+  assert.equal(ev1?.kind, 'session.returned');
+  assert.equal(seen.length, 1);
+  assert.equal(seen[0].id, ev1.id);
+
+  // Duplicate transition with the same key does not fire a second wakeup.
+  pipeline.onTransition({ previous: 'running', current: session });
+  assert.equal(seen.length, 1);
+
+  // createSupervisorWaker invokes launchctl kickstart at most once per minIntervalMs.
+  const spawned = [];
+  const fakeSpawn = (cmd, args, opts) => {
+    spawned.push({ cmd, args, opts });
+    return { on() {}, unref() {} };
+  };
+  const wake = createSupervisorWaker({ now, minIntervalMs: 30_000, spawnFn: fakeSpawn });
+  assert.equal(wake(ev1), true);
+  assert.equal(wake(ev1), false);
+  clock += 31_000;
+  assert.equal(wake(ev1), true);
+  assert.equal(spawned.length, 2);
+  assert.equal(spawned[0].cmd, 'launchctl');
+  assert.equal(spawned[0].args[0], 'kickstart');
+  assert.ok(spawned[0].args[1].endsWith('/com.laa.supervisor-tick'));
 });

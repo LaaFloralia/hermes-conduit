@@ -32,7 +32,7 @@ const chars = (value, max) => { const all = [...String(value ?? '')]; return all
 const codeOf = (error) => (error instanceof BridgeError ? error.code : error?.message && /^[a-z0-9_:.-]{1,80}$/i.test(error.message) ? error.message : 'internal_error');
 
 export function createFlowPipeline({ flows, inbox, requirements, projects, sessionStore, decisionStore, decisions = null, findingStore = null,
-  runners, config, reporter = null, now = () => Date.now(), log = null }) {
+  runners, config, reporter = null, onMonetEvent = null, now = () => Date.now(), log = null }) {
   const stamp = () => new Date(now()).toISOString();
   const busy = new Set();
   const background = new Set();
@@ -459,6 +459,9 @@ export function createFlowPipeline({ flows, inbox, requirements, projects, sessi
       if (!input) return null;
       const offered = offerSession(input, current);
       if (offered.created && offered.event.handler === 'pipeline') track(consume());
+      if (offered.created && offered.event.handler === 'monet' && (offered.event.kind === 'session.returned' || offered.event.kind === 'session.error')) {
+        try { onMonetEvent?.(offered.event); } catch { /* Best-effort wakeup never breaks transition handling. */ }
+      }
       return offered.event;
     } catch (error) {
       report('monet_inbox_offer_failed', { code: codeOf(error) });

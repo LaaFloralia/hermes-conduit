@@ -431,3 +431,28 @@ test('Claude Code and Pi API routes are manual, metered choices behind an exact 
   const auto = structuredClone(api); auto.profiles['opus-api-high'].manual = false;
   assert.ok(!sessionOptionsFrom(auto).profiles.some((p) => p.id === 'opus-api-high'));
 });
+
+test('restored ChatGPT subscription GPT models (Astra/Sol/Terra) publish under Pi harness for Session and Chat', async () => {
+  const { readFileSync } = await import('node:fs');
+  const liveTable = JSON.parse(readFileSync('/Users/laa/hq/harness/models.json', 'utf8'));
+  const options = sessionOptionsFrom(liveTable);
+  const piGptModels = options.models.filter((m) => m.provider === 'pi');
+  assert.deepEqual(
+    piGptModels.map((m) => [m.harnessId, m.model, m.billing, m.metered ?? false]),
+    [
+      ['pi', 'gpt-6.2-astra', 'ChatGPT 定額 · Pi', false],
+      ['pi', 'gpt-6.2-sol', 'ChatGPT 定額 · Pi', false],
+      ['pi', 'gpt-6.1-terra', 'ChatGPT 定額 · Pi', false],
+    ],
+  );
+  assert.ok(!options.models.some((m) => m.provider === 'codex' || m.model === 'gpt-6-luna'));
+  const chatPiGpt = options.chat.models.filter((m) => m.provider === 'pi');
+  assert.deepEqual(
+    chatPiGpt.map((m) => [m.chatProvider, m.chatModel]),
+    [
+      ['laa-pi', 'gpt-6.2-astra'],
+      ['laa-pi', 'gpt-6.2-sol'],
+      ['laa-pi', 'gpt-6.1-terra'],
+    ],
+  );
+});

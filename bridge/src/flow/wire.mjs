@@ -2,6 +2,7 @@
 // returns what routes/index.mjs needs: the routes, the session-transition hook
 // and a starter for the timer. Kept here so the route table stays a few lines.
 
+import { spawn } from 'node:child_process';
 import { join } from 'node:path';
 import { createMonetInbox } from '../monet/inbox.mjs';
 import { assignSessionProject } from '../sessions/projects.mjs';
@@ -12,6 +13,28 @@ import { createFlowRequirements } from './requirements.mjs';
 import { createRunners } from './runners.mjs';
 import { createFlowStore } from './store.mjs';
 
+export function createSupervisorWaker({ now = () => Date.now(), minIntervalMs = 30_000, spawnFn = spawn, log = null } = {}) {
+  let lastKickAt = 0;
+  return (event) => {
+    const t = now();
+    if (lastKickAt && t - lastKickAt < minIntervalMs) return false;
+    lastKickAt = t;
+    try {
+      const uid = typeof process.getuid === 'function' ? process.getuid() : 501;
+      const child = spawnFn('launchctl', ['kickstart', `gui/${uid}/com.laa.supervisor-tick`], {
+        detached: true,
+        stdio: 'ignore',
+      });
+      child?.on?.('error', () => {});
+      child?.unref?.();
+      try { log?.({ level: 'info', event: 'monet_supervisor_kicked', inboxEventId: event?.id ?? null, kind: event?.kind ?? null }); } catch {}
+      return true;
+    } catch {
+      return false;
+    }
+  };
+}
+
 export function createMonetFlow({ dir, now, options = {}, projects, sessionStore, sessions, decisionStore, decisions, findingStore, reporter, tokenHash, log = null }) {
   const config = options.config ? () => options.config : flowConfigReader(options.configFile ? { file: options.configFile } : { file: options.live ? undefined : join(dir, 'requirement-flow.json') });
   const inbox = options.inbox ?? createMonetInbox({ dir, now, leaseMs: config().inbox.leaseMs, maxAttempts: config().inbox.maxAttempts });
@@ -20,7 +43,10 @@ export function createMonetFlow({ dir, now, options = {}, projects, sessionStore
   const runners = options.runners ?? createRunners({ config, sessions: { createSession: (input) => sessions().createSession({ ...input, flow: true }),
     conversation: (id, page) => sessions().conversation(id, page), sendMessage: (input) => sessions().sendMessage(input), stopSession: (id) => sessions().stopSession(id) },
   attach: (input) => assignSessionProject({ projects, sessionStore, ...input }), ...(options.oneshot ? { oneshot: options.oneshot } : {}) });
-  const pipeline = createFlowPipeline({ flows, inbox, requirements, projects, sessionStore, decisionStore, decisions, findingStore, runners, config, reporter, now, log });
+  const onMonetEvent = options.onMonetEvent !== undefined
+    ? options.onMonetEvent
+    : (options.live === true && process.platform === 'darwin' ? createSupervisorWaker({ now, log }) : null);
+  const pipeline = createFlowPipeline({ flows, inbox, requirements, projects, sessionStore, decisionStore, decisions, findingStore, runners, config, reporter, onMonetEvent, now, log });
   return {
     pipeline, inbox, flows, config,
     routes: flowRoutes({ pipeline, flows, inbox, tokenHash }),

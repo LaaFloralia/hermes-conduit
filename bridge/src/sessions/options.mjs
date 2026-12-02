@@ -20,7 +20,7 @@ const DEFAULT_PROFILE = 'opus-high';
 // Claude Code and Pi on their API keys (`claude-api`, `pi-openai-api`) are the same harnesses on
 // a metered key; HQ's delegation entry runs them (personal_agent_bridge.mjs) when a manual Work
 // entrance names the exact route (2026-11-26, the harness selector).
-const WORK_HARNESSES = ['claude', 'codex', 'dsh', 'dsh-venice', 'hermes-claude-api', 'hermes-openai-api', 'antigravity',
+const WORK_HARNESSES = ['claude', 'pi', 'codex', 'dsh', 'dsh-venice', 'hermes-claude-api', 'hermes-openai-api', 'antigravity',
   'claude-api', 'pi-openai-api'];
 // Metered API routes: offered only by hand, with the route in the label, and marked `metered`
 // so a client can say so without keeping its own list.
@@ -34,10 +34,11 @@ const UNCENSORED_ROUTES = new Set(['dsh-refuseless', 'pi-refuseless', 'pi-colab-
 const NON_DEFAULT_PROVIDERS = new Set([...MANUAL_API_ROUTES, ...MANUAL_OPT_IN_ROUTES, 'pi-local', 'dsh']);
 // The model id a Work entrance and the launch body carry for a profile.
 const DSH_ROUTES = { dsh: 'opencode-go', 'dsh-venice': 'venice', 'dsh-refuseless': 'refuseless' };
-const SUBSCRIPTION_PROVIDERS = new Set(['claude', 'codex', 'antigravity', 'dsh']);
+const SUBSCRIPTION_PROVIDERS = new Set(['claude', 'pi', 'codex', 'antigravity', 'dsh']);
 function billingLabel(provider, model) {
   switch (provider) {
     case 'claude': return 'Claude 定額';
+    case 'pi': return 'ChatGPT 定額 · Pi';
     case 'antigravity': return ['claude-opus-5-5', 'claude-sonnet-5-5', 'gpt-oss-120b'].includes(model)
       ? 'Pro優先 → Ultra · Claude & GPT別枠'
       : 'Pro優先 → Ultra · 開始時固定';
