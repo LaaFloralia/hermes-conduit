@@ -677,12 +677,12 @@ struct LAABrainView: View {
                     todayDailyRow
                     rootContainerRow(
                         title: "Brain",
-                        destination: LAABrainHierarchy.brainDestination(in: folderPaths),
+                        destination: LAABrainHierarchy.brainDestination(in: folderPaths, rootName: local.rootName),
                         identifier: "laa.brain.folder.Brain"
                     )
                     rootContainerRow(
                         title: "HQ",
-                        destination: LAABrainHierarchy.hqDestination(in: folderPaths),
+                        destination: LAABrainHierarchy.hqDestination(in: folderPaths, rootName: local.rootName),
                         identifier: "laa.brain.folder.HQ"
                     )
                 }
@@ -927,7 +927,8 @@ struct LAABrainView: View {
     }
 
     @ViewBuilder private func folderDestination(_ folder: String) -> some View {
-        if !local.isReady && folder.caseInsensitiveCompare("HQ") == .orderedSame {
+        if (!local.isReady && folder.caseInsensitiveCompare("HQ") == .orderedSame)
+            || (local.isReady && LAABrainHierarchy.isMissingContainer(folder, in: folderPaths)) {
             ZStack {
                 LAAColor.background.ignoresSafeArea()
                 VStack(alignment: .leading, spacing: LAASpacing.x3) {
@@ -935,7 +936,7 @@ struct LAABrainView: View {
                         if parent.isEmpty { path = []; return }
                         path = LAABrainHierarchy.routePath(to: parent)
                     }
-                    Text(verbatim: "HQを表示するにはこのiPhoneのフォルダを選択してください。")
+                    Text(verbatim: "BrainとHQを表示するには、両方が入ったフォルダ（このiPhone内の「LAA」）を選択してください。")
                         .laaTextStyle(.body)
                         .foregroundStyle(LAAColor.text)
                     Button { chooseFolder = true } label: { Text(verbatim: LAACopy.Brain.chooseFolder) }
@@ -951,7 +952,7 @@ struct LAABrainView: View {
             let children = folderNames(folder)
             let notes = folderNotes(folder)
             List {
-                LAABrainDesktopBreadcrumb(folder: folder, rootName: folder.isEmpty ? "Brain" : "Doc") { parent in
+                LAABrainDesktopBreadcrumb(folder: folder, rootName: folder.isEmpty ? (local.rootName?.caseInsensitiveCompare("HQ") == .orderedSame ? "HQ" : "Brain") : "Doc") { parent in
                     if parent.isEmpty { path = []; return }
                     path = LAABrainHierarchy.routePath(to: parent)
                 }

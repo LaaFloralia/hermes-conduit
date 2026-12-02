@@ -543,13 +543,16 @@ struct LAAInteractivePopEnabler: UIViewControllerRepresentable {
             self.navigationController = navigationController
         }
 
+        /// The system's own edge-back starts only within a few points of the
+        /// screen edge, as on any iOS screen. Content under that edge (a
+        /// transcript's text, a composer, a wide row) never vetoes it: hit-testing
+        /// the content here blocked Session's swipe back (2026-12-03).
         func gestureRecognizerShouldBegin(_ gestureRecognizer: UIGestureRecognizer) -> Bool {
             guard let nav = navigationController,
                   nav.viewControllers.count > 1,
                   nav.transitionCoordinator == nil,
                   nav.presentedViewController == nil else { return false }
-            let location = gestureRecognizer.location(in: nav.view)
-            return !LAASwipeNavigation.containsInteractiveControlOrExclusion(at: location, in: nav.view)
+            return true
         }
 
         func gestureRecognizer(

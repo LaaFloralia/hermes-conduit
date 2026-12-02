@@ -12,12 +12,28 @@ enum LAABrainHierarchy {
         return topLevel.first { $0.caseInsensitiveCompare(target) == .orderedSame }
     }
 
-    static func brainDestination(in folderPaths: [String]) -> String {
-        rootFolderName(named: "Brain", in: folderPaths) ?? ""
+    /// `rootName` is the selected folder's own name. Choosing Brain or HQ
+    /// itself, instead of the folder that holds both, makes that row open the
+    /// root; the other row then asks for the containing folder (2026-12-03: HQ
+    /// chosen directly left the HQ row empty).
+    static func brainDestination(in folderPaths: [String], rootName: String? = nil) -> String {
+        if let found = rootFolderName(named: "Brain", in: folderPaths) { return found }
+        if let rootName, rootName.caseInsensitiveCompare("HQ") == .orderedSame { return "Brain" }
+        return ""
     }
 
-    static func hqDestination(in folderPaths: [String]) -> String {
-        rootFolderName(named: "HQ", in: folderPaths) ?? "HQ"
+    static func hqDestination(in folderPaths: [String], rootName: String? = nil) -> String {
+        if let rootName, rootName.caseInsensitiveCompare("HQ") == .orderedSame { return "" }
+        return rootFolderName(named: "HQ", in: folderPaths) ?? "HQ"
+    }
+
+    /// A Brain or HQ row whose folder is not under the selected root: the page
+    /// asks for the folder that holds both instead of showing an empty list.
+    static func isMissingContainer(_ folder: String, in folderPaths: [String]) -> Bool {
+        guard !folder.isEmpty, !folder.contains("/"),
+              folder.caseInsensitiveCompare("HQ") == .orderedSame
+                || folder.caseInsensitiveCompare("Brain") == .orderedSame else { return false }
+        return !folderPaths.contains(folder)
     }
 
     static func inboxParent(in folderPaths: [String]) -> String {

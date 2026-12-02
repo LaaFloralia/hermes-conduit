@@ -161,6 +161,8 @@ import Darwin
 
     var isSelected: Bool { state != .disconnected }
     var isReady: Bool { state == .ready }
+    /// The selected folder's own name, to tell a container from Brain or HQ chosen directly.
+    var rootName: String? { root?.lastPathComponent }
 
     func connect(_ selected: URL) throws {
         #if targetEnvironment(macCatalyst)

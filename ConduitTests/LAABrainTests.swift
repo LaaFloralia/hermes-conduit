@@ -135,6 +135,15 @@ final class LAABrainTests: XCTestCase {
         let directVault = ["Company", "Assets"]
         XCTAssertEqual(LAABrainHierarchy.brainDestination(in: directVault), "")
         XCTAssertEqual(LAABrainHierarchy.hqDestination(in: directVault), "HQ")
+        // HQ chosen directly: the HQ row opens the root, Brain asks for the container.
+        let hqRoot = ["design", "guide", "tools"]
+        XCTAssertEqual(LAABrainHierarchy.hqDestination(in: hqRoot, rootName: "HQ"), "")
+        XCTAssertEqual(LAABrainHierarchy.brainDestination(in: hqRoot, rootName: "HQ"), "Brain")
+        XCTAssertTrue(LAABrainHierarchy.isMissingContainer("Brain", in: hqRoot))
+        XCTAssertTrue(LAABrainHierarchy.isMissingContainer("HQ", in: directVault))
+        XCTAssertFalse(LAABrainHierarchy.isMissingContainer("HQ", in: folders))
+        XCTAssertFalse(LAABrainHierarchy.isMissingContainer("HQ/tools", in: folders))
+        XCTAssertEqual(LAABrainHierarchy.hqDestination(in: folders, rootName: "LAA"), "HQ")
         XCTAssertEqual(LAABrainHierarchy.inboxParent(in: directVault), "Inbox")
     }
 
