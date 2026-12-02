@@ -56,6 +56,8 @@ import { createFindingStore } from '../findings/store.mjs';
 import { createFindingService } from '../findings/service.mjs';
 import { createFindingRoutes } from './findings.mjs';
 import { monetRoutes, resolveMonetTrigger } from './monet.mjs';
+import { createAllStaffFollowupStore } from '../all-staff-followups.mjs';
+import { createAllStaffFollowupRoutes } from './all-staff-followups.mjs';
 import { createCompletionReporter } from '../notify/completion-report.mjs';
 import { createProactiveNotifier } from '../notify/proactive.mjs';
 import { createStaffMessageNotifier } from '../notify/staff-messages.mjs';
@@ -78,6 +80,17 @@ import { createStudioBackend } from '../studio/backend.mjs';
 
 export function businessRoutes({ store, now = () => Date.now(), options = {}, lane = null } = {}) {
   const projectStore = createProjectStore({ file: `${store.dir}/projects.json`, now });
+  const followupStore = options.followups?.store ?? createAllStaffFollowupStore({ file: `${store.dir}/all-staff-followups.json`, now });
+  const evaluateFollowupsOnTransition = (transition) => {
+    try {
+      const terminal = transition?.phase === 'closed' || transition?.phase === 'completed' || Boolean(transition?.archivedAt);
+      if (!terminal) return;
+      const projectsById = new Map(projectStore.list().map((project) => [project.id, project]));
+      const sessionsById = new Map(sessionStore.all().map((session) => [session.id, session]));
+      const completedSessionIds = [transition?.id, transition?.delegate?.sessionId].filter(Boolean);
+      followupStore.evaluate({ nowMs: now(), projectsById, sessionsById, completedSessionIds });
+    } catch { /* Never let follow-up evaluation interfere with session transitions. */ }
+  };
   const workspaceStore = createWorkspaceStore({ file: `${store.dir}/workspaces.json`, now });
   const workspaceOptions = options.workspaces ?? {};
   // Sessions resolve their cwd through the same inventory the workspace
@@ -124,7 +137,10 @@ export function businessRoutes({ store, now = () => Date.now(), options = {}, la
     choices: sessionChoices,
     daemon,
     decisions,
-    onTransition: (transition) => monetFlow?.onTransition(transition),
+    onTransition: (transition) => {
+      monetFlow?.onTransition(transition);
+      evaluateFollowupsOnTransition(transition);
+    },
     retentionMs: sessionOptions.eventRetentionMs,
     adapter: sessionOptions.adapter ?? personalAgentAdapter(),
     findWorkspace: sessionOptions.findWorkspace ?? ((id) => workspaceService.find(id)),
@@ -324,6 +340,15 @@ export function businessRoutes({ store, now = () => Date.now(), options = {}, la
 
   const routes = [
     ...monetRoutes({ reporter: report, proactive, tokenHash: monetTokenHash }),
+    ...createAllStaffFollowupRoutes({
+      followups: followupStore,
+      deviceStore: store,
+      projectStore,
+      sessionStore,
+      tokenHash: monetTokenHash,
+      proactive,
+      now,
+    }),
     ...(monetFlow?.routes ?? []),
     ...notificationRoutes({ file: `${store.dir}/notification-preferences.json`, now }),
     ...createDecisionRoutes({ service: decisions }),

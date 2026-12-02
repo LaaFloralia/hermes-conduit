@@ -1,0 +1,495 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { createHash, randomBytes } from 'node:crypto';
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { startBridge } from './helpers.mjs';
+import {
+  createAllStaffFollowupStore,
+  evaluateFollowupTriggers,
+  resolveOwnerApprovalLock,
+} from '../src/all-staff-followups.mjs';
+import { followupsCommand } from '../src/cli-followups.mjs';
+import { createProjectStore } from '../src/routes/projects.mjs';
+
+function makeMonetToken() {
+  const token = randomBytes(32).toString('base64url');
+  const hash = createHash('sha256').update(token, 'utf8').digest('hex');
+  return { token, hash };
+}
+
+test('evaluateFollowupTriggers handles all trigger types and preserves owner-approval locks', () => {
+  const nowMs = Date.parse('2026-12-02T10:00:00Z');
+  const projectsById = new Map([
+    ['prj_000000000001', {
+      id: 'prj_000000000001',
+      name: 'Hortensia',
+      requirements: [
+        { id: 'req_000000000001', title: 'R1', status: 'completed', order: 0 },
+        { id: 'req_000000000002', title: 'R2', status: 'completed', order: 1 },
+        {
+          id: 'req_000000000003',
+          title: 'Gazania Lock',
+          status: 'not_started',
+          order: 2,
+          requiresOwnerApproval: true,
+          ownerApprovalState: 'pending',
+          ownerApprovedAt: null,
+          approvalReason: '他の残要件を先に完了してから着手する',
+        },
+      ],
+    }],
+    ['prj_000000000002', {
+      id: 'prj_000000000002',
+      name: 'Other',
+      requirements: [
+        { id: 'req_000000000010', title: 'Open Req', status: 'in_progress', order: 0 },
+      ],
+    }],
+  ]);
+
+  const sessionsById = new Map([
+    ['ses_0000000000000001', {
+      id: 'ses_0000000000000001',
+      phase: 'awaiting_review',
+      delegate: { sessionId: '01a23214-8993-8c0d-ba49-5b463827aff1' },
+    }],
+    ['ses_0000000000000002', {
+      id: 'ses_0000000000000002',
+      phase: 'closed',
+      archivedAt: '2026-12-02T09:50:00Z',
+    }],
+  ]);
+
+  const items = [
+    {
+      id: 'fup_000000000001',
+      title: 'Session UUID awaiting_review only',
+      instruction: 'Merge after 01a23214',
+      status: 'waiting',
+      requiresOwnerApproval: false,
+      trigger: { type: 'session_completed', sessionIds: ['01a23214-8993-8c0d-ba49-5b463827aff1'], conditionText: '01a23214完了後' },
+      target: {},
+    },
+    {
+      id: 'fup_000000000002',
+      title: 'Closed session',
+      instruction: 'Follow up closed session',
+      status: 'waiting',
+      requiresOwnerApproval: false,
+      trigger: { type: 'session_completed', sessionIds: ['ses_0000000000000002'], conditionText: 'S2完了後' },
+      target: {},
+    },
+    {
+      id: 'fup_000000000003',
+      title: 'All pending except locked target',
+      instruction: 'Start Gazania after R1+R2 finish',
+      status: 'waiting',
+      requiresOwnerApproval: false,
+      trigger: { type: 'all_pending_except', projectId: 'prj_000000000001', requirementIds: [], conditionText: '他要件完了後' },
+      target: { projectId: 'prj_000000000001', requirementId: 'req_000000000003' },
+    },
+    {
+      id: 'fup_000000000004',
+      title: 'Project requirements completed',
+      instruction: 'Deploy after R1 and R2',
+      status: 'waiting',
+      requiresOwnerApproval: false,
+      trigger: { type: 'project_requirements_completed', projectId: 'prj_000000000001', requirementIds: ['req_000000000001', 'req_000000000002'], conditionText: 'R1/R2完了後' },
+      target: {},
+    },
+    {
+      id: 'fup_000000000005',
+      title: 'Scheduled time reached',
+      instruction: 'Check evening report',
+      status: 'waiting',
+      requiresOwnerApproval: false,
+      trigger: { type: 'time', afterAt: '2026-12-02T09:30:00Z', conditionText: '18:30 JST以降' },
+      target: {},
+    },
+    {
+      id: 'fup_000000000006',
+      title: 'Scheduled time future',
+      instruction: 'Future task',
+      status: 'waiting',
+      requiresOwnerApproval: false,
+      trigger: { type: 'time', afterAt: '2026-12-02T12:00:00Z', conditionText: '21:00 JST以降' },
+      target: {},
+    },
+    {
+      id: 'fup_000000000007',
+      title: 'Manual only',
+      instruction: 'Wait for owner nod',
+      status: 'waiting',
+      requiresOwnerApproval: false,
+      trigger: { type: 'manual', conditionText: '手動確認' },
+      target: {},
+    },
+  ];
+
+  const result = evaluateFollowupTriggers(items, { nowMs, projectsById, sessionsById });
+
+  // awaiting_review alone is NOT treated as verified completion by default
+  assert.equal(result.waiting.some((w) => w.id === 'fup_000000000001'), true);
+  assert.equal(result.waiting.some((w) => w.id === 'fup_000000000006'), true);
+  assert.equal(result.waiting.some((w) => w.id === 'fup_000000000007'), true);
+
+  // 4 items transitioned to ready: closed session, all_pending_except (locked!), project_reqs, time reached
+  const transitionedIds = result.transitions.map((t) => t.id).sort();
+  assert.deepEqual(transitionedIds, [
+    'fup_000000000002',
+    'fup_000000000003',
+    'fup_000000000004',
+    'fup_000000000005',
+  ]);
+
+  const lockedTransition = result.transitions.find((t) => t.id === 'fup_000000000003');
+  assert.equal(lockedTransition.to, 'ready');
+  assert.equal(lockedTransition.canAutoStart, false);
+  assert.equal(lockedTransition.requiresOwnerConfirmation, true);
+  assert.equal(lockedTransition.notificationKind, 'ready_for_owner_confirmation');
+  assert.equal(lockedTransition.lock.blocked, true);
+  assert.equal(lockedTransition.lock.source, 'requirement_lock');
+
+  const unlockedTransition = result.transitions.find((t) => t.id === 'fup_000000000002');
+  assert.equal(unlockedTransition.canAutoStart, true);
+  assert.equal(unlockedTransition.requiresOwnerConfirmation, false);
+
+  // Explicit completedSessionIds marks the UUID session completed
+  const secondPass = evaluateFollowupTriggers([items[0]], {
+    nowMs,
+    projectsById,
+    sessionsById,
+    completedSessionIds: ['01a23214-8993-8c0d-ba49-5b463827aff1'],
+  });
+  assert.equal(secondPass.transitions.length, 1);
+  assert.equal(secondPass.transitions[0].id, 'fup_000000000001');
+});
+
+test('HTTP CRUD, dual auth (owner device + Monet token), persistence across restart, and owner-approval lock enforcement', async () => {
+  const monet = makeMonetToken();
+  const sentNotices = [];
+  let clockMs = Date.parse('2026-12-02T09:00:00Z');
+  const bridge = await startBridge({
+    now: () => clockMs,
+    monet: {
+      tokenHash: monet.hash,
+      proactiveMode: () => 'live',
+      proactiveNightBehavior: () => 'quiet',
+      notify: async (payload) => {
+        sentNotices.push(payload);
+        return { delivered: true };
+      },
+    },
+  });
+
+  try {
+    const ownerToken = await bridge.token(['sessions:read', 'sessions:write']);
+    const readOnlyToken = await bridge.token(['sessions:read']);
+
+    // Unauthenticated rejected
+    const unauth = await bridge.request('/v1/monet/all-staff/followups');
+    assert.equal(unauth.status, 401);
+
+    // Insufficient scope rejected on POST
+    const forbidden = await bridge.request('/v1/monet/all-staff/followups', {
+      method: 'POST',
+      token: readOnlyToken,
+      body: { title: 'Test', instruction: 'Do X' },
+    });
+    assert.equal(forbidden.status, 403);
+    assert.equal(forbidden.body.error.code, 'insufficient_scope');
+
+    // Create a Project with one completed requirement and one owner-approval locked requirement
+    const createdProject = await bridge.request('/v1/projects', {
+      method: 'POST',
+      token: ownerToken,
+      key: 'prj-create-1',
+      body: { name: 'Gazania Project' },
+    });
+    assert.equal(createdProject.status, 201);
+    const projectId = createdProject.body.data.id;
+    let projectEtag = createdProject.body.data.etag;
+
+    const addReq1 = await bridge.request(`/v1/projects/${projectId}/requirements`, {
+      method: 'POST',
+      token: ownerToken,
+      key: 'req-add-1',
+      headers: { 'if-match': projectEtag },
+      body: { title: '基盤整備', source: 'owner' },
+    });
+    assert.equal(addReq1.status, 201);
+    const req1Id = addReq1.body.data.requirements[0].id;
+    projectEtag = addReq1.body.data.etag;
+
+    const addReq2 = await bridge.request(`/v1/projects/${projectId}/requirements`, {
+      method: 'POST',
+      token: ownerToken,
+      key: 'req-add-2',
+      headers: { 'if-match': projectEtag },
+      body: { title: 'Gazania着手', source: 'owner', requiresOwnerApproval: true, approvalReason: '社長承認後に着手' },
+    });
+    assert.equal(addReq2.status, 201);
+    const req2Id = addReq2.body.data.requirements[1].id;
+    projectEtag = addReq2.body.data.etag;
+
+    // Monet creates a follow-up item linked to locked req2 waiting on req1
+    const createdFollowup = await bridge.request('/v1/monet/all-staff/followups', {
+      method: 'POST',
+      token: monet.token,
+      body: {
+        title: 'Gazania着手の確認',
+        instruction: '基盤整備が終わったらGazania着手を進めてほしい',
+        trigger: {
+          type: 'project_requirements_completed',
+          projectId,
+          requirementIds: [req1Id],
+          conditionText: '基盤整備が完了したら',
+        },
+        target: {
+          projectId,
+          requirementId: req2Id,
+          assignTo: 'laa-monet',
+        },
+      },
+    });
+    assert.equal(createdFollowup.status, 201);
+    const fup = createdFollowup.body.data.item;
+    assert.match(fup.id, /^fup_[0-9a-f]{12}$/);
+    assert.equal(fup.source, 'monet');
+    assert.equal(fup.status, 'waiting');
+    assert.equal(fup.requiresOwnerApproval, true);
+    assert.equal(fup.ownerApprovalBlocked, true);
+    assert.equal(fup.ownerApprovalLockSource, 'requirement_lock');
+    assert.equal(fup.linkedProjectName, 'Gazania Project');
+    assert.equal(fup.linkedRequirementTitle, 'Gazania着手');
+
+    // Persistence across Bridge restart
+    await bridge.restart();
+    const listedAfterRestart = await bridge.request('/v1/monet/all-staff/followups', { token: ownerToken });
+    assert.equal(listedAfterRestart.status, 200);
+    assert.equal(listedAfterRestart.body.data.items.length, 1);
+    assert.equal(listedAfterRestart.body.data.counts.active, 1);
+    assert.equal(listedAfterRestart.body.data.counts.waiting, 1);
+
+    // Monet cannot unlock requiresOwnerApproval
+    const unlockAttempt = await bridge.request(`/v1/monet/all-staff/followups/${fup.id}`, {
+      method: 'PATCH',
+      token: monet.token,
+      body: { requiresOwnerApproval: false },
+    });
+    assert.equal(unlockAttempt.status, 403);
+    assert.equal(unlockAttempt.body.error.code, 'owner_approval_unlock_forbidden');
+
+    // Complete req1, then evaluate follow-ups via Monet with notify: true
+    const completeReq1 = await bridge.request(`/v1/projects/${projectId}/requirements/${req1Id}`, {
+      method: 'PATCH',
+      token: ownerToken,
+      key: 'req-done-1',
+      headers: { 'if-match': projectEtag },
+      body: { status: 'completed' },
+    });
+    assert.equal(completeReq1.status, 200);
+
+    const evaluated = await bridge.request('/v1/monet/all-staff/followups/evaluate', {
+      method: 'POST',
+      token: monet.token,
+      body: { notify: true },
+    });
+    assert.equal(evaluated.status, 200);
+    assert.equal(evaluated.body.data.transitions.length, 1);
+    assert.equal(evaluated.body.data.transitions[0].to, 'ready');
+    assert.equal(evaluated.body.data.transitions[0].canAutoStart, false);
+    assert.equal(evaluated.body.data.transitions[0].requiresOwnerConfirmation, true);
+    assert.equal(sentNotices.length, 1);
+    assert.equal(sentNotices[0].deepLink, 'laa://chat/all-staff');
+
+    // Monet MUST be blocked from auto-triggering a locked follow-up
+    const monetTrigger = await bridge.request(`/v1/monet/all-staff/followups/${fup.id}/trigger`, {
+      method: 'POST',
+      token: monet.token,
+      body: {},
+    });
+    assert.equal(monetTrigger.status, 403);
+    assert.equal(monetTrigger.body.error.code, 'owner_approval_required');
+
+    // Owner device without ownerConfirmed also gets 403 so UI prompts explicitly
+    const ownerUnconfirmed = await bridge.request(`/v1/monet/all-staff/followups/${fup.id}/trigger`, {
+      method: 'POST',
+      token: ownerToken,
+      body: {},
+    });
+    assert.equal(ownerUnconfirmed.status, 403);
+    assert.equal(ownerUnconfirmed.body.error.code, 'owner_approval_required');
+
+    // Owner device WITH ownerConfirmed: true hands off to All Staff while keeping project requirement lock intact
+    const ownerConfirmed = await bridge.request(`/v1/monet/all-staff/followups/${fup.id}/trigger`, {
+      method: 'POST',
+      token: ownerToken,
+      body: { ownerConfirmed: true },
+    });
+    assert.equal(ownerConfirmed.status, 200);
+    assert.equal(ownerConfirmed.body.data.item.status, 'triggered');
+    assert.match(ownerConfirmed.body.data.handoffMessage, /Gazania着手の確認/);
+
+    // Underlying Project requirement lock in projects.json is STILL locked!
+    const projectAfter = await bridge.request(`/v1/projects/${projectId}`, { token: ownerToken });
+    const req2After = projectAfter.body.data.requirements.find((r) => r.id === req2Id);
+    assert.equal(req2After.requiresOwnerApproval, true);
+    assert.equal(req2After.ownerApprovalState, 'pending');
+
+    // Delete item cleanly
+    const deleted = await bridge.request(`/v1/monet/all-staff/followups/${fup.id}`, {
+      method: 'DELETE',
+      token: ownerToken,
+    });
+    assert.equal(deleted.status, 200);
+    assert.equal(deleted.body.data.deleted, true);
+  } finally {
+    await bridge.close();
+  }
+});
+
+test('CLI `laa-bridge followups` supports add, list, evaluate, lock protection, complete, and delete', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'laa-followups-cli-'));
+  const runCli = async (args, nowMs = Date.parse('2026-12-02T10:00:00Z')) => {
+    let out = '';
+    const code = await followupsCommand(args, {
+      stateDir: dir,
+      now: () => nowMs,
+      out: (chunk) => { out += String(chunk); },
+      errOut: () => {},
+    });
+    return { code, json: out.trim() ? JSON.parse(out.trim()) : null };
+  };
+
+  try {
+    // Seed a locked project requirement to verify CLI lock enforcement
+    const projects = createProjectStore({ file: join(dir, 'projects.json') });
+    projects.mutate((all) => {
+      all.prj_111111111111 = {
+        id: 'prj_111111111111',
+        name: 'Test Project',
+        version: 1,
+        requirements: [
+          {
+            id: 'req_111111111111',
+            title: 'Locked Req',
+            status: 'not_started',
+            order: 0,
+            requiresOwnerApproval: true,
+            ownerApprovalState: 'pending',
+            ownerApprovedAt: null,
+          },
+        ],
+      };
+    });
+
+    const added = await runCli([
+      'add',
+      '--title', '承認ロック付きフォローアップ',
+      '--instruction', '01a23214が終わったら確認する',
+      '--trigger-type', 'session_completed',
+      '--session', '01a23214-8993-8c0d-ba49-5b463827aff1',
+      '--condition', 'Harness最適化完了後',
+      '--target-project', 'prj_111111111111',
+      '--target-requirement', 'req_111111111111',
+      '--json',
+    ]);
+    assert.equal(added.code, 0);
+    assert.equal(added.json.ok, true);
+    const id = added.json.data.item.id;
+    assert.equal(added.json.data.item.ownerApprovalBlocked, true);
+
+    // Evaluate with completed session transitions waiting -> ready (NOT triggered)
+    const evaluated = await runCli([
+      'evaluate',
+      '--completed-session', '01a23214-8993-8c0d-ba49-5b463827aff1',
+      '--json',
+    ]);
+    assert.equal(evaluated.code, 0);
+    assert.equal(evaluated.json.data.transitions.length, 1);
+    assert.equal(evaluated.json.data.transitions[0].requiresOwnerConfirmation, true);
+
+    // CLI trigger MUST fail with 403 (exit code 4) on locked item
+    const triggered = await runCli(['trigger', id, '--json']);
+    assert.equal(triggered.code, 4);
+    assert.equal(triggered.json.ok, false);
+    assert.equal(triggered.json.error, 'owner_approval_required');
+
+    // Unlocked follow-up triggers cleanly
+    const unlocked = await runCli([
+      'add',
+      '--title', '通常フォローアップ',
+      '--instruction', '確認メール下書きを作る',
+      '--trigger-type', 'manual',
+      '--json',
+    ]);
+    assert.equal(unlocked.code, 0);
+    const unlockedId = unlocked.json.data.item.id;
+
+    const trigOk = await runCli(['trigger', unlockedId, '--json']);
+    assert.equal(trigOk.code, 0);
+    assert.equal(trigOk.json.data.item.status, 'triggered');
+
+    const completed = await runCli(['complete', unlockedId, '--json']);
+    assert.equal(completed.code, 0);
+    assert.equal(completed.json.data.item.status, 'completed');
+
+    const listedActive = await runCli(['list', '--json']);
+    assert.equal(listedActive.code, 0);
+    assert.equal(listedActive.json.data.items.length, 1);
+    assert.equal(listedActive.json.data.counts.active, 1);
+    assert.equal(listedActive.json.data.counts.history, 1);
+
+    const deleted = await runCli(['delete', id, '--json']);
+    assert.equal(deleted.code, 0);
+    assert.equal(deleted.json.data.deleted, true);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('resolveOwnerApprovalLock clears block when target requirement is owner-approved', () => {
+  const projects = {
+    prj_222222222222: {
+      id: 'prj_222222222222',
+      requirements: [
+        {
+          id: 'req_222222222222',
+          title: 'Approved Req',
+          status: 'not_started',
+          order: 0,
+          requiresOwnerApproval: true,
+          ownerApprovalState: 'approved',
+          ownerApprovedAt: '2026-12-02T09:00:00Z',
+        },
+      ],
+    },
+  };
+  const item = {
+    id: 'fup_222222222222',
+    requiresOwnerApproval: false,
+    target: { projectId: 'prj_222222222222', requirementId: 'req_222222222222' },
+  };
+  const lock = resolveOwnerApprovalLock(item, projects);
+  assert.equal(lock.blocked, false);
+});
+
+test('store backward compatibility reads items missing optional fields', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'laa-followups-compat-'));
+  try {
+    const store = createAllStaffFollowupStore({ file: join(dir, 'all-staff-followups.json') });
+    const created = store.create({
+      title: 'Minimal item',
+      instruction: 'Just do Y',
+    });
+    assert.equal(created.trigger.type, 'manual');
+    assert.equal(created.target.projectId, null);
+    assert.equal(created.requiresOwnerApproval, false);
+    assert.equal(store.get(created.id).title, 'Minimal item');
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});

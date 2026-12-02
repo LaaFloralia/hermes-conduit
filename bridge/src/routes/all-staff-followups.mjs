@@ -1,0 +1,254 @@
+// /v1/monet/all-staff/followups — All Staff deferred follow-up queue HTTP API.
+//
+// Accessible by BOTH:
+// 1. Paired owner devices (Hortensia iOS / Mac Catalyst) with `sessions:read` / `sessions:write`
+// 2. Trusted Monet runner (`LAA_BRIDGE_MONET_TOKEN`) via `monetAuthorizer`
+//
+// Owner-approval lock invariants:
+// - Linked Project requirement locks are cross-checked on every read, evaluate, update and trigger.
+// - Monet/automation callers can NEVER auto-trigger a locked follow-up (returns 403 `owner_approval_required`)
+//   and can NEVER clear `requiresOwnerApproval` from true to false.
+
+import { authenticate, hasScope } from '../auth.mjs';
+import { BridgeError, badRequest, notFound } from '../errors.mjs';
+import { monetAuthorizer } from './monet.mjs';
+import { parseObjectBody } from './state-file.mjs';
+import {
+  ACTIVE_FOLLOWUP_STATUSES,
+  FOLLOWUP_ID,
+  FOLLOWUP_STATUSES,
+  HISTORY_FOLLOWUP_STATUSES,
+  decorateFollowup,
+} from '../all-staff-followups.mjs';
+
+function makeDualAuthorizer({ deviceStore, tokenHash }) {
+  const checkMonet = monetAuthorizer(tokenHash);
+  return (req, { scope }) => {
+    const authHeader = req.headers.authorization;
+    if (typeof authHeader !== 'string' || !authHeader.trim()) {
+      throw new BridgeError(401, 'unauthenticated', 'Bearer token is required');
+    }
+    // 1. Try trusted Monet runner credential first (constant-time SHA-256 compare).
+    try {
+      const monetCaller = checkMonet(req);
+      return { callerKind: 'monet', monetCaller, device: null };
+    } catch {
+      // Fall through to paired device authentication.
+    }
+    // 2. Try paired owner device authentication.
+    if (!deviceStore) {
+      throw new BridgeError(401, 'invalid_token', 'token is not recognised');
+    }
+    const auth = authenticate(deviceStore.read(), authHeader);
+    if (auth.reason === 'missing') throw new BridgeError(401, 'unauthenticated', 'Bearer token is required');
+    if (auth.reason === 'invalid_token') throw new BridgeError(401, 'invalid_token', 'token is not recognised');
+    if (auth.reason === 'token_revoked') throw new BridgeError(401, 'token_revoked', 'device has been revoked');
+    if (scope && !hasScope(auth.device, scope)) {
+      throw new BridgeError(403, 'insufficient_scope', `device is missing scope ${scope}`);
+    }
+    return { callerKind: 'owner', monetCaller: null, device: auth.device };
+  };
+}
+
+function parseStatusFilter(url) {
+  const raw = url.searchParams.get('status');
+  if (!raw) return null;
+  const statuses = new Set();
+  for (const part of raw.split(',')) {
+    const clean = part.trim();
+    if (!clean) continue;
+    if (!FOLLOWUP_STATUSES.includes(clean)) {
+      throw badRequest('payload_invalid', `invalid status filter: ${clean}`);
+    }
+    statuses.add(clean);
+  }
+  return statuses.size > 0 ? statuses : null;
+}
+
+function sortItems(items) {
+  const rank = { ready: 0, waiting: 1, triggered: 2, completed: 3, cancelled: 4 };
+  return [...items].sort((a, b) => {
+    const diff = (rank[a.status] ?? 9) - (rank[b.status] ?? 9);
+    if (diff !== 0) return diff;
+    return String(b.updatedAt ?? '').localeCompare(String(a.updatedAt ?? ''))
+      || String(a.id).localeCompare(String(b.id));
+  });
+}
+
+export function createAllStaffFollowupRoutes({
+  followups,
+  deviceStore = null,
+  projectStore = null,
+  sessionStore = null,
+  tokenHash = null,
+  proactive = null,
+  now = () => Date.now(),
+}) {
+  const authorize = makeDualAuthorizer({ deviceStore, tokenHash });
+
+  function readContext() {
+    const projectsById = new Map((projectStore?.list?.() ?? []).map((project) => [project.id, project]));
+    const sessionsById = new Map((sessionStore?.all?.() ?? []).map((session) => [session.id, session]));
+    return { projectsById, sessionsById };
+  }
+
+  function list({ req }) {
+    authorize(req, { scope: 'sessions:read' });
+    const url = new URL(req.url ?? '/v1/monet/all-staff/followups', 'http://127.0.0.1');
+    const statuses = parseStatusFilter(url);
+    const includeHistory = url.searchParams.get('includeHistory') !== 'false';
+    const context = readContext();
+    const all = followups.all();
+    const counts = {
+      total: all.length,
+      active: all.filter((item) => ACTIVE_FOLLOWUP_STATUSES.includes(item.status)).length,
+      waiting: all.filter((item) => item.status === 'waiting').length,
+      ready: all.filter((item) => item.status === 'ready').length,
+      history: all.filter((item) => HISTORY_FOLLOWUP_STATUSES.includes(item.status)).length,
+    };
+    let filtered = statuses
+      ? all.filter((item) => statuses.has(item.status))
+      : includeHistory
+        ? all
+        : all.filter((item) => ACTIVE_FOLLOWUP_STATUSES.includes(item.status));
+    filtered = sortItems(filtered).map((item) => decorateFollowup(item, context));
+    return { status: 200, data: { items: filtered, counts } };
+  }
+
+  function get({ req, params }) {
+    authorize(req, { scope: 'sessions:read' });
+    const id = params[0];
+    if (!FOLLOWUP_ID.test(id)) throw notFound('follow-up item not found');
+    const item = followups.get(id);
+    if (!item) throw notFound('follow-up item not found');
+    return { status: 200, data: { item: decorateFollowup(item, readContext()) } };
+  }
+
+  function create({ req, rawBody }) {
+    const { callerKind } = authorize(req, { scope: 'sessions:write' });
+    const body = parseObjectBody(rawBody);
+    const context = readContext();
+    const created = followups.create(body, { defaultSource: callerKind, projectsById: context.projectsById });
+    return { status: 201, data: { item: decorateFollowup(created, context) } };
+  }
+
+  function update({ req, rawBody, params }) {
+    const { callerKind } = authorize(req, { scope: 'sessions:write' });
+    const id = params[0];
+    const body = parseObjectBody(rawBody);
+    const context = readContext();
+    const updated = followups.update(id, body, { callerKind, projectsById: context.projectsById });
+    return { status: 200, data: { item: decorateFollowup(updated, context) } };
+  }
+
+  function remove({ req, params }) {
+    authorize(req, { scope: 'sessions:write' });
+    const id = params[0];
+    const removed = followups.remove(id);
+    return { status: 200, data: { deleted: true, id: removed.id } };
+  }
+
+  async function trigger({ req, rawBody, params }) {
+    const { callerKind } = authorize(req, { scope: 'sessions:write' });
+    const id = params[0];
+    const body = parseObjectBody(rawBody);
+    const allowed = ['ownerConfirmed', 'reason'];
+    if (Object.keys(body).some((key) => !allowed.includes(key))) {
+      throw badRequest('payload_invalid', `expected fields: ${allowed.join(', ')}`);
+    }
+    if (body.ownerConfirmed !== undefined && typeof body.ownerConfirmed !== 'boolean') {
+      throw badRequest('payload_invalid', 'ownerConfirmed must be a boolean');
+    }
+    if (body.reason !== undefined && body.reason !== null && typeof body.reason !== 'string') {
+      throw badRequest('payload_invalid', 'reason must be a string');
+    }
+    const context = readContext();
+    const result = followups.trigger(id, {
+      callerKind,
+      ownerConfirmed: body.ownerConfirmed === true,
+      reason: typeof body.reason === 'string' && body.reason.trim() ? body.reason.trim() : null,
+      projectsById: context.projectsById,
+    });
+    return {
+      status: 200,
+      data: {
+        item: decorateFollowup(result.item, context),
+        handoffMessage: result.handoffMessage,
+        lock: result.lock,
+      },
+    };
+  }
+
+  async function evaluate({ req, rawBody }) {
+    const { monetCaller } = authorize(req, { scope: 'sessions:write' });
+    const body = parseObjectBody(rawBody);
+    const allowed = ['completedSessionIds', 'treatAwaitingReviewAsCompleted', 'notify'];
+    if (Object.keys(body).some((key) => !allowed.includes(key))) {
+      throw badRequest('payload_invalid', `expected fields: ${allowed.join(', ')}`);
+    }
+    if (body.completedSessionIds !== undefined && !Array.isArray(body.completedSessionIds)) {
+      throw badRequest('payload_invalid', 'completedSessionIds must be an array');
+    }
+    const context = readContext();
+    const result = followups.evaluate({
+      nowMs: now(),
+      projectsById: context.projectsById,
+      sessionsById: context.sessionsById,
+      completedSessionIds: body.completedSessionIds ?? [],
+      treatAwaitingReviewAsCompleted: body.treatAwaitingReviewAsCompleted === true,
+    });
+
+    const notifications = [];
+    if (body.notify === true && monetCaller && typeof proactive === 'function') {
+      for (const transition of result.transitions) {
+        try {
+          const notice = await proactive({
+            caller: monetCaller,
+            topic: 'all_staff_followup_ready',
+            subjectKey: `followup:${transition.id}`,
+            title: transition.requiresOwnerConfirmation
+              ? `【要確認】${transition.followup.title}`
+              : `【待機キュー準備完了】${transition.followup.title}`,
+            body: transition.requiresOwnerConfirmation
+              ? `${transition.reason}。社長承認ロック中のため自動開始していません。All Staffで確認してください。`
+              : `${transition.reason}。All Staffの待機キューから着手できます。`,
+            deepLink: 'laa://chat/all-staff',
+          });
+          notifications.push({ id: transition.id, notice });
+        } catch {
+          notifications.push({ id: transition.id, notice: { sent: false, reason: 'notify_failed' } });
+        }
+      }
+    }
+
+    return {
+      status: 200,
+      data: {
+        evaluatedAt: result.evaluatedAt,
+        transitions: result.transitions.map((entry) => ({
+          ...entry,
+          followup: decorateFollowup(entry.followup, context),
+        })),
+        ready: result.ready.map((entry) => ({
+          ...entry,
+          followup: decorateFollowup(entry.followup, context),
+        })),
+        waiting: result.waiting.map((entry) => ({
+          ...entry,
+          followup: decorateFollowup(entry.followup, context),
+        })),
+        ...(notifications.length ? { notifications } : {}),
+      },
+    };
+  }
+
+  return [
+    { method: 'GET', path: '/v1/monet/all-staff/followups', auth: false, handler: list },
+    { method: 'POST', path: '/v1/monet/all-staff/followups', auth: false, bodyLimit: 16_384, handler: create },
+    { method: 'POST', path: '/v1/monet/all-staff/followups/evaluate', auth: false, bodyLimit: 16_384, handler: evaluate },
+    { method: 'GET', pattern: /^\/v1\/monet\/all-staff\/followups\/(fup_[0-9a-f]{12})$/, auth: false, handler: get },
+    { method: 'PATCH', pattern: /^\/v1\/monet\/all-staff\/followups\/(fup_[0-9a-f]{12})$/, auth: false, bodyLimit: 16_384, handler: update },
+    { method: 'DELETE', pattern: /^\/v1\/monet\/all-staff\/followups\/(fup_[0-9a-f]{12})$/, auth: false, handler: remove },
+    { method: 'POST', pattern: /^\/v1\/monet\/all-staff\/followups\/(fup_[0-9a-f]{12})\/trigger$/, auth: false, bodyLimit: 4096, handler: trigger },
+  ];
+}

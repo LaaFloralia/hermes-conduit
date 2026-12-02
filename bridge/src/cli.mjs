@@ -30,6 +30,7 @@ import { PROJECTS_USAGE, projectsCommand } from './cli-projects.mjs';
 import { FLOW_USAGE, flowCommand, monetCommand } from './cli-flow.mjs';
 import { CALENDAR_USAGE, calendarCommand } from './cli-calendar.mjs';
 import { GROUPS_USAGE, groupsCommand } from './cli-groups.mjs';
+import { FOLLOWUPS_USAGE, followupsCommand } from './cli-followups.mjs';
 import { assertTestStateDir, laneEnabled, laneMissing, PRODUCTION_PORTS } from './lane/guard.mjs';
 import { laneClient } from './lane/client.mjs';
 
@@ -68,6 +69,7 @@ ${PROJECTS_USAGE}
 ${FLOW_USAGE}
 ${CALENDAR_USAGE}
 ${GROUPS_USAGE}
+${FOLLOWUPS_USAGE}
 State directory: ${resolveStateDir()} (override with LAA_BRIDGE_STATE_DIR)
 Loopback port:   ${resolvePort()} (override with LAA_BRIDGE_PORT)
 `;
@@ -241,7 +243,7 @@ function commandServe() {
 }
 
 const argv = process.argv.slice(2);
-const { positional, flags } = argv[0] === 'groups'
+const { positional, flags } = ['groups', 'followups'].includes(argv[0])
   ? { positional: argv, flags: { help: argv.length === 2 && ['--help', '-h'].includes(argv[1]) } }
   : parseArgs(argv);
 const command = positional.shift();
@@ -272,6 +274,9 @@ if (flags.help) {
     break;
   case 'groups':
     process.exitCode = await groupsCommand(positional);
+    break;
+  case 'followups':
+    process.exitCode = await followupsCommand(positional);
     break;
   case 'phone-use':
     process.exitCode = await phoneUseCommand(positional, flags);

@@ -36,6 +36,14 @@ struct LAAEmployeeChatToolbar: ToolbarContent {
     // always there, dimmed with the reason when no call can start.
     @ToolbarContentBuilder var body: some ToolbarContent {
         if let group = appState.laaActiveGroup {
+            if group.isAllStaff {
+                if #available(iOS 26.0, *) {
+                    ToolbarItem(placement: .topBarTrailing) { LAAAllStaffFollowupButton() }
+                        .sharedBackgroundVisibility(.hidden)
+                } else {
+                    ToolbarItem(placement: .topBarTrailing) { LAAAllStaffFollowupButton() }
+                }
+            }
             if #available(iOS 26.0, *) {
                 ToolbarItem(placement: .topBarTrailing) { LAAGroupCallMenu(group: group, reason: reason) }
                     .sharedBackgroundVisibility(.hidden)

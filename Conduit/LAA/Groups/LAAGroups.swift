@@ -46,6 +46,8 @@ struct LAAGroup: Identifiable, Equatable, Hashable, Codable {
 
     /// All Staff and 定期実行 always exist; only the owner's own groups go.
     var deletable: Bool { kind == .custom }
+    /// True only for the All Staff group chat (never 定期実行, custom groups, or 1:1 chats).
+    var isAllStaff: Bool { kind == .allStaff || id == Self.allStaffID }
     var mainStaff: LAAStaff { LAAStaff(profile: main) ?? .monet }
     var memberStaff: [LAAStaff] {
         Self.eligible.filter { members.contains(Self.profile($0)) }

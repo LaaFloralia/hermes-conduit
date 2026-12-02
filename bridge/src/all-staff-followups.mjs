@@ -1,0 +1,842 @@
+// All Staff deferred follow-up queue: durable store, owner-approval lock cross-check,
+// and pure-function trigger evaluator (`evaluateFollowupTriggers`).
+//
+// Designed so Monet, Hortensia (All Staff UI), and proactive completion watchers
+// (`monet_supervisor.py` / Bridge session transition hooks) share one canonical
+// state machine and NEVER auto-start a requirement locked for owner approval.
+
+import { randomBytes } from 'node:crypto';
+import { BridgeError, badRequest, conflict, notFound } from './errors.mjs';
+import { createJsonFile } from './routes/state-file.mjs';
+import { REQUIREMENT_ID, isOwnerApprovalBlocked, projectRequirements } from './routes/project-requirements.mjs';
+import { SESSION_ID_PATTERN } from './sessions/store.mjs';
+
+export const FOLLOWUP_SCHEMA = 1;
+export const FOLLOWUP_ID = /^fup_[0-9a-f]{12}$/;
+export const PROJECT_ID = /^prj_[0-9a-f]{12}$/;
+const UUID_PATTERN = /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i;
+const ASSIGN_TO_PATTERN = /^laa-[a-z0-9_-]{1,32}$/;
+
+export const FOLLOWUP_STATUSES = Object.freeze(['waiting', 'ready', 'triggered', 'completed', 'cancelled']);
+export const ACTIVE_FOLLOWUP_STATUSES = Object.freeze(['waiting', 'ready']);
+export const HISTORY_FOLLOWUP_STATUSES = Object.freeze(['triggered', 'completed', 'cancelled']);
+export const FOLLOWUP_SOURCES = Object.freeze(['owner', 'monet']);
+export const FOLLOWUP_TRIGGER_TYPES = Object.freeze([
+  'session_completed',
+  'project_requirements_completed',
+  'all_pending_except',
+  'time',
+  'manual',
+]);
+
+const TRIGGER_TYPE_ALIASES = Object.freeze({
+  requirements_completed: 'project_requirements_completed',
+  scheduled_time: 'time',
+  manual_after_note: 'manual',
+});
+
+const MAX_ITEMS = 300;
+const MAX_TITLE_CHARS = 140;
+const MAX_INSTRUCTION_BYTES = 4096;
+const MAX_CONDITION_CHARS = 240;
+const MAX_TRIGGER_IDS = 32;
+
+const TERMINAL_SESSION_PHASES = new Set(['closed', 'completed']);
+const TERMINAL_SESSION_STATUSES = new Set(['completed', 'done', 'closed']);
+
+function newFollowupId() {
+  return `fup_${randomBytes(6).toString('hex')}`;
+}
+
+function cleanSingleLine(raw, field, maxChars, { optional = false } = {}) {
+  if (raw === undefined || raw === null) {
+    if (optional) return null;
+    throw badRequest('payload_invalid', `${field} is required`);
+  }
+  if (typeof raw !== 'string') throw badRequest('payload_invalid', `${field} must be a string`);
+  const trimmed = raw.trim().replace(/\s+/g, ' ');
+  if (!trimmed) {
+    if (optional) return null;
+    throw badRequest('payload_invalid', `${field} is required`);
+  }
+  if (/[\u0000-\u001f\u007f]/.test(trimmed)) {
+    throw badRequest('payload_invalid', `${field} must not contain control characters`);
+  }
+  if ([...trimmed].length > maxChars) {
+    throw badRequest('payload_invalid', `${field} must be at most ${maxChars} characters`);
+  }
+  return trimmed;
+}
+
+function cleanMultiLine(raw, field, maxBytes, { optional = false } = {}) {
+  if (raw === undefined || raw === null) {
+    if (optional) return null;
+    throw badRequest('payload_invalid', `${field} is required`);
+  }
+  if (typeof raw !== 'string') throw badRequest('payload_invalid', `${field} must be a string`);
+  if (raw.includes('\0')) throw badRequest('payload_invalid', `${field} must not contain NUL bytes`);
+  const trimmed = raw.trim();
+  if (!trimmed) {
+    if (optional) return null;
+    throw badRequest('payload_invalid', `${field} is required`);
+  }
+  if (Buffer.byteLength(trimmed, 'utf8') > maxBytes) {
+    throw badRequest('payload_invalid', `${field} must be at most ${maxBytes} bytes`);
+  }
+  return trimmed;
+}
+
+function normalizeIsoTime(raw, field) {
+  if (raw === undefined || raw === null || raw === '') return null;
+  if (typeof raw !== 'string') throw badRequest('payload_invalid', `${field} must be an ISO timestamp`);
+  const parsed = Date.parse(raw);
+  if (!Number.isFinite(parsed)) throw badRequest('payload_invalid', `${field} must be a valid ISO timestamp`);
+  return new Date(parsed).toISOString();
+}
+
+function normalizeSessionIds(raw) {
+  if (raw === undefined || raw === null) return [];
+  if (!Array.isArray(raw)) throw badRequest('payload_invalid', 'trigger.sessionIds must be an array');
+  if (raw.length > MAX_TRIGGER_IDS) throw badRequest('payload_invalid', `trigger.sessionIds holds at most ${MAX_TRIGGER_IDS} items`);
+  const out = [];
+  const seen = new Set();
+  for (const entry of raw) {
+    if (typeof entry !== 'string') throw badRequest('payload_invalid', 'trigger.sessionIds entries must be strings');
+    const clean = entry.trim();
+    if (!SESSION_ID_PATTERN.test(clean) && !UUID_PATTERN.test(clean)) {
+      throw badRequest('payload_invalid', `invalid session id in trigger.sessionIds: ${clean}`);
+    }
+    const key = UUID_PATTERN.test(clean) ? clean.toLowerCase() : clean;
+    if (!seen.has(key)) {
+      seen.add(key);
+      out.push(key);
+    }
+  }
+  return out;
+}
+
+function normalizeRequirementIds(raw) {
+  if (raw === undefined || raw === null) return [];
+  if (!Array.isArray(raw)) throw badRequest('payload_invalid', 'trigger.requirementIds must be an array');
+  if (raw.length > MAX_TRIGGER_IDS) throw badRequest('payload_invalid', `trigger.requirementIds holds at most ${MAX_TRIGGER_IDS} items`);
+  const out = [];
+  const seen = new Set();
+  for (const entry of raw) {
+    if (typeof entry !== 'string' || !REQUIREMENT_ID.test(entry.trim())) {
+      throw badRequest('payload_invalid', 'trigger.requirementIds entries must be req_... IDs');
+    }
+    const clean = entry.trim();
+    if (!seen.has(clean)) {
+      seen.add(clean);
+      out.push(clean);
+    }
+  }
+  return out;
+}
+
+function normalizeOptionalProjectId(raw, field) {
+  if (raw === undefined || raw === null || raw === '') return null;
+  if (typeof raw !== 'string' || !PROJECT_ID.test(raw.trim())) {
+    throw badRequest('payload_invalid', `${field} must be a prj_... ID`);
+  }
+  return raw.trim();
+}
+
+function normalizeOptionalRequirementId(raw, field) {
+  if (raw === undefined || raw === null || raw === '') return null;
+  if (typeof raw !== 'string' || !REQUIREMENT_ID.test(raw.trim())) {
+    throw badRequest('payload_invalid', `${field} must be a req_... ID`);
+  }
+  return raw.trim();
+}
+
+function normalizeAssignTo(raw) {
+  if (raw === undefined || raw === null || raw === '') return null;
+  if (typeof raw !== 'string') throw badRequest('payload_invalid', 'target.assignTo must be a string');
+  const clean = raw.trim().toLowerCase();
+  if (!ASSIGN_TO_PATTERN.test(clean)) {
+    throw badRequest('payload_invalid', 'target.assignTo must be a valid staff profile (e.g. laa-monet)');
+  }
+  return clean;
+}
+
+export function defaultConditionText(trigger) {
+  switch (trigger.type) {
+    case 'session_completed':
+      return trigger.sessionIds?.length
+        ? `対象セッション（${trigger.sessionIds.length}件）の完了後`
+        : '対象セッションの完了後';
+    case 'project_requirements_completed':
+      return trigger.requirementIds?.length
+        ? `指定要件（${trigger.requirementIds.length}件）の完了後`
+        : 'プロジェクト内の全要件完了後';
+    case 'all_pending_except':
+      return '対象以外の残要件がすべて完了した後';
+    case 'time':
+      return trigger.afterAt ? `${trigger.afterAt} 以降` : '指定時刻以降';
+    case 'manual':
+    default:
+      return '社長の指示・確認後に実行';
+  }
+}
+
+export function normalizeTrigger(raw) {
+  if (raw === undefined || raw === null) {
+    return {
+      type: 'manual',
+      sessionIds: [],
+      projectId: null,
+      requirementIds: [],
+      afterAt: null,
+      conditionText: defaultConditionText({ type: 'manual' }),
+    };
+  }
+  if (typeof raw !== 'object' || Array.isArray(raw)) {
+    throw badRequest('payload_invalid', 'trigger must be an object');
+  }
+  const rawType = typeof raw.type === 'string' ? raw.type.trim() : '';
+  const type = TRIGGER_TYPE_ALIASES[rawType] ?? rawType;
+  if (!FOLLOWUP_TRIGGER_TYPES.includes(type)) {
+    throw badRequest('payload_invalid', `trigger.type must be one of: ${FOLLOWUP_TRIGGER_TYPES.join(', ')}`);
+  }
+  const sessionIds = normalizeSessionIds(raw.sessionIds);
+  const projectId = normalizeOptionalProjectId(raw.projectId, 'trigger.projectId');
+  const requirementIds = normalizeRequirementIds(raw.requirementIds);
+  const afterAt = normalizeIsoTime(raw.afterAt, 'trigger.afterAt');
+
+  if (type === 'session_completed' && sessionIds.length === 0) {
+    throw badRequest('payload_invalid', 'trigger.sessionIds requires at least one session ID for session_completed');
+  }
+  if (type === 'project_requirements_completed' && !projectId) {
+    throw badRequest('payload_invalid', 'trigger.projectId is required for project_requirements_completed');
+  }
+  if (type === 'time' && !afterAt) {
+    throw badRequest('payload_invalid', 'trigger.afterAt is required for time triggers');
+  }
+
+  const normalized = {
+    type,
+    ...(sessionIds.length ? { sessionIds } : { sessionIds: [] }),
+    projectId,
+    ...(requirementIds.length ? { requirementIds } : { requirementIds: [] }),
+    afterAt,
+    conditionText: '',
+  };
+  const customCondition = cleanSingleLine(raw.conditionText, 'trigger.conditionText', MAX_CONDITION_CHARS, { optional: true });
+  normalized.conditionText = customCondition ?? defaultConditionText(normalized);
+  return normalized;
+}
+
+export function normalizeTarget(raw) {
+  if (raw === undefined || raw === null) {
+    return { projectId: null, requirementId: null, assignTo: null };
+  }
+  if (typeof raw !== 'object' || Array.isArray(raw)) {
+    throw badRequest('payload_invalid', 'target must be an object');
+  }
+  const projectId = normalizeOptionalProjectId(raw.projectId, 'target.projectId');
+  const requirementId = normalizeOptionalRequirementId(raw.requirementId, 'target.requirementId');
+  const assignTo = normalizeAssignTo(raw.assignTo);
+  if (requirementId && !projectId) {
+    throw badRequest('payload_invalid', 'target.projectId is required when target.requirementId is set');
+  }
+  return { projectId, requirementId, assignTo };
+}
+
+function asMap(collection, keySelector = (item) => item?.id) {
+  if (!collection) return new Map();
+  if (collection instanceof Map) return collection;
+  if (Array.isArray(collection)) {
+    const map = new Map();
+    for (const item of collection) {
+      const key = keySelector(item);
+      if (key) map.set(key, item);
+    }
+    return map;
+  }
+  if (typeof collection === 'object') {
+    return new Map(Object.entries(collection));
+  }
+  return new Map();
+}
+
+function indexSessions(sessionsById) {
+  const byId = new Map();
+  const map = asMap(sessionsById);
+  for (const [key, session] of map.entries()) {
+    if (!session || typeof session !== 'object') continue;
+    byId.set(key, session);
+    if (typeof session.id === 'string') byId.set(session.id, session);
+    const delegateId = session.delegate?.sessionId;
+    if (typeof delegateId === 'string' && delegateId) {
+      byId.set(delegateId.toLowerCase(), session);
+    }
+  }
+  return byId;
+}
+
+function isSessionCompleted(sessionId, { sessionIndex, completedSet, treatAwaitingReviewAsCompleted }) {
+  const lookupKey = UUID_PATTERN.test(sessionId) ? sessionId.toLowerCase() : sessionId;
+  if (completedSet.has(sessionId) || completedSet.has(lookupKey)) return true;
+  const session = sessionIndex.get(sessionId) ?? sessionIndex.get(lookupKey) ?? null;
+  if (!session) return false;
+  if (session.archivedAt) return true;
+  if (TERMINAL_SESSION_PHASES.has(session.phase)) return true;
+  if (TERMINAL_SESSION_STATUSES.has(session.status)) return true;
+  if (treatAwaitingReviewAsCompleted === true && session.phase === 'awaiting_review') return true;
+  return false;
+}
+
+// Cross-checks both the follow-up's own `requiresOwnerApproval` flag AND any
+// linked Project requirement's server-side owner-approval start lock.
+export function resolveOwnerApprovalLock(item, projectsById = null) {
+  const projects = asMap(projectsById);
+  const projectId = item?.target?.projectId ?? null;
+  const requirementId = item?.target?.requirementId ?? null;
+
+  if (projectId && requirementId) {
+    const project = projects.get(projectId) ?? null;
+    const requirement = project
+      ? projectRequirements(project).find((row) => row.id === requirementId) ?? null
+      : null;
+    if (requirement && isOwnerApprovalBlocked(requirement)) {
+      return {
+        blocked: true,
+        source: 'requirement_lock',
+        reason: requirement.approvalReason ?? '対象要件は社長の着手承認ロック中です',
+        projectId,
+        requirementId,
+        requirementTitle: requirement.title ?? null,
+      };
+    }
+  }
+
+  if (item?.requiresOwnerApproval === true) {
+    return {
+      blocked: true,
+      source: 'followup_flag',
+      reason: '着手前に社長の確認が必要です',
+      projectId,
+      requirementId,
+      requirementTitle: null,
+    };
+  }
+
+  return {
+    blocked: false,
+    source: null,
+    reason: null,
+    projectId,
+    requirementId,
+    requirementTitle: null,
+  };
+}
+
+function evaluateSingleTrigger(item, { nowMs, sessionIndex, completedSet, projects, treatAwaitingReviewAsCompleted }) {
+  const trigger = item.trigger ?? { type: 'manual' };
+  switch (trigger.type) {
+    case 'session_completed': {
+      const ids = Array.isArray(trigger.sessionIds) ? trigger.sessionIds : [];
+      if (ids.length === 0) return { satisfied: false, pending: [], completed: [], reason: '待機対象セッション未設定' };
+      const completed = [];
+      const pending = [];
+      for (const id of ids) {
+        if (isSessionCompleted(id, { sessionIndex, completedSet, treatAwaitingReviewAsCompleted })) {
+          completed.push(id);
+        } else {
+          pending.push(id);
+        }
+      }
+      return {
+        satisfied: pending.length === 0,
+        completed,
+        pending,
+        reason: pending.length === 0
+          ? `対象セッション（${completed.length}件）が完了しました`
+          : `セッション完了待ち（${completed.length}/${ids.length}件完了）`,
+      };
+    }
+
+    case 'project_requirements_completed': {
+      const project = trigger.projectId ? projects.get(trigger.projectId) ?? null : null;
+      if (!project) {
+        return { satisfied: false, completed: [], pending: trigger.requirementIds ?? [], reason: '対象プロジェクトが見つかりません' };
+      }
+      const active = projectRequirements(project);
+      const byId = new Map(active.map((row) => [row.id, row]));
+      const targetIds = Array.isArray(trigger.requirementIds) && trigger.requirementIds.length > 0
+        ? trigger.requirementIds
+        : active.map((row) => row.id);
+      if (targetIds.length === 0) {
+        return { satisfied: false, completed: [], pending: [], reason: '対象プロジェクトに要件がありません' };
+      }
+      const completed = [];
+      const pending = [];
+      for (const reqId of targetIds) {
+        const row = byId.get(reqId);
+        if (row && row.status === 'completed') completed.push(reqId);
+        else pending.push(reqId);
+      }
+      return {
+        satisfied: pending.length === 0,
+        completed,
+        pending,
+        reason: pending.length === 0
+          ? `対象要件（${completed.length}件）がすべて完了しました`
+          : `要件完了待ち（${completed.length}/${targetIds.length}件完了）`,
+      };
+    }
+
+    case 'all_pending_except': {
+      const excluded = new Set([
+        ...(Array.isArray(trigger.requirementIds) ? trigger.requirementIds : []),
+        ...(item.target?.requirementId ? [item.target.requirementId] : []),
+      ]);
+      const candidateProjects = trigger.projectId
+        ? [projects.get(trigger.projectId)].filter(Boolean)
+        : [...projects.values()].filter((project) => project && !project.archivedAt);
+      if (candidateProjects.length === 0) {
+        return { satisfied: false, completed: [], pending: [], reason: '対象プロジェクトが見つかりません' };
+      }
+      const watched = [];
+      for (const project of candidateProjects) {
+        for (const row of projectRequirements(project)) {
+          if (!excluded.has(row.id)) watched.push(row);
+        }
+      }
+      if (watched.length === 0) {
+        return { satisfied: false, completed: [], pending: [], reason: '監視対象の他要件がありません' };
+      }
+      const completed = watched.filter((row) => row.status === 'completed').map((row) => row.id);
+      const pending = watched.filter((row) => row.status !== 'completed').map((row) => row.id);
+      return {
+        satisfied: pending.length === 0,
+        completed,
+        pending,
+        reason: pending.length === 0
+          ? `他の残要件（${completed.length}件）がすべて完了しました`
+          : `他の残要件完了待ち（残り${pending.length}件）`,
+      };
+    }
+
+    case 'time': {
+      const afterMs = trigger.afterAt ? Date.parse(trigger.afterAt) : NaN;
+      if (!Number.isFinite(afterMs)) {
+        return { satisfied: false, completed: [], pending: [], reason: '指定時刻が未設定です' };
+      }
+      const satisfied = nowMs >= afterMs;
+      return {
+        satisfied,
+        completed: satisfied ? [trigger.afterAt] : [],
+        pending: satisfied ? [] : [trigger.afterAt],
+        reason: satisfied ? `指定時刻（${trigger.afterAt}）に到達しました` : `指定時刻（${trigger.afterAt}）まで待機中`,
+      };
+    }
+
+    case 'manual':
+    default:
+      return {
+        satisfied: false,
+        completed: [],
+        pending: [],
+        reason: '手動確認待ち',
+      };
+  }
+}
+
+// Pure-function evaluator for Monet / proactive completion watchers (`01a23214` / `monet_supervisor.py`).
+// Never mutates input items; never recommends auto-starting a locked item.
+export function evaluateFollowupTriggers(followups, context = {}) {
+  const nowMs = typeof context.nowMs === 'number' && Number.isFinite(context.nowMs) ? context.nowMs : Date.now();
+  const evaluatedAt = new Date(nowMs).toISOString();
+  const projects = asMap(context.projectsById ?? context.projects);
+  const sessionIndex = indexSessions(context.sessionsById ?? context.sessions);
+  const completedSet = new Set();
+  for (const id of context.completedSessionIds ?? []) {
+    if (typeof id === 'string' && id.trim()) {
+      const clean = id.trim();
+      completedSet.add(clean);
+      if (UUID_PATTERN.test(clean)) completedSet.add(clean.toLowerCase());
+    }
+  }
+  const treatAwaitingReviewAsCompleted = context.treatAwaitingReviewAsCompleted === true;
+
+  const transitions = [];
+  const ready = [];
+  const waiting = [];
+
+  for (const item of Array.isArray(followups) ? followups : []) {
+    if (!item || typeof item !== 'object') continue;
+    if (item.status !== 'waiting' && item.status !== 'ready') continue;
+    const lock = resolveOwnerApprovalLock(item, projects);
+
+    if (item.status === 'ready') {
+      ready.push({
+        id: item.id,
+        status: 'ready',
+        newlyReady: false,
+        canAutoStart: !lock.blocked,
+        requiresOwnerConfirmation: lock.blocked,
+        notificationKind: lock.blocked ? 'ready_for_owner_confirmation' : 'ready_for_handoff',
+        lock,
+        reason: item.triggerReason ?? '実行条件を満たしています',
+        followup: item,
+      });
+      continue;
+    }
+
+    const check = evaluateSingleTrigger(item, {
+      nowMs,
+      sessionIndex,
+      completedSet,
+      projects,
+      treatAwaitingReviewAsCompleted,
+    });
+
+    if (check.satisfied) {
+      const entry = {
+        id: item.id,
+        from: 'waiting',
+        to: 'ready',
+        status: 'ready',
+        newlyReady: true,
+        satisfied: true,
+        canAutoStart: !lock.blocked,
+        requiresOwnerConfirmation: lock.blocked,
+        notificationKind: lock.blocked ? 'ready_for_owner_confirmation' : 'ready_for_handoff',
+        lock,
+        reason: check.reason,
+        followup: item,
+      };
+      transitions.push(entry);
+      ready.push(entry);
+    } else {
+      waiting.push({
+        id: item.id,
+        status: 'waiting',
+        satisfied: false,
+        lock,
+        reason: check.reason,
+        pending: check.pending,
+        completed: check.completed,
+        followup: item,
+      });
+    }
+  }
+
+  return {
+    evaluatedAt,
+    transitions,
+    ready,
+    waiting,
+  };
+}
+
+// Decorate a stored follow-up with live linked Project/Requirement/Session names
+// and real-time server-side owner-approval lock state.
+export function decorateFollowup(item, { projectsById = null, sessionsById = null } = {}) {
+  const projects = asMap(projectsById);
+  const sessionIndex = indexSessions(sessionsById);
+  const lock = resolveOwnerApprovalLock(item, projects);
+
+  const projectId = item.target?.projectId ?? item.trigger?.projectId ?? null;
+  const project = projectId ? projects.get(projectId) ?? null : null;
+  const targetProject = item.target?.projectId ? projects.get(item.target.projectId) ?? null : null;
+  const targetRequirement = targetProject && item.target?.requirementId
+    ? projectRequirements(targetProject).find((row) => row.id === item.target.requirementId) ?? null
+    : null;
+
+  const linkedSessionNames = (item.trigger?.sessionIds ?? []).map((id) => {
+    const found = sessionIndex.get(id) ?? sessionIndex.get(id.toLowerCase()) ?? null;
+    return found?.name ? `${found.name}` : id;
+  });
+
+  const triggerProject = item.trigger?.projectId ? projects.get(item.trigger.projectId) ?? null : null;
+  const triggerReqById = triggerProject
+    ? new Map(projectRequirements(triggerProject).map((row) => [row.id, row.title]))
+    : new Map();
+  const linkedRequirementTitles = (item.trigger?.requirementIds ?? []).map((id) => triggerReqById.get(id) ?? id);
+
+  return {
+    ...item,
+    ownerApprovalBlocked: lock.blocked,
+    ownerApprovalLockSource: lock.source,
+    ownerApprovalReason: lock.reason,
+    linkedProjectName: project?.name ?? null,
+    linkedRequirementTitle: targetRequirement?.title ?? (linkedRequirementTitles[0] ?? null),
+    linkedRequirementTitles,
+    linkedSessionNames,
+  };
+}
+
+export function buildAllStaffHandoffMessage(item, { ownerConfirmed = false } = {}) {
+  const lines = [
+    `【待機キューからの実行指示】${item.title}`,
+    `内容: ${item.instruction}`,
+  ];
+  if (item.trigger?.conditionText) {
+    lines.push(`待機条件: ${item.trigger.conditionText}`);
+  }
+  if (item.target?.assignTo && item.target.assignTo !== 'laa-monet') {
+    lines.push(`担当候補: ${item.target.assignTo}`);
+  }
+  if (ownerConfirmed) {
+    lines.push('確認: 社長確認のうえAll Staffへ引き渡し');
+  }
+  return lines.join('\n');
+}
+
+export function createAllStaffFollowupStore({ file, now = () => Date.now() }) {
+  const state = createJsonFile({
+    file,
+    schema: FOLLOWUP_SCHEMA,
+    initial: () => ({ items: [] }),
+  });
+
+  function readItems() {
+    const doc = state.readView();
+    return Array.isArray(doc.items) ? doc.items : [];
+  }
+
+  return {
+    file,
+    now,
+    all() {
+      return structuredClone(readItems());
+    },
+    list({ statuses = null } = {}) {
+      const items = structuredClone(readItems());
+      if (!statuses || statuses.size === 0) return items;
+      return items.filter((item) => statuses.has(item.status));
+    },
+    get(id) {
+      const found = readItems().find((item) => item.id === id);
+      return found ? structuredClone(found) : null;
+    },
+    create(body, { defaultSource = 'owner', projectsById = null } = {}) {
+      if (!body || typeof body !== 'object' || Array.isArray(body)) {
+        throw badRequest('payload_invalid', 'request body must be an object');
+      }
+      const allowed = ['title', 'instruction', 'source', 'trigger', 'target', 'status', 'requiresOwnerApproval'];
+      const unknown = Object.keys(body).filter((key) => !allowed.includes(key));
+      if (unknown.length) {
+        throw badRequest('payload_invalid', `unexpected fields: ${unknown.join(', ')}`);
+      }
+      const title = cleanSingleLine(body.title, 'title', MAX_TITLE_CHARS);
+      const instruction = cleanMultiLine(body.instruction, 'instruction', MAX_INSTRUCTION_BYTES);
+      const source = body.source === undefined ? defaultSource : body.source;
+      if (!FOLLOWUP_SOURCES.includes(source)) {
+        throw badRequest('payload_invalid', 'source must be owner or monet');
+      }
+      const trigger = normalizeTrigger(body.trigger);
+      const target = normalizeTarget(body.target);
+      const status = body.status === undefined ? 'waiting' : body.status;
+      if (!ACTIVE_FOLLOWUP_STATUSES.includes(status)) {
+        throw badRequest('payload_invalid', 'initial status must be waiting or ready');
+      }
+      if (body.requiresOwnerApproval !== undefined && typeof body.requiresOwnerApproval !== 'boolean') {
+        throw badRequest('payload_invalid', 'requiresOwnerApproval must be a boolean');
+      }
+      const draft = {
+        id: newFollowupId(),
+        title,
+        instruction,
+        source,
+        createdAt: new Date(now()).toISOString(),
+        updatedAt: new Date(now()).toISOString(),
+        trigger,
+        target,
+        status,
+        requiresOwnerApproval: body.requiresOwnerApproval === true,
+        readyAt: status === 'ready' ? new Date(now()).toISOString() : null,
+        triggeredAt: null,
+        triggeredBy: null,
+        completedAt: null,
+        cancelledAt: null,
+        triggerReason: null,
+      };
+      // If linked requirement is owner-approval locked, keep requiresOwnerApproval reflected accurately.
+      const lock = resolveOwnerApprovalLock(draft, projectsById);
+      if (lock.blocked && lock.source === 'requirement_lock') {
+        draft.requiresOwnerApproval = true;
+      }
+
+      return state.mutate((doc) => {
+        doc.items ??= [];
+        if (doc.items.length >= MAX_ITEMS) {
+          throw conflict('followup_limit_reached', `at most ${MAX_ITEMS} follow-up items may be stored`);
+        }
+        doc.items.push(draft);
+        return structuredClone(draft);
+      });
+    },
+    update(id, body, { callerKind = 'owner', projectsById = null } = {}) {
+      if (!FOLLOWUP_ID.test(id ?? '')) throw notFound('follow-up item not found');
+      if (!body || typeof body !== 'object' || Array.isArray(body)) {
+        throw badRequest('payload_invalid', 'request body must be an object');
+      }
+      const allowed = ['title', 'instruction', 'trigger', 'target', 'status', 'requiresOwnerApproval', 'triggerReason'];
+      const keys = Object.keys(body);
+      if (keys.length === 0 || keys.some((key) => !allowed.includes(key))) {
+        throw badRequest('payload_invalid', `expected fields: ${allowed.join(', ')}`);
+      }
+      return state.mutate((doc) => {
+        doc.items ??= [];
+        const index = doc.items.findIndex((item) => item.id === id);
+        if (index === -1) throw notFound('follow-up item not found');
+        const current = doc.items[index];
+        const next = structuredClone(current);
+        const iso = new Date(now()).toISOString();
+
+        if (body.title !== undefined) next.title = cleanSingleLine(body.title, 'title', MAX_TITLE_CHARS);
+        if (body.instruction !== undefined) next.instruction = cleanMultiLine(body.instruction, 'instruction', MAX_INSTRUCTION_BYTES);
+        if (body.trigger !== undefined) next.trigger = normalizeTrigger(body.trigger);
+        if (body.target !== undefined) next.target = normalizeTarget(body.target);
+        if (body.triggerReason !== undefined) {
+          next.triggerReason = cleanSingleLine(body.triggerReason, 'triggerReason', MAX_CONDITION_CHARS, { optional: true });
+        }
+
+        if (body.requiresOwnerApproval !== undefined) {
+          if (typeof body.requiresOwnerApproval !== 'boolean') {
+            throw badRequest('payload_invalid', 'requiresOwnerApproval must be a boolean');
+          }
+          if (callerKind !== 'owner' && current.requiresOwnerApproval === true && body.requiresOwnerApproval === false) {
+            throw new BridgeError(
+              403,
+              'owner_approval_unlock_forbidden',
+              'only the owner may clear requiresOwnerApproval on a locked follow-up item',
+            );
+          }
+          next.requiresOwnerApproval = body.requiresOwnerApproval;
+        }
+
+        const lock = resolveOwnerApprovalLock(next, projectsById);
+        if (lock.blocked && lock.source === 'requirement_lock' && body.requiresOwnerApproval === false) {
+          throw new BridgeError(
+            403,
+            'owner_approval_unlock_forbidden',
+            'cannot clear approval lock while the target Project requirement is still locked for owner approval',
+          );
+        }
+
+        if (body.status !== undefined) {
+          if (!FOLLOWUP_STATUSES.includes(body.status)) {
+            throw badRequest('payload_invalid', `status must be one of: ${FOLLOWUP_STATUSES.join(', ')}`);
+          }
+          if (body.status === 'triggered' && lock.blocked && callerKind !== 'owner') {
+            throw new BridgeError(
+              403,
+              'owner_approval_required',
+              'locked follow-up item cannot be triggered automatically without explicit owner confirmation',
+              { details: { followupId: current.id, lock } },
+            );
+          }
+          next.status = body.status;
+          if (body.status === 'ready' && !next.readyAt) next.readyAt = iso;
+          if (body.status === 'triggered') {
+            next.triggeredAt = next.triggeredAt ?? iso;
+            next.triggeredBy = next.triggeredBy ?? callerKind;
+          }
+          if (body.status === 'completed') next.completedAt = iso;
+          if (body.status === 'cancelled') next.cancelledAt = iso;
+        }
+
+        next.updatedAt = iso;
+        doc.items[index] = next;
+        return structuredClone(next);
+      });
+    },
+    trigger(id, { callerKind = 'owner', ownerConfirmed = false, reason = null, projectsById = null } = {}) {
+      if (!FOLLOWUP_ID.test(id ?? '')) throw notFound('follow-up item not found');
+      return state.mutate((doc) => {
+        doc.items ??= [];
+        const index = doc.items.findIndex((item) => item.id === id);
+        if (index === -1) throw notFound('follow-up item not found');
+        const current = doc.items[index];
+        if (current.status === 'completed' || current.status === 'cancelled') {
+          throw conflict('followup_closed', `cannot trigger follow-up in status ${current.status}`);
+        }
+        const lock = resolveOwnerApprovalLock(current, projectsById);
+        if (lock.blocked) {
+          if (callerKind !== 'owner' || ownerConfirmed !== true) {
+            throw new BridgeError(
+              403,
+              'owner_approval_required',
+              callerKind !== 'owner'
+                ? 'cannot auto-start a follow-up item locked for owner approval; notify All Staff for owner confirmation'
+                : 'owner confirmation is required to hand a locked follow-up item to All Staff',
+              {
+                details: {
+                  followupId: current.id,
+                  title: current.title,
+                  requiresOwnerApproval: true,
+                  lock,
+                },
+              },
+            );
+          }
+        }
+        const iso = new Date(now()).toISOString();
+        const next = {
+          ...current,
+          status: 'triggered',
+          readyAt: current.readyAt ?? iso,
+          triggeredAt: iso,
+          triggeredBy: callerKind,
+          triggerReason: reason ?? current.triggerReason ?? (callerKind === 'owner' ? '社長がAll Staffへ引き渡し' : '待機条件を満たして起動'),
+          updatedAt: iso,
+        };
+        doc.items[index] = next;
+        return {
+          item: structuredClone(next),
+          lock,
+          handoffMessage: buildAllStaffHandoffMessage(next, { ownerConfirmed: lock.blocked && ownerConfirmed }),
+        };
+      });
+    },
+    remove(id) {
+      if (!FOLLOWUP_ID.test(id ?? '')) throw notFound('follow-up item not found');
+      return state.mutate((doc) => {
+        doc.items ??= [];
+        const index = doc.items.findIndex((item) => item.id === id);
+        if (index === -1) throw notFound('follow-up item not found');
+        const [removed] = doc.items.splice(index, 1);
+        return structuredClone(removed);
+      });
+    },
+    evaluate(context = {}) {
+      const nowMs = typeof context.nowMs === 'number' && Number.isFinite(context.nowMs) ? context.nowMs : now();
+      const iso = new Date(nowMs).toISOString();
+      return state.mutate((doc, { skipWrite }) => {
+        doc.items ??= [];
+        const evaluation = evaluateFollowupTriggers(doc.items, { ...context, nowMs });
+        if (evaluation.transitions.length === 0) {
+          skipWrite();
+          return evaluation;
+        }
+        const byId = new Map(evaluation.transitions.map((entry) => [entry.id, entry]));
+        doc.items = doc.items.map((item) => {
+          const hit = byId.get(item.id);
+          if (!hit) return item;
+          const updated = {
+            ...item,
+            status: 'ready',
+            readyAt: item.readyAt ?? iso,
+            triggerReason: hit.reason,
+            updatedAt: iso,
+          };
+          hit.followup = structuredClone(updated);
+          return updated;
+        });
+        for (const entry of evaluation.ready) {
+          const hit = byId.get(entry.id);
+          if (hit) entry.followup = hit.followup;
+        }
+        return evaluation;
+      });
+    },
+    mutate(fn) {
+      return state.mutate(fn);
+    },
+  };
+}
