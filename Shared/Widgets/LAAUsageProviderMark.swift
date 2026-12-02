@@ -13,6 +13,7 @@ struct LAAUsageProviderMark: View {
     static func asset(for provider: String) -> String? {
         switch provider {
         case "claude", "claude-api": "LAAClaudeMark"
+        case "codex": "LAAOpenAIMark"
         case LAAWidgetUsageBuilder.googleGroup, LAAWidgetUsageBuilder.benefitsGroup: "LAAAntigravityMark"
         case "deepseek": "LAADeepSeekMark"
         default: nil

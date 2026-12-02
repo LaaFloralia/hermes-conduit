@@ -446,5 +446,67 @@ final class LAAChatVisibilityFilterTests: XCTestCase {
         )
         XCTAssertFalse(LAAChatVisibility.shows(strippedRotationHandoff))
     }
+
+    func testAllStaffHidesSystemAndBackgroundProcessMessagesWhileKeepingOwnerAndStaff() {
+        let allStaff = LAAGroup(
+            id: LAAGroup.allStaffID,
+            kind: .allStaff,
+            name: "All Staff",
+            members: LAAGroup.eligible.map(LAAGroup.profile),
+            main: LAAGroup.monet,
+            context: "",
+            sessionID: "session-all-staff"
+        )
+        let routines = LAAGroup(
+            id: LAAGroup.routinesID,
+            kind: .routines,
+            name: "定期実行",
+            members: [LAAGroup.monet],
+            main: LAAGroup.monet,
+            context: "",
+            sessionID: "session-routines"
+        )
+
+        let bgProcess = ChatMessage(
+            id: "bg-1",
+            role: .system,
+            content: "Background Process Finished: set -e AUTH_FILE=/Users/laa/.local/share/laa-work/pi/agent/auth.json",
+            timestamp: "1",
+            displayKind: "process_complete"
+        )
+        let bgNoKind = ChatMessage(
+            id: "bg-2",
+            role: .user,
+            content: "[IMPORTANT: Background process proc_123 has finished.]",
+            timestamp: "2"
+        )
+        let systemCard = ChatMessage(
+            id: "sys-1",
+            role: .system,
+            content: "接続状態が更新されました",
+            timestamp: "3"
+        )
+        var systemNotice = ChatMessage(
+            id: "sys-2",
+            role: .assistant,
+            content: "システム内部状態通知",
+            timestamp: "4"
+        )
+        systemNotice.laaSourceKind = .systemNotice
+
+        let ownerMsg = ChatMessage(id: "u-1", role: .user, content: "@Argus 相場確認して", timestamp: "5")
+        var staffMsg = ChatMessage(id: "a-1", role: .assistant, content: "了解しました。", timestamp: "6")
+        staffMsg.laaSpeaker = "laa-argus"
+
+        XCTAssertFalse(LAAChatVisibility.shows(bgProcess))
+        XCTAssertFalse(LAAChatVisibility.shows(bgProcess, inGroup: allStaff))
+        XCTAssertFalse(LAAChatVisibility.shows(bgNoKind, inGroup: allStaff))
+        XCTAssertFalse(LAAChatVisibility.shows(systemCard, inGroup: allStaff))
+        XCTAssertFalse(LAAChatVisibility.shows(systemNotice, inGroup: allStaff))
+        XCTAssertTrue(LAAChatVisibility.shows(ownerMsg, inGroup: allStaff))
+        XCTAssertTrue(LAAChatVisibility.shows(staffMsg, inGroup: allStaff))
+        // Routines channel still displays system/routine notices when needed.
+        XCTAssertTrue(LAAChatVisibility.shows(systemCard, inGroup: routines))
+    }
 }
 #endif

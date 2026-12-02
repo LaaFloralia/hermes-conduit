@@ -68,7 +68,8 @@ enum LAASender {
         sourceKind: LAAMessageSourceKind? = nil,
         conversation profile: String,
         identity: ConversationAgentIdentity,
-        group: LAAGroup? = nil
+        group: LAAGroup? = nil,
+        content: String? = nil
     ) -> Author {
         author(
             speaker: speaker,
@@ -77,7 +78,8 @@ enum LAASender {
             conversation: profile,
             identity: identity,
             inGroup: group != nil,
-            groupMain: group?.main
+            groupMain: group?.main,
+            content: content
         )
     }
 
@@ -88,7 +90,8 @@ enum LAASender {
         conversation profile: String,
         identity: ConversationAgentIdentity,
         inGroup: Bool,
-        groupMain: String? = nil
+        groupMain: String? = nil,
+        content: String? = nil
     ) -> Author {
         // 1. Notification/system sources render fixed-frame SF Symbol tile + source label.
         if let sourceKind, sourceKind.usesSourceTile {
@@ -118,8 +121,11 @@ enum LAASender {
             )
         }
 
-        // 3. Valid allowlisted speaker (any of the 9 eligible staff).
-        if let valid = validatedSpeaker {
+        // 3. Valid allowlisted speaker (any of the 9 eligible staff), or unambiguous
+        // group self-introduction when metadata was lost mid-stream/reconnect.
+        let resolvedSpeaker = validatedSpeaker
+            ?? (inGroup ? content.flatMap { LAAGroupChatMentions.inferredSpeaker(from: $0, inGroupMain: groupMain) } : nil)
+        if let valid = resolvedSpeaker {
             let name = LAAChatPerson.name(LAAStaff(profile: valid)?.name ?? valid)
             return Author(
                 profile: valid,
@@ -316,6 +322,9 @@ enum LAASenderRun {
             if let raw = message.laaSpeaker?.trimmingCharacters(in: .whitespacesAndNewlines), !raw.isEmpty {
                 guard let valid = LAAGroup.validatedSpeaker(raw) else { return .other }
                 return valid == LAAGroup.monet ? .agent : .member(valid)
+            }
+            if inGroup, let inferred = LAAGroupChatMentions.inferredSpeaker(from: message.content, inGroupMain: groupMain) {
+                return inferred == LAAGroup.monet ? .agent : .member(inferred)
             }
             if inGroup, let groupMain, groupMain != LAAGroup.monet {
                 return .other

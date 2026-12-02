@@ -98,8 +98,9 @@ struct LAAAppShell: View {
                 appState.requestSettingsDismissal()
             }
             .sheet(isPresented: $showUsage) {
-                NavigationStack { LAAUsageView(state: usageState).modifier(LAAUsageSheetClose()) }
+                NavigationStack { LAAUsageView(state: usageState, isModalSheet: true).modifier(LAAUsageSheetClose()) }
                     .environmentObject(bridge)
+                    .presentationDragIndicator(.visible)
             }
             .onChange(of: workLinkRequest.generation, initial: true) { _, _ in
                 if workLinkRequest.driveLink != nil {
@@ -292,7 +293,8 @@ struct LAAAppShell: View {
         // live outside the card's modal scope in UIKit) leaves the accessibility tree; the card and Close stay.
         .accessibilityHidden(settingsCardOpen)
         .environment(\.laaBehindSettingsCard, settingsCardOpen)
-        .laaTabSwipeNavigation(selection: $selectedTab, enabled: !barHidden && !settingsCardOpen)
+        // Screen-edge swipes are scoped to within-tab sub-tabs and NavigationStack
+        // back navigation; they never switch the bottom tab bar (owner, 2026-12-02).
         // Kit 0.5.0's bar draws the owner's picture in the right capsule and the card's header
         // (owner name + Administration) itself; the host supplies only the rows.
         .laaGlassTabBar(glassTabs, selection: $selectedTab, isExpanded: $settingsCardOpen,

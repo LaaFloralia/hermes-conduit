@@ -36,7 +36,16 @@ enum LAAChatVisibility {
         "monet_inbox",
         "session_dispatch",
         "supervisor_job",
+        "process_complete",
+        "async_delegation_complete",
+        "context_compression",
+        "model_change",
     ]
+
+    private static let backgroundAgentsFinishedRegex = try? NSRegularExpression(
+        pattern: #"^\d+\s+background agents finished\b"#,
+        options: [.caseInsensitive]
+    )
 
     /// Deterministic internal text filter shared by Chat transcripts, in-chat
     /// search, Chats list previews, cached opening previews, and full-text search.
@@ -70,6 +79,17 @@ enum LAAChatVisibility {
         }
         guard !trimmed.isEmpty else { return false }
         let lower = trimmed.lowercased()
+        // Background-process and async-delegation completion notices must never
+        // surface in owner-facing Chat (they can leak shell commands / auth paths).
+        if lower.hasPrefix("background process finished:")
+            || lower.hasPrefix("[important: background process ")
+            || lower.hasPrefix("background agent work finished") {
+            return true
+        }
+        if let regex = backgroundAgentsFinishedRegex,
+           regex.firstMatch(in: trimmed, range: NSRange(trimmed.startIndex..., in: trimmed)) != nil {
+            return true
+        }
         if lower.contains("[laa-internal]")
             || lower.contains("[monet-inbox]")
             || lower.contains("[session-return]")
@@ -145,7 +165,20 @@ enum LAAChatVisibility {
     }
 
     static func shows(_ message: ChatMessage) -> Bool {
+        shows(message, inGroup: nil)
+    }
+
+    /// Group-aware chat transcript visibility: in All Staff and custom LAA
+    /// groups (non-routines), only owner messages, staff messages, and
+    /// interactive clarify/rich cards appear — internal system cards and
+    /// runtime status notices are completely suppressed.
+    static func shows(_ message: ChatMessage, inGroup group: LAAGroup?) -> Bool {
         if isInternal(message) { return false }
+        if let group, group.kind != .routines {
+            if message.role == .system || message.laaSourceKind == .systemNotice {
+                return false
+            }
+        }
         switch message.role {
         case .reasoning: return false
         case .tool:
@@ -361,7 +394,7 @@ struct LAAConversationSearchView: View {
                     Text(verbatim: event.messageText ?? "").textSelection(.enabled)
                 }
             } else {
-                ForEach(appState.messages.filter { LAAChatVisibility.shows($0) && !query.isEmpty && $0.content.localizedCaseInsensitiveContains(query) }) { message in
+                ForEach(appState.messages.filter { LAAChatVisibility.shows($0, inGroup: appState.laaActiveGroup) && !query.isEmpty && $0.content.localizedCaseInsensitiveContains(query) }) { message in
                     Text(verbatim: message.content).textSelection(.enabled)
                 }
             }

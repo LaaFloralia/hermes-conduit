@@ -117,3 +117,25 @@ test('timeout invalidates the cache without retaining a previous sample', async 
   await source.refresh();
   assert.equal((await source.read()).feed, null);
 });
+
+test('forceUpstream refresh appends refresh=1 and updates cached feed', async (t) => {
+  const seenUrls = [];
+  const updated = {
+    version: 1,
+    fetchedAt: '2026-10-29T05:00:30Z',
+    providers: [{ id: 'codex', available: true, updatedAt: '2026-10-29T05:00:30Z',
+      windows: [{ label: 'Weekly', remaining: 100, resetsAt: null, windowMinutes: 10080 }] }],
+  };
+  const source = createUsageFeedSource({
+    url: 'http://127.0.0.1:8081/widget',
+    fetcher: async (url) => {
+      seenUrls.push(url);
+      return response(url.includes('refresh=1') ? updated : feed);
+    },
+  });
+  t.after(source.close);
+  await source.refresh();
+  await source.refresh({ forceUpstream: true });
+  assert.equal(seenUrls.some((u) => u === 'http://127.0.0.1:8081/widget?refresh=1'), true);
+  assert.deepEqual((await source.read()).feed, updated);
+});

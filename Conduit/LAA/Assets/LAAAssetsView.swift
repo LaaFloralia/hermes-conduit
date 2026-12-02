@@ -139,6 +139,11 @@ struct LAAAssetsView: View {
                 .laaPageWidth()
             }
         }
+        .laaSubTabEdgeSwipe(
+            selection: $studioSelected,
+            items: [true, false],
+            enabled: !laaDesktop && selected == nil && !showUpload && !showPairing
+        )
     }
 
     // MARK: Desktop (Mac) list and preview

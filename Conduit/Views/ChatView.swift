@@ -144,7 +144,8 @@ struct ChatView: View {
 #if LAA_BUILD
         // Routine reports stay in the transcript as report cards
         // (the per-chat Routines tab is gone; they also land in 定期実行).
-        let targets = chatMessageScrollTargets.filter { LAAChatVisibility.shows($0.message) }
+        let activeGroup = appState.laaActiveGroup
+        let targets = chatMessageScrollTargets.filter { LAAChatVisibility.shows($0.message, inGroup: activeGroup) }
 #else
         let targets = chatMessageScrollTargets
 #endif
@@ -3075,7 +3076,8 @@ struct AssistantBubble: View {
             conversation: appState.conversationIdentityProfile,
             identity: rowState.agentIdentity,
             inGroup: effectiveIsGroup,
-            groupMain: effectiveGroupMain
+            groupMain: effectiveGroupMain,
+            content: message.content
         )
         LAATranscriptAgentTurn(
             name: author.name,
@@ -5347,9 +5349,10 @@ struct StreamingBubble: View {
             sourceKind: liveAttribution.sourceKind,
             conversation: appState.conversationIdentityProfile,
             identity: rowState.agentIdentity,
-            group: activeGroup
+            group: activeGroup,
+            content: text
         )
-        let previous = appState.messages.last(where: LAAChatVisibility.shows)
+        let previous = appState.messages.last { LAAChatVisibility.shows($0, inGroup: activeGroup) }
         let effectiveStart = startedAt ?? LAAGroupsStore.shared.liveTurnStartedAt
         let continues = LAASenderRun.streamingContinues(
             previous: previous,

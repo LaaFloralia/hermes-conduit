@@ -4820,6 +4820,7 @@ enum MessageNormalizer {
             base.laaSpeakerInvalid = attribution.speakerInvalid
             base.laaSourceKind = attribution.sourceKind
             base.laaOwnerNote = attribution.isOwnerNote
+            base.laaAddressee = attribution.addressee
             #endif
 
             // External session history occasionally includes a role-less
@@ -4886,6 +4887,7 @@ enum MessageNormalizer {
         var speakerInvalid: Bool
         var sourceKind: LAAMessageSourceKind?
         var isOwnerNote: Bool
+        var addressee: String? = nil
     }
 
     static let laaDecisionBoardLegacyPrompt = "判断ボードから回答してください"
@@ -4958,11 +4960,15 @@ enum MessageNormalizer {
             }
         }
 
+        // 4. Group owner addressee (`display_metadata.laa_addressee`).
+        let addressee = LAAGroup.validatedSpeaker(meta["laa_addressee"]?.stringValue)
+
         return LAAMessageAttribution(
             speaker: speaker,
             speakerInvalid: speakerInvalid,
             sourceKind: sourceKind,
-            isOwnerNote: isOwnerNote
+            isOwnerNote: isOwnerNote,
+            addressee: addressee
         )
     }
 

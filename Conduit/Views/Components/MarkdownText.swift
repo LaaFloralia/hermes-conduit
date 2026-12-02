@@ -93,7 +93,7 @@ struct OwnerVerbatimText: View {
     private static let detector = try? NSDataDetector(types: NSTextCheckingResult.CheckingType.link.rawValue)
 #if LAA_BUILD
     private static let mentionLinkRegex = try? NSRegularExpression(
-        pattern: #"\[(@[^\]]+)\]\((conduit-mention://[^\s)]+)\)"#,
+        pattern: #"\[([^\]]+)\]\((conduit-mention://[^\s)]+)\)"#,
         options: []
     )
 #endif
@@ -152,6 +152,14 @@ struct OwnerVerbatimText: View {
         var mentionIcons: [(range: NSRange, profile: String)] = []
         let mentionFont = UIFont.systemFont(ofSize: font.pointSize, weight: .semibold)
         for mention in mentionRuns {
+            let kind = GroupRoomMentions.kind(ofLink: mention.url)
+            if kind == .staff {
+                result.addAttribute(.font, value: mentionFont, range: mention.range)
+                if let profile = GroupRoomMentions.profile(ofLink: mention.url) {
+                    mentionIcons.append((mention.range, profile))
+                }
+                continue
+            }
             let tint = usesAccentSurface ? nil : GroupRoomMentions.tint(ofLink: mention.url)?.readableColor
             let fg: UIColor = usesAccentSurface ? .white : (tint ?? UIColor.conduitAccent)
             let bg: UIColor = usesAccentSurface
@@ -957,10 +965,7 @@ enum MarkdownSelectionFormatter {
         textColor: UIColor,
         linkColor: UIColor
     ) -> NSAttributedString {
-        let attributed = (try? AttributedString(
-            markdown: references.markdownForParsing(source),
-            options: .init(interpretedSyntax: .full)
-        )) ?? AttributedString(source)
+        let attributed = InlineMarkdownContent.parseInlineMarkdown(source, references: references)
         return SelectableTextView.bridge(attributed, defaultFont: font, defaultColor: textColor, linkColor: linkColor)
     }
 
@@ -1319,6 +1324,63 @@ extension EnvironmentValues {
 /// render — reference-style links resolve to their labels in both paths,
 /// and any future inline-syntax change updates measurement with it.
 enum InlineMarkdownContent {
+    private static let cjkBoldSpanRegex = try? NSRegularExpression(
+        pattern: #"(?<!\*)\*\*([^\*\n]+?)\*\*(?!\*)"#,
+        options: []
+    )
+    /// Private sentinel inserted only when a `**...**` bold span touches
+    /// full-width/CJK punctuation so CommonMark flanking rules parse it cleanly,
+    /// then stripped immediately after parsing so copy-paste stays verbatim.
+    private static let cjkBoldSentinel = "\u{200B}"
+
+    /// Normalizes `**...**` spans whose boundaries touch CJK/full-width
+    /// punctuation (e.g. `先に**条件（異論2点）**を` or `これは**「引用」**です`),
+    /// which CommonMark otherwise leaves as literal `**`. Code spans stay untouched.
+    static func normalizingCJKBold(_ source: String) -> (markdown: String, injectedSentinel: Bool) {
+        guard source.contains("**"), let regex = cjkBoldSpanRegex else { return (source, false) }
+        var injected = false
+        let updated = HermesSessionReference.outsideInlineCode(source) { segment in
+            guard segment.contains("**") else { return segment }
+            var result = segment
+            let range = NSRange(segment.startIndex..., in: segment)
+            for match in regex.matches(in: segment, range: range).reversed() {
+                guard let innerRange = Range(match.range(at: 1), in: segment),
+                      let fullRange = Range(match.range, in: result) else { continue }
+                let inner = String(segment[innerRange])
+                guard let firstScalar = inner.unicodeScalars.first,
+                      let lastScalar = inner.unicodeScalars.last,
+                      !CharacterSet.whitespacesAndNewlines.contains(firstScalar),
+                      !CharacterSet.whitespacesAndNewlines.contains(lastScalar) else { continue }
+                let startsPunct = CharacterSet.punctuationCharacters.contains(firstScalar)
+                let endsPunct = CharacterSet.punctuationCharacters.contains(lastScalar)
+                guard startsPunct || endsPunct else { continue }
+                let lead = startsPunct ? cjkBoldSentinel : ""
+                let trail = endsPunct ? cjkBoldSentinel : ""
+                injected = true
+                result.replaceSubrange(fullRange, with: "**\(lead)\(inner)\(trail)**")
+            }
+            return result
+        }
+        return (updated, injected)
+    }
+
+    static func parseInlineMarkdown(
+        _ source: String,
+        references: MarkdownReferenceContext = .empty
+    ) -> AttributedString {
+        let normalized = normalizingCJKBold(source)
+        var attributed = (try? AttributedString(
+            markdown: references.markdownForParsing(normalized.markdown),
+            options: .init(interpretedSyntax: .full)
+        )) ?? AttributedString(source)
+        if normalized.injectedSentinel {
+            while let sentinelRange = attributed.range(of: cjkBoldSentinel) {
+                attributed.removeSubrange(sentinelRange)
+            }
+        }
+        return attributed
+    }
+
     static func attributed(
         source: String,
         references: MarkdownReferenceContext,
@@ -1329,10 +1391,7 @@ enum InlineMarkdownContent {
         // reference-style links for this fragment too. The definition block
         // is invisible under `.full`; if parsing fails, fall back to the bare
         // fragment so definitions never surface as text.
-        var attributed = (try? AttributedString(
-            markdown: references.markdownForParsing(source),
-            options: .init(interpretedSyntax: .full)
-        )) ?? AttributedString(source)
+        var attributed = parseInlineMarkdown(source, references: references)
 
         var endIndex = attributed.characters.endIndex
         for opacity in trailingCharacterOpacities.reversed() {

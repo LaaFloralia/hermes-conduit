@@ -51,12 +51,227 @@ enum LAAGroupChatMentions {
         return result
     }()
 
-    /// The display copy with recognized mentions linked for styling. Unknown
-    /// tokens, e-mail addresses, code spans/blocks and links keep the exact
-    /// prose they had, as in GroupRoomMentions.
+    /// Matches `@handle` even after Japanese prose/punctuation (e.g. `、@Iris`,
+    /// `「@Argus」`, `まずは@Morganに`), while still excluding email addresses
+    /// (`user@example.com`) and ASCII word suffixes (`a@all`). Optionally eats a
+    /// trailing parenthetical role label (`@Argus（トレードデスク）`) so the inline
+    /// 3D mascot icon replaces the parenthetical role cleanly.
+    private static let laaMentionScanRegex = try? NSRegularExpression(
+        pattern: #"(?<![A-Za-z0-9._%+-])@([a-z0-9][a-z0-9._:-]*)(?:\s*[（(]([^）)\n]{1,32})[）)])?"#,
+        options: [.caseInsensitive]
+    )
+
+    /// Matches bare staff references followed by a parenthetical role label
+    /// (`Argus（トレードデスク）`, `Iris（デザイン・見た目確認）`, `Ada(CTO)`), so the
+    /// parenthetical role text is replaced inline by that staff member's 3D icon.
+    private static let staffParentheticalRegex = try? NSRegularExpression(
+        pattern: #"(?<![A-Za-z0-9_@])(Monet|Argus|Morgan|Sherlock|Merlin|Talos|Ada|Fermi|Iris)\s*[（(]([^）)\n]{1,32})[）)]"#,
+        options: [.caseInsensitive]
+    )
+
+    /// Opening self-introduction pattern for speaker attribution fallback when
+    /// live/legacy metadata is missing (`Argus（トレードデスク）です。`,
+    /// `Iris（デザイン・見た目確認）です。`, `[Argus（トレードデスク）の発言]`).
+    private static let openingSpeakerIntroRegex = try? NSRegularExpression(
+        pattern: #"^\s*(?:\[)?(Monet|Argus|Morgan|Sherlock|Merlin|Talos|Ada|Fermi|Iris)\s*[（(]([^）)\n]{1,32})[）)]\s*(?:です(?:[。、！!\s]|$)|の発言\])"#,
+        options: [.caseInsensitive]
+    )
+
+    /// Leading `@handle` detector used to avoid duplicating `@社員名` on owner
+    /// messages that already start with an explicit staff mention.
+    private static let leadingMentionRegex = try? NSRegularExpression(
+        pattern: #"^\s*@([a-z0-9][a-z0-9._:-]*)"#,
+        options: [.caseInsensitive]
+    )
+
+    private static let roleKeywords: [String] = [
+        "トレード", "デスク", "デザイン", "見た目", "秘書", "統括", "アドバイザー",
+        "リサーチ", "調査", "反証", "セキュリティ", "防御", "開発", "インフラ",
+        "会計", "税務", "資金", "市場", "業務", "進捗", "head trader", "trader",
+        "trading", "design", "research", "secretary", "security", "cto", "cfo",
+        "cio", "cos", "cso", "argus", "monet",
+    ]
+
+    static func looksLikeRoleLabel(_ raw: String) -> Bool {
+        let lower = raw.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        guard !lower.isEmpty else { return false }
+        return roleKeywords.contains { lower.contains($0) }
+    }
+
+    /// Infers a validated group speaker profile ONLY when a group reply begins
+    /// with an unambiguous staff self-introduction (`Argus（トレードデスク）です。`).
+    static func inferredSpeaker(from content: String, inGroupMain groupMain: String? = nil) -> String? {
+        guard let regex = openingSpeakerIntroRegex else { return nil }
+        let prefix = String(content.prefix(120))
+        let range = NSRange(prefix.startIndex..., in: prefix)
+        guard let match = regex.firstMatch(in: prefix, range: range),
+              let nameRange = Range(match.range(at: 1), in: prefix),
+              let roleRange = Range(match.range(at: 2), in: prefix) else {
+            return nil
+        }
+        let roleText = String(prefix[roleRange])
+        guard looksLikeRoleLabel(roleText) else { return nil }
+        let name = String(prefix[nameRange])
+        guard let staff = LAAGroup.eligible.first(where: {
+            LAAChatPerson.name($0.name).localizedCaseInsensitiveCompare(name) == .orderedSame
+        }) else {
+            return nil
+        }
+        let profile = LAAGroup.profile(staff)
+        if let groupMain, profile == groupMain { return profile }
+        return LAAGroup.validatedSpeaker(profile)
+    }
+
+    /// The display copy with recognized `@mentions` linked in mention accent color
+    /// (plus inline 3D icon) and parenthetical role prose like `Argus（トレードデスク）`
+    /// replaced with `Argus` + inline 3D icon. Unknown tokens, emails, code
+    /// spans/blocks, and links stay untouched.
     static func linkingMarkdown(_ text: String, group: LAAGroup?) -> String {
-        guard let group, text.contains("@") else { return text }
-        return GroupRoomMentions.linkingMarkdown(text, members: members(of: group), tints: staffTints)
+        guard let group else { return text }
+        let members = members(of: group)
+        guard !members.isEmpty else { return text }
+        var fence: MarkdownFence?
+        let lines = text.components(separatedBy: "\n").map { line -> String in
+            let trimmed = line
+                .replacingOccurrences(of: "^\\s*(?:>\\s?)*", with: "", options: .regularExpression)
+                .trimmingCharacters(in: .whitespaces)
+            if let open = fence {
+                if open.closes(trimmed) { fence = nil }
+                return line
+            }
+            if let open = MarkdownFence.opening(trimmed) {
+                fence = open
+                return line
+            }
+            return HermesSessionReference.outsideInlineCode(line) { segment in
+                HermesSessionReference.outsideLinks(segment) { prose in
+                    var updated = linkLAAMentions(prose, members: members, tints: staffTints)
+                    updated = replaceParentheticalRoleProse(updated, members: members)
+                    return updated
+                }
+            }
+        }
+        return lines.joined(separator: "\n")
+    }
+
+    private static func linkLAAMentions(
+        _ prose: String,
+        members: [GroupMember],
+        tints: [String: CustomAccentColor]
+    ) -> String {
+        guard prose.contains("@"), let regex = laaMentionScanRegex else { return prose }
+        var result = prose
+        let range = NSRange(prose.startIndex..., in: prose)
+        for match in regex.matches(in: prose, range: range).reversed() {
+            guard let tokenRange = Range(match.range(at: 1), in: prose) else { continue }
+            var token = String(prose[tokenRange])
+            var trimmedPunctuation = 0
+            while let last = token.last, ".,:;!?".contains(last), token.count > 1 {
+                token.removeLast()
+                trimmedPunctuation += 1
+            }
+            guard let resolved = GroupRoomMentions.resolve(token: token, members: members) else { continue }
+            let roleMatchRange = match.range(at: 2)
+            let consumesRole: Bool
+            if trimmedPunctuation == 0,
+               roleMatchRange.location != NSNotFound,
+               let swiftRoleRange = Range(roleMatchRange, in: prose),
+               looksLikeRoleLabel(String(prose[swiftRoleRange])) {
+                consumesRole = true
+            } else {
+                consumesRole = false
+            }
+            let replaceNSRange: NSRange
+            if consumesRole {
+                replaceNSRange = match.range
+            } else {
+                let atStart = match.range.location
+                let tokenEnd = NSMaxRange(match.range(at: 1)) - trimmedPunctuation
+                replaceNSRange = NSRange(location: atStart, length: tokenEnd - atStart)
+            }
+            guard let fullRange = Range(replaceNSRange, in: result) else { continue }
+            var target: String
+            switch resolved.kind {
+            case .agent: target = "agent"
+            case .staff: target = "staff"
+            case .broadcast: target = "broadcast"
+            case .human: target = "human"
+            }
+            var query: [String] = []
+            if let key = resolved.member?.identityKey, let tint = tints[key] {
+                query.append("c=" + String(tint.hex.dropFirst()))
+            }
+            if let profile = resolved.member?.profile?.lowercased(), profile.hasPrefix("laa-") {
+                query.append("p=" + profile)
+            }
+            if !query.isEmpty { target += "?" + query.joined(separator: "&") }
+            result.replaceSubrange(fullRange, with: "[@\(token)](\(GroupRoomMentions.linkScheme)://\(target))")
+        }
+        return result
+    }
+
+    private static func replaceParentheticalRoleProse(_ prose: String, members: [GroupMember]) -> String {
+        guard (prose.contains("（") || prose.contains("(")), let regex = staffParentheticalRegex else { return prose }
+        return HermesSessionReference.outsideLinks(prose) { segment in
+            var result = segment
+            let range = NSRange(segment.startIndex..., in: segment)
+            for match in regex.matches(in: segment, range: range).reversed() {
+                guard let nameRange = Range(match.range(at: 1), in: segment),
+                      let roleRange = Range(match.range(at: 2), in: segment),
+                      let fullRange = Range(match.range, in: result) else { continue }
+                let roleText = String(segment[roleRange])
+                guard looksLikeRoleLabel(roleText) else { continue }
+                let name = String(segment[nameRange])
+                guard let resolved = GroupRoomMentions.resolve(token: name, members: members),
+                      let profile = resolved.member?.profile?.lowercased(),
+                      profile.hasPrefix("laa-") else { continue }
+                result.replaceSubrange(fullRange, with: "[\(name)](\(GroupRoomMentions.linkScheme)://staff?p=\(profile))")
+            }
+            return result
+        }
+    }
+
+    private static func startsWithRecognizedMention(_ text: String, members: [GroupMember]) -> Bool {
+        guard let regex = leadingMentionRegex else { return false }
+        let range = NSRange(text.startIndex..., in: text)
+        guard let match = regex.firstMatch(in: text, range: range),
+              let tokenRange = Range(match.range(at: 1), in: text) else { return false }
+        var token = String(text[tokenRange])
+        while let last = token.last, ".,:;!?".contains(last), token.count > 1 {
+            token.removeLast()
+        }
+        return GroupRoomMentions.resolve(token: token, members: members) != nil
+    }
+
+    /// Prepends `@社員名 ` to an owner message body in All Staff (or when an
+    /// explicit group addressee was captured) unless the body already opens with
+    /// a recognized `@mention`. Display-only: never mutates persisted text.
+    static func addingOwnerLeadingMention(
+        to text: String,
+        addressee: String?,
+        group: LAAGroup
+    ) -> String {
+        guard group.isAllStaff || addressee != nil else { return text }
+        let targetProfile = LAAGroup.validatedSpeaker(addressee) ?? group.defaultAddressee
+        guard let staff = LAAStaff(profile: targetProfile) else { return text }
+        let members = members(of: group)
+        let prefix = "@\(LAAChatPerson.name(staff.name))"
+        if let quoted = ReplyQuoteEnvelope.parse(text) {
+            let trimmedBody = quoted.message.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !trimmedBody.isEmpty, !startsWithRecognizedMention(trimmedBody, members: members) else {
+                return text
+            }
+            let updatedBody = "\(prefix) \(quoted.message)"
+            if let range = text.range(of: quoted.message, options: .backwards) {
+                var rebuilt = text
+                rebuilt.replaceSubrange(range, with: updatedBody)
+                return rebuilt
+            }
+            return text
+        }
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty, !startsWithRecognizedMention(trimmed, members: members) else { return text }
+        return "\(prefix) \(text)"
     }
 
     private static let legacyGroupPrefixRegex = try? NSRegularExpression(
@@ -80,11 +295,15 @@ enum LAAGroupChatMentions {
     }
 
     /// A shallow display copy of `message`; the stored/raw content is not
-    /// changed. Strips legacy group prefixes for owner rows and links group
-    /// mentions when `group` is non-nil.
+    /// changed. Strips legacy group prefixes for owner rows, prepends leading
+    /// `@社員名` for owner rows in All Staff, and links group mentions /
+    /// parenthetical role labels when `group` is non-nil.
     static func presenting(_ message: ChatMessage, group: LAAGroup?) -> ChatMessage {
         var content = message.role == .user ? strippingLegacyPrefix(message.content) : message.content
         if let group {
+            if message.role == .user {
+                content = addingOwnerLeadingMention(to: content, addressee: message.laaAddressee, group: group)
+            }
             content = linkingMarkdown(content, group: group)
         }
         guard content != message.content else { return message }

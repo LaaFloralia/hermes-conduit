@@ -48,6 +48,8 @@ struct OfflineCachedMessage: Codable, Equatable {
     var laaOwnerNote: Bool = false
     /// Anti-spoofing flag when speaker was present but failed allowlist check.
     var laaSpeakerInvalid: Bool = false
+    /// Target staff addressee for owner messages in LAA groups (`display_metadata.laa_addressee`).
+    var laaAddressee: String? = nil
 #endif
 
     static let storableRoles: Set<MessageRole> = [.user, .assistant, .reasoning, .system, .tool]
@@ -56,7 +58,7 @@ struct OfflineCachedMessage: Codable, Equatable {
         case id, role, content, timestamp, author, reasoning, tool, displayKind, audience
         case rawContent, review, attachments, code, reactions, stepDuration
 #if LAA_BUILD
-        case laaSpeaker, laaSourceKind, laaOwnerNote, laaSpeakerInvalid
+        case laaSpeaker, laaSourceKind, laaOwnerNote, laaSpeakerInvalid, laaAddressee
 #endif
     }
 
@@ -83,6 +85,7 @@ struct OfflineCachedMessage: Codable, Equatable {
             .flatMap(LAAMessageSourceKind.init(rawValue:))
         laaOwnerNote = try container.decodeIfPresent(Bool.self, forKey: .laaOwnerNote) ?? false
         laaSpeakerInvalid = try container.decodeIfPresent(Bool.self, forKey: .laaSpeakerInvalid) ?? false
+        laaAddressee = try container.decodeIfPresent(String.self, forKey: .laaAddressee)
 #endif
     }
 
@@ -108,6 +111,7 @@ struct OfflineCachedMessage: Codable, Equatable {
         laaSourceKind = message.laaSourceKind
         laaOwnerNote = message.laaOwnerNote
         laaSpeakerInvalid = message.laaSpeakerInvalid
+        laaAddressee = message.laaAddressee
 #endif
     }
 
@@ -134,6 +138,7 @@ struct OfflineCachedMessage: Codable, Equatable {
         message.laaSourceKind = laaSourceKind
         message.laaOwnerNote = laaOwnerNote
         message.laaSpeakerInvalid = laaSpeakerInvalid
+        message.laaAddressee = laaAddressee
 #endif
         return message
     }

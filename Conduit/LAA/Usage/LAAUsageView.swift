@@ -63,21 +63,50 @@ struct LAAUsageView: View {
     /// `provider.google-ai-ultra-others`), kept across launches.
     @AppStorage("laa.usage.expandedGroups") private var expandedGroups = ""
     private let automaticallyRefresh: Bool
+    private let isModalSheet: Bool
 
-    init(state: LAAUsageState) {
+    init(state: LAAUsageState, isModalSheet: Bool = false) {
         automaticallyRefresh = true
+        self.isModalSheet = isModalSheet
         _state = ObservedObject(wrappedValue: state)
     }
 
     #if DEBUG
-    init(snapshotState: LAAUsageState) {
+    init(snapshotState: LAAUsageState, isModalSheet: Bool = false) {
         automaticallyRefresh = false
+        self.isModalSheet = isModalSheet
         _state = ObservedObject(wrappedValue: snapshotState)
     }
     #endif
 
     var body: some View {
-        ScrollView {
+        usageScrollView
+        .laaTheme(themeID)
+        .background(LAAColor.background.ignoresSafeArea())
+        .tint(LAAColor.link)
+        .navigationTitle("")
+        .navigationBarTitleDisplayMode(.inline)
+        .toolbarBackground(laaDesktop ? .automatic : .hidden, for: .navigationBar)
+        .sheet(isPresented: $showPairing) {
+            LAAPairingView().environmentObject(bridge).laaSheetSize(.form)
+        }
+        .onReceive(Timer.publish(every: 60, on: .main, in: .common).autoconnect()) { evaluatedAt = $0 }
+        .onChange(of: state.updatedAt) { _, _ in evaluatedAt = Date() }
+        .onAppear { if automaticallyRefresh { state.setPresented(true) } }
+        .onDisappear { if automaticallyRefresh { state.setPresented(false) } }
+        .task(id: "\(bridge.revision)|\(scenePhase == .active)") {
+            guard automaticallyRefresh, scenePhase == .active else { return }
+            evaluatedAt = Date()
+            await state.refreshWhileVisible(bridge: bridge)
+        }
+        .accessibilityIdentifier(laaDesktop ? "laa.usage.desktop" : "laa.usage")
+    }
+
+    /// Modal Usage sheets omit `.refreshable` so top-to-bottom drag at scroll top
+    /// immediately dismisses the sheet on iPhone instead of triggering pull-to-refresh;
+    /// the header's Sync button remains one tap away.
+    @ViewBuilder private var usageScrollView: some View {
+        let base = ScrollView {
             VStack(alignment: .leading, spacing: LAASpacing.section) {
                 header
                 if bridge.status != .paired {
@@ -94,26 +123,11 @@ struct LAAUsageView: View {
             .frame(maxWidth: 760, alignment: .leading)
             .frame(maxWidth: .infinity, alignment: .top)
         }
-        .laaTheme(themeID)
-        .background(LAAColor.background.ignoresSafeArea())
-        .tint(LAAColor.link)
-        .navigationTitle("")
-        .navigationBarTitleDisplayMode(.inline)
-        .toolbarBackground(laaDesktop ? .automatic : .hidden, for: .navigationBar)
-        .refreshable { await refresh() }
-        .sheet(isPresented: $showPairing) {
-            LAAPairingView().environmentObject(bridge).laaSheetSize(.form)
+        if isModalSheet {
+            base
+        } else {
+            base.refreshable { await refresh() }
         }
-        .onReceive(Timer.publish(every: 60, on: .main, in: .common).autoconnect()) { evaluatedAt = $0 }
-        .onChange(of: state.updatedAt) { _, _ in evaluatedAt = Date() }
-        .onAppear { if automaticallyRefresh { state.setPresented(true) } }
-        .onDisappear { if automaticallyRefresh { state.setPresented(false) } }
-        .task(id: "\(bridge.revision)|\(scenePhase == .active)") {
-            guard automaticallyRefresh, scenePhase == .active else { return }
-            evaluatedAt = Date()
-            await state.refreshWhileVisible(bridge: bridge)
-        }
-        .accessibilityIdentifier(laaDesktop ? "laa.usage.desktop" : "laa.usage")
     }
 
     private var header: some View {

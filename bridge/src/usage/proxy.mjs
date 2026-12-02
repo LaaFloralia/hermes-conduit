@@ -67,6 +67,8 @@ const DEFAULT_MAX_BYTES = 512 * 1024;
 export const USAGE_PROVIDERS = Object.freeze([
   { id: 'opencode-go', label: 'OpenCode', kind: 'quota' },
   { id: 'claude', label: 'Claude', kind: 'quota' },
+  // ChatGPT subscription via Pi OAuth (2026-12-02): served under upstream id `codex`.
+  { id: 'codex', label: 'ChatGPT (Pi)', kind: 'quota' },
   // Google AI Ultra + Pro Sub2-4 (2026-11-28 22:15 owner): Pro accounts are used first at Session
   // start until each plan ends, then auto-dropped by laa-agy-pool (`optional: true` omits ended rows).
   { id: 'google-ai-pro-ultra', label: 'Google AI Ultra', kind: 'quota', group: GOOGLE_AI_PRO.id, groupName: GOOGLE_AI_PRO.name },

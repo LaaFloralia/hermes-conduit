@@ -111,9 +111,12 @@ private struct OfflineChatRows: View {
     private var drawnRows: [ChatMessageScrollTarget] {
         _ = stepToggleRevision
         let preferences = appState.displayPreferences
+#if LAA_BUILD
+        let activeGroup = appState.laaActiveGroup ?? LAAGroupsStore.shared.group(forSessionIDs: sessionIDs)
+#endif
         return rows.filter { row in
 #if LAA_BUILD
-            guard LAAChatVisibility.shows(row.message) else { return false }
+            guard LAAChatVisibility.shows(row.message, inGroup: activeGroup) else { return false }
 #endif
             return row.drawsRow(preferences: preferences, isBusy: appState.isBusy, disclosure: disclosure)
         }

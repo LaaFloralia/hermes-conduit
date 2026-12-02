@@ -524,9 +524,10 @@ test('Refuseless USD and Magnific credits keep their units and priority, without
     { id: 'antigravity', available: true, updatedAt: '2026-10-29T04:58:00Z',
       windows: [{ label: 'Weekly', remaining: 90 }] },
   ]);
-  assert.deepEqual([...new Set(items.map(item => item.id.split('.')[1]))].slice(0, 10),
-    ['opencode-go', 'claude', 'google-ai-pro-ultra',
+  assert.deepEqual([...new Set(items.map(item => item.id.split('.')[1]))].slice(0, 11),
+    ['opencode-go', 'claude', 'codex', 'google-ai-pro-ultra',
       'muse-Muse1', 'muse-Muse2', 'muse-Muse3', 'magnific', 'claude-api', 'grok-bot', 'refuseless']);
+  assert.equal(byId(items, 'provider.codex.quota').label, 'ChatGPT (Pi)');
   assert.equal(items.some(item => item.id.startsWith('provider.venice.')), false);
   assert.equal(items.some(item => item.id.startsWith('provider.antigravity.')), false);
   assert.equal(items.some(item => item.id.startsWith('provider.nanogpt.')), false);

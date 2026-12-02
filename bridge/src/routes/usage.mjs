@@ -90,9 +90,15 @@ export function usageRoutes({
 
   async function usage({ req } = {}) {
     const force = req && new URL(req.url, 'http://localhost').searchParams.get('refresh') === '1';
-    // Local measurements can sample immediately; the proxy keeps its
-    // existing cadence, so user input cannot trigger a provider call.
-    if (force) await capacity.refreshInstant?.();
+    // Explicit Sync (`?refresh=1`) refreshes local capacity AND triggers a bounded,
+    // coalesced upstream proxy refresh (`?refresh=1` on usage-proxy) so pressing
+    // Sync returns current quota readings (Claude, Muse, ChatGPT/Pi, AI Ultra).
+    if (force) {
+      await Promise.allSettled([
+        capacity.refreshInstant?.(),
+        feedSource.refresh({ forceUpstream: true }),
+      ]);
+    }
     const { items, receivedAt } = await projection();
     const scheduled = new Map(routine.read().map(item => [item.id, item]));
     const placeholders = new Map(unavailableUsageItems('fetch_failed').map(item => [item.id, item]));

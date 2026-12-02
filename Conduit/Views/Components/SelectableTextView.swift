@@ -795,13 +795,20 @@ struct SelectableTextView: UIViewRepresentable {
                 // it shows as a tinted tag, not a tappable link.
                 if let kind = GroupRoomMentions.kind(ofLink: link) {
                     let onAccent = linkColor == .white
-                    // A bot's tag takes the bot's own color.
-                    let tint = onAccent ? nil : GroupRoomMentions.tint(ofLink: link)?.readableColor
 #if LAA_BUILD
                     if let profile = GroupRoomMentions.profile(ofLink: link) {
                         mentionIcons.append((range, profile))
                     }
+                    if kind == .staff {
+                        let staffFont = UIFont.systemFont(ofSize: defaultFont.pointSize, weight: .semibold)
+                        bridged.addAttribute(.font, value: staffFont, range: range)
+                        continue
+                    }
+                    let mentionFont = UIFont.systemFont(ofSize: defaultFont.pointSize, weight: .semibold)
+                    bridged.addAttribute(.font, value: mentionFont, range: range)
 #endif
+                    // A bot's tag takes the bot's own color.
+                    let tint = onAccent ? nil : GroupRoomMentions.tint(ofLink: link)?.readableColor
                     bridged.addAttribute(
                         .foregroundColor,
                         value: onAccent ? UIColor.white : tint ?? UIColor.conduitAccent,
@@ -809,7 +816,7 @@ struct SelectableTextView: UIViewRepresentable {
                     )
                     bridged.addAttribute(
                         .backgroundColor,
-                        value: tint?.withAlphaComponent(0.12) ?? Self.mentionWash(kind, onAccent: onAccent),
+                        value: tint?.withAlphaComponent(0.14) ?? Self.mentionWash(kind, onAccent: onAccent),
                         range: range
                     )
                     continue
@@ -859,6 +866,7 @@ struct SelectableTextView: UIViewRepresentable {
         if onAccent { return UIColor.white.withAlphaComponent(0.22) }
         switch kind {
         case .agent: return accentMentionWash
+        case .staff: return .clear
         case .broadcast: return UIColor.orange.withAlphaComponent(0.10)
         case .human: return UIColor.yellow.withAlphaComponent(0.12)
         }

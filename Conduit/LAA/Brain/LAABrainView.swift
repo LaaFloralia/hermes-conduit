@@ -144,6 +144,11 @@ struct LAABrainView: View {
             }
             }
             .laaInteractivePopEnabled()
+            .laaSubTabEdgeSwipe(
+                selection: $localMode,
+                items: localMode == 1 ? [1] : [1, localMode],
+                enabled: local.isSelected && path.isEmpty && localMode != 1 && !editorIsOpen
+            )
             .navigationDestination(for: LAABrainRoute.self) { route in
                 switch route {
                 case .folder(let folder):

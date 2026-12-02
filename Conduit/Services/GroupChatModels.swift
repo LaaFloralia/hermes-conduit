@@ -660,6 +660,7 @@ enum GroupRoomMentions {
 
     enum Kind {
         case agent
+        case staff
         case broadcast
         case human
     }
@@ -710,6 +711,7 @@ enum GroupRoomMentions {
         guard url.scheme == linkScheme else { return nil }
         switch url.host {
         case "agent": return .agent
+        case "staff": return .staff
         case "broadcast": return .broadcast
         case "human": return .human
         default: return nil
@@ -725,11 +727,12 @@ enum GroupRoomMentions {
         return CustomAccentColor(hex: "#" + value)
     }
 
-    /// The staff profile an agent mention link carries (`p`), when the
+    /// The staff profile an agent/staff mention link carries (`p`), when the
     /// member is one of LAA's employees. LAA uses it to put the employee's
     /// existing 3D face immediately after the mention; other rooms omit it.
     static func profile(ofLink url: URL) -> String? {
-        guard kind(ofLink: url) == .agent,
+        let linkKind = kind(ofLink: url)
+        guard (linkKind == .agent || linkKind == .staff),
               let value = URLComponents(url: url, resolvingAgainstBaseURL: false)?
                 .queryItems?.first(where: { $0.name == "p" })?.value,
               value.hasPrefix("laa-") else { return nil }
@@ -797,6 +800,7 @@ enum GroupRoomMentions {
             var target: String
             switch resolved.kind {
             case .agent: target = "agent"
+            case .staff: target = "staff"
             case .broadcast: target = "broadcast"
             case .human: target = "human"
             }

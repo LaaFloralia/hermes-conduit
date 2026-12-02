@@ -518,5 +518,58 @@ final class LAAGroupSpeakerHeaderTests: XCTestCase {
         XCTAssertNil(LAAChatsAvatarCache.image(profile: "https://example.com/evil.png"))
         XCTAssertNil(LAAChatsAvatarCache.image(profile: "/etc/passwd"))
     }
+
+    // MARK: - All Staff mentions, 3D icon role replacement, speaker inference, owner prefix & CJK bold
+
+    func testAllStaffMentionLinkingReplacesParentheticalRolesAndAddsOwnerLeadingMention() {
+        let allStaff = makeGroup()
+
+        // @mention after Japanese punctuation and with trailing parenthetical role
+        let linked = LAAGroupChatMentions.linkingMarkdown("承知しました、@Argus（トレードデスク）と「@Iris」に共有します。")
+        XCTAssertTrue(linked.contains("[@Argus](conduit-mention://agent?"), linked)
+        XCTAssertTrue(linked.contains("[@Iris](conduit-mention://agent?"), linked)
+        XCTAssertFalse(linked.contains("（トレードデスク）"), "Role prose should be replaced by 3D icon badge")
+
+        // Bare staff name + parenthetical role prose becomes inline 3D mascot link
+        let bareLinked = LAAGroupChatMentions.linkingMarkdown("Argus（トレードデスク）です。Iris（デザイン）にも確認します。Argus（2点）は別途。")
+        XCTAssertTrue(bareLinked.contains("[Argus](conduit-mention://staff?p=laa-argus)です。"), bareLinked)
+        XCTAssertTrue(bareLinked.contains("[Iris](conduit-mention://staff?p=laa-design)にも確認します。"), bareLinked)
+        XCTAssertFalse(bareLinked.contains("（トレードデスク）"), bareLinked)
+        XCTAssertTrue(bareLinked.contains("Argus（2点）"), "Non-role parenthetical text must stay intact")
+
+        // Unambiguous self-intro attributes to Argus instead of Monet when metadata speaker is nil
+        let inferred = LAASender.author(
+            speaker: nil,
+            conversation: LAAGroup.monet,
+            identity: monetIdentity,
+            group: allStaff,
+            content: "Argus（トレードデスク）です。本日の見通しです。"
+        )
+        XCTAssertEqual(inferred.profile, "laa-argus")
+        XCTAssertEqual(inferred.name, "Argus")
+
+        // Owner message in All Staff gets leading @mention + 3D icon without duplicating existing @mention
+        var ownerToArgus = ChatMessage(id: "own-1", role: .user, content: "相場確認して", timestamp: "1")
+        ownerToArgus.laaAddressee = "laa-argus"
+        let presented = LAAGroupChatMentions.presenting(ownerToArgus, group: allStaff)
+        XCTAssertTrue(presented.hasPrefix("[@Argus](conduit-mention://agent?"), presented)
+        XCTAssertTrue(presented.contains("相場確認して"), presented)
+
+        var ownerAlreadyMentioned = ChatMessage(id: "own-2", role: .user, content: "@Argus 相場確認して", timestamp: "2")
+        ownerAlreadyMentioned.laaAddressee = "laa-argus"
+        let presentedNoDup = LAAGroupChatMentions.presenting(ownerAlreadyMentioned, group: allStaff)
+        XCTAssertEqual(presentedNoDup.components(separatedBy: "@Argus").count - 1, 1, presentedNoDup)
+    }
+
+    func testCJKBoldWithFullWidthParensRendersBoldWithoutLiteralAsterisks() {
+        let source = "**そのまま進めると外れる条件（異論2点）**を置きます。"
+        let parsed = InlineMarkdownContent.parseInlineMarkdown(source)
+        let plain = String(parsed.characters)
+        XCTAssertFalse(plain.contains("**"), "Bold markers must not render literally: \(plain)")
+        XCTAssertFalse(plain.contains("\u{200B}"), "Zero-width helper characters must not leak into rendered text")
+        XCTAssertEqual(plain, "そのまま進めると外れる条件（異論2点）を置きます。")
+        let boldRuns = parsed.runs.filter { $0.inlinePresentationIntent?.contains(.stronglyEmphasized) == true }
+        XCTAssertFalse(boldRuns.isEmpty, "Bold span must carry stronglyEmphasized intent")
+    }
 }
 #endif

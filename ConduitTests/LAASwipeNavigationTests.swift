@@ -3,45 +3,97 @@ import XCTest
 @testable import Conduit
 
 final class LAASwipeNavigationTests: XCTestCase {
-    func testAdjacentTabClampsAtEndsAndMovesInDestinationOrder() {
-        let tabs = LAATab.destinations
-        XCTAssertEqual(tabs, [.chats, .work, .today, .brain, .studio])
-
-        XCTAssertNil(LAATabSwipeLogic.adjacentTab(from: .chats, direction: -1))
-        XCTAssertEqual(LAATabSwipeLogic.adjacentTab(from: .chats, direction: 1), .work)
-        XCTAssertEqual(LAATabSwipeLogic.adjacentTab(from: .work, direction: 1), .today)
-        XCTAssertEqual(LAATabSwipeLogic.adjacentTab(from: .work, direction: -1), .chats)
-        XCTAssertEqual(LAATabSwipeLogic.adjacentTab(from: .today, direction: 1), .brain)
-        XCTAssertEqual(LAATabSwipeLogic.adjacentTab(from: .brain, direction: 1), .studio)
-        XCTAssertNil(LAATabSwipeLogic.adjacentTab(from: .studio, direction: 1))
-        XCTAssertEqual(LAATabSwipeLogic.adjacentTab(from: .studio, direction: -1), .brain)
-
-        XCTAssertNil(LAATabSwipeLogic.adjacentTab(from: .chats, direction: 0))
-        XCTAssertNil(LAATabSwipeLogic.adjacentTab(from: .chats, direction: 2))
-        XCTAssertNil(LAATabSwipeLogic.adjacentTab(from: .usage, direction: 1))
+    func testEdgeDetectionMatchesScreenEdgesAndIgnoresMidScreen() {
+        let width: CGFloat = 393
+        XCTAssertEqual(LAAEdgeSwipeNavigationLogic.edge(forStartX: 0, containerWidth: width), .leading)
+        XCTAssertEqual(LAAEdgeSwipeNavigationLogic.edge(forStartX: 44, containerWidth: width), .leading)
+        XCTAssertNil(LAAEdgeSwipeNavigationLogic.edge(forStartX: 45, containerWidth: width))
+        XCTAssertNil(LAAEdgeSwipeNavigationLogic.edge(forStartX: 196, containerWidth: width))
+        XCTAssertNil(LAAEdgeSwipeNavigationLogic.edge(forStartX: width - 45, containerWidth: width))
+        XCTAssertEqual(LAAEdgeSwipeNavigationLogic.edge(forStartX: width - 44, containerWidth: width), .trailing)
+        XCTAssertEqual(LAAEdgeSwipeNavigationLogic.edge(forStartX: width, containerWidth: width), .trailing)
+        XCTAssertNil(LAAEdgeSwipeNavigationLogic.edge(forStartX: 10, containerWidth: 0))
     }
 
-    func testShouldCommitRequiresHorizontalDominanceAndDistanceOrVelocity() {
-        // Left swipe -> +1 (next tab)
-        XCTAssertEqual(LAATabSwipeLogic.shouldCommit(translationX: -56, translationY: 0, velocityX: 0), 1)
-        XCTAssertEqual(LAATabSwipeLogic.shouldCommit(translationX: -80, translationY: 20, velocityX: -100), 1)
-        XCTAssertEqual(LAATabSwipeLogic.shouldCommit(translationX: -24, translationY: 0, velocityX: -380), 1)
+    func testWorkSubTabEdgeSwipesStepWithinTabAndClampAtEnds() {
+        let sections = LAAWorkHub.Section.allCases
+        XCTAssertEqual(sections, [.projects, .sessions, .decisions, .tasks])
 
-        // Right swipe -> -1 (previous tab / pop)
-        XCTAssertEqual(LAATabSwipeLogic.shouldCommit(translationX: 56, translationY: 0, velocityX: 0), -1)
-        XCTAssertEqual(LAATabSwipeLogic.shouldCommit(translationX: 80, translationY: -20, velocityX: 100), -1)
-        XCTAssertEqual(LAATabSwipeLogic.shouldCommit(translationX: 24, translationY: 0, velocityX: 380), -1)
+        // Right-edge leftward swipe: Projects -> Sessions -> Decisions -> Tasks
+        XCTAssertEqual(
+            LAAEdgeSwipeNavigationLogic.resolve(
+                edge: .trailing, translationX: -64, translationY: 0, velocityX: -120,
+                stackDepth: 1, current: .projects, items: sections
+            ),
+            .select(.sessions)
+        )
+        XCTAssertEqual(
+            LAAEdgeSwipeNavigationLogic.resolve(
+                edge: .trailing, translationX: -30, translationY: 0, velocityX: -360,
+                stackDepth: 1, current: .sessions, items: sections
+            ),
+            .select(.decisions)
+        )
+        XCTAssertNil(
+            LAAEdgeSwipeNavigationLogic.resolve(
+                edge: .trailing, translationX: -80, translationY: 0, velocityX: -400,
+                stackDepth: 1, current: .tasks, items: sections
+            )
+        )
 
-        // Vertical dominance rejected even with large horizontal travel
-        XCTAssertNil(LAATabSwipeLogic.shouldCommit(translationX: -60, translationY: 45, velocityX: -500))
-        XCTAssertNil(LAATabSwipeLogic.shouldCommit(translationX: 60, translationY: -40, velocityX: 500))
+        // Left-edge rightward swipe at root: Sessions -> Projects; Projects clamps to nil
+        XCTAssertEqual(
+            LAAEdgeSwipeNavigationLogic.resolve(
+                edge: .leading, translationX: 64, translationY: 0, velocityX: 120,
+                stackDepth: 1, current: .sessions, items: sections
+            ),
+            .select(.projects)
+        )
+        XCTAssertNil(
+            LAAEdgeSwipeNavigationLogic.resolve(
+                edge: .leading, translationX: 80, translationY: 0, velocityX: 400,
+                stackDepth: 1, current: .projects, items: sections
+            )
+        )
+    }
+
+    func testPushedDetailScreenPopsOnLeadingEdgeAndNeverSwitchesSubTabs() {
+        let sections = LAAWorkHub.Section.allCases
+
+        // Inside a pushed Session chat (stackDepth == 2): left-edge rightward swipe pops to Session list
+        XCTAssertEqual(
+            LAAEdgeSwipeNavigationLogic.resolve(
+                edge: .leading, translationX: 64, translationY: 0, velocityX: 200,
+                stackDepth: 2, current: .sessions, items: sections
+            ),
+            .pop
+        )
+        // Right-edge swipe inside a pushed screen NEVER switches sub-tabs
+        XCTAssertNil(
+            LAAEdgeSwipeNavigationLogic.resolve(
+                edge: .trailing, translationX: -80, translationY: 0, velocityX: -500,
+                stackDepth: 2, current: .sessions, items: sections
+            )
+        )
+    }
+
+    func testShouldCommitRejectsVerticalDominanceAndWrongDirection() {
+        XCTAssertTrue(LAAEdgeSwipeNavigationLogic.shouldCommit(edge: .leading, translationX: 44, translationY: 0, velocityX: 0))
+        XCTAssertTrue(LAAEdgeSwipeNavigationLogic.shouldCommit(edge: .trailing, translationX: -44, translationY: 0, velocityX: 0))
+        XCTAssertTrue(LAAEdgeSwipeNavigationLogic.shouldCommit(edge: .leading, translationX: 18, translationY: 0, velocityX: 300))
+        XCTAssertTrue(LAAEdgeSwipeNavigationLogic.shouldCommit(edge: .trailing, translationX: -18, translationY: 0, velocityX: -300))
+
+        // Outward direction from edge is rejected
+        XCTAssertFalse(LAAEdgeSwipeNavigationLogic.shouldCommit(edge: .leading, translationX: -80, translationY: 0, velocityX: -500))
+        XCTAssertFalse(LAAEdgeSwipeNavigationLogic.shouldCommit(edge: .trailing, translationX: 80, translationY: 0, velocityX: 500))
+
+        // Vertical dominance rejected
+        XCTAssertFalse(LAAEdgeSwipeNavigationLogic.shouldCommit(edge: .leading, translationX: 60, translationY: 45, velocityX: 500))
+        XCTAssertFalse(LAAEdgeSwipeNavigationLogic.shouldCommit(edge: .trailing, translationX: -60, translationY: -45, velocityX: -500))
 
         // Below both distance and velocity thresholds
-        XCTAssertNil(LAATabSwipeLogic.shouldCommit(translationX: -55, translationY: 0, velocityX: -379))
-        XCTAssertNil(LAATabSwipeLogic.shouldCommit(translationX: 55, translationY: 0, velocityX: 379))
-
-        // Opposing flick direction below distance threshold does not trigger
-        XCTAssertNil(LAATabSwipeLogic.shouldCommit(translationX: 20, translationY: 0, velocityX: -500))
+        XCTAssertFalse(LAAEdgeSwipeNavigationLogic.shouldCommit(edge: .leading, translationX: 43, translationY: 0, velocityX: 299))
+        XCTAssertFalse(LAAEdgeSwipeNavigationLogic.shouldCommit(edge: .trailing, translationX: -43, translationY: 0, velocityX: -299))
     }
 }
 #endif

@@ -354,6 +354,7 @@ struct LAAWorkSessionOptions: Decodable {
     struct Chat: Decodable, Hashable {
         struct Model: Decodable, Hashable {
             let chatModel: String
+            var chatProvider: String? = nil
             var efforts: [String]? = nil
         }
         var models: [Model]? = nil

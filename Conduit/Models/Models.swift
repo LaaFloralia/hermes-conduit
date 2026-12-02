@@ -757,8 +757,11 @@ struct ChatMessage: Identifiable, Equatable {
     /// Standalone owner-note posts always break sender runs.
     var laaOwnerNote: Bool = false
     /// True when `display_metadata.speaker` was present and failed the closed
-    /// 7-staff allowlist validation. Prevents fallback attribution to Monet.
+    /// 9-staff allowlist validation. Prevents fallback attribution to Monet.
     var laaSpeakerInvalid: Bool = false
+    /// Who an owner message in an LAA group was addressed to (`display_metadata.laa_addressee`),
+    /// validated against the closed 9-staff allowlist.
+    var laaAddressee: String? = nil
 #endif
 
     // Non-codable because it contains closures in some uses; serialization

@@ -856,6 +856,15 @@ enum LAAModelPickerCategorizer {
             || rawModel.contains("\"local\"") {
             return .uncensoredLocal
         }
+        let cleanProvider = rawProvider.replacingOccurrences(of: "custom:", with: "")
+        let normalizedModel = LAAModelFilter.normalizeKey(rawModel)
+        let isPiChatGPTSubscription = !metered
+            && (cleanProvider == "pi"
+                || ((cleanProvider == "laa-pi" || cleanProvider == "codex")
+                    && (normalizedModel.hasPrefix("gpt-6") || normalizedModel.hasPrefix("gpt-5"))))
+        if isPiChatGPTSubscription {
+            return .mainSubscription
+        }
         if harness.kind == .pi || metered || rawProvider == "pi-refuseless" {
             return .piAndApi
         }

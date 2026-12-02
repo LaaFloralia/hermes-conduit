@@ -540,6 +540,43 @@ final class LAAModelEffortSelectionTests: XCTestCase {
             ),
             .limitedTime
         )
+
+        // Pi + ChatGPT OAuth subscription models belong in メイン（定額） for both Work and Chat.
+        let piWorkHarness = try XCTUnwrap(LAAHarness.work("pi"))
+        let piChatHarness = LAAHarness.chat(provider: "laa-pi")
+        for gptModel in ["gpt-6.2-astra", "gpt-6.2-sol", "gpt-6.1-terra"] {
+            XCTAssertEqual(
+                LAAModelPickerCategorizer.category(
+                    harness: piWorkHarness,
+                    model: gptModel,
+                    provider: "pi",
+                    metered: false
+                ),
+                .mainSubscription
+            )
+            XCTAssertEqual(
+                LAAModelPickerCategorizer.category(
+                    harness: piChatHarness,
+                    model: gptModel,
+                    provider: "laa-pi",
+                    metered: false
+                ),
+                .mainSubscription
+            )
+        }
+
+        // Chat allowlist filters laa-pi to ChatGPT subscription routes while Usage cards include ChatGPT (Pi).
+        let chatAllow = LAAChatModelAllowList(
+            keys: ["claude-opus-5-5", "gpt-6-2-astra", "gpt-6-2-sol", "gpt-6-1-terra"],
+            providerModels: ["laa-pi": ["gpt-6-2-astra", "gpt-6-2-sol", "gpt-6-1-terra"]]
+        )
+        XCTAssertTrue(chatAllow.allows("gpt-6.2-astra", provider: "laa-pi"))
+        XCTAssertTrue(chatAllow.allows("gpt-6.2-sol", provider: "laa-pi"))
+        XCTAssertTrue(chatAllow.allows("gpt-6.1-terra", provider: "laa-pi"))
+        XCTAssertFalse(chatAllow.allows("claude-opus-5-5", provider: "laa-pi"))
+        XCTAssertTrue(chatAllow.allows("claude-opus-5-5", provider: "claude-subscription-directsdk-experimental"))
+        XCTAssertTrue(LAAWidgetUsageBuilder.cardSlots.contains { $0.provider == "codex" && $0.name == "ChatGPT (Pi)" })
+        XCTAssertFalse(LAAWidgetUsageBuilder.widgetSlots.contains { $0.provider == "codex" })
     }
 
     func testSessionHarnessResolutionAndUncensoredDistinction() throws {

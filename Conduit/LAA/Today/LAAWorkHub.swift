@@ -145,6 +145,11 @@ struct LAAWorkHub: View {
             }
         }
         .padding(.top, LAASpacing.x2)
+        .laaSubTabEdgeSwipe(
+            selection: Binding(get: { section }, set: select),
+            items: Section.allCases,
+            enabled: bridge.status == .paired && !showPairing && !showUsage
+        )
         .laaTheme(themeID)
         .background(LAAColor.background.ignoresSafeArea()).foregroundStyle(LAAColor.text)
         .navigationTitle(Text(verbatim: "")).navigationBarTitleDisplayMode(.inline)
@@ -229,8 +234,13 @@ struct LAAWorkHub: View {
         .task { await debugLaunch() }
         #endif
         .sheet(isPresented: $showPairing) { LAAPairingView().environmentObject(bridge) }
-        .navigationDestination(isPresented: $showUsage) {
-            LAAUsageView(state: usageState)
+        .sheet(isPresented: $showUsage) {
+            NavigationStack {
+                LAAUsageView(state: usageState, isModalSheet: true)
+                    .modifier(LAAUsageSheetClose())
+            }
+            .environmentObject(bridge)
+            .presentationDragIndicator(.visible)
         }
     }
 

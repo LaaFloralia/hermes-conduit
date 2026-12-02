@@ -31,6 +31,8 @@ enum LAAWidgetUsageBuilder {
         // credit, prepaid balance and month spend, Flow, Flow Music, Colab
         // and storage (hq/harness/benefits.json through the feed).
         Slot(provider: benefitsGroup, name: aiUltraOthersName, reading: .benefits, showsInWidget: false),
+        // ChatGPT subscription via Pi OAuth (2026-12-02): app only.
+        Slot(provider: "codex", name: chatGPTName, reading: .weeklyQuota, showsInWidget: false),
         // Muse1・Muse2・Muse3 (2026-11-26): app only.
         Slot(provider: "muse", name: "Muse", reading: .accountGroup, showsInWidget: false),
         Slot(provider: "opencode-go", name: "OpenCode", reading: .weeklyQuota, showsInWidget: false),
@@ -43,6 +45,7 @@ enum LAAWidgetUsageBuilder {
     /// The subscription meters' names (owner, 2026-11-29): no account name
     /// and no 「Gemini」 anywhere on the screen or the widget.
     static let claudeName = "Claude Ultra"
+    static let chatGPTName = "ChatGPT (Pi)"
     static let aiUltraName = "AI Ultra"
     static let aiUltraOthersName = "AI Ultra (Others)"
     /// What a reading with no usable value says, on the cards and the

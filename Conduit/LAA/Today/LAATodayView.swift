@@ -37,6 +37,11 @@ struct LAATodayView: View {
         Group {
             if laaDesktop { desktopBody } else { phoneBody }
         }
+        .laaSubTabEdgeSwipe(
+            selection: $calendar.mode,
+            items: LAACalendarMode.visibleModes,
+            enabled: !showPairing && !showNewEvent && selectedEvent == nil && !showNewHabit
+        )
         .background(LAAColor.background)
         .environment(\.locale, LAADateText.locale)
         .toolbar {

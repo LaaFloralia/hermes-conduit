@@ -18387,7 +18387,8 @@ final class AppState: ObservableObject {
             running: turnState.isRunning
         )
         #if LAA_BUILD
-        if !turnState.isRunning {
+        if !turnState.isRunning,
+           LAAGroupsStore.shared.liveSpeaker(forSessionIDs: laaActiveSessionIDs) == nil {
             LAAGroupsStore.shared.turnAbandoned()
         }
         #endif
@@ -27619,11 +27620,12 @@ final class AppState: ObservableObject {
         #if LAA_BUILD
         let clientTurnID = LAAChatTurnIdentity.pendingID ?? UUID()
         let localMessageID = "local-\(clientTurnID.uuidString)"
+        let capturedAddressee = laaActiveGroup.map { LAAGroupsStore.shared.addressee(in: $0) }
         #else
         let clientTurnID: UUID? = nil
         let localMessageID = "local-\(Date().timeIntervalSince1970)"
         #endif
-        let userMessage = ChatMessage(
+        var userMessage = ChatMessage(
             id: localMessageID,
             role: .user,
             content: outboundText,
@@ -27632,6 +27634,9 @@ final class AppState: ObservableObject {
             author: nil,
             attachments: attachments.isEmpty ? nil : attachments
         )
+        #if LAA_BUILD
+        userMessage.laaAddressee = capturedAddressee
+        #endif
         // Mid-turn ordering rule: the outgoing bubble must not land below a
         // still-live reasoning card's eventual commit.
         settleReasoningSegmentIntoTranscript()
@@ -35040,6 +35045,9 @@ final class AppState: ObservableObject {
 
         case .messageDelta(_, let text):
             finalizePendingStreamingCompletion()
+            #if LAA_BUILD
+            LAAGroupsStore.shared.promotePendingIfNeeded(sessionID: streamSessionId)
+            #endif
             streamingBuffer += text
             scheduleStreamingPublish()
             setRunning(true)
@@ -35047,6 +35055,9 @@ final class AppState: ObservableObject {
 
         case .messageInterim(_, let text, let alreadyStreamed):
             finalizePendingStreamingCompletion()
+            #if LAA_BUILD
+            LAAGroupsStore.shared.promotePendingIfNeeded(sessionID: streamSessionId)
+            #endif
             // Commentary ends the reasoning segment, as a tool start does.
             settleReasoningSegmentIntoTranscript()
             resetReasoningSegment()

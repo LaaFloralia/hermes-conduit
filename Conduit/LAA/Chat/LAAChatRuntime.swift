@@ -281,9 +281,13 @@ enum LAAChatModelCatalog {
         return ["muse", "dots"].contains(model) || ["custom:laa-muse", "custom:laa-dots", "laa-muse", "laa-dots"].contains { provider.matches($0) }
     }
 
-    /// Hermes' providers for Gemini and the Claude API, as LAA names them
-    /// (2026-11-23; GPT API left with GPT on 2026-11-28, D-42).
-    static let routeNames = ["laa-agy": "Gemini", "claude-api": "Claude API"]
+    /// Hermes' providers for Gemini, Pi ChatGPT subscription, and the Claude API,
+    /// as LAA names them.
+    static let routeNames = [
+        "laa-agy": "Gemini",
+        "laa-pi": "ChatGPT 定額 · Pi",
+        "claude-api": "Claude API",
+    ]
 
     /// The menu heading for a provider: LAA's name for those routes,
     /// Hermes' own name otherwise.
@@ -306,7 +310,7 @@ enum LAAChatModelCatalog {
             let listed = provider.models
                 .filter { !visibility.hiddenModels.contains("\(provider.name)\u{1F}\($0.id)") }
                 .filter { !isDedicated(model: $0.id, provider: provider) || ($0.id == runningModel && running) }
-                .filter { allowed?.allows($0.id) != false || ($0.id == runningModel && running) }
+                .filter { allowed?.allows($0.id, provider: provider.name) != false || ($0.id == runningModel && running) }
                 .filter { offered($0.id, uncensoredProfile: uncensoredProfile) || ($0.id == runningModel && running) }
                 .map { model in
                     Choice(model: model.id, provider: provider.name,
@@ -406,7 +410,8 @@ enum LAAChatModelCatalog {
             let other = runningHarness != nil && group.harness.id != runningHarness?.id
             for section in groupSections {
                 let isMetered = meteredSection(section.choices)
-                let route = groupSections.count > 1 || isMetered
+                let namedRoute = section.name != group.harness.name
+                let route = groupSections.count > 1 || isMetered || namedRoute
                     ? (isMetered ? section.name + " · Metered" : section.name)
                     : group.harness.name
                 for choice in section.choices {
@@ -463,20 +468,38 @@ struct LAAChatModelAllowList: Equatable, Codable {
     /// Chat's effort menu shows these and no list of its own. Nil from an
     /// older Bridge or copy.
     var efforts: [String: [String]]? = nil
+    /// Per-Hermes-provider allowed model keys from `options.chat?.models`
+    /// (e.g. `laa-pi` -> ChatGPT subscription models only, keeping session-only
+    /// Pi API routes out of Chat). Nil from an older Bridge or copy.
+    var providerModels: [String: Set<String>]? = nil
 
-    init(keys: Set<String>, efforts: [String: [String]]? = nil) { self.keys = keys; self.efforts = efforts }
+    init(keys: Set<String>, efforts: [String: [String]]? = nil, providerModels: [String: Set<String>]? = nil) {
+        self.keys = keys
+        self.efforts = efforts
+        self.providerModels = providerModels
+    }
 
     init?(options: LAAWorkSessionOptions) {
+        let chatRows = options.chat?.models ?? []
         let ids = options.profiles.map(\.model) + (options.switchProfiles ?? []).map(\.model)
-            + (options.efforts ?? []).map(\.model)
+            + (options.efforts ?? []).map(\.model) + chatRows.map(\.chatModel)
         let keys = Set(ids.map(Self.key).filter { !$0.isEmpty })
         guard !keys.isEmpty else { return nil }
         self.keys = keys
         var efforts: [String: [String]] = [:]
-        for row in options.chat?.models ?? [] {
-            if let list = row.efforts, !list.isEmpty { efforts[Self.key(row.chatModel)] = list }
+        var byProvider: [String: Set<String>] = [:]
+        for row in chatRows {
+            let modelKey = Self.key(row.chatModel)
+            if let list = row.efforts, !list.isEmpty { efforts[modelKey] = list }
+            if let rawProvider = row.chatProvider {
+                let providerKey = Self.providerKey(rawProvider)
+                if !providerKey.isEmpty && !modelKey.isEmpty {
+                    byProvider[providerKey, default: []].insert(modelKey)
+                }
+            }
         }
         self.efforts = efforts.isEmpty ? nil : efforts
+        self.providerModels = byProvider.isEmpty ? nil : byProvider
     }
 
     /// The table's efforts for a Chat model, in LAA's order, or nil.
@@ -485,9 +508,22 @@ struct LAAChatModelAllowList: Equatable, Codable {
         return list.sorted { LAAEffort.rank($0) < LAAEffort.rank($1) }
     }
 
-    func allows(_ id: String) -> Bool {
+    func allows(_ id: String, provider: String? = nil) -> Bool {
         let key = Self.key(id)
-        return keys.contains(key) || keys.contains(Self.withoutEffort(key))
+        let stripped = Self.withoutEffort(key)
+        if let provider {
+            let pKey = Self.providerKey(provider)
+            if let allowedForProvider = providerModels?[pKey], !allowedForProvider.isEmpty {
+                return allowedForProvider.contains(key) || allowedForProvider.contains(stripped)
+            }
+        }
+        return keys.contains(key) || keys.contains(stripped)
+    }
+
+    private static func providerKey(_ raw: String) -> String {
+        raw.trimmingCharacters(in: .whitespacesAndNewlines)
+            .lowercased()
+            .replacingOccurrences(of: "custom:", with: "")
     }
 
     /// One model's id in a form every route shares.

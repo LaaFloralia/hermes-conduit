@@ -103,9 +103,10 @@ struct LAAMacShell: View {
                 appState.requestSettingsDismissal()
             }
             .sheet(isPresented: $showUsage) {
-                NavigationStack { LAAUsageView(state: usageState).modifier(LAAUsageSheetClose()) }
+                NavigationStack { LAAUsageView(state: usageState, isModalSheet: true).modifier(LAAUsageSheetClose()) }
                     .environmentObject(bridge)
                     .laaSheetSize(.page)
+                    .presentationDragIndicator(.visible)
             }
             .onChange(of: workLinkRequest.generation, initial: true) { _, _ in
                 let target: LAAMacSection?
@@ -250,7 +251,7 @@ struct LAAMacShell: View {
         case .chats:
             LAAMacChatsSection(conversationShown: $chatConversationShown)
         case .work:
-            NavigationStack { LAAWorkHub(onRequestSettings: onRequestSettings).laaMacClearBar() }
+            NavigationStack { LAAWorkHub(onRequestSettings: onRequestSettings).laaMacClearBar().laaInteractivePopEnabled() }
                 .laaCompactColumn()
         case .today:
             NavigationStack {
@@ -260,6 +261,7 @@ struct LAAMacShell: View {
                              initialCalendarID: workLinkRequest.calendarEvent?.calendarID)
                     .id(workLinkRequest.generation)
                     .laaMacClearBar()
+                    .laaInteractivePopEnabled()
             }
             .laaCompactColumn()
         case .brain:
@@ -273,10 +275,11 @@ struct LAAMacShell: View {
                     .background(LAAColor.background.ignoresSafeArea())
                     .navigationBarTitleDisplayMode(.inline)
                     .laaMacClearBar()
+                    .laaInteractivePopEnabled()
             }
             .laaCompactColumn()
         case .drive:
-            NavigationStack { LAAAssetsView(onRequestSettings: onRequestSettings).laaMacClearBar() }
+            NavigationStack { LAAAssetsView(onRequestSettings: onRequestSettings).laaMacClearBar().laaInteractivePopEnabled() }
                 .laaCompactColumn()
         case .usage:
             // Usage centres its own card grid; a readable width here would
