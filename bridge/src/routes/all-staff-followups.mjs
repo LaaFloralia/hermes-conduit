@@ -66,7 +66,15 @@ function parseStatusFilter(url) {
 }
 
 function sortItems(items) {
-  const rank = { ready: 0, waiting: 1, triggered: 2, completed: 3, cancelled: 4 };
+  const rank = {
+    completed_pending_owner: 0,
+    ready: 1,
+    in_progress: 2,
+    triggered: 3,
+    waiting: 4,
+    completed: 5,
+    cancelled: 6,
+  };
   return [...items].sort((a, b) => {
     const diff = (rank[a.status] ?? 9) - (rank[b.status] ?? 9);
     if (diff !== 0) return diff;
@@ -104,6 +112,9 @@ export function createAllStaffFollowupRoutes({
       active: all.filter((item) => ACTIVE_FOLLOWUP_STATUSES.includes(item.status)).length,
       waiting: all.filter((item) => item.status === 'waiting').length,
       ready: all.filter((item) => item.status === 'ready').length,
+      inProgress: all.filter((item) => item.status === 'in_progress' || item.status === 'triggered').length,
+      pendingOwner: all.filter((item) => item.status === 'completed_pending_owner').length,
+      completed: all.filter((item) => item.status === 'completed').length,
       history: all.filter((item) => HISTORY_FOLLOWUP_STATUSES.includes(item.status)).length,
     };
     let filtered = statuses
@@ -242,6 +253,59 @@ export function createAllStaffFollowupRoutes({
     };
   }
 
+  async function reportDone({ req, rawBody, params }) {
+    const { callerKind } = authorize(req, { scope: 'sessions:write' });
+    const id = params[0];
+    const body = parseObjectBody(rawBody);
+    const allowed = ['completionSummary', 'verifiedArtifacts', 'linkedSessionId'];
+    if (Object.keys(body).some((key) => !allowed.includes(key))) {
+      throw badRequest('payload_invalid', `expected fields: ${allowed.join(', ')}`);
+    }
+    const context = readContext();
+    const updated = followups.reportDone(id, {
+      completionSummary: body.completionSummary,
+      verifiedArtifacts: body.verifiedArtifacts,
+      linkedSessionId: body.linkedSessionId,
+      callerKind,
+    });
+    return { status: 200, data: { item: decorateFollowup(updated, context) } };
+  }
+
+  async function confirm({ req, rawBody, params }) {
+    const { callerKind, device } = authorize(req, { scope: 'sessions:write' });
+    const id = params[0];
+    if (rawBody && String(rawBody).trim()) parseObjectBody(rawBody);
+    const context = readContext();
+    const updated = followups.confirm(id, {
+      callerKind,
+      confirmedBy: device?.name ?? 'owner',
+    });
+    return { status: 200, data: { item: decorateFollowup(updated, context) } };
+  }
+
+  async function reopen({ req, rawBody, params }) {
+    const { callerKind } = authorize(req, { scope: 'sessions:write' });
+    const id = params[0];
+    const body = rawBody && String(rawBody).trim() ? parseObjectBody(rawBody) : {};
+    const allowed = ['note', 'status'];
+    if (Object.keys(body).some((key) => !allowed.includes(key))) {
+      throw badRequest('payload_invalid', `expected fields: ${allowed.join(', ')}`);
+    }
+    const context = readContext();
+    const result = followups.reopen(id, {
+      note: body.note ?? null,
+      status: body.status ?? 'in_progress',
+      callerKind,
+    });
+    return {
+      status: 200,
+      data: {
+        item: decorateFollowup(result.item, context),
+        handoffMessage: result.handoffMessage,
+      },
+    };
+  }
+
   return [
     { method: 'GET', path: '/v1/monet/all-staff/followups', auth: false, handler: list },
     { method: 'POST', path: '/v1/monet/all-staff/followups', auth: false, bodyLimit: 16_384, handler: create },
@@ -250,5 +314,8 @@ export function createAllStaffFollowupRoutes({
     { method: 'PATCH', pattern: /^\/v1\/monet\/all-staff\/followups\/(fup_[0-9a-f]{12})$/, auth: false, bodyLimit: 16_384, handler: update },
     { method: 'DELETE', pattern: /^\/v1\/monet\/all-staff\/followups\/(fup_[0-9a-f]{12})$/, auth: false, handler: remove },
     { method: 'POST', pattern: /^\/v1\/monet\/all-staff\/followups\/(fup_[0-9a-f]{12})\/trigger$/, auth: false, bodyLimit: 4096, handler: trigger },
+    { method: 'POST', pattern: /^\/v1\/monet\/all-staff\/followups\/(fup_[0-9a-f]{12})\/report-done$/, auth: false, bodyLimit: 8192, handler: reportDone },
+    { method: 'POST', pattern: /^\/v1\/monet\/all-staff\/followups\/(fup_[0-9a-f]{12})\/confirm$/, auth: false, bodyLimit: 4096, handler: confirm },
+    { method: 'POST', pattern: /^\/v1\/monet\/all-staff\/followups\/(fup_[0-9a-f]{12})\/reopen$/, auth: false, bodyLimit: 8192, handler: reopen },
   ];
 }

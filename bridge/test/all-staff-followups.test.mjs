@@ -433,9 +433,22 @@ test('CLI `laa-bridge followups` supports add, list, evaluate, lock protection, 
     assert.equal(trigOk.code, 0);
     assert.equal(trigOk.json.data.item.status, 'triggered');
 
-    const completed = await runCli(['complete', unlockedId, '--json']);
+    const completed = await runCli(['complete', unlockedId, '--summary', 'メール下書きを保存済み', '--artifact', 'mail-draft:123', '--json']);
     assert.equal(completed.code, 0);
-    assert.equal(completed.json.data.item.status, 'completed');
+    assert.equal(completed.json.data.item.status, 'completed_pending_owner');
+    assert.equal(completed.json.data.item.completionSummary, 'メール下書きを保存済み');
+    assert.deepEqual(completed.json.data.item.verifiedArtifacts, ['mail-draft:123']);
+
+    // Monet CLI cannot self-confirm final completion without --owner-confirmed
+    const monetConfirmDenied = await runCli(['confirm', unlockedId, '--json']);
+    assert.equal(monetConfirmDenied.code, 4);
+    assert.equal(monetConfirmDenied.json.error, 'owner_confirmation_required');
+
+    // Owner confirmation transitions completed_pending_owner -> completed
+    const confirmed = await runCli(['confirm', unlockedId, '--owner-confirmed', '--json']);
+    assert.equal(confirmed.code, 0);
+    assert.equal(confirmed.json.data.item.status, 'completed');
+    assert.ok(confirmed.json.data.item.ownerConfirmedAt);
 
     const listedActive = await runCli(['list', '--json']);
     assert.equal(listedActive.code, 0);
@@ -448,6 +461,93 @@ test('CLI `laa-bridge followups` supports add, list, evaluate, lock protection, 
     assert.equal(deleted.json.data.deleted, true);
   } finally {
     rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('HTTP owner-only final completion lifecycle: report-done -> confirm (owner only) -> reopen', async () => {
+  const monet = makeMonetToken();
+  const bridge = await startBridge({
+    now: () => Date.parse('2026-12-02T13:00:00Z'),
+    monet: { tokenHash: monet.hash },
+  });
+  try {
+    const ownerToken = await bridge.token(['sessions:read', 'sessions:write']);
+    const created = await bridge.request('/v1/monet/all-staff/followups', {
+      method: 'POST',
+      token: monet.token,
+      body: {
+        title: 'All Staff依頼一覧のUI改善',
+        summary: 'チャットに埋もれず完了確認できる一覧へ刷新',
+        instruction: 'All Staffで指示した内容を一覧化し、完了後に簡潔な完了内容を出して社長が最終完了する。',
+        status: 'in_progress',
+        linkedModel: 'gemini-4-neon',
+        linkedEffort: 'xhigh',
+      },
+    });
+    assert.equal(created.status, 201);
+    const id = created.body.data.item.id;
+    assert.equal(created.body.data.item.status, 'in_progress');
+    assert.equal(created.body.data.item.linkedModel, 'gemini-4-neon');
+
+    // Monet cannot set status=completed directly via PATCH
+    const patchDenied = await bridge.request(`/v1/monet/all-staff/followups/${id}`, {
+      method: 'PATCH',
+      token: monet.token,
+      body: { status: 'completed' },
+    });
+    assert.equal(patchDenied.status, 403);
+    assert.equal(patchDenied.body.error.code, 'owner_confirmation_required');
+
+    // Monet reports work done -> completed_pending_owner
+    const reported = await bridge.request(`/v1/monet/all-staff/followups/${id}/report-done`, {
+      method: 'POST',
+      token: monet.token,
+      body: {
+        completionSummary: 'Bridge API・Hortensia UI・テストを反映し3端末配信済みです。',
+        verifiedArtifacts: ['hermes-conduit@master', 'TestFlight'],
+      },
+    });
+    assert.equal(reported.status, 200);
+    assert.equal(reported.body.data.item.status, 'completed_pending_owner');
+    assert.equal(reported.body.data.item.completionSummary, 'Bridge API・Hortensia UI・テストを反映し3端末配信済みです。');
+    assert.deepEqual(reported.body.data.item.verifiedArtifacts, ['hermes-conduit@master', 'TestFlight']);
+
+    // Counts reflect pendingOwner = 1
+    const listed = await bridge.request('/v1/monet/all-staff/followups', { token: ownerToken });
+    assert.equal(listed.body.data.counts.pendingOwner, 1);
+    assert.equal(listed.body.data.counts.active, 1);
+
+    // Monet cannot call /confirm
+    const monetConfirm = await bridge.request(`/v1/monet/all-staff/followups/${id}/confirm`, {
+      method: 'POST',
+      token: monet.token,
+      body: {},
+    });
+    assert.equal(monetConfirm.status, 403);
+    assert.equal(monetConfirm.body.error.code, 'owner_confirmation_required');
+
+    // Owner confirms final completion -> completed
+    const ownerConfirm = await bridge.request(`/v1/monet/all-staff/followups/${id}/confirm`, {
+      method: 'POST',
+      token: ownerToken,
+      body: {},
+    });
+    assert.equal(ownerConfirm.status, 200);
+    assert.equal(ownerConfirm.body.data.item.status, 'completed');
+    assert.ok(ownerConfirm.body.data.item.ownerConfirmedAt);
+
+    // Owner can reopen with follow-up note
+    const reopened = await bridge.request(`/v1/monet/all-staff/followups/${id}/reopen`, {
+      method: 'POST',
+      token: ownerToken,
+      body: { note: 'ボタンの余白だけもう少し詰めて' },
+    });
+    assert.equal(reopened.status, 200);
+    assert.equal(reopened.body.data.item.status, 'in_progress');
+    assert.equal(reopened.body.data.item.reopenNote, 'ボタンの余白だけもう少し詰めて');
+    assert.match(reopened.body.data.handoffMessage, /ボタンの余白だけもう少し詰めて/);
+  } finally {
+    await bridge.close();
   }
 });
 

@@ -113,8 +113,13 @@ struct LAAEmployeeConversationHeader: View {
     /// A Retry starts the clock over.
     private var connectingScope: String { "\(profile)|\(appState.activeSessionId ?? "")|\(retries)" }
 
+    private var activeGroupSpeaker: String? {
+        guard appState.laaActiveGroup != nil, appState.isConnected else { return nil }
+        return groups.liveSpeaker(forSessionIDs: appState.laaActiveSessionIDs)
+    }
+
     private var effectiveBusy: Bool {
-        appState.isBusy || (appState.laaActiveGroup != nil && groups.liveSpeaker != nil)
+        appState.isBusy || activeGroupSpeaker != nil
     }
 
     private var motionState: LAAStaffMotionState {
@@ -132,7 +137,7 @@ struct LAAEmployeeConversationHeader: View {
         if let group = appState.laaActiveGroup {
             LAAGroupHeader(group: group, avatarURL: appState.profileAvatarURL(for: group.main),
                            status: status, activity: effectiveBusy ? .lively : .resting,
-                           motionState: motionState, activeSpeaker: groups.liveSpeaker,
+                           motionState: motionState, activeSpeaker: activeGroupSpeaker,
                            isObscured: calls.isShowingCall, compact: dynamicTypeSize.isAccessibilitySize,
                            information: menu)
                 .laaPhotoGlassScope()

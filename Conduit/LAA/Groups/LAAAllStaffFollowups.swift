@@ -56,11 +56,13 @@ enum LAAAllStaffFollowupTriggerType: String, CaseIterable, Codable, Hashable, Id
     }
 }
 
-/// Lifecycle state of an All Staff deferred follow-up item.
+/// Lifecycle state of an All Staff owner request / deferred follow-up item.
 enum LAAAllStaffFollowupStatus: String, CaseIterable, Codable, Hashable {
     case waiting
     case ready
+    case inProgress = "in_progress"
     case triggered
+    case completedPendingOwner = "completed_pending_owner"
     case completed
     case cancelled
     case unknown
@@ -70,14 +72,24 @@ enum LAAAllStaffFollowupStatus: String, CaseIterable, Codable, Hashable {
         self = Self(rawValue: raw) ?? .unknown
     }
 
-    var isActive: Bool { self == .waiting || self == .ready }
-    var isHistory: Bool { self == .triggered || self == .completed || self == .cancelled }
+    var isActive: Bool {
+        switch self {
+        case .waiting, .ready, .inProgress, .triggered, .completedPendingOwner:
+            return true
+        case .completed, .cancelled, .unknown:
+            return false
+        }
+    }
+
+    var isHistory: Bool { self == .completed || self == .cancelled }
 
     var japaneseLabel: String {
         switch self {
+        case .completedPendingOwner: return "確認待ち"
+        case .inProgress: return "対応中"
+        case .triggered: return "対応中"
+        case .ready: return "着手待ち"
         case .waiting: return "待機中"
-        case .ready: return "準備完了"
-        case .triggered: return "引渡し済"
         case .completed: return "完了"
         case .cancelled: return "取消"
         case .unknown: return "確認中"
@@ -86,10 +98,12 @@ enum LAAAllStaffFollowupStatus: String, CaseIterable, Codable, Hashable {
 
     var symbolName: String {
         switch self {
-        case .waiting: return "clock"
-        case .ready: return "checkmark.circle.fill"
+        case .completedPendingOwner: return "checkmark.seal.fill"
+        case .inProgress: return "bolt.circle.fill"
         case .triggered: return "paperplane.fill"
-        case .completed: return "checkmark.circle"
+        case .ready: return "sparkles"
+        case .waiting: return "clock"
+        case .completed: return "checkmark.circle.fill"
         case .cancelled: return "xmark.circle"
         case .unknown: return "questionmark.circle"
         }
@@ -161,6 +175,7 @@ struct LAAAllStaffFollowupTarget: Codable, Equatable, Hashable {
 struct LAAAllStaffFollowup: Identifiable, Codable, Equatable, Hashable {
     let id: String
     var title: String
+    var summary: String?
     var instruction: String
     var source: String
     var createdAt: String
@@ -176,6 +191,18 @@ struct LAAAllStaffFollowup: Identifiable, Codable, Equatable, Hashable {
     var linkedRequirementTitle: String?
     var linkedRequirementTitles: [String]
     var linkedSessionNames: [String]
+    var linkedSessionId: String?
+    var linkedSessionName: String?
+    var linkedModel: String?
+    var linkedEffort: String?
+    var completionSummary: String?
+    var verifiedArtifacts: [String]
+    var reportedDoneAt: String?
+    var reportedDoneBy: String?
+    var ownerConfirmedAt: String?
+    var ownerConfirmedBy: String?
+    var reopenNote: String?
+    var reopenedAt: String?
     var readyAt: String?
     var triggeredAt: String?
     var triggeredBy: String?
@@ -184,15 +211,19 @@ struct LAAAllStaffFollowup: Identifiable, Codable, Equatable, Hashable {
     var triggerReason: String?
 
     enum CodingKeys: String, CodingKey {
-        case id, title, instruction, source, createdAt, updatedAt, trigger, target, status
+        case id, title, summary, instruction, source, createdAt, updatedAt, trigger, target, status
         case requiresOwnerApproval, ownerApprovalBlocked, ownerApprovalLockSource, ownerApprovalReason
         case linkedProjectName, linkedRequirementTitle, linkedRequirementTitles, linkedSessionNames
+        case linkedSessionId, linkedSessionName, linkedModel, linkedEffort
+        case completionSummary, verifiedArtifacts, reportedDoneAt, reportedDoneBy
+        case ownerConfirmedAt, ownerConfirmedBy, reopenNote, reopenedAt
         case readyAt, triggeredAt, triggeredBy, completedAt, cancelledAt, triggerReason
     }
 
     init(
         id: String,
         title: String,
+        summary: String? = nil,
         instruction: String,
         source: String = "owner",
         createdAt: String = "",
@@ -208,6 +239,18 @@ struct LAAAllStaffFollowup: Identifiable, Codable, Equatable, Hashable {
         linkedRequirementTitle: String? = nil,
         linkedRequirementTitles: [String] = [],
         linkedSessionNames: [String] = [],
+        linkedSessionId: String? = nil,
+        linkedSessionName: String? = nil,
+        linkedModel: String? = nil,
+        linkedEffort: String? = nil,
+        completionSummary: String? = nil,
+        verifiedArtifacts: [String] = [],
+        reportedDoneAt: String? = nil,
+        reportedDoneBy: String? = nil,
+        ownerConfirmedAt: String? = nil,
+        ownerConfirmedBy: String? = nil,
+        reopenNote: String? = nil,
+        reopenedAt: String? = nil,
         readyAt: String? = nil,
         triggeredAt: String? = nil,
         triggeredBy: String? = nil,
@@ -217,6 +260,7 @@ struct LAAAllStaffFollowup: Identifiable, Codable, Equatable, Hashable {
     ) {
         self.id = id
         self.title = title
+        self.summary = summary
         self.instruction = instruction
         self.source = source
         self.createdAt = createdAt
@@ -232,6 +276,18 @@ struct LAAAllStaffFollowup: Identifiable, Codable, Equatable, Hashable {
         self.linkedRequirementTitle = linkedRequirementTitle
         self.linkedRequirementTitles = linkedRequirementTitles
         self.linkedSessionNames = linkedSessionNames
+        self.linkedSessionId = linkedSessionId
+        self.linkedSessionName = linkedSessionName
+        self.linkedModel = linkedModel
+        self.linkedEffort = linkedEffort
+        self.completionSummary = completionSummary
+        self.verifiedArtifacts = verifiedArtifacts
+        self.reportedDoneAt = reportedDoneAt
+        self.reportedDoneBy = reportedDoneBy
+        self.ownerConfirmedAt = ownerConfirmedAt
+        self.ownerConfirmedBy = ownerConfirmedBy
+        self.reopenNote = reopenNote
+        self.reopenedAt = reopenedAt
         self.readyAt = readyAt
         self.triggeredAt = triggeredAt
         self.triggeredBy = triggeredBy
@@ -244,6 +300,7 @@ struct LAAAllStaffFollowup: Identifiable, Codable, Equatable, Hashable {
         let box = try decoder.container(keyedBy: CodingKeys.self)
         id = try box.decode(String.self, forKey: .id)
         title = try box.decode(String.self, forKey: .title)
+        summary = try? box.decodeIfPresent(String.self, forKey: .summary)
         instruction = (try? box.decodeIfPresent(String.self, forKey: .instruction)) ?? ""
         source = (try? box.decodeIfPresent(String.self, forKey: .source)) ?? "owner"
         createdAt = (try? box.decodeIfPresent(String.self, forKey: .createdAt)) ?? ""
@@ -259,6 +316,18 @@ struct LAAAllStaffFollowup: Identifiable, Codable, Equatable, Hashable {
         linkedRequirementTitle = try? box.decodeIfPresent(String.self, forKey: .linkedRequirementTitle)
         linkedRequirementTitles = (try? box.decodeIfPresent([String].self, forKey: .linkedRequirementTitles)) ?? []
         linkedSessionNames = (try? box.decodeIfPresent([String].self, forKey: .linkedSessionNames)) ?? []
+        linkedSessionId = try? box.decodeIfPresent(String.self, forKey: .linkedSessionId)
+        linkedSessionName = try? box.decodeIfPresent(String.self, forKey: .linkedSessionName)
+        linkedModel = try? box.decodeIfPresent(String.self, forKey: .linkedModel)
+        linkedEffort = try? box.decodeIfPresent(String.self, forKey: .linkedEffort)
+        completionSummary = try? box.decodeIfPresent(String.self, forKey: .completionSummary)
+        verifiedArtifacts = (try? box.decodeIfPresent([String].self, forKey: .verifiedArtifacts)) ?? []
+        reportedDoneAt = try? box.decodeIfPresent(String.self, forKey: .reportedDoneAt)
+        reportedDoneBy = try? box.decodeIfPresent(String.self, forKey: .reportedDoneBy)
+        ownerConfirmedAt = try? box.decodeIfPresent(String.self, forKey: .ownerConfirmedAt)
+        ownerConfirmedBy = try? box.decodeIfPresent(String.self, forKey: .ownerConfirmedBy)
+        reopenNote = try? box.decodeIfPresent(String.self, forKey: .reopenNote)
+        reopenedAt = try? box.decodeIfPresent(String.self, forKey: .reopenedAt)
         readyAt = try? box.decodeIfPresent(String.self, forKey: .readyAt)
         triggeredAt = try? box.decodeIfPresent(String.self, forKey: .triggeredAt)
         triggeredBy = try? box.decodeIfPresent(String.self, forKey: .triggeredBy)
@@ -269,11 +338,35 @@ struct LAAAllStaffFollowup: Identifiable, Codable, Equatable, Hashable {
 
     var isApprovalLocked: Bool { ownerApprovalBlocked || requiresOwnerApproval }
 
+    /// Primary concise preview line shown on the request list row.
+    var concisePreview: String {
+        if (status == .completedPendingOwner || status == .completed),
+           let done = completionSummary?.trimmingCharacters(in: .whitespacesAndNewlines),
+           !done.isEmpty {
+            return done
+        }
+        if let brief = summary?.trimmingCharacters(in: .whitespacesAndNewlines), !brief.isEmpty {
+            return brief
+        }
+        return instruction
+    }
+
+    /// Concise execution model + effort label when recorded.
+    var modelEffortLabel: String? {
+        guard let model = linkedModel?.trimmingCharacters(in: .whitespacesAndNewlines), !model.isEmpty else { return nil }
+        let readable = LAAModelCapsule.readableName(model)
+        if let effort = linkedEffort?.trimmingCharacters(in: .whitespacesAndNewlines), !effort.isEmpty {
+            return "\(readable) · \(effort)"
+        }
+        return readable
+    }
+
     /// Concise linked context label (project / requirement / session) if present.
     var linkedContextSummary: String? {
         var parts: [String] = []
         if let project = linkedProjectName, !project.isEmpty { parts.append(project) }
         if let req = linkedRequirementTitle, !req.isEmpty { parts.append(req) }
+        else if let sessionName = linkedSessionName, !sessionName.isEmpty { parts.append(sessionName) }
         else if !linkedSessionNames.isEmpty {
             parts.append(linkedSessionNames.prefix(2).joined(separator: "・"))
         }
@@ -282,9 +375,10 @@ struct LAAAllStaffFollowup: Identifiable, Codable, Equatable, Hashable {
 
     var historyTimestamp: String? {
         switch status {
-        case .completed: return completedAt ?? updatedAt
+        case .completed: return ownerConfirmedAt ?? completedAt ?? updatedAt
+        case .completedPendingOwner: return reportedDoneAt ?? updatedAt
         case .cancelled: return cancelledAt ?? updatedAt
-        case .triggered: return triggeredAt ?? updatedAt
+        case .inProgress, .triggered: return triggeredAt ?? updatedAt
         default: return updatedAt
         }
     }
@@ -295,15 +389,52 @@ struct LAAAllStaffFollowupCounts: Codable, Equatable {
     var active: Int
     var waiting: Int
     var ready: Int
+    var inProgress: Int
+    var pendingOwner: Int
+    var completed: Int
     var history: Int
 
-    static let empty = Self(total: 0, active: 0, waiting: 0, ready: 0, history: 0)
+    init(
+        total: Int = 0,
+        active: Int = 0,
+        waiting: Int = 0,
+        ready: Int = 0,
+        inProgress: Int = 0,
+        pendingOwner: Int = 0,
+        completed: Int = 0,
+        history: Int = 0
+    ) {
+        self.total = total
+        self.active = active
+        self.waiting = waiting
+        self.ready = ready
+        self.inProgress = inProgress
+        self.pendingOwner = pendingOwner
+        self.completed = completed
+        self.history = history
+    }
+
+    init(from decoder: Decoder) throws {
+        let box = try decoder.container(keyedBy: CodingKeys.self)
+        total = (try? box.decodeIfPresent(Int.self, forKey: .total)) ?? 0
+        active = (try? box.decodeIfPresent(Int.self, forKey: .active)) ?? 0
+        waiting = (try? box.decodeIfPresent(Int.self, forKey: .waiting)) ?? 0
+        ready = (try? box.decodeIfPresent(Int.self, forKey: .ready)) ?? 0
+        inProgress = (try? box.decodeIfPresent(Int.self, forKey: .inProgress)) ?? 0
+        pendingOwner = (try? box.decodeIfPresent(Int.self, forKey: .pendingOwner)) ?? 0
+        completed = (try? box.decodeIfPresent(Int.self, forKey: .completed)) ?? 0
+        history = (try? box.decodeIfPresent(Int.self, forKey: .history)) ?? 0
+    }
+
+    static let empty = Self()
 }
 
 enum LAAAllStaffFollowupAPI {
     static let basePath = "/v1/monet/all-staff/followups"
     static func itemPath(_ id: String) -> String { "\(basePath)/\(id)" }
     static func triggerPath(_ id: String) -> String { "\(basePath)/\(id)/trigger" }
+    static func confirmPath(_ id: String) -> String { "\(basePath)/\(id)/confirm" }
+    static func reopenPath(_ id: String) -> String { "\(basePath)/\(id)/reopen" }
 
     struct ListResponse: Decodable {
         let items: [LAAAllStaffFollowup]
@@ -329,8 +460,19 @@ enum LAAAllStaffFollowupAPI {
         let handoffMessage: String
     }
 
+    struct ReopenRequest: Encodable {
+        let note: String?
+        let status: String
+    }
+
+    struct ReopenResponse: Decodable {
+        let item: LAAAllStaffFollowup
+        let handoffMessage: String
+    }
+
     struct WritePayload: Encodable {
         let title: String
+        let summary: String?
         let instruction: String
         let source: String?
         let trigger: LAAAllStaffFollowupTrigger
@@ -344,7 +486,7 @@ enum LAAAllStaffFollowupAPI {
 
     static func fallbackHandoffMessage(for item: LAAAllStaffFollowup) -> String {
         var lines = [
-            "【待機キューからの実行指示】\(item.title)",
+            "【依頼一覧からの実行指示】\(item.title)",
             "内容: \(item.instruction)",
         ]
         if !item.trigger.conditionText.isEmpty {
@@ -355,6 +497,10 @@ enum LAAAllStaffFollowupAPI {
 
     static func activeCount(in items: [LAAAllStaffFollowup]) -> Int {
         items.filter(\.status.isActive).count
+    }
+
+    static func pendingOwnerCount(in items: [LAAAllStaffFollowup]) -> Int {
+        items.filter { $0.status == .completedPendingOwner }.count
     }
 
     static func formattedTimestamp(_ iso: String?) -> String? {
@@ -410,6 +556,14 @@ final class LAAAllStaffFollowupsStore: ObservableObject {
         items.filter(\.status.isActive)
     }
 
+    var pendingOwnerItems: [LAAAllStaffFollowup] {
+        items.filter { $0.status == .completedPendingOwner }
+    }
+
+    var inProgressItems: [LAAAllStaffFollowup] {
+        items.filter { $0.status == .inProgress || $0.status == .triggered }
+    }
+
     var readyItems: [LAAAllStaffFollowup] {
         items.filter { $0.status == .ready }
     }
@@ -424,6 +578,14 @@ final class LAAAllStaffFollowupsStore: ObservableObject {
 
     var activeCount: Int {
         LAAAllStaffFollowupAPI.activeCount(in: items)
+    }
+
+    var pendingOwnerCount: Int {
+        LAAAllStaffFollowupAPI.pendingOwnerCount(in: items)
+    }
+
+    func item(id: String) -> LAAAllStaffFollowup? {
+        items.first { $0.id == id }
     }
 
     func refreshIfStale(_ bridge: LAABridgeSession, maxAge: TimeInterval = 20) async {
@@ -490,6 +652,46 @@ final class LAAAllStaffFollowupsStore: ObservableObject {
         let response: LAABridgeResponse<LAAAllStaffFollowupAPI.TriggerResponse> = try await bridge.request(
             method: "POST",
             path: LAAAllStaffFollowupAPI.triggerPath(id),
+            jsonBody: body,
+            timeout: 20
+        )
+        upsert(response.data.item)
+        errorMessage = nil
+        return response.data
+    }
+
+    @discardableResult
+    func confirm(_ bridge: LAABridgeSession, id: String) async throws -> LAAAllStaffFollowup {
+        saving = true
+        defer { saving = false }
+        let response: LAABridgeResponse<LAAAllStaffFollowupAPI.ItemResponse> = try await bridge.request(
+            method: "POST",
+            path: LAAAllStaffFollowupAPI.confirmPath(id),
+            jsonBody: Data("{}".utf8),
+            timeout: 20
+        )
+        upsert(response.data.item)
+        errorMessage = nil
+        return response.data.item
+    }
+
+    func reopen(
+        _ bridge: LAABridgeSession,
+        id: String,
+        note: String?
+    ) async throws -> LAAAllStaffFollowupAPI.ReopenResponse {
+        saving = true
+        defer { saving = false }
+        let cleanNote = note?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let body = try JSONEncoder().encode(
+            LAAAllStaffFollowupAPI.ReopenRequest(
+                note: (cleanNote?.isEmpty == false) ? cleanNote : nil,
+                status: "in_progress"
+            )
+        )
+        let response: LAABridgeResponse<LAAAllStaffFollowupAPI.ReopenResponse> = try await bridge.request(
+            method: "POST",
+            path: LAAAllStaffFollowupAPI.reopenPath(id),
             jsonBody: body,
             timeout: 20
         )

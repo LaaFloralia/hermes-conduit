@@ -215,7 +215,15 @@ struct ChatView: View {
     }
 
     static func turnStart(in messages: [ChatMessage]) -> Date? {
-        guard let message = messages.last(where: { $0.role == .user && !$0.isSteer }) else { return nil }
+        guard let message = messages.last(where: {
+            guard $0.role == .user, !$0.isSteer else { return false }
+            #if LAA_BUILD
+            if LAAChatVisibility.isInternalText($0.rawContent ?? $0.content, displayKind: $0.displayKind, audience: $0.audience) {
+                return false
+            }
+            #endif
+            return true
+        }) else { return nil }
         return MessageTimestampFormatter.date(from: message.timestamp)
     }
 
@@ -307,8 +315,8 @@ struct ChatView: View {
 
 #if LAA_BUILD
     private var laaEffectiveGroupSpeaker: String? {
-        guard appState.laaActiveGroup != nil else { return nil }
-        return laaGroups.liveSpeaker
+        guard appState.laaActiveGroup != nil, appState.isConnected else { return nil }
+        return laaGroups.liveSpeaker(forSessionIDs: appState.laaActiveSessionIDs)
     }
 
     private var laaEffectiveIsBusy: Bool {
