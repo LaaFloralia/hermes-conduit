@@ -1,4 +1,5 @@
 #if LAA_BUILD
+import LAAKit
 import SwiftUI
 
 /// Liquid Glass for LAA's own controls: search fields, filter chips and
@@ -20,59 +21,15 @@ private struct LAAGlassControl<S: Shape>: ViewModifier {
     }
 }
 
-private struct LAAGlassButton: ViewModifier {
-    let prominent: Bool
-
-    // A prominent button sets its own label colour: a screen's text colour
-    // would otherwise reach the label and sit dark on the fill.
-    @ViewBuilder func body(content: Content) -> some View {
-        if #available(iOS 26.0, *) {
-            if prominent {
-                content.buttonStyle(.glassProminent).tint(LAAColor.filledButton)
-                    .modifier(LAAProminentLabel())
-            } else {
-                content.buttonStyle(.glass)
-            }
-        } else if prominent {
-            content.buttonStyle(.borderedProminent).tint(LAAColor.filledButton)
-                .modifier(LAAProminentLabel())
-        } else {
-            content.buttonStyle(.bordered)
-        }
-    }
-}
-
-/// A prominent button's label. A Mac window that isn't frontmost greys the
-/// fill, and the white label would vanish on it, so it falls back to the
-/// system's secondary text there.
-private struct LAAProminentLabel: ViewModifier {
-    @ViewBuilder func body(content: Content) -> some View {
-        if #available(iOS 18.0, *) {
-            content.modifier(LAAProminentActiveLabel())
-        } else {
-            content.foregroundStyle(LAAColor.filledButtonText)
-        }
-    }
-}
-
-@available(iOS 18.0, *)
-private struct LAAProminentActiveLabel: ViewModifier {
-    @Environment(\.appearsActive) private var appearsActive
-
-    func body(content: Content) -> some View {
-        content.foregroundStyle(appearsActive ? AnyShapeStyle(LAAColor.filledButtonText) : AnyShapeStyle(.secondary))
-    }
-}
-
 extension View {
     func laaGlass<S: Shape>(in shape: S, selected: Bool = false) -> some View {
         modifier(LAAGlassControl(shape: shape, selected: selected))
     }
 
-    /// The system's glass button style; `prominent` is the one primary
-    /// action on a screen. Large, so the capsule keeps the 44pt target.
+    /// Standard control sizing via `LAAButtonStyle` (`primary` or `secondary`),
+    /// separating visual height (44/36 pt iPhone, 32/28 pt Mac) from hit target (44/28 pt).
     func laaGlassButton(prominent: Bool = false) -> some View {
-        modifier(LAAGlassButton(prominent: prominent)).controlSize(.large)
+        buttonStyle(LAAButtonStyle(prominent ? .primary : .secondary))
     }
 }
 

@@ -1,4 +1,5 @@
 #if LAA_BUILD
+import LAAKit
 import SwiftUI
 
 struct LAAHabitsView: View {
@@ -30,13 +31,22 @@ struct LAAHabitsView: View {
     private var list: some View {
         VStack(alignment: .leading, spacing: LAASpacing.section) {
             HStack(spacing: LAASpacing.x1) {
-                Button { model.selectedWeek = LAAHabitDates.move(model.selectedWeek, by: -1) } label: { Image(systemName: "chevron.left").frame(width: 44, height: 44).contentShape(Rectangle()) }
+                Button { model.selectedWeek = LAAHabitDates.move(model.selectedWeek, by: -1) } label: {
+                    LAAIconImage(.back, size: LAAType.iconButton.icon * LAAType.platformScale)
+                        .frame(width: LAASpacing.minimumTouchTarget, height: LAASpacing.minimumTouchTarget)
+                        .contentShape(Rectangle())
+                }
                     .accessibilityLabel(Text(verbatim: "Previous Week")).accessibilityIdentifier("laa.habits.previous")
                 Spacer(minLength: 0)
                 let end = LAAHabitDates.day(LAAHabitDates.calendar.date(byAdding: .day, value: 6, to: LAAHabitDates.date(model.selectedWeek))!)
                 Text(verbatim: LAAHabitDates.range(model.selectedWeek, end)).laaTextStyle(.secondary)
                 Spacer(minLength: 0)
-                Button { model.selectedWeek = LAAHabitDates.move(model.selectedWeek, by: 1) } label: { Image(systemName: "chevron.right").frame(width: 44, height: 44).contentShape(Rectangle()) }
+                Button { model.selectedWeek = LAAHabitDates.move(model.selectedWeek, by: 1) } label: {
+                    LAAIconImage(.back, size: LAAType.iconButton.icon * LAAType.platformScale)
+                        .scaleEffect(x: -1, y: 1)
+                        .frame(width: LAASpacing.minimumTouchTarget, height: LAASpacing.minimumTouchTarget)
+                        .contentShape(Rectangle())
+                }
                     .accessibilityLabel(Text(verbatim: "Next Week")).accessibilityIdentifier("laa.habits.next")
             }.buttonStyle(.plain)
             if model.selectedWeek != LAAHabitDates.monday(Date()) {

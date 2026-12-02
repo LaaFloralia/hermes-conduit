@@ -93,7 +93,9 @@ struct LAASegmentedControl<Value: Hashable>: View {
                         .fixedSize(horizontal: compact, vertical: false)
                         .background {
                             if selected {
+                                // laa-design:allow pill Selection inside the glass segmented bar follows the OS shape.
                                 Capsule().fill(LAAColor.selectionFill)
+                                    // laa-design:allow pill
                                     .overlay(Capsule().strokeBorder(LAAColor.link.opacity(0.18), lineWidth: 0.5))
                                     .matchedGeometryEffect(id: "selection", in: pill)
                             }
@@ -109,7 +111,7 @@ struct LAASegmentedControl<Value: Hashable>: View {
         }
         .padding(.horizontal, 3)
         .background {
-            Capsule().fill(.clear).frame(height: trackHeight).laaGlass(in: Capsule())
+            Color.clear.frame(height: trackHeight).laaGlass(in: Capsule())
         }
         // The track is one line: past this size the names no longer fit and
         // each one shrank on its own. Touch and hold shows a name large.
@@ -353,26 +355,40 @@ struct LAAScreenToolbar: ToolbarContent {
 enum LAAButtonKind { case primary, secondary, text, destructive }
 struct LAAActionButtonStyle: ButtonStyle {
     let kind: LAAButtonKind
-    func makeBody(configuration: Configuration) -> some View {
-        LAAActionButtonLabel(kind: kind, isPressed: configuration.isPressed, label: configuration.label)
+    @ViewBuilder func makeBody(configuration: Configuration) -> some View {
+        switch kind {
+        case .primary:
+            LAAButtonStyle(.primary).makeBody(configuration: configuration)
+        case .secondary:
+            LAAButtonStyle(.secondary).makeBody(configuration: configuration)
+        case .text:
+            LAAButtonStyle(.text).makeBody(configuration: configuration)
+        case .destructive:
+            LAADestructiveButtonLabel(isPressed: configuration.isPressed, label: configuration.label)
+        }
     }
 }
-private struct LAAActionButtonLabel<Label: View>: View {
-    let kind: LAAButtonKind
+private struct LAADestructiveButtonLabel<Label: View>: View {
     let isPressed: Bool
     let label: Label
     @Environment(\.isEnabled) private var enabled
     var body: some View {
-        Group {
-            if kind == .secondary || kind == .destructive { styledLabel.laaGlass(in: Capsule()) }
-            else { styledLabel.background(kind == .primary ? LAAColor.filledButton : .clear, in: Capsule()) }
-        }.opacity(!enabled ? 0.45 : isPressed ? 0.7 : 1)
-    }
-    private var styledLabel: some View {
-        label.font(kind == .primary ? .body.weight(.semibold) : .callout.weight(.semibold))
-            .foregroundStyle(kind == .primary ? LAAColor.filledButtonText : kind == .destructive ? LAAColor.end : kind == .secondary ? LAAColor.text : LAAColor.link)
-            .padding(.horizontal, 20).frame(minHeight: kind == .primary ? 50 : 44)
-            .contentShape(Capsule())
+        let size = LAAPlatform.current == .mac ? LAAControl.Mac.secondary : LAAControl.IPhone.secondary
+        let hit = LAAPlatform.current == .mac ? LAAControl.Mac.hitArea : LAAControl.IPhone.hitArea
+        let shape = RoundedRectangle(cornerRadius: size.radius, style: .continuous)
+        label
+            .laaFont(size.label, weight: .medium)
+            .lineLimit(1)
+            .padding(.horizontal, size.paddingH)
+            .frame(minHeight: size.height)
+            .foregroundStyle(LAAColor.end)
+            .background { shape.fill(isPressed ? LAAColor.selectionFill : LAAColor.surface) }
+            .overlay { shape.strokeBorder(LAAColor.separator, lineWidth: LAAStroke.rule) }
+            .frame(minWidth: hit, minHeight: hit)
+            .contentShape(Rectangle())
+            .opacity(enabled ? 1 : 0.45)
+            .animation(.spring(response: LAAMotionToken.snappy.response, dampingFraction: LAAMotionToken.snappy.damping),
+                       value: isPressed)
     }
 }
 

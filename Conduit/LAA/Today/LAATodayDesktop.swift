@@ -1,4 +1,5 @@
 #if LAA_BUILD
+import LAAKit
 import SwiftUI
 
 /// Today on the Mac: a persistent agenda column on the left, the selected
@@ -82,8 +83,12 @@ struct LAATodayDesktopView: View {
 
             if calendar.mode != .list {
             HStack(spacing: LAASpacing.x2) {
-                Button { moveDate(-1) } label: { Image(systemName: "chevron.left") }
-                    .frame(width: 44, height: 44)
+                Button { moveDate(-1) } label: {
+                    LAAIconImage(.back, size: LAAType.iconButton.icon * LAAType.platformScale)
+                        .frame(width: LAASpacing.minimumTouchTarget, height: LAASpacing.minimumTouchTarget)
+                        .contentShape(Rectangle())
+                }
+                    .buttonStyle(.plain)
                     .accessibilityLabel(Text(verbatim: "Back"))
                     .macTooltip("Back")
                 DatePicker(selection: $calendar.selectedDate, displayedComponents: .date) {
@@ -92,8 +97,14 @@ struct LAATodayDesktopView: View {
                 .labelsHidden()
                 .frame(maxWidth: 190)
                 Button { calendar.selectedDate = Date(); selectedEventID = nil } label: { Text(verbatim: "Today") }
-                Button { moveDate(1) } label: { Image(systemName: "chevron.right") }
-                    .frame(width: 44, height: 44)
+                    .buttonStyle(.laaSecondary)
+                Button { moveDate(1) } label: {
+                    LAAIconImage(.back, size: LAAType.iconButton.icon * LAAType.platformScale)
+                        .scaleEffect(x: -1, y: 1)
+                        .frame(width: LAASpacing.minimumTouchTarget, height: LAASpacing.minimumTouchTarget)
+                        .contentShape(Rectangle())
+                }
+                    .buttonStyle(.plain)
                     .accessibilityLabel(Text(verbatim: "Next"))
                     .macTooltip("Next")
                 Spacer(minLength: 0)

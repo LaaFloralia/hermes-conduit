@@ -1,4 +1,5 @@
 #if LAA_BUILD
+import LAAKit
 import SwiftUI
 
 struct LAAWorkTaskDetailResponse: Decodable {
@@ -34,7 +35,7 @@ struct LAAWorkTaskDetailView: View {
                             MarkdownText(source: description, foregroundStyle: LAAColor.text).workCard()
                         }
                         if let raw = task.url, let url = URL(string: raw), url.scheme?.lowercased() == "https" {
-                            Link(LAACopy.WorkTab.openTask, destination: url).buttonStyle(.bordered)
+                            Link(LAACopy.WorkTab.openTask, destination: url).buttonStyle(.laaSecondary)
                         }
                     } else {
                         LAALoadingDots()

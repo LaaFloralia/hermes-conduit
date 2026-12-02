@@ -1,4 +1,5 @@
 #if LAA_BUILD && targetEnvironment(macCatalyst)
+import LAAKit
 import SwiftUI
 import UniformTypeIdentifiers
 
@@ -447,9 +448,9 @@ private struct LAAWorkPaneHeader: View {
                          action: @escaping () -> Void) -> some View {
         Button(action: action) {
             Image(systemName: symbol)
-                .laaTextStyle(.body)
+                .font(.system(size: LAAType.iconButton.icon * LAAType.platformScale))
                 .foregroundStyle(LAAColor.text)
-                .frame(width: 36, height: 36)
+                .frame(width: LAASpacing.minimumTouchTarget, height: LAASpacing.minimumTouchTarget)
                 .contentShape(Rectangle())
         }
         .buttonStyle(.plain)

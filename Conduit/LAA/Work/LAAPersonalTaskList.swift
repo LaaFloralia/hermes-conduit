@@ -1,4 +1,5 @@
 #if LAA_BUILD
+import LAAKit
 import SwiftUI
 
 extension LAACopy.WorkTab {
@@ -287,7 +288,7 @@ private struct LAAPersonalTaskRow<Destination: View>: View {
                         .laaTextStyle(.secondary).foregroundStyle(LAAColor.secondaryText)
                 }.workListRow()
             }.buttonStyle(.plain)
-            if showActions { Button(LAACopy.WorkTab.edit, action: edit).buttonStyle(.bordered) }
+            if showActions { Button(LAACopy.WorkTab.edit, action: edit).buttonStyle(.laaCompact) }
         }
         .contentShape(Rectangle())
         .laaSwipeNavigationExcluded()

@@ -1,4 +1,5 @@
 #if LAA_BUILD
+import LAAKit
 import SwiftUI
 
 struct LAANotificationPairAllView: View {
@@ -39,13 +40,10 @@ struct LAANotificationPairAllControls: View {
             Label {
                 Text(verbatim: model.isRunning ? "設定中…" : "全社員の通知を\(LAADeviceCopy.thisDevice)へ")
             } icon: { Image(systemName: "person.2.badge.key") }
-                .foregroundStyle(LAAColors.paper)
                 .frame(maxWidth: .infinity)
-                .padding(.vertical, 6).frame(minHeight: 46)
         }
+        .buttonStyle(.laaPrimary)
         .disabled(!canStart || model.isRunning)
-        .buttonStyle(.borderedProminent)
-        .tint(LAAColors.teal)
         .accessibilityIdentifier("notifications.pair-all")
 
         Text(verbatim: "元に戻すには、以前に通知を受け取っていたアプリの「設定」>「通知」で対象のAI社員を選び直します。")
@@ -75,10 +73,13 @@ struct LAANotificationPairAllControls: View {
                 guard let source = source() else { return }
                 Task { await model.run(source: source, retryFailures: true) }
             } label: {
-                Label { Text(verbatim: "失敗した社員を再試行") } icon: { Image(systemName: "arrow.clockwise") }
+                HStack(spacing: LAASpacing.x2) {
+                    LAAIconImage(.refresh, size: LAAIconSize.inline)
+                    Text(verbatim: "失敗した社員を再試行")
+                }
             }
+            .buttonStyle(.laaSecondary)
             .disabled(!canStart || model.isRunning || !model.canRetry(dashboardID: dashboardID, installationID: installationID))
-            .tint(LAAColors.teal)
             .accessibilityIdentifier("notifications.pair-all.retry")
         }
     }

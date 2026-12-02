@@ -167,7 +167,9 @@ struct LAATodayView: View {
     private var dateNavigation: some View {
         HStack {
             Button { move(-1) } label: {
-                Image(systemName: "chevron.left").frame(width: 44, height: 44)
+                LAAIconImage(.back, size: LAAType.iconButton.icon * LAAType.platformScale)
+                    .frame(width: LAASpacing.minimumTouchTarget, height: LAASpacing.minimumTouchTarget)
+                    .contentShape(Rectangle())
             }.accessibilityLabel(Text(verbatim: "Back"))
             Spacer(minLength: 4)
             if calendar.mode == .month {
@@ -181,7 +183,10 @@ struct LAATodayView: View {
             }
             Spacer(minLength: 4)
             Button { move(1) } label: {
-                Image(systemName: "chevron.right").frame(width: 44, height: 44)
+                LAAIconImage(.back, size: LAAType.iconButton.icon * LAAType.platformScale)
+                    .scaleEffect(x: -1, y: 1)
+                    .frame(width: LAASpacing.minimumTouchTarget, height: LAASpacing.minimumTouchTarget)
+                    .contentShape(Rectangle())
             }.accessibilityLabel(Text(verbatim: "Next"))
         }
         .buttonStyle(.plain)
@@ -248,7 +253,9 @@ struct LAATodayView: View {
                         }
                     }
                 } label: {
-                    Image(systemName: "ellipsis").frame(width: 44, height: 44)
+                    LAAIconImage(.more, size: LAAType.iconButton.icon * LAAType.platformScale)
+                        .frame(width: LAASpacing.minimumTouchTarget, height: LAASpacing.minimumTouchTarget)
+                        .contentShape(Rectangle())
                 }
                 .accessibilityLabel(Text(verbatim: "Visible Calendars"))
             }

@@ -1,4 +1,5 @@
 #if LAA_BUILD
+import LAAKit
 import SwiftUI
 
 /// Small, testable list behaviour shared by the Mac Work columns.
@@ -226,7 +227,11 @@ struct LAAWorkDesktopSessionsView: View {
                             Button { showArchived.toggle() } label: {
                                 Text(verbatim: showArchived ? "Recent" : "Archived")
                             }
-                        } label: { Image(systemName: "ellipsis").frame(width: 44, height: 44) }
+                        } label: {
+                            LAAIconImage(.more, size: LAAType.iconButton.icon * LAAType.platformScale)
+                                .frame(width: LAASpacing.minimumTouchTarget, height: LAASpacing.minimumTouchTarget)
+                                .contentShape(Rectangle())
+                        }
                         .accessibilityLabel(String("List View")).accessibilityIdentifier("work.sessions.menu")
                     }
                     LAASearchField(placeholder: "Search", text: $search,

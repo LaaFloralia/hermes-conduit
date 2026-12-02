@@ -238,11 +238,7 @@ struct LAAWorkImagePreview: View {
             // would also rename the close button.
             .accessibilityIdentifier("work.image.preview")
             Button { dismiss() } label: {
-                Image(systemName: "xmark")
-                    .laaTextStyle(.body).fontWeight(.semibold)
-                    .foregroundStyle(LAAColor.ivory)
-                    .frame(width: 44, height: 44)
-                    .laaGlass(in: Circle())
+                LAACompactGlassIcon(icon: .close, tint: LAAColor.ivory)
             }
             .buttonStyle(.plain)
             .padding(LAASpacing.x4)

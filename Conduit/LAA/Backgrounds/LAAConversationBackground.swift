@@ -1,3 +1,6 @@
+#if LAA_BUILD
+import LAAKit
+#endif
 import SwiftUI
 
 private struct LAAClearGlassControlsKey: EnvironmentKey {
@@ -190,17 +193,19 @@ struct LAAConversationBackgroundButton: View {
 
     var body: some View {
         let key = LAAConversationScope.current(appState)
+        let visual = LAAType.iconButton.visual * LAAType.platformScale
+        let iconSize = LAAType.iconButton.icon * LAAType.platformScale
         Button {
             if let key { features.sheet = .background(key) }
         } label: {
-            Image(systemName: "photo.on.rectangle")
-                .font(.system(size: 20))
+            LAAIconImage(.image, size: iconSize)
                 .foregroundStyle(LAAColor.link)
-                .frame(width: 44, height: 44)
-                .contentShape(Circle())
+                .frame(width: visual, height: visual)
+                .laaComposerGlass(in: Circle())
+                .frame(minWidth: LAASpacing.minimumTouchTarget, minHeight: LAASpacing.minimumTouchTarget)
+                .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .laaComposerGlass(in: Circle())
         .disabled(key == nil)
         .accessibilityLabel(Text(verbatim: LAACopy.chatBackground))
         .accessibilityIdentifier("laa.employee.background")

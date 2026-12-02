@@ -1,4 +1,5 @@
 #if LAA_BUILD
+import LAAKit
 import SwiftUI
 
 private struct LAAStudioWorkItem: Identifiable {
@@ -126,7 +127,11 @@ struct LAAStudioWorkBody: View {
                                     Picker(String("Type"), selection: $filter) {
                                         ForEach(LAAStudioFilter.allCases) { Text(verbatim: $0.rawValue).tag($0) }
                                     }
-                                } label: { Image(systemName: "line.3.horizontal.decrease").frame(width: 44, height: 44) }.accessibilityLabel(String("Type"))
+                                } label: {
+                                    LAAIconImage(.filter, size: LAAType.iconButton.icon * LAAType.platformScale)
+                                        .frame(width: LAASpacing.minimumTouchTarget, height: LAASpacing.minimumTouchTarget)
+                                        .contentShape(Rectangle())
+                                }.accessibilityLabel(String("Type"))
                             }
                         }
                         LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: LAASpacing.x2), count: 3), spacing: LAASpacing.x3) {

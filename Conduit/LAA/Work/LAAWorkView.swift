@@ -139,8 +139,7 @@ struct LAAWorkView: View {
                      ? "この端末の接続が無効です。新しいコードで接続してください。"
                      : LAACopy.bridgeNotPairedBody)
                 Button(LAACopy.WorkTab.connect) { showPairing = true }
-                    .buttonStyle(.borderedProminent).tint(LAAColor.filledButton)
-                    .foregroundStyle(LAAColor.filledButtonText)
+                    .buttonStyle(.laaPrimary)
             }
         }
         .workCard()

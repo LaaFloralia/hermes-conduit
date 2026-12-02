@@ -1,4 +1,5 @@
 #if LAA_BUILD
+import LAAKit
 import SwiftUI
 import PDFKit
 import QuickLook
@@ -158,6 +159,7 @@ struct LAADriveDetailView: View {
                 if let error {
                     Text(verbatim: error).foregroundStyle(LAAColor.attention)
                     Button(LAACopy.Drive.retry) { Task { await load() } }
+                        .buttonStyle(.laaSecondary)
                 }
                 if let value = metadata {
                     VStack(spacing: LAASpacing.x4) {
@@ -172,29 +174,31 @@ struct LAADriveDetailView: View {
                     if let reason = LAADrivePresentation.reason(value) {
                         let explanation = value.isWorkspace && webViewURL == nil
                             ? AppLocalization.string("Google Drive link unavailable.") : reason
-                        Button(LAACopy.Drive.open) {}.buttonStyle(.borderedProminent).disabled(true)
-                            .tint(LAAColor.filledButton).foregroundStyle(LAAColor.filledButtonText)
+                        Button(LAACopy.Drive.open) {}.buttonStyle(.laaPrimary).disabled(true)
                             .accessibilityHint(Text(verbatim: explanation))
                         Text(verbatim: explanation).laaTextStyle(.secondary).foregroundStyle(LAAColor.secondaryText)
                     } else {
                         NavigationLink(LAACopy.Drive.open) { LAADrivePreviewView(item: value, account: account, images: images) }
-                            .buttonStyle(.borderedProminent).tint(LAAColor.filledButton)
-                            .foregroundStyle(LAAColor.filledButtonText).accessibilityIdentifier("laa.drive.open")
+                            .buttonStyle(.laaPrimary).accessibilityIdentifier("laa.drive.open")
                     }
                     if let webViewURL {
                         Button("Open in Google Drive") { UIApplication.shared.open(webViewURL) }
+                            .buttonStyle(.laaSecondary)
                             .accessibilityHint("Opens Google Drive or a browser.")
                             .accessibilityIdentifier("laa.drive.open-in-drive")
                         ShareLink("Share Drive link", item: webViewURL)
+                            .buttonStyle(.laaText)
                     }
                     if LAADrivePresentation.reason(value) == nil {
                         if saveTask == nil {
                             Button("Save offline") { saveConfirmation = true }
+                                .buttonStyle(.laaSecondary)
                                 .accessibilityIdentifier("laa.drive.offline.save")
                         } else {
                             HStack {
                                 ProgressView("Saving offline")
                                 Button("Cancel") { saveTask?.cancel() }
+                                    .buttonStyle(.laaText)
                             }
                         }
                         if let saveMessage {
@@ -310,8 +314,14 @@ struct LAADrivePreviewView: View {
                                 Text(verbatim: "Same Folder").laaTextStyle(.section).foregroundStyle(LAAColor.text)
                                 ForEach(siblings) { file in
                                     Button { currentMediaID = file.id } label: {
-                                        Label { Text(verbatim: file.name) } icon: { Image(systemName: file.symbol) }
-                                            .frame(maxWidth: .infinity, minHeight: 48, alignment: .leading)
+                                        HStack(spacing: LAASpacing.x2) {
+                                            Image(systemName: file.symbol)
+                                                .font(.system(size: LAAIconSize.row * LAAType.platformScale))
+                                                .foregroundStyle(LAAColor.link)
+                                            Text(verbatim: file.name)
+                                        }
+                                        .frame(maxWidth: .infinity, minHeight: LAASpacing.minimumRowHeight, alignment: .leading)
+                                        .contentShape(Rectangle())
                                     }.buttonStyle(LAAListRowStyle())
                                 }
                             }.padding(.horizontal, LAASpacing.horizontal)
@@ -329,6 +339,7 @@ struct LAADrivePreviewView: View {
                 VStack(spacing: LAASpacing.x4) {
                     Text(verbatim: error).foregroundStyle(LAAColor.attention)
                     Button(LAACopy.Drive.retry) { retry += 1 }
+                        .buttonStyle(.laaSecondary)
                 }.padding(LAASpacing.horizontal)
             } else if loading { LAALoadingDots() }
         }

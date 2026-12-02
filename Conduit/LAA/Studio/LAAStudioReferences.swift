@@ -1,4 +1,5 @@
 #if LAA_BUILD
+import LAAKit
 import SwiftUI
 
 struct LAAStudioReferencePicker: View {
@@ -27,13 +28,19 @@ struct LAAStudioReferencePicker: View {
                                 selected(entry.item.name + "\n" + link); dismiss()
                             }
                         } label: {
-                            Label(entry.item.name, systemImage: entry.item.kind == "folder" ? "folder" : "doc")
-                                .frame(maxWidth: .infinity, minHeight: 56, alignment: .leading)
-                        }.buttonStyle(.plain)
+                            HStack(spacing: LAASpacing.x2) {
+                                LAAIconImage(entry.item.kind == "folder" ? .folder : .doc, size: LAAIconSize.row)
+                                    .foregroundStyle(LAAColor.link)
+                                Text(verbatim: entry.item.name)
+                            }
+                            .frame(maxWidth: .infinity, minHeight: LAASpacing.minimumRowHeight, alignment: .leading)
+                            .contentShape(Rectangle())
+                        }.buttonStyle(LAAListRowStyle())
                     }
                     if browser.cursor != nil {
                         Button { Task { await browser.loadMore(using: page) } } label: {
                             Image(systemName: "chevron.down")
+                                .font(.system(size: LAAType.iconButton.icon * LAAType.platformScale))
                                 .frame(minWidth: LAASpacing.minimumTouchTarget, minHeight: LAASpacing.minimumTouchTarget)
                                 .contentShape(Rectangle())
                         }

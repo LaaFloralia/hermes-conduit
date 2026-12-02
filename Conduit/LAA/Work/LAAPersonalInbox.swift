@@ -1,4 +1,5 @@
 #if LAA_BUILD
+import LAAKit
 import SwiftUI
 
 private enum LAAPersonalInboxPath {
@@ -113,7 +114,7 @@ struct LAAPersonalInboxView: View {
                 } label: { Text(verbatim: item.isArchived ? LAACopy.WorkTab.unarchive : LAACopy.WorkTab.archive) }
                 .accessibilityIdentifier("work.inbox.archive.\(item.id)")
             }
-            .buttonStyle(.bordered)
+            .buttonStyle(.laaCompact)
             .disabled(loading || working || !operationCheckOK || error != nil || locallyPending || unresolved.contains(item.id))
         }
         .workCard()

@@ -1,4 +1,5 @@
 #if LAA_BUILD
+import LAAKit
 import SwiftUI
 
 struct LAAPairingView: View {
@@ -65,17 +66,15 @@ struct LAAPairingView: View {
                         Task { await pair() }
                     } label: {
                         Group {
-                            if isPairing { ProgressView() } else { Text(verbatim: LAACopy.pairingConnect) }
+                            if isPairing {
+                                ProgressView().tint(LAAColor.filledButtonText)
+                            } else {
+                                Text(verbatim: LAACopy.pairingConnect)
+                            }
                         }
-                        .fontWeight(.semibold)
-                        .frame(maxWidth: .infinity, minHeight: LAASpacing.minimumRowHeight)
-                        .contentShape(Rectangle())
+                        .frame(maxWidth: .infinity)
                     }
-                    .buttonStyle(.plain)
-                    .foregroundStyle(LAAColor.filledButtonText)
-                    .tint(LAAColor.filledButtonText)
-                    .background(LAAColor.filledButton, in: RoundedRectangle(cornerRadius: LAARadius.card))
-                    .opacity(canPair ? 1 : 0.5)
+                    .buttonStyle(.laaPrimary)
                     .disabled(!canPair)
                     .accessibilityIdentifier("laa.bridge.pair")
                 }

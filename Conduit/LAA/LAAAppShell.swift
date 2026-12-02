@@ -337,8 +337,9 @@ struct LAAAppShell: View {
                         if !settingsCardOpen {
                             ToolbarItem(placement: .topBarLeading) {
                                 Button { searchRouter.present() } label: {
-                                    Image(systemName: "magnifyingglass")
-                                        .frame(width: 44, height: 44)
+                                    LAAIconImage(.search, size: LAAType.iconButton.icon * LAAType.platformScale)
+                                        .frame(width: LAASpacing.minimumTouchTarget, height: LAASpacing.minimumTouchTarget)
+                                        .contentShape(Rectangle())
                                 }
                                 .accessibilityLabel(Text(verbatim: LAASearchCopy.title))
                                 .accessibilityIdentifier("laa.chats.unifiedSearch")

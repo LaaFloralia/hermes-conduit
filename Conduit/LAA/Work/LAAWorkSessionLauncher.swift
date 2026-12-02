@@ -1,4 +1,5 @@
 #if LAA_BUILD
+import LAAKit
 import SwiftUI
 
 /// A saved model setting the owner reuses ("Opus High Fast").
@@ -241,12 +242,16 @@ struct LAAWorkSessionLauncher: View {
                 }
             }
 
+            let visual = LAAType.iconButton.visual * LAAType.platformScale
+            let iconSize = LAAIconSize.inline * LAAType.platformScale
             Button { fast.toggle(); remember() } label: {
                 Image(systemName: fast && selected?.fast == true ? "bolt.fill" : "bolt")
-                    .font(.system(size: 14, weight: .semibold))
+                    .font(.system(size: iconSize, weight: .semibold))
                     .foregroundStyle(fast && selected?.fast == true ? LAAColor.link : LAAColor.secondaryText)
-                    .frame(width: 36, height: 36)
-                    .conduitGlassControl(cornerRadius: 18)
+                    .frame(width: visual, height: visual)
+                    .conduitGlassControl(cornerRadius: visual / 2)
+                    .frame(minWidth: LAASpacing.minimumTouchTarget, minHeight: LAASpacing.minimumTouchTarget)
+                    .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
             .disabled(selected?.fast != true)
@@ -257,11 +262,12 @@ struct LAAWorkSessionLauncher: View {
 
             let saved = favorites.contains(current)
             Button { toggleFavorite() } label: {
-                Image(systemName: saved ? "star.fill" : "star")
-                    .font(.system(size: 14, weight: .semibold))
+                LAAIconImage(.favorite, size: iconSize, selected: saved)
                     .foregroundStyle(saved ? LAAColor.decorativeTan : LAAColor.secondaryText)
-                    .frame(width: 36, height: 36)
-                    .conduitGlassControl(cornerRadius: 18)
+                    .frame(width: visual, height: visual)
+                    .conduitGlassControl(cornerRadius: visual / 2)
+                    .frame(minWidth: LAASpacing.minimumTouchTarget, minHeight: LAASpacing.minimumTouchTarget)
+                    .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
             .disabled(selected == nil)

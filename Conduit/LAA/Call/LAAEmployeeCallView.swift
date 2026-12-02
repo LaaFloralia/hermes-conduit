@@ -122,10 +122,12 @@ struct LAAEmployeeCallView: View {
                                 action: calls.toggleMute)
                     .disabled(!snapshot.phase.isOngoing)
                 if snapshot.usesSystemRoutePicker {
-                    VStack(spacing: 8) {
+                    let visual = LAAType.iconButton.visual * LAAType.platformScale
+                    VStack(spacing: LAASpacing.x2) {
                         LAAAudioRoutePicker()
-                            .frame(width: 60, height: 60)
+                            .frame(width: visual, height: visual)
                             .modifier(CallGlassCircle(selected: false, destructive: false))
+                            .frame(minWidth: LAASpacing.minimumTouchTarget, minHeight: LAASpacing.minimumTouchTarget)
                         Text(verbatim: Self.controlTitles[1]).laaTextStyle(.note).foregroundStyle(LAAColor.secondaryText)
                             .lineLimit(1).minimumScaleFactor(0.8)
                     }
@@ -159,16 +161,20 @@ private struct CallGlassButton: View {
     let action: () -> Void
 
     var body: some View {
+        let visual = LAAType.iconButton.visual * LAAType.platformScale
+        let iconSize = LAAType.iconButton.icon * LAAType.platformScale
         Button(action: action) {
-            VStack(spacing: 8) {
+            VStack(spacing: LAASpacing.x2) {
                 Image(systemName: symbol)
-                    .font(.system(size: 20, weight: .semibold))
-                    .frame(width: 52, height: 52)
+                    .font(.system(size: iconSize, weight: .regular))
+                    .frame(width: visual, height: visual)
                     .modifier(CallGlassCircle(selected: selected, destructive: destructive))
+                    .frame(minWidth: LAASpacing.minimumTouchTarget, minHeight: LAASpacing.minimumTouchTarget)
                 Text(title).laaTextStyle(.note).foregroundStyle(LAAColor.secondaryText)
                     .lineLimit(1).minimumScaleFactor(0.8)
             }
             .frame(maxWidth: .infinity)
+            .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
         .accessibilityIdentifier(identifier)
@@ -300,7 +306,7 @@ struct LAAInCallBar: View {
            snapshot.context.profile == profile,
            snapshot.context.conversationID == conversationID {
             Button(action: calls.showCall) {
-                HStack(spacing: 8) {
+                HStack(spacing: LAASpacing.x2) {
                     Image(systemName: "phone.fill")
                     if case .failed = snapshot.phase {
                         Text(verbatim: "通話を確認してください")
@@ -309,13 +315,14 @@ struct LAAInCallBar: View {
                     }
                     Spacer()
                     Text(verbatim: LAACopy.callReturn)
-                    Image(systemName: "chevron.right")
                 }
                 .laaTextStyle(.secondary).fontWeight(.semibold)
-                .padding(.horizontal, 16)
-                .padding(.vertical, 10)
+                .padding(.horizontal, LAASpacing.x4)
+                .padding(.vertical, LAASpacing.x2)
+                .frame(minHeight: LAASpacing.minimumTouchTarget)
                 .foregroundStyle(LAAColors.ink)
                 .background(LAAColors.surface)
+                .contentShape(Rectangle())
             }
             .accessibilityIdentifier("laa.call.return")
         }

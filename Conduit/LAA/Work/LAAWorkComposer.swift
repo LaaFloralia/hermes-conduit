@@ -1,4 +1,5 @@
 #if LAA_BUILD
+import LAAKit
 import SwiftUI
 
 /// The Bridge uses the existing IME-safe field and full editor; it never sends
@@ -213,11 +214,9 @@ private struct LAAWorkSubmitButton: View {
 
     var body: some View {
         Button(action: action) {
-            Text(verbatim: label).frame(minHeight: LAASpacing.minimumTouchTarget)
+            Text(verbatim: label)
         }
-        .buttonStyle(.borderedProminent)
-        .tint(LAAColor.filledButton)
-        .foregroundStyle(LAAColor.filledButtonText)
+        .buttonStyle(.laaPrimary)
         .disabled(!enabled)
         .accessibilityIdentifier(identifier ?? "")
     }

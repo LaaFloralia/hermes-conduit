@@ -1,4 +1,5 @@
 #if LAA_BUILD
+import LAAKit
 import SwiftUI
 
 struct LAAPersonalComment: Decodable, Identifiable {
@@ -341,7 +342,7 @@ private struct LAAPersonalCommentRow: View {
                     Label { Text(verbatim: "Replies") } icon: { Image(systemName: showReplies ? "chevron.up" : "chevron.down") }
                 }
                 .accessibilityValue(Text(verbatim: showReplies ? "開いている" : "閉じている"))
-            }.buttonStyle(.bordered)
+            }.buttonStyle(.laaCompact)
             if showReplies {
                 LAAPersonalDetailSection("Replies", path: taskPath + "/comments/" + LAAPersonalPath.component(comment.id) + "/replies",
                                          viewerId: viewerId, revision: revision) { (child: LAAPersonalComment) in

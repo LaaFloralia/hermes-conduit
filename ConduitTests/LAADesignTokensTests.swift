@@ -1,4 +1,5 @@
 #if LAA_BUILD
+import LAAKit
 import SwiftUI
 import UIKit
 import Security
@@ -132,6 +133,31 @@ final class LAADesignTokensTests: XCTestCase {
         for (actual, expected) in zip(actualSpacing + actualType, canvasSpacing + canvasType) {
             XCTAssertEqual(actual / LAAType.platformScale, expected, accuracy: 0.001)
         }
+    }
+
+    func testControlAndIconTokenRatios() {
+        let controls: [(String, LAAControlSize)] = [
+            ("iphone.primary", LAAControl.IPhone.primary),
+            ("iphone.secondary", LAAControl.IPhone.secondary),
+            ("iphone.compact", LAAControl.IPhone.compact),
+            ("mac.primary", LAAControl.Mac.primary),
+            ("mac.secondary", LAAControl.Mac.secondary)
+        ]
+        for (name, size) in controls {
+            XCTAssertLessThanOrEqual(size.height / size.label, LAAControl.heightToLabelMax, name)
+        }
+        let iconButtons: [(String, LAAIconButtonSize)] = [
+            ("iphone.iconButton", LAAControl.IPhone.iconButton),
+            ("iphone.iconButtonCompact", LAAControl.IPhone.iconButtonCompact),
+            ("mac.iconButton", LAAControl.Mac.iconButton)
+        ]
+        for (name, size) in iconButtons {
+            XCTAssertLessThanOrEqual(size.icon / size.visual, 0.6, name)
+        }
+        XCTAssertEqual(LAAControl.IPhone.hitArea, 44)
+        XCTAssertEqual(LAAControl.Mac.hitArea, 28)
+        XCTAssertEqual(LAAGlassActionButton.touch, LAASpacing.minimumTouchTarget, accuracy: 0.001)
+        XCTAssertEqual(LAAGlassActionButton.size, LAAType.iconButton.visual * LAAType.platformScale, accuracy: 0.001)
     }
 }
 

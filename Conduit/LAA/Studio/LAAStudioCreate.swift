@@ -110,7 +110,11 @@ struct LAAStudioCreateView: View {
                         HStack {
                             Text(verbatim: reference.components(separatedBy: "\n").first ?? "Reference").lineLimit(1)
                             Spacer()
-                            Button { draft.references?.removeAll { $0 == reference } } label: { Image(systemName: "xmark") .frame(width: 44, height: 44) }.accessibilityLabel(String("Remove Reference"))
+                            Button { draft.references?.removeAll { $0 == reference } } label: {
+                                LAAIconImage(.close, size: LAAIconSize.inline * LAAType.platformScale)
+                                    .frame(minWidth: LAASpacing.minimumTouchTarget, minHeight: LAASpacing.minimumTouchTarget)
+                                    .contentShape(Rectangle())
+                            }.accessibilityLabel(String("Remove Reference"))
                                 .disabled(draft.pending || sending || storageBlocked)
                         }.laaTextStyle(.secondary)
                     }
@@ -164,7 +168,9 @@ struct LAAStudioCreateView: View {
                         Text(verbatim: reference.components(separatedBy: "\n").first ?? "Reference").lineLimit(1)
                         Spacer()
                         Button { draft.references?.removeAll { $0 == reference } } label: {
-                            Image(systemName: "xmark").frame(width: 44, height: 44)
+                            LAAIconImage(.close, size: LAAIconSize.inline * LAAType.platformScale)
+                                .frame(minWidth: LAASpacing.minimumTouchTarget, minHeight: LAASpacing.minimumTouchTarget)
+                                .contentShape(Rectangle())
                         }.accessibilityLabel(Text(verbatim: "Remove Reference")).disabled(editingBlocked)
                     }.laaTextStyle(.secondary)
                 }
@@ -206,7 +212,11 @@ struct LAAStudioCreateView: View {
         Menu {
             Button(String("Choose Photo"), systemImage: "photo") { upload = true }
             Button(String("Choose from Drive"), systemImage: "folder") { referencePicker = true }
-        } label: { Image(systemName: "plus").frame(width: 36, height: 44) }
+        } label: {
+            LAAIconImage(.new, size: LAAType.iconButton.icon * LAAType.platformScale)
+                .frame(minWidth: LAASpacing.minimumTouchTarget, minHeight: LAASpacing.minimumTouchTarget)
+                .contentShape(Rectangle())
+        }
         .accessibilityLabel(Text(verbatim: "Attach Reference")).disabled(editingBlocked)
     }
 
@@ -221,13 +231,14 @@ struct LAAStudioCreateView: View {
     }
 
     private var sendButton: some View {
-        let control = LAAControl.IPhone.iconButton
+        let visual = LAAType.iconButton.visual * LAAType.platformScale
+        let iconSize = LAAType.iconButton.icon * LAAType.platformScale
         return Button { promptFocused = false; Task { await submit() } } label: {
-            Image(systemName: "arrow.up").font(.system(size: control.icon))
+            Image(systemName: "arrow.up").font(.system(size: iconSize))
                 .foregroundStyle(canSend ? LAAColor.ownBubbleText : LAAColor.secondaryText)
-                .frame(width: control.visual, height: control.visual)
+                .frame(width: visual, height: visual)
                 .laaComposerGlass(in: Circle(), fill: canSend ? LAAColor.ownBubble : nil)
-                .frame(minWidth: LAAControl.IPhone.hitArea, minHeight: LAAControl.IPhone.hitArea)
+                .frame(minWidth: LAASpacing.minimumTouchTarget, minHeight: LAASpacing.minimumTouchTarget)
                 .contentShape(Rectangle())
         }.buttonStyle(.plain).disabled(!canSend)
             .accessibilityLabel(Text(verbatim: initialProject == nil ? "Send Request" : "Request Revision"))
