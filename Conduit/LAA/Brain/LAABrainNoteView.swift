@@ -41,7 +41,8 @@ struct LAABrainNoteView: View {
                     LAABrainSaveEditor(root: root, path: reference.path,
                         autoFocus: autoFocusRequested, inline: true,
                         updatedAt: files.first { $0.path == reference.path }.flatMap { MessageTimestampFormatter.date(from: $0.modifiedAt) },
-                        showsBackButton: showsBackButton, isPinned: isPinned, togglePin: togglePin,
+                        showsBackButton: showsBackButton, backTitle: LAABrainHierarchy.backTitle(for: path),
+                        isPinned: isPinned, togglePin: togglePin,
                         leave: { if let leave { leave() } else if !path.isEmpty { path.removeLast() } },
                         manage: { editorIsOpen = true; showManage = true },
                         readingPositions: readingPositions,
@@ -123,9 +124,19 @@ struct LAABrainNoteView: View {
             .toolbar {
                 if !isLocal || LAABrainSaveCoordinator.isConflictCopy(reference.path) {
                     if showsBackButton {
-                        ToolbarItem(placement: .topBarLeading) {
-                            Button { if !path.isEmpty { path.removeLast() } } label: { Image(systemName: "chevron.left") }
-                                .accessibilityLabel("Back").accessibilityIdentifier("laa.brain.back")
+                        if #available(iOS 26.0, *) {
+                            ToolbarItem(placement: .topBarLeading) {
+                                LAADocBackButton(title: LAABrainHierarchy.backTitle(for: path)) {
+                                    if !path.isEmpty { path.removeLast() }
+                                }
+                            }
+                            .sharedBackgroundVisibility(.hidden)
+                        } else {
+                            ToolbarItem(placement: .topBarLeading) {
+                                LAADocBackButton(title: LAABrainHierarchy.backTitle(for: path)) {
+                                    if !path.isEmpty { path.removeLast() }
+                                }
+                            }
                         }
                     }
                     ToolbarItem(placement: .topBarTrailing) {

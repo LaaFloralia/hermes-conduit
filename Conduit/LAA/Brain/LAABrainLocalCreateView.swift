@@ -5,6 +5,7 @@ struct LAABrainLocalCreateTarget: Identifiable {
     let id = UUID()
     let parent: String
     let kind: LAABrainFolderStore.Kind
+    var ensureParent: Bool = false
 }
 
 struct LAABrainLocalCreateView: View {
@@ -35,6 +36,7 @@ struct LAABrainLocalCreateView: View {
                         .onSubmit {
                             if isNote { focused = .body } else { Task { await create() } }
                         }
+                        .listRowBackground(LAAColor.surface)
                 } footer: {
                     Text(verbatim: target.parent.isEmpty ? "\(rootName)の直下に作成します。" : "\(target.parent) に作成します。")
                 }
@@ -43,12 +45,21 @@ struct LAABrainLocalCreateView: View {
                         TextEditor(text: $bodyText).frame(minHeight: 180)
                             .focused($focused, equals: .body)
                             .accessibilityIdentifier("laa.brain.localCreate.body")
+                            .scrollContentBackground(.hidden)
+                            .listRowBackground(LAAColor.surface)
                     }
                 }
-                if let error { Text(verbatim: error).foregroundStyle(LAAColor.attention) }
+                if let error {
+                    Text(verbatim: error).foregroundStyle(LAAColor.attention)
+                        .listRowBackground(LAAColor.surface)
+                }
             }
+            .laaTextStyle(.body)
+            .scrollContentBackground(.hidden)
+            .background(LAAColor.background)
             .navigationTitle(isNote ? AppLocalization.string("新規ノート") : AppLocalization.string("新規フォルダ"))
             .navigationBarTitleDisplayMode(.inline)
+            .tint(LAAColor.link)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
                     Button(LAACopy.Brain.cancel) {
@@ -73,10 +84,13 @@ struct LAABrainLocalCreateView: View {
     @MainActor private func create() async {
         guard !busy else { return }
         busy = true; error = nil
-        let input = name, parent = target.parent, kind = target.kind, selectedRoot = root, body = Data(bodyText.utf8)
+        let input = name, parent = target.parent, kind = target.kind, ensureParent = target.ensureParent, selectedRoot = root, body = Data(bodyText.utf8)
         do {
             let path = try await Task.detached(priority: .userInitiated) {
-                try LAABrainFolderStore.create(root: selectedRoot, parent: parent, name: input, kind: kind, body: body)
+                if ensureParent && !parent.isEmpty {
+                    try LAABrainFolderStore.ensureDirectory(root: selectedRoot, path: parent)
+                }
+                return try LAABrainFolderStore.create(root: selectedRoot, parent: parent, name: input, kind: kind, body: body)
             }.value
             busy = false
             dismiss()

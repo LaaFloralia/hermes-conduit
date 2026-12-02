@@ -228,5 +228,92 @@ final class LAABrainLocalVaultTests: XCTestCase {
         XCTAssertFalse(FileManager.default.fileExists(atPath: outside.appendingPathComponent("Escape.md").path))
     }
 
+    func testEnsureDirectoryCreatesInboxPathAndRejectsSymlinks() throws {
+        try LAABrainFolderStore.ensureDirectory(root: root, path: "Brain/Inbox")
+        var isDir: ObjCBool = false
+        XCTAssertTrue(FileManager.default.fileExists(atPath: root.appendingPathComponent("Brain/Inbox").path, isDirectory: &isDir))
+        XCTAssertTrue(isDir.boolValue)
+        // Idempotent when directory already exists.
+        try LAABrainFolderStore.ensureDirectory(root: root, path: "Brain/Inbox")
+        XCTAssertThrowsError(try LAABrainFolderStore.ensureDirectory(root: root, path: "linked/Inbox"))
+        XCTAssertThrowsError(try LAABrainFolderStore.ensureDirectory(root: root, path: "../outside/Inbox"))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: outside.appendingPathComponent("Inbox").path))
+    }
+
+    func testRenameFolderAndTrashFolderEnforcePathSafetyAndPreserveDescendants() throws {
+        let journal = LAABrainSaveJournal(directory: outside.appendingPathComponent("history", isDirectory: true))
+        let parent = try LAABrainFolderStore.create(root: root, parent: "Folder", name: "Sub", kind: .folder)
+        let note = try LAABrainFolderStore.create(root: root, parent: parent, name: "Item", kind: .note, body: Data("BODY".utf8), journal: journal)
+        XCTAssertEqual(note, "Folder/Sub/Item.md")
+
+        let existingSibling = try LAABrainFolderStore.create(root: root, parent: "Folder", name: "Existing", kind: .folder)
+        XCTAssertEqual(existingSibling, "Folder/Existing")
+
+        // Cannot overwrite an existing sibling folder.
+        XCTAssertThrowsError(try LAABrainFolderStore.renameFolder(root: root, path: "Folder/Sub", newName: "Existing"))
+        // Unsafe names and boundary escapes are rejected.
+        for bad in ["", ".hidden", "../escape", "a/b", "x\\y", "x:y", "bad.sync-conflict-1"] {
+            XCTAssertThrowsError(try LAABrainFolderStore.renameFolder(root: root, path: "Folder/Sub", newName: bad), bad)
+        }
+        for badPath in ["", "../outside", "linked", ".obsidian", "Folder/日本語.md"] {
+            XCTAssertThrowsError(try LAABrainFolderStore.renameFolder(root: root, path: badPath, newName: "Safe"), badPath)
+            XCTAssertThrowsError(try LAABrainFolderStore.trashFolder(root: root, path: badPath), badPath)
+        }
+
+        // Rename preserves children and supports case-only rename.
+        let renamed = try LAABrainFolderStore.renameFolder(root: root, path: "Folder/Sub", newName: "Project")
+        XCTAssertEqual(renamed, "Folder/Project")
+        XCTAssertFalse(FileManager.default.fileExists(atPath: root.appendingPathComponent("Folder/Sub").path))
+        XCTAssertEqual(try Data(contentsOf: root.appendingPathComponent("Folder/Project/Item.md")), Data("BODY".utf8))
+
+        let recased = try LAABrainFolderStore.renameFolder(root: root, path: "Folder/Project", newName: "project")
+        XCTAssertEqual(recased, "Folder/project")
+        XCTAssertEqual(try Data(contentsOf: root.appendingPathComponent("Folder/project/Item.md")), Data("BODY".utf8))
+
+        // Trash moves folder + children into .trash without leaving outside untouched.
+        let trashed = try LAABrainFolderStore.trashFolder(root: root, path: "Folder/project")
+        XCTAssertTrue(trashed.hasPrefix(".trash/"))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: root.appendingPathComponent("Folder/project").path))
+        XCTAssertEqual(try Data(contentsOf: root.appendingPathComponent(trashed + "/Item.md")), Data("BODY".utf8))
+        XCTAssertTrue(FileManager.default.fileExists(atPath: outside.appendingPathComponent("secret.md").path))
+    }
+
+    func testRenameNoteAndTrashNoteEnforcePathSafetyAndJournalHistory() throws {
+        let journal = LAABrainSaveJournal(directory: outside.appendingPathComponent("history", isDirectory: true))
+        let note = try LAABrainFolderStore.create(root: root, parent: "Folder", name: "Draft", kind: .note, body: Data("HELLO".utf8), journal: journal)
+        _ = try LAABrainFolderStore.create(root: root, parent: "Folder", name: "Taken", kind: .note, body: Data("TAKEN".utf8), journal: journal)
+
+        XCTAssertThrowsError(try LAABrainFolderStore.renameNote(root: root, path: note, newName: "Taken", journal: journal))
+        for bad in ["", ".hidden", "../escape", "a/b", "x\\y", "x:y", "note.sync-conflict-1"] {
+            XCTAssertThrowsError(try LAABrainFolderStore.renameNote(root: root, path: note, newName: bad, journal: journal), bad)
+        }
+        for badPath in ["", "../outside/secret.md", "linked/secret.md", ".obsidian/hidden.md", "Folder"] {
+            XCTAssertThrowsError(try LAABrainFolderStore.renameNote(root: root, path: badPath, newName: "Other", journal: journal), badPath)
+            XCTAssertThrowsError(try LAABrainFolderStore.trashNote(root: root, path: badPath, journal: journal), badPath)
+        }
+
+        let renamed = try LAABrainFolderStore.renameNote(root: root, path: note, newName: "Renamed", journal: journal)
+        XCTAssertEqual(renamed, "Folder/Renamed.md")
+        XCTAssertFalse(FileManager.default.fileExists(atPath: root.appendingPathComponent(note).path))
+        XCTAssertEqual(try Data(contentsOf: root.appendingPathComponent(renamed)), Data("HELLO".utf8))
+
+        let recased = try LAABrainFolderStore.renameNote(root: root, path: renamed, newName: "renamed", journal: journal)
+        XCTAssertEqual(recased, "Folder/renamed.md")
+        XCTAssertEqual(try Data(contentsOf: root.appendingPathComponent(recased)), Data("HELLO".utf8))
+
+        let trashed = try LAABrainFolderStore.trashNote(root: root, path: recased, journal: journal)
+        XCTAssertTrue(trashed.hasPrefix(".trash/"))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: root.appendingPathComponent(recased).path))
+        XCTAssertEqual(try Data(contentsOf: root.appendingPathComponent(trashed)), Data("HELLO".utf8))
+
+        // Conflict copy can also be trashed cleanly without touching outside.
+        let conflict = "Folder/Note.sync-conflict-20261202-ABC.md"
+        try Data("CONFLICT".utf8).write(to: root.appendingPathComponent(conflict))
+        let trashedConflict = try LAABrainFolderStore.trashNote(root: root, path: conflict, journal: journal)
+        XCTAssertTrue(trashedConflict.hasPrefix(".trash/"))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: root.appendingPathComponent(conflict).path))
+        XCTAssertEqual(try Data(contentsOf: root.appendingPathComponent(trashedConflict)), Data("CONFLICT".utf8))
+    }
+
 }
 #endif

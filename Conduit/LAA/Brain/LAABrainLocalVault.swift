@@ -19,6 +19,9 @@ import Darwin
     private let beginScope: (URL) -> Bool
     private let endScope: (URL) -> Void
     private let homeDirectory: URL?
+    #if DEBUG
+    static var snapshotFixtureRoot: URL?
+    #endif
     #if DEBUG && targetEnvironment(macCatalyst)
     private var fixtureRoots: [Location: URL] = [:]
     #endif
@@ -63,6 +66,10 @@ import Darwin
         self.beginScope = beginScope
         self.endScope = endScope
         #if DEBUG
+        if let snapshotFixtureRoot = Self.snapshotFixtureRoot {
+            activate(snapshotFixtureRoot, scoped: false)
+            return
+        }
         #if targetEnvironment(macCatalyst)
         if ProcessInfo.processInfo.arguments.contains("-laa-brain-mac-roots-fixture") {
             do {
