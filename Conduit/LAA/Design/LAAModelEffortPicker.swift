@@ -707,7 +707,10 @@ enum LAAModelFilter {
             return true
         }
         let normalizedModel = model.map(normalizeKey) ?? ""
-        if normalizedModel.contains("abliterat")
+        if normalizedModel == "laa-colab-open-llm"
+            || normalizedModel == "colab-gemma-4-26b-a4b"
+            || normalizedModel.hasPrefix("gemma-4-26b-a4b")
+            || normalizedModel.contains("abliterat")
             || normalizedModel.contains("obliterat")
             || normalizedModel.contains("uncensored")
             || normalizedModel.contains("refuseless")
@@ -721,6 +724,7 @@ enum LAAModelFilter {
                 .replacingOccurrences(of: "custom:", with: "")
         } ?? ""
         return normalizedProvider == "laa-monet-uncensored"
+            || normalizedProvider == "pi-colab-llm"
             || normalizedProvider == "venice"
             || normalizedProvider == "laa-venice"
             || normalizedProvider.contains("refuseless")

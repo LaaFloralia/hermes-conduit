@@ -631,6 +631,7 @@ final class LAAModelEffortSelectionTests: XCTestCase {
         XCTAssertFalse(LAAModelFilter.isUncensored(model: "deepseek-v4.1-flash", provider: "dsh", harness: LAAHarness.work("dsh")))
 
         XCTAssertTrue(LAAModelFilter.isUncensored(model: "gemma-3-27b-abliterated", provider: "pi-local"))
+        XCTAssertTrue(LAAModelFilter.isUncensored(model: "laa-colab-open-llm", provider: "pi-colab-llm"))
         XCTAssertTrue(LAAModelFilter.isUncensored(model: "gemma-3-27b-it", provider: "pi-refuseless"))
         XCTAssertFalse(LAAModelFilter.isUncensored(model: "gemma-3-27b-it", provider: "pi-local"))
 
