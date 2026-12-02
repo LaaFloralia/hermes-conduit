@@ -17,9 +17,29 @@ export const PROJECT_ID = /^prj_[0-9a-f]{12}$/;
 const UUID_PATTERN = /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i;
 const ASSIGN_TO_PATTERN = /^laa-[a-z0-9_-]{1,32}$/;
 
-export const FOLLOWUP_STATUSES = Object.freeze(['waiting', 'ready', 'triggered', 'completed', 'cancelled']);
-export const ACTIVE_FOLLOWUP_STATUSES = Object.freeze(['waiting', 'ready']);
-export const HISTORY_FOLLOWUP_STATUSES = Object.freeze(['triggered', 'completed', 'cancelled']);
+export const FOLLOWUP_STATUSES = Object.freeze([
+  'waiting',
+  'ready',
+  'in_progress',
+  'triggered',
+  'completed_pending_owner',
+  'completed',
+  'cancelled',
+]);
+export const ACTIVE_FOLLOWUP_STATUSES = Object.freeze([
+  'waiting',
+  'ready',
+  'in_progress',
+  'triggered',
+  'completed_pending_owner',
+]);
+export const CREATE_FOLLOWUP_STATUSES = Object.freeze([
+  'waiting',
+  'ready',
+  'in_progress',
+  'completed_pending_owner',
+]);
+export const HISTORY_FOLLOWUP_STATUSES = Object.freeze(['completed', 'cancelled']);
 export const FOLLOWUP_SOURCES = Object.freeze(['owner', 'monet']);
 export const FOLLOWUP_TRIGGER_TYPES = Object.freeze([
   'session_completed',
@@ -37,9 +57,15 @@ const TRIGGER_TYPE_ALIASES = Object.freeze({
 
 const MAX_ITEMS = 300;
 const MAX_TITLE_CHARS = 140;
+const MAX_SUMMARY_CHARS = 280;
 const MAX_INSTRUCTION_BYTES = 4096;
+const MAX_COMPLETION_SUMMARY_BYTES = 2048;
 const MAX_CONDITION_CHARS = 240;
 const MAX_TRIGGER_IDS = 32;
+const MAX_ARTIFACTS = 16;
+const MAX_ARTIFACT_CHARS = 180;
+const MAX_MODEL_CHARS = 80;
+const MAX_EFFORT_CHARS = 32;
 
 const TERMINAL_SESSION_PHASES = new Set(['closed', 'completed']);
 const TERMINAL_SESSION_STATUSES = new Set(['completed', 'done', 'closed']);
@@ -148,6 +174,32 @@ function normalizeOptionalRequirementId(raw, field) {
     throw badRequest('payload_invalid', `${field} must be a req_... ID`);
   }
   return raw.trim();
+}
+
+function normalizeOptionalSessionId(raw, field) {
+  if (raw === undefined || raw === null || raw === '') return null;
+  if (typeof raw !== 'string') throw badRequest('payload_invalid', `${field} must be a string`);
+  const clean = raw.trim();
+  if (!SESSION_ID_PATTERN.test(clean) && !UUID_PATTERN.test(clean)) {
+    throw badRequest('payload_invalid', `invalid session id in ${field}: ${clean}`);
+  }
+  return UUID_PATTERN.test(clean) ? clean.toLowerCase() : clean;
+}
+
+function normalizeArtifacts(raw) {
+  if (raw === undefined || raw === null) return [];
+  if (!Array.isArray(raw)) throw badRequest('payload_invalid', 'verifiedArtifacts must be an array');
+  if (raw.length > MAX_ARTIFACTS) throw badRequest('payload_invalid', `verifiedArtifacts holds at most ${MAX_ARTIFACTS} items`);
+  const out = [];
+  const seen = new Set();
+  for (const entry of raw) {
+    const clean = cleanSingleLine(entry, 'verifiedArtifacts[]', MAX_ARTIFACT_CHARS);
+    if (!seen.has(clean)) {
+      seen.add(clean);
+      out.push(clean);
+    }
+  }
+  return out;
 }
 
 function normalizeAssignTo(raw) {
@@ -557,8 +609,25 @@ export function decorateFollowup(item, { projectsById = null, sessionsById = nul
     : new Map();
   const linkedRequirementTitles = (item.trigger?.requirementIds ?? []).map((id) => triggerReqById.get(id) ?? id);
 
+  const linkedSessionRecord = item.linkedSessionId
+    ? (sessionIndex.get(item.linkedSessionId) ?? sessionIndex.get(String(item.linkedSessionId).toLowerCase()) ?? null)
+    : null;
+
   return {
     ...item,
+    summary: item.summary ?? null,
+    completionSummary: item.completionSummary ?? null,
+    verifiedArtifacts: Array.isArray(item.verifiedArtifacts) ? item.verifiedArtifacts : [],
+    linkedSessionId: item.linkedSessionId ?? null,
+    linkedSessionName: linkedSessionRecord?.name ?? null,
+    linkedModel: item.linkedModel ?? null,
+    linkedEffort: item.linkedEffort ?? null,
+    reportedDoneAt: item.reportedDoneAt ?? null,
+    reportedDoneBy: item.reportedDoneBy ?? null,
+    ownerConfirmedAt: item.ownerConfirmedAt ?? null,
+    ownerConfirmedBy: item.ownerConfirmedBy ?? null,
+    reopenNote: item.reopenNote ?? null,
+    reopenedAt: item.reopenedAt ?? null,
     ownerApprovalBlocked: lock.blocked,
     ownerApprovalLockSource: lock.source,
     ownerApprovalReason: lock.reason,
@@ -569,9 +638,17 @@ export function decorateFollowup(item, { projectsById = null, sessionsById = nul
   };
 }
 
-export function buildAllStaffHandoffMessage(item, { ownerConfirmed = false } = {}) {
+export function buildAllStaffHandoffMessage(item, { ownerConfirmed = false, reopenNote = null } = {}) {
+  if (reopenNote) {
+    const lines = [
+      `【依頼一覧からの追加修正・差し戻し】${item.title}`,
+      `追加指示: ${reopenNote}`,
+      `元の依頼: ${item.summary ?? item.instruction}`,
+    ];
+    return lines.join('\n');
+  }
   const lines = [
-    `【待機キューからの実行指示】${item.title}`,
+    `【依頼一覧からの実行指示】${item.title}`,
     `内容: ${item.instruction}`,
   ];
   if (item.trigger?.conditionText) {
@@ -617,12 +694,27 @@ export function createAllStaffFollowupStore({ file, now = () => Date.now() }) {
       if (!body || typeof body !== 'object' || Array.isArray(body)) {
         throw badRequest('payload_invalid', 'request body must be an object');
       }
-      const allowed = ['title', 'instruction', 'source', 'trigger', 'target', 'status', 'requiresOwnerApproval'];
+      const allowed = [
+        'title',
+        'summary',
+        'instruction',
+        'source',
+        'trigger',
+        'target',
+        'status',
+        'requiresOwnerApproval',
+        'completionSummary',
+        'verifiedArtifacts',
+        'linkedSessionId',
+        'linkedModel',
+        'linkedEffort',
+      ];
       const unknown = Object.keys(body).filter((key) => !allowed.includes(key));
       if (unknown.length) {
         throw badRequest('payload_invalid', `unexpected fields: ${unknown.join(', ')}`);
       }
       const title = cleanSingleLine(body.title, 'title', MAX_TITLE_CHARS);
+      const summary = cleanSingleLine(body.summary, 'summary', MAX_SUMMARY_CHARS, { optional: true });
       const instruction = cleanMultiLine(body.instruction, 'instruction', MAX_INSTRUCTION_BYTES);
       const source = body.source === undefined ? defaultSource : body.source;
       if (!FOLLOWUP_SOURCES.includes(source)) {
@@ -631,26 +723,44 @@ export function createAllStaffFollowupStore({ file, now = () => Date.now() }) {
       const trigger = normalizeTrigger(body.trigger);
       const target = normalizeTarget(body.target);
       const status = body.status === undefined ? 'waiting' : body.status;
-      if (!ACTIVE_FOLLOWUP_STATUSES.includes(status)) {
-        throw badRequest('payload_invalid', 'initial status must be waiting or ready');
+      if (!CREATE_FOLLOWUP_STATUSES.includes(status)) {
+        throw badRequest('payload_invalid', `initial status must be one of: ${CREATE_FOLLOWUP_STATUSES.join(', ')}`);
       }
       if (body.requiresOwnerApproval !== undefined && typeof body.requiresOwnerApproval !== 'boolean') {
         throw badRequest('payload_invalid', 'requiresOwnerApproval must be a boolean');
       }
+      const completionSummary = cleanMultiLine(body.completionSummary, 'completionSummary', MAX_COMPLETION_SUMMARY_BYTES, { optional: true });
+      const verifiedArtifacts = normalizeArtifacts(body.verifiedArtifacts);
+      const linkedSessionId = normalizeOptionalSessionId(body.linkedSessionId, 'linkedSessionId');
+      const linkedModel = cleanSingleLine(body.linkedModel, 'linkedModel', MAX_MODEL_CHARS, { optional: true });
+      const linkedEffort = cleanSingleLine(body.linkedEffort, 'linkedEffort', MAX_EFFORT_CHARS, { optional: true });
+      const iso = new Date(now()).toISOString();
       const draft = {
         id: newFollowupId(),
         title,
+        summary,
         instruction,
         source,
-        createdAt: new Date(now()).toISOString(),
-        updatedAt: new Date(now()).toISOString(),
+        createdAt: iso,
+        updatedAt: iso,
         trigger,
         target,
         status,
         requiresOwnerApproval: body.requiresOwnerApproval === true,
-        readyAt: status === 'ready' ? new Date(now()).toISOString() : null,
-        triggeredAt: null,
-        triggeredBy: null,
+        readyAt: status === 'ready' ? iso : null,
+        triggeredAt: status === 'in_progress' ? iso : null,
+        triggeredBy: status === 'in_progress' ? source : null,
+        completionSummary,
+        verifiedArtifacts,
+        linkedSessionId,
+        linkedModel,
+        linkedEffort,
+        reportedDoneAt: status === 'completed_pending_owner' ? iso : null,
+        reportedDoneBy: status === 'completed_pending_owner' ? source : null,
+        ownerConfirmedAt: null,
+        ownerConfirmedBy: null,
+        reopenNote: null,
+        reopenedAt: null,
         completedAt: null,
         cancelledAt: null,
         triggerReason: null,
@@ -675,7 +785,21 @@ export function createAllStaffFollowupStore({ file, now = () => Date.now() }) {
       if (!body || typeof body !== 'object' || Array.isArray(body)) {
         throw badRequest('payload_invalid', 'request body must be an object');
       }
-      const allowed = ['title', 'instruction', 'trigger', 'target', 'status', 'requiresOwnerApproval', 'triggerReason'];
+      const allowed = [
+        'title',
+        'summary',
+        'instruction',
+        'trigger',
+        'target',
+        'status',
+        'requiresOwnerApproval',
+        'triggerReason',
+        'completionSummary',
+        'verifiedArtifacts',
+        'linkedSessionId',
+        'linkedModel',
+        'linkedEffort',
+      ];
       const keys = Object.keys(body);
       if (keys.length === 0 || keys.some((key) => !allowed.includes(key))) {
         throw badRequest('payload_invalid', `expected fields: ${allowed.join(', ')}`);
@@ -689,11 +813,27 @@ export function createAllStaffFollowupStore({ file, now = () => Date.now() }) {
         const iso = new Date(now()).toISOString();
 
         if (body.title !== undefined) next.title = cleanSingleLine(body.title, 'title', MAX_TITLE_CHARS);
+        if (body.summary !== undefined) next.summary = cleanSingleLine(body.summary, 'summary', MAX_SUMMARY_CHARS, { optional: true });
         if (body.instruction !== undefined) next.instruction = cleanMultiLine(body.instruction, 'instruction', MAX_INSTRUCTION_BYTES);
         if (body.trigger !== undefined) next.trigger = normalizeTrigger(body.trigger);
         if (body.target !== undefined) next.target = normalizeTarget(body.target);
         if (body.triggerReason !== undefined) {
           next.triggerReason = cleanSingleLine(body.triggerReason, 'triggerReason', MAX_CONDITION_CHARS, { optional: true });
+        }
+        if (body.completionSummary !== undefined) {
+          next.completionSummary = cleanMultiLine(body.completionSummary, 'completionSummary', MAX_COMPLETION_SUMMARY_BYTES, { optional: true });
+        }
+        if (body.verifiedArtifacts !== undefined) {
+          next.verifiedArtifacts = normalizeArtifacts(body.verifiedArtifacts);
+        }
+        if (body.linkedSessionId !== undefined) {
+          next.linkedSessionId = normalizeOptionalSessionId(body.linkedSessionId, 'linkedSessionId');
+        }
+        if (body.linkedModel !== undefined) {
+          next.linkedModel = cleanSingleLine(body.linkedModel, 'linkedModel', MAX_MODEL_CHARS, { optional: true });
+        }
+        if (body.linkedEffort !== undefined) {
+          next.linkedEffort = cleanSingleLine(body.linkedEffort, 'linkedEffort', MAX_EFFORT_CHARS, { optional: true });
         }
 
         if (body.requiresOwnerApproval !== undefined) {
@@ -723,7 +863,7 @@ export function createAllStaffFollowupStore({ file, now = () => Date.now() }) {
           if (!FOLLOWUP_STATUSES.includes(body.status)) {
             throw badRequest('payload_invalid', `status must be one of: ${FOLLOWUP_STATUSES.join(', ')}`);
           }
-          if (body.status === 'triggered' && lock.blocked && callerKind !== 'owner') {
+          if ((body.status === 'triggered' || body.status === 'in_progress') && lock.blocked && callerKind !== 'owner') {
             throw new BridgeError(
               403,
               'owner_approval_required',
@@ -731,19 +871,135 @@ export function createAllStaffFollowupStore({ file, now = () => Date.now() }) {
               { details: { followupId: current.id, lock } },
             );
           }
+          if (body.status === 'completed' && callerKind !== 'owner') {
+            throw new BridgeError(
+              403,
+              'owner_confirmation_required',
+              'only the owner may confirm final completion; report work done via report-done (completed_pending_owner)',
+              { details: { followupId: current.id } },
+            );
+          }
           next.status = body.status;
           if (body.status === 'ready' && !next.readyAt) next.readyAt = iso;
-          if (body.status === 'triggered') {
+          if (body.status === 'triggered' || body.status === 'in_progress') {
             next.triggeredAt = next.triggeredAt ?? iso;
             next.triggeredBy = next.triggeredBy ?? callerKind;
           }
-          if (body.status === 'completed') next.completedAt = iso;
+          if (body.status === 'completed_pending_owner') {
+            next.reportedDoneAt = iso;
+            next.reportedDoneBy = callerKind;
+          }
+          if (body.status === 'completed') {
+            next.completedAt = iso;
+            next.ownerConfirmedAt = next.ownerConfirmedAt ?? iso;
+            next.ownerConfirmedBy = next.ownerConfirmedBy ?? callerKind;
+          }
           if (body.status === 'cancelled') next.cancelledAt = iso;
         }
 
         next.updatedAt = iso;
         doc.items[index] = next;
         return structuredClone(next);
+      });
+    },
+    reportDone(id, {
+      completionSummary,
+      verifiedArtifacts = null,
+      linkedSessionId = undefined,
+      callerKind = 'monet',
+    } = {}) {
+      if (!FOLLOWUP_ID.test(id ?? '')) throw notFound('follow-up item not found');
+      const cleanSummary = cleanMultiLine(completionSummary, 'completionSummary', MAX_COMPLETION_SUMMARY_BYTES);
+      const cleanArtifacts = verifiedArtifacts !== null && verifiedArtifacts !== undefined
+        ? normalizeArtifacts(verifiedArtifacts)
+        : null;
+      const cleanSession = linkedSessionId !== undefined
+        ? normalizeOptionalSessionId(linkedSessionId, 'linkedSessionId')
+        : undefined;
+      return state.mutate((doc) => {
+        doc.items ??= [];
+        const index = doc.items.findIndex((item) => item.id === id);
+        if (index === -1) throw notFound('follow-up item not found');
+        const current = doc.items[index];
+        if (current.status === 'cancelled') {
+          throw conflict('followup_closed', 'cannot report done on a cancelled item');
+        }
+        if (current.status === 'completed' && current.ownerConfirmedAt) {
+          throw conflict('followup_closed', 'item is already confirmed complete by the owner');
+        }
+        const iso = new Date(now()).toISOString();
+        const next = {
+          ...current,
+          status: 'completed_pending_owner',
+          completionSummary: cleanSummary,
+          verifiedArtifacts: cleanArtifacts ?? (Array.isArray(current.verifiedArtifacts) ? current.verifiedArtifacts : []),
+          linkedSessionId: cleanSession !== undefined ? cleanSession : (current.linkedSessionId ?? null),
+          reportedDoneAt: iso,
+          reportedDoneBy: callerKind,
+          updatedAt: iso,
+        };
+        doc.items[index] = next;
+        return structuredClone(next);
+      });
+    },
+    confirm(id, { callerKind = 'owner', confirmedBy = null } = {}) {
+      if (!FOLLOWUP_ID.test(id ?? '')) throw notFound('follow-up item not found');
+      if (callerKind !== 'owner') {
+        throw new BridgeError(
+          403,
+          'owner_confirmation_required',
+          'only the owner may confirm final completion of an All Staff request',
+        );
+      }
+      return state.mutate((doc) => {
+        doc.items ??= [];
+        const index = doc.items.findIndex((item) => item.id === id);
+        if (index === -1) throw notFound('follow-up item not found');
+        const current = doc.items[index];
+        if (current.status === 'cancelled') {
+          throw conflict('followup_closed', 'cannot confirm a cancelled item');
+        }
+        const iso = new Date(now()).toISOString();
+        const next = {
+          ...current,
+          status: 'completed',
+          completedAt: current.completedAt ?? iso,
+          ownerConfirmedAt: iso,
+          ownerConfirmedBy: confirmedBy ?? 'owner',
+          updatedAt: iso,
+        };
+        doc.items[index] = next;
+        return structuredClone(next);
+      });
+    },
+    reopen(id, { note = null, status = 'in_progress', callerKind = 'owner' } = {}) {
+      if (!FOLLOWUP_ID.test(id ?? '')) throw notFound('follow-up item not found');
+      if (callerKind !== 'owner') {
+        throw new BridgeError(403, 'owner_confirmation_required', 'only the owner may reopen an All Staff request');
+      }
+      const nextStatus = status === 'ready' || status === 'waiting' ? status : 'in_progress';
+      const cleanNote = cleanMultiLine(note, 'note', MAX_COMPLETION_SUMMARY_BYTES, { optional: true });
+      return state.mutate((doc) => {
+        doc.items ??= [];
+        const index = doc.items.findIndex((item) => item.id === id);
+        if (index === -1) throw notFound('follow-up item not found');
+        const current = doc.items[index];
+        const iso = new Date(now()).toISOString();
+        const next = {
+          ...current,
+          status: nextStatus,
+          ownerConfirmedAt: null,
+          ownerConfirmedBy: null,
+          completedAt: null,
+          reopenNote: cleanNote,
+          reopenedAt: iso,
+          updatedAt: iso,
+        };
+        doc.items[index] = next;
+        return {
+          item: structuredClone(next),
+          handoffMessage: buildAllStaffHandoffMessage(next, { reopenNote: cleanNote ?? '追加対応をお願いします' }),
+        };
       });
     },
     trigger(id, { callerKind = 'owner', ownerConfirmed = false, reason = null, projectsById = null } = {}) {

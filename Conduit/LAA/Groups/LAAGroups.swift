@@ -233,12 +233,15 @@ final class LAAGroupsStore: ObservableObject {
     @Published private(set) var liveAttribution: LiveTurnAttribution = .none
     /// Timestamp recorded when the active streaming turn started.
     private(set) var liveTurnStartedAt: Date?
+    /// Session ID that owns the current live group speaker attribution.
+    private(set) var liveSessionID: String?
 
     var liveSourceKind: LAAMessageSourceKind? { liveAttribution.sourceKind }
     var liveIsOwnerNote: Bool { liveAttribution.isOwnerNote }
     var liveSpeakerInvalid: Bool { liveAttribution.speakerInvalid }
 
     private var pendingAttribution: LiveTurnAttribution?
+    private var pendingSessionID: String?
     private var bySession: [String: String] = [:]
     private let defaults: UserDefaults
     private static let cacheKey = "laa.groups.listing.v1"
@@ -405,7 +408,8 @@ final class LAAGroupsStore: ObservableObject {
     func noteSpeaker(
         _ speaker: String?,
         sourceKind: LAAMessageSourceKind? = nil,
-        isOwnerNote: Bool = false
+        isOwnerNote: Bool = false,
+        sessionID: String? = nil
     ) {
         let trimmed = speaker?.trimmingCharacters(in: .whitespacesAndNewlines)
         let validated = LAAGroup.validatedSpeaker(trimmed)
@@ -416,23 +420,37 @@ final class LAAGroupsStore: ObservableObject {
             sourceKind: sourceKind,
             isOwnerNote: isOwnerNote
         )
+        pendingSessionID = sessionID?.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    /// Active group speaker scoped to the currently open conversation IDs so
+    /// an attribution from a disconnected or rotated session never leaks.
+    func liveSpeaker(forSessionIDs ids: Set<String>) -> String? {
+        guard let speaker = liveSpeaker else { return nil }
+        if let owner = liveSessionID, !owner.isEmpty, !ids.isEmpty, !ids.contains(owner) {
+            return nil
+        }
+        return speaker
     }
 
     /// A turn started in the open conversation: the member/source named just before
     /// it, else nobody (conversation agent's own turn).
-    func turnStarted(at now: Date = Date()) {
+    func turnStarted(sessionID: String? = nil, at now: Date = Date()) {
         let attribution = pendingAttribution ?? .none
+        let resolvedSession = sessionID?.trimmingCharacters(in: .whitespacesAndNewlines) ?? pendingSessionID
         pendingAttribution = nil
+        pendingSessionID = nil
         liveTurnStartedAt = now
+        liveSessionID = resolvedSession
         if liveAttribution != attribution { liveAttribution = attribution }
         if liveSpeaker != attribution.speaker { liveSpeaker = attribution.speaker }
     }
 
     /// Promotes a queued speaker attribution if thinking/reasoning arrives
     /// before `message.start` so All Staff shows the active speaker immediately.
-    func promotePendingIfNeeded(at now: Date = Date()) {
+    func promotePendingIfNeeded(sessionID: String? = nil, at now: Date = Date()) {
         guard pendingAttribution != nil, liveSpeaker == nil else { return }
-        turnStarted(at: now)
+        turnStarted(sessionID: sessionID, at: now)
     }
 
     /// The turn settled: who said it, for its row. Clears live state while
@@ -441,6 +459,7 @@ final class LAAGroupsStore: ObservableObject {
     func turnSettled() -> String? {
         let speaker = liveAttribution.speaker
         liveTurnStartedAt = nil
+        liveSessionID = nil
         if liveAttribution != .none { liveAttribution = .none }
         if liveSpeaker != nil { liveSpeaker = nil }
         return speaker
@@ -448,7 +467,9 @@ final class LAAGroupsStore: ObservableObject {
 
     func turnAbandoned() {
         pendingAttribution = nil
+        pendingSessionID = nil
         liveTurnStartedAt = nil
+        liveSessionID = nil
         if liveAttribution != .none { liveAttribution = .none }
         if liveSpeaker != nil { liveSpeaker = nil }
     }
@@ -465,18 +486,27 @@ enum LAAGroupsFailure: Error {
 }
 
 extension AppState {
+    /// All known identifiers for the currently open conversation (runtime,
+    /// stored, and lineage IDs).
+    var laaActiveSessionIDs: Set<String> {
+        var ids = activeChatScrollSessionIdentity.equivalentSessionIDs
+        if let activeSessionId { ids.insert(activeSessionId) }
+        return ids
+    }
+
     /// The group whose conversation is open, else nil (a 1:1 chat). Looked
     /// up by the open conversation's ids, never by scanning messages.
     var laaActiveGroup: LAAGroup? {
         guard Self.profilesMatch(conversationIdentityProfile, LAAGroup.monet) else { return nil }
-        var ids = activeChatScrollSessionIdentity.equivalentSessionIDs
-        if let activeSessionId { ids.insert(activeSessionId) }
-        return LAAGroupsStore.shared.group(forSessionIDs: ids)
+        return LAAGroupsStore.shared.group(forSessionIDs: laaActiveSessionIDs)
     }
 
     /// Opens a group's conversation: Monet's chat at the group's session, on
     /// the employee chat's fast route (its kept copy shows while it opens).
     func laaOpenGroup(_ group: LAAGroup) {
+        if !laaActiveSessionIDs.contains(group.sessionID) {
+            LAAGroupsStore.shared.turnAbandoned()
+        }
         LAAGroupsStore.shared.resetAddressee(group)
         laaOpenMonetConversation(group.sessionID)
     }

@@ -23,14 +23,21 @@ import {
 export const FOLLOWUPS_USAGE = `laa-bridge followups list [--status <csv>] [--all] [--json]
   laa-bridge followups get <fup_id> [--json]
   laa-bridge followups add [--file <json|->] [--title <text> --instruction <text> ...] [--json]
+      --summary <text>    --status <waiting|ready|in_progress|completed_pending_owner>
       --trigger-type <session_completed|project_requirements_completed|all_pending_except|time|manual>
       --condition <text>    --session <id> (repeatable)    --project <prj_id>
       --requirement <req_id> (repeatable)    --after <iso>
       --target-project <prj_id>    --target-requirement <req_id>    --assign <laa-staff>
+      --linked-session <id>    --linked-model <name>    --linked-effort <level>
+      --completion-summary <text>    --artifact <text> (repeatable)
       --source <owner|monet>    --require-approval
-  laa-bridge followups update <fup_id> [--file <json|->] [--title <text>] [--instruction <text>]
-      [--status <waiting|ready|triggered|completed|cancelled>] [--condition <text>] [--require-approval] [--json]
-  laa-bridge followups complete <fup_id> [--json]
+  laa-bridge followups update <fup_id> [--file <json|->] [--title <text>] [--summary <text>] [--instruction <text>]
+      [--status <waiting|ready|in_progress|triggered|completed_pending_owner|cancelled>] [--condition <text>]
+      [--linked-session <id>] [--linked-model <name>] [--linked-effort <level>] [--require-approval] [--json]
+  laa-bridge followups report-done <fup_id> --summary <text> [--artifact <text> ...] [--linked-session <id>] [--json]
+  laa-bridge followups confirm <fup_id> --owner-confirmed [--json]
+  laa-bridge followups reopen <fup_id> [--note <text>] --owner-confirmed [--json]
+  laa-bridge followups complete <fup_id> [--summary <text>] [--artifact <text> ...] [--owner-confirmed] [--json]
   laa-bridge followups cancel <fup_id> [--json]
   laa-bridge followups delete <fup_id> [--json]
   laa-bridge followups trigger <fup_id> [--reason <text>] [--json]
@@ -38,7 +45,7 @@ export const FOLLOWUPS_USAGE = `laa-bridge followups list [--status <csv>] [--al
 
 const MAX_INPUT = 65_536;
 const BOOLEAN_FLAGS = new Set(['json', 'all', 'require-approval', 'help', 'awaiting-review', 'owner-confirmed']);
-const REPEATED_FLAGS = new Set(['session', 'requirement', 'completed-session']);
+const REPEATED_FLAGS = new Set(['session', 'requirement', 'completed-session', 'artifact']);
 
 function parseFollowupArgs(argv) {
   const positional = [];
@@ -190,6 +197,9 @@ export async function followupsCommand(
           active: all.filter((item) => ACTIVE_FOLLOWUP_STATUSES.includes(item.status)).length,
           waiting: all.filter((item) => item.status === 'waiting').length,
           ready: all.filter((item) => item.status === 'ready').length,
+          inProgress: all.filter((item) => item.status === 'in_progress' || item.status === 'triggered').length,
+          pendingOwner: all.filter((item) => item.status === 'completed_pending_owner').length,
+          completed: all.filter((item) => item.status === 'completed').length,
           history: all.filter((item) => HISTORY_FOLLOWUP_STATUSES.includes(item.status)).length,
         };
         const items = (statuses
@@ -226,10 +236,17 @@ export async function followupsCommand(
           };
           body = {
             title: flags.title,
+            ...(flags.summary ? { summary: flags.summary } : {}),
             instruction: flags.instruction,
             source: flags.source ?? 'monet',
+            ...(flags.status ? { status: flags.status } : {}),
             trigger,
             target: targetObj,
+            ...(flags['linked-session'] ? { linkedSessionId: flags['linked-session'] } : {}),
+            ...(flags['linked-model'] ? { linkedModel: flags['linked-model'] } : {}),
+            ...(flags['linked-effort'] ? { linkedEffort: flags['linked-effort'] } : {}),
+            ...(flags['completion-summary'] ? { completionSummary: flags['completion-summary'] } : {}),
+            ...(flags.artifact ? { verifiedArtifacts: flags.artifact } : {}),
             ...(flags['require-approval'] ? { requiresOwnerApproval: true } : {}),
           };
         }
@@ -245,8 +262,14 @@ export async function followupsCommand(
         } else {
           patch = {};
           if (flags.title !== undefined) patch.title = flags.title;
+          if (flags.summary !== undefined) patch.summary = flags.summary;
           if (flags.instruction !== undefined) patch.instruction = flags.instruction;
           if (flags.status !== undefined) patch.status = flags.status;
+          if (flags['linked-session'] !== undefined) patch.linkedSessionId = flags['linked-session'];
+          if (flags['linked-model'] !== undefined) patch.linkedModel = flags['linked-model'];
+          if (flags['linked-effort'] !== undefined) patch.linkedEffort = flags['linked-effort'];
+          if (flags['completion-summary'] !== undefined) patch.completionSummary = flags['completion-summary'];
+          if (flags.artifact !== undefined) patch.verifiedArtifacts = flags.artifact;
           if (flags['require-approval']) patch.requiresOwnerApproval = true;
           if (flags.condition !== undefined || flags['trigger-type'] !== undefined || flags.session || flags.project || flags.requirement || flags.after) {
             const existing = store.get(target);
@@ -262,14 +285,58 @@ export async function followupsCommand(
             };
           }
         }
-        // CLI mutations from Monet/automation cannot clear owner-approval locks.
+        // CLI mutations from Monet/automation cannot clear owner-approval locks or self-confirm final completion.
         const updated = store.update(target, patch, { callerKind: 'monet', projectsById: context.projectsById });
         return printOk({ item: decorateFollowup(updated, context) }, json, out);
       }
 
+      case 'report-done': {
+        if (!FOLLOWUP_ID.test(target ?? '')) throw notFound('follow-up item not found');
+        const summary = flags.summary ?? flags['completion-summary'];
+        const updated = store.reportDone(target, {
+          completionSummary: summary,
+          verifiedArtifacts: flags.artifact,
+          linkedSessionId: flags['linked-session'],
+          callerKind: 'monet',
+        });
+        return printOk({ item: decorateFollowup(updated, context) }, json, out);
+      }
+
+      case 'confirm': {
+        if (!FOLLOWUP_ID.test(target ?? '')) throw notFound('follow-up item not found');
+        const updated = store.confirm(target, {
+          callerKind: flags['owner-confirmed'] ? 'owner' : 'monet',
+          confirmedBy: 'owner-cli',
+        });
+        return printOk({ item: decorateFollowup(updated, context) }, json, out);
+      }
+
+      case 'reopen': {
+        if (!FOLLOWUP_ID.test(target ?? '')) throw notFound('follow-up item not found');
+        const result = store.reopen(target, {
+          note: flags.note ?? null,
+          status: flags.status ?? 'in_progress',
+          callerKind: flags['owner-confirmed'] ? 'owner' : 'monet',
+        });
+        return printOk({
+          item: decorateFollowup(result.item, context),
+          handoffMessage: result.handoffMessage,
+        }, json, out);
+      }
+
       case 'complete': {
         if (!FOLLOWUP_ID.test(target ?? '')) throw notFound('follow-up item not found');
-        const updated = store.update(target, { status: 'completed' }, { callerKind: 'monet', projectsById: context.projectsById });
+        if (flags['owner-confirmed']) {
+          const updated = store.confirm(target, { callerKind: 'owner', confirmedBy: 'owner-cli' });
+          return printOk({ item: decorateFollowup(updated, context) }, json, out);
+        }
+        const summary = flags.summary ?? flags['completion-summary'] ?? '対応・実物確認を完了しました。最終確認をお願いします。';
+        const updated = store.reportDone(target, {
+          completionSummary: summary,
+          verifiedArtifacts: flags.artifact,
+          linkedSessionId: flags['linked-session'],
+          callerKind: 'monet',
+        });
         return printOk({ item: decorateFollowup(updated, context) }, json, out);
       }
 

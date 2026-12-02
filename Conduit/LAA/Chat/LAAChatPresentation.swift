@@ -52,12 +52,15 @@ enum LAAChatVisibility {
             if !(kind == "internal_notification" && MessageNormalizer.isCronReportNote(trimmed)) {
                 return true
             }
-            // Pre-verification raw Session relay notices must never surface in All Staff
-            // (owner ruling 2026-11-30). Scoped to `internal_notification` so normal
-            // owner/Monet dialogue mentioning these terms remains visible.
+            // Pre-verification raw Session relay notices and internal rotation
+            // handoff/pointer notes must never surface in All Staff (owner
+            // rulings 2026-11-30 & 2026-12-02). Scoped to `internal_notification`
+            // so normal owner/Monet dialogue mentioning these terms stays visible.
             if trimmed.contains("Monet｜Sessionからの報告")
                 || trimmed.contains("Monetの照合前")
-                || trimmed.contains("monet_followup_unacked") {
+                || trimmed.contains("monet_followup_unacked")
+                || trimmed.contains("Monet｜前の会話からの引継ぎ")
+                || trimmed.contains("Monet｜会話の切替") {
                 return true
             }
         }

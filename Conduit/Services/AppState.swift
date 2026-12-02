@@ -1400,6 +1400,9 @@ final class AppState: ObservableObject {
             // The wait is over: the employee's next wait picks its word again.
             if oldValue.isRunning, !turnState.isRunning {
                 LAAStaffThinking.shared.endWait(profile: conversationIdentityProfile)
+                if pendingStreamingCompletion == nil {
+                    LAAGroupsStore.shared.turnAbandoned()
+                }
             } else if !oldValue.isRunning, turnState.isRunning {
                 // Running again without a send: the same wait under the grace, else a new one.
                 LAAStaffThinking.shared.resumeWait(profile: conversationIdentityProfile)
@@ -15268,7 +15271,7 @@ final class AppState: ObservableObject {
         // owner's message is for (read and reset at send).
         client.onLAAGroupSpeaker = { [weak self] sessionID, speaker, sourceKind, isOwnerNote in
             guard let self, self.activeClientEpoch == epoch, self.eventBelongsToActiveSession(sessionID) else { return }
-            LAAGroupsStore.shared.noteSpeaker(speaker, sourceKind: sourceKind, isOwnerNote: isOwnerNote)
+            LAAGroupsStore.shared.noteSpeaker(speaker, sourceKind: sourceKind, isOwnerNote: isOwnerNote, sessionID: sessionID)
         }
         client.onLAAGroupsReady = { [weak self, weak client] in
             guard let self, let client, self.activeClientEpoch == epoch, let dashboardID = self.activeDashboardID else { return }
@@ -18383,6 +18386,11 @@ final class AppState: ObservableObject {
             revision: turnLifecycleEvidence.revision &+ 1,
             running: turnState.isRunning
         )
+        #if LAA_BUILD
+        if !turnState.isRunning {
+            LAAGroupsStore.shared.turnAbandoned()
+        }
+        #endif
         turnStateIsStale = false
         return true
     }
@@ -19168,6 +19176,9 @@ final class AppState: ObservableObject {
         // spinner alive on state we can no longer trust. Local RPC claims
         // survive — they are bounded by their own request timeout.
         invalidateServerCompactionState()
+        #if LAA_BUILD
+        LAAGroupsStore.shared.turnAbandoned()
+        #endif
         guard connection != nil else { return }
         turnState = .reconnecting
         noteConnectionStep("Socket closed")
@@ -35022,7 +35033,7 @@ final class AppState: ObservableObject {
             settleReasoningSegmentIntoTranscript()
             resetReasoningTurn()
 #if LAA_BUILD
-            LAAGroupsStore.shared.turnStarted()
+            LAAGroupsStore.shared.turnStarted(sessionID: streamSessionId)
 #endif
             setRunning(true)
             notifyVoiceAssistant(.started(sessionID: streamSessionId))
@@ -35046,7 +35057,7 @@ final class AppState: ObservableObject {
         case .reasoningDelta(_, let text):
             finalizePendingStreamingCompletion()
             #if LAA_BUILD
-            LAAGroupsStore.shared.promotePendingIfNeeded()
+            LAAGroupsStore.shared.promotePendingIfNeeded(sessionID: streamSessionId)
             #endif
             receivedReasoningForCurrentTurn = true
             appendReasoning(text)
@@ -35055,7 +35066,7 @@ final class AppState: ObservableObject {
         case .thinkingStatus:
             #if LAA_BUILD
             finalizePendingStreamingCompletion()
-            LAAGroupsStore.shared.promotePendingIfNeeded()
+            LAAGroupsStore.shared.promotePendingIfNeeded(sessionID: streamSessionId)
             if liveTurn.thinkingStatus == nil { liveTurn.thinkingStatus = LAACopy.chatThinking }
             setRunning(true)
             #endif
@@ -36566,6 +36577,11 @@ final class AppState: ObservableObject {
             // locally-owned turn must anchor AFTER it.
             recordLocalOrderingDebtForSettledTurn()
             locallyOwnedInFlightTurn = nil
+            #if LAA_BUILD
+            if pendingStreamingCompletion == nil {
+                LAAGroupsStore.shared.turnAbandoned()
+            }
+            #endif
         }
         // Every message and reasoning delta re-affirms `.running`. Writing
         // the same value would still publish AppState once per gateway frame
