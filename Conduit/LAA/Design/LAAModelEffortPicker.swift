@@ -418,6 +418,9 @@ struct LAAModelCapsule: View {
             let words = parts.map { $0.prefix(1).uppercased() + $0.dropFirst() }
             return (["DeepSeek"] + words).joined(separator: " ")
         }
+        if lower == "laa-colab-open-llm" || lower == "colab-gemma-4-26b-a4b" || lower.hasPrefix("gemma-4-26b-a4b") {
+            return "Gemma 4 26B-A4B Abliterated"
+        }
         if let parsed = parseKimiWireID(raw) {
             return parsed
         }
@@ -677,6 +680,9 @@ struct LAAWrapRow: Layout {
 enum LAAModelFilter {
     static func isHiddenByPolicy(_ modelID: String) -> Bool {
         let key = normalizeKey(modelID)
+        if key == "qwen3:4b" || (key == "4b" && modelID.lowercased().contains("qwen3:4b")) || key == "local-qwen-4b" {
+            return true
+        }
         if key.contains("kimi") && !key.contains("abliterated") {
             return true
         }
@@ -801,8 +807,10 @@ enum LAAModelPickerCategorizer {
         if harness.kind == .dshOrchestrator
             || rawProvider == "laa-monet-uncensored"
             || rawProvider == "dsh-refuseless"
+            || rawProvider == "pi-colab-llm"
             || rawProvider == "pi-local"
             || rawProvider == "local"
+            || rawModel == "laa-colab-open-llm"
             || rawModel.contains("uncensored")
             || rawModel.contains("abliterated")
             || rawModel.hasPrefix("local-")

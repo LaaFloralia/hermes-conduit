@@ -113,7 +113,7 @@ extension LAAWorkModelSelection {
         if profile.available == false { return false }
         if metered(profile) || profile.manual == true { return false }
         let provider = profile.provider.lowercased()
-        if ["dsh", "dsh-refuseless", "dsh-venice", "deepseek"].contains(provider) { return false }
+        if ["dsh", "dsh-refuseless", "dsh-venice", "deepseek", "pi-colab-llm", "pi-local"].contains(provider) { return false }
         if let harness = profile.harness?.lowercased(),
            ["dsh", "dsh-worker", "dsh-orchestrator", "deepseek"].contains(harness) { return false }
         return true

@@ -472,19 +472,37 @@ final class LAAModelEffortSelectionTests: XCTestCase {
         XCTAssertFalse(LAAModelFilter.isHiddenByPolicy("swe-2.1"))
         XCTAssertFalse(LAAModelFilter.isHiddenByPolicy("swe-2-1-medium"))
 
+        XCTAssertTrue(LAAModelFilter.isHiddenByPolicy("qwen3:4b"))
+        XCTAssertTrue(LAAModelFilter.isHiddenByPolicy("local-qwen-4b"))
+        XCTAssertFalse(LAAModelFilter.isHiddenByPolicy("laa-colab-open-llm"))
+
         XCTAssertEqual(LAAModelCapsule.readableName("kimi-k2.5-abliterated-fast"), "Kimi K2.5 Abliterated")
+        XCTAssertEqual(LAAModelCapsule.readableName("laa-colab-open-llm"), "Gemma 4 26B-A4B Abliterated")
         XCTAssertEqual(LAAModelCapsule.readableName("qwen3-coder-plus"), "Qwen3 Coder Plus")
         XCTAssertEqual(LAAModelCapsule.readableName("local-qwen3-coder"), "Local Qwen3 Coder")
 
         XCTAssertEqual(LAAHarness.work("pi-local")?.kind, .pi)
+        XCTAssertEqual(LAAHarness.work("pi-colab-llm")?.kind, .pi)
         XCTAssertEqual(LAAHarness.work("pi-refuseless")?.kind, .pi)
         XCTAssertEqual(LAAHarness.work("local")?.kind, .pi)
         XCTAssertTrue(LAAHarness.metered(workProvider: "pi-refuseless"))
+        XCTAssertFalse(LAAHarness.metered(workProvider: "pi-colab-llm"))
 
         let claudeHarness = try XCTUnwrap(LAAHarness.work("claude"))
         let piGeminiHarness = try XCTUnwrap(LAAHarness.work("pi-gemini-api"))
         let piLocalHarness = try XCTUnwrap(LAAHarness.work("pi-local"))
+        let piColabHarness = try XCTUnwrap(LAAHarness.work("pi-colab-llm"))
         let devinHarness = try XCTUnwrap(LAAHarness.work("devin"))
+
+        XCTAssertEqual(
+            LAAModelPickerCategorizer.category(
+                harness: piColabHarness,
+                model: "laa-colab-open-llm",
+                provider: "pi-colab-llm",
+                metered: false
+            ),
+            .uncensoredLocal
+        )
 
         XCTAssertEqual(
             LAAModelPickerCategorizer.category(
