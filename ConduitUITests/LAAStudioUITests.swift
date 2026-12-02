@@ -188,10 +188,9 @@ final class LAAStudioUITests: XCTestCase {
     }
 
     private func openWorks(_ app: XCUIApplication) {
-        let rootWork = app.buttons["laa.studio.work.70175325-5cf4-421f-8a6f-95beae8fca92"]
-        XCTAssertTrue(rootWork.waitForExistence(timeout: 30))
         let menu = app.buttons["laa.studio.menu"]
-        XCTAssertTrue(menu.waitForExistence(timeout: 15))
+        XCTAssertTrue(menu.waitForExistence(timeout: 30))
+        XCTAssertFalse(app.buttons["laa.studio.work.70175325-5cf4-421f-8a6f-95beae8fca92"].exists)
         if !menu.isHittable { app.swipeUp() }
         menu.tap()
         let allWorks = app.buttons["laa.studio.allWorks"]

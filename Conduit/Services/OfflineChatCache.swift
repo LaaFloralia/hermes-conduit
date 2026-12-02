@@ -617,10 +617,24 @@ final class OfflineChatCacheStore {
         removeUnlistedTranscripts(snapshot, dashboardID: dashboardID, profile: profile)
     }
 
-    /// The conversation's own words: a user or assistant row with text.
+    /// The conversation's own words: a visible user or assistant row with text.
     static func isTurn(_ row: OfflineCachedMessage) -> Bool {
-        (row.role == .user || row.role == .assistant)
-            && !row.content.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        guard row.role == .user || row.role == .assistant else { return false }
+        let trimmed = row.content.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return false }
+        #if LAA_BUILD
+        if LAAChatVisibility.isInternalText(
+            row.rawContent ?? row.content,
+            displayKind: row.displayKind,
+            audience: row.audience
+        ) {
+            return false
+        }
+        if row.role == .assistant && LAAChatsPreview.isNoReplySentinel(trimmed) {
+            return false
+        }
+        #endif
+        return true
     }
 
     /// Whether `rows` hold any of the conversation's own words.

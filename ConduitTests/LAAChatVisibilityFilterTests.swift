@@ -435,6 +435,16 @@ final class LAAChatVisibilityFilterTests: XCTestCase {
         decisionBoardAlert.laaSourceKind = .decisionBoard
         decisionBoardAlert.laaOwnerNote = true
         XCTAssertTrue(LAAChatVisibility.shows(decisionBoardAlert))
+
+        // Compaction can strip display_kind from rotation handoff cron envelopes; still keep them hidden.
+        let strippedRotationHandoff = ChatMessage(
+            id: "stripped-handoff",
+            role: .user,
+            content: "[Cron job \"Monet｜前の会話からの引継ぎ\" report: shown in the chat, no reply asked for]\n\n1. いま進めていること",
+            timestamp: "30",
+            displayKind: nil
+        )
+        XCTAssertFalse(LAAChatVisibility.shows(strippedRotationHandoff))
     }
 }
 #endif

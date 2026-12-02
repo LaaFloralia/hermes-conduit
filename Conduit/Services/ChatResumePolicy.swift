@@ -161,9 +161,23 @@ enum ChatResumeSessionResolver {
     /// their creation instant, so a conversation whose first turn is in flight
     /// still outranks older dated rows. Equal instants keep the earliest
     /// catalog row (strict `>`), which is deterministic and pinned by test.
-    static func latestChat(in rows: [SessionSummary]) -> SessionSummary? {
-        let chats = rows.filter { $0.source == .chat }
-        guard !chats.isEmpty else { return nil }
+    static func isRoutineContainer(_ row: SessionSummary, excludingIDs: Set<String> = []) -> Bool {
+        if !excludingIDs.isEmpty && !excludingIDs.isDisjoint(with: row.nestingIDs) {
+            return true
+        }
+        #if LAA_BUILD
+        if row.title.trimmingCharacters(in: .whitespacesAndNewlines) == LAACopy.Groups.routines {
+            return true
+        }
+        #endif
+        return false
+    }
+
+    static func latestChat(in rows: [SessionSummary], excludingIDs: Set<String> = []) -> SessionSummary? {
+        let allChats = rows.filter { $0.source == .chat }
+        guard !allChats.isEmpty else { return nil }
+        let nonRoutineChats = allChats.filter { !isRoutineContainer($0, excludingIDs: excludingIDs) }
+        let chats = nonRoutineChats.isEmpty ? allChats : nonRoutineChats
         var best: (row: SessionSummary, at: TimeInterval)?
         for row in chats {
             guard let at = row.lastActivityAt else { continue }

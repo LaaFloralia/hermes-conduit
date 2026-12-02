@@ -269,12 +269,33 @@ final class LAAEmployeeChatPreview: ObservableObject {
         defer { os_signpost(.end, log: log, name: "EmployeeCachedTranscript", signpostID: signpost) }
         let store = OfflineChatCacheStore(directory: directory)
         guard let snapshot = store.load(dashboardID: workspace.dashboardID, profile: workspace.profile) else { return nil }
-        // A dashboard employee chat must not substitute a bot/cron transcript.
-        let chatIDs = Set(snapshot.sessions.filter { $0.source == .chat }.map(\.id))
+        // A dashboard employee chat must not substitute a bot/cron transcript
+        // or the `定期実行` routines channel for a generic Monet fallback.
+        let chatSessions = snapshot.sessions.filter { $0.source == .chat }
+        let chatIDs = Set(chatSessions.map(\.id))
+        let nonRoutineChatIDs = Set(
+            chatSessions.filter {
+                $0.title.trimmingCharacters(in: .whitespacesAndNewlines) != LAACopy.Groups.routines
+            }.map(\.id)
+        )
+        let allowedIDs: Set<String> = {
+            if let preferredSessionID, chatIDs.contains(preferredSessionID) { return chatIDs }
+            return nonRoutineChatIDs.isEmpty ? chatIDs : nonRoutineChatIDs
+        }()
         let candidates = [preferredSessionID, snapshot.lastSessionID].compactMap { $0 }
             + snapshot.transcripts.map(\.sessionID)
-        guard let id = candidates.first(where: { chatIDs.contains($0) && snapshot.transcript(for: $0) != nil }),
-              let transcript = store.loadTranscript(id, dashboardID: workspace.dashboardID, profile: workspace.profile) else { return nil }
+        var fallback: OfflineCachedTranscript?
+        for candidate in candidates where allowedIDs.contains(candidate) && snapshot.transcript(for: candidate) != nil {
+            guard let transcript = store.loadTranscript(candidate, dashboardID: workspace.dashboardID, profile: workspace.profile) else { continue }
+            if preferredSessionID == candidate || !Self.renderable(transcript.messages.map(\.chatMessage)).isEmpty {
+                return TranscriptPerf.withoutRecording {
+                    OfflineChatPresentation(dashboardID: workspace.dashboardID, profile: workspace.profile,
+                                            snapshot: snapshot, displayedTranscript: transcript)
+                }
+            }
+            if fallback == nil { fallback = transcript }
+        }
+        guard let transcript = fallback else { return nil }
         return TranscriptPerf.withoutRecording {
             OfflineChatPresentation(dashboardID: workspace.dashboardID, profile: workspace.profile,
                                     snapshot: snapshot, displayedTranscript: transcript)

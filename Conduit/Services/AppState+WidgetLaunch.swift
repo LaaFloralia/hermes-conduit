@@ -224,6 +224,13 @@ extension AppState {
             let liveSocket = client.flatMap { $0.isConnected ? $0 : nil }
             // Prefer the profile's saved dashboard chat, then its latest
             // available chat. Create only after a successful empty catalog.
+            if Self.profilesMatch(workspace.profile, LAAGroup.monet),
+               link.reference == nil,
+               let client, client.laaHasGroups,
+               LAAGroupsStore.shared.dashboardID != workspace.dashboardID || LAAGroupsStore.shared.listing == nil {
+                await LAAGroupsStore.shared.load(client, dashboardID: workspace.dashboardID)
+                guard lease.isCurrent else { return .deferred }
+            }
             var rows = activeProfileSessions.filter { !$0.isArchived && $0.source == .chat }
             // A named chat (a group's, Monet's 1:1, All Staff for Monet) opens
             // that chat or nothing: never another of the employee's chats.
@@ -239,14 +246,24 @@ extension AppState {
                     return .failed(AppLocalization.string("WidgetLaunch.ConversationUnavailable"))
                 }
             }
+            let routinesExcludedIDs: Set<String> = {
+                guard Self.profilesMatch(workspace.profile, LAAGroup.monet),
+                      LAAGroupsStore.shared.dashboardID == workspace.dashboardID,
+                      let routinesID = LAAGroupsStore.shared.listing?.group(id: LAAGroup.routinesID)?.sessionID else {
+                    return []
+                }
+                return [routinesID]
+            }()
             let saved = named ?? chatResumeWidgetReference(for: workspace.profile).map(Self.widgetReference(from:))
             let selection: (row: SessionSummary, reference: WidgetConversationReference)?
             if let saved, saved.kind == .dashboard, saved.scopeProfile == workspace.profile,
+               (named != nil || !routinesExcludedIDs.contains(saved.sessionID)),
                let row = rows.first(where: { $0.id == saved.sessionID || $0.storedSessionId == saved.sessionID })
-                    ?? rows.first(where: { $0.alternateIds.contains(saved.sessionID) }) {
+                    ?? rows.first(where: { $0.alternateIds.contains(saved.sessionID) }),
+               named != nil || !ChatResumeSessionResolver.isRoutineContainer(row, excludingIDs: routinesExcludedIDs) {
                 selection = (row, saved)
             } else {
-                selection = ChatResumeSessionResolver.latestChat(in: rows).map { row in
+                selection = ChatResumeSessionResolver.latestChat(in: rows, excludingIDs: routinesExcludedIDs).map { row in
                     (row, WidgetConversationReference(kind: .dashboard, scopeProfile: workspace.profile, botName: nil,
                         botLabel: nil, sessionID: row.storedSessionId ?? row.id, isUnverified: false))
                 }

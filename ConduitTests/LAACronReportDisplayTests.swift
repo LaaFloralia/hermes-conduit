@@ -393,7 +393,11 @@ final class LAACronReportDisplayTests: XCTestCase {
         _ = await appState.openSession("stored-a")
         XCTAssertEqual(queries.all.count, 1 + PersistedTranscriptPagination.ownerTurnWalkPages)
         let window = try XCTUnwrap(appState.persistedTranscriptWindow)
-        XCTAssertEqual(window.nextOffset, 400)
+        XCTAssertEqual(
+            window.nextOffset,
+            PersistedTranscriptPagination.pageSize
+                + PersistedTranscriptPagination.ownerTurnWalkPages * PersistedTranscriptPagination.ownerTurnWalkPageSize
+        )
         XCTAssertTrue(window.canLoadEarlier, "Older rows remain past the budget")
     }
 
@@ -497,6 +501,97 @@ final class LAACronReportDisplayTests: XCTestCase {
         let ids = store.loadTranscript("stored-a", dashboardID: dashboard, profile: "default")?.messages.map(\.id) ?? []
         XCTAssertTrue(ids.contains("u"))
         XCTAssertTrue(ids.contains("a"))
+    }
+
+    func testWalkContinuesPastInternalAndSilentRowsAndExcludesRoutinesFallback() async throws {
+        let queries = Queries()
+        // Newest 40 rows: system/cron notices + untagged Bridge/Supervisor internal row + [SILENT] reply.
+        // Without filtering internal/silent rows in `containsOwnerExchange`, the walk stops on page 0 and
+        // ChatView hides the internal rows, leaving ONLY system messages on screen.
+        let newestSystemAndInternal: [[String: Any]] =
+            (900..<936).map(Self.rawTool)
+            + [
+                [
+                    "id": 936,
+                    "role": "user",
+                    "display_kind": "internal_notification",
+                    "content": "[System: The active model for this chat has changed to gemini-4-hydrogen via provider agy-pool.]",
+                    "timestamp": "2026-12-02T01:00:00Z"
+                ],
+                Self.rawText(937, "user", "Origin / owner: laa-bridge\nClient request ID: laa-bridge-test"),
+                Self.rawText(938, "assistant", "[SILENT]"),
+                Self.rawCron(939, nameIndex: 0)
+            ]
+        let olderRealExchange: [[String: Any]] = [
+            Self.rawText(800, "user", "進捗を教えて"),
+            Self.rawText(801, "assistant", "確認してまとめました。")
+        ] + (802..<900).map(Self.rawTool)
+        let appState = try makeHarness(queries: queries) { offset in
+            if offset == 0 { return Self.payload(newestSystemAndInternal, offset: 0, limit: 40) }
+            if offset == 40 { return Self.payload(olderRealExchange, offset: 40, limit: 120) }
+            return Self.payload([], offset: offset, limit: 120)
+        }
+        let opened = await appState.openSession("stored-a")
+        XCTAssertTrue(opened)
+        XCTAssertEqual(queries.all.count, 2, "Should walk past system/internal/silent tail to reach the owner exchange")
+        let visibleIDs = Set(appState.messages.filter(LAAChatVisibility.shows).map { Self.rowID($0.id) })
+        XCTAssertTrue(visibleIDs.isSuperset(of: ["800", "801"]))
+        XCTAssertFalse(visibleIDs.contains("937"))
+        XCTAssertTrue(
+            appState.messages.filter(LAAChatVisibility.shows).contains(where: { $0.role == .user || $0.role == .assistant })
+        )
+
+        let routinesRow = SessionSummary(
+            id: "routines-sid", alternateIds: [], title: LAACopy.Groups.routines, model: "Hermes",
+            updatedLabel: "now", lastActivityAt: 2000, profile: LAAGroup.monet,
+            source: .chat, isActive: false, isArchived: false, lineageRootId: nil
+        )
+        let allStaffRow = SessionSummary(
+            id: "all-staff-sid", alternateIds: [], title: "Monet｜All Staff", model: "Hermes",
+            updatedLabel: "earlier", lastActivityAt: 1000, profile: LAAGroup.monet,
+            source: .chat, isActive: false, isArchived: false, lineageRootId: nil
+        )
+        XCTAssertEqual(
+            ChatResumeSessionResolver.latestChat(in: [routinesRow, allStaffRow])?.id,
+            "all-staff-sid",
+            "Generic fallback must never open 定期実行 (system messages only) ahead of a real Monet chat"
+        )
+    }
+
+    func testOfflineCacheIgnoresInternalAndSilentRowsAsConversationTurns() {
+        let store = OfflineChatCacheStore(directory: cacheDirectory())
+        let dashboard = UUID()
+        let realTurn = [Self.message("u0", .user, "おはよう"), Self.message("a0", .assistant, "おはようございます。")]
+        let filler = (0..<100).map { Self.tool("t\($0)") }
+            + (0..<25).map { idx -> ChatMessage in
+                idx.isMultiple(of: 2)
+                    ? ChatMessage(id: "s\(idx)", role: .assistant, content: "[SILENT]", timestamp: "2026-12-02T01:00:00Z")
+                    : ChatMessage(id: "i\(idx)", role: .user, content: "Origin / owner: laa-bridge\nClient request ID: laa-bridge-\(idx)", timestamp: "2026-12-02T01:00:00Z")
+            }
+            + [Self.cron("c0")]
+        store.record(
+            dashboardID: dashboard,
+            profile: LAAGroup.monet,
+            sessionID: "stored-a",
+            title: "Monet",
+            messages: realTurn + filler,
+            sessions: [Self.row]
+        )
+        let restored = store.loadTranscript("stored-a", dashboardID: dashboard, profile: LAAGroup.monet)?.messages ?? []
+        let restoredIDs = Set(restored.map(\.id))
+        XCTAssertTrue(restoredIDs.contains("u0"))
+        XCTAssertTrue(restoredIDs.contains("a0"))
+
+        store.record(
+            dashboardID: dashboard,
+            profile: LAAGroup.monet,
+            sessionID: "stored-a",
+            title: "Monet",
+            messages: filler,
+            sessions: [Self.row]
+        )
+        let afterInternalOnly = store.loadTranscript("stored-a", dashboardID: dashboard, profile: LAAGroup.monet)?.messages ?? []
+        XCTAssertTrue(Set(afterInternalOnly.map(\.id)).contains("u0"), "Internal/silent/cron-only tail must not overwrite a copy with real turns")
     }
 
     // MARK: - Warm copy

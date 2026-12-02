@@ -119,7 +119,7 @@ final class LAADesignTokensTests: XCTestCase {
 
     func testSpacingAndRadiusValues() {
         XCTAssertEqual([LAASpacing.x1, LAASpacing.x2, LAASpacing.x3, LAASpacing.x4, LAASpacing.x6, LAASpacing.x8], [4, 8, 12, 16, 24, 32])
-        XCTAssertEqual([LAARadius.card, LAARadius.bubble, LAARadius.selectionChip, LAARadius.photo, LAARadius.control], [16, 18, 16, 24, 28])
+        XCTAssertEqual([Conduit.LAARadius.card, Conduit.LAARadius.bubble, Conduit.LAARadius.selectionChip, Conduit.LAARadius.photo, Conduit.LAARadius.control], [16, 18, 16, 24, 28])
         #if targetEnvironment(macCatalyst)
         let canvasSpacing: [CGFloat] = [24, 24, 32, 28]
         let canvasType: [CGFloat] = [14, 13, 12]
@@ -194,7 +194,7 @@ final class LAATabModelTests: XCTestCase {
     func testDisplayOrderNamesSymbolsAndPersistentIdentifiers() {
         XCTAssertEqual(LAATab.destinations.map(\.rawValue), ["chats", "work", "today", "brain", "studio"])
         XCTAssertEqual(LAATab.destinations.map(\.title), ["Chat", "Work", "Today", "Doc", "Studio"])
-        XCTAssertEqual(LAATab.destinations.map(\.symbol), ["bubble.left.and.bubble.right", "list.bullet", "calendar", "doc.text", "sparkles.rectangle.stack"])
+        XCTAssertEqual(LAATab.destinations.map(\.symbol), ["bubble.left.and.bubble.right", "list.bullet", "calendar", "brain", "sparkles.rectangle.stack"])
         XCTAssertEqual(LAATab(rawValue: "source"), .source)
         XCTAssertNil(LAATab(rawValue: "assets"))
         XCTAssertEqual(LAACopy.settings, "Settings")

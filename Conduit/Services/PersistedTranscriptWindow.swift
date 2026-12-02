@@ -46,10 +46,10 @@ enum PersistedTranscriptPagination {
 
     /// Extra pages an open reads, past the first, to reach the last
     /// exchange between the owner and the employee when the newest page
-    /// holds only cron reports and tool rows (D-25: Monet's chat opened to
-    /// cards alone). Each holds `ownerTurnWalkPageSize` rows, so an open
-    /// reads at most `pageSize + 3 * 120 = 400` rows.
-    static let ownerTurnWalkPages = 3
+    /// holds only cron reports, system notices, and tool rows (D-25: Monet's
+    /// chat opened to cards alone). Each holds `ownerTurnWalkPageSize` rows,
+    /// so an open reads at most `pageSize + 8 * 120 = 1000` rows on demand.
+    static let ownerTurnWalkPages = 8
     static let ownerTurnWalkPageSize = 120
 
     /// Legacy one-shot request: no paging parameters. Older Hermes builds
@@ -416,6 +416,9 @@ enum PersistedTranscriptWindow {
 
     private static func isOwnerRow(_ message: ChatMessage) -> Bool {
         guard message.role == .user, !message.isSteer, message.displayKind == nil else { return false }
+        #if LAA_BUILD
+        guard LAAChatVisibility.shows(message) else { return false }
+        #endif
         if !(message.attachments ?? []).isEmpty { return true }
         let text = message.content.trimmingCharacters(in: .whitespacesAndNewlines)
         return !text.isEmpty
@@ -426,6 +429,10 @@ enum PersistedTranscriptWindow {
 
     private static func isReplyRow(_ message: ChatMessage) -> Bool {
         guard message.role == .assistant || message.role == .partial, message.displayKind == nil else { return false }
+        #if LAA_BUILD
+        guard LAAChatVisibility.shows(message),
+              !LAAChatsPreview.isNoReplySentinel(message.content) else { return false }
+        #endif
         return !(message.attachments ?? []).isEmpty
             || !message.content.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
     }

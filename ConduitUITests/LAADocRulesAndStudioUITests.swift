@@ -23,17 +23,19 @@ final class LAADocRulesAndStudioUITests: XCTestCase {
         #endif
         let studioMenu = app.buttons["laa.studio.menu"].firstMatch
         XCTAssertTrue(studioMenu.waitForExistence(timeout: 20))
-        XCTAssertTrue(app.staticTexts["laa.studio.kind.Documents"].waitForExistence(timeout: 15))
-        XCTAssertTrue(app.staticTexts["laa.studio.kind.Images"].exists)
-        XCTAssertTrue(app.buttons["laa.studio.work.fixture-image"].exists)
+        XCTAssertFalse(app.buttons["laa.studio.work.fixture-image"].exists)
+        let openAllWorks = app.buttons["laa.studio.openAllWorks"].firstMatch
+        XCTAssertTrue(openAllWorks.waitForExistence(timeout: 15))
+        openAllWorks.tap()
+        XCTAssertTrue(app.buttons["laa.studio.work.fixture-image"].waitForExistence(timeout: 15))
         let imagesFilter = app.buttons["laa.studio.filter.Images"].firstMatch
         XCTAssertTrue(imagesFilter.exists)
         imagesFilter.tap()
-        XCTAssertFalse(app.staticTexts["laa.studio.kind.Documents"].exists)
-        XCTAssertTrue(app.staticTexts["laa.studio.kind.Images"].exists)
+        XCTAssertFalse(app.buttons["laa.studio.work.fixture-doc"].exists)
+        XCTAssertTrue(app.buttons["laa.studio.work.fixture-image"].exists)
         app.buttons["laa.studio.filter.all"].firstMatch.tap()
-        XCTAssertTrue(app.staticTexts["laa.studio.kind.Documents"].waitForExistence(timeout: 5))
         capture(app, "studio-grouped-" + variant)
+        app.buttons["Done"].firstMatch.tap()
         openRules(app, menu: studioMenu, entry: "laa.studio.rules")
         capture(app, "studio-rules-" + variant)
         app.buttons["Done"].firstMatch.tap()

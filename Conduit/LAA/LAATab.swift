@@ -29,7 +29,7 @@ enum LAATab: String, CaseIterable, Identifiable {
         case .today: return "calendar"
         case .studio: return "sparkles.rectangle.stack"
         case .work: return "list.bullet"
-        case .brain: return "doc.text"
+        case .brain: return "brain"
         case .source: return "photo.on.rectangle"
         case .usage: return "gauge.medium"
         }

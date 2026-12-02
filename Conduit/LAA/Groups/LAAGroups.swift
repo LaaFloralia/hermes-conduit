@@ -513,7 +513,19 @@ extension AppState {
 
     /// Monet's own 1:1 conversation (`Monet｜個別`), else Monet's chat as before.
     func laaOpenMonetDirect() {
-        laaOpenMonetConversation(LAAGroupsStore.shared.directSession())
+        let store = LAAGroupsStore.shared
+        if let dashboardID = activeDashboardID { store.restore(dashboardID: dashboardID) }
+        if let direct = store.directSession() {
+            laaOpenMonetConversation(direct)
+            return
+        }
+        laaOpenMonetConversation(nil)
+        guard let client, let dashboardID = activeDashboardID else { return }
+        Task { @MainActor [weak self] in
+            await store.load(client, dashboardID: dashboardID)
+            guard let self, self.activeDashboardID == dashboardID, let direct = store.directSession() else { return }
+            self.laaOpenMonetConversation(direct)
+        }
     }
 
     /// A group by id (`laa://chat/<id>`); `laa-monet` and `all-staff` are All Staff.

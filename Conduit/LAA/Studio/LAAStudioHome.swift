@@ -22,7 +22,6 @@ struct LAAStudioHomeView: View {
     @State private var allWorks = false
     @State private var showingLibrary = false
     @State private var showingRules = false
-    @State private var selectedKind: LAAStudioWorkKind?
     @State private var scope = ""
     @State private var reviewed: [String: Int] = [:]
     @State private var reviewChecks: [String: Date] = [:]
@@ -120,11 +119,6 @@ struct LAAStudioHomeView: View {
         .onChange(of: allWorks) { _, open in
             if open { Task { await load(refreshReviews: true) } }
         }
-        .onChange(of: snapshot?.projects) { _, projects in
-            if let selectedKind, let projects, !LAAStudioWorkGroup.availableKinds(in: projects).contains(selectedKind) {
-                self.selectedKind = nil
-            }
-        }
         .refreshable { await load(refreshReviews: true) }
         .laaMacSectionCommands(Self.macCommands(
             available: LAAStudioData.available(bridge),
@@ -133,7 +127,7 @@ struct LAAStudioHomeView: View {
         .task(id: pollKey) {
             let next = LAAStudioCache.scope(bridge)
             if next != scope {
-                snapshot = nil; submitted = nil; scope = next; reviewChecks = [:]; selectedKind = nil
+                snapshot = nil; submitted = nil; scope = next; reviewChecks = [:]
                 reviewed = LAAStudioCache.load([String: Int].self, scope: next, item: "reviewed") ?? [:]
             }
             if snapshot == nil { snapshot = LAAStudioCache.loadSnapshot(scope: scope) }
@@ -163,7 +157,6 @@ struct LAAStudioHomeView: View {
                 }
                 if let snapshot {
                     LAAStudioProgressSection(snapshot: snapshot, submitted: submitted)
-                    worksSection(snapshot)
                     if snapshot.supportsV2 {
                         LAAStudioCatalogView(snapshot: snapshot)
                     } else {
@@ -174,6 +167,7 @@ struct LAAStudioHomeView: View {
                             }
                         }
                     }
+                    worksSection(snapshot)
                 } else if loading {
                     LAALoadingDots()
                 }
@@ -182,12 +176,11 @@ struct LAAStudioHomeView: View {
     }
 
     @ViewBuilder private func worksSection(_ snapshot: LAAStudioSnapshot) -> some View {
-        let touchTarget = (desktop ? LAACanvas.mac : .iphone).touchTarget
-        let availableKinds = LAAStudioWorkGroup.availableKinds(in: snapshot.projects)
-        let groups = LAAStudioWorkGroup.grouped(projects: snapshot.projects, kind: selectedKind)
-        let awaitingReview = Set(LAAStudioPresentation.awaitingReview(snapshot).filter { reviewed[$0.id] != $0.revision }.map(\.id))
+        let canvas = desktop ? LAACanvas.mac : .iphone
+        let touchTarget = canvas.touchTarget
+        let awaitingReview = LAAStudioPresentation.awaitingReview(snapshot).filter { reviewed[$0.id] != $0.revision }
 
-        VStack(alignment: .leading, spacing: LAASpacing.x4) {
+        VStack(alignment: .leading, spacing: LAASpacing.x3) {
             HStack(spacing: LAASpacing.x2) {
                 LAASectionHeader("Works")
                 Spacer(minLength: 0)
@@ -221,43 +214,32 @@ struct LAAStudioHomeView: View {
                 .accessibilityIdentifier("laa.studio.menu")
             }
 
-            if availableKinds.count > 1 {
-                LAAStudioKindFilterBar(available: availableKinds, selection: $selectedKind, desktop: desktop)
-            }
-
-            if groups.isEmpty {
+            if snapshot.projects.isEmpty {
                 Text(verbatim: LAACopy.Studio.emptyWorks).laaTextStyle(.body).foregroundStyle(LAAColor.secondaryText)
             } else {
-                ForEach(groups) { group in
-                    let visible = selectedKind == nil ? Array(group.projects.prefix(6)) : group.projects
-                    VStack(alignment: .leading, spacing: LAASpacing.x2) {
-                        Text(verbatim: "\(group.kind.rawValue) · \(group.projects.count)")
-                            .laaTextStyle(.section)
-                            .foregroundStyle(LAAColor.secondaryText)
-                            .accessibilityAddTraits(.isHeader)
-                            .accessibilityIdentifier("laa.studio.kind.\(group.kind.rawValue)")
-                        VStack(spacing: 0) {
-                            ForEach(visible) { project in
-                                NavigationLink { LAAStudioWorkView(project: project, snapshot: snapshot) } label: {
-                                    LAAStudioWorkRow(project: project, needsReview: awaitingReview.contains(project.id), desktop: desktop)
-                                }
-                                .buttonStyle(.plain)
-                                .accessibilityIdentifier("laa.studio.work.\(project.id)")
-                            }
-                            if selectedKind == nil && group.projects.count > 6 {
-                                Button { selectedKind = group.kind } label: {
-                                    Text(verbatim: "Show All (\(group.projects.count))")
-                                        .laaTextStyle(.secondary)
-                                        .foregroundStyle(LAAColor.link)
-                                        .frame(maxWidth: .infinity, minHeight: touchTarget, alignment: .leading)
-                                        .contentShape(Rectangle())
-                                }
-                                .buttonStyle(.plain)
-                                .accessibilityIdentifier("laa.studio.showAll.\(group.kind.rawValue)")
-                            }
+                Button { allWorks = true } label: {
+                    HStack(spacing: LAASpacing.x2) {
+                        Text("All Works")
+                            .laaTextStyle(.body)
+                            .foregroundStyle(LAAColor.text)
+                        if !awaitingReview.isEmpty {
+                            Text(verbatim: "\(awaitingReview.count) Review")
+                                .laaTextStyle(.secondary)
+                                .foregroundStyle(LAAColor.attention)
                         }
+                        Spacer(minLength: LAASpacing.x2)
+                        Text(verbatim: "\(snapshot.projects.count)")
+                            .laaTextStyle(.secondary)
+                            .monospacedDigit()
+                            .foregroundStyle(LAAColor.secondaryText)
                     }
+                    .padding(.vertical, LAASpacing.x1)
+                    .frame(maxWidth: .infinity, minHeight: canvas.rowMinHeight, alignment: .leading)
+                    .overlay(alignment: .bottom) { Rectangle().fill(LAAColor.separator).frame(height: LAAStroke.rule) }
+                    .contentShape(Rectangle())
                 }
+                .buttonStyle(.plain)
+                .accessibilityIdentifier("laa.studio.openAllWorks")
             }
         }
     }
