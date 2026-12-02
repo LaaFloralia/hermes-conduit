@@ -1091,6 +1091,29 @@ export function createAllStaffFollowupStore({ file, now = () => Date.now() }) {
         return evaluation;
       });
     },
+    syncRequirementApproval({ projectId, requirementId, blocked }) {
+      if (!projectId || !requirementId || typeof blocked !== 'boolean') return [];
+      return state.mutate((doc, { skipWrite }) => {
+        doc.items ??= [];
+        const iso = new Date(now()).toISOString();
+        const syncedIds = [];
+        for (const item of doc.items) {
+          if (!ACTIVE_FOLLOWUP_STATUSES.includes(item.status)) continue;
+          if (item.target?.projectId !== projectId || item.target?.requirementId !== requirementId) continue;
+          if (blocked === false && item.requiresOwnerApproval === true) {
+            item.requiresOwnerApproval = false;
+            item.updatedAt = iso;
+            syncedIds.push(item.id);
+          } else if (blocked === true && item.requiresOwnerApproval !== true) {
+            item.requiresOwnerApproval = true;
+            item.updatedAt = iso;
+            syncedIds.push(item.id);
+          }
+        }
+        if (syncedIds.length === 0) skipWrite();
+        return syncedIds;
+      });
+    },
     mutate(fn) {
       return state.mutate(fn);
     },

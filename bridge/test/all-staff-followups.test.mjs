@@ -593,3 +593,136 @@ test('store backward compatibility reads items missing optional fields', () => {
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test('Path A and Path B project requirement unlock/approve/lock synchronize linked All Staff follow-ups', async () => {
+  const monet = makeMonetToken();
+  const bridge = await startBridge({
+    now: () => Date.parse('2026-12-02T14:00:00Z'),
+    monet: { tokenHash: monet.hash },
+  });
+  try {
+    const ownerToken = await bridge.token(['sessions:read', 'sessions:write']);
+    const createdProject = await bridge.request('/v1/projects', {
+      method: 'POST',
+      token: ownerToken,
+      key: 'prj-sync-1',
+      body: { name: 'Wave 3 Sync Project' },
+    });
+    assert.equal(createdProject.status, 201);
+    const projectId = createdProject.body.data.id;
+    let projectEtag = createdProject.body.data.etag;
+
+    const addedReq = await bridge.request(`/v1/projects/${projectId}/requirements`, {
+      method: 'POST',
+      token: ownerToken,
+      key: 'req-sync-1',
+      headers: { 'if-match': projectEtag },
+      body: { title: 'Wave 3 Gazania仕上げ', source: 'owner', requiresOwnerApproval: true, approvalReason: 'Wave 2完了後に着手' },
+    });
+    assert.equal(addedReq.status, 201);
+    const reqId = addedReq.body.data.requirements[0].id;
+    projectEtag = addedReq.body.data.etag;
+
+    // Create linked follow-up (auto-locked) and an unlinked locked follow-up (must stay locked).
+    const linked = await bridge.request('/v1/monet/all-staff/followups', {
+      method: 'POST',
+      token: monet.token,
+      body: {
+        title: 'Wave 3 フォローアップ',
+        instruction: 'Gazania仕上げを開始する',
+        target: { projectId, requirementId: reqId, assignTo: 'laa-monet' },
+      },
+    });
+    assert.equal(linked.status, 201);
+    const linkedId = linked.body.data.item.id;
+    assert.equal(linked.body.data.item.requiresOwnerApproval, true);
+    assert.equal(linked.body.data.item.ownerApprovalBlocked, true);
+
+    const unlinked = await bridge.request('/v1/monet/all-staff/followups', {
+      method: 'POST',
+      token: monet.token,
+      body: {
+        title: '別件のロック付きフォローアップ',
+        instruction: '別途確認後に実行',
+        requiresOwnerApproval: true,
+      },
+    });
+    assert.equal(unlinked.status, 201);
+    const unlinkedId = unlinked.body.data.item.id;
+
+    // Monet trigger is blocked before unlock.
+    const blockedTrigger = await bridge.request(`/v1/monet/all-staff/followups/${linkedId}/trigger`, {
+      method: 'POST',
+      token: monet.token,
+      body: {},
+    });
+    assert.equal(blockedTrigger.status, 403);
+    assert.equal(blockedTrigger.body.error.code, 'owner_approval_required');
+
+    // Path B unlock via Monet token + explicit ownerInstruction unlocks both requirement and linked follow-up.
+    const unlocked = await bridge.request(`/v1/monet/projects/${projectId}/requirements/${reqId}/owner-approval`, {
+      method: 'POST',
+      token: monet.token,
+      body: {
+        action: 'unlock',
+        ownerInstruction: '2026-12-02 社長明示指示：Wave 3ロック解除して着手してよい',
+      },
+    });
+    assert.equal(unlocked.status, 200);
+    assert.equal(unlocked.body.data.requirement.requiresOwnerApproval, false);
+    assert.equal(unlocked.body.data.requirement.ownerApprovalState, 'none');
+    assert.deepEqual(unlocked.body.data.syncedFollowupIds, [linkedId]);
+
+    const linkedAfterUnlock = await bridge.request(`/v1/monet/all-staff/followups/${linkedId}`, { token: monet.token });
+    assert.equal(linkedAfterUnlock.status, 200);
+    assert.equal(linkedAfterUnlock.body.data.item.requiresOwnerApproval, false);
+    assert.equal(linkedAfterUnlock.body.data.item.ownerApprovalBlocked, false);
+
+    // Monet can now trigger the linked follow-up.
+    const triggered = await bridge.request(`/v1/monet/all-staff/followups/${linkedId}/trigger`, {
+      method: 'POST',
+      token: monet.token,
+      body: {},
+    });
+    assert.equal(triggered.status, 200);
+    assert.equal(triggered.body.data.item.status, 'triggered');
+
+    // Unlinked follow-up remains locked and blocked.
+    const unlinkedCheck = await bridge.request(`/v1/monet/all-staff/followups/${unlinkedId}/trigger`, {
+      method: 'POST',
+      token: monet.token,
+      body: {},
+    });
+    assert.equal(unlinkedCheck.status, 403);
+    assert.equal(unlinkedCheck.body.error.code, 'owner_approval_required');
+
+    // Path B re-lock re-locks the linked follow-up; Path A owner device approve unlocks it again.
+    const relocked = await bridge.request(`/v1/monet/projects/${projectId}/requirements/${reqId}/owner-approval`, {
+      method: 'POST',
+      token: monet.token,
+      body: { action: 'lock', reason: '一時再停止' },
+    });
+    assert.equal(relocked.status, 200);
+    assert.deepEqual(relocked.body.data.syncedFollowupIds, [linkedId]);
+    projectEtag = relocked.body.data.project.etag;
+
+    const linkedAfterRelock = await bridge.request(`/v1/monet/all-staff/followups/${linkedId}`, { token: monet.token });
+    assert.equal(linkedAfterRelock.body.data.item.requiresOwnerApproval, true);
+    assert.equal(linkedAfterRelock.body.data.item.ownerApprovalBlocked, true);
+
+    const approvedA = await bridge.request(`/v1/projects/${projectId}/requirements/${reqId}/approval`, {
+      method: 'POST',
+      token: ownerToken,
+      key: 'req-sync-approve-a',
+      headers: { 'if-match': projectEtag },
+      body: { action: 'approve', reason: 'UIから承認' },
+    });
+    assert.equal(approvedA.status, 200);
+
+    const linkedAfterApproveA = await bridge.request(`/v1/monet/all-staff/followups/${linkedId}`, { token: monet.token });
+    assert.equal(linkedAfterApproveA.body.data.item.requiresOwnerApproval, false);
+    assert.equal(linkedAfterApproveA.body.data.item.ownerApprovalBlocked, false);
+  } finally {
+    await bridge.close();
+  }
+});

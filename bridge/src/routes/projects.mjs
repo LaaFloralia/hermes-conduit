@@ -35,7 +35,7 @@ import { createJsonFile, parseObjectBody } from './state-file.mjs';
 import { projectRefItem } from '../refs/items.mjs';
 import { conditionalJson } from './etag.mjs';
 
-import { changeRequirement, parseProgressNote, projectRequirements } from './project-requirements.mjs';
+import { changeRequirement, isOwnerApprovalBlocked, parseProgressNote, projectRequirements } from './project-requirements.mjs';
 import { monetAuthorizer } from './monet.mjs';
 import { assertOwnerSurface } from '../owner-surface.mjs';
 
@@ -149,7 +149,7 @@ function upgradeProjectRecord(legacy) {
 // --- routes -----------------------------------------------------------------
 
 export function createProjectRoutes({ projects, now = () => Date.now(), refs = null, choices = () => ({ profiles: [] }),
-  projectSessions = () => [], sessionMembership = () => new Map(), monetTokenHash = null,
+  projectSessions = () => [], sessionMembership = () => new Map(), monetTokenHash = null, onRequirementApprovalChange = null,
 }) {
   const releasesReservation = (error) => error?.writeStarted === false;
   const authorizeMonet = monetAuthorizer(monetTokenHash);
@@ -450,6 +450,7 @@ export function createProjectRoutes({ projects, now = () => Date.now(), refs = n
     return ({ device, rawBody, params, req, internalFullSessions = false, author = 'owner' }) => {
       let updated;
       let auditEntry = null;
+      let approvalSync = null;
       try {
         const current = requireProject(params[0]);
         const expected = requireIfMatch(req.headers['if-match'], current, mismatch);
@@ -486,6 +487,17 @@ export function createProjectRoutes({ projects, now = () => Date.now(), refs = n
               };
             }
           }
+          if (author === 'owner' && params[1] && (action === 'approval' || auditEntry)) {
+            const syncRow = projectRequirements(record).find((row) => row.id === params[1]);
+            if (syncRow) {
+              approvalSync = {
+                projectId: record.id,
+                requirementId: syncRow.id,
+                blocked: isOwnerApprovalBlocked(syncRow),
+                action: action === 'approval' ? body.action : null,
+              };
+            }
+          }
           return record;
         });
       } catch (error) {
@@ -493,6 +505,9 @@ export function createProjectRoutes({ projects, now = () => Date.now(), refs = n
         throw error;
       }
       if (auditEntry) writeApprovalAudit(auditEntry);
+      if (approvalSync && typeof onRequirementApprovalChange === 'function') {
+        try { onRequirementApprovalChange(approvalSync); } catch { /* Best effort; project mutation already committed. */ }
+      }
       return { status: action === 'add' ? 201 : 200, data: decorate({ ...detail(updated, internalFullSessions), ...sessionPage(projectSessions(updated.id), undefined, internalFullSessions) }),
         headers: { etag: etagFor(updated.version) } };
     };
@@ -560,12 +575,25 @@ export function createProjectRoutes({ projects, now = () => Date.now(), refs = n
       throw error;
     }
     if (auditEntry) writeApprovalAudit(auditEntry);
+    let syncedFollowupIds = [];
+    if (updatedRow && typeof onRequirementApprovalChange === 'function') {
+      try {
+        const synced = onRequirementApprovalChange({
+          projectId: updated.id,
+          requirementId: updatedRow.id,
+          blocked: isOwnerApprovalBlocked(updatedRow),
+          action: auditEntry?.action ?? null,
+        });
+        if (Array.isArray(synced)) syncedFollowupIds = synced;
+      } catch { /* Best effort; project mutation already committed. */ }
+    }
     return {
       status: 200,
       data: {
         project: decorate(detail(updated)),
         requirement: updatedRow,
         auditLogged: true,
+        ...(syncedFollowupIds.length ? { syncedFollowupIds } : {}),
       },
       headers: { etag: etagFor(updated.version) },
     };
