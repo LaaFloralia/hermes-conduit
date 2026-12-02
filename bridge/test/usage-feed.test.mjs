@@ -139,3 +139,22 @@ test('forceUpstream refresh appends refresh=1 and updates cached feed', async (t
   assert.equal(seenUrls.some((u) => u === 'http://127.0.0.1:8081/widget?refresh=1'), true);
   assert.deepEqual((await source.read()).feed, updated);
 });
+
+test('forceUpstream timeout preserves prior valid cache without blocking indefinitely', async (t) => {
+  const source = createUsageFeedSource({
+    url: 'http://127.0.0.1:8081/widget',
+    forceRefreshTimeoutMs: 25,
+    fetcher: async (url, { signal }) => {
+      if (url.includes('refresh=1')) {
+        return new Promise((_resolve, reject) => signal.addEventListener('abort', () => reject(new Error('timeout'))));
+      }
+      return response(feed);
+    },
+  });
+  t.after(source.close);
+  await source.refresh();
+  assert.deepEqual((await source.read()).feed, feed);
+  const result = await source.refresh({ forceUpstream: true });
+  assert.deepEqual(result, feed);
+  assert.deepEqual((await source.read()).feed, feed);
+});

@@ -19,7 +19,8 @@ export function createUsageFeedSource({
   url,
   fetcher,
   refreshTimeoutMs = 30000,
-  forceRefreshTimeoutMs = 25000,
+  // Stay below Hortensia's 20s request timeout while allowing usage-proxy's 10s bounded Sync.
+  forceRefreshTimeoutMs = 15000,
   refreshIntervalMs = 60000,
   now = () => Date.now(),
 } = {}) {
