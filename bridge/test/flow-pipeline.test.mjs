@@ -590,6 +590,50 @@ test('withdraw stops the flow\'s sessions and open decisions; requirements go on
   assert.notEqual(again.flow.id, flow.id);
 });
 
+test('withdraw withRequirements or detachRequirements cleans up requirements linked to already failed/withdrawn flows (but never reported flows)', async (t) => {
+  const h = harness(t);
+
+  // 1) Already-withdrawn flow whose requirement was left behind can be cleaned up with withRequirements: true.
+  const first = await h.start({ requestId: 'closed-withdrawn-1', dryStaff: true });
+  await h.settle();
+  const reqId1 = h.flows.get(first.flow.id).requirementIds[0];
+  await h.pipeline.withdraw(first.flow.id, { withRequirements: false });
+  assert.equal(h.flows.get(first.flow.id).state, 'withdrawn');
+  assert.equal(h.requirementsOf().some((r) => r.id === reqId1), true);
+  const cleanup1 = await h.pipeline.withdraw(first.flow.id, { withRequirements: true });
+  assert.equal(cleanup1.withdrawn, true);
+  assert.deepEqual(cleanup1.withdrawnRequirements, [reqId1]);
+  assert.equal(h.requirementsOf().some((r) => r.id === reqId1), false);
+
+  // 2) Failed flow + withRequirements withdraws its linked requirement.
+  const second = await h.start({ requestId: 'closed-failed-withdraw', dryStaff: true });
+  const reqId2 = h.flows.get(second.flow.id).requirementIds[0];
+  h.flows.advance(second.flow.id, h.flows.get(second.flow.id).state, 'failed', { failure: 'advisor_session_error' }, { by: 'bridge' });
+  const cleanup2 = await h.pipeline.withdraw(second.flow.id, { withRequirements: true });
+  assert.equal(cleanup2.flow.state, 'failed');
+  assert.deepEqual(cleanup2.withdrawnRequirements, [reqId2]);
+  assert.equal(h.requirementsOf().some((r) => r.id === reqId2), false);
+
+  // 3) Failed flow + detachRequirements clears flowId without withdrawing the requirement.
+  const third = await h.start({ requestId: 'closed-failed-detach', dryStaff: true });
+  const reqId3 = h.flows.get(third.flow.id).requirementIds[0];
+  h.flows.advance(third.flow.id, h.flows.get(third.flow.id).state, 'failed', { failure: 'design_block_missing' }, { by: 'bridge' });
+  const cleanup3 = await h.pipeline.withdraw(third.flow.id, { detachRequirements: true });
+  assert.deepEqual(cleanup3.detachedRequirements, [reqId3]);
+  const detached = h.requirementsOf().find((r) => r.id === reqId3);
+  assert.ok(detached);
+  assert.equal(detached.flowId, null);
+
+  // 4) Reported flow never withdraws or detaches requirements.
+  const fourth = await h.start({ requestId: 'closed-reported', dryStaff: true });
+  const reqId4 = h.flows.get(fourth.flow.id).requirementIds[0];
+  h.flows.advance(fourth.flow.id, h.flows.get(fourth.flow.id).state, 'reported', {}, { by: 'monet' });
+  const cleanup4 = await h.pipeline.withdraw(fourth.flow.id, { withRequirements: true });
+  assert.equal(cleanup4.withdrawn, false);
+  assert.equal(h.requirementsOf().some((r) => r.id === reqId4), true);
+  assert.equal(h.requirementsOf().find((r) => r.id === reqId4).flowId, fourth.flow.id);
+});
+
 test('an absent or late staff member does not hold the flow', async (t) => {
   const h = harness(t, { staff: (member) => (member.role === 'cto' ? { state: 'timeout', reason: 'timeout', ms: 180000 } : { state: 'absent', reason: 'reply_unparsed', ms: 3 }) });
   const { flow } = await h.start();

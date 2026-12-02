@@ -15,7 +15,7 @@ export const FLOW_USAGE = `laa-bridge flow start [--file <json>]      start a re
       body: { projectId, requestId, title, details?, ownerText?, size?: S|M|L, risk?: [..], repo?, refs?, dryStaff? }
   laa-bridge flow status <flw_id>          one flow with its steps, staff, packages and decisions
   laa-bridge flow list [--state <state>] [--project <prj_id>] [--open]
-  laa-bridge flow withdraw <flw_id> [--with-requirements]
+  laa-bridge flow withdraw <flw_id> [--with-requirements | --detach-requirements]
   laa-bridge monet inbox [--claim] [--limit <n>]   waiting events; --claim leases them with their evidence
   laa-bridge monet ack <evt_id> --verdict-file <json|->   apply one verdict
   laa-bridge monet digest                  the short digest for Monet's turn with the owner
@@ -95,9 +95,15 @@ export async function flowCommand(positional, flags, { stateDir = resolveStateDi
         return done({ items: items.map(listed) });
       }
       case 'withdraw': {
-        only(flags, ['with-requirements', 'json']);
+        only(flags, ['with-requirements', 'detach-requirements', 'json']);
         if (!FLOW_ID.test(target ?? '')) throw badRequest('flow_operation_invalid', FLOW_USAGE);
-        return done(await post(`/v1/flows/${target}/withdraw`, { withRequirements: flags['with-requirements'] === true }));
+        if (flags['with-requirements'] === true && flags['detach-requirements'] === true) {
+          throw badRequest('flow_operation_invalid', FLOW_USAGE);
+        }
+        return done(await post(`/v1/flows/${target}/withdraw`, {
+          withRequirements: flags['with-requirements'] === true,
+          ...(flags['detach-requirements'] === true ? { detachRequirements: true } : {}),
+        }));
       }
       default: throw badRequest('flow_operation_invalid', FLOW_USAGE);
     }

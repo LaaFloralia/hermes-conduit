@@ -38,9 +38,24 @@ export function flowRoutes({ pipeline, flows, inbox, tokenHash }) {
       return { status: created ? 201 : 200, data: { flow: pipeline.summary(flow), created } };
     }, { bodyLimit: 32_768 }),
     monet(null, async ({ body, params }) => {
-      only(body, ['withRequirements']);
-      const result = await pipeline.withdraw(params[0], { withRequirements: body.withRequirements === true });
-      return { status: 200, data: { flow: pipeline.summary(result.flow), withdrawn: result.withdrawn, stopped: result.stopped ?? [] } };
+      only(body, ['withRequirements', 'detachRequirements']);
+      if (body.withRequirements === true && body.detachRequirements === true) {
+        throw badRequest('payload_invalid', 'withRequirements and detachRequirements are mutually exclusive');
+      }
+      const result = await pipeline.withdraw(params[0], {
+        withRequirements: body.withRequirements === true,
+        detachRequirements: body.detachRequirements === true,
+      });
+      return {
+        status: 200,
+        data: {
+          flow: pipeline.summary(result.flow),
+          withdrawn: result.withdrawn,
+          stopped: result.stopped ?? [],
+          ...(result.withdrawnRequirements ? { withdrawnRequirements: result.withdrawnRequirements } : {}),
+          ...(result.detachedRequirements ? { detachedRequirements: result.detachedRequirements } : {}),
+        },
+      };
     }, { pattern: /^\/v1\/flows\/(flw_[0-9a-f]{12})\/withdraw$/ }),
     { method: 'GET', path: '/v1/flows', auth: true, scope: 'sessions:read', handler: ({ req }) => {
       const query = new URL(req.url, 'http://localhost').searchParams;

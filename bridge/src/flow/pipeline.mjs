@@ -708,17 +708,46 @@ export function createFlowPipeline({ flows, inbox, requirements, projects, sessi
 
   // --- withdraw, tick, views ----------------------------------------------------------
 
-  async function withdraw(flowId, { withRequirements = false, by = 'monet' } = {}) {
+  async function withdraw(flowId, { withRequirements = false, detachRequirements = false, by = 'monet' } = {}) {
     const flow = flows.get(flowId);
     if (!flow) throw notFound('flow not found');
-    if (CLOSED_STATES.includes(flow.state)) return { flow, withdrawn: flow.state === 'withdrawn' };
+    const disposeRequirements = (target) => {
+      const withdrawnRequirements = [];
+      const detachedRequirements = [];
+      if (withRequirements) {
+        for (const id of target.requirementIds ?? []) {
+          try {
+            requirements.withdraw(target.projectId, id, '要件フローを取下げ');
+            withdrawnRequirements.push(id);
+          } catch { /* Already withdrawn or owner-approval locked. */ }
+        }
+      } else if (detachRequirements) {
+        for (const id of target.requirementIds ?? []) {
+          try {
+            const current = requirements.get(target.projectId, id);
+            if (current && current.flowId === target.id) {
+              requirements.update(target.projectId, id, { flowId: null });
+              detachedRequirements.push(id);
+            }
+          } catch { /* Already withdrawn or not linked. */ }
+        }
+      }
+      return { withdrawnRequirements, detachedRequirements };
+    };
+    if (CLOSED_STATES.includes(flow.state)) {
+      if ((withRequirements || detachRequirements) && (flow.state === 'failed' || flow.state === 'withdrawn')) {
+        const disposed = disposeRequirements(flow);
+        return { flow, withdrawn: flow.state === 'withdrawn', stopped: [], ...disposed };
+      }
+      return { flow, withdrawn: flow.state === 'withdrawn' };
+    }
     const moved = flows.advance(flowId, flow.state, 'withdrawn', { retryAt: null }, { by }).flow;
     const stopped = [];
     const sessionsToStop = [moved.advisor?.state === 'running' ? moved.advisor.sessionId : null, ...moved.packages.filter((item) => PACKAGE_BUSY.includes(item.state)).map((item) => item.sessionId)].filter(Boolean);
     for (const id of sessionsToStop) { try { await runners.stop(id); stopped.push(id); } catch { /* A session that already ended needs no stop. */ } }
     for (const item of moved.decisions) if (item.id && item.answer === null) { try { decisionStore.withdraw(item.id, 'flow_withdrawn', { ifOpen: true }); } catch { /* Already closed. */ } }
-    if (withRequirements) for (const id of moved.requirementIds) { try { requirements.withdraw(moved.projectId, id, '要件フローを取下げ'); } catch { /* Already withdrawn. */ } }
-    return { flow: flows.get(flowId), withdrawn: true, stopped };
+    const disposed = disposeRequirements(moved);
+    return { flow: flows.get(flowId), withdrawn: true, stopped, ...disposed };
   }
 
   let ticking = null;
