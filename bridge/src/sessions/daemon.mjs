@@ -492,10 +492,10 @@ function fallbackPermissionLevel(a) {
   const mode = a.currentModeId ?? a.runtimeInfo?.modeId ?? null;
   // Missing data never reads as "acts freely": null falls back to the record's
   // stored creation mode, so a switch cannot widen what a session may do unasked.
-  if (['claude', 'claude-api', 'codex', 'pi', 'pi-openai-api', 'pi-gemini-api', 'pi-claude-api', 'pi-opencode-go', 'pi-refuseless', 'pi-local', 'pi-google'].includes(harness) && mode == null) return null;
+  if (['claude', 'claude-api', 'codex', 'pi', 'pi-openai-api', 'pi-gemini-api', 'pi-claude-api', 'pi-opencode-go', 'pi-refuseless', 'pi-local', 'pi-colab-llm', 'pi-google'].includes(harness) && mode == null) return null;
   if (['claude', 'claude-api'].includes(harness)) return mode === 'plan' ? 0 : mode === 'bypassPermissions' ? 2 : 1;
   if (harness === 'codex') return mode === 'read-only' ? 0 : mode === 'full-access' ? 2 : 1;
-  if (['pi', 'pi-openai-api', 'pi-gemini-api', 'pi-claude-api', 'pi-opencode-go', 'pi-refuseless', 'pi-local', 'pi-google'].includes(harness)) return mode === 'read-only' ? 0 : 2;
+  if (['pi', 'pi-openai-api', 'pi-gemini-api', 'pi-claude-api', 'pi-opencode-go', 'pi-refuseless', 'pi-local', 'pi-colab-llm', 'pi-google'].includes(harness)) return mode === 'read-only' ? 0 : 2;
   if (harness === 'devin') {
     if (mode === 'plan') return 0;
     if (['ask', 'accept-edits'].includes(mode)) return 1;

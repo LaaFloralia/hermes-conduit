@@ -27,7 +27,7 @@ const TRANSCRIBE_MODEL = 'haas-ja-v1.0-q8_0';
 // Tidy engines the worker can start from: Gemini 4 Hydrogen (direct API) with
 // DeepSeek fallback on LAA DSH. The worker falls back along that order and reports which one answered.
 const POLISH_MODELS = new Set([
-  'gemini-4-hydrogen', 'deepseek-v4.1-flash',
+  'gemini-4-hydrogen', 'deepseek-v4.1-flash', 'colab-gemma-4-26b-a4b',
   'mac-haas', 'mac-deepseek',
 ]);
 // Ids of retired polish engines (removed ChatGPT subscription and retired Qwen models).

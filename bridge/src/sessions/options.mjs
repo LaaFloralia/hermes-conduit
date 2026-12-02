@@ -29,7 +29,9 @@ const PAID_ROUTES = { 'hermes-claude-api': { prefix: 'anthropic:', suffix: '（A
   'claude-api': { prefix: '', suffix: '（API）' }, 'pi-openai-api': { prefix: '', suffix: '（API）' },
   'pi-gemini-api': { prefix: '', suffix: '（API）' }, 'pi-claude-api': { prefix: '', suffix: '（API）' } };
 const MANUAL_API_ROUTES = new Set(['dsh-refuseless', 'pi-refuseless', 'pi-opencode-go', 'pi-gemini-api', 'pi-claude-api', 'claude-api', 'pi-openai-api', 'hermes-claude-api', 'hermes-openai-api', 'dsh-venice']);
-const NON_DEFAULT_PROVIDERS = new Set([...MANUAL_API_ROUTES, 'dsh']);
+const MANUAL_OPT_IN_ROUTES = new Set(['pi-colab-llm']);
+const UNCENSORED_ROUTES = new Set(['dsh-refuseless', 'pi-refuseless', 'pi-colab-llm']);
+const NON_DEFAULT_PROVIDERS = new Set([...MANUAL_API_ROUTES, ...MANUAL_OPT_IN_ROUTES, 'pi-local', 'dsh']);
 // The model id a Work entrance and the launch body carry for a profile.
 const DSH_ROUTES = { dsh: 'opencode-go', 'dsh-venice': 'venice', 'dsh-refuseless': 'refuseless' };
 const SUBSCRIPTION_PROVIDERS = new Set(['claude', 'codex', 'antigravity', 'dsh']);
@@ -45,7 +47,8 @@ function billingLabel(provider, model) {
     case 'pi-opencode-go': return 'OpenCode Go 定額 · Pi（手動）';
     case 'dsh-refuseless': return 'Refuseless 従量 · DSH Orchestrator';
     case 'pi-refuseless': return 'Refuseless 従量 · Pi（Abliterated）';
-    case 'pi-local': return 'Local LLM · Pi（Ollama・無料）';
+    case 'pi-colab-llm': return 'Colab L4 · Pi（無検閲 / Mildly Routine）';
+    case 'pi-local': return 'Local LLM（撤去済み）';
     case 'devin': return model === 'swe-2.1' ? 'Devin Pro（12-08まで無料）' : model === 'swe-2' ? 'Devin Pro（12-08終了）' : 'Devin Pro（従量枠）';
     default: return null;
   }
@@ -94,7 +97,7 @@ function entranceExists(table, profile, statuses = ['manual']) {
   return typeof modelId === 'string' && (table.entrances ?? []).some((entry) => {
     const route = workRoute(entry);
     return statuses.includes(entry.status) && route?.provider === profile.harness && expandModelId(table, route.model) === wire &&
-      (route.thinking === profile.effort || (['dsh-venice', 'dsh-refuseless', 'pi-refuseless', 'pi-gemini-api', 'pi-claude-api', 'antigravity'].includes(profile.harness) && route.thinking == null));
+      (route.thinking === profile.effort || (['dsh-venice', 'dsh-refuseless', 'pi-refuseless', 'pi-colab-llm', 'pi-gemini-api', 'pi-claude-api', 'antigravity'].includes(profile.harness) && route.thinking == null));
   });
 }
 
@@ -127,16 +130,19 @@ function pickerOptions(table, availability) {
       const first = choices[0];
       if (typeof provider !== 'string' || (first && first.provider !== provider) || efforts.has(effort)) continue;
       const wire = wireModel(provider, modelId);
-      // Paid/API routes remain manual opt-in; Antigravity 3p seats require a matching active or manual HQ entrance.
+      // Paid/API and Colab uncensored routes remain manual opt-in; Antigravity 3p seats require a matching active or manual HQ entrance.
       const metered = MANUAL_API_ROUTES.has(provider);
+      const manualOptIn = MANUAL_OPT_IN_ROUTES.has(provider);
+      const uncensored = UNCENSORED_ROUTES.has(provider) || /abliterated|uncensored/i.test(modelId);
       const agy3p = provider === 'antigravity' && !model.startsWith('gemini-');
-      if (metered && !(profile.manual === true && entranceExists(table, profile, ['manual']))) continue;
+      if ((metered || manualOptIn) && !(profile.manual === true && entranceExists(table, profile, ['manual']))) continue;
       if (agy3p && !entranceExists(table, profile, profile.manual === true ? ['manual'] : ['active'])) continue;
       const billing = billingLabel(provider, model);
       choices.push(withAvailability({ id, label: table.models[model].label ?? modelId, provider,
         model: wire, effort, fast: fastSupported(provider, modelId),
         ...(billing ? { billing } : {}),
-        ...(metered ? { manual: true, metered: true } : (provider === 'dsh' || profile.manual === true) ? { manual: true, metered: false } : {}) },
+        ...(uncensored ? { uncensored: true } : {}),
+        ...(metered ? { manual: true, metered: true } : (provider === 'dsh' || manualOptIn || profile.manual === true) ? { manual: true, metered: false } : {}) },
       availability?.(provider) ?? null));
       efforts.add(effort);
     }
@@ -151,11 +157,13 @@ function pickerOptions(table, availability) {
       ? first.harness : harnessId;
     const allManual = choices.every((choice) => choice.manual === true);
     const anyMetered = choices.some((choice) => choice.metered === true);
+    const anyUncensored = choices.some((choice) => choice.uncensored === true);
     models.push({ harnessId: effectiveHarnessId, provider: first.provider, model: first.model, label: first.label,
       ...('harness' in first ? { harness: first.harness } : {}),
       ...(first.billing ? { billing: first.billing } : {}),
       ...(first.available === false ? { available: false, unavailableReason: first.unavailableReason } : {}),
       ...('fastHarness' in first ? { fastHarness: first.fastHarness } : {}),
+      ...(anyUncensored ? { uncensored: true } : {}),
       ...(anyMetered ? { metered: true, manual: true } : allManual ? { manual: true } : {}),
       efforts: [...efforts], defaultEffort, profiles: choices.map((choice) => choice.id), surfaces });
     const { provider } = first;

@@ -272,16 +272,17 @@ export function createSessionService({
     }
     const isDsh = offered.provider === 'dsh';
     const isRefuseless = offered.provider === 'dsh-refuseless' || offered.provider === 'pi-refuseless';
+    const isColabUncensored = offered.provider === 'pi-colab-llm';
     if (isDsh && (flow || parentId === null)) {
       throw badRequest('model_choice_invalid', 'DSH is only allowed for non-flow subagent child sessions');
     }
-    if (isRefuseless && (flow || parentId !== null || !owner)) {
-      throw badRequest('model_choice_invalid', 'refuseless is blocked for child, flow, and non-owner sessions');
+    if ((isRefuseless || isColabUncensored) && (flow || parentId !== null || !owner)) {
+      throw badRequest('model_choice_invalid', 'uncensored routes (refuseless/colab-llm) are blocked for child, flow, and non-owner sessions');
     }
 
     let effectiveProfile = profile;
     let quotaSubstitution = null;
-    if (typeof quotaGate === 'function' && !isRefuseless) {
+    if (typeof quotaGate === 'function' && !isRefuseless && !isColabUncensored) {
       const verdict = quotaGate({
         profile,
         role: parentId ? 'coding-child' : 'parent',
@@ -1281,8 +1282,8 @@ export function createSessionService({
       if (target.provider === 'dsh' && !existing.parentId) {
         throw badRequest('model_choice_invalid', 'DSH is only allowed for subagent child sessions');
       }
-      if ((target.provider === 'dsh-refuseless' || target.provider === 'pi-refuseless') && (existing.parentId || !owner)) {
-        throw badRequest('model_choice_invalid', 'refuseless is blocked for child and non-owner sessions');
+      if ((target.provider === 'dsh-refuseless' || target.provider === 'pi-refuseless' || target.provider === 'pi-colab-llm') && (existing.parentId || !owner)) {
+        throw badRequest('model_choice_invalid', 'uncensored routes (refuseless/colab-llm) are blocked for child and non-owner sessions');
       }
       if (target.provider !== (existing.observed?.provider ?? existing.requested?.provider)) {
         if (Object.keys(body).some((key) => !['provider', 'model', 'effort'].includes(key))) {
