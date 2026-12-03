@@ -16,26 +16,27 @@ final class LAAChatConnectionTests: XCTestCase {
         let workspace = WidgetWorkspaceID(dashboardID: dashboard, profile: profile)
         let link = try XCTUnwrap(WidgetLaunchLink(action: .employeeChat, workspace: workspace, reference: nil))
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
-        defer { try? FileManager.default.removeItem(at: directory) }
-        let cache = OfflineChatCacheStore(directory: directory)
+        defer {
+            LAAEmployeeChatPreview.forgetWarmed()
+            try? FileManager.default.removeItem(at: directory)
+        }
+        let seedCache = OfflineChatCacheStore(directory: directory)
         let row = SessionSummary(id: stored, alternateIds: [], title: "Fixture", model: "Fixture", updatedLabel: "now",
                                  profile: profile, source: .chat, isActive: false, isArchived: false, lineageRootId: nil)
-        cache.record(dashboardID: dashboard, profile: profile, sessionID: stored, title: row.title,
-                     messages: [.init(id: "saved", role: .assistant, content: "Fixture cached row", timestamp: "1")],
-                     sessions: [row])
+        seedCache.record(dashboardID: dashboard, profile: profile, sessionID: stored, title: row.title,
+                         messages: [.init(id: "saved", role: .assistant, content: "Fixture cached row", timestamp: "1")],
+                         sessions: [row])
         for iteration in 1...5 {
-            let defaults = makeScratchDefaults("LAAChatConnectionTests-opening")
+            // Clear the static warm preview cache and use a fresh store so every iteration tests a genuine cold start from disk.
+            LAAEmployeeChatPreview.forgetWarmed()
+            let coldCache = OfflineChatCacheStore(directory: directory)
+            let defaults = makeScratchDefaults("LAAChatConnectionTests-opening-cold-\(iteration)")
             let state = AppState(defaults: defaults, loadSavedConnection: false,
-                                 sessionPresentationCache: SessionPresentationCache(defaults: defaults), offlineChatCache: cache)
+                                 sessionPresentationCache: SessionPresentationCache(defaults: defaults), offlineChatCache: coldCache)
             let start = ContinuousClock.now
             state.widgetLaunchPendingLinkChanged(link)
             let preview = state.laaEmployeeChatPreview
-            // Only the first run is a cold start: the runs after it begin with
-            // the store's in-memory copy already warm, so there is no attach
-            // wait left to gate on. The rule under test is the cold one.
-            if iteration == 1 {
-                XCTAssertFalse(preview.canQueue("fixture turn", isComposing: false))
-            }
+            XCTAssertFalse(preview.canQueue("fixture turn", isComposing: false))
             try await wait { preview.presentation?.displayedMessages.first?.id == "saved" }
             let firstCachedRow = start.duration(to: .now)
             XCTAssertTrue(preview.canQueue("fixture turn", isComposing: false))
@@ -56,6 +57,51 @@ final class LAAChatConnectionTests: XCTestCase {
             XCTAssertNil(preview.queuedSend)
             XCTAssertEqual(state.composerDraftStore.draft(for: key).text, "fixture turn")
             print("LAA_PERF opening_run=\(iteration) old_send_gate=\(oldAttachGate) new_send_gate=\(newCanSend) cached_row_shared_path=\(firstCachedRow)")
+        }
+    }
+
+    func testWarmCachedOpeningEnablesSendImmediatelyAndKeepsOneEditableEcho() async throws {
+        let dashboard = UUID()
+        let profile = "laa-monet"
+        let workspace = WidgetWorkspaceID(dashboardID: dashboard, profile: profile)
+        let link = try XCTUnwrap(WidgetLaunchLink(action: .employeeChat, workspace: workspace, reference: nil))
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer {
+            LAAEmployeeChatPreview.forgetWarmed()
+            try? FileManager.default.removeItem(at: directory)
+        }
+        LAAEmployeeChatPreview.forgetWarmed()
+        let warmCache = OfflineChatCacheStore(directory: directory)
+        let row = SessionSummary(id: stored, alternateIds: [], title: "Fixture", model: "Fixture", updatedLabel: "now",
+                                 profile: profile, source: .chat, isActive: false, isArchived: false, lineageRootId: nil)
+        warmCache.record(dashboardID: dashboard, profile: profile, sessionID: stored, title: row.title,
+                         messages: [.init(id: "saved", role: .assistant, content: "Fixture cached row", timestamp: "1")],
+                         sessions: [row])
+        // Prime the static warm preview cache once before testing warm re-openings.
+        let primeDefaults = makeScratchDefaults("LAAChatConnectionTests-warm-prime")
+        let primeState = AppState(defaults: primeDefaults, loadSavedConnection: false,
+                                  sessionPresentationCache: SessionPresentationCache(defaults: primeDefaults), offlineChatCache: warmCache)
+        primeState.widgetLaunchPendingLinkChanged(link)
+        try await wait { primeState.laaEmployeeChatPreview.presentation?.displayedMessages.first?.id == "saved" }
+        primeState.laaEmployeeChatLaunchEnded(link, outcome: nil)
+
+        for iteration in 1...3 {
+            let defaults = makeScratchDefaults("LAAChatConnectionTests-opening-warm-\(iteration)")
+            let state = AppState(defaults: defaults, loadSavedConnection: false,
+                                 sessionPresentationCache: SessionPresentationCache(defaults: defaults), offlineChatCache: warmCache)
+            state.widgetLaunchPendingLinkChanged(link)
+            let preview = state.laaEmployeeChatPreview
+            XCTAssertEqual(preview.presentation?.displayedMessages.first?.id, "saved")
+            XCTAssertTrue(preview.canQueue("fixture turn", isComposing: false))
+            XCTAssertFalse(preview.canQueue("fixture turn", isComposing: true))
+            let key = ComposerDraftKey(profile: profile, sessionID: stored, dashboardID: dashboard)
+            XCTAssertTrue(state.laaQueueEmployeeOpeningSend("fixture turn", draftKey: key))
+            let echoID = try XCTUnwrap(preview.queuedSend?.id)
+            XCTAssertFalse(state.laaQueueEmployeeOpeningSend("do not duplicate", draftKey: key))
+            XCTAssertEqual(preview.queuedSend?.id, echoID)
+            state.laaEmployeeChatLaunchEnded(link, outcome: nil)
+            XCTAssertNil(preview.queuedSend)
+            XCTAssertEqual(state.composerDraftStore.draft(for: key).text, "fixture turn")
         }
     }
 

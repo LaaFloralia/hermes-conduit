@@ -575,6 +575,19 @@ final class LAAModelEffortSelectionTests: XCTestCase {
         XCTAssertTrue(chatAllow.allows("gpt-6.1-terra", provider: "laa-pi"))
         XCTAssertFalse(chatAllow.allows("claude-opus-5-5", provider: "laa-pi"))
         XCTAssertTrue(chatAllow.allows("claude-opus-5-5", provider: "claude-subscription-directsdk-experimental"))
+
+        // When options.chat.models is present, Session-only profiles never leak into LAAChatModelAllowList.keys.
+        let chatScopedOptions = try JSONDecoder().decode(LAAWorkSessionOptions.self, from: Data(#"""
+        {"profiles":[
+          {"id":"swe-high","label":"SWE-2.1","provider":"devin","model":"swe-2.1","effort":"high","fast":false},
+          {"id":"neon-high","label":"Gemini 4 Neon","provider":"antigravity","model":"gemini-4-neon","effort":"high","fast":false}
+        ],"defaultProfile":"neon-high","defaultMode":"bypass",
+         "chat":{"models":[{"chatProvider":"laa-agy","chatModel":"gemini-4-neon","efforts":["high","xhigh"]}]}}
+        """#.utf8))
+        let chatScopedAllow = try XCTUnwrap(LAAChatModelAllowList(options: chatScopedOptions))
+        XCTAssertTrue(chatScopedAllow.allows("gemini-4-neon", provider: "laa-agy"))
+        XCTAssertFalse(chatScopedAllow.allows("swe-2.1"))
+        XCTAssertFalse(chatScopedAllow.allows("swe-2.1", provider: "devin"))
         XCTAssertTrue(LAAWidgetUsageBuilder.cardSlots.contains { $0.provider == "codex" && $0.name == "ChatGPT (Pi)" })
         XCTAssertFalse(LAAWidgetUsageBuilder.widgetSlots.contains { $0.provider == "codex" })
     }

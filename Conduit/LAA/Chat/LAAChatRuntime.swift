@@ -323,7 +323,7 @@ enum LAAChatModelCatalog {
             let named = Set(provider.models.map { $0.id.replacingOccurrences(of: "[1m]", with: "") })
             let extras = subscriptionExtras
                 .filter { !named.contains($0) && !visibility.hiddenModels.contains("\(provider.name)\u{1F}\($0)") }
-                .filter { allowed?.allows($0) != false || ($0 == runningModel && running) }
+                .filter { allowed?.allows($0, provider: provider.name) != false || ($0 == runningModel && running) }
                 .map { id in
                     Choice(model: id, provider: provider.name, providerName: sectionName(provider),
                            label: LAAModelCapsule.readableName(id) ?? id, reasoning: true,
@@ -481,8 +481,12 @@ struct LAAChatModelAllowList: Equatable, Codable {
 
     init?(options: LAAWorkSessionOptions) {
         let chatRows = options.chat?.models ?? []
-        let ids = options.profiles.map(\.model) + (options.switchProfiles ?? []).map(\.model)
-            + (options.efforts ?? []).map(\.model) + chatRows.map(\.chatModel)
+        // Prefer Bridge's Chat-only catalog when present so Session-only models (e.g. SWE-2.1)
+        // never leak into Chat; fall back to Work profiles only for older Bridges without `chat.models`.
+        let ids = chatRows.isEmpty
+            ? (options.profiles.map(\.model) + (options.switchProfiles ?? []).map(\.model)
+                + (options.efforts ?? []).map(\.model))
+            : chatRows.map(\.chatModel)
         let keys = Set(ids.map(Self.key).filter { !$0.isEmpty })
         guard !keys.isEmpty else { return nil }
         self.keys = keys
