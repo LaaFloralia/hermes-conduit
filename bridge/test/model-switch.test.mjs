@@ -275,6 +275,17 @@ test('native SWE-2.1 continuation back to Claude uses Claude bypass without copy
   assert.equal('env' in call, false);
 });
 
+test('native continuation onto any pi-* provider uses full-access and empty featureValues', async () => {
+  for (const provider of ['pi', 'pi-opencode-go', 'pi-refuseless', 'pi-colab-llm', 'pi-google']) {
+    const f = nativeFixture({ provider: 'claude', model: 'claude-opus-5-5' });
+    const source = await f.daemon.continuationSource('old');
+    await f.daemon.startContinuation({ source, id: `new-${provider}`, target: { provider, model: 'm', effort: 'high' }, prompt: 'handoff' });
+    const call = f.calls[0];
+    assert.equal(call.modeId, 'full-access', provider);
+    assert.deepEqual(call.featureValues, {}, provider);
+  }
+});
+
 test('daemon snapshots derive permission levels when an older engine omits the neutral field', () => {
   const base = { id: 'a', provider: 'claude', model: 'opus', status: 'idle', features: [] };
   for (const [row, level] of [
@@ -289,6 +300,9 @@ test('daemon snapshots derive permission levels when an older engine omits the n
     [{ provider: 'codex', currentModeId: 'full-access' }, 2],
     [{ provider: 'codex', currentModeId: 'auto' }, 1],
     [{ provider: 'pi-openai-api', currentModeId: 'read-only' }, 0],
+    [{ provider: 'pi-refuseless', currentModeId: 'full-access' }, 2],
+    [{ provider: 'pi-colab-llm', currentModeId: 'read-only' }, 0],
+    [{ provider: 'pi-opencode-go', currentModeId: null }, null],
     [{ provider: 'devin', currentModeId: 'bypass' }, 2],
     [{ provider: 'devin', currentModeId: 'ask' }, 1],
     [{ provider: 'devin', currentModeId: 'plan' }, 0],

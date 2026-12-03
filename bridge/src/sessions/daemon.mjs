@@ -300,11 +300,12 @@ export function daemonAdapter({ connect = connectDaemon, now = () => Date.now(),
       // Bypass in each harness's words. Both Hermes API routes run Hermes's ACP (`dont_ask`);
       // Antigravity and the other ACP agents keep their catalog mode and auto-accept.
       // Claude Code and Pi on their API keys take their own harness's bypass.
+      const isPiProvider = (p) => typeof p === 'string' && (p === 'pi' || p.startsWith('pi-'));
       const modeId = ['claude', 'claude-api'].includes(target.provider) ? 'bypassPermissions'
-        : ['codex', 'pi', 'pi-openai-api', 'pi-gemini-api', 'pi-claude-api', 'pi-google'].includes(target.provider) ? 'full-access'
+        : (target.provider === 'codex' || isPiProvider(target.provider)) ? 'full-access'
           : ['hermes-claude-api', 'hermes-openai-api'].includes(target.provider) ? 'dont_ask' : null;
       const featureValues = ['claude', 'claude-api'].includes(target.provider) ? { fast_mode: false }
-        : ['pi', 'pi-openai-api', 'pi-gemini-api', 'pi-claude-api', 'pi-google'].includes(target.provider) ? {}
+        : isPiProvider(target.provider) ? {}
         : target.provider === 'codex' ? { service_tier: 'default' } : { auto_accept: true };
       const created = await c.createAgent({ agentId: id, provider: target.provider, model: target.model,
         thinkingOptionId: target.effort, cwd: source.cwd, workspaceId: source.workspaceId,
@@ -492,10 +493,11 @@ function fallbackPermissionLevel(a) {
   const mode = a.currentModeId ?? a.runtimeInfo?.modeId ?? null;
   // Missing data never reads as "acts freely": null falls back to the record's
   // stored creation mode, so a switch cannot widen what a session may do unasked.
-  if (['claude', 'claude-api', 'codex', 'pi', 'pi-openai-api', 'pi-gemini-api', 'pi-claude-api', 'pi-opencode-go', 'pi-refuseless', 'pi-local', 'pi-colab-llm', 'pi-google'].includes(harness) && mode == null) return null;
+  const isPiHarness = typeof harness === 'string' && (harness === 'pi' || harness.startsWith('pi-'));
+  if ((['claude', 'claude-api', 'codex'].includes(harness) || isPiHarness) && mode == null) return null;
   if (['claude', 'claude-api'].includes(harness)) return mode === 'plan' ? 0 : mode === 'bypassPermissions' ? 2 : 1;
   if (harness === 'codex') return mode === 'read-only' ? 0 : mode === 'full-access' ? 2 : 1;
-  if (['pi', 'pi-openai-api', 'pi-gemini-api', 'pi-claude-api', 'pi-opencode-go', 'pi-refuseless', 'pi-local', 'pi-colab-llm', 'pi-google'].includes(harness)) return mode === 'read-only' ? 0 : 2;
+  if (isPiHarness) return mode === 'read-only' ? 0 : 2;
   if (harness === 'devin') {
     if (mode === 'plan') return 0;
     if (['ask', 'accept-edits'].includes(mode)) return 1;
