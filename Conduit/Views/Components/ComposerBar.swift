@@ -72,6 +72,11 @@ struct ComposerBar: View, Equatable {
     @State private var isShowingSlashSuggestions = false
     @State private var composerErrorMessage: String?
     @State private var reviewedSubmission: ComposerDraftStore.Submission?
+    #if LAA_BUILD
+    @ObservedObject private var stockGroups = LAAGroupsStore.shared
+    @State private var stockTrayExpanded = true
+    @State private var isStockingDraft = false
+    #endif
     /// NOT view state: the store is owned by AppState because it must
     /// outlive this view's unmount (the room surface swap destroys the
     /// subtree — a `@State` store here would die with the draft it holds).
@@ -625,11 +630,30 @@ struct ComposerBar: View, Equatable {
             presenting: reviewedSubmission
         ) { submission in
             Button(LAAChatLabels.text("Restore to draft")) { resolveUnknownSubmission(submission, restoring: true) }
+            #if LAA_BUILD
+            if LAAGroupStockDraft.isStockJournal(submission.groupEventID) {
+                Button { resolveUnknownSubmission(submission, restoring: false) } label: {
+                    Text(verbatim: "ストック追加を確認済み")
+                }
+            } else {
+                Button(LAAChatLabels.text("Confirmed sent")) { resolveUnknownSubmission(submission, restoring: false) }
+            }
+            #else
             Button(LAAChatLabels.text("Confirmed sent")) { resolveUnknownSubmission(submission, restoring: false) }
+            #endif
             Button(LAAChatLabels.text("Cancel"), role: .cancel) { reviewedSubmission = nil }
         } message: { submission in
+            #if LAA_BUILD
+            if LAAGroupStockDraft.isStockJournal(submission.groupEventID) {
+                Text(verbatim: "送信待ちストックと会話を確認してください。追加されていない場合だけ入力欄に戻してください。\n\n" + submission.draft.text)
+            } else {
+                Text(LAAChatLabels.text("Check the conversation to see whether this message was sent. Restore it only if it was not sent."))
+                + Text(verbatim: "\n\n" + submission.draft.text)
+            }
+            #else
             Text(LAAChatLabels.text("Check the conversation to see whether this message was sent. Restore it only if it was not sent."))
             + Text(verbatim: "\n\n" + submission.draft.text)
+            #endif
         }
         .onDisappear {
             dictation.cancel()
@@ -775,8 +799,24 @@ struct ComposerBar: View, Equatable {
                 // its expand control, and under it + at the start and Send
                 // (or Stop) at the end, each 36 pt glass in a 44 pt target.
                 VStack(spacing: LAASpacing.x2) {
+                    if let group = activeStockGroup, updates.inputs.laaHasGroupStock {
+                        stockTray(for: group)
+                    }
                     composerField
                     laaControlsRow
+                }
+                .onChange(of: activeStockGroup?.id) { _, _ in stockTrayExpanded = true }
+                .onReceive(LAAGroupStockStore.shared.$lastReconciledRestore) { reconciled in
+                    guard let record = reconciled?.record,
+                          appState.activeDashboardID == record.dashboardID else { return }
+                    let currentKey = loadedDraftKey ?? activeDraftKey
+                    guard appState.composerDraftKeysAreSameChat(record.draftKey, currentKey) else { return }
+                    let wasEmpty = text.isEmpty && attachments.isEmpty && replyReference == nil
+                    loadDraft(for: currentKey)
+                    if wasEmpty, let group = activeStockGroup, group.id == record.groupID,
+                       group.members.contains(record.addressee) {
+                        stockGroups.pick(record.addressee, in: group)
+                    }
                 }
 #else
                 // The field spans the card; every control sits in the row
@@ -990,10 +1030,15 @@ struct ComposerBar: View, Equatable {
 #endif
                 },
                 actionButton: {
-                    if dictationHoldsSendSlot {
-                        ComposerDictationStopButton(dictation: dictation, identifier: "composer.fullEditor.dictation.stop")
-                    } else {
-                        composerActionButton()
+                    HStack(spacing: 8) {
+#if LAA_BUILD
+                        groupStopCompanion
+#endif
+                        if dictationHoldsSendSlot {
+                            ComposerDictationStopButton(dictation: dictation, identifier: "composer.fullEditor.dictation.stop")
+                        } else {
+                            composerActionButton()
+                        }
                     }
                 }
             )
@@ -1027,7 +1072,144 @@ struct ComposerBar: View, Equatable {
             // A group's addressee, else the chat's model and effort.
             LAAComposerRuntimeSlot(appState: appState)
             // One child, whatever the slot holds (Stop and Send while a reply runs).
-            HStack(spacing: LAASpacing.x2) { trailingSlot(size: ComposerShared.rowControlSize) }
+            HStack(spacing: LAASpacing.x2) {
+                if let group = activeStockGroup, updates.inputs.laaHasGroupStock {
+                    LAAGroupStockButton(groupID: group.id, canStock: stockOutboundText != nil,
+                                        isExpanded: stockTrayExpanded, onStock: stockCurrentDraft,
+                                        onToggle: { stockTrayExpanded.toggle() })
+                }
+                groupStopCompanion
+                trailingSlot(size: ComposerShared.rowControlSize)
+            }
+        }
+    }
+
+    private var activeStockGroup: LAAGroup? {
+        guard AppState.profilesMatch(updates.inputs.conversationIdentityProfile, LAAGroup.monet),
+              let group = stockGroups.group(forSessionIDs: appState.laaActiveSessionIDs),
+              LAAGroupStockDraft.isAvailable(in: group) else { return nil }
+        return group
+    }
+
+    private var stockOutboundText: String? {
+        guard updates.inputs.isConnected, !updates.inputs.waitsForChat, !isStockingDraft,
+              unknownSubmission == nil, !draftStore.persistenceFailed,
+              !dictation.isDictating, !dictation.isStarting, !dictation.isTranscribing else { return nil }
+        return LAAGroupStockDraft.outboundText(text, hasAttachments: !attachments.isEmpty,
+                                              hasScreenshot: pendingScreenshot != nil, hasVoiceMessage: showsVoiceMessage,
+                                              reply: replyReference)
+    }
+
+    @ViewBuilder
+    private var groupStopCompanion: some View {
+        // Keep Stop visible beside typed text or while dictation owns the action slot.
+        if updates.inputs.laaGroupDiscussionActive, !stopOnly || dictationHoldsSendSlot {
+            LAAGlassActionButton(systemImage: "stop.fill", label: LAACopy.chatStop, role: .stop,
+                                 enabled: updates.inputs.isConnected && updates.inputs.isEnabled,
+                                 identifier: "composer.group.stop", action: stopComposerResponse)
+                .macTooltip(LAACopy.chatStop)
+        }
+    }
+
+    private var canRestoreStockDraft: Bool {
+        draftStore.isLoaded && !draftStore.persistenceFailed && text.isEmpty && attachments.isEmpty
+            && pendingScreenshot == nil && replyReference == nil && unknownSubmission == nil
+    }
+
+    private func stockTray(for group: LAAGroup) -> some View {
+        let key = loadedDraftKey ?? activeDraftKey
+        let clearCount = draftStore.clearCount
+        let canRestore = updates.inputs.activeDashboardID == key.dashboardID && canRestoreStockDraft
+        return LAAGroupStockTray(group: group, client: updates.inputs.isConnected ? appState.client : nil,
+                                 dashboardID: updates.inputs.activeDashboardID, draftKey: key, draftStore: draftStore,
+                                 isExpanded: $stockTrayExpanded, canRestore: canRestore,
+                                 onBeforeRestoreCommit: {
+                                     if appState.activeDashboardID == key.dashboardID,
+                                        draftStore.clearCount == clearCount,
+                                        loadedDraftKey == key,
+                                        appState.composerDraftKeysAreSameChat(key, activeDraftKey) {
+                                         persistCurrentDraft()
+                                     }
+                                 },
+                                 onRestoredDraft: { restored, committedKey, addressee in
+                                     applyRestoredStockDraft(restored, committedKey: committedKey, addressee: addressee,
+                                                             group: group, clearCount: clearCount)
+                                 })
+        .id(group.id)
+    }
+
+    private func applyRestoredStockDraft(_ restored: ComposerDraft, committedKey: ComposerDraftKey,
+                                         addressee: String, group: LAAGroup, clearCount: UInt64) {
+        // Only replace the live editor when the committed key is STILL the exact key loaded on screen,
+        // so a stale-tray retry targeting an earlier draft key never overwrites text typed at a new key (P1#13).
+        guard appState.activeDashboardID == committedKey.dashboardID, draftStore.clearCount == clearCount,
+              loadedDraftKey == committedKey, appState.composerDraftKeysAreSameChat(committedKey, activeDraftKey) else { return }
+        let wasEmpty = text.isEmpty && attachments.isEmpty && replyReference == nil
+        if wasEmpty, group.members.contains(addressee) { stockGroups.pick(addressee, in: group) }
+        replaceComposerText(restored.text, cursorAtEnd: true)
+        attachments = restored.attachments
+        replyReference = restored.replyReference
+        isFocused = true
+        Haptics.light()
+    }
+
+    private func stockCurrentDraft() {
+        guard updates.inputs.laaHasGroupStock, let group = activeStockGroup, let outboundText = stockOutboundText,
+              let dashboardID = appState.activeDashboardID else { return }
+        let key = loadedDraftKey ?? activeDraftKey
+        guard appState.composerDraftKeysAreSameChat(key, activeDraftKey) else { return }
+        let submittedReply = replyReference
+        let addressee = stockGroups.addressee(in: group)
+        let submission = ComposerDraftStore.Submission(
+            id: UUID(), key: key, dashboardID: dashboardID,
+            draft: ComposerDraft(text: text, attachments: [], replyReference: submittedReply),
+            pendingSendID: nil, groupEventID: LAAGroupStockDraft.journalGroup(group.id)
+        )
+        guard draftStore.beginSubmission(
+            submission, clearingDraft: true, additionalClearedKeys: appState.equivalentComposerDraftKeys(for: key)
+        ) else { Haptics.error(); return }
+
+        isStockingDraft = true
+        isShowingFullEditor = false
+        composerErrorMessage = nil
+        rotateAttachmentGeneration()
+        collapseSubmittedDraft(clearingReply: submittedReply != nil)
+        stockGroups.resetAddressee(group)
+        Task { @MainActor in
+            defer { isStockingDraft = false }
+            let outcome = await appState.stockComposerMessage(group: group, text: outboundText,
+                                                              addressee: addressee, clientItemID: submission.id,
+                                                              dashboardID: dashboardID)
+            // An exact stock event may have closed this reservation before
+            // the response; neither a late error nor a timeout can revive it.
+            let sameDashboard = appState.activeDashboardID == dashboardID
+            guard draftStore.submissions.contains(where: { $0.id == submission.id }) else {
+                if sameDashboard { Haptics.light() }
+                return
+            }
+            switch outcome {
+            case .succeeded, .alreadyDispatched:
+                draftStore.finishSubmission(submission.id, restoring: false)
+                if sameDashboard { Haptics.light() }
+            case .rejected(let message):
+                let currentKey = loadedDraftKey ?? activeDraftKey
+                let isCurrent = sameDashboard && appState.composerDraftKeysAreSameChat(key, currentKey)
+                    && appState.composerDraftKeysAreSameChat(key, activeDraftKey)
+                let hadNewDraft = !text.isEmpty || !attachments.isEmpty || replyReference != nil
+                if isCurrent { persistCurrentDraft() }
+                if draftStore.finishSubmission(submission.id, restoring: true, destination: isCurrent ? currentKey : key),
+                   isCurrent {
+                    loadDraft(for: currentKey)
+                    if !hadNewDraft && stockGroups.addressee(in: group) == group.defaultAddressee {
+                        stockGroups.pick(addressee, in: group)
+                    }
+                    composerErrorMessage = message
+                }
+                if sameDashboard { Haptics.error() }
+            case .unknownDelivery:
+                draftStore.markSubmissionUnknown(submission.id)
+                if sameDashboard { Haptics.error() }
+            }
         }
     }
 #endif
@@ -1648,14 +1830,15 @@ struct ComposerBar: View, Equatable {
     }
 
     private func performComposerAction() {
-        if stopOnly {
-            dismissComposer()
-            isShowingFullEditor = false
-            Haptics.warning()
-            Task { await appState.cancelCurrent() }
-        } else {
-            submit()
-        }
+        if stopOnly { stopComposerResponse() }
+        else { submit() }
+    }
+
+    private func stopComposerResponse() {
+        dismissComposer()
+        isShowingFullEditor = false
+        Haptics.warning()
+        Task { await appState.cancelCurrent() }
     }
 
     @ViewBuilder
@@ -2653,10 +2836,13 @@ struct ComposerBar: View, Equatable {
 
     @discardableResult
     private func saveDraft(for key: ComposerDraftKey) -> Bool {
-        draftStore.save(
-            ComposerDraft(text: text, attachments: attachments, replyReference: replyReference),
-            for: key
-        )
+        let draft = ComposerDraft(text: text, attachments: attachments, replyReference: replyReference)
+        #if LAA_BUILD
+        // Rendering a durable restore triggers onChange. Do not invalidate its
+        // rollback token with a second write of the exact same draft.
+        if draftStore.isLoaded, !draftStore.persistenceFailed, draftStore.draft(for: key) == draft { return true }
+        #endif
+        return draftStore.save(draft, for: key)
     }
 
     private func persistCurrentDraft() {

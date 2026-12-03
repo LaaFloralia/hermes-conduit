@@ -63,6 +63,8 @@ struct ComposerInputs: Equatable {
     let conversationIdentityProfile: String
     let isVoiceCallInProgress: Bool
     let hasEmployeeCallPlan: Bool
+    let laaHasGroupStock: Bool
+    let laaGroupDiscussionActive: Bool
     #endif
 
     @MainActor
@@ -123,6 +125,8 @@ struct ComposerInputs: Equatable {
         conversationIdentityProfile = appState.conversationIdentityProfile
         isVoiceCallInProgress = appState.isVoiceCallInProgress
         hasEmployeeCallPlan = appState.laaStaffCallPlan != nil
+        laaHasGroupStock = appState.laaHasGroupStock
+        laaGroupDiscussionActive = appState.laaGroupDiscussionActive
         #endif
     }
 }
@@ -141,6 +145,9 @@ final class ComposerUpdates: ObservableObject {
     private(set) var inputs: ComposerInputs
     private var checkPending = false
     private var subscription: AnyCancellable?
+    #if LAA_BUILD
+    private var groupActivitySubscription: AnyCancellable?
+    #endif
 
     init(_ appState: AppState) {
         self.appState = appState
@@ -156,6 +163,11 @@ final class ComposerUpdates: ObservableObject {
                 }
             }
         }
+        #if LAA_BUILD
+        groupActivitySubscription = Publishers.Merge(LAAGroupStockStore.shared.objectWillChange,
+                                                      LAAGroupsStore.shared.objectWillChange)
+            .sink { [weak self] _ in self?.scheduleCheck() }
+        #endif
     }
 
     private func scheduleCheck() {

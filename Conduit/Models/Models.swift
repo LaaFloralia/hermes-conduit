@@ -762,6 +762,8 @@ struct ChatMessage: Identifiable, Equatable {
     /// Who an owner message in an LAA group was addressed to (`display_metadata.laa_addressee`),
     /// validated against the closed 9-staff allowlist.
     var laaAddressee: String? = nil
+    /// Durable stock identity from history, even when the dispatch edge has no row ID yet.
+    var laaStockItemID: String? = nil
 #endif
 
     // Non-codable because it contains closures in some uses; serialization

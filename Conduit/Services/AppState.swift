@@ -619,6 +619,12 @@ final class AppState: ObservableObject {
         }
     }
     @Published var client: HermesClient?
+    #if LAA_BUILD
+    @Published private(set) var laaHasGroupStock = false
+    private var stockStartedWait: (itemID: String, revision: UInt64)?
+    private var stockReceipts: [String] = []
+    private var stockDispatchRevisions: [String: Int] = [:]
+    #endif
     @Published var isConnected = false {
         didSet {
             if isConnected {
@@ -1234,6 +1240,10 @@ final class AppState: ObservableObject {
     /// second send (LAAUnknownDelivery).
     func settleUnknownSubmissionsThatLanded() {
         guard let dashboardID = activeDashboardID else { return }
+        let stock = LAAGroupStockStore.shared
+        if laaHasGroupStock, stock.ownsDashboard(dashboardID) {
+            for snapshot in stock.snapshots.values { settleLAAGroupStockSubmissions(snapshot) }
+        }
         defer { checkArchivedUnknownSubmissions() }
         guard !durablePersistedRowIDs.isEmpty else { return }
         let onScreen = composerDraftKeyOnScreen
@@ -2282,7 +2292,19 @@ final class AppState: ObservableObject {
         turnState.acceptsComposerActions && offlineChatPresentation == nil && !showsPendingNewChat
     }
 
+    #if LAA_BUILD
+    var laaGroupDiscussionActive: Bool {
+        let stock = LAAGroupStockStore.shared
+        guard let dashboardID = activeDashboardID, stock.ownsDashboard(dashboardID),
+              let group = laaActiveGroup else { return false }
+        return stock.isDiscussionActive(for: group.id)
+    }
+    #endif
+
     func composerAction(hasText: Bool, hasAttachments: Bool) -> ComposerAction {
+        #if LAA_BUILD
+        if !hasText, !hasAttachments, isConnected, composerIsEnabled, laaGroupDiscussionActive { return .stop }
+        #endif
         // A chat on its way takes a message to send once it's ready;
         // attachments wait for the chat itself (AppState+PendingSend.swift).
         if composerWaitsForChat {
@@ -14598,6 +14620,9 @@ final class AppState: ObservableObject {
     }
 
     func disconnect() {
+        #if LAA_BUILD
+        resetLAAGroupStockConnection()
+        #endif
         // The next sign-in to it asks for Face ID again.
         if let activeDashboardID { faceIDUnlockedDashboards[activeDashboardID] = nil }
         // Its turns' Lock Screen progress has nothing left to follow.
@@ -15122,6 +15147,9 @@ final class AppState: ObservableObject {
     /// disconnect(): no saved auth, cookie mirror, or registry state is
     /// cleared — the outgoing dashboard stays signed in while saved.
     private func retireConnectionRuntimeForDashboardSwitch() {
+        #if LAA_BUILD
+        resetLAAGroupStockConnection()
+        #endif
         // A plugin update follows one dashboard; Hermes finishes it alone.
         stopFollowingNotifierPluginUpdate()
         cancelChatResumeTransportRecovery()
@@ -15289,6 +15317,9 @@ final class AppState: ObservableObject {
     }
 
     private func makeClient(connection: HermesConnection, profile: String) -> HermesClient {
+        #if LAA_BUILD
+        resetLAAGroupStockConnection()
+        #endif
         let transportFactory: @MainActor () -> any HermesWebSocketTransport = chatResumeLifecycleOperations.makeTransport ?? { URLSessionWebSocketTransport() }
         let client = HermesClient(
             connection: connection,
@@ -15327,12 +15358,33 @@ final class AppState: ObservableObject {
         // LAA groups: who answers next in the open group, and whom the
         // owner's message is for (read and reset at send).
         client.onLAAGroupSpeaker = { [weak self] sessionID, speaker, sourceKind, isOwnerNote in
-            guard let self, self.activeClientEpoch == epoch, self.eventBelongsToActiveSession(sessionID) else { return }
-            LAAGroupsStore.shared.noteSpeaker(speaker, sourceKind: sourceKind, isOwnerNote: isOwnerNote, sessionID: sessionID)
+            // Reconciliation may be admitting a new runtime alias. Wait to
+            // check the active session until the buffered event is applied.
+            guard let self, self.activeClientEpoch == epoch else { return }
+            let event = StreamEvent.laaGroupSpeaker(sessionId: sessionID, speaker: speaker,
+                                                   sourceKind: sourceKind?.rawValue, isOwnerNote: isOwnerNote)
+            if !self.bufferIfReconciling(event) { self.applyStreamEvent(event) }
         }
         client.onLAAGroupsReady = { [weak self, weak client] in
             guard let self, let client, self.activeClientEpoch == epoch, let dashboardID = self.activeDashboardID else { return }
-            Task { @MainActor in await LAAGroupsStore.shared.load(client, dashboardID: dashboardID) }
+            self.laaHasGroupStock = client.laaHasGroupStock
+            if client.laaHasGroupStock { LAAGroupStockStore.shared.useDashboard(dashboardID) }
+            Task { @MainActor [weak self] in
+                guard let self, self.activeClientEpoch == epoch else { return }
+                await LAAGroupsStore.shared.load(client, dashboardID: dashboardID)
+                guard self.activeClientEpoch == epoch, self.activeDashboardID == dashboardID else { return }
+                self.refreshActiveLAAGroupStock()
+            }
+        }
+        client.onLAAGroupStock = { [weak self] sessionID, snapshot in
+            let stock = LAAGroupStockStore.shared
+            guard let self, self.activeClientEpoch == epoch, self.laaHasGroupStock,
+                  let dashboardID = self.activeDashboardID, stock.ownsDashboard(dashboardID),
+                  snapshot.group != LAAGroup.routinesID else { return }
+            stock.adopt(snapshot)
+            // A newer RPC snapshot can arrive before its earlier dispatch
+            // edges. Those edges still belong in the ordered transcript.
+            self.reconcileLAAGroupStockSnapshot(snapshot, sessionID: sessionID)
         }
         client.laaAddressee = { [weak self] sessionID in
             guard let self, self.activeClientEpoch == epoch, self.eventBelongsToActiveSession(sessionID),
@@ -18448,6 +18500,7 @@ final class AppState: ObservableObject {
            LAAGroupsStore.shared.liveSpeaker(forSessionIDs: laaActiveSessionIDs) == nil {
             LAAGroupsStore.shared.turnAbandoned()
         }
+        refreshActiveLAAGroupStock()
         #endif
         turnStateIsStale = false
         return true
@@ -19235,6 +19288,7 @@ final class AppState: ObservableObject {
         // survive — they are bounded by their own request timeout.
         invalidateServerCompactionState()
         #if LAA_BUILD
+        resetLAAGroupStockConnection()
         LAAGroupsStore.shared.turnAbandoned()
         #endif
         guard connection != nil else { return }
@@ -30510,7 +30564,11 @@ final class AppState: ObservableObject {
     /// cancel (the turn already settled server-side).
     @discardableResult
     func cancelCurrent() async -> Bool {
+        #if LAA_BUILD
+        guard isBusy || laaGroupDiscussionActive else { return true }
+        #else
         guard isBusy else { return true }
+        #endif
         let submissionContext = composerSubmissionContext()
         guard await interruptForReplacement(context: submissionContext) else { return false }
         guard let currentContext = currentComposerSubmissionContextIfOwnedAndAliased(submissionContext) else { return true }
@@ -35026,6 +35084,10 @@ final class AppState: ObservableObject {
             case .approval, .approvalWithdrawn, .clarify, .clarifyExpire,
                     .inputPrompt, .inputPromptExpire:
                 applyStreamEvent(event)
+            #if LAA_BUILD
+            case .laaGroupStockDispatch:
+                applyStreamEvent(event)
+            #endif
             default:
                 continue
             }
@@ -35065,10 +35127,158 @@ final class AppState: ObservableObject {
             // `.sessionTitle` and `.statusUpdate` never reach
             // bufferIfReconciling (handleStreamEvent returns early for them).
             return sessionId
+        #if LAA_BUILD
+        case .laaGroupStockDispatch(let sessionID, _, _), .laaGroupSpeaker(let sessionID, _, _, _):
+            return sessionID
+        #endif
         case .sessionsChanged, .unparsed:
             return ""
         }
     }
+
+    #if LAA_BUILD
+    private func resetLAAGroupStockConnection() {
+        if laaHasGroupStock { laaHasGroupStock = false }
+        stockStartedWait = nil
+        stockReceipts.removeAll()
+        stockDispatchRevisions.removeAll()
+        LAAGroupStockStore.shared.reset()
+    }
+
+    private func refreshActiveLAAGroupStock() {
+        guard let client, client.laaHasGroupStock, let group = laaActiveGroup,
+              let dashboardID = activeDashboardID, let sessionID = activeSessionId,
+              LAAGroupStockDraft.isAvailable(in: group) else { return }
+        Task { @MainActor [weak self] in
+            await self?.refreshLAAGroupStock(groupID: group.id, sessionID: sessionID, dashboardID: dashboardID,
+                                             using: client, store: .shared)
+        }
+    }
+
+    func refreshLAAGroupStock(groupID: String, sessionID: String, dashboardID: UUID,
+                              using client: HermesClient, store: LAAGroupStockStore) async {
+        guard self.client === client, activeDashboardID == dashboardID, store.ownsDashboard(dashboardID) else { return }
+        guard let snapshot = await store.refresh(groupID: groupID, using: client, draftStore: composerDraftStore),
+              self.client === client, activeDashboardID == dashboardID, store.ownsDashboard(dashboardID) else { return }
+        reconcileLAAGroupStockSnapshot(snapshot, sessionID: sessionID)
+        _ = await store.reconcilePendingRestores(groupID: groupID, dashboardID: dashboardID,
+                                                 draftStore: composerDraftStore, using: client)
+    }
+
+    private func reconcileLAAGroupStockSnapshot(_ snapshot: LAAGroupStockSnapshot, sessionID: String) {
+        settleLAAGroupStockSubmissions(snapshot)
+        guard let dispatch = snapshot.dispatch, eventBelongsToActiveSession(sessionID) else { return }
+        let event = StreamEvent.laaGroupStockDispatch(sessionId: sessionID, revision: snapshot.rev, dispatch: dispatch)
+        if !bufferIfReconciling(event) {
+            handleLAAGroupStockDispatch(sessionID: sessionID, dispatch: dispatch, revision: snapshot.rev)
+        }
+    }
+
+    func settleLAAGroupStockSubmissions(_ snapshot: LAAGroupStockSnapshot) {
+        guard let dashboardID = activeDashboardID else { return }
+        var accepted = Set(snapshot.items.map { $0.clientItemID.lowercased() })
+        if let dispatch = snapshot.dispatch { accepted.insert(dispatch.clientItemID.lowercased()) }
+        for receipt in snapshot.receipts ?? [] { accepted.insert(receipt.clientItemID.lowercased()) }
+        guard !accepted.isEmpty else { return }
+        // The exact client ID can settle even an outstanding RPC: the stock
+        // may dispatch and leave the list before the client observes a timeout.
+        for submission in composerDraftStore.submissions
+        where submission.dashboardID == dashboardID && accepted.contains(submission.id.uuidString.lowercased())
+            && submission.groupEventID == LAAGroupStockDraft.journalGroup(snapshot.group) {
+            composerDraftStore.finishSubmission(submission.id, restoring: false)
+        }
+    }
+
+    @MainActor
+    func stockComposerMessage(group: LAAGroup, text: String, addressee: String,
+                              clientItemID: UUID, dashboardID: UUID,
+                              store: LAAGroupStockStore = .shared) async -> LAAGroupStockAddOutcome {
+        guard LAAGroupStockDraft.isAvailable(in: group), laaActiveGroup?.id == group.id,
+              activeDashboardID == dashboardID, store.ownsDashboard(dashboardID),
+              laaHasGroupStock, let client, client.laaHasGroupStock, client.isConnected else {
+            return .rejected("送信待ちストックを使えません。接続を確認してください。")
+        }
+        guard let outbound = LAAGroupStockDraft.outboundText(text), group.members.contains(addressee) else {
+            return .rejected("本文または宛先を確認してください。")
+        }
+        return await store.add(groupID: group.id, clientItemID: clientItemID,
+                               text: outbound, addressee: addressee, dashboardID: dashboardID, using: client)
+    }
+
+    func handleLAAGroupStockDispatch(sessionID: String, dispatch: LAAGroupStockDispatch, revision: Int? = nil) {
+        guard eventBelongsToActiveSession(sessionID) else { return }
+        let id = "laa-stock-\(dispatch.itemID)"
+        // The same edge can also arrive through a different live session
+        // alias. An old failure must not remove a retry's newer bubble.
+        if let revision {
+            guard revision >= stockDispatchRevisions[id, default: 0] else { return }
+            if stockDispatchRevisions.count >= 128, stockDispatchRevisions[id] == nil,
+               let oldest = stockDispatchRevisions.min(by: { $0.value < $1.value })?.key {
+                stockDispatchRevisions[oldest] = nil
+            }
+            stockDispatchRevisions[id] = revision
+        }
+        let provisional = messages.firstIndex { $0.id == id }
+        let persisted = messages.firstIndex { message in
+            guard message.id != id, message.role == .user, let rowID = message.rowId else { return false }
+            return rowID == dispatch.rowID || message.laaStockItemID == dispatch.itemID
+        }
+
+        switch dispatch.phase {
+        case .dispatching:
+            if persisted != nil {
+                if let provisional { messages.remove(at: provisional) }
+                return
+            }
+            guard provisional == nil, !stockReceipts.contains(id) else { return }
+            // Like a local send, land above the next speaker, not above an
+            // unfinished reasoning segment from the preceding speaker.
+            finalizePendingStreamingCompletion()
+            settleReasoningSegmentIntoTranscript()
+            appendLAAGroupStockMessage(dispatch, id: id, rowID: nil)
+            let wasRunning = turnState.isRunning
+            LAAStaffThinking.shared.beginWait(profile: conversationIdentityProfile)
+            setRunning(true)
+            if !wasRunning { stockStartedWait = (dispatch.itemID, turnLifecycleEvidence.revision) }
+        case .dispatched:
+            if stockStartedWait?.itemID == dispatch.itemID { stockStartedWait = nil }
+            let seenReceipt = stockReceipts.contains(id)
+            if !seenReceipt {
+                stockReceipts.append(id)
+                if stockReceipts.count > 128 { stockReceipts.removeFirst() }
+            }
+            if let persisted {
+                // Hydration may have fetched the row before the receipt.
+                if let provisional, provisional != persisted { messages.remove(at: provisional) }
+            } else if let provisional {
+                if let rowID = dispatch.rowID { messages[provisional].rowId = rowID }
+            } else if !seenReceipt {
+                settleReasoningSegmentIntoTranscript()
+                appendLAAGroupStockMessage(dispatch, id: id, rowID: dispatch.rowID)
+            }
+            schedulePresentationCacheFlush(for: sessionID)
+        case .failed:
+            if let provisional, messages[provisional].rowId == nil { messages.remove(at: provisional) }
+            if let started = stockStartedWait, started.itemID == dispatch.itemID {
+                stockStartedWait = nil
+                // Only undo the busy state this provisional bubble created.
+                // A subsequent message.start/delta or another turn owns it now.
+                if started.revision == turnLifecycleEvidence.revision {
+                    LAAStaffThinking.shared.endWait(profile: conversationIdentityProfile)
+                    setRunning(false)
+                }
+            }
+        }
+    }
+
+    private func appendLAAGroupStockMessage(_ dispatch: LAAGroupStockDispatch, id: String, rowID: Int?) {
+        var message = ChatMessage(id: id, role: .user, content: dispatch.text,
+                                  timestamp: Self.localTimestamp(), rowId: rowID)
+        message.laaAddressee = LAAGroup.validatedSpeaker(dispatch.laaAddressee)
+        messages.append(message)
+        requestChatScrollToLatest()
+    }
+    #endif
 
     private func eventBelongsToActiveSession(_ sessionId: String) -> Bool {
         guard let activeSessionId, !sessionId.isEmpty else { return false }
@@ -35111,6 +35321,13 @@ final class AppState: ObservableObject {
         }
 
         switch event {
+        #if LAA_BUILD
+        case .laaGroupStockDispatch(let sessionID, let revision, let dispatch):
+            handleLAAGroupStockDispatch(sessionID: sessionID, dispatch: dispatch, revision: revision)
+        case .laaGroupSpeaker(let sessionID, let speaker, let sourceKind, let isOwnerNote):
+            LAAGroupsStore.shared.noteSpeaker(speaker, sourceKind: sourceKind.flatMap(LAAMessageSourceKind.init(rawValue:)),
+                                              isOwnerNote: isOwnerNote, sessionID: sessionID)
+        #endif
         case .messageStart:
             finalizePendingStreamingCompletion()
             // A new turn ends any live reasoning card; settle first so the

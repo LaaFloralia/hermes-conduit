@@ -410,6 +410,11 @@ enum StreamEvent {
     /// `user.message`: a user message another client sent in the session,
     /// already stored as `rowId`.
     case userMessage(sessionId: String, rowId: Int?, text: String, origin: String?)
+    #if LAA_BUILD
+    /// Internal projection for ordered replay alongside ordinary stream events.
+    case laaGroupStockDispatch(sessionId: String, revision: Int, dispatch: LAAGroupStockDispatch)
+    case laaGroupSpeaker(sessionId: String, speaker: String?, sourceKind: String?, isOwnerNote: Bool)
+    #endif
     /// `sessions.changed`: the stored session list moved (state.db), from
     /// any process: a turn run in the TUI or on another device, a rename,
     /// a deletion. Carries nothing; the catalog says what moved.
@@ -1161,6 +1166,8 @@ final class HermesClient: ObservableObject {
     /// (All Staff, 定期実行 and the owner's own groups). An older gateway is
     /// never sent a group's addressee: it refuses unknown `prompt.submit` keys.
     private(set) var laaHasGroups = false
+    private(set) var laaHasGroupStock = false
+    var onLAAGroupStock: ((String, LAAGroupStockSnapshot) -> Void)?
     /// `laa.group.speaker`: who answers next in a group conversation (runtime
     /// session id, optional speaker profile, optional closed source_kind,
     /// and whether this turn is a standalone owner note). Precedes `message.start`.
@@ -1369,6 +1376,7 @@ final class HermesClient: ObservableObject {
         laaReasoningDeltaOptIn = nil
         laaReasoningAdvertisementDeadline = nil
         laaHasClientTurnID = false
+        laaHasGroupStock = false
         laaReplay = LAAChatEventReplay()
         laaReplayFlight = nil
         #endif
@@ -1754,9 +1762,17 @@ final class HermesClient: ObservableObject {
             laaHasClientTurnID = payload?["client_turn_id"]?.boolValue == true
             laaHasChatProjects = payload?["laa_chat_projects"]?.boolValue == true
             laaHasGroups = payload?["laa_groups"]?.boolValue == true
-            if laaHasGroups { onLAAGroupsReady?() }
+            laaHasGroupStock = payload?["laa_group_stock"]?.boolValue == true
+            if laaHasGroups || laaHasGroupStock { onLAAGroupsReady?() }
         }
         guard laaReplay.admit(eventObject) else { return }
+        if eventObject["type"]?.stringValue == "laa.group.stock" {
+            if laaHasGroupStock, let payload = eventObject["payload"],
+               let snapshot = LAAGroupStockDecoder.snapshot(payload) {
+                onLAAGroupStock?(eventObject["session_id"]?.stringValue ?? "", snapshot)
+            }
+            return
+        }
         // After the replay gate, before the member's message.start it names.
         if eventObject["type"]?.stringValue == "laa.group.speaker",
            let payload = eventObject["payload"]?.objectValue {
@@ -2068,6 +2084,9 @@ final class HermesClient: ObservableObject {
     }
 
     func disconnect() {
+        #if LAA_BUILD
+        laaHasGroupStock = false
+        #endif
         closedIntentionally = true
         stopKeepalive()
         receiveTask?.cancel()
@@ -4821,6 +4840,9 @@ enum MessageNormalizer {
             base.laaSourceKind = attribution.sourceKind
             base.laaOwnerNote = attribution.isOwnerNote
             base.laaAddressee = attribution.addressee
+            if role == .user, rowId != nil {
+                base.laaStockItemID = Self.displayMetadataObject(obj["display_metadata"])?["laa_stock_item"]?.stringValue
+            }
             #endif
 
             // External session history occasionally includes a role-less

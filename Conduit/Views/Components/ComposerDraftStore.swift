@@ -54,6 +54,17 @@ final class ComposerDraftStore: ObservableObject {
         var reservedAt: Date? = nil
     }
 
+    struct PendingStockRestore: Codable, Equatable {
+        let opID: UUID
+        let dashboardID: UUID
+        let groupID: String
+        let itemID: String
+        let clientItemID: String
+        let draftKey: ComposerDraftKey
+        let text: String
+        let addressee: String
+    }
+
     private struct Entry: Codable {
         let key: ComposerDraftKey
         let draft: ComposerDraft
@@ -64,6 +75,8 @@ final class ComposerDraftStore: ObservableObject {
         let drafts: [Entry]
         let submissions: [Submission]
         let restoredPendingIDs: [UUID]?
+        let pendingStockRestores: [PendingStockRestore]?
+        let pendingStockRestoreAcks: [String: [String]]?
     }
 
     private enum LoadResult: @unchecked Sendable {
@@ -81,6 +94,9 @@ final class ComposerDraftStore: ObservableObject {
     @Published private(set) var persistenceFailed = false
     private var activeSubmissions: Set<UUID> = []
     private var restoredPendingIDs: Set<UUID> = []
+    private var pendingStockRestores: [PendingStockRestore] = []
+    private var pendingStockRestoreAcks: [String: [String]] = [:]
+    private var removedStockRestoreOpIDs: Set<UUID> = []
     private var unreadableSnapshot = false
     private var attachmentCopies: [String: URL] = [:]
     @Published private(set) var isLoaded = false
@@ -164,6 +180,8 @@ final class ComposerDraftStore: ObservableObject {
         }
         submissions = snapshot.submissions
         restoredPendingIDs = Set(snapshot.restoredPendingIDs ?? [])
+        pendingStockRestores = snapshot.pendingStockRestores ?? []
+        pendingStockRestoreAcks = snapshot.pendingStockRestoreAcks ?? [:]
     }
 
     /// Awaits the background disk read exactly once (tests and callers whose
@@ -216,6 +234,7 @@ final class ComposerDraftStore: ObservableObject {
         preloadRemovalPredicates.removeAll()
         mutatedKeys.removeAll(); removedKeys.removeAll()
         mutatedSubmissionIDs.removeAll(); removedSubmissionIDs.removeAll()
+        removedStockRestoreOpIDs.removeAll()
         dirtyWhileLoading = false
         isLoaded = true
         if needsPersist, !unreadableSnapshot { _ = persistOrdinary() }
@@ -249,6 +268,16 @@ final class ComposerDraftStore: ObservableObject {
         }
         submissions = loaded + submissions
         restoredPendingIDs.formUnion(snapshot.restoredPendingIDs ?? [])
+        let existingRestoreOps = Set(pendingStockRestores.map(\.opID))
+        let loadedRestores = (snapshot.pendingStockRestores ?? []).filter {
+            !existingRestoreOps.contains($0.opID) && !removedStockRestoreOpIDs.contains($0.opID)
+        }
+        pendingStockRestores = loadedRestores + pendingStockRestores
+        for (gid, ops) in snapshot.pendingStockRestoreAcks ?? [:] {
+            var merged = pendingStockRestoreAcks[gid] ?? []
+            for op in ops where !merged.contains(op) { merged.append(op) }
+            if !merged.isEmpty { pendingStockRestoreAcks[gid] = merged }
+        }
     }
 
     /// A send reservation is synchronous by contract. If typing beat the
@@ -310,22 +339,31 @@ final class ComposerDraftStore: ObservableObject {
     }
 
     @discardableResult
-    func save(_ draft: ComposerDraft, for key: ComposerDraftKey) -> Bool {
+    func save(_ draft: ComposerDraft, for key: ComposerDraftKey, durably: Bool = false) -> Bool {
+        // A transfer from server stock must not acknowledge a queued disk write.
+        // Wait for the initial load so we never replace an unread prior draft.
+        if durably, !isLoaded || capacity == 0 || fileURL == nil { return false }
+        if !durably, draft.isEmpty || capacity == 0 { return removeDraft(for: key) }
+
+        let previous = durably ? (drafts, order, generations) : nil
         if draft.isEmpty {
-            return removeDraft(for: key)
+            drafts.removeValue(forKey: key)
+            generations.removeValue(forKey: key)
+            order.removeAll { $0 == key }
+        } else {
+            guard let durable = durableDraft(draft) else { persistenceFailed = true; return false }
+            noteDraftMutation(key, removed: false)
+            drafts[key] = durable
+            refreshGeneration(for: key)
+            touch(key)
+            evictIfNeeded()
         }
-
-        guard capacity > 0 else {
-            return removeDraft(for: key)
+        guard let previous else { return persistOrdinary() }
+        guard persist() else {
+            (drafts, order, generations) = previous
+            return false
         }
-
-        guard let durable = durableDraft(draft) else { persistenceFailed = true; return false }
-        noteDraftMutation(key, removed: false)
-        drafts[key] = durable
-        refreshGeneration(for: key)
-        touch(key)
-        evictIfNeeded()
-        return persistOrdinary()
+        return true
     }
 
     func hasDraft(for key: ComposerDraftKey) -> Bool {
@@ -344,6 +382,90 @@ final class ComposerDraftStore: ObservableObject {
     }
 
     func hasRestoredPending(_ id: UUID) -> Bool { restoredPendingIDs.contains(id) }
+
+    func pendingStockRestores(forDashboard dashboardID: UUID, groupID: String) -> [PendingStockRestore] {
+        pendingStockRestores.filter { $0.dashboardID == dashboardID && $0.groupID == groupID }
+    }
+
+    /// Persist a non-sendable pending restore record, reusing any existing opID for the
+    /// same (dashboardID, groupID, itemID) so stale-tray retries never mint a second opID (P1#12).
+    func ensurePendingStockRestore(_ record: PendingStockRestore) -> UUID? {
+        guard isLoaded, !persistenceFailed, !unreadableSnapshot else { return nil }
+        if let existing = pendingStockRestores.first(where: {
+            $0.dashboardID == record.dashboardID && $0.groupID == record.groupID && $0.itemID == record.itemID
+        }) {
+            return existing.opID
+        }
+        let old = pendingStockRestores
+        pendingStockRestores.append(record)
+        guard persist() else {
+            pendingStockRestores = old
+            return nil
+        }
+        return record.opID
+    }
+
+    /// Atomically commit the restored draft, delete its pending restore record, and queue
+    /// its server ack in ONE snapshot write so a crash can never prepend twice.
+    /// Returns the committed draft along with the exact ComposerDraftKey it wrote to.
+    func commitPendingStockRestore(opID: UUID, text: String) -> (draft: ComposerDraft, key: ComposerDraftKey)? {
+        guard isLoaded, !persistenceFailed, !unreadableSnapshot,
+              let index = pendingStockRestores.firstIndex(where: { $0.opID == opID }) else { return nil }
+        let record = pendingStockRestores[index]
+        let previous = draft(for: record.draftKey)
+        var restored = previous
+        restored.text = previous.text.isEmpty ? text : text + "\n\n" + previous.text
+        guard let durable = durableDraft(restored) else { persistenceFailed = true; return nil }
+        let oldDrafts = drafts, oldOrder = order, oldGenerations = generations
+        let oldRestores = pendingStockRestores, oldAcks = pendingStockRestoreAcks
+        pendingStockRestores.remove(at: index)
+        removedStockRestoreOpIDs.insert(opID)
+        noteDraftMutation(record.draftKey, removed: false)
+        drafts[record.draftKey] = durable
+        refreshGeneration(for: record.draftKey)
+        touch(record.draftKey)
+        let ack = opID.uuidString.lowercased()
+        var groupAcks = pendingStockRestoreAcks[record.groupID] ?? []
+        if !groupAcks.contains(ack) { groupAcks.append(ack) }
+        pendingStockRestoreAcks[record.groupID] = groupAcks
+        guard persist() else {
+            drafts = oldDrafts
+            order = oldOrder
+            generations = oldGenerations
+            pendingStockRestores = oldRestores
+            pendingStockRestoreAcks = oldAcks
+            removedStockRestoreOpIDs.remove(opID)
+            return nil
+        }
+        return (durable, record.draftKey)
+    }
+
+    @discardableResult
+    func discardPendingStockRestore(opID: UUID) -> Bool {
+        guard let index = pendingStockRestores.firstIndex(where: { $0.opID == opID }) else { return true }
+        let old = pendingStockRestores
+        pendingStockRestores.remove(at: index)
+        removedStockRestoreOpIDs.insert(opID)
+        guard persist() else {
+            pendingStockRestores = old
+            removedStockRestoreOpIDs.remove(opID)
+            return false
+        }
+        return true
+    }
+
+    func stockRestoreAcks(for groupID: String) -> [String] {
+        pendingStockRestoreAcks[groupID] ?? []
+    }
+
+    func clearStockRestoreAcks(_ opIDs: [String], for groupID: String) {
+        guard !opIDs.isEmpty, var existing = pendingStockRestoreAcks[groupID] else { return }
+        let drop = Set(opIDs)
+        existing.removeAll { drop.contains($0) }
+        if existing.isEmpty { pendingStockRestoreAcks.removeValue(forKey: groupID) }
+        else { pendingStockRestoreAcks[groupID] = existing }
+        _ = persistOrdinary()
+    }
 
     /// The pending file and the draft snapshot are separate. Record the
     /// transfer in the same atomic write as the draft so a crash before the
@@ -455,6 +577,9 @@ final class ComposerDraftStore: ObservableObject {
         submissions.removeAll()
         activeSubmissions.removeAll()
         restoredPendingIDs.removeAll()
+        removedStockRestoreOpIDs.formUnion(pendingStockRestores.map(\.opID))
+        pendingStockRestores.removeAll()
+        pendingStockRestoreAcks.removeAll()
         persist()
     }
 
@@ -465,19 +590,28 @@ final class ComposerDraftStore: ObservableObject {
     }
 
     func removeDashboard(_ dashboardID: UUID) {
-        noteWholeStoreMutation()
+        // Fold unread disk records from OTHER dashboards before writing so signing out of
+        // one dashboard during early launch never erases another dashboard's pending restores (P1#15).
+        catchUpSnapshotBeforeCriticalWrite()
+        notePreloadMutation()
         clearCount &+= 1
         // Legacy/unscoped drafts cannot safely be attributed to another
         // signed-in dashboard after this identity is removed.
         let removed = Set(drafts.keys.filter { $0.dashboardID == dashboardID || $0.dashboardID == nil })
         for key in removed {
+            noteDraftMutation(key, removed: true)
             drafts.removeValue(forKey: key)
             generations.removeValue(forKey: key)
         }
         order.removeAll { removed.contains($0) }
         let removedSubmissions = submissions.filter { $0.dashboardID == dashboardID }
+        for sub in removedSubmissions { noteSubmissionMutation(sub.id, removed: true) }
         submissions.removeAll { $0.dashboardID == dashboardID }
         activeSubmissions.subtract(removedSubmissions.map(\.id))
+        let removedRestores = pendingStockRestores.filter { $0.dashboardID == dashboardID }
+        removedStockRestoreOpIDs.formUnion(removedRestores.map(\.opID))
+        pendingStockRestores.removeAll { $0.dashboardID == dashboardID }
+        if pendingStockRestores.isEmpty { pendingStockRestoreAcks.removeAll() }
         persist()
     }
 
@@ -708,7 +842,9 @@ final class ComposerDraftStore: ObservableObject {
             version: 1,
             drafts: order.compactMap { key in drafts[key].map { Entry(key: key, draft: $0) } },
             submissions: submissions,
-            restoredPendingIDs: Array(restoredPendingIDs)
+            restoredPendingIDs: Array(restoredPendingIDs),
+            pendingStockRestores: pendingStockRestores.isEmpty ? nil : pendingStockRestores,
+            pendingStockRestoreAcks: pendingStockRestoreAcks.isEmpty ? nil : pendingStockRestoreAcks
         )
         return try JSONEncoder().encode(snapshot)
     }
