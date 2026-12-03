@@ -357,6 +357,18 @@ final class LAAGroupsStore: ObservableObject {
         }
     }
 
+    /// Re-fetches `laa.groups.list` when a direct open of a cached group session
+    /// fails (e.g. after All Staff rotated to a newer conversation) and returns
+    /// the refreshed group whose old session was `staleSessionID` (or All Staff
+    /// if `staleSessionID` was All Staff).
+    func refreshGroupSession(matching staleSessionID: String, using client: HermesClient, dashboardID: UUID) async -> LAAGroup? {
+        let priorGroupID = bySession[staleSessionID]
+        await load(client, dashboardID: dashboardID)
+        guard self.dashboardID == dashboardID else { return nil }
+        if let priorGroupID { return group(id: priorGroupID) }
+        return listing?.allStaff
+    }
+
     /// Creates (no id) or edits a group; returns the saved group.
     @discardableResult
     func save(_ client: HermesClient, dashboardID: UUID, id: String?, name: String, members: [String],

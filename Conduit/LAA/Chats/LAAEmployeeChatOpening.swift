@@ -268,12 +268,23 @@ struct LAAEmployeeChatOpeningView: View {
             .onAppear {
                 // Keep the route mounted through connection completion until
                 // its draft is saved, including an active Japanese composition.
-                compositionChanged(true)
+                // Guard against laaOpeningEmployeeChat having already cleared
+                // before onAppear ran so composingProfile cannot wedge mounted.
+                if appState.laaOpeningEmployeeChat != nil || composing {
+                    compositionChanged(true)
+                }
                 retainedMessages = preview.presentation?.displayedMessages ?? []
+                handoffIfReady()
             }
             .laaConnectionWait(isWaiting ? LAAConnectionWait.connecting : "", scope: connectingScope, fired: $connectingFired,
                                stalled: $connectingStalled)
-            .onChange(of: appState.laaOpeningEmployeeChat) { _, _ in handoffIfReady() }
+            .onChange(of: appState.laaOpeningEmployeeChat, initial: true) { _, _ in handoffIfReady() }
+            .onChange(of: focused) { _, isFocused in
+                if !isFocused, composing {
+                    composing = false
+                    handoffIfReady()
+                }
+            }
             .onChange(of: preview.presentation?.displayedMessages) { _, value in
                 if let value { retainedMessages = value }
             }
@@ -303,7 +314,12 @@ struct LAAEmployeeChatOpeningView: View {
     /// takes over with each draft in its own place.
     private func bind(to key: ComposerDraftKey?) {
         guard let key, key != savedKey, preview.queuedSend == nil else { return }
-        let stored = appState.composerDraftStore.draft(for: key)
+        var stored = appState.composerDraftStore.draft(for: key)
+        if !stored.text.isEmpty, stored.attachments.isEmpty, stored.replyReference == nil,
+           LAAUnknownDelivery.alreadySentInCachedTranscript(stored.text, messages: messages) {
+            _ = appState.composerDraftStore.removeDraft(for: key)
+            stored = .empty
+        }
         if !draft.isEmpty, draft != boundDraft.text {
             if savedKey != nil { return }
             // Typed before any key: it may only start an empty one.

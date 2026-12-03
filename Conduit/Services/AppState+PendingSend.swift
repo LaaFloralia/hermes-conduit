@@ -181,7 +181,11 @@ extension AppState {
         if let draftKey, let composerDraft {
             let reservation = ComposerDraftStore.Submission(id: UUID(), key: draftKey, dashboardID: dashboardID,
                                                              draft: pending.draft, pendingSendID: pending.id)
-            guard composerDraftStore.beginSubmission(reservation, clearingDraft: true) else { return false }
+            guard composerDraftStore.beginSubmission(
+                reservation,
+                clearingDraft: true,
+                additionalClearedKeys: equivalentComposerDraftKeys(for: draftKey)
+            ) else { return false }
             transfer = reservation
         } else {
             transfer = nil
@@ -251,13 +255,17 @@ extension AppState {
         title: String,
         stoppedQuietly: Bool
     ) {
-        composerRestoreRequests.append(ComposerRestoreRequest(
+        let request = ComposerRestoreRequest(
             dashboardID: dashboardID,
             key: key,
             draft: draft,
             focuses: false,
             pending: nil
-        ))
+        )
+        #if LAA_BUILD
+        if composerRestoreRequestAlreadyLanded(request) { return }
+        #endif
+        composerRestoreRequests.append(request)
         // Another dashboard or profile on screen: its composer's notices
         // are about its own chats.
         guard stoppedQuietly, dashboardID == activeDashboardID, key.profile == activeProfile else { return }
@@ -467,7 +475,9 @@ extension AppState {
     }
 
     /// Messages an earlier run, or an earlier visit to this dashboard, left
-    /// waiting come back as drafts. None is sent on its own.
+    /// waiting come back as drafts. None is sent on its own. Any waiting
+    /// message whose text already landed in the active chat's durable
+    /// transcript is discarded instead of resurrected into the composer.
     func restorePendingSendsLeftBehind(dashboardID: UUID) {
         guard dashboardID == activeDashboardID else { return }
         let leftBehind = pendingComposerSendFiles(dashboardID: dashboardID).filter { file in
@@ -476,8 +486,19 @@ extension AppState {
                 && !composerDraftStore.submissions.contains { $0.pendingSendID == file.id }
                 && !composerRestoreRequests.contains { $0.pending?.id == file.id }
         }
-        composerRestoreRequests.append(contentsOf: leftBehind.map { restoreRequest(for: $0, focuses: false) })
-        if let newest = leftBehind.last(where: { $0.profile == activeProfile }) {
+        var toRestore: [PendingComposerSend] = []
+        for file in leftBehind {
+            #if LAA_BUILD
+            let probe = restoreRequest(for: file, focuses: false)
+            if composerRestoreRequestAlreadyLanded(probe) {
+                _ = removePendingComposerSendFile(file)
+                continue
+            }
+            #endif
+            toRestore.append(file)
+        }
+        composerRestoreRequests.append(contentsOf: toRestore.map { restoreRequest(for: $0, focuses: false) })
+        if let newest = toRestore.last(where: { $0.profile == activeProfile }) {
             composerNotice = pendingComposerSendNotice(for: newest, onScreen: isOnScreen(newest))
         }
     }

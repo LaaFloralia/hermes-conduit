@@ -51,14 +51,29 @@ enum LAAGroupChatMentions {
         return result
     }()
 
-    /// Matches `@handle` even after Japanese prose/punctuation (e.g. `、@Iris`,
-    /// `「@Argus」`, `まずは@Morganに`), while still excluding email addresses
+    /// Matches `@handle` even after Japanese prose/punctuation or bullets
+    /// (e.g. `・@Iris`, `• @Iris`, `- @Iris`, `-@Iris`, `、@Iris`, `「@Argus」`,
+    /// `まずは@Morganに`), while still excluding email addresses
     /// (`user@example.com`) and ASCII word suffixes (`a@all`). Optionally eats a
     /// trailing parenthetical role label (`@Argus（トレードデスク）`) so the inline
     /// 3D mascot icon replaces the parenthetical role cleanly.
     private static let laaMentionScanRegex = try? NSRegularExpression(
-        pattern: #"(?<![A-Za-z0-9._%+-])@([a-z0-9][a-z0-9._:-]*)(?:\s*[（(]([^）)\n]{1,32})[）)])?"#,
+        pattern: #"(?:(?<![A-Za-z0-9._%+-])|(?<=^-)|(?<=\s-))@([a-z0-9][a-z0-9._:-]*)(?:\s*[（(]([^）)\n]{1,32})[）)])?"#,
         options: [.caseInsensitive]
+    )
+
+    /// Matches an inline-code span whose entire body is a standalone `@handle`
+    /// (optionally padded with spaces, e.g. `` `@Iris` `` or `` `@laa-design` ``).
+    private static let standaloneCodeMentionRegex = try? NSRegularExpression(
+        pattern: #"^\s*@([a-z0-9][a-z0-9._:-]*)\s*$"#,
+        options: [.caseInsensitive]
+    )
+
+    /// Markdown link ranges on a single line so standalone backtick mentions
+    /// inside an existing `[label](url)` link stay untouched.
+    private static let markdownLinkRegex = try? NSRegularExpression(
+        pattern: #"\[[^\]\n]+\]\([^\s)\n]+\)"#,
+        options: []
     )
 
     /// Matches bare staff references followed by a parenthetical role label
@@ -78,9 +93,10 @@ enum LAAGroupChatMentions {
     )
 
     /// Leading `@handle` detector used to avoid duplicating `@社員名` on owner
-    /// messages that already start with an explicit staff mention.
+    /// messages that already start with an explicit staff mention (plain or
+    /// standalone backtick-wrapped).
     private static let leadingMentionRegex = try? NSRegularExpression(
-        pattern: #"^\s*@([a-z0-9][a-z0-9._:-]*)"#,
+        pattern: #"^\s*(?:@([a-z0-9][a-z0-9._:-]*)|`\s*@([a-z0-9][a-z0-9._:-]*)\s*`)"#,
         options: [.caseInsensitive]
     )
 
@@ -124,8 +140,10 @@ enum LAAGroupChatMentions {
 
     /// The display copy with recognized `@mentions` linked in mention accent color
     /// (plus inline 3D icon) and parenthetical role prose like `Argus（トレードデスク）`
-    /// replaced with `Argus` + inline 3D icon. Unknown tokens, emails, code
-    /// spans/blocks, and links stay untouched.
+    /// replaced with `Argus` + inline 3D icon. Standalone inline-code spans that
+    /// contain solely a recognized group member `@mention` (e.g. `` `@Iris` ``)
+    /// are unwrapped and rendered as mentions, while unknown tokens, emails, real
+    /// code snippets, fenced code blocks, and links stay untouched.
     static func linkingMarkdown(_ text: String, group: LAAGroup?) -> String {
         guard let group else { return text }
         let members = members(of: group)
@@ -143,15 +161,128 @@ enum LAAGroupChatMentions {
                 fence = open
                 return line
             }
-            return HermesSessionReference.outsideInlineCode(line) { segment in
-                HermesSessionReference.outsideLinks(segment) { prose in
-                    var updated = linkLAAMentions(prose, members: members, tints: staffTints)
-                    updated = replaceParentheticalRoleProse(updated, members: members)
-                    return updated
-                }
-            }
+            return linkLine(line, members: members, tints: staffTints)
         }
         return lines.joined(separator: "\n")
+    }
+
+    private static func linkLine(
+        _ line: String,
+        members: [GroupMember],
+        tints: [String: CustomAccentColor]
+    ) -> String {
+        func transformProse(_ segment: String) -> String {
+            HermesSessionReference.outsideLinks(segment) { prose in
+                var updated = linkLAAMentions(prose, members: members, tints: tints)
+                updated = replaceParentheticalRoleProse(updated, members: members)
+                return updated
+            }
+        }
+        guard line.contains("`") else { return transformProse(line) }
+
+        let linkRanges: [Range<String.Index>] = {
+            guard line.contains("]("), let regex = markdownLinkRegex else { return [] }
+            let full = NSRange(line.startIndex..., in: line)
+            return regex.matches(in: line, range: full).compactMap { Range($0.range, in: line) }
+        }()
+        func overlapsLink(_ range: Range<String.Index>) -> Bool {
+            linkRanges.contains { $0.lowerBound < range.upperBound && range.lowerBound < $0.upperBound }
+        }
+
+        var output = ""
+        var cursor = line.startIndex
+        var scan = line.startIndex
+        while scan < line.endIndex {
+            guard line[scan] == "`" else {
+                scan = line.index(after: scan)
+                continue
+            }
+            var tickEnd = scan
+            while tickEnd < line.endIndex, line[tickEnd] == "`" {
+                tickEnd = line.index(after: tickEnd)
+            }
+            let tickCount = line.distance(from: scan, to: tickEnd)
+            var closeStart: String.Index?
+            var search = tickEnd
+            while search < line.endIndex {
+                if line[search] == "`" {
+                    var runEnd = search
+                    while runEnd < line.endIndex, line[runEnd] == "`" {
+                        runEnd = line.index(after: runEnd)
+                    }
+                    if line.distance(from: search, to: runEnd) == tickCount {
+                        closeStart = search
+                        break
+                    }
+                    search = runEnd
+                } else {
+                    search = line.index(after: search)
+                }
+            }
+            guard let matchClose = closeStart else {
+                scan = tickEnd
+                continue
+            }
+            let spanEnd = line.index(matchClose, offsetBy: tickCount)
+            if cursor < scan {
+                output += transformProse(String(line[cursor..<scan]))
+            }
+            let spanRange = scan..<spanEnd
+            let codeBody = String(line[tickEnd..<matchClose])
+            if tickCount == 1,
+               !overlapsLink(spanRange),
+               let mentionLink = standaloneCodeMentionLink(codeBody, members: members, tints: tints) {
+                output += mentionLink
+            } else {
+                output += line[spanRange]
+            }
+            cursor = spanEnd
+            scan = spanEnd
+        }
+        if cursor < line.endIndex {
+            output += transformProse(String(line[cursor...]))
+        }
+        return output
+    }
+
+    private static func mentionMarkdownLink(
+        token: String,
+        resolved: (kind: GroupRoomMentions.Kind, member: GroupMember?),
+        tints: [String: CustomAccentColor]
+    ) -> String {
+        var target: String
+        switch resolved.kind {
+        case .agent: target = "agent"
+        case .staff: target = "staff"
+        case .broadcast: target = "broadcast"
+        case .human: target = "human"
+        }
+        var query: [String] = []
+        if let key = resolved.member?.identityKey, let tint = tints[key] {
+            query.append("c=" + String(tint.hex.dropFirst()))
+        }
+        if let profile = resolved.member?.profile?.lowercased(), profile.hasPrefix("laa-") {
+            query.append("p=" + profile)
+        }
+        if !query.isEmpty { target += "?" + query.joined(separator: "&") }
+        return "[@\(token)](\(GroupRoomMentions.linkScheme)://\(target))"
+    }
+
+    private static func standaloneCodeMentionLink(
+        _ codeSpanContent: String,
+        members: [GroupMember],
+        tints: [String: CustomAccentColor]
+    ) -> String? {
+        guard codeSpanContent.contains("@"),
+              let regex = standaloneCodeMentionRegex else { return nil }
+        let full = NSRange(codeSpanContent.startIndex..., in: codeSpanContent)
+        guard let match = regex.firstMatch(in: codeSpanContent, range: full),
+              let tokenRange = Range(match.range(at: 1), in: codeSpanContent) else { return nil }
+        let token = String(codeSpanContent[tokenRange])
+        guard let resolved = GroupRoomMentions.resolve(token: token, members: members),
+              let profile = resolved.member?.profile?.lowercased(),
+              profile.hasPrefix("laa-") else { return nil }
+        return mentionMarkdownLink(token: token, resolved: resolved, tints: tints)
     }
 
     private static func linkLAAMentions(
@@ -190,22 +321,7 @@ enum LAAGroupChatMentions {
                 replaceNSRange = NSRange(location: atStart, length: tokenEnd - atStart)
             }
             guard let fullRange = Range(replaceNSRange, in: result) else { continue }
-            var target: String
-            switch resolved.kind {
-            case .agent: target = "agent"
-            case .staff: target = "staff"
-            case .broadcast: target = "broadcast"
-            case .human: target = "human"
-            }
-            var query: [String] = []
-            if let key = resolved.member?.identityKey, let tint = tints[key] {
-                query.append("c=" + String(tint.hex.dropFirst()))
-            }
-            if let profile = resolved.member?.profile?.lowercased(), profile.hasPrefix("laa-") {
-                query.append("p=" + profile)
-            }
-            if !query.isEmpty { target += "?" + query.joined(separator: "&") }
-            result.replaceSubrange(fullRange, with: "[@\(token)](\(GroupRoomMentions.linkScheme)://\(target))")
+            result.replaceSubrange(fullRange, with: mentionMarkdownLink(token: token, resolved: resolved, tints: tints))
         }
         return result
     }
@@ -234,8 +350,9 @@ enum LAAGroupChatMentions {
     private static func startsWithRecognizedMention(_ text: String, members: [GroupMember]) -> Bool {
         guard let regex = leadingMentionRegex else { return false }
         let range = NSRange(text.startIndex..., in: text)
-        guard let match = regex.firstMatch(in: text, range: range),
-              let tokenRange = Range(match.range(at: 1), in: text) else { return false }
+        guard let match = regex.firstMatch(in: text, range: range) else { return false }
+        let nsRange = match.range(at: 1).location != NSNotFound ? match.range(at: 1) : match.range(at: 2)
+        guard let tokenRange = Range(nsRange, in: text) else { return false }
         var token = String(text[tokenRange])
         while let last = token.last, ".,:;!?".contains(last), token.count > 1 {
             token.removeLast()

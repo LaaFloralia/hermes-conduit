@@ -483,7 +483,12 @@ final class ComposerDraftStore: ObservableObject {
 
     /// Reserve the outgoing message on disk before invoking the network.
     /// On restart every surviving reservation has an unknown outcome.
-    func beginSubmission(_ submission: Submission, clearingDraft: Bool, remainingDraft: ComposerDraft? = nil) -> Bool {
+    /// When `clearingDraft` is true, any `additionalClearedKeys` (e.g. runtime
+    /// or durable aliases for the same chat) are cleared in the same atomic
+    /// snapshot so an older pre-edit copy on an alias key cannot resurrect
+    /// into the composer later.
+    func beginSubmission(_ submission: Submission, clearingDraft: Bool, remainingDraft: ComposerDraft? = nil,
+                         additionalClearedKeys: [ComposerDraftKey] = []) -> Bool {
         guard !unreadableSnapshot, !submissions.contains(where: { $0.id == submission.id }) else { return false }
         guard let durable = durableDraft(submission.draft) else { persistenceFailed = true; return false }
         let remaining: ComposerDraft?
@@ -500,12 +505,21 @@ final class ComposerDraftStore: ObservableObject {
                                     reservedAt: submission.reservedAt ?? Date())
         let oldDrafts = drafts, oldOrder = order, oldGenerations = generations
         noteSubmissionMutation(submission.id, removed: false)
-        if clearingDraft { noteDraftMutation(submission.key, removed: remaining == nil) }
+        let extraKeys = clearingDraft ? additionalClearedKeys.filter { $0 != submission.key } : []
+        if clearingDraft {
+            noteDraftMutation(submission.key, removed: remaining == nil)
+            for key in extraKeys { noteDraftMutation(key, removed: true) }
+        }
         submissions.append(submission)
         if clearingDraft {
             drafts.removeValue(forKey: submission.key)
             generations.removeValue(forKey: submission.key)
             order.removeAll { $0 == submission.key }
+            for key in extraKeys {
+                drafts.removeValue(forKey: key)
+                generations.removeValue(forKey: key)
+                order.removeAll { $0 == key }
+            }
             if let remaining {
                 drafts[submission.key] = remaining
                 refreshGeneration(for: submission.key)

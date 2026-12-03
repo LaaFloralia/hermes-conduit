@@ -234,17 +234,50 @@ extension AppState {
             var rows = activeProfileSessions.filter { !$0.isArchived && $0.source == .chat }
             // A named chat (a group's, Monet's 1:1, All Staff for Monet) opens
             // that chat or nothing: never another of the employee's chats.
+            // Monet's profile accumulates hundreds of oneshot/tool sessions that
+            // push All Staff off Page 1 of the catalog. Reuse an already-attached
+            // session or open the authoritative named session directly by ID
+            // instead of blocking 10-30 s on a 25-page full-history + cron scan.
             let named = laaEmployeeChatReference(link, workspace: workspace)
-            if let named, !rows.contains(where: { $0.id == named.sessionID || $0.storedSessionId == named.sessionID
-                                                  || $0.alternateIds.contains(named.sessionID) }) {
-                // A group made a moment ago may not be in the catalog yet.
-                await loadSessions(forceRefresh: true)
-                guard lease.isCurrent else { return .deferred }
-                rows = activeProfileSessions.filter { !$0.isArchived && $0.source == .chat }
-                guard rows.contains(where: { $0.id == named.sessionID || $0.storedSessionId == named.sessionID
-                                             || $0.alternateIds.contains(named.sessionID) }) else {
-                    return .failed(AppLocalization.string("WidgetLaunch.ConversationUnavailable"))
+            if let named {
+                if laaReuseAttachedEmployeeChat(sessionID: named.sessionID, workspace: workspace, lease: lease) {
+                    return .handled
                 }
+                let inCatalog = rows.contains(where: { $0.id == named.sessionID || $0.storedSessionId == named.sessionID
+                                                       || $0.alternateIds.contains(named.sessionID) })
+                let outcome = await openWidgetConversation(
+                    named,
+                    workspace: workspace,
+                    lease: lease,
+                    allowUnlistedSession: !inCatalog
+                )
+                if outcome == .handled || outcome == .superseded { return outcome }
+                if lease.isCurrent, !networkPathUsable || liveSocket?.isConnected == false {
+                    return laaEmployeeOfflineFailure(workspace: workspace, lease: lease)
+                }
+                // Direct open failed while connected (e.g. group rotated to a newer
+                // session ID). Refresh group registry once for Monet before failing.
+                if lease.isCurrent, Self.profilesMatch(workspace.profile, LAAGroup.monet),
+                   let client, client.laaHasGroups,
+                   let refreshedGroup = await LAAGroupsStore.shared.refreshGroupSession(
+                       matching: named.sessionID, using: client, dashboardID: workspace.dashboardID
+                   ),
+                   refreshedGroup.sessionID != named.sessionID {
+                    guard lease.isCurrent else { return .deferred }
+                    let retryRef = WidgetConversationReference(
+                        kind: .dashboard, scopeProfile: workspace.profile, botName: nil, botLabel: nil,
+                        sessionID: refreshedGroup.sessionID, isUnverified: false
+                    )
+                    let retryOutcome = await openWidgetConversation(
+                        retryRef, workspace: workspace, lease: lease, allowUnlistedSession: true
+                    )
+                    if lease.isCurrent, retryOutcome != .handled, retryOutcome != .superseded,
+                       !networkPathUsable || liveSocket?.isConnected == false {
+                        return laaEmployeeOfflineFailure(workspace: workspace, lease: lease)
+                    }
+                    return retryOutcome
+                }
+                return outcome
             }
             let routinesExcludedIDs: Set<String> = {
                 guard Self.profilesMatch(workspace.profile, LAAGroup.monet),
@@ -254,13 +287,13 @@ extension AppState {
                 }
                 return [routinesID]
             }()
-            let saved = named ?? chatResumeWidgetReference(for: workspace.profile).map(Self.widgetReference(from:))
+            let saved = chatResumeWidgetReference(for: workspace.profile).map(Self.widgetReference(from:))
             let selection: (row: SessionSummary, reference: WidgetConversationReference)?
             if let saved, saved.kind == .dashboard, saved.scopeProfile == workspace.profile,
-               (named != nil || !routinesExcludedIDs.contains(saved.sessionID)),
+               !routinesExcludedIDs.contains(saved.sessionID),
                let row = rows.first(where: { $0.id == saved.sessionID || $0.storedSessionId == saved.sessionID })
                     ?? rows.first(where: { $0.alternateIds.contains(saved.sessionID) }),
-               named != nil || !ChatResumeSessionResolver.isRoutineContainer(row, excludingIDs: routinesExcludedIDs) {
+               !ChatResumeSessionResolver.isRoutineContainer(row, excludingIDs: routinesExcludedIDs) {
                 selection = (row, saved)
             } else {
                 selection = ChatResumeSessionResolver.latestChat(in: rows, excludingIDs: routinesExcludedIDs).map { row in

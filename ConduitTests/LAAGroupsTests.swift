@@ -152,7 +152,7 @@ extension LAAGroupsTests {
                              members: LAAGroup.eligible.map(LAAGroup.profile), main: LAAGroup.monet,
                              context: "", sessionID: "s-all")
         let linked = LAAGroupChatMentions.linkingMarkdown(
-            "@Monet please ask @CFO. @nobody stays plain, owner@example.com and a@all too. `@cto`",
+            "@Monet please ask @CFO. @nobody stays plain, owner@example.com and a@all too. `echo @cto` `@all`",
             group: group
         )
         XCTAssertTrue(linked.contains("[@Monet](conduit-mention://agent?"))
@@ -162,7 +162,8 @@ extension LAAGroupsTests {
         XCTAssertTrue(linked.contains("@nobody stays plain"))
         XCTAssertTrue(linked.contains("owner@example.com"))
         XCTAssertTrue(linked.contains("a@all"))
-        XCTAssertTrue(linked.contains("`@cto`"), "inline code is not a mention")
+        XCTAssertTrue(linked.contains("`echo @cto`"), "multi-token inline code is not a mention")
+        XCTAssertTrue(linked.contains("`@all`"), "broadcast tag in inline code stays code")
         let cfoURL = try XCTUnwrap(URL(string: "conduit-mention://agent?c=0D7A5F&p=laa-cfo"))
         XCTAssertEqual(GroupRoomMentions.profile(ofLink: cfoURL), "laa-cfo")
         XCTAssertEqual(GroupRoomMentions.tint(ofLink: cfoURL)?.hex, "#0D7A5F")
@@ -170,6 +171,50 @@ extension LAAGroupsTests {
         XCTAssertNotNil(LAAGroupChatMentions.staffTints["laa-cso"])
         XCTAssertNotNil(LAAGroupChatMentions.staffTints["laa-researcher"])
         XCTAssertNotNil(LAAGroupChatMentions.staffTints["laa-design"])
+    }
+
+    func testAllStaffBulletsAndStandaloneBacktickMentionsRenderAsTintedLinks() throws {
+        let group = LAAGroup(id: LAAGroup.allStaffID, kind: .allStaff, name: "All Staff",
+                             members: LAAGroup.eligible.map(LAAGroup.profile), main: LAAGroup.monet,
+                             context: "", sessionID: "s-all")
+        let incident = """
+        この場で 2 人にも短く視点をもらいます！
+        - `@Iris`：iPhone 画面で疲れにくい改行リズム・余白のコツ
+        - `@Merlin`：All Staff で複数人が答える時の重複カット・要点圧縮の肝
+        ・@Fermi：出典チェック
+        • @Ada：基盤確認
+        -@Talos：権限監査
+        「@Argus」と [see `@Iris`](https://example.com) と `run @Iris check` と ``@Ada``
+        ```
+        - @Iris
+        - `@Merlin`
+        ```
+        """
+        let linked = LAAGroupChatMentions.linkingMarkdown(incident, group: group)
+        XCTAssertTrue(linked.contains("- [@Iris](conduit-mention://agent?c=BE185D&p=laa-design)：iPhone"), linked)
+        XCTAssertTrue(linked.contains("- [@Merlin](conduit-mention://agent?c=4338CA&p=laa-cos)：All Staff"), linked)
+        XCTAssertTrue(linked.contains("・[@Fermi](conduit-mention://agent?c=6D28D9&p=laa-researcher)：出典チェック"), linked)
+        XCTAssertTrue(linked.contains("• [@Ada](conduit-mention://agent?c=2563EB&p=laa-cto)：基盤確認"), linked)
+        XCTAssertTrue(linked.contains("-[@Talos](conduit-mention://agent?c=B91C1C&p=laa-cso)：権限監査"), linked)
+        XCTAssertTrue(linked.contains("「[@Argus](conduit-mention://agent?c=0E7490&p=laa-argus)」"), linked)
+        // Safety exclusions must remain intact
+        XCTAssertTrue(linked.contains("[see `@Iris`](https://example.com)"), linked)
+        XCTAssertTrue(linked.contains("`run @Iris check`"), linked)
+        XCTAssertTrue(linked.contains("``@Ada``"), linked)
+        XCTAssertTrue(linked.contains("```\n- @Iris\n- `@Merlin`\n```"), linked)
+
+        // Bridged bullet line renders tinted mention + 3D icon attachment for Iris
+        let bulletLine = "- [@Iris](conduit-mention://agent?c=BE185D&p=laa-design)：余白のコツ"
+        let parsed = InlineMarkdownContent.parseInlineMarkdown(bulletLine)
+        let bridged = SelectableTextView.bridge(parsed, defaultFont: .preferredFont(forTextStyle: .body),
+                                                defaultColor: .label, linkColor: .link)
+        var attachments: [NSTextAttachment] = []
+        bridged.enumerateAttribute(.attachment, in: NSRange(location: 0, length: bridged.length)) { value, _, _ in
+            if let attachment = value as? NSTextAttachment { attachments.append(attachment) }
+        }
+        XCTAssertEqual(attachments.count, 1)
+        XCTAssertTrue(bridged.string.contains("@Iris"))
+        XCTAssertFalse(bridged.string.contains("`"))
     }
 
     func testPromotedResearcherAndDesignAreEligibleAndMentionLinked() throws {

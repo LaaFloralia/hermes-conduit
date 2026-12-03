@@ -87,5 +87,50 @@ final class LAAUnknownDeliveryTests: XCTestCase {
         XCTAssertTrue(store.finishSubmission(item.id, restoring: false))
         XCTAssertTrue(store.unknownSubmissions.isEmpty)
     }
+
+    func testAlreadySentInCachedTranscriptDetectsDistinctiveAllStaffPromptAndIgnoresShortDrafts() {
+        let oldPrompt = "ちょっとまだAIUrtraに余裕があるので、全要件が完了したら下記を進めて"
+        let prefixed = "[LAAグループ「All Staff」での発言です。宛先: Monet][議長ルール: 通常返信]\n\n" + oldPrompt
+        let rows = [
+            row("1", .user, prefixed),
+            row("2", .assistant, "承知しました。"),
+            row("3", .user, "はい"),
+        ]
+        XCTAssertTrue(LAAUnknownDelivery.alreadySentInCachedTranscript(oldPrompt, messages: rows))
+        XCTAssertTrue(LAAUnknownDelivery.landed(oldPrompt, messages: rows, durableIDs: ["1", "2", "3"]))
+        // Short replies must not be spuriously pruned when user intentionally types them again.
+        XCTAssertFalse(LAAUnknownDelivery.alreadySentInCachedTranscript("はい", messages: rows))
+        XCTAssertFalse(LAAUnknownDelivery.alreadySentInCachedTranscript("まったく別の新しい依頼です、よろしくお願いします", messages: rows))
+    }
+
+    func testBeginSubmissionClearsEquivalentAliasKeysAtomically() throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let url = directory.appendingPathComponent("drafts.json")
+        let dashboardID = UUID()
+        let durableKey = ComposerDraftKey(profile: "laa-monet", sessionID: "20261202_100914_8144ae", dashboardID: dashboardID)
+        let runtimeKey = ComposerDraftKey(profile: "laa-monet", sessionID: "rt_allstaff_alias", dashboardID: dashboardID)
+        let otherChatKey = ComposerDraftKey(profile: "laa-cto", sessionID: "other_session", dashboardID: dashboardID)
+
+        let store = ComposerDraftStore(capacity: 12, fileURL: url)
+        XCTAssertTrue(store.save(ComposerDraft(text: "stale pre-edit copy on durable key", attachments: []), for: durableKey))
+        XCTAssertTrue(store.save(ComposerDraft(text: "final edited prompt on runtime key", attachments: []), for: runtimeKey))
+        XCTAssertTrue(store.save(ComposerDraft(text: "unrelated draft for Ada", attachments: []), for: otherChatKey))
+
+        let submission = ComposerDraftStore.Submission(
+            id: UUID(),
+            key: runtimeKey,
+            dashboardID: dashboardID,
+            draft: ComposerDraft(text: "final edited prompt on runtime key", attachments: []),
+            pendingSendID: nil
+        )
+        XCTAssertTrue(store.beginSubmission(submission, clearingDraft: true, additionalClearedKeys: [durableKey]))
+        XCTAssertTrue(store.finishSubmission(submission.id, restoring: false))
+
+        let relaunched = ComposerDraftStore(capacity: 12, fileURL: url)
+        XCTAssertFalse(relaunched.hasDraft(for: runtimeKey))
+        XCTAssertFalse(relaunched.hasDraft(for: durableKey), "durable alias key must be cleared with runtime submission")
+        XCTAssertEqual(relaunched.draft(for: otherChatKey).text, "unrelated draft for Ada", "other chats stay untouched")
+    }
 }
 #endif

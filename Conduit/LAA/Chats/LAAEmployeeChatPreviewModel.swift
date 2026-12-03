@@ -11,7 +11,7 @@ final class LAAEmployeeChatPreview: ObservableObject {
     private(set) var recoversAfterTransportLoss = false
     @Published var queuedSend: PendingComposerSend?
     private(set) var workspace: WidgetWorkspaceID?
-    private var preferredSessionID: String?
+    private(set) var preferredSessionID: String?
     var queueTargetSessionID: String? {
         guard let workspace else { return nil }
         if let presentation, presentation.dashboardID == workspace.dashboardID, presentation.profile == workspace.profile,

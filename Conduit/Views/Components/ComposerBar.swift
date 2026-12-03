@@ -1869,7 +1869,11 @@ struct ComposerBar: View, Equatable {
             draft: ComposerDraft(text: submittedText, attachments: snapshotAttachments, replyReference: submittedReply),
             pendingSendID: nil, screenshotID: pendingScreenshot?.id
         )
-        guard draftStore.beginSubmission(submission, clearingDraft: true) else { Haptics.error(); return false }
+        guard draftStore.beginSubmission(
+            submission,
+            clearingDraft: true,
+            additionalClearedKeys: appState.equivalentComposerDraftKeys(for: submittedDraftKey)
+        ) else { Haptics.error(); return false }
         isShowingFullEditor = false
         let submissionContext = appState.composerSubmissionContext()
         rotateAttachmentGeneration()
@@ -1967,6 +1971,9 @@ struct ComposerBar: View, Equatable {
         isShowingFullEditor = false
         collapseSubmittedDraft(clearingReply: submittedReply != nil)
         draftStore.removeDraft(for: submittedDraftKey)
+        for aliasKey in appState.equivalentComposerDraftKeys(for: submittedDraftKey) where aliasKey != submittedDraftKey {
+            draftStore.removeDraft(for: aliasKey)
+        }
         Haptics.medium()
         return true
     }
@@ -1977,6 +1984,14 @@ struct ComposerBar: View, Equatable {
     private func applyComposerRestoreRequests() {
         guard let loadedDraftKey else { return }
         for request in appState.composerRestoreRequests where request.dashboardID == appState.activeDashboardID {
+            #if LAA_BUILD
+            if appState.composerRestoreRequestAlreadyLanded(request) {
+                if appState.consumeComposerRestoreRequest(request.id), let pendingID = request.pending?.id {
+                    draftStore.forgetRestoredPending(pendingID)
+                }
+                continue
+            }
+            #endif
             let onScreen = restoreRequest(request, belongsTo: loadedDraftKey)
             let key = onScreen ? loadedDraftKey
                 : (draftStore.keys.first { appState.composerDraftKeysAreSameChat($0, request.key) } ?? request.key)

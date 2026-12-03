@@ -37,8 +37,18 @@ enum LAAUnknownDelivery {
         return words.count >= distinctiveLength
     }
 
+    /// Checks whether a distinctive (>= `distinctiveLength` chars) draft text
+    /// already appears as a user turn in a cached offline transcript, so a
+    /// stale already-sent prompt is not resurrected while opening a chat.
+    static func alreadySentInCachedTranscript(_ draftText: String, messages: [ChatMessage]) -> Bool {
+        let words = draftText.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard words.count >= distinctiveLength else { return false }
+        return messages.contains { $0.role == .user && carries($0.content, words) }
+    }
+
     private static func carries(_ content: String, _ words: String) -> Bool {
-        let row = content.trimmingCharacters(in: .whitespacesAndNewlines)
+        let stripped = LAAGroupChatMentions.strippingLegacyPrefix(content)
+        let row = stripped.trimmingCharacters(in: .whitespacesAndNewlines)
         return row == words || row.hasSuffix("\n" + words) || row.hasSuffix(" " + words)
     }
 }

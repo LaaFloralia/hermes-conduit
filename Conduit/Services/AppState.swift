@@ -1260,9 +1260,51 @@ final class AppState: ObservableObject {
             }
             settled += 1
         }
+        // Also purge any stale leftover pending-send files, queued restore
+        // requests, or alias drafts for this chat whose text already landed
+        // in the durable transcript so an already-sent prompt can never
+        // reappear in the composer box on reconnect or reload.
+        for file in pendingComposerSendFiles(dashboardID: dashboardID)
+        where file.id != pendingComposerSend?.id
+            && !deliveringPendingComposerSendIDs.contains(file.id)
+            && composerDraftKeysAreSameChat(file.draftKey, onScreen)
+            && LAAUnknownDelivery.landed(file.draftText, reservedAt: file.queuedAt,
+                                         messages: messages, durableIDs: durablePersistedRowIDs) {
+            _ = removePendingComposerSendFile(file)
+            composerRestoreRequests.removeAll { $0.pending?.id == file.id }
+        }
+        composerRestoreRequests.removeAll { request in
+            guard composerRestoreRequestAlreadyLanded(request) else { return false }
+            if let pending = request.pending { _ = removePendingComposerSendFile(pending) }
+            return true
+        }
+        for key in equivalentComposerDraftKeys(for: onScreen) {
+            let stored = composerDraftStore.draft(for: key)
+            guard !stored.text.isEmpty, stored.attachments.isEmpty, stored.replyReference == nil,
+                  LAAUnknownDelivery.landed(stored.text, reservedAt: nil,
+                                            messages: messages, durableIDs: durablePersistedRowIDs) else { continue }
+            _ = composerDraftStore.removeDraft(for: key)
+        }
         guard settled + open > 0 else { return }
         sessionCatalogLog.info("unknown delivery: settled \(settled, privacy: .public), still open \(open, privacy: .public), rows \(self.messages.count, privacy: .public)")
         if settled > 0 { schedulePendingComposerSendCheck() }
+    }
+
+    /// True when `request`'s text-only draft already appears in a durable
+    /// persisted user row of the active chat (prevents stale already-sent
+    /// prompts from being restored back into the composer).
+    func composerRestoreRequestAlreadyLanded(_ request: ComposerRestoreRequest) -> Bool {
+        guard request.dashboardID == activeDashboardID,
+              !durablePersistedRowIDs.isEmpty,
+              request.draft.attachments.isEmpty,
+              request.draft.replyReference == nil,
+              composerDraftKeysAreSameChat(request.key, composerDraftKeyOnScreen) else { return false }
+        return LAAUnknownDelivery.landed(
+            request.draft.text,
+            reservedAt: request.pending?.queuedAt,
+            messages: messages,
+            durableIDs: durablePersistedRowIDs
+        )
     }
 
     /// A window can hide an old delivered row from the 40-row transcript.
@@ -6184,6 +6226,21 @@ final class AppState: ObservableObject {
         }
         return lhs.profile == activeProfile
             && ComposerBar.draftKeysAreEquivalent(lhs, rhs, identity: activeChatScrollSessionIdentity)
+    }
+
+    /// All stored draft keys that belong to the same conversation as `key`
+    /// (durable ID, runtime alias, and linked new-chat key).
+    func equivalentComposerDraftKeys(for key: ComposerDraftKey) -> [ComposerDraftKey] {
+        var matching = composerDraftStore.keys.filter { composerDraftKeysAreSameChat($0, key) }
+        if !key.isNewConversation {
+            let durable = ComposerDraftKey(
+                profile: key.profile,
+                sessionID: durableComposerSessionID(for: key.sessionID),
+                dashboardID: key.dashboardID
+            )
+            if durable != key, !matching.contains(durable) { matching.append(durable) }
+        }
+        return matching
     }
 
     /// Typing over a saved copy makes its chat the one that opens, as a tap
@@ -23793,13 +23850,14 @@ final class AppState: ObservableObject {
     func openWidgetConversation(
         _ reference: WidgetConversationReference,
         workspace: WidgetWorkspaceID,
-        lease: WidgetLaunchLease
+        lease: WidgetLaunchLease,
+        allowUnlistedSession: Bool = false
     ) async -> WidgetLaunchOutcome {
         guard lease.isCurrent, activeDashboardID == workspace.dashboardID,
               activeProfile == workspace.profile, let client, isConnected else { return .deferred }
         if reference.kind == .dashboard {
             guard reference.scopeProfile == workspace.profile,
-                  activeProfileSessions.contains(where: { $0.id == reference.sessionID
+                  allowUnlistedSession || activeProfileSessions.contains(where: { $0.id == reference.sessionID
                     || $0.alternateIds.contains(reference.sessionID)
                     || $0.storedSessionId == reference.sessionID }) else {
                 return .failed(AppLocalization.string("WidgetLaunch.ConversationUnavailable"))
@@ -25410,6 +25468,21 @@ final class AppState: ObservableObject {
         return true
     }
 
+    /// Reuses an already-attached conversation directly by session ID (durable or
+    /// runtime), even when newer `oneshot`/`tool` sessions pushed the conversation
+    /// off Page 1 of the profile catalog (e.g. Monet's All Staff).
+    func laaReuseAttachedEmployeeChat(sessionID: String, workspace: WidgetWorkspaceID, lease: WidgetLaunchLease) -> Bool {
+        guard lease.isCurrent, widgetSettledCatalogOwner == workspace,
+              let attachment = laaCurrentEmployeeAttachment(workspace),
+              attachment.durableID == sessionID || attachment.runtimeID == sessionID,
+              activeRoomSurface == nil, offlineChatPresentation == nil, reconciliation == nil, !turnStateIsStale,
+              turnState == .idle || turnState == .running else { return false }
+        cancelChatResumeRestoration()
+        chatOpenLatestRequest &+= 1
+        noteActiveChatSeen()
+        return true
+    }
+
     private func laaCurrentEmployeeAttachment(_ workspace: WidgetWorkspaceID)
         -> (workspace: WidgetWorkspaceID, runtimeID: String, durableID: String)? {
         guard activeDashboardID == workspace.dashboardID, activeProfile == workspace.profile,
@@ -25504,7 +25577,11 @@ final class AppState: ObservableObject {
         // Do not register an auto-sendable file until its target is admitted.
         // A process kill during the preview leaves an editable reservation,
         // not a file that could create a different chat on the next launch.
-        guard composerDraftStore.beginSubmission(transfer, clearingDraft: true) else { return false }
+        guard composerDraftStore.beginSubmission(
+            transfer,
+            clearingDraft: true,
+            additionalClearedKeys: equivalentComposerDraftKeys(for: draftKey)
+        ) else { return false }
         preview.queuedSend = pending
         laaResumeQueuedEmployeeSendAfterReconnect()
         return true
@@ -25547,8 +25624,12 @@ final class AppState: ObservableObject {
     }
 
     func laaRetryEmployeeChat() {
-        guard let workspace = laaEmployeeChatPreview.workspace,
-              let link = WidgetLaunchLink(action: .employeeChat, workspace: workspace, reference: nil) else { return }
+        guard let workspace = laaEmployeeChatPreview.workspace else { return }
+        let reference = laaEmployeeChatPreview.preferredSessionID.map {
+            WidgetConversationReference(kind: .dashboard, scopeProfile: workspace.profile, botName: nil, botLabel: nil,
+                                        sessionID: $0, isUnverified: false)
+        }
+        guard let link = WidgetLaunchLink(action: .employeeChat, workspace: workspace, reference: reference) else { return }
         if let pending = widgetLaunchCoordinator.pendingLink, pending.action == .employeeChat,
            pending.workspace == workspace {
             // A stalled open (D-25) starts over. The coordinator ignores the
