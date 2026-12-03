@@ -603,17 +603,10 @@ struct LAACampaignBoardView: View {
                 .accessibilityValue(Text(verbatim: appliedOnly ? LAACampaignCopy.appliedFilter : ""))
                 .accessibilityIdentifier("work.campaigns.display")
                 if laaDesktop {
-                    Button { Task { await board.load(bridge) } } label: {
-                        Image(systemName: "arrow.clockwise")
-                            .laaTextStyle(.secondary).foregroundStyle(LAAColor.link)
-                            .frame(minWidth: LAASpacing.minimumTouchTarget, minHeight: LAASpacing.minimumTouchTarget)
-                            .contentShape(Rectangle())
+                    LAAChromeIconButton(systemName: "arrow.clockwise", label: "再読み込み", identifier: "work.campaigns.reload") {
+                        Task { await board.load(bridge) }
                     }
-                    .buttonStyle(.plain)
                     .disabled(board.loading)
-                    .help("Reload (⌘R)")
-                    .accessibilityLabel(Text(verbatim: "再読み込み"))
-                    .accessibilityIdentifier("work.campaigns.reload")
                 }
             }
             LAASearchField(placeholder: "Search", text: $query,

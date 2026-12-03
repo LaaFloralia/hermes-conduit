@@ -1,4 +1,5 @@
 #if LAA_BUILD
+import LAAKit
 import SwiftUI
 
 struct LAAOwnerTasksView: View {
@@ -80,11 +81,14 @@ struct LAAOwnerTasksView: View {
                                     disabledIDs: blockedIDs, checkboxDisabledIDs: draftIDs,
                                     openTask: open, createTask: create,
                                     toggleTask: toggle)
-            Button {
-                showingPending = true
-            } label: {
-                Text(verbatim: "送信待ち・下書き（\(pending.count + localEntries.count)）")
+            let pendingCount = pending.count + localEntries.count
+            Button { showingPending = true } label: {
+                HStack(spacing: LAASpacing.x1) {
+                    Text(verbatim: "送信待ち・下書き")
+                    LAANotificationBadge(count: pendingCount, style: .subtle, separationRing: false).accessibilityHidden(true)
+                }
             }
+            .accessibilityValue(Text(verbatim: "\(pendingCount)"))
             .accessibilityIdentifier("work.ownerTasks.pending")
         }
         .onChange(of: newTitle) { _, _ in saveInline() }
@@ -216,7 +220,7 @@ struct LAAOwnerTasksView: View {
                 }
             }
             .navigationTitle(LAAOwnerTaskCopy.pending)
-            .toolbar { ToolbarItem(placement: .confirmationAction) { LAACloseButton { showingPending = false }.accessibilityIdentifier("work.ownerTasks.pending.close") } }
+            .toolbar { LAAChromeToolbarItem(placement: .confirmationAction) { LAACloseButton { showingPending = false }.accessibilityIdentifier("work.ownerTasks.pending.close") } }
         }
         .accessibilityIdentifier("work.ownerTasks.pending.sheet")
         .confirmationDialog(LAAOwnerTaskCopy.confirmAction,

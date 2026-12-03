@@ -1,4 +1,5 @@
 #if LAA_BUILD
+import LAAKit
 import SwiftUI
 
 struct LAADriveOperatingRulesView: View {
@@ -10,8 +11,10 @@ struct LAADriveOperatingRulesView: View {
 
     @EnvironmentObject private var bridge: LAABridgeSession
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.laaTabBarVisible) private var tabBarVisible
     let surface: Surface
     var account: LAADriveAccountID = .workspace
+    var onBack: (() -> Void)? = nil
     @State private var markdown: String?
     @State private var failed = false
     @State private var missing = false
@@ -38,10 +41,22 @@ struct LAADriveOperatingRulesView: View {
         }
         .background(LAAColor.surface.ignoresSafeArea())
         .navigationBarBackButtonHidden()
+        .laaEdgeSwipeBack(onBack == nil)
         .navigationBarTitleDisplayMode(.inline)
         .toolbarBackground(LAAColor.surface, for: .navigationBar)
         .toolbarBackground(.visible, for: .navigationBar)
-        .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Done") { dismiss() } } }
+        .toolbar { if onBack == nil { LAABackToolbar { dismiss() } } }
+        .safeAreaInset(edge: .top, spacing: 0) {
+            if let onBack {
+                HStack {
+                    LAAChromeIconButton(icon: .back, label: "Back", identifier: "BackButton", action: onBack)
+                    Spacer(minLength: 0)
+                }
+                .padding(.horizontal, LAASpacing.horizontal)
+                .background(LAAColor.surface)
+            }
+        }
+        .laaTabBarClearance(tabBarVisible)
         .task(id: "\(bridge.revision):\(account.rawValue):\(attempt)") {
             markdown = nil; failed = false; missing = false
             do {

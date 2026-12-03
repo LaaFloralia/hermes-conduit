@@ -39,6 +39,209 @@ final class LAAMarkdownInteractionTests: XCTestCase {
         }
     }
 
+    @MainActor func testImageInsertionPromotesOnlyTheAffectedRunAndReturnsCaretAfterTheImage() throws {
+        var saved = ""
+        let model = LAAMarkdownDocumentModel(text: "![[existing.jpg]]\nAlpha omega\n![[tail.jpg]]", onChange: { saved = $0 })
+        let before = try XCTUnwrap(model.segments.first?.id)
+        let tail = model.segments[2].id
+        let insertion = try XCTUnwrap(model.imageInsertion(at: NSRange(location: 6, length: 0)))
+        let caret = try XCTUnwrap(model.insertImage("new.jpg", at: insertion))
+        XCTAssertEqual(saved, "![[existing.jpg]]\nAlpha \n![[new.jpg]]\nomega\n![[tail.jpg]]")
+        XCTAssertEqual(model.segments.first?.id, before)
+        XCTAssertEqual(model.segments[4].id, tail)
+        guard case .attachment("![[new.jpg]]") = model.segments[2].content,
+              case .text("omega")? = model.segment(caret)?.content else { return XCTFail("Preview and caret run missing") }
+        XCTAssertEqual(model.activeTextSegment, caret)
+    }
+
+    @MainActor func testAttachmentUndoRestoresExactBytesAndSelectedRange() throws {
+        let selectedText = "\u{2000B}"
+        let source = "![[old.jpg]]\r\nAlpha \(selectedText) omega\r\n![[end.jpg]]"
+        let session = LAAMarkdownEditingSession()
+        let undo = session.undoManager
+        undo.groupsByEvent = false
+        var saved = ""
+        let model = LAAMarkdownDocumentModel(text: source) { saved = $0 }
+        let original = try XCTUnwrap(model.activeTextSegment)
+        let selected = NSRange(location: 6, length: 2) // One scalar, two UTF-16 code units.
+        let initialView = LAAMarkdownUITextView()
+        if case let .text(text)? = model.segment(original)?.content { initialView.text = text }
+        initialView.selectedRange = selected
+        let insertion = try XCTUnwrap(model.imageInsertion(at: initialView.selectedRange))
+        var restoredRange: NSRange?
+        undo.beginUndoGrouping()
+        let result = model.insertImage("new.jpg", at: insertion, undoManager: undo) { [weak session] id, range in
+            restoredRange = range
+            session?.scheduleAttachmentSelection(id, range)
+        }
+        undo.endUndoGrouping()
+        let inserted = try XCTUnwrap(result)
+        XCTAssertFalse(saved.contains(selectedText))
+        XCTAssertEqual(restoredRange, NSRange(location: 0, length: 0))
+        session.apply(.undo)
+        XCTAssertEqual(Data(saved.utf8), Data(source.utf8))
+        XCTAssertEqual(model.activeTextSegment, original)
+        XCTAssertEqual(restoredRange, selected)
+        let restoredView = LAAMarkdownUITextView()
+        restoredView.segmentID = original
+        restoredView.session = session
+        restoredView.text = initialView.text
+        let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 440, height: 956))
+        let controller = UIViewController()
+        window.rootViewController = controller
+        controller.view.addSubview(restoredView)
+        restoredView.frame = window.bounds
+        window.makeKeyAndVisible()
+        defer { window.isHidden = true }
+        session.restoreAttachmentCaret(in: restoredView)
+        XCTAssertEqual(restoredView.selectedRange, selected)
+        session.apply(.redo)
+        XCTAssertEqual(model.activeTextSegment, inserted)
+        XCTAssertEqual(restoredRange, NSRange(location: 0, length: 0))
+    }
+
+    @MainActor func testCoordinatorEditsOnlyTheAffectedChecklistGlyphRange() throws {
+        let prefix = String(repeating: "- [ ] Earlier task\n", count: 1_200)
+        let source = prefix + "- [ ] Target\n- [ ] Tail"
+        let parent = LAAMarkdownTextView(text: source, session: .init(), height: .constant(44),
+                                        autoFocus: false, isEnabled: true, onTextChange: { _ in }, onSelectionChange: { _ in })
+        let coordinator = parent.makeCoordinator()
+        let view = LAAMarkdownUITextView()
+        view.text = source
+        view.delegate = coordinator
+        coordinator.attach(view)
+        XCTAssertEqual(view.glyphs.count, 1_202)
+        let row = (prefix as NSString).length
+        view.selectedRange = NSRange(location: row + 3, length: 0)
+        // A diagnostic marker outside the edited paragraph must survive; a
+        // whole-list recompute would replace it with the original checkbox.
+        let marker = LAAMarkdownUITextView.listGlyphAttribute
+        view.textStorage.addAttribute(marker, value: NSNumber(value: LAAMarkdownStyler.Glyph.Kind.bullet.marker),
+                                      range: NSRange(location: 0, length: 1))
+        XCTAssertTrue(view.replaceLocally(NSRange(location: row + 3, length: 1), with: "x"))
+        XCTAssertTrue(view.replaceLocally(NSRange(location: row + 6, length: 0), with: "New "))
+        XCTAssertEqual(view.glyphs.first, .init(lineLocation: 0, kind: .bullet))
+        XCTAssertEqual(Array(view.glyphs.suffix(2)), [
+            .init(lineLocation: row, kind: .checkbox(checked: true)),
+            .init(lineLocation: row + "- [x] New Target\n".utf16.count, kind: .checkbox(checked: false)),
+        ])
+
+        // The adjacent, untouched row must keep its marker and move with the
+        // text, even when Return replaces the entire paragraph above it.
+        func location(_ text: String) -> Int { (view.text as NSString).range(of: text).location }
+        view.textStorage.addAttribute(marker, value: NSNumber(value: LAAMarkdownStyler.Glyph.Kind.bullet.marker),
+                                      range: NSRange(location: location("- [ ] Tail"), length: 1))
+        func assertUntouchedMarkers(file: StaticString = #filePath, line: UInt = #line) {
+            XCTAssertEqual(view.glyphs.first, .init(lineLocation: 0, kind: .bullet), file: file, line: line)
+            XCTAssertEqual(view.glyphs.last, .init(lineLocation: location("- [ ] Tail"), kind: .bullet), file: file, line: line)
+        }
+        func pressListReturn(at offset: Int) {
+            XCTAssertFalse(coordinator.textView(view, shouldChangeTextIn: NSRange(location: offset, length: 0), replacementText: "\n"))
+        }
+        pressListReturn(at: location("Target"))
+        XCTAssertTrue(view.text.hasSuffix("- [x] New \n- [ ] Target\n- [ ] Tail"))
+        XCTAssertEqual(view.glyphs.dropLast().last, .init(lineLocation: location("- [ ] Target"), kind: .checkbox(checked: false)))
+        assertUntouchedMarkers()
+
+        // A raw split and backspace across its newline have different old/new
+        // paragraph counts from auto-continuation, but the same local scope.
+        let split = location("Target") + 3
+        XCTAssertTrue(view.replaceLocally(NSRange(location: split, length: 0), with: "\n"))
+        XCTAssertTrue(view.text.contains("- [ ] Tar\nget\n"))
+        assertUntouchedMarkers()
+        let newline = NSRange(location: split, length: 1)
+        XCTAssertTrue(coordinator.textView(view, shouldChangeTextIn: newline, replacementText: ""))
+        XCTAssertTrue(view.replaceLocally(newline, with: ""))
+        XCTAssertTrue(view.text.contains("- [ ] Target\n"))
+        assertUntouchedMarkers()
+
+        pressListReturn(at: location("Target") + "Target".utf16.count)
+        XCTAssertTrue(view.text.hasSuffix("- [ ] Target\n- [ ] \n- [ ] Tail"))
+        pressListReturn(at: NSMaxRange((view.text as NSString).range(of: "- [ ] \n")) - 1)
+        XCTAssertTrue(view.text.hasSuffix("- [ ] Target\n\n- [ ] Tail"))
+        XCTAssertEqual(view.glyphs.count, 1_203)
+        assertUntouchedMarkers()
+    }
+
+    @MainActor func testCoordinatorRescansWhenTextKitEditsADifferentParagraphThanPlanned() {
+        let source = "aaa\nxxx\n- [ ] task"
+        let planned = NSRange(location: 0, length: 3)
+        let fence = NSRange(location: 4, length: 3)
+        let checklist = 8
+        // Also test a matching first-line value, so replacement text alone
+        // cannot pass when TextKit actually edited the second line.
+        for replacement in ["bbb", "aaa"] {
+            let parent = LAAMarkdownTextView(text: source, session: .init(), height: .constant(44),
+                                            autoFocus: false, isEnabled: true, onTextChange: { _ in }, onSelectionChange: { _ in })
+            let coordinator = parent.makeCoordinator()
+            let view = LAAMarkdownUITextView()
+            view.text = source
+            view.delegate = coordinator
+            coordinator.attach(view)
+            XCTAssertEqual(view.glyphs, [.init(lineLocation: checklist, kind: .checkbox(checked: false))])
+
+            XCTAssertTrue(coordinator.textView(view, shouldChangeTextIn: planned, replacementText: replacement))
+            view.textStorage.replaceCharacters(in: fence, with: "```") // No matching shouldChangeTextIn call.
+            coordinator.textViewDidChange(view)
+
+            XCTAssertEqual(view.text, "aaa\n```\n- [ ] task")
+            XCTAssertEqual(view.literalKind(at: checklist), .code)
+            XCTAssertTrue(view.glyphs.isEmpty, "The restyle must include the checklist now inside the fence")
+        }
+    }
+
+    @MainActor func testCoordinatorRescansWhenNewlinesChangeLiteralDelimiters() {
+        for (opener, closer, literal) in [("```", "```", LAAMarkdownBlockKind.code), ("~~~", "~~~", .code), ("---", "...", .frontmatter)] {
+            let source = "\(opener)\n- [ ] hidden\n\(closer)\n- [ ] after"
+            let parent = LAAMarkdownTextView(text: source, session: .init(), height: .constant(44),
+                                            autoFocus: false, isEnabled: true, onTextChange: { _ in }, onSelectionChange: { _ in })
+            let coordinator = parent.makeCoordinator()
+            let view = LAAMarkdownUITextView()
+            view.text = source
+            view.delegate = coordinator
+            coordinator.attach(view)
+            func location(_ text: String) -> Int { (view.text as NSString).range(of: text).location }
+            XCTAssertEqual(view.literalKind(at: location("- [ ] hidden")), literal)
+            XCTAssertEqual(view.glyphs.map(\.lineLocation), [location("- [ ] after")])
+
+            XCTAssertTrue(view.replaceLocally(NSRange(location: 1, length: 0), with: "\n"))
+            XCTAssertNil(view.literalKind(at: location("- [ ] hidden")))
+            XCTAssertTrue(view.glyphs.contains { $0.lineLocation == location("- [ ] hidden") })
+            XCTAssertEqual(view.literalKind(at: location("- [ ] after")), literal == .code ? .code : nil)
+            XCTAssertTrue(view.replaceLocally(NSRange(location: 1, length: 1), with: ""))
+            XCTAssertEqual(view.text, source)
+            XCTAssertEqual(view.literalKind(at: location("- [ ] hidden")), literal)
+            XCTAssertEqual(view.glyphs.map(\.lineLocation), [location("- [ ] after")])
+
+            let splitCloser = location("\n\(closer)\n") + 2
+            XCTAssertTrue(view.replaceLocally(NSRange(location: splitCloser, length: 0), with: "\n"))
+            XCTAssertEqual(view.literalKind(at: location("- [ ] after")), literal)
+            XCTAssertTrue(view.glyphs.isEmpty)
+            XCTAssertTrue(view.replaceLocally(NSRange(location: splitCloser, length: 1), with: ""))
+            XCTAssertNil(view.literalKind(at: location("- [ ] after")))
+            XCTAssertEqual(view.glyphs.map(\.lineLocation), [location("- [ ] after")])
+        }
+    }
+
+    @MainActor func testParagraphRestyleNearEndScansOneParagraphAndKeepsLiteralContext() throws {
+        let prefix = "---\nname: fixture\n---\n```\n- a literal bullet\n```\n" + String(repeating: "Long unrelated paragraph.\n", count: 12_000)
+        let seed = (prefix + "[]\nAfter") as NSString
+        let caret = (prefix as NSString).length + 2
+        let edit = try XCTUnwrap(LAAMarkdownFormat.typingShortcut(in: seed, range: .init(location: caret, length: 0), input: " "))
+        let source = seed.replacingCharacters(in: edit.range, with: edit.replacement) as NSString
+        let range = LAAMarkdownFormat.paragraph(in: source, at: edit.range.location)
+        let output = LAAMarkdownStyler.paragraphOutput(in: source, range: range, caretLocation: NSMaxRange(range) - 1,
+                                                       literalKind: nil, detectsLinks: true)
+        XCTAssertEqual(output.parsedParagraphCount, 1)
+        XCTAssertEqual(output.glyphs, [.init(lineLocation: range.location, kind: .checkbox(checked: false))])
+        XCTAssertTrue(output.runs.allSatisfy { NSIntersectionRange($0.range, range) == $0.range })
+        let literal = LAAMarkdownStyler.paragraphOutput(in: source, range: range, caretLocation: nil,
+                                                       literalKind: .code, detectsLinks: true)
+        XCTAssertEqual(literal.parsedParagraphCount, 1)
+        XCTAssertTrue(literal.glyphs.isEmpty)
+        XCTAssertNotNil(literal.runs.first?.attributes[LAAMarkdownFormat.literalTypingAttribute])
+    }
+
     func testReturnInCodeAndFrontmatterDoesNotContinueAList() {
         for source in ["```\n- [ ] literal\n```", "~~~md\n- literal\n~~~", "---\n- literal\n---"] {
             let caret = (source as NSString).range(of: "literal").location + 7

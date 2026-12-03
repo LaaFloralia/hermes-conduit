@@ -100,7 +100,7 @@ struct LAAWorkInitialInstruction: View {
             .foregroundStyle(LAAColor.text)
             .navigationTitle(Text(verbatim: "First Prompt"))
             .navigationBarTitleDisplayMode(.inline)
-            .toolbar { ToolbarItem(placement: .confirmationAction) {
+            .toolbar { LAAChromeToolbarItem(placement: .confirmationAction) {
                 LAACloseButton { dismiss() }.accessibilityIdentifier("work.initialInstruction.done")
             } }
         }

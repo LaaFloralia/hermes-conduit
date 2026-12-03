@@ -59,6 +59,7 @@ struct LAAEmployeeCallView: View {
         .foregroundStyle(LAAColor.text)
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("laa.call.screen")
+        // laa-lab:allow sheet-dismiss-locked active voice call requires explicit hang-up
         .interactiveDismissDisabled()
         .onAppear { routeLabel = LAAAudioRouteLabel.current() }
         .onReceive(NotificationCenter.default.publisher(for: AVAudioSession.routeChangeNotification)
@@ -278,6 +279,7 @@ struct LAACallPresentation: ViewModifier {
                     }
             }
         #else
+        // laa-lab:allow cover-without-swipe-down active voice call requires explicit hang-up
         content.fullScreenCover(isPresented: $calls.isShowingCall) {
             callSurface
         }

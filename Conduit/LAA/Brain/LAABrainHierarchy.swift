@@ -4,6 +4,18 @@ import SwiftUI
 
 /// Pure hierarchy, root-routing, and rename/delete state helpers for Doc on iPhone.
 enum LAABrainHierarchy {
+    static func folderPaths(for files: [LAABrainFile]) -> [String] {
+        var folders = Set<String>()
+        for file in files {
+            var prefix = ""
+            for part in file.folder.split(separator: "/") {
+                prefix = prefix.isEmpty ? String(part) : prefix + "/" + part
+                folders.insert(prefix)
+            }
+        }
+        return folders.sorted()
+    }
+
     static func rootFolderName(named target: String, in folderPaths: [String]) -> String? {
         let topLevel = folderPaths.filter { !$0.contains("/") }
         if let exact = topLevel.first(where: { $0 == target }) {
@@ -17,6 +29,7 @@ enum LAABrainHierarchy {
     /// root; the other row then asks for the containing folder (2026-12-03: HQ
     /// chosen directly left the HQ row empty).
     static func brainDestination(in folderPaths: [String], rootName: String? = nil) -> String {
+        if rootName?.caseInsensitiveCompare("Brain") == .orderedSame { return "" }
         if let found = rootFolderName(named: "Brain", in: folderPaths) { return found }
         if let rootName, rootName.caseInsensitiveCompare("HQ") == .orderedSame { return "Brain" }
         return ""
@@ -77,13 +90,6 @@ enum LAABrainHierarchy {
             routes.append(.folder(current))
         }
         return routes
-    }
-
-    static func extraRootFolders(in folderNames: [String]) -> [String] {
-        folderNames.filter {
-            $0.caseInsensitiveCompare("Brain") != .orderedSame &&
-            $0.caseInsensitiveCompare("HQ") != .orderedSame
-        }
     }
 
     static func updatedPins(_ pins: Set<String>, renamingItem oldPath: String, to newPath: String, isFolder: Bool) -> Set<String> {

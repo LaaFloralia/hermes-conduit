@@ -95,6 +95,74 @@ final class LAAMarkdownDocumentModel: ObservableObject {
         return result
     }
 
+    struct ImageInsertion: Equatable {
+        let segmentID: UUID
+        let source: String
+        let selection: NSRange
+    }
+
+    func imageInsertion(at selection: NSRange) -> ImageInsertion? {
+        guard let id = activeTextSegment, let segment = segment(id), case let .text(source) = segment.content,
+              Range(selection, in: source) != nil else { return nil }
+        return .init(segmentID: id, source: source, selection: selection)
+    }
+
+    func contains(_ insertion: ImageInsertion) -> Bool {
+        guard let segment = segment(insertion.segmentID), case let .text(source) = segment.content else { return false }
+        return source == insertion.source
+    }
+
+    /// Insert a standalone image at the selection, splitting only the active run.
+    @discardableResult
+    func insertImage(_ filename: String, at insertion: ImageInsertion, undoManager: UndoManager? = nil,
+                     restoreSelection: ((UUID, NSRange) -> Void)? = nil) -> UUID? {
+        guard let index = segments.firstIndex(where: { $0.id == insertion.segmentID }), contains(insertion),
+              Range(insertion.selection, in: insertion.source) != nil else { return nil }
+        let source = insertion.source as NSString
+        var before = source.substring(to: insertion.selection.location) as NSString
+        var after = source.substring(from: NSMaxRange(insertion.selection)) as NSString
+        var embed = "![[\(filename)]]"
+        let endsWithBreak = before.length > 0 && before.character(at: before.length - 1) == 10
+        let beginsWithCRLF = after.length >= 2 && after.character(at: 0) == 13 && after.character(at: 1) == 10
+        let startsWithBreak = beginsWithCRLF || (after.length > 0 && after.character(at: 0) == 10)
+        if endsWithBreak { before = before.substring(to: before.length - 1) as NSString }
+        if startsWithBreak {
+            if beginsWithCRLF { embed += "\r" }
+            after = after.substring(from: beginsWithCRLF ? 2 : 1) as NSString
+        }
+        let caret = UUID()
+        var replacement: [Segment] = []
+        if before.length > 0 || endsWithBreak { replacement.append(.init(id: UUID(), content: .text(before as String))) }
+        replacement.append(.init(id: UUID(), content: .attachment(embed)))
+        replacement.append(.init(id: caret, content: .text(after as String), isTrailingEntry: after.length == 0 && !startsWithBreak))
+        replaceImageRuns(index...index, with: replacement, selection: (caret, NSRange(location: 0, length: 0)),
+                         prior: (insertion.segmentID, insertion.selection), undoManager: undoManager, restoreSelection: restoreSelection)
+        return caret
+    }
+
+    private func replaceImageRuns(_ range: ClosedRange<Int>, with replacement: [Segment],
+                                  selection: (id: UUID, range: NSRange), prior: (id: UUID, range: NSRange),
+                                  undoManager: UndoManager?, restoreSelection: ((UUID, NSRange) -> Void)?) {
+        let removed = Array(segments[range])
+        if let undoManager {
+            undoManager.registerUndo(withTarget: self) { [weak undoManager] model in
+                MainActor.assumeIsolated {
+                    guard let start = model.segments.firstIndex(where: { $0.id == replacement[0].id }),
+                          model.segments.count - start >= replacement.count else { return }
+                    let end = start + replacement.count - 1
+                    guard model.segments[start...end].map(\.id) == replacement.map(\.id) else { return }
+                    model.replaceImageRuns(start...end, with: removed, selection: prior, prior: selection,
+                                           undoManager: undoManager, restoreSelection: restoreSelection)
+                }
+            }
+        }
+        segments.replaceSubrange(range, with: replacement)
+        activeTextSegment = selection.id
+        restoreSelection?(selection.id, selection.range)
+        onChange(sourceText)
+        revision += 1
+    }
+
     func segment(_ id: UUID) -> Segment? { segments.first { $0.id == id } }
 
     func updateText(_ id: UUID, text: String) {

@@ -1,5 +1,5 @@
 {
-  "commit": "6224f32ff26924ec047dd70a1a6979c279adef0f",
+  "commit": "9913359dd45e8b1bcc2997204a3fc9edacf255fb",
   "files": {
     "LICENSES.md": "41d821817bce8a51a37a8a9c01791092d79bb4c79865e7c94e7baf94b9e82365",
     "Package.swift": "bd5633c7965dee359a5e114965572580a5b25a3d267f55ab7fa601281eedef4f",
@@ -12,6 +12,7 @@
     "Sources/LAAFonts/Resources/Fonts/OFL-ShipporiMincho.txt": "41fba056279be5f45ff9a99e44b7b53897b42732f5806d8e666e0ab49ac6bd38",
     "Sources/LAAFonts/Resources/Fonts/ShipporiMincho-Medium.ttf": "700e505afc4cded2338eba29478a041e04c1c2ea5114fbb3e0b04e76c302c5d8",
     "Sources/LAAFonts/Resources/Fonts/ShipporiMincho-SemiBold.ttf": "bc7925544894a91466449adb73c6d943f50c3e53eb1c74d0673fe2dbafcd4d2d",
+    "Sources/LAAKit/Components/LAANotificationBadge.swift": "c361ce3d8e55bed1abe2e9b5f4e2b86ee20cced50d1b578a57fe73f5c947bef7",
     "Sources/LAAKit/Controls/LAAButtons.swift": "112d903d442486e7347c6fc62929526a9c696589685b653b931d9f8dc8ff61e0",
     "Sources/LAAKit/Glass/LAAGlass.swift": "2514cec0114c9f08cfee7f9cf0b1c65de3de5046306de9ec5b51828544897351",
     "Sources/LAAKit/LAAKit.swift": "0cb1d6226e7467933527d2323b4fcf89160316812724af28e462907de2fa5d16",
@@ -39,7 +40,7 @@
     "Sources/LAAKit/Selection/LAAPickerLayerHost.swift": "77c0f399d085680fe4b7085db4616abe2a057dc22b3ff6c2062d086364a68fda",
     "Sources/LAAKit/Selection/LAAWrapRow.swift": "9cd4eeddb1633755e0847886be21a4f44cca4900dc55419bf63bbe61104207bb",
     "Sources/LAAKit/Subagent/LAASubagentGroup.swift": "0e73667be2b379688533611e7375b69ab9705a27cefa0de8f2524187a328f80b",
-    "Sources/LAAKit/TabBar/LAAGlassTabBar.swift": "c01610d1bb4c7d99bd43a7220d5639adb91c748356dfb228ddea209fcb10db02",
+    "Sources/LAAKit/TabBar/LAAGlassTabBar.swift": "dc3e96e278752287f7cdb365573a7733fc5d8403f28d14ea297f88dc1f588227",
     "Sources/LAAKit/TabBar/LAAKeyboardState.swift": "3997c93759214eef084dc8af46c17d439fbb308dfe98b9ef1058b6d5560980dc",
     "Sources/LAAKit/TabBar/LAASettingsCard.swift": "de7f70bb7fda5c50aa91ce9d479ca469f24f1cef2e10ca63bc4470209400830e",
     "Sources/LAAKit/Transcript/LAATranscript.swift": "cd4b722e0ab4e6b0af439d042a44d9eddfa8e046ee401cb91f81dc32e3fd58fe",
@@ -52,18 +53,19 @@
     "Sources/LAATokens/LAAPalette.swift": "de594ac9389ac27e3ef8e1ad1618e9924259eea19541f10dd60bf64eda9a569c",
     "Sources/LAATokens/LAAThemeStore.swift": "3a2e88181265426b6bc3a0ebf7cd7dec2e7433ca4b83d15e9558f1c9cf16f58d",
     "Sources/LAATokens/LAATokenTypes.swift": "187830c67b7f36409f5bd008d96c826ce2845414ed97cf40a5dcb7deef3c87d0",
-    "Sources/LAATokens/LAATokens.generated.swift": "694d30b7ac3a3173f03ecbfb0d5f0b636002917dcf183e9c293aca611fa0dc5f",
+    "Sources/LAATokens/LAATokens.generated.swift": "da06c9bb8e6b4808829bf6351a39641a3d9942a4d216eddc4da5ac12b7165489",
     "Tests/LAAFontsTests/FontRegistrationTests.swift": "afd21b55d50a9cffb2d4c68d0375aed524b6ab079f91a4024a9d0094c3713691",
     "Tests/LAAKitTests/GlassTabBarTests.swift": "c2ecb592c95b39e9bb5259560eaabcf59cd1e6463cf71fe745dc60dd628d36dd",
     "Tests/LAAKitTests/KitTests.swift": "fc72f6502b22c05435c73cc61480acdcfb88d8155c0f3a9a75df1304a4f9854c",
+    "Tests/LAAKitTests/NotificationBadgeTests.swift": "66c6e0a3cf11b3a502fa3aeb4367e4f621d8003439e8b9698e748c9e513e3072",
     "Tests/LAAKitTests/OrbTests.swift": "b1eacce8601b18126fd93a6f88c3beaa886a947414043ea4c1a2feb412bd7c04",
     "Tests/LAAKitTests/OwnerProfileStoreTests.swift": "670b45b256929bf8d7e64ad1a81c7c86031b48011d3d5cb90992fbc8f227a838",
     "Tests/LAAKitTests/PickerTests.swift": "b998575793f7b7a5baf8dc936dc5597b7abfefb7618b183c1dbc51c1fd418cd7",
     "Tests/LAATokensTests/TokenTests.swift": "585e0deed64e30ee12a0a46f5412c1d491234cc9124ffe7e5f7103d81ec16334",
-    "VERSION": "967d9afb101346667166f2e76e81910bc190488d7d41d50ca0072e9d92f00e32",
-    "kit.lock.json": "db623786641cbb5390dad8121603c12f565bf8c4896f6527f300ab50bc4689a8"
+    "VERSION": "a66780da23103beaf12432b418508966b31a2a3a787f9468a5b6cdaa8667c1ef",
+    "kit.lock.json": "e794e9f82d22c5176041769436d1c8cdcf0e62e8f50964e95b2537a04ea9deb6"
   },
-  "kitVersion": "0.7.0",
+  "kitVersion": "0.8.0",
   "products": [
     "LAATokens",
     "LAAFonts",

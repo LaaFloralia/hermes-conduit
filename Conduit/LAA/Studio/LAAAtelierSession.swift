@@ -7,9 +7,15 @@ import Observation
 final class LAAAtelierSession {
     var prompt = ""
     var kind = "image"
-    var provider = "google-ultra"
-    var aspect = "1:1"
+    private(set) var provider = "google-ultra"
+    private(set) var engineWasChosen = false
+    private var choicesByKind: [String: EngineChoice] = [:]
+    private struct EngineChoice { let id: String; let model: String? }
+    var aspect: String?
     var stylePack: String?
+    var model: String?
+    var sourceAssetID: String?
+    var target: String?
     private(set) var busy = false
     private(set) var notice: String?
     private(set) var knownMissing = false
@@ -31,44 +37,89 @@ final class LAAAtelierSession {
     func connect(_ next: String?) {
         guard scope != next else { return }
         scope = next; epoch += 1
-        prompt = ""; kind = "image"; provider = "google-ultra"; aspect = "1:1"; stylePack = nil
+        prompt = ""; kind = "image"; provider = "google-ultra"; aspect = nil; stylePack = nil
+        model = nil; sourceAssetID = nil; target = nil
+        choicesByKind = [:]; engineWasChosen = false
         localRecords = [:]; firstSeen = [:]; recordsRevision += 1
         busy = false; knownMissing = false; clearNeeded = false; storageFailure = false; pending = nil; notice = nil
         if next != nil { recoverStorage() }
     }
 
     func records(in snapshot: LAAStudioSnapshot) -> [LAAStudioRecord] {
-        snapshot.requests.filter { $0.request.generate != nil && localRecords[$0.id] == nil } + localRecords.values
+        snapshot.requests.filter { $0.request.fromAtelier && localRecords[$0.id] == nil } + localRecords.values
     }
 
     func observe(_ snapshot: LAAStudioSnapshot) {
-        for record in snapshot.requests where record.request.generate != nil {
+        for record in snapshot.requests where record.request.fromAtelier {
             if record.active || localRecords[record.id] != nil || pendingID == record.id { accept(record) }
         }
+    }
+
+    func selectedMedia(in capability: LAAAtelierCapability) -> LAAAtelierCapability.Media? {
+        capability.mediaOptions.first { $0.kind == kind }
+    }
+
+    func updateCapability(_ capability: LAAAtelierCapability) {
+        if !engineWasChosen {
+            if let media = selectedMedia(in: capability) {
+                if !media.engines.contains(where: { $0.id == provider }) { selectDefault(in: media.engines) }
+            } else if let first = capability.mediaOptions.first {
+                chooseKind(first.kind, capability: capability)
+            }
+        }
+        if let aspect, !capability.aspects.contains(aspect) { self.aspect = nil }
     }
 
     func chooseKind(_ kind: String, capability: LAAAtelierCapability) {
         self.kind = kind
         if !capability.stylePacks.contains(where: { $0.id == stylePack && $0.kinds.contains(kind) }) { stylePack = nil }
+        if let choice = choicesByKind[kind] {
+            provider = choice.id; model = choice.model; engineWasChosen = true
+        } else { selectDefault(in: selectedMedia(in: capability)?.engines ?? []) }
+    }
+
+    private func selectDefault(in engines: [LAAAtelierCapability.Engine]) {
+        engineWasChosen = false; model = nil
+        if kind == "upscale" { provider = ""; return }
+        provider = engines.first { $0.id == "google-ultra" }?.id ?? engines.first(where: \.selectable)?.id ?? engines.first?.id ?? ""
+    }
+
+    func chooseEngine(_ id: String, model: String? = nil) {
+        choicesByKind[kind] = .init(id: id, model: model)
+        provider = id; self.model = model; engineWasChosen = true
     }
 
     func generation(in capability: LAAAtelierCapability) -> LAAAtelierGenerate {
-        let resolvedAspect = capability.aspects.contains(aspect) ? aspect : capability.aspects.first ?? aspect
-        return .init(kind: kind, provider: provider, aspect: resolvedAspect, stylePack: stylePack)
+        let visual = kind == "image" || kind == "video"
+        // Pre-addendum executors require a ratio on the wire. Use their old
+        // documented default only for those snapshots; current engines receive Auto as omission.
+        let wireAspect = visual ? aspect ?? (capability.media == nil ? capability.aspects.first : nil) : nil
+        return .init(kind: kind, provider: provider, aspect: wireAspect, stylePack: visual ? stylePack : nil,
+                     model: visual ? model : nil, sourceAssetId: kind == "upscale" ? sourceAssetID : nil,
+                     target: kind == "upscale" ? target : nil)
     }
 
     func canSubmit(_ snapshot: LAAStudioSnapshot) -> Bool {
-        guard let capability = snapshot.atelier, scope != nil, !blocksStart else { return false }
+        guard let capability = snapshot.atelier, scope != nil, !blocksStart, !snapshot.atelierChecksAreCached else { return false }
         let clean = prompt.trimmingCharacters(in: .whitespacesAndNewlines)
-        return !clean.isEmpty && clean.utf16.count <= 6000 && capability.permits(generation(in: capability))
+        guard clean.utf16.count <= 6000 else { return false }
+        if kind != "upscale", clean.isEmpty { return false }
+        if let media = selectedMedia(in: capability), media.lane == "studio" {
+            return media.engines.contains { $0.id == provider && $0.selectable }
+        }
+        return snapshot.permitsAtelier(generation(in: capability))
     }
 
     func submit(_ snapshot: LAAStudioSnapshot, retry: LAAStudioRecord? = nil, bridge: LAABridgeSession) async {
-        guard let capability = snapshot.atelier, scope != nil, !blocksStart, LAAStudioData.available(bridge) else { return }
+        guard let capability = snapshot.atelier, scope != nil, !blocksStart,
+              !snapshot.atelierChecksAreCached, LAAStudioData.available(bridge) else { return }
         if let retry {
             guard retry.canRequestAgain, retry.revisionRoute(in: snapshot) == .atelier else { return }
         } else { guard canSubmit(snapshot) else { return } }
         let revision = bridge.revision, epoch = self.epoch
+        let clean = prompt.trimmingCharacters(in: .whitespacesAndNewlines)
+        let media = selectedMedia(in: capability)
+        let generate = generation(in: capability)
         busy = true; notice = nil
         defer { if epoch == self.epoch { busy = false } }
         do {
@@ -76,7 +127,8 @@ final class LAAAtelierSession {
             guard epoch == self.epoch, revision == bridge.revision, LAAStudioData.available(bridge) else { return }
             let request: LAAStudioRequest?
             if let retry { request = retry.atelierRevision(id: id, in: snapshot) }
-            else { request = snapshot.atelierRequest(id: id, prompt: prompt.trimmingCharacters(in: .whitespacesAndNewlines), generate: generation(in: capability)) }
+            else if let media, media.lane == "studio" { request = snapshot.atelierCreation(id: id, prompt: clean, kind: media.kind) }
+            else { request = snapshot.atelierRequest(id: id, prompt: clean.isEmpty && generate.kind == "upscale" ? "Upscale the selected work." : clean, generate: generate) }
             guard let request else { return }
             let receipt = LAAAtelierReceipt(request: request, key: LAABridgeIdempotencyKey().value, body: try JSONEncoder().encode(request))
             guard persist(receipt) else { return }
@@ -92,7 +144,7 @@ final class LAAAtelierSession {
         let checkedKey = pending?.key
         do {
             let record = try await LAAStudioData.record(id, bridge: bridge)
-            guard record.id == id, record.request.generate != nil, !Task.isCancelled,
+            guard record.id == id, record.request.fromAtelier, !Task.isCancelled,
                   epoch == self.epoch, revision == bridge.revision, LAAStudioData.available(bridge) else { return nil }
             accept(record)
             return record
@@ -110,9 +162,16 @@ final class LAAAtelierSession {
         }
     }
 
-    func resend(_ capability: LAAAtelierCapability, bridge: LAABridgeSession) async {
-        guard !busy, !storageFailure, knownMissing, let pending, LAAStudioData.available(bridge),
-              let generate = pending.request.generate, capability.permits(generate) else { return }
+    func resend(_ snapshot: LAAStudioSnapshot, bridge: LAABridgeSession) async {
+        guard !busy, !storageFailure, knownMissing, let pending, LAAStudioData.available(bridge) else { return }
+        if let generate = pending.request.generate {
+            guard snapshot.permitsAtelier(generate),
+                  generate.kind != "upscale" || snapshot.atelier?.projectId == pending.request.projectId else { return }
+        } else {
+            guard snapshot.atelier?.mediaOptions.contains(where: {
+                $0.kind == pending.request.create?.intent && $0.lane == "studio" && $0.engines.contains(where: \.selectable)
+            }) == true else { return }
+        }
         let epoch = self.epoch
         busy = true; knownMissing = false; notice = nil
         defer { if epoch == self.epoch { busy = false } }
@@ -169,7 +228,10 @@ final class LAAAtelierSession {
             recordsRevision += 1
         }
         if let pending, pending.request == record.request, !clearNeeded {
-            if clearPending(), prompt.trimmingCharacters(in: .whitespacesAndNewlines) == record.request.prompt { prompt = "" }
+            let clean = prompt.trimmingCharacters(in: .whitespacesAndNewlines)
+            let template = record.request.create?.intent.flatMap(LAAAtelierCapability.Media.template(for:))
+            let sentPrompt = template.map { "\($0)\n\n\(clean)" } ?? clean
+            if clearPending(), sentPrompt == record.request.prompt { prompt = "" }
         }
     }
 

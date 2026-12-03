@@ -247,7 +247,7 @@ struct LAAWorkRecordsSheet: View {
                     }
                 }
             }.navigationTitle(String("Activity Log")).navigationBarTitleDisplayMode(.inline)
-                .toolbar { ToolbarItem(placement: .confirmationAction) {
+                .toolbar { LAAChromeToolbarItem(placement: .confirmationAction) {
                     LAACloseButton(action: done).accessibilityIdentifier("laa.chat.records.close")
                 } }
         }.laaSheetSize(.page)

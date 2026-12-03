@@ -18,16 +18,14 @@ final class LAAMacCatalystTests: XCTestCase {
         XCTAssertGreaterThan(LAAMacWindow.initialHeight, LAAMacWindow.minimumHeight)
     }
 
-    /// The sidebar's order, its ⌘1–⌘7 keys and its mapping onto the phone's
-    /// tabs: Drive is the Assets tab, and nothing is listed twice.
+    /// The sidebar's order and shortcuts, with Drive inside Astrantia.
     func testSidebarSectionsMapToTabs() {
         XCTAssertEqual(LAAMacSection.allCases,
-                       [.chats, .work, .today, .brain, .studio, .drive, .usage])
-        XCTAssertEqual(LAAMacSection.allCases.map(\.shortcutNumber), [1, 2, 3, 4, 5, 6, 7])
-        XCTAssertEqual(LAAMacSection.drive.tab, .source)
-        XCTAssertEqual(Set(LAAMacSection.allCases.map(\.tab)), Set(LAATab.allCases))
+                       [.chats, .work, .today, .brain, .studio, .usage])
+        XCTAssertEqual(LAAMacSection.allCases.map(\.shortcutNumber), [1, 2, 3, 4, 5, 6])
+        XCTAssertEqual(Set(LAAMacSection.allCases.map(\.tab)), Set(LAATab.allCases.filter { $0 != .source }))
         XCTAssertEqual(LAAMacSection.allCases.map(\.title),
-                       ["Chat", "Work", "Today", "Doc", "Studio", "Drive", "Usage"])
+                       ["Chat", "Work", "Today", "Doc", "Astrantia", "Usage"])
         // The phone's five destinations are all reachable from the sidebar.
         XCTAssertTrue(Set(LAATab.destinations).isSubset(of: Set(LAAMacSection.allCases.map(\.tab))))
     }
@@ -38,8 +36,8 @@ final class LAAMacCatalystTests: XCTestCase {
         XCTAssertEqual(LAAMacSection(linkHost: "work"), .work)
         XCTAssertEqual(LAAMacSection(linkHost: "today"), .today)
         XCTAssertEqual(LAAMacSection(linkHost: "brain"), .brain)
-        XCTAssertEqual(LAAMacSection(linkHost: "assets"), .drive)
-        XCTAssertEqual(LAAMacSection(linkHost: "drive"), .drive)
+        XCTAssertEqual(LAAMacSection(linkHost: "assets"), .studio)
+        XCTAssertEqual(LAAMacSection(linkHost: "drive"), .studio)
         XCTAssertNil(LAAMacSection(linkHost: "settings"))
     }
 

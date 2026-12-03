@@ -21,19 +21,32 @@ export function validateRequest(value) {
   if (!prompt || prompt.length > (generate === undefined ? 10000 : 6000)) invalid();
   let normalizedGenerate;
   if (generate !== undefined) {
-    if (!exact(generate, ['kind', 'provider', 'aspect'], ['stylePack'])) invalid();
-    const { kind, provider, aspect, stylePack } = generate;
-    if (!['image', 'video'].includes(kind) || !['google-ultra', 'colab-ultra'].includes(provider) ||
-        !['1:1', '4:5', '16:9', '9:16'].includes(aspect) ||
-        (stylePack !== undefined && (typeof stylePack !== 'string' || !/^[a-z0-9][a-z0-9-]{1,62}$/.test(stylePack)))) invalid();
-    normalizedGenerate = { kind, provider, aspect, ...(stylePack === undefined ? {} : { stylePack }) };
+    if (!/^atelier-\d{6}$/.test(value.projectId)) invalid();
+    if (!exact(generate, ['kind', 'provider'], ['aspect', 'stylePack', 'model', 'sourceAssetId', 'target'])) invalid();
+    const { kind, provider, aspect, stylePack, model, sourceAssetId, target } = generate;
+    const visualOptions = aspect !== undefined || stylePack !== undefined || model !== undefined;
+    if (kind === 'image' || kind === 'video') {
+      if (!['google-ultra', 'colab-ultra'].includes(provider) || sourceAssetId !== undefined || target !== undefined ||
+          (aspect !== undefined && !['1:1', '4:5', '16:9', '9:16'].includes(aspect)) ||
+          (stylePack !== undefined && (typeof stylePack !== 'string' || !/^[a-z0-9][a-z0-9-]{1,62}$/.test(stylePack))) ||
+          (model !== undefined && (provider !== 'colab-ultra' || model !== (kind === 'image' ? 'chroma1-hd' : 'wan2.2-ti2v-5b')))) invalid();
+    } else if (kind === 'audio') {
+      if (provider !== 'google-ultra' || visualOptions || sourceAssetId !== undefined || target !== undefined) invalid();
+    } else if (kind === 'upscale') {
+      if (!['magnific', 'local'].includes(provider) || visualOptions || typeof sourceAssetId !== 'string' ||
+          !entity.test(sourceAssetId) || !['2k', '4k', '8k'].includes(target)) invalid();
+    } else invalid();
+    // Wire replay compares the validated bodies structurally. Never inject defaults.
+    normalizedGenerate = Object.fromEntries(Object.entries(generate).filter(([, item]) => item !== undefined));
   }
-  if (create !== undefined && (!exact(create, ['title']) ||
+  if (create !== undefined && (!exact(create, ['title'], ['intent']) ||
       typeof create.title !== 'string' || !create.title.trim() || create.title.trim().length > 300 ||
+      (create.intent !== undefined && !['document', 'diagram', 'web'].includes(create.intent)) ||
       value.projectId !== value.id || value.expectedRevision !== 0)) invalid();
   if (principle !== undefined && (!exact(principle, ['id', 'version', 'revision']) ||
       typeof principle.id !== 'string' || !entity.test(principle.id) || !string(principle.version, 100) || !nonnegative(principle.revision))) invalid();
-  return { ...request, prompt, ...(create === undefined ? {} : { create: { title: create.title.trim() } }),
+  return { ...request, prompt, ...(create === undefined ? {} : { create: { title: create.title.trim(),
+    ...(create.intent === undefined ? {} : { intent: create.intent }) } }),
     ...(principle === undefined ? {} : { principle }), ...(normalizedGenerate === undefined ? {} : { generate: normalizedGenerate }) };
 }
 

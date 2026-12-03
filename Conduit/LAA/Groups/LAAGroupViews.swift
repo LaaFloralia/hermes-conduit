@@ -163,7 +163,7 @@ struct LAAGroupCreateView: View {
                 Text(verbatim: LAACopy.groupAllHandsUnavailable).laaTextStyle(.note).foregroundStyle(.secondary)
             }
             if failed { Text(verbatim: "作成できませんでした。接続先と選択した社員を確認して再試行してください。")
-                .foregroundStyle(.red) }
+                .foregroundStyle(LAAColor.critical) }
         }
         .navigationTitle(Text(verbatim: LAACopy.chatsNewGroup))
         .toolbar {
@@ -258,7 +258,7 @@ struct LAAGroupSettingsContent: View {
                 if !canRename { Text(verbatim: "この接続先では名前を変更できません。過去の履歴は保持されます。")
                     .laaTextStyle(.secondary).foregroundStyle(.secondary) }
                 if failed { Text(verbatim: "変更できませんでした。接続を確認して再試行してください。")
-                    .laaTextStyle(.secondary).foregroundStyle(.red) }
+                    .laaTextStyle(.secondary).foregroundStyle(LAAColor.critical) }
             }
             Section {
                 ForEach(room.members, id: \.identityKey) { member in

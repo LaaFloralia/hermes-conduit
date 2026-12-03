@@ -77,41 +77,17 @@ struct LAAAllStaffFollowupButton: View {
         store.pendingOwnerCount > 0 ? store.pendingOwnerCount : store.activeCount
     }
 
-    private var badgeText: String? {
-        guard badgeCount > 0 else { return nil }
-        return badgeCount > 99 ? "99+" : "\(badgeCount)"
-    }
-
-    private var badgeFill: Color {
-        store.pendingOwnerCount > 0 ? LAAColor.link : LAAColor.filledControl
-    }
-
     var body: some View {
         Button {
             Haptics.selection()
             showSheet = true
         } label: {
-            ZStack(alignment: .topTrailing) {
-                LAACompactGlassIcon(icon: nil, systemName: "checklist", tint: LAAColor.link)
-                if let badgeText {
-                    Text(verbatim: badgeText)
-                        .laaTextStyle(.note)
-                        .fontWeight(.semibold)
-                        .monospacedDigit()
-                        .foregroundStyle(LAAColor.filledControlText)
-                        .padding(.horizontal, LAASpace.s4)
-                        .frame(minWidth: 18, minHeight: 18)
-                        .background(
-                            badgeFill,
-                            in: RoundedRectangle(cornerRadius: LAARadius.selectionChip)
-                        )
-                        .offset(x: 2, y: 1)
-                        .accessibilityHidden(true)
-                        .accessibilityIdentifier("laa.allStaff.followup.badge")
-                }
-            }
+            LAAChromeIconSurface(systemName: "checklist", tint: LAAColor.link, badgeCount: badgeCount,
+                                 badgeStyle: store.pendingOwnerCount > 0 ? .prominent : .subtle,
+                                 badgeIdentifier: "laa.allStaff.followup.badge", probeIdentifier: "laa.allStaff.followup.button")
         }
-        .buttonStyle(.plain)
+        .buttonStyle(LAATactilePressButtonStyle())
+        .laaHiddenBehindSettingsCard()
         .accessibilityLabel(Text(verbatim: LAACopy.AllStaffFollowups.buttonLabel))
         .accessibilityValue(Text(verbatim: LAACopy.AllStaffFollowups.activeBadgeValue(
             active: store.activeCount,
@@ -166,35 +142,19 @@ struct LAAAllStaffFollowupSheet: View {
             .navigationTitle(Text(verbatim: LAACopy.AllStaffFollowups.title))
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
-                ToolbarItem(placement: .cancellationAction) {
-                    LAACloseButton(action: onClose)
-                        .accessibilityIdentifier("laa.allStaff.followup.close")
+                LAAChromeToolbarItem(placement: .cancellationAction) {
+                    LAACloseButton(action: onClose).accessibilityIdentifier("laa.allStaff.followup.close")
                 }
-                ToolbarItem(placement: .topBarTrailing) {
-                    Button {
-                        Task { await store.refresh(bridge) }
-                    } label: {
-                        Image(systemName: "arrow.clockwise")
-                            .foregroundStyle(LAAColor.link)
-                            .laaControlHitTarget()
-                    }
-                    .buttonStyle(.plain)
-                    .disabled(store.loading || bridge.status != .paired)
-                    .accessibilityLabel(Text(verbatim: LAACopy.AllStaffFollowups.refresh))
-                    .accessibilityIdentifier("laa.allStaff.followup.refresh")
+                LAAChromeToolbarItem {
+                    LAAChromeIconButton(systemName: "arrow.clockwise", label: LAACopy.AllStaffFollowups.refresh,
+                                        identifier: "laa.allStaff.followup.refresh") { Task { await store.refresh(bridge) } }
+                        .disabled(store.loading || bridge.status != .paired)
                 }
-                ToolbarItem(placement: .topBarTrailing) {
-                    Button {
+                LAAChromeToolbarItem {
+                    LAAChromeIconButton(systemName: "plus", label: LAACopy.AllStaffFollowups.add, identifier: "laa.allStaff.followup.add") {
                         showingCreate = true
-                    } label: {
-                        Image(systemName: "plus")
-                            .foregroundStyle(LAAColor.link)
-                            .laaControlHitTarget()
                     }
-                    .buttonStyle(.plain)
                     .disabled(bridge.status != .paired || store.unavailableOnBridge)
-                    .accessibilityLabel(Text(verbatim: LAACopy.AllStaffFollowups.add))
-                    .accessibilityIdentifier("laa.allStaff.followup.add")
                 }
             }
             .task(id: bridge.revision) {
@@ -571,16 +531,11 @@ struct LAAAllStaffRequestDetailView: View {
                 .navigationTitle(Text(verbatim: item.status.japaneseLabel))
                 .navigationBarTitleDisplayMode(.inline)
                 .toolbar {
-                    ToolbarItem(placement: .topBarTrailing) {
-                        Button(role: .destructive) {
-                            confirmingDelete = true
-                        } label: {
-                            Image(systemName: "trash")
-                                .foregroundStyle(LAAColor.attention)
-                        }
-                        .disabled(store.saving)
-                        .accessibilityLabel(Text(verbatim: LAACopy.AllStaffFollowups.deleteItem))
-                        .accessibilityIdentifier("laa.allStaff.followup.delete.\(item.id)")
+                    LAAChromeToolbarItem {
+                        LAAChromeIconButton(systemName: "trash", label: LAACopy.AllStaffFollowups.deleteItem,
+                                            identifier: "laa.allStaff.followup.delete.\(item.id)", tint: LAAColor.attention,
+                                            role: .destructive) { confirmingDelete = true }
+                            .disabled(store.saving)
                     }
                 }
                 .confirmationDialog(
@@ -1158,7 +1113,7 @@ struct LAAAllStaffFollowupEditorSheet: View {
             .navigationTitle(Text(verbatim: editing == nil ? LAACopy.AllStaffFollowups.newTitle : LAACopy.AllStaffFollowups.editTitle))
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
-                ToolbarItem(placement: .cancellationAction) {
+                LAAChromeToolbarItem(placement: .cancellationAction) {
                     LAACloseButton(action: onClose)
                         .accessibilityIdentifier("laa.allStaff.followup.editor.close")
                 }

@@ -119,6 +119,7 @@ struct LAABrainNoteView: View {
             .navigationTitle("")
             .navigationBarTitleDisplayMode(.inline)
             .navigationBarBackButtonHidden(true)
+            .laaEdgeSwipeBack(!isLocal || LAABrainSaveCoordinator.isConflictCopy(reference.path))
             .toolbarBackground(LAAColor.surface, for: .navigationBar)
             .toolbarBackground(usesNavigationTitle ? .visible : .hidden, for: .navigationBar)
             .toolbar {
@@ -139,14 +140,13 @@ struct LAABrainNoteView: View {
                             }
                         }
                     }
-                    ToolbarItem(placement: .topBarTrailing) {
-                        Menu {
+                    LAAChromeToolbarItem {
+                        LAAChromeIconMenu(systemName: "ellipsis", label: AppLocalization.string("Note Menu"), identifier: "laa.brain.menu") {
                             Button(String("Find")) { showQuickSwitch = true }
                             Button(isPinned ? LAACopy.Brain.unpin : LAACopy.Brain.pin, action: togglePin)
                             Button(raw ? String("Preview") : String("Markdown")) { raw.toggle() }.accessibilityIdentifier("laa.brain.rawToggle")
                             Button(String("Info")) { showInfo = true }
-                        } label: { Image(systemName: "ellipsis") }
-                            .accessibilityLabel(String("Note Menu")).accessibilityIdentifier("laa.brain.menu")
+                        }
                     }
                 }
             }
@@ -209,7 +209,7 @@ struct LAABrainNoteView: View {
                             Text(verbatim: metadata).textSelection(.enabled)
                         }
                     }.navigationTitle(String("Info"))
-                        .toolbar { ToolbarItem(placement: .confirmationAction) { LAACloseButton { showInfo = false }.accessibilityIdentifier("laa.brain.note.info.close") } }
+                        .toolbar { LAAChromeToolbarItem(placement: .confirmationAction) { LAACloseButton { showInfo = false }.accessibilityIdentifier("laa.brain.note.info.close") } }
                 }
             }
             .task(id: BrainNoteLoadKey(reference: reference, revision: isLocal ? local.revision : bridge.revision, isLocal: isLocal)) {
@@ -312,7 +312,7 @@ private struct LAABrainQuickSwitch: View {
             }
             .searchable(text: $query, prompt: "ノートを検索")
             .navigationTitle(String("Switch Notes"))
-            .toolbar { ToolbarItem(placement: .cancellationAction) { LAACloseButton { dismiss() }.accessibilityIdentifier("laa.brain.note.local.close") } }
+            .toolbar { LAAChromeToolbarItem(placement: .cancellationAction) { LAACloseButton { dismiss() }.accessibilityIdentifier("laa.brain.note.local.close") } }
         }
     }
 }

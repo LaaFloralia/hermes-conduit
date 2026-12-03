@@ -5,6 +5,24 @@ final class LAADocRulesAndStudioUITests: XCTestCase {
     func testLight() { check(style: "light") }
     #if !targetEnvironment(macCatalyst)
     func testDark() { check(style: "dark") }
+
+    func testComposerClearsTabBarAndKeyboard() {
+        let app = XCUIApplication()
+        app.launchArguments = ["-laa-tab", "studio", "-LAA_UI_TEST_ISOLATED_BRIDGE", "-laa-studio-fixture", "grouped"]
+        app.launchInLab()
+        let field = screen(app, "laa.atelier.prompt")
+        let submit = app.buttons["laa.atelier.submit"]
+        let tabBar = app.buttons["laa.tabbar.app"]
+        XCTAssertTrue(field.waitForExistence(timeout: 20))
+        XCTAssertTrue(tabBar.waitForExistence(timeout: 10))
+        XCTAssertLessThanOrEqual(submit.frame.maxY, tabBar.frame.minY + 1)
+        capture(app, "atelier-keyboard-closed")
+        field.tap()
+        let keyboard = app.keyboards.firstMatch
+        XCTAssertTrue(keyboard.waitForExistence(timeout: 10))
+        XCTAssertLessThanOrEqual(submit.frame.maxY, keyboard.frame.minY + 1)
+        capture(app, "atelier-keyboard-open")
+    }
     #endif
 
     private func check(style: String) {
@@ -40,12 +58,10 @@ final class LAADocRulesAndStudioUITests: XCTestCase {
         capture(app, "studio-grouped-" + variant)
         openRules(app, menu: app.buttons["laa.studio.menu"].firstMatch, entry: "laa.studio.rules")
         capture(app, "studio-rules-" + variant)
-        #if targetEnvironment(macCatalyst)
-        app.buttons["laa.mac.section.drive"].click()
-        #else
-        app.buttons["Done"].firstMatch.tap()
+        let back = app.buttons["BackButton"].firstMatch
+        XCTAssertTrue(back.waitForExistence(timeout: 10)); back.tap()
+        XCTAssertTrue(screen(app, "laa.atelier.screen.works").waitForExistence(timeout: 10))
         app.buttons["studio.drive"].tap()
-        #endif
         let driveMenu = app.descendants(matching: .any).matching(identifier: "laa.drive.browser.menu").firstMatch
         openRules(app, menu: driveMenu, entry: "laa.drive.rules")
         capture(app, "drive-rules-" + variant)

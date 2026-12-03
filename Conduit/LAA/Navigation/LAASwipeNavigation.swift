@@ -445,8 +445,9 @@ struct LAAInteractivePopEnabler: UIViewControllerRepresentable {
             } else {
                 edgeDelegate?.navigationController = nav
             }
-            if nav.interactivePopGestureRecognizer?.delegate !== edgeDelegate {
-                nav.interactivePopGestureRecognizer?.delegate = edgeDelegate
+            if let recognizer = nav.interactivePopGestureRecognizer,
+               !(recognizer.delegate is LAAEdgeSwipeBackController), recognizer.delegate !== edgeDelegate {
+                recognizer.delegate = edgeDelegate
             }
             guard navigationController !== nav else { return }
             detach()
@@ -472,7 +473,8 @@ struct LAAInteractivePopEnabler: UIViewControllerRepresentable {
                   let nav = navigationController,
                   let view = recognizer.view,
                   nav.viewControllers.count > 1,
-                  nav.transitionCoordinator == nil else { return }
+                  nav.transitionCoordinator == nil, nav.presentedViewController == nil,
+                  (nav.interactivePopGestureRecognizer?.delegate as? LAAEdgeSwipeBackController)?.onAttempt == nil else { return }
             let translation = recognizer.translation(in: view)
             let velocity = recognizer.velocity(in: view)
             guard LAAEdgeSwipeNavigationLogic.shouldCommit(
@@ -492,21 +494,20 @@ struct LAAInteractivePopEnabler: UIViewControllerRepresentable {
                   nav.presentedViewController == nil,
                   let pan = gestureRecognizer as? UIPanGestureRecognizer,
                   let view = pan.view else { return false }
-            let location = pan.location(in: view)
+            let current = pan.location(in: view), delta = pan.translation(in: view)
+            let location = CGPoint(x: current.x - delta.x, y: current.y - delta.y)
             // Leading-edge only so mid-screen drags, text selection, and carousels stay untouched.
             guard LAAEdgeSwipeNavigationLogic.edge(
                 forStartX: location.x,
                 containerWidth: view.bounds.width
             ) == .leading else { return false }
-            #if !targetEnvironment(macCatalyst)
-            // On iOS, let the system interactivePopGestureRecognizer own the inner 20pt edge.
-            if location.x < 20, nav.interactivePopGestureRecognizer?.isEnabled == true {
-                return false
-            }
-            #endif
+            // The native edge recognizer gets priority via the failure
+            // dependency below. If it fails, the edge fallback still works.
+            if let guardController = nav.interactivePopGestureRecognizer?.delegate as? LAAEdgeSwipeBackController,
+               guardController.onAttempt != nil { return false }
             let velocity = pan.velocity(in: view)
             guard velocity.x > 0, abs(velocity.x) > abs(velocity.y) * 1.5 else { return false }
-            return !LAASwipeNavigation.containsInteractiveControlOrExclusion(at: location, in: view)
+            return location.x < 20 || !LAASwipeNavigation.containsInteractiveControlOrExclusion(at: location, in: view)
         }
 
         func gestureRecognizer(
@@ -530,9 +531,8 @@ struct LAAInteractivePopEnabler: UIViewControllerRepresentable {
             _ gestureRecognizer: UIGestureRecognizer,
             shouldBeRequiredToFailBy otherGestureRecognizer: UIGestureRecognizer
         ) -> Bool {
-            guard let scroll = otherGestureRecognizer.view as? UIScrollView,
-                  otherGestureRecognizer === scroll.panGestureRecognizer else { return false }
-            return scroll.contentSize.width <= scroll.bounds.width + 2
+            guard let scroll = otherGestureRecognizer.view as? UIScrollView else { return false }
+            return otherGestureRecognizer === scroll.panGestureRecognizer
         }
     }
 
@@ -561,7 +561,7 @@ struct LAAInteractivePopEnabler: UIViewControllerRepresentable {
         ) -> Bool {
             guard let scroll = otherGestureRecognizer.view as? UIScrollView,
                   otherGestureRecognizer === scroll.panGestureRecognizer else { return false }
-            return scroll.contentSize.width <= scroll.bounds.width + 2
+            return true
         }
     }
 }

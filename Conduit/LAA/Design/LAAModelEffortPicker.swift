@@ -1014,7 +1014,7 @@ struct LAAModelPickerSheet: View {
             .navigationTitle(Text(verbatim: snapshot.title))
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
-                ToolbarItem(placement: .topBarTrailing) {
+                LAAChromeToolbarItem {
                     LAACloseButton(action: onDismiss)
                         .accessibilityIdentifier("laa.modelPicker.close")
                 }

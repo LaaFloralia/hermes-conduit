@@ -64,7 +64,7 @@ struct LAADriveUpload: View {
                 if let message { Text(verbatim: message).foregroundStyle(LAAColor.attention) }
             }
             .navigationTitle(Text(verbatim: "Add to Drive"))
-            .toolbar { ToolbarItem(placement: .cancellationAction) { LAACloseButton { dismiss() }.accessibilityIdentifier("laa.drive.upload.close").disabled(busy) } }
+            .toolbar { LAAChromeToolbarItem(placement: .cancellationAction) { LAACloseButton { dismiss() }.accessibilityIdentifier("laa.drive.upload.close").disabled(busy) } }
             .fileImporter(isPresented: $picker, allowedContentTypes: [.item]) { result in
                 if case .success(let url) = result { cleanup(); file = url; ownsFile = false; session = nil }
             }

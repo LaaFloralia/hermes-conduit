@@ -121917,7 +121917,7 @@
         }
       }
     },
-    "None (thinking off)": {
+    "None (Thinking off)": {
       "localizations": {
         "de": {
           "stringUnit": {
@@ -145641,7 +145641,7 @@
         }
       }
     },
-    "Show thinking": {
+    "Show Thinking": {
       "localizations": {
         "de": {
           "stringUnit": {
@@ -348357,7 +348357,7 @@
         }
       }
     },
-    "Hide thinking": {
+    "Hide Thinking": {
       "localizations": {
         "de": {
           "stringUnit": {
@@ -348603,7 +348603,7 @@
         }
       }
     },
-    "Show puts Hermes' thinking in every chat. On request hides it, with Show thinking in a run's menu and a reply's ⋯. Off hides it everywhere.": {
+    "Show puts Hermes' thinking in every chat. On request hides it, with Show Thinking in a run's menu and a reply's ⋯. Off hides it everywhere.": {
       "localizations": {
         "de": {
           "stringUnit": {

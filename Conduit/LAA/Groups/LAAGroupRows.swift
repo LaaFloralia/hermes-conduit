@@ -1,4 +1,5 @@
 #if LAA_BUILD
+import LAAKit
 import SwiftUI
 import UIKit
 
@@ -71,8 +72,6 @@ struct LAAGroupListIcon: View {
                 .laaTextStyle(.rowTitle)
                 .foregroundStyle(LAAColor.link)
                 .frame(width: size, height: size)
-                .background(LAAColor.subtleSurface, in: Circle())
-                .overlay { Circle().strokeBorder(LAAColor.separator, lineWidth: 0.5) }
                 .accessibilityHidden(true)
         case .memberFaces(let members):
             LAAGroupMemberFaces(members: members, size: size)
@@ -115,7 +114,6 @@ struct LAAGroupMemberFaces: View {
                     .laaTextStyle(.secondary)
                     .foregroundStyle(LAAColor.link)
                     .frame(width: size, height: size)
-                    .background(LAAColor.subtleSurface, in: Circle())
             case 1:
                 slotView(items[0], diameter: size)
             case 2:
@@ -185,23 +183,14 @@ struct LAAChatsAvatar: View {
     }
 }
 
-/// Unread in a list row: a dot for one, a count past one.
+/// Unread messages past the watermark (one when only a flag is known).
 struct LAAChatsUnreadMark: View {
     let count: Int
 
     var body: some View {
-        if count == 1 {
-            Circle().fill(LAAColor.link).frame(width: 8, height: 8)
-                .accessibilityLabel(Text(verbatim: LAACopy.chatsUnread(count)))
-        } else {
-            // A count, as the phone's chat lists show one: messages past the
-            // read watermark, or one when only the server's flag is known.
-            Text(verbatim: count > 99 ? "99+" : String(count))
-                .laaTextStyle(.secondary).fontWeight(.semibold)
-                .foregroundStyle(LAAColor.ownBubbleText)
-                .padding(.horizontal, LAASpacing.x2)
-                .frame(minWidth: 22, minHeight: 22)
-                .background(LAAColor.ownBubble, in: RoundedRectangle(cornerRadius: LAARadius.control))
+        if count > 0 {
+            LAANotificationBadge(count: count, style: .prominent, size: .standard, separationRing: false)
+                .accessibilityElement(children: .ignore)
                 .accessibilityLabel(Text(verbatim: LAACopy.chatsUnread(count)))
         }
     }

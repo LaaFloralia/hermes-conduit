@@ -159,7 +159,7 @@ struct LAAWorkProjectEditor: View {
                 }
             }
             .navigationTitle(Text(verbatim: current == nil ? LAACopy.WorkTab.newProject : LAACopy.WorkTab.editProject))
-            .toolbar { ToolbarItem(placement: .topBarTrailing) { LAACloseButton { dismiss() }.accessibilityIdentifier("work.project.editor.close") } }
+            .toolbar { LAAChromeToolbarItem { LAACloseButton { dismiss() }.accessibilityIdentifier("work.project.editor.close") } }
         }
     }
     private func profileLabel(_ id: String?) -> String {

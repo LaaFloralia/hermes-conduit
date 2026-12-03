@@ -68,8 +68,15 @@ final class LAADriveDeepLinkTests: XCTestCase {
         let web = try XCTUnwrap(URL(string: "https://drive.google.com/drive/folders/\(folderID)"))
         XCTAssertTrue(route.open(web))
         XCTAssertEqual(route.driveLink?.itemID, folderID)
+        let fileGeneration = route.generation
+        XCTAssertTrue(route.open(try XCTUnwrap(URL(string: "laa://drive"))))
+        XCTAssertEqual(route.url?.absoluteString, "laa://assets")
+        XCTAssertNotEqual(route.generation, fileGeneration, "A root alias invalidates the in-flight lookup generation")
+        XCTAssertNil(route.driveLink?.itemID)
+        XCTAssertEqual(route.claim("assets.drive")?.absoluteString, "laa://assets")
+        XCTAssertNil(route.claim("assets.drive"))
         XCTAssertTrue(route.open(try XCTUnwrap(URL(string: "laa://assets"))))
-        XCTAssertNotNil(route.driveLink)
+        XCTAssertEqual(route.claim("assets.drive")?.absoluteString, "laa://assets")
         XCTAssertFalse(route.open(try XCTUnwrap(URL(string: "https://example.com/drive/folders/\(folderID)"))))
     }
 

@@ -155,7 +155,7 @@ struct LAALinearTasksView: View {
         .sheet(item: $taskRoute.target) { target in
             NavigationStack {
                 LAAPersonalTaskDetailView(id: target.id, drafts: drafts)
-                    .toolbar { ToolbarItem(placement: .cancellationAction) {
+                    .toolbar { LAAChromeToolbarItem(placement: .cancellationAction) {
                         LAACloseButton { taskRoute.target = nil }.accessibilityIdentifier("work.task.route.close")
                     } }
             }
@@ -169,7 +169,7 @@ struct LAALinearTasksView: View {
                     detail = nil
                     Task { await load(quiet: true) }
                 })
-                    .toolbar { ToolbarItem(placement: .cancellationAction) {
+                    .toolbar { LAAChromeToolbarItem(placement: .cancellationAction) {
                         LAACloseButton { detail = nil }
                         #if DEBUG
                         .accessibilityIdentifier("work.task.detail.close")
@@ -926,7 +926,7 @@ struct LAALinearTaskEditor: View {
             .navigationTitle(Text(verbatim: task == nil ? "Add Task" : "Edit Task"))
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
-                ToolbarItem(placement: .cancellationAction) { LAACloseButton { dismiss() }.accessibilityIdentifier("work.task.editor.close") }
+                LAAChromeToolbarItem(placement: .cancellationAction) { LAACloseButton { dismiss() }.accessibilityIdentifier("work.task.editor.close") }
                 ToolbarItem(placement: .confirmationAction) {
                     Button { commit() } label: { Text(verbatim: LAACopy.save) }
                         .disabled(!canSave)

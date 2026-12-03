@@ -350,9 +350,8 @@ struct LAADrivePreviewView: View {
         .laaHidesTabBar()
         .toolbar {
             if localFile != nil {
-                ToolbarItem(placement: .topBarTrailing) {
-                    Button { showShare = true } label: { Image(systemName: "square.and.arrow.up") }
-                        .accessibilityLabel(Text(verbatim: "Share or Save"))
+                LAAChromeToolbarItem {
+                    LAAChromeIconButton(systemName: "square.and.arrow.up", label: "Share or Save") { showShare = true }
                 }
             }
         }

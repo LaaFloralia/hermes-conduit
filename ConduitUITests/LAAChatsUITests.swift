@@ -56,6 +56,75 @@ final class LAAChatsUITests: XCTestCase {
         }
     }
 
+    #if !targetEnvironment(macCatalyst)
+    /// Device regression: native toolbar chrome must not resize a SwiftUI label
+    /// differently between these two tabs. The attachments preserve the glass for visual review.
+    func testChatAndDocPlusShareToolbarSlot() throws {
+        guard #available(iOS 26.0, *) else { throw XCTSkip("Native Liquid Glass toolbar requires iOS 26") }
+        let chat = launch(extra: ["-LAA_MEASURE_CHROME"])
+        let chatPlus = chat.buttons["laa.chats.new"]
+        XCTAssertTrue(chatPlus.waitForExistence(timeout: 10))
+        let chatSlot = chatPlus.frame.size
+        assertCircle(chat, id: "laa.chats.new")
+        let chatCapture = XCTAttachment(screenshot: chat.screenshot())
+        chatCapture.name = "canonical-chat-plus"
+        chatCapture.lifetime = .keepAlways
+        add(chatCapture)
+        chat.terminate()
+
+        let doc = XCUIApplication()
+        doc.launchArguments = ["-laa-tab", "brain", "-LAA_UI_TEST_ISOLATED_BRIDGE", "-laa-brain-local-fixture", "-LAA_MEASURE_CHROME"]
+        doc.launchInLab()
+        let docPlus = doc.buttons["laa.brain.create"]
+        XCTAssertTrue(docPlus.waitForExistence(timeout: 30))
+        assertCircle(doc, id: "laa.brain.create")
+        XCTAssertEqual(chatSlot.width, docPlus.frame.width, accuracy: 1)
+        XCTAssertEqual(chatSlot.height, docPlus.frame.height, accuracy: 1)
+        XCTAssertGreaterThanOrEqual(docPlus.frame.width, 43)
+        XCTAssertGreaterThanOrEqual(docPlus.frame.height, 43)
+        let docCapture = XCTAttachment(screenshot: doc.screenshot())
+        docCapture.name = "canonical-doc-plus"
+        docCapture.lifetime = .keepAlways
+        add(docCapture)
+    }
+
+    func testAllStaffCallMenuMatchesBothButtonSlotsAndVisualCircles() throws {
+        guard #available(iOS 26.0, *) else { throw XCTSkip("Native Liquid Glass toolbar requires iOS 26") }
+        let app = XCUIApplication()
+        app.launchArguments = ["-LAA_UI_TEST_BACKGROUND", "-LAA_V2_CHAT_FIXTURE", "simple", "-LAA_CAPTURE_SURFACE", "chat",
+                               "-LAA_CAPTURE_KIND", "paper", "-LAA_FIXTURE_PUSH_CHAT", "-LAA_FIXTURE_CALLABLE",
+                               "-LAA_FIXTURE_ALL_STAFF_CHROME", "-LAA_MEASURE_CHROME"]
+        app.launchInLab()
+        let ids = ["laa.allStaff.followup.button", "laa.group.call", "laa.employee.background"]
+        let frames = ids.map { id -> CGRect in
+            let element = app.descendants(matching: .any).matching(identifier: id).firstMatch
+            XCTAssertTrue(element.waitForExistence(timeout: 25), id)
+            assertCircle(app, id: id)
+            return element.frame
+        }
+        for frame in frames {
+            XCTAssertEqual(frame.width, 44, accuracy: 1)
+            XCTAssertEqual(frame.height, 44, accuracy: 1)
+            XCTAssertEqual(frame.midY, frames[0].midY, accuracy: 1)
+        }
+        for index in frames.indices {
+            for next in frames.indices where next > index {
+                XCTAssertLessThanOrEqual(frames[index].intersection(frames[next]).width, 1)
+            }
+        }
+        let attachment = XCTAttachment(screenshot: app.screenshot())
+        attachment.name = "all-staff-canonical-toolbar"
+        attachment.lifetime = .keepAlways
+        add(attachment)
+    }
+
+    private func assertCircle(_ app: XCUIApplication, id: String, file: StaticString = #filePath, line: UInt = #line) {
+        let measure = app.staticTexts["fixture.chrome.circle." + id]
+        XCTAssertTrue(measure.waitForExistence(timeout: 10), file: file, line: line)
+        XCTAssertEqual(measure.label, "36.0×36.0", id, file: file, line: line)
+    }
+    #endif
+
     func testPhoneListHasNoSearchField() {
         let app = launch()
         XCTAssertFalse(app.textFields["laa.chats.search"].exists)

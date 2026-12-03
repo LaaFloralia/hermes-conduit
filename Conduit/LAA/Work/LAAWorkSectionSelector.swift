@@ -69,10 +69,14 @@ struct LAAWorkSectionSelector: View {
                         .accessibilityHidden(true)
                 }
                 Button { selection = section } label: {
-                    Text(verbatim: section.title)
-                        .laaFont(control.label, weight: selected ? .semibold : .medium)
-                        .foregroundStyle(selected ? LAAColor.link : LAAColor.text)
-                        .lineLimit(1)
+                    HStack(spacing: LAASpace.s4) {
+                        Text(verbatim: section.title)
+                            .laaFont(control.label, weight: selected ? .semibold : .medium)
+                            .foregroundStyle(selected ? LAAColor.link : LAAColor.text)
+                            .lineLimit(1)
+                        LAANotificationBadge(count: count(section), size: .compact, separationRing: false)
+                            .accessibilityHidden(true)
+                    }
                         .fixedSize(horizontal: true, vertical: true)
                         .padding(.horizontal, desktop ? LAASpace.s12 : LAASpace.s8)
                         .frame(maxWidth: equal ? .infinity : nil, minHeight: hit)
@@ -91,7 +95,7 @@ struct LAAWorkSectionSelector: View {
                             if desktop && selected {
                                 Rectangle().fill(LAAColor.link).frame(height: LAAStroke.ruleStrong)
                                     .padding(.horizontal, LAASpace.s12).accessibilityHidden(true)
-                            } else if count(section) > 0 { countMark }
+                            }
                         }
                         .contentShape(Rectangle())
                 }
@@ -116,13 +120,6 @@ struct LAAWorkSectionSelector: View {
                     .accessibilityHidden(true)
             }
         }
-    }
-
-    private var countMark: some View {
-        Circle().fill(LAAColor.link)
-            .frame(width: LAASpace.s4, height: LAASpace.s4)
-            .padding(.bottom, LAASpace.s4)
-            .accessibilityHidden(true)
     }
 
     private func count(_ section: Section) -> Int {

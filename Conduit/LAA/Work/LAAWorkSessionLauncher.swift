@@ -120,7 +120,7 @@ struct LAAWorkSessionLauncher: View {
             .navigationTitle(Text(verbatim: "New Session"))
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
-                ToolbarItem(placement: .topBarTrailing) {
+                LAAChromeToolbarItem {
                     LAACloseButton { dismiss() }.accessibilityIdentifier("work.session.launcher.close")
                 }
             }
@@ -243,37 +243,17 @@ struct LAAWorkSessionLauncher: View {
                 }
             }
 
-            let visual = LAAType.iconButton.visual * LAAType.platformScale
-            let iconSize = LAAIconSize.inline * LAAType.platformScale
-            Button { fast.toggle(); remember() } label: {
-                Image(systemName: fast && selected?.fast == true ? "bolt.fill" : "bolt")
-                    .font(.system(size: iconSize, weight: .semibold))
-                    .foregroundStyle(fast && selected?.fast == true ? LAAColor.link : LAAColor.secondaryText)
-                    .frame(width: visual, height: visual)
-                    .conduitGlassControl(cornerRadius: visual / 2)
-                    .frame(minWidth: LAASpacing.minimumTouchTarget, minHeight: LAASpacing.minimumTouchTarget)
-                    .contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
-            .disabled(selected?.fast != true)
-            .opacity(selected?.fast == true ? 1 : 0.4)
-            .accessibilityLabel(Text(verbatim: "Fast Mode"))
-            .accessibilityValue(Text(verbatim: fast ? "On" : "Off"))
-            .accessibilityIdentifier("work.launch.fast")
+            let fastActive = fast && selected?.fast == true
+            LAAChromeIconButton(systemName: fastActive ? "bolt.fill" : "bolt", label: "Fast Mode", identifier: "work.launch.fast",
+                                tint: fastActive ? LAAColor.link : LAAColor.secondaryText) { fast.toggle(); remember() }
+                .disabled(selected?.fast != true)
+                .accessibilityValue(Text(verbatim: fast ? "On" : "Off"))
 
             let saved = favorites.contains(current)
-            Button { toggleFavorite() } label: {
-                LAAIconImage(.favorite, size: iconSize, selected: saved)
-                    .foregroundStyle(saved ? LAAColor.decorativeTan : LAAColor.secondaryText)
-                    .frame(width: visual, height: visual)
-                    .conduitGlassControl(cornerRadius: visual / 2)
-                    .frame(minWidth: LAASpacing.minimumTouchTarget, minHeight: LAASpacing.minimumTouchTarget)
-                    .contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
-            .disabled(selected == nil)
-            .accessibilityLabel(Text(verbatim: saved ? "お気に入りから外す" : "お気に入りに登録"))
-            .accessibilityIdentifier("work.launch.favorite")
+            LAAChromeIconButton(icon: saved ? nil : .favorite, systemName: saved ? "star.fill" : "",
+                                label: saved ? "お気に入りから外す" : "お気に入りに登録", identifier: "work.launch.favorite",
+                                tint: saved ? LAAColor.decorativeTan : LAAColor.secondaryText, action: toggleFavorite)
+                .disabled(selected == nil)
         }
     }
 

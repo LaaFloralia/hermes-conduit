@@ -15,8 +15,8 @@ enum LAAMacSidebarBadge {
     /// Pending decision badge shown on the Work row, capped at `99+` like the
     /// phone's `LAAGlassTabBar`. Non-Work rows and non-positive counts show none.
     static func label(for section: LAAMacSection, decisionCount: Int) -> String? {
-        guard section == .work, decisionCount > 0 else { return nil }
-        return decisionCount > 99 ? "99+" : "\(decisionCount)"
+        guard section == .work else { return nil }
+        return LAANotificationBadge.label(for: decisionCount)
     }
 
     /// Tooltip naming the section and its `⌘1`–`⌘7` shortcut.
@@ -140,14 +140,13 @@ struct LAAMacSidebar: View {
                 .frame(width: LAAIconSize.inline / LAAMacWindow.scale,
                        height: LAAIconSize.inline / LAAMacWindow.scale)
         } else {
-            LAAIconImage(item == .drive ? .folder : item.tab.icon,
-                         size: LAAIconSize.inline / LAAMacWindow.scale)
+            LAAIconImage(item.tab.icon, size: LAAIconSize.inline / LAAMacWindow.scale)
         }
     }
 
     private func row(_ item: LAAMacSection) -> some View {
         let selected = section == item
-        let badge = LAAMacSidebarBadge.label(for: item, decisionCount: decisionCount)
+        let badgeCount = item == .work ? decisionCount : 0
         return Button {
             section = item
         } label: {
@@ -161,14 +160,8 @@ struct LAAMacSidebar: View {
                     .foregroundStyle(LAAColor.text)
                     .fontWeight(selected ? .semibold : .regular)
                 Spacer(minLength: 0)
-                if let badge {
-                    Text(verbatim: badge)
-                        .laaTextStyle(.section)
-                        .monospacedDigit()
-                        .foregroundStyle(LAAColor.link)
-                        .fixedSize()
-                        .accessibilityHidden(true)
-                }
+                LAANotificationBadge(count: badgeCount, style: .prominent, size: .compact, separationRing: false)
+                    .accessibilityHidden(true)
             }
             .padding(.horizontal, LAASpacing.x2)
             .frame(maxWidth: .infinity, minHeight: LAASpacing.minimumTouchTarget, alignment: .leading)
@@ -185,7 +178,7 @@ struct LAAMacSidebar: View {
             if inside { hovered = item } else if hovered == item { hovered = nil }
         }
         .accessibilityLabel(Text(verbatim: item.title))
-        .accessibilityValue(badge != nil ? Text(verbatim: "\(decisionCount)") : Text(""))
+        .accessibilityValue(badgeCount > 0 ? Text(verbatim: "\(badgeCount)") : Text(""))
         .accessibilityAddTraits(selected ? [.isButton, .isSelected] : .isButton)
         .accessibilityIdentifier("laa.mac.section.\(item.rawValue)")
         .help(LAAMacSidebarBadge.tooltip(for: item))

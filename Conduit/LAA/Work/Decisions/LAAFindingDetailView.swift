@@ -37,7 +37,7 @@ struct LAAFindingDetailView: View {
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
             if !laaDesktop {
-                ToolbarItem(placement: .cancellationAction) {
+                LAAChromeToolbarItem(placement: .cancellationAction) {
                     LAACloseButton { onFinished() }
                         .accessibilityIdentifier("work.finding.close")
                 }
@@ -46,8 +46,9 @@ struct LAAFindingDetailView: View {
         .onChange(of: board.items) { _, items in
             if let record = items.first(where: { $0.id == item.id }), record != item { item = record }
         }
-        .fullScreenCover(item: $viewer) { request in
+        .sheet(item: $viewer) { request in
             LAADecisionImageViewer(request: request).environmentObject(bridge)
+                .presentationDetents([.large]).presentationDragIndicator(.visible)
         }
         .laaDecisionLinks($browser)
         .onChange(of: viewer != nil) { _, open in viewerOpen?.wrappedValue = open }

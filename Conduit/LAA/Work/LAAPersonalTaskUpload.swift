@@ -50,7 +50,7 @@ struct LAAPersonalTaskUpload: View {
             }
             .disabled(busy)
             .navigationTitle(Text(verbatim: "Add File"))
-            .toolbar { ToolbarItem(placement: .topBarTrailing) { LAACloseButton { dismiss() }.accessibilityIdentifier("work.task.upload.close") } }
+            .toolbar { LAAChromeToolbarItem { LAACloseButton { dismiss() }.accessibilityIdentifier("work.task.upload.close") } }
             .fileImporter(isPresented: $selecting, allowedContentTypes: [.item]) { result in
                 switch result {
                 case .success(let url): stage(url)

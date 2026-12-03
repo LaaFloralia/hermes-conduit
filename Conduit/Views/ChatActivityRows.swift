@@ -1022,10 +1022,10 @@ struct ChatThinkingReveal {
 
     var title: String {
 #if LAA_BUILD
-        shown ? AppLocalization.string("Hide thinking", language: .source)
-            : AppLocalization.string("Show thinking", language: .source)
+        shown ? AppLocalization.string("Hide Thinking", language: .source)
+            : AppLocalization.string("Show Thinking", language: .source)
 #else
-        shown ? AppLocalization.string("Hide thinking") : AppLocalization.string("Show thinking")
+        shown ? AppLocalization.string("Hide Thinking") : AppLocalization.string("Show Thinking")
 #endif
     }
 }

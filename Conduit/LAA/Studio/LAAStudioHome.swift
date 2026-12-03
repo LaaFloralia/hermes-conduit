@@ -13,7 +13,7 @@ struct LAAStudioPollKey: Equatable {
 }
 
 struct LAAStudioHomeView: View {
-    enum Section: String, CaseIterable { case atelier = "Atelier", works = "Works", library = "Library" }
+    enum Section: String, CaseIterable { case atelier = "Atelier", works = "Works", drive = "Drive", library = "Library" }
     private enum Library: String, CaseIterable, Identifiable {
         case principles = "Principles", references = "References", catalog = "Catalog", review = "Review"
         var id: String { rawValue }
@@ -42,9 +42,9 @@ struct LAAStudioHomeView: View {
     @EnvironmentObject private var bridge: LAABridgeSession
     @Environment(\.laaDesktop) private var desktop
     @Environment(\.scenePhase) private var scenePhase
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    var isActive: Bool
-    var openDrive: (() -> Void)?
+    @Environment(\.laaTabBarVisible) private var tabBarVisible
+    let isActive: Bool
+    let atelier: LAAAtelierSession
     @State private var snapshot: LAAStudioSnapshot?
     @State private var loading = false
     @State private var reloadAfterCompletion = false
@@ -54,24 +54,24 @@ struct LAAStudioHomeView: View {
     @State private var presentation: PresentationKey?
     @State private var snapshotRevision = 0
     @State private var cachedPieces: [LAAAtelierWorkItem] = []
+    @State private var sourceWorks: [LAAAtelierWorkItem] = []
     @State private var piecesByID: [String: LAAAtelierWorkItem] = [:]
     @State private var phoneDetail: Detail?
     @State private var retryJob: LAAStudioRecord?
     @State private var confirmDiscardReceipt = false
     @State private var reviewed: [String: Int] = [:]
     @State private var reviewChecks: [String: Date] = [:]
-    @State private var section: Section
+    @Binding var section: Section
     @State private var detail: Detail?
     @State private var libraryPage: Library?
     @State private var preview: LAAAtelierWorkItem?
-    @State private var atelier = LAAAtelierSession()
     @FocusState private var promptFocused: Bool
     @FocusState private var recentFocused: Bool
 
-    init(initialSection: Section = .atelier, isActive: Bool = true, openDrive: (() -> Void)? = nil) {
-        _section = State(initialValue: initialSection)
+    @MainActor init(section: Binding<Section>, isActive: Bool = true, atelier: LAAAtelierSession? = nil) {
+        _section = section
         self.isActive = isActive
-        self.openDrive = openDrive
+        self.atelier = atelier ?? .init()
     }
 
     nonisolated static func macCommands(available: Bool, loading: Bool, supportsAtelier: Bool = false,
@@ -110,7 +110,7 @@ struct LAAStudioHomeView: View {
                     NavigationStack { desktopDetail }
                         .id(detail)
                 }
-            } else { column }
+            } else { column.laaTabBarClearance(tabBarVisible) }
         }
         .background(LAAColor.background.ignoresSafeArea())
         .tint(LAAColor.link)
@@ -131,11 +131,20 @@ struct LAAStudioHomeView: View {
                 .laaSheetSize(.page)
             }
         }
-        .navigationDestination(item: $libraryPage) { item in libraryDetail(item) }
-        .navigationDestination(item: $phoneDetail) { item in renderDetail(item) }
+        .navigationDestination(item: $libraryPage) { item in libraryDetail(item).laaTabBarClearance(tabBarVisible) }
+        .navigationDestination(item: $phoneDetail) { item in
+            if case .rules = item { renderDetail(item) }
+            else { renderDetail(item).laaTabBarClearance(tabBarVisible) }
+        }
+        .onChange(of: section) { _, item in
+            promptFocused = false
+            if case .library = detail, item == .library { return }
+            detail = item == .atelier ? latest.map { .piece($0.id) } : nil
+            if desktop && item == .atelier { recentFocused = true }
+        }
         .onReceive(NotificationCenter.default.publisher(for: .laaStudioChanged)) { notice in
             guard canDisplay else { return }
-            if let record = notice.object as? LAAStudioRecord, record.request.generate == nil { submitted = record }
+            if let record = notice.object as? LAAStudioRecord, !record.request.fromAtelier { submitted = record }
             Task { await load(refreshReviews: true) }
         }
         .refreshable { await load(refreshReviews: true) }
@@ -171,7 +180,7 @@ struct LAAStudioHomeView: View {
     private var activeJob: LAAStudioRecord? {
         guard canDisplay, let snapshot else { return nil }
         let active = atelier.records(in: snapshot).filter(\.active)
-        return active.first { ["running", "accepted"].contains($0.status) } ?? active.max { $0.updatedAt < $1.updatedAt }
+        return active.first { ["running", "accepted", "importing"].contains($0.status) } ?? active.max { $0.updatedAt < $1.updatedAt }
     }
 
     private var displayedJob: LAAStudioRecord? {
@@ -193,20 +202,23 @@ struct LAAStudioHomeView: View {
         let records = atelier.records(in: snapshot)
         let result = await Task.detached(priority: .userInitiated) {
             let pieces = LAAAtelierWorkItem.collect(snapshot, records: records)
-            return (pieces, Dictionary(pieces.map { ($0.id, $0) }, uniquingKeysWith: { left, _ in left }))
+            let project = snapshot.projects.first { $0.id == snapshot.atelier?.projectId }
+            let byAsset = Dictionary(pieces.filter { $0.projectID == project?.id }.map { ($0.asset.id, $0) }, uniquingKeysWith: { left, _ in left })
+            let sources = (project?.assets ?? []).filter { ["image", "video"].contains($0.kind) }
+                .sorted { ($1.createdAt ?? "", $1.id) < ($0.createdAt ?? "", $0.id) }.prefix(20).map { asset in
+                    byAsset[asset.id] ?? .init(projectID: project?.id ?? "", asset: asset, record: nil, stamp: asset.createdAt)
+                }
+            return (pieces, Dictionary(pieces.map { ($0.id, $0) }, uniquingKeysWith: { left, _ in left }), sources)
         }.value
         guard !Task.isCancelled, canDisplay, key == galleryKey else { return }
-        (cachedPieces, piecesByID) = result
+        (cachedPieces, piecesByID, sourceWorks) = result
     }
 
     private var column: some View {
-        let showIris = canDisplay && section == .atelier && snapshot?.supportsAtelier == true
-        let empty = showIris && latest == nil
-        return VStack(alignment: .leading, spacing: 0) {
-            header(showIris: showIris && (!empty || desktop), empty: empty)
-                .padding(.horizontal, LAASpacing.horizontal)
-                .padding(.top, LAASpacing.x3)
-            switcher.padding(.horizontal, LAASpacing.horizontal)
+        VStack(alignment: .leading, spacing: 0) {
+            LAAStudioTabChrome(section: $section, canReload: LAAStudioData.available(bridge) && !loading) {
+                Task { await load(refreshReviews: true) }
+            }
             if canDisplay, let error {
                 VStack(alignment: .leading, spacing: LAASpacing.x1) {
                     if snapshot != nil { LAAReconnectNotice(active: loading) }
@@ -232,57 +244,17 @@ struct LAAStudioHomeView: View {
                     } else { LAAStudioCreateView(snapshot: snapshot, embedded: true) }
                 case .works:
                     works(snapshot)
-                case .library:
-                    library
+                case .library: library
+                case .drive: EmptyView()
                 }
             } else {
-                if loading { LAALoadingDots().padding(LAASpacing.horizontal) }
+                if loading && section == .atelier {
+                    LAAAtelierIrisCraftView(size: LAASpace.s48, status: "Connecting", phase: nil).padding(LAASpacing.horizontal)
+                } else if loading { LAALoadingDots().padding(LAASpacing.horizontal) }
                 Spacer(minLength: 0)
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-    }
-
-    private func header(showIris: Bool, empty: Bool) -> some View {
-        HStack(alignment: .center, spacing: LAASpacing.x2) {
-            if showIris { iris(size: empty ? 104 : 48) }
-            VStack(alignment: .leading, spacing: LAASpacing.x1) {
-                Text(verbatim: LAACopy.tabTitle(.studio)).laaTextStyle(empty && !desktop ? .heading : .title)
-                    .foregroundStyle(LAAColor.text).accessibilityAddTraits(.isHeader)
-                if empty && showIris { welcome }
-                else if showIris {
-                    Text(verbatim: "\(LAAStaff.design.name) · Atelier").laaTextStyle(.secondary).foregroundStyle(LAAColor.secondaryText)
-                }
-            }
-            .accessibilityIdentifier("laa.assets.title")
-            Spacer(minLength: 0)
-            if let openDrive {
-                Button(action: openDrive) {
-                    Image(systemName: "folder").foregroundStyle(LAAColor.link).laaControlHitTarget()
-                }
-                .buttonStyle(.plain)
-                .accessibilityLabel(Text(verbatim: "Drive"))
-                .accessibilityIdentifier("studio.drive")
-            }
-            if LAAStudioData.available(bridge) {
-                Button { Task { await load(refreshReviews: true) } } label: {
-                    Image(systemName: "arrow.clockwise").foregroundStyle(LAAColor.link).laaControlHitTarget()
-                }
-                .buttonStyle(.plain)
-                .disabled(loading)
-                .accessibilityLabel(Text(verbatim: LAACopy.Studio.refresh))
-                .accessibilityIdentifier("laa.studio.refresh")
-            }
-        }
-    }
-
-    private func iris(size: CGFloat) -> some View {
-        let iris = LAAStaff.design
-        let animate = isActive && libraryPage == nil && preview == nil && !reduceMotion
-            && !ProcessInfo.processInfo.isLowPowerModeEnabled
-        return StaffAvatarView(profile: "laa-\(iris.rawValue)", name: iris.name, size: size,
-                               motionState: activeJob == nil ? .idle : .thinking, surface: animate ? .work : .compact,
-                               allowsSilentAtelierClips: true)
     }
 
     private var welcome: some View {
@@ -291,61 +263,43 @@ struct LAAStudioHomeView: View {
             .laaTextStyle(.secondary).foregroundStyle(LAAColor.secondaryText)
     }
 
-    private var switcher: some View {
-        LAAMacFlowLayout(spacing: LAASpacing.x3) {
-            ForEach(Section.allCases, id: \.self) { item in
-                let selected = section == item
-                Button { switchTo(item) } label: {
-                    Text(verbatim: item.rawValue).laaTextStyle(.body)
-                        .foregroundStyle(selected ? LAAColor.link : LAAColor.secondaryText)
-                        .laaControlHitTarget()
-                        .overlay(alignment: .bottom) {
-                            if selected { Rectangle().fill(LAAColor.link).frame(height: LAAStroke.ruleStrong) }
-                        }
-                }
-                .buttonStyle(.plain)
-                .accessibilityAddTraits(selected ? .isSelected : [])
-                .accessibilityIdentifier("laa.atelier.section.\(item.rawValue.lowercased())")
-            }
-        }
-        .overlay(alignment: .bottom) { Rectangle().fill(LAAColor.separator).frame(height: LAAStroke.rule).allowsHitTesting(false) }
-    }
-
     private func atelierContent(_ snapshot: LAAStudioSnapshot, capability: LAAAtelierCapability) -> some View {
         ScrollView {
             VStack(alignment: .leading, spacing: LAASpacing.x3) {
-                if desktop { composer(snapshot, capability: capability) }
+                if activeJob == nil {
+                    HStack(spacing: LAASpacing.x2) {
+                        StaffAvatarView(profile: "laa-design", name: LAAStaff.design.name, size: LAASpace.s48,
+                                        motionState: .idle, surface: .compact, allowsSilentAtelierClips: false)
+                        welcome
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .accessibilityIdentifier("laa.atelier.empty")
+                }
+                if desktop { composer(snapshot, capability: capability).padding(.bottom, LAASpacing.x2) }
                 else if let latest {
                     Button { preview = latest } label: { LAAAtelierCover(item: latest) }
                         .buttonStyle(.plain)
                         .accessibilityLabel(Text(verbatim: latest.firstLine))
                         .accessibilityIdentifier("laa.atelier.hero")
-                } else {
-                    HStack(spacing: LAASpacing.x2) {
-                        iris(size: 104)
-                        VStack(alignment: .leading, spacing: LAASpacing.x1) {
-                            Text(verbatim: "Iris · Atelier").laaTextStyle(.title).foregroundStyle(LAAColor.text)
-                                .accessibilityAddTraits(.isHeader)
-                            welcome
-                        }
-                    }
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .accessibilityIdentifier("laa.atelier.empty")
                 }
                 jobStatus(snapshot)
                 recentList
             }
             .padding(LAASpacing.horizontal)
         }
+        .scrollDismissesKeyboard(.interactively)
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("laa.atelier.screen.atelier")
         .safeAreaInset(edge: .bottom, spacing: 0) {
-            if !desktop { composer(snapshot, capability: capability).padding(.horizontal, LAASpacing.horizontal) }
+            if !desktop {
+                composer(snapshot, capability: capability)
+                    .padding(.horizontal, LAASpacing.horizontal).padding(.bottom, LAASpacing.x2)
+            }
         }
     }
 
     private func composer(_ snapshot: LAAStudioSnapshot, capability: LAAAtelierCapability) -> some View {
-        LAAAtelierComposer(session: atelier, snapshot: snapshot, capability: capability, focused: $promptFocused) {
+        LAAAtelierComposer(session: atelier, snapshot: snapshot, capability: capability, sourceWorks: sourceWorks, focused: $promptFocused) {
             promptFocused = false
             if desktop { recentFocused = true }
             Task { await atelier.submit(snapshot, bridge: bridge) }
@@ -355,15 +309,13 @@ struct LAAStudioHomeView: View {
     @ViewBuilder private func jobStatus(_ snapshot: LAAStudioSnapshot) -> some View {
         if let job = displayedJob, atelier.pendingID == nil {
             HStack(spacing: LAASpacing.x2) {
-                Text(verbatim: LAAStudioPresentation.status(job.status))
-                    .laaTextStyle(.secondary).foregroundStyle(LAAColor.secondaryText)
-                if job.active, let start = atelier.firstSeen[job.id] ?? MessageTimestampFormatter.date(from: job.updatedAt) {
-                    TimelineView(.periodic(from: .now, by: 1)) { context in
-                        let elapsed = max(0, Int(context.date.timeIntervalSince(start)))
-                        Text(verbatim: String(format: "%d:%02d", elapsed / 60, elapsed % 60))
-                            .laaTextStyle(.secondary).monospacedDigit().foregroundStyle(LAAColor.secondaryText)
-                    }
-                    .accessibilityIdentifier("laa.atelier.elapsed")
+                if job.active, job.request.generate != nil {
+                    let phase = LAAAtelierCraftPhase(status: job.status, phase: job.report?.phase)
+                    LAAAtelierIrisCraftView(size: LAASpace.s48, status: LAAStudioPresentation.status(job.status), phase: phase,
+                                             start: atelier.firstSeen[job.id] ?? MessageTimestampFormatter.date(from: job.updatedAt),
+                                             isActive: isActive && phase != nil && phoneDetail == nil && libraryPage == nil && preview == nil)
+                } else {
+                    Text(verbatim: LAAStudioPresentation.status(job.status)).laaTextStyle(.secondary).foregroundStyle(LAAColor.secondaryText)
                 }
                 Spacer(minLength: 0)
                 if job.canStop {
@@ -399,8 +351,8 @@ struct LAAStudioHomeView: View {
             HStack {
                 Button { Task { _ = await checkJob(id) } } label: { Text(verbatim: LAACopy.Studio.check) }
                     .laaButton(.text).accessibilityIdentifier("laa.atelier.check")
-                if atelier.knownMissing, let capability = snapshot.atelier {
-                    Button { Task { await atelier.resend(capability, bridge: bridge) } } label: { Text(verbatim: "Resend") }
+                if atelier.knownMissing, snapshot.atelier != nil {
+                    Button { Task { await atelier.resend(snapshot, bridge: bridge) } } label: { Text(verbatim: "Resend") }
                         .laaButton(.secondary).accessibilityIdentifier("laa.atelier.resend")
                 }
             }
@@ -428,7 +380,7 @@ struct LAAStudioHomeView: View {
               !job.awaitingAtelierRecovery || checked.awaitingAtelierRecovery else { return }
         do {
             let fresh = try await LAAStudioData.snapshot(bridge)
-            guard authorization == currentPresentation, fresh.online else { return }
+            guard authorization == currentPresentation, !fresh.atelierChecksAreCached else { return }
             let pieces = await Task.detached(priority: .userInitiated) {
                 LAAAtelierWorkItem.collect(fresh, records: fresh.requests + [checked])
             }.value
@@ -566,7 +518,7 @@ struct LAAStudioHomeView: View {
                                          snapshot: snapshot, atelierBlocked: atelier.blocksStart, onAtelierRevision: { retryJob = $0 })
                 }
             case .create: LAAStudioCreateView(snapshot: snapshot, embedded: desktop)
-            case .rules: LAADriveOperatingRulesView(surface: .studio)
+            case .rules: LAADriveOperatingRulesView(surface: .studio, onBack: desktop ? { self.detail = nil } : nil)
             case .library(let item): libraryDetail(item)
             }
         }
@@ -574,7 +526,8 @@ struct LAAStudioHomeView: View {
 
     private func providerLabel(_ item: LAAAtelierWorkItem) -> String? {
         guard let id = item.record?.request.generate?.provider else { return nil }
-        return snapshot?.atelier?.providers.first { $0.id == id }?.label ?? id
+        return snapshot?.atelier?.mediaOptions.first { $0.kind == item.record?.request.generate?.kind }?
+            .engines.first { $0.id == id }?.label ?? id
     }
 
     private func switchTo(_ item: Section) {
@@ -595,19 +548,21 @@ struct LAAStudioHomeView: View {
 
     private func clearDisplay() {
         snapshot = nil; submitted = nil; snapshotRevision += 1
-        cachedPieces = []; piecesByID = [:]; reviewed = [:]; reviewChecks = [:]
+        cachedPieces = []; sourceWorks = []; piecesByID = [:]; reviewed = [:]; reviewChecks = [:]
         detail = nil; phoneDetail = nil; libraryPage = nil; preview = nil; retryJob = nil
         confirmDiscardReceipt = false; promptFocused = false; recentFocused = false
     }
 
     private func updatePresentation(_ key: PresentationKey) {
         guard key != presentation else { return }
-        if let old = presentation { LAAStudioCache.invalidateDisplay(scope: old.scope) }
+        if let old = presentation {
+            LAAStudioCache.invalidateDisplay(scope: old.scope)
+            atelier.connect(nil)
+        }
         clearDisplay()
         error = nil; loading = false; reloadAfterCompletion = false
-        atelier.connect(nil)
         presentation = key
-        if key.authorized { atelier.connect(key.scope) }
+        atelier.connect(key.authorized ? key.scope : nil)
     }
 
     private func poll(_ pollKey: LAAStudioPollKey, authorization: PresentationKey) async {
@@ -686,6 +641,8 @@ struct LAAStudioHomeView: View {
             if !LAAStudioData.isTransportInterruption(error) {
                 LAAStudioCache.invalidateDisplay(scope: authorization.scope)
                 clearDisplay()
+            } else {
+                snapshot?.stale = true
             }
             self.error = LAAStudioData.message(error)
         }
@@ -705,6 +662,43 @@ struct LAAStudioHomeView: View {
             }
         }
         if authorization == currentPresentation { LAAStudioCache.save(reviewed, scope: authorization.scope, item: "reviewed") }
+    }
+}
+
+struct LAAStudioTabChrome: View {
+    @Binding var section: LAAStudioHomeView.Section
+    let canReload: Bool
+    let reload: () -> Void
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            HStack(spacing: LAASpacing.x2) {
+                LAATabHeading(title: LAACopy.tabTitle(.studio), identifier: "laa.assets.title")
+                Spacer(minLength: 0)
+                LAAChromeIconButton(systemName: "arrow.clockwise", label: LAACopy.Studio.refresh,
+                                    identifier: "laa.studio.refresh", action: reload)
+                    .disabled(!canReload)
+            }
+            LAAMacFlowLayout(spacing: LAASpacing.x3) {
+                ForEach(LAAStudioHomeView.Section.allCases, id: \.self) { item in
+                    let selected = section == item
+                    Button { section = item } label: {
+                        Text(verbatim: item.rawValue).laaTextStyle(.body)
+                            .foregroundStyle(selected ? LAAColor.link : LAAColor.secondaryText)
+                            .laaControlHitTarget()
+                            .overlay(alignment: .bottom) {
+                                if selected { Rectangle().fill(LAAColor.link).frame(height: LAAStroke.ruleStrong) }
+                            }
+                    }
+                    .buttonStyle(LAATactileButtonStyle())
+                    .accessibilityAddTraits(selected ? .isSelected : [])
+                    .accessibilityIdentifier(item == .drive ? "studio.drive" : "laa.atelier.section.\(item.rawValue.lowercased())")
+                }
+            }
+            .overlay(alignment: .bottom) { LAAListDivider().allowsHitTesting(false) }
+        }
+        .padding(.horizontal, LAASpacing.horizontal)
+        .padding(.top, LAASpacing.x3)
     }
 }
 #endif

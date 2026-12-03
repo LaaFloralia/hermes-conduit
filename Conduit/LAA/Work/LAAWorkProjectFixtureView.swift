@@ -75,8 +75,8 @@ struct LAAWorkProjectFixtureView: View {
         .background(LAAColor.background.ignoresSafeArea())
         .navigationTitle(Text(verbatim: "プロジェクト"))
         .toolbar {
-            ToolbarItem(placement: .topBarTrailing) {
-                Button {} label: { Image(systemName: "plus") }.accessibilityLabel(Text(verbatim: "New Project"))
+            LAAChromeToolbarItem {
+                LAAChromeIconButton(systemName: "plus", label: "New Project") {}
             }
         }
         .accessibilityIdentifier("laa.work.project.fixture.list")

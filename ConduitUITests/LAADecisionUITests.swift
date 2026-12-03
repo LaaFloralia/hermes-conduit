@@ -423,9 +423,16 @@ final class LAADecisionUITests: XCTestCase {
         screenshot("decision-media-viewer-zoomed", app)
         page.doubleTap()
         XCTAssertTrue(waitFor(page, "value == '100%'"), "double-tap again fits")
+        #if targetEnvironment(macCatalyst)
+        // XCTest's multipoint pinch is iPhone-only. Re-enter zoom before
+        // checking that a drag still pans instead of changing pages on Mac.
+        page.doubleTap()
+        XCTAssertTrue(waitFor(page, "value == '250%'"))
+        #else
         page.pinch(withScale: 3, velocity: 4)
         let pinched = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in self.zoom(page) > 150 }, object: nil)
         XCTAssertEqual(XCTWaiter.wait(for: [pinched], timeout: 5), .completed, "pinch zooms: \(page.value ?? "nil")")
+        #endif
         // Drag while zoomed pans the picture, it does not page.
         page.swipeLeft()
         XCTAssertTrue(page.exists)

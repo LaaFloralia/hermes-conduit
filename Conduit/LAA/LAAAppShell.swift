@@ -73,6 +73,7 @@ struct LAAAppShell: View {
             .tint(LAAColor.link)
             .background(LAAColor.background.ignoresSafeArea())
             .laaSettingsAction(onRequestSettings)
+            .laaChromeMeasureReadout()
             .laaOwnerAvatarSync(bridge, active: scenePhase == .active)
             .laaStaffThinkingSync(bridge, active: scenePhase == .active)
             .task(id: "\(bridge.revision)|\(scenePhase == .active)") {
@@ -111,7 +112,7 @@ struct LAAAppShell: View {
                     case "work": selectedTab = .work
                     case "today": selectedTab = .today
                     case "brain": selectedTab = .brain
-                    case "assets": selectedTab = .studio
+                    case "assets", "drive": selectedTab = .studio
                     case "chat":
                         selectedTab = .chats
                         if let group = workLinkRequest.chatGroupTarget, workLinkRequest.claim("app.shell.chat") != nil {
@@ -139,6 +140,7 @@ struct LAAAppShell: View {
             .onChange(of: searchRouter.pendingTab, initial: true) { _, tab in
                 guard let tab else { return }
                 searchRouter.pendingTab = nil
+                if tab == .source, let url = URL(string: "laa://assets") { workLinkRequest.open(url) }
                 selectedTab = (tab == .source ? .studio : tab)
                 appState.requestSettingsDismissal()
             }
@@ -160,6 +162,7 @@ struct LAAAppShell: View {
             .sheet(isPresented: $searchRouter.isPresented) {
                 NavigationStack {
                     LAAUnifiedSearchView(onSelectTab: { tab in
+                        if tab == .source, let url = URL(string: "laa://assets") { workLinkRequest.open(url) }
                         selectedTab = (tab == .source ? .studio : tab)
                     })
                 }
@@ -280,12 +283,11 @@ struct LAAAppShell: View {
                               generation: workLinkRequest.generation,
                               eventID: workLinkRequest.calendarEvent?.id,
                               calendarID: workLinkRequest.calendarEvent?.calendarID,
-                              initialStudioSelected: !(workLinkRequest.driveLink != nil || workLinkRequest.url?.host == "assets"),
                               usageState: usageState, selectedTab: $selectedTab,
                               onRequestSettings: onRequestSettings)
                     .equatable()
                     .environment(\.laaTabBarScope, tab)
-                .modifier(LAATabRoot(barVisible: !barHidden))
+                    .modifier(LAATabRoot(barVisible: !barHidden && tab != .studio))
                 .tag(tab)
             }
         }
@@ -293,6 +295,7 @@ struct LAAAppShell: View {
         // live outside the card's modal scope in UIKit) leaves the accessibility tree; the card and Close stay.
         .accessibilityHidden(settingsCardOpen)
         .environment(\.laaBehindSettingsCard, settingsCardOpen)
+        .environment(\.laaTabBarVisible, !barHidden)
         // Screen-edge swipes are scoped to within-tab sub-tabs and NavigationStack
         // back navigation; they never switch the bottom tab bar (owner, 2026-12-02).
         // Kit 0.5.0's bar draws the owner's picture in the right capsule and the card's header
@@ -337,15 +340,10 @@ struct LAAAppShell: View {
                     .laaInteractivePopEnabled()
                     .toolbar {
                         if !settingsCardOpen {
-                            ToolbarItem(placement: .topBarLeading) {
-                                Button { searchRouter.present() } label: {
-                                    LAAIconImage(.search, size: LAAType.iconButton.icon * LAAType.platformScale)
-                                        .frame(width: LAASpacing.minimumTouchTarget, height: LAASpacing.minimumTouchTarget)
-                                        .contentShape(Rectangle())
+                            LAAChromeToolbarItem(placement: .topBarLeading) {
+                                LAAChromeIconButton(icon: .search, label: LAASearchCopy.title, identifier: "laa.chats.unifiedSearch") {
+                                    searchRouter.present()
                                 }
-                                .accessibilityLabel(Text(verbatim: LAASearchCopy.title))
-                                .accessibilityIdentifier("laa.chats.unifiedSearch")
-                                .laaHiddenBehindSettingsCard()
                             }
                         }
                     }
@@ -384,7 +382,6 @@ private struct LAANonChatTab: View, Equatable {
     let generation: UInt64
     let eventID: String?
     let calendarID: String?
-    let initialStudioSelected: Bool
     let usageState: LAAUsageState
     @Binding var selectedTab: LAATab
     let onRequestSettings: () -> Void
@@ -392,7 +389,7 @@ private struct LAANonChatTab: View, Equatable {
     static func == (lhs: Self, rhs: Self) -> Bool {
         lhs.tab == rhs.tab && lhs.isActive == rhs.isActive && lhs.generation == rhs.generation
             && lhs.eventID == rhs.eventID && lhs.calendarID == rhs.calendarID
-            && lhs.initialStudioSelected == rhs.initialStudioSelected && lhs.usageState === rhs.usageState
+            && lhs.usageState === rhs.usageState
         // The Binding location and settings action belong to the shell's
         // lifetime, so they do not change when AppState publishes.
     }
@@ -408,13 +405,13 @@ private struct LAANonChatTab: View, Equatable {
                                      initialEventID: eventID, initialCalendarID: calendarID)
                             .id(generation)
                     } else if tab == .studio {
-                        LAAAssetsView(onRequestSettings: onRequestSettings, initialStudioSelected: initialStudioSelected, isActive: isActive)
+                        LAAAssetsView(onRequestSettings: onRequestSettings, isActive: isActive)
                     } else if tab == .usage {
                         LAAUsageView(state: usageState)
                     } else if tab == .work {
                         LAAWorkHub(onRequestSettings: onRequestSettings)
                     } else {
-                        LAAAssetsView(onRequestSettings: onRequestSettings)
+                        LAAAssetsView(onRequestSettings: onRequestSettings, initialSection: .drive)
                     }
                 }
                 .laaInteractivePopEnabled()

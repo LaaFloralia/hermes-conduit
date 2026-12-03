@@ -525,13 +525,13 @@ final class LAAGroupSpeakerHeaderTests: XCTestCase {
         let allStaff = makeGroup()
 
         // @mention after Japanese punctuation and with trailing parenthetical role
-        let linked = LAAGroupChatMentions.linkingMarkdown("承知しました、@Argus（トレードデスク）と「@Iris」に共有します。")
+        let linked = LAAGroupChatMentions.linkingMarkdown("承知しました、@Argus（トレードデスク）と「@Iris」に共有します。", group: allStaff)
         XCTAssertTrue(linked.contains("[@Argus](conduit-mention://agent?"), linked)
         XCTAssertTrue(linked.contains("[@Iris](conduit-mention://agent?"), linked)
         XCTAssertFalse(linked.contains("（トレードデスク）"), "Role prose should be replaced by 3D icon badge")
 
         // Bare staff name + parenthetical role prose becomes inline 3D mascot link
-        let bareLinked = LAAGroupChatMentions.linkingMarkdown("Argus（トレードデスク）です。Iris（デザイン）にも確認します。Argus（2点）は別途。")
+        let bareLinked = LAAGroupChatMentions.linkingMarkdown("Argus（トレードデスク）です。Iris（デザイン）にも確認します。Argus（2点）は別途。", group: allStaff)
         XCTAssertTrue(bareLinked.contains("[Argus](conduit-mention://staff?p=laa-argus)です。"), bareLinked)
         XCTAssertTrue(bareLinked.contains("[Iris](conduit-mention://staff?p=laa-design)にも確認します。"), bareLinked)
         XCTAssertFalse(bareLinked.contains("（トレードデスク）"), bareLinked)
@@ -551,13 +551,13 @@ final class LAAGroupSpeakerHeaderTests: XCTestCase {
         // Owner message in All Staff gets leading @mention + 3D icon without duplicating existing @mention
         var ownerToArgus = ChatMessage(id: "own-1", role: .user, content: "相場確認して", timestamp: "1")
         ownerToArgus.laaAddressee = "laa-argus"
-        let presented = LAAGroupChatMentions.presenting(ownerToArgus, group: allStaff)
+        let presented = LAAGroupChatMentions.presenting(ownerToArgus, group: allStaff).content
         XCTAssertTrue(presented.hasPrefix("[@Argus](conduit-mention://agent?"), presented)
         XCTAssertTrue(presented.contains("相場確認して"), presented)
 
         var ownerAlreadyMentioned = ChatMessage(id: "own-2", role: .user, content: "@Argus 相場確認して", timestamp: "2")
         ownerAlreadyMentioned.laaAddressee = "laa-argus"
-        let presentedNoDup = LAAGroupChatMentions.presenting(ownerAlreadyMentioned, group: allStaff)
+        let presentedNoDup = LAAGroupChatMentions.presenting(ownerAlreadyMentioned, group: allStaff).content
         XCTAssertEqual(presentedNoDup.components(separatedBy: "@Argus").count - 1, 1, presentedNoDup)
     }
 

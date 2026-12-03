@@ -34,8 +34,18 @@ struct LAAEmployeeChatToolbar: ToolbarContent {
     // Keep the call action in the native trailing slot beside Back.
     // A group's call button picks whom to call (LAAGroupCallMenu); it is
     // always there, dimmed with the reason when no call can start.
+    private var toolbarGroup: LAAGroup? {
+        #if DEBUG
+        if ProcessInfo.processInfo.arguments.contains("-LAA_FIXTURE_ALL_STAFF_CHROME") {
+            return .init(id: LAAGroup.allStaffID, kind: .allStaff, name: "All Staff", members: LAAGroup.eligible.map(LAAGroup.profile),
+                         main: LAAGroup.monet, context: "", sessionID: "fixture-chat")
+        }
+        #endif
+        return appState.laaActiveGroup
+    }
+
     @ToolbarContentBuilder var body: some ToolbarContent {
-        if let group = appState.laaActiveGroup {
+        if let group = toolbarGroup {
             if group.isAllStaff {
                 if #available(iOS 26.0, *) {
                     ToolbarItem(placement: .topBarTrailing) { LAAAllStaffFollowupButton() }
@@ -527,14 +537,9 @@ struct LAAEmployeeCallButton: View {
     var hint: String? = nil
     let action: () -> Void
     var body: some View {
-        Button(action: action) {
-            LAACompactGlassIcon(icon: .call)
-        }
-        .buttonStyle(.plain)
-        .disabled(reason != nil)
-        .accessibilityLabel(Text(verbatim: "Call"))
-        .accessibilityHint(reason ?? hint ?? "この会話の社員と通話します")
-        .accessibilityIdentifier("laa.employee.call")
+        LAAChromeIconButton(icon: .call, label: "Call", identifier: "laa.employee.call", action: action)
+            .disabled(reason != nil)
+            .accessibilityHint(Text(verbatim: reason ?? hint ?? "この会話の社員と通話します"))
     }
 }
 #endif

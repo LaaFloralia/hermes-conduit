@@ -309,12 +309,10 @@ struct LAAReconnectNotice: View {
 /// Keep the sheet's toolbar placement and use the kit's platform hit area.
 struct LAACloseButton: View {
     var label = "Close"
-    var glass = false
     let action: () -> Void
 
     var body: some View {
-        LAAIconButton(.close, label: label, glass: glass, action: action)
-            .macTooltip(label)
+        LAAChromeIconButton(icon: .close, label: label, tint: LAAColor.text, action: action)
     }
 }
 
@@ -325,21 +323,7 @@ struct LAAToolbarIconButton: View {
     var tint = LAAColor.link
     let action: () -> Void
     var body: some View {
-        Button(action: action) {
-            LAACompactGlassIcon(icon: Self.phosphor(for: systemName), systemName: systemName, tint: tint)
-        }
-        .buttonStyle(.plain)
-        .accessibilityLabel(Text(verbatim: label)).accessibilityIdentifier(identifier).macTooltip(label)
-        .laaHiddenBehindSettingsCard()
-    }
-
-    private static func phosphor(for name: String) -> LAAIcon? {
-        switch name {
-        case "plus": .new
-        case "chevron.left": .back
-        case "gearshape": .settings
-        default: nil
-        }
+        LAAChromeIconButton(systemName: systemName, label: label, identifier: identifier, tint: tint, action: action)
     }
 }
 
@@ -347,20 +331,7 @@ struct LAACompactGlassIcon: View {
     let icon: LAAIcon?
     var systemName = ""
     var tint = LAAColor.link
-    private var visual: CGFloat { LAAType.iconButton.visual * LAAType.platformScale }
-    private var glyph: CGFloat { LAAType.iconButton.icon * LAAType.platformScale }
-
-    var body: some View {
-        Group {
-            if let icon { LAAIconImage(icon, size: glyph) }
-            else { Image(systemName: systemName).font(.system(size: glyph)) }
-        }
-        .foregroundStyle(tint)
-        .frame(width: visual, height: visual)
-        .laaGlass(in: Circle(), interactive: true)
-        .frame(minWidth: LAASpacing.minimumTouchTarget, minHeight: LAASpacing.minimumTouchTarget)
-        .contentShape(Rectangle())
-    }
+    var body: some View { LAAChromeIconSurface(icon: icon, systemName: systemName, tint: tint) }
 }
 
 /// Each control gets a separate ToolbarItem, including on Catalyst.
@@ -372,31 +343,42 @@ struct LAAScreenToolbar: ToolbarContent {
     let create: () -> Void
     let settings: () -> Void
     @ToolbarContentBuilder var body: some ToolbarContent {
+        createItem
+        if !desktop && LAASettingsEntry.showsToolbarGear { settingsItem }
+    }
+    @ToolbarContentBuilder private var createItem: some ToolbarContent {
         if #available(iOS 26.0, *) {
-            createItem.sharedBackgroundVisibility(.hidden)
-            if !desktop && LAASettingsEntry.showsToolbarGear { settingsItem.sharedBackgroundVisibility(.hidden) }
-        } else {
-            createItem
-            if !desktop && LAASettingsEntry.showsToolbarGear { settingsItem }
-        }
+            ToolbarItem(placement: .topBarTrailing) { createButton }.sharedBackgroundVisibility(.hidden)
+        } else { ToolbarItem(placement: .topBarTrailing) { createButton } }
     }
-    private var createItem: some ToolbarContent {
-        ToolbarItem(placement: .topBarTrailing) {
-            // Disabled, not removed: a "+" that vanished while the calendars
-            // loaded or failed made the header jump between states.
-            LAAToolbarIconButton(systemName: "plus", label: createLabel, identifier: createIdentifier, action: create)
-                .disabled(!canCreate)
-        }
+    @ToolbarContentBuilder private var settingsItem: some ToolbarContent {
+        if #available(iOS 26.0, *) {
+            ToolbarItem(placement: .topBarLeading) { settingsButton }.sharedBackgroundVisibility(.hidden)
+        } else { ToolbarItem(placement: .topBarLeading) { settingsButton } }
     }
-    private var settingsItem: some ToolbarContent {
-        ToolbarItem(placement: .topBarLeading) {
-            LAAToolbarIconButton(systemName: "gearshape", label: LAACopy.settings, identifier: "laa.settings.open", action: settings)
-        }
+    private var createButton: some View {
+        LAAToolbarIconButton(systemName: "plus", label: createLabel, identifier: createIdentifier, action: create)
+            .disabled(!canCreate)
+    }
+    private var settingsButton: some View {
+        LAAToolbarIconButton(systemName: "gearshape", label: LAACopy.settings, identifier: "laa.settings.open", action: settings)
     }
 
 }
 
 enum LAAButtonKind { case primary, secondary, text, destructive }
+struct LAATactileButtonStyle: ButtonStyle {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.isEnabled) private var enabled
+
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .scaleEffect(configuration.isPressed && !reduceMotion ? 0.98 : 1)
+            .opacity(enabled ? (configuration.isPressed ? 0.82 : 1) : 0.45)
+            .animation(reduceMotion ? nil : .easeOut(duration: 0.08), value: configuration.isPressed)
+    }
+}
+
 struct LAAActionButtonStyle: ButtonStyle {
     let kind: LAAButtonKind
     func makeBody(configuration: Configuration) -> some View {
@@ -408,6 +390,7 @@ private struct LAAActionButtonLabel<Label: View>: View {
     let isPressed: Bool
     let label: Label
     @Environment(\.isEnabled) private var enabled
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     private var size: LAAControlSize {
         switch (LAAPlatform.current, kind) {
@@ -451,9 +434,8 @@ private struct LAAActionButtonLabel<Label: View>: View {
             }
             .frame(minWidth: hit, minHeight: hit)
             .contentShape(Rectangle())
-            .opacity(enabled ? 1 : 0.45)
-            .animation(.spring(response: LAAMotionToken.snappy.response, dampingFraction: LAAMotionToken.snappy.damping),
-                       value: isPressed)
+            .opacity(enabled ? (isPressed && kind == .text ? 0.82 : 1) : 0.45)
+            .animation(reduceMotion ? nil : .easeOut(duration: 0.08), value: isPressed)
     }
 }
 
@@ -483,14 +465,18 @@ private extension LAAStatusTag {
 }
 
 struct LAAActivityDots: View {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.scenePhase) private var scenePhase
+
     var body: some View {
-        TimelineView(.periodic(from: .now, by: 0.24)) { context in
-            let step = Int(context.date.timeIntervalSinceReferenceDate / 0.24) % 3
-            HStack(spacing: 4) {
+        let still = reduceMotion || scenePhase != .active
+        TimelineView(.animation(minimumInterval: 1.0 / 15, paused: still)) { context in
+            let phase = context.date.timeIntervalSinceReferenceDate * 4
+            HStack(spacing: LAASpacing.x1) {
                 ForEach(0..<3) { index in
                     Circle().fill(LAAColor.link)
-                        .frame(width: 8, height: 8)
-                        .opacity([1.0, 0.60, 0.35][(index - step + 3) % 3])
+                        .frame(width: LAASpacing.x1, height: LAASpacing.x1)
+                        .opacity(still ? 0.7 : 0.70 + 0.27 * sin(phase - Double(index) * 1.1))
                 }
             }
         }.accessibilityHidden(true)
@@ -503,7 +489,7 @@ struct LAALoadingDots: View {
     var body: some View {
         Color.clear
             .frame(maxWidth: .infinity, minHeight: 88)
-            .overlay { if visible { LAAOrbView(state: .thinking, diameter: 26) } }
+            .overlay { if visible { LAAActivityDots() } }
             .accessibilityElement(children: .ignore)
             .accessibilityLabel(Text(verbatim: "Loading"))
             #if DEBUG

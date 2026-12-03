@@ -331,7 +331,7 @@ struct VoiceConversationSheet: View {
         case .idle: return AppLocalization.string("Ready to listen")
         case .listening: return AppLocalization.string("Listening")
         case .transcribing: return AppLocalization.string("Transcribing")
-        case .thinking: return AppLocalization.string("Hermes is thinking")
+        case .thinking: return AppLocalization.string("Thinking")
         case .speaking: return AppLocalization.string("Hermes is speaking")
         case .muted: return AppLocalization.string("Assistant audio muted")
         case .failed: return AppLocalization.string("Voice needs attention")

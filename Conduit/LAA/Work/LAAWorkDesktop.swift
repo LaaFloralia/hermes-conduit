@@ -219,18 +219,13 @@ struct LAAWorkDesktopSessionsView: View {
                         LAASearchField(placeholder: "Search", text: $search,
                                        identifier: "work.sessions.desktop.search", focus: $searchFocused)
                             .accessibilityIdentifier("work.sessions.search")
-                        Menu {
+                        LAAChromeIconMenu(icon: .more, label: "List View", identifier: "work.sessions.menu") {
                             Button { projectOrder = false } label: { Text(verbatim: "Recent First") }
                             Button { projectOrder = true } label: { Text(verbatim: "By Project") }
                             Button { showArchived.toggle() } label: {
                                 Text(verbatim: showArchived ? "Recent" : "Archived")
                             }
-                        } label: {
-                            LAAIconImage(.more, size: LAAType.iconButton.icon * LAAType.platformScale)
-                                .frame(width: LAASpacing.minimumTouchTarget, height: LAASpacing.minimumTouchTarget)
-                                .contentShape(Rectangle())
                         }
-                        .accessibilityLabel(String("List View")).accessibilityIdentifier("work.sessions.menu")
                     }
                     // Only running Sessions are 実行中; the rest wait (BUS-508).
                     if !showArchived && hasLoaded { LAAWorkSessionTallyLine(tally: LAAWorkSessionTally(sessions: sessions)) }
@@ -617,8 +612,7 @@ struct LAAWorkDesktopProjectsView: View {
                         .fixedSize()
                         .accessibilityIdentifier("work.projects.new")
                         Spacer(minLength: 0)
-                        LAAIconButton(.refresh, label: "Reload Project") { reloadID += 1 }
-                            .macTooltip("Reload (⌘R)")
+                        LAAChromeIconButton(icon: .refresh, label: "Reload Project", identifier: "work.projects.reload") { reloadID += 1 }
                     }
                     LAASearchField(placeholder: "Search", text: $search,
                                    identifier: "work.projects.desktop.search", focus: $searchFocused)

@@ -9,6 +9,9 @@
 //
 
 import AVFoundation
+#if LAA_BUILD
+import LAAKit
+#endif
 import PhotosUI
 import SwiftUI
 import UniformTypeIdentifiers
@@ -555,9 +558,6 @@ struct GroupRoomComposer: View {
             // A chat's +: 36 pt glass that answers a 44 pt touch.
             LAAGlassActionFace(systemImage: "plus", role: .neutral, enabled: canAttach && !isUploading)
                 .laaComposerPhotoInk()
-                // A menu's label takes touches only inside its frame.
-                .padding(ComposerBar.touchMargin)
-                .contentShape(Rectangle())
         #else
             Image(systemName: "plus")
                 .font(.system(size: 16, weight: .medium))
@@ -574,7 +574,7 @@ struct GroupRoomComposer: View {
         #endif
         .disabled(isUploading)
 #if LAA_BUILD
-        .padding(-ComposerBar.touchMargin)
+        .menuStyle(.button).menuIndicator(.hidden).buttonStyle(.plain).fixedSize()
 #else
         .conduitGlassControl(cornerRadius: controlSize / 2, tint: .conduitAccent.opacity(0.08))
 #endif
@@ -653,10 +653,11 @@ struct GroupRoomComposer: View {
             // A chat's Send (LAAGlassActionButton's face): one colour before
             // and after typing (owner, 2026-11-12); it is only disabled.
             if isUploading {
-                ProgressView()
-                    .controlSize(.small)
-                    .frame(width: size, height: size)
-                    .conduitGlassControl(cornerRadius: size / 2, interactive: false)
+                let metrics = LAAButtonMetrics.chromeIcon
+                ProgressView().controlSize(.small)
+                    .frame(width: metrics.visual, height: metrics.visual)
+                    .laaGlass(in: Circle(), interactive: false)
+                    .frame(width: metrics.hit, height: metrics.hit)
             } else {
                 LAAGlassActionFace(systemImage: "arrow.up", role: .send, enabled: canSend)
                     .laaComposerPhotoInk()
@@ -678,7 +679,7 @@ struct GroupRoomComposer: View {
 #endif
         }
 #if LAA_BUILD
-        .buttonStyle(.plain)
+        .buttonStyle(LAATactilePressButtonStyle())
 #endif
         .disabled(!canSend)
 #if !LAA_BUILD

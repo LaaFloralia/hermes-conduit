@@ -23,7 +23,7 @@ struct LAAHabitsView: View {
         .sheet(item: $editing) { LAAHabitEditor(habit: $0, model: model).environmentObject(bridge).laaSheetSize(.form) }
         .sheet(isPresented: $showHistory) {
             NavigationStack { ScrollView { LAAHabitsHistoryView(model: model).padding(LAASpacing.horizontal) }.navigationTitle(Text(verbatim: "履歴"))
-                .toolbar { ToolbarItem(placement: .confirmationAction) { LAACloseButton { showHistory = false }.accessibilityIdentifier("laa.habits.history.close") } } }.environmentObject(bridge).laaSheetSize(.page)
+                .toolbar { LAAChromeToolbarItem(placement: .confirmationAction) { LAACloseButton { showHistory = false }.accessibilityIdentifier("laa.habits.history.close") } } }.environmentObject(bridge).laaSheetSize(.page)
         }
         .task(id: model.selectedWeek) { if automaticallyRefresh { await model.refresh(bridge) } }
         .laaMacSectionCommands(LAAMacSectionCommands(newTitle: "Add Habit", newShortcut: "n", newModifiers: [.command, .shift], canCreate: bridge.status == .paired, create: { showCreate = true }, canReload: true, reload: { Task { await model.refresh(bridge); await model.loadHistory(bridge) } }))
@@ -31,24 +31,17 @@ struct LAAHabitsView: View {
     private var list: some View {
         VStack(alignment: .leading, spacing: LAASpacing.section) {
             HStack(spacing: LAASpacing.x1) {
-                Button { model.selectedWeek = LAAHabitDates.move(model.selectedWeek, by: -1) } label: {
-                    LAAIconImage(.back, size: LAAType.iconButton.icon * LAAType.platformScale)
-                        .frame(width: LAASpacing.minimumTouchTarget, height: LAASpacing.minimumTouchTarget)
-                        .contentShape(Rectangle())
+                LAAChromeIconButton(icon: .back, label: "Previous Week", identifier: "laa.habits.previous") {
+                    model.selectedWeek = LAAHabitDates.move(model.selectedWeek, by: -1)
                 }
-                    .accessibilityLabel(Text(verbatim: "Previous Week")).accessibilityIdentifier("laa.habits.previous")
                 Spacer(minLength: 0)
                 let end = LAAHabitDates.day(LAAHabitDates.calendar.date(byAdding: .day, value: 6, to: LAAHabitDates.date(model.selectedWeek))!)
                 Text(verbatim: LAAHabitDates.range(model.selectedWeek, end)).laaTextStyle(.secondary)
                 Spacer(minLength: 0)
-                Button { model.selectedWeek = LAAHabitDates.move(model.selectedWeek, by: 1) } label: {
-                    LAAIconImage(.back, size: LAAType.iconButton.icon * LAAType.platformScale)
-                        .scaleEffect(x: -1, y: 1)
-                        .frame(width: LAASpacing.minimumTouchTarget, height: LAASpacing.minimumTouchTarget)
-                        .contentShape(Rectangle())
+                LAAChromeIconButton(systemName: "chevron.right", label: "Next Week", identifier: "laa.habits.next") {
+                    model.selectedWeek = LAAHabitDates.move(model.selectedWeek, by: 1)
                 }
-                    .accessibilityLabel(Text(verbatim: "Next Week")).accessibilityIdentifier("laa.habits.next")
-            }.buttonStyle(.plain)
+            }
             if model.selectedWeek != LAAHabitDates.monday(Date()) {
                 Button { model.selectedWeek = LAAHabitDates.monday(Date()) } label: { Text(verbatim: "This Week") }.laaButton(.secondary)
             }

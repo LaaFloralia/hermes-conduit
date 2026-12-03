@@ -29,7 +29,7 @@ struct LAAFileDocumentSheet: View, Identifiable {
             .navigationTitle(Text(verbatim: reference.label))
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
-                ToolbarItem(placement: .confirmationAction) {
+                LAAChromeToolbarItem(placement: .confirmationAction) {
                     LAACloseButton { dismiss() }
                         .accessibilityIdentifier("laa.file.close")
                 }

@@ -15,20 +15,48 @@ const atelier = { version: 1, projectId, aspects: ['1:1', '4:5', '16:9', '9:16']
 const image = { kind: 'image', provider: 'google-ultra', aspect: '1:1' };
 const video = { kind: 'video', provider: 'colab-ultra', aspect: '9:16', stylePack: 'paper-ink' };
 const request = (patch = {}) => ({ id: randomUUID(), projectId, expectedRevision: 2, prompt: '  An iris on paper  ', ...patch });
+const auto = { kind: 'image', provider: 'google-ultra' };
+const audio = { kind: 'audio', provider: 'google-ultra' };
+const upscale = { kind: 'upscale', provider: 'magnific', sourceAssetId: 'asset-1', target: '4k' };
+const good = [image, video, auto, audio, upscale, { ...image, aspect: '4:5' },
+  { kind: 'image', provider: 'colab-ultra', model: 'chroma1-hd' },
+  { kind: 'video', provider: 'colab-ultra', model: 'wan2.2-ti2v-5b' },
+  ...['2k', '4k', '8k'].map(target => ({ ...upscale, provider: 'local', target }))];
+const options = { aspect: '1:1', stylePack: 'paper-ink', model: 'chroma1-hd', sourceAssetId: 'asset-1', target: '4k' };
 const bad = [null, { ...image, fallback: 'google-ultra' }, { kind: 'image', aspect: '1:1' },
+  { ...image, kind: 'document' }, { ...auto, provider: 'local' }, { ...video, provider: 'magnific' },
+  { ...image, model: 'chroma1-hd' }, { ...video, model: 'chroma1-hd' },
+  { ...image, provider: 'colab-ultra', model: 'wan2.2-ti2v-5b' },
+  ...[image, video].flatMap(item => ['sourceAssetId', 'target'].map(key => ({ ...item, [key]: options[key] }))),
+  ...Object.entries(options).map(([key, value]) => ({ ...audio, [key]: value })),
+  ...['colab-ultra', 'magnific', 'local'].map(provider => ({ ...audio, provider })),
+  ...['aspect', 'stylePack', 'model'].map(key => ({ ...upscale, [key]: options[key] })),
+  { ...upscale, provider: 'google-ultra' }, { ...upscale, sourceAssetId: undefined }, { ...upscale, target: undefined },
+  { ...upscale, sourceAssetId: '../source' }, { ...upscale, target: '16k' }, { ...auto, aspect: null },
+  { ...image, aspect: '4:3' }, // Not advertised by the current Studio schema.
   ...['venice', 'minimax', 'gemini', 'gemini-image', 'muse', '', 'GOOGLE-ULTRA', null].map(provider => ({ ...image, provider })),
   { ...image, kind: 'audio' }, { ...image, aspect: '3:2' },
   ...[null, '', 'a', 'A-b', 'a_b', 'a'.repeat(64), 1].map(stylePack => ({ ...image, stylePack }))];
 
-test('Atelier validates exact keys, Ultra-only providers and trimmed prompt limits', () => {
-  for (const generate of [image, video, { ...image, stylePack: undefined }]) {
+test('Atelier validates the strict media matrix and never defaults optional fields', () => {
+  for (const generate of good) {
     const input = request({ generate });
-    assert.deepEqual(validateRequest(input), { ...input, prompt: input.prompt.trim(), generate: generate === video ? video : image });
+    assert.deepEqual(validateRequest(input), { ...input, prompt: input.prompt.trim() });
   }
+  assert.deepEqual(validateRequest(request({ generate: { ...auto, aspect: undefined, stylePack: undefined } })).generate, auto);
   for (const generate of bad) assert.throws(() => validateRequest(request({ generate })), { code: 'studio_payload_invalid' });
   for (const [generate, limit] of [[image, 6000], [undefined, 10000]]) {
     assert.equal(validateRequest(request({ generate, prompt: `  ${'x'.repeat(limit)} \n` })).prompt.length, limit);
     assert.throws(() => validateRequest(request({ generate, prompt: 'x'.repeat(limit + 1) })), { code: 'studio_payload_invalid' });
+  }
+});
+
+test('Atelier requires a month-shaped project ID without requiring the current month', () => {
+  for (const generate of [audio, auto, image]) {
+    for (const projectId of ['ordinary-project', 'atelier-20261', 'atelier-202601-suffix']) {
+      assert.throws(() => validateRequest(request({ projectId, generate })), { code: 'studio_payload_invalid' });
+    }
+    assert.equal(validateRequest(request({ projectId: 'atelier-202001', generate })).projectId, 'atelier-202001');
   }
 });
 
@@ -49,7 +77,12 @@ test('request wire parity with the Astrantia/Zod UUID and mobile intake contract
   const id = uuidCases[2][0];
   const classic = request({ id, projectId: id, expectedRevision: 0, create: { title: '  Iris  ' } });
   assert.deepEqual(validateRequest(classic), { ...classic, create: { title: 'Iris' }, prompt: 'An iris on paper' });
-  for (const patch of [{ projectId }, { expectedRevision: 1 }, { generate: image }]) {
+  for (const intent of ['document', 'diagram', 'web']) {
+    assert.deepEqual(validateRequest({ ...classic, create: { ...classic.create, intent } }).create, { title: 'Iris', intent });
+  }
+  for (const patch of [{ projectId }, { expectedRevision: 1 }, { generate: image },
+    ...[null, '', 'audio', 'WEB'].map(intent => ({ create: { ...classic.create, intent } })),
+    { create: { ...classic.create, provider: 'local' } }]) {
     assert.throws(() => validateRequest({ ...classic, ...patch }), { code: 'studio_payload_invalid' });
   }
   const absent = request({ id });
@@ -63,7 +96,7 @@ test('durable Bridge queue replay and handoff preserve the wire body across the 
   let state = { studioQueue: {} };
   const store = { read: () => state, mutate: (fn) => fn(state) };
   let now = Date.parse('2026-12-31T14:59:59Z');
-  const body = request({ generate: image });
+  const body = request({ generate: auto });
   const expected = { ...body, prompt: 'An iris on paper' };
   let stop;
   const opts = { store, now: () => now, intervalMs: 60_000, registerCleanup: (close) => { stop = close; } };
@@ -121,6 +154,30 @@ test('Atelier routes forward capabilities, reject unsafe intake and replay exact
   assert.deepEqual(replay.body.data.request, queued.body.data.request);
   assert.equal(sent.filter(item => item.id === withImage.id).length, 1);
   assert.equal((await submit({ ...withImage, generate: { ...image, aspect: '4:5' } })).status, 409);
+});
+
+test('Atelier forwards only the allowlisted importing transition from the public marker', async (t) => {
+  const body = validateRequest(request({ generate: audio }));
+  const importing = '検証済みの素材を取り込んでいます';
+  let status = 'accepted', text = '', sequence = 0, phase;
+  const getRequest = async () => ({ request: body, status, updatedAt: '2026-12-03T00:00:00Z',
+    report: { id: body.id, bootId: 'fixture', status, sequence, text, phase, approvals: [], debug: 'private' } });
+  const bridge = await startBridge({ studio: { backend: { getRequest } } });
+  t.after(() => bridge.close());
+  const token = await bridge.token(['studio:read']);
+  for (const step of [
+    ['accepted', '', undefined, undefined],
+    ['running', 'private provider output', 'importing', undefined],
+    ['running', importing, undefined, 'importing'],
+    ['running', importing + ' private diagnostic', undefined, undefined],
+  ]) {
+    [status, text, phase] = step; sequence++;
+    const reply = await bridge.request(`/v1/studio/requests/${body.id}`, { token });
+    assert.equal(reply.status, 200);
+    assert.equal(reply.body.data.status, status);
+    assert.deepEqual(reply.body.data.report, { id: body.id, bootId: 'fixture', status, sequence, text: '', approvals: [],
+      ...(step[3] ? { phase: step[3] } : {}) });
+  }
 });
 
 test('Atelier provider diagnostics never leave the Bridge in mobile reports', async (t) => {

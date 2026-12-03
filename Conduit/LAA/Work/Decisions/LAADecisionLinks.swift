@@ -78,8 +78,9 @@ struct LAADecisionLinkOpener: ViewModifier {
     func body(content: Content) -> some View {
         content
             .environment(\.openURL, OpenURLAction { url in Self.open(url, page: $page) })
-            .fullScreenCover(item: $page) { page in
-                LAADecisionBrowser(url: page.url) { self.page = nil }.ignoresSafeArea()
+            .sheet(item: $page) { page in
+                LAADecisionBrowser(url: page.url) { self.page = nil }
+                    .presentationDetents([.large]).presentationDragIndicator(.visible)
             }
     }
 }

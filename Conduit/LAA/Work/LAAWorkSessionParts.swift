@@ -7,7 +7,7 @@ import UIKit
 
 /// The one line at the end of a running session (owner, 2026-11-12): what the
 /// provider is doing in a word, in place of the tool traffic: "Compacting"
-/// or "thinking...". The words are English, as the owner chose. Fixed
+/// or the shared “Thinking” status. Fixed
 /// height, so the transcript above never jumps when it changes; Reduce
 /// Motion keeps the orb still.
 struct LAAWorkProgressLine: View {
@@ -17,7 +17,7 @@ struct LAAWorkProgressLine: View {
 
     var body: some View {
         // The shared thinking row (LAAThoughtLine), as in Chat.
-        LAAThoughtLine(text: compacting ? LAAWorkPresentation.compacting : "thinking...")
+        LAAThoughtLine(text: compacting ? LAAWorkPresentation.compacting : LAACopy.chatThinking)
             .padding(.top, LAATranscriptMetrics.turnGap - LAATranscriptMetrics.rowGap)
             .accessibilityIdentifier(compacting ? "work.session.progress.compacting" : "work.session.progress.thinking")
     }
@@ -237,13 +237,10 @@ struct LAAWorkImagePreview: View {
             // On the pictures, not the whole stack: a container's identifier
             // would also rename the close button.
             .accessibilityIdentifier("work.image.preview")
-            Button { dismiss() } label: {
-                LAACompactGlassIcon(icon: .close, tint: LAAColor.ivory)
+            LAAChromeIconButton(icon: .close, label: "Close", identifier: "work.image.preview.close", tint: LAAColor.ivory) {
+                dismiss()
             }
-            .buttonStyle(.plain)
             .padding(LAASpacing.x4)
-            .accessibilityLabel(Text(verbatim: "Close"))
-            .accessibilityIdentifier("work.image.preview.close")
             .keyboardShortcut(.cancelAction)
         }
         .onAppear { index = request.index }
@@ -290,7 +287,9 @@ private struct LAAZoomableImage: View {
 extension View {
     /// Presents a picture request over the whole screen.
     func laaImagePreview(_ request: Binding<LAAWorkImagePreview.Request?>) -> some View {
-        fullScreenCover(item: request) { LAAWorkImagePreview(request: $0) }
+        sheet(item: request) {
+            LAAWorkImagePreview(request: $0).presentationDetents([.large]).presentationDragIndicator(.visible)
+        }
     }
 }
 #endif

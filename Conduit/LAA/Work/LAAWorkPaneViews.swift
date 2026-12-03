@@ -444,17 +444,9 @@ private struct LAAWorkPaneHeader: View {
 
     private func control(_ symbol: String, _ title: String, shortcut: String, id: String,
                          action: @escaping () -> Void) -> some View {
-        Button(action: action) {
-            Image(systemName: symbol)
-                .font(.system(size: LAAType.iconButton.icon * LAAType.platformScale))
-                .foregroundStyle(LAAColor.text)
-                .frame(width: LAASpacing.minimumTouchTarget, height: LAASpacing.minimumTouchTarget)
-                .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .accessibilityLabel(Text(verbatim: title))
-        .accessibilityIdentifier("work.pane.\(number).\(id)")
-        .help("\(title) (\(shortcut))")
+        LAAChromeIconButton(systemName: symbol, label: title, identifier: "work.pane.\(number).\(id)",
+                            tint: LAAColor.text, action: action)
+            .help("\(title) (\(shortcut))")
     }
 }
 

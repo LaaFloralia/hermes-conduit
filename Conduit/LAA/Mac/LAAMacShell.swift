@@ -42,6 +42,7 @@ struct LAAMacShell: View {
         // SwiftUI lays out the restored (often Chat) section on first render.
         if LAALabCaptureFixture.enabled, let launched = LAAMacSection.launched { return launched }
         #endif
+        if storedSection == "drive" { return .studio }
         return LAAMacSection(rawValue: storedSection) ?? .chats
     }
     private var sectionBinding: Binding<LAAMacSection> {
@@ -111,7 +112,7 @@ struct LAAMacShell: View {
             .onChange(of: workLinkRequest.generation, initial: true) { _, _ in
                 let target: LAAMacSection?
                 if workLinkRequest.driveLink != nil {
-                    target = .drive
+                    target = .studio
                 } else if let host = workLinkRequest.url?.host {
                     target = LAAMacSection(linkHost: host)
                 } else {
@@ -155,7 +156,8 @@ struct LAAMacShell: View {
             .onChange(of: searchRouter.pendingTab, initial: true) { _, tab in
                 guard let tab else { return }
                 searchRouter.pendingTab = nil
-                let target = (tab == .source ? LAAMacSection.drive : LAAMacSection.allCases.first { $0.tab == tab } ?? .chats)
+                if tab == .source, let url = URL(string: "laa://assets") { workLinkRequest.open(url) }
+                let target = (tab == .source ? LAAMacSection.studio : LAAMacSection.allCases.first { $0.tab == tab } ?? .chats)
                 storedSection = target.rawValue
                 appState.requestSettingsDismissal()
             }
@@ -176,7 +178,8 @@ struct LAAMacShell: View {
             }
             .sheet(isPresented: $searchRouter.isPresented) {
                 LAAUnifiedSearchView(onSelectTab: { tab in
-                    let target = (tab == .source ? LAAMacSection.drive : LAAMacSection.allCases.first { $0.tab == tab } ?? .chats)
+                    if tab == .source, let url = URL(string: "laa://assets") { workLinkRequest.open(url) }
+                    let target = (tab == .source ? LAAMacSection.studio : LAAMacSection.allCases.first { $0.tab == tab } ?? .chats)
                     storedSection = target.rawValue
                 })
                 .environmentObject(appState)
@@ -221,7 +224,7 @@ struct LAAMacShell: View {
                 .navigationSplitViewColumnWidth(min: LAADesktopMetrics.sidebarMinWidth, ideal: LAADesktopMetrics.sidebarIdealWidth,
                                                 max: LAADesktopMetrics.sidebarMaxWidth)
                 .toolbar {
-                    ToolbarItem(placement: .topBarTrailing) { fitButton }
+                    LAAChromeToolbarItem { fitButton }
                 }
         } detail: {
             // One navigation identity per section: a page pushed in one
@@ -233,17 +236,9 @@ struct LAAMacShell: View {
     }
 
     private var fitButton: some View {
-        Button { commands.fitWindow += 1 } label: {
-            LAAIconImage(.windowFit, size: LAAControl.Mac.iconButton.icon / LAAMacWindow.scale)
-                .frame(width: LAAControl.Mac.hitArea / LAAMacWindow.scale,
-                       height: LAAControl.Mac.hitArea / LAAMacWindow.scale)
-                .contentShape(Rectangle())
+        LAAChromeIconButton(icon: .windowFit, label: AppLocalization.string("Fit Window"), identifier: "laa.mac.window.fit") {
+            commands.fitWindow += 1
         }
-        .buttonStyle(.plain)
-        .foregroundStyle(LAAColor.link)
-        .accessibilityLabel("Fit Window")
-        .accessibilityIdentifier("laa.mac.window.fit")
-        .help("Fit Window")
     }
 
     @ViewBuilder
@@ -270,19 +265,11 @@ struct LAAMacShell: View {
             LAABrainView(onRequestSettings: onRequestSettings)
                 .laaCompactColumn()
         case .studio:
-            // Studio owns its Mac layout (its heading included); the shell
-            // supplies only the window's chrome.
             NavigationStack {
-                LAAStudioHomeView()
-                    .background(LAAColor.background.ignoresSafeArea())
-                    .navigationBarTitleDisplayMode(.inline)
-                    .laaMacClearBar()
-                    .laaInteractivePopEnabled()
+                LAAAssetsView(onRequestSettings: onRequestSettings, initialSection: storedSection == "drive" ? .drive : .atelier)
+                    .laaMacClearBar().laaInteractivePopEnabled()
             }
             .laaCompactColumn()
-        case .drive:
-            NavigationStack { LAAAssetsView(onRequestSettings: onRequestSettings).laaMacClearBar().laaInteractivePopEnabled() }
-                .laaCompactColumn()
         case .usage:
             // Usage centres its own card grid; a readable width here would
             // narrow it back to two columns.

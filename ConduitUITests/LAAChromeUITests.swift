@@ -39,7 +39,7 @@ final class LAAChromeUITests: XCTestCase {
         for appearance in ["light", "dark"] {
             let app = launch(appearance)
             var firstFrame: CGRect?
-            for tab in ["Chat", "Today", "Doc", "Studio", "Work"] {
+            for tab in ["Chat", "Today", "Doc", "Astrantia", "Work"] {
                 let tabButton = app.laaTab(tab)
                 XCTAssertTrue(tabButton.waitForExistence(timeout: 30), tab)
                 tabButton.tap()

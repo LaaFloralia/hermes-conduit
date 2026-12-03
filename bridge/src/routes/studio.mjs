@@ -19,9 +19,11 @@ const MIB = 1024 * 1024;
 function publicRecord(record) {
   if (!record?.request?.generate || !record.report) return record;
   const { id, bootId, sequence, status, revision } = record.report;
+  const phase = record.status === 'running' && status === 'running' &&
+    record.report.text === '検証済みの素材を取り込んでいます' ? 'importing' : undefined;
   const text = record.status === 'failed' || record.status === 'interrupted'
     ? 'Check Astrantia on the Mac for a saved output before retrying.' : '';
-  return { ...record, report: { id, bootId, sequence, status, revision, text, approvals: [] } };
+  return { ...record, report: { id, bootId, sequence, status, revision, text, approvals: [], ...(phase ? { phase } : {}) } };
 }
 
 function validateAnswer(action, record) {

@@ -71,7 +71,7 @@ struct LAADecisionDetailView: View {
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
             if !laaDesktop {
-                ToolbarItem(placement: .cancellationAction) {
+                LAAChromeToolbarItem(placement: .cancellationAction) {
                     LAACloseButton { onFinished(false) }
                         .accessibilityIdentifier("work.decision.close")
                 }
@@ -86,8 +86,9 @@ struct LAADecisionDetailView: View {
                 do { try await Task.sleep(for: .seconds(3)) } catch { return }
             }
         }
-        .fullScreenCover(item: $viewer) { request in
+        .sheet(item: $viewer) { request in
             LAADecisionImageViewer(request: request).environmentObject(bridge)
+                .presentationDetents([.large]).presentationDragIndicator(.visible)
         }
         .laaDecisionLinks($browser)
         .onChange(of: viewer != nil) { _, open in viewerOpen?.wrappedValue = open }

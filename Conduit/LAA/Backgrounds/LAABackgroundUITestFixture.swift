@@ -446,6 +446,7 @@ struct LAABackgroundUITestFixtureScreen: View {
         .environmentObject(fake.state)
         .preferredColorScheme(fixtureColorScheme)
         .environment(\.colorScheme, fixtureColorScheme ?? inheritedColorScheme)
+        .laaChromeMeasureReadout()
         .overlay(alignment: .topLeading) {
             if captureReady {
                 // Fixed size: The nearly invisible test marker must not change the screenshot layout.

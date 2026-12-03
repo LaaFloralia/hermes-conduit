@@ -124,15 +124,11 @@ struct LAAStudioWorkBody: View {
                             Text(verbatim: "Pages & Assets").laaTextStyle(.section).fontWeight(.semibold).foregroundStyle(LAAColor.secondaryText)
                             Spacer()
                             if Set(allItems.map(\.kind)).count > 1 {
-                                Menu {
+                                LAAChromeIconMenu(icon: .filter, label: "Type") {
                                     Picker(String("Type"), selection: $filter) {
                                         ForEach(LAAStudioFilter.allCases) { Text(verbatim: $0.rawValue).tag($0) }
                                     }
-                                } label: {
-                                    LAAIconImage(.filter, size: LAAType.iconButton.icon * LAAType.platformScale)
-                                        .frame(width: LAASpacing.minimumTouchTarget, height: LAASpacing.minimumTouchTarget)
-                                        .contentShape(Rectangle())
-                                }.accessibilityLabel(String("Type"))
+                                }
                             }
                         }
                         LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: LAASpacing.x2), count: 3), spacing: LAASpacing.x3) {
@@ -163,6 +159,7 @@ struct LAAStudioWorkBody: View {
         }.background(LAAColor.background.ignoresSafeArea())
             .tint(LAAColor.link).navigationBarTitleDisplayMode(.inline)
             .navigationBarBackButtonHidden(!laaDesktop)
+            .laaEdgeSwipeBack(!laaDesktop)
             .toolbar {
                 if !laaDesktop {
                     LAABackToolbar(action: { dismiss() })

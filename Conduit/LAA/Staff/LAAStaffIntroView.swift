@@ -104,7 +104,7 @@ struct LAAStaffIntroView: View {
             .background(LAAColor.background.ignoresSafeArea())
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
-                ToolbarItem(placement: .confirmationAction) {
+                LAAChromeToolbarItem(placement: .confirmationAction) {
                     LAACloseButton(action: onClose).accessibilityIdentifier("laa.staff.intro.close")
                 }
             }
@@ -202,7 +202,7 @@ struct LAAStaffIntroView: View {
                         .navigationTitle(Text(verbatim: LAACopy.conversationInfo))
                         .navigationBarTitleDisplayMode(.inline)
                         .toolbar {
-                            ToolbarItem(placement: .confirmationAction) {
+                            LAAChromeToolbarItem(placement: .confirmationAction) {
                                 LAACloseButton(action: onClose).accessibilityIdentifier("laa.staff.info.close")
                             }
                         }
@@ -218,15 +218,11 @@ struct LAAStaffIntroView: View {
                                     .foregroundStyle(LAAColor.secondaryText)
                             }
                             Spacer(minLength: 0)
-                            Image(systemName: "chevron.right")
-                                .font(.system(size: 13, weight: .semibold))
-                                .foregroundStyle(LAAColor.secondaryText)
-                                .accessibilityHidden(true)
                         }
                         .contentShape(Rectangle())
                     }
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(LAATactileButtonStyle())
                 .accessibilityElement(children: .ignore)
                 .accessibilityLabel(Text(verbatim: LAACopy.conversationInfo))
                 .accessibilityAddTraits(.isButton)

@@ -110,7 +110,7 @@ struct LAABrainSaveEditor: View {
                                           status: saveStatus,
                                           readingPositions: readingPositions, positionKey: root.absoluteString + path,
                                           attachments: attachments, footer: relatedNotes?(saveAndOpenLink),
-                                          onOpenLink: saveAndOpenLink) { changed in
+                                          attachmentVault: .init(root: root, notePath: path), onOpenLink: saveAndOpenLink) { changed in
                             // Closed metadata stays byte-for-byte outside the editable body.
                             draft = metadataPrefix + changed
                         }
@@ -148,6 +148,7 @@ struct LAABrainSaveEditor: View {
             .navigationTitle(Text(verbatim: inline ? "" : noteTitle))
             .navigationBarTitleDisplayMode(.inline)
             .navigationBarBackButtonHidden(inline)
+            .laaEdgeSwipeBack(inline && showsBackButton, onAttempt: edgeBackAction)
             .toolbarBackground(LAAColor.surface, for: .navigationBar)
             .toolbarBackground(desktop && inline ? .hidden : .visible, for: .navigationBar)
             .toolbar {
@@ -168,8 +169,8 @@ struct LAABrainSaveEditor: View {
                             }
                         }
                     }
-                    ToolbarItem(placement: .topBarTrailing) {
-                        Menu {
+                    LAAChromeToolbarItem {
+                        LAAChromeIconMenu(systemName: "ellipsis", label: AppLocalization.string("Note Menu"), identifier: "laa.brain.menu") {
                             Button("Find", systemImage: "magnifyingglass") { showFind = true }
                             Button(isPinned ? LAACopy.Brain.unpin : LAACopy.Brain.pin, systemImage: "pin", action: togglePin)
                                 .accessibilityIdentifier("laa.brain.pin")
@@ -180,14 +181,18 @@ struct LAABrainSaveEditor: View {
                             Button("Info", systemImage: "info.circle") { showInfo = true }
                             if let manage { Button("Manage", systemImage: "folder", action: manage).accessibilityIdentifier("laa.brain.manage") }
                             if autoSaveBlocked { Button(String("Retry Save")) { autoSaveBlocked = false; Task { await save(automatically: true) } } }
-                        } label: { Image(systemName: "ellipsis") }
-                            .accessibilityLabel("Note Menu").accessibilityIdentifier("laa.brain.menu")
+                        }
                     }
                 } else {
-                    ToolbarItem(placement: .cancellationAction) { LAACloseButton { Task { await close() } }.accessibilityIdentifier("laa.brain.saveEditor.close").disabled(busy || saving) }
+                    LAAChromeToolbarItem(placement: .cancellationAction) { LAACloseButton { Task { await close() } }.accessibilityIdentifier("laa.brain.saveEditor.close").disabled(busy || saving) }
                     ToolbarItem(placement: .topBarTrailing) { Button("履歴") { showHistory = true }.accessibilityIdentifier("laa.brain.history") }
                 }
             }
+    }
+
+    private var edgeBackAction: (() -> Void)? {
+        guard saving || busy || autoSaveBlocked || snapshot?.base != Data(draft.utf8) else { return nil }
+        return { if !saving && !busy { Task { await close() } } }
     }
 
     private var noteTitle: String { LAADateText.noteTitle(URL(fileURLWithPath: path).deletingPathExtension().lastPathComponent) }
@@ -204,7 +209,7 @@ struct LAABrainSaveEditor: View {
         Group {
             if inline { page } else { NavigationStack { page } }
         }
-        .interactiveDismissDisabled()
+        .interactiveDismissDisabled(saving || autoSaveBlocked)
         .task {
             await open()
         }
@@ -229,7 +234,7 @@ struct LAABrainSaveEditor: View {
                 ScrollView { Text(verbatim: draft).font(.body.monospaced()).textSelection(.enabled)
                     .frame(maxWidth: .infinity, alignment: .leading).padding(LAASpacing.horizontal).accessibilityIdentifier("laa.brain.raw") }
                     .navigationTitle(String("Markdown"))
-                    .toolbar { ToolbarItem(placement: .confirmationAction) { LAACloseButton { showRaw = false }.accessibilityIdentifier("laa.brain.raw.close") } }
+                    .toolbar { LAAChromeToolbarItem(placement: .confirmationAction) { LAACloseButton { showRaw = false }.accessibilityIdentifier("laa.brain.raw.close") } }
             }
         }
         .sheet(isPresented: $showInfo) {
@@ -243,7 +248,7 @@ struct LAABrainSaveEditor: View {
                         Text(verbatim: metadata).font(.footnote.monospaced()).textSelection(.enabled)
                     }
                 }.navigationTitle(String("Info"))
-                    .toolbar { ToolbarItem(placement: .confirmationAction) { LAACloseButton { showInfo = false }.accessibilityIdentifier("laa.brain.note.info.close") } }
+                    .toolbar { LAAChromeToolbarItem(placement: .confirmationAction) { LAACloseButton { showInfo = false }.accessibilityIdentifier("laa.brain.note.info.close") } }
             }
         }
         .sheet(isPresented: $showFind) {
@@ -253,7 +258,7 @@ struct LAABrainSaveEditor: View {
                         !findText.isEmpty && $0.element.localizedStandardContains(findText)
                     }, id: \.offset) { _, line in Text(verbatim: line).textSelection(.enabled) }
                 }.searchable(text: $findText, prompt: "Find in Note").navigationTitle(String("Find in Note"))
-                    .toolbar { ToolbarItem(placement: .confirmationAction) { LAACloseButton { showFind = false }.accessibilityIdentifier("laa.brain.find.close") } }
+                    .toolbar { LAAChromeToolbarItem(placement: .confirmationAction) { LAACloseButton { showFind = false }.accessibilityIdentifier("laa.brain.find.close") } }
             }
         }
         .fileExporter(isPresented: $showExport, document: exportDocument, contentType: .data,
@@ -629,7 +634,7 @@ private struct BrainHistoryView: View {
                 }
             }
             .navigationTitle("履歴")
-            .toolbar { ToolbarItem(placement: .cancellationAction) {
+            .toolbar { LAAChromeToolbarItem(placement: .cancellationAction) {
                 LAACloseButton { dismiss() }.accessibilityIdentifier("laa.brain.history.close")
             } }
         }
@@ -783,7 +788,7 @@ struct LAABrainRecoveryCatalogueView: View {
                 } else { ProgressView() }
             }
             .navigationTitle("復元履歴")
-            .toolbar { ToolbarItem(placement: .cancellationAction) { LAACloseButton { dismiss() }.accessibilityIdentifier("laa.brain.recovery.close") } }
+            .toolbar { LAAChromeToolbarItem(placement: .cancellationAction) { LAACloseButton { dismiss() }.accessibilityIdentifier("laa.brain.recovery.close") } }
             .task { await refresh() }
             .refreshable { await refresh() }
         }

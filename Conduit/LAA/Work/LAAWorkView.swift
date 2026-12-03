@@ -57,14 +57,11 @@ struct LAAWorkView: View {
         .navigationBarTitleDisplayMode(embeddedSection == nil ? .inline : .large)
         .toolbarBackground(.hidden, for: .navigationBar)
         .toolbar {
-            if embeddedSection != nil || LAASettingsEntry.showsToolbarGear {
-                ToolbarItem(placement: .topBarTrailing) {
-                    if embeddedSection == nil { LAASettingsButton(action: onRequestSettings) }
-                    else if section == 1 {
-                        Button { showNewProject = true } label: { Image(systemName: "plus") }
-                            .accessibilityLabel(Text(verbatim: "Add Project"))
-                            .disabled(bridge.status != .paired)
-                    }
+            if embeddedSection == nil { LAASettingsToolbar(action: onRequestSettings) }
+            else if section == 1 {
+                LAAChromeToolbarItem {
+                    LAAChromeIconButton(systemName: "plus", label: "Add Project") { showNewProject = true }
+                        .disabled(bridge.status != .paired)
                 }
             }
         }
@@ -88,16 +85,7 @@ struct LAAWorkView: View {
             }
             Spacer(minLength: LAASpacing.x2)
             if section == 1 {
-                Button {
-                    showNewProject = true
-                } label: {
-                    Image(systemName: "plus")
-                        .foregroundStyle(LAAColor.link)
-                        .frame(width: LAASpacing.minimumTouchTarget, height: LAASpacing.minimumTouchTarget)
-                        .laaGlass(in: Circle())
-                }
-                .buttonStyle(.plain)
-                .accessibilityLabel(Text(verbatim: LAACopy.WorkTab.newProject))
+                LAAChromeIconButton(systemName: "plus", label: LAACopy.WorkTab.newProject) { showNewProject = true }
                 .accessibilityHint(Text(verbatim: bridge.status != .paired ? "Macへの接続が必要です。" : ""))
                 .disabled(bridge.status != .paired)
             }

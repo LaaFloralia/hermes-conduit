@@ -17,7 +17,7 @@ final class LAACompactStudioSnapshotTests: XCTestCase {
         let record = try XCTUnwrap(normal.requests.first)
         for style in [UIUserInterfaceStyle.light, .dark] {
             LAAStudioData.snapshotFixture = "normal"
-            try capture("list-after", style, bridge) { AnyView(LAAAssetsView(onRequestSettings: {}, initialStudioSelected: true)) }
+            try capture("list-after", style, bridge) { AnyView(LAAAssetsView(onRequestSettings: {}, initialSection: .atelier)) }
             try capture("detail-after", style, bridge) { AnyView(LAAStudioWorkView(project: project)) }
             try capture("request-inline-after", style, bridge) {
                 AnyView(LAAStudioCreateView(snapshot: normal, initialProject: project, inline: true)
@@ -30,7 +30,7 @@ final class LAACompactStudioSnapshotTests: XCTestCase {
             try capture("player", style, bridge) { AnyView(LAAStudioPlayerView(asset: asset, path: path)) }
             for mode in ["empty", "disconnected", "offline", "error", "unpaired"] {
                 LAAStudioData.snapshotFixture = mode
-                try capture("works-\(mode)", style, bridge) { AnyView(LAAStudioHomeView(initialSection: .works)) }
+                try capture("works-\(mode)", style, bridge) { AnyView(LAAStudioHomeView(section: .constant(.works))) }
             }
             for mode in ["unsupported", "long"] {
                 LAAStudioData.snapshotFixture = mode
@@ -49,10 +49,10 @@ final class LAACompactStudioSnapshotTests: XCTestCase {
         let project = try XCTUnwrap(snapshot.projects.first)
         for style in [UIUserInterfaceStyle.light, .dark] {
             LAAStudioData.snapshotFixture = "v2-completed"
-            try capture("review-list-after", style, bridge) { AnyView(LAAStudioHomeView(initialSection: .works)) }
+            try capture("review-list-after", style, bridge) { AnyView(LAAStudioHomeView(section: .constant(.works))) }
             LAAStudioData.snapshotFixture = "v2"
-            try capture("v2-works", style, bridge) { AnyView(LAAStudioHomeView(initialSection: .works)) }
-            try capture("v2-library", style, bridge) { AnyView(LAAStudioHomeView(initialSection: .library)) }
+            try capture("v2-works", style, bridge) { AnyView(LAAStudioHomeView(section: .constant(.works))) }
+            try capture("v2-library", style, bridge) { AnyView(LAAStudioHomeView(section: .constant(.library))) }
             try capture("work-review-after", style, bridge) { AnyView(LAAStudioWorkView(project: project, snapshot: snapshot)) }
             try capture("v2-review", style, bridge) {
                 AnyView(LAAStudioReviewView(snapshot: snapshot, project: project, target: .project,
@@ -69,7 +69,7 @@ final class LAACompactStudioSnapshotTests: XCTestCase {
                 for mode in ["atelier", "atelier-empty"] {
                     LAAStudioData.snapshotFixture = mode
                     try capture(mode, style, bridge, viewport: viewport) {
-                        AnyView(LAAStudioHomeView(initialSection: .atelier))
+                        AnyView(LAAStudioHomeView(section: .constant(.atelier)))
                     }
                 }
             }

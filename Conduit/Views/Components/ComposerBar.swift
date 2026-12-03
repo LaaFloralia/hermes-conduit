@@ -19,7 +19,7 @@ enum ComposerShared {
     static let controlSize: CGFloat = LAASpacing.minimumTouchTarget
     /// The row under the field: Work's 36 pt glass (LAAGlassActionButton),
     /// Send included (owner, 2026-11-12: + and Send were too large).
-    static let rowControlSize: CGFloat = LAAGlassActionButton.size
+    static let rowControlSize: CGFloat = LAAButtonMetrics.chromeIcon.hit
     #else
     static let controlSize: CGFloat = 32
     static let rowControlSize: CGFloat = controlSize
@@ -1059,9 +1059,6 @@ struct ComposerBar: View, Equatable {
     }
 
 #if LAA_BUILD
-    /// The margin between the 36 pt glass and its 44 pt touch.
-    static let touchMargin = (LAAGlassActionButton.touch - LAAGlassActionButton.size) / 2
-
     /// The row under the field, in Work's order and spacing: + at the
     /// start, then the model · effort · Fast the chat runs on, and Send (or
     /// Stop) at the end, all 36 pt glass. Long model names put the capsules
@@ -1664,13 +1661,8 @@ struct ComposerBar: View, Equatable {
             }
         } label: {
         #if LAA_BUILD
-            // Work's attach button: 36 pt glass that answers a 44 pt touch.
-            // A menu's label takes touches only inside its frame, so the
-            // frame carries the 44 pt and the row takes back the margin.
             LAAGlassActionFace(systemImage: "plus", role: .neutral, enabled: appState.composerIsEnabled)
                 .laaComposerPhotoInk()
-                .padding(Self.touchMargin)
-                .contentShape(Rectangle())
         #else
             Image(systemName: "plus")
                 .font(.system(size: 16, weight: .medium))
@@ -1687,7 +1679,7 @@ struct ComposerBar: View, Equatable {
         // Open while Hermes replies: the files go as Queue (#1146).
         .disabled(!appState.composerIsEnabled)
 #if LAA_BUILD
-        .padding(-Self.touchMargin)
+        .menuStyle(.button).menuIndicator(.hidden).buttonStyle(.plain).fixedSize()
 #else
         .conduitGlassControl(cornerRadius: ComposerShared.controlSize / 2, tint: .conduitAccent.opacity(0.08))
 #endif
@@ -1784,6 +1776,9 @@ struct ComposerBar: View, Equatable {
             }
             .disabled(action == .unavailable)
             .modifier(composerActionChrome)
+            #if LAA_BUILD
+            .buttonStyle(LAATactilePressButtonStyle())
+            #endif
             .accessibilityShowsLargeContentViewer {
                 Label {
                     Text(actionTitle ?? accessibilityLabel)

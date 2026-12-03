@@ -58,7 +58,7 @@ struct LAAAtelierReceipt: Codable {
     let body: Data
 
     var valid: Bool {
-        request.generate != nil && LAABridgeIdempotencyKey(restoring: key) != nil &&
+        request.fromAtelier && LAABridgeIdempotencyKey(restoring: key) != nil &&
             (try? JSONDecoder().decode(LAAStudioRequest.self, from: body)) == request
     }
     func rotatingHTTPKey() -> Self { .init(request: request, key: LAABridgeIdempotencyKey().value, body: body) }

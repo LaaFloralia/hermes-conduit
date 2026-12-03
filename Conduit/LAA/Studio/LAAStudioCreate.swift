@@ -219,15 +219,11 @@ struct LAAStudioCreateView: View {
     }
 
     private var attachMenu: some View {
-        Menu {
+        LAAChromeIconMenu(icon: .new, label: "Attach Reference", onGlass: true) {
             Button(String("Choose Photo"), systemImage: "photo") { upload = true }
             Button(String("Choose from Drive"), systemImage: "folder") { referencePicker = true }
-        } label: {
-            LAAIconImage(.new, size: LAAType.iconButton.icon * LAAType.platformScale)
-                .frame(minWidth: LAASpacing.minimumTouchTarget, minHeight: LAASpacing.minimumTouchTarget)
-                .contentShape(Rectangle())
         }
-        .accessibilityLabel(Text(verbatim: "Attach Reference")).disabled(editingBlocked)
+        .disabled(editingBlocked)
     }
 
     private var composerKinds: some View {
@@ -241,14 +237,11 @@ struct LAAStudioCreateView: View {
     }
 
     private var sendButton: some View {
-        let iconSize = LAAType.iconButton.icon * LAAType.platformScale
-        return Button { promptFocused = false; Task { await submit() } } label: {
-            Image(systemName: "arrow.up").font(.system(size: iconSize))
-                .foregroundStyle(canSend ? LAAColor.link : LAAColor.secondaryText)
-                .laaControlHitTarget()
-        }.buttonStyle(.plain).disabled(!canSend)
-            .accessibilityLabel(Text(verbatim: initialProject == nil ? "Send Request" : "Request Revision"))
-            .accessibilityIdentifier("laa.studio.composer.send")
+        LAAChromeIconButton(systemName: "arrow.up", label: initialProject == nil ? "Send Request" : "Request Revision",
+                            identifier: "laa.studio.composer.send", onGlass: true) {
+            promptFocused = false; Task { await submit() }
+        }
+        .disabled(!canSend)
     }
 
     private func reviewComposer(_ adoption: LAAStudioAdoptButton) -> some View {

@@ -34,6 +34,8 @@ struct LAABrainView: View {
     @State private var path: [LAABrainRoute] = []
     @State private var desktopSelection: LAABrainReference?
     @State private var desktopFolder = ""
+    @State private var desktopFolderOpen = false
+    @State private var rootRows = LAABrainRootRows()
     @State private var dailyOpening = false
     @State private var dailyNeedsSelection = false
     @State private var autoEditPath: String?
@@ -44,6 +46,7 @@ struct LAABrainView: View {
     @State private var folderSortNewest = false
     @State private var showMacSource = true
     @State private var localCreate: LAABrainLocalCreateTarget?
+    @State private var localCreateDrafts: [LAABrainLocalCreateView.DraftKey: LAABrainLocalCreateView.Draft] = [:]
     @State private var hits: [LAABrainHit] = []
     @State private var query = ""
     @FocusState private var searchFocused: Bool
@@ -171,6 +174,7 @@ struct LAABrainView: View {
                     folderDestination(folder)
                         .navigationTitle("")
                         .navigationBarBackButtonHidden(true)
+                        .laaEdgeSwipeBack()
                         .toolbar {
                             if #available(iOS 26.0, *) {
                                 ToolbarItem(placement: .topBarLeading) {
@@ -220,8 +224,12 @@ struct LAABrainView: View {
         }
         .sheet(item: $localCreate) { target in
             if let root = try? local.snapshot() {
+                let key = LAABrainLocalCreateView.DraftKey(root: root, target: target)
                 LAABrainLocalCreateView(root: root, rootName: local.location?.rawValue ?? root.lastPathComponent,
-                                        target: target) { newPath, kind in
+                                        target: target, draft: Binding(
+                                            get: { localCreateDrafts[key] ?? .init() },
+                                            set: { localCreateDrafts[key] = $0.isEmpty ? nil : $0 }
+                                        )) { newPath, kind in
                     switch kind {
                     case .note: open(.note(LAABrainReference(path: newPath, includeInbox: true)))
                     case .folder: open(.folder(newPath))
@@ -323,14 +331,7 @@ struct LAABrainView: View {
 
     private var desktopList: some View {
         VStack(alignment: .leading, spacing: 0) {
-            LAABrainDesktopHeader(
-                subtitle: local.isSelected ? nil : LAACopy.Brain.subtitle,
-                canCreate: false,
-                canRefresh: true,
-                isRefreshing: isLoading,
-                create: {},
-                refresh: { Task { await load() } }
-            )
+            heading
             .padding(.horizontal, LAASpacing.x4)
             .padding(.top, LAASpacing.x4)
             ScrollView {
@@ -350,11 +351,7 @@ struct LAABrainView: View {
                             if local.state == .needsAccess { localAccessView } else { localBrowser }
                         } else if useBridgeFixture {
                             if LAABrainData.available(bridge) { browser } else { connectionView }
-                        } else if local.location != nil {
-                            Text("フォルダを選んでください。")
-                        } else {
-                            Text(verbatim: "Brain または HQ を選んでください。")
-                        }
+                        } else { noteHome }
                         #else
                         if local.isSelected {
                             if local.state == .needsAccess { localAccessView } else { localBrowser }
@@ -392,13 +389,11 @@ struct LAABrainView: View {
 
     @ToolbarContentBuilder private var desktopToolbar: some ToolbarContent {
         if local.isReady {
-            ToolbarItem(placement: .topBarLeading) { createMenu(parent: desktopFolder) }
+            LAAChromeToolbarItem(placement: .topBarLeading) { createMenu(parent: desktopFolder) }
         }
         if !local.isSelected && (showMacSource || useBridgeFixture) && LAABrainData.available(bridge) {
-            ToolbarItem(placement: .topBarLeading) {
-                Button { showCreate = true } label: { Image(systemName: "square.and.pencil") }
-                    .accessibilityLabel(Text(verbatim: LAACopy.Brain.newNote))
-                    .accessibilityIdentifier("laa.brain.create")
+            LAAChromeToolbarItem(placement: .topBarLeading) {
+                LAAToolbarIconButton(systemName: "plus", label: LAACopy.Brain.newNote, identifier: "laa.brain.create") { showCreate = true }
             }
         }
         #if targetEnvironment(macCatalyst)
@@ -436,9 +431,8 @@ struct LAABrainView: View {
             return hits.compactMap { hit in files.first { $0.path == hit.path } }
         }
         switch localMode {
-        case 1 where desktopFolder.isEmpty:
-            let pinned = files.filter { pins.contains($0.path) }.sorted { $0.modifiedAt > $1.modifiedAt }
-            return pinned + folderNotes("").filter { !pins.contains($0.path) }
+        case 1 where !desktopFolderOpen:
+            return rootRows.pinnedFiles + (rootRows.recent.map { [$0] } ?? [])
         case 2:
             guard let selectedTag else { return [] }
             return index?.files(tag: selectedTag) ?? []
@@ -469,7 +463,7 @@ struct LAABrainView: View {
         }
         switch route {
         case .note(let reference): desktopSelection = reference
-        case .folder(let folder): desktopFolder = folder; localMode = 1
+        case .folder(let folder): desktopFolder = folder; desktopFolderOpen = true; localMode = 1
         case nil: desktopSelection = nil
         }
         path = []
@@ -530,7 +524,8 @@ struct LAABrainView: View {
     }
 
     private func resetLocalNavigation() {
-        path = []; desktopSelection = nil; desktopFolder = ""; files = []; folderPaths = []
+        path = []; desktopSelection = nil; desktopFolder = ""; desktopFolderOpen = false
+        files = []; folderPaths = []; rootRows = .init()
         loadedSource = nil
         index = nil; indexRevision += 1; hits = []; query = ""; selectedTag = nil
         pins = []; localMode = 1; autoEditPath = nil; localError = nil; hasRecoveryItems = false
@@ -598,7 +593,7 @@ struct LAABrainView: View {
     private var localFolderLabel: String { LAADeviceCopy.shown("このiPhoneのフォルダ") }
 
     private func createMenu(parent: String, ensureParent: Bool = false) -> some View {
-        Menu {
+        LAAChromeIconMenu(icon: .new, label: "新規作成", identifier: "laa.brain.localCreate") {
             Button {
                 localCreate = LAABrainLocalCreateTarget(parent: parent, kind: .note, ensureParent: ensureParent)
             } label: {
@@ -611,15 +606,7 @@ struct LAABrainView: View {
                 Label { Text(verbatim: "新規フォルダ") } icon: { Image(systemName: "folder.badge.plus") }
             }
             .accessibilityIdentifier("laa.brain.localCreate.folder")
-        } label: {
-            if laaDesktop {
-                Image(systemName: "plus").accessibilityLabel(Text(verbatim: "新規作成"))
-            } else {
-                LAACompactGlassIcon(icon: .new, systemName: "plus", tint: LAAColor.link)
-                    .accessibilityLabel(Text(verbatim: "新規作成"))
-            }
         }
-        .accessibilityIdentifier("laa.brain.localCreate")
     }
 
     private var localBrowser: some View {
@@ -639,10 +626,8 @@ struct LAABrainView: View {
                 else if localMode == 3 { conflictBrowser }
                 else { galleryBrowser }
             }
-            else if laaDesktop && !desktopFolder.isEmpty {
-                LAABrainDesktopBreadcrumb(folder: desktopFolder, rootName: local.location?.rawValue ?? "Brain") { desktopFolder = $0 }
-                paperPanel { folderContents(desktopFolder) }
-            } else { noteHome }
+            else if laaDesktop && desktopFolderOpen { desktopFolderBrowser }
+            else { noteHome }
         }.foregroundStyle(LAAColor.text)
     }
 
@@ -660,76 +645,46 @@ struct LAABrainView: View {
     }
 
     private var noteHome: some View {
-        let pinned = files.filter { pins.contains($0.path) }.sorted { $0.modifiedAt > $1.modifiedAt }
-        return VStack(alignment: .leading, spacing: LAASpacing.section) {
-            if laaDesktop {
-                if local.isReady {
-                    VStack(alignment: .leading, spacing: LAASpacing.x2) {
-                        sectionHeading("Today")
-                        paperPanel { todayDailyRow }
-                    }
-                }
-                if !pinned.isEmpty {
-                    VStack(alignment: .leading, spacing: LAASpacing.x2) {
-                        sectionHeading("Pinned")
-                        paperPanel { ForEach(pinned) { noteLink($0) } }
-                    }
-                }
+        VStack(alignment: .leading, spacing: LAASpacing.section) {
+            paperPanel {
+                todayDailyRow
+                rootContainerRow(title: "Brain", destination: LAABrainHierarchy.brainDestination(in: folderPaths, rootName: local.rootName),
+                                 identifier: "laa.brain.folder.Brain")
+                rootContainerRow(title: "HQ", destination: LAABrainHierarchy.hqDestination(in: folderPaths, rootName: local.rootName),
+                                 identifier: "laa.brain.folder.HQ")
+                ForEach(rootRows.pinnedFolders, id: \.self) { folder in pinnedFolderRow(folder) }
+                ForEach(rootRows.pinnedFiles) { noteLink($0) }
+            }
+            if let recent = rootRows.recent {
                 VStack(alignment: .leading, spacing: LAASpacing.x2) {
-                    HStack {
-                        sectionHeading("Folders")
-                        Spacer()
-                        localOptionsMenu
-                    }
-                    if files.isEmpty && folderNames("").isEmpty {
-                        Text(verbatim: "ノートはありません。").laaTextStyle(.body).foregroundStyle(LAAColor.secondaryText)
-                    } else {
-                        paperPanel { folderContents("", excluding: pins) }
-                    }
+                    sectionHeading("Recents")
+                    paperPanel { noteLink(recent) }
                 }
-            } else {
-                let extraFolders = LAABrainHierarchy.extraRootFolders(in: folderNames(""))
-                let rootNotes = folderNotes("").filter { !pins.contains($0.path) }
-                paperPanel {
-                    todayDailyRow
-                    rootContainerRow(
-                        title: "Brain",
-                        destination: LAABrainHierarchy.brainDestination(in: folderPaths, rootName: local.rootName),
-                        identifier: "laa.brain.folder.Brain"
-                    )
-                    rootContainerRow(
-                        title: "HQ",
-                        destination: LAABrainHierarchy.hqDestination(in: folderPaths, rootName: local.rootName),
-                        identifier: "laa.brain.folder.HQ"
-                    )
-                }
-                if !pinned.isEmpty {
-                    VStack(alignment: .leading, spacing: LAASpacing.x2) {
-                        sectionHeading("Pinned")
-                        paperPanel { ForEach(pinned) { noteLink($0) } }
-                    }
-                }
-                if !extraFolders.isEmpty || !rootNotes.isEmpty {
-                    VStack(alignment: .leading, spacing: LAASpacing.x2) {
-                        HStack {
-                            sectionHeading("Folders")
-                            Spacer()
-                            if local.isReady { localOptionsMenu }
-                        }
-                        paperPanel {
-                            ForEach(extraFolders, id: \.self) { name in folderLink(name, parent: "") }
-                            ForEach(rootNotes) { file in noteLink(file) }
-                        }
-                    }
-                } else if local.isReady {
-                    HStack {
-                        sectionHeading("Tools")
-                        Spacer()
-                        localOptionsMenu
-                    }
-                }
+                .accessibilityIdentifier("laa.brain.recents")
             }
         }
+    }
+
+    private var desktopFolderBrowser: some View {
+        VStack(alignment: .leading, spacing: LAASpacing.x2) {
+            Button { desktopFolder = ""; desktopFolderOpen = false } label: {
+                Label { Text(verbatim: LAACopy.tabTitle(.brain)) } icon: { Image(systemName: "chevron.left") }
+                    .laaControlHitTarget()
+            }
+            .buttonStyle(LAATactileButtonStyle())
+            LAABrainDesktopBreadcrumb(folder: desktopFolder, rootName: local.location?.rawValue ?? "Brain") { desktopFolder = $0 }
+            paperPanel { folderContents(desktopFolder) }
+        }
+    }
+
+    private func pinnedFolderRow(_ folder: String) -> some View {
+        let name = folder.split(separator: "/").last.map(String.init) ?? folder
+        return Button {
+            if let route = rootRows.pinnedFolderRoute(for: folder) { showBrainRoute(route) }
+        } label: { rootFolderContent(name) }
+            .buttonStyle(LAATactileButtonStyle())
+            .accessibilityIdentifier("laa.brain.pinned.folder.\(folder)")
+            .contextMenu { itemPinButton(.folder(path: folder, name: name)) }
     }
 
     private var todayDailyRow: some View {
@@ -737,7 +692,7 @@ struct LAABrainView: View {
             HStack(spacing: LAASpacing.x3) {
                 Image(systemName: "calendar").foregroundStyle(LAAColor.link)
                 VStack(alignment: .leading, spacing: 2) {
-                    Text(verbatim: "Today's Daily Note").laaTextStyle(.body).foregroundStyle(LAAColor.text)
+                    Text(verbatim: "Daily Note").laaTextStyle(.body).foregroundStyle(LAAColor.text)
                     Text(verbatim: LAADateText.string(.now, .day)).laaTextStyle(.secondary).foregroundStyle(LAAColor.secondaryText)
                 }
                 Spacer()
@@ -745,40 +700,49 @@ struct LAABrainView: View {
             }
             .padding(.vertical, LAASpacing.x2)
             .frame(minHeight: LAACanvas.iphone.rowMinHeight)
-            .overlay(alignment: .bottom) {
-                if !laaDesktop {
-                    Rectangle().fill(LAAColor.separator).frame(height: LAAStroke.rule)
-                }
-            }
+            .overlay(alignment: .bottom) { LAAListDivider() }
             .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(LAATactileButtonStyle())
         .accessibilityIdentifier("laa.brain.daily")
     }
 
     private func rootContainerRow(title: String, destination: String, identifier: String) -> some View {
-        NavigationLink(value: LAABrainRoute.folder(destination)) {
-            HStack(spacing: LAASpacing.x3) {
-                Image(systemName: "folder").foregroundStyle(LAAColor.link)
-                Text(verbatim: title).laaTextStyle(.body).foregroundStyle(LAAColor.text)
-                Spacer(minLength: 0)
-                Image(systemName: "chevron.forward")
-                    .font(.system(size: LAAType.canvas.label, weight: .semibold))
-                    .foregroundStyle(LAAColor.secondaryText)
+        Button {
+            #if targetEnvironment(macCatalyst)
+            if laaDesktop && !showsRemoteListing && (!local.isReady || LAABrainHierarchy.isMissingContainer(destination, in: folderPaths)),
+               let location = LAABrainLocalVault.Location(rawValue: title) {
+                resetLocalNavigation(); local.select(location)
+                if !local.isReady { chooseFolder = true }
+                else { showBrainRoute(.folder("")) }
+                return
             }
-            .frame(maxWidth: .infinity, minHeight: LAACanvas.iphone.rowMinHeight, alignment: .leading)
-            .overlay(alignment: .bottom) { Rectangle().fill(LAAColor.separator).frame(height: LAAStroke.rule) }
-            .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
+            #endif
+            showBrainRoute(.folder(destination))
+        } label: { rootFolderContent(title) }
+        .buttonStyle(LAATactileButtonStyle())
         .accessibilityIdentifier(identifier)
     }
 
+    private func rootFolderContent(_ title: String) -> some View {
+        HStack(spacing: LAASpacing.x3) {
+            Image(systemName: "folder").foregroundStyle(LAAColor.link)
+            Text(verbatim: title).laaTextStyle(.body).foregroundStyle(LAAColor.text)
+            Spacer(minLength: 0)
+            Image(systemName: "chevron.forward")
+                .font(.system(size: LAAType.canvas.label, weight: .semibold))
+                .foregroundStyle(LAAColor.secondaryText)
+        }
+        .frame(maxWidth: .infinity, minHeight: LAACanvas.iphone.rowMinHeight, alignment: .leading)
+        .overlay(alignment: .bottom) { LAAListDivider() }
+        .contentShape(Rectangle())
+    }
+
     private var localOptionsMenu: some View {
-        Menu {
+        LAAChromeIconMenu(systemName: "ellipsis", label: AppLocalization.string("Folder Menu"), identifier: "laa.brain.localOptions") {
             Button("Tags") { localMode = 2; selectedTag = nil }.accessibilityIdentifier("laa.brain.filter.tags")
             Button("Gallery") { localMode = 4 }.accessibilityIdentifier("laa.brain.filter.gallery")
-            if files.contains(where: { $0.conflictOriginalPath != nil }) { Button("Conflicts") { localMode = 3 } }
+            if rootRows.hasConflicts { Button("Conflicts") { localMode = 3 } }
             Divider()
             Button("Sort by Name") { folderSortNewest = false }
             Button("Sort by Date") { folderSortNewest = true }
@@ -791,11 +755,7 @@ struct LAABrainView: View {
                     catch { localError = LAABrainVaultError.unreadable.message }
                 }
             }
-        } label: {
-            let target = (laaDesktop ? LAACanvas.mac : .iphone).touchTarget
-            Image(systemName: "ellipsis").frame(width: target, height: target)
         }
-        .accessibilityLabel("Folder Menu").accessibilityIdentifier("laa.brain.localOptions")
     }
 
     private func localErrorText(_ message: String) -> some View {
@@ -864,7 +824,15 @@ struct LAABrainView: View {
     }
 
     private var heading: some View {
-        LAADocTitle(title: LAACopy.Brain.title).accessibilityIdentifier("laa.brain.title")
+        HStack(spacing: LAASpacing.x1) {
+            LAADocTitle(title: LAACopy.Brain.title).accessibilityIdentifier("laa.brain.title")
+            Spacer(minLength: 0)
+            if local.isReady { localOptionsMenu }
+            LAAChromeIconButton(systemName: "arrow.clockwise", label: LAACopy.Studio.refresh, identifier: "laa.brain.refresh") {
+                Task { await load() }
+            }
+            .disabled(isLoading || (!local.isReady && remoteScope == nil))
+        }
     }
 
     private var browser: some View {
@@ -875,7 +843,9 @@ struct LAABrainView: View {
             else if let listError, activeRemoteScope == remoteScope {
                 failure(listError, showsCached: showsRemoteListing && !files.isEmpty, refreshing: isLoading)
                 if showsRemoteListing, !files.isEmpty { noteHome }
-            } else if showsRemoteListing { noteHome }
+            } else if showsRemoteListing {
+                if laaDesktop && desktopFolderOpen { desktopFolderBrowser } else { noteHome }
+            }
             else { skeletonRows }
         }.foregroundStyle(LAAColor.text)
     }
@@ -1039,13 +1009,10 @@ struct LAABrainView: View {
         .listRowBackground(Color.clear)
         .listRowSeparatorTint(LAAColor.separator)
         .alignmentGuide(.listRowSeparatorLeading) { $0[.leading] }
-        .contextMenu {
-            if local.isReady { itemContextMenu(target) }
-        }
-        .swipeActions(edge: .trailing, allowsFullSwipe: false) {
-            if local.isReady { itemSwipeActions(target) }
-        }
+        .contextMenu { itemContextMenu(target) }
+        .swipeActions(edge: .trailing, allowsFullSwipe: false) { itemSwipeActions(target) }
         .accessibilityActions {
+            itemPinButton(target)
             if local.isReady {
                 Button { renameTarget = target } label: { Text(verbatim: "名前を変更") }
                 Button(role: .destructive) { deleteTarget = target } label: { Text(verbatim: "削除") }
@@ -1066,7 +1033,7 @@ struct LAABrainView: View {
         .listRowSeparatorTint(LAAColor.separator)
         .alignmentGuide(.listRowSeparatorLeading) { $0[.leading] }
         .contextMenu {
-            if local.isReady { itemContextMenu(target, file: file) }
+            if local.isReady { itemContextMenu(target) }
         }
         .swipeActions(edge: .trailing, allowsFullSwipe: false) {
             if local.isReady { itemSwipeActions(target) }
@@ -1083,37 +1050,45 @@ struct LAABrainView: View {
     }
 
     @ViewBuilder private func itemSwipeActions(_ target: LAABrainItemTarget) -> some View {
-        Button(role: .destructive) { deleteTarget = target } label: {
-            Label { Text(verbatim: "削除") } icon: { Image(systemName: "trash") }
+        if local.isReady {
+            Button(role: .destructive) { deleteTarget = target } label: {
+                Label { Text(verbatim: "削除") } icon: { Image(systemName: "trash") }
+            }
+            .disabled(deleting)
+            .accessibilityIdentifier(target.isFolder ? "laa.brain.folder.delete" : "laa.brain.note.delete")
+            Button { renameTarget = target } label: {
+                Label { Text(verbatim: "名前を変更") } icon: { Image(systemName: "pencil") }
+            }
+            .tint(LAAColor.link)
+            .disabled(deleting)
+            .accessibilityIdentifier(target.isFolder ? "laa.brain.folder.rename" : "laa.brain.note.rename")
         }
-        .disabled(deleting)
-        .accessibilityIdentifier(target.isFolder ? "laa.brain.folder.delete" : "laa.brain.note.delete")
-
-        Button { renameTarget = target } label: {
-            Label { Text(verbatim: "名前を変更") } icon: { Image(systemName: "pencil") }
-        }
-        .tint(LAAColor.link)
-        .disabled(deleting)
-        .accessibilityIdentifier(target.isFolder ? "laa.brain.folder.rename" : "laa.brain.note.rename")
+        itemPinButton(target).tint(LAAColor.link)
     }
 
-    @ViewBuilder private func itemContextMenu(_ target: LAABrainItemTarget, file: LAABrainFile? = nil) -> some View {
-        Button { renameTarget = target } label: {
-            Label { Text(verbatim: "名前を変更") } icon: { Image(systemName: "pencil") }
-        }
-        .disabled(deleting)
-        if let file {
-            let pinned = pins.contains(file.path)
-            Button { togglePin(file.path) } label: {
-                Label { Text(verbatim: pinned ? LAACopy.Brain.unpin : LAACopy.Brain.pin) }
-                    icon: { Image(systemName: pinned ? "pin.slash" : "pin") }
+    @ViewBuilder private func itemContextMenu(_ target: LAABrainItemTarget) -> some View {
+        itemPinButton(target)
+        if local.isReady {
+            Button { renameTarget = target } label: {
+                Label { Text(verbatim: "名前を変更") } icon: { Image(systemName: "pencil") }
             }
+            .disabled(deleting)
+            Divider()
+            Button(role: .destructive) { deleteTarget = target } label: {
+                Label { Text(verbatim: "削除") } icon: { Image(systemName: "trash") }
+            }
+            .disabled(deleting)
         }
-        Divider()
-        Button(role: .destructive) { deleteTarget = target } label: {
-            Label { Text(verbatim: "削除") } icon: { Image(systemName: "trash") }
+    }
+
+    private func itemPinButton(_ target: LAABrainItemTarget) -> some View {
+        let key = target.isFolder ? target.path + "/" : target.path
+        let pinned = pins.contains(key)
+        return Button { togglePin(key) } label: {
+            Label { Text(verbatim: pinned ? LAACopy.Brain.unpin : LAACopy.Brain.pin) }
+                icon: { Image(systemName: pinned ? "pin.slash" : "pin") }
         }
-        .disabled(deleting)
+        .accessibilityIdentifier(target.isFolder ? "laa.brain.folder.pin" : "laa.brain.note.pin")
     }
 
     private func noteRowContent(_ file: LAABrainFile) -> some View {
@@ -1196,6 +1171,7 @@ struct LAABrainView: View {
         if let desktop = desktopActions {
             LAABrainDesktopFolderRow(name: name) { desktop.openFolder(child) }
                 .accessibilityIdentifier("laa.brain.folder.\(child)")
+                .contextMenu { itemContextMenu(.folder(path: child, name: name)) }
         } else {
             NavigationLink(value: LAABrainRoute.folder(child)) {
                 HStack(spacing: LAASpacing.x3) {
@@ -1209,9 +1185,7 @@ struct LAABrainView: View {
             }
             .buttonStyle(.plain)
             .accessibilityIdentifier("laa.brain.folder.\(child)")
-            .contextMenu {
-                if local.isReady { itemContextMenu(.folder(path: child, name: name)) }
-            }
+            .contextMenu { itemContextMenu(.folder(path: child, name: name)) }
         }
     }
 
@@ -1268,7 +1242,7 @@ struct LAABrainView: View {
             .buttonStyle(.plain)
             .accessibilityIdentifier("laa.brain.note")
             .contextMenu {
-                if local.isReady { itemContextMenu(.note(file), file: file) }
+                if local.isReady { itemContextMenu(.note(file)) }
             }
         }
     }
@@ -1318,6 +1292,7 @@ struct LAABrainView: View {
             if updated.contains(path) { updated.remove(path) } else { updated.insert(path) }
             try LAABrainPins.save(updated, root: local.isReady ? local.snapshot() : nil)
             pins = updated
+            rootRows = .init(files: files, folders: folderPaths, pins: updated)
         } catch { localError = "ピンを保存できませんでした。" }
     }
 
@@ -1344,8 +1319,8 @@ struct LAABrainView: View {
     }
 
     private func clearRemotePresentation() {
-        files = []; folderPaths = []; hits = []; searchError = nil; loadedSource = nil
-        path = []; desktopSelection = nil; desktopFolder = ""; autoEditPath = nil
+        files = []; folderPaths = []; rootRows = .init(); hits = []; searchError = nil; loadedSource = nil
+        path = []; desktopSelection = nil; desktopFolder = ""; desktopFolderOpen = false; autoEditPath = nil
         query = ""; showCreate = false; isSearching = false
     }
 
@@ -1359,7 +1334,7 @@ struct LAABrainView: View {
         if local.isSelected {
             let selectedRoot = try? local.snapshot()
             let targetSource = BrainLoadedSource.local(local.location)
-            if loadedSource != targetSource { files = []; folderPaths = [] }
+            if loadedSource != targetSource { files = []; folderPaths = []; pins = []; rootRows = .init() }
             listError = nil; localReadFailed = false; isLoading = true; isIndexing = false
             do {
                 let root = try local.snapshot()
@@ -1373,6 +1348,7 @@ struct LAABrainView: View {
                 hasRecoveryItems = hasRecovery; isLoading = false; localError = nil; isIndexing = true
                 do { pins = try LAABrainPins.load(root: root) }
                 catch { localError = "ピンを読み込めませんでした。" }
+                rootRows = .init(files: result, folders: listing.folders, pins: pins)
                 let job = Task.detached(priority: .utility) {
                     LAABrainIndex(files: result) { path in try LAABrainVaultIO.note(root: root, path: path).text }
                 }
@@ -1412,7 +1388,9 @@ struct LAABrainView: View {
                 cursor = page.nextCursor
                 if let cursor, !seen.insert(cursor).inserted || seen.count > 100 { throw LAABridgeError.invalidResponse }
             } while cursor != nil
-            files = result; loadedSource = targetSource; listError = nil; isLoading = false
+            let remoteFolders = LAABrainHierarchy.folderPaths(for: result)
+            files = result; folderPaths = remoteFolders; loadedSource = targetSource; listError = nil; isLoading = false
+            rootRows = .init(files: result, folders: remoteFolders, pins: pins)
         } catch is CancellationError { return }
         catch {
             guard !Task.isCancelled, remoteScope == scope else { return }

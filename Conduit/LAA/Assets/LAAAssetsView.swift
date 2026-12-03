@@ -1,4 +1,5 @@
 #if LAA_BUILD
+import LAAKit
 import SwiftUI
 
 private struct LAADriveSelection: Hashable, Identifiable {
@@ -18,9 +19,10 @@ struct LAAAssetsView: View {
     @State private var driveRevision = 0
     @State private var driveLayoutToggle = 0
     @State private var driveAccount: LAADriveAccountID = .workspace
-    @State private var studioSelected = false
+    @State private var section: LAAStudioHomeView.Section
+    @State private var atelier = LAAAtelierSession()
     @ObservedObject private var linkRequest = LAAWorkLinkRequest.shared
-    private let initialStudioSection: LAAStudioHomeView.Section
+    @Environment(\.laaTabBarVisible) private var tabBarVisible
     private let isActive: Bool
     @State private var showPairing = false
     @State private var selected: LAADriveSelection?
@@ -39,18 +41,23 @@ struct LAAAssetsView: View {
     @State private var deepLinkFailed = false
     @State private var preserveSelectionOnAccountChange = false
 
-    init(onRequestSettings: @escaping () -> Void, initialStudioSelected: Bool = false, initialStudioSection: LAAStudioHomeView.Section = .atelier,
-         isActive: Bool = true) {
+    init(onRequestSettings: @escaping () -> Void, initialSection: LAAStudioHomeView.Section = .atelier, isActive: Bool = true) {
         self.onRequestSettings = onRequestSettings
-        self.initialStudioSection = initialStudioSection
         self.isActive = isActive
-        _studioSelected = State(initialValue: initialStudioSelected)
+        _section = State(initialValue: initialSection)
     }
 
     var body: some View {
         Group {
-            if laaDesktop && !studioSelected { desktopContent } else { phoneContent }
+            if section == .drive {
+                if laaDesktop { desktopContent } else { driveColumn.laaTabBarClearance(tabBarVisible) }
+            } else {
+                LAAStudioHomeView(section: $section, isActive: isActive, atelier: atelier)
+            }
         }
+        .background(LAAColor.background.ignoresSafeArea())
+        .laaSubTabEdgeSwipe(selection: $section, items: LAAStudioHomeView.Section.allCases,
+                           enabled: isActive && !laaDesktop && selected == nil && !showUpload && !showPairing)
         .navigationTitle("")
         .navigationBarTitleDisplayMode(.inline)
         .toolbarBackground(.hidden, for: .navigationBar)
@@ -58,12 +65,11 @@ struct LAAAssetsView: View {
             LAASettingsToolbar(action: onRequestSettings)
             // Removed, not only hidden, while the settings card is open: UIKit keeps a bar item in the
             // accessibility tree even when its SwiftUI content is hidden.
-            if !studioSelected && !behindSettingsCard {
-                ToolbarItem(placement: .topBarTrailing) {
-                    Button { driveLayoutToggle &+= 1 } label: { Image(systemName: "square.grid.2x2") }
-                        .accessibilityLabel(Text(verbatim: "Toggle View"))
-                        .accessibilityIdentifier("laa.drive.layout")
-                        .laaHiddenBehindSettingsCard()
+            if section == .drive && !behindSettingsCard {
+                LAAChromeToolbarItem {
+                    LAAChromeIconButton(systemName: "square.grid.2x2", label: "Toggle View", identifier: "laa.drive.layout") {
+                        driveLayoutToggle &+= 1
+                    }
                 }
             }
         }
@@ -119,69 +125,28 @@ struct LAAAssetsView: View {
         }
     }
 
-    private var phoneContent: some View {
-        ZStack {
-            LAAColor.background.ignoresSafeArea()
-            if studioSelected {
-                LAAStudioHomeView(initialSection: initialStudioSection, isActive: isActive) { studioSelected = false }
-            } else {
-                ScrollView {
-                    VStack(alignment: .leading, spacing: LAASpacing.x4) {
-                        heading
-                        segments
-                        if LAADriveData.available(bridge) {
-                            driveBrowser
-                            deepLinkStatus
-                            folderStatus
-                        } else {
-                            connection
-                            deepLinkStatus
-                        }
-                    }
-                    .padding(.horizontal, 20)
-                    .padding(.vertical, LAASpacing.x4)
-                    .laaPageWidth()
-                }
-            }
-        }
-        .laaSubTabEdgeSwipe(
-            selection: $studioSelected,
-            items: [true, false],
-            enabled: !laaDesktop && selected == nil && !showUpload && !showPairing
-        )
-    }
-
-    // MARK: Desktop (Mac) list and preview
-
-    /// The Mac shell gives Drive its own sidebar entry, so the phone's
-    /// Studio/Drive segment bar has nothing left to switch here.
     private var desktopContent: some View {
-        LAAMacListDetail(listWidth: LAADesktopMetrics.listIdealWidth) {
-            desktopList
-        } detail: {
-            desktopDetail
-        }
-        .background(LAAColor.background.ignoresSafeArea())
+        LAAMacListDetail(listWidth: LAADesktopMetrics.listIdealWidth) { driveColumn } detail: { desktopDetail }
     }
 
-    private var desktopList: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: LAASpacing.x4) {
-                LAATabHeading(title: LAACopy.Assets.drive, identifier: "laa.assets.title")
-                if LAADriveData.available(bridge) {
-                    driveBrowser
-                    deepLinkStatus
-                    folderStatus
-                } else {
-                    connection
+    private var driveColumn: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            LAAStudioTabChrome(section: $section, canReload: LAADriveData.available(bridge)) { driveRevision &+= 1 }
+            ScrollView {
+                VStack(alignment: .leading, spacing: LAASpacing.x4) {
+                    if LAADriveData.available(bridge) {
+                        driveBrowser
+                        folderStatus
+                    } else { connection }
                     deepLinkStatus
                 }
+                .padding(.horizontal, LAASpacing.horizontal)
+                .padding(.vertical, LAASpacing.x4)
+                .frame(maxWidth: .infinity, alignment: .leading)
             }
-            .padding(.horizontal, LAASpacing.x4)
-            .padding(.vertical, LAASpacing.x4)
-            .frame(maxWidth: .infinity, alignment: .leading)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        .laaMacSectionCommands(.init(canReload: LAADriveData.available(bridge), reload: { driveRevision &+= 1 }))
     }
 
     @ViewBuilder private var folderStatus: some View {
@@ -252,12 +217,21 @@ struct LAAAssetsView: View {
     }
 
     private func openWorkLink() {
-        guard linkRequest.claim("assets.drive") != nil, let link = linkRequest.driveLink else { return }
-        studioSelected = false
-        deepLinkFailed = false
-        deepLinkExternalURL = link.externalURL
+        guard linkRequest.driveLink != nil || ["assets", "drive"].contains(linkRequest.url?.host ?? ""),
+              linkRequest.claim("assets.drive") != nil else { return }
+        let generation = linkRequest.generation
         deepLinkTask?.cancel()
+        deepLinkTask = nil
+        section = .drive
+        deepLinkFailed = false
+        deepLinkExternalURL = nil
+        preserveSelectionOnAccountChange = false
+        selected = nil; desktopSelected = nil
+        deepLinkTrail = []; deepLinkToken &+= 1
+        guard let link = linkRequest.driveLink else { return }
+        deepLinkExternalURL = link.externalURL
         deepLinkTask = Task { @MainActor in
+            defer { if linkRequest.generation == generation { deepLinkTask = nil } }
             do {
                 let resolution = try await LAADriveDeepLinkResolver.resolve(link, fetchMetadata: { id, account in
                     try await LAADriveData.listingMetadata(id, account: account, bridge: bridge)
@@ -265,13 +239,13 @@ struct LAAAssetsView: View {
                     try await LAADriveData.listingPage(query, bridge: bridge)
                 })
                 try Task.checkCancellation()
+                guard linkRequest.generation == generation else { return }
                 apply(resolution)
             } catch is CancellationError {
             } catch {
-                guard !Task.isCancelled else { return }
+                guard !Task.isCancelled, linkRequest.generation == generation else { return }
                 deepLinkFailed = true
             }
-            deepLinkTask = nil
         }
     }
 
@@ -387,18 +361,6 @@ struct LAAAssetsView: View {
             }
             throw error
         }
-    }
-
-    /// Keep the adjacent Drive page under the same phone tab title.
-    private var heading: some View {
-        LAATabHeading(title: LAATab.studio.title, identifier: "laa.assets.title")
-    }
-
-    private var segments: some View {
-        LAASegmentedControl(values: [true, false], selection: $studioSelected, title: { $0 ? LAACopy.Assets.studio : LAACopy.Assets.drive },
-                            identifier: { $0 ? "studio.section.studio" : "studio.drive" })
-        .accessibilityElement(children: .contain)
-        .accessibilityIdentifier("studio.segment")
     }
 
     private var connection: some View {

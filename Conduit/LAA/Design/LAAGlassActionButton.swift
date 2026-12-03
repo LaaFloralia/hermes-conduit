@@ -3,8 +3,7 @@ import LAAKit
 import SwiftUI
 
 /// The round Liquid Glass button of a composer's bottom row: attach, stop and
-/// Send. A 36 pt glass circle that answers a 44 pt touch, so the row stays
-/// 36 pt tall while every button meets the touch target.
+/// Send. It uses the same glass, glyph and hit geometry as toolbar chrome.
 ///
 /// Its colour is fixed by its role, not by whether it can be pressed now
 /// (owner, 2026-11-12: Send changed colour once text was typed; it keeps the
@@ -35,8 +34,8 @@ struct LAAGlassActionButton: View {
     var identifier: String? = nil
     let action: () -> Void
 
-    static let size = LAAType.iconButton.visual * LAAType.platformScale
-    static let touch = LAASpacing.minimumTouchTarget
+    static let size = LAAButtonMetrics.chromeIcon.visual
+    static let touch = LAAButtonMetrics.chromeIcon.hit
 
     init(systemImage: String, label: String, role: Role = .send, enabled: Bool = true,
          identifier: String? = nil, action: @escaping () -> Void) {
@@ -52,7 +51,7 @@ struct LAAGlassActionButton: View {
         Button(action: action) {
             LAAGlassActionFace(systemImage: systemImage, role: role, enabled: enabled)
         }
-        .buttonStyle(.plain)
+        .buttonStyle(LAATactilePressButtonStyle())
         .disabled(!enabled)
         .accessibilityLabel(Text(verbatim: label))
         .modifier(LAAOptionalIdentifier(identifier: identifier))
@@ -75,14 +74,7 @@ struct LAAGlassActionFace: View {
     }
 
     var body: some View {
-        Image(systemName: systemImage)
-            .font(.system(size: LAAType.iconButton.icon * LAAType.platformScale, weight: .regular))
-            .foregroundStyle(ink)
-            .frame(width: LAAGlassActionButton.size, height: LAAGlassActionButton.size)
-            .laaGlass(in: Circle(), interactive: enabled)
-            .overlay { if role == .send { LAAGlassRimReflection() } }
-            // 36 pt to the eye, 44 pt to the finger.
-            .contentShape(Circle().inset(by: -(LAAGlassActionButton.touch - LAAGlassActionButton.size) / 2))
+        LAAChromeIconSurface(systemName: systemImage, tint: ink, interactive: enabled, rimReflection: role == .send)
     }
 }
 
@@ -132,10 +124,4 @@ struct LAAGlassRimReflection: View {
     }
 }
 
-private struct LAAOptionalIdentifier: ViewModifier {
-    let identifier: String?
-    func body(content: Content) -> some View {
-        if let identifier { content.accessibilityIdentifier(identifier) } else { content }
-    }
-}
 #endif

@@ -368,12 +368,12 @@ enum LAAMarkdownParser {
     /// final line, so joining the lines restores the source exactly.
     static func split(_ text: String) -> [String] { text.components(separatedBy: "\n") }
 
-    static func lines(in text: String) -> [LAAMarkdownLine] {
+    static func lines(in text: String, startingAt start: Int = 0) -> [LAAMarkdownLine] {
         let rawLines = split(text)
         var result: [LAAMarkdownLine] = []
         result.reserveCapacity(rawLines.count)
         var fence: (marker: Character, count: Int)?
-        var offset = 0
+        var offset = start
         var frontmatterOpen = false
 
         for (index, rawLine) in rawLines.enumerated() {
@@ -392,7 +392,7 @@ enum LAAMarkdownParser {
             var markerRange = NSRange(location: 0, length: 0)
             var contentRange = NSRange(location: 0, length: length)
 
-            if index == 0, trimmed == "---" {
+            if start == 0, index == 0, trimmed == "---" {
                 frontmatterOpen = true
                 kind = .frontmatter
             } else if frontmatterOpen {
@@ -694,6 +694,88 @@ enum LAAMarkdownFormat {
         let trailing = min(selection.length, length - location)
         return LAAMarkdownEdit(text: source as String,
                                selection: NSRange(location: location, length: max(0, trailing)))
+    }
+
+    static let literalTypingAttribute = NSAttributedString.Key("LAAMarkdownLiteralTyping")
+    static let literalBoundaryAttribute = NSAttributedString.Key("LAAMarkdownLiteralBoundary")
+
+    /// Bounds of one paragraph, including its line break when present. Work is
+    /// independent of the paragraph's position in the document.
+    static func paragraph(in source: NSString, at caret: Int) -> NSRange {
+        source.lineRange(for: NSRange(location: min(max(caret, 0), source.length), length: 0))
+    }
+
+    /// Maps the complete lines around a UTF-16 replacement before TextKit
+    /// applies it. Include the right-hand line when a join can change it, but
+    /// keep it out when a whole-line replacement leaves a newline there.
+    struct ParagraphEdit {
+        let oldRange: NSRange
+        let newRange: NSRange
+        let expectedLength: Int
+
+        init?(in source: NSString, replacing range: NSRange, with replacement: String) {
+            guard range.location >= 0, range.location <= source.length,
+                  range.length >= 0, range.length <= source.length - range.location else { return nil }
+            let first = LAAMarkdownFormat.paragraph(in: source, at: range.location)
+            let end = NSMaxRange(range)
+            let last = LAAMarkdownFormat.paragraph(in: source, at: end)
+            let keepsRightBoundary = range.length > 0 && end == last.location && replacement.utf16.last == 10
+            let oldEnd = keepsRightBoundary ? last.location : NSMaxRange(last)
+            let delta = replacement.utf16.count - range.length
+            oldRange = NSRange(location: first.location, length: oldEnd - first.location)
+            newRange = NSRange(location: first.location, length: oldRange.length + delta)
+            expectedLength = source.length + delta
+        }
+    }
+
+    /// Nil means a mapped edge is no longer a line boundary (e.g. an edit
+    /// split a CRLF). The caller must rebuild context instead of clipping it.
+    static func completeParagraphs(in source: NSString, covering range: NSRange) -> [NSRange]? {
+        let end = NSMaxRange(range)
+        guard end <= source.length else { return nil }
+        var result: [NSRange] = []
+        var offset = range.location
+        while offset < end {
+            let line = paragraph(in: source, at: offset)
+            guard line.location == offset, line.length > 0, NSMaxRange(line) <= end else { return nil }
+            result.append(line)
+            offset = NSMaxRange(line)
+        }
+        if end == source.length {
+            let last = paragraph(in: source, at: end)
+            if last.length == 0 { result.append(last) }
+        }
+        return result.isEmpty ? nil : result
+    }
+
+    static func canChangeLiteralContext(_ line: String, at start: Int) -> Bool {
+        let trimmed = line.trimmingCharacters(in: .whitespacesAndNewlines)
+        return trimmed.hasPrefix("```") || trimmed.hasPrefix("~~~") || (start == 0 && trimmed == "---")
+    }
+
+    /// A typing shortcut only reads the paragraph at the caret. The UIKit
+    /// caller applies this UTF-16 edit directly, without diffing the note.
+    static func typingShortcut(in source: NSString, range: NSRange, input: String) -> (range: NSRange, replacement: String)? {
+        guard input == " " || input == "\n", range.length == 0, range.location <= source.length else { return nil }
+        var start = 0, end = 0
+        source.getLineStart(&start, end: nil, contentsEnd: &end, for: range)
+        guard range.location == end else { return nil }
+        let lineRange = NSRange(location: start, length: end - start)
+        let line = source.substring(with: lineRange)
+        let indentation = line.prefix { $0 == " " || $0 == "\t" }
+        let marker = line.dropFirst(indentation.count)
+        if input == "\n" {
+            let trimmed = marker.trimmingCharacters(in: .whitespaces)
+            if trimmed == "-" && marker != "-" || ["- [ ]", "- [x]", "- [X]"].contains(trimmed) {
+                return (lineRange, "")
+            }
+            return nil
+        }
+        switch marker {
+        case "・", "-", "*", "- ", "* ": return (lineRange, indentation + "- ")
+        case "[]": return (lineRange, indentation + "- [ ] ")
+        default: return nil
+        }
     }
 
     /// Return inside a list continues it; Return on an empty item ends the

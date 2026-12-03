@@ -32,7 +32,7 @@ final class LAAMacShellAppearanceUITests: XCTestCase {
         let brightness = (mainBefore >> 16 & 255) + (mainBefore >> 8 & 255) + (mainBefore & 255)
         XCTAssertEqual(brightness < 384, dark, "The actual canvas follows the requested system appearance")
         #if !targetEnvironment(macCatalyst)
-        for label in ["Chat", "Work", "Today", "Doc", "Studio"] {
+        for label in ["Chat", "Work", "Today", "Doc", "Astrantia"] {
             let tab = app.laaTab(label)
             XCTAssertTrue(tab.waitForExistence(timeout: 5), label)
             XCTAssertEqual(tab.isSelected, label == "Today")

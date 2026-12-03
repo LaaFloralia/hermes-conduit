@@ -143,7 +143,7 @@ struct LAAWorkMessageForm: View {
                              enabled: canSubmit, identifier: "\(composerPrefix).send", action: { submit() })
             // Keep the AX target on the button rather than any host
             // overlay that can extend into the keyboard during a cached reopen.
-            .contentShape(.accessibility, Circle().inset(by: -(LAAGlassActionButton.touch - LAAGlassActionButton.size) / 2))
+            .contentShape(.accessibility, Rectangle())
     }
 
     /// Attached pictures stay above the field as thumbnails (owner,

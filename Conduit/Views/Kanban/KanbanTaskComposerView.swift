@@ -622,7 +622,7 @@ struct KanbanModelOverrideSheet: View {
     }
 
     private func displayEffort(_ effort: String) -> String {
-        effort == "none" ? AppLocalization.string("None (thinking off)") : effort.capitalized.replacingOccurrences(of: "Xhigh", with: AppLocalization.string("Extra High"))
+        effort == "none" ? AppLocalization.string("None (Thinking off)") : effort.capitalized.replacingOccurrences(of: "Xhigh", with: AppLocalization.string("Extra High"))
     }
 
     private func seedCustomFields() {

@@ -171,11 +171,7 @@ struct LAATodayView: View {
     }
     private var dateNavigation: some View {
         HStack {
-            Button { move(-1) } label: {
-                LAAIconImage(.back, size: LAAType.iconButton.icon * LAAType.platformScale)
-                    .frame(width: LAASpacing.minimumTouchTarget, height: LAASpacing.minimumTouchTarget)
-                    .contentShape(Rectangle())
-            }.accessibilityLabel(Text(verbatim: "Back"))
+            LAAChromeIconButton(icon: .back, label: "Back", tint: LAAColor.text) { move(-1) }
             Spacer(minLength: 4)
             if calendar.mode == .month {
                 Text(verbatim: LAADateText.string(calendar.selectedDate, .yearMonth))
@@ -187,12 +183,7 @@ struct LAATodayView: View {
                 Button { calendar.selectedDate = .now } label: { Text(verbatim: "Today") }
             }
             Spacer(minLength: 4)
-            Button { move(1) } label: {
-                LAAIconImage(.back, size: LAAType.iconButton.icon * LAAType.platformScale)
-                    .scaleEffect(x: -1, y: 1)
-                    .frame(width: LAASpacing.minimumTouchTarget, height: LAASpacing.minimumTouchTarget)
-                    .contentShape(Rectangle())
-            }.accessibilityLabel(Text(verbatim: "Next"))
+            LAAChromeIconButton(systemName: "chevron.right", label: "Next", tint: LAAColor.text) { move(1) }
         }
         .buttonStyle(.plain)
         .foregroundStyle(LAAColor.text)
@@ -246,7 +237,7 @@ struct LAATodayView: View {
         let events = calendar.events.filter { $0.overlaps(start: first, end: last) }
         return LAATodayDaySection(date: first, events: events, select: { selectedEvent = $0 }) {
             if showsCalendarMenu && !calendar.calendars.isEmpty {
-                Menu {
+                LAAChromeIconMenu(icon: .more, label: "Visible Calendars") {
                     ForEach(calendar.calendars) { item in
                         Button {
                             if calendar.selectedCalendarIDs.contains(item.id) { calendar.selectedCalendarIDs.remove(item.id) }
@@ -257,12 +248,7 @@ struct LAATodayView: View {
                             }
                         }
                     }
-                } label: {
-                    LAAIconImage(.more, size: LAAType.iconButton.icon * LAAType.platformScale)
-                        .frame(width: LAASpacing.minimumTouchTarget, height: LAASpacing.minimumTouchTarget)
-                        .contentShape(Rectangle())
                 }
-                .accessibilityLabel(Text(verbatim: "Visible Calendars"))
             }
         }
     }

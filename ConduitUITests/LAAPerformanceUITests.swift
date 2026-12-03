@@ -1,4 +1,4 @@
-#if LAA_BUILD
+#if LAA_BUILD && !targetEnvironment(macCatalyst)
 import QuartzCore
 import XCTest
 

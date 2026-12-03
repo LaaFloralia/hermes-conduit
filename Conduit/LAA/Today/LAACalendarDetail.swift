@@ -56,7 +56,7 @@ struct LAACalendarDetail: View {
             .background(LAAColor.background)
             .toolbar {
                 if onClose == nil {
-                    ToolbarItem(placement: .cancellationAction) {
+                    LAAChromeToolbarItem(placement: .cancellationAction) {
                         LAACloseButton { dismiss() }.accessibilityIdentifier("laa.today.event.close")
                     }
                 }

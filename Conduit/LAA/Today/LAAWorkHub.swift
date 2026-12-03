@@ -85,8 +85,11 @@ struct LAAWorkHub: View {
         }
         /// Findings send no notification, so this count is how the owner notices them (D-18).
         func title(decisions: Int, findings: Int) -> String {
-            let number = self == .decisions ? decisions : (self == .findings ? findings : 0)
+            let number = count(decisions: decisions, findings: findings)
             return number > 0 ? "\(title) \(number)" : title
+        }
+        func count(decisions: Int, findings: Int) -> Int {
+            self == .decisions ? decisions : (self == .findings ? findings : 0)
         }
     }
 
@@ -155,15 +158,13 @@ struct LAAWorkHub: View {
         .navigationTitle(Text(verbatim: "")).navigationBarTitleDisplayMode(.inline)
         .toolbarBackground(.hidden, for: .navigationBar)
         .toolbar {
-            ToolbarItem(placement: .topBarTrailing) {
+            LAAChromeToolbarItem {
                 let lowest = LAAUsageGauge.lowestWeeklyRemaining(usageState.usage.value ?? [])
                 let usageLevel = LAAMeterLevel(remainingPercent: lowest)
-                Button { showUsage = true } label: {
-                    Image(systemName: LAAUsageGauge.symbol(lowest))
-                        .foregroundStyle(usageLevel == .unknown ? LAAColor.secondaryText : palette.meter(usageLevel))
-                        .contentTransition(.symbolEffect(.replace))
+                LAAChromeIconButton(systemName: LAAUsageGauge.symbol(lowest), label: "Usage", identifier: "work.usage",
+                                    tint: usageLevel == .unknown ? LAAColor.secondaryText : palette.meter(usageLevel)) {
+                    showUsage = true
                 }
-                .accessibilityLabel(Text(verbatim: "Usage")).accessibilityIdentifier("work.usage")
                 .accessibilityValue(Text(verbatim: lowest.map {
                     LAACopy.Usage.lowestWeekly + " " + $0.formatted(.number.precision(.fractionLength(0))) + "%"
                 } ?? ""))
@@ -172,33 +173,26 @@ struct LAAWorkHub: View {
             // Separate item: a grouped toolbar control can collapse into a
             // menu on Catalyst, where the session stays open in its pane.
             if section == .projects && !laaDesktop {
-                // New sits top right as an icon; the list starts under the search.
-                ToolbarItem(placement: .topBarTrailing) {
-                    Button { createID += 1 } label: { Image(systemName: "plus") }
-                        .accessibilityLabel("New Project").accessibilityIdentifier("work.projects.new")
+                LAAChromeToolbarItem {
+                    LAAChromeIconButton(systemName: "plus", label: AppLocalization.string("New Project"), identifier: "work.projects.new") { createID += 1 }
                         .disabled(bridge.status != .paired)
                 }
             } else if section == .sessions {
-                ToolbarItem(placement: .topBarTrailing) {
+                LAAChromeToolbarItem {
                     if laaDesktop {
-                        Button { createID += 1 } label: { Label("New", systemImage: "plus") }
-                            .accessibilityIdentifier("work.sessions.new")
+                        LAAChromeIconButton(systemName: "plus", label: AppLocalization.string("New Session"), identifier: "work.sessions.new") { createID += 1 }
                             .disabled(bridge.status != .paired)
                     } else {
-                        Menu {
+                        LAAChromeIconMenu(systemName: "plus", label: AppLocalization.string("New"), identifier: "work.create") {
                             Button("New Session") { createID += 1 }.accessibilityIdentifier("work.sessions.new")
-                        } label: { Image(systemName: "plus") }
-                            .accessibilityLabel("New").accessibilityIdentifier("work.create")
-                            .disabled(bridge.status != .paired)
+                        }
+                        .disabled(bridge.status != .paired)
                     }
                 }
             } else if section == .tasks {
-                ToolbarItem(placement: .topBarTrailing) {
-                    Button { createID += 1 } label: {
-                        Image(systemName: "plus")
-                    }
-                    .accessibilityLabel("New Task").accessibilityIdentifier("work.linear.add")
-                    .disabled(bridge.status != .paired)
+                LAAChromeToolbarItem {
+                    LAAChromeIconButton(systemName: "plus", label: AppLocalization.string("New Task"), identifier: "work.linear.add") { createID += 1 }
+                        .disabled(bridge.status != .paired)
                 }
             }
         }
@@ -273,23 +267,45 @@ struct LAAWorkHub: View {
         }
     }
 
+    #if DEBUG
+    // Keep SwiftUI's opaque picker/tag types inside the app module when an
+    // optimized, testable iOS build links the Campaigns snapshot bundle.
+    @inline(never) static func decisionPickerForSnapshot(_ page: DecisionSection) -> AnyView {
+        AnyView(decisionPicker(selection: .constant(page), decisions: 0, findings: 0))
+    }
+    #endif
+
     static func decisionPicker(selection: Binding<DecisionSection>, decisions: Int, findings: Int) -> some View {
-        Menu {
+        let selected = selection.wrappedValue
+        let count = selected.count(decisions: decisions, findings: findings)
+        return Menu {
             Picker("Decision Board", selection: selection) {
                 ForEach(DecisionSection.allCases, id: \.self) { page in
-                    Text(verbatim: page.title(decisions: decisions, findings: findings)).tag(page)
+                    HStack {
+                        Text(verbatim: page.title)
+                        LAANotificationBadge(count: page.count(decisions: decisions, findings: findings), size: .compact, separationRing: false)
+                            .accessibilityHidden(true)
+                    }
+                    .accessibilityLabel(Text(verbatim: page.title(decisions: decisions, findings: findings)))
+                    .tag(page)
                 }
             }
             .pickerStyle(.inline)
         } label: {
             Label {
-                Text(verbatim: selection.wrappedValue.title(decisions: decisions, findings: findings)).laaTextStyle(.body)
+                HStack(spacing: LAASpacing.x1) {
+                    Text(verbatim: selected.title).laaTextStyle(.body)
+                    LAANotificationBadge(count: count, size: .compact, separationRing: false)
+                        .accessibilityHidden(true)
+                }
             } icon: {
                 Image(systemName: "chevron.down").accessibilityHidden(true)
             }
             .frame(minHeight: LAASpacing.minimumTouchTarget)
             .contentShape(Rectangle())
         }
+        .accessibilityLabel(Text(verbatim: selected.title))
+        .accessibilityValue(Text(verbatim: count > 0 ? count.formatted() : ""))
         .accessibilityIdentifier("work.decisions.sections")
     }
 

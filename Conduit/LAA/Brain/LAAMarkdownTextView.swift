@@ -12,7 +12,9 @@ struct LAAMarkdownTextView: UIViewRepresentable {
     let autoFocus: Bool
     let isEnabled: Bool
     var identifier: String = ""
+    var segmentID: UUID? = nil
     var onOpenLink: ((String) -> Void)? = nil
+    var onPasteImage: ((NSItemProvider) -> Void)? = nil
     let onTextChange: (String) -> Void
     let onSelectionChange: (NSRange) -> Void
 
@@ -34,7 +36,9 @@ struct LAAMarkdownTextView: UIViewRepresentable {
     func updateUIView(_ view: LAAMarkdownUITextView, context: Context) {
         context.coordinator.parent = self
         view.session = session
+        view.segmentID = segmentID
         view.onOpenLink = onOpenLink
+        view.onPasteImage = onPasteImage
         view.isEditable = isEnabled
         view.requestInitialFocus(autoFocus && isEnabled)
         if !identifier.isEmpty { view.accessibilityIdentifier = identifier }
@@ -55,6 +59,7 @@ struct LAAMarkdownTextView: UIViewRepresentable {
         DispatchQueue.main.async { [weak view] in
             guard let view else { return }
             context.coordinator.refreshHeight(view)
+            session.restoreAttachmentCaret(in: view)
         }
     }
 
@@ -83,6 +88,12 @@ struct LAAMarkdownTextView: UIViewRepresentable {
 
         func attach(_ view: LAAMarkdownUITextView) {
             self.view = view
+            paragraphBeforeEdit = nil
+            // Observe TextKit without replacing any text storage delegate.
+            let notification = NSTextStorage.didProcessEditingNotification
+            NotificationCenter.default.removeObserver(self, name: notification, object: nil)
+            NotificationCenter.default.addObserver(self, selector: #selector(textStorageDidProcessEditing(_:)),
+                                                   name: notification, object: view.textStorage)
             view.session = parent.session
             parent.session.attachIfNeeded(view)
             view.onTextSettled = { [weak self, weak view] in
@@ -114,12 +125,83 @@ struct LAAMarkdownTextView: UIViewRepresentable {
             reportSelection(textView)
         }
 
+        private struct CharacterEdit: Equatable {
+            let range: NSRange
+            let delta: Int
+        }
+
+        private struct ParagraphEditPlan {
+            let edit: LAAMarkdownFormat.ParagraphEdit
+            let literal: LAAMarkdownBlockKind?
+            let expected: CharacterEdit
+            let replacement: String
+            var observed: CharacterEdit?
+        }
+
+        private var paragraphBeforeEdit: ParagraphEditPlan?
+
+        @objc private func textStorageDidProcessEditing(_ notification: Notification) {
+            guard !styling, let storage = notification.object as? NSTextStorage,
+                  storage.editedMask.contains(.editedCharacters), var plan = paragraphBeforeEdit else { return }
+            guard plan.observed == nil else {
+                // Multiple character-edit notifications are not one verified replacement.
+                paragraphBeforeEdit = nil
+                return
+            }
+            plan.observed = CharacterEdit(range: storage.editedRange, delta: storage.changeInLength)
+            paragraphBeforeEdit = plan
+        }
+
         func textViewDidChange(_ textView: UITextView) {
-            guard !styling, !isApplyingEdit(textView) else { return }
-            guard (textView as? LAAMarkdownUITextView)?.acceptsLiveStyling == true else { return }
-            let caret = textView.selectedRange.location
-            restyle(textView, full: requiresFullRestyle(textView.text, caret: caret))
-            sendText(textView)
+            guard !styling, !isApplyingEdit(textView), let markdown = textView as? LAAMarkdownUITextView else { return }
+            let before = paragraphBeforeEdit
+            paragraphBeforeEdit = nil
+            guard markdown.acceptsLiveStyling else { return }
+            let source = markdown.textStorage.string as NSString
+            if !markdown.needsFullRestyleAfterEdit, let before, source.length == before.edit.expectedLength,
+               before.observed == before.expected, NSMaxRange(before.expected.range) <= source.length,
+               source.substring(with: before.expected.range).utf16.elementsEqual(before.replacement.utf16),
+               let paragraphs = LAAMarkdownFormat.completeParagraphs(in: source, covering: before.edit.newRange),
+               !paragraphs.contains(where: { changesLiteralContext(in: source, range: $0, literal: before.literal) }) {
+                // TextKit already moved suffix attributes by the edit's UTF-16
+                // delta. Regenerate only the paragraphs whose contents changed.
+                for range in paragraphs { applyParagraph(markdown, range: range, literal: before.literal) }
+                if NSMaxRange(before.edit.newRange) == source.length {
+                    markdown.emptyLastParagraphKind = paragraphs.last?.length == 0 ? before.literal : nil
+                }
+                lastCaretLine = LAAMarkdownFormat.paragraph(in: source, at: markdown.selectedRange.location).location
+                sendText(markdown)
+                return
+            }
+            markdown.needsFullRestyleAfterEdit = false
+            restyle(markdown, full: true)
+            sendText(markdown)
+        }
+
+        func prepareLocalizedEdit(_ view: LAAMarkdownUITextView, range: NSRange, replacement: String) {
+            paragraphBeforeEdit = nil
+            let source = view.textStorage.string as NSString
+            guard let edit = LAAMarkdownFormat.ParagraphEdit(in: source, replacing: range, with: replacement),
+                  let paragraphs = LAAMarkdownFormat.completeParagraphs(in: source, covering: edit.oldRange),
+                  let first = paragraphs.first else { return }
+            let literal = view.literalKind(at: first.location)
+            for paragraph in paragraphs {
+                let location = paragraph.location
+                let boundary = location < source.length &&
+                    view.textStorage.attribute(LAAMarkdownFormat.literalBoundaryAttribute, at: location, effectiveRange: nil) != nil
+                if boundary || view.literalKind(at: location) != literal || changesLiteralContext(in: source, range: paragraph, literal: literal) {
+                    return
+                }
+            }
+            let insertedLength = replacement.utf16.count
+            let expected = CharacterEdit(range: NSRange(location: range.location, length: insertedLength), delta: insertedLength - range.length)
+            paragraphBeforeEdit = ParagraphEditPlan(edit: edit, literal: literal, expected: expected, replacement: replacement)
+        }
+
+        private func changesLiteralContext(in source: NSString, range: NSRange, literal: LAAMarkdownBlockKind?) -> Bool {
+            let line = source.substring(with: range)
+            if LAAMarkdownFormat.canChangeLiteralContext(line, at: range.location) { return true }
+            return literal == .frontmatter && ["---", "..."].contains(line.trimmingCharacters(in: .whitespacesAndNewlines))
         }
 
         func textViewDidChangeSelection(_ textView: UITextView) {
@@ -132,10 +214,13 @@ struct LAAMarkdownTextView: UIViewRepresentable {
         }
 
         func textView(_ textView: UITextView, shouldChangeTextIn range: NSRange, replacementText text: String) -> Bool {
-            // A paste spans lines the caret's paragraph restyle would miss.
-            if text.contains("\n") || (text as NSString).length > 2,
-               let markdown = textView as? LAAMarkdownUITextView {
-                markdown.needsFullRestyleAfterEdit = true
+            guard !isApplyingEdit(textView) else { return true }
+            if let markdown = textView as? LAAMarkdownUITextView, markdown.acceptsLiveStyling {
+                prepareLocalizedEdit(markdown, range: range, replacement: text)
+                if let edit = LAAMarkdownFormat.typingShortcut(in: markdown.textStorage.string as NSString, range: range, input: text),
+                   markdown.literalKind(at: edit.range.location) == nil {
+                    return !markdown.replaceLocally(edit.range, with: edit.replacement)
+                }
             }
             if text == "\t", let markdown = textView as? LAAMarkdownUITextView,
                markdown.acceptsLiveStyling,
@@ -145,10 +230,14 @@ struct LAAMarkdownTextView: UIViewRepresentable {
             }
             guard text == "\n" else { return true }
             guard let markdownView = textView as? LAAMarkdownUITextView, markdownView.acceptsLiveStyling else { return true }
-            let source = (textView.text as NSString).replacingCharacters(in: range, with: "")
-            guard let edit = LAAMarkdownFormat.returnInsertion(text: source, caret: range.location) else { return true }
-            markdownView.apply(edit)
-            return false
+            let source = markdownView.textStorage.string as NSString
+            let para = LAAMarkdownFormat.paragraph(in: source, at: range.location)
+            guard NSMaxRange(range) <= NSMaxRange(para), markdownView.literalKind(at: para.location) == nil else { return true }
+            let localCaret = range.location - para.location
+            let paragraph = source.substring(with: para) as NSString
+            let remaining = paragraph.replacingCharacters(in: .init(location: localCaret, length: range.length), with: "")
+            guard let edit = LAAMarkdownFormat.returnInsertion(text: remaining, caret: localCaret) else { return true }
+            return !markdownView.replaceLocally(para, with: edit.text, caret: para.location + edit.selection.location)
         }
 
         func textView(_ textView: UITextView, shouldInteractWith URL: URL, in characterRange: NSRange,
@@ -191,11 +280,8 @@ struct LAAMarkdownTextView: UIViewRepresentable {
         private func selectionChanged(_ textView: UITextView) {
             reportSelection(textView)
             guard (textView as? LAAMarkdownUITextView)?.acceptsLiveStyling == true else { return }
-            let text = textView.text ?? ""
-            let lines = LAAMarkdownParser.lines(in: text)
-            let caret = textView.selectedRange.location
-            let line = lines.first { NSLocationInRange(caret, $0.range) || caret == $0.range.location }
-            let location = line?.range.location ?? NSNotFound
+            guard let view = textView as? LAAMarkdownUITextView else { return }
+            let location = LAAMarkdownFormat.paragraph(in: view.textStorage.string as NSString, at: view.selectedRange.location).location
             guard location != lastCaretLine else { return }
             let previous = lastCaretLine
             lastCaretLine = location
@@ -221,56 +307,36 @@ struct LAAMarkdownTextView: UIViewRepresentable {
             }
         }
 
-        private func requiresFullRestyle(_ text: String, caret: Int) -> Bool {
-            guard (text as NSString).length < 4000 else { return false }
-            let lines = LAAMarkdownParser.lines(in: text)
-            guard let line = lines.first(where: { NSLocationInRange(caret, $0.range) || caret == $0.range.location }) else {
-                return true
-            }
-            if case .fence = line.kind { return true }
-            return line.text.contains("```") || line.text.contains("~~~")
-        }
-
-        /// Applies the styling for `locations` (line starts) plus the lines
-        /// around them, leaving the rest of the document untouched so typing
-        /// in a long note stays immediate.
         func restyle(_ textView: UITextView, locations: [Int]) {
-            let text = textView.text ?? ""
-            let lines = LAAMarkdownParser.lines(in: text)
-            var target = NSRange(location: NSNotFound, length: 0)
-            for location in locations where location != NSNotFound {
-                guard let index = lines.firstIndex(where: { $0.range.location == location }) else { continue }
-                for offset in [index - 1, index, index + 1] where lines.indices.contains(offset) {
-                    target = union(target, lines[offset].range)
-                }
+            guard let view = textView as? LAAMarkdownUITextView else { return }
+            let source = view.textStorage.string as NSString
+            for location in locations where location != NSNotFound && location <= source.length {
+                let range = LAAMarkdownFormat.paragraph(in: source, at: location)
+                // A fence delimiter must keep its exact cached boundary attributes.
+                if view.literalKind(at: range.location) == nil { applyParagraph(view, range: range, literal: nil) }
             }
-            guard target.location != NSNotFound else { return }
-            apply(textView, target: target)
         }
 
         func restyle(_ textView: UITextView, full: Bool) {
+            paragraphBeforeEdit = nil
             let text = textView.text ?? ""
-            let target = NSRange(location: 0, length: (text as NSString).length)
-            apply(textView, target: full ? target : dirtyRange(textView, text: text))
+            let range = NSRange(location: 0, length: (text as NSString).length)
+            let output = LAAMarkdownStyler.output(for: text, caretLocation: textView.selectedRange.location, detectsLinks: parent.onOpenLink != nil)
+            apply(textView, target: range, output: output)
+            if let view = textView as? LAAMarkdownUITextView {
+                view.emptyLastParagraphKind = output.emptyLastParagraphKind
+            }
             if textView.markedTextRange == nil { refreshHeight(textView) }
         }
 
-        private func dirtyRange(_ textView: UITextView, text: String) -> NSRange {
-            let caret = min(max(0, textView.selectedRange.location), (text as NSString).length)
-            let lines = LAAMarkdownParser.lines(in: text)
-            guard let index = lines.firstIndex(where: { NSLocationInRange(caret, $0.range) || caret == $0.range.location }) else {
-                return NSRange(location: 0, length: (text as NSString).length)
-            }
-            var target = lines[index].range
-            if lines.indices.contains(index - 1) { target = union(target, lines[index - 1].range) }
-            if lines.indices.contains(index + 1) { target = union(target, lines[index + 1].range) }
-            return target
+        private func applyParagraph(_ view: LAAMarkdownUITextView, range: NSRange, literal: LAAMarkdownBlockKind?) {
+            let output = LAAMarkdownStyler.paragraphOutput(in: view.textStorage.string as NSString, range: range,
+                                                           caretLocation: view.selectedRange.location, literalKind: literal,
+                                                           detectsLinks: parent.onOpenLink != nil)
+            apply(view, target: range, output: output)
         }
 
-        private func apply(_ textView: UITextView, target: NSRange) {
-            let text = textView.text ?? ""
-            let output = LAAMarkdownStyler.output(for: text, caretLocation: textView.selectedRange.location,
-                                                   limit: target, detectsLinks: parent.onOpenLink != nil)
+        private func apply(_ textView: UITextView, target: NSRange, output: LAAMarkdownStyler.Output) {
             heightMeasure = nil
             let storage = textView.textStorage
             let limit = NSRange(location: 0, length: storage.length)
@@ -291,6 +357,7 @@ struct LAAMarkdownTextView: UIViewRepresentable {
                 url.queryItems = [URLQueryItem(name: "target", value: link.target)]
                 if let value = url.url { storage.addAttribute(.link, value: value, range: link.range) }
             }
+            if let view = textView as? LAAMarkdownUITextView { view.setGlyphs(output.glyphs, in: NSIntersectionRange(target, limit)) }
             storage.endEditing()
             // Hidden Markdown markers must never become the next character's
             // font. In particular an empty checklist item still has a body-size caret.
@@ -299,15 +366,6 @@ struct LAAMarkdownTextView: UIViewRepresentable {
                 textView.typingAttributes = base.attributes
             }
             styling = false
-            (textView as? LAAMarkdownUITextView)?.glyphs = output.glyphs
-        }
-
-        private func union(_ range: NSRange, _ other: NSRange) -> NSRange {
-            if range.location == NSNotFound { return other }
-            if other.location == NSNotFound { return range }
-            let start = min(range.location, other.location)
-            let end = max(NSMaxRange(range), NSMaxRange(other))
-            return NSRange(location: start, length: end - start)
         }
 
         func measuredHeight(of textView: UITextView, width: CGFloat) -> CGFloat {
@@ -355,6 +413,21 @@ final class LAAMarkdownEditingSession: ObservableObject {
     weak var textView: LAAMarkdownUITextView?
     private var lastSelection = NSRange(location: 0, length: 0)
     var onInsertTable: (() -> Void)?
+    // The editor can replace its UITextViews when an attachment splits a run.
+    let undoManager = UndoManager()
+    private var attachmentSelection: (id: UUID, range: NSRange)?
+
+    func scheduleAttachmentSelection(_ id: UUID, _ range: NSRange) {
+        attachmentSelection = (id, range)
+    }
+
+    func restoreAttachmentCaret(in view: LAAMarkdownUITextView) {
+        guard let selection = attachmentSelection, view.segmentID == selection.id, view.window != nil, view.isEditable,
+              NSMaxRange(selection.range) <= view.textStorage.length, view.becomeFirstResponder() else { return }
+        attachmentSelection = nil
+        view.selectedRange = selection.range
+        attach(view)
+    }
 
     var selection: NSRange { lastSelection }
 
@@ -381,7 +454,11 @@ final class LAAMarkdownEditingSession: ObservableObject {
     }
 
     func updateBlock(_ view: LAAMarkdownUITextView) {
-        let style = LAAMarkdownFormat.blockStyle(at: view.selectedRange.location, in: view.text)
+        let source = view.textStorage.string as NSString
+        let range = LAAMarkdownFormat.paragraph(in: source, at: view.selectedRange.location)
+        let style = view.literalKind(at: range.location) == nil
+            ? LAAMarkdownParser.lines(in: source.substring(with: range), startingAt: range.location).first.map(LAAMarkdownFormat.block(of:)) ?? .body
+            : .body
         if style != block { block = style }
     }
 
@@ -391,15 +468,17 @@ final class LAAMarkdownEditingSession: ObservableObject {
             return
         }
         guard action != .table else { onInsertTable?(); return }
-        guard let view = textView, view.markedTextRange == nil else { return }
+        guard textView?.markedTextRange == nil else { return }
+        if action == .undo { undoManager.undo(); return }
+        if action == .redo { undoManager.redo(); return }
+        guard let view = textView else { return }
         // The bar may be tapped after the keyboard closed: restore the caret
         // the person last placed instead of applying at the file start.
         let selection = view.selectedRange.length > 0 || view.isFirstResponder ? view.selectedRange : lastSelection
         let edit: LAAMarkdownEdit
         switch action {
         case .dismissKeyboard: view.resignFirstResponder(); return
-        case .undo: view.undoManager?.undo(); return
-        case .redo: view.undoManager?.redo(); return
+        case .undo, .redo: return
         case .indent(let outdent):
             guard let change = LAAMarkdownFormat.indentChange(text: view.text, selection: selection, outdent: outdent) else { return }
             edit = change
@@ -420,10 +499,36 @@ final class LAAMarkdownEditingSession: ObservableObject {
 /// A text view that draws list glyphs in the margin (the characters stay in
 /// the source, hidden) and lets a tap on a checkbox tick it.
 final class LAAMarkdownUITextView: UITextView {
-    var glyphs: [LAAMarkdownStyler.Glyph] = [] {
-        didSet { if glyphs != oldValue { setNeedsDisplay() } }
+    // TextKit moves attributes with source characters, so only the edited
+    // paragraph's markers need replacing when UTF-16 offsets shift.
+    static let listGlyphAttribute = NSAttributedString.Key("laa.markdown.listGlyph")
+    var glyphs: [LAAMarkdownStyler.Glyph] { glyphs(in: NSRange(location: 0, length: textStorage.length)) }
+
+    func setGlyphs(_ glyphs: [LAAMarkdownStyler.Glyph], in range: NSRange) {
+        if range.length > 0 {
+            textStorage.removeAttribute(Self.listGlyphAttribute, range: range)
+            for glyph in glyphs where NSLocationInRange(glyph.lineLocation, range) {
+                textStorage.addAttribute(Self.listGlyphAttribute, value: NSNumber(value: glyph.kind.marker),
+                                         range: NSRange(location: glyph.lineLocation, length: 1))
+            }
+        }
+        setNeedsDisplay()
     }
+
+    private func glyphs(in range: NSRange) -> [LAAMarkdownStyler.Glyph] {
+        guard range.length > 0 else { return [] }
+        var result: [LAAMarkdownStyler.Glyph] = []
+        textStorage.enumerateAttribute(Self.listGlyphAttribute, in: range, options: [.longestEffectiveRangeNotRequired]) { value, run, _ in
+            guard let marker = (value as? NSNumber)?.intValue, let kind = LAAMarkdownStyler.Glyph.Kind(marker: marker) else { return }
+            result.append(.init(lineLocation: run.location, kind: kind))
+        }
+        return result
+    }
+
+    override var undoManager: UndoManager? { session?.undoManager ?? super.undoManager }
     var onOpenLink: ((String) -> Void)?
+    var onPasteImage: ((NSItemProvider) -> Void)?
+    var segmentID: UUID?
     var onCheckboxTap: ((Int) -> Void)?
     var onTextSettled: (() -> Void)?
     var onSelectionSettled: (() -> Void)?
@@ -493,6 +598,41 @@ final class LAAMarkdownUITextView: UITextView {
     }
 
     required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
+
+    override func paste(_ sender: Any?) {
+        if isEditable, let onPasteImage,
+           let provider = UIPasteboard.general.itemProviders.first(where: { $0.hasItemConformingToTypeIdentifier("public.image") }) {
+            onPasteImage(provider)
+        } else { super.paste(sender) }
+    }
+
+    var emptyLastParagraphKind: LAAMarkdownBlockKind?
+    func literalKind(at location: Int) -> LAAMarkdownBlockKind? {
+        if location == textStorage.length {
+            switch emptyLastParagraphKind {
+            case .code, .frontmatter: return emptyLastParagraphKind
+            default: return nil
+            }
+        }
+        guard location < textStorage.length,
+              let kind = textStorage.attribute(LAAMarkdownFormat.literalTypingAttribute, at: location, effectiveRange: nil) as? String else { return nil }
+        return kind == "frontmatter" ? .frontmatter : .code
+    }
+
+    @discardableResult func replaceLocally(_ selection: NSRange, with replacement: String, caret: Int? = nil) -> Bool {
+        guard isEditable, acceptsLiveStyling,
+              let from = position(from: beginningOfDocument, offset: selection.location),
+              let to = position(from: from, offset: selection.length),
+              let range = textRange(from: from, to: to) else { return false }
+        (delegate as? LAAMarkdownTextView.Coordinator)?.prepareLocalizedEdit(self, range: selection, replacement: replacement)
+        applying = true
+        replace(range, withText: replacement)
+        selectedRange = NSRange(location: caret ?? selection.location + replacement.utf16.count, length: 0)
+        applying = false
+        delegate?.textViewDidChange?(self)
+        onSelectionSettled?()
+        return true
+    }
 
     /// Whole-document edit from a toolbar command. Goes through the text
     /// input system so one undo step puts the previous text back.
@@ -667,10 +807,10 @@ final class LAAMarkdownUITextView: UITextView {
 
     override func draw(_ rect: CGRect) {
         super.draw(rect)
-        guard !glyphs.isEmpty else { return }
+        guard !rect.isEmpty else { return }
         let ink = UIColor(LAAColor.secondaryText)
         let accent = UIColor(LAAColor.link)
-        for (glyph, line) in positionedGlyphs() where line.intersects(rect) {
+        for (glyph, line) in positionedGlyphs(in: rect) where line.intersects(rect) {
             let x = max(line.minX - LAAMarkdownStyler.gutter + 2, 0)
             switch glyph.kind {
             case .bullet:
@@ -702,33 +842,45 @@ final class LAAMarkdownUITextView: UITextView {
         }
     }
 
-    private func positionedGlyphs() -> [(LAAMarkdownStyler.Glyph, CGRect)] {
-        // One forward layout walk, instead of one UIKit caret geometry request
-        // per bullet. Use the same boxes for drawing and hit testing.
+    private func positionedGlyphs(in rect: CGRect) -> [(LAAMarkdownStyler.Glyph, CGRect)] {
+        // Drawing and hit testing read just the paragraphs around the visible
+        // region, including a margin for glyphs that straddle its edge.
+        let source = textStorage.string as NSString
+        let x = bounds.midX
+        let top = closestPosition(to: CGPoint(x: x, y: rect.minY - 16))
+        let bottom = closestPosition(to: CGPoint(x: x, y: rect.maxY + 16))
+        let start = top.map { offset(from: beginningOfDocument, to: $0) } ?? 0
+        let end = bottom.map { offset(from: beginningOfDocument, to: $0) } ?? source.length
+        let lower = LAAMarkdownFormat.paragraph(in: source, at: min(start, end))
+        let upper = LAAMarkdownFormat.paragraph(in: source, at: max(start, end))
+        let range = NSRange(location: lower.location, length: NSMaxRange(upper) - lower.location)
+        let glyphs = glyphs(in: range)
         guard glyphs.count >= 64, let manager = textLayoutManager else {
             return glyphs.compactMap { glyph in lineRect(for: glyph.lineLocation).map { (glyph, $0) } }
         }
-        let start = manager.documentRange.location
+        // A large repaint can cover many rows. Walk the TextKit fragments
+        // once rather than requesting geometry from UIKit for every row.
+        let startOfDocument = manager.documentRange.location
+        let startOfRange = manager.location(startOfDocument, offsetBy: range.location) ?? startOfDocument
         let inset = textContainerInset
         var index = 0
         var result: [(LAAMarkdownStyler.Glyph, CGRect)] = []
-        result.reserveCapacity(glyphs.count)
-        manager.enumerateTextLayoutFragments(from: start, options: [.ensuresLayout]) { fragment in
-            let range = fragment.rangeInElement
-            let lower = manager.offset(from: start, to: range.location)
-            let upper = manager.offset(from: start, to: range.endLocation)
+        manager.enumerateTextLayoutFragments(from: startOfRange, options: [.ensuresLayout]) { fragment in
+            let fragmentRange = fragment.rangeInElement
+            let lower = manager.offset(from: startOfDocument, to: fragmentRange.location)
+            let upper = manager.offset(from: startOfDocument, to: fragmentRange.endLocation)
             let frame = fragment.layoutFragmentFrame
-            while index < self.glyphs.count, self.glyphs[index].lineLocation < upper {
-                let glyph = self.glyphs[index]
+            while index < glyphs.count, glyphs[index].lineLocation < upper {
+                let glyph = glyphs[index]
                 index += 1
                 let local = glyph.lineLocation - lower
                 if local >= 0, let line = fragment.textLineFragments.first(where: { NSLocationInRange(local, $0.characterRange) }) {
                     let box = line.typographicBounds.offsetBy(dx: frame.minX + inset.left, dy: frame.minY + inset.top)
                     if box.height > 0 { result.append((glyph, box)); continue }
                 }
-                if let box = self.lineRect(for: glyph.lineLocation) { result.append((glyph, box)) }
+                if let box = lineRect(for: glyph.lineLocation) { result.append((glyph, box)) }
             }
-            return index < self.glyphs.count
+            return index < glyphs.count
         }
         while index < glyphs.count {
             let glyph = glyphs[index]
@@ -764,7 +916,8 @@ final class LAAMarkdownUITextView: UITextView {
 
     func checkboxLocation(at point: CGPoint) -> Int? {
         var nearest: (location: Int, distance: CGFloat)?
-        for (glyph, line) in positionedGlyphs() {
+        let touch = CGRect(origin: point, size: .zero).insetBy(dx: -22, dy: -22)
+        for (glyph, line) in positionedGlyphs(in: touch) {
             guard case .checkbox = glyph.kind else { continue }
             let target = checkboxRect(in: line).insetBy(dx: -11, dy: -11)
             guard target.contains(point) else { continue }

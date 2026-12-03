@@ -10,7 +10,7 @@ struct LAAAtelierCover: View {
     var body: some View {
         // Keep a tall latest piece in a quiet 16:9 frame on the phone; the
         // full uncropped asset and measured dimensions are shown in Preview.
-        LAAStudioThumbnail(path: item.thumbnail, symbol: item.isVideo ? "play.rectangle" : "photo", cornerRadius: LAARadius.photo)
+        LAAStudioThumbnail(path: item.thumbnail, symbol: item.symbol, cornerRadius: LAARadius.photo)
             .aspectRatio(16 / 9, contentMode: .fit)
             .clipShape(RoundedRectangle(cornerRadius: LAARadius.photo))
     }
@@ -25,7 +25,7 @@ struct LAAAtelierRecentRow: View {
     var body: some View {
         Button(action: open) {
             HStack(spacing: LAASpacing.x2) {
-                LAAStudioThumbnail(path: item.thumbnail, symbol: item.isVideo ? "play.rectangle" : "photo", cornerRadius: LAARadius.small)
+                LAAStudioThumbnail(path: item.thumbnail, symbol: item.symbol, cornerRadius: LAARadius.small)
                     .frame(width: 44, height: 44).accessibilityHidden(true)
                 VStack(alignment: .leading, spacing: LAASpacing.x1) {
                     Text(verbatim: item.firstLine).laaTextStyle(.body).foregroundStyle(LAAColor.text)
@@ -50,8 +50,9 @@ struct LAAAtelierRecentRow: View {
     }
 
     private var summary: String {
-        let kind = item.isVideo ? "Video" : "Image"
-        return [kind, item.record?.request.generate?.aspect, item.dimensions].compactMap { $0 }.joined(separator: " · ")
+        let cost = item.creditsUsed.map { "−\($0.formatted()) credits" }
+        return [item.asset.kind.capitalized, item.record?.request.generate?.aspect, item.dimensions, cost]
+            .compactMap { $0 }.joined(separator: " · ")
     }
 }
 
@@ -73,7 +74,7 @@ struct LAAAtelierDetail: View {
         var id: String { rawValue }
     }
     private var media: String? { item.asset.url }
-    private var allowed: Set<String> { item.isVideo ? ["mp4"] : ["jpg", "png", "webp"] }
+    private var allowed: Set<String> { item.isVideo ? ["mp4"] : item.asset.kind == "audio" ? ["mp3"] : ["jpg", "png", "webp"] }
     private var authorized: Bool { LAAStudioData.available(bridge) && bridge.revision == authorizedRevision }
     private var canExport: Bool {
         authorized && item.asset.exportPath != nil && (item.asset.originalUrl != nil || item.asset.unavailable == nil)
@@ -118,12 +119,12 @@ struct LAAAtelierDetail: View {
     }
 
     @ViewBuilder private var artwork: some View {
-        if item.isVideo, let path = LAAStudioMedia.bridgePath(media, allowed: allowed) {
+        if (item.isVideo || item.asset.kind == "audio"), let path = LAAStudioMedia.bridgePath(media, allowed: allowed) {
             LAAStudioPlayerView(asset: item.asset, path: path, autoPlay: autoPlay) { size in
                 previewDimensions = "\(Int(size.width)) × \(Int(size.height))"
             }
                 .clipShape(RoundedRectangle(cornerRadius: LAARadius.photo))
-        } else if !item.isVideo, media != nil {
+        } else if item.asset.kind == "image", media != nil {
             LAAStudioFilePreview(path: media, onDimensions: { previewDimensions = $0 })
                 .frame(maxWidth: .infinity, maxHeight: desktop ? 520 : nil)
                 .clipShape(RoundedRectangle(cornerRadius: LAARadius.photo))
@@ -139,10 +140,11 @@ struct LAAAtelierDetail: View {
         VStack(alignment: .leading, spacing: LAASpacing.x2) {
             Text(verbatim: item.prompt).laaTextStyle(.heading).foregroundStyle(LAAColor.text)
                 .textSelection(.enabled)
-            let requested = item.record?.request.generate.map { "Requested \($0.aspect)" }
+            let requested = item.record?.request.generate?.aspect.map { "Requested \($0)" }
+            let cost = item.creditsUsed.map { "−\($0.formatted()) credits" }
             let time = LAAStudioPresentation.relativeDate(item.stamp)
             let dimensions = item.asset.previewOnly == true ? item.dimensions.map { "Original \($0)" } : item.dimensions
-            let details = [providerLabel, requested, dimensions, item.duration, time.isEmpty ? nil : time]
+            let details = [providerLabel, requested, dimensions, item.duration, cost, time.isEmpty ? nil : time]
                 .compactMap { $0 }.joined(separator: " · ")
             if !details.isEmpty {
                 Text(verbatim: details).laaTextStyle(.secondary).foregroundStyle(LAAColor.secondaryText)
@@ -160,26 +162,28 @@ struct LAAAtelierDetail: View {
 
     private var actions: some View {
         HStack(spacing: LAASpacing.x2) {
-            Button { start(desktop ? .file : .photos) } label: { Text(verbatim: item.asset.exportsPreview ? "Save Preview" : "Save") }
+            Button { start(desktop || item.asset.kind == "audio" ? .file : .photos) } label: {
+                Label { Text(verbatim: item.asset.exportsPreview ? "Save Preview" : "Save") }
+                    icon: { Image(systemName: "square.and.arrow.down") }
+            }
                 .laaButton(.secondary)
                 .keyboardShortcut("s", modifiers: .command)
                 .disabled(!canExport || transferTask != nil)
                 .accessibilityIdentifier("laa.atelier.save")
-            Button { start(.share) } label: { Text(verbatim: item.asset.exportsPreview ? "Share Preview" : "Share") }
+            Button { start(.share) } label: {
+                Label { Text(verbatim: item.asset.exportsPreview ? "Share Preview" : "Share") }
+                    icon: { Image(systemName: "square.and.arrow.up") }
+            }
                 .laaButton(.text)
                 .disabled(!canExport || transferTask != nil)
                 .accessibilityIdentifier("laa.atelier.share")
-            Menu {
+            LAAChromeIconMenu(systemName: "ellipsis", label: "More", identifier: "laa.atelier.more") {
                 Button(String("Copy Prompt")) { UIPasteboard.general.string = item.prompt }
                 if !desktop {
                     Button(item.asset.exportsPreview ? String("Save Preview File") : String("Save File")) { start(.file) }
                         .disabled(!canExport || transferTask != nil)
                 }
-            } label: {
-                Image(systemName: "ellipsis").foregroundStyle(LAAColor.link).laaControlHitTarget()
             }
-            .accessibilityLabel(Text(verbatim: "More"))
-            .accessibilityIdentifier("laa.atelier.more")
         }
     }
 

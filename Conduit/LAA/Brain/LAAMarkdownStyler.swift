@@ -14,6 +14,23 @@ enum LAAMarkdownStyler {
         enum Kind: Equatable {
             case bullet
             case checkbox(checked: Bool)
+
+            var marker: Int {
+                switch self {
+                case .bullet: 1
+                case .checkbox(false): 2
+                case .checkbox(true): 3
+                }
+            }
+
+            init?(marker: Int) {
+                switch marker {
+                case 1: self = .bullet
+                case 2: self = .checkbox(checked: false)
+                case 3: self = .checkbox(checked: true)
+                default: return nil
+                }
+            }
         }
         let lineLocation: Int
         let kind: Kind
@@ -32,6 +49,8 @@ enum LAAMarkdownStyler {
         let runs: [Run]
         let glyphs: [Glyph]
         let links: [LAAMarkdownSourceLinks.Link]
+        let parsedParagraphCount: Int
+        let emptyLastParagraphKind: LAAMarkdownBlockKind?
     }
 
     /// Width of one list level's gutter. Glyphs are drawn inside it.
@@ -72,11 +91,29 @@ enum LAAMarkdownStyler {
     /// `caretLocation` marks the line being edited: its inline markers stay
     /// visible so they can be typed or removed, while block markers are drawn
     /// as glyphs everywhere.
-    /// `limit` restricts the runs that get built to one region (the paragraph
-    /// being typed in): the parse is cheap, applying attributes to a long note
-    /// on every keystroke is not.
     static func output(for text: String, caretLocation: Int?, limit: NSRange? = nil, detectsLinks: Bool = false) -> Output {
-        let lines = LAAMarkdownParser.lines(in: text)
+        render(lines: LAAMarkdownParser.lines(in: text), textLength: (text as NSString).length,
+               caretLocation: caretLocation, limit: limit, detectsLinks: detectsLinks)
+    }
+
+    /// Style a single paragraph using the literal context cached in text
+    /// storage by the previous render. Delimiter edits rebuild that cache.
+    static func paragraphOutput(in source: NSString, range: NSRange, caretLocation: Int?,
+                                literalKind: LAAMarkdownBlockKind?, detectsLinks: Bool) -> Output {
+        var contentsEnd = NSMaxRange(range)
+        if contentsEnd > range.location && source.character(at: contentsEnd - 1) == 10 { contentsEnd -= 1 }
+        let contents = source.substring(with: .init(location: range.location, length: contentsEnd - range.location))
+        let lines = LAAMarkdownParser.lines(in: contents, startingAt: range.location).prefix(1).map { line in
+            guard let literalKind else { return line }
+            return LAAMarkdownLine(range: line.range, text: line.text, kind: literalKind,
+                                   markerRange: .init(location: 0, length: 0), contentRange: .init(location: 0, length: line.range.length), indent: 0)
+        }
+        return render(lines: lines, textLength: source.length, caretLocation: caretLocation,
+                      limit: nil, detectsLinks: detectsLinks, lastParagraphEnd: NSMaxRange(range))
+    }
+
+    private static func render(lines: [LAAMarkdownLine], textLength: Int, caretLocation: Int?,
+                               limit: NSRange?, detectsLinks: Bool, lastParagraphEnd: Int? = nil) -> Output {
         var runs: [Run] = []
         runs.reserveCapacity(lines.count)
         var glyphs: [Glyph] = []
@@ -96,9 +133,7 @@ enum LAAMarkdownStyler {
         let caretLine = caretLocation.flatMap { location in
             lines.first { NSLocationInRange(location, $0.range) || location == $0.range.location }
         }
-        let textLength = (text as NSString).length
-
-        for line in lines {
+        for (index, line) in lines.enumerated() {
             let level = line.listLevel
             let indent = gutter * CGFloat(level)
             let paragraph = NSMutableParagraphStyle()
@@ -134,6 +169,10 @@ enum LAAMarkdownStyler {
             case .frontmatter:
                 attributes[.font] = monoSmall
                 attributes[.foregroundColor] = secondary
+                attributes[LAAMarkdownFormat.literalTypingAttribute] = "frontmatter"
+                if ["---", "..."].contains(line.text.trimmingCharacters(in: .whitespaces)) {
+                    attributes[LAAMarkdownFormat.literalBoundaryAttribute] = true
+                }
             case .heading(let headingLevel):
                 attributes[.font] = headings[min(headingLevel, 3) - 1]
                 paragraph.paragraphSpacingBefore = 32
@@ -160,6 +199,8 @@ enum LAAMarkdownStyler {
             case .fence, .code:
                 attributes[.font] = monoMedium
                 attributes[.backgroundColor] = paper
+                attributes[LAAMarkdownFormat.literalTypingAttribute] = "code"
+                if case .fence = line.kind { attributes[LAAMarkdownFormat.literalBoundaryAttribute] = true }
             case .table:
                 attributes[.font] = monoSmall
                 attributes[.foregroundColor] = secondary
@@ -186,8 +227,8 @@ enum LAAMarkdownStyler {
             // The whole line first: paragraph style and block typography. The
             // terminating newline is part of the paragraph, so an empty line
             // (and the space between two blocks) takes its style too.
-            let paragraphRange = NSRange(location: line.range.location,
-                                         length: line.range.length + (NSMaxRange(line.range) < textLength ? 1 : 0))
+            let end = lines.indices.contains(index + 1) ? lines[index + 1].range.location : lastParagraphEnd ?? textLength
+            let paragraphRange = NSRange(location: line.range.location, length: end - line.range.location)
             runs.append(Run(range: paragraphRange, reset: true, attributes: attributes))
 
             if markerIsGlyph, line.markerRange.length > 0 {
@@ -234,7 +275,9 @@ enum LAAMarkdownStyler {
             }
         }
         return Output(runs: runs, glyphs: glyphs,
-                      links: detectsLinks ? LAAMarkdownSourceLinks.links(in: lines, intersecting: limit) : [])
+                      links: detectsLinks ? LAAMarkdownSourceLinks.links(in: lines, intersecting: limit) : [],
+                      parsedParagraphCount: lines.count,
+                      emptyLastParagraphKind: lines.last.flatMap { $0.range.location == textLength ? $0.kind : nil })
     }
 }
 #endif

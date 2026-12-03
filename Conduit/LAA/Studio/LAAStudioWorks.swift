@@ -94,11 +94,8 @@ struct LAAStudioAllWorksView: View {
             .buttonStyle(.plain)
             .accessibilityIdentifier("laa.studio.openAllWorks")
             Spacer(minLength: 0)
-            Button(action: onNew) { newLabel }
-            .buttonStyle(.plain)
-            .accessibilityLabel(Text(verbatim: "New"))
-            .accessibilityIdentifier("laa.studio.new")
-            Menu {
+            LAAChromeIconButton(systemName: "plus", label: "New", identifier: "laa.studio.new", action: onNew)
+            LAAChromeIconMenu(systemName: "ellipsis", label: "Works Menu", identifier: "laa.studio.menu") {
                 if snapshot.supportsV2 {
                     Button(String("Library"), action: onLibrary).accessibilityIdentifier("laa.studio.library.open")
                 }
@@ -106,16 +103,8 @@ struct LAAStudioAllWorksView: View {
                     .accessibilityIdentifier("laa.studio.rules")
                 Button(String("All Works")) { kind = nil; page = 0 }
                     .accessibilityIdentifier("laa.studio.allWorks")
-            } label: {
-                Image(systemName: "ellipsis").foregroundStyle(LAAColor.link).laaControlHitTarget()
             }
-            .accessibilityLabel(Text(verbatim: "Works Menu"))
-            .accessibilityIdentifier("laa.studio.menu")
         }
-    }
-
-    private var newLabel: some View {
-        Image(systemName: "plus").foregroundStyle(LAAColor.link).laaControlHitTarget()
     }
 
     @ViewBuilder private func requestRow(_ record: LAAStudioRecord) -> some View {

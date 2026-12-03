@@ -44,7 +44,7 @@ struct LAABrainManageNoteView: View {
             .disabled(busy)
             .navigationTitle(Text(verbatim: "Manage Note"))
             .toolbar {
-                ToolbarItem(placement: .cancellationAction) {
+                LAAChromeToolbarItem(placement: .cancellationAction) {
                     LAACloseButton { dismiss() }.accessibilityIdentifier("laa.brain.manage.close").disabled(busy)
                 }
             }

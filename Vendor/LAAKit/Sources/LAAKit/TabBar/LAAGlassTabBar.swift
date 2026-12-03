@@ -144,6 +144,11 @@ public struct LAAAppIdentity {
     }
 }
 
+public extension EnvironmentValues {
+    /// Whether the host draws a glass tab bar over this navigation content.
+    @Entry var laaTabBarVisible = false
+}
+
 /// Bar geometry from the tokens, for hosts that inset their content (`laaTabBarClearance`).
 public enum LAAGlassTabBarLayout {
     /// The bar's height above the bottom safe area, plus one 8 pt step, on a screen with a home indicator.
@@ -212,8 +217,8 @@ public enum LAAGlassTabBarLayout {
         AnyHashable(MorphIcon(id: tab))
     }
 
-    /// The count starts this far inside the icon's trailing edge and grows outwards, so two and three digits
-    /// never cover the glyph ("99+" ends about 21 pt past the icon; the next glyph is at least 29 pt away).
+    /// Align the badge's leading (not trailing) edge to the corner. Its bottom
+    /// is raised above the glyph row even on a narrow tab bar.
     public static let badgeLeadingInset: Double = 2
     /// How far past the end slot the lens may stretch, as a fraction of a slot.
     static let edgeGiveFraction = 0.25
@@ -585,13 +590,9 @@ public struct LAAGlassTabBar<ID: Hashable, Card: View>: View {
     @ViewBuilder
     private func badge(_ count: Int) -> some View {
         if count > 0 {
-            Text(count > 99 ? "99+" : "\(count)")
-                .font(.system(size: LAAPlatform.current.canvas.label, weight: .semibold).monospacedDigit())
-                .foregroundStyle(palette.accent)
-                .fixedSize()
-                // Anchored by its leading edge: more digits grow away from the icon, never over it.
+            LAANotificationBadge(count: count, style: .prominent, size: .compact)
                 .alignmentGuide(.trailing) { $0[.leading] + LAAGlassTabBarLayout.badgeLeadingInset }
-                .offset(y: -6)
+                .alignmentGuide(.top) { $0[.bottom] }
                 .accessibilityHidden(true)
         }
     }

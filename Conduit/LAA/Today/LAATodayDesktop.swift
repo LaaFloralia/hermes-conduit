@@ -83,14 +83,7 @@ struct LAATodayDesktopView: View {
 
             if calendar.mode != .list {
             HStack(spacing: LAASpacing.x2) {
-                Button { moveDate(-1) } label: {
-                    LAAIconImage(.back, size: LAAType.iconButton.icon * LAAType.platformScale)
-                        .frame(width: LAASpacing.minimumTouchTarget, height: LAASpacing.minimumTouchTarget)
-                        .contentShape(Rectangle())
-                }
-                    .buttonStyle(.plain)
-                    .accessibilityLabel(Text(verbatim: "Back"))
-                    .macTooltip("Back")
+                LAAChromeIconButton(icon: .back, label: "Back", tint: LAAColor.text) { moveDate(-1) }
                 DatePicker(selection: $calendar.selectedDate, displayedComponents: .date) {
                     Text(verbatim: "Date")
                 }
@@ -98,15 +91,7 @@ struct LAATodayDesktopView: View {
                 .frame(maxWidth: 190)
                 Button { calendar.selectedDate = Date(); selectedEventID = nil } label: { Text(verbatim: "Today") }
                     .buttonStyle(.laaSecondary)
-                Button { moveDate(1) } label: {
-                    LAAIconImage(.back, size: LAAType.iconButton.icon * LAAType.platformScale)
-                        .scaleEffect(x: -1, y: 1)
-                        .frame(width: LAASpacing.minimumTouchTarget, height: LAASpacing.minimumTouchTarget)
-                        .contentShape(Rectangle())
-                }
-                    .buttonStyle(.plain)
-                    .accessibilityLabel(Text(verbatim: "Next"))
-                    .macTooltip("Next")
+                LAAChromeIconButton(systemName: "chevron.right", label: "Next", tint: LAAColor.text) { moveDate(1) }
                 Spacer(minLength: 0)
             }
             }

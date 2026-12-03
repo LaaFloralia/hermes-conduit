@@ -171,7 +171,7 @@ final class LAACampaignBoardTests: XCTestCase {
                 LAAScreenHeader(title: "Work", identifier: "laa.work.title").padding(.horizontal, LAASpacing.horizontal)
                 LAAWorkSectionSelector(selection: .constant(.decisions), decisions: 0)
                     .padding(.horizontal, LAASpacing.horizontal)
-                LAAWorkHub.decisionPicker(selection: .constant(.campaigns), decisions: 0, findings: 0)
+                LAAWorkHub.decisionPickerForSnapshot(.campaigns)
                     .padding(.horizontal, LAASpacing.horizontal)
                 list.frame(maxWidth: .infinity, maxHeight: .infinity)
             }

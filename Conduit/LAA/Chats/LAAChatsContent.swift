@@ -89,7 +89,7 @@ struct LAAChatsContent: View {
                         .buttonStyle(.plain)
                         .foregroundStyle(LAAColor.link)
                     }
-                    if laaDesktop { newChatButton.buttonStyle(.plain).foregroundStyle(LAAColor.link) }
+                    if laaDesktop { newChatButton }
                 }
                 .padding(.trailing, trailingInset - columnInset)
                 if showSearch { search }
@@ -126,7 +126,7 @@ struct LAAChatsContent: View {
         .toolbarBackground(.hidden, for: .navigationBar)
         .toolbar {
             if settingsAvailable && !laaDesktop { LAASettingsToolbar(action: openSettings) }
-            if !laaDesktop { ToolbarItem(placement: .topBarTrailing) { newChatButton } }
+            if !laaDesktop { LAAChromeToolbarItem { newChatButton } }
         }
         .scrollDismissesKeyboard(.interactively)
         .onChange(of: query) { _, _ in
@@ -325,13 +325,8 @@ struct LAAChatsContent: View {
             .accessibilityIdentifier("laa.chats.person.\(person.profile)")
             .focused($focusedRow, equals: id)
             if person.staff == .monet, let callPerson, person.available {
-                Button { callPerson(person) } label: {
-                    LAAIconImage(.call, size: LAAType.iconButton.icon * LAAType.platformScale)
-                        .foregroundStyle(LAAColor.link)
-                        .laaControlHitTarget()
-                }.buttonStyle(.plain).padding(.trailing, trailingInset)
-                    .accessibilityLabel(String("Call Monet"))
-                    .accessibilityIdentifier("laa.chats.monet.call")
+                LAAChromeIconButton(icon: .call, label: "Call Monet", identifier: "laa.chats.monet.call") { callPerson(person) }
+                    .padding(.trailing, trailingInset)
             }
         }
         .background { rowChrome(id) }
@@ -373,15 +368,9 @@ struct LAAChatsContent: View {
     static let personAvatarSize: CGFloat = 48
 
     private var newChatButton: some View {
-        Button(action: newGroup) {
-            Image(systemName: "plus").font(.system(size: LAAType.iconButton.icon * LAAType.platformScale))
-                .laaControlHitTarget()
-        }
-        .disabled(!snapshot.canCreateGroup)
-        .accessibilityLabel(Text(verbatim: LAACopy.chatsNew))
-        .accessibilityHint(Text(verbatim: snapshot.canCreateGroup ? "" : LAACopy.chatsNewUnavailable))
-        .accessibilityIdentifier("laa.chats.new")
-        .macTooltip(LAACopy.chatsNew)
+        LAAChromeIconButton(systemName: "plus", label: LAACopy.chatsNew, identifier: "laa.chats.new", action: newGroup)
+            .disabled(!snapshot.canCreateGroup)
+            .accessibilityHint(Text(verbatim: snapshot.canCreateGroup ? "" : LAACopy.chatsNewUnavailable))
     }
 
     // MARK: Projects
@@ -392,13 +381,8 @@ struct LAAChatsContent: View {
                 sectionHeader(LAACopy.ChatProjects.title)
                 Spacer(minLength: 0)
                 if !searching, let newProject, projectsLoaded, !projectsUnavailable {
-                    Button(action: newProject) {
-                        Text(verbatim: LAACopy.ChatProjects.new)
-                            .laaTextStyle(.secondary).foregroundStyle(LAAColor.link)
-                            .laaControlHitTarget()
-                    }
-                    .buttonStyle(.plain)
-                    .accessibilityIdentifier("laa.chatProject.new")
+                    LAAChromeIconButton(systemName: "plus", label: LAACopy.ChatProjects.new,
+                                        identifier: "laa.chatProject.new", action: newProject)
                 }
             }
             if !projectsLoaded { LAALoadingDots() }

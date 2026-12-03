@@ -70,10 +70,7 @@ struct LAASettingsButton: View {
 
     var body: some View {
         if !laaDesktop, LAASettingsEntry.showsToolbarGear {
-            LAAToolbarIconButton(systemName: "gearshape", label: "Settings", action: action)
-                .accessibilityLabel(Text(verbatim: "Settings"))
-                .accessibilityIdentifier("laa.settings.open")
-                .macTooltip(LAACopy.settings)
+            LAAChromeIconButton(systemName: "gearshape", label: LAACopy.settings, identifier: "laa.settings.open", action: action)
         }
     }
 }

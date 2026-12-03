@@ -414,9 +414,11 @@ enum LAAConditionalRead<Value> {
         return LAADriveDeepLink(url: url)
     }
     @discardableResult func open(_ url: URL) -> Bool {
-        let legacy = url.scheme == "laa" && ["work", "today", "brain", "assets", "chat"].contains(url.host ?? "")
-        guard legacy || LAADriveDeepLink(url: url) != nil else { return false }
-        self.url = url
+        let rootAlias = url.scheme == "laa" && ["assets", "drive"].contains(url.host ?? "") &&
+            (url.path.isEmpty || url.path == "/") && url.query == nil
+        let legacy = url.scheme == "laa" && ["work", "today", "brain", "chat"].contains(url.host ?? "")
+        guard rootAlias || legacy || LAADriveDeepLink(url: url) != nil else { return false }
+        self.url = rootAlias ? URL(string: "laa://assets") : url
         generation &+= 1
         return true
     }

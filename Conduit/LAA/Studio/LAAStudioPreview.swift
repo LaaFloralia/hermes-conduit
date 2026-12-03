@@ -129,7 +129,7 @@ final class LAAStudioPreviewLoader: ObservableObject {
         Task.detached(priority: .utility) { try? FileManager.default.removeItem(at: file.deletingLastPathComponent()) }
     }
     private static let mime = ["jpg": "image/jpeg", "png": "image/png", "webp": "image/webp",
-                               "pdf": "application/pdf", "usdz": "model/vnd.usdz+zip", "mp4": "video/mp4"]
+                               "pdf": "application/pdf", "usdz": "model/vnd.usdz+zip", "mp4": "video/mp4", "mp3": "audio/mpeg"]
 }
 
 struct LAAStudioFilePreview: View {

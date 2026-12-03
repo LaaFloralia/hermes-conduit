@@ -6,16 +6,14 @@ import SwiftUI
 
 #if LAA_BUILD && targetEnvironment(macCatalyst)
 
-/// The Mac sidebar's sections, in the order the sidebar and ⌘1–⌘7 show them.
-/// Each is one of the phone's tabs; Drive is the Assets tab's own entry, which
-/// the phone reaches inside Studio.
+/// The Mac sidebar's sections, in the order the sidebar and ⌘1–⌘6 show them.
+/// Astrantia contains Drive on both platforms.
 enum LAAMacSection: String, CaseIterable, Identifiable {
     case chats
     case work
     case today
     case brain
     case studio
-    case drive
     case usage
 
     var id: String { rawValue }
@@ -27,7 +25,6 @@ enum LAAMacSection: String, CaseIterable, Identifiable {
         case .today: return .today
         case .brain: return .brain
         case .studio: return .studio
-        case .drive: return .source
         case .usage: return .usage
         }
     }
@@ -39,7 +36,7 @@ enum LAAMacSection: String, CaseIterable, Identifiable {
         case "work": self = .work
         case "today": self = .today
         case "brain": self = .brain
-        case "assets", "drive": self = .drive
+        case "assets", "drive", "studio": self = .studio
         case "chat": self = .chats
         default: return nil
         }
@@ -47,14 +44,9 @@ enum LAAMacSection: String, CaseIterable, Identifiable {
 
     var title: String { LAACopy.macSectionTitle(self) }
 
-    var symbol: String {
-        switch self {
-        case .drive: return "folder"
-        default: return tab.symbol
-        }
-    }
+    var symbol: String { tab.symbol }
 
-    /// ⌘1 is the first section, ⌘7 the last.
+    /// ⌘1 is the first section, ⌘6 the last.
     var shortcutNumber: Int { (Self.allCases.firstIndex(of: self) ?? 0) + 1 }
 
     #if DEBUG
@@ -103,12 +95,7 @@ final class LAAMacCommandsModel: ObservableObject {
 }
 
 extension LAACopy {
-    static func macSectionTitle(_ section: LAAMacSection) -> String {
-        switch section {
-        case .drive: return "Drive"
-        default: return tabTitle(section.tab)
-        }
-    }
+    static func macSectionTitle(_ section: LAAMacSection) -> String { tabTitle(section.tab) }
 
     // MARK: Menus
 

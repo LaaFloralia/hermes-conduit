@@ -53,7 +53,9 @@ struct LAAGroupStockButton: View {
                 .frame(width: LAAGlassActionButton.size, height: LAAGlassActionButton.size)
                 .laaGlass(in: Circle(), interactive: isInteractive)
                 .overlay(alignment: .topTrailing) {
-                    if count > 0 { LAAStockCountBadge(count: count).offset(x: 4, y: -4) }
+                    LAANotificationBadge(count: count, style: .prominent, size: .standard, separationRing: true)
+                        .laaChromeBadgeAnchor()
+                        .accessibilityHidden(true)
                 }
                 .contentShape(Circle().inset(by: -(LAAGlassActionButton.touch - LAAGlassActionButton.size) / 2))
         }
@@ -74,39 +76,6 @@ private struct LAAStockPressStyle: ButtonStyle {
         configuration.label
             .scaleEffect(configuration.isPressed && !reduceMotion ? 0.94 : 1)
             .animation(reduceMotion ? nil : .easeOut(duration: 0.08), value: configuration.isPressed)
-    }
-}
-
-// TODO: Replace with LAAKit.LAANotificationBadge when 01a23a26 lands.
-private struct LAAStockCountBadge: View {
-    let count: Int
-
-    var body: some View {
-        #if targetEnvironment(macCatalyst)
-        let height = 16 * LAAType.platformScale
-        #else
-        let height: CGFloat = 18
-        #endif
-        let ring = 1.5 * LAAType.platformScale
-        let value = Text(verbatim: count.formatted(.number.grouping(.never)))
-            .font(.system(size: 12 * LAAType.platformScale, weight: .semibold).monospacedDigit())
-            .foregroundStyle(LAAColor.filledButtonText)
-            .padding(.horizontal, count < 10 ? 0 : LAASpacing.x1)
-            .frame(minWidth: height, minHeight: height)
-            .fixedSize()
-        Group {
-            if count < 10 {
-                value.background(LAAColor.link, in: Circle())
-                    .overlay { Circle().strokeBorder(LAAColor.background, lineWidth: ring) }
-            } else {
-                // laa-design:allow pill canonical numeric notification badge
-                let shape = Capsule()
-                value.background(LAAColor.link, in: shape)
-                    .overlay { shape.strokeBorder(LAAColor.background, lineWidth: ring) }
-            }
-        }
-        .allowsHitTesting(false)
-        .accessibilityHidden(true)
     }
 }
 

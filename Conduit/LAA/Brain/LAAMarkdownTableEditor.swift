@@ -46,8 +46,8 @@ struct LAAMarkdownTableEditor: View {
                         bodyRow(row)
                     }
                 }
-                .overlay(RoundedRectangle(cornerRadius: 10).stroke(LAAColor.separator, lineWidth: 1))
-                .clipShape(RoundedRectangle(cornerRadius: 10))
+                .overlay(RoundedRectangle(cornerRadius: LAARadius.small).stroke(LAAColor.separator, lineWidth: 1))
+                .clipShape(RoundedRectangle(cornerRadius: LAARadius.small))
                 .padding(.vertical, LAASpacing.x1)
             }
             HStack(spacing: LAASpacing.x3) {

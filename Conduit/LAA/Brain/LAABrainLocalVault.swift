@@ -1,6 +1,8 @@
 #if LAA_BUILD
 import Combine
 import Foundation
+import ImageIO
+import UniformTypeIdentifiers
 #if targetEnvironment(macCatalyst)
 import Darwin
 #endif
@@ -28,6 +30,27 @@ import Darwin
     enum Location: String, CaseIterable { case brain = "Brain", hq = "HQ" }
     @Published private(set) var location: Location?
     private var locationBookmark: URL? { location.map { bookmarkURL.deletingLastPathComponent().appendingPathComponent("vault-\($0.rawValue).bookmark") } }
+
+    nonisolated static func writeAttachment(root: URL, notePath: String, image: Data) throws -> String {
+        let scoped = root.startAccessingSecurityScopedResource()
+        defer { if scoped { root.stopAccessingSecurityScopedResource() } }
+        let options = [kCGImageSourceShouldCache: false] as CFDictionary
+        guard !image.isEmpty, image.count <= 96 * 1024 * 1024,
+              let source = CGImageSourceCreateWithData(image as CFData, options),
+              let thumbnail = CGImageSourceCreateThumbnailAtIndex(source, 0, [
+                kCGImageSourceCreateThumbnailFromImageAlways: true,
+                kCGImageSourceCreateThumbnailWithTransform: true,
+                kCGImageSourceThumbnailMaxPixelSize: 2048
+              ] as CFDictionary) else { throw LAABrainVaultError.unreadable }
+        let bytes = NSMutableData()
+        guard let destination = CGImageDestinationCreateWithData(bytes, UTType.jpeg.identifier as CFString, 1, nil) else {
+            throw LAABrainVaultError.unreadable
+        }
+        CGImageDestinationAddImage(destination, thumbnail, [kCGImageDestinationLossyCompressionQuality: 0.85] as CFDictionary)
+        guard CGImageDestinationFinalize(destination) else { throw LAABrainVaultError.unreadable }
+        try Task.checkCancellation()
+        return try LAABrainVaultIO.writeAttachment(root: root, notePath: notePath, jpeg: bytes as Data)
+    }
 
     nonisolated static func userHomeDirectory() -> URL? {
         #if targetEnvironment(macCatalyst)
@@ -500,15 +523,62 @@ enum LAABrainVaultIO {
         return try result.get()
     }
 
-    private static func safeURL(root: URL, path: String) throws -> URL {
-        let components = path.split(separator: "/", omittingEmptySubsequences: false)
-        guard !components.isEmpty, components.allSatisfy({ !$0.isEmpty && $0 != "." && $0 != ".." && !excludedDirectories.contains(String($0)) }) else {
-            throw LAABrainVaultError.invalidPath
+    static func writeAttachment(root: URL, notePath: String, jpeg: Data) throws -> String {
+        var result: Result<String, Error> = .failure(LAABrainVaultError.unreadable)
+        var coordinationError: NSError?
+        NSFileCoordinator().coordinate(writingItemAt: root, options: [], error: &coordinationError) { coordinatedRoot in
+            result = Result {
+                let fileManager = FileManager.default
+                let config = try safeURL(root: coordinatedRoot, path: ".obsidian/app.json", allowMissing: true, appConfig: true)
+                let attachmentFolder: String?
+                if fileManager.fileExists(atPath: config.path) {
+                    let metadata = try config.resourceValues(forKeys: [.isRegularFileKey, .fileSizeKey])
+                    guard metadata.isRegularFile == true, (metadata.fileSize ?? Int.max) <= 1024 * 1024,
+                          let settings = try JSONSerialization.jsonObject(with: Data(contentsOf: config)) as? [String: Any] else {
+                        throw LAABrainVaultError.unreadable
+                    }
+                    attachmentFolder = settings["attachmentFolderPath"] as? String
+                } else { attachmentFolder = nil }
+                let noteFolder = notePath.split(separator: "/").dropLast().joined(separator: "/")
+                let folder: String
+                switch attachmentFolder {
+                case "/", ".": folder = ""
+                case "./": folder = noteFolder
+                case let value? where value.hasPrefix("./"):
+                    folder = [noteFolder, String(value.dropFirst(2))].filter { !$0.isEmpty }.joined(separator: "/")
+                case let value? where !value.isEmpty:
+                    folder = value.hasSuffix("/") ? String(value.dropLast()) : value
+                default: folder = "Attachments"
+                }
+                let filename = "image-\(UUID().uuidString.lowercased()).jpg"
+                let path = folder.isEmpty ? filename : folder + "/" + filename
+                let target = try safeURL(root: coordinatedRoot, path: path, allowMissing: true)
+                try fileManager.createDirectory(at: target.deletingLastPathComponent(), withIntermediateDirectories: true)
+                _ = try safeURL(root: coordinatedRoot, path: path, allowMissing: true)
+                try jpeg.write(to: target, options: .withoutOverwriting)
+                return filename
+            }
         }
+        if let coordinationError { throw coordinationError }
+        return try result.get()
+    }
+
+    private static func safeURL(root: URL, path: String, allowMissing: Bool = false, appConfig: Bool = false) throws -> URL {
+        let components = path.split(separator: "/", omittingEmptySubsequences: false)
+        guard !path.contains("\\"), !path.contains(":"), path.rangeOfCharacter(from: .controlCharacters) == nil,
+              !components.isEmpty,
+              (appConfig && path == ".obsidian/app.json") || components.allSatisfy({
+                  !$0.isEmpty && $0 != "." && $0 != ".." && !excludedDirectories.contains(String($0))
+              }) else { throw LAABrainVaultError.invalidPath }
         var url = root
         for component in components {
             url.appendPathComponent(String(component))
-            if try url.resourceValues(forKeys: [.isSymbolicLinkKey]).isSymbolicLink == true { throw LAABrainVaultError.invalidPath }
+            do {
+                let attributes = try FileManager.default.attributesOfItem(atPath: url.path)
+                if attributes[.type] as? FileAttributeType == .typeSymbolicLink { throw LAABrainVaultError.invalidPath }
+            } catch let failure as CocoaError where allowMissing && (failure.code == .fileNoSuchFile || failure.code == .fileReadNoSuchFile) {
+                continue
+            }
         }
         return url
     }

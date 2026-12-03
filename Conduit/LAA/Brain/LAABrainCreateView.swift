@@ -107,7 +107,7 @@ struct LAABrainCreateView: View {
             .navigationTitle(Text(verbatim: LAACopy.Brain.newNote))
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
-                ToolbarItem(placement: .cancellationAction) {
+                LAAChromeToolbarItem(placement: .cancellationAction) {
                     LAACloseButton { dismiss() }.accessibilityIdentifier("laa.brain.create.close").disabled(saving)
                 }
                 #if DEBUG

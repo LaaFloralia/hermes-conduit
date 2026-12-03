@@ -22,7 +22,9 @@ final class LAABrainUITests: XCTestCase {
     }
 
     private func openLocalCompany(_ app: XCUIApplication) {
-        let company = app.staticTexts["Company"]
+        let root = app.buttons["laa.brain.folder.Brain"]
+        if root.exists || root.waitForExistence(timeout: 5) { root.tap() }
+        let company = app.buttons["laa.brain.folder.Company"]
         XCTAssertTrue(company.waitForExistence(timeout: 30))
         if !company.isHittable { app.swipeUp() }
         company.tap()
@@ -442,28 +444,31 @@ final class LAABrainUITests: XCTestCase {
         focusLocalEditor(app.textViews["laa.brain.edit.text"].firstMatch)
         XCTAssertTrue(app.descendants(matching: .any)["laa.markdown.formatBar"].waitForExistence(timeout: 20),
                       "the bar is its own element")
-        // The owner's formats and the table action must be tappable on the
-        // 440pt screen without scrolling the bar first, and each must keep its
-        // own identifier (a container identifier used to hide them).
+        // Eight controls fit without scrolling. Extended formats now live
+        // in the heading button's context menu instead of crowding this row.
         for identifier in ["laa.markdown.format.heading", "laa.markdown.format.bullet",
-                           "laa.markdown.format.ordered", "laa.markdown.format.checkbox",
+                           "laa.markdown.format.image", "laa.markdown.format.checkbox",
                            "laa.markdown.format.indent", "laa.markdown.format.outdent",
                            "laa.markdown.format.undo", "laa.markdown.format.dismiss"] {
             let button = app.buttons[identifier]
             XCTAssertTrue(button.waitForExistence(timeout: 20), "\(identifier) keeps its identifier")
             XCTAssertTrue(button.isHittable, "\(identifier) is reachable without scrolling")
             XCTAssertLessThanOrEqual(button.frame.maxX, app.frame.maxX, "\(identifier) is inside the screen")
-            XCTAssertEqual(button.label, expectedLabel(identifier), "\(identifier) is the right control")
+            if identifier != "laa.markdown.format.image" {
+                XCTAssertEqual(button.label, expectedLabel(identifier), "\(identifier) is the right control")
+            } else {
+                XCTAssertTrue(["画像を挿入", "Insert Image"].contains(button.label))
+            }
         }
+        app.buttons["laa.markdown.format.heading"].press(forDuration: 0.8)
+        XCTAssertTrue(app.buttons["laa.markdown.format.table"].waitForExistence(timeout: 10))
     }
 
     private func expectedLabel(_ identifier: String) -> String {
         switch identifier {
         case "laa.markdown.format.heading": return "書式"
         case "laa.markdown.format.bullet": return "箇条書き"
-        case "laa.markdown.format.ordered": return "番号付きリスト"
         case "laa.markdown.format.checkbox": return "チェックリスト"
-        case "laa.markdown.format.table": return "表を挿入"
         case "laa.markdown.format.indent": return "インデントを進める"
         case "laa.markdown.format.outdent": return "インデントを戻す"
         case "laa.markdown.format.undo": return "Undo"

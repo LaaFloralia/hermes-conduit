@@ -307,7 +307,7 @@ struct LAADriveBrowserView: View {
     }
 
     private var fileMenu: some View {
-            Menu {
+            LAAChromeIconMenu(systemName: "ellipsis", label: AppLocalization.string("Drive Menu"), identifier: "laa.drive.browser.menu") {
                 Picker("Location", selection: Binding(get: { section }, set: { section = $0; folders = []; search = "" })) {
                     ForEach(LAADriveBrowseSection.allCases.filter { $0 != .recent && (account == .workspace || $0 != .shared) }, id: \.self) { $0.label.tag($0) }
                 }
@@ -321,9 +321,7 @@ struct LAADriveBrowserView: View {
                     Button(String("Save Offline"), systemImage: "arrow.down.circle") { saveFolder(folder) }
                 }
                 NavigationLink(String("Saved Offline")) { LAADriveOfflineScreen(account: account) }
-            } label: {
-                Image(systemName: "ellipsis").frame(width: LAASpacing.minimumTouchTarget, height: LAASpacing.minimumTouchTarget)
-            }.accessibilityLabel("Drive Menu").accessibilityIdentifier("laa.drive.browser.menu")
+            }
     }
 
     @ViewBuilder private var results: some View {

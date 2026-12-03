@@ -193,7 +193,7 @@ struct LAAOwnerTaskEditor: View {
             }
             .navigationTitle(draft.base == nil ? LAAOwnerTaskCopy.addTask : LAAOwnerTaskCopy.editTask)
             .toolbar {
-                ToolbarItem(placement: .cancellationAction) { LAACloseButton { dismiss() }.accessibilityIdentifier("work.ownerTasks.editor.close") }
+                LAAChromeToolbarItem(placement: .cancellationAction) { LAACloseButton { dismiss() }.accessibilityIdentifier("work.ownerTasks.editor.close") }
                 ToolbarItem(placement: .confirmationAction) {
                     Button(String("Save")) { saveIfValid() }
                         .accessibilityIdentifier("work.ownerTasks.editor.save")

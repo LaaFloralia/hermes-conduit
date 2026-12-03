@@ -377,7 +377,7 @@ struct LAADecisionImageViewer: View {
     }
 
     private var closeButton: some View {
-        LAACloseButton(glass: true) { dismiss() }
+        LAACloseButton { dismiss() }
             .padding(LAASpacing.x4)
             .accessibilityIdentifier("work.decision.viewer.close")
             .keyboardShortcut(.cancelAction)

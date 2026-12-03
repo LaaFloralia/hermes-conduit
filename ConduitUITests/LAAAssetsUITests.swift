@@ -12,7 +12,7 @@ final class LAAAssetsUITests: XCTestCase {
         app.launchInLab()
         let drive = app.buttons["studio.drive"]
         if !drive.waitForExistence(timeout: 4) {
-            let studio = app.buttons["Studio"].firstMatch
+            let studio = app.laaTab("Astrantia")
             XCTAssertTrue(studio.waitForExistence(timeout: 20))
             studio.tap()
         }
@@ -108,7 +108,7 @@ final class LAAAssetsUITests: XCTestCase {
         XCTAssertTrue(folder.isEnabled)
         // Studio and Drive are the Studio tab's two pages; Drive is the one showing.
         XCTAssertTrue(app.buttons["studio.drive"].isSelected)
-        XCTAssertTrue(app.buttons["studio.section.studio"].isEnabled)
+        XCTAssertTrue(app.buttons["laa.atelier.section.atelier"].isEnabled)
         XCTAssertTrue(item("image1", in: app).isEnabled)
         folder.tap()
         XCTAssertTrue(item("doc2", in: app).waitForExistence(timeout: 10))

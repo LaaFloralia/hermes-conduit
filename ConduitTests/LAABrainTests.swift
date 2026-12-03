@@ -119,18 +119,16 @@ final class LAABrainTests: XCTestCase {
         XCTAssertFalse(LAABrainView.hasRecoveryEntries(root: otherRoot, journal: journal))
     }
 
-    func testHierarchyDestinationsInboxParentAndExtraFolders() {
+    func testHierarchyDestinationsAndInboxParent() {
         let folders = ["Brain", "Brain/Inbox", "Brain/Company", "HQ", "HQ/tools"]
         XCTAssertEqual(LAABrainHierarchy.brainDestination(in: folders), "Brain")
         XCTAssertEqual(LAABrainHierarchy.hqDestination(in: folders), "HQ")
         XCTAssertEqual(LAABrainHierarchy.inboxParent(in: folders), "Brain/Inbox")
-        XCTAssertEqual(LAABrainHierarchy.extraRootFolders(in: ["Brain", "HQ"]), [])
-        XCTAssertEqual(LAABrainHierarchy.extraRootFolders(in: ["Brain", "HQ", "Misc"]), ["Misc"])
+        XCTAssertEqual(LAABrainHierarchy.brainDestination(in: folders, rootName: "Brain"), "")
 
         let lowercaseHQ = ["Brain", "hq", "hq/roles"]
         XCTAssertEqual(LAABrainHierarchy.hqDestination(in: lowercaseHQ), "hq")
         XCTAssertEqual(LAABrainHierarchy.inboxParent(in: lowercaseHQ), "Brain/Inbox")
-        XCTAssertEqual(LAABrainHierarchy.extraRootFolders(in: ["Brain", "hq", "Other"]), ["Other"])
 
         let directVault = ["Company", "Assets"]
         XCTAssertEqual(LAABrainHierarchy.brainDestination(in: directVault), "")
@@ -145,6 +143,21 @@ final class LAABrainTests: XCTestCase {
         XCTAssertFalse(LAABrainHierarchy.isMissingContainer("HQ/tools", in: folders))
         XCTAssertEqual(LAABrainHierarchy.hqDestination(in: folders, rootName: "LAA"), "HQ")
         XCTAssertEqual(LAABrainHierarchy.inboxParent(in: directVault), "Inbox")
+    }
+
+    func testRemoteFolderPinCanOpenDirectlyAndSurvivesMissingListing() throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        try LAABrainPins.save(["Shared/Research/"], root: nil, directory: directory)
+        let stored = try LAABrainPins.load(root: nil, directory: directory)
+        let present = LAABrainRootRows(folders: ["Shared", "Shared/Research"], pins: stored)
+        XCTAssertEqual(present.pinnedFolderRoute(for: "Shared/Research"), .folder("Shared/Research"))
+        let missing = LAABrainRootRows(folders: ["Shared"], pins: stored)
+        XCTAssertNil(missing.pinnedFolderRoute(for: "Shared/Research"))
+        let reloaded = try LAABrainPins.load(root: nil, directory: directory)
+        XCTAssertEqual(reloaded, stored)
+        XCTAssertEqual(LAABrainRootRows(folders: ["Shared/Research"], pins: reloaded).pinnedFolderRoute(for: "Shared/Research"),
+                       .folder("Shared/Research"))
     }
 
     func testBackTitlesRoutePathsPinsAndRouteUpdates() {

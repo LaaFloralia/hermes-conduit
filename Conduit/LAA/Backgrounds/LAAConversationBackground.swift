@@ -193,22 +193,10 @@ struct LAAConversationBackgroundButton: View {
 
     var body: some View {
         let key = LAAConversationScope.current(appState)
-        let visual = LAAType.iconButton.visual * LAAType.platformScale
-        let iconSize = LAAType.iconButton.icon * LAAType.platformScale
-        Button {
+        LAAChromeIconButton(icon: .image, label: LAACopy.chatBackground, identifier: "laa.employee.background") {
             if let key { features.sheet = .background(key) }
-        } label: {
-            LAAIconImage(.image, size: iconSize)
-                .foregroundStyle(LAAColor.link)
-                .frame(width: visual, height: visual)
-                .laaComposerGlass(in: Circle())
-                .frame(minWidth: LAASpacing.minimumTouchTarget, minHeight: LAASpacing.minimumTouchTarget)
-                .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
         .disabled(key == nil)
-        .accessibilityLabel(Text(verbatim: LAACopy.chatBackground))
-        .accessibilityIdentifier("laa.employee.background")
     }
 }
 
@@ -397,7 +385,7 @@ struct LAABackgroundPicker: View {
             }
             .navigationTitle(Text(verbatim: LAACopy.chatBackground))
             .navigationBarTitleDisplayMode(.inline)
-            .toolbar { ToolbarItem(placement: .confirmationAction) {
+            .toolbar { LAAChromeToolbarItem(placement: .confirmationAction) {
                 LAACloseButton { dismiss() }.accessibilityIdentifier("laa.background.close")
             } }
             .onAppear { value = store.setting(for: key) }
@@ -518,7 +506,7 @@ private struct LAAGroupSurface: ViewModifier {
     @Environment(\.laaBackgroundKind) private var kind
     @ViewBuilder func body(content: Content) -> some View {
         if kind == .paper { content }
-        else { content.background(LAAColors.surface, in: RoundedRectangle(cornerRadius: 19, style: .continuous)) }
+        else { content.background(LAAColors.surface, in: RoundedRectangle(cornerRadius: LAARadius.card, style: .continuous)) }
     }
 }
 private struct LAAPhotoGlassScope: ViewModifier {
@@ -567,7 +555,7 @@ extension View {
     func laaPhotoSupportingText() -> some View { self }
     func laaGroupSurface() -> some View { self }
     func laaComposerSurface(_ foundation: Color) -> some View {
-        background(foundation, in: RoundedRectangle(cornerRadius: 30, style: .continuous))
+        background(foundation, in: RoundedRectangle(cornerRadius: LAAKit.LAARadius.sheet, style: .continuous))
     }
     func laaComposerGlassScope() -> some View { self }
     func laaPhotoGlassScope() -> some View { self }

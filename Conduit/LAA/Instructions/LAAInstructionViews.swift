@@ -62,20 +62,29 @@ private struct LAAInstructionEditor: View {
         .navigationTitle(Text(verbatim: id == "agents" ? "AGENTS.md" : "CLAUDE.md"))
         .navigationBarTitleDisplayMode(.inline)
         .navigationBarBackButtonHidden(true)
+        .laaEdgeSwipeBack(onAttempt: dirty || busy ? requestBack : nil)
         .toolbar {
-            ToolbarItem(placement: .topBarLeading) {
-                Button { if dirty { confirmDiscard = true } else { dismiss() } } label: { Text(verbatim: "Back") }
-            }
-            ToolbarItemGroup(placement: .topBarTrailing) {
-                if document != nil {
-                    Button { editing.toggle() } label: { Text(verbatim: editing ? "Preview" : "Edit") }.disabled(busy)
-                    if editing {
+            LAABackToolbar(action: requestBack)
+            if document != nil {
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button { editing.toggle() } label: {
+                        Label {
+                            if editing {
+                                Text(verbatim: AppLocalization.formattingLocale.language.languageCode?.identifier == "ja" ? "プレビュー" : "Preview")
+                            } else { Text("Edit") }
+                        } icon: { Image(systemName: editing ? "eye" : "pencil") }
+                    }.disabled(busy)
+                }
+                if editing {
+                    ToolbarItem(placement: .topBarTrailing) {
                         Button { Task { await save() } } label: { Text(verbatim: LAACopy.save) }.disabled(!dirty || busy)
                             .accessibilityIdentifier("laa.instructions.save")
                     }
-                    Button { if dirty { confirmReload = true } else { Task { await load() } } } label: {
-                        Image(systemName: "arrow.clockwise")
-                    }.disabled(busy).accessibilityLabel(Text(verbatim: "再読み込み"))
+                }
+                LAAChromeToolbarItem {
+                    LAAChromeIconButton(systemName: "arrow.clockwise", label: "再読み込み") {
+                        if dirty { confirmReload = true } else { Task { await load() } }
+                    }.disabled(busy)
                 }
             }
         }
@@ -86,6 +95,11 @@ private struct LAAInstructionEditor: View {
             Button(role: .destructive) { Task { await load() } } label: { Text(verbatim: "破棄して再読み込み") }
         }
         .task { await load() }
+    }
+
+    private func requestBack() {
+        guard !busy else { return }
+        if dirty { confirmDiscard = true } else { dismiss() }
     }
 
     @MainActor private func load() async {

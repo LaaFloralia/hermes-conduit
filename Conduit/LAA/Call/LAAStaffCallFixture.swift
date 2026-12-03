@@ -276,6 +276,7 @@ private struct LAAEmployeeComposerContent: View {
         .environmentObject(appState)
         .environmentObject(bridge)
         .environmentObject(calls)
+        // laa-lab:allow cover-without-swipe-down active voice call requires explicit hang-up
         .fullScreenCover(isPresented: $calls.isShowingCall) {
             ZStack(alignment: .topLeading) {
                 LAAEmployeeCallView(calls: calls)

@@ -1,4 +1,4 @@
-#if LAA_BUILD
+#if LAA_BUILD && !targetEnvironment(macCatalyst)
 import XCTest
 
 /// Photographs the staff Live Activities (HO-15) from the app's DEBUG

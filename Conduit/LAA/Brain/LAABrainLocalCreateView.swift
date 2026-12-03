@@ -15,8 +15,24 @@ struct LAABrainLocalCreateView: View {
     let rootName: String
     let target: LAABrainLocalCreateTarget
     let created: (String, LAABrainFolderStore.Kind) -> Void
-    @State private var name = ""
-    @State private var bodyText = ""
+    @Binding var draft: Draft
+
+    struct DraftKey: Hashable {
+        let root: URL
+        let parent: String
+        let kind: LAABrainFolderStore.Kind
+        init(root: URL, target: LAABrainLocalCreateTarget) { self.root = root; parent = target.parent; kind = target.kind }
+    }
+    struct Draft {
+        var name = ""
+        var body = ""
+        var isEmpty: Bool { name.isEmpty && body.isEmpty }
+    }
+
+    init(root: URL, rootName: String, target: LAABrainLocalCreateTarget, draft: Binding<Draft>,
+         created: @escaping (String, LAABrainFolderStore.Kind) -> Void) {
+        self.root = root; self.rootName = rootName; self.target = target; _draft = draft; self.created = created
+    }
     @State private var error: String?
     @State private var busy = false
     @State private var confirmDiscard = false
@@ -29,7 +45,7 @@ struct LAABrainLocalCreateView: View {
         NavigationStack {
             Form {
                 Section {
-                    TextField(isNote ? AppLocalization.string("ノート名") : AppLocalization.string("フォルダ名"), text: $name)
+                    TextField(isNote ? AppLocalization.string("ノート名") : AppLocalization.string("フォルダ名"), text: $draft.name)
                         .focused($focused, equals: .name)
                         .accessibilityIdentifier("laa.brain.localCreate.name")
                         .submitLabel(isNote ? .next : .done)
@@ -42,7 +58,7 @@ struct LAABrainLocalCreateView: View {
                 }
                 if isNote {
                     Section("本文（Markdown）") {
-                        TextEditor(text: $bodyText).frame(minHeight: 180)
+                        TextEditor(text: $draft.body).frame(minHeight: 180)
                             .focused($focused, equals: .body)
                             .accessibilityIdentifier("laa.brain.localCreate.body")
                             .scrollContentBackground(.hidden)
@@ -63,19 +79,20 @@ struct LAABrainLocalCreateView: View {
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
                     Button(LAACopy.Brain.cancel) {
-                        if bodyText.isEmpty { dismiss() } else { confirmDiscard = true }
+                        if draft.isEmpty { dismiss() } else { confirmDiscard = true }
                     }.disabled(busy)
                 }
                 ToolbarItem(placement: .confirmationAction) {
                     Button("作成") { Task { await create() } }
-                        .disabled(busy || name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                        .disabled(busy || draft.name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                         .accessibilityIdentifier("laa.brain.localCreate.confirm")
                 }
             }
-            .interactiveDismissDisabled(busy || !bodyText.isEmpty)
+            .interactiveDismissDisabled(busy)
+            .presentationDragIndicator(.visible)
             .alert("下書きを破棄しますか？", isPresented: $confirmDiscard) {
                 Button("編集を続ける", role: .cancel) { }
-                Button("破棄", role: .destructive) { dismiss() }
+                Button("破棄", role: .destructive) { draft = .init(); dismiss() }
             }
             .task { focused = .name }
         }
@@ -84,7 +101,7 @@ struct LAABrainLocalCreateView: View {
     @MainActor private func create() async {
         guard !busy else { return }
         busy = true; error = nil
-        let input = name, parent = target.parent, kind = target.kind, ensureParent = target.ensureParent, selectedRoot = root, body = Data(bodyText.utf8)
+        let input = draft.name, parent = target.parent, kind = target.kind, ensureParent = target.ensureParent, selectedRoot = root, body = Data(draft.body.utf8)
         do {
             let path = try await Task.detached(priority: .userInitiated) {
                 if ensureParent && !parent.isEmpty {
@@ -93,6 +110,7 @@ struct LAABrainLocalCreateView: View {
                 return try LAABrainFolderStore.create(root: selectedRoot, parent: parent, name: input, kind: kind, body: body)
             }.value
             busy = false
+            draft = .init()
             dismiss()
             created(path, kind)
         } catch let failure as LAABrainFolderStore.Failure {

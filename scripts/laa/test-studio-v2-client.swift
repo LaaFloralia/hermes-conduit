@@ -226,6 +226,7 @@ private final class StudioFixtureProtocol: URLProtocol {
         let snapshot = try await LAAStudioData.snapshot(bridge)
         precondition(snapshot.supportsV2 && snapshot.supportsAtelier)
         try checkAtelier(snapshot)
+        try checkAdditiveMedia(snapshot)
         let review = LAAStudioReview(id: StudioFixtureProtocol.reviewID, projectId: StudioFixtureProtocol.projectID,
                                      revision: 2, target: .project, verdict: "adopt", comment: nil)
         let saved = try await LAAStudioData.review(review, body: JSONEncoder().encode(review), key: .init(), bridge: bridge)
@@ -241,8 +242,10 @@ private final class StudioFixtureProtocol: URLProtocol {
         let decoder = JSONDecoder(), encoder = JSONEncoder()
         let decoded = try decoder.decode(LAAAtelierCapability.self, from: encoder.encode(capability))
         precondition(decoded == capability)
-        precondition(capability.providers(for: "image").map(\.id) == ["google-ultra"])
-        precondition(capability.providers[0].selectable && !capability.providers[1].selectable && capability.providers[1].note == "Lease in use")
+        let media = capability.mediaOptions
+        precondition(capability.media == nil && media.map(\.id) == ["image", "video"])
+        precondition(media[0].engines.map(\.id) == ["google-ultra"])
+        precondition(media[0].engines[0].selectable && !media[1].engines[1].selectable && media[1].engines[1].note == "Lease in use")
         let image = LAAAtelierGenerate(kind: "image", provider: "google-ultra", aspect: "16:9", stylePack: "paper-light")
         let video = LAAAtelierGenerate(kind: "video", provider: "google-ultra", aspect: "9:16")
         precondition(capability.permits(image) && capability.permits(video))
@@ -319,6 +322,77 @@ private final class StudioFixtureProtocol: URLProtocol {
         precondition(LAAAtelierWorkItem.collect(gallery, records: gallery.requests + [collision]).last?.record == prior)
     }
 
+    @MainActor private static func checkAdditiveMedia(_ snapshot: LAAStudioSnapshot) throws {
+        let json = #"""
+          {"version":1,"projectId":"atelier-202612","aspects":["1:1","4:5","16:9","9:16"],"stylePacks":[],"providers":[],"media":[
+            {"kind":"image","label":"Image","lane":"direct","engines":[
+              {"id":"google-ultra","label":"Ultra","readiness":"unknown","checkedAt":"x","models":[{"id":"banana","label":"Nano Banana","selectable":false}],"cost":{"unit":"subscription"}},
+              {"id":"colab-ultra","label":"Colab","readiness":"ready","checkedAt":"x","models":[{"id":"chroma1-hd","label":"Chroma1 HD","selectable":true}],"cost":{"unit":"cu"}}]},
+            {"kind":"upscale","label":"Upscale","lane":"direct","needsSource":"image-or-video","engines":[
+              {"id":"magnific","label":"Magnific","readiness":"ready","checkedAt":"x","models":[],"cost":{"unit":"credits","balance":999,"balanceSource":"live"}},
+              {"id":"local","label":"Local","readiness":"blocked","checkedAt":"x","models":[],"note":"Unavailable","cost":{"unit":"none"}}]},
+            {"kind":"audio","label":"Audio","lane":"direct","engines":[{"id":"google-ultra","label":"Ultra","readiness":"unknown","checkedAt":"x","models":[],"cost":{"unit":"subscription"}}]},
+            {"kind":"document","label":"Document","lane":"studio","engines":[{"id":"astrantia-mac","label":"Astrantia (Mac)","readiness":"ready","checkedAt":"x","models":[],"cost":{"unit":"none"}}]}
+          ]}
+          """#
+        let capability = try JSONDecoder().decode(LAAAtelierCapability.self, from: Data(json.utf8))
+        precondition(capability.mediaOptions.map(\.id) == ["image", "upscale", "audio", "document"])
+        let upscale = capability.mediaOptions[1]
+        precondition(upscale.needsSource == "image-or-video" && upscale.engines.map(\.mark) == ["●", "▲"])
+        let magnific = upscale.engines[0]
+        precondition(magnific.balance(snapshotCached: false) == .init(credits: 999, isLive: true) && !upscale.engines[1].selectable)
+        precondition(magnific.balance(snapshotCached: true) == .init(credits: 999, isLive: false))
+        var staleJSON = try JSONSerialization.jsonObject(with: JSONEncoder().encode(snapshot)) as! [String: Any]
+        staleJSON["stale"] = true; staleJSON["fetchedAt"] = "2026-12-01T10:00:00Z"
+        let stale = try JSONDecoder().decode(LAAStudioSnapshot.self, from: JSONSerialization.data(withJSONObject: staleJSON))
+        precondition(stale.atelierChecksAreCached && stale.fetchedAt != nil && !snapshot.atelierChecksAreCached)
+        let auto = LAAAtelierGenerate(kind: "image", provider: "google-ultra", aspect: nil)
+        let wire = try JSONSerialization.jsonObject(with: JSONEncoder().encode(auto)) as? [String: String]
+        precondition(wire?.keys.count == 2 && capability.permits(auto))
+        precondition(capability.aspects == LAAAtelierGenerate.aspects)
+        precondition(capability.permits(.init(kind: "image", provider: "colab-ultra", aspect: "4:5", model: "chroma1-hd")))
+        precondition(!capability.permits(.init(kind: "image", provider: "colab-ultra", aspect: "4:3", model: "chroma1-hd")))
+        precondition(!capability.permits(.init(kind: "image", provider: "google-ultra", aspect: nil, model: "banana")))
+        precondition(capability.permits(.init(kind: "audio", provider: "google-ultra", aspect: nil)))
+        precondition(!capability.permits(.init(kind: "audio", provider: "google-ultra", aspect: "1:1")))
+        precondition(capability.permits(.init(kind: "upscale", provider: "magnific", aspect: nil, sourceAssetId: "asset-1", target: "4k")))
+        var current = snapshot; current.atelier = capability
+        let id = UUID().uuidString, request = current.atelierCreation(id: id, prompt: "Brand brief", kind: "document")
+        precondition(request?.projectId == id && request?.expectedRevision == 0 && request?.create?.intent == "document")
+        precondition(request?.prompt.hasSuffix("\n\nBrand brief") == true && request?.generate == nil)
+        precondition(current.atelierCreation(id: id, prompt: "Brand brief", kind: "web") == nil)
+        let temp = FileManager.default.temporaryDirectory.appendingPathComponent("engine-test-\(UUID())")
+        defer { try? FileManager.default.removeItem(at: temp) }
+        let session = LAAAtelierSession(store: .init(directory: temp))
+        session.connect("fixture"); session.prompt = "Image"
+        session.chooseEngine("google-ultra")
+        precondition(session.canSubmit(current))
+        let colab = capability.mediaOptions[0].engines[1]
+        var refreshed = capability
+        refreshed.media = [.init(kind: "image", label: "Image", lane: "direct", engines: [colab])]
+        current.atelier = refreshed
+        session.updateCapability(refreshed)
+        precondition(session.provider == "google-ultra" && session.engineWasChosen && !session.canSubmit(current))
+        session.chooseEngine(colab.id, model: colab.models[0].id)
+        precondition(session.canSubmit(current))
+        current.atelier?.media = []
+        precondition(current.atelier?.mediaOptions.isEmpty == true)
+        try checkCraftPhases()
+    }
+
+    private static func checkCraftPhases() throws {
+        let reports = [
+            #"{"id":"a","bootId":"fixture","sequence":1,"status":"accepted","text":"","approvals":[]}"#,
+            #"{"id":"a","bootId":"fixture","sequence":2,"status":"running","text":"","approvals":[]}"#,
+            #"{"id":"a","bootId":"fixture","sequence":3,"status":"running","text":"","approvals":[],"phase":"importing"}"#,
+        ]
+        let phase = try reports.map { json in
+            let report = try JSONDecoder().decode(LAAStudioReport.self, from: Data(json.utf8))
+            return LAAAtelierCraftPhase(status: report.status, phase: report.phase)
+        }
+        precondition(phase == [.drafting, .composing, .refining])
+    }
+
     @MainActor private static func checkAtelierReceipts(_ snapshot: LAAStudioSnapshot, bridge: LAABridgeSession) async throws {
         let dir = FileManager.default.temporaryDirectory.appendingPathComponent("atelier-fixture-\(UUID().uuidString)")
         defer { try? FileManager.default.removeItem(at: dir) }
@@ -343,19 +417,28 @@ private final class StudioFixtureProtocol: URLProtocol {
         allowClear = true
         atelier.recoverStorage(discardAfterCheckingMac: true)
         guard case .missing = store.load(scope: scope) else { preconditionFailure("Explicit recovery did not clear receipt") }
+        let request = snapshot.atelierRequest(id: UUID().uuidString, prompt: atelier.prompt,
+                                              generate: atelier.generation(in: snapshot.atelier!))!
+        let retry = LAAStudioRecord(request: request, status: "failed", bootId: nil, updatedAt: "", report: nil)
+        var stale = snapshot
+        stale.stale = true
+        precondition(stale.online && retry.canRequestAgain && retry.revisionRoute(in: stale) == .atelier && !atelier.blocksStart)
+        await atelier.submit(stale, retry: retry, bridge: bridge)
+        precondition(StudioFixtureProtocol.step == 10 && atelier.pendingID == nil && !atelier.blocksStart,
+                     "An online but stale snapshot must not request a new Retry ID or POST")
         await atelier.submit(snapshot, bridge: bridge)
         precondition(atelier.pendingID == StudioFixtureProtocol.atelierID && !atelier.knownMissing && atelier.blocksStart,
                      "Timeout must retain receipt; step=\(StudioFixtureProtocol.step) notice=\(atelier.notice ?? "none")")
         _ = await atelier.reconcile(StudioFixtureProtocol.atelierID, bridge: bridge)
         precondition(!atelier.knownMissing)
-        await atelier.resend(snapshot.atelier!, bridge: bridge)
+        await atelier.resend(snapshot, bridge: bridge)
         precondition(StudioFixtureProtocol.step == 13, "Ambiguous 503 must not resend")
         guard case .loaded(let unresolved) = store.load(scope: scope) else { preconditionFailure("Missing unresolved receipt") }
         precondition(unresolved.key == StudioFixtureProtocol.submittedKey)
         _ = await atelier.reconcile(StudioFixtureProtocol.atelierID, bridge: bridge)
         precondition(atelier.knownMissing)
         allowClear = false
-        await atelier.resend(snapshot.atelier!, bridge: bridge)
+        await atelier.resend(snapshot, bridge: bridge)
         precondition(atelier.storageFailure && atelier.pendingID == unresolved.request.id && atelier.blocksStart)
         guard case .loaded(let resent) = store.load(scope: scope) else { preconditionFailure("Failed clear discarded the pending guard") }
         precondition(resent.body == unresolved.body && resent.key != unresolved.key && resent.request == unresolved.request)

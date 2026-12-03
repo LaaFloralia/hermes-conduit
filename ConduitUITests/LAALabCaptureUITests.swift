@@ -202,7 +202,7 @@ final class LAALabCaptureUITests: XCTestCase {
             if selected.contains("drive") {
                 tap("studio.drive", app)
                 shot("drive", after: "laa.drive.browser.item.studio-reference", app)
-                if selected.contains("studio-work") { tap("studio.section.studio", app) }
+                if selected.contains("studio-work") { tap("laa.atelier.section.atelier", app) }
             }
             if selected.contains("studio-work") {
                 tap("laa.atelier.section.works", app)

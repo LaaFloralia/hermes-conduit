@@ -1,4 +1,4 @@
-#if LAA_BUILD
+#if LAA_BUILD && !targetEnvironment(macCatalyst)
 import XCTest
 
 /// A local simctl notification transports the Bridge's start APS; its

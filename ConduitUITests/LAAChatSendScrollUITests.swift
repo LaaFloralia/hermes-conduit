@@ -216,6 +216,7 @@ final class LAAChatSendScrollUITests: XCTestCase {
         (node.elementType == type ? [node.frame] : []) + node.children.flatMap { frames(of: type, in: $0) }
     }
 
+    #if !targetEnvironment(macCatalyst)
     /// Leaving the app and coming back: a reader scrolled up finds their
     /// place, a chat at its end is still at its end.
     func testComingBackToTheAppKeepsThePlaceOrTheEnd() throws {
@@ -237,5 +238,6 @@ final class LAAChatSendScrollUITests: XCTestCase {
         assertStill(app, place, above: field, "returning to the app while reading back")
         capture(app, "scroll-rule-reading-after-return")
     }
+    #endif
 }
 #endif

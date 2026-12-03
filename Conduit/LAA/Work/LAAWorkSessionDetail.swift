@@ -256,6 +256,7 @@ struct LAAWorkSessionDetail: View {
         .tint(LAAColor.link)
         .navigationBarTitleDisplayMode(.inline)
         .laaHidesTabBar()
+        .laaEdgeSwipeBack()
         // The bar keeps the system's glass, as in Chat; painting the paper
         // here flattened it under the session pill.
         .toolbarBackground(.hidden, for: .navigationBar)
@@ -278,10 +279,11 @@ struct LAAWorkSessionDetail: View {
                 }
             }
             if !laaDesktop {
-                ToolbarItem(placement: .topBarTrailing) {
-                    Button { showingLauncher = true } label: { Label("New", systemImage: "plus") }
-                        .accessibilityIdentifier("work.session.detail.new")
-                        .disabled(bridge.status != .paired)
+                LAAChromeToolbarItem {
+                    LAAChromeIconButton(systemName: "plus", label: AppLocalization.string("New"), identifier: "work.session.detail.new") {
+                        showingLauncher = true
+                    }
+                    .disabled(bridge.status != .paired)
                 }
             }
         }

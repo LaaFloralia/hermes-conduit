@@ -9,7 +9,7 @@ final class LAAShellNavigationUITests: XCTestCase {
         let app = XCUIApplication()
         app.launchArguments += ["-laa-tab", "work", "-LAA_UI_TEST_ISOLATED_BRIDGE"]
         app.launchInLab()
-        for name in ["Chat", "Today", "Doc", "Studio", "Work"] {
+        for name in ["Chat", "Today", "Doc", "Astrantia", "Work"] {
             XCTAssertTrue(app.laaTab(name).waitForExistence(timeout: 30), "Missing tab \(name)")
         }
         XCTAssertTrue(app.buttons["work.section.tasks"].waitForExistence(timeout: 10))
@@ -38,10 +38,10 @@ final class LAAShellNavigationUITests: XCTestCase {
         XCTAssertTrue(app.buttons["work.usage"].exists)
         // Unpaired, AI usage waits for the Mac like the other Work sections.
         XCTAssertTrue(app.buttons["work.connect"].waitForExistence(timeout: 10))
-        app.laaTab("Studio").tap()
-        // Studio opens on its Studio page; Drive is the page beside it, not a pushed screen.
+        app.laaTab("Astrantia").tap()
+        // Drive is inside Astrantia, not a separate tab or pushed page.
         XCTAssertTrue(app.staticTexts["laa.assets.title"].waitForExistence(timeout: 10))
-        let studio = app.buttons["studio.section.studio"]
+        let studio = app.buttons["laa.atelier.section.atelier"]
         XCTAssertTrue(studio.waitForExistence(timeout: 10))
         XCTAssertTrue(studio.isSelected)
         let drive = app.buttons["studio.drive"]
@@ -56,6 +56,8 @@ final class LAAShellNavigationUITests: XCTestCase {
         let app = XCUIApplication()
         app.launchArguments += ["-laa-tab", "brain", "-laa-brain-local-fixture", "-LAA_UI_TEST_ISOLATED_BRIDGE"]
         app.launchInLab()
+        let root = app.buttons["laa.brain.folder.Brain"]
+        XCTAssertTrue(root.waitForExistence(timeout: 30)); root.tap()
         let company = app.buttons["laa.brain.folder.Company"]
         XCTAssertTrue(company.waitForExistence(timeout: 30))
         if !company.isHittable { app.swipeUp() }

@@ -238,7 +238,7 @@ struct LAAGroupEditor: View {
             .navigationTitle(Text(verbatim: group?.name ?? LAACopy.Groups.newGroup))
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
-                ToolbarItem(placement: .cancellationAction) {
+                LAAChromeToolbarItem(placement: .cancellationAction) {
                     LAACloseButton(action: onClose).accessibilityIdentifier("laa.group.editor.close")
                 }
                 ToolbarItem(placement: .confirmationAction) {
@@ -985,7 +985,7 @@ struct LAAGroupCallMenu: View {
     @EnvironmentObject private var appState: AppState
 
     var body: some View {
-        Menu {
+        LAAChromeIconMenu(icon: .call, label: "Call", identifier: "laa.group.call") {
             Section {
                 ForEach(group.callable, id: \.self) { staff in
                     let profile = LAAGroup.profile(staff)
@@ -1001,15 +1001,9 @@ struct LAAGroupCallMenu: View {
             } header: {
                 Text(verbatim: LAACopy.Groups.call)
             }
-        } label: {
-            LAACompactGlassIcon(icon: .call)
         }
-        .menuStyle(.button)
-        .buttonStyle(.plain)
         .disabled(reason != nil || group.callable.isEmpty)
-        .accessibilityLabel(Text(verbatim: "Call"))
         .accessibilityHint(Text(verbatim: reason ?? LAACopy.Groups.callHint))
-        .accessibilityIdentifier("laa.group.call")
     }
 
     /// The member's 1:1 call, the way the Chat list starts one.
