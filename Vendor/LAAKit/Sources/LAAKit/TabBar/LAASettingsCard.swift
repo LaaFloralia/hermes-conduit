@@ -205,6 +205,141 @@ public struct LAASettingsCardChoice<ID: Hashable>: View {
     }
 }
 
+/// Canonical Auto / Light / Dark appearance row for the profile settings card (Hortensia reference).
+public struct LAASettingsCardModeRow<ID: Hashable>: View {
+    @Binding var selection: ID
+    let system: ID
+    let light: ID
+    let dark: ID
+
+    public init(selection: Binding<ID>, system: ID, light: ID, dark: ID) {
+        _selection = selection
+        self.system = system
+        self.light = light
+        self.dark = dark
+    }
+
+    public var body: some View {
+        LAASettingsCardRow("Mode", icon: .appearance) {
+            LAASettingsCardChoice("Mode", selection: $selection, options: [
+                .init(system, "Auto"),
+                .init(light, "Light"),
+                .init(dark, "Dark"),
+            ])
+        }
+        .accessibilityIdentifier("laa.tabbar.mode")
+    }
+}
+
+/// Canonical five-swatch theme row for the profile settings card (Hortensia reference, BUS-576).
+/// Keeps "Theme" on a single line across iPhone widths and stacks vertically at accessibility text sizes.
+public struct LAASettingsCardThemeRow: View {
+    public nonisolated static let swatchHitWidth: Double = 28
+
+    private let selectedID: String
+    private let onSelect: (String) -> Void
+    @Namespace private var space
+    @Environment(\.laaPalette) private var palette
+    @Environment(\.dynamicTypeSize) private var typeSize
+    @LAAReduceMotion private var reduceMotion
+
+    public init(selection: Binding<String>) {
+        selectedID = selection.wrappedValue
+        onSelect = { selection.wrappedValue = $0 }
+    }
+
+    public init(themeID: String, onSelect: @escaping (String) -> Void) {
+        selectedID = themeID
+        self.onSelect = onSelect
+    }
+
+    @MainActor
+    public init(store: LAAThemeStore, onSelect: ((String) -> Void)? = nil) {
+        selectedID = store.themeID
+        self.onSelect = onSelect ?? { store.select($0) }
+    }
+
+    private var resolvedSelectedID: String { LAAThemeSets.set(id: selectedID).id }
+
+    public var body: some View {
+        Group {
+            if typeSize.isAccessibilitySize {
+                VStack(alignment: .leading, spacing: LAASpace.s4) {
+                    label
+                    swatches
+                }
+                .padding(.vertical, LAASpace.s8)
+                .frame(maxWidth: .infinity, alignment: .leading)
+            } else {
+                HStack(spacing: LAASpace.s8) {
+                    label
+                    Spacer(minLength: LAASpace.s8)
+                    swatches
+                }
+            }
+        }
+        .frame(minHeight: LAAPlatform.current.canvas.rowMinHeight)
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("laa.tabbar.theme")
+    }
+
+    private var label: some View {
+        HStack(spacing: LAASpace.s12) {
+            LAAIconImage(.theme, size: LAAIconSize.row)
+                .foregroundStyle(palette.textMuted)
+            Text(verbatim: "Theme")
+                .laaFont(LAAPlatform.current.canvas.body)
+                .foregroundStyle(palette.text)
+                .lineLimit(1)
+                .minimumScaleFactor(0.85)
+                .fixedSize(horizontal: true, vertical: false)
+                .layoutPriority(1)
+        }
+    }
+
+    private var swatches: some View {
+        let hitHeight = LAAPlatform.current.controlHitArea
+        let current = resolvedSelectedID
+        return HStack(spacing: 0) {
+            ForEach(LAAThemeSets.all) { set in
+                let colours = set.colors(dark: palette.isDark)
+                let selected = current == set.id
+                Button {
+                    withAnimation(reduceMotion ? nil : .spring(response: LAAMotionToken.snappy.response,
+                                                               dampingFraction: LAAMotionToken.snappy.damping)) {
+                        onSelect(set.id)
+                    }
+                } label: {
+                    HStack(spacing: 2) {
+                        Circle().fill(Color(laa: colours.accent))
+                        Circle().fill(Color(laa: colours.second))
+                    }
+                    .frame(width: LAAIconSize.row, height: LAAComponentToken.statusDot)
+                    .padding(.vertical, LAASpace.s8)
+                    .padding(.horizontal, LAASpace.s4)
+                    .background {
+                        if selected {
+                            RoundedRectangle(cornerRadius: LAARadius.selection, style: .continuous)
+                                .fill(palette.selection)
+                                .modifier(Matched(id: "theme", space: space, enabled: !reduceMotion))
+                        }
+                    }
+                    .frame(minWidth: Self.swatchHitWidth, minHeight: hitHeight)
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .help(set.name)
+                .accessibilityLabel(Text(verbatim: set.name))
+                .accessibilityAddTraits(selected ? .isSelected : [])
+                .accessibilityIdentifier("laa.tabbar.theme.\(set.id)")
+            }
+        }
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel(Text(verbatim: "Theme"))
+        .sensoryFeedback(.selection, trigger: current)
+    }
+}
+
 private struct LAACardRowPressStyle: ButtonStyle {
     let size: LAAControlSize
     @Environment(\.laaPalette) private var palette
@@ -287,6 +422,7 @@ public struct LAASidebarAppEntry<Card: View>: View {
             .padding(LAATabBarToken.Card.padding)
             .frame(width: 320)
             .environment(\.laaPalette, palette)
+            .environment(\.colorScheme, palette.isDark ? .dark : .light)
         }
     }
 }

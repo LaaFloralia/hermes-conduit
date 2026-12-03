@@ -1,5 +1,8 @@
 import SwiftUI
 import Testing
+#if os(macOS)
+import AppKit
+#endif
 @testable import LAAKit
 
 struct GlassTabBarTests {
@@ -217,4 +220,103 @@ struct GlassTabBarTests {
     @Test func atMostFiveTabs() {
         #expect(LAATabBarToken.maxTabs == 5)
     }
+
+    @Test func canonicalThemeRowSwatchBudgetFitsCompactCardAndPopover() {
+        let totalSwatchWidth = Double(LAAThemeSets.all.count) * LAASettingsCardThemeRow.swatchHitWidth
+        #expect(LAAThemeSets.all.count == 5)
+        #expect(totalSwatchWidth == 140)
+        // Must leave room for icon + "Theme" label inside both 320 pt Mac popover and 375 pt iPhone card.
+        let cardInnerWidth = 320.0 - 2 * LAATabBarToken.Card.padding
+        #expect(cardInnerWidth - totalSwatchWidth >= 140)
+    }
+
+    @MainActor @Test func canonicalThemeRowBindsThemeStoreAndNormalizesIDs() {
+        let suite = "laa.kit.themerow.\(UUID().uuidString)"
+        let store = LAAThemeStore(appGroup: suite)
+        defer { UserDefaults(suiteName: suite)?.removePersistentDomain(forName: suite) }
+        store.select("ayame")
+        var picked: String?
+        let row = LAASettingsCardThemeRow(store: store) { id in
+            picked = id
+            store.select(id)
+        }
+        #expect(picked == nil)
+        _ = row.body
+        store.select("laa")
+        #expect(store.themeID == LAAThemeSets.defaultID)
+    }
+
+    #if os(macOS)
+    @MainActor @Test func canonicalSettingsCardRendersNonEmptyLightAndDark() throws {
+        let suite = "laa.kit.cardrender.\(UUID().uuidString)"
+        let store = LAAThemeStore(appGroup: suite)
+        defer { UserDefaults(suiteName: suite)?.removePersistentDomain(forName: suite) }
+
+        func render<V: View>(_ view: V, dark: Bool) throws -> Data {
+            let palette = LAAPalette(theme: store.theme, dark: dark)
+            let wrapped = VStack(alignment: .leading, spacing: 0) {
+                view
+            }
+            .padding(LAATabBarToken.Card.padding)
+            .frame(width: 320)
+            .background(palette.surface, in: RoundedRectangle(cornerRadius: LAARadius.card, style: .continuous))
+            .overlay {
+                RoundedRectangle(cornerRadius: LAARadius.card, style: .continuous)
+                    .strokeBorder(palette.rule, lineWidth: LAAStroke.rule)
+            }
+            .padding(16)
+            .background(palette.bg)
+            .environment(\.laaPalette, palette)
+            .environment(\.colorScheme, dark ? .dark : .light)
+            let renderer = ImageRenderer(content: wrapped)
+            renderer.scale = 2
+            let cg = try #require(renderer.cgImage)
+            let rep = NSBitmapImageRep(cgImage: cg)
+            return try #require(rep.representation(using: .png, properties: [:]))
+        }
+
+        let beforeData = try render(
+            VStack(alignment: .leading, spacing: 0) {
+                LAASettingsCardRow("Mode", icon: .appearance) {
+                    LAASettingsCardChoice("Mode", selection: .constant("system"), options: [
+                        .init("system", "Auto"), .init("light", "Light"), .init("dark", "Dark"),
+                    ])
+                }
+                LAASettingsCardDivider()
+                LAASettingsCardEntry(action: {})
+            },
+            dark: false
+        )
+        let afterLight = try render(
+            VStack(alignment: .leading, spacing: 0) {
+                LAASettingsCardModeRow(selection: .constant("system"), system: "system", light: "light", dark: "dark")
+                LAASettingsCardDivider()
+                LAASettingsCardThemeRow(store: store)
+                LAASettingsCardDivider()
+                LAASettingsCardEntry(action: {})
+            },
+            dark: false
+        )
+        let afterDark = try render(
+            VStack(alignment: .leading, spacing: 0) {
+                LAASettingsCardModeRow(selection: .constant("dark"), system: "system", light: "light", dark: "dark")
+                LAASettingsCardDivider()
+                LAASettingsCardThemeRow(store: store)
+                LAASettingsCardDivider()
+                LAASettingsCardEntry(action: {})
+            },
+            dark: true
+        )
+        #expect(beforeData.count > 2_000)
+        #expect(afterLight.count > 2_000)
+        #expect(afterDark.count > 2_000)
+        if let dir = ProcessInfo.processInfo.environment["LAA_KIT_SHOTS_OUT"], !dir.isEmpty {
+            let url = URL(fileURLWithPath: dir, isDirectory: true)
+            try FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
+            try beforeData.write(to: url.appendingPathComponent("before-settings-card-light.png"))
+            try afterLight.write(to: url.appendingPathComponent("after-settings-card-light.png"))
+            try afterDark.write(to: url.appendingPathComponent("after-settings-card-dark.png"))
+        }
+    }
+    #endif
 }
