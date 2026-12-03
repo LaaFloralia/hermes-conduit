@@ -225,8 +225,9 @@ test('Bridge create enforces published choices while preserving trusted legacy p
   assert.deepEqual([defaultWire.id, defaultWire.provider, defaultWire.model, defaultWire.effort], ['opus-medium', 'claude', opus, 'medium']);
   assert.ok(!catalog.profiles.some(({ id }) => ['opus-high', 'opus-xhigh', 'sol-high'].includes(id)));
 
-  const implicit = createBody('unpinned', unpinned.id);
+  const implicit = createBody('unpinned', unpinned.id, { prompt: 'design a logo' });
   const automatic = await create(implicit);
+  assert.equal(automatic.session.autoRoute.domain, 'design');
   const app = await create(createBody('current-app', unpinned.id, { profile: defaultWire.id }));
   const savedBody = createBody('saved-project', pinned.id);
   const project = await create(savedBody);

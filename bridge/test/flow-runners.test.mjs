@@ -8,7 +8,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createDecisionStore } from '../src/decisions/store.mjs';
 import { createDecisionService } from '../src/decisions/service.mjs';
-import { runHermesOneshot } from '../src/flow/runners.mjs';
+import { createRunners, runHermesOneshot } from '../src/flow/runners.mjs';
 import { geminiApiOverrideActive } from '../src/sessions/gemini-api-override.mjs';
 import { createMonetFlow } from '../src/flow/wire.mjs';
 import { createProjectStore } from '../src/routes/projects.mjs';
@@ -133,6 +133,16 @@ test('staff one-shot, session start with the brief, reply read-back, rework mess
   assert.equal(out.requirement, 'completed');
   assert.equal(flow.flows.get(started.flow.id).state, 'reported');
   assert.deepEqual(reports, [`${P}:r1`]);
+});
+
+test('private staffing overrides CSO and configured non-gate models before Hermes sees the prompt', async () => {
+  const seen = [];
+  const runners = createRunners({ config: () => ({ staff: { hermesBin: process.execPath } }), sessions: {},
+    models: () => ({ employees: { profiles: { 'laa-cio': { profile: 'manual' } } }, profiles: { manual: { gate: false } } }),
+    oneshot: async (call) => { seen.push(call); return { state: 'done', text: STAFF }; } });
+  for (const profile of ['laa-cso', 'laa-cio', 'laa-cto']) await runners.runStaff({ member: { profile }, prompt: 'private fixture' });
+  const safe = ['--provider', 'laa-agy', '-m', 'gemini-4-neon', '--reasoning', 'high'];
+  assert.deepEqual(seen.map((call) => call.modelArgs), [safe, safe, undefined]);
 });
 
 test('the staff one-shot runs hermes with the profile and the prompt, bounds the wait and the output, and never throws', async () => {

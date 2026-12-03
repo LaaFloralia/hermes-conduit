@@ -7,19 +7,19 @@
 // reported back through the same phase changes as any other session.
 
 import { spawn } from 'node:child_process';
-import { existsSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import { parseMeetingReply } from './parse.mjs';
 
 // The Bridge runs under launchd with PATH=/usr/bin:/bin:/usr/sbin:/sbin, so the
 // binary is always an absolute path from the configuration.
-export function runHermesOneshot({ bin, profile, prompt, timeoutMs, outputLimitBytes = 65_536, toolsets = null, spawnImpl = spawn, env = process.env }) {
+export function runHermesOneshot({ bin, profile, prompt, timeoutMs, outputLimitBytes = 65_536, toolsets = null, modelArgs = [], spawnImpl = spawn, env = process.env }) {
   return new Promise((resolve) => {
     const started = Date.now();
     const done = (state, text = '', reason = null) => resolve({ state, text, reason, ms: Date.now() - started });
     if (!bin || !existsSync(bin)) { done('absent', '', 'hermes_missing'); return; }
     let child;
     try {
-      child = spawnImpl(bin, ['-p', profile, ...(toolsets ? ['-t', toolsets] : []), '-z', prompt], { stdio: ['ignore', 'pipe', 'pipe'], env: { ...env, HOME: env.HOME } });
+      child = spawnImpl(bin, ['-p', profile, ...modelArgs, ...(toolsets ? ['-t', toolsets] : []), '-z', prompt], { stdio: ['ignore', 'pipe', 'pipe'], env: { ...env, HOME: env.HOME } });
     } catch { done('absent', '', 'spawn_failed'); return; }
     let out = '', size = 0, settled = false;
     const finish = (state, reason) => { if (settled) return; settled = true; clearTimeout(timer); done(state, out, reason); };
@@ -36,13 +36,25 @@ export function runHermesOneshot({ bin, profile, prompt, timeoutMs, outputLimitB
   });
 }
 
-export function createRunners({ config, sessions, attach = null, oneshot = runHermesOneshot }) {
+const NON_GATE = /abliterated|uncensored|refuseless|colab|kimi/i;
+const DEFENSIVE_ROUTE = ['--provider', 'laa-agy', '-m', 'gemini-4-neon', '--reasoning', 'high'];
+function readModels() {
+  try { return JSON.parse(readFileSync('/Users/laa/hq/harness/models.json', 'utf8')); } catch { return null; }
+}
+
+export function createRunners({ config, sessions, attach = null, oneshot = runHermesOneshot, models = readModels }) {
   return {
     // One staff member's contribution. Never throws: an unusable reply is an
     // absent member, and the flow goes on with the others.
     async runStaff({ member, prompt }) {
       const cfg = config().staff;
-      const result = await oneshot({ bin: cfg.hermesBin, profile: member.profile, prompt, timeoutMs: cfg.timeoutMs, outputLimitBytes: cfg.outputLimitBytes, toolsets: cfg.toolsets });
+      const table = models();
+      const assigned = table?.employees?.profiles?.[member.profile]?.profile ?? member.profile;
+      const model = table?.profiles?.[assigned];
+      const protect = !table || member.profile === 'laa-cso' || member.gate === false || model?.gate === false
+        || [member.profile, assigned, model?.provider, model?.model].some((value) => NON_GATE.test(value ?? ''));
+      const result = await oneshot({ bin: cfg.hermesBin, profile: member.profile, prompt, timeoutMs: cfg.timeoutMs,
+        outputLimitBytes: cfg.outputLimitBytes, toolsets: cfg.toolsets, ...(protect ? { modelArgs: DEFENSIVE_ROUTE } : {}) });
       if (result.state !== 'done') return { state: result.state, reason: result.reason, ms: result.ms };
       const parsed = parseMeetingReply(result.text);
       if (!parsed.ok) return { state: 'absent', reason: 'reply_unparsed', ms: result.ms };
@@ -50,8 +62,8 @@ export function createRunners({ config, sessions, attach = null, oneshot = runHe
     },
     // Start (or find again) a Work session of the flow. `requestId` makes a
     // retried step reconcile with the session it already started.
-    async startSession({ requestId, projectId, requirementId = null, profile, name, task }) {
-      const { session, created } = await sessions.createSession({ deviceId: 'requirement-flow', flow: true, body: {
+    async startSession({ requestId, projectId, requirementId = null, profile, name, task, launchRole = null }) {
+      const { session, created } = await sessions.createSession({ deviceId: 'requirement-flow', flow: true, launchRole, body: {
         requestId, projectId, ...(requirementId ? { requirementId } : {}), profile, name, mode: config().session.mode,
         prompt: task.prompt, purpose: task.purpose, completion: task.completion, scope: task.scope, returnTo: task.returnTo,
       } });

@@ -110,7 +110,7 @@ function makeServiceFixture(t, { daemon = null, log = null } = {}) {
   return { dir, sessionStore, creates, service };
 }
 
-test('service.createSession maps agy-opus-* and agy-sonnet-* to pi-api-hydrogen-high under override', async (t) => {
+test('service.createSession preserves explicit owner pins under the temporary API override', async (t) => {
   const prev = process.env.LAA_GEMINI_API_OVERRIDE;
   process.env.LAA_GEMINI_API_OVERRIDE = '1';
   t.after(() => {
@@ -128,9 +128,9 @@ test('service.createSession maps agy-opus-* and agy-sonnet-* to pi-api-hydrogen-
     owner: true,
     body: { requestId: 'req-agy-sonnet', profile: 'agy-sonnet-medium', prompt: '実装を進めてください。', mode: 'bypass' },
   });
-  assert.equal(resOpus.session.profile, 'pi-api-hydrogen-high');
-  assert.equal(resSonnet.session.profile, 'pi-api-hydrogen-high');
-  assert.deepEqual(creates.map((c) => c.profile), ['pi-api-hydrogen-high', 'pi-api-hydrogen-high']);
+  assert.equal(resOpus.session.profile, 'agy-opus-high');
+  assert.equal(resSonnet.session.profile, 'agy-sonnet-medium');
+  assert.deepEqual(creates.map((c) => c.profile), ['agy-opus-high', 'agy-sonnet-medium']);
 });
 
 test('service enforces child-only DSH (with worker profile) and blocks parent dsh and child dsh-refuseless', async (t) => {

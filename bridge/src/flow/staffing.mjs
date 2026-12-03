@@ -45,6 +45,8 @@ const RULES = [
   { id: 'cfo', risk: ['money'], words: /費用|課金|料金|契約|解約|請求|支払|税|会計|予算|サブスク|定額|freee|billing|cost|price/iu },
   { id: 'argus', risk: ['trade'], words: /トレード|売買|注文|口座|建玉|損切|MT5|チャート|Journal|trading|order|position/iu },
   { id: 'cso', risk: ['auth', 'external_send', 'delete'], words: /秘密|認証|権限|公開|送信|削除|消去|セキュリティ|パスワード|トークン|鍵|secret|token|auth|permission|publish/iu },
+  { id: 'design', risk: [], words: /デザイン|審美|見た目|配色|ロゴ|タイポグラフィ|design|typograph|visual|layout|brand/iu },
+  { id: 'researcher', risk: [], words: /反証|出典|一次資料|文献|調査|research|evidence|citation|literature|falsif/iu },
   { id: 'cio', risk: [], words: /調査|比較|リサーチ|市場|動向|出典|競合|research|survey|benchmark/iu },
   { id: 'cos', risk: [], words: /順番|優先|進捗|段取り|整理|依存|滞留|期限|backlog|手順|運用/iu },
 ];

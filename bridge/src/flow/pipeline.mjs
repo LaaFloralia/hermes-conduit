@@ -179,7 +179,7 @@ export function createFlowPipeline({ flows, inbox, requirements, projects, sessi
     if (advisor.state === 'pending') {
       try {
         for (const rid of flow.requirementIds ?? []) assertOwnerApprovalUnlocked(requirements.get(flow.projectId, rid));
-        const { sessionId } = await runners.startSession({ requestId: `${flow.id}:advise${advisor.attempt ? `:${advisor.attempt}` : ''}`, projectId: flow.projectId,
+        const { sessionId } = await runners.startSession({ requestId: `${flow.id}:advise${advisor.attempt ? `:${advisor.attempt}` : ''}`, projectId: flow.projectId, launchRole: 'advisor',
           profile: advisor.profile, name: sessionName('設計', chars(flow.request.title, 24)), task: advisorTask({ flow, config: config() }) });
         flows.advance(flow.id, 'advising', 'advising', { advisor: { ...advisor, sessionId, state: 'running', startedAt: stamp() }, ...ok });
       } catch (error) {
@@ -266,8 +266,9 @@ export function createFlowPipeline({ flows, inbox, requirements, projects, sessi
   }
 
   // The board's own limits (title 60, summary 600, label 80, detail 200, impact 200 characters).
-  function raiseDecision({ requestId, title, summary, options, recommended, impact, sessionId = null, name = null }) {
-    const marked = /^【(?:必ず社長：[^】]+|任せられる)】/u.test(impact ?? '') ? impact : `【任せられる】${impact || '要件フローでの選択'}`;
+  function raiseDecision({ requestId, title, summary, options, recommended, impact, risk = [], sessionId = null, name = null }) {
+    const marked = /^【(?:必ず社長：[^】]+|任せられる)】/u.test(impact ?? '') ? impact
+      : `${risk.length ? '【必ず社長：判断】' : '【任せられる】'}${impact || '要件フローでの選択'}`;
     const body = { title: chars(title, 60), summary: chars(summary || title, 600), impact: chars(marked, 200), allowOther: true, requestId,
       options: options.map((label, index) => ({ label: chars(label, 80), detail: [...label].length > 80 ? chars(label, 200) : null, recommended: index === recommended })),
       source: { paseoAgentId: null, sessionId, name: name ? chars(name, 200) : null } };
@@ -280,7 +281,7 @@ export function createFlowPipeline({ flows, inbox, requirements, projects, sessi
       const made = new Map();
       for (const item of pending) {
         const decision = raiseDecision({ requestId: `${flow.id}:${item.key}`, title: item.title, summary: item.summary, options: item.options,
-          recommended: item.recommended, impact: item.impact, name: `要件フロー｜${chars(flow.request.title, 40)}` });
+          recommended: item.recommended, impact: item.impact, risk: flow.risk, name: `要件フロー｜${chars(flow.request.title, 40)}` });
         made.set(item.key, decision.id);
       }
       flows.advance(flow.id, 'designed', 'awaiting_decision', (draft) => {
@@ -304,22 +305,28 @@ export function createFlowPipeline({ flows, inbox, requirements, projects, sessi
   async function consumeDecision(flow, record) {
     const entry = flow.decisions.find((item) => item.id === record.id);
     if (!entry) return 'stale';
-    const answered = record.status === 'answered' && record.answer;
-    // A withdrawn design decision falls back to the recommended option.
-    const label = answered ? record.answer.label : record.status === 'withdrawn' ? entry.options[entry.recommended] : null;
-    if (label === null) return 'open';
+    const blocker = record.status === 'withdrawn' ? (record.withdrawReason === 'expired' ? 'expired' : 'withdrawn')
+      : record.status === 'open' && record.deadline && Date.parse(record.deadline) <= now() ? 'expired'
+      : record.deadline && record.answer?.answeredAt && Date.parse(record.answer.answeredAt) >= Date.parse(record.deadline) ? 'expired'
+      : record.category === 'owner' && record.answer?.answeredBy === 'monet' ? 'owner_required' : null;
+    if (blocker) {
+      if (entry.blockedBy !== blocker) flows.update(flow.id, (draft) => {
+        draft.decisions.find((row) => row.id === record.id).blockedBy = blocker;
+      });
+      return blocker;
+    }
+    if (record.status !== 'answered' || !record.answer) return 'open';
     const mark = `${record.id}:${record.delivery?.attempts ?? 0}`;
     if (entry.applied === mark) return 'replayed';
     if (entry.purpose === 'verdict') {
-      // The session is waiting on this answer; a withdrawn item continues on the recommended option.
       const pkg = flow.packages.find((item) => item.id === entry.packageId);
-      const text = answered ? answerText(record) : `【判断ボード】「${record.title}」は取り下げられました。推奨案「${label}」で作業を続け、最後に返却票で返してください。`;
-      if (pkg?.sessionId) await runners.send({ sessionId: pkg.sessionId, messageId: `${mark}:flow`, text });
+      if (pkg?.sessionId) await runners.send({ sessionId: pkg.sessionId, messageId: `${mark}:flow`, text: answerText(record) });
       if (pkg) requirements.update(flow.projectId, pkg.requirementId, { status: 'in_progress' });
     }
     flows.update(flow.id, (draft) => {
       const item = draft.decisions.find((row) => row.id === record.id);
-      Object.assign(item, { answer: label, answeredBy: answered ? record.answer.answeredBy ?? 'owner' : 'withdrawn', applied: mark });
+      delete item.blockedBy;
+      Object.assign(item, { answer: record.answer.label, answeredBy: record.answer.answeredBy ?? 'owner', applied: mark });
       if (item.purpose === 'verdict') { const pkg = draft.packages.find((row) => row.id === item.packageId); if (pkg && pkg.state === 'blocked') Object.assign(pkg, { state: 'running', resumedAt: stamp() }); }
     });
     const current = flows.get(flow.id);
@@ -334,7 +341,7 @@ export function createFlowPipeline({ flows, inbox, requirements, projects, sessi
     return Promise.all(flow.decisions.filter((item) => item.id && item.answer === null).map(async (item) => {
       let record = null;
       try { record = decisionStore.get(item.id); } catch { /* Pruned or unreadable: a later tick retries. */ }
-      if (record && record.status !== 'open') await consumeDecision(flows.get(flow.id), record);
+      if (record) await consumeDecision(flows.get(flow.id), record);
     }));
   }
 
@@ -496,9 +503,9 @@ export function createFlowPipeline({ flows, inbox, requirements, projects, sessi
       .map((event) => [event.decisionId, event]));
     const link = (record) => {
       const hit = byDecision.get(record.id);
-      if (hit) return { fields: { flowId: hit.flow.id, projectId: hit.flow.projectId, packageId: hit.item.packageId ?? null }, answered: 'pipeline', skipOpen: hit.item.purpose === 'verdict' && hit.item.auto === true };
+      if (hit) return { fields: { flowId: hit.flow.id, projectId: hit.flow.projectId, packageId: hit.item.packageId ?? null }, answered: 'pipeline' };
       const event = raised.get(record.id);
-      if (event) return { answered: 'pipeline', skipOpen: event.packet?.autoAnswer === true };
+      if (event) return { answered: 'pipeline' };
       return null;
     };
     let offered = 0;
@@ -553,7 +560,8 @@ export function createFlowPipeline({ flows, inbox, requirements, projects, sessi
   // or hand the answer to the session whose verdict asked for it.
   async function consumeRaised(record) {
     const event = inbox.list({ limit: 500 }).find((row) => row.decisionId === record.id && !row.kind.startsWith('decision.'));
-    if (!event || record.status !== 'answered') return 'stale';
+    if (!event || record.status !== 'answered' || (record.category === 'owner' && record.answer?.answeredBy === 'monet')
+      || (record.deadline && Date.parse(record.answer?.answeredAt) >= Date.parse(record.deadline))) return 'stale';
     if (event.packet?.unverified) {
       if (record.answer.label !== RECHECK) return 'closed';
       inbox.annotate(event.id, { packet: { rearmed: true } });
@@ -623,7 +631,7 @@ export function createFlowPipeline({ flows, inbox, requirements, projects, sessi
     if (effective === 'rework' && pkg && pkg.rework >= config().maxRework) {
       effective = 'needs_owner';
       verdict.decision = { title: '手直しが収束しません', summary: `「${chars(pkg.title, 60)}」は手直しを${pkg.rework}回行っても照合を通りませんでした。${verdict.note ?? ''}`,
-        options: ['直す範囲を絞ってもう一度手直しする', 'この作業を止めて要件を見直す'], recommended: 1, impact: '【任せられる】手直しの上限に達しました', auto: false };
+        options: ['直す範囲を絞ってもう一度手直しする', 'この作業を止めて要件を見直す'], recommended: 1, impact: '【任せられる】手直しの上限に達しました' };
       result.escalated = 'rework_limit';
     }
 
@@ -645,17 +653,15 @@ export function createFlowPipeline({ flows, inbox, requirements, projects, sessi
       if (pkg) flows.setPackage(flow.id, pkg.id, (draft) => Object.assign(draft, { state: 'running', rework: draft.rework + 1, returnedAt: null, resumedAt: iso }));
     } else if (effective === 'needs_owner') {
       const d = verdict.decision;
-      const decision = raiseDecision({ requestId: `${event.id}:decision`, title: d.title, summary: d.summary, options: d.options, recommended: d.recommended, impact: d.impact,
+      const impact = /^【(?:必ず社長：[^】]+|任せられる)】/u.test(d.impact ?? '') ? d.impact : `【必ず社長：判断】${d.impact ?? ''}`;
+      const decision = raiseDecision({ requestId: `${event.id}:decision`, title: d.title, summary: d.summary, options: d.options, recommended: d.recommended, impact,
         sessionId: session?.id ?? null, name: session?.name ?? (flow ? `要件フロー｜${chars(flow.request.title, 40)}` : null) });
       result.decisionId = decision.id;
       if (requirement && requirement.status !== 'completed') requirements.update(projectId, requirement.id, { status: 'awaiting_decision' }, 'monet');
-      // Monet filed its own recommendation on a choice it may make: that is its answer
-      // (AGENTS, 2026-11-28). The owner can still overturn it on the board.
-      const auto = d.auto !== false && decision.category === 'delegable' && decision.status === 'open' && Boolean(decisions?.answerAsMonet);
       if (flow && pkg) {
         flows.update(flow.id, (draft) => {
           if (!draft.decisions.some((item) => item.id === decision.id)) {
-            draft.decisions.push({ key: `verdict:${event.id}`, purpose: 'verdict', packageId: pkg.id, id: decision.id, title: d.title, options: d.options, recommended: d.recommended, answer: null, auto });
+            draft.decisions.push({ key: `verdict:${event.id}`, purpose: 'verdict', packageId: pkg.id, id: decision.id, title: d.title, options: d.options, recommended: d.recommended, answer: null });
           }
           const row = draft.packages.find((item) => item.id === pkg.id);
           if (row && row.state !== 'verified') row.state = 'blocked';
@@ -663,12 +669,7 @@ export function createFlowPipeline({ flows, inbox, requirements, projects, sessi
         flows.advance(flow.id, ACTIVE, 'awaiting_decision', { resume: 'verifying' }, { by: 'monet', note: chars(d.title, 80) });
       } else {
         // Outside a flow the event itself remembers where the answer goes.
-        inbox.annotate(event.id, { decisionId: decision.id, projectId, packet: { forwardTo: isSession ? session?.id ?? null : null, autoAnswer: auto } });
-      }
-      if (auto) {
-        const index = decision.options.findIndex((option) => option.recommended);
-        await decisions.answerAsMonet({ id: decision.id, body: { optionIndex: Math.max(index, 0) }, reason: chars(`照合時の推奨案です。${verdict.note ?? ''}`.replace(/\s+/gu, ' '), 200) });
-        result.answeredBy = 'monet';
+        inbox.annotate(event.id, { decisionId: decision.id, projectId, packet: { forwardTo: isSession ? session?.id ?? null : null } });
       }
     } else if (isSession && pkg && ['noted', 'not_mine'].includes(effective)) {
       // Nothing to verify yet: the session goes on, and its next return is a new event.
@@ -763,7 +764,7 @@ export function createFlowPipeline({ flows, inbox, requirements, projects, sessi
   const summary = (flow) => ({ id: flow.id, state: flow.state, projectId: flow.projectId, requestId: flow.requestId, title: flow.request.title, size: flow.size,
     requirementIds: flow.requirementIds, staff: flow.staff.map((row) => ({ role: row.role, state: row.state })), advisor: flow.advisor ? { profile: flow.advisor.profile, state: flow.advisor.state, sessionId: flow.advisor.sessionId } : null,
     packages: flow.packages.map((item) => ({ id: item.id, title: item.title, profile: item.profile, state: item.state, sessionId: item.sessionId, rework: item.rework })),
-    decisions: flow.decisions.map((item) => ({ id: item.id, purpose: item.purpose, title: item.title, answer: item.answer })),
+    decisions: flow.decisions.map((item) => ({ id: item.id, purpose: item.purpose, title: item.title, answer: item.answer, ...(item.blockedBy ? { blockedBy: item.blockedBy } : {}) })),
     failure: flow.failure, report: flow.report, createdAt: flow.createdAt, updatedAt: flow.updatedAt, reportedAt: flow.reportedAt });
 
   return {

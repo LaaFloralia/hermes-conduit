@@ -16,7 +16,9 @@ const PROFILE = /^[a-z0-9][a-z0-9._-]{0,62}$/;
 // Routes the owner retired or banned in Sessions (2026-11-28 / 2026-11-29 R1-R2):
 // GPT in every form, Devin as a parent/flow default, DeepSeek in Sessions, and API-key seats.
 // During an owner-approved temporary Gemini API override, pi-api-neon-high and pi-api-hydrogen-high are permitted.
-const RETIRED = /^(?:astra|sol|luna|terra|gpt|codex|swe|devin|pi-openai|deepseek|dsh|pi-api|pi-gemini-api|pi-claude-api)/;
+const RETIRED = /^(?:astra|sol|luna|terra|gpt|codex|swe|devin|pi-(?:astra|sol|terra|openai|opencode-go|api|gemini-api|claude-api)|deepseek|dsh)|abliterated|uncensored|refuseless|colab|kimi|gemma/i;
+const CONFIG_KEYS = new Set(['schema', 'comment', 'advisorProfiles', 'advisorWhen', 'implementation', 'session', 'staff',
+  'maxRunningPackages', 'maxRework', 'tickMs', 'retryMs', 'inbox', 'verifier', 'problems', 'source']);
 const OVERRIDE_ALLOWED_API = new Set(['pi-api-neon-high', 'pi-api-hydrogen-high']);
 export const SIZES = ['S', 'M', 'L'];
 export const RISKS = ['money', 'auth', 'delete', 'external_send', 'architecture', 'trade'];
@@ -36,6 +38,7 @@ function merge(base, over) {
 // Returns a normalized config or throws an Error whose message is a short code.
 export function validateFlowConfig(raw, { apiOverride = geminiApiOverrideActive() } = {}) {
   if (!isObject(raw)) throw new Error('config_not_object');
+  if (Object.keys(raw).some((key) => !CONFIG_KEYS.has(key))) throw new Error('unknown_config_key');
   const usable = (profile) => typeof profile === 'string' && PROFILE.test(profile)
     && (!RETIRED.test(profile) || (apiOverride && OVERRIDE_ALLOWED_API.has(profile)));
   if (!Array.isArray(raw.advisorProfiles) || !raw.advisorProfiles.length) throw new Error('advisorProfiles_required');
@@ -50,6 +53,7 @@ export function validateFlowConfig(raw, { apiOverride = geminiApiOverrideActive(
   });
   if (!advisorProfiles.some((item) => item.enabled)) throw new Error('advisorProfiles_none_enabled');
   const impl = raw.implementation ?? {};
+  if (Object.keys(impl).some((key) => !['allowedProfiles', 'defaultProfile', 'comment'].includes(key))) throw new Error('unknown_implementation_key');
   const rawAllowed = Array.isArray(impl.allowedProfiles) ? impl.allowedProfiles : [];
   if (!rawAllowed.length || !rawAllowed.every(usable)) throw new Error('implementation_allowedProfiles_invalid');
   if (!rawAllowed.includes(impl.defaultProfile)) throw new Error('implementation_defaultProfile_invalid');

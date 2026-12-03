@@ -37,10 +37,12 @@
       "neon-medium",
       "hydrogen-high",
       "hydrogen-medium",
-      "agy-opus-high",
-      "agy-opus-medium"
+      "opus-high",
+      "opus-medium",
+      "sonnet-medium",
+      "sonnet-high"
     ],
-    "comment": "2026-12-01 owner quota rule: default parent hydrogen-high. Antigravity 3p Opus profiles are allowed only when laa-quota-gate confirms live 3p headroom immediately before launch; exhausted or unreadable 3p substitutes to SWE-2.1 within cap or Hydrogen. neon-orchestrator/custom agents, DeepSeek, GPT/Codex/Pi and ungated API-key Claude/Gemini routes are refused."
+    "comment": "Standing Google AI Ultra and direct Claude subscription routes only; all launches require quota preflight."
   },
   "session": {
     "mode": "bypass"

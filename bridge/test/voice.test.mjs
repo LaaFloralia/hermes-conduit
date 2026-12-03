@@ -130,22 +130,26 @@ test('the body is text-only: an arbitrary model, audio or chat messages are refu
   }
 });
 
-test('polish and summarize pass every allowed model through to the worker', async (t) => {
-  const { api, token } = await bridge(t, { worker: stubWorker() });
-  for (const kind of ['polish', 'summarize']) {
-    for (const model of ['gemini-4-hydrogen', 'deepseek-v4.1-flash', 'mac-haas', 'mac-deepseek']) {
-      const res = await api.request(`/v1/voice/${kind}`, { method: 'POST', token, body: { text: 'sample', model } });
-      assert.equal(res.status, 200);
-      // The stub only reports this value if it saw it on stdin.
-      assert.equal(res.body.data.model, model);
-    }
-  }
+test('Colab reaches the worker only for explicitly public summaries', async (t) => {
+  const seen = [];
+  const { api, token } = await bridge(t, { worker: { request: async (payload) => {
+    seen.push(payload);
+    return { text: payload.text, model: payload.model };
+  } } });
+  const model = 'colab-gemma-4-26b-a4b';
+  const submit = (kind, fields) => api.request(`/v1/voice/${kind}`, { method: 'POST', token, body: { text: 'sample', model, ...fields } });
+  assert.equal((await submit('polish', {})).status, 400);
+  assert.equal((await submit('polish', { publicSummary: true })).status, 400);
+  assert.equal((await submit('summarize', { publicSummary: 'true' })).status, 400);
+  assert.equal((await submit('summarize', {})).body.data.model, 'gemini-4-hydrogen');
+  assert.equal((await submit('summarize', { publicSummary: true })).body.data.model, model);
+  assert.deepEqual(seen.map(({ model, publicSummary }) => [model, publicSummary]), [['gemini-4-hydrogen', undefined], [model, true]]);
 });
 
 test('the retired polish model ids from installed apps reach the worker as the standard engine', async (t) => {
   const { api, token } = await bridge(t, { worker: stubWorker() });
   for (const kind of ['polish', 'summarize']) {
-    for (const model of ['gpt-6-luna', 'gpt-6.1-terra', 'qwen3-4b', 'mac-local', 'mac-qwen3']) {
+    for (const model of ['gpt-6-luna', 'gpt-6.1-terra', 'qwen3-4b', 'mac-local', 'mac-qwen3', 'deepseek-v4.1-flash', 'mac-haas', 'mac-deepseek']) {
       const res = await api.request(`/v1/voice/${kind}`, { method: 'POST', token, body: { text: 'sample', model } });
       assert.equal(res.status, 200);
       assert.equal(res.body.data.model, 'gemini-4-hydrogen');

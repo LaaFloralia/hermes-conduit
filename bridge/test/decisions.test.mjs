@@ -870,8 +870,14 @@ test('D-47: only the owner\'s own physical operation and authentication stay own
   for (const kind of ['本人の操作', '本人操作', '本人の物理操作', '物理操作', '本人認証', '本人の認証', '本人', '本人 の 操作', 'Physical operation', 'authentication', 'Passkey', 'biometric', "owner's operation", '売買', '実口座', '発注', '取引の開始', 'Trading', 'trade']) {
     assert.equal(decisionCategory(`【必ず社長：${kind}】`).category, 'owner', kind);
   }
-  for (const kind of ['お金', '停止', '削除', '公開範囲', '社外への公開', '本人の判断', '契約', '選択', 'ブランドの好み', 'ブランド', '好み', '見た目', 'デザイン案', '名前', 'ロゴ', 'Brand', 'brand preference', 'BRAND', 'ｂｒａｎｄ', 'Final logo', 'look', 'aesthetic']) {
+  for (const kind of ['停止', 'ブランドの好み', 'ブランド', '好み', '見た目', 'デザイン案', '名前', 'ロゴ', 'Brand', 'brand preference', 'BRAND', 'ｂｒａｎｄ', 'design']) {
     assert.deepEqual(decisionCategory(`【必ず社長：${kind}】`), { category: 'delegable', ownerKind: kind }, kind);
+  }
+  for (const kind of ['お金', '削除', '公開範囲', '社外への公開', '契約', '税務申告', '範囲拡大']) {
+    assert.deepEqual(decisionCategory(`【必ず社長：${kind}】`), { category: 'delegable', ownerKind: kind, highRisk: true }, kind);
+  }
+  for (const kind of ['本人の判断', '選択', 'look', 'aesthetic', 'new kind']) {
+    assert.deepEqual(decisionCategory(`【必ず社長：${kind}】`), { category: 'owner', ownerKind: kind }, kind);
   }
   const money = f.service.add(request({ requestId: 'money', impact: '【必ず社長：お金】$1' })).decision;
   const brand = f.service.add(request({ requestId: 'brand', impact: '【必ず社長：ブランドの好み】' })).decision;

@@ -435,6 +435,7 @@ export function driveRoutes({ adapter = null, now = () => Date.now(), log = defa
         Number(range[2]) - Number(range[1]) < 512 * 1024;
       if (req.method === 'GET' && bounded && typeof drive.prepareContent === 'function') {
         ({ found, opened } = await drive.prepareContent(id, { range: req.headers.range, signal: abort.signal }));
+        opened?.stream?.on?.('error', () => {});
       } else { found = await drive.get(id, { signal: abort.signal }); }
       if (abort.signal.aborted) return undefined;
     } catch (error) {
@@ -492,6 +493,7 @@ export function driveRoutes({ adapter = null, now = () => Date.now(), log = defa
 
     try {
       opened ??= await drive.open(id, { range: rangeHeader ?? null, signal: abort.signal, expectedVersion: itemVersion(item) });
+      opened?.stream?.on?.('error', () => {});
     } catch (error) {
       res.off('close', onClose);
       if (error?.name === 'AbortError') return undefined;

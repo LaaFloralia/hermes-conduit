@@ -8,9 +8,8 @@
 //     requestId, the parent/workspace/project links, an append-only event
 //     journal with resume cursors, and the artifact view.
 //
-// The Bridge never edits, upgrades or falls back on the requested profile: the
-// profile string is passed through, and whatever the delegation path reports as
-// `requested` / `observed` is recorded verbatim.
+// Explicit owner and project profiles are pinned. Unpinned intake is graded
+// and quota-checked before delegation; requested and observed routes stay distinct.
 //
 // Project instructions (BRIDGE.md §9) are applied here, once, at create time:
 // the project's inline body is composed into a delimited block ahead of the
@@ -48,6 +47,7 @@ import { createModelSwitcher, joinedHistory, actsFreely } from './model-switch.m
 import { geminiApiOverrideActive, mapGeminiApiProfile } from './gemini-api-override.mjs';
 import { checkQuotaGate, quotaBlockedError } from './quota-gate.mjs';
 import { sessionOptionsReader } from './options.mjs';
+import { admitRoute, gradeSession, raiseGrade, planRoute, isStandingProfile, ROUTE_POLICY } from './auto-router.mjs';
 
 // Kept exported from here for callers and tests that read a feature list
 // without the service; the shapes themselves live in features.mjs.
@@ -115,6 +115,7 @@ export function createSessionService({
   resolveProjectFiles = () => [],
   homeCwd = homedir(),
   quotaGate = checkQuotaGate,
+  flowGrader,
   now = () => Date.now(),
   retentionMs = 24 * 60 * 60 * 1000,
   pollMs = 2500,
@@ -181,15 +182,16 @@ export function createSessionService({
 
   // `owner`: the request came from a paired device (a route), not from automation such as task
   // dispatch; only then does the first instruction carry the owner's mark (work-origin.mjs).
-  async function createSession({ deviceId, body = {}, resumedFrom = null, owner = false, ownerName = owner, flow = false }) {
+  async function createSession({ deviceId, body = {}, resumedFrom = null, owner = false, ownerName = owner, flow = false, launchRole = null }) {
     const requestId = parseRequestId(body.requestId);
     const prompt = asText(body.prompt, 'prompt', { verbatim: true });
-    const workspaceId = body.workspaceId === undefined || body.workspaceId === null || body.workspaceId === HOME_WORKSPACE_ID
-      ? HOME_WORKSPACE_ID
-      : parseWorkspaceId(body.workspaceId);
+    const parentId = body.parentId == null ? null : parseSessionId(body.parentId);
+    const parent = parentId ? sessionStore.get(parentId) : null;
+    if (parentId && !parent) throw notFound('parent session not found');
+    const workspaceId = body.workspaceId == null ? (parent?.workspaceId ?? HOME_WORKSPACE_ID)
+      : body.workspaceId === HOME_WORKSPACE_ID ? HOME_WORKSPACE_ID : parseWorkspaceId(body.workspaceId);
     const mode = parseMode(body.mode);
     const fast = parseFast(body.fast);
-    const parentId = body.parentId === undefined || body.parentId === null ? null : parseSessionId(body.parentId);
     const projectId = body.projectId === undefined || body.projectId === null
       ? null
       : asText(body.projectId, 'projectId', { max: 100 });
@@ -206,8 +208,11 @@ export function createSessionService({
     // Resolve the project and its instructions before the request digest: a
     // retry of the same requestId after the owner edited the instructions must
     // be refused as a different request, not silently re-run under new text.
-    const project = projectId ? findProject(projectId) : null;
-    if (projectId && !project) throw notFound('project not found');
+    if (parent && parent.workspaceId !== workspaceId) throw conflict('parent_workspace_mismatch', 'a child session belongs to its parent’s workspace');
+    if (parent && projectId && parent.projectId !== projectId) throw conflict('parent_project_mismatch', 'a child session belongs to its parent’s project');
+    const effectiveProjectId = projectId ?? parent?.projectId ?? null;
+    const project = effectiveProjectId ? findProject(effectiveProjectId) : null;
+    if (effectiveProjectId && !project) throw notFound('project not found');
     const requirement = requirementId ? projectRequirements(project).find((row) => row.id === requirementId) : null;
     if (requirementId && !requirement) throw notFound('requirement not found');
     const projectPin = body.profile == null ? project?.defaultProfile : null;
@@ -215,11 +220,13 @@ export function createSessionService({
     const launchChoices = () => catalog ??= choices();
     const existing = sessionStore.get(id);
     if (!existing && requirement) assertOwnerApprovalUnlocked(requirement);
-    // A replay that did not specify a profile keeps its recorded choice, even when the project default changes.
-    const rawProfile = parseProfile(body.profile ?? existing?.profile ?? projectPin ?? launchChoices().defaultProfile);
-    const profile = (!existing && geminiApiOverrideActive()) ? mapGeminiApiProfile(rawProfile, { includeAgy3p: true }) : rawProfile;
     const instructions = project && applyProjectInstructions ? resolveInstructions(project) : null;
     const files = project ? (resolveProjectFiles(project) ?? []) : [];
+    const automatic = !existing && body.profile == null && !projectPin;
+    const pinned = Boolean(projectPin || (owner && body.profile != null) || resumedFrom);
+    let profile = automatic ? null : parseProfile(body.profile ?? existing?.launchProfile ?? existing?.quotaSubstitution?.requestedProfile ?? existing?.profile ?? projectPin);
+    if (!existing && !pinned && !automatic && geminiApiOverrideActive()) profile = mapGeminiApiProfile(profile, { includeAgy3p: true });
+    const identityProfile = automatic || (body.profile == null && existing?.autoRoute) ? null : profile;
 
     // The request identity is bound to its content: the same requestId with a
     // different profile, workspace, parent, prompt or instruction version is a
@@ -228,7 +235,7 @@ export function createSessionService({
     // instructions were applied carry; an identical retry of one of those must
     // still reconcile instead of turning into a 409.
     const requestBody = {
-      profile,
+      profile: identityProfile,
       workspaceId,
       parentId,
       projectId,
@@ -254,10 +261,34 @@ export function createSessionService({
     }
     if (project?.archivedAt) throw conflict('project_archived', 'choose an active project');
 
+    const workspace = workspaceId === HOME_WORKSPACE_ID ? { path: homeCwd } : await findWorkspace(workspaceId);
+    if (!workspace) throw notFound('workspace not found under an allowlisted root');
+    const parentProvider = parent?.modelCheck?.actual?.provider ?? parent?.observed?.provider ?? parent?.requested?.provider;
+    const parentAgentId = parent?.delegate?.sessionId;
+    const floor = automatic || parent ? gradeSession({ ...body, prompt, requirement, files }) : null;
+    const role = launchRole === 'advisor' ? 'advisor' : parent ? (floor.domain === 'implementation' ? 'coding-child' : 'child') : 'parent';
+    const check = (profile) => typeof quotaGate === 'function' ? quotaGate({ profile, role, isChild: parent !== null,
+      ...(parent ? { parentProvider, parentAgentId } : {}) }) : { decision: 'block', reason: 'gate_unavailable' };
     const options = launchChoices();
+    const lookup = (id) => options.profiles.find((item) => item.id === id) ?? options.switchProfiles?.find((item) => item.id === id);
+    const standingOffered = (id) => {
+      const item = isStandingProfile(id) ? lookup(id) : null;
+      return item?.available !== false && ['claude', 'antigravity'].includes(item?.provider) ? item : null;
+    };
+    let autoRoute = null;
+    let admission = null;
+    if (automatic) {
+      const grade = await raiseGrade(floor, { decider: flowGrader });
+      const plan = planRoute(grade, { isChild: parent !== null, parentProvider, role });
+      admission = await admitRoute(plan, { check, offered: standingOffered, quotaError: quotaBlockedError });
+      profile = plan.profile;
+      autoRoute = { ...grade, policy: ROUTE_POLICY, worker: plan.worker, advisor: plan.advisor };
+    }
     const matchesProfile = (item) => item.id === profile;
     let offered;
-    if (projectPin === profile) {
+    if (automatic) {
+      offered = admission.offered;
+    } else if (projectPin === profile) {
       offered = (options.switchProfiles ?? options.profiles).find(matchesProfile) ?? choices.retainedProfile?.(profile, { savedPin: true });
       if (!offered) throw conflict('project_default_unavailable', 'the project model is no longer offered; choose another model');
     } else {
@@ -280,41 +311,22 @@ export function createSessionService({
       throw badRequest('model_choice_invalid', 'uncensored routes (refuseless/colab-llm) are blocked for child, flow, and non-owner sessions');
     }
 
-    let effectiveProfile = profile;
-    let quotaSubstitution = null;
-    if (typeof quotaGate === 'function' && !isRefuseless && !isColabUncensored) {
-      const verdict = quotaGate({
-        profile,
-        role: parentId ? 'coding-child' : 'parent',
-        isChild: parentId !== null,
-      });
-      if (verdict?.decision === 'block') {
-        throw quotaBlockedError(verdict);
-      }
-      if (verdict?.decision === 'substitute' && verdict.profile && verdict.profile !== profile) {
-        const subOffered = options.profiles.find((item) => item.id === verdict.profile)
-          ?? options.switchProfiles?.find((item) => item.id === verdict.profile)
-          ?? choices.retainedProfile?.(verdict.profile, { sameProfileResume: true });
-        if (subOffered && subOffered.available !== false) {
-          effectiveProfile = verdict.profile;
-          offered = subOffered;
-          quotaSubstitution = verdict.substitution ?? {
-            requestedProfile: profile,
-            resolvedProfile: effectiveProfile,
-            reason: verdict.reason ?? null,
-            detail: verdict.detail ?? null,
-            resetsAt: verdict.resetsAt ?? null,
-          };
-        }
+    let effectiveProfile = automatic ? offered.id : profile;
+    let quotaSubstitution = admission?.substitution ?? null;
+    if (!automatic && !isRefuseless && !isColabUncensored) {
+      const verdict = await check(profile);
+      if (verdict?.decision !== 'allow') {
+        const subOffered = verdict?.decision === 'substitute' && !pinned && !parent && verdict.profile !== profile
+          ? standingOffered(verdict.profile) : null;
+        if (!subOffered) throw quotaBlockedError(verdict ?? { reason: 'invalid_verdict' });
+        effectiveProfile = subOffered.id;
+        offered = subOffered;
+        quotaSubstitution = verdict.substitution ?? { requestedProfile: profile, resolvedProfile: effectiveProfile,
+          reason: verdict.reason ?? null, detail: verdict.detail ?? null, resetsAt: verdict.resetsAt ?? null };
       }
     }
-
-    const workspace = workspaceId === HOME_WORKSPACE_ID ? { path: homeCwd } : await findWorkspace(workspaceId);
-    if (!workspace) throw notFound('workspace not found under an allowlisted root');
-    const parent = parentId ? sessionStore.get(parentId) : null;
-    if (parentId && !parent) throw notFound('parent session not found');
-    if (moveProject && projectId && parent?.projectId && parent.projectId !== projectId) {
-      throw conflict('parent_project_mismatch', 'a child session belongs to its parent’s project');
+    if (parent && adapter.supportsParent === false) {
+      throw conflict('child_transport_unavailable', 'use the parent’s native Work subagent entry');
     }
     const membership = projectId ?? parent?.projectId ?? defaultProject?.()?.id ?? null;
 
@@ -351,6 +363,7 @@ export function createSessionService({
       cwd: workspace.path,
       task,
       title,
+      ...(parent ? { parentAgentId, parentProvider, role } : {}),
       ...(offered.provider === 'dsh' ? { env: { LAA_DSH_TOOLS_PROFILE: 'worker' } } : {}),
       ...(owner ? { ownerSignature: ownerSignatureFor(offered, task.prompt, prompt) } : {}),
       ...(mode === 'bypass' ? { mode } : {}),
@@ -376,6 +389,8 @@ export function createSessionService({
       sentTitle: title,
       initialInstruction: { text: body.prompt, createdAt: new Date(now()).toISOString(), source: "Bridge" },
       profile: effectiveProfile,
+      launchProfile: profile,
+      ...(autoRoute ? { autoRoute } : {}),
       ...(quotaSubstitution ? { quotaSubstitution } : {}),
       mode,
       fast,
@@ -2096,7 +2111,7 @@ function parseWait(raw) {
 }
 
 function assertSameRequest(record, { profile, workspaceId, parentId, projectId, requestDigest, legacyRequestDigest }) {
-  const profileMatches = record.profile === profile
+  const profileMatches = record.launchProfile === profile || record.profile === profile
     || (record.quotaSubstitution?.requestedProfile === profile);
   if (!profileMatches || record.workspaceId !== workspaceId
     || (record.parentId ?? null) !== parentId

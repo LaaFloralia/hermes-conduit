@@ -164,6 +164,8 @@ export function personalAgentAdapter({
 
   return {
     origin,
+    // HQ's personal-agent entry launches roots only, not native subagents.
+    supportsParent: false,
     // `title` is the Paseo conversation name (HQ PERSONAL-AGENT.md): the Bridge
     // names its own sessions so the daemon does not show "laa-bridge" as the
     // owner. The wrapper leaves it out of the request digest, so a title change

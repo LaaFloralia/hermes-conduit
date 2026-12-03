@@ -46,7 +46,7 @@ function makeService({ dir, quotaGate }) {
   return { service, sessionStore, calls };
 }
 
-test('checkQuotaGate parses allow, substitute, and block responses from laa.quota-gate.v1', (t) => {
+test('checkQuotaGate parses allow, substitute, and block responses from laa.quota-gate.v1', async (t) => {
   const dir = mkdtempSync(join(tmpdir(), 'bridge-qg-'));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
 
@@ -59,7 +59,7 @@ test('checkQuotaGate parses allow, substitute, and block responses from laa.quot
     detail: 'quota open',
     resetsAt: null,
   });
-  const allowRes = checkQuotaGate({ profile: 'hydrogen-high', bin: allowBin });
+  const allowRes = await checkQuotaGate({ profile: 'hydrogen-high', bin: allowBin });
   assert.equal(allowRes.decision, 'allow');
   assert.equal(allowRes.profile, 'hydrogen-high');
 
@@ -72,7 +72,7 @@ test('checkQuotaGate parses allow, substitute, and block responses from laa.quot
     detail: '3p weekly exhausted',
     resetsAt: '2026-12-06T00:04:42Z',
   });
-  const subRes = checkQuotaGate({ profile: 'agy-opus-high', bin: subBin });
+  const subRes = await checkQuotaGate({ profile: 'agy-opus-high', bin: subBin });
   assert.equal(subRes.decision, 'substitute');
   assert.equal(subRes.profile, 'hydrogen-high');
   assert.equal(subRes.substitution.requestedProfile, 'agy-opus-high');
@@ -88,12 +88,37 @@ test('checkQuotaGate parses allow, substitute, and block responses from laa.quot
     detail: 'Claude held until 2026-12-02 18:00 JST',
     resetsAt: '2026-12-02T09:00:00Z',
   }, 2);
-  const blockRes = checkQuotaGate({ profile: 'opus-high', bin: blockBin });
+  const blockRes = await checkQuotaGate({ profile: 'opus-high', bin: blockBin });
   assert.equal(blockRes.decision, 'block');
   assert.equal(blockRes.reason, 'claude_hold');
   const err = quotaBlockedError(blockRes);
   assert.equal(err.status, 409);
   assert.equal(err.code, 'quota_exhausted');
+});
+
+test('bad JSON, unexpected schema/verdict, a missing gate, and timeout all fail closed', async () => {
+  const schema = 'laa.quota-gate.v1';
+  for (const [error, stdout, reason] of [
+    [null, 'not JSON', 'invalid_json'], [null, '{}', 'unexpected_schema'],
+    [null, JSON.stringify({ schema, decision: 'whatever' }), 'invalid_verdict'],
+    [{ code: 'ENOENT' }, '', 'gate_unavailable'], [{ killed: true, signal: 'SIGKILL' }, '', 'timeout_or_error'],
+  ]) {
+    const result = await checkQuotaGate({ profile: 'opus-high', execFileImpl(_bin, _args, opts, callback) {
+      assert.ok(opts.timeout > 15_000);
+      setImmediate(() => callback(error, stdout));
+    } });
+    assert.deepEqual([result.decision, result.reason], ['block', reason]);
+  }
+});
+
+test('child quota receives the stored provider and Work parent identity', async () => {
+  const details = { profile: 'sonnet-high', role: 'coding-child', isChild: true, parentProvider: 'claude', parentAgentId: 'actual-work-parent' };
+  const result = await checkQuotaGate({ ...details, execFileImpl(_bin, args, _opts, callback) {
+    assert.deepEqual(args, ['check', '--profile', 'sonnet-high', '--role', 'coding-child', '--json', '--child', '--parent-provider', 'claude', '--parent-agent-id', 'actual-work-parent']);
+    callback(null, JSON.stringify({ schema: 'laa.quota-gate.v1', decision: 'allow' }));
+  } });
+  assert.equal(result.decision, 'allow');
+  assert.equal((await checkQuotaGate({ ...details, parentAgentId: null, execFileImpl() { assert.fail('invoked'); } })).reason, 'parent_identity_unavailable');
 });
 
 test('createSessionService blocks before adapter.create and persists 0 records on quota block', async (t) => {
@@ -184,10 +209,11 @@ test('adapter maps quota_exhausted and quota_blocked to 409 retryable quota_exha
   }
 });
 
-test('live smoke: real laa-quota-gate binary returns laa.quota-gate.v1 decision when installed', () => {
+test('installed quota gate returns a schema-valid refusal for an offline invalid target' , async () => {
   const realBin = join(homedir(), '.local', 'bin', 'laa-quota-gate');
   if (!existsSync(realBin)) return;
-  const res = checkQuotaGate({ profile: 'agy-opus-high', role: 'parent', bin: realBin });
-  assert.ok(['allow', 'substitute', 'block'].includes(res.decision));
+  const res = await checkQuotaGate({ profile: 'invalid-offline-probe', role: 'parent', bin: realBin });
+  assert.equal(res.decision, 'block');
+  assert.equal(res.reason, 'invalid_target');
   assert.equal(res.raw?.schema, 'laa.quota-gate.v1');
 });

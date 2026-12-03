@@ -24,16 +24,9 @@ import {
 const POLISH_MODEL = 'gemini-4-hydrogen';
 const SUMMARY_MAX_CHARS = 2000;
 const TRANSCRIBE_MODEL = 'haas-ja-v1.0-q8_0';
-// Tidy engines the worker can start from: Gemini 4 Hydrogen (direct API) with
-// DeepSeek fallback on LAA DSH. The worker falls back along that order and reports which one answered.
-const POLISH_MODELS = new Set([
-  'gemini-4-hydrogen', 'deepseek-v4.1-flash', 'colab-gemma-4-26b-a4b',
-  'mac-haas', 'mac-deepseek',
-]);
-// Ids of retired polish engines (removed ChatGPT subscription and retired Qwen models).
-// Installed apps may still send them; they map to the standard chain.
+const COLAB_SUMMARY_MODEL = 'colab-gemma-4-26b-a4b';
 const RETIRED_POLISH_MODELS = new Set([
-  'gpt-6-luna', 'gpt-6.1-terra', 'qwen3-4b', 'mac-local', 'mac-qwen3',
+  'deepseek-v4.1-flash', 'mac-deepseek', 'mac-haas', 'gpt-6-luna', 'gpt-6.1-terra', 'qwen3-4b', 'mac-local', 'mac-qwen3',
 ]);
 const REPLY_MODEL = /^[a-z0-9.\-]{1,40}$/;
 const LANGUAGES = new Set(['ja', 'zh', 'en', 'auto']);
@@ -41,6 +34,7 @@ const LANGUAGES = new Set(['ja', 'zh', 'en', 'auto']);
 // transcribe with the wrong model.
 const TRANSCRIBE_LANGUAGES = new Set(['ja']);
 const POLISH_FIELDS = new Set(['text', 'language', 'model']);
+const SUMMARY_FIELDS = new Set([...POLISH_FIELDS, 'publicSummary']);
 const TRANSCRIBE_FIELDS = new Set(['pcm16', 'sampleRate', 'language', 'model', 'vocabulary']);
 // Speech models the worker can run (D-31: Haas is the default, Hydrogen stays selectable).
 const TRANSCRIBE_MODELS = new Set([
@@ -79,10 +73,14 @@ function parseObject(rawBody, allowed) {
   return payload;
 }
 
-function validatePolish(payload, maxChars) {
-  const { text } = payload;
-  const model = RETIRED_POLISH_MODELS.has(payload.model) ? 'gemini-4-hydrogen' : payload.model;
-  if (model !== undefined && !POLISH_MODELS.has(model)) {
+function validatePolish(payload, maxChars, summary = false) {
+  const { text, publicSummary } = payload;
+  let model = RETIRED_POLISH_MODELS.has(payload.model) ? POLISH_MODEL : payload.model;
+  if (publicSummary !== undefined && (publicSummary !== true || model !== COLAB_SUMMARY_MODEL || !summary)) {
+    throw badRequest('payload_invalid', 'publicSummary requires an explicit Colab summary');
+  }
+  if (summary && model === COLAB_SUMMARY_MODEL && publicSummary !== true) model = POLISH_MODEL;
+  if (model !== undefined && model !== POLISH_MODEL && !(summary && model === COLAB_SUMMARY_MODEL)) {
     throw badRequest('payload_invalid', 'model is not supported');
   }
   if (typeof text !== 'string') {
@@ -101,7 +99,7 @@ function validatePolish(payload, maxChars) {
   if (typeof language !== 'string' || !LANGUAGES.has(language)) {
     throw badRequest('payload_invalid', 'language must be one of ja, zh, en, auto');
   }
-  return model === undefined ? { text, language } : { text, language, model };
+  return { text, language, ...(model !== undefined ? { model } : {}), ...(publicSummary === true ? { publicSummary } : {}) };
 }
 
 function validateCandidates({ reading, candidates = [] }) {
@@ -554,7 +552,7 @@ export function voiceRoutes({
       scope: 'voice:polish',
       idempotent: false,
       async handler({ rawBody, res }) {
-        const payload = validatePolish(parseObject(rawBody, POLISH_FIELDS), Math.min(maxChars, SUMMARY_MAX_CHARS));
+        const payload = validatePolish(parseObject(rawBody, SUMMARY_FIELDS), Math.min(maxChars, SUMMARY_MAX_CHARS), true);
         if (payload.language !== 'ja') throw badRequest('payload_invalid', 'summary requires ja');
         const result = await run(worker, { kind: 'summarize', ...payload }, { res, timeoutMs });
         const text = typeof result?.text === 'string' ? result.text.trim() : '';

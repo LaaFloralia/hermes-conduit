@@ -82,6 +82,8 @@ export function laneAdapters(lane, store, now) {
     sessions: {
       adapter, daemon, notify, homeCwd: lane.home,
       options,
+      // The isolated lane only connects to Lab Echo, not a subscription meter.
+      quotaGate: ({ profile }) => ({ decision: profile === LANE_PROFILE.id ? 'allow' : 'block' }),
       history: async (id) => {
         const result = await readConversation(id, connect);
         // Work messages may name real host files. Never open them to resolve

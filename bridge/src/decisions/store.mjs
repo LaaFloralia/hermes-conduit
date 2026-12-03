@@ -1,5 +1,6 @@
 import { createHash, randomBytes } from 'node:crypto';
 import { join } from 'node:path';
+import { readFileSync } from 'node:fs';
 import { createJsonFile } from '../routes/state-file.mjs';
 import { BridgeError, badRequest, conflict, notFound } from '../errors.mjs';
 import { createDecisionImages, DECISION_ID, IMAGE_ID, imageNotFound, validDecisionImages } from './images.mjs';
@@ -29,22 +30,46 @@ export function multilineText(value, field, max, { optional = false } = {}) {
 }
 export const requestKey = (value) => text(value, 'requestId', 200);
 
-// Owner-only kinds (2026-11-28 owner: 「やっぱり判断ボードは基本Monetがデザイン案含めて全て回答して」,
-// HQ AGENTS f8efd7ca): only the owner's own physical operation and the owner's
-// own authentication. Brand, preference, look, name and logo choices are
-// Monet's like every other kind, even when filed as 【必ず社長：ブランドの好み】.
-// Mirrored by `OWNER_KIND` in hq/harness/orchestrate.py; keep both in step.
-// Real-account trading keeps the trading rules (the owner sets its start conditions).
-// `real.?account` (GA-10) is not yet in OWNER_KIND; HQ should add it (stricter here is safe: Monet's answer gets 409).
-const OWNER_ONLY_KIND = /物理|本人の?操作|本人の?認証|^本人$|実口座|売買|発注|取引|physical|authenticat|passkey|biometric|identity|owner'?s?(operation|action)|trad(e|es|ing)\b|real.?account/iu;
-export const ownerOnlyKind = (kind) => OWNER_ONLY_KIND.test(String(kind).normalize('NFKC').replace(/[\s・、,／/]/gu, ''));
+// On policy failure, explicit owner marks stay with the owner. No downgrade
+// rules are needed in the isolated fallback.
+function loadPolicy() {
+  try {
+    const data = JSON.parse(readFileSync('/Users/laa/hq/harness/decision-policy.json', 'utf8'));
+    if (data.schema !== 'laa.decision-policy.v1') throw new Error('schema');
+    const compile = (group, required) => {
+      if (!required.every((key) => Object.hasOwn(group, key))) throw new Error('missing kinds');
+      return Object.entries(group).map(([id, { patterns }]) => {
+        if (!Array.isArray(patterns) || !patterns.length || patterns.some((p) => typeof p !== 'string' || !p)) throw new Error('patterns');
+        return new RegExp(`^(?:${id})$|${patterns.map((p) => `(?:${p})`).join('|')}`, 'iu');
+      });
+    };
+    return {
+      owner: compile(data.ownerOnlyKinds, ['physical', 'auth', 'trade']),
+      review: compile(data.monetReviewHighRiskKinds, ['money', 'publish', 'deletion', 'legal', 'scope']),
+      delegable: compile(data.delegableKinds, ['design']),
+    };
+  } catch {
+    return { owner: [/物理|本人|実口座|売買|発注|取引|physical|auth|passkey|biometric|identity|trade|real.?account/iu], review: [], delegable: [] };
+  }
+}
+const POLICY = loadPolicy();
+const normalizeKind = (kind) => String(kind).normalize('NFKC').replace(/[\s・、,／/\p{Cf}]/gu, '');
+const matchesKind = (group, kind) => group.some((pattern) => pattern.test(normalizeKind(kind)));
+export const ownerOnlyKind = (kind) => matchesKind(POLICY.owner, kind);
 export function decisionCategory(impact) {
   const kind = typeof impact === 'string' && /^【必ず社長：([^【】\p{Cc}\p{Cf}\p{Zl}\p{Zp}]+)】/u.exec(impact)?.[1].trim();
-  if (kind) return { category: ownerOnlyKind(kind) ? 'owner' : 'delegable', ownerKind: kind };
+  if (kind) {
+    if (ownerOnlyKind(kind)) return { category: 'owner', ownerKind: kind };
+    if (matchesKind(POLICY.review, kind)) return { category: 'delegable', ownerKind: kind, highRisk: true };
+    return { category: matchesKind(POLICY.delegable, kind) ? 'delegable' : 'owner', ownerKind: kind };
+  }
   return { category: typeof impact === 'string' && impact.startsWith('【任せられる】') ? 'delegable' : 'unmarked', ownerKind: null };
 }
 
-const withCategory = (r) => Object.assign(r, decisionCategory(r.impact));
+const withCategory = (r) => {
+  delete r.highRisk;
+  return Object.assign(r, decisionCategory(r.impact));
+};
 // Monet's reason: one line, or two for a design choice (D-47: 「理由を2行で残す」).
 function proxyReason(value) {
   if (typeof value !== 'string') throw badRequest('decision_invalid', 'reason must be text');
@@ -107,7 +132,7 @@ export function createDecisionStore({ dir, now = () => Date.now() }) {
       const normalized = input(r);
       if (Object.entries(normalized).some(([k, v]) => JSON.stringify(r[k]) !== JSON.stringify(v))) return false;
       if (r.images !== undefined && !validDecisionImages(r.images, r.options.length)) return false;
-      const { category, ownerKind } = decisionCategory(r.impact);
+      const { ownerKind } = decisionCategory(r.impact);
       if ((r.category !== undefined || r.ownerKind !== undefined) && r.ownerKind !== ownerKind) return false;
       // The stored category is re-derived on every read (withCategory). A value written under an older
       // owner-only list (e.g. 売買 filed as delegable before 45c34720c) is stale, not corruption: rejecting it
@@ -117,7 +142,8 @@ export function createDecisionStore({ dir, now = () => Date.now() }) {
       const a = r.answer, d = r.delivery;
       if (r.overturned !== undefined && (r.overturned !== true || !validAnswer(r, r.monetAnswer) || r.monetAnswer.answeredBy !== 'monet' || a?.answeredBy !== 'owner')) return false;
       if (r.monetAnswer !== undefined && !r.overturned) return false;
-      if (category === 'owner' && (a?.answeredBy === 'monet' || r.overturned)) return false;
+      // A prior answer remains readable if its kind has since been tightened.
+      // Current authority is enforced on new answers, not during schema validation.
       if (r.previousAttempt !== undefined && (!r.overturned || !d?.waiting || !validTime(r.previousAttempt.at)
         || r.previousAttempt.messageId !== `${r.id}:answer:${d.attempts - 1}`)) return false;
       if (!a || !d || !validTime(a.answeredAt) || !['pending', 'delivered', 'failed', 'stored', 'gone'].includes(d.state)
@@ -213,7 +239,7 @@ export function createDecisionStore({ dir, now = () => Date.now() }) {
       const records = access(() => read().records);
       if (!records.some(due)) return records;
       return mutate((s) => {
-        for (const r of s.records.filter(due)) { r.status = 'withdrawn'; r.updatedAt = stamp(); }
+        for (const r of s.records.filter(due)) { r.status = 'withdrawn'; r.withdrawReason = 'expired'; r.updatedAt = stamp(); }
         return s.records;
       });
     },

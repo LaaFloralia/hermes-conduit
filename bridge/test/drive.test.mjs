@@ -325,6 +325,35 @@ describe('drive content and ranges', () => {
     assert.equal(folderResponse.body.error.code, 'not_a_file');
   });
 
+  it('handles an AbortError from a speculative stream before pipeline is attached', async () => {
+    const adapter = fakeDrive();
+    let aborts = 0, reads = 0;
+    adapter.prepareContent = async (id, { signal }) => ({
+      found: await adapter.get(id),
+      opened: (() => {
+        const stream = new Readable({ read() { reads++; } });
+        signal.addEventListener('abort', () => {
+          aborts++;
+          stream.destroy(Object.assign(new Error('speculative stream aborted'), { name: 'AbortError' }));
+        }, { once: true });
+        return { stream, status: 206, headers: new Headers() };
+      })(),
+    });
+    const isolated = await startBridge({ drive: adapter });
+    try {
+      const auth = await pairDevice(isolated);
+      const response = await fetch(`${isolated.base}/v1/drive/files/file_video_1/content`, { headers: {
+        authorization: `Bearer ${auth}`, range: 'bytes=0-9', 'x-laa-drive-version': '999',
+      } });
+      assert.equal(response.status, 409);
+      await response.json();
+      assert.equal(aborts, 1);
+      assert.equal(reads, 0, 'version rejection happened before pipeline read');
+      // An unhandled error would terminate the Bridge or fail the Node test.
+      assert.equal((await isolated.request('/v1/health')).status, 200);
+    } finally { await isolated.close(); }
+  });
+
   it('aborts the upstream request when the client disconnects', async () => {
     const slow = fakeDrive({ slow: true });
     const slowBridge = await startBridge({ drive: slow });

@@ -4,7 +4,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createProjectStore } from '../src/routes/projects.mjs';
@@ -244,7 +244,7 @@ test('M: Mythos advises in a session, the design becomes requirements and briefs
   assert.equal(requirement.design.advisedBy, 'mythos-high');
   // A non-allowed or Devin profile named by the design falls back to the configured parent.
   const expectedHydro = geminiApiOverrideActive() ? 'pi-api-hydrogen-high' : 'hydrogen-high';
-  assert.deepEqual(current.packages.map((item) => [item.id, item.profile, item.requestedProfile, item.state]), [['wp1', expectedHydro, 'opus-medium', 'running'], ['wp2', expectedHydro, 'swe-high', 'waiting']]);
+  assert.deepEqual(current.packages.map((item) => [item.id, item.profile, item.requestedProfile, item.state]), [['wp1', 'opus-medium', 'opus-medium', 'running'], ['wp2', expectedHydro, 'swe-high', 'waiting']]);
   assert.equal(current.state, 'dispatching');
 
   // wp2 waits for wp1's verdict.
@@ -410,7 +410,7 @@ test('rework goes back to the same session, twice at most; then it is a board it
   assert.equal(h.calls.send.length, sent);
 });
 
-test('needs_owner: an owner-only choice waits on the board; a delegable one is answered with Monet\'s own recommendation', async (t) => {
+test('needs_owner: both owner-only and delegable decisions remain open until an explicit answer', async (t) => {
   const h = harness(t);
   const { flow } = await h.start({ dryStaff: true });
   await h.settle(); await h.settle();
@@ -435,14 +435,43 @@ test('needs_owner: an owner-only choice waits on the board; a delegable one is a
   const sends = h.calls.send.length;
   const delegable = await h.pipeline.applyVerdict(turn.id, { verdict: 'needs_owner', note: '保存先が二通りある',
     decision: { title: '保存先', options: ['既存の場所', '新しい場所'], recommended: 0, impact: '【任せられる】保存先の選択' } }, { caller: MONET });
-  assert.equal(delegable.answeredBy, 'monet');
-  const record = h.decisionStore.get(delegable.decisionId);
-  assert.equal(record.answer.answeredBy, 'monet');
-  assert.equal(record.answer.label, '既存の場所');
+  await h.settle();
+  assert.equal(delegable.answeredBy, undefined);
+  assert.equal(h.decisionStore.get(delegable.decisionId).status, 'open');
+  assert.equal(h.calls.send.length, sends);
+  assert.equal(h.flows.get(flow.id).state, 'awaiting_decision');
+  await h.decisions.answerAsMonet({ id: delegable.decisionId, body: { optionIndex: 1 }, reason: '確認の結果です' });
+  await h.settle();
   assert.equal(h.calls.send.length, sends + 1);
-  assert.match(h.calls.send.at(-1).text, /選択: 既存の場所[\s\S]*Monetが回答しました/);
+  assert.match(h.calls.send.at(-1).text, /選択: 新しい場所[\s\S]*Monetが回答しました/);
   assert.equal(h.flows.get(flow.id).state, 'verifying');
-  assert.equal(h.inbox.list({ kind: 'decision.opened' }).length, 0);
+});
+
+test('withdrawn and expired needs_owner records never resume the waiting package', async (t) => {
+  for (const kind of ['withdrawn', 'expired']) await t.test(kind, async (t) => {
+    const h = harness(t);
+    const { flow } = await h.start({ dryStaff: true });
+    await h.settle(); await h.settle();
+    h.returns(h.flows.get(flow.id).packages[0].sessionId, SLIP);
+    const [turn] = (await h.pipeline.claim({ caller: MONET })).events;
+    const sends = h.calls.send.length;
+    const result = await h.pipeline.applyVerdict(turn.id, { verdict: 'needs_owner', note: '選択が必要です',
+      decision: { title: '選択', options: ['第一案', '第二案'], recommended: 0, impact: '【任せられる】確認' } }, { caller: MONET });
+    if (kind === 'withdrawn') h.decisions.withdraw(result.decisionId, 'No longer applies');
+    else {
+      const data = JSON.parse(readFileSync(h.decisionStore.file, 'utf8'));
+      data.records.find((record) => record.id === result.decisionId).deadline = new Date(h.clock.now - 1).toISOString();
+      writeFileSync(h.decisionStore.file, JSON.stringify(data));
+      h.decisionStore.expireAndReadOpen();
+    }
+    await h.settle(); await h.settle();
+    const current = h.flows.get(flow.id);
+    assert.equal(current.state, 'awaiting_decision');
+    assert.equal(current.decisions[0].answer, null);
+    assert.equal(current.decisions[0].blockedBy, kind);
+    assert.equal(h.requirementsOf()[0].status, 'awaiting_decision');
+    assert.equal(h.calls.send.length, sends);
+  });
 });
 
 test('design decisions go to the board first; the flow dispatches once they are answered', async (t) => {

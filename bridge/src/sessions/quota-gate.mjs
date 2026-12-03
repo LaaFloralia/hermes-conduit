@@ -1,17 +1,11 @@
-// Pre-flight quota gate wrapper for LAA Bridge session and flow launches.
-// Calls `/Users/laa/.local/bin/laa-quota-gate check --json` (schema laa.quota-gate.v1)
-// so doomed sessions on exhausted/held providers are substituted or blocked before
-// `adapter.create()` persists an error session.
-
-import { spawnSync } from 'node:child_process';
-import { existsSync } from 'node:fs';
+// Asynchronous, fail-closed adapter for the shared quota gate.
+import { execFile } from 'node:child_process';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { BridgeError } from '../errors.mjs';
 
 export function resolveQuotaGateBin(env = process.env) {
-  if (env.LAA_QUOTA_GATE_BIN) return env.LAA_QUOTA_GATE_BIN;
-  return join(homedir(), '.local', 'bin', 'laa-quota-gate');
+  return env.LAA_QUOTA_GATE_BIN || join(homedir(), '.local', 'bin', 'laa-quota-gate');
 }
 
 export function quotaBlockedError(verdict = {}) {
@@ -21,89 +15,43 @@ export function quotaBlockedError(verdict = {}) {
   return new BridgeError(409, 'quota_exhausted', detail, meta);
 }
 
-export function checkQuotaGate({
-  profile,
-  role = 'parent',
-  isChild = false,
-  bin = null,
-  timeoutMs = 10000,
-  env = process.env,
-  spawnSyncImpl = spawnSync,
-} = {}) {
-  if (!profile || typeof profile !== 'string') {
-    return { decision: 'allow', skipped: true, reason: 'no_profile' };
+export async function checkQuotaGate({ profile, role = 'parent', isChild = false, parentProvider, parentAgentId,
+  bin = null, timeoutMs = 18_000, env = process.env, execFileImpl = execFile, spawnSyncImpl = null } = {}) {
+  const block = (reason) => ({ decision: 'block', profile, reason });
+  if (typeof profile !== 'string' || !profile) return block('no_profile');
+  // Keep synthetic Bridge integrations offline; production cannot disable admission.
+  if (env.NODE_TEST_CONTEXT && !bin && !env.LAA_QUOTA_GATE_BIN && !spawnSyncImpl && execFileImpl === execFile
+    && env.LAA_BRIDGE_ENABLE_QUOTA_GATE_IN_TESTS !== '1') {
+    return { decision: 'allow', profile, skipped: true, reason: 'test_context' };
   }
-  if (String(env.LAA_BRIDGE_SKIP_QUOTA_GATE ?? '').trim() === '1') {
-    return { decision: 'allow', skipped: true, reason: 'disabled' };
-  }
-  if (env.NODE_TEST_CONTEXT && String(env.LAA_BRIDGE_ENABLE_QUOTA_GATE_IN_TESTS ?? '').trim() !== '1' && !bin) {
-    return { decision: 'allow', skipped: true, reason: 'test_context' };
-  }
-  const gateBin = bin || resolveQuotaGateBin(env);
-  if (!existsSync(gateBin)) {
-    return { decision: 'allow', skipped: true, reason: 'gate_unavailable' };
-  }
-
+  if (isChild && (!parentProvider || !parentAgentId)) return block('parent_identity_unavailable');
   const args = ['check', '--profile', profile, '--role', role, '--json'];
-  if (isChild) args.push('--child');
-
+  if (isChild) args.push('--child', '--parent-provider', parentProvider, '--parent-agent-id', parentAgentId);
+  const gateBin = bin || resolveQuotaGateBin(env);
+  const options = { encoding: 'utf8', timeout: timeoutMs, killSignal: 'SIGKILL', maxBuffer: 256 * 1024,
+    env: { ...env, HOME: env.HOME || homedir() } };
   let proc;
   try {
-    proc = spawnSyncImpl(gateBin, args, {
-      encoding: 'utf8',
-      timeout: timeoutMs,
-      env: { ...env, HOME: env.HOME || homedir() },
+    proc = spawnSyncImpl ? spawnSyncImpl(gateBin, args, options) : await new Promise((resolve) => {
+      execFileImpl(gateBin, args, options, (error, stdout) => resolve({ stdout, status: error?.code ?? 0, error }));
     });
-  } catch (err) {
-    return { decision: 'allow', skipped: true, reason: 'spawn_error', detail: err?.message ?? String(err) };
+  } catch { return block('spawn_error'); }
+  if (proc?.status !== 2 && proc?.error) return block(proc.error.code === 'ENOENT' ? 'gate_unavailable' : 'timeout_or_error');
+  if (proc?.signal || (proc?.status != null && ![0, 2].includes(proc.status))) return block('timeout_or_error');
+  let raw;
+  try { raw = JSON.parse(proc?.stdout); } catch { return block('invalid_json'); }
+  if (raw?.schema !== 'laa.quota-gate.v1') return block('unexpected_schema');
+  const { decision } = raw;
+  if ((proc?.status === 2 && decision !== 'block') || !['allow', 'block', 'substitute'].includes(decision)) return block('invalid_verdict');
+  const reason = typeof raw.reason === 'string' ? raw.reason : null;
+  const detail = typeof raw.detail === 'string' ? raw.detail : null;
+  const resetsAt = typeof raw.resetsAt === 'string' && Number.isFinite(Date.parse(raw.resetsAt)) ? raw.resetsAt : null;
+  if (decision !== 'substitute') return { decision, profile, reason, detail, resetsAt, raw };
+  const resolved = raw.resolved;
+  if (typeof resolved?.profile !== 'string' || !/^[a-z0-9][a-z0-9._-]{0,62}$/.test(resolved.profile) || resolved.profile === profile) {
+    return block('invalid_substitution');
   }
-
-  const stdout = String(proc?.stdout ?? '').trim();
-  if (!stdout) {
-    return { decision: 'allow', skipped: true, reason: proc?.error ? 'timeout_or_error' : 'empty_output' };
-  }
-
-  let parsed;
-  try {
-    parsed = JSON.parse(stdout);
-  } catch {
-    return { decision: 'allow', skipped: true, reason: 'invalid_json' };
-  }
-
-  if (!parsed || typeof parsed !== 'object' || parsed.schema !== 'laa.quota-gate.v1') {
-    return { decision: 'allow', skipped: true, reason: 'unexpected_schema' };
-  }
-
-  const decision = parsed.decision;
-  const reason = parsed.reason ?? null;
-  const detail = parsed.detail ?? null;
-  const resetsAt = parsed.resetsAt ?? null;
-
-  if (decision === 'block') {
-    return { decision: 'block', profile, reason, detail, resetsAt, raw: parsed };
-  }
-  if (decision === 'substitute' && parsed.resolved?.profile) {
-    const resolvedProfile = parsed.resolved.profile;
-    return {
-      decision: 'substitute',
-      profile: resolvedProfile,
-      requestedProfile: profile,
-      resolved: parsed.resolved,
-      reason,
-      detail,
-      resetsAt,
-      substitution: {
-        requestedProfile: profile,
-        resolvedProfile,
-        provider: parsed.resolved.provider ?? null,
-        model: parsed.resolved.model ?? null,
-        effort: parsed.resolved.effort ?? null,
-        reason,
-        detail,
-        resetsAt,
-      },
-      raw: parsed,
-    };
-  }
-  return { decision: 'allow', profile, reason, detail, resetsAt, raw: parsed };
+  return { decision, profile: resolved.profile, requestedProfile: profile, resolved, reason, detail, resetsAt, raw,
+    substitution: { requestedProfile: profile, resolvedProfile: resolved.profile, provider: resolved.provider ?? null,
+      model: resolved.model ?? null, effort: resolved.effort ?? null, reason, detail, resetsAt } };
 }

@@ -125,7 +125,8 @@ function wireMessage(id, entry) {
   if (entry.kind === 'candidates') {
     return { id, kind: 'candidates', reading: entry.reading, candidates: entry.candidates };
   }
-  return { id, kind: entry.kind === 'summarize' ? 'summarize' : 'polish', text: entry.text, language: entry.language, model: entry.model };
+  return { id, kind: entry.kind === 'summarize' ? 'summarize' : 'polish', text: entry.text, language: entry.language,
+    model: entry.model, ...(entry.kind === 'summarize' && entry.publicSummary === true ? { publicSummary: true } : {}) };
 }
 
 export function createVoiceWorker({

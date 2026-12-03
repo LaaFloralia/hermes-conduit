@@ -102,7 +102,10 @@ function createAccountDrive({ connection, now = Date.now, studioRuleName, accoun
   async function open(id, { range, signal } = {}) {
     const response = await request(`${api}/files/${encodeURIComponent(id)}?alt=media&supportsAllDrives=true`,
       { signal, headers: range ? { range } : {} });
-    return { status: response.status, headers: response.headers, stream: response.body ? Readable.fromWeb(response.body) : Readable.from([]) };
+    const stream = response.body ? Readable.fromWeb(response.body) : Readable.from([]);
+    // Guard against unhandled 'error' (e.g. AbortError) emitted before pipeline() attaches a listener.
+    stream.on('error', () => {});
+    return { status: response.status, headers: response.headers, stream };
   }
   async function findRuleItem(parent, names, signal) {
     const url = new URL(`${api}/files`);
