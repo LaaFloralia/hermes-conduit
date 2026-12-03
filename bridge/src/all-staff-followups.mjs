@@ -41,6 +41,20 @@ export const CREATE_FOLLOWUP_STATUSES = Object.freeze([
 ]);
 export const HISTORY_FOLLOWUP_STATUSES = Object.freeze(['completed', 'cancelled']);
 export const FOLLOWUP_SOURCES = Object.freeze(['owner', 'monet']);
+
+export function computeFollowupCounts(items) {
+  const list = Array.isArray(items) ? items : [];
+  return {
+    total: list.length,
+    active: list.filter((item) => ACTIVE_FOLLOWUP_STATUSES.includes(item.status)).length,
+    waiting: list.filter((item) => item.status === 'waiting').length,
+    ready: list.filter((item) => item.status === 'ready').length,
+    inProgress: list.filter((item) => item.status === 'in_progress' || item.status === 'triggered').length,
+    pendingOwner: list.filter((item) => item.status === 'completed_pending_owner').length,
+    completed: list.filter((item) => item.status === 'completed').length,
+    history: list.filter((item) => HISTORY_FOLLOWUP_STATUSES.includes(item.status)).length,
+  };
+}
 export const FOLLOWUP_TRIGGER_TYPES = Object.freeze([
   'session_completed',
   'project_requirements_completed',
@@ -970,6 +984,57 @@ export function createAllStaffFollowupStore({ file, now = () => Date.now() }) {
         };
         doc.items[index] = next;
         return structuredClone(next);
+      });
+    },
+    confirmBulk({ ids = null, status = null, callerKind = 'owner', confirmedBy = null } = {}) {
+      if (callerKind !== 'owner') {
+        throw new BridgeError(
+          403,
+          'owner_confirmation_required',
+          'only the owner may confirm final completion of All Staff requests',
+        );
+      }
+      let idSet = null;
+      if (ids !== undefined && ids !== null) {
+        if (!Array.isArray(ids) || ids.length === 0 || ids.length > 100) {
+          throw badRequest('payload_invalid', 'ids must be a non-empty array of at most 100 follow-up IDs');
+        }
+        idSet = new Set();
+        for (const rawId of ids) {
+          if (typeof rawId !== 'string' || !FOLLOWUP_ID.test(rawId.trim())) {
+            throw badRequest('payload_invalid', `invalid follow-up id in ids: ${rawId}`);
+          }
+          idSet.add(rawId.trim());
+        }
+      }
+      const targetStatus = status ?? (idSet ? null : 'completed_pending_owner');
+      if (targetStatus !== null && targetStatus !== 'completed_pending_owner') {
+        throw badRequest('payload_invalid', 'bulk confirm by status only supports completed_pending_owner');
+      }
+      return state.mutate((doc, { skipWrite }) => {
+        doc.items ??= [];
+        const iso = new Date(now()).toISOString();
+        const confirmedIds = [];
+        const updatedItems = [];
+        for (let i = 0; i < doc.items.length; i += 1) {
+          const current = doc.items[i];
+          if (!current || current.status === 'cancelled' || current.status === 'completed') continue;
+          if (idSet && !idSet.has(current.id)) continue;
+          if (targetStatus && current.status !== targetStatus) continue;
+          const next = {
+            ...current,
+            status: 'completed',
+            completedAt: current.completedAt ?? iso,
+            ownerConfirmedAt: iso,
+            ownerConfirmedBy: confirmedBy ?? 'owner',
+            updatedAt: iso,
+          };
+          doc.items[i] = next;
+          confirmedIds.push(next.id);
+          updatedItems.push(structuredClone(next));
+        }
+        if (confirmedIds.length === 0) skipWrite();
+        return { confirmedIds, items: updatedItems };
       });
     },
     reopen(id, { note = null, status = 'in_progress', callerKind = 'owner' } = {}) {
