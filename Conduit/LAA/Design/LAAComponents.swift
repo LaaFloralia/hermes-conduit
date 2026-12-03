@@ -95,8 +95,6 @@ struct LAASegmentedControl<Value: Hashable>: View {
                             if selected {
                                 // laa-design:allow pill Selection inside the glass segmented bar follows the OS shape.
                                 Capsule().fill(LAAColor.selectionFill)
-                                    // laa-design:allow pill
-                                    .overlay(Capsule().strokeBorder(LAAColor.link.opacity(0.18), lineWidth: 0.5))
                                     .matchedGeometryEffect(id: "selection", in: pill)
                             }
                         }
@@ -109,7 +107,7 @@ struct LAASegmentedControl<Value: Hashable>: View {
                 .accessibilityShowsLargeContentViewer { Text(verbatim: title(value)) }
             }
         }
-        .padding(.horizontal, 3)
+        .padding(.horizontal, LAASpace.s4)
         .background {
             Color.clear.frame(height: trackHeight).laaGlass(in: Capsule())
         }
@@ -209,7 +207,8 @@ enum LAADateText {
         calendar.timeZone = timeZone
         // A date-only task is due through the end of that local day.
         guard let endOfDay = calendar.date(byAdding: .day, value: 1, to: date) else { return nil }
-        return (string(date, .day, timeZone: timeZone), endOfDay.timeIntervalSince(now) <= 24 * 60 * 60)
+        let timeRemaining = endOfDay.timeIntervalSince(now)
+        return (string(date, .day, timeZone: timeZone), !(timeRemaining > 24 * 60 * 60))
     }
 
     static func relative(_ date: Date, now: Date = .now) -> String {
@@ -252,13 +251,58 @@ struct LAAListRow<Content: View>: View {
     private var row: some View {
         content.laaTextStyle(.rowTitle).foregroundStyle(LAAColor.text)
             .frame(maxWidth: .infinity, minHeight: LAASpacing.minimumRowHeight, alignment: .leading)
-            .padding(.horizontal, 16).padding(.vertical, 4).contentShape(Rectangle())
+            .padding(.horizontal, LAASpace.s16).padding(.vertical, LAASpace.s4).contentShape(Rectangle())
     }
 }
 struct LAAListRowStyle: ButtonStyle {
     func makeBody(configuration: Configuration) -> some View {
-        configuration.label.background(configuration.isPressed ? LAAColor.selectionFill : .clear,
-                                       in: RoundedRectangle(cornerRadius: 12))
+        configuration.label.background {
+            LAAListRowChrome(selected: configuration.isPressed, hovered: false)
+        }
+    }
+}
+
+/// The fill is independent of the contents and their hit area.
+struct LAAListRowChrome: View {
+    let selected: Bool
+    let hovered: Bool
+
+    var body: some View {
+        if selected || hovered {
+            RoundedRectangle(cornerRadius: LAARadius.selection)
+                .fill(selected ? LAAColor.selectionFill : LAAColor.subtleSurface)
+                .padding(.horizontal, LAASpace.s8)
+                .allowsHitTesting(false)
+                .accessibilityHidden(true)
+        }
+    }
+}
+
+extension View {
+    /// Apply to the label, not the enclosing Button.
+    func laaControlHitTarget() -> some View {
+        frame(minWidth: LAASpacing.minimumTouchTarget, minHeight: LAASpacing.minimumTouchTarget)
+            .contentShape(Rectangle())
+    }
+}
+
+/// One inline status line: use it beside cached data, not instead of it.
+struct LAAReconnectNotice: View {
+    let active: Bool
+
+    var body: some View {
+        Group {
+            if active { Text("Reconnecting") }
+            else { Text("Showing saved content") }
+        }
+            .laaTextStyle(.secondary)
+            .foregroundStyle(LAAColor.secondaryText)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.leading, LAASpace.s8)
+            .overlay(alignment: .leading) {
+                Rectangle().fill(LAAColor.link).frame(width: LAAStroke.ruleStrong)
+                    .accessibilityHidden(true)
+            }
     }
 }
 
@@ -355,35 +399,56 @@ struct LAAScreenToolbar: ToolbarContent {
 enum LAAButtonKind { case primary, secondary, text, destructive }
 struct LAAActionButtonStyle: ButtonStyle {
     let kind: LAAButtonKind
-    @ViewBuilder func makeBody(configuration: Configuration) -> some View {
-        switch kind {
-        case .primary:
-            LAAButtonStyle(.primary).makeBody(configuration: configuration)
-        case .secondary:
-            LAAButtonStyle(.secondary).makeBody(configuration: configuration)
-        case .text:
-            LAAButtonStyle(.text).makeBody(configuration: configuration)
-        case .destructive:
-            LAADestructiveButtonLabel(isPressed: configuration.isPressed, label: configuration.label)
-        }
+    func makeBody(configuration: Configuration) -> some View {
+        LAAActionButtonLabel(kind: kind, isPressed: configuration.isPressed, label: configuration.label)
     }
 }
-private struct LAADestructiveButtonLabel<Label: View>: View {
+private struct LAAActionButtonLabel<Label: View>: View {
+    let kind: LAAButtonKind
     let isPressed: Bool
     let label: Label
     @Environment(\.isEnabled) private var enabled
+
+    private var size: LAAControlSize {
+        switch (LAAPlatform.current, kind) {
+        case (.mac, .primary): LAAControl.Mac.primary
+        case (.iphone, .primary): LAAControl.IPhone.primary
+        case (.mac, _): LAAControl.Mac.secondary
+        case (.iphone, _): LAAControl.IPhone.secondary
+        }
+    }
+
+    private var foreground: Color {
+        switch kind {
+        case .primary: LAAColor.filledButtonText
+        case .secondary: LAAColor.text
+        case .text: LAAColor.link
+        case .destructive: LAAColor.end
+        }
+    }
+
     var body: some View {
-        let size = LAAPlatform.current == .mac ? LAAControl.Mac.secondary : LAAControl.IPhone.secondary
+        let s = size
         let hit = LAAPlatform.current == .mac ? LAAControl.Mac.hitArea : LAAControl.IPhone.hitArea
-        let shape = RoundedRectangle(cornerRadius: size.radius, style: .continuous)
+        let shape = RoundedRectangle(cornerRadius: s.radius, style: .continuous)
         label
-            .laaFont(size.label, weight: .medium)
+            .laaFont(s.label, weight: s.weight >= 600 ? .semibold : .medium)
             .lineLimit(1)
-            .padding(.horizontal, size.paddingH)
-            .frame(minHeight: size.height)
-            .foregroundStyle(LAAColor.end)
-            .background { shape.fill(isPressed ? LAAColor.selectionFill : LAAColor.surface) }
-            .overlay { shape.strokeBorder(LAAColor.separator, lineWidth: LAAStroke.rule) }
+            .padding(.horizontal, kind == .text ? 0 : s.paddingH)
+            .frame(minHeight: s.height)
+            .foregroundStyle(foreground)
+            .background {
+                switch kind {
+                case .primary: shape.fill(LAAColor.filledButton.opacity(isPressed ? 0.85 : 1))
+                case .secondary, .destructive: shape.fill(isPressed ? LAAColor.selectionFill : LAAColor.surface)
+                case .text: Color.clear
+                }
+            }
+            .overlay {
+                if kind == .secondary || kind == .destructive {
+                    shape.strokeBorder(LAAColor.separator, lineWidth: LAAStroke.rule)
+                }
+            }
             .frame(minWidth: hit, minHeight: hit)
             .contentShape(Rectangle())
             .opacity(enabled ? 1 : 0.45)
@@ -401,8 +466,9 @@ struct LAAStatusTag: View {
     var body: some View {
         Text(verbatim: markedTitle).laaTextStyle(.note).fontWeight(.semibold)
             .foregroundStyle(waiting ? LAAColor.background : failed ? LAAColor.attention : complete ? LAAColor.secondaryText : LAAColor.link)
-            .padding(.horizontal, 8).padding(.vertical, 3)
-            .background(waiting ? LAAColor.attention : failed || complete ? LAAColor.subtleSurface : LAAColor.selectionFill, in: RoundedRectangle(cornerRadius: 4))
+            .padding(.horizontal, LAASpace.s8).padding(.vertical, LAASpace.s4)
+            .background(waiting ? LAAColor.attention : failed || complete ? LAAColor.subtleSurface : LAAColor.selectionFill,
+                        in: RoundedRectangle(cornerRadius: LAARadius.small))
     }
 }
 private extension LAAStatusTag {

@@ -48,14 +48,14 @@ import XCTest
         XCTAssertEqual(first.history.map(\.text), [question.text, "4"])
         XCTAssertEqual(first.history.last?.model, .hydrogen)
         let relaunched = LAAChatProjectStore(fileURL: file)
-        XCTAssertEqual(relaunched.project(id), first)
-        try relaunched.selectModel(.hydrogen, in: id)
+        XCTAssertEqual(relaunched.project(id)?.model, .hydrogen)
+        XCTAssertEqual(relaunched.project(id)?.history, first.history)
         XCTAssertEqual(relaunched.project(id)?.conversationID(for: .hydrogen), id)
         try relaunched.selectModel(.deepSeek, in: id)
         XCTAssertEqual(relaunched.project(id)?.conversationID(for: .deepSeek), deepSeekID)
     }
 
-    func testPokemonMigrationLoadsWithoutRewritingOpaqueCustomDataAndKeepsLegacyReplay() throws {
+    func testDeepSeekDefaultsMigrateWithoutRewritingArchiveAndKeepPendingReplay() throws {
         struct Archive: Encodable { let schema = 1; let projects: [LAAChatProject] }
         let file = FileManager.default.temporaryDirectory.appending(path: "project-\(UUID().uuidString).json")
         defer { try? FileManager.default.removeItem(at: file) }
@@ -66,8 +66,9 @@ import XCTest
         let pokemon = LAAChatProject(id: id, name: "Edited name", context: "Edited context", model: .deepSeek,
                                      kind: .pokemon, history: [question, answer], pending: pending)
         let customMessage = LAAChatProject.Message(role: .user, text: "Custom history")
+        let attributed = LAAChatProject.Message(role: .assistant, text: "Known route", model: .hydrogen)
         let custom = LAAChatProject(name: "ポケモンサイズ証判定", context: "My rules", model: .deepSeek,
-                                    history: [customMessage])
+                                    history: [customMessage, answer, attributed], pending: pending)
         let encoded = try JSONEncoder().encode(Archive(projects: [custom, pokemon]))
         var root = try XCTUnwrap(JSONSerialization.jsonObject(with: encoded) as? [String: Any])
         var records = try XCTUnwrap(root["projects"] as? [[String: Any]])
@@ -94,7 +95,16 @@ import XCTest
         XCTAssertEqual(migrated.pendingModel, .deepSeek)
         XCTAssertEqual(migrated.pendingConversationID, id)
         XCTAssertNotEqual(migrated.conversationID(for: migrated.model), id)
-        XCTAssertEqual(store.project(custom.id), custom)
+        let migratedCustom = try XCTUnwrap(store.project(custom.id))
+        XCTAssertEqual(LAAChatProject.Model.choices, [.hydrogen])
+        XCTAssertEqual(migratedCustom.model, .hydrogen)
+        XCTAssertEqual(migratedCustom.name, custom.name)
+        XCTAssertEqual(migratedCustom.history.map(\.id), custom.history.map(\.id))
+        XCTAssertEqual(migratedCustom.history.compactMap(\.model), [.deepSeek, .hydrogen])
+        XCTAssertEqual(migratedCustom.pending, pending)
+        XCTAssertEqual(migratedCustom.pendingModel, .deepSeek)
+        XCTAssertEqual(migratedCustom.pendingConversationID, custom.id)
+        XCTAssertNotEqual(migratedCustom.conversationID(for: .hydrogen), custom.id)
         XCTAssertEqual(try Data(contentsOf: file), original, "First load must not rewrite the archive")
 
         let reopened = LAAChatProjectStore(fileURL: file)
@@ -167,7 +177,8 @@ import XCTest
     }
 
     func testPinsAndExactProjectOnlyPrompt() async throws {
-        for model in LAAChatProject.Model.choices {
+        let models: [LAAChatProject.Model] = [.hydrogen, .deepSeek]
+        for model in models {
             let fixture = Runtime()
             let history: [LAAChatProject.Message] = [.init(role: .user, text: "old"), .init(role: .assistant, text: "answer")]
             let project = LAAChatProject(name: "Project", context: "# Exactly this preset", model: model, history: history)
@@ -232,6 +243,7 @@ import XCTest
         guard case .reference(let native) = table.guidance("ピカチュウ", route: .native) else { return XCTFail("Missing native rule") }
         XCTAssertFalse(native.contains("HOME"))
         XCTAssertTrue(native.contains("255"))
+        // laa-design:allow emoji The Nidoran sex symbols are exact lookup test data, not decoration.
         for (name, expected) in [("Nidoran♀", 29), ("ニドラン♂", 32)] {
             guard case .exact(let row) = table.match(name) else { return XCTFail("Missing distinct name \(name)") }
             XCTAssertEqual(row.national_dex_id, expected)

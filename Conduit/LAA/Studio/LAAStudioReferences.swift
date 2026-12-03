@@ -5,13 +5,19 @@ import SwiftUI
 struct LAAStudioReferencePicker: View {
     @EnvironmentObject private var bridge: LAABridgeSession
     @Environment(\.dismiss) private var dismiss
+    var browsing = false
     let selected: (String) -> Void
+    @State private var reference: URL?
     @StateObject private var browser = LAADriveBrowseController()
     @State private var search = ""
     @State private var folder: String?
     @State private var parents: [String?] = []
     var body: some View {
-        NavigationStack {
+        if browsing { contents }
+        else { NavigationStack { contents }.tint(LAAColor.link) }
+    }
+
+    private var contents: some View {
             ScrollView {
                 VStack(alignment: .leading, spacing: LAASpacing.x2) {
                     if folder != nil {
@@ -19,13 +25,19 @@ struct LAAStudioReferencePicker: View {
                             folder = parents.isEmpty ? nil : parents.removeLast(); Task { await load() }
                         }
                     }
+                    if let reference, browsing {
+                        Link(destination: reference) {
+                            Text(verbatim: "Open in Drive").laaControlHitTarget()
+                        }.accessibilityIdentifier("laa.atelier.library.reference.open")
+                    }
                     ForEach(browser.items) { entry in
                         Button {
                             if entry.item.kind == "folder" {
                                 parents.append(folder); folder = entry.id; Task { await load() }
                             } else {
                                 let link = entry.safeWebViewURL?.absoluteString ?? "https://drive.google.com/file/d/\(entry.id)/view"
-                                selected(entry.item.name + "\n" + link); dismiss()
+                                if browsing { reference = LAAStudioMedia.driveURL(link) }
+                                else { selected(entry.item.name + "\n" + link); dismiss() }
                             }
                         } label: {
                             HStack(spacing: LAASpacing.x2) {
@@ -52,10 +64,11 @@ struct LAAStudioReferencePicker: View {
                 }.padding(LAASpacing.horizontal)
             }.background(LAAColor.background).searchable(text: $search, prompt: "Search")
                 .onSubmit(of: .search) { Task { await load() } }
-                .navigationTitle(String("Attach Reference")).navigationBarTitleDisplayMode(.inline)
-                .toolbar { ToolbarItem(placement: .cancellationAction) { Button(String("Cancel")) { dismiss() } } }
-                .task(id: bridge.revision) { browser.invalidate(); folder = nil; parents = []; await load() }
-        }.tint(LAAColor.link)
+                .navigationTitle(Text(verbatim: browsing ? "References" : "Attach Reference")).navigationBarTitleDisplayMode(.inline)
+                .toolbar {
+                    if !browsing { ToolbarItem(placement: .cancellationAction) { Button(String("Cancel")) { dismiss() } } }
+                }
+                .task(id: bridge.revision) { browser.invalidate(); folder = nil; parents = []; reference = nil; await load() }
     }
     @MainActor private func page(_ query: LAADriveBrowseQuery) async throws -> LAADriveListingPage {
         try await LAADriveData.listingPage(query, bridge: bridge)

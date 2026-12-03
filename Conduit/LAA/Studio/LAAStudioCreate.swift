@@ -4,12 +4,14 @@ import LAAKit
 
 struct LAAStudioCreateView: View {
     @EnvironmentObject private var bridge: LAABridgeSession
+    @Environment(\.laaAtelierReceiptProblem) private var atelierReceiptProblem
     let snapshot: LAAStudioSnapshot
     var initialProject: LAAStudioProject? = nil
     var initialPrompt: String = ""
     var draftID: String? = nil
     var initialPrinciple: LAAStudioRequest.Principle? = nil
     var inline = false
+    var embedded = false
     var adoption: LAAStudioAdoptButton? = nil
     var onSubmitted: () -> Void = {}
     @State private var draft = LAAStudioDraft()
@@ -132,28 +134,36 @@ struct LAAStudioCreateView: View {
                 if draft.pending {
                     Text(verbatim: draft.workBusy == true ? LAACopy.Studio.workBusy : LAACopy.Studio.uncertain)
                         .laaTextStyle(.secondary).foregroundStyle(LAAColor.attention)
-                    Button(String("Check Status")) { Task { await check() } }.frame(minHeight: 44).disabled(sending || storageBlocked)
-                        .accessibilityIdentifier("laa.studio.check")
-                    if canRetry {
-                        Button(String("Retry")) { Task { await submit() } }.frame(minHeight: 44).disabled(sending || storageBlocked)
-                            .accessibilityIdentifier("laa.studio.retry")
-                    }
+                    submissionControls.disabled(sending || storageBlocked || atelierReceiptProblem)
                 } else {
                     HStack { Spacer(minLength: 0); sendButton }
                 }
                 if let error { Text(verbatim: error).laaTextStyle(.secondary).foregroundStyle(LAAColor.attention) }
             }.padding(LAASpacing.horizontal).laaPageWidth()
         }
-        .background(LAAColor.background.ignoresSafeArea()).navigationTitle(String("Request Project"))
-        .tint(LAAColor.link).navigationBarTitleDisplayMode(.inline)
-        .toolbar { ToolbarItem(placement: .cancellationAction) { Button(String("Cancel")) { dismiss() } } }
+        .background(LAAColor.background.ignoresSafeArea())
+        .tint(LAAColor.link)
+        .modifier(LAAStudioRequestNavigation(embedded: embedded, cancel: { dismiss() }))
+    }
+
+    private var submissionControls: some View {
+        HStack {
+            Button { Task { await check() } } label: {
+                Text(verbatim: LAACopy.Studio.check)
+            }.laaButton(.text).accessibilityIdentifier("laa.studio.check")
+            if canRetry {
+                Button { Task { await submit() } } label: {
+                    Text(verbatim: LAACopy.Studio.retry)
+                }.laaButton(.text).accessibilityIdentifier("laa.studio.retry")
+            }
+        }
     }
 
     private static func kindLabel(_ key: String) -> String { kinds.first { $0.key == key }?.label ?? key }
 
     private var editingBlocked: Bool { draft.pending || sending || storageBlocked }
     private var canSend: Bool {
-        !editingBlocked && !draft.prompt.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && draft.prompt.utf16.count <= 10000
+        !atelierReceiptProblem && !editingBlocked && !draft.prompt.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && draft.prompt.utf16.count <= 10000
     }
 
     private var composer: some View {
@@ -196,7 +206,7 @@ struct LAAStudioCreateView: View {
             inlineFeedback
         }.padding(LAASpacing.x4)
             .frame(maxWidth: .infinity, minHeight: 112)
-            .laaComposerGlass(in: RoundedRectangle(cornerRadius: 22))
+            .laaComposerGlass(in: RoundedRectangle(cornerRadius: LAARadius.card))
     }
 
     private var formKinds: some View {
@@ -231,15 +241,11 @@ struct LAAStudioCreateView: View {
     }
 
     private var sendButton: some View {
-        let visual = LAAType.iconButton.visual * LAAType.platformScale
         let iconSize = LAAType.iconButton.icon * LAAType.platformScale
         return Button { promptFocused = false; Task { await submit() } } label: {
             Image(systemName: "arrow.up").font(.system(size: iconSize))
-                .foregroundStyle(canSend ? LAAColor.ownBubbleText : LAAColor.secondaryText)
-                .frame(width: visual, height: visual)
-                .laaComposerGlass(in: Circle(), fill: canSend ? LAAColor.ownBubble : nil)
-                .frame(minWidth: LAASpacing.minimumTouchTarget, minHeight: LAASpacing.minimumTouchTarget)
-                .contentShape(Rectangle())
+                .foregroundStyle(canSend ? LAAColor.link : LAAColor.secondaryText)
+                .laaControlHitTarget()
         }.buttonStyle(.plain).disabled(!canSend)
             .accessibilityLabel(Text(verbatim: initialProject == nil ? "Send Request" : "Request Revision"))
             .accessibilityIdentifier("laa.studio.composer.send")
@@ -250,7 +256,7 @@ struct LAAStudioCreateView: View {
             TextField(String("Revision Notes (Optional)"), text: $draft.prompt, axis: .vertical)
                 .lineLimit(1...8).focused($promptFocused).disabled(editingBlocked)
                 .padding(.horizontal, LAASpacing.x4).frame(minHeight: 44)
-                .laaComposerGlass(in: Capsule())
+                .background(LAAColor.subtleSurface, in: RoundedRectangle(cornerRadius: LAARadius.button))
                 .accessibilityIdentifier("laa.studio.composer.field")
             HStack(alignment: .center, spacing: LAASpacing.x3) {
                 Button {
@@ -272,14 +278,7 @@ struct LAAStudioCreateView: View {
 
     @ViewBuilder private var inlineFeedback: some View {
         if draft.pending && !sending {
-            HStack {
-                Button(String("Check Status")) { Task { await check() } }.frame(minHeight: 44)
-                    .accessibilityIdentifier("laa.studio.check")
-                if canRetry {
-                    Button(String("Retry")) { Task { await submit() } }.frame(minHeight: 44)
-                        .accessibilityIdentifier("laa.studio.retry")
-                }
-            }.disabled(storageBlocked)
+            submissionControls.disabled(storageBlocked)
         }
         if let error { Text(verbatim: error).laaTextStyle(.secondary).foregroundStyle(LAAColor.attention) }
     }
@@ -303,6 +302,7 @@ struct LAAStudioCreateView: View {
     }
 
     @MainActor private func submit() async {
+        guard !atelierReceiptProblem, LAAStudioData.available(bridge) else { return }
         guard !sending && !storageBlocked && (!draft.pending || canRetry) else { return }
         sending = true; error = nil
         defer { sending = false }
@@ -345,6 +345,22 @@ struct LAAStudioCreateView: View {
             canRetry = draft.workBusy == true || failure.code == "studio_request_missing"
             error = LAAStudioData.message(failure)
         } catch { self.error = LAAStudioData.message(error) }
+    }
+}
+
+private struct LAAStudioRequestNavigation: ViewModifier {
+    let embedded: Bool
+    let cancel: () -> Void
+
+    @ViewBuilder func body(content: Content) -> some View {
+        if embedded { content }
+        else {
+            content.navigationTitle(Text(verbatim: LAACopy.Studio.newRequest))
+                .navigationBarTitleDisplayMode(.inline)
+                .toolbar {
+                    ToolbarItem(placement: .cancellationAction) { Button(String("Cancel"), action: cancel) }
+                }
+        }
     }
 }
 

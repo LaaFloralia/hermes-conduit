@@ -90,13 +90,14 @@ struct LAAStudioWorkBody: View {
                             .foregroundStyle(LAAColor.text)
                         Text(verbatim: summary).laaTextStyle(.secondary).foregroundStyle(LAAColor.secondaryText)
                     }
-                    if let note = activeSnapshot?.requests.first(where: { $0.request.projectId == current.id })?.report?.text,
+                    if let note = activeSnapshot?.requests.first(where: { $0.request.projectId == current.id && $0.request.generate == nil })?.report?.text,
                        !note.isEmpty {
                         Text(verbatim: note).laaTextStyle(.secondary).foregroundStyle(LAAColor.secondaryText).lineLimit(2)
                     }
                 }
                 if let error { LAAStudioConnectionLine(message: error) { Task { await load() } } }
-                if let snapshot = activeSnapshot, snapshot.supportsV2 {
+                if let snapshot = activeSnapshot, snapshot.supportsV2,
+                   current.id.wholeMatch(of: #/^atelier-[0-9]{6}$/#) == nil {
                     LAAStudioCreateView(snapshot: snapshot, initialProject: current, draftID: current.id,
                         inline: true, adoption: LAAStudioAdoptButton(project: current, reviews: detail?.reviews ?? []),
                         onSubmitted: { Task { await load() } })
@@ -173,10 +174,7 @@ struct LAAStudioWorkBody: View {
                     }
                 }
             }
-            .task(id: bridge.revision) {
-                detail = LAAStudioCache.load(LAAStudioProjectDetail.self, scope: LAAStudioCache.scope(bridge), item: project.id)
-                await load()
-            }.refreshable { await load() }
+            .task(id: bridge.revision) { await load() }.refreshable { await load() }
 
         }
     }
@@ -223,7 +221,12 @@ struct LAAStudioWorkBody: View {
             LAAStudioCache.save(result, scope: LAAStudioCache.scope(bridge), item: project.id)
             refreshDisplacedDrafts()
         } catch is CancellationError { }
-        catch { if revision == bridge.revision { self.error = LAAStudioData.message(error) } }
+        catch {
+            if revision == bridge.revision {
+                if !LAAStudioData.isTransportInterruption(error) { detail = nil; fetchedSnapshot = nil; displacedDrafts = [] }
+                self.error = LAAStudioData.message(error)
+            }
+        }
     }
     @MainActor private func refreshDisplacedDrafts() {
         guard let detail, let deviceID = bridge.deviceID else { displacedDrafts = []; return }
@@ -264,12 +267,12 @@ private struct LAAStudioGallery: View {
                     .accessibilityLabel(item.name)
             }
         }.tabViewStyle(.page(indexDisplayMode: .never))
-            .frame(height: height).background(LAAColor.subtleSurface, in: RoundedRectangle(cornerRadius: 24))
-            .clipShape(RoundedRectangle(cornerRadius: 24))
+            .frame(height: height).background(LAAColor.subtleSurface, in: RoundedRectangle(cornerRadius: LAARadius.photo))
+            .clipShape(RoundedRectangle(cornerRadius: LAARadius.photo))
             .accessibilityIdentifier("laa.studio.gallery")
             if let index = items.firstIndex(where: { $0.id == selection }) {
                 HStack {
-                    Text(verbatim: items[index].name).laaTextStyle(.secondary).fontWeight(.semibold).lineLimit(1)
+                    Text(verbatim: items[index].name).laaTextStyle(.secondary).fontWeight(.semibold).lineLimit(2)
                     // The count alone says where the gallery is; page dots repeated it.
                     Spacer(minLength: LAASpacing.x2)
                     Text(verbatim: "\(index + 1) / \(items.count)").laaTextStyle(.secondary).foregroundStyle(LAAColor.secondaryText)
@@ -316,7 +319,7 @@ private struct LAAStudioItemView: View {
                 if item.previewOnly { Text(verbatim: "Preview Copy").laaTextStyle(.secondary).foregroundStyle(LAAColor.secondaryText) }
                 if item.preparing { Text(verbatim: "閲覧用コピーを準備中です。時間をおいて作品を更新してください。").laaTextStyle(.secondary).foregroundStyle(LAAColor.secondaryText) }
                 content.id(item.id)
-                if allowsReview, let snapshot, snapshot.supportsV2 {
+                if allowsReview, let snapshot, snapshot.supportsV2, project.id.wholeMatch(of: #/^atelier-[0-9]{6}$/#) == nil {
                     LAAStudioCreateView(snapshot: snapshot, initialProject: project,
                         initialPrompt: "「" + item.name + "」の直し: ", draftID: project.id, inline: true)
                 }

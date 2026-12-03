@@ -14,6 +14,16 @@ const projectPattern = /^\/v1\/studio\/projects\/([a-zA-Z0-9-]{1,100})$/;
 const MEDIA_TYPES = { jpg: 'image/jpeg', png: 'image/png', webp: 'image/webp', mp4: 'video/mp4', mp3: 'audio/mpeg', glb: 'model/gltf-binary', pdf: 'application/pdf', usdz: 'model/vnd.usdz+zip' };
 const MIB = 1024 * 1024;
 
+// Older Astrantia builds can put arbitrary provider diagnostics in a report.
+// Forward only the fields used to display and order Atelier job state.
+function publicRecord(record) {
+  if (!record?.request?.generate || !record.report) return record;
+  const { id, bootId, sequence, status, revision } = record.report;
+  const text = record.status === 'failed' || record.status === 'interrupted'
+    ? 'Check Astrantia on the Mac for a saved output before retrying.' : '';
+  return { ...record, report: { id, bootId, sequence, status, revision, text, approvals: [] } };
+}
+
 function validateAnswer(action, record) {
   const approval = record?.report?.approvals?.find((item) => item.id === action.approvalId);
   if (!approval || record.status !== 'approval') throw new BridgeError(409, 'studio_approval_changed', 'The question is no longer current');
@@ -61,7 +71,7 @@ export function studioRoutes({ store, backend = createStudioBackend(), now = () 
     }
     const remote = Array.isArray(value.requests) ? value.requests : [];
     const ids = new Set(pending.map((entry) => entry.request.id));
-    const requests = [...pending, ...remote.filter((entry) => !ids.has(entry?.request?.id))];
+    const requests = [...pending, ...remote.filter((entry) => !ids.has(entry?.request?.id)).map(publicRecord)];
     const offline = stale && error?.code === 'studio_not_connected';
     return { status: 200, data: { ...value, requests, ...(offline ? { online: false, accepting: false } : {}),
       fetchedAt: iso(fetchedAt), ...(stale ? { stale: true } : {}) } };
@@ -100,13 +110,13 @@ export function studioRoutes({ store, backend = createStudioBackend(), now = () 
     return result;
   }
   async function getRequest({ params, device }) {
-    return { status: 200, data: queue.get(params[0], device.id) ?? await backend.getRequest(params[0]) };
+    return { status: 200, data: publicRecord(queue.get(params[0], device.id) ?? await backend.getRequest(params[0])) };
   }
   async function createRequest({ rawBody, device }) {
     const body = validateRequest(parseBody(rawBody));
     const queued = queue.replay(body, device.id);
     if (queued) return { status: 202, data: queued };
-    try { return { status: 202, data: await backend.createRequest(body) }; }
+    try { return { status: 202, data: publicRecord(await backend.createRequest(body)) }; }
     catch (error) {
       if (error instanceof BridgeError && error.status === 409 && error.code === 'studio_work_busy') {
         try { return { status: 202, data: queue.enqueue(body, device.id) }; }
@@ -121,7 +131,7 @@ export function studioRoutes({ store, backend = createStudioBackend(), now = () 
   async function replayRequest({ rawBody, device }) {
     // A replay confirms the original mutation but must report current state.
     const body = validateRequest(parseBody(rawBody));
-    try { return queue.replay(body, device.id) ?? await backend.getRequest(body.id); }
+    try { return publicRecord(queue.replay(body, device.id) ?? await backend.getRequest(body.id)); }
     catch (error) {
       if (error instanceof BridgeError && error.code === 'studio_not_connected') {
         throw new BridgeError(503, error.code, 'The request was accepted earlier, but its current status is unavailable; check it with GET when Studio reconnects', { retryable: true });
@@ -136,11 +146,11 @@ export function studioRoutes({ store, backend = createStudioBackend(), now = () 
       if (stopped) return { status: 200, data: stopped };
     }
     if (body.action === 'answer') validateAnswer(body, await backend.getRequest(body.id));
-    return { status: 200, data: await backend.action(body) };
+    return { status: 200, data: publicRecord(await backend.action(body)) };
   }
   async function replayAction({ rawBody, device }) {
     const { id } = validateAction(parseBody(rawBody));
-    try { return queue.get(id, device.id) ?? await backend.getRequest(id); }
+    try { return publicRecord(queue.get(id, device.id) ?? await backend.getRequest(id)); }
     catch (error) {
       if (error instanceof BridgeError && error.code === 'studio_not_connected') {
         throw new BridgeError(503, error.code, 'The action was accepted earlier, but its current status is unavailable; check it with GET when Studio reconnects', { retryable: true });

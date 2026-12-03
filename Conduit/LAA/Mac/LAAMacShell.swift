@@ -59,8 +59,8 @@ struct LAAMacShell: View {
             .overlay(alignment: .top) {
                 if let notice = appState.pinSyncNotice {
                     V2NoticeBanner(notice: notice) { appState.dismissPinSyncNotice(notice.id) }
-                        .padding(.horizontal, 16)
-                        .padding(.top, 6)
+                        .padding(.horizontal, LAASpace.s16)
+                        .padding(.top, LAASpace.s8)
                 }
             }
             .environmentObject(bridge)
@@ -218,7 +218,8 @@ struct LAAMacShell: View {
     private var split: some View {
         NavigationSplitView(columnVisibility: $columnVisibility) {
             LAAMacSidebar(section: sectionBinding, onRequestSettings: onRequestSettings)
-                .navigationSplitViewColumnWidth(min: 240, ideal: 286, max: 364)
+                .navigationSplitViewColumnWidth(min: LAADesktopMetrics.sidebarMinWidth, ideal: LAADesktopMetrics.sidebarIdealWidth,
+                                                max: LAADesktopMetrics.sidebarMaxWidth)
                 .toolbar {
                     ToolbarItem(placement: .topBarTrailing) { fitButton }
                 }
@@ -250,6 +251,7 @@ struct LAAMacShell: View {
         switch section {
         case .chats:
             LAAMacChatsSection(conversationShown: $chatConversationShown)
+                .laaMacClearBar()
         case .work:
             NavigationStack { LAAWorkHub(onRequestSettings: onRequestSettings).laaMacClearBar().laaInteractivePopEnabled() }
                 .laaCompactColumn()

@@ -25,6 +25,7 @@ import UserNotifications
     @Published private(set) var settled: [LAADecision] = []
     @Published private(set) var phase: Phase = .idle
     @Published private(set) var loading = false
+    @Published private(set) var readIsStale = false
     /// The hub picks the board once, the first time it has something waiting.
     var choseDefaultSection = false
     /// A link's decision id, consumed once the list can present it.
@@ -64,7 +65,7 @@ import UserNotifications
 
     func reset() {
         loadsStarted += 1 // Discard a read initiated for the previous pairing.
-        items = []; settled = []; records = [:]; phase = .idle; loadedAt = nil; answeredHere = []
+        items = []; settled = []; records = [:]; phase = .idle; loadedAt = nil; answeredHere = []; readIsStale = false
         currentETag = nil; cachedSnapshot = []; hasRestoredCache = false
     }
 
@@ -92,7 +93,7 @@ import UserNotifications
     }
 
     func load(_ bridge: LAABridgeSession) async {
-        guard bridge.status == .paired else { items = []; phase = .idle; currentETag = nil; return }
+        guard bridge.status == .paired else { items = []; phase = .idle; currentETag = nil; readIsStale = false; return }
         loading = true
         defer { loading = false }
         loadsStarted += 1
@@ -107,6 +108,7 @@ import UserNotifications
             apply(response.data.items)
             phase = .loaded
             loadedAt = Date()
+            readIsStale = false
             if start > lastLoadStart { lastLoadStart = start }
         } catch is CancellationError {
         } catch let error as LAABridgeHTTPError where error.status == 304 && sentTag != nil {
@@ -114,17 +116,21 @@ import UserNotifications
             if let freshTag = error.currentETag { currentETag = freshTag }
             phase = .loaded
             loadedAt = Date()
+            readIsStale = false
             if start > lastLoadStart { lastLoadStart = start }
         } catch let error as LAABridgeHTTPError {
             guard start == loadsStarted, !Task.isCancelled else { return }
+            readIsStale = error.legacyError.isConnectionInterrupted
             if error.status == 404 { items = []; phase = .unsupported }
             else { phase = .failed(error.legacyError.japaneseText) }
         } catch let error as LAABridgeError {
             guard start == loadsStarted, !Task.isCancelled else { return }
+            readIsStale = error.isConnectionInterrupted
             if case .other(status: 404, code: _) = error { items = []; phase = .unsupported }
             else { phase = .failed(error.japaneseText) }
         } catch {
             guard start == loadsStarted, !Task.isCancelled else { return }
+            readIsStale = false
             phase = .failed(LAABridgeError.invalidResponse.japaneseText)
         }
     }

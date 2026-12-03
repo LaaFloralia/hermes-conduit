@@ -61,13 +61,13 @@ struct LAATaskGenre: Hashable, Identifiable {
     /// The rest: the genre whose word comes first in the title wins, so
     /// 「AI社員の指示書…Studioの実制作」 is AI work, not a design task.
     private static let words: [(LAATaskGenre, [String])] = [
-        (app, ["LAAアプリ", "LAA Studio", "LAA Journal", "LAA Voice", "アプリ", "TestFlight", "Liquid Glass", "ウィジェット"]),
+        (app, ["LAAアプリ", "LAA Studio", "Astrantia", "LAA Journal", "LAA Voice", "アプリ", "TestFlight", "Liquid Glass", "ウィジェット"]),
         (ai, ["AI", "Claude", "DeepSeek", "Paseo", "Venice", "Jev", "GPT", "Gemini", "Mythos", "Talos", "Monet",
               "Perplexity", "Hugging Face", "モデル", "スキル", "Skill", "エージェント", "ハーネス", "Brain", "Console",
               "自動化", "Supabase", "Agent", "DSH", "Linear"]),
         (environment, ["Mac mini", "MacBook", "Mac", "Time Machine", "SSD", "Tailscale", "Thunderbird", "空き容量",
                        "再起動", "ディスプレイ", "外付け"]),
-        (creative, ["PR", "動画", "デザイン", "Studio", "制作", "写真", "HP", "SNS", "発信", "BGM", "プレイリスト",
+        (creative, ["PR", "動画", "デザイン", "Studio", "Astrantia", "制作", "写真", "HP", "SNS", "発信", "BGM", "プレイリスト",
                     "Flow", "FLUX", "ロゴ", "投稿", "映像"]),
         (life, ["有給", "休暇", "料金", "美容", "服", "サプリ", "キャリア", "時間の使い方", "学ぶ", "読み", "読む",
                 "GRANDIT", "OBPM", "健康", "習慣", "買う", "購入"]),

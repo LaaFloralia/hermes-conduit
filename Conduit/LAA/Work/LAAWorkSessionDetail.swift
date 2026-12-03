@@ -243,7 +243,7 @@ struct LAAWorkSessionDetail: View {
                                   jump: returnToEnd, openChildren: openChildren, identifier: "work.working") {
                     followUp(session)
                 }
-                    .padding(.horizontal, LAASpacing.horizontal).padding(.vertical, 8)
+                    .padding(.horizontal, LAASpacing.horizontal).padding(.vertical, LAASpace.s8)
                     // The Mac window's rounded bottom edge: the field's last
                     // row keeps clear of it rather than resting on it.
                     .padding(.bottom, laaDesktop ? LAASpacing.x2 : 0)
@@ -267,13 +267,14 @@ struct LAAWorkSessionDetail: View {
                 ToolbarItem(placement: .principal) {
                     Button { showingInitialInstruction = true } label: {
                         LAAWorkSessionHeaderPill(session: session)
+                            .frame(maxWidth: LAAConversationHeaderLayout.nameWidth(screenWidth: screenWidth))
+                            .frame(minHeight: LAAConversationHeaderLayout.controlHeight)
+                            .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
                     .accessibilityLabel(Text(verbatim: session.name + "、" + LAAWorkPresentation.phase(session.phase)))
                     .accessibilityHint(Text(verbatim: "Show First Prompt"))
                     .accessibilityIdentifier("work.session.detail.title")
-                        .frame(maxWidth: LAAConversationHeaderLayout.nameWidth(screenWidth: screenWidth))
-                        .frame(minHeight: LAAConversationHeaderLayout.controlHeight)
                 }
             }
             if !laaDesktop {
@@ -1180,7 +1181,7 @@ struct LAAWorkSessionHeaderPill: View {
                 Text(verbatim: session.name)
                     .laaTextStyle(.body).fontWeight(.semibold)
                     .foregroundStyle(LAAColor.text)
-                    .lineLimit(1).truncationMode(.middle)
+                    .lineLimit(2).allowsTightening(true).truncationMode(.middle)
                     .accessibilityIdentifier("work.session.detail.title")
                 let status = LAAWorkStatus.session(session.phase)
                 HStack(spacing: LAASpace.s4) {

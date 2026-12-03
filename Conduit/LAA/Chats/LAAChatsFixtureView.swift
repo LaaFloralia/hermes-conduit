@@ -12,6 +12,12 @@ struct LAAChatsFixtureView: View {
     @State private var showingGroupEditor = false
     @EnvironmentObject private var appState: AppState
     @Environment(\.laaSettingsAction) private var settings
+    @Environment(\.laaDesktop) private var laaDesktop
+    var onOpenDetail: ((String) -> Void)? = nil
+
+    private func open(_ label: String) {
+        if laaDesktop { onOpenDetail?(label) } else { selection = Selection(label: label) }
+    }
 
     private var mode: String {
         let args = ProcessInfo.processInfo.arguments
@@ -65,15 +71,15 @@ struct LAAChatsFixtureView: View {
 
     var body: some View {
         LAAChatsContent(snapshot: snapshot, settingsAvailable: true,
-                        openPerson: { selection = Selection(label: "person:\($0.profile)") },
-                        callPerson: { selection = Selection(label: "call:\($0.profile)") },
-                        openGroup: { selection = Selection(label: "group:\($0.id)") },
-                        newChat: { selection = Selection(label: "new-chat") },
+                        openPerson: { open("person:\($0.profile)") },
+                        callPerson: { open("call:\($0.profile)") },
+                        openGroup: { open("group:\($0.id)") },
+                        newChat: { open("new-chat") },
                         newGroup: { showingGroupEditor = true },
                         openSettings: {
-                            if let settings { settings() } else { selection = Selection(label: "settings") }
+                            if let settings { settings() } else { open("settings") }
                         }, retry: {}, searchChanged: {}, publishesMacCommands: false)
-        .sheet(item: $selection) { value in
+        .laaPhoneDetail(desktop: laaDesktop, item: $selection) { value in
             NavigationStack {
                 Text(verbatim: value.label).accessibilityIdentifier("laa.chats.fixture.selection")
                     .toolbar { ToolbarItem(placement: .confirmationAction) {

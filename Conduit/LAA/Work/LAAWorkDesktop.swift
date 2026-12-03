@@ -135,11 +135,8 @@ private struct LAAWorkDesktopRowBackground: ViewModifier {
 
     func body(content: Content) -> some View {
         content
-            .background(
-                selected ? LAAColor.selectionFill : (hovered ? LAAColor.subtleSurface : Color.clear),
-                in: RoundedRectangle(cornerRadius: LAARadius.card)
-            )
-            .contentShape(RoundedRectangle(cornerRadius: LAARadius.card))
+            .background { LAAListRowChrome(selected: selected, hovered: hovered) }
+            .contentShape(Rectangle())
             .onHover { hovered = $0 }
     }
 }
@@ -218,9 +215,10 @@ struct LAAWorkDesktopSessionsView: View {
         LAAMacListDetail {
             VStack(spacing: 0) {
                 VStack(alignment: .leading, spacing: LAASpacing.x3) {
-                    HStack {
-                        Text(verbatim: "Sessions").laaTextStyle(.section).foregroundStyle(LAAColor.secondaryText)
-                        Spacer()
+                    HStack(spacing: LAASpace.s8) {
+                        LAASearchField(placeholder: "Search", text: $search,
+                                       identifier: "work.sessions.desktop.search", focus: $searchFocused)
+                            .accessibilityIdentifier("work.sessions.search")
                         Menu {
                             Button { projectOrder = false } label: { Text(verbatim: "Recent First") }
                             Button { projectOrder = true } label: { Text(verbatim: "By Project") }
@@ -234,9 +232,6 @@ struct LAAWorkDesktopSessionsView: View {
                         }
                         .accessibilityLabel(String("List View")).accessibilityIdentifier("work.sessions.menu")
                     }
-                    LAASearchField(placeholder: "Search", text: $search,
-                                   identifier: "work.sessions.desktop.search", focus: $searchFocused)
-                        .accessibilityIdentifier("work.sessions.search")
                     // Only running Sessions are 実行中; the rest wait (BUS-508).
                     if !showArchived && hasLoaded { LAAWorkSessionTallyLine(tally: LAAWorkSessionTally(sessions: sessions)) }
                     if let failure {
@@ -257,7 +252,7 @@ struct LAAWorkDesktopSessionsView: View {
                                         let project = header.project
                                         Text(verbatim: project?.name ?? "No Project")
                                             .laaTextStyle(.section).foregroundStyle(LAAColor.secondaryText)
-                                            .padding(12).frame(maxWidth: .infinity, alignment: .leading)
+                                            .padding(LAASpace.s12).frame(maxWidth: .infinity, alignment: .leading)
                                             .contextMenu {
                                                 if let project {
                                                     Button(String("Edit")) { editingProject = project }
@@ -298,6 +293,7 @@ struct LAAWorkDesktopSessionsView: View {
             }
             .background(LAAColor.background)
             .focusable()
+            .focusEffectDisabled()
             .focused($listFocused)
             .onAppear { listFocused = true }
             .onKeyPress(.upArrow) { move(-1, in: ordered); return .handled }
@@ -344,6 +340,7 @@ struct LAAWorkDesktopSessionsView: View {
         }
         .onChange(of: panes) { _, value in storedPanes = value.encoded }
         #endif
+        // Edit is a modal form; opening a session stays in the pane beside the list.
         .sheet(item: $editingProject, onDismiss: { reloadID += 1 }) { project in
             LAAWorkProjectEditor(project: project, canEditInstructions: true, drafts: drafts).environmentObject(bridge)
         }
@@ -614,21 +611,13 @@ struct LAAWorkDesktopProjectsView: View {
                 VStack(alignment: .leading, spacing: LAASpacing.x3) {
                     HStack {
                         Button { showNew = true } label: {
-                            Label {
-                                    Text(verbatim: "New Project").foregroundStyle(LAAColor.filledButtonText)
-                                } icon: {
-                                    Image(systemName: "plus").foregroundStyle(LAAColor.filledButtonText)
-                                }
-                                .laaTextStyle(.secondary).fontWeight(.semibold)
-                                .frame(minHeight: LAASpacing.minimumTouchTarget)
+                            Label { Text(verbatim: "New Project") } icon: { Image(systemName: "plus") }
                         }
-                        .buttonStyle(.plain)
-                        .background(LAAColor.filledButton, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                        .buttonStyle(.laaPrimary)
+                        .fixedSize()
                         .accessibilityIdentifier("work.projects.new")
                         Spacer(minLength: 0)
-                        Button { reloadID += 1 } label: { Image(systemName: "arrow.clockwise") }
-                            .frame(width: LAASpacing.minimumTouchTarget, height: LAASpacing.minimumTouchTarget)
-                            .accessibilityLabel(Text(verbatim: "Reload Project"))
+                        LAAIconButton(.refresh, label: "Reload Project") { reloadID += 1 }
                             .macTooltip("Reload (⌘R)")
                     }
                     LAASearchField(placeholder: "Search", text: $search,
@@ -688,6 +677,7 @@ struct LAAWorkDesktopProjectsView: View {
             }
             .background(LAAColor.background)
             .focusable()
+            .focusEffectDisabled()
             .focused($listFocused)
             .onAppear { listFocused = true }
             .onKeyPress(.upArrow) { move(-1, in: visible); return .handled }
@@ -711,6 +701,12 @@ struct LAAWorkDesktopProjectsView: View {
             } else {
                 LAAMacEmptyDetail(symbol: "folder", title: LAACopy.macNoProjectTitle)
             }
+        }
+        .onKeyPress(.escape) {
+            guard selectedID != nil else { return .ignored }
+            selectedID = nil
+            listFocused = true
+            return .handled
         }
         .accessibilityIdentifier("work.desktop.projects")
         .laaWorkArchivePrompt($archivePrompt)

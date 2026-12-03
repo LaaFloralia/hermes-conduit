@@ -173,6 +173,7 @@ struct LAAWorkProjectPage: View {
     var readingMore = false
     var canChange = true
     var actions = LAAWorkProjectActions()
+    var showsInspector = false
 
     /// Groups the owner opened or closed; the rest follow `openByDefault`.
     @State private var groupOpen: [LAAWorkRequirementStatus: Bool] = [:]
@@ -181,20 +182,29 @@ struct LAAWorkProjectPage: View {
     private var board: LAAWorkRequirementBoard? { detail?.requirements.map(LAAWorkRequirementBoard.init) }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: LAASpacing.x8) {
-            VStack(alignment: .leading, spacing: LAASpacing.x4) {
-                heading
-                banners
-                if let board {
-                    if board.summary.rate != nil { LAAWorkProjectSummary(board: board) }
-                    else { Text(verbatim: "—").laaTextStyle(.secondary).accessibilityLabel(LAACopy.WorkProject.noRequirementsShort) }
+        Group {
+            if showsInspector {
+                HStack(alignment: .top, spacing: LAASpace.s32) {
+                    readingColumn
+                        .frame(minWidth: LAADesktopMetrics.projectReadingMinWidth, maxWidth: LAACanvas.mac.readingMeasureMax, alignment: .leading)
+                        .accessibilityElement(children: .contain)
+                        .accessibilityIdentifier("laa.work.project.reading")
+                    referenceSections
+                        .padding(.leading, LAASpace.s32)
+                        .frame(width: LAADesktopMetrics.projectInspectorWidth, alignment: .leading)
+                        .accessibilityElement(children: .contain)
+                        .accessibilityIdentifier("laa.work.project.inspector")
+                        .background(alignment: .leading) {
+                            Rectangle().fill(LAAColor.separator).frame(width: LAAStroke.rule)
+                                .accessibilityHidden(true)
+                        }
                 }
-                if let note = detail?.progressNote { LAAWorkProjectNote(text: note) }
+            } else {
+                VStack(alignment: .leading, spacing: LAASpace.s32) {
+                    readingColumn
+                    referenceSections
+                }
             }
-            requirementsSection
-            sessionsSection
-            instructionsSection
-            filesSection
         }
         .laaTextStyle(.body)
         .foregroundStyle(LAAColor.text)
@@ -207,6 +217,29 @@ struct LAAWorkProjectPage: View {
             Button(role: .cancel) { withdrawing = nil } label: { Text(verbatim: LAACopy.WorkTab.cancel) }
         } message: { _ in
             Text(verbatim: LAACopy.WorkProject.withdrawMessage)
+        }
+    }
+
+    private var readingColumn: some View {
+        VStack(alignment: .leading, spacing: LAASpace.s32) {
+            VStack(alignment: .leading, spacing: LAASpace.s16) {
+                heading
+                banners
+                if let board {
+                    if board.summary.rate != nil { LAAWorkProjectSummary(board: board) }
+                    else { Text(verbatim: "—").laaTextStyle(.secondary).accessibilityLabel(LAACopy.WorkProject.noRequirementsShort) }
+                }
+                if let note = detail?.progressNote { LAAWorkProjectNote(text: note) }
+            }
+            requirementsSection
+            sessionsSection
+        }
+    }
+
+    private var referenceSections: some View {
+        VStack(alignment: .leading, spacing: LAASpace.s32) {
+            instructionsSection
+            filesSection
         }
     }
 
@@ -313,7 +346,7 @@ struct LAAWorkProjectPage: View {
                                           withdraw: { withdrawing = requirement },
                                           open: { actions.openRequirement(requirement.id) })
                     if requirement.id != group.items.last?.id {
-                        Rectangle().fill(LAAColor.separator).frame(height: 1).padding(.leading, 32).accessibilityHidden(true)
+                        Rectangle().fill(LAAColor.separator).frame(height: LAAStroke.rule).padding(.leading, LAASpace.s32).accessibilityHidden(true)
                     }
                 }
             }
@@ -331,7 +364,7 @@ struct LAAWorkProjectPage: View {
                 .foregroundStyle(LAAColor.secondaryText)
             Spacer(minLength: 0)
             Image(systemName: "chevron.down")
-                .font(.system(size: 13, weight: .semibold))
+                .laaTextStyle(.secondary).fontWeight(.semibold)
                 .foregroundStyle(LAAColor.secondaryText)
                 .rotationEffect(.degrees(open ? 0 : -90))
                 .accessibilityHidden(true)
@@ -416,15 +449,15 @@ struct LAAWorkProjectPage: View {
         } else {
             LazyVStack(spacing: 0) {
                 ForEach(all) { session in
+                    Rectangle().fill(LAAColor.separator).frame(height: LAAStroke.rule).accessibilityHidden(true)
                     Button { actions.openSession(session.id) } label: {
                         LAAWorkSessionRow(session: session, projectName: nil, options: options)
-                            .padding(.leading, CGFloat(LAAWorkSessionOrder.depth(session, in: all)) * 16)
+                            .padding(.leading, CGFloat(LAAWorkSessionOrder.depth(session, in: all)) * LAASpace.s16)
+                            .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
-                    if session.id != all.last?.id { Divider().overlay(LAAColor.separator).padding(.leading, LAASpacing.x8) }
                 }
             }
-            .background(LAAColor.surface, in: RoundedRectangle(cornerRadius: LAARadius.card, style: .continuous))
         }
     }
 
@@ -433,21 +466,18 @@ struct LAAWorkProjectPage: View {
     private var instructionsSection: some View {
         VStack(alignment: .leading, spacing: LAASpacing.x2) {
             sectionHeading(LAACopy.WorkProject.instructions, count: nil,
-                           action: canChange ? (LAACopy.WorkProject.edit, "pencil", "laa.work.project.editInstructions", actions.editInstructions) : nil)
+                           action: canChange ? (LAACopy.WorkProject.edit, nil, "laa.work.project.editInstructions", actions.editInstructions) : nil)
             let text = project.instructions?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-            Button(action: actions.editInstructions) {
-                Text(verbatim: text.isEmpty ? LAACopy.WorkProject.instructionsEmpty : text)
-                    .laaTextStyle(.body)
-                    .foregroundStyle(text.isEmpty ? LAAColor.secondaryText : LAAColor.text)
-                    .lineLimit(5)
-                    .multilineTextAlignment(.leading)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .padding(LAASpacing.x4)
-                    .background(LAAColor.surface, in: RoundedRectangle(cornerRadius: LAARadius.card, style: .continuous))
-            }
-            .buttonStyle(.plain)
-            .disabled(!canChange)
-            .accessibilityIdentifier("work.project.instructions")
+            Text(verbatim: text.isEmpty ? LAACopy.WorkProject.instructionsEmpty : text)
+                .laaTextStyle(.body)
+                .foregroundStyle(text.isEmpty ? LAAColor.secondaryText : LAAColor.text)
+                .lineLimit(5)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.leading, LAASpace.s12)
+                .overlay(alignment: .leading) {
+                    Rectangle().fill(LAAColor.link).frame(width: LAAStroke.ruleStrong).accessibilityHidden(true)
+                }
+                .accessibilityIdentifier("work.project.instructions")
         }
     }
 
@@ -462,25 +492,23 @@ struct LAAWorkProjectPage: View {
             } else if !files.isEmpty {
                 VStack(spacing: 0) {
                     ForEach(files) { file in
-                        HStack(spacing: LAASpacing.x3) {
-                            Image(systemName: Self.icon(file)).foregroundStyle(LAAColor.link).frame(width: 22)
-                            Text(verbatim: file.name).lineLimit(1).truncationMode(.middle)
-                            Spacer(minLength: LAASpacing.x2)
+                        Rectangle().fill(LAAColor.separator).frame(height: LAAStroke.rule).accessibilityHidden(true)
+                        HStack(spacing: LAASpace.s12) {
+                            Image(systemName: Self.icon(file)).foregroundStyle(LAAColor.link).frame(width: LAASpace.s24)
+                            Text(verbatim: file.name).fixedSize(horizontal: false, vertical: true)
+                            Spacer(minLength: LAASpace.s8)
                             Text(verbatim: file.size.map(Self.size) ?? "").laaTextStyle(.secondary).foregroundStyle(LAAColor.secondaryText)
+                                .fixedSize()
                         }
-                        .padding(.horizontal, LAASpacing.x4)
-                        .frame(maxWidth: .infinity, minHeight: 48, alignment: .leading)
-                        .background(LAAColor.surface)
+                        .padding(.vertical, LAASpace.s8)
+                        .frame(maxWidth: .infinity, minHeight: LAASpacing.minimumTouchTarget, alignment: .leading)
                         .contextMenu {
                             Button(role: .destructive) { actions.removeFile(file) } label: {
                                 Label { Text(verbatim: "Delete") } icon: { Image(systemName: "trash") }
                             }
                         }
-                        if file.id != files.last?.id { Divider().overlay(LAAColor.separator).padding(.leading, LAASpace.s48) }
                     }
                 }
-                .background(LAAColor.surface, in: RoundedRectangle(cornerRadius: LAARadius.card, style: .continuous))
-                .clipShape(RoundedRectangle(cornerRadius: LAARadius.card, style: .continuous))
                 Text(verbatim: LAACopy.WorkProject.fileHint).laaTextStyle(.secondary).foregroundStyle(LAAColor.secondaryText)
             }
         }
@@ -503,7 +531,7 @@ struct LAAWorkProjectPage: View {
     // MARK: Shared
 
     private func sectionHeading(_ title: String, count: Int?,
-                                action: (String, String, String, () -> Void)?) -> some View {
+                                action: (String, String?, String, () -> Void)?) -> some View {
         HStack(alignment: .firstTextBaseline, spacing: LAASpacing.x2) {
             Text(verbatim: title).laaTextStyle(.section).foregroundStyle(LAAColor.text)
                 // One word: shrink a little before breaking it ("Requirement / s").
@@ -515,10 +543,15 @@ struct LAAWorkProjectPage: View {
             Spacer(minLength: LAASpacing.x2)
             if let action {
                 Button(action: action.3) {
-                    Label { Text(verbatim: action.0) } icon: { Image(systemName: action.1) }
-                        .laaTextStyle(.secondary).foregroundStyle(LAAColor.link)
-                        .frame(minHeight: LAASpacing.minimumTouchTarget)
-                        .contentShape(Rectangle())
+                    Group {
+                        if let symbol = action.1 {
+                            Label { Text(verbatim: action.0) } icon: { Image(systemName: symbol) }
+                        } else {
+                            Text(verbatim: action.0)
+                        }
+                    }
+                    .laaTextStyle(.secondary).foregroundStyle(LAAColor.link)
+                    .laaControlHitTarget()
                 }
                 .buttonStyle(.plain)
                 .accessibilityIdentifier(action.2)
@@ -570,14 +603,14 @@ struct LAAWorkProjectNote: View {
                     if folds {
                         Button { withAnimation(.snappy) { expanded.toggle() } } label: {
                             Image(systemName: "chevron.down")
-                                .font(.system(size: 13, weight: .semibold))
+                                .laaTextStyle(.secondary).fontWeight(.semibold)
                                 .foregroundStyle(LAAColor.secondaryText)
                                 .rotationEffect(.degrees(expanded ? 180 : 0))
                                 .frame(width: LAASpacing.minimumTouchTarget, height: LAASpacing.minimumTouchTarget)
                                 .contentShape(Rectangle())
                         }
                         .buttonStyle(.plain)
-                        .padding(.vertical, -12)
+                        .padding(.vertical, -LAASpace.s12)
                         .accessibilityLabel(Text(verbatim: LAACopy.WorkProject.note))
                         .accessibilityValue(Text(verbatim: expanded ? LAACopy.WorkProject.expandedValue : LAACopy.WorkProject.collapsedValue))
                         .accessibilityIdentifier("laa.work.project.note.toggle")
@@ -650,7 +683,7 @@ struct LAAWorkRequirementRow: View {
                 HStack(alignment: .center, spacing: LAASpacing.x2) {
                     if requirement.isApprovalLocked {
                         Image(systemName: "lock.fill")
-                            .font(.system(size: 12, weight: .semibold))
+                            .laaTextStyle(.note).fontWeight(.semibold)
                             .foregroundStyle(LAAColor.attention)
                             .accessibilityLabel(Text(verbatim: LAACopy.WorkProject.approvalLocked))
                             .accessibilityIdentifier("laa.work.project.requirement.lock.\(requirement.id)")
@@ -658,7 +691,7 @@ struct LAAWorkRequirementRow: View {
                     Text(verbatim: LAAWorkRequirementName.short(requirement.title))
                         .laaTextStyle(.body).fontWeight(done ? .regular : .medium)
                         .foregroundStyle(done ? LAAColor.secondaryText : LAAColor.text)
-                        .lineLimit(1).truncationMode(.tail)
+                        .fixedSize(horizontal: false, vertical: true)
                 }
                 .frame(maxWidth: .infinity, minHeight: LAASpacing.minimumTouchTarget, alignment: .leading)
                 .contentShape(Rectangle())

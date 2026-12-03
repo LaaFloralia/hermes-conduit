@@ -139,7 +139,7 @@ enum LAAUsageCardModel {
 
     static func isStaleReading(_ item: LAAUsageItem?, now: Date) -> Bool {
         guard let item, item.availableValue != nil, let observed = LAAUsageItem.date(item.observedAt) else { return false }
-        return now.timeIntervalSince(observed) >= staleReadingAge
+        return !(now.timeIntervalSince(observed) < staleReadingAge)
     }
 
     /// When a reading was fetched, always shown on amount rows: the age.

@@ -12,7 +12,7 @@ export const SEARCH_DOMAINS = [
 ];
 export const SEARCH_DOMAIN_LABELS = {
   staff: 'AI社員', chat: 'チャット', session: 'Session', decision: '判断', project: '案件', task: 'タスク', doc: 'Doc',
-  calendar: '予定', studio: 'Studio', drive_workspace: 'Workspace Drive', drive_ultra: 'Ultra Drive',
+  calendar: '予定', studio: 'Astrantia', drive_workspace: 'Workspace Drive', drive_ultra: 'Ultra Drive',
 };
 const TRITELEIA_ROOT = '/Users/laa/dev/journal';
 const SCAN_SKIP = new Set(['.git', '.obsidian', '.stfolder', '.stversions', '.trash', 'node_modules', 'DerivedData']);

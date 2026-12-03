@@ -62,9 +62,8 @@ enum LAASettingsEntry {
     }
 }
 
-/// The same system toolbar control is used at the root of each tab. The Mac
-/// keeps one Settings entry instead — the row under its sidebar — so the
-/// toolbar button stays on the phone.
+/// Hosted Mac columns use the sidebar Settings entry and ⌘,. The iPhone
+/// uses its glass tab bar profile card rather than a tab-header gear.
 struct LAASettingsButton: View {
     @Environment(\.laaDesktop) private var laaDesktop
     let action: () -> Void

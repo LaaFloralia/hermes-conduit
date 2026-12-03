@@ -7,7 +7,7 @@ import UIKit
 extension LAACopy {
     enum Assets {
         static var drive: String { AppLocalization.string("Drive") }
-        static var studio: String { AppLocalization.string("Studio") }
+        static var studio: String { AppLocalization.string("Astrantia") }
         static var search: String { AppLocalization.string("Search assets") }
         static var configureDrive: String { AppLocalization.string("Google Drive for desktop is unavailable on the Mac.") }
         static var scope: String { AppLocalization.string("This device needs the media:read permission.") }

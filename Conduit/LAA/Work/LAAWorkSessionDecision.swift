@@ -1,4 +1,5 @@
 #if LAA_BUILD
+import LAAKit
 import SwiftUI
 
 struct LAAWorkDecision: Codable {
@@ -32,7 +33,7 @@ struct LAAWorkSessionDecision: View {
                         Text(verbatim: "前の回答の結果は未確認です。同じ要求IDで再照合できます。")
                             .foregroundStyle(LAAColor.attention)
                         Button { Task { await perform(pending) } } label: { Text(verbatim: "Check Again") }
-                            .laaGlassButton()
+                            .buttonStyle(.laaText)
                             .accessibilityIdentifier("work.session.decision.recheck")
                     }
                     if request.kind == "question" && !request.questions.isEmpty {
@@ -98,15 +99,15 @@ struct LAAWorkSessionDecision: View {
             Button { reply(request, decision: decision) } label: {
                 Text(verbatim: title).fontWeight(.semibold)
             }
-            .laaGlassButton(prominent: true)
+            .buttonStyle(.laaSecondary)
             .disabled(blocked || !ready)
             .accessibilityIdentifier(identifier)
         }
         let deny = Button(role: .destructive) { reply(request, decision: "deny") } label: {
-            // Ink on glass, not the system red: colour is for states only.
+            // Plain action, not system red: colour is for states only.
             Text(verbatim: "Deny").foregroundStyle(LAAColor.text)
         }
-            .laaGlassButton()
+            .buttonStyle(.laaText)
             .disabled(blocked)
             .accessibilityIdentifier("work.session.decision.deny")
         ViewThatFits(in: .horizontal) {

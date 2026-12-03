@@ -152,9 +152,9 @@ private struct LAAChatDaySection: ViewModifier {
     let date: Date?
     let previous: Date?
     func body(content: Content) -> some View {
-        VStack(spacing: 14) {
+        VStack(spacing: LAASpace.s12) {
             if let date, LAAChatDay.startsSection(date, after: previous) {
-                LAAChatDateSeparator(date: date).padding(.top, 24)
+                LAAChatDateSeparator(date: date).padding(.top, LAASpace.s24)
             }
             content
         }

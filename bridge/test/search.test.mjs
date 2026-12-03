@@ -114,6 +114,7 @@ test('service merges work/docs, separates drive accounts, and degrades remote fa
       brainRoot: brain,
       policyFile: join(dir, 'missing-policy.json'),
       readSessions: () => [{ id: 'ses_0123456789abcdef', name: 'Search implementation', phase: 'active', updatedAt: '2026-11-29T00:00:00Z' }],
+      readStudio: async () => [{ id: 'fixture-work', title: 'Search artwork', updatedAt: '2026-11-29T00:00:00Z' }],
       readDrive: async ({ account }) => {
         if (account === 'ultra') throw new Error('offline');
         return [{ id: 'drive-1', name: 'Search asset', kind: 'file', modifiedAt: '2026-11-29T00:00:00Z' }];
@@ -124,6 +125,9 @@ test('service merges work/docs, separates drive accounts, and degrades remote fa
     assert.equal(result.groups.some((group) => group.domain === 'session'), true);
     assert.equal(result.groups.some((group) => group.domain === 'drive_workspace'), true);
     assert.equal(result.groups.some((group) => group.domain === 'drive_ultra'), false);
+    const studio = result.groups.find((group) => group.domain === 'studio');
+    assert.equal(studio?.label, 'Astrantia');
+    assert.equal(studio?.items[0]?.link, 'laa://studio/fixture-work');
     assert.deepEqual(result.degradedDomains, ['drive_ultra']);
     service.close();
   } finally { rmSync(dir, { recursive: true, force: true }); }

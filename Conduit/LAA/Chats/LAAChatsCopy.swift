@@ -69,7 +69,6 @@ extension LAACopy {
     static let chatsCronUnavailable = "定期実行を読み込めません。"
     static let chatsCronStale = "前回の内容を表示しています。"
     static let chatsCronRetry = "Reload"
-    static let chatsCronPending = "定期実行を読み込み中…"
     static func chatsCronPartial(_ count: Int) -> String { "一部（\(count)件）を読み込めませんでした。" }
     static let chatsCronToChat = "このチャットに届く"
     static let chatsCronRecordOnly = "実行記録のみ（会話に残る）"

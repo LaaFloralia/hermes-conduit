@@ -72,6 +72,13 @@ enum LAABridgeError: Error, Equatable {
         }
     }
 
+    var isConnectionInterrupted: Bool {
+        switch self {
+        case .networkUnreachable, .unavailable, .other(503, "paseo_unavailable"): true
+        default: false
+        }
+    }
+
     var japaneseText: String {
         switch self {
         case .invalidAddress: return "接続先はTailscaleのHTTPSアドレスで入力してください。"

@@ -1,7 +1,7 @@
 #if LAA_BUILD
 import Foundation
 
-struct LAAStudioSnapshot: Codable {
+struct LAAStudioSnapshot: Codable, Equatable {
     let online: Bool
     let accepting: Bool
     let lastSeen: String?
@@ -9,7 +9,17 @@ struct LAAStudioSnapshot: Codable {
     let principles: [LAAStudioPrinciple]
     let requests: [LAAStudioRecord]
     var contract: Int? = nil
+    var atelier: LAAAtelierCapability? = nil
     var supportsV2: Bool { (contract ?? 1) >= 2 }
+    var supportsAtelier: Bool { atelier?.version == 1 }
+
+    func atelierRequest(id: String, prompt: String, generate: LAAAtelierGenerate) -> LAAStudioRequest? {
+        guard let atelier, atelier.permits(generate), UUID(uuidString: id) != nil,
+              !prompt.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, prompt.utf16.count <= 6000 else { return nil }
+        return .init(id: id, projectId: atelier.projectId,
+                     expectedRevision: projects.first { $0.id == atelier.projectId }?.revision ?? 0,
+                     prompt: prompt, create: nil, principle: nil, generate: generate)
+    }
 }
 
 struct LAAStudioProject: Codable, Identifiable, Hashable {
@@ -107,6 +117,24 @@ struct LAAStudioAsset: Codable, Identifiable, Hashable {
     let previewOnly: Bool?
     var preparing: Bool? = nil
     var usdz: String? = nil
+    var width: Double? = nil
+    var height: Double? = nil
+    var duration: Double? = nil
+    var bytes: Int? = nil
+    var originalUrl: String? = nil
+    var createdAt: String? = nil
+    var requestId: String? = nil
+
+    var exportsPreview: Bool { originalUrl == nil && previewOnly == true }
+    var exportPath: String? {
+        LAAStudioMedia.bridgePath(originalUrl ?? url, allowed: ["mp4", "jpg", "jpeg", "png", "webp"])
+    }
+    func previewExportDisclosure(dimensions: String?) -> String? {
+        guard exportsPreview, let path = exportPath else { return nil }
+        let format = URL(fileURLWithPath: path).pathExtension.uppercased()
+        // Legacy width/height describe the source, not the viewing copy.
+        return "\(format) preview · \(dimensions ?? "Preview dimensions not yet available")"
+    }
 }
 struct LAAStudioPrinciple: Codable, Identifiable, Hashable {
     let id: String
@@ -124,17 +152,133 @@ struct LAAStudioRequest: Codable, Equatable {
     let prompt: String
     let create: Creation?
     let principle: Principle?
+    var generate: LAAAtelierGenerate? = nil
 }
-struct LAAStudioRecord: Codable, Identifiable {
+
+struct LAAAtelierGenerate: Codable, Equatable {
+    static let providers = ["google-ultra", "colab-ultra"]
+    static let aspects = ["1:1", "4:5", "16:9", "9:16"]
+    let kind: String
+    let provider: String
+    let aspect: String
+    var stylePack: String? = nil
+}
+
+struct LAAAtelierCapability: Codable, Equatable {
+    struct Provider: Codable, Equatable, Identifiable {
+        let id: String
+        let label: String
+        let kinds: [String]
+        let readiness: String
+        let checkedAt: String
+        var note: String? = nil
+        var selectable: Bool { readiness == "ready" || readiness == "unknown" }
+        var status: String {
+            switch readiness {
+            case "ready": "Ready"
+            case "blocked": "Busy"
+            default: "待機"
+            }
+        }
+    }
+    struct StylePack: Codable, Equatable, Identifiable {
+        let id: String
+        let name: String
+        let kinds: [String]
+    }
+    let version: Int
+    let projectId: String
+    let providers: [Provider]
+    let aspects: [String]
+    let stylePacks: [StylePack]
+
+    func providers(for kind: String) -> [Provider] {
+        providers.filter { LAAAtelierGenerate.providers.contains($0.id) && $0.kinds.contains(kind) }
+    }
+
+    func permits(_ generate: LAAAtelierGenerate) -> Bool {
+        version == 1 && ["image", "video"].contains(generate.kind) &&
+            providers(for: generate.kind).contains { $0.id == generate.provider && $0.selectable } &&
+            LAAAtelierGenerate.aspects.contains(generate.aspect) && aspects.contains(generate.aspect) &&
+            (generate.stylePack.map { id in stylePacks.contains { $0.id == id && $0.kinds.contains(generate.kind) } } ?? true)
+    }
+}
+
+struct LAAAtelierWorkItem: Identifiable {
+    let projectID: String
+    let asset: LAAStudioAsset
+    let record: LAAStudioRecord?
+    let stamp: String?
+    var id: String { "\(projectID):\(asset.id)" }
+    var isVideo: Bool { asset.kind == "video" }
+    var thumbnail: String? { asset.poster ?? (isVideo ? nil : asset.url) }
+    var prompt: String { record?.request.prompt ?? asset.name }
+    var firstLine: String { prompt.split(whereSeparator: \.isNewline).first.map(String.init) ?? asset.name }
+    var dimensions: String? {
+        guard let width = asset.width, let height = asset.height, width > 0, height > 0 else { return nil }
+        return "\(width.formatted(.number.grouping(.never))) × \(height.formatted(.number.grouping(.never)))"
+    }
+    var duration: String? {
+        guard let duration = asset.duration, duration > 0 else { return nil }
+        return "\(duration.formatted(.number.precision(.fractionLength(0...1)))) s"
+    }
+
+    static func collect(_ snapshot: LAAStudioSnapshot, records: [LAAStudioRecord]) -> [Self] {
+        let monthly = #/^atelier-[0-9]{6}$/#
+        let legacyName = #/^atl-[0-9a-f]{8}\.(png|jpg|jpeg|webp|mp4)$/#
+        let byID = Dictionary(records.filter { $0.request.generate != nil }.map { ($0.id, $0) },
+                              uniquingKeysWith: { $0.updatedAt < $1.updatedAt ? $1 : $0 })
+        let byPrefix = Dictionary(grouping: byID.values.filter { $0.request.projectId.wholeMatch(of: monthly) != nil },
+                                  by: { $0.id.prefix(8).lowercased() })
+        let dated: [(Self, Date)] = snapshot.projects.flatMap { project -> [(Self, Date)] in
+            guard project.id.wholeMatch(of: monthly) != nil else { return [] }
+            return (project.assets ?? []).compactMap { asset in
+                guard ["image", "video"].contains(asset.kind) else { return nil }
+                let record: LAAStudioRecord?
+                if let requestID = asset.requestId {
+                    record = byID[requestID]
+                } else {
+                    let name = asset.name.lowercased()
+                    guard name.wholeMatch(of: legacyName) != nil else { return nil }
+                    let candidates = byPrefix[String(name.dropFirst(4).prefix(8))] ?? []
+                    let sameProject = candidates.filter { $0.request.projectId == project.id }
+                    let eligible = sameProject.isEmpty ? candidates : sameProject
+                    record = eligible.count == 1 ? eligible.first : nil
+                }
+                let assetDate = asset.createdAt.flatMap { MessageTimestampFormatter.date(from: $0) }
+                let stamp = assetDate == nil ? record?.updatedAt : asset.createdAt
+                let date = assetDate ?? stamp.flatMap { MessageTimestampFormatter.date(from: $0) } ?? .distantPast
+                return (Self(projectID: project.id, asset: asset, record: record, stamp: stamp), date)
+            }
+        }
+        return dated.sorted { left, right in
+            left.1 == right.1 ? left.0.id < right.0.id : right.1 < left.1
+        }.map(\.0)
+    }
+}
+
+struct LAAStudioRecord: Codable, Identifiable, Equatable {
     let request: LAAStudioRequest
     let status: String
     let bootId: String?
     let updatedAt: String
     let report: LAAStudioReport?
     var id: String { request.id }
-    var active: Bool { ["bridge_waiting", "queued", "unreceived", "accepted", "running", "approval"].contains(status) }
+    var awaitingAtelierRecovery: Bool { request.generate != nil && status == "unreceived" }
+    var active: Bool { !awaitingAtelierRecovery && ["bridge_waiting", "queued", "unreceived", "accepted", "running", "approval"].contains(status) }
     var canStop: Bool { ["bridge_waiting", "queued", "accepted", "running", "approval"].contains(status) }
-    var canRequestAgain: Bool { ["completed", "failed", "expired", "stopped", "interrupted"].contains(status) }
+    var canRequestAgain: Bool { awaitingAtelierRecovery || ["completed", "failed", "expired", "stopped", "interrupted"].contains(status) }
+
+    enum RevisionRoute: Equatable { case classic, atelier, unavailable }
+    func revisionRoute(in snapshot: LAAStudioSnapshot?) -> RevisionRoute {
+        guard let generate = request.generate else { return .classic }
+        return snapshot?.atelier?.permits(generate) == true ? .atelier : .unavailable
+    }
+    func atelierRevision(id: String, in snapshot: LAAStudioSnapshot) -> LAAStudioRequest? {
+        guard revisionRoute(in: snapshot) == .atelier, let generate = request.generate,
+              id.lowercased() != request.id.lowercased() else { return nil }
+        return snapshot.atelierRequest(id: id, prompt: request.prompt, generate: generate)
+    }
 }
 
 enum LAAStudioPresentation {
@@ -195,7 +339,7 @@ enum LAAStudioPresentation {
             (project.assets?.contains { LAAStudioMedia.bridgePath($0.url) != nil } ?? false)
     }
 }
-struct LAAStudioReport: Codable {
+struct LAAStudioReport: Codable, Equatable {
     let id: String
     let bootId: String
     let sequence: Int
@@ -205,8 +349,8 @@ struct LAAStudioReport: Codable {
     let approvals: [LAAStudioApproval]
     let computerCalls: Int?
 }
-struct LAAStudioApproval: Codable, Identifiable {
-    struct Field: Codable, Identifiable {
+struct LAAStudioApproval: Codable, Identifiable, Equatable {
+    struct Field: Codable, Identifiable, Equatable {
         let name: String
         let title: String
         let type: String

@@ -7,6 +7,7 @@ struct LAAChatProjectDetail: View {
     let id: UUID
     let runtime: any LAAChatProjectRuntime
     var showsGlassTabBar = false
+    var onClose: (() -> Void)? = nil
     @Environment(\.dismiss) private var dismiss
     @State private var text = ""
     @State private var draftRevision: UInt64 = 0
@@ -42,7 +43,7 @@ struct LAAChatProjectDetail: View {
                 Button(LAACopy.ChatProjects.delete, role: .destructive) {
                     do {
                         try store.delete(id)
-                        dismiss()
+                        if let onClose { onClose() } else { dismiss() }
                     } catch { issue = .init(.localStorage) }
                 }
             } message: { Text(verbatim: LAACopy.ChatProjects.deleteHistory) }
@@ -74,7 +75,18 @@ struct LAAChatProjectDetail: View {
         .padding(.bottom, LAASpacing.x2)
     }
 
-    private func modelPicker(for project: LAAChatProject) -> some View {
+    @ViewBuilder private func modelPicker(for project: LAAChatProject) -> some View {
+        if LAAChatProject.Model.choices.count <= 1 {
+            Text(verbatim: project.model.name)
+                .laaTextStyle(.secondary)
+                .foregroundStyle(LAAColor.secondaryText)
+                .accessibilityIdentifier("laa.chatProject.model")
+        } else {
+            modelMenu(for: project)
+        }
+    }
+
+    private func modelMenu(for project: LAAChatProject) -> some View {
         // The Hermes Projects contract allows one effort per route: the
         // effort shows as a value only (D-33 effortFixed).
         LAAModelEffortPickers(harness: .hermes, model: project.model.rawValue, provider: project.model.provider, effort: project.model.effort,

@@ -175,16 +175,16 @@ struct LAAChatsListSelection: Equatable {
     var roomID: String? = nil
     /// The LAA group whose conversation is open (it is one of Monet's).
     var groupID: String? = nil
+    var projectID: UUID? = nil
     var focusSearch = 0
     var reload = 0
     var newChat = 0
 
-    var isEmpty: Bool { profile == nil && roomID == nil && groupID == nil }
+    var isEmpty: Bool { profile == nil && roomID == nil && groupID == nil && projectID == nil }
 
-    /// Whether `rowID` identifies the row whose conversation is open. Project
-    /// rows open in a sheet/push rather than the conversation detail column, so
-    /// they never match the conversation selection.
+    /// Whether `rowID` identifies the currently open detail.
     func matches(rowID: String) -> Bool {
+        if let projectID { return rowID == LAAChatsRowID.project(projectID) }
         if rowID.hasPrefix("person.") {
             return roomID == nil && groupID == nil && profile == String(rowID.dropFirst("person.".count))
         }

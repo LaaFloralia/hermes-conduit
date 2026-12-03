@@ -147,7 +147,7 @@ struct LAAWorkComposer: View {
     /// A short grabber on the field's top edge. Up makes the field taller, down
     /// shorter; a double tap returns it to following the text.
     private var resizeHandle: some View {
-        RoundedRectangle(cornerRadius: 4, style: .continuous)
+        RoundedRectangle(cornerRadius: LAARadius.small, style: .continuous)
             .fill(LAAColor.secondaryText.opacity(manualHeight == nil ? 0.35 : 0.6))
             .frame(width: 36, height: 4)
             .frame(width: 88, height: 22)
@@ -195,7 +195,7 @@ struct LAAWorkComposer: View {
     private var expandButton: some View {
         Button { fullEditor = true } label: {
             Image(systemName: "arrow.up.left.and.arrow.down.right")
-                .font(.system(size: 12, weight: .semibold))
+                .laaTextStyle(.note).fontWeight(.semibold)
                 .foregroundStyle(LAAColor.secondaryText)
                 .frame(width: LAASpacing.minimumTouchTarget, height: LAASpacing.minimumTouchTarget)
                 .contentShape(Rectangle())

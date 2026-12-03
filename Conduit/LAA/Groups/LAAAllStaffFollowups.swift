@@ -548,6 +548,7 @@ final class LAAAllStaffFollowupsStore: ObservableObject {
     @Published private(set) var loading = false
     @Published private(set) var saving = false
     @Published private(set) var errorMessage: String?
+    @Published private(set) var readIsStale = false
     @Published private(set) var unavailableOnBridge = false
 
     private var lastLoadedAt: Date?
@@ -607,12 +608,17 @@ final class LAAAllStaffFollowupsStore: ObservableObject {
             )
             items = response.data.items
             errorMessage = nil
+            readIsStale = false
             unavailableOnBridge = false
             lastLoadedAt = Date()
+        } catch is CancellationError {
+            return
         } catch let http as LAABridgeHTTPError where http.status == 404 {
             unavailableOnBridge = true
+            readIsStale = false
             errorMessage = LAAAllStaffFollowupAPI.errorMessage(http)
         } catch {
+            readIsStale = (error as? LAABridgeError)?.isConnectionInterrupted == true
             errorMessage = LAAAllStaffFollowupAPI.errorMessage(error)
         }
     }

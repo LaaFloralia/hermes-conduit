@@ -380,6 +380,13 @@ final class LAAStudioTests: XCTestCase {
         ready.reload()
         XCTAssertEqual(reloaded, 1)
 
+        var focused = false
+        let atelier = LAAStudioHomeView.macCommands(available: true, loading: false, supportsAtelier: true,
+                                                    focusPrompt: { focused = true }, reload: {})
+        XCTAssertTrue(atelier.canCreate)
+        atelier.create()
+        XCTAssertTrue(focused)
+
         let busy = LAAStudioHomeView.macCommands(available: true, loading: true) {}
         XCTAssertFalse(busy.canReload)
 

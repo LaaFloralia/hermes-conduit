@@ -10,7 +10,7 @@ struct LAASettingsHeader: View {
             LAAScreenHeader(title: LAACopy.settings)
             Spacer(minLength: LAASpacing.x2)
             if let close {
-                LAACloseButton(glass: true, action: close)
+                LAACloseButton(action: close)
                     .accessibilityIdentifier("laa.settings.done")
             }
         }

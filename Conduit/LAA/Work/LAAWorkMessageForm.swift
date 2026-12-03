@@ -1,4 +1,5 @@
 #if LAA_BUILD
+import LAAKit
 import SwiftUI
 import PhotosUI
 
@@ -155,7 +156,7 @@ struct LAAWorkMessageForm: View {
             }
             Spacer(minLength: 0)
         }
-        .padding(.top, 6)
+        .padding(.top, LAASpace.s8)
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("work.composer.attachments")
     }
@@ -180,16 +181,16 @@ struct LAAWorkMessageForm: View {
                 saveDraft(text)
             } label: {
                 Image(systemName: "xmark")
-                    .font(.system(size: 12, weight: .bold))
+                    .laaTextStyle(.note).fontWeight(.semibold)
                     .foregroundStyle(LAAColor.text)
-                    .frame(width: 24, height: 24)
-                    .conduitGlassControl(cornerRadius: 12, interactive: true)
+                    .frame(width: LAASpace.s24, height: LAASpace.s24)
+                    .conduitGlassControl(cornerRadius: LAARadius.button, interactive: true)
                     // A 24 pt mark inside the platform's full transparent target, off the thumbnail's corner.
                     .frame(width: LAASpacing.minimumTouchTarget, height: LAASpacing.minimumTouchTarget)
                     .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
-            .offset(x: 12, y: -12)
+            .offset(x: LAASpace.s12, y: -LAASpace.s12)
             .accessibilityLabel(Text(verbatim: attachment.name + "を外す"))
             .accessibilityIdentifier("work.composer.attachment.\(index).remove")
         }
@@ -456,8 +457,8 @@ private struct LAAWorkAttachmentThumb: View {
         }
         .frame(width: 56, height: 56)
         .background(LAAColor.subtleSurface)
-        .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
-        .overlay { RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(LAAColor.separator, lineWidth: 0.5) }
+        .clipShape(RoundedRectangle(cornerRadius: LAARadius.button, style: .continuous))
+        .overlay { RoundedRectangle(cornerRadius: LAARadius.button, style: .continuous).strokeBorder(LAAColor.separator, lineWidth: 0.5) }
     }
 }
 #endif

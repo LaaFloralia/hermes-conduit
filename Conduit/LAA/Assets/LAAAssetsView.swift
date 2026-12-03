@@ -20,7 +20,8 @@ struct LAAAssetsView: View {
     @State private var driveAccount: LAADriveAccountID = .workspace
     @State private var studioSelected = false
     @ObservedObject private var linkRequest = LAAWorkLinkRequest.shared
-    private let initialStudioSection: Int
+    private let initialStudioSection: LAAStudioHomeView.Section
+    private let isActive: Bool
     @State private var showPairing = false
     @State private var selected: LAADriveSelection?
     @State private var thumbnailCache = LAADriveThumbnailCache(diskDirectory: LAADriveThumbnailCache.defaultDirectory())
@@ -38,9 +39,11 @@ struct LAAAssetsView: View {
     @State private var deepLinkFailed = false
     @State private var preserveSelectionOnAccountChange = false
 
-    init(onRequestSettings: @escaping () -> Void, initialStudioSelected: Bool = false, initialStudioSection: Int = 0) {
+    init(onRequestSettings: @escaping () -> Void, initialStudioSelected: Bool = false, initialStudioSection: LAAStudioHomeView.Section = .atelier,
+         isActive: Bool = true) {
         self.onRequestSettings = onRequestSettings
         self.initialStudioSection = initialStudioSection
+        self.isActive = isActive
         _studioSelected = State(initialValue: initialStudioSelected)
     }
 
@@ -119,24 +122,26 @@ struct LAAAssetsView: View {
     private var phoneContent: some View {
         ZStack {
             LAAColor.background.ignoresSafeArea()
-            ScrollView {
-                VStack(alignment: .leading, spacing: LAASpacing.x4) {
-                    heading
-                    segments
-                    if studioSelected {
-                        LAAStudioHomeView(initialSection: initialStudioSection)
-                    } else if LAADriveData.available(bridge) {
-                        driveBrowser
-                        deepLinkStatus
-                        folderStatus
-                    } else {
-                        connection
-                        deepLinkStatus
+            if studioSelected {
+                LAAStudioHomeView(initialSection: initialStudioSection, isActive: isActive) { studioSelected = false }
+            } else {
+                ScrollView {
+                    VStack(alignment: .leading, spacing: LAASpacing.x4) {
+                        heading
+                        segments
+                        if LAADriveData.available(bridge) {
+                            driveBrowser
+                            deepLinkStatus
+                            folderStatus
+                        } else {
+                            connection
+                            deepLinkStatus
+                        }
                     }
+                    .padding(.horizontal, 20)
+                    .padding(.vertical, LAASpacing.x4)
+                    .laaPageWidth()
                 }
-                .padding(.horizontal, 20)
-                .padding(.vertical, LAASpacing.x4)
-                .laaPageWidth()
             }
         }
         .laaSubTabEdgeSwipe(
@@ -384,13 +389,13 @@ struct LAAAssetsView: View {
         }
     }
 
-    /// The Studio tab's own title, like the other tabs' headings.
+    /// Keep the adjacent Drive page under the same phone tab title.
     private var heading: some View {
         LAATabHeading(title: LAATab.studio.title, identifier: "laa.assets.title")
     }
 
     private var segments: some View {
-        LAASegmentedControl(values: [true, false], selection: $studioSelected, title: { $0 ? "Works" : "Drive" },
+        LAASegmentedControl(values: [true, false], selection: $studioSelected, title: { $0 ? LAACopy.Assets.studio : LAACopy.Assets.drive },
                             identifier: { $0 ? "studio.section.studio" : "studio.drive" })
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("studio.segment")

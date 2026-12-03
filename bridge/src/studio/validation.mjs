@@ -2,7 +2,7 @@
 // src/shared/mobile.ts; reject unknown keys rather than silently changing intent.
 import { BridgeError } from '../errors.mjs';
 
-const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const uuid = /^([0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$/i;
 const entity = /^[a-zA-Z0-9-]{1,100}$/;
 const object = (v) => v !== null && typeof v === 'object' && !Array.isArray(v);
 const exact = (v, required, optional = []) => object(v) && required.every((k) => Object.hasOwn(v, k)) &&
@@ -12,14 +12,29 @@ const string = (v, max) => typeof v === 'string' && v.length <= max;
 const invalid = () => { throw new BridgeError(400, 'studio_payload_invalid', 'Studio request does not match the intake contract'); };
 
 export function validateRequest(value) {
-  if (!exact(value, ['id', 'projectId', 'expectedRevision', 'prompt'], ['create', 'principle']) ||
+  if (!exact(value, ['id', 'projectId', 'expectedRevision', 'prompt'], ['create', 'principle', 'generate']) ||
       typeof value.id !== 'string' || !uuid.test(value.id) || typeof value.projectId !== 'string' || !entity.test(value.projectId) || !nonnegative(value.expectedRevision) ||
-      !string(value.prompt, 10000) || !value.prompt.trim()) invalid();
-  if (value.create !== undefined && (!exact(value.create, ['title']) ||
-      !string(value.create.title, 300) || !value.create.title.trim() || value.projectId !== value.id || value.expectedRevision !== 0)) invalid();
-  if (value.principle !== undefined && (!exact(value.principle, ['id', 'version', 'revision']) ||
-      typeof value.principle.id !== 'string' || !entity.test(value.principle.id) || !string(value.principle.version, 100) || !nonnegative(value.principle.revision))) invalid();
-  return { ...value, prompt: value.prompt.trim(), ...(value.create ? { create: { title: value.create.title.trim() } } : {}) };
+      typeof value.prompt !== 'string') invalid();
+  const { create, principle, generate, ...request } = value;
+  if (create !== undefined && generate !== undefined) invalid();
+  const prompt = value.prompt.trim();
+  if (!prompt || prompt.length > (generate === undefined ? 10000 : 6000)) invalid();
+  let normalizedGenerate;
+  if (generate !== undefined) {
+    if (!exact(generate, ['kind', 'provider', 'aspect'], ['stylePack'])) invalid();
+    const { kind, provider, aspect, stylePack } = generate;
+    if (!['image', 'video'].includes(kind) || !['google-ultra', 'colab-ultra'].includes(provider) ||
+        !['1:1', '4:5', '16:9', '9:16'].includes(aspect) ||
+        (stylePack !== undefined && (typeof stylePack !== 'string' || !/^[a-z0-9][a-z0-9-]{1,62}$/.test(stylePack)))) invalid();
+    normalizedGenerate = { kind, provider, aspect, ...(stylePack === undefined ? {} : { stylePack }) };
+  }
+  if (create !== undefined && (!exact(create, ['title']) ||
+      typeof create.title !== 'string' || !create.title.trim() || create.title.trim().length > 300 ||
+      value.projectId !== value.id || value.expectedRevision !== 0)) invalid();
+  if (principle !== undefined && (!exact(principle, ['id', 'version', 'revision']) ||
+      typeof principle.id !== 'string' || !entity.test(principle.id) || !string(principle.version, 100) || !nonnegative(principle.revision))) invalid();
+  return { ...request, prompt, ...(create === undefined ? {} : { create: { title: create.title.trim() } }),
+    ...(principle === undefined ? {} : { principle }), ...(normalizedGenerate === undefined ? {} : { generate: normalizedGenerate }) };
 }
 
 export function validateAction(value) {

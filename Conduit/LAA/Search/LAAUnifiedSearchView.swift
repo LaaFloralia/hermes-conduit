@@ -218,7 +218,7 @@ struct LAAUnifiedSearchView: View {
     private func groupView(_ group: LAASearchResultGroup) -> some View {
         VStack(alignment: .leading, spacing: LAASpacing.x2) {
             HStack(spacing: LAASpacing.x2) {
-                LAASectionHeader(group.label)
+                LAASectionHeader(group.domain == .studio ? LAASearchCopy.studio : group.label)
                 Spacer(minLength: 0)
                 Text(verbatim: "\(group.total)")
                     .laaTextStyle(.note)

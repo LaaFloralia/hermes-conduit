@@ -10,7 +10,7 @@ enum LAACopy {
         switch tab {
         case .chats: return "Chat"
         case .today: return "Today"
-        case .studio: return "Studio"
+        case .studio: return "Astrantia"
         case .work: return "Work"
         case .brain: return "Doc"
         case .source: return "Assets"

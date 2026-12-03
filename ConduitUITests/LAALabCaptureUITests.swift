@@ -197,14 +197,16 @@ final class LAALabCaptureUITests: XCTestCase {
         batch(["doc-error"], tab: "brain", ["-laa-brain-fixture", "offline"]) { app in
             shot("doc-error", after: "laa.brain.readError", app)
         }
-        batch(["studio", "studio-work", "drive"], tab: "studio") { app in
-            shot("studio", after: "laa.studio.menu", app)
+        batch(["studio", "studio-work", "drive"], tab: "studio", ["-laa-studio-fixture", "v2"]) { app in
+            shot("studio", after: "laa.atelier.screen.atelier", app)
             if selected.contains("drive") {
                 tap("studio.drive", app)
                 shot("drive", after: "laa.drive.browser.item.studio-reference", app)
                 if selected.contains("studio-work") { tap("studio.section.studio", app) }
             }
             if selected.contains("studio-work") {
+                tap("laa.atelier.section.works", app)
+                wait("laa.atelier.screen.works", app)
                 reveal(studio, app)
                 tap(studio, app)
                 shot("studio-work", after: "laa.studio.gallery", app)

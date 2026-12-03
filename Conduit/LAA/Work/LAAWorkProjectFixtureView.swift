@@ -1,4 +1,5 @@
 #if LAA_BUILD && DEBUG
+import LAAKit
 import SwiftUI
 
 /// Work's project screens with synthetic data, for screenshots and the
@@ -24,6 +25,7 @@ struct LAAWorkProjectFixtureView: View {
 
     let state: Mode
     @Environment(\.laaDesktop) private var laaDesktop
+    @State private var showsInspector = false
 
     init(state: Mode? = nil) {
         if let state { self.state = state; return }
@@ -83,11 +85,15 @@ struct LAAWorkProjectFixtureView: View {
     private var detailScreen: some View {
         ScrollView {
             LAAWorkProjectPage(project: project, detail: detail, sessions: sessions, options: Self.options, phase: phase,
-                               moreSessions: state == .many)
-                .padding(.horizontal, LAASpacing.horizontal).padding(.vertical, LAASpacing.x4)
-                .frame(maxWidth: laaDesktop ? LAADesktopMetrics.documentWidth : 720, alignment: .leading)
+                               moreSessions: state == .many, showsInspector: laaDesktop && showsInspector)
+                .padding(.horizontal, laaDesktop ? LAACanvas.mac.margin : LAASpacing.horizontal)
+                .padding(.vertical, LAASpacing.x4)
+                .frame(maxWidth: !laaDesktop ? 720 : showsInspector ? .infinity : LAADesktopMetrics.documentWidth, alignment: .leading)
                 .frame(maxWidth: .infinity, alignment: laaDesktop ? .center : .leading)
         }
+        .onGeometryChange(for: Bool.self) { geometry in
+            LAADesktopMetrics.showsProjectInspector(detailWidth: geometry.size.width)
+        } action: { showsInspector = $0 }
         .background(LAAColor.background.ignoresSafeArea())
         .navigationTitle(Text(verbatim: ""))
         .navigationBarTitleDisplayMode(.inline)
@@ -105,6 +111,18 @@ struct LAAWorkProjectFixtureView: View {
 
     #if targetEnvironment(macCatalyst)
     private var desktop: some View {
+        NavigationSplitView(columnVisibility: .constant(.all)) {
+            Label("Work", systemImage: "briefcase")
+                .frame(maxHeight: .infinity, alignment: .top)
+                .accessibilityIdentifier("laa.work.project.fixture.sidebar")
+                .navigationSplitViewColumnWidth(min: LAADesktopMetrics.sidebarMinWidth, ideal: LAADesktopMetrics.sidebarIdealWidth,
+                                                max: LAADesktopMetrics.sidebarMaxWidth)
+        } detail: {
+            desktopListDetail
+        }.navigationSplitViewStyle(.balanced)
+    }
+
+    private var desktopListDetail: some View {
         LAAMacListDetail {
             ScrollView {
                 LazyVStack(spacing: 0) {

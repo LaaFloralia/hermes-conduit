@@ -1,4 +1,5 @@
 #if LAA_BUILD
+import LAAKit
 import SwiftUI
 
 /// Shared layout contract for the Mac window. The shell sets `laaDesktop`;
@@ -27,6 +28,15 @@ enum LAADesktopMetrics {
     static let documentWidth: CGFloat = 832
     /// Card grids such as Studio works and Usage providers.
     static let gridItemMinWidth: CGFloat = 300
+    static let projectReadingMinWidth: CGFloat = 500
+    static let projectInspectorWidth = gridItemMinWidth
+    /// Measured inside the detail pane, after the sidebar and project list.
+    static let projectInspectorBreakpoint = projectReadingMinWidth + projectInspectorWidth + LAASpace.s32 + 2 * LAACanvas.mac.margin
+    static func showsProjectInspector(detailWidth: CGFloat) -> Bool { detailWidth >= projectInspectorBreakpoint }
+
+    static let sidebarMinWidth: CGFloat = 240
+    static let sidebarIdealWidth: CGFloat = 286
+    static let sidebarMaxWidth: CGFloat = 364
 
     /// The list column for `available` points: its own `width` once the
     /// window has room, a smaller share of a narrow one (never under the
@@ -73,7 +83,7 @@ struct LAAMacEmptyDetail: View {
     var body: some View {
         VStack(spacing: LAASpacing.x3) {
             Image(systemName: symbol)
-                .font(.system(size: 40, weight: .light))
+                .font(.system(size: LAACanvas.mac.number, weight: .light))
                 .foregroundStyle(LAAColor.secondaryText)
                 .accessibilityHidden(true)
             Text(verbatim: title)
@@ -93,6 +103,13 @@ struct LAAMacEmptyDetail: View {
 }
 
 extension View {
+    /// Phone detail presentations never compete with the Mac detail column.
+    @ViewBuilder func laaPhoneDetail<Item: Identifiable, Detail: View>(
+        desktop: Bool, item: Binding<Item?>, @ViewBuilder detail: @escaping (Item) -> Detail
+    ) -> some View {
+        if desktop { self } else { sheet(item: item, content: detail) }
+    }
+
     /// Centers content at a comfortable line length in a wide column.
     func laaReadableWidth(_ width: CGFloat = LAADesktopMetrics.documentWidth) -> some View {
         frame(maxWidth: width).frame(maxWidth: .infinity)

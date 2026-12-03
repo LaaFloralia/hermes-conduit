@@ -197459,6 +197459,40 @@
         }
       }
     },
+    "Reconnecting": {
+      "localizations": {
+        "de": { "stringUnit": { "state": "translated", "value": "Verbindung wird wiederhergestellt" } },
+        "es": { "stringUnit": { "state": "translated", "value": "Reconectando" } },
+        "fr": { "stringUnit": { "state": "translated", "value": "Reconnexion" } },
+        "id": { "stringUnit": { "state": "translated", "value": "Menghubungkan kembali" } },
+        "it": { "stringUnit": { "state": "translated", "value": "Riconnessione" } },
+        "ja": { "stringUnit": { "state": "translated", "value": "再接続中" } },
+        "ko": { "stringUnit": { "state": "translated", "value": "다시 연결하는 중" } },
+        "pl": { "stringUnit": { "state": "translated", "value": "Ponowne łączenie" } },
+        "pt-BR": { "stringUnit": { "state": "translated", "value": "Reconectando" } },
+        "ru": { "stringUnit": { "state": "translated", "value": "Повторное подключение" } },
+        "tr": { "stringUnit": { "state": "translated", "value": "Yeniden bağlanılıyor" } },
+        "zh-Hans": { "stringUnit": { "state": "translated", "value": "正在重新连接" } },
+        "zh-Hant": { "stringUnit": { "state": "translated", "value": "正在重新連線" } }
+      }
+    },
+    "Showing saved content": {
+      "localizations": {
+        "de": { "stringUnit": { "state": "translated", "value": "Gespeicherte Inhalte werden angezeigt" } },
+        "es": { "stringUnit": { "state": "translated", "value": "Mostrando el contenido guardado" } },
+        "fr": { "stringUnit": { "state": "translated", "value": "Affichage du contenu enregistré" } },
+        "id": { "stringUnit": { "state": "translated", "value": "Menampilkan konten tersimpan" } },
+        "it": { "stringUnit": { "state": "translated", "value": "Visualizzazione del contenuto salvato" } },
+        "ja": { "stringUnit": { "state": "translated", "value": "前回の内容を表示しています。" } },
+        "ko": { "stringUnit": { "state": "translated", "value": "저장된 내용을 표시합니다." } },
+        "pl": { "stringUnit": { "state": "translated", "value": "Wyświetlanie zapisanej treści" } },
+        "pt-BR": { "stringUnit": { "state": "translated", "value": "Exibindo o conteúdo salvo" } },
+        "ru": { "stringUnit": { "state": "translated", "value": "Показаны сохранённые данные" } },
+        "tr": { "stringUnit": { "state": "translated", "value": "Kaydedilen içerik gösteriliyor" } },
+        "zh-Hans": { "stringUnit": { "state": "translated", "value": "正在显示上次保存的内容" } },
+        "zh-Hant": { "stringUnit": { "state": "translated", "value": "正在顯示上次儲存的內容" } }
+      }
+    },
     "Reconnect": {
       "localizations": {
         "de": {
@@ -360743,6 +360777,24 @@
             "value": "正在更新已儲存的檔案"
           }
         }
+      }
+    },
+    "Astrantia": {
+      "comment": "Product name; do not translate.",
+      "localizations": {
+        "de": { "stringUnit": { "state": "translated", "value": "Astrantia" } },
+        "es": { "stringUnit": { "state": "translated", "value": "Astrantia" } },
+        "fr": { "stringUnit": { "state": "translated", "value": "Astrantia" } },
+        "id": { "stringUnit": { "state": "translated", "value": "Astrantia" } },
+        "it": { "stringUnit": { "state": "translated", "value": "Astrantia" } },
+        "ja": { "stringUnit": { "state": "translated", "value": "Astrantia" } },
+        "ko": { "stringUnit": { "state": "translated", "value": "Astrantia" } },
+        "pl": { "stringUnit": { "state": "translated", "value": "Astrantia" } },
+        "pt-BR": { "stringUnit": { "state": "translated", "value": "Astrantia" } },
+        "ru": { "stringUnit": { "state": "translated", "value": "Astrantia" } },
+        "tr": { "stringUnit": { "state": "translated", "value": "Astrantia" } },
+        "zh-Hans": { "stringUnit": { "state": "translated", "value": "Astrantia" } },
+        "zh-Hant": { "stringUnit": { "state": "translated", "value": "Astrantia" } }
       }
     },
     "Assets": {

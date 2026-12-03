@@ -408,7 +408,7 @@ private struct LAANonChatTab: View, Equatable {
                                      initialEventID: eventID, initialCalendarID: calendarID)
                             .id(generation)
                     } else if tab == .studio {
-                        LAAAssetsView(onRequestSettings: onRequestSettings, initialStudioSelected: initialStudioSelected)
+                        LAAAssetsView(onRequestSettings: onRequestSettings, initialStudioSelected: initialStudioSelected, isActive: isActive)
                     } else if tab == .usage {
                         LAAUsageView(state: usageState)
                     } else if tab == .work {

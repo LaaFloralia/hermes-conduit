@@ -1,4 +1,5 @@
 #if LAA_BUILD
+import LAAKit
 import SwiftUI
 
 /// The Work hub's board: one row per thing waiting for the owner. The title
@@ -51,7 +52,7 @@ struct LAADecisionBoardView: View {
             .onChange(of: board.items) { _, _ in openLinked() }
             .onChange(of: knownIDs, initial: true) { _, _ in selectFirstIfNeeded() }
             .onChange(of: board.lastLoadStart) { _, start in pruneAnswered(after: start) }
-            .sheet(item: $selected) { item in
+            .laaPhoneDetail(desktop: laaDesktop, item: $selected) { item in
                 NavigationStack {
                     LAADecisionDetailView(item: item, board: board, drafts: drafts, onAnswered: remember) { _ in
                         selected = nil
@@ -78,11 +79,11 @@ struct LAADecisionBoardView: View {
         case .unsupported:
             message(title: LAADecisionCopy.unsupported, detail: LAADecisionCopy.unsupportedDetail,
                     identifier: "work.decisions.unsupported")
-        case .failed(let text) where board.items.isEmpty:
+        case .failed(let text) where board.items.isEmpty && settledItems.isEmpty:
             message(title: "判断ボードを読めません", detail: text,
                     identifier: "work.decisions.failure", retry: true)
         case .idle where board.loading:
-            LAALoadingDots().padding(20)
+            LAALoadingDots().padding(LAASpace.s24)
         default:
             if openItems.isEmpty && inFlightItems.isEmpty && settledItems.isEmpty && !board.loading {
                 message(title: LAADecisionCopy.empty, identifier: "work.decisions.empty")
@@ -129,10 +130,7 @@ struct LAADecisionBoardView: View {
         List {
             if case .failed(let text) = board.phase {
                 Section {
-                    VStack(alignment: .leading, spacing: LAASpacing.x2) {
-                        Text(verbatim: text).laaTextStyle(.secondary).foregroundStyle(LAAColor.attention)
-                        Button { Task { await board.load(bridge) } } label: { Text(verbatim: "Retry") }
-                    }
+                    loadNotice(text)
                     .listRowInsets(EdgeInsets(top: 0, leading: LAASpacing.horizontal, bottom: 0, trailing: LAASpacing.horizontal))
                     .listRowBackground(Color.clear)
                     .listRowSeparator(.hidden)
@@ -201,6 +199,29 @@ struct LAADecisionBoardView: View {
         .accessibilityAddTraits(.isHeader)
     }
 
+    private func loadNotice(_ text: String) -> some View {
+        ViewThatFits(in: .horizontal) {
+            HStack(spacing: LAASpace.s8) { loadNote(text); reloadAction }
+            VStack(alignment: .leading, spacing: LAASpace.s4) { loadNote(text); reloadAction }
+        }
+    }
+
+    @ViewBuilder private func loadNote(_ text: String) -> some View {
+        if board.readIsStale && (!board.items.isEmpty || !settledItems.isEmpty) {
+            LAAReconnectNotice(active: board.loading)
+        } else {
+            Text(verbatim: text).laaTextStyle(.secondary).foregroundStyle(LAAColor.attention)
+        }
+    }
+
+    private var reloadAction: some View {
+        Button { Task { await board.load(bridge) } } label: {
+            Text(verbatim: "Retry").laaControlHitTarget()
+        }
+        .buttonStyle(.plain).foregroundStyle(LAAColor.link)
+        .disabled(board.loading)
+    }
+
     private var desktopBoard: some View {
         LAAMacListDetail {
             VStack(spacing: 0) {
@@ -226,11 +247,7 @@ struct LAADecisionBoardView: View {
                     ScrollView {
                         LazyVStack(alignment: .leading, spacing: 0) {
                             if case .failed(let text) = board.phase {
-                                VStack(alignment: .leading, spacing: LAASpacing.x2) {
-                                    Text(verbatim: text).laaTextStyle(.secondary).foregroundStyle(LAAColor.attention)
-                                    Button { Task { await board.load(bridge) } } label: { Text(verbatim: "Retry") }
-                                }
-                                .padding(LAASpacing.x3)
+                                loadNotice(text).padding(LAASpace.s12)
                             }
                             if openItems.isEmpty && inFlightItems.isEmpty {
                                 Text(verbatim: LAADecisionCopy.empty)
@@ -325,7 +342,7 @@ struct LAADecisionBoardView: View {
                     .foregroundStyle(LAAColor.secondaryText)
                 Spacer(minLength: LAASpacing.x2)
                 Image(systemName: "chevron.down")
-                    .font(.system(size: 12, weight: .semibold))
+                    .laaTextStyle(.note).fontWeight(.semibold)
                     .foregroundStyle(LAAColor.secondaryText)
                     .rotationEffect(.degrees(settledExpanded ? 0 : -90))
                     .accessibilityHidden(true)

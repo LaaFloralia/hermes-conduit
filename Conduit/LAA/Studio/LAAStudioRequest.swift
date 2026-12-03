@@ -90,10 +90,17 @@ struct LAAStudioRequestView: View {
     @State private var retryNeedsReentry = false
     @State private var confirmStop = false
     @State private var project: LAAStudioProject?
+    private let snapshot: LAAStudioSnapshot
+    private let atelierBlocked: Bool
+    private let onAtelierRevision: (LAAStudioRecord) -> Void
     private var device: String { bridge.deviceID ?? "fixture" }
-    init(initial: LAAStudioRecord, initialProject: LAAStudioProject? = nil) {
+    init(initial: LAAStudioRecord, initialProject: LAAStudioProject?, snapshot: LAAStudioSnapshot,
+         atelierBlocked: Bool, onAtelierRevision: @escaping (LAAStudioRecord) -> Void) {
         _record = State(initialValue: initial)
         _project = State(initialValue: initialProject)
+        self.snapshot = snapshot
+        self.atelierBlocked = atelierBlocked
+        self.onAtelierRevision = onAtelierRevision
     }
     var body: some View {
         ScrollView {
@@ -109,12 +116,22 @@ struct LAAStudioRequestView: View {
                             .laaTextStyle(.body).fontWeight(.semibold).foregroundStyle(LAAColor.link)
                     }
                     Text(verbatim: LAAStudioPresentation.relativeDate(record.updatedAt)).laaTextStyle(.secondary).foregroundStyle(LAAColor.secondaryText)
-                    if record.status == "unreceived" { Text(verbatim: LAACopy.Studio.unreceived).laaTextStyle(.secondary).foregroundStyle(LAAColor.attention) }
+                    if record.awaitingAtelierRecovery {
+                        Text(verbatim: "Astrantia has not received this request. Check its status before retrying.")
+                            .laaTextStyle(.secondary).foregroundStyle(LAAColor.attention)
+                    } else if record.status == "unreceived" {
+                        Text(verbatim: LAACopy.Studio.unreceived).laaTextStyle(.secondary).foregroundStyle(LAAColor.attention)
+                    }
                 }
                 Text(verbatim: record.request.prompt).laaTextStyle(.body).foregroundStyle(LAAColor.text).textSelection(.enabled)
                 if let report = record.report {
-                    Text(verbatim: report.text).laaTextStyle(.body).foregroundStyle(LAAColor.text)
-                        .fixedSize(horizontal: false, vertical: true).textSelection(.enabled)
+                    if record.request.generate == nil {
+                        Text(verbatim: report.status == "accepted" ? "Astrantia accepted the request." : report.text).laaTextStyle(.body).foregroundStyle(LAAColor.text)
+                            .fixedSize(horizontal: false, vertical: true).textSelection(.enabled)
+                    } else if record.status == "failed" || record.status == "interrupted" {
+                        Text(verbatim: "Check Astrantia on the Mac for a saved output before retrying.")
+                            .laaTextStyle(.secondary).foregroundStyle(LAAColor.secondaryText)
+                    }
                     if let revision = report.revision { Text(verbatim: "Revision \(revision)").laaTextStyle(.secondary).foregroundStyle(LAAColor.secondaryText) }
                     if record.status == "approval" {
                         ForEach(report.approvals) { approval in
@@ -149,12 +166,11 @@ struct LAAStudioRequestView: View {
                     }.laaGlassButton().tint(LAAColor.end).disabled(!LAAStudioActionGuard.mayStop(busy: busy, pending: pending))
                         .accessibilityIdentifier("laa.studio.stop")
                 }
-                if record.canRequestAgain {
-                    NavigationLink { LAAStudioRerequestView(previous: record) } label: {
-                        Text(verbatim: LAACopy.Studio.askAgain).frame(minHeight: LAASpacing.minimumTouchTarget)
-                    }
-                        .accessibilityIdentifier("laa.studio.again")
+                if record.awaitingAtelierRecovery {
+                    Button { Task { await refresh() } } label: { Text(verbatim: "Check Status") }
+                        .laaButton(.text).accessibilityIdentifier("laa.atelier.request.check")
                 }
+                if record.canRequestAgain { revisionAction }
             }.padding(LAASpacing.horizontal).laaPageWidth()
         }
         .background(LAAColor.background.ignoresSafeArea()).navigationTitle(Text(verbatim: LAACopy.Studio.requestDetail))
@@ -176,6 +192,26 @@ struct LAAStudioRequestView: View {
             }
         }
     }
+    @ViewBuilder private var revisionAction: some View {
+        switch record.revisionRoute(in: snapshot) {
+        case .classic:
+            NavigationLink { LAAStudioRerequestView(previous: record) } label: {
+                Text(verbatim: LAACopy.Studio.askAgain).frame(minHeight: LAASpacing.minimumTouchTarget)
+            }.accessibilityIdentifier("laa.studio.again")
+        case .atelier:
+            Button { onAtelierRevision(record) } label: {
+                Text(verbatim: record.awaitingAtelierRecovery ? "Retry" : LAACopy.Studio.askAgain)
+            }.laaButton(.secondary).disabled(atelierBlocked).accessibilityIdentifier("laa.atelier.request.retry")
+            if atelierBlocked {
+                Text(verbatim: "Finish reconciling the current Atelier submission before starting another.")
+                    .laaTextStyle(.secondary).foregroundStyle(LAAColor.secondaryText)
+            }
+        case .unavailable:
+            Text(verbatim: "This request needs its original Atelier settings. Check provider availability or update Astrantia on the Mac.")
+                .laaTextStyle(.secondary).foregroundStyle(LAAColor.secondaryText)
+        }
+    }
+
     @MainActor private func refresh() async {
         do {
             let latest = try await LAAStudioData.record(record.id, bridge: bridge)
@@ -290,16 +326,18 @@ private struct LAAStudioRerequestView: View {
     @State private var error: String?
     var body: some View {
         Group {
-            if let snapshot, let project = snapshot.projects.first(where: { $0.id == previous.request.projectId }) {
+            if previous.revisionRoute(in: nil) == .classic, let snapshot,
+               let project = snapshot.projects.first(where: { $0.id == previous.request.projectId }) {
                 LAAStudioCreateView(snapshot: snapshot, initialProject: project, initialPrompt: previous.request.prompt, draftID: previous.id)
             } else if let error {
                 Text(verbatim: error).foregroundStyle(LAAColor.attention).padding(LAASpacing.horizontal)
             } else { LAALoadingDots() }
         }.task {
+            guard previous.revisionRoute(in: nil) == .classic else { return }
             do {
                 let current = try await LAAStudioData.snapshot(bridge)
                 guard current.projects.contains(where: { $0.id == previous.request.projectId }) else {
-                    error = "最新の作品が見つかりません。Studioを確認してください。"; return
+                    error = "最新の作品が見つかりません。Astrantiaを確認してください。"; return
                 }
                 snapshot = current
             } catch { self.error = LAAStudioData.message(error) }

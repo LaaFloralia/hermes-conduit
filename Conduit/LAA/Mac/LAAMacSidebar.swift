@@ -79,7 +79,7 @@ struct LAAMacSidebar: View {
                         row(item)
                     }
                 }
-                .padding(.horizontal, LAASpacing.x2)
+                .padding(.horizontal, LAACanvas.mac.margin * LAAType.platformScale)
                 .padding(.top, Self.listTopPadding)
             }
             .scrollBounceBehavior(.basedOnSize)
@@ -102,7 +102,7 @@ struct LAAMacSidebar: View {
                     .accessibilityHidden(true)
                 Text(verbatim: LAASearchCopy.title)
                     .laaTextStyle(.secondary)
-                    .foregroundStyle(LAAColor.secondaryText)
+                    .foregroundStyle(LAAColor.text)
                 Spacer(minLength: 0)
                 Text(verbatim: "⌘K")
                     .laaTextStyle(.note)
@@ -121,8 +121,8 @@ struct LAAMacSidebar: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .padding(.horizontal, LAASpacing.x2)
-        .padding(.bottom, LAASpacing.x1)
+        .padding(.horizontal, LAACanvas.mac.margin * LAAType.platformScale)
+        .padding(.bottom, LAASpace.s4)
         .accessibilityLabel(Text(verbatim: "\(LAASearchCopy.title) (⌘K)"))
         .accessibilityIdentifier("laa.mac.quickSearch")
         .help("\(LAASearchCopy.title) (⌘K)")
@@ -158,7 +158,8 @@ struct LAAMacSidebar: View {
                     .accessibilityHidden(true)
                 Text(verbatim: item.title)
                     .laaTextStyle(.body)
-                    .foregroundStyle(selected ? LAAColor.link : LAAColor.text)
+                    .foregroundStyle(LAAColor.text)
+                    .fontWeight(selected ? .semibold : .regular)
                 Spacer(minLength: 0)
                 if let badge {
                     Text(verbatim: badge)
@@ -172,7 +173,7 @@ struct LAAMacSidebar: View {
             .padding(.horizontal, LAASpacing.x2)
             .frame(maxWidth: .infinity, minHeight: LAASpacing.minimumTouchTarget, alignment: .leading)
             .background(
-                RoundedRectangle(cornerRadius: LAARadius.card)
+                RoundedRectangle(cornerRadius: LAARadius.selection)
                     .fill(selected ? LAAColor.selectionFill
                           : (hovered == item ? LAAColor.subtleSurface : Color.clear))
             )

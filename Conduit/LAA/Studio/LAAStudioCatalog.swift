@@ -1,5 +1,7 @@
 #if LAA_BUILD
+import LAAKit
 import SwiftUI
+import CoreGraphics
 
 struct LAAStudioCatalogView: View {
     @EnvironmentObject private var bridge: LAABridgeSession
@@ -32,15 +34,7 @@ struct LAAStudioCatalogView: View {
     }
 
     @ViewBuilder private func principleRows(_ catalog: LAAStudioCatalog) -> some View {
-        HStack {
-            LAASectionHeader("Design Principles")
-            Spacer()
-            Button { Task { await load() } } label: {
-                Image(systemName: "arrow.clockwise")
-                    .frame(minWidth: LAASpacing.minimumTouchTarget, minHeight: LAASpacing.minimumTouchTarget)
-            }
-            .disabled(loading).accessibilityLabel(Text(verbatim: LAACopy.Studio.refresh))
-        }
+        LAASectionHeader("Design Principles")
         ForEach(catalog.principles) { principle in
             NavigationLink { LAAStudioPrincipleView(principle: principle, snapshot: snapshot) } label: {
                 catalogRow(principle.name, detail: "\(principle.status == "adopted" ? "Adopted" : "Draft") · v\(principle.version)")
@@ -66,9 +60,10 @@ struct LAAStudioCatalogView: View {
             Text(verbatim: title).laaTextStyle(.body).fontWeight(.semibold).foregroundStyle(LAAColor.text)
             Text(verbatim: detail).laaTextStyle(.secondary).foregroundStyle(LAAColor.secondaryText)
         }
-        .padding(LAASpacing.x3)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .background(LAAColor.surface, in: RoundedRectangle(cornerRadius: LAARadius.card))
+        .padding(.vertical, LAASpacing.x2)
+        .frame(maxWidth: .infinity, minHeight: LAASpacing.minimumTouchTarget, alignment: .leading)
+        .overlay(alignment: .bottom) { Rectangle().fill(LAAColor.separator).frame(height: LAAStroke.rule) }
+        .contentShape(Rectangle())
     }
 
     @MainActor private func load() async {
@@ -104,11 +99,11 @@ private struct LAAStudioPrincipleView: View {
                                         initialPrinciple: principle.requestPrinciple)
                 } label: {
                     Text(verbatim: "この原則で始める")
-                }.laaGlassButton(prominent: true)
+                }.laaButton(.primary)
                 heading("Color")
                 ForEach(Array(principle.colors.enumerated()), id: \.offset) { _, color in
                     HStack(alignment: .top, spacing: LAASpacing.x3) {
-                        colorSwatch(color.value).frame(width: 44, height: 44).clipShape(RoundedRectangle(cornerRadius: 8))
+                        colorSwatch(color.value).frame(width: 44, height: 44).clipShape(RoundedRectangle(cornerRadius: LAARadius.medium))
                         VStack(alignment: .leading, spacing: LAASpacing.x1) {
                             Text(verbatim: "\(color.name) · \(color.value)").laaTextStyle(.body).fontWeight(.semibold)
                             if let rgb = color.rgb { detail("RGB", rgb.text) }
@@ -153,7 +148,13 @@ private struct LAAStudioPrincipleView: View {
         let hex = value.hasPrefix("#") ? String(value.dropFirst()) : value
         guard hex.count == 6 || hex.count == 8, let number = UInt64(hex, radix: 16) else { return LAAColor.subtleSurface }
         let rgb = hex.count == 8 ? number >> 8 : number
-        return Color(red: Double((rgb >> 16) & 255) / 255, green: Double((rgb >> 8) & 255) / 255, blue: Double(rgb & 255) / 255)
+        // This is the catalog's actual swatch, not interface chrome.
+        let alpha = hex.count == 8 ? CGFloat(number & 255) / 255 : 1
+        let components = [CGFloat((rgb >> 16) & 255) / 255, CGFloat((rgb >> 8) & 255) / 255,
+                          CGFloat(rgb & 255) / 255, alpha]
+        guard let space = CGColorSpace(name: CGColorSpace.sRGB),
+              let swatch = CGColor(colorSpace: space, components: components) else { return LAAColor.subtleSurface }
+        return Color(cgColor: swatch)
     }
 }
 

@@ -167,11 +167,12 @@ struct LAAWorkSessionLauncher: View {
             } label: {
                 HStack(spacing: LAASpacing.x2) {
                     Image(systemName: "folder")
-                    Text(verbatim: chosenProject?.name ?? "Choose Project").lineLimit(1)
-                    Image(systemName: "chevron.up.chevron.down").font(.system(size: 12)).scaleEffect(11.0 / 12.0)
+                    Text(verbatim: chosenProject?.name ?? "Choose Project")
+                        .fixedSize(horizontal: false, vertical: true)
+                    Image(systemName: "chevron.up.chevron.down").laaTextStyle(.note)
                 }
                 .laaTextStyle(.secondary).foregroundStyle(chosenProject == nil ? LAAColor.attention : LAAColor.text)
-                .padding(.horizontal, LAASpacing.x3).frame(minHeight: 36)
+                .padding(.horizontal, LAASpacing.x3).frame(minHeight: LAAControl.IPhone.secondary.height)
                 .background(LAAColor.subtleSurface, in: RoundedRectangle(cornerRadius: LAARadius.selectionChip, style: .continuous))
             }
             .accessibilityLabel(Text(verbatim: "Project"))

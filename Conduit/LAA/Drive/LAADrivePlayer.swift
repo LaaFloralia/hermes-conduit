@@ -286,20 +286,26 @@ struct LAADrivePlayerView: View {
     let poster: UIImage?
     let showsDetails: Bool
     let onStateChange: (LAADrivePlaybackState) -> Void
+    let onVideoDimensions: (CGSize) -> Void
+    let allowsPictureInPicture: Bool
 
     /// Studio paths are validated content-addressed Bridge paths. Drive does
     /// not autoplay by default; callers can opt in and observe player state.
     init(item: LAADriveItem, account: LAADriveAccountID = .workspace, bridge: LAABridgeSession, studioPath: String? = nil,
-         autoPlay: Bool = false, poster: UIImage? = nil, showsDetails: Bool = false, onStateChange: @escaping (LAADrivePlaybackState) -> Void = { _ in }) {
+         autoPlay: Bool = false, poster: UIImage? = nil, showsDetails: Bool = false,
+         onVideoDimensions: @escaping (CGSize) -> Void = { _ in }, onStateChange: @escaping (LAADrivePlaybackState) -> Void = { _ in }) {
         self.item = item
         self.poster = poster
         self.showsDetails = showsDetails
         self.onStateChange = onStateChange
+        self.onVideoDimensions = onVideoDimensions
+        allowsPictureInPicture = studioPath == nil
         _owner = StateObject(wrappedValue: LAADrivePlayerOwner(item: item, account: account, bridge: bridge,
                                                                 studioPath: studioPath, autoPlay: autoPlay))
     }
     var body: some View {
-        LAADrivePlayerContent(owner: owner, poster: poster, presentationItem: showsDetails ? item : nil, onStateChange: onStateChange)
+        LAADrivePlayerContent(owner: owner, poster: poster, presentationItem: showsDetails ? item : nil,
+                             allowsPictureInPicture: allowsPictureInPicture, onVideoDimensions: onVideoDimensions, onStateChange: onStateChange)
     }
 }
 
@@ -309,11 +315,18 @@ struct LAADrivePlayerContent: View {
     var poster: UIImage? = nil
     var presentationItem: LAADriveItem? = nil
     @State private var hasPresentedFrame = false
+    var allowsPictureInPicture = true
+    var onVideoDimensions: (CGSize) -> Void = { _ in }
     var onStateChange: (LAADrivePlaybackState) -> Void = { _ in }
 
     var body: some View {
         VStack(alignment: .leading, spacing: LAASpacing.x4) {
-            LAADriveNativePlayerSurface(player: owner.source.player, delegate: owner, onReadyForDisplay: { hasPresentedFrame = true })
+            LAADriveNativePlayerSurface(player: owner.source.player, delegate: owner, allowsPictureInPicture: allowsPictureInPicture) {
+                hasPresentedFrame = true
+                if let size = owner.source.player.currentItem?.presentationSize, size.width > 0, size.height > 0 {
+                    onVideoDimensions(size)
+                }
+            }
                 .aspectRatio(16 / 9, contentMode: .fit)
                 .background(LAAColor.subtleSurface)
                 .overlay {

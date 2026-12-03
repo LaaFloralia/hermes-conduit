@@ -1,10 +1,28 @@
 // Host-side fixture for the real Studio data and Bridge client, without Xcode or a simulator.
 // From the repo root, compile with:
-// swiftc -D LAA_BUILD Conduit/LAA/LAABridgeClient.swift Conduit/LAA/Studio/LAAStudio{Models,Data,V2Models,V2Data}.swift scripts/laa/test-studio-v2-client.swift -o /tmp/test-studio-v2-client
+// swiftc -D LAA_BUILD Conduit/LAA/LAABridgeClient.swift Conduit/LAA/Studio/{LAAStudioModels,LAAStudioData,LAAStudioV2Models,LAAStudioV2Data,LAAStudioCache,LAAAtelierSession}.swift scripts/laa/test-studio-v2-client.swift -o /tmp/test-studio-v2-client
 // /tmp/test-studio-v2-client
 import Foundation
 
 enum LAACopy {}
+
+// The app's formatter lives in ChatView, which imports UIKit. Use its two
+// ISO 8601 wire formats in the Foundation-only host harness.
+enum MessageTimestampFormatter {
+    static func date(from value: String) -> Date? {
+        let formatter = ISO8601DateFormatter()
+        formatter.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+        if let date = formatter.date(from: value) { return date }
+        formatter.formatOptions = .withInternetDateTime
+        return formatter.date(from: value)
+    }
+}
+
+enum LAADateText {
+    static func relative(_ date: Date, now: Date) -> String {
+        RelativeDateTimeFormatter().localizedString(for: date, relativeTo: now)
+    }
+}
 
 // The session only supplies fixture credentials and forwards to the real Bridge client.
 @MainActor final class LAABridgeSession {
@@ -13,6 +31,8 @@ enum LAACopy {}
     let credentials: LAABridgeCredentials
     let client: LAABridgeClient
     var deviceID: String? { credentials.deviceID }
+    var address: String { credentials.baseURL.absoluteString }
+    var studioAuthorizationRevoked = false
     var revision = 0
 
     init(credentials: LAABridgeCredentials, client: LAABridgeClient) {
@@ -38,6 +58,10 @@ private final class StudioFixtureProtocol: URLProtocol {
     static let oldVersion = String(repeating: "1", count: 64)
     static let newVersion = String(repeating: "2", count: 64)
     static var step = 0
+    static let atelierID = "abe14fea-5417-4e19-a52a-73c56631bb00"
+    static var submittedBody: Data?
+    static var submittedKey: String?
+    static var receiptFile: URL?
     static let lock = NSLock()
 
     override class func canInit(with request: URLRequest) -> Bool { true }
@@ -47,7 +71,8 @@ private final class StudioFixtureProtocol: URLProtocol {
         let step = Self.step
         Self.step += 1
         Self.lock.unlock()
-        precondition(request.timeoutInterval == (step <= 5 ? 45 : 15), "Studio operation timeout")
+        let timeout = step <= 5 ? 45.0 : step <= 9 ? 15 : [11, 14].contains(step) ? 30 : 20
+        precondition(request.timeoutInterval == timeout, "Studio operation timeout")
         let status: Int
         let body: Data
         let etag: String?
@@ -97,7 +122,13 @@ private final class StudioFixtureProtocol: URLProtocol {
             etag = nil
         case 8:
             precondition(request.url?.path == "/v1/studio/snapshot", "snapshot path")
-            let snapshot: [String: Any] = ["online": true, "accepting": true, "contract": 2, "projects": [], "principles": [], "requests": []]
+            let atelier: [String: Any] = ["version": 1, "projectId": "atelier-202612", "aspects": ["1:1", "4:5", "16:9", "9:16"],
+                "providers": [
+                    ["id": "google-ultra", "label": "Google Ultra", "kinds": ["image", "video"], "readiness": "unknown", "checkedAt": "2026-12-03T00:00:00Z"],
+                    ["id": "colab-ultra", "label": "Colab Ultra", "kinds": ["video"], "readiness": "blocked", "note": "Lease in use", "checkedAt": "2026-12-03T00:00:00Z"],
+                    ["id": "venice", "label": "Unsafe fixture", "kinds": ["image"], "readiness": "ready", "checkedAt": "2026-12-03T00:00:00Z"]
+                ], "stylePacks": [["id": "paper-light", "name": "Paper light", "kinds": ["image"]]]]
+            let snapshot: [String: Any] = ["online": true, "accepting": true, "contract": 2, "projects": [], "principles": [], "requests": [], "atelier": atelier]
             body = try! JSONSerialization.data(withJSONObject: ["data": snapshot, "requestId": "fixture"])
             status = 200
             etag = nil
@@ -109,8 +140,43 @@ private final class StudioFixtureProtocol: URLProtocol {
             body = try! JSONSerialization.data(withJSONObject: ["data": review, "requestId": "fixture"])
             status = 201
             etag = nil
+        case 10:
+            precondition(request.url?.path == "/v1/studio/request-id")
+            body = try! JSONSerialization.data(withJSONObject: ["data": ["id": Self.atelierID], "requestId": "fixture"])
+            status = 200; etag = nil
+        case 11, 14:
+            precondition(request.httpMethod == "POST" && request.url?.path == "/v1/studio/requests")
+            let key = request.value(forHTTPHeaderField: "Idempotency-Key")!
+            let received: Data
+            if let body = request.httpBody { received = body }
+            else {
+                let stream = request.httpBodyStream!
+                stream.open(); defer { stream.close() }
+                var data = Data(), bytes = [UInt8](repeating: 0, count: 1024)
+                while true {
+                    let size = stream.read(&bytes, maxLength: bytes.count)
+                    precondition(size >= 0)
+                    if size == 0 { break }
+                    data.append(contentsOf: bytes.prefix(size))
+                }
+                received = data
+            }
+            let durable = try! JSONDecoder().decode(LAAAtelierReceipt.self, from: Data(contentsOf: Self.receiptFile!))
+            precondition(durable.key == key && durable.body == received && durable.request.id == Self.atelierID)
+            if step == 11 {
+                Self.submittedKey = key; Self.submittedBody = received
+                client?.urlProtocol(self, didFailWithError: URLError(.timedOut)); return
+            }
+            precondition(Self.submittedKey != key && Self.submittedBody == received)
+            let requestObject = try! JSONSerialization.jsonObject(with: received)
+            body = try! JSONSerialization.data(withJSONObject: ["data": ["request": requestObject, "status": "queued", "updatedAt": "2026-12-03T00:00:00Z"], "requestId": "fixture"])
+            status = 201; etag = nil
+        case 12, 13:
+            precondition(request.httpMethod == "GET" && request.url?.path == "/v1/studio/requests/\(Self.atelierID)")
+            status = step == 12 ? 503 : 404; etag = nil
+            body = try! JSONSerialization.data(withJSONObject: ["error": ["code": step == 12 ? "studio_not_connected" : "studio_request_missing"], "requestId": "fixture"])
         default:
-            preconditionFailure("Unexpected fixture request")
+            preconditionFailure("Unexpected fixture request at step \(step)")
         }
         let headers = etag.map { ["ETag": $0] } ?? [:]
         let response = HTTPURLResponse(url: request.url!, statusCode: status, httpVersion: nil, headerFields: headers)!
@@ -158,13 +224,146 @@ private final class StudioFixtureProtocol: URLProtocol {
         let newPath = LAAStudioMedia.bridgePath(projectAfter.versions[0].media, allowed: ["mp4"])
         precondition(oldPath != nil && newPath != nil && oldPath != newPath && newPath!.contains(StudioFixtureProtocol.newVersion))
         let snapshot = try await LAAStudioData.snapshot(bridge)
-        precondition(snapshot.supportsV2)
+        precondition(snapshot.supportsV2 && snapshot.supportsAtelier)
+        try checkAtelier(snapshot)
         let review = LAAStudioReview(id: StudioFixtureProtocol.reviewID, projectId: StudioFixtureProtocol.projectID,
                                      revision: 2, target: .project, verdict: "adopt", comment: nil)
         let saved = try await LAAStudioData.review(review, body: JSONEncoder().encode(review), key: .init(), bridge: bridge)
         precondition(saved.sameSubmission(as: review) && saved.createdAt != nil && StudioFixtureProtocol.step == 10)
         try checkDraftRecovery(deviceID: deviceID)
-        print("Studio v2 client: catalog 45s, project/snapshot/review 15s, preparing and absent video metadata, draft recovery passed")
+        try await checkAtelierReceipts(snapshot, bridge: bridge)
+        precondition(StudioFixtureProtocol.step == 15)
+        print("Astrantia v2 client: 15 HTTP fixture requests; revision routing, gallery join/order, preview disclosure, and draft/receipt recovery passed")
+    }
+
+    private static func checkAtelier(_ snapshot: LAAStudioSnapshot) throws {
+        guard let capability = snapshot.atelier else { preconditionFailure("missing capability") }
+        let decoder = JSONDecoder(), encoder = JSONEncoder()
+        let decoded = try decoder.decode(LAAAtelierCapability.self, from: encoder.encode(capability))
+        precondition(decoded == capability)
+        precondition(capability.providers(for: "image").map(\.id) == ["google-ultra"])
+        precondition(capability.providers[0].selectable && !capability.providers[1].selectable && capability.providers[1].note == "Lease in use")
+        let image = LAAAtelierGenerate(kind: "image", provider: "google-ultra", aspect: "16:9", stylePack: "paper-light")
+        let video = LAAAtelierGenerate(kind: "video", provider: "google-ultra", aspect: "9:16")
+        precondition(capability.permits(image) && capability.permits(video))
+        precondition(!capability.permits(.init(kind: "video", provider: "colab-ultra", aspect: "16:9")))
+        precondition(!capability.permits(.init(kind: "image", provider: "venice", aspect: "16:9")))
+        precondition(!capability.permits(.init(kind: "video", provider: "google-ultra", aspect: "16:9", stylePack: "paper-light")))
+        let samples = try [image, video].enumerated().map { index, generate in
+            let prefix = index == 0 ? "abe14fea" : "12345678"
+            let id = "\(prefix)-5417-4e19-a52a-73c56631bb00"
+            let projectID = index == 0 ? "atelier-202611" : "atelier-202612"
+            let request = LAAStudioRequest(id: id, projectId: projectID, expectedRevision: 1, prompt: "First line\nDetails", create: nil,
+                                           principle: nil, generate: generate)
+            let data = try encoder.encode(request)
+            let roundTrip = try decoder.decode(LAAStudioRequest.self, from: data)
+            let wire = try JSONSerialization.jsonObject(with: data) as? [String: Any]
+            let generation = wire?["generate"] as? [String: String]
+            precondition(roundTrip == request && generation?["stylePack"] == generate.stylePack)
+            precondition(generation?.count == (generate.stylePack == nil ? 3 : 4) && wire?["create"] == nil)
+            let asset = LAAStudioAsset(id: prefix, name: "ATL-\(prefix).\(index == 0 ? "PNG" : "MP4")", kind: generate.kind, url: nil, poster: nil,
+                                       unavailable: nil, previewOnly: nil, width: 768, height: 1024, duration: index == 0 ? nil : 6,
+                                       requestId: index == 1 ? id : nil)
+            let stamp = index == 0 ? "2026-11-30T09:00:00Z" : "2026-12-01T00:00:01.123Z"
+            let project = LAAStudioProject(id: projectID, title: "Fixture", revision: 2, pages: [], assets: [asset], syncedAt: stamp,
+                                           driveUrl: nil, deliveredRevision: nil)
+            let record = LAAStudioRecord(request: request, status: "completed", bootId: nil, updatedAt: stamp, report: nil)
+            return (project, record)
+        }
+        let ignored = LAAStudioProject(id: "atelier-December", title: "Ignore", revision: 2, pages: [], assets: samples[0].0.assets,
+                                       syncedAt: nil, driveUrl: nil, deliveredRevision: nil)
+        let gallery = LAAStudioSnapshot(online: true, accepting: true, lastSeen: nil, projects: samples.map(\.0) + [ignored],
+                                        principles: [], requests: samples.map(\.1), atelier: capability)
+        let items = LAAAtelierWorkItem.collect(gallery, records: gallery.requests)
+        precondition(items.map(\.projectID) == ["atelier-202612", "atelier-202611"])
+        precondition(items[0].isVideo && items[0].record?.request.generate == video && items[0].firstLine == "First line")
+        precondition(items[0].dimensions == "768 × 1024" && items[0].duration == "6 s" && items[1].duration == nil)
+        let legacy = try decoder.decode(LAAStudioSnapshot.self, from: Data(#"{"online":true,"accepting":true,"projects":[],"principles":[],"requests":[]}"#.utf8))
+        let prior = samples[0].1
+        precondition(prior.revisionRoute(in: legacy) == .unavailable && prior.revisionRoute(in: nil) == .unavailable)
+        precondition(prior.revisionRoute(in: gallery) == .atelier && prior.atelierRevision(id: prior.id, in: gallery) == nil)
+        let retry = prior.atelierRevision(id: UUID().uuidString.lowercased(), in: gallery)!
+        precondition(retry.generate == prior.request.generate && retry.id != prior.id && retry.create == nil)
+        precondition(retry.projectId == "atelier-202612" && retry.expectedRevision == 2)
+        let unreceived = LAAStudioRecord(request: retry, status: "unreceived", bootId: nil, updatedAt: prior.updatedAt, report: nil)
+        precondition(unreceived.awaitingAtelierRecovery && !unreceived.active && unreceived.canRequestAgain)
+
+        let root = "/api/studio/media/atelier-202612/" + String(repeating: "a", count: 64)
+        let preview = LAAStudioAsset(id: "preview", name: "unrelated-name.webp", kind: "image", url: root + ".webp", poster: nil,
+                                     unavailable: nil, previewOnly: true, width: 4096, height: 4096, requestId: prior.id)
+        var original = preview
+        original.originalUrl = root + ".png"
+        original.createdAt = "2026-12-02T01:00:00Z"
+        precondition(preview.exportsPreview && preview.exportPath?.hasSuffix(".webp") == true)
+        precondition(preview.previewExportDisclosure(dimensions: "1024 × 1024") == "WEBP preview · 1024 × 1024")
+        precondition(!original.exportsPreview && original.exportPath?.hasSuffix(".png") == true && original.previewExportDisclosure(dimensions: nil) == nil)
+        var decoy = preview; decoy.requestId = nil
+        let orphan = LAAStudioAsset(id: "orphan", name: "atl-98765432.jpg", kind: "image", url: nil, poster: nil, unavailable: nil, previewOnly: nil)
+        var doesNotFallBack = samples[0].0.assets!.first!
+        doesNotFallBack.requestId = "11111111-1111-4111-8111-111111111111"
+        let projectWithMixedAssets = LAAStudioProject(id: "atelier-202612", title: "Mixed", revision: 3, pages: [],
+            assets: [decoy, original, orphan, doesNotFallBack] + samples[1].0.assets!, syncedAt: "2027-01-01T00:00:00Z", driveUrl: nil, deliveredRevision: nil)
+        let mixed = LAAStudioSnapshot(online: true, accepting: true, lastSeen: nil, projects: [projectWithMixedAssets, ignored],
+                                       principles: [], requests: [prior, samples[1].1], atelier: capability)
+        let ordered = LAAAtelierWorkItem.collect(mixed, records: mixed.requests)
+        precondition(ordered.map { $0.asset.id } == [original.id, samples[1].0.assets!.first!.id, doesNotFallBack.id, orphan.id])
+        precondition(ordered.first?.record?.id == prior.id && ordered[2].record == nil && ordered[2].stamp == nil && ordered.last?.stamp == nil)
+        let legacyProject = LAAStudioProject(id: "atelier-202610", title: "Legacy", revision: 1, pages: [],
+            assets: samples[0].0.assets, syncedAt: nil, driveUrl: nil, deliveredRevision: nil)
+        let crossMonth = LAAStudioSnapshot(online: true, accepting: true, lastSeen: nil, projects: [legacyProject],
+                                           principles: [], requests: [prior], atelier: capability)
+        let collision = LAAStudioRecord(request: .init(id: "abe14fea-aaaa-4aaa-aaaa-aaaaaaaaaaaa", projectId: "atelier-202609",
+            expectedRevision: 0, prompt: "Unrelated", create: nil, principle: nil, generate: image), status: "completed", bootId: nil, updatedAt: prior.updatedAt, report: nil)
+        precondition(LAAAtelierWorkItem.collect(crossMonth, records: [prior]).first?.record == prior)
+        precondition(LAAAtelierWorkItem.collect(crossMonth, records: [prior, collision]).first?.record == nil)
+        precondition(LAAAtelierWorkItem.collect(gallery, records: gallery.requests + [collision]).last?.record == prior)
+    }
+
+    @MainActor private static func checkAtelierReceipts(_ snapshot: LAAStudioSnapshot, bridge: LAABridgeSession) async throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("atelier-fixture-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let scope = LAAStudioCache.scope(bridge)
+        var allowClear = false
+        var store = LAAAtelierReceiptStore(directory: dir)
+        store.clearOverride = { scope in allowClear && LAAAtelierReceiptStore(directory: dir).clear(scope: scope) }
+        let file = store.file(scope: scope)
+        StudioFixtureProtocol.receiptFile = file
+        try FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try Data("unreadable".utf8).write(to: file)
+        let atelier = LAAAtelierSession(store: store)
+        atelier.connect(scope)
+        atelier.prompt = "First attempt"
+        precondition(atelier.storageFailure && atelier.blocksStart && !atelier.canSubmit(snapshot))
+        await atelier.submit(snapshot, bridge: bridge)
+        precondition(StudioFixtureProtocol.step == 10, "Unreadable receipt must block POST before even requesting an ID")
+        LAAStudioCache.saveSnapshot(snapshot, scope: scope, directory: dir)
+        LAAStudioCache.invalidateDisplay(scope: scope, directory: dir)
+        precondition(LAAStudioCache.loadSnapshot(scope: scope, directory: dir) == nil)
+        guard case .unreadable = store.load(scope: scope) else { preconditionFailure("Display invalidation must not destroy receipt") }
+        allowClear = true
+        atelier.recoverStorage(discardAfterCheckingMac: true)
+        guard case .missing = store.load(scope: scope) else { preconditionFailure("Explicit recovery did not clear receipt") }
+        await atelier.submit(snapshot, bridge: bridge)
+        precondition(atelier.pendingID == StudioFixtureProtocol.atelierID && !atelier.knownMissing && atelier.blocksStart,
+                     "Timeout must retain receipt; step=\(StudioFixtureProtocol.step) notice=\(atelier.notice ?? "none")")
+        _ = await atelier.reconcile(StudioFixtureProtocol.atelierID, bridge: bridge)
+        precondition(!atelier.knownMissing)
+        await atelier.resend(snapshot.atelier!, bridge: bridge)
+        precondition(StudioFixtureProtocol.step == 13, "Ambiguous 503 must not resend")
+        guard case .loaded(let unresolved) = store.load(scope: scope) else { preconditionFailure("Missing unresolved receipt") }
+        precondition(unresolved.key == StudioFixtureProtocol.submittedKey)
+        _ = await atelier.reconcile(StudioFixtureProtocol.atelierID, bridge: bridge)
+        precondition(atelier.knownMissing)
+        allowClear = false
+        await atelier.resend(snapshot.atelier!, bridge: bridge)
+        precondition(atelier.storageFailure && atelier.pendingID == unresolved.request.id && atelier.blocksStart)
+        guard case .loaded(let resent) = store.load(scope: scope) else { preconditionFailure("Failed clear discarded the pending guard") }
+        precondition(resent.body == unresolved.body && resent.key != unresolved.key && resent.request == unresolved.request)
+        await atelier.submit(snapshot, bridge: bridge)
+        precondition(StudioFixtureProtocol.step == 15, "Failed clear must block new POST")
+        allowClear = true
+        atelier.recoverStorage()
+        precondition(!atelier.blocksStart && atelier.pendingID == nil)
     }
 
     private static func checkDraftRecovery(deviceID: String) throws {

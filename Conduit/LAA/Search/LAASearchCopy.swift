@@ -38,6 +38,6 @@ enum LAASearchCopy {
     static let driveWorkspace = "Workspace Drive"
     static let driveUltra = "Ultra Drive"
     static let calendar = "予定"
-    static let studio = "Studio"
+    static let studio = "Astrantia"
 }
 #endif

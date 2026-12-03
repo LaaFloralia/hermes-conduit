@@ -7,6 +7,7 @@ import SwiftUI
 struct LAADriveNativePlayerSurface: UIViewControllerRepresentable {
     let player: AVPlayer
     let delegate: (any AVPlayerViewControllerDelegate)?
+    var allowsPictureInPicture = true
     var onReadyForDisplay: () -> Void = {}
 
     func makeCoordinator() -> Coordinator { Coordinator(onReady: onReadyForDisplay) }
@@ -28,8 +29,8 @@ struct LAADriveNativePlayerSurface: UIViewControllerRepresentable {
         controller.player = player
         controller.delegate = delegate
         controller.showsPlaybackControls = true
-        controller.allowsPictureInPicturePlayback = true
-        controller.canStartPictureInPictureAutomaticallyFromInline = true
+        controller.allowsPictureInPicturePlayback = allowsPictureInPicture
+        controller.canStartPictureInPictureAutomaticallyFromInline = allowsPictureInPicture
         context.coordinator.observe(controller)
         return controller
     }

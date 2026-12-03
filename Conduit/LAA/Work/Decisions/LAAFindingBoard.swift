@@ -10,6 +10,7 @@ import SwiftUI
     @Published private(set) var items: [LAAFinding] = []
     @Published private(set) var phase: Phase = .idle
     @Published private(set) var loading = false
+    @Published private(set) var readIsStale = false
     /// A delegate or dismiss the Bridge did not take; shown above the list.
     @Published var failure: String?
     @Published private(set) var sendingIDs = Set<String>()
@@ -26,7 +27,7 @@ import SwiftUI
     var count: Int? { phase == .loaded ? items.filter(\.counts).count : nil }
 
     func reset() {
-        items = []; phase = .idle; loadedAt = nil; dismissedHere = []; failure = nil
+        items = []; phase = .idle; loadedAt = nil; dismissedHere = []; failure = nil; readIsStale = false
     }
 
     func refreshIfStale(_ bridge: LAABridgeSession) async {
@@ -35,7 +36,7 @@ import SwiftUI
     }
 
     func load(_ bridge: LAABridgeSession) async {
-        guard bridge.status == .paired else { items = []; phase = .idle; return }
+        guard bridge.status == .paired else { items = []; phase = .idle; readIsStale = false; return }
         loading = true
         defer { loading = false }
         loadsStarted += 1
@@ -45,11 +46,16 @@ import SwiftUI
             guard start == loadsStarted, revision == writeRevision else { return }
             apply(page.items)
             loadedAt = Date()
+            readIsStale = false
         } catch is CancellationError {
         } catch let error as LAABridgeError {
+            guard start == loadsStarted, revision == writeRevision, !Task.isCancelled else { return }
+            readIsStale = error.isConnectionInterrupted
             if case .other(status: 404, code: _) = error { items = []; phase = .unsupported }
             else { phase = .failed(error.japaneseText) }
         } catch {
+            guard start == loadsStarted, revision == writeRevision, !Task.isCancelled else { return }
+            readIsStale = false
             phase = .failed(LAABridgeError.invalidResponse.japaneseText)
         }
     }

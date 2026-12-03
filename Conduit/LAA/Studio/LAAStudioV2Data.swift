@@ -19,18 +19,22 @@ private struct LAAStudioCatalogCache: Codable {
     let catalog: LAAStudioCatalog
 }
 
-private enum LAAStudioCatalogStore {
+enum LAAStudioCatalogStore {
     static func file(deviceID: String) -> URL? {
         guard let draft = LAAStudioDraftStore.file(deviceID: deviceID) else { return nil }
         return draft.deletingLastPathComponent().appendingPathComponent("catalog-\(deviceID).json")
     }
-    static func load(deviceID: String) -> LAAStudioCatalogCache? {
+    static func invalidate(deviceID: String?) {
+        guard let deviceID, let url = file(deviceID: deviceID) else { return }
+        try? FileManager.default.removeItem(at: url)
+    }
+    fileprivate static func load(deviceID: String) -> LAAStudioCatalogCache? {
         guard let url = file(deviceID: deviceID), let data = try? Data(contentsOf: url),
               let cache = try? JSONDecoder().decode(LAAStudioCatalogCache.self, from: data),
               validETag(cache.etag) else { return nil }
         return cache
     }
-    static func save(_ cache: LAAStudioCatalogCache, deviceID: String) {
+    fileprivate static func save(_ cache: LAAStudioCatalogCache, deviceID: String) {
         guard let url = file(deviceID: deviceID), validETag(cache.etag) else { return }
         do {
             try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)

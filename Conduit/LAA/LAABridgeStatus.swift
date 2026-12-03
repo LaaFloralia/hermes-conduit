@@ -7,6 +7,7 @@ final class LAABridgeSession: ObservableObject {
     enum Status: Equatable { case unpaired, paired, revoked, unauthorized, keychainError }
     @Published private(set) var status: Status
     @Published private(set) var revision = 0
+    @Published private(set) var studioAuthorizationRevoked = false
     private var credentials: LAABridgeCredentials?
     private let keychain: LAABridgeKeychain
     private let client: LAABridgeClient
@@ -68,16 +69,15 @@ final class LAABridgeSession: ObservableObject {
     func driveRange(path: String, offset: Int64, length: Int, expectedVersion: String? = nil,
                     timeout: TimeInterval? = nil) async throws -> LAADriveRangeResponse {
         guard let current = credentials, status == .paired else { throw LAABridgeError.unauthorized }
+        if studioAuthorizationRevoked, path.hasPrefix("/v1/studio/") { throw LAABridgeError.forbidden }
         do {
             let result = try await client.driveRange(path: path, credentials: current, offset: offset, length: length,
                                                      expectedVersion: expectedVersion, timeout: timeout)
-            guard current == credentials, status == .paired else { throw CancellationError() }
+            guard current == credentials, status == .paired,
+                  !path.hasPrefix("/v1/studio/") || !studioAuthorizationRevoked else { throw CancellationError() }
             return result
         } catch let error as LAABridgeHTTPError {
-            if current == credentials, error.status == 401 {
-                status = error.code == "token_revoked" ? .revoked : .unauthorized
-                revision += 1
-            }
+            recordAuthorizationError(error, current: current, path: path)
             throw error
         }
     }
@@ -89,10 +89,7 @@ final class LAABridgeSession: ObservableObject {
             guard current == credentials, status == .paired else { throw CancellationError() }
             return result
         } catch let error as LAABridgeHTTPError {
-            if current == credentials, error.status == 401 {
-                status = error.code == "token_revoked" ? .revoked : .unauthorized
-                revision += 1
-            }
+            recordAuthorizationError(error, current: current)
             throw error
         }
     }
@@ -122,9 +119,28 @@ final class LAABridgeSession: ObservableObject {
     }
 
     private func recordBinaryError(_ error: LAABridgeHTTPError, current: LAABridgeCredentials) {
-        guard current == credentials, error.status == 401 else { return }
-        status = error.code == "token_revoked" ? .revoked : .unauthorized
+        recordAuthorizationError(error, current: current)
+    }
+
+    private func recordAuthorizationError(_ error: LAABridgeHTTPError, current: LAABridgeCredentials, path: String = "") {
+        guard current == credentials else { return }
+        if error.status == 401 { revokePairing(error.legacyError) }
+        if error.status == 403, path.hasPrefix("/v1/studio/"), !studioAuthorizationRevoked {
+            studioAuthorizationRevoked = true
+            invalidateStudioDisplay()
+        }
+    }
+
+    private func revokePairing(_ error: LAABridgeError) {
+        guard status == .paired else { return }
+        status = error == .revoked ? .revoked : .unauthorized
         revision += 1
+        invalidateStudioDisplay()
+    }
+
+    private func invalidateStudioDisplay() {
+        LAAStudioCache.invalidateDisplay(scope: LAAStudioCache.scope(self))
+        LAAStudioCatalogStore.invalidate(deviceID: deviceID)
     }
 
     func withAuthenticatedClient<T>(_ operation: (LAABridgeClient, LAABridgeCredentials) async throws -> T) async throws -> T {
@@ -134,10 +150,7 @@ final class LAABridgeSession: ObservableObject {
             guard current == credentials, status == .paired else { throw CancellationError() }
             return result
         } catch let error as LAABridgeHTTPError {
-            if current == credentials, error.status == 401 {
-                status = error.code == "token_revoked" ? .revoked : .unauthorized
-                revision += 1
-            }
+            recordAuthorizationError(error, current: current)
             throw error
         }
     }
@@ -148,7 +161,10 @@ final class LAABridgeSession: ObservableObject {
         let newCredentials = LAABridgeCredentials(baseURL: url, deviceID: enrolled.deviceId, token: enrolled.token)
         // Do not adopt or display success until the one-time token is safely stored.
         try keychain.save(newCredentials)
+        invalidateStudioDisplay()
         credentials = newCredentials
+        invalidateStudioDisplay()
+        studioAuthorizationRevoked = false
         status = .paired
         revision += 1
     }
@@ -167,10 +183,7 @@ final class LAABridgeSession: ObservableObject {
             return result
         } catch let error as LAABridgeError {
             if current == credentials {
-                if error == .revoked || error == .unauthorized {
-                    status = error == .revoked ? .revoked : .unauthorized
-                    revision += 1
-                }
+                if error == .revoked || error == .unauthorized { revokePairing(error) }
             }
             throw error
         }
@@ -181,20 +194,16 @@ final class LAABridgeSession: ObservableObject {
                                idempotencyKey: LAABridgeIdempotencyKey? = nil, ifMatch: String? = nil,
                                ifNoneMatch: String? = nil, timeout: TimeInterval? = nil) async throws -> LAABridgeResponse<T> {
         guard let current = credentials, status == .paired else { throw LAABridgeError.unauthorized }
+        if studioAuthorizationRevoked, path.hasPrefix("/v1/studio/") { throw LAABridgeError.forbidden }
         do {
             let result: LAABridgeResponse<T> = try await client.request(
                 method: method, path: path, jsonBody: jsonBody, credentials: current,
                 idempotencyKey: idempotencyKey, ifMatch: ifMatch, ifNoneMatch: ifNoneMatch, timeout: timeout)
-            guard current == credentials, status == .paired else { throw CancellationError() }
+            guard current == credentials, status == .paired,
+                  !path.hasPrefix("/v1/studio/") || !studioAuthorizationRevoked else { throw CancellationError() }
             return result
         } catch let error as LAABridgeHTTPError {
-            if current == credentials {
-                let legacy = error.legacyError
-                if legacy == .revoked || legacy == .unauthorized {
-                    status = legacy == .revoked ? .revoked : .unauthorized
-                    revision += 1
-                }
-            }
+            recordAuthorizationError(error, current: current, path: path)
             throw error
         }
     }

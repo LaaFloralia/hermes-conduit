@@ -40,32 +40,32 @@ extension LAACopy {
         static let completed = "Done"
         static let failed = "Failed"
         static let stopped = "Stopped"
-        static let interrupted = "Stop"
+        static let interrupted = "Interrupted"
         static let unknownStatus = "Unknown"
         static let deliverables = "Delivery"
         static let assets = "Assets"
         static let pages = "Page"
-        static let disconnected = "Studioに接続できません"
-        static let notAccepting = "Studioは制作中です"
-        static let workBusy = "Studioが使用中です。少し待ってから送り直してください。"
-        static let permission = "この端末にはStudioの権限がありません。Macで権限を追加してください。"
+        static let disconnected = "Astrantiaに接続できません"
+        static let notAccepting = "Astrantiaは制作中です"
+        static let workBusy = "Astrantiaが使用中です。少し待ってから送り直してください。"
+        static let permission = "この端末にはAstrantiaの権限がありません。Macで権限を追加してください。"
         static let draft = "下書きはこの端末に保存されています。まだ送信していません。"
         static let uncertain = "送信結果を確認できていません。同じ依頼を照合してください。"
-        static let missing = "Studioに依頼が見つかりません。同じ内容で再送できます。"
+        static let missing = "Astrantiaに依頼が見つかりません。同じ内容で再送できます。"
         static let pendingAction = "操作の結果を確認中です。自動では再送しません。"
         static let retryAction = "状態が変わらないため、同じ内容を再試行できます。"
         static let reenterAction = "操作が実行済みの可能性があります。状態を確認してから入力し直してください。"
         static let actionInFlight = "元の操作を確認中です。少し待ってから再試行してください。"
-        static let actionDisconnected = "Studioに接続できません。操作が受け付け済みの可能性があります。接続後に状態を確認してください。"
-        static let stopping = "Studioは停止処理中です。状態が変わるまでお待ちください。"
+        static let actionDisconnected = "Astrantiaに接続できません。操作が受け付け済みの可能性があります。接続後に状態を確認してください。"
+        static let stopping = "Astrantiaは停止処理中です。状態が変わるまでお待ちください。"
         static let reenter = "入力し直す"
         static let saveFailed = "下書きを保存できません。保存できるまで送信しません。"
-        static let pageUnsupported = "このページはアプリでプレビューできません。LAA Studioで開いてください。"
-        static let unsupported = "この形式はアプリでプレビューできません。LAA Studioで開いてください。"
+        static let pageUnsupported = "このページはアプリでプレビューできません。Astrantiaで開いてください。"
+        static let unsupported = "この形式はアプリでプレビューできません。Astrantiaで開いてください。"
         static let approvalOnMac = "この確認はMacで操作してください。有料生成や認証情報はアプリから回答できません。"
         static let emptyWorks = "まだ作品がありません。"
         static let emptyRequests = "まだ依頼がありません。"
-        static let unreceived = "Studioはまだ依頼を受け取っていません。自動では再実行しません。LAA Studioで状態を確認してください。"
+        static let unreceived = "Astrantiaはまだ依頼を受け取っていません。自動では再実行しません。Astrantiaで状態を確認してください。"
         static let invalid = "必須項目と入力内容を確認してください。"
         static let tooLong = "依頼文は10,000字以内にしてください。"
     }
@@ -88,11 +88,18 @@ enum LAAStudioData {
         #if DEBUG
         if let fixture { return fixture != "unpaired" }
         #endif
-        return bridge.status == .paired
+        return bridge.status == .paired && !bridge.studioAuthorizationRevoked
     }
     @MainActor static func snapshot(_ bridge: LAABridgeSession) async throws -> LAAStudioSnapshot {
         #if DEBUG
-        if let fixture { return try sample(fixture) }
+        if let fixture {
+            let snapshot = try sample(fixture)
+            guard snapshot.supportsAtelier, !fixtureRecords.isEmpty else { return snapshot }
+            return LAAStudioSnapshot(online: snapshot.online, accepting: snapshot.accepting, lastSeen: snapshot.lastSeen,
+                                     projects: snapshot.projects, principles: snapshot.principles,
+                                     requests: snapshot.requests.filter { fixtureRecords[$0.id] == nil } + fixtureRecords.values,
+                                     contract: snapshot.contract, atelier: snapshot.atelier)
+        }
         #endif
         let result: LAABridgeResponse<LAAStudioSnapshot> = try await bridge.request(method: "GET", path: "/v1/studio/snapshot", timeout: 15)
         return result.data
@@ -123,7 +130,8 @@ enum LAAStudioData {
     @MainActor static func submit(_ request: LAAStudioRequest, body: Data, key: LAABridgeIdempotencyKey, bridge: LAABridgeSession) async throws -> LAAStudioRecord {
         #if DEBUG
         if fixture != nil {
-            let record = LAAStudioRecord(request: request, status: "queued", bootId: nil, updatedAt: "2026-10-31T09:00:00Z", report: nil)
+            let record = LAAStudioRecord(request: request, status: request.generate == nil ? "queued" : "running", bootId: nil,
+                                         updatedAt: ISO8601DateFormatter().string(from: .now), report: nil)
             fixtureRecords[request.id] = record
             return record
         }
@@ -149,9 +157,10 @@ enum LAAStudioData {
             case "studio_not_connected": return LAACopy.Studio.disconnected
             case "studio_not_accepting": return LAACopy.Studio.notAccepting
             case "studio_work_busy": return LAACopy.Studio.workBusy
-            case "studio_queue_dispatching": return "Studioへ渡しています。状態が更新されてからもう一度お試しください。"
-            case "studio_queue_full": return "Studioの順番待ちがいっぱいです。時間をおいてもう一度お試しください。"
-            case "studio_queue_unavailable": return "Studioの順番待ちを保存できませんでした。"
+            case "studio_queue_dispatching": return "Astrantiaへ渡しています。状態が更新されてからもう一度お試しください。"
+            case "studio_queue_full": return "Astrantiaの順番待ちがいっぱいです。時間をおいてもう一度お試しください。"
+            case "studio_queue_unavailable": return "Astrantiaの順番待ちを保存できませんでした。"
+            case "studio_payload_invalid": return "Macのアプリを更新してください"
             case "insufficient_scope": return LAACopy.Studio.permission
             case "studio_request_missing": return LAACopy.Studio.missing
             case "studio_revision_changed": return "作品の版が変わりました。作品一覧を更新してください。"
@@ -169,6 +178,9 @@ enum LAAStudioData {
         }
         return (error as? LAABridgeError)?.japaneseText ?? LAABridgeError.invalidResponse.japaneseText
     }
+    static func isTransportInterruption(_ error: Error) -> Bool {
+        (error as? LAABridgeError) == .networkUnreachable
+    }
     static func isAuthorizationFailure(_ error: Error) -> Bool {
         if let failure = error as? LAABridgeHTTPError { return [401, 403].contains(failure.status) }
         guard let failure = error as? LAABridgeError else { return false }
@@ -180,8 +192,12 @@ enum LAAStudioData {
         "/v1/studio/media/\(fixtureProjectID)/\(String(repeating: variant, count: 64)).png"
     }
 
-    @MainActor static func fixtureCover(path: String) -> UIImage? {
+    @MainActor static func fixtureCover(path original: String) -> UIImage? {
+        let path = LAAStudioMedia.bridgePath(original) ?? original
         let colors: (UIColor, UIColor)
+        if path == fixtureCoverPath("c") || path == fixtureCoverPath("d") {
+            return atelierFixtureCover(wide: path == fixtureCoverPath("c"))
+        }
         switch path {
         case fixtureCoverPath("a"): colors = (UIColor(LAAColor.filledButton), UIColor(LAAColor.selectionFill))
         case fixtureCoverPath("b"): colors = (UIColor(LAAColor.attention), UIColor(LAAColor.decorativeTan))
@@ -233,11 +249,71 @@ enum LAAStudioData {
                     syncedAt: nil, driveUrl: nil, deliveredRevision: 1)
             }
             return LAAStudioSnapshot(online: true, accepting: true, lastSeen: nil, projects: [project] + mockProjects,
-                                     principles: [principle], requests: [])
+                                     principles: [principle], requests: [], atelier: atelierFixtureCapability)
         }
-        var snapshot = LAAStudioSnapshot(online: true, accepting: true, lastSeen: nil, projects: mode == "empty" ? [] : [project], principles: [principle], requests: mode == "empty" ? [] : [record])
-        if mode.hasPrefix("v2") { snapshot.contract = 2 }
-        return snapshot
+        var projects = mode == "empty" ? [] : [project]
+        var records = mode == "empty" ? [] : [record]
+        let hasAtelier = ["v2", "atelier", "atelier-empty"].contains(mode)
+        let capability = hasAtelier ? atelierFixtureCapability : nil
+        if let capability, mode != "atelier-empty" {
+            let stamp = ISO8601DateFormatter()
+            let items: [(LAAStudioAsset, LAAStudioRecord)] = ["image", "video"].enumerated().map { index, kind in
+                let video = kind == "video"
+                let prefix = video ? "15849aa2" : "afe6ca31"
+                let path = fixtureCoverPath(video ? "d" : "c")
+                let asset = LAAStudioAsset(id: "piece-\(index)", name: "atl-\(prefix).\(video ? "mp4" : "png")",
+                                           kind: kind, url: video ? nil : "/api" + path.dropFirst(3), poster: video ? path : nil,
+                                           unavailable: nil, previewOnly: nil, width: video ? 1080 : 1536,
+                                           height: video ? 1350 : 864, duration: video ? 6 : nil, bytes: 910_000)
+                let prompt = video ? "薄い布に朝の光が揺れる短い映像" : "窓辺の光を受ける、一輪の菖蒲"
+                let request = LAAStudioRequest(id: "\(prefix)-6f1a-4c55-9d43-0d5f6f3b8a11", projectId: capability.projectId,
+                                               expectedRevision: index, prompt: prompt, create: nil, principle: nil,
+                                               generate: .init(kind: kind, provider: video ? "colab-ultra" : "google-ultra",
+                                                               aspect: video ? "4:5" : "16:9", stylePack: video ? nil : "paper-light"))
+                return (asset, LAAStudioRecord(request: request, status: "completed", bootId: nil,
+                                               updatedAt: stamp.string(from: .now.addingTimeInterval(video ? -4800 : -180)), report: nil))
+            }
+            projects.append(.init(id: capability.projectId, title: "Atelier · December", revision: items.count,
+                                  pages: [], assets: items.map(\.0), syncedAt: items.first?.1.updatedAt, driveUrl: nil, deliveredRevision: nil))
+            records += items.map(\.1)
+        }
+        return .init(online: true, accepting: true, lastSeen: nil, projects: projects, principles: [principle],
+                     requests: records, contract: mode.hasPrefix("v2") || hasAtelier ? 2 : nil, atelier: capability)
+    }
+
+    private static var atelierFixtureCapability: LAAAtelierCapability {
+        let checked = ISO8601DateFormatter().string(from: .now)
+        return .init(version: 1, projectId: "atelier-202612", providers: [
+            .init(id: "google-ultra", label: "Google Ultra", kinds: ["image", "video"], readiness: "unknown", checkedAt: checked),
+            .init(id: "colab-ultra", label: "Colab Ultra", kinds: ["image", "video"], readiness: "ready", checkedAt: checked,
+                  note: "セッションの使用量に応じて Colab の枠を消費します。")
+        ], aspects: LAAAtelierGenerate.aspects, stylePacks: [.init(id: "paper-light", name: "Paper Light", kinds: ["image"])])
+    }
+
+    @MainActor private static func atelierFixtureCover(wide: Bool) -> UIImage {
+        let size = wide ? CGSize(width: 960, height: 540) : CGSize(width: 540, height: 675)
+        return UIGraphicsImageRenderer(size: size).image { context in
+            let cg = context.cgContext
+            cg.scaleBy(x: size.width / 960, y: size.height / 540)
+            UIColor(LAAColor.subtleSurface).setFill()
+            cg.fill(CGRect(x: 0, y: 0, width: 960, height: 540))
+            UIColor(LAAColor.surface).setFill()
+            cg.fill(CGRect(x: 90, y: 0, width: 490, height: 540))
+            cg.setStrokeColor(UIColor(LAAColor.filledButton).cgColor)
+            cg.setLineWidth(4)
+            cg.move(to: CGPoint(x: 550, y: 530))
+            cg.addQuadCurve(to: CGPoint(x: 494, y: 203), control: CGPoint(x: 460, y: 370))
+            cg.move(to: CGPoint(x: 515, y: 460))
+            cg.addQuadCurve(to: CGPoint(x: 340, y: 325), control: CGPoint(x: 450, y: 370))
+            cg.strokePath()
+            for (angle, x, y) in [(0.45, 463.0, 185.0), (-0.7, 520.0, 176.0), (1.15, 493.0, 215.0)] {
+                cg.saveGState()
+                cg.translateBy(x: CGFloat(x), y: CGFloat(y)); cg.rotate(by: CGFloat(angle))
+                UIColor(wide ? LAAColor.attention : LAAColor.decorativeTan).withAlphaComponent(0.72).setFill()
+                cg.fillEllipse(in: CGRect(x: -48, y: -70, width: 96, height: 140))
+                cg.restoreGState()
+            }
+        }
     }
     #endif
 }

@@ -21,8 +21,8 @@ struct LAAWorkSessionImage: View {
                 Button { preview = .init(images: [image], index: 0) } label: {
                     Image(uiImage: image).resizable().aspectRatio(contentMode: .fill)
                         .frame(width: Self.width(image), height: Self.height)
-                        .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
-                        .contentShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+                        .clipShape(RoundedRectangle(cornerRadius: LAARadius.button, style: .continuous))
+                        .contentShape(RoundedRectangle(cornerRadius: LAARadius.button, style: .continuous))
                 }
                 .buttonStyle(.plain)
                 .accessibilityLabel(Text(verbatim: "Attachments"))
@@ -31,7 +31,7 @@ struct LAAWorkSessionImage: View {
             }
             else if failed { Text(verbatim: "画像が応答しません。接続を確認してください。") }
             else {
-                RoundedRectangle(cornerRadius: 12, style: .continuous).fill(LAAColor.subtleSurface)
+                RoundedRectangle(cornerRadius: LAARadius.button, style: .continuous).fill(LAAColor.subtleSurface)
                     .frame(width: Self.placeholderWidth, height: Self.height)
                     .accessibilityLabel(String("Loading attachment"))
             }

@@ -856,8 +856,12 @@ struct LAAWorkFailure: View {
             Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(LAAColor.attention)
             Text(verbatim: text).laaTextStyle(.secondary).foregroundStyle(LAAColor.text).lineLimit(1)
             Spacer(minLength: LAASpacing.x2)
-            Button { retry() } label: { Text(verbatim: LAACopy.WorkTab.retry).laaTextStyle(.secondary).foregroundStyle(LAAColor.link) }
-                .buttonStyle(.plain).frame(minHeight: 44)
+            Button(action: retry) {
+                Text(verbatim: LAACopy.WorkTab.retry)
+                    .laaTextStyle(.secondary).foregroundStyle(LAAColor.link)
+                    .laaControlHitTarget()
+            }
+            .buttonStyle(.plain)
         }
         .padding(LAASpacing.x3)
         .background(LAAColor.surface, in: RoundedRectangle(cornerRadius: LAARadius.card, style: .continuous))
@@ -951,7 +955,7 @@ struct LAAWorkSwipeRow<Content: View>: View {
     private func actionButton(_ action: Action, shown: Bool) -> some View {
         Button { finish(action) } label: {
             VStack(spacing: 2) {
-                Image(systemName: action.systemImage).font(.system(size: 16, weight: .semibold))
+                Image(systemName: action.systemImage).font(.system(size: LAAType.iconButton.icon * LAAType.platformScale, weight: .semibold))
                 Text(verbatim: action.title).laaTextStyle(.note).fontWeight(.semibold).lineLimit(1)
             }
             .foregroundStyle(LAAColor.filledButtonText)

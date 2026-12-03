@@ -5,29 +5,81 @@ import QuickLook
 import ImageIO
 
 @MainActor
-private final class LAAStudioPreviewLoader: ObservableObject {
+final class LAAStudioPreviewLoader: ObservableObject {
     @Published var file: URL?
     @Published var image: UIImage?
     @Published var loading = false
     @Published var error: String?
-    private var directory: URL?
+    @Published private(set) var dimensions: String?
+    private var worker: Task<Downloaded, Error>?
     private var generation = UUID()
-    private let limit: Int64 = 128 * 1024 * 1024
 
-    func load(path: String?, bridge: LAABridgeSession) async {
+    private struct Downloaded {
+        let url: URL
+        let image: CGImage?
+        let dimensions: String?
+    }
+    func load(path: String?, bridge: LAABridgeSession, downloadName: String? = nil) async {
         cleanup()
         let generation = self.generation
+        error = nil
+        #if DEBUG
+        if LAAStudioData.fixture != nil, downloadName == nil,
+           let path, let cover = LAAStudioData.fixtureCover(path: path) {
+            image = cover
+            return
+        }
+        #endif
         guard let path = LAAStudioMedia.bridgePath(path), let ext = path.split(separator: ".").last.map(String.init),
               let mime = Self.mime[ext] else { error = LAACopy.Studio.unsupported; return }
-        loading = true; error = nil
-        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("LAAStudio-\(UUID().uuidString)", isDirectory: true)
-        let destination = dir.appendingPathComponent("preview.\(ext)")
-        directory = dir
+        guard LAAStudioData.available(bridge) else { return }
+        loading = true
+        let revision = bridge.revision
+        #if DEBUG
+        let fixtureData = LAAStudioData.fixture == nil ? nil : LAAStudioData.fixtureCover(path: path)?.pngData()
+        #else
+        let fixtureData: Data? = nil
+        #endif
+        let work = Task.detached(priority: .userInitiated) {
+            try await Self.download(path: path, ext: ext, mime: mime, downloadName: downloadName, fixtureData: fixtureData, bridge: bridge)
+        }
+        worker = work
+        defer { if generation == self.generation { worker = nil; loading = false } }
         do {
-            try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true,
-                                                     attributes: [.protectionKey: FileProtectionType.completeUntilFirstUserAuthentication])
-            guard FileManager.default.createFile(atPath: destination.path, contents: nil,
-                                                  attributes: [.protectionKey: FileProtectionType.completeUntilFirstUserAuthentication]) else {
+            let result = try await withTaskCancellationHandler(operation: { try await work.value }, onCancel: { work.cancel() })
+            guard !Task.isCancelled, generation == self.generation, revision == bridge.revision, LAAStudioData.available(bridge) else {
+                Self.removeFileDirectory(result.url)
+                return
+            }
+            image = result.image.map { UIImage(cgImage: $0) }
+            dimensions = result.dimensions
+            file = result.url
+        } catch is CancellationError { }
+        catch {
+            guard generation == self.generation, !Task.isCancelled, revision == bridge.revision, LAAStudioData.available(bridge) else { return }
+            self.error = downloadName == nil ? "プレビューを開けません。Driveの納品を確認してください。" :
+                "作品のファイルを読み取れません。接続を確認してから再試行してください。"
+        }
+    }
+
+    private nonisolated static func download(path: String, ext: String, mime: String, downloadName: String?,
+                                             fixtureData: Data?, bridge: LAABridgeSession) async throws -> Downloaded {
+        try Task.checkCancellation()
+        let limit: Int64 = (ext == "mp4" ? 256 : 128) * 1024 * 1024
+        let fm = FileManager.default
+        let dir = fm.temporaryDirectory.appendingPathComponent("LAAStudio-\(UUID().uuidString)", isDirectory: true)
+        let stem = downloadName.map { ($0 as NSString).deletingPathExtension }
+        let safeStem = stem.flatMap { $0.range(of: #"^[a-zA-Z0-9-]{1,120}$"#, options: .regularExpression) != nil ? $0 : nil }
+        let destination = dir.appendingPathComponent("\(safeStem ?? "preview").\(ext)")
+        var finished = false
+        defer { if !finished { try? fm.removeItem(at: dir) } }
+        try fm.createDirectory(at: dir, withIntermediateDirectories: true,
+                               attributes: [.protectionKey: FileProtectionType.completeUntilFirstUserAuthentication])
+        if let fixtureData {
+            try fixtureData.write(to: destination, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
+        } else {
+            guard fm.createFile(atPath: destination.path, contents: nil,
+                                attributes: [.protectionKey: FileProtectionType.completeUntilFirstUserAuthentication]) else {
                 throw LAABridgeError.invalidResponse
             }
             let handle = try FileHandle(forWritingTo: destination)
@@ -39,47 +91,45 @@ private final class LAAStudioPreviewLoader: ObservableObject {
                 let timeout: TimeInterval? = path.hasPrefix("/v1/studio/media/catalog/") ? 150 : nil
                 let part = try await bridge.driveRange(path: path, offset: offset, length: LAADriveContent.chunkSize, timeout: timeout)
                 try Task.checkCancellation()
-                guard generation == self.generation, part.total > 0, part.total <= limit,
-                      total == nil || total == part.total, part.mimeType?.lowercased() == mime,
+                guard part.total > 0, part.total <= limit, total == nil || total == part.total, part.mimeType?.lowercased() == mime,
                       !part.data.isEmpty, Int64(part.data.count) <= part.total - offset else { throw LAABridgeError.invalidResponse }
                 total = part.total
                 try handle.write(contentsOf: part.data)
                 offset += Int64(part.data.count)
             } while offset < (total ?? 0)
             try handle.synchronize()
-            try Task.checkCancellation()
-            guard generation == self.generation else { throw CancellationError() }
-            if ["jpg", "png", "webp"].contains(ext) {
-                let options = [kCGImageSourceShouldCache: false] as CFDictionary
-                guard let source = CGImageSourceCreateWithURL(destination as CFURL, options),
-                      let thumbnail = CGImageSourceCreateThumbnailAtIndex(source, 0, [
-                        kCGImageSourceCreateThumbnailFromImageAlways: true,
-                        kCGImageSourceCreateThumbnailWithTransform: true,
-                        kCGImageSourceThumbnailMaxPixelSize: 2400,
-                        kCGImageSourceShouldCacheImmediately: true
-                      ] as CFDictionary) else { throw LAABridgeError.invalidResponse }
-                image = UIImage(cgImage: thumbnail)
-            } else if ext == "pdf" && PDFDocument(url: destination) == nil {
-                throw LAABridgeError.invalidResponse
-            }
-            file = destination
-        } catch is CancellationError {
-            if generation == self.generation { cleanup() }
-        } catch {
-            if generation == self.generation {
-                cleanup()
-                self.error = "プレビューを開けません。Driveの納品を確認してください。"
-            }
         }
-        if generation == self.generation { loading = false }
+        var image: CGImage?
+        var dimensions: String?
+        if downloadName == nil && ["jpg", "png", "webp"].contains(ext) {
+            guard let source = CGImageSourceCreateWithURL(destination as CFURL, [kCGImageSourceShouldCache: false] as CFDictionary),
+                  let thumbnail = CGImageSourceCreateThumbnailAtIndex(source, 0, [
+                    kCGImageSourceCreateThumbnailFromImageAlways: true, kCGImageSourceCreateThumbnailWithTransform: true,
+                    kCGImageSourceThumbnailMaxPixelSize: 2400, kCGImageSourceShouldCacheImmediately: true
+                  ] as CFDictionary) else { throw LAABridgeError.invalidResponse }
+            image = thumbnail
+            if let properties = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any],
+               let width = properties[kCGImagePropertyPixelWidth] as? Int, let height = properties[kCGImagePropertyPixelHeight] as? Int {
+                dimensions = "\(width) × \(height)"
+            }
+        } else if ext == "pdf" && PDFDocument(url: destination) == nil { throw LAABridgeError.invalidResponse }
+        try Task.checkCancellation()
+        finished = true
+        return .init(url: destination, image: image, dimensions: dimensions)
     }
+
     func cleanup() {
         generation = UUID()
-        file = nil; image = nil; loading = false
-        if let directory { try? FileManager.default.removeItem(at: directory); self.directory = nil }
+        worker?.cancel(); worker = nil
+        if let file { Self.removeFileDirectory(file) }
+        file = nil; image = nil; dimensions = nil; loading = false; error = nil
+    }
+
+    private nonisolated static func removeFileDirectory(_ file: URL) {
+        Task.detached(priority: .utility) { try? FileManager.default.removeItem(at: file.deletingLastPathComponent()) }
     }
     private static let mime = ["jpg": "image/jpeg", "png": "image/png", "webp": "image/webp",
-                               "pdf": "application/pdf", "usdz": "model/vnd.usdz+zip"]
+                               "pdf": "application/pdf", "usdz": "model/vnd.usdz+zip", "mp4": "video/mp4"]
 }
 
 struct LAAStudioFilePreview: View {
@@ -88,6 +138,7 @@ struct LAAStudioFilePreview: View {
     @State private var attempt = 0
     let path: String?
     var driveURL: String? = nil
+    var onDimensions: (String?) -> Void = { _ in }
     var body: some View {
         VStack(alignment: .leading, spacing: LAASpacing.x3) {
             if loader.loading && loader.image == nil && loader.file == nil {
@@ -109,7 +160,8 @@ struct LAAStudioFilePreview: View {
                     Link(destination: url) { Label { Text(verbatim: "Open in Drive") } icon: { Image(systemName: "arrow.up.right.square") }.frame(minHeight: LAASpacing.minimumTouchTarget) }
                 }
             }
-        }.task(id: "\(path ?? "")-\(attempt)") { await loader.load(path: path, bridge: bridge) }
+        }.task(id: "\(path ?? "")-\(attempt)-\(bridge.revision)") { await loader.load(path: path, bridge: bridge) }
+            .onChange(of: loader.dimensions, initial: true) { _, size in onDimensions(size) }
             .onDisappear { loader.cleanup() }
     }
 }

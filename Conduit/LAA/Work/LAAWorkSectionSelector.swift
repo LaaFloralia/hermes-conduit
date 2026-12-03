@@ -23,7 +23,15 @@ struct LAAWorkSectionSelector: View {
 
     var body: some View {
         Group {
-            if typeSize.isAccessibilitySize {
+            if desktop {
+                ViewThatFits(in: .horizontal) {
+                    row(Self.sections[...], equal: false).fixedSize(horizontal: true, vertical: false)
+                    VStack(alignment: .leading, spacing: 0) {
+                        row(Self.sections.prefix(2), equal: false)
+                        row(Self.sections.suffix(2), equal: false)
+                    }
+                }
+            } else if typeSize.isAccessibilitySize {
                 VStack(spacing: 0) {
                     row(Self.sections.prefix(2), equal: true)
                     row(Self.sections.suffix(2), equal: true)
@@ -53,10 +61,10 @@ struct LAAWorkSectionSelector: View {
         return HStack(spacing: 0) {
             ForEach(Array(items.enumerated()), id: \.element) { index, section in
                 let selected = selection == section
-                if index > 0 {
+                if !desktop && index > 0 {
                     Rectangle()
                         .fill(LAAColor.separator)
-                        .frame(width: LAAStroke.rule, height: desktop ? 14 : 11)
+                        .frame(width: LAAStroke.rule, height: LAASpace.s12)
                         .opacity(Self.showsDivider(before: index, in: items, selection: selection) ? 1 : 0)
                         .accessibilityHidden(true)
                 }
@@ -69,22 +77,21 @@ struct LAAWorkSectionSelector: View {
                         .padding(.horizontal, desktop ? LAASpace.s12 : LAASpace.s8)
                         .frame(maxWidth: equal ? .infinity : nil, minHeight: hit)
                         .background {
-                            if selected {
+                            if selected && !desktop {
                                 RoundedRectangle(cornerRadius: control.radius)
                                     .fill(LAAColor.selectionFill)
-                                    .overlay(
-                                        RoundedRectangle(cornerRadius: control.radius)
-                                            .strokeBorder(LAAColor.link.opacity(0.18), lineWidth: 0.5)
-                                    )
                                     .frame(height: typeSize.isAccessibilitySize ? nil : control.height)
-                            } else if desktop && hovered == section {
+                            } else if desktop && hovered == section && !selected {
                                 RoundedRectangle(cornerRadius: control.radius)
                                     .fill(LAAColor.subtleSurface)
                                     .frame(height: typeSize.isAccessibilitySize ? nil : control.height)
                             }
                         }
                         .overlay(alignment: .bottom) {
-                            if count(section) > 0 { countMark }
+                            if desktop && selected {
+                                Rectangle().fill(LAAColor.link).frame(height: LAAStroke.ruleStrong)
+                                    .padding(.horizontal, LAASpace.s12).accessibilityHidden(true)
+                            } else if count(section) > 0 { countMark }
                         }
                         .contentShape(Rectangle())
                 }
@@ -100,12 +107,14 @@ struct LAAWorkSectionSelector: View {
         }
         .padding(.horizontal, desktop ? LAASpace.s4 : 0)
         .background {
-            RoundedRectangle(cornerRadius: control.radius)
-                .fill(.clear)
-                .frame(height: typeSize.isAccessibilitySize ? nil : control.height)
-                .laaGlass(in: RoundedRectangle(cornerRadius: control.radius), interactive: false, tinted: false)
-                .allowsHitTesting(false)
-                .accessibilityHidden(true)
+            if !desktop {
+                RoundedRectangle(cornerRadius: control.radius)
+                    .fill(.clear)
+                    .frame(height: typeSize.isAccessibilitySize ? nil : control.height)
+                    .laaGlass(in: RoundedRectangle(cornerRadius: control.radius), interactive: false, tinted: false)
+                    .allowsHitTesting(false)
+                    .accessibilityHidden(true)
+            }
         }
     }
 

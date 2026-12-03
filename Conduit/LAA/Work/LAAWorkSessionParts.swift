@@ -33,7 +33,7 @@ struct LAAWorkMismatchLine: View {
     var body: some View {
         HStack(alignment: .firstTextBaseline, spacing: LAASpacing.x2) {
             Image(systemName: "triangle.fill")
-                .font(.system(size: 12, weight: .semibold))
+                .laaTextStyle(.note).fontWeight(.semibold)
                 .foregroundStyle(LAAColor.attention)
                 .alignmentGuide(.firstTextBaseline) { $0[.bottom] - 1 }
             VStack(alignment: .leading, spacing: 2) {
@@ -148,7 +148,7 @@ private struct LAAWorkEchoThumb: View {
     var body: some View {
         Image(uiImage: image).resizable().scaledToFill()
             .frame(width: 96, height: 96)
-            .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+            .clipShape(RoundedRectangle(cornerRadius: LAARadius.button, style: .continuous))
     }
 }
 

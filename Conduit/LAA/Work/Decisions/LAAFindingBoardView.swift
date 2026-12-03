@@ -1,4 +1,5 @@
 #if LAA_BUILD
+import LAAKit
 import SwiftUI
 
 /// Findings: newest first, one quiet line each. On the Mac the list keeps its
@@ -23,7 +24,7 @@ struct LAAFindingBoardView: View {
             .tint(LAAColor.link)
             .refreshable { await board.load(bridge) }
             .onChange(of: rowIDs, initial: true) { _, ids in selectFirstIfNeeded(ids) }
-            .sheet(item: $selected) { item in
+            .laaPhoneDetail(desktop: laaDesktop, item: $selected) { item in
                 NavigationStack {
                     LAAFindingDetailView(item: board.items.first { $0.id == item.id } ?? item, board: board) {
                         selected = nil
@@ -53,7 +54,7 @@ struct LAAFindingBoardView: View {
         case .failed(let text) where board.items.isEmpty:
             message(title: LAAFindingCopy.loadFailed, detail: text, identifier: "work.findings.failure", retry: true)
         case .idle:
-            LAALoadingDots().padding(20).frame(maxWidth: .infinity, maxHeight: .infinity)
+            LAALoadingDots().padding(LAASpace.s24).frame(maxWidth: .infinity, maxHeight: .infinity)
         default:
             if board.items.isEmpty && board.failure == nil && !board.loading {
                 message(title: LAAFindingCopy.empty, identifier: "work.findings.empty")
@@ -73,24 +74,34 @@ struct LAAFindingBoardView: View {
 
     @ViewBuilder private var notice: some View {
         if let text = noticeText {
-            Text(verbatim: text).laaTextStyle(.secondary).foregroundStyle(LAAColor.attention)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .accessibilityIdentifier("work.findings.notice")
+            Group {
+                if board.failure == nil && board.readIsStale && !board.items.isEmpty {
+                    LAAReconnectNotice(active: board.loading)
+                } else {
+                    Text(verbatim: text).laaTextStyle(.secondary).foregroundStyle(LAAColor.attention)
+                }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .accessibilityIdentifier("work.findings.notice")
         }
     }
 
     private var phoneList: some View {
         List {
-            if board.failure != nil || board.phase != .loaded {
-                Section { notice }
+            if noticeText != nil {
+                notice
+                    .padding(.vertical, LAASpace.s8)
+                    .listRowBackground(Color.clear)
+                    .listRowSeparator(.hidden)
             }
-            Section {
-                ForEach(board.items) { item in
-                    row(item).listRowBackground(LAAColor.surface)
-                }
+            ForEach(board.items) { item in
+                row(item)
+                    .listRowInsets(EdgeInsets(top: 0, leading: LAASpacing.horizontal, bottom: 0, trailing: LAASpacing.horizontal))
+                    .listRowBackground(Color.clear)
+                    .listRowSeparatorTint(LAAColor.separator)
             }
         }
-        .listStyle(.insetGrouped)
+        .listStyle(.plain)
         .scrollContentBackground(.hidden)
     }
 

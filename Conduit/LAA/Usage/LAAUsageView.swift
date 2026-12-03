@@ -26,7 +26,7 @@ struct LAARefreshGlyph: View {
 
     var body: some View {
         Image(systemName: "arrow.clockwise")
-            .font(.system(size: 13, weight: .bold))
+            .laaTextStyle(.secondary).fontWeight(.semibold)
             .rotationEffect(.degrees(angle))
             .onChange(of: spinning, initial: true) { _, now in
                 guard now, !reduceMotion else { withAnimation(.easeOut(duration: 0.2)) { angle = 0 }; return }
@@ -86,7 +86,12 @@ struct LAAUsageView: View {
         .tint(LAAColor.link)
         .navigationTitle("")
         .navigationBarTitleDisplayMode(.inline)
-        .toolbarBackground(laaDesktop ? .automatic : .hidden, for: .navigationBar)
+        .toolbarBackground(.hidden, for: .navigationBar)
+        .laaMacSectionCommands(LAAMacSectionCommands(
+            canCreate: false,
+            canReload: bridge.status == .paired && !state.isRefreshing,
+            reload: { Task { await refresh() } }
+        ), enabled: laaDesktop && !isModalSheet)
         .sheet(isPresented: $showPairing) {
             LAAPairingView().environmentObject(bridge).laaSheetSize(.form)
         }
@@ -113,8 +118,12 @@ struct LAAUsageView: View {
                     connection
                 } else {
                     feedError
-                    services
-                    storage
+                    if state.usage.value != nil {
+                        services
+                        storage
+                    } else if state.usage.error == nil {
+                        LAALoadingDots()
+                    }
                 }
             }
             .padding(.horizontal, LAASpacing.x5)
@@ -173,22 +182,31 @@ struct LAAUsageView: View {
                  ? "接続が無効です。Macと再接続してください。" : "Macとの接続が必要です。「Connect」から設定してください。")
                 .laaTextStyle(.secondary).foregroundStyle(LAAColor.secondaryText)
             Spacer(minLength: 0)
-            Button { showPairing = true } label: { Text(verbatim: "Connect") }
-                .frame(minHeight: LAASpacing.minimumTouchTarget)
-                .accessibilityIdentifier("laa.bridge.openPairing")
+            Button { showPairing = true } label: {
+                Text(verbatim: "Connect").laaControlHitTarget()
+            }
+            .buttonStyle(.plain).foregroundStyle(LAAColor.link)
+            .accessibilityIdentifier("laa.bridge.openPairing")
         }
     }
 
     @ViewBuilder private var feedError: some View {
         if let problem = state.usage.error {
-            HStack(spacing: LAASpacing.x3) {
-                Text(verbatim: problem.japaneseText)
-                    .laaTextStyle(.secondary).foregroundStyle(LAAColor.attention)
+            if case .bridge(let error) = problem, error.isConnectionInterrupted, state.usage.value != nil {
+                LAAReconnectNotice(active: state.isRefreshing)
                     .accessibilityIdentifier("laa.usage.error")
-                Spacer(minLength: 0)
-                Button { Task { await refresh() } } label: { Text(verbatim: "Retry") }
-                    .frame(minWidth: LAASpacing.minimumTouchTarget, minHeight: LAASpacing.minimumTouchTarget)
+            } else {
+                HStack(spacing: LAASpace.s12) {
+                    Text(verbatim: problem.japaneseText)
+                        .laaTextStyle(.secondary).foregroundStyle(LAAColor.attention)
+                        .accessibilityIdentifier("laa.usage.error")
+                    Spacer(minLength: 0)
+                    Button { Task { await refresh() } } label: {
+                        Text(verbatim: "Retry").laaControlHitTarget()
+                    }
+                    .buttonStyle(.plain).foregroundStyle(LAAColor.link)
                     .disabled(state.isRefreshing)
+                }
             }
         }
     }

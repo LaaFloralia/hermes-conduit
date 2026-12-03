@@ -1,4 +1,5 @@
 #if LAA_BUILD
+import LAAKit
 import SwiftUI
 import UIKit
 
@@ -10,6 +11,7 @@ struct LAAChatsContent: View {
     var settingsAvailable: Bool
     /// The Mac's split list: the highlighted row and the menu bar's requests.
     var selection: LAAChatsListSelection? = nil
+    var restoreProjectFocus: UUID? = nil
     var openPerson: (LAAChatsPerson) -> Void
     var callPerson: ((LAAChatsPerson) -> Void)? = nil
     /// Legacy hosted rooms are no longer listed; kept for older callers.
@@ -52,18 +54,44 @@ struct LAAChatsContent: View {
         !groups.isEmpty || !staff.isEmpty || !matchingProjects.isEmpty
     }
 
+    private let columnInset = LAASpace.s16 + LAASpace.s4
+    private var trailingInset: CGFloat { columnInset + (laaDesktop ? LAASpace.s8 : 0) }
+    private let projectsAnchor = "laa.chatProject.section"
+
     var body: some View {
+        ScrollViewReader { proxy in
+            scrollContent { proxy.scrollTo(projectsAnchor, anchor: .top) }
+                .onChange(of: focusedRow) { _, id in
+                    if let id { proxy.scrollTo(id) }
+                }
+                .onChange(of: restoreProjectFocus) { _, id in
+                    guard let id else { return }
+                    let row = LAAChatsRowID.project(id)
+                    focusedRow = rowIDs.contains(row) ? row : rowIDs.first
+                }
+        }
+    }
+
+    private func scrollContent(jumpToProjects: @escaping () -> Void) -> some View {
         ScrollView {
-            VStack(alignment: .leading, spacing: 32) {
+            VStack(alignment: .leading, spacing: LAASpace.s32) {
                 // The Mac's window bar belongs to the whole window, so the
                 // list's own new button sits by its heading there.
-                HStack(alignment: .bottom) {
+                HStack(spacing: LAASpace.s8) {
                     LAATabHeading(title: LAACopy.chatsTitle, identifier: "laa.chats.heading")
-                    if laaDesktop {
-                        Spacer()
-                        newChatButton.buttonStyle(.borderless).foregroundStyle(LAAColor.link)
+                    Spacer(minLength: 0)
+                    if openProject != nil && !searching {
+                        Button(action: jumpToProjects) {
+                            Text(verbatim: LAACopy.ChatProjects.title)
+                                .laaTextStyle(.secondary)
+                                .laaControlHitTarget()
+                        }
+                        .buttonStyle(.plain)
+                        .foregroundStyle(LAAColor.link)
                     }
+                    if laaDesktop { newChatButton.buttonStyle(.plain).foregroundStyle(LAAColor.link) }
                 }
+                .padding(.trailing, trailingInset - columnInset)
                 if showSearch { search }
                 if snapshot.groupsState == .offline {
                     HStack(spacing: 8) {
@@ -83,11 +111,12 @@ struct LAAChatsContent: View {
                         LazyVStack(alignment: .leading, spacing: 0) {
                             projectSection.onAppear { projectsAppeared?() }
                         }
+                        .id(projectsAnchor)
                     }
                     if searching { searchIncomplete }
                 }
             }
-            .padding(.horizontal, 20)
+            .padding(.horizontal, columnInset)
             .padding(.top, LAASpacing.x3)
             .padding(.bottom, LAASpacing.x8)
         }
@@ -100,7 +129,10 @@ struct LAAChatsContent: View {
             if !laaDesktop { ToolbarItem(placement: .topBarTrailing) { newChatButton } }
         }
         .scrollDismissesKeyboard(.interactively)
-        .onChange(of: query) { _, _ in searchChanged() }
+        .onChange(of: query) { _, _ in
+            if searching { projectsAppeared?() }
+            searchChanged()
+        }
         // The arrow keys walk the rows the list actually shows; Return opens
         // the focused one, so the list answers the keyboard the way the Mac's
         // other lists do. ⌘N, ⌘F and ⌘R come from the menu bar, which reads
@@ -175,9 +207,12 @@ struct LAAChatsContent: View {
         return .handled
     }
 
-    private func rowChrome(_ id: String) -> some ViewModifier {
-        LAAChatsRowChrome(active: selection != nil, selected: isSelected(id),
-                          hovering: hoveredRow == id)
+    private func rowChrome(_ id: String) -> some View {
+        LAAListRowChrome(selected: isSelected(id), hovered: selection != nil && hoveredRow == id)
+    }
+
+    private func rowInsets<Label: View>(_ label: Label) -> some View {
+        label.padding(.leading, columnInset).padding(.trailing, trailingInset).contentShape(Rectangle())
     }
 
     /// One row's pointer entry and exit. A row clears the highlight only if
@@ -200,10 +235,12 @@ struct LAAChatsContent: View {
     }
 
     private var retryButton: some View {
-        Button(LAACopy.chatsRetry, action: retry)
-            .buttonStyle(.borderless)
-            .laaTextStyle(.secondary).foregroundStyle(LAAColor.link)
-            .frame(minHeight: LAASpacing.minimumTouchTarget)
+        Button(action: retry) {
+            Text(verbatim: LAACopy.chatsRetry)
+                .laaTextStyle(.secondary).foregroundStyle(LAAColor.link)
+                .laaControlHitTarget()
+        }
+        .buttonStyle(.plain)
     }
 
     // MARK: Groups
@@ -218,14 +255,16 @@ struct LAAChatsContent: View {
                     ForEach(groups) { row in
                         let id = LAAChatsRowID.group(row.id)
                         Button { openGroup(row.group) } label: {
-                            LAAGroupListRow(row: row, selected: isSelected(id), desktop: selection != nil)
+                            rowInsets(LAAGroupListRow(row: row, selected: isSelected(id), desktop: selection != nil))
                         }
                         .buttonStyle(LAAListRowStyle())
                         .accessibilityAddTraits(isSelected(id) ? .isSelected : [])
                         .accessibilityIdentifier("laa.chats.group.\(row.id)")
-                        .modifier(rowChrome(id))
+                        .background { rowChrome(id) }
                         .focused($focusedRow, equals: id)
                         .onHover(perform: hover(id))
+                        .padding(.horizontal, -columnInset)
+                        .id(id)
                     }
                 }
             }
@@ -275,6 +314,9 @@ struct LAAChatsContent: View {
         return HStack(spacing: 0) {
             Button { openPerson(person) } label: {
                 personRow(person, selected: isSelected(id))
+                    .padding(.leading, columnInset)
+                    .padding(.trailing, person.staff == .monet && callPerson != nil && person.available ? 0 : trailingInset)
+                    .contentShape(Rectangle())
             }
             .buttonStyle(LAAListRowStyle())
             .disabled(!person.available)
@@ -284,14 +326,18 @@ struct LAAChatsContent: View {
             .focused($focusedRow, equals: id)
             if person.staff == .monet, let callPerson, person.available {
                 Button { callPerson(person) } label: {
-                    LAACompactGlassIcon(icon: .call)
-                }.buttonStyle(.plain).fixedSize()
+                    LAAIconImage(.call, size: LAAType.iconButton.icon * LAAType.platformScale)
+                        .foregroundStyle(LAAColor.link)
+                        .laaControlHitTarget()
+                }.buttonStyle(.plain).padding(.trailing, trailingInset)
                     .accessibilityLabel(String("Call Monet"))
                     .accessibilityIdentifier("laa.chats.monet.call")
             }
         }
-        .modifier(rowChrome(id))
+        .background { rowChrome(id) }
         .onHover(perform: hover(id))
+        .padding(.horizontal, -columnInset)
+        .id(id)
     }
 
     private func personRow(_ person: LAAChatsPerson, selected: Bool = false) -> some View {
@@ -328,9 +374,8 @@ struct LAAChatsContent: View {
 
     private var newChatButton: some View {
         Button(action: newGroup) {
-            Image(systemName: "plus")
-                .frame(minWidth: laaDesktop ? LAASpacing.minimumTouchTarget : nil,
-                       minHeight: laaDesktop ? LAASpacing.minimumTouchTarget : nil)
+            Image(systemName: "plus").font(.system(size: LAAType.iconButton.icon * LAAType.platformScale))
+                .laaControlHitTarget()
         }
         .disabled(!snapshot.canCreateGroup)
         .accessibilityLabel(Text(verbatim: LAACopy.chatsNew))
@@ -347,10 +392,13 @@ struct LAAChatsContent: View {
                 sectionHeader(LAACopy.ChatProjects.title)
                 Spacer(minLength: 0)
                 if !searching, let newProject, projectsLoaded, !projectsUnavailable {
-                    Button(LAACopy.ChatProjects.new, action: newProject)
-                        .buttonStyle(.borderless).laaTextStyle(.secondary).foregroundStyle(LAAColor.link)
-                        .frame(minHeight: LAASpacing.minimumTouchTarget)
-                        .accessibilityIdentifier("laa.chatProject.new")
+                    Button(action: newProject) {
+                        Text(verbatim: LAACopy.ChatProjects.new)
+                            .laaTextStyle(.secondary).foregroundStyle(LAAColor.link)
+                            .laaControlHitTarget()
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityIdentifier("laa.chatProject.new")
                 }
             }
             if !projectsLoaded { LAALoadingDots() }
@@ -364,14 +412,17 @@ struct LAAChatsContent: View {
                         Text(verbatim: project.model.name).laaTextStyle(.secondary).foregroundStyle(LAAColor.secondaryText)
                     }
                     .frame(maxWidth: .infinity, alignment: .leading)
-                    .padding(.vertical, LAASpacing.x2)
-                    .frame(minHeight: LAASpacing.minimumTouchTarget)
-                    .contentShape(Rectangle())
+                    .padding(.vertical, LAASpace.s8)
+                    .padding(.leading, columnInset).padding(.trailing, trailingInset)
+                    .laaControlHitTarget()
                 }
                 .buttonStyle(.plain)
-                .modifier(rowChrome(id))
+                .background { rowChrome(id) }
                 .onHover(perform: hover(id))
                 .focused($focusedRow, equals: id)
+                .padding(.horizontal, -columnInset)
+                .id(id)
+                .accessibilityAddTraits(isSelected(id) ? .isSelected : [])
                 .accessibilityIdentifier("laa.chatProject.row.\(project.id.uuidString)")
                 Divider()
             }
@@ -449,7 +500,7 @@ struct LAAGroupFaces: View {
             switch faces.count {
             case 0:
                 Image(systemName: "person.2.fill").laaTextStyle(.secondary).foregroundStyle(LAAColor.link)
-                    .frame(width: size, height: size).background(LAAColor.subtleSurface, in: Circle())
+                    .frame(width: size, height: size)
             case 1:
                 face(faces[0], diameter: size)
             case 2:
@@ -511,8 +562,6 @@ private enum LAAChatsRowTarget {
     case project(UUID)
 }
 
-/// Mac only: a row's selected and hovered fill. `active` is false on the
-/// phone, where the list draws neither, so the row is untouched there.
 /// A name and its role on one line. The role shows whole or not at all: a
 /// role squeezed by a long name or large text was cut mid-glyph with no
 /// ellipsis, and a name never breaks inside a word ("Mone / t").
@@ -523,28 +572,12 @@ private struct LAAChatsNameLine<Name: View>: View {
     var body: some View {
         ViewThatFits(in: .horizontal) {
             if let role {
-                HStack(spacing: 6) {
+                HStack(spacing: LAASpace.s8) {
                     name.lineLimit(1).fixedSize()
                     LAARoleBadge(role: role).fixedSize()
                 }
             }
-            name.lineLimit(1)
-        }
-    }
-}
-
-private struct LAAChatsRowChrome: ViewModifier {
-    let active: Bool
-    let selected: Bool
-    let hovering: Bool
-
-    func body(content: Content) -> some View {
-        content.background {
-            if active {
-                RoundedRectangle(cornerRadius: LAARadius.card)
-                    .fill(selected ? LAAColor.selectionFill
-                          : (hovering ? LAAColor.subtleSurface.opacity(0.7) : Color.clear))
-            }
+            name.fixedSize(horizontal: false, vertical: true)
         }
     }
 }

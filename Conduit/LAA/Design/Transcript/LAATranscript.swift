@@ -171,7 +171,8 @@ struct LAATranscriptSpeakerLine<Avatar: View>: View {
         Text(verbatim: name)
             .font(.system(size: LAATranscriptMetrics.speakerNameSize, weight: .medium))
             .foregroundStyle(LAAColor.text)
-            .lineLimit(1)
+            .fixedSize(horizontal: false, vertical: true)
+            .layoutPriority(1)
             .laaPhotoSupportingText()
             .accessibilityIdentifier(nameIdentifier)
     }
@@ -185,7 +186,7 @@ struct LAATranscriptRoleLabel: View {
         Text(verbatim: role)
             .font(.system(size: size, weight: .medium))
             .foregroundStyle(LAAColor.secondaryText)
-            .lineLimit(1)
+            .fixedSize(horizontal: false, vertical: true)
             .laaPhotoSupportingText()
     }
 }

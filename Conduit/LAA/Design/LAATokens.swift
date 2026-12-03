@@ -124,6 +124,10 @@ extension LAASpacing {
 
 enum LAARadius {
     static let card = LAAKit.LAARadius.card
+    static let selection = LAAKit.LAARadius.selection
+    static let button = LAAKit.LAARadius.button
+    static let medium = LAAKit.LAARadius.medium
+    static let small = LAAKit.LAARadius.small
     static let bubble = LAAKit.LAARadius.bubble
     static let selectionChip = LAAKit.LAARadius.chip
     static let photo = LAAKit.LAARadius.photo

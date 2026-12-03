@@ -1,4 +1,5 @@
 #if LAA_BUILD
+import LAAKit
 import SwiftUI
 import UniformTypeIdentifiers
 
@@ -35,6 +36,7 @@ struct LAAWorkProjectHome: View {
     @State private var uploading = false
     @State private var busyRequirement: String?
     @State private var actionError: String?
+    @State private var showsInspector = false
 
     init(project: LAAWorkProject, drafts: ComposerDraftStore) {
         _project = State(initialValue: project); self.drafts = drafts
@@ -53,11 +55,17 @@ struct LAAWorkProjectHome: View {
                                    actionError: actionError, busyRequirement: busyRequirement,
                                    uploading: uploading, showArchived: showArchived,
                                    moreSessions: sessionsCursor != nil, moreArchived: archivedCursor != nil,
-                                   readingMore: readingMore, canChange: project.etag != nil && !project.isArchived, actions: actions)
-                    .padding(.horizontal, LAASpacing.horizontal).padding(.vertical, LAASpacing.x4)
-                    .frame(maxWidth: laaDesktop ? LAADesktopMetrics.documentWidth : 720, alignment: .leading)
-                    .frame(maxWidth: .infinity, alignment: laaDesktop ? .center : .leading)
+                                   readingMore: readingMore, canChange: project.etag != nil && !project.isArchived,
+                                   actions: actions, showsInspector: laaDesktop && showsInspector)
+                    .padding(.horizontal, laaDesktop ? LAACanvas.mac.margin : LAASpacing.horizontal)
+                    .padding(.vertical, LAASpace.s16)
+                    .frame(maxWidth: laaDesktop && showsInspector ? .infinity : LAACanvas.mac.readingMeasureMax + LAACanvas.mac.margin * 2,
+                           alignment: .leading)
+                    .frame(maxWidth: .infinity, alignment: .leading)
             }
+            .onGeometryChange(for: Bool.self) { geometry in
+                LAADesktopMetrics.showsProjectInspector(detailWidth: geometry.size.width)
+            } action: { showsInspector = $0 }
             .refreshable { await load(force: true) }
         }
         .navigationTitle(Text(verbatim: ""))

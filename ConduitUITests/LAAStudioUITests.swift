@@ -135,14 +135,13 @@ final class LAAStudioUITests: XCTestCase {
         XCTAssertTrue(revise.exists)
         XCTAssertFalse(app.navigationBars["制作を依頼"].exists)
         app.navigationBars.buttons.element(boundBy: 0).tap()
-        app.buttons["Done"].tap()
+        openLibrary(app, item: "principles")
         let principle = app.buttons.matching(NSPredicate(format: "label CONTAINS %@", "Sample")).firstMatch
         XCTAssertTrue(principle.waitForExistence(timeout: 10)); principle.tap()
         XCTAssertTrue(app.staticTexts["Fixture principle"].waitForExistence(timeout: 10))
         XCTAssertTrue(app.buttons["この原則で始める"].exists)
         app.navigationBars.buttons.element(boundBy: 0).tap()
-        openWorks(app)
-        openLibrary(app)
+        openLibrary(app, item: "catalog")
         let document = app.buttons.matching(NSPredicate(format: "label CONTAINS %@", "Sample document")).firstMatch
         if !document.isHittable { app.swipeUp() }
         XCTAssertTrue(document.waitForExistence(timeout: 10)); document.tap()
@@ -180,7 +179,7 @@ final class LAAStudioUITests: XCTestCase {
             if !send.isHittable { app.swipeUp() }; send.tap()
             let dismissed = XCTNSPredicateExpectation(predicate: NSPredicate(format: "exists == false"), object: send)
             XCTAssertEqual(XCTWaiter.wait(for: [dismissed], timeout: 15), .completed)
-            XCTAssertTrue(app.navigationBars["All Works"].exists)
+            XCTAssertTrue(app.buttons["laa.studio.openAllWorks"].exists)
         }
         XCTAssertEqual(try helper("create-count"), "4")
         XCTAssertEqual(try helper("create-reference"), "1")
@@ -188,25 +187,16 @@ final class LAAStudioUITests: XCTestCase {
     }
 
     private func openWorks(_ app: XCUIApplication) {
-        let menu = app.buttons["laa.studio.menu"]
-        XCTAssertTrue(menu.waitForExistence(timeout: 30))
-        XCTAssertFalse(app.buttons["laa.studio.work.70175325-5cf4-421f-8a6f-95beae8fca92"].exists)
-        if !menu.isHittable { app.swipeUp() }
-        menu.tap()
-        let allWorks = app.buttons["laa.studio.allWorks"]
-        XCTAssertTrue(allWorks.waitForExistence(timeout: 10))
-        allWorks.tap()
-        XCTAssertTrue(app.navigationBars["All Works"].waitForExistence(timeout: 10))
+        let works = app.buttons["laa.atelier.section.works"]
+        XCTAssertTrue(works.waitForExistence(timeout: 30)); works.tap()
+        XCTAssertTrue(app.buttons["laa.studio.openAllWorks"].waitForExistence(timeout: 10))
     }
 
-    private func openLibrary(_ app: XCUIApplication) {
-        let menu = app.buttons["laa.studio.menu"]
-        XCTAssertTrue(menu.waitForExistence(timeout: 30))
-        if !menu.isHittable { app.swipeUp() }
-        menu.tap()
-        let library = app.buttons["laa.studio.library.open"]
-        XCTAssertTrue(library.waitForExistence(timeout: 10))
-        library.tap()
+    private func openLibrary(_ app: XCUIApplication, item: String) {
+        let library = app.buttons["laa.atelier.section.library"]
+        XCTAssertTrue(library.waitForExistence(timeout: 30)); library.tap()
+        let row = app.buttons["laa.atelier.library.\(item)"]
+        XCTAssertTrue(row.waitForExistence(timeout: 20)); row.tap()
     }
 
     func testDocumentShowsLoadingWhileDriveRetrievesIt() throws {
@@ -223,8 +213,7 @@ final class LAAStudioUITests: XCTestCase {
         let pair = app.buttons["laa.bridge.pair"]
         if !pair.isHittable { app.swipeUp() }
         pair.tap()
-        openWorks(app)
-        openLibrary(app)
+        openLibrary(app, item: "catalog")
         let document = app.buttons.matching(NSPredicate(format: "label CONTAINS %@", "Sample document")).firstMatch
         if !document.isHittable { app.swipeUp() }
         XCTAssertTrue(document.waitForExistence(timeout: 10)); document.tap()

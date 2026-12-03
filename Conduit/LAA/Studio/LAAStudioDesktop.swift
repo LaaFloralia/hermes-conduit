@@ -1,4 +1,5 @@
 #if LAA_BUILD
+import LAAKit
 import SwiftUI
 
 /// What the Studio detail column is showing on the Mac.
@@ -15,7 +16,7 @@ struct LAAStudioDesktopRow: View {
     var status: String? = nil
     var attention = false
     var thumbnail: String? = nil
-    var symbol = "doc.richtext"
+    var symbol: String? = "doc.richtext"
     let isSelected: Bool
     let open: () -> Void
     @State private var hovering = false
@@ -23,17 +24,19 @@ struct LAAStudioDesktopRow: View {
     var body: some View {
         Button(action: open) {
             HStack(alignment: .top, spacing: LAASpacing.x3) {
-                if thumbnail != nil || symbol == "doc.richtext" {
+                if let symbol {
                     LAAStudioThumbnail(path: thumbnail, symbol: symbol)
                         .frame(width: 44, height: 44)
-                        .clipShape(RoundedRectangle(cornerRadius: LAASpacing.x2))
+                        .clipShape(RoundedRectangle(cornerRadius: LAARadius.small))
                         .accessibilityHidden(true)
                 }
                 VStack(alignment: .leading, spacing: LAASpacing.x1) {
                     Text(verbatim: title).laaTextStyle(.body).fontWeight(isSelected ? .semibold : .regular)
                         .foregroundStyle(LAAColor.text).lineLimit(2).multilineTextAlignment(.leading)
-                    Text(verbatim: detail).laaTextStyle(.secondary)
-                        .foregroundStyle(attention ? LAAColor.attention : LAAColor.secondaryText).lineLimit(2)
+                    if !detail.isEmpty {
+                        Text(verbatim: detail).laaTextStyle(.secondary)
+                            .foregroundStyle(attention ? LAAColor.attention : LAAColor.secondaryText).lineLimit(2)
+                    }
                     if let status {
                         Text(verbatim: status).laaTextStyle(.secondary).foregroundStyle(LAAColor.secondaryText)
                     }
@@ -42,41 +45,15 @@ struct LAAStudioDesktopRow: View {
             }
             .padding(.horizontal, LAASpacing.x3)
             .padding(.vertical, LAASpacing.x2)
-            .frame(maxWidth: .infinity, minHeight: LAASpacing.minimumRowHeight, alignment: .leading)
-            .background(isSelected ? LAAColor.selectionFill : (hovering ? LAAColor.subtleSurface.opacity(0.7) : Color.clear),
-                        in: RoundedRectangle(cornerRadius: LAASpacing.x2))
+            .frame(maxWidth: .infinity, minHeight: LAASpacing.minimumTouchTarget, alignment: .leading)
+            .background { LAAListRowChrome(selected: isSelected, hovered: hovering) }
+            .overlay(alignment: .bottom) { Rectangle().fill(LAAColor.separator).frame(height: LAAStroke.rule) }
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
         .onHover { hovering = $0 }
         .help(title)
         .accessibilityAddTraits(isSelected ? .isSelected : [])
-    }
-}
-
-/// Header of the Studio list column.
-struct LAAStudioDesktopHeader: View {
-    let canRefresh: Bool
-    let isRefreshing: Bool
-    let refresh: () -> Void
-
-    var body: some View {
-        HStack(alignment: .firstTextBaseline, spacing: LAASpacing.x2) {
-            Text(verbatim: LAACopy.tabTitle(.studio)).font(LAAType.screenTitle).foregroundStyle(LAAColor.text)
-                .accessibilityAddTraits(.isHeader)
-            Spacer(minLength: 0)
-            if canRefresh {
-                Button(action: refresh) {
-                    Image(systemName: "arrow.clockwise")
-                        .frame(minWidth: LAASpacing.minimumTouchTarget, minHeight: LAASpacing.minimumTouchTarget)
-                }
-                .buttonStyle(.plain)
-                .disabled(isRefreshing)
-                .help("再読み込み (⌘R)")
-                .accessibilityLabel(Text(verbatim: LAACopy.Studio.refresh))
-                .accessibilityIdentifier("laa.studio.refresh")
-            }
-        }
     }
 }
 

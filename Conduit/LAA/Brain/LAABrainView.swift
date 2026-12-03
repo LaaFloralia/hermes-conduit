@@ -3,11 +3,17 @@ import LAAKit
 import SwiftUI
 import UniformTypeIdentifiers
 
-private struct BrainLoadKey: Equatable { let revision: Int; let localRevision: Int; let inbox: Bool; let mac: Bool }
-private struct BrainSearchKey: Equatable { let revision: Int; let localRevision: Int; let indexRevision: Int; let inbox: Bool; let query: String; let count: Int }
+private struct BrainRemoteScope: Equatable {
+    let address: String
+    let deviceID: String?
+    let revision: Int
+    let inbox: Bool
+}
+private struct BrainLoadKey: Equatable { let remote: BrainRemoteScope?; let localRevision: Int }
+private struct BrainSearchKey: Equatable { let source: BrainLoadedSource?; let remote: BrainRemoteScope?; let localRevision: Int; let indexRevision: Int; let query: String }
 private enum BrainLoadedSource: Equatable {
     case local(LAABrainLocalVault.Location?)
-    case remote(inbox: Bool)
+    case remote(BrainRemoteScope)
 }
 
 struct LAABrainPending: Codable {
@@ -63,6 +69,16 @@ struct LAABrainView: View {
     @State private var selectedTag: String?
     @State private var pending: LAABrainPending?
     @State private var loadedSource: BrainLoadedSource?
+    @State private var activeRemoteScope: BrainRemoteScope?
+
+    private var remoteScope: BrainRemoteScope? {
+        guard !local.isSelected, showMacSource || useBridgeFixture, LAABrainData.available(bridge) else { return nil }
+        return .init(address: bridge.address, deviceID: bridge.deviceID, revision: bridge.revision, inbox: includeInbox)
+    }
+    private var showsRemoteListing: Bool {
+        guard let remoteScope else { return false }
+        return loadedSource == .remote(remoteScope)
+    }
 
     var body: some View {
         NavigationStack(path: $path) {
@@ -150,7 +166,7 @@ struct LAABrainView: View {
                 enabled: local.isSelected && path.isEmpty && localMode != 1 && !editorIsOpen
             )
             .navigationDestination(for: LAABrainRoute.self) { route in
-                switch route {
+                if local.isSelected || showsRemoteListing { switch route {
                 case .folder(let folder):
                     folderDestination(folder)
                         .navigationTitle("")
@@ -190,7 +206,7 @@ struct LAABrainView: View {
                                      togglePin: { togglePin(reference.path) }, path: $path,
                                      autoEditPath: $autoEditPath, editorIsOpen: $editorIsOpen, readingPositions: readingPositions)
                         .laaHidesTabBar()
-                }
+                } }
             }
         }
         .tint(LAAColor.link)
@@ -261,8 +277,9 @@ struct LAABrainView: View {
                 openDailyIfPossible()
             } catch { localError = (error as? LAABrainVaultError)?.message ?? LAABrainVaultError.unreadable.message }
         }
-        .task(id: BrainLoadKey(revision: bridge.revision, localRevision: local.revision, inbox: includeInbox, mac: showMacSource || useBridgeFixture)) { await load() }
-        .task(id: BrainSearchKey(revision: bridge.revision, localRevision: local.revision, indexRevision: indexRevision, inbox: includeInbox, query: query, count: files.count)) { await search() }
+        .onChange(of: remoteScope, initial: true) { _, scope in synchronizeRemote(scope) }
+        .task(id: BrainLoadKey(remote: remoteScope, localRevision: local.revision)) { await load() }
+        .task(id: BrainSearchKey(source: loadedSource, remote: remoteScope, localRevision: local.revision, indexRevision: indexRevision, query: query)) { await search() }
         .onChange(of: dailyRequest.id, initial: true) { _, _ in openDailyIfPossible() }
         .onChange(of: local.state) { _, _ in openDailyIfPossible() }
         .onChange(of: dailyBlocked) { _, _ in openDailyIfPossible() }
@@ -359,7 +376,7 @@ struct LAABrainView: View {
     }
 
     @ViewBuilder private var desktopDetail: some View {
-        if let selection = desktopSelection {
+        if (local.isSelected || showsRemoteListing), let selection = desktopSelection {
             LAABrainNoteView(reference: selection, files: files, local: local, isLocal: local.isReady,
                              index: index, isPinned: pins.contains(selection.path),
                              togglePin: { togglePin(selection.path) }, path: desktopPath,
@@ -568,9 +585,9 @@ struct LAABrainView: View {
 
     private var localIntroduction: some View {
         VStack(alignment: .leading, spacing: LAASpacing.x3) {
-            Text("SyncTrainで同期しているBrainフォルダを選んでください。")
+            Text("フォルダを選んでください。")
             Button("フォルダを選ぶ") { chooseFolder = true }
-                .laaGlassButton(prominent: true).accessibilityIdentifier("laa.brain.chooseFolder")
+                .buttonStyle(.laaPrimary).accessibilityIdentifier("laa.brain.chooseFolder")
             Button(String("Open via Mac")) { showMacSource = true }.laaTextStyle(.secondary)
                 .accessibilityIdentifier("laa.brain.openMac")
         }.foregroundStyle(LAAColor.text)
@@ -854,10 +871,12 @@ struct LAABrainView: View {
         VStack(alignment: .leading, spacing: LAASpacing.section) {
             LAASearchField(placeholder: LAACopy.Brain.search, text: $query,
                            identifier: "laa.brain.search", focus: $searchFocused)
-            if !query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { searchResults }
-            else if let listError { failure(listError) }
-            else if isLoading && files.isEmpty { skeletonRows }
-            else { noteHome }
+            if showsRemoteListing, !query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { searchResults }
+            else if let listError, activeRemoteScope == remoteScope {
+                failure(listError, showsCached: showsRemoteListing && !files.isEmpty, refreshing: isLoading)
+                if showsRemoteListing, !files.isEmpty { noteHome }
+            } else if showsRemoteListing { noteHome }
+            else { skeletonRows }
         }.foregroundStyle(LAAColor.text)
     }
 
@@ -893,7 +912,7 @@ struct LAABrainView: View {
                  "この端末の接続が無効になりました。新しいコードで接続してください。" : LAACopy.bridgeNotPairedBody)
             if bridge.status != .keychainError {
                 Button { showPairing = true } label: { Text(verbatim: LAACopy.Brain.connect) }
-                    .laaGlassButton(prominent: true).accessibilityIdentifier("laa.bridge.openPairing")
+                    .buttonStyle(.laaPrimary).accessibilityIdentifier("laa.bridge.openPairing")
             }
         }.laaTextStyle(.body).foregroundStyle(LAAColor.text)
     }
@@ -914,8 +933,12 @@ struct LAABrainView: View {
         } else if let index, !index.tags.isEmpty {
             sectionHeading(LAACopy.Brain.tags)
             ForEach(index.tags, id: \.self) { tag in
-                Button { selectedTag = tag } label: { Text(verbatim: "#" + tag) }
-                    .frame(maxWidth: .infinity, minHeight: LAASpacing.minimumTouchTarget, alignment: .leading)
+                Button { selectedTag = tag } label: {
+                    Text(verbatim: "#" + tag)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .laaControlHitTarget()
+                }
+                .buttonStyle(.plain).foregroundStyle(LAAColor.link)
             }
         } else {
             Text(verbatim: "タグはありません。").foregroundStyle(LAAColor.secondaryText)
@@ -940,7 +963,7 @@ struct LAABrainView: View {
                         .laaTextStyle(.body)
                         .foregroundStyle(LAAColor.text)
                     Button { chooseFolder = true } label: { Text(verbatim: LAACopy.Brain.chooseFolder) }
-                        .laaGlassButton(prominent: true)
+                        .buttonStyle(.laaPrimary)
                         .accessibilityIdentifier("laa.brain.chooseFolder")
                     Spacer(minLength: 0)
                 }
@@ -1298,18 +1321,38 @@ struct LAABrainView: View {
         } catch { localError = "ピンを保存できませんでした。" }
     }
 
-    private func failure(_ error: LAABridgeError) -> some View {
-        VStack(alignment: .leading, spacing: LAASpacing.x2) {
-            Label { Text(verbatim: error == .forbidden ? LAACopy.Brain.ownerPermissionRequired : error.japaneseText) } icon: { Image(systemName: "triangle.fill").imageScale(.small) }
-                .foregroundStyle(LAAColor.attention)
-                .accessibilityIdentifier(error == .forbidden ? "laa.brain.ownerPermission" : "laa.brain.readError")
-            // Retry reads as a control, as on Today's error: accent, semibold.
+    private func failure(_ error: LAABridgeError, showsCached: Bool = false, refreshing: Bool = false) -> some View {
+        VStack(alignment: .leading, spacing: LAASpace.s8) {
+            Group {
+                if error.isConnectionInterrupted && showsCached {
+                    LAAReconnectNotice(active: refreshing)
+                } else {
+                    Label { Text(verbatim: error == .forbidden ? LAACopy.Brain.ownerPermissionRequired : error.japaneseText) } icon: {
+                        Image(systemName: "triangle.fill").imageScale(.small)
+                    }
+                    .foregroundStyle(LAAColor.attention)
+                }
+            }
+            .accessibilityIdentifier(error == .forbidden ? "laa.brain.ownerPermission" : "laa.brain.readError")
             Button { Task { if query.isEmpty { await load() } else { await search() } } } label: {
                 Text(verbatim: LAACopy.Brain.retry).fontWeight(.semibold).foregroundStyle(LAAColor.link)
-                    .frame(minHeight: LAASpacing.minimumTouchTarget)
+                    .laaControlHitTarget()
             }
             .buttonStyle(.plain)
+            .disabled(refreshing)
         }
+    }
+
+    private func clearRemotePresentation() {
+        files = []; folderPaths = []; hits = []; searchError = nil; loadedSource = nil
+        path = []; desktopSelection = nil; desktopFolder = ""; autoEditPath = nil
+        query = ""; showCreate = false; isSearching = false
+    }
+
+    private func synchronizeRemote(_ scope: BrainRemoteScope?) {
+        guard activeRemoteScope != scope else { return }
+        activeRemoteScope = scope
+        if !local.isSelected { clearRemotePresentation(); listError = nil; isLoading = false }
     }
 
     @MainActor private func load() async {
@@ -1348,13 +1391,12 @@ struct LAABrainView: View {
         index = nil; isIndexing = false; hasRecoveryItems = false
         do { pins = try LAABrainPins.load(root: nil) }
         catch { localError = "ピンを読み込めませんでした。" }
-        guard (showMacSource || useBridgeFixture), LAABrainData.available(bridge) else {
-            files = []; loadedSource = nil; listError = nil; isLoading = false; return
-        }
-        let inbox = includeInbox
-        let targetSource = BrainLoadedSource.remote(inbox: inbox)
-        if loadedSource != targetSource { files = [] }
-        listError = nil; isLoading = true
+        let scope = remoteScope
+        synchronizeRemote(scope)
+        guard let scope else { return }
+        let targetSource = BrainLoadedSource.remote(scope)
+        if loadedSource != targetSource { clearRemotePresentation(); listError = nil }
+        isLoading = true
         do {
             var result: [LAABrainFile] = []
             var cursor: String?
@@ -1362,18 +1404,22 @@ struct LAABrainView: View {
             repeat {
                 var params = [URLQueryItem(name: "limit", value: "200")]
                 if let cursor { params.append(URLQueryItem(name: "cursor", value: cursor)) }
-                guard let route = LAABrainPaths.request("/v1/brain/files", items: params, includeInbox: inbox) else { throw LAABridgeError.invalidResponse }
+                guard let route = LAABrainPaths.request("/v1/brain/files", items: params, includeInbox: scope.inbox) else { throw LAABridgeError.invalidResponse }
                 let page: LAABrainPage = try await LAABrainData.read(route, bridge: bridge)
                 try Task.checkCancellation()
+                guard remoteScope == scope else { return }
                 result.append(contentsOf: page.items)
                 cursor = page.nextCursor
                 if let cursor, !seen.insert(cursor).inserted || seen.count > 100 { throw LAABridgeError.invalidResponse }
             } while cursor != nil
-            guard includeInbox == inbox else { return }
-            files = result; loadedSource = targetSource; isLoading = false
+            files = result; loadedSource = targetSource; listError = nil; isLoading = false
         } catch is CancellationError { return }
-        catch let error as LAABridgeError { listError = error; isLoading = false }
-        catch { listError = .invalidResponse; isLoading = false }
+        catch {
+            guard !Task.isCancelled, remoteScope == scope else { return }
+            let failure = (error as? LAABridgeError) ?? .invalidResponse
+            if loadedSource != targetSource || failure != .networkUnreachable { clearRemotePresentation() }
+            listError = failure; isLoading = false
+        }
     }
 
     @MainActor private func search() async {
@@ -1395,19 +1441,24 @@ struct LAABrainView: View {
             catch { localError = LAABrainVaultError.unreadable.message; isSearching = false }
             return
         }
-        guard LAABrainData.available(bridge), !term.isEmpty else { hits = []; searchError = nil; isSearching = false; return }
-        let inbox = includeInbox
+        guard let scope = remoteScope, showsRemoteListing, !term.isEmpty else { hits = []; searchError = nil; isSearching = false; return }
         hits = []; searchError = nil; isSearching = true
         do {
             try await Task.sleep(for: .milliseconds(350))
-            guard let route = LAABrainPaths.request("/v1/brain/search", items: [URLQueryItem(name: "q", value: term), URLQueryItem(name: "k", value: "50")], includeInbox: inbox) else { throw LAABridgeError.invalidResponse }
+            guard let route = LAABrainPaths.request("/v1/brain/search", items: [URLQueryItem(name: "q", value: term), URLQueryItem(name: "k", value: "50")], includeInbox: scope.inbox) else { throw LAABridgeError.invalidResponse }
             let result: LAABrainSearch = try await LAABrainData.read(route, bridge: bridge)
             try Task.checkCancellation()
-            guard term == query.trimmingCharacters(in: .whitespacesAndNewlines), inbox == includeInbox else { return }
+            guard remoteScope == scope, showsRemoteListing, term == query.trimmingCharacters(in: .whitespacesAndNewlines) else { return }
             hits = result.results; isSearching = false
         } catch is CancellationError { return }
-        catch let error as LAABridgeError { searchError = error; isSearching = false }
-        catch { searchError = .invalidResponse; isSearching = false }
+        catch {
+            guard !Task.isCancelled, remoteScope == scope, showsRemoteListing else { return }
+            let failure = (error as? LAABridgeError) ?? .invalidResponse
+            if failure == .forbidden || failure == .unauthorized || failure == .revoked {
+                clearRemotePresentation(); listError = failure
+            } else { searchError = failure }
+            isSearching = false
+        }
     }
 }
 #endif

@@ -1,4 +1,5 @@
 #if LAA_BUILD
+import CryptoKit
 import Foundation
 import Observation
 
@@ -7,7 +8,7 @@ struct LAAChatProject: Identifiable, Codable, Equatable, Sendable {
         let rawValue: String
         static let hydrogen = Self(rawValue: "gemini-4-hydrogen")
         static let deepSeek = Self(rawValue: "deepseek-v4.1-flash")
-        static let choices: [Self] = [.hydrogen, .deepSeek]
+        static let choices: [Self] = [.hydrogen]
         var name: String {
             switch self {
             case .hydrogen: "Gemini 4 Hydrogen"
@@ -131,7 +132,7 @@ final class LAAChatProjectStore {
                 guard (archive.schema ?? 1) == 1 else { throw Failure.unreadable }
                 // A typed archive rewrite on launch would discard fields this app doesn't know.
                 projects = archive.projects.map { project in
-                    var next = Self.migrateLegacyPokemon(project)
+                    var next = Self.migrateDeepSeekDefault(project)
                     if next.id == Self.instantID, next.name == "日常質問" { next.name = LAACopy.ChatProjects.everyday }
                     if next.id == Self.pokemonID, next.name == "ポケモンサイズ証判定" { next.name = LAACopy.ChatProjects.pokemon }
                     return next
@@ -212,9 +213,8 @@ final class LAAChatProjectStore {
         project.pendingConversationIDOverride = nil
     }
 
-    private static func migrateLegacyPokemon(_ project: LAAChatProject) -> LAAChatProject {
-        guard project.id == pokemonID, project.originalModel == nil, project.model == .deepSeek,
-              pokemonDefaultModel == .hydrogen else { return project }
+    private static func migrateDeepSeekDefault(_ project: LAAChatProject) -> LAAChatProject {
+        guard project.model == .deepSeek else { return project }
         var next = project
         next.history = project.history.map { message in
             guard message.role == .assistant, message.model == nil else { return message }
@@ -224,8 +224,24 @@ final class LAAChatProjectStore {
             next.pendingModelOverride = project.pendingModel
             next.pendingConversationIDOverride = project.pendingConversationID
         }
-        next.model = pokemonDefaultModel
+        // Pokémon already has stable per-model IDs. For other legacy projects,
+        // preserve the gateway's existing pin and assign Hydrogen its own ID.
+        if project.id != pokemonID, project.originalModel == nil {
+            next.originalModel = project.model
+            next.alternateConversationID = hydrogenConversationID(for: project.id)
+        }
+        next.model = .hydrogen
         return next
+    }
+
+    /// The archive is deliberately not rewritten on load. Derive an RFC 9562
+    /// v8 ID so the first new Hydrogen turn always uses the same route after relaunch.
+    private static func hydrogenConversationID(for id: UUID) -> UUID {
+        var bytes = Array(SHA256.hash(data: Data("LAA.ChatProject.Hydrogen.\(id.uuidString)".utf8)).prefix(16))
+        bytes[6] = (bytes[6] & 0x0f) | 0x80
+        bytes[8] = (bytes[8] & 0x3f) | 0x80
+        return UUID(uuid: (bytes[0], bytes[1], bytes[2], bytes[3], bytes[4], bytes[5], bytes[6], bytes[7],
+                           bytes[8], bytes[9], bytes[10], bytes[11], bytes[12], bytes[13], bytes[14], bytes[15]))
     }
 
     private static func validName(_ input: String) throws -> String {

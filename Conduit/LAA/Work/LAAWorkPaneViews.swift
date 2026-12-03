@@ -260,7 +260,7 @@ private struct LAAWorkPaneView: View {
         } else {
             VStack(spacing: LAASpacing.x3) {
                 Image(systemName: "rectangle.dashed")
-                    .font(.system(size: 36, weight: .light))
+                    .font(.system(size: LAAControl.Mac.primary.height, weight: .light))
                     .foregroundStyle(LAAColor.secondaryText)
                     .accessibilityHidden(true)
                 Text(verbatim: LAACopy.paneEmptyTitle)
@@ -328,18 +328,19 @@ private struct LAAWorkPaneHeader: View {
 
     var body: some View {
         HStack(spacing: LAASpacing.x2) {
-            Button { showingInitialInstruction = true } label: { identity }
+            Button { showingInitialInstruction = true } label: {
+                identity.frame(maxWidth: .infinity, alignment: .leading).laaControlHitTarget()
+            }
                 .buttonStyle(.plain)
                 .disabled(session == nil)
                 .accessibilityLabel(Text(verbatim: session?.name ?? ""))
                 .accessibilityHint(Text(verbatim: "Show First Prompt"))
                 .accessibilityIdentifier("work.pane.initialInstruction")
-                .frame(maxWidth: .infinity, alignment: .leading)
             if canSplitRight || canSplitDown || many || sessionID != nil { controls }
         }
         .padding(.leading, LAASpacing.x3)
         .padding(.trailing, LAASpacing.x2)
-        .frame(minHeight: LAASpacing.minimumTouchTarget + 8)
+        .frame(minHeight: LAASpacing.minimumTouchTarget + LAASpace.s8)
         .background(focused && many ? LAAColor.selectionFill : LAAColor.background)
         .overlay(alignment: .top) {
             if focused && many { Rectangle().fill(LAAColor.link).frame(height: 2).accessibilityHidden(true) }
@@ -365,7 +366,7 @@ private struct LAAWorkPaneHeader: View {
                         Text(verbatim: session.name)
                             .laaTextStyle(.body).fontWeight(.semibold)
                             .foregroundStyle(LAAColor.text)
-                            .lineLimit(1).truncationMode(.tail)
+                            .fixedSize(horizontal: false, vertical: true)
                             .accessibilityIdentifier("work.pane.\(number).title")
                         LAAWorkRefLabel(ref: session.ref)
                     }
@@ -374,8 +375,7 @@ private struct LAAWorkPaneHeader: View {
                             .foregroundStyle(LAAWorkSessionStyle.statusColor(session.needsDecision ? "awaiting_decision" : session.phase))
                         Text(verbatim: " " + status(session))
                             .foregroundStyle(LAAColor.secondaryText)
-                            .lineLimit(1).truncationMode(.tail)
-                            .layoutPriority(-1)
+                            .fixedSize(horizontal: false, vertical: true)
                         // The effort is always beside the model, whole.
                         if let effort = session.observed?.effort, LAAWorkSessionStyle.appliedModel(session, options: options) != nil {
                             Text(verbatim: "  ")
@@ -383,8 +383,8 @@ private struct LAAWorkPaneHeader: View {
                         }
                         if let mismatch = LAAWorkSessionStyle.mismatch(session, options: options) {
                             Text(verbatim: "  ")
-                            Image(systemName: "triangle.fill").font(.system(size: 12, weight: .bold))
-                                .scaleEffect(6.0 / 12.0)
+                            Image(systemName: "triangle.fill").laaTextStyle(.note)
+                                .imageScale(.small)
                                 .foregroundStyle(LAAColor.attention)
                             Text(verbatim: " 依頼 " + mismatch.requested)
                                 .foregroundStyle(LAAColor.secondaryText)
@@ -393,7 +393,6 @@ private struct LAAWorkPaneHeader: View {
                         }
                     }
                     .laaTextStyle(.note)
-                    .lineLimit(1)
                     .accessibilityElement(children: .combine)
                     .accessibilityIdentifier("work.pane.\(number).status")
                 }
@@ -440,8 +439,7 @@ private struct LAAWorkPaneHeader: View {
                 control("xmark", many ? LAACopy.paneClose : LAACopy.paneClear, shortcut: "⇧⌘W", id: "close", action: onClose)
             }
         }
-        .padding(.horizontal, 2)
-        .laaGlass(in: Capsule())
+        .padding(.horizontal, LAASpace.s4)
     }
 
     private func control(_ symbol: String, _ title: String, shortcut: String, id: String,
@@ -470,12 +468,12 @@ struct LAAWorkPaneDragPreview: View {
         HStack(spacing: LAASpacing.x2) {
             LAAHarnessMark(harness: harness ?? LAAHarness.work(model?.provider), size: 20)
             Text(verbatim: title).laaTextStyle(.secondary).fontWeight(.semibold)
-                .foregroundStyle(LAAColor.text).lineLimit(1)
+                .foregroundStyle(LAAColor.text).fixedSize(horizontal: false, vertical: true)
         }
         .padding(.horizontal, LAASpacing.x3)
         .padding(.vertical, LAASpacing.x2)
-        .background(LAAColor.surface, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
-        .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).stroke(LAAColor.separator))
+        .background(LAAColor.surface, in: RoundedRectangle(cornerRadius: LAARadius.button, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: LAARadius.button, style: .continuous).strokeBorder(LAAColor.separator, lineWidth: LAAStroke.rule))
     }
 }
 

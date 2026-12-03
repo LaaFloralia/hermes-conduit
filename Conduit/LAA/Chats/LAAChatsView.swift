@@ -11,13 +11,16 @@ struct LAAChatsView: View {
     /// The Mac's list column asks for a highlighted row and forwards the
     /// menu bar's search, reload and new-chat requests. The phone passes none.
     var selection: LAAChatsListSelection? = nil
+    var onOpenProject: ((UUID) -> Void)? = nil
+    var onOpenConversation: (() -> Void)? = nil
+    var restoreProjectFocus: UUID? = nil
+    @Environment(\.laaDesktop) private var laaDesktop
     var showsGlassTabBar = false
     /// Read only once the Projects section scrolls into view, so opening
     /// Chat does not read the projects file.
     @State private var projectsActive = false
     @ObservedObject private var groupsStore = LAAGroupsStore.shared
     @State private var selectedProject: UUID?
-    @State private var sheetProject: LAAChatProject?
     @State private var showingProjectCreator = false
     @Environment(\.v2Shell) private var shell
     @Environment(\.scenePhase) private var scenePhase
@@ -185,15 +188,17 @@ struct LAAChatsView: View {
 
     private var liveContent: some View {
         LAAChatsContent(snapshot: snapshot, settingsAvailable: settings != nil,
-                        selection: selection,
+                        selection: selection, restoreProjectFocus: restoreProjectFocus,
                         openPerson: openPerson, callPerson: { person in
             guard let dashboard = appState.activeDashboardID,
                   let link = WidgetLaunchLink(action: .talk,
                     workspace: WidgetWorkspaceID(dashboardID: dashboard, profile: person.profile), reference: nil) else { return }
             _ = appState.routeWidgetLaunchURL(link.url)
         }, openGroup: { group in
+            onOpenConversation?()
             appState.laaOpenGroup(group)
         }, newChat: {
+            onOpenConversation?()
             appState.startNewChat()
         }, newGroup: {
             showingGroupEditor = true
@@ -212,14 +217,6 @@ struct LAAChatsView: View {
         .navigationDestination(item: $selectedProject) { id in
             LAAChatProjectDetail(store: LAAChatProjectStore.shared, id: id, runtime: HermesChatProjectRuntime { [weak appState] in appState?.client },
                                  showsGlassTabBar: showsGlassTabBar)
-        }
-        .sheet(item: $sheetProject) { project in
-            NavigationStack {
-                LAAChatProjectDetail(store: LAAChatProjectStore.shared, id: project.id,
-                                     runtime: HermesChatProjectRuntime { [weak appState] in appState?.client })
-                    .toolbar { ToolbarItem(placement: .cancellationAction) { Button(LAACopy.ChatProjects.done) { sheetProject = nil } } }
-            }
-            .laaSheetSize(.form)
         }
         .sheet(isPresented: $showingProjectCreator, onDismiss: openNewProject) {
             LAAChatProjectEditor(store: LAAChatProjectStore.shared) { id in createdProject = id }
@@ -314,7 +311,7 @@ struct LAAChatsView: View {
     }
 
     private func openProject(_ id: UUID) {
-        if selection != nil { sheetProject = LAAChatProjectStore.shared.project(id) } else { selectedProject = id }
+        if laaDesktop { onOpenProject?(id) } else { selectedProject = id }
     }
 
     private func openNewProject() {
@@ -324,6 +321,8 @@ struct LAAChatsView: View {
     }
 
     private func openPerson(_ person: LAAChatsPerson) {
+        guard person.available else { return }
+        onOpenConversation?()
         // Monet's row is its own 1:1, apart from All Staff (owner, 2026-11-29).
         if LAAStaff(profile: person.profile) == .monet, person.available {
             appState.laaOpenMonetDirect()

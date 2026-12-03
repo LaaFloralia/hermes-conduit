@@ -97,6 +97,27 @@ final class LAAMacShellUITests: XCTestCase {
         add(geometry)
     }
 
+    func testWorkProjectInspectorFitsWithSidebarAtOwnerWindowSizes() {
+        for (width, height) in [(1280, 800), (1440, 900)] {
+            let app = XCUIApplication()
+            app.launchArguments += ["-LAA_WORK_PROJECT_FIXTURE", "detail", "-laa-mac-window", "\(width)x\(height)", "-LAA_UI_TEST_ISOLATED_BRIDGE"]
+            app.launchInLab()
+            defer { app.terminate() }
+            let sidebar = app.descendants(matching: .any).matching(identifier: "laa.work.project.fixture.sidebar").firstMatch
+            let reading = app.descendants(matching: .any).matching(identifier: "laa.work.project.reading").firstMatch
+            let inspector = app.descendants(matching: .any).matching(identifier: "laa.work.project.inspector").firstMatch
+            XCTAssertTrue(sidebar.waitForExistence(timeout: 15))
+            XCTAssertTrue(reading.waitForExistence(timeout: 15))
+            XCTAssertTrue(inspector.waitForExistence(timeout: 15), "Inspector missing at \(width)×\(height)")
+            let window = app.windows.firstMatch.frame
+            XCTAssertEqual(window.width, CGFloat(width), accuracy: 3)
+            XCTAssertEqual(window.height, CGFloat(height), accuracy: 36) // AppKit title bar may be included.
+            XCTAssertLessThan(sidebar.frame.maxX, reading.frame.minX)
+            XCTAssertLessThan(reading.frame.midX, inspector.frame.minX)
+            XCTAssertLessThanOrEqual(inspector.frame.maxX, window.maxX + 1)
+        }
+    }
+
     /// Chat keeps its list; the detail column says what to do rather than
     /// showing an empty conversation.
     func testChatStartsWithListAndEmptyDetail() {

@@ -21,27 +21,29 @@ final class LAADocRulesAndStudioUITests: XCTestCase {
         #else
         let variant = style
         #endif
-        let studioMenu = app.buttons["laa.studio.menu"].firstMatch
-        XCTAssertTrue(studioMenu.waitForExistence(timeout: 20))
+        let atelier = screen(app, "laa.atelier.screen.atelier")
+        XCTAssertTrue(atelier.waitForExistence(timeout: 20))
         XCTAssertFalse(app.buttons["laa.studio.work.fixture-image"].exists)
-        let openAllWorks = app.buttons["laa.studio.openAllWorks"].firstMatch
-        XCTAssertTrue(openAllWorks.waitForExistence(timeout: 15))
-        openAllWorks.tap()
+        let library = app.buttons["laa.atelier.section.library"]
+        XCTAssertTrue(library.waitForExistence(timeout: 15)); library.tap()
+        XCTAssertTrue(screen(app, "laa.atelier.screen.library").waitForExistence(timeout: 15))
+        XCTAssertTrue(app.buttons["laa.atelier.library.catalog"].exists)
+        app.buttons["laa.atelier.section.works"].tap()
+        XCTAssertTrue(screen(app, "laa.atelier.screen.works").waitForExistence(timeout: 15))
         XCTAssertTrue(app.buttons["laa.studio.work.fixture-image"].waitForExistence(timeout: 15))
         let imagesFilter = app.buttons["laa.studio.filter.Images"].firstMatch
         XCTAssertTrue(imagesFilter.exists)
         imagesFilter.tap()
-        XCTAssertFalse(app.buttons["laa.studio.work.fixture-doc"].exists)
+        XCTAssertFalse(app.buttons["laa.studio.work.70175325-5cf4-421f-8a6f-95beae8fca92"].exists)
         XCTAssertTrue(app.buttons["laa.studio.work.fixture-image"].exists)
         app.buttons["laa.studio.filter.all"].firstMatch.tap()
         capture(app, "studio-grouped-" + variant)
-        app.buttons["Done"].firstMatch.tap()
-        openRules(app, menu: studioMenu, entry: "laa.studio.rules")
+        openRules(app, menu: app.buttons["laa.studio.menu"].firstMatch, entry: "laa.studio.rules")
         capture(app, "studio-rules-" + variant)
-        app.buttons["Done"].firstMatch.tap()
         #if targetEnvironment(macCatalyst)
         app.buttons["laa.mac.section.drive"].click()
         #else
+        app.buttons["Done"].firstMatch.tap()
         app.buttons["studio.drive"].tap()
         #endif
         let driveMenu = app.descendants(matching: .any).matching(identifier: "laa.drive.browser.menu").firstMatch
@@ -56,7 +58,10 @@ final class LAADocRulesAndStudioUITests: XCTestCase {
         let rendered = app.descendants(matching: .any).matching(identifier: "laa.doc.rules.body").firstMatch
         XCTAssertTrue(rendered.waitForExistence(timeout: 15))
         XCTAssertFalse(app.buttons["Retry"].exists)
-        XCTAssertTrue(app.buttons["Done"].firstMatch.exists)
+    }
+
+    private func screen(_ app: XCUIApplication, _ id: String) -> XCUIElement {
+        app.descendants(matching: .any).matching(identifier: id).firstMatch
     }
 
     private func capture(_ app: XCUIApplication, _ name: String) {

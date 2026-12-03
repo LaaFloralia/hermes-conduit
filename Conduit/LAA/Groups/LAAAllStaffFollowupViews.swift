@@ -99,7 +99,7 @@ struct LAAAllStaffFollowupButton: View {
                         .fontWeight(.semibold)
                         .monospacedDigit()
                         .foregroundStyle(LAAColor.filledControlText)
-                        .padding(.horizontal, 5)
+                        .padding(.horizontal, LAASpace.s4)
                         .frame(minWidth: 18, minHeight: 18)
                         .background(
                             badgeFill,
@@ -176,7 +176,7 @@ struct LAAAllStaffFollowupSheet: View {
                     } label: {
                         Image(systemName: "arrow.clockwise")
                             .foregroundStyle(LAAColor.link)
-                            .frame(minWidth: LAASpacing.minimumTouchTarget, minHeight: LAASpacing.minimumTouchTarget)
+                            .laaControlHitTarget()
                     }
                     .buttonStyle(.plain)
                     .disabled(store.loading || bridge.status != .paired)
@@ -189,7 +189,7 @@ struct LAAAllStaffFollowupSheet: View {
                     } label: {
                         Image(systemName: "plus")
                             .foregroundStyle(LAAColor.link)
-                            .frame(minWidth: LAASpacing.minimumTouchTarget, minHeight: LAASpacing.minimumTouchTarget)
+                            .laaControlHitTarget()
                     }
                     .buttonStyle(.plain)
                     .disabled(bridge.status != .paired || store.unavailableOnBridge)
@@ -197,9 +197,16 @@ struct LAAAllStaffFollowupSheet: View {
                     .accessibilityIdentifier("laa.allStaff.followup.add")
                 }
             }
-            .task {
+            .task(id: bridge.revision) {
                 await store.refresh(bridge)
             }
+            .laaMacSectionCommands(LAAMacSectionCommands(
+                newTitle: LAACopy.AllStaffFollowups.newTitle,
+                canCreate: bridge.status == .paired && !store.unavailableOnBridge,
+                create: { showingCreate = true },
+                canReload: bridge.status == .paired && !store.loading,
+                reload: { Task { await store.refresh(bridge) } }
+            ), enabled: !showingCreate && editorItem == nil)
             .sheet(isPresented: $showingCreate) {
                 LAAAllStaffFollowupEditorSheet(editing: nil) {
                     showingCreate = false
@@ -253,16 +260,18 @@ struct LAAAllStaffFollowupSheet: View {
         } else {
             ScrollView {
                 VStack(alignment: .leading, spacing: LAASpacing.x4) {
-                    if let message = actionError ?? store.errorMessage {
+                    if let message = actionError {
                         errorBanner(message)
+                    } else if let message = store.errorMessage {
+                        if !store.items.isEmpty && store.readIsStale {
+                            LAAReconnectNotice(active: store.loading)
+                                .accessibilityIdentifier("laa.allStaff.followup.error")
+                        } else {
+                            errorBanner(message)
+                        }
                     }
                     if store.loading && store.items.isEmpty {
-                        HStack {
-                            Spacer()
-                            ProgressView()
-                            Spacer()
-                        }
-                        .padding(.vertical, LAASpacing.x6)
+                        LAALoadingDots().padding(.vertical, LAASpace.s24)
                     } else if selectedTab == .active {
                         activeList
                     } else {
@@ -364,7 +373,7 @@ struct LAAAllStaffFollowupSheet: View {
     private func emptyState(symbol: String, title: String, note: String?, showAdd: Bool) -> some View {
         VStack(alignment: .leading, spacing: LAASpacing.x3) {
             Image(systemName: symbol)
-                .font(.system(size: 24))
+                .font(.system(size: LAASpace.s24))
                 .foregroundStyle(LAAColor.secondaryText)
                 .accessibilityHidden(true)
             Text(verbatim: title)
@@ -413,7 +422,7 @@ private struct LAAAllStaffFollowupRow: View {
         VStack(alignment: .leading, spacing: LAASpacing.x2) {
             HStack(alignment: .firstTextBaseline, spacing: LAASpacing.x2) {
                 Image(systemName: item.status.symbolName)
-                    .font(.system(size: 14, weight: .semibold))
+                    .font(.system(size: LAAType.bodySize, weight: .semibold))
                     .foregroundStyle(statusColor)
                     .accessibilityHidden(true)
                 Text(verbatim: item.title)
@@ -440,18 +449,12 @@ private struct LAAAllStaffFollowupRow: View {
             footerRow
         }
         .padding(.vertical, LAASpacing.x3)
-        .padding(.horizontal, LAASpacing.x3)
-        .background(LAAColor.surface, in: RoundedRectangle(cornerRadius: LAARadius.card))
-        .overlay(
-            RoundedRectangle(cornerRadius: LAARadius.card)
-                .stroke(highlightBorder ? LAAColor.link : LAAColor.separator, lineWidth: highlightBorder ? 1.25 : 1)
-        )
+        .contentShape(Rectangle())
+        .overlay(alignment: .top) {
+            Rectangle().fill(LAAColor.separator).frame(height: LAAStroke.rule).accessibilityHidden(true)
+        }
         .accessibilityElement(children: .combine)
         .accessibilityIdentifier("laa.allStaff.followup.row.\(item.id)")
-    }
-
-    private var highlightBorder: Bool {
-        item.status == .completedPendingOwner || item.status == .ready
     }
 
     private var statusText: String {
@@ -508,7 +511,7 @@ private struct LAAAllStaffFollowupRow: View {
                     Text(verbatim: model)
                         .laaTextStyle(.note)
                         .foregroundStyle(LAAColor.secondaryText)
-                        .lineLimit(1)
+                        .fixedSize(horizontal: false, vertical: true)
                 }
             }
         }
@@ -717,13 +720,8 @@ struct LAAAllStaffRequestDetailView: View {
                         Image(systemName: "checkmark.circle.fill")
                         Text(verbatim: LAACopy.AllStaffFollowups.confirmDoneAction)
                     }
-                    .laaTextStyle(.body)
-                    .fontWeight(.semibold)
-                    .frame(maxWidth: .infinity, minHeight: LAASpacing.minimumTouchTarget)
-                    .foregroundStyle(LAAColor.filledControlText)
-                    .background(LAAColor.filledControl, in: RoundedRectangle(cornerRadius: LAARadius.card))
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(.laaPrimary)
                 .disabled(store.saving)
                 .accessibilityHint(Text(verbatim: LAACopy.AllStaffFollowups.confirmDoneHint))
                 .accessibilityIdentifier("laa.allStaff.followup.confirm.\(item.id)")
