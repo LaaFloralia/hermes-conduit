@@ -14,12 +14,13 @@ struct LAAButtonMetrics: Equatable {
 }
 
 extension View {
-    /// Anchor the badge's leading edge to the visual circle, not the hit slot.
+    /// Anchor the badge to the top-right rim of the visual circle so the glyph
+    /// stays clear and multi-digit counts grow outward to the right.
+    /// Apply last inside `.overlay(alignment: .topTrailing)` so SwiftUI preserves both guides.
     func laaChromeBadgeAnchor() -> some View {
-        let metrics = LAAButtonMetrics.chromeIcon
-        return alignmentGuide(.trailing) { $0[.leading] + LAAGlassTabBarLayout.badgeLeadingInset * LAAType.platformScale }
-            .alignmentGuide(.top) { $0[.bottom] - (metrics.visual - metrics.glyph) / 2 }
-            .offset(y: -1.5 * LAAType.platformScale)
+        let scale = LAAType.platformScale
+        return alignmentGuide(.trailing) { $0[.leading] + 14 * scale }
+            .alignmentGuide(.top) { $0[.bottom] - 10 * scale }
     }
 }
 
@@ -45,10 +46,10 @@ struct LAAChromeIconSurface: View {
         .overlay { if rimReflection { LAAGlassRimReflection() } }
         .overlay(alignment: .topTrailing) {
             if badgeCount > 0 {
-                LAANotificationBadge(count: badgeCount, style: badgeStyle)
-                    .laaChromeBadgeAnchor()
+                LAANotificationBadge(count: badgeCount, style: badgeStyle, separationRing: true)
                     .modifier(LAAOptionalIdentifier(identifier: badgeIdentifier))
                     .accessibilityHidden(true)
+                    .laaChromeBadgeAnchor()
             }
         }
         .frame(width: metrics.hit, height: metrics.hit)
@@ -119,9 +120,9 @@ struct LAAChromeIconMenu<Items: View>: View {
             LAAChromeIconSurface(icon: icon ?? LAAChromeIconSurface.phosphor(for: systemName), systemName: systemName,
                                  tint: tint, interactive: enabled, onGlass: onGlass, probeIdentifier: identifier)
         }
-        .menuStyle(.button)
+        .menuStyle(.borderlessButton)
         .menuIndicator(.hidden)
-        .buttonStyle(.plain)
+        .buttonStyle(LAATactilePressButtonStyle())
         .fixedSize()
         .accessibilityLabel(Text(verbatim: label))
         .modifier(LAAOptionalIdentifier(identifier: identifier))

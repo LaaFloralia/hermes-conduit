@@ -54,8 +54,8 @@ struct LAAGroupStockButton: View {
                 .laaGlass(in: Circle(), interactive: isInteractive)
                 .overlay(alignment: .topTrailing) {
                     LAANotificationBadge(count: count, style: .prominent, size: .standard, separationRing: true)
-                        .laaChromeBadgeAnchor()
                         .accessibilityHidden(true)
+                        .laaChromeBadgeAnchor()
                 }
                 .contentShape(Circle().inset(by: -(LAAGlassActionButton.touch - LAAGlassActionButton.size) / 2))
         }
