@@ -198,8 +198,8 @@ SWIFT
     cat > "$local_spec" <<YAML
 include:
   - path: project-laa.yml
-packages:REPLACE:
-  WebRTC:
+packages:
+  WebRTC:REPLACE:
     path: $package
 YAML
 fi
