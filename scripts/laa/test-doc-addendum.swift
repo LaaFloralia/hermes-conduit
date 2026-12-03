@@ -41,7 +41,71 @@ enum AppLocalization {
         precondition(type("- URL", input: " ", caret: 1) == nil)
         try checkAttachment()
         checkAttachmentUndo()
-        print("Doc addendum: root/pins/Recents, UTF-16 shortcuts, attachment conversion and containment, and structural Undo/Redo passed")
+        checkEditorAuditFixes()
+        print("Doc addendum: root/pins/Recents, UTF-16 shortcuts, attachment conversion and containment, structural Undo/Redo, and 2026-12-04 editor audit fixes passed")
+    }
+
+    @MainActor private static func checkEditorAuditFixes() {
+        // 1. blockStyle at end of line (off-by-one regression fix)
+        precondition(LAAMarkdownFormat.blockStyle(at: 2, in: "- ") == .bullet)
+        precondition(LAAMarkdownFormat.blockStyle(at: 6, in: "- [ ] ") == .checkbox)
+        precondition(LAAMarkdownFormat.blockStyle(at: 10, in: "## Heading") == .heading2)
+        precondition(LAAMarkdownFormat.blockStyle(at: 9, in: "# Heading") == .heading1)
+        precondition(LAAMarkdownFormat.blockStyle(at: 7, in: "> Quote") == .quote)
+
+        // 2. Smart Backspace on block markers and indented lists
+        let heading = "## 見出し" as NSString
+        let hEdit = LAAMarkdownFormat.backspaceMarkerRemoval(in: heading, range: NSRange(location: 2, length: 1))!
+        precondition(heading.replacingCharacters(in: hEdit.range, with: hEdit.replacement) == "見出し" && hEdit.caret == 0)
+        let checkbox = "- [ ] タスク" as NSString
+        let cEdit = LAAMarkdownFormat.backspaceMarkerRemoval(in: checkbox, range: NSRange(location: 5, length: 1))!
+        precondition(checkbox.replacingCharacters(in: cEdit.range, with: cEdit.replacement) == "タスク" && cEdit.caret == 0)
+        let nested = "  - [ ] ネスト" as NSString
+        let nEdit = LAAMarkdownFormat.backspaceMarkerRemoval(in: nested, range: NSRange(location: 7, length: 1))!
+        precondition(nested.replacingCharacters(in: nEdit.range, with: nEdit.replacement) == "- [ ] ネスト" && nEdit.caret == 6)
+
+        // 3. Return before marker does not double-insert marker
+        precondition(LAAMarkdownFormat.returnInsertion(text: "- [ ] item", caret: 0) == nil)
+        precondition(LAAMarkdownFormat.returnInsertion(text: "- [ ] item", caret: 3) == nil)
+        precondition(LAAMarkdownFormat.returnInsertion(text: "- [ ] item", caret: 6)?.text == "- [ ] \n- [ ] item")
+
+        // 4. Multiline setBlock and tab outdent
+        let multi = LAAMarkdownFormat.setBlock(.bullet, text: "一文目\n二文目\n", selection: NSRange(location: 0, length: 7))
+        precondition(multi.text == "- 一文目\n- 二文目\n" && multi.selection == NSRange(location: 2, length: 9))
+        let back = LAAMarkdownFormat.setBlock(.bullet, text: multi.text, selection: multi.selection)
+        precondition(back.text == "一文目\n二文目\n")
+        let tabOut = LAAMarkdownFormat.indentChange(text: "\t- item", selection: NSRange(location: 3, length: 0), outdent: true)!
+        precondition(tabOut.text == "- item" && tabOut.selection == NSRange(location: 2, length: 0))
+
+        // 5. Standard markdown link styling without catching image embeds
+        let line = "See [Guide](https://example.com) and ![alt](pic.png)"
+        let spans = LAAMarkdownInline.spans(in: line, contentRange: NSRange(location: 0, length: (line as NSString).length))
+        precondition(spans.count == 1 && spans[0].style == .link && (line as NSString).substring(with: spans[0].range) == "Guide")
+
+        // 6. Attachment removal coalesces text runs + Undo/Redo, and table deletion after attachment keeps trailing run
+        let manager = UndoManager()
+        manager.groupsByEvent = false
+        var saved = ""
+        let model = LAAMarkdownDocumentModel(text: "前\n![[photo.jpg]]\n後") { saved = $0 }
+        manager.beginUndoGrouping()
+        precondition(model.removeAttachment(model.segments[1].id, undoManager: manager) != nil)
+        manager.endUndoGrouping()
+        precondition(saved == "前\n後" && model.segments.count == 1)
+        manager.undo()
+        precondition(saved == "前\n![[photo.jpg]]\n後" && model.segments.count == 3)
+        manager.redo()
+        precondition(saved == "前\n後" && model.segments.count == 1)
+
+        let tableAfterImg = LAAMarkdownDocumentModel(text: "![[pic.jpg]]\n| a | b |\n| --- | --- |\n| 1 | 2 |") { _ in }
+        let tableID = tableAfterImg.segments.first(where: { if case .table = $0.content { return true }; return false })!.id
+        tableAfterImg.removeTable(tableID)
+        precondition(tableAfterImg.segments.last?.isTrailingEntry == true && tableAfterImg.sourceText == "![[pic.jpg]]")
+
+        // 7. Image insertion syncs live text and supports fallback segment
+        let liveModel = LAAMarkdownDocumentModel(text: "Old") { _ in }
+        let ins = liveModel.imageInsertion(at: NSRange(location: 3, length: 0), in: liveModel.segments[0].id, liveText: "New")!
+        precondition(ins.source == "New" && liveModel.sourceText == "New")
+        precondition(liveModel.fallbackImageInsertion()?.selection == NSRange(location: 3, length: 0))
     }
 
     @MainActor private static func checkAttachmentUndo() {
@@ -87,6 +151,18 @@ enum AppLocalization {
         precondition(decoded.width == 2048 && decoded.height < decoded.width)
         let resolvedDefault = try LAABrainVaultIO.attachment(root: root, currentPath: "Sub/Note.md", target: defaultFile)
         precondition(resolvedDefault.path == "Attachments/" + defaultFile)
+        let sig1 = try LAABrainVaultIO.attachmentSignature(root: root, currentPath: "Sub/Note.md", target: defaultFile)
+        let sig2 = try LAABrainVaultIO.attachmentSignature(root: root, currentPath: "Sub/Note.md", target: defaultFile)
+        precondition(!sig1.isEmpty && sig1 == sig2)
+
+        // Container vault (`LAA/` holding `Brain/` and `HQ/`) keeps Brain attachments inside `Brain/Attachments/`.
+        let containerRoot = sandbox.appendingPathComponent("LAA", isDirectory: true)
+        try fm.createDirectory(at: containerRoot.appendingPathComponent("Brain/Inbox"), withIntermediateDirectories: true)
+        try fm.createDirectory(at: containerRoot.appendingPathComponent("HQ"), withIntermediateDirectories: true)
+        let containerFile = try LAABrainLocalVault.writeAttachment(root: containerRoot, notePath: "Brain/Inbox/draft.md", image: image)
+        precondition(fm.fileExists(atPath: containerRoot.appendingPathComponent("Brain/Attachments/" + containerFile).path))
+        let resolvedContainer = try LAABrainVaultIO.attachment(root: containerRoot, currentPath: "Brain/Inbox/draft.md", target: containerFile)
+        precondition(resolvedContainer.path == "Brain/Attachments/" + containerFile)
         try Data(#"{"attachmentFolderPath":"./Media"}"#.utf8).write(to: config)
         let relativeFile = try LAABrainLocalVault.writeAttachment(root: root, notePath: "Sub/Note.md", image: image)
         precondition(fm.fileExists(atPath: root.appendingPathComponent("Sub/Media/" + relativeFile).path))

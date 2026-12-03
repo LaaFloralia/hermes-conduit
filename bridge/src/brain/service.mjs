@@ -264,5 +264,48 @@ export function createBrainService({
       }
       return created;
     },
+
+    async createAttachment({ device, requestId, bytes, mimeType }) {
+      if (!Buffer.isBuffer(bytes) || bytes.length === 0) {
+        throw badRequest('payload_invalid', 'attachment image bytes are required');
+      }
+      checkDisk();
+      await checkGit();
+      await checkSyncthing();
+
+      const contentHash = hashBuffer(bytes);
+      if (!journal) {
+        throw new BridgeError(503, 'brain_journal_unavailable',
+          'the Brain create journal is not configured; nothing was created', { retryable: true });
+      }
+      const audit = {
+        requestId,
+        deviceId: device?.id ?? null,
+        path: 'Attachments/<pending>',
+        contentHash,
+        size: bytes.length,
+      };
+      journal.intent(audit);
+
+      let created;
+      try {
+        created = vault().createAttachment({ bytes, mimeType });
+      } catch (err) {
+        journal.close({ ...audit, phase: 'aborted', code: err?.code ?? 'unknown' });
+        throw err;
+      }
+      const closed = journal.close({
+        ...audit,
+        phase: 'committed',
+        path: created.path,
+        contentHash: created.contentHash,
+        size: created.size,
+      });
+      if (!closed) {
+        throw new BridgeError(500, 'brain_journal_incomplete',
+          `attachment ${created.path} was created but the journal record could not be completed`);
+      }
+      return created;
+    },
   };
 }

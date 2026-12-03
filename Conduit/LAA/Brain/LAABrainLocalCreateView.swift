@@ -1,4 +1,5 @@
 #if LAA_BUILD
+import LAAKit
 import SwiftUI
 
 struct LAABrainLocalCreateTarget: Identifiable {
@@ -10,10 +11,16 @@ struct LAABrainLocalCreateTarget: Identifiable {
 
 struct LAABrainLocalCreateView: View {
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.laaDesktop) private var desktop
+    @Environment(\.dynamicTypeSize) private var typeSize
+    @ScaledMetric(relativeTo: .largeTitle) private var phoneTitleSize = LAACanvas.iphone.title
+    @ScaledMetric(relativeTo: .largeTitle) private var desktopTitleSize = LAACanvas.mac.title
     let root: URL
     /// The chosen folder's name (Brain, HQ, or the folder picked on the phone).
     let rootName: String
     let target: LAABrainLocalCreateTarget
+    let local: LAABrainLocalVault?
+    let files: [LAABrainFile]
     let created: (String, LAABrainFolderStore.Kind) -> Void
     @Binding var draft: Draft
 
@@ -29,63 +36,63 @@ struct LAABrainLocalCreateView: View {
         var isEmpty: Bool { name.isEmpty && body.isEmpty }
     }
 
-    init(root: URL, rootName: String, target: LAABrainLocalCreateTarget, draft: Binding<Draft>,
+    init(root: URL, rootName: String, target: LAABrainLocalCreateTarget,
+         local: LAABrainLocalVault? = nil, files: [LAABrainFile] = [],
+         draft: Binding<Draft>,
          created: @escaping (String, LAABrainFolderStore.Kind) -> Void) {
-        self.root = root; self.rootName = rootName; self.target = target; _draft = draft; self.created = created
+        self.root = root; self.rootName = rootName; self.target = target
+        self.local = local; self.files = files
+        _draft = draft; self.created = created
     }
+
+    @StateObject private var editorSession = LAAMarkdownEditingSession()
     @State private var error: String?
     @State private var busy = false
     @State private var confirmDiscard = false
-    private enum Field { case name, body }
-    @FocusState private var focused: Field?
+    @State private var bodyFocusRequestID = 0
+    @FocusState private var nameFocused: Bool
 
     private var isNote: Bool { if case .note = target.kind { return true }; return false }
 
+    /// Attachments written before the note file is committed use the target
+    /// parent folder so relative Obsidian attachment settings resolve cleanly.
+    private var provisionalNotePath: String {
+        target.parent.isEmpty ? "draft.md" : "\(target.parent)/draft.md"
+    }
+
+    private var destinationLabel: String {
+        target.parent.isEmpty ? rootName : target.parent
+    }
+
     var body: some View {
         NavigationStack {
-            Form {
-                Section {
-                    TextField(isNote ? AppLocalization.string("ノート名") : AppLocalization.string("フォルダ名"), text: $draft.name)
-                        .focused($focused, equals: .name)
-                        .accessibilityIdentifier("laa.brain.localCreate.name")
-                        .submitLabel(isNote ? .next : .done)
-                        .onSubmit {
-                            if isNote { focused = .body } else { Task { await create() } }
-                        }
-                        .listRowBackground(LAAColor.surface)
-                } footer: {
-                    Text(verbatim: target.parent.isEmpty ? "\(rootName)の直下に作成します。" : "\(target.parent) に作成します。")
-                }
+            Group {
                 if isNote {
-                    Section("本文（Markdown）") {
-                        TextEditor(text: $draft.body).frame(minHeight: 180)
-                            .focused($focused, equals: .body)
-                            .accessibilityIdentifier("laa.brain.localCreate.body")
-                            .scrollContentBackground(.hidden)
-                            .listRowBackground(LAAColor.surface)
-                    }
-                }
-                if let error {
-                    Text(verbatim: error).foregroundStyle(LAAColor.attention)
-                        .listRowBackground(LAAColor.surface)
+                    noteComposer
+                } else {
+                    folderForm
                 }
             }
-            .laaTextStyle(.body)
-            .scrollContentBackground(.hidden)
-            .background(LAAColor.background)
             .navigationTitle(isNote ? AppLocalization.string("新規ノート") : AppLocalization.string("新規フォルダ"))
             .navigationBarTitleDisplayMode(.inline)
             .tint(LAAColor.link)
             .toolbar {
-                ToolbarItem(placement: .cancellationAction) {
-                    Button(LAACopy.Brain.cancel) {
+                LAAChromeToolbarItem(placement: .cancellationAction) {
+                    LAACloseButton {
+                        editorSession.commitPendingInput()
                         if draft.isEmpty { dismiss() } else { confirmDiscard = true }
-                    }.disabled(busy)
+                    }
+                    .accessibilityLabel(Text(verbatim: LAACopy.Brain.cancel))
+                    .disabled(busy)
                 }
                 ToolbarItem(placement: .confirmationAction) {
-                    Button("作成") { Task { await create() } }
-                        .disabled(busy || draft.name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-                        .accessibilityIdentifier("laa.brain.localCreate.confirm")
+                    Button("作成") {
+                        editorSession.commitPendingInput()
+                        Task { await create() }
+                    }
+                    .fontWeight(.semibold)
+                    .disabled(busy || draft.name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                    .accessibilityIdentifier("laa.brain.localCreate.confirm")
                 }
             }
             .interactiveDismissDisabled(busy)
@@ -94,7 +101,98 @@ struct LAABrainLocalCreateView: View {
                 Button("編集を続ける", role: .cancel) { }
                 Button("破棄", role: .destructive) { draft = .init(); dismiss() }
             }
-            .task { focused = .name }
+            .task { nameFocused = true }
+        }
+    }
+
+    private var noteComposer: some View {
+        let canvas = desktop ? LAACanvas.mac : .iphone
+        let margin = typeSize.isAccessibilitySize ? canvas.marginCompact : canvas.margin
+        return VStack(spacing: 0) {
+            VStack(alignment: .leading, spacing: LAASpacing.x2) {
+                Text(verbatim: destinationLabel)
+                    .laaTextStyle(.secondary)
+                    .foregroundStyle(LAAColor.secondaryText)
+                    .lineLimit(1)
+                TextField(AppLocalization.string("ノート名"), text: $draft.name)
+                    .font(LAAKit.LAAType.display(size: desktop ? desktopTitleSize : phoneTitleSize))
+                    .foregroundStyle(LAAColor.text)
+                    .focused($nameFocused)
+                    .accessibilityIdentifier("laa.brain.localCreate.name")
+                    .submitLabel(.next)
+                    .onSubmit {
+                        nameFocused = false
+                        bodyFocusRequestID += 1
+                    }
+                    .disabled(busy)
+                if let error {
+                    Text(verbatim: error)
+                        .laaTextStyle(.secondary)
+                        .foregroundStyle(LAAColor.attention)
+                        .accessibilityIdentifier("laa.brain.localCreate.error")
+                }
+            }
+            .frame(maxWidth: desktop ? canvas.readingMeasure : .infinity, alignment: .leading)
+            .padding(.horizontal, margin)
+            .padding(.top, LAASpacing.x4)
+            .padding(.bottom, LAASpacing.x3)
+            .frame(maxWidth: .infinity, alignment: .center)
+            .background(LAAColor.surface)
+
+            Rectangle()
+                .fill(LAAColor.separator)
+                .frame(height: LAAStroke.rule)
+
+            LAAMarkdownEditor(
+                text: draft.body,
+                autoFocus: false,
+                isEnabled: !busy,
+                alwaysShowFormatBar: true,
+                session: editorSession,
+                textIdentifier: "laa.brain.localCreate.body",
+                focusRequestID: bodyFocusRequestID,
+                placeholder: "本文を入力（Markdown対応）",
+                attachments: local.map { vault in
+                    { source in AnyView(attachmentPreviews(source, vault: vault)) }
+                },
+                attachmentVault: .init(root: root, notePath: provisionalNotePath)
+            ) { changed in
+                draft.body = changed
+            }
+        }
+        .background(LAAColor.surface.ignoresSafeArea())
+    }
+
+    private var folderForm: some View {
+        Form {
+            Section {
+                TextField(AppLocalization.string("フォルダ名"), text: $draft.name)
+                    .focused($nameFocused)
+                    .accessibilityIdentifier("laa.brain.localCreate.name")
+                    .submitLabel(.done)
+                    .onSubmit { Task { await create() } }
+                    .listRowBackground(LAAColor.surface)
+            } footer: {
+                Text(verbatim: target.parent.isEmpty ? "\(rootName)の直下に作成します。" : "\(target.parent) に作成します。")
+            }
+            if let error {
+                Text(verbatim: error).foregroundStyle(LAAColor.attention)
+                    .listRowBackground(LAAColor.surface)
+            }
+        }
+        .laaTextStyle(.body)
+        .scrollContentBackground(.hidden)
+        .background(LAAColor.background)
+    }
+
+    @ViewBuilder private func attachmentPreviews(_ source: String, vault: LAABrainLocalVault) -> some View {
+        let images = LAABrainDocument(source).parts(currentPath: provisionalNotePath, files: files).compactMap { part -> String? in
+            if case .image(let value) = part { return value }; return nil
+        }
+        ForEach(Array(images.enumerated()), id: \.offset) { _, image in
+            LAABrainEmbedView(source: image, currentPath: provisionalNotePath, files: files, local: vault,
+                              isLocal: true, visited: [provisionalNotePath], depth: 0, maxPixelSize: 1600,
+                              open: { _ in }, lookup: LAABrainPathLookup(files: files))
         }
     }
 

@@ -32,7 +32,7 @@ final class LAAMarkdownDocumentModel: ObservableObject {
     /// inserts where the person is writing.
     var activeTextSegment: UUID?
 
-    private let onChange: (String) -> Void
+    var onChange: (String) -> Void
 
     init(text: String, onChange: @escaping (String) -> Void) {
         self.onChange = onChange
@@ -101,10 +101,35 @@ final class LAAMarkdownDocumentModel: ObservableObject {
         let selection: NSRange
     }
 
-    func imageInsertion(at selection: NSRange) -> ImageInsertion? {
-        guard let id = activeTextSegment, let segment = segment(id), case let .text(source) = segment.content,
-              Range(selection, in: source) != nil else { return nil }
+    func imageInsertion(at selection: NSRange, in segmentID: UUID? = nil, liveText: String? = nil) -> ImageInsertion? {
+        let resolvedID = segmentID
+            ?? activeTextSegment
+            ?? segments.last(where: { if case .text = $0.content { return true }; return false })?.id
+        guard let id = resolvedID, let index = segments.firstIndex(where: { $0.id == id }),
+              case var .text(source) = segments[index].content else { return nil }
+        activeTextSegment = id
+        if let liveText, liveText != source {
+            segments[index].content = .text(liveText)
+            source = liveText
+            onChange(sourceText)
+        }
+        guard Range(selection, in: source) != nil else { return nil }
         return .init(segmentID: id, source: source, selection: selection)
+    }
+
+    func fallbackImageInsertion(preferring segmentID: UUID? = nil) -> ImageInsertion? {
+        let candidateID: UUID?
+        if let segmentID, let seg = segment(segmentID), case .text = seg.content {
+            candidateID = segmentID
+        } else if let active = activeTextSegment, let seg = segment(active), case .text = seg.content {
+            candidateID = active
+        } else {
+            candidateID = segments.last(where: { if case .text = $0.content { return true }; return false })?.id
+        }
+        guard let id = candidateID, let seg = segment(id), case let .text(source) = seg.content else { return nil }
+        activeTextSegment = id
+        let end = (source as NSString).length
+        return .init(segmentID: id, source: source, selection: NSRange(location: end, length: 0))
     }
 
     func contains(_ insertion: ImageInsertion) -> Bool {
@@ -147,6 +172,26 @@ final class LAAMarkdownDocumentModel: ObservableObject {
         if let undoManager {
             undoManager.registerUndo(withTarget: self) { [weak undoManager] model in
                 MainActor.assumeIsolated {
+                    if replacement.isEmpty {
+                        let insertAt = min(range.lowerBound, model.segments.count)
+                        model.segments.insert(contentsOf: removed, at: insertAt)
+                        model.activeTextSegment = prior.id
+                        restoreSelection?(prior.id, prior.range)
+                        model.onChange(model.sourceText)
+                        model.revision += 1
+                        if let undoManager {
+                            let restoredRange = insertAt...(insertAt + removed.count - 1)
+                            undoManager.registerUndo(withTarget: model) { [weak undoManager] m in
+                                MainActor.assumeIsolated {
+                                    guard m.segments.count > restoredRange.upperBound,
+                                          m.segments[restoredRange].map(\.id) == removed.map(\.id) else { return }
+                                    m.replaceImageRuns(restoredRange, with: [], selection: selection, prior: prior,
+                                                       undoManager: undoManager, restoreSelection: restoreSelection)
+                                }
+                            }
+                        }
+                        return
+                    }
                     guard let start = model.segments.firstIndex(where: { $0.id == replacement[0].id }),
                           model.segments.count - start >= replacement.count else { return }
                     let end = start + replacement.count - 1
@@ -157,8 +202,10 @@ final class LAAMarkdownDocumentModel: ObservableObject {
             }
         }
         segments.replaceSubrange(range, with: replacement)
-        activeTextSegment = selection.id
-        restoreSelection?(selection.id, selection.range)
+        ensureTrailingEntry()
+        activeTextSegment = segments.contains(where: { $0.id == selection.id }) ? selection.id
+            : segments.last(where: { if case .text = $0.content { return true }; return false })?.id
+        if let activeTextSegment { restoreSelection?(activeTextSegment, selection.range) }
         onChange(sourceText)
         revision += 1
     }
@@ -171,12 +218,95 @@ final class LAAMarkdownDocumentModel: ObservableObject {
         onChange(sourceText)
     }
 
-    func updateAttachment(_ id: UUID, source: String) {
+    func updateAttachment(_ id: UUID, source: String, undoManager: UndoManager? = nil,
+                          restoreSelection: ((UUID, NSRange) -> Void)? = nil) {
         guard let index = segments.firstIndex(where: { $0.id == id }), case .attachment(let previous) = segments[index].content,
               source != previous else { return }
+        if source.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            removeAttachment(id, undoManager: undoManager, restoreSelection: restoreSelection)
+            return
+        }
         segments.replaceSubrange(index...index, with: Self.build(source))
+        ensureTrailingEntry()
         onChange(sourceText)
         revision += 1
+    }
+
+    @discardableResult
+    func removeAttachment(_ id: UUID, undoManager: UndoManager? = nil,
+                          restoreSelection: ((UUID, NSRange) -> Void)? = nil) -> UUID? {
+        guard let index = segments.firstIndex(where: { $0.id == id }),
+              case .attachment = segments[index].content else { return nil }
+        let hasPrevText: Bool = index > 0 && {
+            if case .text = segments[index - 1].content { return true }
+            return false
+        }()
+        let hasNextText: Bool = index + 1 < segments.count && {
+            if case .text = segments[index + 1].content { return true }
+            return false
+        }()
+        let replaceRange: ClosedRange<Int>
+        let replacement: [Segment]
+        let targetID: UUID
+        let targetRange: NSRange
+        if hasPrevText && hasNextText,
+           case let .text(before) = segments[index - 1].content,
+           case let .text(after) = segments[index + 1].content {
+            let nextSegment = segments[index + 1]
+            let merged: String
+            let caretOffset = (before as NSString).length
+            if nextSegment.isTrailingEntry && after.isEmpty {
+                merged = before
+            } else if before.isEmpty {
+                merged = after
+            } else {
+                merged = before + "\n" + after
+            }
+            let mergedID = UUID()
+            replaceRange = (index - 1)...(index + 1)
+            replacement = [Segment(id: mergedID, content: .text(merged), isTrailingEntry: merged.isEmpty && index + 1 == segments.count - 1)]
+            targetID = mergedID
+            targetRange = NSRange(location: caretOffset, length: 0)
+        } else if segments.count == 1 {
+            let emptyID = UUID()
+            replaceRange = index...index
+            replacement = [Segment(id: emptyID, content: .text(""), isTrailingEntry: true)]
+            targetID = emptyID
+            targetRange = NSRange(location: 0, length: 0)
+        } else {
+            replaceRange = index...index
+            if index == segments.count - 1, index > 0 {
+                if case .table = segments[index - 1].content {
+                    let tailID = UUID()
+                    replacement = [Segment(id: tailID, content: .text(""), isTrailingEntry: true)]
+                    targetID = tailID
+                    targetRange = NSRange(location: 0, length: 0)
+                } else if case .attachment = segments[index - 1].content {
+                    let tailID = UUID()
+                    replacement = [Segment(id: tailID, content: .text(""), isTrailingEntry: true)]
+                    targetID = tailID
+                    targetRange = NSRange(location: 0, length: 0)
+                } else {
+                    replacement = []
+                    targetID = segments[index - 1].id
+                    if case let .text(prevText) = segments[index - 1].content {
+                        targetRange = NSRange(location: (prevText as NSString).length, length: 0)
+                    } else {
+                        targetRange = NSRange(location: 0, length: 0)
+                    }
+                }
+            } else {
+                replacement = []
+                let next = segments[min(index + 1, segments.count - 1)]
+                targetID = next.id
+                targetRange = NSRange(location: 0, length: 0)
+            }
+        }
+        let priorID = activeTextSegment ?? targetID
+        replaceImageRuns(replaceRange, with: replacement, selection: (targetID, targetRange),
+                         prior: (priorID, NSRange(location: 0, length: 0)),
+                         undoManager: undoManager, restoreSelection: restoreSelection)
+        return targetID
     }
 
     func table(_ id: UUID) -> LAAMarkdownTable? {
@@ -239,17 +369,23 @@ final class LAAMarkdownDocumentModel: ObservableObject {
             segments.removeFirst()
         }
         ensureTrailingEntry()
+        activeTextSegment = replacement.last(where: { if case .text = $0.content { return true }; return false })?.id
+            ?? segments.last(where: { if case .text = $0.content { return true }; return false })?.id
         onChange(sourceText)
         revision += 1
         return true
     }
 
-    /// A note that ends on a table row has no run for the caret: after a table
-    /// is added or removed, put the empty entry back. It costs no bytes while
-    /// it stays empty, so an untouched save is unchanged.
+    /// A note that ends on a table or attachment has no run for the caret:
+    /// after one is added or removed, put the empty entry back. It costs no
+    /// bytes while it stays empty, so an untouched save is unchanged.
     private func ensureTrailingEntry() {
-        if case .table? = segments.last?.content {
+        guard let last = segments.last else { return }
+        switch last.content {
+        case .table, .attachment:
             segments.append(Segment(id: UUID(), content: .text(""), isTrailingEntry: true))
+        case .text:
+            break
         }
     }
 

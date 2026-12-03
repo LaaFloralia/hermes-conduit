@@ -83,7 +83,7 @@ struct LAAMarkdownTableEditor: View {
                 .accessibilityIdentifier("laa.markdown.table.removeConfirm")
             Button(LAACopy.Brain.cancel, role: .cancel) { }
         } message: {
-            Text(verbatim: "削除すると自動保存されます。")
+            Text(verbatim: "この表をノートから削除します。")
         }
     }
 
@@ -128,7 +128,7 @@ struct LAAMarkdownTableEditor: View {
             .padding(.vertical, LAASpacing.x2)
             .frame(width: cellWidth, alignment: .leading)
             .frame(minHeight: LAASpacing.minimumTouchTarget, alignment: .leading)
-            .background(LAAColor.surface)
+            .background(row < 0 ? LAAColor.subtleSurface : LAAColor.surface)
             .overlay(alignment: .bottom) { Rectangle().fill(LAAColor.separator).frame(height: 0.5) }
             .overlay(alignment: .trailing) { Rectangle().fill(LAAColor.separator).frame(width: 0.5) }
             .accessibilityLabel(Text(verbatim: row < 0 ? "見出し\(column + 1)" : "\(row + 1)行目\(column + 1)列目"))

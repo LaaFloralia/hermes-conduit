@@ -1,6 +1,11 @@
 #if LAA_BUILD
 import Foundation
 
+struct LAABrainUploadedAttachment: Decodable {
+    let filename: String
+    let path: String
+}
+
 /// One Bridge connection for the whole app; the DEBUG fixture exists only so
 /// UI tests can exercise the screen without a live vault or a device token.
 enum LAABrainData {
@@ -54,6 +59,25 @@ enum LAABrainData {
         #endif
         let response: LAABridgeResponse<T> = try await bridge.request(
             method: "POST", path: "/v1/brain/files", jsonBody: body, idempotencyKey: key)
+        return response.data
+    }
+
+    @MainActor static func uploadAttachment(jpeg: Data, bridge: LAABridgeSession) async throws -> LAABrainUploadedAttachment {
+        #if DEBUG
+        if let fixture {
+            if fixture == "denied" { throw LAABridgeError.forbidden }
+            if fixture == "offline" { throw LAABridgeError.networkUnreachable }
+            let filename = "image-\(UUID().uuidString.lowercased()).jpg"
+            return LAABrainUploadedAttachment(filename: filename, path: "Attachments/\(filename)")
+        }
+        #endif
+        struct UploadBody: Encodable {
+            let dataBase64: String
+            let mimeType: String
+        }
+        let body = try JSONEncoder().encode(UploadBody(dataBase64: jpeg.base64EncodedString(), mimeType: "image/jpeg"))
+        let response: LAABridgeResponse<LAABrainUploadedAttachment> = try await bridge.request(
+            method: "POST", path: "/v1/brain/attachments", jsonBody: body, idempotencyKey: LAABridgeIdempotencyKey())
         return response.data
     }
 

@@ -72,10 +72,32 @@ enum LAAMarkdownStyler {
 
     private static func headingFont(_ level: Int) -> UIFont {
         switch level {
-        case 1: return UIFontMetrics(forTextStyle: .title1).scaledFont(for: .systemFont(ofSize: 21, weight: .bold))
-        case 2: return UIFontMetrics(forTextStyle: .title2).scaledFont(for: .systemFont(ofSize: 21, weight: .bold))
-        default: return UIFontMetrics(forTextStyle: .title3).scaledFont(for: .systemFont(ofSize: 21, weight: .bold))
+        case 1: return UIFontMetrics(forTextStyle: .title1).scaledFont(for: .systemFont(ofSize: 24, weight: .bold))
+        case 2: return UIFontMetrics(forTextStyle: .title2).scaledFont(for: .systemFont(ofSize: 20, weight: .bold))
+        default: return UIFontMetrics(forTextStyle: .title3).scaledFont(for: .systemFont(ofSize: 18, weight: .semibold))
         }
+    }
+
+    /// Always-visible typing attributes for the paragraph at `location`, so the
+    /// next typed or IME-composed character never inherits a hidden `0.1 pt` marker.
+    static func baseTypingAttributes(for source: NSString, at location: Int,
+                                     literalKind: LAAMarkdownBlockKind?) -> [NSAttributedString.Key: Any] {
+        let clamped = min(max(0, location), source.length)
+        let paraRange = LAAMarkdownFormat.paragraph(in: source, at: clamped)
+        let output = paragraphOutput(in: source, range: paraRange, caretLocation: clamped,
+                                     literalKind: literalKind, detectsLinks: false)
+        if let base = output.runs.first(where: { $0.reset }) {
+            return base.attributes
+        }
+        let paragraph = NSMutableParagraphStyle()
+        paragraph.lineHeightMultiple = 1.7
+        paragraph.paragraphSpacing = 0
+        paragraph.lineBreakMode = .byWordWrapping
+        return [
+            .font: bodyFont(),
+            .foregroundColor: UIColor(LAAColor.text),
+            .paragraphStyle: paragraph
+        ]
     }
 
     private static func monoFont(size: CGFloat) -> UIFont {
@@ -131,7 +153,7 @@ enum LAAMarkdownStyler {
         let monoInline = monoFont(size: 15)
         let hiddenAttributes: [NSAttributedString.Key: Any] = [.font: hiddenFont, .foregroundColor: clearInk]
         let caretLine = caretLocation.flatMap { location in
-            lines.first { NSLocationInRange(location, $0.range) || location == $0.range.location }
+            lines.first { location >= $0.range.location && location <= NSMaxRange($0.range) }
         }
         for (index, line) in lines.enumerated() {
             let level = line.listLevel
@@ -175,8 +197,18 @@ enum LAAMarkdownStyler {
                 }
             case .heading(let headingLevel):
                 attributes[.font] = headings[min(headingLevel, 3) - 1]
-                paragraph.paragraphSpacingBefore = 32
-                paragraph.paragraphSpacing = 10
+                let isFirst = line.range.location == 0
+                switch headingLevel {
+                case 1:
+                    paragraph.paragraphSpacingBefore = isFirst ? 0 : 28
+                    paragraph.paragraphSpacing = 10
+                case 2:
+                    paragraph.paragraphSpacingBefore = isFirst ? 0 : 24
+                    paragraph.paragraphSpacing = 8
+                default:
+                    paragraph.paragraphSpacingBefore = isFirst ? 0 : 18
+                    paragraph.paragraphSpacing = 6
+                }
                 markerIsGlyph = true
             case .bullet:
                 paragraph.firstLineHeadIndent = indent + gutter
@@ -256,7 +288,7 @@ enum LAAMarkdownStyler {
                     spanAttributes[.font] = monoInline
                     spanAttributes[.backgroundColor] = paper
                 case .highlight:
-                    spanAttributes[.backgroundColor] = UIColor.systemYellow.withAlphaComponent(0.35)
+                    spanAttributes[.backgroundColor] = UIColor(LAAColor.selectionFill)
                 case .link:
                     spanAttributes[.foregroundColor] = link
                     spanAttributes[.underlineStyle] = NSUnderlineStyle.single.rawValue

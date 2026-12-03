@@ -36,6 +36,8 @@ struct LAABrainSaveEditor: View {
     @State private var showInfo = false
     @State private var showFind = false
     @State private var findText = ""
+    @StateObject private var editorSession = LAAMarkdownEditingSession()
+    @State private var initialBodyWasEmpty = false
     private let coordinator = LAABrainSaveCoordinator()
     private let drafts = LAABrainDraftStore()
     @State private var snapshot: LAABrainSaveCoordinator.Snapshot?
@@ -104,7 +106,8 @@ struct LAABrainSaveEditor: View {
                             Text(verbatim: "このアプリでは読めない形式の履歴があります。記録は残っています。")
                                 .foregroundStyle(LAAColor.attention)
                         }
-                        LAAMarkdownEditor(text: visibleBody, autoFocus: autoFocus || visibleBody.isEmpty, isEnabled: !busy,
+                        LAAMarkdownEditor(text: visibleBody, autoFocus: autoFocus || initialBodyWasEmpty, isEnabled: !busy,
+                                          session: editorSession,
                                           title: inline ? noteTitle : nil,
                                           breadcrumb: path.split(separator: "/").dropLast().joined(separator: " / "),
                                           status: saveStatus,
@@ -226,9 +229,16 @@ struct LAABrainSaveEditor: View {
             } catch { }
         }
         .onChange(of: scenePhase) { _, phase in
-            if phase != .active { preserveDraft(); Task { await save(automatically: true) } }
+            if phase != .active {
+                editorSession.commitPendingInput()
+                preserveDraft()
+                Task { await save(automatically: true) }
+            }
         }
-        .onDisappear { preserveDraft() }
+        .onDisappear {
+            editorSession.commitPendingInput()
+            preserveDraft()
+        }
         .sheet(isPresented: $showRaw) {
             NavigationStack {
                 ScrollView { Text(verbatim: draft).font(.body.monospaced()).textSelection(.enabled)
@@ -355,6 +365,7 @@ struct LAABrainSaveEditor: View {
     }
 
     private func saveAndOpenLink(_ target: String) {
+        editorSession.commitPendingInput()
         Task { await save(automatically: true); onOpenLink?(target) }
     }
 
@@ -379,6 +390,7 @@ struct LAABrainSaveEditor: View {
                     snapshot = entry
                     draft = String(decoding: bytes, as: UTF8.self)
                     metadataPrefix = LAABrainEditableSource(draft).prefix
+                    initialBodyWasEmpty = visibleBody.isEmpty
                     if conflicted {
                         conflict = BrainSaveConflict(other: String(data: entry.base, encoding: .utf8), draft: draft, afterExchange: false)
                     }
@@ -581,6 +593,12 @@ struct LAABrainSaveEditor: View {
     }
 
     @MainActor private func close() async {
+        editorSession.commitPendingInput()
+        if saving {
+            for _ in 0..<30 where saving {
+                try? await Task.sleep(for: .milliseconds(100))
+            }
+        }
         guard !saving else { return }
         if !autoSaveBlocked, conflict == nil, pending.isEmpty, let snapshot, Data(draft.utf8) != snapshot.base {
             await save()

@@ -2,8 +2,9 @@
 import LAAKit
 import SwiftUI
 
-/// One row above the keyboard; less frequent formats live in the heading menu.
+/// One row above the keyboard; headings, inline styles, and table insertion live in the Aa menu.
 struct LAAMarkdownFormatBar: View {
+    @Environment(\.laaDesktop) private var desktop
     @ObservedObject var session: LAAMarkdownEditingSession
     var imageAction: (() -> Void)? = nil
     var imageBusy = false
@@ -12,34 +13,59 @@ struct LAAMarkdownFormatBar: View {
         HStack(spacing: 0) {
             control("checkbox", "checklist", LAACopy.Brain.checklist, .block(.checkbox), selected: session.block == .checkbox)
             control("bullet", "list.bullet", LAACopy.Brain.bullet, .block(.bullet), selected: session.block == .bullet)
-            control("heading", "textformat", LAACopy.Brain.format,
-                    .block(session.block == .heading2 ? .body : .heading2), selected: isHeading)
-                .accessibilityHint(Text(verbatim: copy("Touch and hold for more formats", "長押しでその他の書式")))
-                .contextMenu {
-                    formatItem(copy("Heading 1", "見出し1"), "textformat.size.larger", .block(.heading1))
-                    formatItem(copy("Heading 3", "見出し3"), "textformat.size.smaller", .block(.heading3))
-                    formatItem(copy("Quote", "引用"), "quote.opening", .block(.quote))
-                    formatItem(copy("Bold", "太字"), "bold", .inline("**"))
-                    formatItem(copy("Italic", "斜体"), "italic", .inline("*"))
-                    formatItem(copy("Code", "コード"), "chevron.left.forwardslash.chevron.right", .inline("`"))
-                    formatItem(LAACopy.Brain.ordered, "list.number", .block(.ordered))
-                    formatItem(copy("Insert Table", "表を挿入"), "tablecells", .table)
-                        .accessibilityIdentifier("laa.markdown.format.table")
-                }
+            Menu {
+                formatItem(copy("Heading 1", "見出し1"), "textformat.size.larger", .block(.heading1), selected: session.block == .heading1)
+                formatItem(copy("Heading 2", "見出し2"), "textformat", .block(.heading2), selected: session.block == .heading2)
+                formatItem(copy("Heading 3", "見出し3"), "textformat.size.smaller", .block(.heading3), selected: session.block == .heading3)
+                formatItem(copy("Body", "本文"), "text.alignleft", .block(.body), selected: session.block == .body)
+                Divider()
+                formatItem(copy("Numbered List", "番号付きリスト"), "list.number", .block(.ordered), selected: session.block == .ordered)
+                formatItem(copy("Quote", "引用"), "quote.opening", .block(.quote), selected: session.block == .quote)
+                Divider()
+                formatItem(copy("Bold", "太字"), "bold", .inline("**"))
+                formatItem(copy("Italic", "斜体"), "italic", .inline("*"))
+                formatItem(copy("Strikethrough", "取り消し線"), "strikethrough", .inline("~~"))
+                formatItem(copy("Code", "コード"), "chevron.left.forwardslash.chevron.right", .inline("`"))
+                formatItem(copy("Highlight", "ハイライト"), "highlighter", .inline("=="))
+                Divider()
+                formatItem(copy("Insert Table", "表を挿入"), "tablecells", .table)
+                    .accessibilityIdentifier("laa.markdown.format.table")
+            } label: {
+                glyph("textformat", selected: isFormatSelected)
+            }
+            .menuStyle(.borderlessButton)
+            .menuIndicator(.hidden)
+            .buttonStyle(LAATactileButtonStyle())
+            .accessibilityLabel(Text(verbatim: LAACopy.Brain.format))
+            .accessibilityIdentifier("laa.markdown.format.heading")
             if let imageAction {
-                Button(action: imageAction) { glyph("photo", selected: false) }
-                    .buttonStyle(LAATactileButtonStyle()).disabled(imageBusy)
-                    .accessibilityLabel(Text(verbatim: copy("Insert Image", "画像を挿入")))
-                    .accessibilityIdentifier("laa.markdown.format.image")
+                Button(action: imageAction) {
+                    if imageBusy {
+                        ProgressView()
+                            .frame(maxWidth: .infinity, minHeight: LAASpacing.minimumTouchTarget)
+                            .frame(minWidth: LAASpacing.minimumTouchTarget)
+                    } else {
+                        glyph("photo", selected: false)
+                    }
+                }
+                .buttonStyle(LAATactileButtonStyle())
+                .disabled(imageBusy)
+                .accessibilityLabel(Text(verbatim: copy("Insert Image", "画像を挿入")))
+                .accessibilityIdentifier("laa.markdown.format.image")
             }
             control("outdent", "decrease.indent", LAACopy.Brain.outdent, .indent(outdent: true))
             control("indent", "increase.indent", LAACopy.Brain.indent, .indent(outdent: false))
             control("undo", "arrow.uturn.backward", LAACopy.Brain.undo, .undo)
-                .contextMenu { Button(String("Redo")) { session.apply(.redo) } }
+                .opacity(session.canUndo ? 1 : 0.4)
+                .contextMenu {
+                    Button(copy("Redo", "やり直す")) { session.apply(.redo) }
+                        .disabled(!session.canRedo)
+                }
             control("dismiss", "keyboard.chevron.compact.down", LAACopy.Brain.dismissKeyboard, .dismissKeyboard)
         }
-        .frame(maxWidth: .infinity)
+        .frame(maxWidth: desktop ? 440 : .infinity)
         .modifier(LAAFormatBarGlass())
+        .frame(maxWidth: .infinity, alignment: .center)
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("laa.markdown.formatBar")
     }
@@ -48,14 +74,18 @@ struct LAAMarkdownFormatBar: View {
         AppLocalization.formattingLocale.language.languageCode?.identifier == "ja" ? japanese : english
     }
 
-    private func formatItem(_ title: String, _ icon: String, _ action: LAAMarkdownEditingSession.Action) -> some View {
+    private func formatItem(_ title: String, _ icon: String, _ action: LAAMarkdownEditingSession.Action,
+                            selected: Bool = false) -> some View {
         Button { session.apply(action) } label: {
-            Label { Text(verbatim: title) } icon: { Image(systemName: icon) }
+            Label { Text(verbatim: title) } icon: { Image(systemName: selected ? "checkmark" : icon) }
         }
     }
 
-    private var isHeading: Bool {
-        session.block == .heading1 || session.block == .heading2 || session.block == .heading3
+    private var isFormatSelected: Bool {
+        switch session.block {
+        case .heading1, .heading2, .heading3, .ordered, .quote: return true
+        default: return false
+        }
     }
 
     private func control(_ id: String, _ symbol: String, _ label: String,

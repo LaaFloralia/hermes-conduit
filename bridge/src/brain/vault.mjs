@@ -13,15 +13,16 @@
 // atomically, `reject` returns 409. There is no rename, overwrite, truncate or
 // delete anywhere in this module.
 
-import { createHash } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import {
-  closeSync, fsyncSync, lstatSync, openSync, readdirSync, readFileSync, realpathSync, statSync, unlinkSync, writeSync,
+  closeSync, fsyncSync, lstatSync, mkdirSync, openSync, readdirSync, readFileSync, realpathSync, statSync, unlinkSync, writeSync,
 } from 'node:fs';
 import { join, sep } from 'node:path';
 import { badRequest, BridgeError, notFound } from '../errors.mjs';
 import { zoneOf } from './policy.mjs';
 
 export const MAX_NOTE_BYTES = 48 * 1024;
+export const MAX_ATTACHMENT_BYTES = 8 * 1024 * 1024;
 export const MAX_READ_BYTES = 256 * 1024;
 export const MAX_LIST_ENTRIES = 4000;
 export const MAX_WALK_DEPTH = 8;
@@ -329,6 +330,120 @@ export function createBrainVault({ root, policy, createPrefixes }) {
       }
 
       throw new BridgeError(409, 'path_exists', `note ${path} already exists; retry with onConflict "suffix" or another path`);
+    },
+
+    // Create-only image attachment under the vault's attachment folder (O_EXCL).
+    createAttachment({ bytes, mimeType = 'image/jpeg' }) {
+      if (!Buffer.isBuffer(bytes) || bytes.length === 0) {
+        throw badRequest('payload_invalid', 'attachment image bytes are required');
+      }
+      if (bytes.length > MAX_ATTACHMENT_BYTES) {
+        throw new BridgeError(413, 'payload_too_large', `attachment must be at most ${MAX_ATTACHMENT_BYTES} bytes`);
+      }
+      const isJpeg = bytes.length >= 3 && bytes[0] === 0xff && bytes[1] === 0xd8 && bytes[2] === 0xff;
+      const isPng = bytes.length >= 4 && bytes[0] === 0x89 && bytes[1] === 0x50 && bytes[2] === 0x4e && bytes[3] === 0x47;
+      if (!isJpeg && !isPng) {
+        throw badRequest('payload_invalid', 'only JPEG or PNG image attachments are accepted');
+      }
+      if (mimeType && !['image/jpeg', 'image/jpg', 'image/png'].includes(String(mimeType).toLowerCase())) {
+        throw badRequest('payload_invalid', 'mimeType must be image/jpeg or image/png');
+      }
+      const ext = isPng ? 'png' : 'jpg';
+      const real = rootReal();
+
+      let folder = 'Attachments';
+      const appConfigPath = join(real, '.obsidian', 'app.json');
+      try {
+        const cfgStat = lstatSync(appConfigPath);
+        if (!cfgStat.isSymbolicLink() && cfgStat.isFile() && cfgStat.size <= 1024 * 1024) {
+          const parsed = JSON.parse(readFileSync(appConfigPath, 'utf8'));
+          const configured = typeof parsed?.attachmentFolderPath === 'string' ? parsed.attachmentFolderPath.trim() : '';
+          if (configured === '/' || configured === '.') {
+            folder = '';
+          } else if (configured === './') {
+            folder = 'Inbox';
+          } else if (configured.startsWith('./')) {
+            const sub = configured.slice(2).replace(/\/+$/, '');
+            folder = sub ? `Inbox/${sub}` : 'Inbox';
+          } else if (configured) {
+            folder = configured.replace(/\/+$/, '');
+          }
+        }
+      } catch {
+        // Ignore missing or unreadable Obsidian config; default to Attachments/.
+      }
+
+      const folderParts = folder ? folder.normalize('NFC').split('/') : [];
+      for (const part of folderParts) {
+        if (!part || part === '.' || part === '..' || part.startsWith('.') || RESERVED_SEGMENTS.has(part)
+            || part.includes('\\') || part.includes(':') || /[\u0000-\u001f\u007f]/.test(part)) {
+          throw badRequest('path_invalid', `invalid attachment folder segment: ${part}`);
+        }
+      }
+
+      // Ensure each directory segment exists without crossing any symlink.
+      let dirAbsolute = real;
+      for (const part of folderParts) {
+        const next = join(dirAbsolute, part);
+        try {
+          const st = lstatSync(next);
+          if (st.isSymbolicLink() || !st.isDirectory()) {
+            throw badRequest('path_invalid', 'attachment folder cannot traverse a symlink or non-directory');
+          }
+        } catch (err) {
+          if (err instanceof BridgeError) throw err;
+          if (err?.code === 'ENOENT') {
+            mkdirSync(next, { mode: 0o755 });
+            fsyncDirectory(dirAbsolute);
+          } else {
+            throw toBridgeError(err, `attachment folder ${folder}`);
+          }
+        }
+        const resolved = realpathSync(next);
+        if (resolved !== next) {
+          throw badRequest('path_invalid', 'attachment folder escaped the vault');
+        }
+        dirAbsolute = next;
+      }
+
+      const filename = `image-${randomUUID().toLowerCase()}.${ext}`;
+      const rel = folderParts.length > 0 ? `${folderParts.join('/')}/${filename}` : filename;
+      const absolute = join(dirAbsolute, filename);
+      let fd;
+      try {
+        fd = openSync(absolute, 'wx', 0o644);
+      } catch (err) {
+        throw toBridgeError(err, `attachment ${rel}`);
+      }
+      try {
+        const written = writeSync(fd, bytes, 0, bytes.length);
+        if (written !== bytes.length) throw new Error('short write');
+        fsyncSync(fd);
+      } catch (err) {
+        closeSync(fd);
+        try { unlinkSync(absolute); } catch {}
+        if (err.code === 'ENOSPC') {
+          throw new BridgeError(503, 'brain_vault_no_space', 'the Brain vault is out of space', { retryable: true });
+        }
+        throw toBridgeError(err, `attachment ${rel}`);
+      }
+      closeSync(fd);
+      fsyncDirectory(dirAbsolute);
+
+      const info = statSync(absolute);
+      const saved = readFileSync(absolute);
+      const digest = hashBuffer(saved);
+      if (saved.length !== bytes.length || digest !== hashBuffer(bytes)) {
+        throw new BridgeError(500, 'brain_create_unverified',
+          `attachment ${rel} was created but does not read back with the expected content`);
+      }
+      return {
+        filename,
+        path: rel,
+        contentHash: digest,
+        size: info.size,
+        createdAt: new Date(info.mtimeMs).toISOString(),
+      };
     },
   };
 }

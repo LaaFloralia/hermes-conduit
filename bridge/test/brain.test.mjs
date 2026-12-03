@@ -705,3 +705,75 @@ test('the vault does not create parent folders', async (t) => {
   assert.equal(res.body.error.code, 'path_parent_missing');
   assert.equal(existsSync(join(root, 'Inbox/new')), false);
 });
+
+const TINY_JPEG_B64 = Buffer.from([0xff, 0xd8, 0xff, 0xe0, 0x00, 0x10, 0x4a, 0x46, 0x49, 0x46, 0x00, 0x01, 0xff, 0xd9]).toString('base64');
+const TINY_PNG_B64 = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO7+X2sAAAAASUVORK5CYII=';
+
+test('attachment upload requires brain:create, creates exclusively under Attachments, and is idempotent', async (t) => {
+  const { api, root } = await startBrain(t);
+  const readOnly = await api.token();
+  const denied = await api.request('/v1/brain/attachments', {
+    method: 'POST', token: readOnly, key: 'att-denied',
+    body: { dataBase64: TINY_JPEG_B64, mimeType: 'image/jpeg' },
+  });
+  assert.equal(denied.status, 403);
+
+  const auth = await api.token([...DEFAULT_SCOPES, 'brain:create']);
+  const created = await api.request('/v1/brain/attachments', {
+    method: 'POST', token: auth, key: 'att-1',
+    body: { dataBase64: TINY_JPEG_B64, mimeType: 'image/jpeg' },
+  });
+  assert.equal(created.status, 201);
+  assert.match(created.body.data.filename, /^image-[0-9a-f-]+\.jpg$/);
+  assert.equal(created.body.data.path, `Attachments/${created.body.data.filename}`);
+  const written = readFileSync(join(root, created.body.data.path));
+  assert.equal(written.toString('base64'), TINY_JPEG_B64);
+  assert.equal(created.body.data.contentHash, hashBuffer(written));
+
+  const replay = await api.request('/v1/brain/attachments', {
+    method: 'POST', token: auth, key: 'att-1',
+    body: { dataBase64: TINY_JPEG_B64, mimeType: 'image/jpeg' },
+  });
+  assert.equal(replay.status, 201);
+  assert.equal(replay.body.data.path, created.body.data.path);
+
+  const png = await api.request('/v1/brain/attachments', {
+    method: 'POST', token: auth, key: 'att-png',
+    body: { dataBase64: TINY_PNG_B64, mimeType: 'image/png' },
+  });
+  assert.equal(png.status, 201);
+  assert.match(png.body.data.filename, /^image-[0-9a-f-]+\.png$/);
+});
+
+test('attachment upload rejects invalid payloads, unsafe Obsidian config paths, and failed gates', async (t) => {
+  const { api, root } = await startBrain(t);
+  const auth = await api.token([...DEFAULT_SCOPES, 'brain:create']);
+  const notImage = await api.request('/v1/brain/attachments', {
+    method: 'POST', token: auth, key: 'att-bad-1',
+    body: { dataBase64: Buffer.from('not an image').toString('base64'), mimeType: 'image/jpeg' },
+  });
+  assert.equal(notImage.status, 400);
+
+  const badB64 = await api.request('/v1/brain/attachments', {
+    method: 'POST', token: auth, key: 'att-bad-2',
+    body: { dataBase64: '***not-base64***', mimeType: 'image/jpeg' },
+  });
+  assert.equal(badB64.status, 400);
+
+  writeFileSync(join(root, '.obsidian/app.json'), JSON.stringify({ attachmentFolderPath: '../Escape' }), 'utf8');
+  const escaped = await api.request('/v1/brain/attachments', {
+    method: 'POST', token: auth, key: 'att-escape',
+    body: { dataBase64: TINY_JPEG_B64, mimeType: 'image/jpeg' },
+  });
+  assert.equal(escaped.status, 400);
+  assert.equal(escaped.body.error.code, 'path_invalid');
+
+  writeFileSync(join(root, '.obsidian/app.json'), JSON.stringify({ attachmentFolderPath: './Media' }), 'utf8');
+  const relative = await api.request('/v1/brain/attachments', {
+    method: 'POST', token: auth, key: 'att-rel',
+    body: { dataBase64: TINY_JPEG_B64, mimeType: 'image/jpeg' },
+  });
+  assert.equal(relative.status, 201);
+  assert.ok(relative.body.data.path.startsWith('Inbox/Media/image-'));
+  assert.equal(existsSync(join(root, relative.body.data.path)), true);
+});

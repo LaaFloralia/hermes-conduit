@@ -217,7 +217,14 @@ struct LAABrainNoteView: View {
                 // Read metadata for Manage only when the sheet is opened.
                 if !isLocal || LAABrainSaveCoordinator.isConflictCopy(reference.path) { await load() }
             }
-            .onAppear { if autoEditPath == reference.path { autoFocusRequested = true; autoEditPath = nil } }
+            .onChange(of: reference.path, initial: true) { _, newPath in
+                if autoEditPath == newPath {
+                    autoFocusRequested = true
+                    autoEditPath = nil
+                } else {
+                    autoFocusRequested = false
+                }
+            }
         }
     }
 

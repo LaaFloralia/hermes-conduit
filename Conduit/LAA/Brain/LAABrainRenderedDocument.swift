@@ -184,6 +184,9 @@ struct LAABrainEmbedView: View {
     let open: (LAABrainReference) -> Void
     var lookup: LAABrainPathLookup? = nil
     @State private var content: Content?
+    @State private var loadedSource = ""
+    @State private var loadedPath = ""
+    @State private var loadedStamp: String?
 
     private enum Content {
         case note(LAABrainNote, LAABrainFile, String?)
@@ -229,14 +232,26 @@ struct LAABrainEmbedView: View {
     }
 
     @MainActor private func load() async {
-        content = nil
-        guard let spec = LAABrainEmbedSpec.parse(source) else { content = .unavailable("この埋め込みには対応していません。"); return }
+        let sameTarget = loadedSource == source && loadedPath == currentPath
+        if !sameTarget {
+            content = nil
+            loadedStamp = nil
+        }
+        guard let spec = LAABrainEmbedSpec.parse(source) else {
+            loadedSource = source; loadedPath = currentPath
+            content = .unavailable("この埋め込みには対応していません。")
+            return
+        }
         let name = spec.target.split(separator: "#", maxSplits: 1, omittingEmptySubsequences: false).first.map(String.init) ?? ""
         let ext = URL(fileURLWithPath: name).pathExtension.lowercased()
         let imageTypes: Set<String> = ["png", "jpg", "jpeg", "gif", "heic", "heif", "tif", "tiff", "webp"]
         if !imageTypes.contains(ext), ext != "pdf",
            let file = (lookup ?? LAABrainPathLookup(files: files)).resolve(spec.target, currentPath: currentPath) {
-            guard depth < 3, !visited.contains(file.path) else { content = .unavailable("埋め込みが入れ子か循環しています。ノートを直接開いてください。"); return }
+            guard depth < 3, !visited.contains(file.path) else {
+                loadedSource = source; loadedPath = currentPath
+                content = .unavailable("埋め込みが入れ子か循環しています。ノートを直接開いてください。")
+                return
+            }
             do {
                 let note: LAABrainNote
                 if isLocal {
@@ -247,27 +262,50 @@ struct LAABrainEmbedView: View {
                     note = try await LAABrainData.read(route, bridge: bridge)
                 }
                 try Task.checkCancellation()
+                loadedSource = source; loadedPath = currentPath
                 if let anchor = spec.anchor, !anchor.isEmpty {
                     guard let section = LAABrainDocument(note.text).section(anchor) else { content = .unavailable("埋め込み先の見出しが見つかりません。"); return }
                     content = .note(LAABrainNote(id: note.id, path: note.path, text: section), file, anchor)
                 } else { content = .note(note, file, nil) }
             } catch is CancellationError { return }
-            catch { content = .unavailable(LAABrainVaultError.unreadable.message) }
+            catch {
+                loadedSource = source; loadedPath = currentPath
+                content = .unavailable(LAABrainVaultError.unreadable.message)
+            }
             return
         }
-        guard imageTypes.contains(ext) || ext == "pdf" else { content = .unavailable("この埋め込みは表示できません。"); return }
-        guard isLocal else { content = .unavailable("Mac経由では添付を表示できません。"); return }
+        guard imageTypes.contains(ext) || ext == "pdf" else {
+            loadedSource = source; loadedPath = currentPath
+            content = .unavailable("この埋め込みは表示できません。")
+            return
+        }
+        guard isLocal else {
+            loadedSource = source; loadedPath = currentPath
+            content = .unavailable("Mac経由では添付を表示できません。")
+            return
+        }
         do {
             let root = try local.snapshot()
+            // Avoid collapsing and re-decoding unchanged images whenever a note autosaves.
+            if sameTarget, let existingStamp = loadedStamp {
+                let stamp = try? await Task.detached(priority: .utility) {
+                    try LAABrainVaultIO.attachmentSignature(root: root, currentPath: currentPath, target: spec.target)
+                }.value
+                try Task.checkCancellation()
+                if stamp == existingStamp { return }
+            }
             let attachment = try await Task.detached(priority: .userInitiated) {
-                try LAABrainVaultIO.attachment(root: root, currentPath: currentPath, target: spec.target)
+                let payload = try LAABrainVaultIO.attachment(root: root, currentPath: currentPath, target: spec.target)
+                let stamp = try? LAABrainVaultIO.attachmentSignature(root: root, currentPath: currentPath, target: spec.target)
+                return (payload, stamp)
             }.value
             try Task.checkCancellation()
+            loadedSource = source; loadedPath = currentPath; loadedStamp = attachment.1
             if ext == "pdf" {
-                guard PDFDocument(data: attachment.data) != nil else { content = .unavailable("このPDFを開けませんでした。"); return }
-                content = .pdf(attachment.data)
+                guard PDFDocument(data: attachment.0.data) != nil else { content = .unavailable("このPDFを開けませんでした。"); return }
+                content = .pdf(attachment.0.data)
             } else {
-                guard let source = CGImageSourceCreateWithData(attachment.data as CFData, nil),
+                guard let source = CGImageSourceCreateWithData(attachment.0.data as CFData, nil),
                       let image = CGImageSourceCreateThumbnailAtIndex(source, 0, [
                         kCGImageSourceCreateThumbnailFromImageAlways: true,
                         kCGImageSourceCreateThumbnailWithTransform: true,
@@ -276,7 +314,10 @@ struct LAABrainEmbedView: View {
                 content = .image(UIImage(cgImage: image))
             }
         } catch is CancellationError { return }
-        catch { content = .unavailable((error as? LAABrainVaultError)?.message ?? LAABrainVaultError.unreadable.message) }
+        catch {
+            loadedSource = source; loadedPath = currentPath; loadedStamp = nil
+            content = .unavailable((error as? LAABrainVaultError)?.message ?? LAABrainVaultError.unreadable.message)
+        }
     }
 }
 

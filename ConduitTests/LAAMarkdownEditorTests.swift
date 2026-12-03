@@ -733,5 +733,68 @@ func testHeaderEditPastTheHeaderWidthGrowsItSafely() {
         view.unmarkText()
         XCTAssertTrue(view.acceptsLiveStyling)
     }
+
+    // MARK: Regression fixes (2026-12-04 audit)
+
+    func testBlockStyleRecognisesCaretAtLineEndAndEmptyMarkers() {
+        XCTAssertEqual(LAAMarkdownFormat.blockStyle(at: 2, in: "- "), .bullet)
+        XCTAssertEqual(LAAMarkdownFormat.blockStyle(at: 6, in: "- [ ] "), .checkbox)
+        XCTAssertEqual(LAAMarkdownFormat.blockStyle(at: 10, in: "## Heading"), .heading2)
+        XCTAssertEqual(LAAMarkdownFormat.blockStyle(at: 9, in: "# Heading"), .heading1)
+        XCTAssertEqual(LAAMarkdownFormat.blockStyle(at: 11, in: "### Heading"), .heading3)
+        XCTAssertEqual(LAAMarkdownFormat.blockStyle(at: 7, in: "> Quote"), .quote)
+        XCTAssertEqual(LAAMarkdownFormat.blockStyle(at: 7, in: "1. Item"), .ordered)
+    }
+
+    func testBackspaceAtMarkerBoundaryRemovesMarkerOrOutdentsCleanly() throws {
+        let heading = "## 見出し" as NSString
+        let removedHeading = try XCTUnwrap(LAAMarkdownFormat.backspaceMarkerRemoval(in: heading, range: NSRange(location: 2, length: 1)))
+        XCTAssertEqual(heading.replacingCharacters(in: removedHeading.range, with: removedHeading.replacement), "見出し")
+        XCTAssertEqual(removedHeading.caret, 0)
+
+        let checkbox = "- [ ] タスク" as NSString
+        let removedCheckbox = try XCTUnwrap(LAAMarkdownFormat.backspaceMarkerRemoval(in: checkbox, range: NSRange(location: 5, length: 1)))
+        XCTAssertEqual(checkbox.replacingCharacters(in: removedCheckbox.range, with: removedCheckbox.replacement), "タスク")
+        XCTAssertEqual(removedCheckbox.caret, 0)
+
+        let nested = "  - [ ] ネスト" as NSString
+        let outdented = try XCTUnwrap(LAAMarkdownFormat.backspaceMarkerRemoval(in: nested, range: NSRange(location: 7, length: 1)))
+        XCTAssertEqual(nested.replacingCharacters(in: outdented.range, with: outdented.replacement), "- [ ] ネスト")
+        XCTAssertEqual(outdented.caret, 6)
+
+        let tabNested = "\t- タブ" as NSString
+        let tabOutdented = try XCTUnwrap(LAAMarkdownFormat.backspaceMarkerRemoval(in: tabNested, range: NSRange(location: 2, length: 1)))
+        XCTAssertEqual(tabNested.replacingCharacters(in: tabOutdented.range, with: tabOutdented.replacement), "- タブ")
+        XCTAssertEqual(tabOutdented.caret, 2)
+    }
+
+    func testReturnBeforeListMarkerDoesNotDuplicateMarker() {
+        XCTAssertNil(LAAMarkdownFormat.returnInsertion(text: "- [ ] item", caret: 0))
+        XCTAssertNil(LAAMarkdownFormat.returnInsertion(text: "- [ ] item", caret: 3))
+        XCTAssertEqual(LAAMarkdownFormat.returnInsertion(text: "- [ ] item", caret: 6)?.text, "- [ ] \n- [ ] item")
+    }
+
+    func testMultilineSelectionAndTabOutdentPreserveRanges() throws {
+        let multi = "一文目\n二文目\n"
+        let bulleted = LAAMarkdownFormat.setBlock(.bullet, text: multi, selection: NSRange(location: 0, length: 7))
+        XCTAssertEqual(bulleted.text, "- 一文目\n- 二文目\n")
+        XCTAssertEqual(bulleted.selection.location, 2)
+        XCTAssertEqual(bulleted.selection.length, 9)
+        let toggledBack = LAAMarkdownFormat.setBlock(.bullet, text: bulleted.text, selection: bulleted.selection)
+        XCTAssertEqual(toggledBack.text, multi)
+
+        let tabbed = "\t- item"
+        let outdented = try XCTUnwrap(LAAMarkdownFormat.indentChange(text: tabbed, selection: NSRange(location: 3, length: 0), outdent: true))
+        XCTAssertEqual(outdented.text, "- item")
+        XCTAssertEqual(outdented.selection, NSRange(location: 2, length: 0))
+    }
+
+    func testStandardMarkdownLinksAreStyledWithoutAffectingImageEmbeds() {
+        let line = "See [Guide](https://example.com) and ![alt](pic.png)"
+        let spans = LAAMarkdownInline.spans(in: line, contentRange: NSRange(location: 0, length: (line as NSString).length))
+        XCTAssertEqual(spans.count, 1)
+        XCTAssertEqual(spans.first?.style, .link)
+        XCTAssertEqual((line as NSString).substring(with: spans[0].range), "Guide")
+    }
 }
 #endif

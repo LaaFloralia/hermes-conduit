@@ -1,14 +1,18 @@
 #if LAA_BUILD
+import LAAKit
 import SwiftUI
-#if DEBUG
 import UIKit
-#endif
 
 struct LAABrainCreateView: View {
     @EnvironmentObject private var bridge: LAABridgeSession
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.laaDesktop) private var desktop
+    @Environment(\.dynamicTypeSize) private var typeSize
+    @ScaledMetric(relativeTo: .largeTitle) private var phoneTitleSize = LAACanvas.iphone.title
+    @ScaledMetric(relativeTo: .largeTitle) private var desktopTitleSize = LAACanvas.mac.title
     @Binding var pending: LAABrainPending?
     let open: (LAABrainCreated) -> Void
+    @StateObject private var editorSession = LAAMarkdownEditingSession()
     @State private var name: String
     @State private var content: String
     @State private var scopeAllowed: Bool?
@@ -17,6 +21,9 @@ struct LAABrainCreateView: View {
     @State private var failure: String?
     @State private var created: LAABrainCreated?
     @State private var pendingLoaded = false
+    @State private var bodyFocusRequestID = 0
+    @StateObject private var remoteImageCache = LAABrainRemoteImageCache()
+    @FocusState private var nameFocused: Bool
     #if DEBUG
     @State private var fixtureDidMark = false
     #endif
@@ -30,103 +37,65 @@ struct LAABrainCreateView: View {
         _content = State(initialValue: existing?.content ?? "")
     }
 
+    private var saveDisabled: Bool {
+        !pendingLoaded || saving
+            || (pending != nil && pending?.deviceID != LAABrainData.deviceID(bridge))
+            || (pending == nil && (scopeAllowed != true || LAABrainCreateBody.make(name: name, content: content) == nil))
+    }
+
     var body: some View {
         NavigationStack {
-            Form {
+            Group {
                 if let created {
-                    Section {
-                        Label { Text(verbatim: "新規メモを保存しました") } icon: { Image(systemName: "checkmark.circle") }
-                        Text(verbatim: created.path).textSelection(.enabled).accessibilityIdentifier("laa.brain.createdPath")
-                        if created.suffixApplied { Text(verbatim: "同名のメモがあるため、別の名前で保存しました。") }
-                        Button { open(created) } label: { Text(verbatim: LAACopy.Brain.openNote) }
-                    }
-                    #if DEBUG
-                    if LAABrainData.isMarkedTextFixture {
-                        Text(verbatim: LAABrainData.fixtureMarkedAtSave ? "marked" : "unmarked")
-                            .accessibilityIdentifier("laa.brain.fixture.markedAtSave")
-                        Text(verbatim: LAABrainData.fixtureSubmittedContent ?? "missing")
-                            .accessibilityIdentifier("laa.brain.fixture.submittedContent")
-                    }
-                    #endif
+                    createdResultView(created)
                 } else {
-                    Section {
-                        TextField(text: $name) { Text(verbatim: LAACopy.Brain.name) }
-                            .accessibilityIdentifier("laa.brain.newName")
-                            .disabled(pending != nil || saving)
-                        TextEditor(text: $content).frame(minHeight: 180)
-                            .accessibilityIdentifier("laa.brain.newContent")
-                            .disabled(pending != nil || saving)
-                    } header: { Text(verbatim: LAACopy.Brain.newNote) }
-                    footer: { Text(verbatim: "Inboxにメモとして保存します。同じ名前のメモは上書きしません。本文は48KBまでです。") }
-                    if scopeAllowed == false {
-                        Section { Text(verbatim: "メモを新規作成する権限がありません。Macで権限を付けた接続コードを発行し、再接続してください。") }
-                    } else if let scopeError, pending == nil {
-                        Section {
-                            Text(verbatim: scopeError.japaneseText).foregroundStyle(LAAColor.attention)
-                            Button { Task { await checkScope() } } label: { Text(verbatim: LAACopy.Brain.checkPermission) }
-                        }
-                    }
-                    if let failure {
-                        Section { Text(verbatim: failure).foregroundStyle(LAAColor.attention) }
-                    }
-                    if pending != nil {
-                        Section {
-                            Text(verbatim: pending?.deviceID == LAABrainData.deviceID(bridge)
-                                 ? "保存結果が不明です。同じ操作を再確認します。別のメモとして作り直す前にInboxを確認してください。"
-                                 : "接続が変わったため、この操作は再送できません。別のメモとして作り直す前にInboxを確認してください。")
-                            Button { _ = clearPending() } label: { Text(verbatim: LAACopy.Brain.checkInbox) }
-                        }
-                    }
-                    Section {
-                        Button {
-                            #if DEBUG
-                            if LAABrainData.isMarkedTextFixture {
-                                LAABrainData.fixtureMarkedAtSave = LAABrainMarkedTextFixture.hasMarkedText()
-                            }
-                            #endif
-                            Task { await save() }
-                        } label: {
-                            if saving { ProgressView() }
-                            else { Text(verbatim: pending == nil ? LAACopy.Brain.save : LAACopy.Brain.checkAgain) }
-                        }
-                        .disabled(!pendingLoaded || saving || (pending != nil && pending?.deviceID != LAABrainData.deviceID(bridge)) ||
-                                  (pending == nil && (scopeAllowed != true || LAABrainCreateBody.make(name: name, content: content) == nil)))
-                        .accessibilityIdentifier("laa.brain.save")
-                    }
-                    #if DEBUG
-                    if LAABrainData.isMarkedTextFixture {
-                        Text(verbatim: fixtureDidMark ? "marked" : "unmarked")
-                            .accessibilityIdentifier("laa.brain.fixture.didMark")
-                    }
-                    #endif
+                    composerView
                 }
             }
-            .laaTextStyle(.body)
-            .scrollContentBackground(.hidden)
-            .background(LAAColor.background)
             .navigationTitle(Text(verbatim: LAACopy.Brain.newNote))
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 LAAChromeToolbarItem(placement: .cancellationAction) {
                     LAACloseButton { dismiss() }.accessibilityIdentifier("laa.brain.create.close").disabled(saving)
                 }
-                #if DEBUG
-                ToolbarItemGroup(placement: .primaryAction) {
-                    if LAABrainData.isTestFixture {
+                if created == nil {
+                    ToolbarItem(placement: .confirmationAction) {
                         Button {
-                            UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
-                        } label: { Text(verbatim: "Dismiss Keyboard") }
-                        .accessibilityIdentifier("laa.brain.fixture.dismissKeyboard")
+                            #if DEBUG
+                            if LAABrainData.isMarkedTextFixture {
+                                LAABrainData.fixtureMarkedAtSave = LAABrainMarkedTextFixture.hasMarkedText()
+                            }
+                            #endif
+                            editorSession.commitPendingInput()
+                            Task { await save() }
+                        } label: {
+                            if saving { ProgressView() }
+                            else { Text(verbatim: pending == nil ? LAACopy.Brain.save : LAACopy.Brain.checkAgain).fontWeight(.semibold) }
+                        }
+                        .disabled(saveDisabled)
+                        .accessibilityIdentifier("laa.brain.save")
                     }
-                    if LAABrainData.isMarkedTextFixture {
-                        Button { fixtureDidMark = LAABrainMarkedTextFixture.compose() }
-                            label: { Text(verbatim: "作成") }
-                            .accessibilityIdentifier("laa.brain.fixture.compose")
+                }
+                #if DEBUG
+                if created == nil {
+                    ToolbarItemGroup(placement: .bottomBar) {
+                        if LAABrainData.isTestFixture {
+                            Button {
+                                UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
+                            } label: { Text(verbatim: "Dismiss Keyboard") }
+                            .accessibilityIdentifier("laa.brain.fixture.dismissKeyboard")
+                        }
+                        if LAABrainData.isMarkedTextFixture {
+                            Button { fixtureDidMark = LAABrainMarkedTextFixture.compose() }
+                                label: { Text(verbatim: "作成") }
+                                .accessibilityIdentifier("laa.brain.fixture.compose")
+                        }
                     }
                 }
                 #endif
             }
             .interactiveDismissDisabled(saving)
+            .presentationDragIndicator(.visible)
             .tint(LAAColor.link)
             .task {
                 do {
@@ -139,6 +108,156 @@ struct LAABrainCreateView: View {
                 } catch { failure = LAABridgeError.keychain.japaneseText }
                 await checkScope()
             }
+        }
+    }
+
+    private func createdResultView(_ created: LAABrainCreated) -> some View {
+        Form {
+            Section {
+                Label { Text(verbatim: "新規メモを保存しました") } icon: { Image(systemName: "checkmark.circle") }
+                Text(verbatim: created.path).textSelection(.enabled).accessibilityIdentifier("laa.brain.createdPath")
+                if created.suffixApplied { Text(verbatim: "同名のメモがあるため、別の名前で保存しました。") }
+                Button { open(created) } label: { Text(verbatim: LAACopy.Brain.openNote) }
+            }
+            #if DEBUG
+            if LAABrainData.isMarkedTextFixture {
+                Text(verbatim: LAABrainData.fixtureMarkedAtSave ? "marked" : "unmarked")
+                    .accessibilityIdentifier("laa.brain.fixture.markedAtSave")
+                Text(verbatim: LAABrainData.fixtureSubmittedContent ?? "missing")
+                    .accessibilityIdentifier("laa.brain.fixture.submittedContent")
+            }
+            #endif
+        }
+        .laaTextStyle(.body)
+        .scrollContentBackground(.hidden)
+        .background(LAAColor.background)
+    }
+
+    private var composerView: some View {
+        let canvas = desktop ? LAACanvas.mac : .iphone
+        let margin = typeSize.isAccessibilitySize ? canvas.marginCompact : canvas.margin
+        return VStack(spacing: 0) {
+            VStack(alignment: .leading, spacing: LAASpacing.x2) {
+                Text(verbatim: "Inbox")
+                    .laaTextStyle(.secondary)
+                    .foregroundStyle(LAAColor.secondaryText)
+                    .lineLimit(1)
+                TextField(text: $name) { Text(verbatim: LAACopy.Brain.name) }
+                    .font(LAAKit.LAAType.display(size: desktop ? desktopTitleSize : phoneTitleSize))
+                    .foregroundStyle(LAAColor.text)
+                    .focused($nameFocused)
+                    .accessibilityIdentifier("laa.brain.newName")
+                    .submitLabel(.next)
+                    .onSubmit {
+                        nameFocused = false
+                        bodyFocusRequestID += 1
+                    }
+                    .disabled(pending != nil || saving)
+                Text(verbatim: "Inboxにメモとして保存します。同じ名前のメモは上書きしません。本文は48KBまでです。")
+                    .laaTextStyle(.secondary)
+                    .foregroundStyle(LAAColor.secondaryText)
+                if scopeAllowed == false {
+                    Text(verbatim: "メモを新規作成する権限がありません。Macで権限を付けた接続コードを発行し、再接続してください。")
+                        .laaTextStyle(.secondary)
+                        .foregroundStyle(LAAColor.attention)
+                } else if let scopeError, pending == nil {
+                    HStack(spacing: LAASpacing.x2) {
+                        Text(verbatim: scopeError.japaneseText)
+                            .laaTextStyle(.secondary)
+                            .foregroundStyle(LAAColor.attention)
+                        Button { Task { await checkScope() } } label: { Text(verbatim: LAACopy.Brain.checkPermission) }
+                            .laaTextStyle(.secondary)
+                    }
+                }
+                if let failure {
+                    Text(verbatim: failure)
+                        .laaTextStyle(.secondary)
+                        .foregroundStyle(LAAColor.attention)
+                }
+                if pending != nil {
+                    VStack(alignment: .leading, spacing: LAASpacing.x1) {
+                        Text(verbatim: pending?.deviceID == LAABrainData.deviceID(bridge)
+                             ? "保存結果が不明です。同じ操作を再確認します。別のメモとして作り直す前にInboxを確認してください。"
+                             : "接続が変わったため、この操作は再送できません。別のメモとして作り直す前にInboxを確認してください。")
+                            .laaTextStyle(.secondary)
+                            .foregroundStyle(LAAColor.attention)
+                        Button { _ = clearPending() } label: { Text(verbatim: LAACopy.Brain.checkInbox) }
+                            .laaTextStyle(.secondary)
+                    }
+                }
+                #if DEBUG
+                if LAABrainData.isMarkedTextFixture {
+                    Text(verbatim: fixtureDidMark ? "marked" : "unmarked")
+                        .accessibilityIdentifier("laa.brain.fixture.didMark")
+                }
+                #endif
+            }
+            .frame(maxWidth: desktop ? canvas.readingMeasure : .infinity, alignment: .leading)
+            .padding(.horizontal, margin)
+            .padding(.top, LAASpacing.x4)
+            .padding(.bottom, LAASpacing.x3)
+            .frame(maxWidth: .infinity, alignment: .center)
+            .background(LAAColor.surface)
+
+            Rectangle()
+                .fill(LAAColor.separator)
+                .frame(height: LAAStroke.rule)
+
+            LAAMarkdownEditor(
+                text: content,
+                autoFocus: false,
+                isEnabled: pending == nil && !saving,
+                alwaysShowFormatBar: true,
+                session: editorSession,
+                textIdentifier: "laa.brain.newContent",
+                focusRequestID: bodyFocusRequestID,
+                placeholder: "本文を入力（Markdown対応）",
+                attachments: { source in AnyView(remoteAttachmentPreviews(source)) },
+                attachmentWriter: (scopeAllowed == true && pending == nil) ? makeRemoteAttachmentWriter() : nil
+            ) { changed in
+                content = changed
+            }
+        }
+        .background(LAAColor.surface.ignoresSafeArea())
+    }
+
+    private func makeRemoteAttachmentWriter() -> @Sendable (Data) async throws -> String {
+        let session = bridge
+        let cache = remoteImageCache
+        return { imageData in
+            let jpeg = try LAABrainLocalVault.jpegData(from: imageData)
+            let uploaded = try await LAABrainData.uploadAttachment(jpeg: jpeg, bridge: session)
+            if let image = UIImage(data: jpeg) {
+                await MainActor.run {
+                    cache.store(image, for: uploaded.filename)
+                }
+            }
+            return uploaded.filename
+        }
+    }
+
+    @ViewBuilder private func remoteAttachmentPreviews(_ source: String) -> some View {
+        let spec = LAABrainEmbedSpec.parse(source)
+        let target = spec?.target.split(separator: "#", maxSplits: 1, omittingEmptySubsequences: false).first.map(String.init) ?? ""
+        if let image = remoteImageCache.image(for: target) {
+            Image(uiImage: image)
+                .resizable()
+                .scaledToFit()
+                .frame(maxWidth: .infinity)
+                .accessibilityLabel(Text(verbatim: target.isEmpty ? "Image" : target))
+                .accessibilityIdentifier("laa.brain.embed.image")
+        } else {
+            Label {
+                Text(verbatim: target.isEmpty ? source : target)
+                    .laaTextStyle(.secondary)
+                    .foregroundStyle(LAAColor.secondaryText)
+            } icon: {
+                Image(systemName: "photo")
+                    .foregroundStyle(LAAColor.link)
+            }
+            .padding(LAASpacing.x3)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(LAAColor.subtleSurface, in: RoundedRectangle(cornerRadius: LAARadius.card))
         }
     }
 
@@ -204,6 +323,18 @@ struct LAABrainCreateView: View {
     private func clearPending() -> Bool {
         do { try pendingStore.clear(); pending = nil; return true }
         catch { failure = LAABridgeError.keychain.japaneseText; return false }
+    }
+}
+
+@MainActor private final class LAABrainRemoteImageCache: ObservableObject {
+    @Published private var images: [String: UIImage] = [:]
+
+    func store(_ image: UIImage, for filename: String) {
+        images[filename] = image
+    }
+
+    func image(for target: String) -> UIImage? {
+        images[target] ?? images[URL(fileURLWithPath: target).lastPathComponent]
     }
 }
 

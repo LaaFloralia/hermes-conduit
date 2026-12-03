@@ -220,13 +220,14 @@ struct LAABrainView: View {
                 showCreate = false
                 open(.note(LAABrainReference(path: created.path, includeInbox: true)))
             }.environmentObject(bridge)
-                .laaSheetSize(.form)
+                .environment(\.locale, Locale(identifier: "ja_JP"))
+                .laaSheetSize(.page)
         }
         .sheet(item: $localCreate) { target in
             if let root = try? local.snapshot() {
                 let key = LAABrainLocalCreateView.DraftKey(root: root, target: target)
                 LAABrainLocalCreateView(root: root, rootName: local.location?.rawValue ?? root.lastPathComponent,
-                                        target: target, draft: Binding(
+                                        target: target, local: local, files: files, draft: Binding(
                                             get: { localCreateDrafts[key] ?? .init() },
                                             set: { localCreateDrafts[key] = $0.isEmpty ? nil : $0 }
                                         )) { newPath, kind in
@@ -236,7 +237,9 @@ struct LAABrainView: View {
                     }
                     Task { await load() }
                 }
-                .laaSheetSize(.form)
+                .environmentObject(bridge)
+                .environment(\.locale, Locale(identifier: "ja_JP"))
+                .laaSheetSize(target.kind == .note ? .page : .form)
             }
         }
         .sheet(item: $renameTarget) { target in

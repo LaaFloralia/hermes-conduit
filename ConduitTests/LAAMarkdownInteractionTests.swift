@@ -416,5 +416,96 @@ final class LAAMarkdownInteractionTests: XCTestCase {
         try await Task.sleep(for: .milliseconds(100))
         XCTAssertFalse(text.isFirstResponder, "closing the keyboard does not immediately reopen it")
     }
+
+    @MainActor func testHeadingHierarchyAndLineEndInlineMarkersStayVisible() throws {
+        let source = "# H1\n## H2\n### H3\n**bold**"
+        let ns = source as NSString
+        let endCaret = ns.length
+        let output = LAAMarkdownStyler.output(for: source, caretLocation: endCaret)
+        let styled = NSMutableAttributedString(string: source)
+        for run in output.runs where run.range.length > 0 {
+            if run.reset { styled.setAttributes(run.attributes, range: run.range) }
+            else { styled.addAttributes(run.attributes, range: run.range) }
+        }
+        let f1 = try XCTUnwrap(styled.attribute(.font, at: ns.range(of: "H1").location, effectiveRange: nil) as? UIFont)
+        let f2 = try XCTUnwrap(styled.attribute(.font, at: ns.range(of: "H2").location, effectiveRange: nil) as? UIFont)
+        let f3 = try XCTUnwrap(styled.attribute(.font, at: ns.range(of: "H3").location, effectiveRange: nil) as? UIFont)
+        XCTAssertGreaterThan(f1.pointSize, f2.pointSize, "H1 must be larger than H2")
+        XCTAssertGreaterThan(f2.pointSize, f3.pointSize, "H2 must be larger than H3")
+        // Caret at the very end of `**bold**` must keep `**` markers visible (not collapsed to 0.1pt).
+        let openStars = try XCTUnwrap(styled.attribute(.font, at: ns.range(of: "**bold**").location, effectiveRange: nil) as? UIFont)
+        XCTAssertGreaterThan(openStars.pointSize, 10, "caret at line end must keep inline markers visible")
+    }
+
+    @MainActor func testBaseTypingAttributesAreNeverHiddenOnEmptyMarkers() throws {
+        for sample in ["- [ ] ", "- ", "## "] {
+            let ns = sample as NSString
+            let attrs = LAAMarkdownStyler.baseTypingAttributes(for: ns, at: ns.length, literalKind: nil)
+            let font = try XCTUnwrap(attrs[.font] as? UIFont)
+            let color = try XCTUnwrap(attrs[.foregroundColor] as? UIColor)
+            XCTAssertGreaterThan(font.pointSize, 10, "typing font on \(sample) must be visible")
+            XCTAssertNotEqual(color, .clear, "typing color on \(sample) must be visible")
+        }
+    }
+
+    @MainActor func testJapaneseIMECommitViaSelectionChangeFlushesToModel() throws {
+        var latest = ""
+        let session = LAAMarkdownEditingSession()
+        let parent = LAAMarkdownTextView(text: "前", session: session, height: .constant(44),
+                                       autoFocus: false, isEnabled: true,
+                                       onTextChange: { latest = $0 }, onSelectionChange: { _ in })
+        let coordinator = parent.makeCoordinator()
+        let view = LAAMarkdownUITextView()
+        let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 440, height: 956))
+        window.addSubview(view)
+        view.text = "前"
+        view.delegate = coordinator
+        coordinator.attach(view)
+        view.selectedRange = NSRange(location: 1, length: 0)
+        view.setMarkedText("かな", selectedRange: NSRange(location: 2, length: 0))
+        coordinator.textViewDidChange(view)
+        XCTAssertEqual(latest, "", "marked composition is not published mid-IME")
+        // Simulate UIKit clearing markedTextRange and firing only selectionChanged on candidate tap.
+        view.unmarkText()
+        coordinator.textViewDidChangeSelection(view)
+        XCTAssertEqual(latest, "前かな", "committed IME text must flush on selection change")
+    }
+
+    @MainActor func testRemoveAttachmentCoalescesAdjacentRunsAndSupportsUndoRedo() throws {
+        var saved = ""
+        let source = "前\n![[photo.jpg]]\n後"
+        let session = LAAMarkdownEditingSession()
+        let undo = session.undoManager
+        undo.groupsByEvent = false
+        let model = LAAMarkdownDocumentModel(text: source) { saved = $0 }
+        XCTAssertEqual(model.segments.count, 3)
+        let attachmentID = model.segments[1].id
+        undo.beginUndoGrouping()
+        let nextID = model.removeAttachment(attachmentID, undoManager: undo)
+        undo.endUndoGrouping()
+        XCTAssertNotNil(nextID)
+        XCTAssertEqual(saved, "前\n後")
+        XCTAssertEqual(model.segments.count, 1)
+        session.apply(.undo)
+        XCTAssertEqual(saved, source)
+        XCTAssertEqual(model.segments.count, 3)
+        session.apply(.redo)
+        XCTAssertEqual(saved, "前\n後")
+        XCTAssertEqual(model.segments.count, 1)
+    }
+
+    @MainActor func testDeletingTableAfterAttachmentKeepsTrailingEntry() throws {
+        let source = "![[pic.jpg]]\n| a | b |\n| --- | --- |\n| 1 | 2 |"
+        let model = LAAMarkdownDocumentModel(text: source) { _ in }
+        guard let tableID = model.segments.first(where: { if case .table = $0.content { return true }; return false })?.id else {
+            return XCTFail("expected a table segment")
+        }
+        model.removeTable(tableID)
+        guard let last = model.segments.last, case .text = last.content else {
+            return XCTFail("a trailing text run must remain after deleting a table following an attachment")
+        }
+        XCTAssertTrue(last.isTrailingEntry)
+        XCTAssertEqual(model.sourceText, "![[pic.jpg]]")
+    }
 }
 #endif

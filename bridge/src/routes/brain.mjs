@@ -10,6 +10,7 @@
 import { join } from 'node:path';
 import { createBrainService } from '../brain/service.mjs';
 import { createGitGate, createDiskGate, createSyncthingGate } from '../brain/gates.mjs';
+import { MAX_ATTACHMENT_BYTES } from '../brain/vault.mjs';
 import { badRequest, BridgeError } from '../errors.mjs';
 import { hasScope } from '../auth.mjs';
 import {
@@ -147,6 +148,25 @@ export function createBrainRoutes({
     return { status: 201, data: created };
   }
 
+  async function createAttachment({ device, requestId, rawBody }) {
+    const body = parseObjectBody(rawBody);
+    if (typeof body.dataBase64 !== 'string' || body.dataBase64.trim().length === 0) {
+      throw badRequest('payload_invalid', 'dataBase64 is required');
+    }
+    const clean = body.dataBase64.replace(/\s+/g, '');
+    if (!/^[A-Za-z0-9+/]+={0,2}$/.test(clean) || clean.length % 4 !== 0) {
+      throw badRequest('payload_invalid', 'dataBase64 must be valid base64');
+    }
+    const bytes = Buffer.from(clean, 'base64');
+    const created = await brain.createAttachment({
+      device,
+      requestId,
+      bytes,
+      mimeType: typeof body.mimeType === 'string' ? body.mimeType : 'image/jpeg',
+    });
+    return { status: 201, data: created };
+  }
+
   async function gateReport() {
     return { status: 200, data: await brain.gates() };
   }
@@ -154,6 +174,15 @@ export function createBrainRoutes({
   return [
     { method: 'GET', path: '/v1/brain/files', auth: true, scope: 'brain:read', handler: list },
     { method: 'POST', path: '/v1/brain/files', auth: true, scope: 'brain:create', idempotent: true, handler: create },
+    {
+      method: 'POST',
+      path: '/v1/brain/attachments',
+      auth: true,
+      scope: 'brain:create',
+      idempotent: true,
+      bodyLimit: Math.ceil(MAX_ATTACHMENT_BYTES * 4 / 3) + 4096,
+      handler: createAttachment,
+    },
     { method: 'GET', pattern: FILE_ID, auth: true, scope: 'brain:read', handler: get },
     { method: 'GET', path: '/v1/brain/search', auth: true, scope: 'brain:read', handler: searchNotes },
     { method: 'GET', path: '/v1/brain/gates', auth: true, scope: 'brain:read', handler: gateReport },

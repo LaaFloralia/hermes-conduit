@@ -649,7 +649,11 @@ enum LAAMarkdownFormat {
         let mayFillBlank = targets.count == 1
         let source = NSMutableString(string: text)
         var delta = 0
-        for line in targets.sorted(by: { $0.range.location < $1.range.location }) {
+        var startDelta = 0
+        var endDelta = 0
+        let selectionEnd = NSMaxRange(selection)
+        let sortedTargets = targets.sorted(by: { $0.range.location < $1.range.location })
+        for line in sortedTargets {
             if line.kind == .blank, !mayFillBlank { continue }
             var number = 1
             if case .ordered(let existing) = line.kind { number = existing }
@@ -657,13 +661,26 @@ enum LAAMarkdownFormat {
             let replacementText = marker(for: replacement, number: number)
             let adjusted = NSRange(location: markerRange.location + delta, length: markerRange.length)
             source.replaceCharacters(in: adjusted, with: replacementText)
-            delta += (replacementText as NSString).length - markerRange.length
+            let lineDelta = (replacementText as NSString).length - markerRange.length
+            let markerEnd = NSMaxRange(markerRange)
+            if selection.location >= markerEnd {
+                startDelta += lineDelta
+            } else if selection.location >= markerRange.location {
+                // Caret was inside the replaced marker: land cleanly at the end of the new marker.
+                startDelta += (markerRange.location + (replacementText as NSString).length) - selection.location
+            }
+            if selectionEnd >= markerEnd {
+                endDelta += lineDelta
+            } else if selectionEnd >= markerRange.location {
+                endDelta += (markerRange.location + (replacementText as NSString).length) - selectionEnd
+            }
+            delta += lineDelta
         }
         let length = (source as NSString).length
-        let location = min(max(0, selection.location + delta), length)
-        let trailing = min(selection.length, length - location)
+        let newStart = min(max(0, selection.location + startDelta), length)
+        let newEnd = min(max(newStart, selectionEnd + endDelta), length)
         return LAAMarkdownEdit(text: source as String,
-                               selection: NSRange(location: location, length: max(0, trailing)))
+                               selection: NSRange(location: newStart, length: selection.length == 0 ? 0 : newEnd - newStart))
     }
 
     /// Toggles `[ ]`/`[x]` on the selected lines, adding a checkbox to plain
@@ -676,6 +693,9 @@ enum LAAMarkdownFormat {
         // blank lines inside a larger selection are paragraph spacing.
         let mayFillBlank = targets.count == 1
         var delta = 0
+        var startDelta = 0
+        var endDelta = 0
+        let selectionEnd = NSMaxRange(selection)
         for line in targets.sorted(by: { $0.range.location < $1.range.location }) {
             guard line.kind != .blank || mayFillBlank else { continue }
             let markerRange = line.markerInDocument
@@ -687,13 +707,25 @@ enum LAAMarkdownFormat {
             }
             let adjusted = NSRange(location: markerRange.location + delta, length: markerRange.length)
             source.replaceCharacters(in: adjusted, with: replacement)
-            delta += (replacement as NSString).length - markerRange.length
+            let lineDelta = (replacement as NSString).length - markerRange.length
+            let markerEnd = NSMaxRange(markerRange)
+            if selection.location >= markerEnd {
+                startDelta += lineDelta
+            } else if selection.location >= markerRange.location {
+                startDelta += (markerRange.location + (replacement as NSString).length) - selection.location
+            }
+            if selectionEnd >= markerEnd {
+                endDelta += lineDelta
+            } else if selectionEnd >= markerRange.location {
+                endDelta += (markerRange.location + (replacement as NSString).length) - selectionEnd
+            }
+            delta += lineDelta
         }
         let length = (source as NSString).length
-        let location = min(max(0, selection.location + delta), length)
-        let trailing = min(selection.length, length - location)
+        let newStart = min(max(0, selection.location + startDelta), length)
+        let newEnd = min(max(newStart, selectionEnd + endDelta), length)
         return LAAMarkdownEdit(text: source as String,
-                               selection: NSRange(location: location, length: max(0, trailing)))
+                               selection: NSRange(location: newStart, length: selection.length == 0 ? 0 : newEnd - newStart))
     }
 
     static let literalTypingAttribute = NSAttributedString.Key("LAAMarkdownLiteralTyping")
@@ -800,6 +832,11 @@ enum LAAMarkdownFormat {
             return LAAMarkdownEdit(text: source.replacingCharacters(in: range, with: ""),
                                    selection: NSRange(location: start, length: 0))
         }
+        // Pressing Return before the block marker inserts a plain newline above
+        // the item rather than duplicating the marker in front of itself.
+        if location < start + NSMaxRange(parsed.markerRange) {
+            return nil
+        }
         let marker: String
         switch kind {
         case .ordered(let number): marker = Self.marker(for: .ordered, number: number + 1, indent: parsed.indent)
@@ -813,6 +850,37 @@ enum LAAMarkdownFormat {
                                selection: NSRange(location: location + (insertion as NSString).length, length: 0))
     }
 
+    /// Backspace right after a block marker (`## |title`, `- [ ] |task`, `- |item`)
+    /// either outdents a nested list item or removes the entire marker cleanly,
+    /// instead of deleting only the trailing space and exposing raw syntax.
+    static func backspaceMarkerRemoval(in source: NSString, range: NSRange) -> (range: NSRange, replacement: String, caret: Int)? {
+        guard range.length == 1, range.location >= 0, NSMaxRange(range) <= source.length else { return nil }
+        let para = paragraph(in: source, at: range.location)
+        var contentsEnd = NSMaxRange(para)
+        if contentsEnd > para.location && source.character(at: contentsEnd - 1) == 10 { contentsEnd -= 1 }
+        if contentsEnd > para.location && source.character(at: contentsEnd - 1) == 13 { contentsEnd -= 1 }
+        let lineText = source.substring(with: NSRange(location: para.location, length: contentsEnd - para.location))
+        guard let line = LAAMarkdownParser.lines(in: lineText, startingAt: para.location).first,
+              line.markerRange.length > 0 else { return nil }
+        let isHiddenMarker: Bool
+        switch line.kind {
+        case .heading, .bullet, .checkbox: isHiddenMarker = true
+        case .ordered, .quote: isHiddenMarker = false
+        default: return nil
+        }
+        let markerStart = line.range.location + line.markerRange.location
+        let markerEnd = markerStart + line.markerRange.length
+        let atMarkerBoundary = NSMaxRange(range) == markerEnd
+        let insideHiddenMarker = isHiddenMarker && range.location >= markerStart && NSMaxRange(range) <= markerEnd
+        guard atMarkerBoundary || insideHiddenMarker else { return nil }
+        if atMarkerBoundary && isList(block(of: line)) && line.indent > 0 {
+            let first = source.character(at: line.range.location)
+            let remove = first == 0x09 ? 1 : min(2, line.indent)
+            return (NSRange(location: line.range.location, length: remove), "", markerEnd - remove)
+        }
+        return (NSRange(location: markerStart, length: line.markerRange.length), "", markerStart)
+    }
+
     /// Tab indents list items, Shift-Tab lifts them. Nil lets the text view
     /// keep its default behaviour.
     static func indentChange(text: String, selection: NSRange, outdent: Bool) -> LAAMarkdownEdit? {
@@ -821,22 +889,34 @@ enum LAAMarkdownFormat {
         guard !targets.isEmpty, targets.allSatisfy({ isList(block(of: $0)) }) else { return nil }
         let source = NSMutableString(string: text)
         var delta = 0
-        for line in targets.sorted(by: { $0.range.location > $1.range.location }) {
+        var startDelta = 0
+        var endDelta = 0
+        let selectionEnd = NSMaxRange(selection)
+        var changedAny = false
+        for line in targets.sorted(by: { $0.range.location < $1.range.location }) {
+            let lineStart = line.range.location
+            let lineDelta: Int
             if outdent {
                 guard line.indent > 0 else { continue }
-                let remove = min(2, line.indent)
-                source.replaceCharacters(in: NSRange(location: line.range.location, length: remove), with: "")
-                delta -= remove
+                let first = source.character(at: lineStart + delta)
+                let remove = first == 0x09 ? 1 : min(2, line.indent)
+                source.replaceCharacters(in: NSRange(location: lineStart + delta, length: remove), with: "")
+                lineDelta = -remove
             } else {
-                source.replaceCharacters(in: NSRange(location: line.range.location, length: 0), with: "  ")
-                delta += 2
+                source.replaceCharacters(in: NSRange(location: lineStart + delta, length: 0), with: "  ")
+                lineDelta = 2
             }
+            changedAny = true
+            if selection.location >= lineStart { startDelta += lineDelta }
+            if selectionEnd >= lineStart { endDelta += lineDelta }
+            delta += lineDelta
         }
+        guard changedAny else { return nil }
         let length = (source as NSString).length
-        let location = min(max(0, selection.location + delta), length)
-        let trailing = min(selection.length, length - location)
+        let newStart = min(max(0, selection.location + startDelta), length)
+        let newEnd = min(max(newStart, selectionEnd + endDelta), length)
         return LAAMarkdownEdit(text: source as String,
-                               selection: NSRange(location: location, length: max(0, trailing)))
+                               selection: NSRange(location: newStart, length: selection.length == 0 ? 0 : newEnd - newStart))
     }
 
     static func wrapInline(_ marker: String, text: String, selection: NSRange) -> LAAMarkdownEdit {
@@ -1015,7 +1095,7 @@ enum LAAMarkdownFormat {
     /// Which block a whole line shows, for the format bar's selected state.
     static func blockStyle(at location: Int, in text: String) -> Block {
         let lines = LAAMarkdownParser.lines(in: text)
-        guard let line = lines.first(where: { NSLocationInRange(location, $0.range) || location == $0.range.location }) else {
+        guard let line = lines.first(where: { location >= $0.range.location && location <= NSMaxRange($0.range) }) else {
             return .body
         }
         return block(of: line)
@@ -1077,7 +1157,8 @@ enum LAAMarkdownInline {
                 }
             }
             if content.character(at: cursor) == 0x5B, cursor + 1 < content.length, content.character(at: cursor + 1) == 0x5B {  // [[
-                if let close = find("]]", in: content, from: cursor + 2) {
+                let isEmbed = cursor > 0 && content.character(at: cursor - 1) == 0x21
+                if !isEmbed, let close = find("]]", in: content, from: cursor + 2) {
                     let inner = content.substring(with: NSRange(location: cursor + 2, length: close - cursor - 2))
                     let alias = inner.split(separator: "|", maxSplits: 1, omittingEmptySubsequences: false)
                     let label = alias.count > 1 ? String(alias[1]) : String(alias[0])
@@ -1089,6 +1170,23 @@ enum LAAMarkdownInline {
                                                          length: (inner as NSString).length - (labelStart - cursor - 2) - (label as NSString).length + 2)]))
                     cursor = close + 2
                     continue
+                }
+            }
+            if content.character(at: cursor) == 0x5B {  // [label](url)
+                let isEmbed = cursor > 0 && content.character(at: cursor - 1) == 0x21
+                if !isEmbed, let closeBracket = find("](", in: content, from: cursor + 1),
+                   let closeParen = find(")", in: content, from: closeBracket + 2) {
+                    let labelLength = closeBracket - (cursor + 1)
+                    let urlLength = closeParen - (closeBracket + 2)
+                    let labelSlice = content.substring(with: NSRange(location: cursor + 1, length: max(0, labelLength)))
+                    if labelLength > 0, urlLength > 0, !labelSlice.contains("[") && !labelSlice.contains("]") {
+                        result.append(Span(style: .link,
+                                           range: NSRange(location: contentRange.location + cursor + 1, length: labelLength),
+                                           markers: [NSRange(location: contentRange.location + cursor, length: 1),
+                                                     NSRange(location: contentRange.location + closeBracket, length: closeParen - closeBracket + 1)]))
+                        cursor = closeParen + 1
+                        continue
+                    }
                 }
             }
             var matched = false

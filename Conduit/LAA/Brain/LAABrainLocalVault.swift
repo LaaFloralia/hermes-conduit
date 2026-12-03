@@ -15,6 +15,7 @@ import Darwin
     @Published private(set) var revision = 0
     private var root: URL?
     private var presenter: LAABrainVaultPresenter?
+    private var revisionDebounceTask: Task<Void, Never>?
     private var scopeHeld = false
     private let bookmarkURL: URL
     private let preferences: UserDefaults
@@ -31,16 +32,14 @@ import Darwin
     @Published private(set) var location: Location?
     private var locationBookmark: URL? { location.map { bookmarkURL.deletingLastPathComponent().appendingPathComponent("vault-\($0.rawValue).bookmark") } }
 
-    nonisolated static func writeAttachment(root: URL, notePath: String, image: Data) throws -> String {
-        let scoped = root.startAccessingSecurityScopedResource()
-        defer { if scoped { root.stopAccessingSecurityScopedResource() } }
+    nonisolated static func jpegData(from image: Data, maxPixelSize: Int = 2048) throws -> Data {
         let options = [kCGImageSourceShouldCache: false] as CFDictionary
         guard !image.isEmpty, image.count <= 96 * 1024 * 1024,
               let source = CGImageSourceCreateWithData(image as CFData, options),
               let thumbnail = CGImageSourceCreateThumbnailAtIndex(source, 0, [
                 kCGImageSourceCreateThumbnailFromImageAlways: true,
                 kCGImageSourceCreateThumbnailWithTransform: true,
-                kCGImageSourceThumbnailMaxPixelSize: 2048
+                kCGImageSourceThumbnailMaxPixelSize: maxPixelSize
               ] as CFDictionary) else { throw LAABrainVaultError.unreadable }
         let bytes = NSMutableData()
         guard let destination = CGImageDestinationCreateWithData(bytes, UTType.jpeg.identifier as CFString, 1, nil) else {
@@ -49,7 +48,14 @@ import Darwin
         CGImageDestinationAddImage(destination, thumbnail, [kCGImageDestinationLossyCompressionQuality: 0.85] as CFDictionary)
         guard CGImageDestinationFinalize(destination) else { throw LAABrainVaultError.unreadable }
         try Task.checkCancellation()
-        return try LAABrainVaultIO.writeAttachment(root: root, notePath: notePath, jpeg: bytes as Data)
+        return bytes as Data
+    }
+
+    nonisolated static func writeAttachment(root: URL, notePath: String, image: Data) throws -> String {
+        let scoped = root.startAccessingSecurityScopedResource()
+        defer { if scoped { root.stopAccessingSecurityScopedResource() } }
+        let bytes = try jpegData(from: image)
+        return try LAABrainVaultIO.writeAttachment(root: root, notePath: notePath, jpeg: bytes)
     }
 
     nonisolated static func userHomeDirectory() -> URL? {
@@ -300,7 +306,15 @@ import Darwin
         root = url
         scopeHeld = scoped
         let observer = LAABrainVaultPresenter(url: url) { [weak self] in
-            Task { @MainActor in self?.revision += 1 }
+            Task { @MainActor in
+                guard let self else { return }
+                self.revisionDebounceTask?.cancel()
+                self.revisionDebounceTask = Task { @MainActor [weak self] in
+                    try? await Task.sleep(for: .milliseconds(350))
+                    guard !Task.isCancelled, let self else { return }
+                    self.revision += 1
+                }
+            }
         }
         presenter = observer
         NSFileCoordinator.addFilePresenter(observer)
@@ -316,6 +330,8 @@ import Darwin
     }
 
     private func deactivate() {
+        revisionDebounceTask?.cancel()
+        revisionDebounceTask = nil
         if let presenter { NSFileCoordinator.removeFilePresenter(presenter) }
         presenter = nil
         if scopeHeld, let root { endScope(root) }
@@ -440,7 +456,7 @@ enum LAABrainVaultIO {
         return try result.get()
     }
 
-    static func attachment(root: URL, currentPath: String, target: String) throws -> (path: String, data: Data) {
+    private static func resolveAttachmentPath(root: URL, currentPath: String, target: String) throws -> String {
         let raw = target.split(separator: "#", maxSplits: 1, omittingEmptySubsequences: false).first.map(String.init) ?? ""
         let requested = raw.removingPercentEncoding ?? raw
         guard !requested.isEmpty, !requested.hasPrefix("/"), !requested.contains(":"),
@@ -460,7 +476,13 @@ enum LAABrainVaultIO {
         }
         guard let relative = normalize(parent, requested) else { throw LAABrainVaultError.invalidPath }
         let rooted = normalize([], requested)
-        let candidates = [relative, rooted].compactMap { $0 }
+        var candidates = [relative, rooted].compactMap { $0 }
+        if !requested.contains("/") {
+            if let subVault = subVaultPrefix(root: root, notePath: currentPath) {
+                candidates.append(subVault + "/Attachments/" + requested)
+            }
+            candidates.append("Attachments/" + requested)
+        }
         var selected: String?
         for path in candidates {
             if let url = try? safeURL(root: root, path: path),
@@ -474,6 +496,20 @@ enum LAABrainVaultIO {
             selected = matches.first
         }
         guard let path = selected else { throw LAABrainVaultError.unreadable }
+        return path
+    }
+
+    static func attachmentSignature(root: URL, currentPath: String, target: String) throws -> String {
+        let path = try resolveAttachmentPath(root: root, currentPath: currentPath, target: target)
+        let url = try safeURL(root: root, path: path)
+        let values = try url.resourceValues(forKeys: [.fileSizeKey, .contentModificationDateKey])
+        let size = values.fileSize ?? -1
+        let mtime = values.contentModificationDate?.timeIntervalSinceReferenceDate ?? 0
+        return "\(path)|\(size)|\(mtime)"
+    }
+
+    static func attachment(root: URL, currentPath: String, target: String) throws -> (path: String, data: Data) {
+        let path = try resolveAttachmentPath(root: root, currentPath: currentPath, target: target)
         let url = try safeURL(root: root, path: path)
         var result: Result<Data, Error> = .failure(LAABrainVaultError.unreadable)
         var coordinationError: NSError?
@@ -491,6 +527,21 @@ enum LAABrainVaultIO {
         }
         if let coordinationError { throw coordinationError }
         return (path, try result.get())
+    }
+
+    /// When a container folder (`LAA/`) holds separate `Brain/` and `HQ/` sub-vaults,
+    /// keep attachments inside the note's own sub-vault so Syncthing syncs them.
+    private static func subVaultPrefix(root: URL, notePath: String) -> String? {
+        let first = notePath.split(separator: "/").first.map(String.init) ?? ""
+        guard first.caseInsensitiveCompare("Brain") == .orderedSame || first.caseInsensitiveCompare("HQ") == .orderedSame else {
+            return nil
+        }
+        let rootConfig = root.appendingPathComponent(".obsidian/app.json")
+        if FileManager.default.fileExists(atPath: rootConfig.path) { return nil }
+        let subDir = root.appendingPathComponent(first, isDirectory: true)
+        var isDir: ObjCBool = false
+        guard FileManager.default.fileExists(atPath: subDir.path, isDirectory: &isDir), isDir.boolValue else { return nil }
+        return first
     }
 
     private static func findAttachments(root: URL, filename: String) throws -> [String] {
@@ -529,7 +580,9 @@ enum LAABrainVaultIO {
         NSFileCoordinator().coordinate(writingItemAt: root, options: [], error: &coordinationError) { coordinatedRoot in
             result = Result {
                 let fileManager = FileManager.default
-                let config = try safeURL(root: coordinatedRoot, path: ".obsidian/app.json", allowMissing: true, appConfig: true)
+                let subVault = subVaultPrefix(root: coordinatedRoot, notePath: notePath)
+                let configPath = subVault.map { "\($0)/.obsidian/app.json" } ?? ".obsidian/app.json"
+                let config = try safeURL(root: coordinatedRoot, path: configPath, allowMissing: true, appConfig: true)
                 let attachmentFolder: String?
                 if fileManager.fileExists(atPath: config.path) {
                     let metadata = try config.resourceValues(forKeys: [.isRegularFileKey, .fileSizeKey])
@@ -540,15 +593,20 @@ enum LAABrainVaultIO {
                     attachmentFolder = settings["attachmentFolderPath"] as? String
                 } else { attachmentFolder = nil }
                 let noteFolder = notePath.split(separator: "/").dropLast().joined(separator: "/")
+                let vaultBase = subVault ?? ""
+                func inVault(_ rel: String) -> String {
+                    [vaultBase, rel].filter { !$0.isEmpty }.joined(separator: "/")
+                }
                 let folder: String
                 switch attachmentFolder {
-                case "/", ".": folder = ""
+                case "/", ".": folder = vaultBase
                 case "./": folder = noteFolder
                 case let value? where value.hasPrefix("./"):
                     folder = [noteFolder, String(value.dropFirst(2))].filter { !$0.isEmpty }.joined(separator: "/")
                 case let value? where !value.isEmpty:
-                    folder = value.hasSuffix("/") ? String(value.dropLast()) : value
-                default: folder = "Attachments"
+                    let cleaned = value.hasSuffix("/") ? String(value.dropLast()) : value
+                    folder = inVault(cleaned)
+                default: folder = inVault("Attachments")
                 }
                 let filename = "image-\(UUID().uuidString.lowercased()).jpg"
                 let path = folder.isEmpty ? filename : folder + "/" + filename
@@ -565,9 +623,12 @@ enum LAABrainVaultIO {
 
     private static func safeURL(root: URL, path: String, allowMissing: Bool = false, appConfig: Bool = false) throws -> URL {
         let components = path.split(separator: "/", omittingEmptySubsequences: false)
+        let isAllowedAppConfig = appConfig && (path == ".obsidian/app.json"
+            || (components.count == 3 && components[1] == ".obsidian" && components[2] == "app.json"
+                && (components[0].caseInsensitiveCompare("Brain") == .orderedSame || components[0].caseInsensitiveCompare("HQ") == .orderedSame)))
         guard !path.contains("\\"), !path.contains(":"), path.rangeOfCharacter(from: .controlCharacters) == nil,
               !components.isEmpty,
-              (appConfig && path == ".obsidian/app.json") || components.allSatisfy({
+              isAllowedAppConfig || components.allSatisfy({
                   !$0.isEmpty && $0 != "." && $0 != ".." && !excludedDirectories.contains(String($0))
               }) else { throw LAABrainVaultError.invalidPath }
         var url = root
