@@ -112,6 +112,12 @@ final class LAAChatsUITests: XCTestCase {
                 XCTAssertLessThanOrEqual(frames[index].intersection(frames[next]).width, 1)
             }
         }
+        let ordered = frames.sorted { $0.minX < $1.minX }
+        for index in 0..<(ordered.count - 1) {
+            let slotGap = ordered[index + 1].minX - ordered[index].maxX
+            // Adjacent 44 pt hit frames sit flush (<= 2 pt gap), keeping visual 36 pt circles ~8 pt apart.
+            XCTAssertLessThanOrEqual(slotGap, 2, "All Staff trailing chrome buttons are spaced too far apart (\(slotGap) pt)")
+        }
         let attachment = XCTAttachment(screenshot: app.screenshot())
         attachment.name = "all-staff-canonical-toolbar"
         attachment.lifetime = .keepAlways

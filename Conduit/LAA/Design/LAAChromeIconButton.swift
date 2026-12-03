@@ -11,6 +11,26 @@ struct LAAButtonMetrics: Equatable {
     static let chromeIcon = Self(visual: LAAType.iconButton.visual * LAAType.platformScale,
                                  glyph: LAAType.iconButton.icon * LAAType.platformScale,
                                  hit: LAASpacing.minimumTouchTarget)
+
+    /// Frame of `LAAChromeIconSurface`: 44 pt touch target on iPhone, 28 pt native pointer target on Mac.
+    static var chromeSurfaceHit: CGFloat {
+        LAAPlatform.current == .mac ? chromeIcon.visual : chromeIcon.hit
+    }
+
+    /// HStack spacing between adjacent `LAAChromeIconSurface` buttons so their
+    /// visual circles keep a consistent 8 pt gap while hit frames never overlap.
+    static var clusterSpacing: CGFloat {
+        max(0, LAASpace.s8 * LAAType.platformScale - (chromeSurfaceHit - chromeIcon.visual))
+    }
+
+    /// Proportional top-right badge anchor insets on the visual circle (39% X, 28% Y).
+    static var badgeTrailingInset: CGFloat {
+        (LAAPlatform.current == .mac ? 11 : 14) * LAAType.platformScale
+    }
+
+    static var badgeTopInset: CGFloat {
+        (LAAPlatform.current == .mac ? 8 : 10) * LAAType.platformScale
+    }
 }
 
 extension View {
@@ -18,9 +38,8 @@ extension View {
     /// stays clear and multi-digit counts grow outward to the right.
     /// Apply last inside `.overlay(alignment: .topTrailing)` so SwiftUI preserves both guides.
     func laaChromeBadgeAnchor() -> some View {
-        let scale = LAAType.platformScale
-        return alignmentGuide(.trailing) { $0[.leading] + 14 * scale }
-            .alignmentGuide(.top) { $0[.bottom] - 10 * scale }
+        alignmentGuide(.trailing) { $0[.leading] + LAAButtonMetrics.badgeTrailingInset }
+            .alignmentGuide(.top) { $0[.bottom] - LAAButtonMetrics.badgeTopInset }
     }
 }
 
@@ -46,13 +65,13 @@ struct LAAChromeIconSurface: View {
         .overlay { if rimReflection { LAAGlassRimReflection() } }
         .overlay(alignment: .topTrailing) {
             if badgeCount > 0 {
-                LAANotificationBadge(count: badgeCount, style: badgeStyle, separationRing: true)
+                LAANotificationBadge(count: badgeCount, style: badgeStyle, size: .compact, separationRing: true)
                     .modifier(LAAOptionalIdentifier(identifier: badgeIdentifier))
                     .accessibilityHidden(true)
                     .laaChromeBadgeAnchor()
             }
         }
-        .frame(width: metrics.hit, height: metrics.hit)
+        .frame(width: LAAButtonMetrics.chromeSurfaceHit, height: LAAButtonMetrics.chromeSurfaceHit)
         .fixedSize()
         .contentShape(Rectangle())
     }

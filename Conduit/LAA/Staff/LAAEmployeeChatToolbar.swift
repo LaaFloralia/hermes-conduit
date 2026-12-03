@@ -45,33 +45,34 @@ struct LAAEmployeeChatToolbar: ToolbarContent {
     }
 
     @ToolbarContentBuilder var body: some ToolbarContent {
+        #if targetEnvironment(macCatalyst)
+        // Mac Catalyst collapses a ToolbarItem holding a Button and a Menu into the Menu (2026-11-09).
         if let group = toolbarGroup {
             if group.isAllStaff {
-                if #available(iOS 26.0, *) {
-                    ToolbarItem(placement: .topBarTrailing) { LAAAllStaffFollowupButton() }
-                        .sharedBackgroundVisibility(.hidden)
-                } else {
-                    ToolbarItem(placement: .topBarTrailing) { LAAAllStaffFollowupButton() }
-                }
+                LAAChromeToolbarItem(placement: .topBarTrailing) { LAAAllStaffFollowupButton() }
             }
-            if #available(iOS 26.0, *) {
-                ToolbarItem(placement: .topBarTrailing) { LAAGroupCallMenu(group: group, reason: reason) }
-                    .sharedBackgroundVisibility(.hidden)
-            } else {
-                ToolbarItem(placement: .topBarTrailing) { LAAGroupCallMenu(group: group, reason: reason) }
-            }
+            LAAChromeToolbarItem(placement: .topBarTrailing) { LAAGroupCallMenu(group: group, reason: reason) }
         } else if reason == nil, LAAStaff(profile: profile)?.supportsCalls != false {
-            if #available(iOS 26.0, *) {
-                ToolbarItem(placement: .topBarTrailing) { callButton }.sharedBackgroundVisibility(.hidden)
-            } else {
-                ToolbarItem(placement: .topBarTrailing) { callButton }
+            LAAChromeToolbarItem(placement: .topBarTrailing) { callButton }
+        }
+        LAAChromeToolbarItem(placement: .topBarTrailing) { LAAConversationBackgroundButton() }
+        #else
+        // Single hidden-background slot keeps adjacent 36 pt circles 8 pt apart instead of UIKit's ~24 pt inter-slot gap.
+        LAAChromeToolbarItem(placement: .topBarTrailing) {
+            HStack(spacing: LAAButtonMetrics.clusterSpacing) {
+                if let group = toolbarGroup {
+                    if group.isAllStaff {
+                        LAAAllStaffFollowupButton().zIndex(1)
+                    }
+                    LAAGroupCallMenu(group: group, reason: reason)
+                } else if reason == nil, LAAStaff(profile: profile)?.supportsCalls != false {
+                    callButton
+                }
+                LAAConversationBackgroundButton()
             }
+            .fixedSize()
         }
-        if #available(iOS 26.0, *) {
-            ToolbarItem(placement: .topBarTrailing) { LAAConversationBackgroundButton() }.sharedBackgroundVisibility(.hidden)
-        } else {
-            ToolbarItem(placement: .topBarTrailing) { LAAConversationBackgroundButton() }
-        }
+        #endif
     }
 }
 

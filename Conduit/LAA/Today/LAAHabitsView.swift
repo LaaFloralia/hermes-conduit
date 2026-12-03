@@ -25,7 +25,7 @@ struct LAAHabitsView: View {
             NavigationStack { ScrollView { LAAHabitsHistoryView(model: model).padding(LAASpacing.horizontal) }.navigationTitle(Text(verbatim: "履歴"))
                 .toolbar { LAAChromeToolbarItem(placement: .confirmationAction) { LAACloseButton { showHistory = false }.accessibilityIdentifier("laa.habits.history.close") } } }.environmentObject(bridge).laaSheetSize(.page)
         }
-        .task(id: model.selectedWeek) { if automaticallyRefresh { await model.refresh(bridge) } }
+        .task(id: "\(model.selectedWeek)|\(bridge.revision)") { if automaticallyRefresh { await model.refresh(bridge) } }
         .laaMacSectionCommands(LAAMacSectionCommands(newTitle: "Add Habit", newShortcut: "n", newModifiers: [.command, .shift], canCreate: bridge.status == .paired, create: { showCreate = true }, canReload: true, reload: { Task { await model.refresh(bridge); await model.loadHistory(bridge) } }))
     }
     private var list: some View {

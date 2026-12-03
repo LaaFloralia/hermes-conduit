@@ -46,15 +46,8 @@ struct LAAUnifiedSearchView: View {
             HStack(alignment: .center, spacing: LAASpacing.x2) {
                 LAAScreenHeader(title: LAASearchCopy.title, identifier: "unifiedSearch.title")
                 Spacer(minLength: 0)
-                Button { router.isPresented = false } label: {
-                    Text(verbatim: LAASearchCopy.cancel)
-                        .laaTextStyle(.body)
-                        .foregroundStyle(LAAColor.link)
-                        .frame(minWidth: LAASpacing.minimumTouchTarget, minHeight: LAASpacing.minimumTouchTarget)
-                        .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-                .accessibilityIdentifier("unifiedSearch.close")
+                LAACloseButton(label: LAASearchCopy.cancel) { router.isPresented = false }
+                    .accessibilityIdentifier("unifiedSearch.close")
             }
             LAASearchField(placeholder: LAASearchCopy.placeholder, text: $engine.query, identifier: "unifiedSearch.field", glass: true)
                 .padding(.horizontal, LAASpacing.x1)
@@ -125,8 +118,8 @@ struct LAAUnifiedSearchView: View {
                 .lineLimit(1)
                 .padding(.horizontal, LAASpacing.x3)
                 .frame(minHeight: LAASpacing.minimumTouchTarget)
-                .background(selected ? LAAColor.selectionFill : LAAColor.surface, in: RoundedRectangle(cornerRadius: LAARadius.control, style: .continuous))
-                .overlay(RoundedRectangle(cornerRadius: LAARadius.control, style: .continuous).stroke(LAAColor.separator, lineWidth: 1))
+                .background(selected ? LAAColor.selectionFill : LAAColor.surface, in: RoundedRectangle(cornerRadius: LAARadius.button, style: .continuous))
+                .overlay(RoundedRectangle(cornerRadius: LAARadius.button, style: .continuous).stroke(LAAColor.separator, lineWidth: 1))
         }
         .buttonStyle(.plain)
         .accessibilityAddTraits(selected ? .isSelected : [])
@@ -162,8 +155,8 @@ struct LAAUnifiedSearchView: View {
                     }
                     .padding(.horizontal, LAASpacing.x3)
                     .frame(minHeight: LAASpacing.minimumTouchTarget)
-                    .background(LAAColor.surface, in: RoundedRectangle(cornerRadius: LAARadius.control, style: .continuous))
-                    .overlay(RoundedRectangle(cornerRadius: LAARadius.control, style: .continuous).stroke(LAAColor.separator, lineWidth: 1))
+                    .background(LAAColor.surface, in: RoundedRectangle(cornerRadius: LAARadius.button, style: .continuous))
+                    .overlay(RoundedRectangle(cornerRadius: LAARadius.button, style: .continuous).stroke(LAAColor.separator, lineWidth: 1))
                 }
                 .buttonStyle(.plain)
                 .accessibilityIdentifier("unifiedSearch.quickUnfilled")
@@ -453,8 +446,8 @@ private struct LAASearchHQDocView: View {
             .navigationTitle(doc?.title ?? LAASearchCopy.doc)
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
-                ToolbarItem(placement: .cancellationAction) {
-                    Button(LAASearchCopy.cancel) { onClose() }
+                LAAChromeToolbarItem(placement: .cancellationAction) {
+                    LAACloseButton(label: LAASearchCopy.cancel, action: onClose)
                 }
             }
             .task(id: docID) { await load() }

@@ -589,7 +589,8 @@ struct LAAGroupAddresseePicker: View {
                     if width <= -18 { move(1) } else if width >= 18 { move(-1) }
                 })
         }
-        .menuStyle(.button)
+        .menuStyle(.borderlessButton)
+        .menuIndicator(.hidden)
         .buttonStyle(.plain)
         .fixedSize()
         .accessibilityLabel(Text(verbatim: LAACopy.Groups.addressee))
@@ -983,8 +984,59 @@ struct LAAGroupCallMenu: View {
     let group: LAAGroup
     let reason: String?
     @EnvironmentObject private var appState: AppState
+    #if targetEnvironment(macCatalyst)
+    @Environment(\.laaPalette) private var palette
+    @State private var showingPicker = false
+    #endif
 
     var body: some View {
+        #if targetEnvironment(macCatalyst)
+        // A toolbar Menu on Mac Catalyst expands its UIBarButtonItem slot to 44 pt (+15 pt air beside sibling buttons).
+        // Using LAAChromeIconButton + popover keeps identical 8 pt rhythm across 依頼一覧・電話・壁紙・Artifacts.
+        LAAChromeIconButton(icon: .call, label: "Call", identifier: "laa.group.call") {
+            showingPicker = true
+        }
+        .disabled(reason != nil || group.callable.isEmpty)
+        .accessibilityHint(Text(verbatim: reason ?? LAACopy.Groups.callHint))
+        .popover(isPresented: $showingPicker, arrowEdge: .top) {
+            VStack(alignment: .leading, spacing: LAASpace.s4) {
+                Text(verbatim: LAACopy.Groups.call)
+                    .laaTextStyle(.section)
+                    .foregroundStyle(palette.textMuted)
+                    .padding(.horizontal, LAASpace.s12)
+                    .padding(.top, LAASpace.s8)
+                    .padding(.bottom, LAASpace.s4)
+                ForEach(group.callable, id: \.self) { staff in
+                    let profile = LAAGroup.profile(staff)
+                    Button {
+                        showingPicker = false
+                        call(staff)
+                    } label: {
+                        HStack(spacing: LAASpace.s12) {
+                            LAAGroupMenuAvatar.image(staff)
+                            Text(verbatim: LAAChatPerson.name(staff.name))
+                                .laaTextStyle(.body)
+                                .foregroundStyle(palette.text)
+                            Spacer(minLength: LAASpace.s12)
+                            Text(verbatim: staff.role)
+                                .laaTextStyle(.secondary)
+                                .foregroundStyle(palette.textMuted)
+                        }
+                        .padding(.horizontal, LAASpace.s12)
+                        .frame(minHeight: LAASpacing.minimumTouchTarget)
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityIdentifier("laa.group.call.\(profile)")
+                }
+            }
+            .padding(.vertical, LAASpace.s8)
+            .frame(minWidth: 260)
+            .environment(\.laaPalette, palette)
+            .environment(\.colorScheme, palette.isDark ? .dark : .light)
+            .presentationCompactAdaptation(.popover)
+        }
+        #else
         LAAChromeIconMenu(icon: .call, label: "Call", identifier: "laa.group.call") {
             Section {
                 ForEach(group.callable, id: \.self) { staff in
@@ -1004,6 +1056,7 @@ struct LAAGroupCallMenu: View {
         }
         .disabled(reason != nil || group.callable.isEmpty)
         .accessibilityHint(Text(verbatim: reason ?? LAACopy.Groups.callHint))
+        #endif
     }
 
     /// The member's 1:1 call, the way the Chat list starts one.

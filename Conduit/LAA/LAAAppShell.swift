@@ -19,7 +19,7 @@ struct LAAAppShell: View {
     @State private var showUsage = false
     @State private var settingsCardOpen = false
     @ObservedObject private var tabBarVisibility = LAATabBarVisibility.shared
-    @AppStorage("laa.work.decisionCount") private var decisionCount = 0
+    @AppStorage(LAAWatchAmbientSource.decisionCountKey) private var decisionCount = 0
     @State private var chatsPath: [V2Route] = []
     #if DEBUG
     @State private var seededDailyFixture = false

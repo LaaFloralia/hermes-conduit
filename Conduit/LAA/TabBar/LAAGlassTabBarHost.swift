@@ -79,24 +79,25 @@ struct LAAAppSettingsCard: View {
     @EnvironmentObject private var bridge: LAABridgeSession
     @ObservedObject private var notifications = PushNotificationService.shared
     @Environment(\.laaPalette) private var palette
-    @Environment(\.colorScheme) private var scheme
-    @Environment(\.dynamicTypeSize) private var typeSize
 
     var body: some View {
         if showsMac {
             macRow
             LAASettingsCardDivider()
         }
-        LAASettingsCardRow("Mode", icon: .appearance) {
-            LAASettingsCardChoice("Mode", selection: Binding(
+        LAASettingsCardModeRow(
+            selection: Binding(
                 get: { appState.themePreference },
                 set: { appState.themePreference = $0 }
-            ), options: [.init(.system, "Auto"), .init(.light, "Light"), .init(.dark, "Dark")])
-        }
-        .accessibilityIdentifier("laa.tabbar.mode")
+            ),
+            system: .system,
+            light: .light,
+            dark: .dark
+        )
         LAASettingsCardDivider()
-        themeRow
-            .accessibilityIdentifier("laa.tabbar.theme")
+        LAASettingsCardThemeRow(store: LAAAppTheme.store) { id in
+            LAAAppTheme.select(id)
+        }
         LAASettingsCardDivider()
         LAASettingsCardRow("Notifications", icon: .notification) {
             Toggle("Notifications", isOn: Binding(
@@ -129,12 +130,13 @@ struct LAAAppSettingsCard: View {
                     .laaFont(LAAPlatform.current.canvas.small)
                     .foregroundStyle(palette.textMuted)
                     .lineLimit(1)
+                let hit = LAAPlatform.current == .mac ? LAAControl.Mac.hitArea : LAAControl.IPhone.hitArea
                 Button {
                     if bridge.status == .paired { Task { await appState.reconnect() } } else { openSettings() }
                 } label: {
                     LAAIconImage(.sync, size: LAAIconSize.row)
                         .foregroundStyle(palette.accent)
-                        .frame(width: LAAControl.IPhone.hitArea, height: LAAControl.IPhone.hitArea)
+                        .frame(width: hit, height: hit)
                         .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
@@ -157,77 +159,6 @@ struct LAAAppSettingsCard: View {
             if appState.isConnecting { return (LAACopy.macChecking, "○", palette.textMuted) }
             return (LAACopy.macOffline, "▲", palette.caution)
         }
-    }
-
-    /// BUS-576: keep "Theme" on a single line across iPhone widths and Dynamic Type
-    /// sizes (`LAASettingsCardRow` uses `lineLimit(2)` without scaling, allowing
-    /// "The / me" next to the five swatches). Uses the same LAAKit tokens.
-    private var themeRow: some View {
-        Group {
-            if typeSize.isAccessibilitySize {
-                VStack(alignment: .leading, spacing: LAASpace.s4) {
-                    themeLabel
-                    themeChoice
-                }
-                .padding(.vertical, LAASpace.s8)
-                .frame(maxWidth: .infinity, alignment: .leading)
-            } else {
-                HStack(spacing: LAASpace.s8) {
-                    themeLabel
-                    Spacer(minLength: LAASpace.s8)
-                    themeChoice
-                }
-            }
-        }
-        .frame(minHeight: LAAPlatform.current.canvas.rowMinHeight)
-        .accessibilityElement(children: .contain)
-    }
-
-    private var themeLabel: some View {
-        HStack(spacing: LAASpace.s12) {
-            LAAIconImage(.theme, size: LAAIconSize.row)
-                .foregroundStyle(palette.textMuted)
-            Text(verbatim: "Theme")
-                .laaFont(LAAPlatform.current.canvas.body)
-                .foregroundStyle(palette.text)
-                .lineLimit(1)
-                .minimumScaleFactor(0.85)
-                .fixedSize(horizontal: true, vertical: false)
-                .layoutPriority(1)
-        }
-    }
-
-    private var themeChoice: some View {
-        // BUS-576: contiguous 28 pt hit columns (140 pt total, no gaps) keep
-        // "Theme" on one line while preserving 44 pt hit height.
-        HStack(spacing: 0) {
-            ForEach(LAAThemeSets.all) { set in
-                let colours = set.colors(dark: scheme == .dark)
-                let selected = LAAAppTheme.store.themeID == set.id
-                Button { LAAAppTheme.select(set.id) } label: {
-                    HStack(spacing: 2) {
-                        Circle().fill(Color(laa: colours.accent))
-                        Circle().fill(Color(laa: colours.second))
-                    }
-                    .frame(width: LAAIconSize.row, height: LAAComponentToken.statusDot)
-                    .padding(.vertical, LAASpace.s8)
-                    .padding(.horizontal, LAASpace.s4)
-                    .background {
-                        if selected {
-                            RoundedRectangle(cornerRadius: LAAKit.LAARadius.selection, style: .continuous)
-                                .fill(palette.selection)
-                        }
-                    }
-                    .frame(minWidth: 28, minHeight: LAAControl.IPhone.hitArea)
-                    .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-                .accessibilityLabel(Text(verbatim: set.name))
-                .accessibilityAddTraits(selected ? .isSelected : [])
-            }
-        }
-        .accessibilityElement(children: .contain)
-        .accessibilityLabel(Text(verbatim: "Theme"))
     }
 }
 

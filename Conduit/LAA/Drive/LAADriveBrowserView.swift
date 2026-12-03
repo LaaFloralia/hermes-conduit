@@ -33,6 +33,7 @@ struct LAADriveBrowserView: View {
     var desktop = false
     var selectedID: String?
     let layoutToggle: Int
+    let onLayoutChange: ((Bool) -> Void)?
     let deepLinkTrail: [LAADriveListingItem]?
     let deepLinkToken: UInt64
 
@@ -41,10 +42,11 @@ struct LAADriveBrowserView: View {
          errorMessage: @escaping (Error) -> String, open: @escaping (LAADriveListingItem, [LAADriveItem]) -> Void,
          saveFolder: @escaping (LAADriveListingItem) -> Void = { _ in },
          saveFile: @escaping (LAADriveListingItem) -> Void = { _ in },
-         desktop: Bool = false, selectedID: String? = nil, layoutToggle: Int = 0, deepLinkTrail: [LAADriveListingItem]? = nil, deepLinkToken: UInt64 = 0) {
+         desktop: Bool = false, selectedID: String? = nil, layoutToggle: Int = 0, onLayoutChange: ((Bool) -> Void)? = nil, deepLinkTrail: [LAADriveListingItem]? = nil, deepLinkToken: UInt64 = 0) {
         self.desktop = desktop
         self.selectedID = selectedID
         self.layoutToggle = layoutToggle
+        self.onLayoutChange = onLayoutChange
         self.deepLinkTrail = deepLinkTrail
         self.deepLinkToken = deepLinkToken
         self.cached = cached; self.upload = upload
@@ -132,10 +134,14 @@ struct LAADriveBrowserView: View {
         .refreshable { await reload(key, debounce: false) }
         .task(id: preferenceKey) {
             layout = Layout(rawValue: UserDefaults.standard.string(forKey: preferenceKey + ".layout") ?? "") ?? (desktop ? .list : .grid)
+            onLayoutChange?(layout == .grid)
             sort = LAADriveBrowseOrder(rawValue: UserDefaults.standard.string(forKey: preferenceKey + ".sort") ?? "") ?? .name
         }
         .onChange(of: layoutToggle) { _, _ in layout = layout == .grid ? .list : .grid }
-        .onChange(of: layout) { _, value in UserDefaults.standard.set(value.rawValue, forKey: preferenceKey + ".layout") }
+        .onChange(of: layout) { _, value in
+            UserDefaults.standard.set(value.rawValue, forKey: preferenceKey + ".layout")
+            onLayoutChange?(value == .grid)
+        }
         .onChange(of: sort) { _, value in UserDefaults.standard.set(value.rawValue, forKey: preferenceKey + ".sort") }
         // Files dropped on the list take the upload sheet's existing path. Mac
         // and iPad both accept the drop; nothing changes for a phone's taps.

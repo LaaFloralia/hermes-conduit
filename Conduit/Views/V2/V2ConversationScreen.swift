@@ -275,6 +275,16 @@ struct V2ConversationScreen: View {
         // closes the chat, as Back does on a phone, and the column goes
         // back to offering a new one.
         if shell.isSplit {
+            #if LAA_BUILD
+            LAAChromeToolbarItem(placement: .topBarLeading) {
+                LAACloseButton {
+                    Haptics.light()
+                    appState.showSidebar = true
+                }
+                .accessibilityIdentifier("conversation.close")
+                .keyboardShortcut(.cancelAction)
+            }
+            #else
             ToolbarItem(placement: .topBarLeading) {
                 Button {
                     Haptics.light()
@@ -291,10 +301,26 @@ struct V2ConversationScreen: View {
                 // Escape closes the chat beside the list, as it does a sheet.
                 .keyboardShortcut(.cancelAction)
             }
+            #endif
         }
         // A window wide enough for two columns: hide the list for the
         // whole width, or bring it back beside the chat (#1164).
         if shell.canSplit {
+            #if LAA_BUILD
+            LAAChromeToolbarItem(placement: .topBarLeading) {
+                LAAChromeIconButton(
+                    systemName: "sidebar.left",
+                    label: shell.isSplit ? AppLocalization.string("Hide chat list") : AppLocalization.string("Show chat list"),
+                    identifier: "conversation.chatListToggle",
+                    tint: LAAColor.secondaryText
+                ) {
+                    Haptics.light()
+                    chatListBeside.toggle()
+                }
+                .keyboardShortcut("s", modifiers: [.command, .control])
+                .disabled(!shell.isTabActive)
+            }
+            #else
             ToolbarItem(placement: .topBarLeading) {
                 Button {
                     Haptics.light()
@@ -314,6 +340,7 @@ struct V2ConversationScreen: View {
                 .accessibilityLabel(shell.isSplit ? AppLocalization.string("Hide chat list") : AppLocalization.string("Show chat list"))
                 .accessibilityIdentifier("conversation.chatListToggle")
             }
+            #endif
         }
         // Session-only controls: an open room owns the title and actions.
         if appState.activeRoomSurface == nil {
@@ -372,6 +399,25 @@ struct V2ConversationScreen: View {
 #endif
         // Artifacts beside the chat, on a window with room for both.
         if fitsSidePanel, appState.activeRoomSurface == nil {
+            #if LAA_BUILD
+            LAAChromeToolbarItem(placement: .topBarTrailing) {
+                LAAChromeIconButton(
+                    systemName: "sidebar.right",
+                    label: sidePanelOpen ? AppLocalization.string("Hide artifacts") : AppLocalization.string("Show artifacts"),
+                    identifier: "conversation.sidePanelToggle",
+                    tint: sidePanelOpen ? LAAColor.link : LAAColor.secondaryText
+                ) {
+                    Haptics.light()
+                    if sidePanelOpen {
+                        sidePanelOpen = false
+                    } else {
+                        openArtifacts(tab: sidePanelTab)
+                    }
+                }
+                .keyboardShortcut("a", modifiers: [.command, .option])
+                .disabled(!shell.isTabActive)
+            }
+            #else
             ToolbarItem(placement: .topBarTrailing) {
                 Button {
                     Haptics.light()
@@ -392,6 +438,7 @@ struct V2ConversationScreen: View {
                 .accessibilityLabel(sidePanelOpen ? AppLocalization.string("Hide artifacts") : AppLocalization.string("Show artifacts"))
                 .accessibilityIdentifier("conversation.sidePanelToggle")
             }
+            #endif
         }
     }
 
