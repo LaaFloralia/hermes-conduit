@@ -163,17 +163,17 @@ struct LAAStudioHomeView: View {
         .task(id: jobKey) { await pollJob(jobKey) }
         .task(id: gallery) { await rebuildGallery(gallery) }
         .environment(\.laaAtelierReceiptProblem, atelier.storageFailure)
-        .confirmationDialog(Text(verbatim: "Submit a new Atelier request?"),
+        .confirmationDialog(Text(verbatim: "同じ設定で新しく制作依頼を送りますか？"),
                             isPresented: Binding(get: { retryJob != nil }, set: { if !$0 { retryJob = nil } }),
                             titleVisibility: .visible, presenting: retryJob) { job in
-            Button(String("Submit New Request")) { retryJob = nil; Task { await submitRevision(job) } }
+            Button(String("新しく依頼を送る")) { retryJob = nil; Task { await submitRevision(job) } }
         } message: { _ in
-            Text(verbatim: "This keeps the original generation settings and uses a new request ID. Check Astrantia on the Mac for an existing output; regenerating may use your provider allowance.")
+            Text(verbatim: "元の設定を引き継ぎ、新しい依頼IDで送信します。再生成する前に、MacのAstrantiaに保存済みの出力がないか確認してください。")
         }
-        .confirmationDialog(Text(verbatim: "Clear the unreadable receipt?"), isPresented: $confirmDiscardReceipt, titleVisibility: .visible) {
-            Button(String("I Checked the Mac"), role: .destructive) { if canDisplay { atelier.recoverStorage(discardAfterCheckingMac: true) } }
+        .confirmationDialog(Text(verbatim: "読み取れない送信控えを削除しますか？"), isPresented: $confirmDiscardReceipt, titleVisibility: .visible) {
+            Button(String("Macで確認済み"), role: .destructive) { if canDisplay { atelier.recoverStorage(discardAfterCheckingMac: true) } }
         } message: {
-            Text(verbatim: "Check Astrantia on the Mac for an existing request before clearing this receipt. Clearing does not cancel a request.")
+            Text(verbatim: "削除する前にMacのAstrantiaで既存の依頼を確認してください。控えを削除しても実行中の依頼はキャンセルされません。")
         }
     }
 
@@ -249,9 +249,19 @@ struct LAAStudioHomeView: View {
                 }
             } else {
                 if loading && section == .atelier {
-                    LAAAtelierIrisCraftView(size: LAASpace.s48, status: "Connecting", phase: nil).padding(LAASpacing.horizontal)
-                } else if loading { LAALoadingDots().padding(LAASpacing.horizontal) }
-                Spacer(minLength: 0)
+                    Spacer(minLength: 0)
+                    LAAAtelierIrisCraftView(
+                        size: desktop ? 104 : 132,
+                        status: "Connecting",
+                        phase: nil,
+                        centered: true
+                    )
+                    .padding(LAASpacing.horizontal)
+                    Spacer(minLength: 0)
+                } else {
+                    if loading { LAALoadingDots().padding(LAASpacing.horizontal) }
+                    Spacer(minLength: 0)
+                }
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
@@ -264,38 +274,96 @@ struct LAAStudioHomeView: View {
     }
 
     private func atelierContent(_ snapshot: LAAStudioSnapshot, capability: LAAAtelierCapability) -> some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: LAASpacing.x3) {
-                if activeJob == nil {
-                    HStack(spacing: LAASpacing.x2) {
-                        StaffAvatarView(profile: "laa-design", name: LAAStaff.design.name, size: LAASpace.s48,
-                                        motionState: .idle, surface: .compact, allowsSilentAtelierClips: false)
-                        welcome
+        let isEmptyGallery = cachedPieces.isEmpty
+        let hasIssue = displayedJob != nil && activeJob == nil && atelier.pendingID == nil
+        let centerStage = !desktop && isEmptyGallery
+        return GeometryReader { proxy in
+            ScrollView {
+                VStack(alignment: centerStage ? .center : .leading, spacing: LAASpacing.x4) {
+                    if activeJob == nil {
+                        if isEmptyGallery {
+                            irisHeroStage(compactForIssue: hasIssue)
+                        } else {
+                            irisCompactHeader
+                        }
                     }
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .accessibilityIdentifier("laa.atelier.empty")
+                    if desktop { composer(snapshot, capability: capability).padding(.bottom, LAASpacing.x2) }
+                    else if let latest {
+                        Button { preview = latest } label: { LAAAtelierCover(item: latest) }
+                            .buttonStyle(.plain)
+                            .accessibilityLabel(Text(verbatim: latest.firstLine))
+                            .accessibilityIdentifier("laa.atelier.hero")
+                    }
+                    jobStatus(snapshot)
+                    recentList
                 }
-                if desktop { composer(snapshot, capability: capability).padding(.bottom, LAASpacing.x2) }
-                else if let latest {
-                    Button { preview = latest } label: { LAAAtelierCover(item: latest) }
-                        .buttonStyle(.plain)
-                        .accessibilityLabel(Text(verbatim: latest.firstLine))
-                        .accessibilityIdentifier("laa.atelier.hero")
-                }
-                jobStatus(snapshot)
-                recentList
+                .padding(.horizontal, LAASpacing.horizontal)
+                .padding(.vertical, LAASpacing.x3)
+                .padding(.bottom, centerStage ? LAASpacing.x6 : 0)
+                .frame(maxWidth: .infinity,
+                       minHeight: centerStage ? max(0, proxy.size.height) : nil,
+                       alignment: centerStage ? .center : .topLeading)
             }
-            .padding(LAASpacing.horizontal)
+            .scrollDismissesKeyboard(.interactively)
         }
-        .scrollDismissesKeyboard(.interactively)
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("laa.atelier.screen.atelier")
         .safeAreaInset(edge: .bottom, spacing: 0) {
             if !desktop {
                 composer(snapshot, capability: capability)
-                    .padding(.horizontal, LAASpacing.horizontal).padding(.bottom, LAASpacing.x2)
+                    .padding(.horizontal, LAASpacing.horizontal)
+                    .padding(.top, LAASpacing.x2)
+                    .padding(.bottom, LAASpacing.x2)
             }
         }
+    }
+
+    private func irisHeroStage(compactForIssue: Bool) -> some View {
+        let irisSize: CGFloat = desktop ? (compactForIssue ? 96 : 132) : (compactForIssue ? 132 : 188)
+        let orbitWidth = irisSize * 0.86
+        let orbitHeight = max(16, irisSize * 0.135)
+        return VStack(spacing: LAASpacing.x3) {
+            ZStack(alignment: .bottom) {
+                Ellipse()
+                    .strokeBorder(LAAColor.separator, lineWidth: LAAStroke.rule)
+                    .frame(width: orbitWidth, height: orbitHeight)
+                    .offset(y: -(irisSize * 0.10))
+                    .accessibilityHidden(true)
+                LAAAtelierIrisMascot(size: irisSize, allowsClip: !compactForIssue)
+            }
+            VStack(spacing: LAASpacing.x1) {
+                Text(verbatim: LAAStaff.design.name)
+                    .laaTextStyle(.title)
+                    .foregroundStyle(LAAColor.text)
+                    .multilineTextAlignment(.center)
+                Text(verbatim: "Atelier · \(LAAStaff.design.role)")
+                    .laaTextStyle(.secondary)
+                    .foregroundStyle(LAAColor.secondaryText)
+                    .multilineTextAlignment(.center)
+            }
+            welcome
+                .multilineTextAlignment(.center)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+        .frame(maxWidth: .infinity)
+        .padding(.top, desktop ? LAASpacing.x3 : LAASpacing.x2)
+        .padding(.bottom, compactForIssue ? LAASpacing.x1 : LAASpacing.x2)
+        .accessibilityIdentifier("laa.atelier.empty")
+    }
+
+    private var irisCompactHeader: some View {
+        HStack(spacing: LAASpacing.x3) {
+            LAAAtelierIrisMascot(size: desktop ? 64 : 76, allowsClip: true)
+            VStack(alignment: .leading, spacing: LAASpacing.x1) {
+                Text(verbatim: LAAStaff.design.name)
+                    .laaTextStyle(.body)
+                    .fontWeight(.semibold)
+                    .foregroundStyle(LAAColor.text)
+                welcome
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .accessibilityIdentifier("laa.atelier.empty")
     }
 
     private func composer(_ snapshot: LAAStudioSnapshot, capability: LAAAtelierCapability) -> some View {
@@ -306,42 +374,102 @@ struct LAAStudioHomeView: View {
         }
     }
 
+    nonisolated static func atelierFailureMessage(for job: LAAStudioRecord) -> String {
+        if job.status == "approval" { return LAACopy.Studio.approvalOnMac }
+        if job.awaitingAtelierRecovery {
+            return "Astrantiaが依頼を受信していません。再試行する前に状況を確認してください。"
+        }
+        if job.status == "failed" || job.status == "interrupted" || job.status == "stopped" {
+            let reported = job.report?.text.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+            if !reported.isEmpty && reported != "Check Astrantia on the Mac for a saved output before retrying." {
+                return reported
+            }
+            if job.status == "stopped" { return "" }
+            return "制作を完了できませんでした。再試行する前にMacのAstrantiaで保存済みの出力を確認してください。"
+        }
+        return ""
+    }
+
+    private func engineLabel(for job: LAAStudioRecord, in snapshot: LAAStudioSnapshot) -> String? {
+        guard let provider = job.request.generate?.provider else { return nil }
+        return snapshot.atelier?.mediaOptions.first { $0.kind == job.request.generate?.kind }?
+            .engines.first { $0.id == provider }?.label ?? provider
+    }
+
     @ViewBuilder private func jobStatus(_ snapshot: LAAStudioSnapshot) -> some View {
         if let job = displayedJob, atelier.pendingID == nil {
-            HStack(spacing: LAASpacing.x2) {
-                if job.active, job.request.generate != nil {
-                    let phase = LAAAtelierCraftPhase(status: job.status, phase: job.report?.phase)
-                    LAAAtelierIrisCraftView(size: LAASpace.s48, status: LAAStudioPresentation.status(job.status), phase: phase,
-                                             start: atelier.firstSeen[job.id] ?? MessageTimestampFormatter.date(from: job.updatedAt),
-                                             isActive: isActive && phase != nil && phoneDetail == nil && libraryPage == nil && preview == nil)
-                } else {
-                    Text(verbatim: LAAStudioPresentation.status(job.status)).laaTextStyle(.secondary).foregroundStyle(LAAColor.secondaryText)
-                }
-                Spacer(minLength: 0)
-                if job.canStop {
-                    Button { Task { await atelier.stop(job, bridge: bridge) } } label: { Text(verbatim: "Stop") }
-                        .laaButton(.text).disabled(atelier.busy).accessibilityIdentifier("laa.atelier.stop")
-                } else if job.awaitingAtelierRecovery || ["failed", "interrupted"].contains(job.status) {
-                    if job.awaitingAtelierRecovery {
-                        Button { Task { _ = await checkJob(job.id) } } label: { Text(verbatim: "Check Status") }
-                            .laaButton(.text).disabled(atelier.busy).accessibilityIdentifier("laa.atelier.job.check")
-                    }
-                    if job.revisionRoute(in: snapshot) == .atelier {
-                        Button { retryJob = job } label: { Text(verbatim: "Retry") }
-                            .laaButton(.secondary).disabled(atelier.blocksStart)
-                            .accessibilityIdentifier("laa.atelier.retry")
+            if job.active, job.request.generate != nil {
+                let phase = LAAAtelierCraftPhase(status: job.status, phase: job.report?.phase)
+                VStack(spacing: LAASpacing.x3) {
+                    LAAAtelierIrisCraftView(
+                        size: desktop ? 104 : 132,
+                        status: LAAStudioPresentation.status(job.status),
+                        phase: phase,
+                        start: atelier.firstSeen[job.id] ?? MessageTimestampFormatter.date(from: job.updatedAt),
+                        isActive: isActive && phase != nil && phoneDetail == nil && libraryPage == nil && preview == nil,
+                        centered: true
+                    )
+                    if job.canStop {
+                        Button { Task { await atelier.stop(job, bridge: bridge) } } label: { Text(verbatim: "Stop") }
+                            .laaButton(.secondary)
+                            .disabled(atelier.busy)
+                            .accessibilityIdentifier("laa.atelier.stop")
                     }
                 }
-            }
-            .accessibilityIdentifier("laa.atelier.job.status")
-            if job.status == "approval" {
-                Text(verbatim: LAACopy.Studio.approvalOnMac).laaTextStyle(.secondary).foregroundStyle(LAAColor.secondaryText)
-            } else if job.awaitingAtelierRecovery {
-                Text(verbatim: "Astrantia has not received this request. Check its status before retrying.")
-                    .laaTextStyle(.secondary).foregroundStyle(LAAColor.secondaryText)
-            } else if job.status == "failed" || job.status == "interrupted" {
-                Text(verbatim: "Check Astrantia on the Mac for a saved output before retrying.")
-                    .laaTextStyle(.secondary).foregroundStyle(LAAColor.secondaryText)
+                .frame(maxWidth: .infinity)
+                .padding(.vertical, LAASpacing.x4)
+                .accessibilityIdentifier("laa.atelier.job.status")
+            } else {
+                let isAttention = job.awaitingAtelierRecovery || job.status == "failed" || job.status == "interrupted"
+                let detailText = Self.atelierFailureMessage(for: job)
+                VStack(alignment: .leading, spacing: LAASpacing.x2) {
+                    HStack(alignment: .center, spacing: LAASpacing.x2) {
+                        HStack(spacing: LAASpacing.x1) {
+                            if isAttention {
+                                Text(verbatim: "▲")
+                                    .laaTextStyle(.note)
+                                    .foregroundStyle(LAAColor.attention)
+                                    .accessibilityHidden(true)
+                            }
+                            Text(verbatim: LAAStudioPresentation.status(job.status))
+                                .laaTextStyle(.body)
+                                .fontWeight(.semibold)
+                                .foregroundStyle(isAttention ? LAAColor.attention : LAAColor.text)
+                            if let label = engineLabel(for: job, in: snapshot) {
+                                Text(verbatim: "· \(label)")
+                                    .laaTextStyle(.secondary)
+                                    .foregroundStyle(LAAColor.secondaryText)
+                                    .lineLimit(1)
+                            }
+                        }
+                        Spacer(minLength: 0)
+                        if job.canStop {
+                            Button { Task { await atelier.stop(job, bridge: bridge) } } label: { Text(verbatim: "Stop") }
+                                .laaButton(.text).disabled(atelier.busy).accessibilityIdentifier("laa.atelier.stop")
+                        } else if job.awaitingAtelierRecovery || ["failed", "interrupted"].contains(job.status) {
+                            if job.awaitingAtelierRecovery {
+                                Button { Task { _ = await checkJob(job.id) } } label: { Text(verbatim: "Check Status") }
+                                    .laaButton(.text).disabled(atelier.busy).accessibilityIdentifier("laa.atelier.job.check")
+                            }
+                            if job.revisionRoute(in: snapshot) == .atelier {
+                                Button { retryJob = job } label: { Text(verbatim: "Retry") }
+                                    .laaButton(.secondary).disabled(atelier.blocksStart)
+                                    .accessibilityIdentifier("laa.atelier.retry")
+                            }
+                        }
+                    }
+                    .accessibilityIdentifier("laa.atelier.job.status")
+                    if !detailText.isEmpty {
+                        Text(verbatim: detailText)
+                            .laaTextStyle(.secondary)
+                            .foregroundStyle(LAAColor.secondaryText)
+                            .fixedSize(horizontal: false, vertical: true)
+                            .accessibilityIdentifier("laa.atelier.job.detail")
+                    }
+                }
+                .padding(.vertical, LAASpacing.x3)
+                .overlay(alignment: .top) { LAAListDivider().allowsHitTesting(false) }
+                .overlay(alignment: .bottom) { LAAListDivider().allowsHitTesting(false) }
             }
         }
         if !atelier.storageFailure, let notice = atelier.notice {
@@ -388,7 +516,7 @@ struct LAAStudioHomeView: View {
             if checked.status != "completed", pieces.contains(where: { $0.record?.id == job.id || $0.asset.requestId == job.id }) {
                 await load()
                 if authorization == currentPresentation {
-                    error = "An output already exists for this request. Open it in the Atelier gallery or check Astrantia on the Mac."
+                    error = "この依頼の出力はすでに保存されています。Atelierの一覧、またはMacのAstrantiaで確認してください。"
                 }
                 return
             }

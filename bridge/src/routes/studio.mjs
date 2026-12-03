@@ -14,15 +14,45 @@ const projectPattern = /^\/v1\/studio\/projects\/([a-zA-Z0-9-]{1,100})$/;
 const MEDIA_TYPES = { jpg: 'image/jpeg', png: 'image/png', webp: 'image/webp', mp4: 'video/mp4', mp3: 'audio/mpeg', glb: 'model/gltf-binary', pdf: 'application/pdf', usdz: 'model/vnd.usdz+zip' };
 const MIB = 1024 * 1024;
 
+// Curated, secret-free Japanese Atelier status messages authored by Astrantia.
+// Any unrecognized failure text (for example from older builds or raw provider
+// diagnostics) is replaced with ATELIER_FALLBACK_FAILURE_TEXT.
+const ATELIER_PUBLIC_FAILURE_TEXTS = new Set([
+  '生成枠または利用制限に達しました。時間をおいて確認してください',
+  'MacのAstrantiaにChrome・アクセシビリティ権限がありません。Colab Ultraを選ぶか、Macで権限を確認してください',
+  'Chromeの生成画面を利用できません。Macで接続を確認してください',
+  'Colabを利用できません。Macで接続と計算環境を確認してください',
+  '生成の確認がタイムアウトしました',
+  '有料API不使用を確認できなかったため、素材を取り込みませんでした',
+  '制作に失敗しました。Macで実行状況を確認してください',
+  'Magnificのクレジットが残っていません。ローカルを選んでください',
+  'Magnificの残高を確認できません。Macで接続を確認してください',
+  'Magnificに送信済みの可能性があるため再送しません。MacでMagnificの履歴を確認してください',
+  'この作品の画像または動画を選んでください',
+  '画像は2K・4K、動画は4K・8Kを選んでください',
+  '制作を停止しました',
+  'Colab計算の終了を確認しました',
+  '停止を要求しましたが、Colab計算の終了を確認できません。Macで確認してください',
+  'Mac側の実行が中断しました。保存済みの作品と実行状況を確認してください',
+  '依頼の開始を5分間確認できなかったため停止しました',
+]);
+const ATELIER_FALLBACK_FAILURE_TEXT = '制作を完了できませんでした。再試行する前にMacのAstrantiaで保存済みの出力を確認してください。';
+
 // Older Astrantia builds can put arbitrary provider diagnostics in a report.
-// Forward only the fields used to display and order Atelier job state.
+// Forward only allowlisted curated Atelier failure messages and job ordering fields.
 function publicRecord(record) {
   if (!record?.request?.generate || !record.report) return record;
   const { id, bootId, sequence, status, revision } = record.report;
   const phase = record.status === 'running' && status === 'running' &&
     record.report.text === '検証済みの素材を取り込んでいます' ? 'importing' : undefined;
-  const text = record.status === 'failed' || record.status === 'interrupted'
-    ? 'Check Astrantia on the Mac for a saved output before retrying.' : '';
+  let text = '';
+  if (record.status === 'failed' || record.status === 'interrupted' || record.status === 'stopped') {
+    if (typeof record.report.text === 'string' && ATELIER_PUBLIC_FAILURE_TEXTS.has(record.report.text)) {
+      text = record.report.text;
+    } else if (record.status === 'failed' || record.status === 'interrupted') {
+      text = ATELIER_FALLBACK_FAILURE_TEXT;
+    }
+  }
   return { ...record, report: { id, bootId, sequence, status, revision, text, approvals: [], ...(phase ? { phase } : {}) } };
 }
 

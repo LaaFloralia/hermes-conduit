@@ -62,7 +62,13 @@ final class LAAAtelierSession {
     func updateCapability(_ capability: LAAAtelierCapability) {
         if !engineWasChosen {
             if let media = selectedMedia(in: capability) {
-                if !media.engines.contains(where: { $0.id == provider }) { selectDefault(in: media.engines) }
+                let current = media.engines.first { $0.id == provider }
+                let hasReady = media.engines.contains { $0.readiness == "ready" }
+                if current == nil
+                    || (current?.selectable != true)
+                    || (current?.readiness != "ready" && hasReady) {
+                    selectDefault(in: media.engines)
+                }
             } else if let first = capability.mediaOptions.first {
                 chooseKind(first.kind, capability: capability)
             }
@@ -81,7 +87,15 @@ final class LAAAtelierSession {
     private func selectDefault(in engines: [LAAAtelierCapability.Engine]) {
         engineWasChosen = false; model = nil
         if kind == "upscale" { provider = ""; return }
-        provider = engines.first { $0.id == "google-ultra" }?.id ?? engines.first(where: \.selectable)?.id ?? engines.first?.id ?? ""
+        if let readyGoogle = engines.first(where: { $0.id == "google-ultra" && $0.readiness == "ready" }) {
+            provider = readyGoogle.id
+        } else if let ready = engines.first(where: { $0.readiness == "ready" }) {
+            provider = ready.id
+        } else if let selectableGoogle = engines.first(where: { $0.id == "google-ultra" && $0.selectable }) {
+            provider = selectableGoogle.id
+        } else {
+            provider = engines.first(where: \.selectable)?.id ?? engines.first?.id ?? ""
+        }
     }
 
     func chooseEngine(_ id: String, model: String? = nil) {
@@ -153,7 +167,7 @@ final class LAAAtelierSession {
                   LAAStudioData.available(bridge), pendingID == id, pending?.key == checkedKey, !storageFailure else { return nil }
             if let failure = error as? LAABridgeHTTPError, failure.status == 404, failure.code == "studio_request_missing" {
                 knownMissing = true
-                notice = "The request was not received. Resend will keep the same request ID."
+                notice = "依頼が届いていません。再送すると同じ依頼IDで送信します。"
             } else {
                 knownMissing = false
                 notice = LAACopy.Studio.uncertain
@@ -274,7 +288,7 @@ final class LAAAtelierSession {
 
     private func failStorage() {
         storageFailure = true
-        notice = "The Atelier submission receipt could not be read or updated. Check Astrantia on the Mac before starting another request."
+        notice = "Atelierの送信控えを読み書きできませんでした。次の依頼を始める前にMacのAstrantiaを確認してください。"
     }
 }
 #endif

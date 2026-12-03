@@ -1,32 +1,131 @@
 #if LAA_BUILD
+import ImageIO
 import LAAKit
 import SwiftUI
+import UIKit
+
+/// Decodes Iris's 1024px hero artwork off the main thread so large Atelier
+/// hero/crafting views stay sharp on 3x Retina displays without blurring the
+/// 256px compact avatar cache.
+private final class LAAAtelierIrisHeroCache: @unchecked Sendable {
+    static let shared = LAAAtelierIrisHeroCache()
+    private let cache = NSCache<NSString, UIImage>()
+    private let key: NSString = "laa-design-hero-1024"
+
+    private init() {
+        cache.countLimit = 1
+    }
+
+    var cached: UIImage? { cache.object(forKey: key) }
+
+    func load() async -> UIImage? {
+        if let existing = cache.object(forKey: key) { return existing }
+        let resolved = StaffAssetResolver.bundled.resolve(profile: "laa-design")
+        guard let url = resolved.hero ?? resolved.avatar else { return nil }
+        return await Task.detached(priority: .userInitiated) { [cache, key] in
+            guard let source = CGImageSourceCreateWithURL(url as CFURL, nil) else { return nil }
+            let options: [CFString: Any] = [
+                kCGImageSourceCreateThumbnailFromImageAlways: true,
+                kCGImageSourceThumbnailMaxPixelSize: 1024,
+                kCGImageSourceCreateThumbnailWithTransform: true,
+                kCGImageSourceShouldCacheImmediately: true,
+            ]
+            guard let cg = CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary) else { return nil }
+            let image = UIImage(cgImage: cg)
+            cache.setObject(image, forKey: key)
+            return image
+        }.value
+    }
+}
+
+/// Renders Iris in Atelier with crisp 1024px artwork and optional silent 768px
+/// Atelier idle clip (`design-idle-768.mov`, verified zero audio tracks).
+/// Never alters Iris's eyes, mouth, or hands; Reduce Motion and Low Power
+/// Mode stay on the crisp hero illustration.
+struct LAAAtelierIrisMascot: View {
+    @Environment(\.scenePhase) private var scenePhase
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var lowPower = ProcessInfo.processInfo.isLowPowerModeEnabled
+    @State private var heroImage: UIImage? = LAAAtelierIrisHeroCache.shared.cached
+    let size: CGFloat
+    var allowsClip = true
+
+    private var playsClip: Bool {
+        allowsClip && scenePhase == .active && !reduceMotion && !lowPower
+    }
+
+    var body: some View {
+        ZStack {
+            if let heroImage {
+                Image(uiImage: heroImage)
+                    .resizable()
+                    .interpolation(.high)
+                    .scaledToFit()
+                    .frame(width: size, height: size)
+            } else {
+                StaffAvatarView(
+                    profile: "laa-design",
+                    name: LAAStaff.design.name,
+                    size: size,
+                    motionState: .idle,
+                    surface: .compact,
+                    allowsSilentAtelierClips: false
+                )
+            }
+            if playsClip {
+                StaffAvatarView(
+                    profile: "laa-design",
+                    name: LAAStaff.design.name,
+                    size: size,
+                    motionState: .idle,
+                    surface: .call,
+                    allowsSilentAtelierClips: true
+                )
+            }
+        }
+        .frame(width: size, height: size)
+        .accessibilityHidden(true)
+        .task {
+            if heroImage == nil {
+                heroImage = await LAAAtelierIrisHeroCache.shared.load()
+            }
+        }
+        .onReceive(NotificationCenter.default.publisher(for: .NSProcessInfoPowerStateDidChange)) { _ in
+            lowPower = ProcessInfo.processInfo.isLowPowerModeEnabled
+        }
+    }
+}
 
 struct LAAAtelierIrisCraftView: View {
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @State private var lowPower = ProcessInfo.processInfo.isLowPowerModeEnabled
     let size: CGFloat
     let status: String
     let phase: LAAAtelierCraftPhase?
     var start: Date? = nil
     var isActive = false
+    var centered = false
 
     private var animate: Bool { isActive && scenePhase == .active && !reduceMotion && !lowPower }
+    private var canvasHeight: CGFloat { min(size, 116) }
+    private var canvasWidth: CGFloat { canvasHeight * 1.12 }
 
     var body: some View {
-        HStack(spacing: LAASpacing.x2) {
-            TimelineView(.animation(minimumInterval: 1.0 / 30, paused: !animate)) { context in
-                artwork(time: animate ? context.date.timeIntervalSinceReferenceDate : nil)
-            }
-            .accessibilityHidden(true)
-            if let start {
-                TimelineView(.periodic(from: start, by: 1)) { context in
-                    let seconds = max(0, Int(context.date.timeIntervalSince(start)))
-                    let elapsed = String(format: "%d:%02d", seconds / 60, seconds % 60)
-                    statusLabel(elapsed)
+        Group {
+            if centered {
+                VStack(spacing: LAASpacing.x3) {
+                    animatedArtwork
+                    statusContent
                 }
-            } else { statusLabel(nil) }
+                .frame(maxWidth: .infinity)
+            } else {
+                HStack(spacing: LAASpacing.x3) {
+                    animatedArtwork
+                    statusContent
+                }
+            }
         }
         .accessibilityElement(children: .contain)
         .onReceive(NotificationCenter.default.publisher(for: .NSProcessInfoPowerStateDidChange)) { _ in
@@ -34,33 +133,63 @@ struct LAAAtelierIrisCraftView: View {
         }
     }
 
+    private var animatedArtwork: some View {
+        TimelineView(.animation(minimumInterval: 1.0 / 30, paused: !animate)) { context in
+            artwork(time: animate ? context.date.timeIntervalSinceReferenceDate : nil)
+        }
+        .accessibilityHidden(true)
+    }
+
+    @ViewBuilder private var statusContent: some View {
+        if let start {
+            TimelineView(.periodic(from: start, by: 1)) { context in
+                let seconds = max(0, Int(context.date.timeIntervalSince(start)))
+                let elapsed = String(format: "%d:%02d", seconds / 60, seconds % 60)
+                statusLabel(elapsed)
+            }
+        } else {
+            statusLabel(nil)
+        }
+    }
+
     private func statusLabel(_ elapsed: String?) -> some View {
         let refining = phase == .refining
         let visibleStatus = refining ? "Importing" : status
-        return VStack(alignment: .leading, spacing: 0) {
-            Text(verbatim: visibleStatus).lineLimit(1)
-            if let elapsed { Text(verbatim: elapsed).monospacedDigit().accessibilityIdentifier("laa.atelier.elapsed") }
+        return VStack(alignment: centered ? .center : .leading, spacing: LAASpacing.x1) {
+            Text(verbatim: visibleStatus)
+                .laaTextStyle(centered ? .body : .secondary)
+                .fontWeight(centered ? .semibold : .regular)
+                .foregroundStyle(centered ? LAAColor.text : LAAColor.secondaryText)
+                .lineLimit(1)
+            if let elapsed {
+                Text(verbatim: elapsed)
+                    .laaTextStyle(.secondary)
+                    .monospacedDigit()
+                    .foregroundStyle(LAAColor.secondaryText)
+                    .accessibilityIdentifier("laa.atelier.elapsed")
+            }
         }
-        .laaTextStyle(.secondary).foregroundStyle(LAAColor.secondaryText)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(phase == nil ? Text(verbatim: status) : Text(verbatim: "Iris is crafting"))
         .accessibilityValue(Text(verbatim: [visibleStatus, elapsed].compactMap { $0 }.joined(separator: ", ")))
     }
 
     private func artwork(time: Double?) -> some View {
+        // Gentle breathing on Iris only — never alter eyes, mouth, or hands.
         let breath = time.map { sin($0 * 2 * .pi / 3.6) } ?? 0
         let tilt = time.map { sin($0 * 2 * .pi / 5.2) } ?? 0
-        return HStack(spacing: LAASpacing.x2) {
-            StaffAvatarView(profile: "laa-design", name: LAAStaff.design.name, size: size, motionState: .idle,
-                            surface: .compact, allowsSilentAtelierClips: false)
+        let stack = dynamicTypeSize.isAccessibilitySize
+            ? AnyLayout(VStackLayout(spacing: LAASpacing.x3))
+            : AnyLayout(HStackLayout(alignment: .center, spacing: LAASpacing.x3))
+        return stack {
+            LAAAtelierIrisMascot(size: size, allowsClip: false)
                 .scaleEffect(time == nil ? 1 : 1 + 0.015 * (1 + breath) / 2)
                 .rotationEffect(.degrees(tilt * 1.5))
                 .offset(y: 2.5 * breath)
-                .frame(width: size, height: size)
             Canvas { context, frame in
                 draw(in: context, size: frame, time: time)
             }
-            .frame(width: size + LAASpacing.x2, height: size)
+            .frame(width: canvasWidth, height: canvasHeight)
         }
     }
 

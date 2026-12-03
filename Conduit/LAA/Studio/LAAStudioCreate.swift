@@ -168,11 +168,7 @@ struct LAAStudioCreateView: View {
 
     private var composer: some View {
         VStack(alignment: .leading, spacing: LAASpacing.x2) {
-            TextField(initialProject == nil ? String("何を作りますか") : String("直してほしい点"),
-                      text: $draft.prompt, axis: .vertical)
-                .laaTextStyle(.body).lineLimit(2...8).focused($promptFocused).disabled(editingBlocked)
-                .accessibilityIdentifier("laa.studio.composer.field")
-            if let references = draft.references {
+            if let references = draft.references, !references.isEmpty {
                 ForEach(references, id: \.self) { reference in
                     HStack {
                         Text(verbatim: reference.components(separatedBy: "\n").first ?? "Reference").lineLimit(1)
@@ -185,28 +181,24 @@ struct LAAStudioCreateView: View {
                     }.laaTextStyle(.secondary)
                 }
             }
-            // One row while it fits; at large text the kinds take their own
-            // row (or column) rather than breaking a word one character per line.
-            ViewThatFits(in: .horizontal) {
-                HStack(spacing: LAASpacing.x1) {
-                    attachMenu
+            TextField(initialProject == nil ? String("何を作りますか") : String("直してほしい点"),
+                      text: $draft.prompt, axis: .vertical)
+                .laaTextStyle(.body).lineLimit(1...8).focused($promptFocused).disabled(editingBlocked)
+                .padding(.horizontal, LAASpace.s16)
+                .padding(.vertical, LAASpace.s12)
+                .frame(minHeight: LAASpacing.minimumTouchTarget)
+                .laaComposerGlass(in: LAAComposerShape.field, interactive: false)
+                .accessibilityIdentifier("laa.studio.composer.field")
+            LAAComposerControlsRow(spacing: LAASpacing.x2) {
+                attachMenu
+                LAAWrapRow(spacing: LAASpacing.x2, lineSpacing: LAASpacing.x2) {
                     composerKinds
-                    Spacer(minLength: 0)
-                    sendButton
                 }
-                VStack(alignment: .leading, spacing: LAASpacing.x2) {
-                    HStack(spacing: LAASpacing.x1) { composerKinds }
-                    HStack(spacing: LAASpacing.x1) { attachMenu; Spacer(minLength: 0); sendButton }
-                }
-                VStack(alignment: .leading, spacing: LAASpacing.x2) {
-                    composerKinds
-                    HStack(spacing: LAASpacing.x1) { attachMenu; Spacer(minLength: 0); sendButton }
-                }
+                sendButton
             }
             inlineFeedback
-        }.padding(LAASpacing.x4)
-            .frame(maxWidth: .infinity, minHeight: 112)
-            .laaComposerGlass(in: RoundedRectangle(cornerRadius: LAARadius.card))
+        }
+        .laaComposerGlassGroup()
     }
 
     private var formKinds: some View {
@@ -219,7 +211,7 @@ struct LAAStudioCreateView: View {
     }
 
     private var attachMenu: some View {
-        LAAChromeIconMenu(icon: .new, label: "Attach Reference", onGlass: true) {
+        LAAChromeIconMenu(icon: .new, label: "Attach Reference") {
             Button(String("Choose Photo"), systemImage: "photo") { upload = true }
             Button(String("Choose from Drive"), systemImage: "folder") { referencePicker = true }
         }
@@ -228,20 +220,44 @@ struct LAAStudioCreateView: View {
 
     private var composerKinds: some View {
         ForEach(Self.kinds.dropLast().map(\.key), id: \.self) { kind in
-            Button { draft.kind = draft.kind == kind ? nil : kind } label: {
-                Text(verbatim: Self.kindLabel(kind)).studioFilterChip(selected: draft.kind == kind, onGlass: true)
-            }.buttonStyle(.plain).disabled(editingBlocked)
-                .accessibilityIdentifier("laa.studio.kind.\(kind)")
-                .accessibilityAddTraits(draft.kind == kind ? .isSelected : [])
+            composerKindChip(kind)
         }
     }
 
-    private var sendButton: some View {
-        LAAChromeIconButton(systemName: "arrow.up", label: initialProject == nil ? "Send Request" : "Request Revision",
-                            identifier: "laa.studio.composer.send", onGlass: true) {
-            promptFocused = false; Task { await submit() }
+    private func composerKindChip(_ kind: String) -> some View {
+        let selected = draft.kind == kind
+        return Button {
+            Haptics.selection()
+            draft.kind = selected ? nil : kind
+        } label: {
+            Text(verbatim: Self.kindLabel(kind))
+                .laaTextStyle(.secondary)
+                .fontWeight(selected ? .semibold : .medium)
+                .lineLimit(1)
+                .fixedSize()
+                .foregroundStyle(selected ? LAAColor.link : LAAColor.text)
+                .padding(.horizontal, LAASpacing.x3)
+                .frame(minHeight: 36)
+                .contentShape(Capsule())
+                .laaGlass(in: Capsule(), selected: selected)
         }
-        .disabled(!canSend)
+        .buttonStyle(.plain)
+        .disabled(editingBlocked)
+        .accessibilityIdentifier("laa.studio.kind.\(kind)")
+        .accessibilityAddTraits(selected ? .isSelected : [])
+    }
+
+    private var sendButton: some View {
+        LAAGlassActionButton(
+            systemImage: "arrow.up",
+            label: initialProject == nil ? "Send Request" : "Request Revision",
+            role: .send,
+            enabled: canSend,
+            identifier: "laa.studio.composer.send"
+        ) {
+            promptFocused = false
+            Task { await submit() }
+        }
     }
 
     private func reviewComposer(_ adoption: LAAStudioAdoptButton) -> some View {

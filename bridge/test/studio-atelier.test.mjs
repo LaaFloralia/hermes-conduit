@@ -206,7 +206,29 @@ test('Atelier provider diagnostics never leave the Bridge in mobile reports', as
   for (const result of [snapshot.body.data.requests[0], record.body.data, submitted.body.data, replay.body.data]) {
     assert.deepEqual(result.request, body);
     assert.deepEqual(result.report, { id: body.id, bootId: 'fixture', sequence: 2, status: 'failed', revision: 1,
-      text: 'Check Astrantia on the Mac for a saved output before retrying.', approvals: [] });
+      text: '制作を完了できませんでした。再試行する前にMacのAstrantiaで保存済みの出力を確認してください。', approvals: [] });
     assert.doesNotMatch(JSON.stringify(result), /private-fixture|provider\.json/);
   }
+});
+
+test('Atelier forwards allowlisted Japanese failure messages without leaking diagnostics', async (t) => {
+  const body = validateRequest(request({ generate: image }));
+  const allowlisted = 'MacのAstrantiaにChrome・アクセシビリティ権限がありません。Colab Ultraを選ぶか、Macで権限を確認してください';
+  const backend = {
+    getRequest: async () => ({
+      request: body, status: 'failed', updatedAt: '2026-12-04T00:00:00Z',
+      report: { id: body.id, bootId: 'fixture', sequence: 2, status: 'failed', revision: 1,
+        text: allowlisted, approvals: [{ message: 'private' }], debug: 'secret' },
+    }),
+  };
+  const bridge = await startBridge({ studio: { backend } });
+  t.after(() => bridge.close());
+  const token = await bridge.token(['studio:read']);
+  const reply = await bridge.request(`/v1/studio/requests/${body.id}`, { token });
+  assert.equal(reply.status, 200);
+  assert.deepEqual(reply.body.data.report, {
+    id: body.id, bootId: 'fixture', sequence: 2, status: 'failed', revision: 1,
+    text: allowlisted, approvals: [],
+  });
+  assert.doesNotMatch(JSON.stringify(reply.body), /secret|private/);
 });

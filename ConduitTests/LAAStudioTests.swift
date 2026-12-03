@@ -394,6 +394,76 @@ final class LAAStudioTests: XCTestCase {
         XCTAssertFalse(offline.canReload)
     }
 
+    @MainActor
+    func testAtelierSessionPrefersReadyEngineOverBlockedOrUnknownDefault() {
+        let session = LAAAtelierSession()
+        let capability = LAAAtelierCapability(
+            version: 1,
+            projectId: "atelier-202612",
+            providers: [
+                .init(id: "google-ultra", label: "Google AI Ultra", kinds: ["image", "video"], readiness: "blocked", checkedAt: "2026-12-04T00:00:00Z"),
+                .init(id: "colab-ultra", label: "Colab Ultra", kinds: ["image", "video"], readiness: "ready", checkedAt: "2026-12-04T00:00:00Z"),
+            ],
+            aspects: ["1:1", "4:5", "16:9", "9:16"],
+            stylePacks: [],
+            media: [
+                .init(kind: "image", label: "Image", lane: "direct", engines: [
+                    .init(id: "google-ultra", label: "Google AI Ultra", readiness: "blocked", checkedAt: "2026-12-04T00:00:00Z"),
+                    .init(id: "colab-ultra", label: "Colab Ultra", readiness: "ready", checkedAt: "2026-12-04T00:00:00Z"),
+                ]),
+                .init(kind: "video", label: "Video", lane: "direct", engines: [
+                    .init(id: "google-ultra", label: "Google AI Ultra", readiness: "unknown", checkedAt: "2026-12-04T00:00:00Z"),
+                    .init(id: "colab-ultra", label: "Colab Ultra", readiness: "ready", checkedAt: "2026-12-04T00:00:00Z"),
+                ]),
+            ]
+        )
+
+        session.updateCapability(capability)
+        XCTAssertEqual(session.provider, "colab-ultra")
+        XCTAssertFalse(session.engineWasChosen)
+
+        // Switching kind also prefers the ready engine over an unknown google-ultra.
+        session.chooseKind("video", capability: capability)
+        XCTAssertEqual(session.provider, "colab-ultra")
+
+        // Explicit user selection is never overwritten by subsequent capability polls.
+        session.chooseEngine("google-ultra")
+        XCTAssertTrue(session.engineWasChosen)
+        session.updateCapability(capability)
+        XCTAssertEqual(session.provider, "google-ultra")
+    }
+
+    func testAtelierFailureMessageUsesCuratedJapaneseReportAndSafeFallback() {
+        let req = LAAStudioRequest(
+            id: requestID,
+            projectId: "atelier-202612",
+            expectedRevision: 0,
+            prompt: "カワセミがみずをのむ",
+            create: nil,
+            principle: nil,
+            generate: .init(kind: "image", provider: "google-ultra", aspect: nil)
+        )
+        let curated = "MacのAstrantiaにChrome・アクセシビリティ権限がありません。Colab Ultraを選ぶか、Macで権限を確認してください"
+        let withCurated = LAAStudioRecord(
+            request: req,
+            status: "failed",
+            bootId: "boot-1",
+            updatedAt: "2026-12-04T00:00:00Z",
+            report: .init(id: requestID, bootId: "boot-1", sequence: 2, status: "failed", text: curated, revision: nil, approvals: [], computerCalls: nil)
+        )
+        XCTAssertEqual(LAAStudioHomeView.atelierFailureMessage(for: withCurated), curated)
+
+        let withLegacyEnglish = LAAStudioRecord(
+            request: req,
+            status: "failed",
+            bootId: "boot-1",
+            updatedAt: "2026-12-04T00:00:00Z",
+            report: .init(id: requestID, bootId: "boot-1", sequence: 2, status: "failed",
+                          text: "Check Astrantia on the Mac for a saved output before retrying.", revision: nil, approvals: [], computerCalls: nil)
+        )
+        XCTAssertTrue(LAAStudioHomeView.atelierFailureMessage(for: withLegacyEnglish).contains("制作を完了できませんでした"))
+    }
+
     private func project(driveURL: String? = nil, deliveredRevision: Int? = nil,
                          pages: [LAAStudioPage] = [], assets: [LAAStudioAsset]? = nil) -> LAAStudioProject {
         .init(id: "work-1", title: "Work title", revision: 1, pages: pages, assets: assets,
