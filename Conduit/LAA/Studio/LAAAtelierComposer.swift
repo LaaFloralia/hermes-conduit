@@ -96,6 +96,7 @@ struct LAAAtelierComposer: View {
     let capability: LAAAtelierCapability
     let sourceWorks: [LAAAtelierWorkItem]
     var focused: FocusState<Bool>.Binding
+    var bridgeAvailable = true
     let submit: () -> Void
     @State private var options = false
     @State private var mediaSheet: LAAAtelierMediaPickerSnapshot?
@@ -111,6 +112,7 @@ struct LAAAtelierComposer: View {
         return session.model.map { id in !engine.models.contains { $0.id == id && engine.selectableModel($0, kind: session.kind) } } ?? false
     }
     private var cachedCheck: String { "前回の確認（キャッシュ）" }
+    private var startBlocker: LAAAtelierStartBlocker? { session.startBlocker(snapshot, bridgeAvailable: bridgeAvailable) }
     private var unavailableCopy: String { "選択したエンジンを利用できません。別のエンジンを選んでください。" }
     private var autoAspectLabel: String {
         if capability.media == nil, let legacyAspect = capability.aspects.first { return "Auto · \(legacyAspect)" }
@@ -133,7 +135,11 @@ struct LAAAtelierComposer: View {
     var body: some View {
         VStack(alignment: .leading, spacing: LAASpacing.x2) {
             if mode?.kind == "upscale" { sourcePicker }
-            if engineUnavailable {
+            if let blocker = startBlocker, let reason = blocker.reason, blocker != .receiptStorage {
+                // Every disabled Start carries its reason (receipt problems have their own panel above).
+                statusNotice(reason, attention: blocker.needsAttention)
+                    .accessibilityIdentifier(blocker == .engineUnavailable ? "laa.atelier.engine.unavailable" : "laa.atelier.start.blocked")
+            } else if engineUnavailable {
                 statusNotice(unavailableCopy, attention: true)
                     .accessibilityIdentifier("laa.atelier.engine.unavailable")
             } else if snapshot.atelierChecksAreCached {
@@ -186,7 +192,7 @@ struct LAAAtelierComposer: View {
                 systemImage: "arrow.up",
                 label: "Create",
                 role: .send,
-                enabled: session.canSubmit(snapshot),
+                enabled: startBlocker == nil,
                 identifier: "laa.atelier.submit",
                 action: submit
             )
@@ -224,7 +230,7 @@ struct LAAAtelierComposer: View {
                 cornerRadius: LAAAtelierCapsuleMetrics.radius
             )
         }
-        .buttonStyle(.plain)
+        .buttonStyle(LAATactilePressButtonStyle())
         .accessibilityLabel(Text(verbatim: "Media"))
         .accessibilityValue(Text(verbatim: mode?.label ?? ""))
         .accessibilityHint(Text(verbatim: "生成する種類を変更"))
@@ -271,7 +277,7 @@ struct LAAAtelierComposer: View {
                 cornerRadius: LAAAtelierCapsuleMetrics.radius
             )
         }
-        .buttonStyle(.plain)
+        .buttonStyle(LAATactilePressButtonStyle())
         .disabled(mode?.engines.isEmpty != false)
         .accessibilityLabel(Text(verbatim: "Engine"))
         .accessibilityValue(Text(verbatim: [engine.map(engineTitle), modelLabel].compactMap { $0 }.joined(separator: ", ")))
@@ -332,7 +338,7 @@ struct LAAAtelierComposer: View {
         }
         .menuStyle(.borderlessButton)
         .menuIndicator(.hidden)
-        .buttonStyle(LAATactileButtonStyle())
+        .buttonStyle(LAATactilePressButtonStyle())
         .disabled(sourceWorks.isEmpty)
         .accessibilityIdentifier("laa.atelier.source")
     }
@@ -527,7 +533,7 @@ struct LAAAtelierComposer: View {
 
     private func option(_ name: String, selected: Bool, id: String, action: @escaping () -> Void) -> some View {
         Button(action: action) { Text(verbatim: name).studioFilterChip(selected: selected).laaControlHitTarget() }
-            .buttonStyle(LAATactileButtonStyle())
+            .buttonStyle(LAATactilePressButtonStyle())
             .accessibilityAddTraits(selected ? .isSelected : [])
             .accessibilityIdentifier("laa.atelier.\(id)")
     }
@@ -573,7 +579,7 @@ private struct LAAAtelierMediaPickerSheet: View {
                                 }
                                 .contentShape(Rectangle())
                             }
-                            .buttonStyle(.plain)
+                            .buttonStyle(LAATactilePressButtonStyle())
                             .accessibilityIdentifier("laa.atelier.kind.\(item.kind)")
                             .accessibilityAddTraits(item.isCurrent ? .isSelected : [])
                         }
@@ -624,7 +630,8 @@ private struct LAAAtelierEnginePickerSheet: View {
                 ForEach(snapshot.sections) { section in
                     Section {
                         Button {
-                            guard section.selectable else { return }
+                            // The current default row stays tappable when its engine is unavailable: close, keep the choice.
+                            guard section.selectable else { onDismiss(); return }
                             Haptics.selection()
                             section.onSelectEngine()
                             onDismiss()
@@ -652,7 +659,7 @@ private struct LAAAtelierEnginePickerSheet: View {
                             }
                             .contentShape(Rectangle())
                         }
-                        .buttonStyle(.plain)
+                        .buttonStyle(LAATactilePressButtonStyle())
                         .disabled(!section.selectable && !section.isDefaultSelected)
                         .accessibilityIdentifier("laa.atelier.provider.\(section.id)")
                         .accessibilityAddTraits(section.isDefaultSelected ? .isSelected : [])
@@ -684,7 +691,7 @@ private struct LAAAtelierEnginePickerSheet: View {
                                     }
                                     .contentShape(Rectangle())
                                 }
-                                .buttonStyle(.plain)
+                                .buttonStyle(LAATactilePressButtonStyle())
                                 .accessibilityAddTraits(model.isCurrent ? .isSelected : [])
                             } else {
                                 HStack(spacing: LAASpacing.x3) {
