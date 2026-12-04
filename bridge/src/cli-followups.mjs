@@ -19,6 +19,14 @@ import {
   createAllStaffFollowupStore,
   decorateFollowup,
 } from './all-staff-followups.mjs';
+import {
+  MESSAGE_UID,
+  intakeSinceMs,
+  pendingIntake,
+  readAllStaffOwnerMessages,
+  resolveHermesRoot,
+  splitOwnerItems,
+} from './all-staff-intake.mjs';
 
 export const FOLLOWUPS_USAGE = `laa-bridge followups list [--status <csv>] [--all] [--json]
   laa-bridge followups get <fup_id> [--json]
@@ -34,7 +42,13 @@ export const FOLLOWUPS_USAGE = `laa-bridge followups list [--status <csv>] [--al
   laa-bridge followups update <fup_id> [--file <json|->] [--title <text>] [--summary <text>] [--instruction <text>]
       [--status <waiting|ready|in_progress|triggered|completed_pending_owner|cancelled>] [--condition <text>]
       [--linked-session <id>] [--linked-model <name>] [--linked-effort <level>] [--require-approval] [--json]
-  laa-bridge followups report-done <fup_id> --summary <text> [--artifact <text> ...] [--linked-session <id>] [--json]
+  laa-bridge followups report-done <fup_id> --summary <text> [--check "<n>=<evidence>" ...] [--artifact <text> ...] [--linked-session <id>] [--json]
+      (an item created from the owner's words needs one --check per verbatim owner item)
+  laa-bridge followups intake pending [--min-age <seconds>] [--since <iso>] [--json]
+  laa-bridge followups intake baseline --since <iso> [--json]   (messages before it are not surfaced again)
+  laa-bridge followups intake show <message_uid> [--json]
+  laa-bridge followups intake record <message_uid> (--item "<n>=new[:<title>]" | --item "<n>=link:<fup_id>" | --item "<n>=none:<reason>") ...
+      [--none <reason>] [--status <waiting|ready|in_progress>] [--linked-session <id>] [--json]
   laa-bridge followups confirm <fup_id> --owner-confirmed [--json]
   laa-bridge followups reopen <fup_id> [--note <text>] --owner-confirmed [--json]
   laa-bridge followups complete <fup_id> [--summary <text>] [--artifact <text> ...] [--owner-confirmed] [--json]
@@ -45,7 +59,29 @@ export const FOLLOWUPS_USAGE = `laa-bridge followups list [--status <csv>] [--al
 
 const MAX_INPUT = 65_536;
 const BOOLEAN_FLAGS = new Set(['json', 'all', 'require-approval', 'help', 'awaiting-review', 'owner-confirmed']);
-const REPEATED_FLAGS = new Set(['session', 'requirement', 'completed-session', 'artifact']);
+const REPEATED_FLAGS = new Set(['session', 'requirement', 'completed-session', 'artifact', 'item', 'check']);
+
+// "--check 2=commit abc on master" -> { index: 2, evidence: 'commit abc on master' }
+export function parseItemChecks(values) {
+  return (values ?? []).map((raw) => {
+    const match = /^\s*(\d{1,2})\s*[=:]\s*([\s\S]+)$/.exec(String(raw));
+    if (!match) throw badRequest('payload_invalid', `--check expects "<item number>=<evidence>": ${String(raw).slice(0, 40)}`);
+    return { index: Number(match[1]), evidence: match[2] };
+  });
+}
+
+// "--item 1=new:Title" | "--item 2=link:fup_..." | "--item 3=none:reason"
+export function parseIntakeItems(values) {
+  return (values ?? []).map((raw) => {
+    const match = /^\s*(\d{1,2})\s*=\s*(new|link|none)(?::([\s\S]*))?$/.exec(String(raw));
+    if (!match) throw badRequest('payload_invalid', `--item expects "<n>=new[:title]", "<n>=link:<fup_id>" or "<n>=none:<reason>": ${String(raw).slice(0, 40)}`);
+    const [, index, action, rest] = match;
+    const value = rest?.trim() || undefined;
+    if (action === 'new') return { index: Number(index), action, title: value };
+    if (action === 'link') return { index: Number(index), action, followupId: value };
+    return { index: Number(index), action, reason: value };
+  });
+}
 
 function parseFollowupArgs(argv) {
   const positional = [];
@@ -162,6 +198,7 @@ export async function followupsCommand(
     stateDir = resolveStateDir(),
     now = () => Date.now(),
     stdin = readStdin,
+    hermesRoot = resolveHermesRoot(),
     out = (text) => process.stdout.write(text),
     errOut = (text) => process.stderr.write(text),
   } = {},
@@ -297,6 +334,7 @@ export async function followupsCommand(
           completionSummary: summary,
           verifiedArtifacts: flags.artifact,
           linkedSessionId: flags['linked-session'],
+          itemChecks: parseItemChecks(flags.check),
           callerKind: 'monet',
         });
         return printOk({ item: decorateFollowup(updated, context) }, json, out);
@@ -335,9 +373,71 @@ export async function followupsCommand(
           completionSummary: summary,
           verifiedArtifacts: flags.artifact,
           linkedSessionId: flags['linked-session'],
+          itemChecks: parseItemChecks(flags.check),
           callerKind: 'monet',
         });
         return printOk({ item: decorateFollowup(updated, context) }, json, out);
+      }
+
+      case 'intake': {
+        const op = target;
+        const uid = positional[2];
+        const nowMs = now();
+        if (flags.since !== undefined && !Number.isFinite(Date.parse(flags.since))) {
+          throw badRequest('payload_invalid', '--since must be an ISO timestamp');
+        }
+        if (op === 'baseline') {
+          if (flags.since === undefined) throw badRequest('payload_invalid', '--since <iso> is required');
+          const value = new Date(Date.parse(flags.since)).toISOString();
+          store.mutate((doc) => { doc.intakeSince = value; });
+          return printOk({ intakeSince: value }, json, out);
+        }
+        const { intake, intakeSince } = store.intakeState();
+        const sinceMs = intakeSinceMs({ intakeSince: flags.since ?? intakeSince }, nowMs);
+        const messages = await readAllStaffOwnerMessages({ root: hermesRoot, sinceMs });
+        if (op === 'pending') {
+          const minAgeMs = flags['min-age'] !== undefined ? Math.max(0, Number(flags['min-age']) * 1000 || 0) : 0;
+          const pending = pendingIntake(messages, intake)
+            .filter((message) => nowMs - Date.parse(message.receivedAt) >= minAgeMs);
+          if (json) return printOk({ pending, count: pending.length, since: new Date(sinceMs).toISOString() }, true, out);
+          if (pending.length === 0) {
+            out('No owner messages are waiting for intake.\n');
+            return 0;
+          }
+          for (const message of pending) {
+            out(`${message.uid}  ${message.receivedAt}${message.steer ? '  (sent during a running turn)' : ''}  ${message.items.length} item(s)\n`);
+            for (const item of message.items) out(`  ${item.index}. ${item.text.replace(/\s+/g, ' ').slice(0, 160)}\n`);
+          }
+          return 0;
+        }
+        if (!MESSAGE_UID.test(uid ?? '')) throw badRequest('payload_invalid', 'a 32-hex Hermes message uid is required');
+        const message = messages.find((row) => row.uid === uid);
+        if (op === 'show') {
+          if (!message && !intake[uid]) throw notFound('no All Staff owner message with that uid in the intake window');
+          return printOk({
+            message: message ? { ...message, items: splitOwnerItems(message.text) } : null,
+            record: intake[uid] ?? null,
+          }, true, out);
+        }
+        if (op === 'record') {
+          if (!message) throw notFound('no All Staff owner message with that uid in the intake window');
+          const items = splitOwnerItems(message.text);
+          const dispositions = flags.none !== undefined
+            ? items.map((item) => ({ index: item.index, action: 'none', reason: flags.none }))
+            : parseIntakeItems(flags.item);
+          const result = store.recordIntake(message, dispositions, {
+            callerKind: 'monet',
+            status: flags.status ?? 'ready',
+            linkedSessionId: flags['linked-session'],
+            projectsById: context.projectsById,
+          });
+          return printOk({
+            record: result.record,
+            created: result.created.map((item) => decorateFollowup(item, context)),
+            linked: result.linked.map((item) => decorateFollowup(item, context)),
+          }, json, out);
+        }
+        throw badRequest('followup_operation_invalid', FOLLOWUPS_USAGE);
       }
 
       case 'cancel': {

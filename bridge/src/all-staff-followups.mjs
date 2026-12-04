@@ -10,6 +10,7 @@ import { BridgeError, badRequest, conflict, notFound } from './errors.mjs';
 import { createJsonFile } from './routes/state-file.mjs';
 import { REQUIREMENT_ID, isOwnerApprovalBlocked, projectRequirements } from './routes/project-requirements.mjs';
 import { SESSION_ID_PATTERN } from './sessions/store.mjs';
+import { MESSAGE_UID, splitOwnerItems } from './all-staff-intake.mjs';
 
 export const FOLLOWUP_SCHEMA = 1;
 export const FOLLOWUP_ID = /^fup_[0-9a-f]{12}$/;
@@ -80,6 +81,13 @@ const MAX_ARTIFACTS = 16;
 const MAX_ARTIFACT_CHARS = 180;
 const MAX_MODEL_CHARS = 80;
 const MAX_EFFORT_CHARS = 32;
+const MAX_OWNER_ITEMS_PER_FOLLOWUP = 16;
+const MAX_OWNER_ITEM_BYTES = 4096;
+const MAX_EVIDENCE_BYTES = 1024;
+const MIN_EVIDENCE_CHARS = 8;
+const MAX_INTAKE_RECORDS = 2000;
+const MAX_INTAKE_TEXT_BYTES = 8192;
+const INTAKE_ACTIONS = Object.freeze(['new', 'link', 'none']);
 
 const TERMINAL_SESSION_PHASES = new Set(['closed', 'completed']);
 const TERMINAL_SESSION_STATUSES = new Set(['completed', 'done', 'closed']);
@@ -214,6 +222,85 @@ function normalizeArtifacts(raw) {
     }
   }
   return out;
+}
+
+// Verbatim owner items carried by a follow-up: the owner's own words, one bullet each,
+// kept so completion is checked against them rather than against a worker's summary.
+function normalizeOwnerItems(raw) {
+  if (raw === undefined || raw === null) return [];
+  if (!Array.isArray(raw)) throw badRequest('payload_invalid', 'ownerItems must be an array');
+  if (raw.length > MAX_OWNER_ITEMS_PER_FOLLOWUP) {
+    throw badRequest('payload_invalid', `ownerItems holds at most ${MAX_OWNER_ITEMS_PER_FOLLOWUP} items`);
+  }
+  return raw.map((entry) => {
+    if (!entry || typeof entry !== 'object' || Array.isArray(entry)) {
+      throw badRequest('payload_invalid', 'ownerItems entries must be objects');
+    }
+    const text = cleanMultiLine(entry.text, 'ownerItems[].text', MAX_OWNER_ITEM_BYTES);
+    const messageUid = entry.messageUid === undefined || entry.messageUid === null ? null : String(entry.messageUid);
+    if (messageUid !== null && !MESSAGE_UID.test(messageUid)) {
+      throw badRequest('payload_invalid', 'ownerItems[].messageUid must be a Hermes message uid');
+    }
+    const itemIndex = entry.itemIndex === undefined || entry.itemIndex === null ? null : Number(entry.itemIndex);
+    if (itemIndex !== null && (!Number.isInteger(itemIndex) || itemIndex < 1)) {
+      throw badRequest('payload_invalid', 'ownerItems[].itemIndex must be a positive integer');
+    }
+    return { messageUid, itemIndex, text };
+  });
+}
+
+// Per-item completion evidence: [{ index (1-based position in ownerItems), evidence }].
+export function normalizeItemChecks(raw) {
+  if (raw === undefined || raw === null) return [];
+  if (!Array.isArray(raw)) throw badRequest('payload_invalid', 'itemChecks must be an array');
+  if (raw.length > MAX_OWNER_ITEMS_PER_FOLLOWUP) {
+    throw badRequest('payload_invalid', `itemChecks holds at most ${MAX_OWNER_ITEMS_PER_FOLLOWUP} entries`);
+  }
+  const out = new Map();
+  for (const entry of raw) {
+    if (!entry || typeof entry !== 'object' || Array.isArray(entry)) {
+      throw badRequest('payload_invalid', 'itemChecks entries must be objects');
+    }
+    const index = Number(entry.index);
+    if (!Number.isInteger(index) || index < 1) throw badRequest('payload_invalid', 'itemChecks[].index must be a positive integer');
+    const evidence = cleanMultiLine(entry.evidence, 'itemChecks[].evidence', MAX_EVIDENCE_BYTES);
+    if (out.has(index)) throw badRequest('payload_invalid', `itemChecks has item ${index} twice`);
+    out.set(index, evidence);
+  }
+  return [...out.entries()].map(([index, evidence]) => ({ index, evidence }));
+}
+
+// The completion gate for a follow-up that carries verbatim owner items: each item
+// needs its own evidence. A single summary copied onto every item does not count.
+export function ownerItemsGate(item, checks) {
+  const ownerItems = Array.isArray(item?.ownerItems) ? item.ownerItems : [];
+  if (ownerItems.length === 0) return { ok: true, missing: [] };
+  const byIndex = new Map(checks.map((check) => [check.index, check.evidence]));
+  const missing = [];
+  const unknown = checks.filter((check) => check.index > ownerItems.length).map((check) => check.index);
+  if (unknown.length) {
+    throw badRequest('payload_invalid', `itemChecks refers to items that do not exist: ${unknown.join(', ')}`);
+  }
+  ownerItems.forEach((owner, i) => {
+    const evidence = byIndex.get(i + 1);
+    if (!evidence || [...evidence.replace(/\s+/g, '')].length < MIN_EVIDENCE_CHARS) {
+      missing.push({ index: i + 1, text: owner.text });
+    }
+  });
+  const supplied = ownerItems.map((_, i) => byIndex.get(i + 1)).filter(Boolean);
+  const duplicated = ownerItems.length > 1 && new Set(supplied.map((text) => text.trim())).size < supplied.length;
+  return { ok: missing.length === 0 && !duplicated, missing, duplicated };
+}
+
+function ownerItemsUnverified(item, gate) {
+  return new BridgeError(
+    409,
+    'owner_items_unverified',
+    gate.duplicated
+      ? 'each verbatim owner item needs its own evidence; the same text was given for several items'
+      : `verify each verbatim owner item before reporting done (${gate.missing.length} without evidence)`,
+    { details: { followupId: item.id, missing: gate.missing, ownerItems: item.ownerItems } },
+  );
 }
 
 function normalizeAssignTo(raw) {
@@ -634,6 +721,8 @@ export function decorateFollowup(item, { projectsById = null, sessionsById = nul
     summary: item.summary ?? null,
     completionSummary: item.completionSummary ?? null,
     verifiedArtifacts: Array.isArray(item.verifiedArtifacts) ? item.verifiedArtifacts : [],
+    ownerItems: Array.isArray(item.ownerItems) ? item.ownerItems : [],
+    ownerItemChecks: Array.isArray(item.ownerItemChecks) ? item.ownerItemChecks : [],
     linkedSessionId: item.linkedSessionId ?? null,
     linkedSessionName: linkedSessionRecord?.name ?? null,
     linkedModel: item.linkedModel ?? null,
@@ -724,6 +813,7 @@ export function createAllStaffFollowupStore({ file, now = () => Date.now() }) {
         'linkedSessionId',
         'linkedModel',
         'linkedEffort',
+        'ownerItems',
       ];
       const unknown = Object.keys(body).filter((key) => !allowed.includes(key));
       if (unknown.length) {
@@ -750,6 +840,10 @@ export function createAllStaffFollowupStore({ file, now = () => Date.now() }) {
       const linkedSessionId = normalizeOptionalSessionId(body.linkedSessionId, 'linkedSessionId');
       const linkedModel = cleanSingleLine(body.linkedModel, 'linkedModel', MAX_MODEL_CHARS, { optional: true });
       const linkedEffort = cleanSingleLine(body.linkedEffort, 'linkedEffort', MAX_EFFORT_CHARS, { optional: true });
+      const ownerItems = normalizeOwnerItems(body.ownerItems);
+      if (ownerItems.length && status === 'completed_pending_owner') {
+        throw ownerItemsUnverified({ id: null, ownerItems }, { missing: ownerItems.map((o, i) => ({ index: i + 1, text: o.text })) });
+      }
       const iso = new Date(now()).toISOString();
       const draft = {
         id: newFollowupId(),
@@ -771,6 +865,8 @@ export function createAllStaffFollowupStore({ file, now = () => Date.now() }) {
         linkedSessionId,
         linkedModel,
         linkedEffort,
+        ownerItems,
+        ownerItemChecks: [],
         reportedDoneAt: status === 'completed_pending_owner' ? iso : null,
         reportedDoneBy: status === 'completed_pending_owner' ? source : null,
         ownerConfirmedAt: null,
@@ -895,6 +991,10 @@ export function createAllStaffFollowupStore({ file, now = () => Date.now() }) {
               { details: { followupId: current.id } },
             );
           }
+          if (body.status === 'completed_pending_owner' && callerKind !== 'owner' && current.status !== 'completed_pending_owner') {
+            const gate = ownerItemsGate(current, Array.isArray(current.ownerItemChecks) ? current.ownerItemChecks : []);
+            if (!gate.ok) throw ownerItemsUnverified(current, gate);
+          }
           next.status = body.status;
           if (body.status === 'ready' && !next.readyAt) next.readyAt = iso;
           if (body.status === 'triggered' || body.status === 'in_progress') {
@@ -922,9 +1022,11 @@ export function createAllStaffFollowupStore({ file, now = () => Date.now() }) {
       completionSummary,
       verifiedArtifacts = null,
       linkedSessionId = undefined,
+      itemChecks = null,
       callerKind = 'monet',
     } = {}) {
       if (!FOLLOWUP_ID.test(id ?? '')) throw notFound('follow-up item not found');
+      const cleanChecks = normalizeItemChecks(itemChecks);
       const cleanSummary = cleanMultiLine(completionSummary, 'completionSummary', MAX_COMPLETION_SUMMARY_BYTES);
       const cleanArtifacts = verifiedArtifacts !== null && verifiedArtifacts !== undefined
         ? normalizeArtifacts(verifiedArtifacts)
@@ -943,11 +1045,19 @@ export function createAllStaffFollowupStore({ file, now = () => Date.now() }) {
         if (current.status === 'completed' && current.ownerConfirmedAt) {
           throw conflict('followup_closed', 'item is already confirmed complete by the owner');
         }
+        const gate = ownerItemsGate(current, cleanChecks);
+        if (!gate.ok) throw ownerItemsUnverified(current, gate);
         const iso = new Date(now()).toISOString();
         const next = {
           ...current,
           status: 'completed_pending_owner',
           completionSummary: cleanSummary,
+          ownerItemChecks: cleanChecks.map((check) => ({
+            ...check,
+            text: current.ownerItems?.[check.index - 1]?.text ?? null,
+            checkedAt: iso,
+            checkedBy: callerKind,
+          })),
           verifiedArtifacts: cleanArtifacts ?? (Array.isArray(current.verifiedArtifacts) ? current.verifiedArtifacts : []),
           linkedSessionId: cleanSession !== undefined ? cleanSession : (current.linkedSessionId ?? null),
           reportedDoneAt: iso,
@@ -1115,6 +1225,175 @@ export function createAllStaffFollowupStore({ file, now = () => Date.now() }) {
           lock,
           handoffMessage: buildAllStaffHandoffMessage(next, { ownerConfirmed: lock.blocked && ownerConfirmed }),
         };
+      });
+    },
+    intakeState() {
+      const doc = state.readView();
+      return {
+        intake: doc.intake && typeof doc.intake === 'object' && !Array.isArray(doc.intake) ? structuredClone(doc.intake) : {},
+        intakeSince: typeof doc.intakeSince === 'string' ? doc.intakeSince : null,
+      };
+    },
+    // Record what happened to every item of one verbatim owner message, atomically:
+    // each item gets a new follow-up (one per item; splitting one item into several
+    // is allowed, merging items is not), a link to an existing follow-up, or an
+    // explicit "none" with a reason. An item left out fails the whole record.
+    recordIntake(message, dispositions, {
+      callerKind = 'monet',
+      status = 'ready',
+      linkedSessionId = undefined,
+      projectsById = null,
+    } = {}) {
+      if (!message || !MESSAGE_UID.test(String(message.uid ?? ''))) throw badRequest('payload_invalid', 'a Hermes message uid is required');
+      if (!['waiting', 'ready', 'in_progress'].includes(status)) {
+        throw badRequest('payload_invalid', 'intake status must be waiting, ready or in_progress');
+      }
+      const items = splitOwnerItems(message.text);
+      if (!Array.isArray(dispositions) || dispositions.length === 0) {
+        throw new BridgeError(400, 'intake_items_uncovered', `record every item of the owner message (${items.length} detected)`, {
+          details: { messageUid: message.uid, items },
+        });
+      }
+      const byIndex = new Map(items.map((item) => [item.index, []]));
+      for (const raw of dispositions) {
+        const index = Number(raw?.index);
+        if (!byIndex.has(index)) throw badRequest('payload_invalid', `item ${raw?.index} does not exist (detected 1-${items.length})`);
+        const action = String(raw?.action ?? '');
+        if (!INTAKE_ACTIONS.includes(action)) throw badRequest('payload_invalid', `item action must be one of: ${INTAKE_ACTIONS.join(', ')}`);
+        const entry = { index, action };
+        if (action === 'new') {
+          entry.title = cleanSingleLine(raw.title, 'title', MAX_TITLE_CHARS, { optional: true });
+        } else if (action === 'link') {
+          if (!FOLLOWUP_ID.test(String(raw.followupId ?? ''))) throw badRequest('payload_invalid', `item ${index}: link needs a fup_... ID`);
+          entry.followupId = raw.followupId;
+        } else {
+          entry.reason = cleanSingleLine(raw.reason, 'reason', MAX_CONDITION_CHARS);
+        }
+        byIndex.get(index).push(entry);
+      }
+      const uncovered = items.filter((item) => byIndex.get(item.index).length === 0);
+      if (uncovered.length) {
+        throw new BridgeError(400, 'intake_items_uncovered', `every owner item needs new, link or none (${uncovered.length} missing)`, {
+          details: { messageUid: message.uid, uncovered },
+        });
+      }
+      for (const [index, entries] of byIndex) {
+        if (entries.some((e) => e.action === 'none') && entries.length > 1) {
+          throw badRequest('payload_invalid', `item ${index}: none cannot be combined with new or link`);
+        }
+      }
+      const cleanSession = linkedSessionId !== undefined
+        ? normalizeOptionalSessionId(linkedSessionId, 'linkedSessionId')
+        : null;
+      return state.mutate((doc) => {
+        doc.items ??= [];
+        if (!doc.intake || typeof doc.intake !== 'object' || Array.isArray(doc.intake)) doc.intake = {};
+        if (doc.intake[message.uid]) {
+          throw new BridgeError(409, 'intake_exists', 'this owner message already has an intake record', {
+            details: { messageUid: message.uid, record: doc.intake[message.uid] },
+          });
+        }
+        const iso = new Date(now()).toISOString();
+        const created = [];
+        const linked = [];
+        const recorded = [];
+        const newCount = [...byIndex.values()].flat().filter((e) => e.action === 'new').length;
+        if (doc.items.length + newCount > MAX_ITEMS) {
+          throw conflict('followup_limit_reached', `at most ${MAX_ITEMS} follow-up items may be stored`);
+        }
+        for (const item of items) {
+          for (const entry of byIndex.get(item.index)) {
+            const ownerItem = { messageUid: message.uid, itemIndex: item.index, text: item.text || '(画像・添付のみ)' };
+            if (entry.action === 'new') {
+              const firstLine = ownerItem.text.split('\n')[0].replace(/^\s*(?:[・•●○◦▪■□◆◇＊*]|[-‐–—]\s|\d{1,2}[.)．）、]|[①-⑳])\s*/u, '');
+              const title = entry.title ?? cleanSingleLine([...firstLine].slice(0, 60).join('') || '社長依頼', 'title', MAX_TITLE_CHARS);
+              const draft = {
+                id: newFollowupId(),
+                title,
+                summary: null,
+                instruction: ownerItem.text,
+                source: 'owner',
+                createdAt: iso,
+                updatedAt: iso,
+                trigger: normalizeTrigger({ type: 'manual', conditionText: '社長がAll Staffで依頼（原文どおり1項目1件）' }),
+                target: normalizeTarget(null),
+                status,
+                requiresOwnerApproval: false,
+                readyAt: status === 'ready' ? iso : null,
+                triggeredAt: status === 'in_progress' ? iso : null,
+                triggeredBy: status === 'in_progress' ? callerKind : null,
+                completionSummary: null,
+                verifiedArtifacts: [],
+                linkedSessionId: cleanSession,
+                linkedModel: null,
+                linkedEffort: null,
+                ownerItems: [ownerItem],
+                ownerItemChecks: [],
+                reportedDoneAt: null,
+                reportedDoneBy: null,
+                ownerConfirmedAt: null,
+                ownerConfirmedBy: null,
+                reopenNote: null,
+                reopenedAt: null,
+                completedAt: null,
+                cancelledAt: null,
+                triggerReason: null,
+                intakeMessageUid: message.uid,
+              };
+              doc.items.push(draft);
+              created.push(structuredClone(draft));
+              recorded.push({ index: item.index, action: 'new', followupId: draft.id });
+            } else if (entry.action === 'link') {
+              const at = doc.items.findIndex((row) => row.id === entry.followupId);
+              if (at === -1) throw notFound(`follow-up ${entry.followupId} not found`);
+              const current = doc.items[at];
+              if (current.status === 'cancelled' || current.status === 'completed') {
+                throw conflict('followup_closed', `item ${item.index}: ${entry.followupId} is ${current.status}; record it as new instead`);
+              }
+              const ownerItems = Array.isArray(current.ownerItems) ? [...current.ownerItems] : [];
+              if (ownerItems.length >= MAX_OWNER_ITEMS_PER_FOLLOWUP) {
+                throw conflict('owner_items_full', `${entry.followupId} already carries ${MAX_OWNER_ITEMS_PER_FOLLOWUP} owner items`);
+              }
+              ownerItems.push(ownerItem);
+              const next = { ...current, ownerItems, ownerItemChecks: [], updatedAt: iso };
+              // The owner repeating a request reported as done means it is not done.
+              if (current.status === 'completed_pending_owner') {
+                Object.assign(next, {
+                  status: 'in_progress',
+                  reportedDoneAt: null,
+                  reportedDoneBy: null,
+                  reopenedAt: iso,
+                  reopenNote: '社長が同じ依頼を再指摘（未完了に戻しました）',
+                });
+              }
+              doc.items[at] = next;
+              linked.push(structuredClone(next));
+              recorded.push({ index: item.index, action: 'link', followupId: next.id });
+            } else {
+              recorded.push({ index: item.index, action: 'none', reason: entry.reason });
+            }
+          }
+        }
+        doc.intake[message.uid] = {
+          messageUid: message.uid,
+          rowId: Number.isInteger(message.rowId) ? message.rowId : null,
+          receivedAt: typeof message.receivedAt === 'string' ? message.receivedAt : null,
+          text: Buffer.byteLength(String(message.text ?? ''), 'utf8') > MAX_INTAKE_TEXT_BYTES
+            ? `${String(message.text).slice(0, 2000)}…`
+            : String(message.text ?? ''),
+          items,
+          dispositions: recorded,
+          triagedAt: iso,
+          triagedBy: callerKind,
+        };
+        const keys = Object.keys(doc.intake);
+        if (keys.length > MAX_INTAKE_RECORDS) {
+          keys
+            .sort((a, b) => String(doc.intake[a].triagedAt).localeCompare(String(doc.intake[b].triagedAt)))
+            .slice(0, keys.length - MAX_INTAKE_RECORDS)
+            .forEach((key) => { delete doc.intake[key]; });
+        }
+        return { record: structuredClone(doc.intake[message.uid]), created, linked };
       });
     },
     remove(id) {
