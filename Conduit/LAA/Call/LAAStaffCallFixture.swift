@@ -102,7 +102,7 @@ struct LAAStaffCallFixture: View {
                     LAAEmployeeHeader(profile: profile, name: "Monet", status: reason ?? "● 待機中",
                                       voiceSetting: LAAEmployeeCallVoice.choices(engine: LAAStaffCallEngineStore.shared.engine).isEmpty ? nil : $voice)
                 }
-                ToolbarItem(placement: .topBarTrailing) {
+                LAAChromeToolbarItem(placement: .topBarTrailing) {
                     LAAEmployeeCallButton(reason: reason) {
                         calls.start(profile: profile, name: "Monet", conversationID: conversationID)
                     }

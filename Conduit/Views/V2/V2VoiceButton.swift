@@ -290,9 +290,19 @@ struct V2VoiceButton: View {
             V2CapsuleIcon(systemImage: "waveform", tint: returnsToCall ? Color.conduitAccent : nil)
                 .opacity(canAct ? 1 : 0.55)
         case .toolbar:
+            #if LAA_BUILD
+            LAAChromeIconSurface(
+                systemName: "waveform",
+                tint: returnsToCall ? LAAColor.link : LAAColor.text,
+                interactive: canAct,
+                probeIdentifier: "laa.voice.button"
+            )
+            .opacity(canAct ? 1 : 0.55)
+            #else
             Image(systemName: "waveform")
                 .foregroundStyle(returnsToCall ? Color.conduitAccent : Color.primary)
                 .opacity(canAct ? 1 : 0.55)
+            #endif
         }
     }
 

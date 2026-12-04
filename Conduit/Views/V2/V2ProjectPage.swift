@@ -120,11 +120,28 @@ struct V2ProjectPage: View {
                 // chats instead (Settings > Appearance): voice sits here,
                 // unless a chat beside the list shows its own.
                 if !shell.hasChatVoiceBeside {
+                    #if LAA_BUILD
+                    LAAChromeToolbarItem(placement: .topBarTrailing) {
+                        V2VoiceButton(context: .project(project), style: .toolbar)
+                    }
+                    #else
                     ToolbarItem(placement: .topBarTrailing) {
                         V2VoiceButton(context: .project(project), style: .toolbar)
                     }
+                    #endif
                 }
             } else if canStartConversation {
+                #if LAA_BUILD
+                LAAChromeToolbarItem(placement: .topBarTrailing) {
+                    LAAChromeIconButton(
+                        systemName: "square.and.pencil",
+                        label: newConversationLabel,
+                        identifier: "laa.project.newChat",
+                        action: startNewConversation
+                    )
+                    .disabled(newConversationDisabled)
+                }
+                #else
                 ToolbarItem(placement: .topBarTrailing) {
                     Button(action: startNewConversation) {
                         Image(systemName: "square.and.pencil")
@@ -133,10 +150,11 @@ struct V2ProjectPage: View {
                     .accessibilityLabel(newConversationLabel)
                     .macTooltip(newConversationLabel)
                 }
+                #endif
             }
             #if LAA_BUILD
             if !shell.hasChatVoiceBeside {
-                ToolbarItem(placement: .topBarTrailing) {
+                LAAChromeToolbarItem(placement: .topBarTrailing) {
                     V2VoiceButton(context: .project(project), style: .toolbar)
                 }
             }
