@@ -796,5 +796,282 @@ func testHeaderEditPastTheHeaderWidthGrowsItSafely() {
         XCTAssertEqual(spans.first?.style, .link)
         XCTAssertEqual((line as NSString).substring(with: spans[0].range), "Guide")
     }
+
+    // MARK: Doc table layout, wrapping, inline display, IME protection & fidelity (2026-12-04)
+
+    func testDocTable390ptThreeOrFewerColumnsFitWithoutHorizontalScroll() {
+        for viewport in [CGFloat(390), CGFloat(342)] {
+            // 1 long column wraps inside viewport without horizontal scroll.
+            let one = LAAMarkdownTableLayout.resolveColumnWidths(ideals: [800], availableWidth: viewport)
+            XCTAssertFalse(one.scrollsHorizontally, "1 column must fit \(viewport)pt without h-scroll")
+            XCTAssertLessThanOrEqual(one.totalWidth, viewport)
+            XCTAssertEqual(one.columnWidths, [viewport])
+
+            // 2 columns: narrow column keeps natural width, wide column takes remaining space.
+            let two = LAAMarkdownTableLayout.resolveColumnWidths(ideals: [60, 720], availableWidth: viewport)
+            XCTAssertFalse(two.scrollsHorizontally, "2 columns must fit \(viewport)pt without h-scroll")
+            XCTAssertLessThanOrEqual(two.totalWidth, viewport)
+            XCTAssertEqual(two.columnWidths[0], 60)
+            XCTAssertGreaterThan(two.columnWidths[1], 240)
+
+            // 3 long columns share space proportionally and fit without horizontal scroll.
+            let threeAllLong = LAAMarkdownTableLayout.resolveColumnWidths(ideals: [500, 500, 500], availableWidth: viewport)
+            XCTAssertFalse(threeAllLong.scrollsHorizontally, "3 columns must fit \(viewport)pt without h-scroll")
+            XCTAssertLessThanOrEqual(threeAllLong.totalWidth, viewport)
+            XCTAssertTrue(threeAllLong.columnWidths.allSatisfy { $0 >= LAAMarkdownTableLayout.minimumTapTarget })
+
+            // 3 mixed columns: narrow column stays narrow, wide column gets proportionally more room.
+            let threeMixed = LAAMarkdownTableLayout.resolveColumnWidths(ideals: [56, 150, 620], availableWidth: viewport)
+            XCTAssertFalse(threeMixed.scrollsHorizontally, "3 mixed columns must fit \(viewport)pt without h-scroll")
+            XCTAssertLessThanOrEqual(threeMixed.totalWidth, viewport)
+            XCTAssertEqual(threeMixed.columnWidths[0], 56)
+            XCTAssertGreaterThan(threeMixed.columnWidths[2], threeMixed.columnWidths[1])
+            XCTAssertGreaterThan(threeMixed.columnWidths[1], threeMixed.columnWidths[0])
+        }
+    }
+
+    func testDocTable390ptFourOrMoreSubstantiveColumnsScrollHorizontally() {
+        let fourCols = LAAMarkdownTableLayout.resolveColumnWidths(
+            ideals: [120, 145, 280, 340],
+            availableWidth: 390
+        )
+        XCTAssertTrue(fourCols.scrollsHorizontally, "4 substantive columns at 390pt must scroll horizontally")
+        XCTAssertGreaterThan(fourCols.totalWidth, 390)
+        XCTAssertEqual(fourCols.columnWidths.count, 4)
+        XCTAssertLessThan(fourCols.columnWidths[0], fourCols.columnWidths[2], "Column widths stay variable based on content")
+        XCTAssertTrue(fourCols.columnWidths.allSatisfy { $0 >= LAAMarkdownTableLayout.minimumTapTarget })
+
+        let fiveCols = LAAMarkdownTableLayout.resolveColumnWidths(
+            ideals: [80, 110, 190, 260, 400],
+            availableWidth: 390
+        )
+        XCTAssertTrue(fiveCols.scrollsHorizontally, "5 columns at 390pt must scroll horizontally")
+        XCTAssertGreaterThan(fiveCols.totalWidth, 390)
+        XCTAssertEqual(fiveCols.columnWidths[0], 80, "Narrow column stays compact even in scroll mode")
+        XCTAssertGreaterThan(fiveCols.columnWidths[4], 200, "Wide scrolling column stays readable instead of crushed")
+    }
+
+    func testDocTableEnforcesMinimum44ptTapTargetWidthAndHeight() {
+        XCTAssertGreaterThanOrEqual(LAAMarkdownTableLayout.minimumTapTarget, 44)
+        XCTAssertGreaterThanOrEqual(LAAMarkdownTableLayout.minimumColumnWidth, 44)
+
+        let emptyLayout = LAAMarkdownTableLayout.resolveColumnWidths(ideals: [0, 8, 20], availableWidth: 390)
+        XCTAssertFalse(emptyLayout.scrollsHorizontally)
+        XCTAssertEqual(emptyLayout.columnWidths.count, 3)
+        for width in emptyLayout.columnWidths {
+            XCTAssertGreaterThanOrEqual(width, 44, "Every table cell must meet the 44pt minimum tap width")
+        }
+
+        // Even under extreme compression (10 columns at 390pt), no column drops below 44pt.
+        let dense = LAAMarkdownTableLayout.resolveColumnWidths(
+            ideals: Array(repeating: 10, count: 10),
+            availableWidth: 390
+        )
+        XCTAssertTrue(dense.scrollsHorizontally)
+        XCTAssertTrue(dense.columnWidths.allSatisfy { $0 >= 44 })
+    }
+
+    @MainActor func testDocTableInlineMarkdownDisplayRendersCleanlyAndMeasuresResolvedLabel() throws {
+        let formatted = "**条件（異論2点）**と`laa_app_gate`と[運用ガイド](https://example.com/very/long/path/guide)と[[Brain/Note|参照ノート]]"
+        XCTAssertEqual(
+            LAAMarkdownTableInlineRenderer.plainDisplayText(for: formatted),
+            "条件（異論2点）とlaa_app_gateと運用ガイドと参照ノート",
+            "Inline Markdown delimiters and link URLs are hidden in display mode"
+        )
+        let runs = LAAMarkdownTableInlineRenderer.runs(for: formatted)
+        XCTAssertTrue(runs.contains { $0.text == "条件（異論2点）" && $0.isBold }, "CJK bold spans must render bold")
+        XCTAssertTrue(runs.contains { $0.text == "laa_app_gate" && $0.isCode }, "Inline code renders in code style")
+        XCTAssertTrue(runs.contains { $0.text == "運用ガイド" && $0.isLink }, "Markdown link renders resolved label")
+        XCTAssertTrue(runs.contains { $0.text == "参照ノート" && $0.isLink }, "Wiki link renders alias")
+
+        // Intraword underscores, escaped punctuation, balanced-paren URLs, and explicit <br>.
+        XCTAssertEqual(LAAMarkdownTableInlineRenderer.plainDisplayText(for: "laa_macbook_build"), "laa_macbook_build")
+        XCTAssertTrue(LAAMarkdownTableInlineRenderer.runs(for: "laa_macbook_build").allSatisfy { !$0.isItalic })
+        XCTAssertEqual(LAAMarkdownTableInlineRenderer.plainDisplayText(for: "\\*literal\\*"), "*literal*")
+        XCTAssertTrue(LAAMarkdownTableInlineRenderer.runs(for: "\\*literal\\*").allSatisfy { !$0.isItalic })
+        XCTAssertEqual(
+            LAAMarkdownTableInlineRenderer.plainDisplayText(for: "[Swift](https://en.wikipedia.org/wiki/Swift_(programming_language))"),
+            "Swift"
+        )
+        XCTAssertEqual(LAAMarkdownTableInlineRenderer.plainDisplayText(for: "1行目<br>2行目<br />3行目"), "1行目\n2行目\n3行目")
+        XCTAssertEqual(LAAMarkdownTableInlineRenderer.plainDisplayText(for: "`<br>`"), "<br>")
+
+        // Column measurement uses the resolved link label, not the long URL.
+        let linkTable = try XCTUnwrap(LAAMarkdownTable.from([
+            "| 項目 | 資料 |",
+            "| --- | --- |",
+            "| A | [手引き](https://example.com/extremely/long/url/that/must/not/inflate/table/column/width) |"
+        ]))
+        let plainTable = try XCTUnwrap(LAAMarkdownTable.from([
+            "| 項目 | 資料 |",
+            "| --- | --- |",
+            "| A | 手引き |"
+        ]))
+        let linkLayout = LAAMarkdownTableLayout.resolve(table: linkTable, availableWidth: 390)
+        let plainLayout = LAAMarkdownTableLayout.resolve(table: plainTable, availableWidth: 390)
+        XCTAssertFalse(linkLayout.scrollsHorizontally)
+        XCTAssertEqual(linkLayout.columnWidths[1], plainLayout.columnWidths[1], accuracy: 2,
+                       "Link column width must track the visible label, not the raw Markdown URL")
+    }
+
+    @MainActor func testDocTableLiveModelResolvesThreeColFitAndFourColScrollAt390pt() throws {
+        let threeCol = try XCTUnwrap(LAAMarkdownTable.from([
+            "| 項目 | 現状 | 改善案 |",
+            "| --- | --- | --- |",
+            "| テーブル表示 | 96pt固定幅の1行入力欄で末尾が省略される | 内容に応じた可変幅と複数行折り返しで全文を表示する |"
+        ]))
+        let threeResolved = LAAMarkdownTableLayout.resolve(table: threeCol, availableWidth: 390)
+        XCTAssertFalse(threeResolved.scrollsHorizontally, "3-column Doc table must fit 390pt without h-scroll")
+        XCTAssertLessThanOrEqual(threeResolved.totalWidth, 390)
+        XCTAssertGreaterThan(threeResolved.columnWidths[2], threeResolved.columnWidths[0])
+
+        let fourCol = try XCTUnwrap(LAAMarkdownTable.from([
+            "| ハーネス | 実行基盤 | 強みと特徴 | 運用上の注意点 |",
+            "| --- | --- | --- | --- |",
+            "| Claude Code | ローカル端末と専用ツール群 | 長時間タスクの計画と検証が安定している | 作業ツリー分離と容量監視を徹底する必要がある |"
+        ]))
+        let fourResolved = LAAMarkdownTableLayout.resolve(table: fourCol, availableWidth: 390)
+        XCTAssertTrue(fourResolved.scrollsHorizontally, "4-column Doc table with descriptions must scroll horizontally at 390pt")
+        XCTAssertGreaterThan(fourResolved.totalWidth, 390)
+        XCTAssertTrue(fourResolved.columnWidths.allSatisfy { $0 >= 44 })
+    }
+
+    @MainActor func testDocTableEditingExpandsVerticallyWithoutWideningColumnOrTruncating() {
+        let lockedContentWidth: CGFloat = 120
+        let shortText = "短いセル"
+        let longText = "このセルは長い日本語とEnglishテキストを含んでおり、列幅を広げずに縦方向へ自然に折り返して全文を表示できる必要があります。"
+
+        let shortHeight = LAAMarkdownTableLayout.measuredEditingHeight(
+            for: shortText,
+            contentWidth: lockedContentWidth,
+            isHeader: false
+        )
+        let longHeight = LAAMarkdownTableLayout.measuredEditingHeight(
+            for: longText,
+            contentWidth: lockedContentWidth,
+            isHeader: false
+        )
+        XCTAssertGreaterThan(longHeight, shortHeight * 2.5,
+                             "Long cell text must expand vertically inside the locked column width")
+
+        let textView = LAAMarkdownTableCellUITextView()
+        textView.font = LAAMarkdownTableInlineRenderer.uiFont(isHeader: false, isBold: false, isItalic: false)
+        XCTAssertFalse(textView.isScrollEnabled, "Cell editor must auto-expand vertically rather than clipping/scrolling internally")
+        XCTAssertEqual(textView.textContainer.maximumNumberOfLines, 0, "Cell editor must never truncate lines")
+        XCTAssertEqual(textView.textContainer.lineBreakMode, .byWordWrapping)
+
+        textView.text = shortText
+        let shortSize = textView.sizeThatFits(CGSize(width: lockedContentWidth, height: .greatestFiniteMagnitude))
+        textView.text = longText
+        let longSize = textView.sizeThatFits(CGSize(width: lockedContentWidth, height: .greatestFiniteMagnitude))
+        XCTAssertLessThanOrEqual(longSize.width, lockedContentWidth + 1, "Cell editor must not widen past locked column width")
+        XCTAssertGreaterThan(longSize.height, shortSize.height * 2.5, "Cell editor height must grow vertically for wrapped text")
+    }
+
+    @MainActor func testDocTableLayoutSessionFreezesColumnsDuringEditAndProtectsJapaneseIME() {
+        var session = LAAMarkdownTableLayoutSession()
+        let initialLayout = LAAMarkdownTableLayoutResult(columnWidths: [72, 148, 170], scrollsHorizontally: false)
+        var liveCalls = 0
+
+        let before = session.activeLayout(expectedColumnCount: 3) {
+            liveCalls += 1
+            return initialLayout
+        }
+        XCTAssertEqual(before, initialLayout)
+        XCTAssertEqual(liveCalls, 1)
+
+        // Entering edit mode locks column widths and suppresses live recalculation.
+        let cellA = LAAMarkdownTableCellCoord(row: 0, column: 1)
+        let cellB = LAAMarkdownTableCellCoord(row: 0, column: 2)
+        session.beginEditing(cellA, currentLayout: initialLayout)
+        XCTAssertTrue(session.isEditing)
+
+        let duringEdit = session.activeLayout(expectedColumnCount: 3) {
+            liveCalls += 1
+            return LAAMarkdownTableLayoutResult(columnWidths: [72, 240, 240], scrollsHorizontally: true)
+        }
+        XCTAssertEqual(duringEdit, initialLayout, "Column widths and scroll mode must stay frozen while editing")
+        XCTAssertEqual(liveCalls, 1, "Live column recalculation must be suppressed during active cell editing")
+
+        // Jumping directly to another cell keeps the frozen layout and ignores stale endEditing for cellA.
+        session.beginEditing(cellB, currentLayout: LAAMarkdownTableLayoutResult(columnWidths: [100, 100, 100], scrollsHorizontally: false))
+        session.endEditing(ifMatching: cellA)
+        XCTAssertEqual(session.editingCell, cellB, "Stale endEditing from previous cell must not drop focus on the new cell")
+        XCTAssertEqual(session.frozenLayout, initialLayout)
+
+        // Ending edit on the active cell unfreezes so layout re-resolves cleanly.
+        session.endEditing(ifMatching: cellB)
+        XCTAssertFalse(session.isEditing)
+        let after = session.activeLayout(expectedColumnCount: 3) {
+            liveCalls += 1
+            return LAAMarkdownTableLayoutResult(columnWidths: [72, 200, 118], scrollsHorizontally: false)
+        }
+        XCTAssertEqual(liveCalls, 2)
+        XCTAssertEqual(after.columnWidths, [72, 200, 118])
+
+        // UIKit IME composition guard on the cell editor view.
+        let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 390, height: 844))
+        let cellView = LAAMarkdownTableCellUITextView()
+        window.addSubview(cellView)
+        cellView.text = "確定"
+        cellView.selectedRange = NSRange(location: (cellView.text as NSString).length, length: 0)
+        XCTAssertTrue(cellView.acceptsLiveCommit)
+        XCTAssertEqual(cellView.committableText, "確定")
+        XCTAssertTrue(cellView.shouldFinishEditingOnInput("\n"), "Plain Return outside IME finishes editing without adding newlines")
+        XCTAssertFalse(cellView.shouldFinishEditingOnInput("a\nb"), "Multi-character paste is not hijacked as Return")
+
+        cellView.setMarkedText("かんじ", selectedRange: NSRange(location: 3, length: 0))
+        XCTAssertFalse(cellView.acceptsLiveCommit, "Marked IME composition must never trigger live model commit")
+        XCTAssertNil(cellView.committableText)
+        XCTAssertFalse(cellView.shouldFinishEditingOnInput("\n"), "Return during IME composition must confirm candidates, not end editing")
+
+        cellView.unmarkText()
+        XCTAssertTrue(cellView.acceptsLiveCommit)
+        XCTAssertEqual(cellView.committableText, "確定かんじ", "Committed IME text must land intact with zero character loss")
+        cellView.removeFromSuperview()
+    }
+
+    @MainActor func testDocTableCommitPreservesUnmodifiedCellsAndAvoidsExtraNewlines() throws {
+        // 1. Opening and closing a cell without changing text must keep raw table lines byte-for-byte.
+        let compactSource = "|**見出し**|\\*固定\\*|[文書](https://example.com)|\n|:--|:--:|--:|\n|あ|1行目<br>2行目|値|"
+        var changeCallbacks = 0
+        let untouchedModel = LAAMarkdownDocumentModel(text: compactSource) { _ in changeCallbacks += 1 }
+        let untouchedID = try XCTUnwrap(untouchedModel.segments.first(where: {
+            if case .table = $0.content { return true }
+            return false
+        })?.id)
+
+        let didMutate = LAAMarkdownTableLayout.commitCellEdit(
+            "\\*固定\\*",
+            row: -1,
+            column: 1,
+            in: untouchedModel,
+            segmentID: untouchedID
+        )
+        XCTAssertFalse(didMutate, "Unmodified cell must be a strict no-op")
+        XCTAssertEqual(changeCallbacks, 0, "Unmodified cell must not trigger autosave/onChange")
+        XCTAssertEqual(untouchedModel.table(untouchedID)?.edited, false)
+        XCTAssertEqual(untouchedModel.sourceText, compactSource, "Untouched table must serialize byte-for-byte identically")
+
+        // 2. Editing one cell with a long wrapped sentence adds zero extra newlines or <br> tags,
+        //    leaves model.revision unchanged (no grid rebuild), and preserves unmodified sibling cells verbatim.
+        let baseRevision = untouchedModel.revision
+        let longWrappedEdit = "長い文章を編集しても自動折り返しは表示上だけで行われ、Markdown原文には余分な改行が一切入らないことを確認するテスト文字列"
+        let didEdit = LAAMarkdownTableLayout.commitCellEdit(
+            longWrappedEdit,
+            row: 0,
+            column: 0,
+            in: untouchedModel,
+            segmentID: untouchedID
+        )
+        XCTAssertTrue(didEdit)
+        XCTAssertEqual(untouchedModel.revision, baseRevision, "Cell edit must not republish revision under IME")
+        let saved = untouchedModel.sourceText
+        XCTAssertEqual(saved.components(separatedBy: "\n").count, 3, "Saving wrapped cell text must not add extra Markdown lines")
+        XCTAssertTrue(saved.contains("| \(longWrappedEdit) |"), "Long wrapped cell stays on one Markdown line without extra <br>")
+        XCTAssertTrue(saved.contains("\\*固定\\*"), "Unmodified escaped header cell serializes verbatim")
+        XCTAssertTrue(saved.contains("[文書](https://example.com)"), "Unmodified link cell serializes verbatim")
+        XCTAssertTrue(saved.contains("1行目<br>2行目"), "Unmodified explicit <br> cell serializes verbatim")
+    }
 }
 #endif
