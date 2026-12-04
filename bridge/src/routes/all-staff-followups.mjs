@@ -17,7 +17,7 @@ import {
   ACTIVE_FOLLOWUP_STATUSES,
   FOLLOWUP_ID,
   FOLLOWUP_STATUSES,
-  HISTORY_FOLLOWUP_STATUSES,
+  computeFollowupCounts,
   decorateFollowup,
 } from '../all-staff-followups.mjs';
 
@@ -100,6 +100,10 @@ export function createAllStaffFollowupRoutes({
     return { projectsById, sessionsById };
   }
 
+  function currentCounts() {
+    return computeFollowupCounts(followups.all());
+  }
+
   function list({ req }) {
     authorize(req, { scope: 'sessions:read' });
     const url = new URL(req.url ?? '/v1/monet/all-staff/followups', 'http://127.0.0.1');
@@ -107,16 +111,7 @@ export function createAllStaffFollowupRoutes({
     const includeHistory = url.searchParams.get('includeHistory') !== 'false';
     const context = readContext();
     const all = followups.all();
-    const counts = {
-      total: all.length,
-      active: all.filter((item) => ACTIVE_FOLLOWUP_STATUSES.includes(item.status)).length,
-      waiting: all.filter((item) => item.status === 'waiting').length,
-      ready: all.filter((item) => item.status === 'ready').length,
-      inProgress: all.filter((item) => item.status === 'in_progress' || item.status === 'triggered').length,
-      pendingOwner: all.filter((item) => item.status === 'completed_pending_owner').length,
-      completed: all.filter((item) => item.status === 'completed').length,
-      history: all.filter((item) => HISTORY_FOLLOWUP_STATUSES.includes(item.status)).length,
-    };
+    const counts = computeFollowupCounts(all);
     let filtered = statuses
       ? all.filter((item) => statuses.has(item.status))
       : includeHistory
@@ -140,7 +135,7 @@ export function createAllStaffFollowupRoutes({
     const body = parseObjectBody(rawBody);
     const context = readContext();
     const created = followups.create(body, { defaultSource: callerKind, projectsById: context.projectsById });
-    return { status: 201, data: { item: decorateFollowup(created, context) } };
+    return { status: 201, data: { item: decorateFollowup(created, context), counts: currentCounts() } };
   }
 
   function update({ req, rawBody, params }) {
@@ -149,14 +144,14 @@ export function createAllStaffFollowupRoutes({
     const body = parseObjectBody(rawBody);
     const context = readContext();
     const updated = followups.update(id, body, { callerKind, projectsById: context.projectsById });
-    return { status: 200, data: { item: decorateFollowup(updated, context) } };
+    return { status: 200, data: { item: decorateFollowup(updated, context), counts: currentCounts() } };
   }
 
   function remove({ req, params }) {
     authorize(req, { scope: 'sessions:write' });
     const id = params[0];
     const removed = followups.remove(id);
-    return { status: 200, data: { deleted: true, id: removed.id } };
+    return { status: 200, data: { deleted: true, id: removed.id, counts: currentCounts() } };
   }
 
   async function trigger({ req, rawBody, params }) {
@@ -186,6 +181,7 @@ export function createAllStaffFollowupRoutes({
         item: decorateFollowup(result.item, context),
         handoffMessage: result.handoffMessage,
         lock: result.lock,
+        counts: currentCounts(),
       },
     };
   }
@@ -268,7 +264,7 @@ export function createAllStaffFollowupRoutes({
       linkedSessionId: body.linkedSessionId,
       callerKind,
     });
-    return { status: 200, data: { item: decorateFollowup(updated, context) } };
+    return { status: 200, data: { item: decorateFollowup(updated, context), counts: currentCounts() } };
   }
 
   async function confirm({ req, rawBody, params }) {
@@ -280,7 +276,31 @@ export function createAllStaffFollowupRoutes({
       callerKind,
       confirmedBy: device?.name ?? 'owner',
     });
-    return { status: 200, data: { item: decorateFollowup(updated, context) } };
+    return { status: 200, data: { item: decorateFollowup(updated, context), counts: currentCounts() } };
+  }
+
+  async function confirmBulk({ req, rawBody }) {
+    const { callerKind, device } = authorize(req, { scope: 'sessions:write' });
+    const body = rawBody && String(rawBody).trim() ? parseObjectBody(rawBody) : {};
+    const allowed = ['ids', 'status'];
+    if (Object.keys(body).some((key) => !allowed.includes(key))) {
+      throw badRequest('payload_invalid', `expected fields: ${allowed.join(', ')}`);
+    }
+    const context = readContext();
+    const result = followups.confirmBulk({
+      ids: body.ids ?? null,
+      status: body.status ?? null,
+      callerKind,
+      confirmedBy: device?.name ?? 'owner',
+    });
+    return {
+      status: 200,
+      data: {
+        confirmedIds: result.confirmedIds,
+        items: result.items.map((item) => decorateFollowup(item, context)),
+        counts: currentCounts(),
+      },
+    };
   }
 
   async function reopen({ req, rawBody, params }) {
@@ -302,6 +322,7 @@ export function createAllStaffFollowupRoutes({
       data: {
         item: decorateFollowup(result.item, context),
         handoffMessage: result.handoffMessage,
+        counts: currentCounts(),
       },
     };
   }
@@ -310,6 +331,7 @@ export function createAllStaffFollowupRoutes({
     { method: 'GET', path: '/v1/monet/all-staff/followups', auth: false, handler: list },
     { method: 'POST', path: '/v1/monet/all-staff/followups', auth: false, bodyLimit: 16_384, handler: create },
     { method: 'POST', path: '/v1/monet/all-staff/followups/evaluate', auth: false, bodyLimit: 16_384, handler: evaluate },
+    { method: 'POST', path: '/v1/monet/all-staff/followups/confirm-bulk', auth: false, bodyLimit: 8192, handler: confirmBulk },
     { method: 'GET', pattern: /^\/v1\/monet\/all-staff\/followups\/(fup_[0-9a-f]{12})$/, auth: false, handler: get },
     { method: 'PATCH', pattern: /^\/v1\/monet\/all-staff\/followups\/(fup_[0-9a-f]{12})$/, auth: false, bodyLimit: 16_384, handler: update },
     { method: 'DELETE', pattern: /^\/v1\/monet\/all-staff\/followups\/(fup_[0-9a-f]{12})$/, auth: false, handler: remove },

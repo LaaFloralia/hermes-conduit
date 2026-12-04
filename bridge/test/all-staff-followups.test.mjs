@@ -726,3 +726,98 @@ test('Path A and Path B project requirement unlock/approve/lock synchronize link
     await bridge.close();
   }
 });
+
+test('Owner direct close of active items (in_progress/waiting/ready) and atomic bulk confirm of completed_pending_owner', async () => {
+  const monet = makeMonetToken();
+  const bridge = await startBridge({
+    now: () => Date.parse('2026-12-04T00:00:00Z'),
+    monet: { tokenHash: monet.hash },
+  });
+  try {
+    const ownerToken = await bridge.token(['sessions:read', 'sessions:write']);
+
+    const mk = async (title, status) => {
+      const res = await bridge.request('/v1/monet/all-staff/followups', {
+        method: 'POST',
+        token: monet.token,
+        body: { title, instruction: `${title}の指示`, status },
+      });
+      assert.equal(res.status, 201);
+      assert.ok(res.body.data.counts);
+      return res.body.data.item;
+    };
+
+    const p1 = await mk('確認待ち1', 'completed_pending_owner');
+    const p2 = await mk('確認待ち2', 'completed_pending_owner');
+    const active1 = await mk('進行中1', 'in_progress');
+    const active2 = await mk('待機中1', 'waiting');
+    const active3 = await mk('着手待ち1', 'ready');
+
+    // Monet cannot call confirm-bulk
+    const monetBulk = await bridge.request('/v1/monet/all-staff/followups/confirm-bulk', {
+      method: 'POST',
+      token: monet.token,
+      body: {},
+    });
+    assert.equal(monetBulk.status, 403);
+    assert.equal(monetBulk.body.error.code, 'owner_confirmation_required');
+
+    // Invalid status filter rejected
+    const badStatus = await bridge.request('/v1/monet/all-staff/followups/confirm-bulk', {
+      method: 'POST',
+      token: ownerToken,
+      body: { status: 'in_progress' },
+    });
+    assert.equal(badStatus.status, 400);
+    assert.equal(badStatus.body.error.code, 'payload_invalid');
+
+    // Owner bulk-confirms completed_pending_owner items; in_progress/waiting/ready remain untouched
+    const bulkRes = await bridge.request('/v1/monet/all-staff/followups/confirm-bulk', {
+      method: 'POST',
+      token: ownerToken,
+      body: { status: 'completed_pending_owner' },
+    });
+    assert.equal(bulkRes.status, 200);
+    assert.deepEqual([...bulkRes.body.data.confirmedIds].sort(), [p1.id, p2.id].sort());
+    assert.equal(bulkRes.body.data.counts.pendingOwner, 0);
+    assert.equal(bulkRes.body.data.counts.completed, 2);
+    assert.equal(bulkRes.body.data.counts.active, 3);
+
+    // Owner can directly close an in_progress item via POST /:id/confirm
+    const directConfirm = await bridge.request(`/v1/monet/all-staff/followups/${active1.id}/confirm`, {
+      method: 'POST',
+      token: ownerToken,
+      body: {},
+    });
+    assert.equal(directConfirm.status, 200);
+    assert.equal(directConfirm.body.data.item.status, 'completed');
+    assert.ok(directConfirm.body.data.item.ownerConfirmedAt);
+    assert.equal(directConfirm.body.data.counts.completed, 3);
+    assert.equal(directConfirm.body.data.counts.active, 2);
+
+    // Owner can directly close a waiting item via PATCH status=completed
+    const patchComplete = await bridge.request(`/v1/monet/all-staff/followups/${active2.id}`, {
+      method: 'PATCH',
+      token: ownerToken,
+      body: { status: 'completed' },
+    });
+    assert.equal(patchComplete.status, 200);
+    assert.equal(patchComplete.body.data.item.status, 'completed');
+    assert.ok(patchComplete.body.data.item.ownerConfirmedAt);
+    assert.equal(patchComplete.body.data.counts.completed, 4);
+    assert.equal(patchComplete.body.data.counts.active, 1);
+
+    // Owner can cancel a ready item via PATCH status=cancelled
+    const patchCancel = await bridge.request(`/v1/monet/all-staff/followups/${active3.id}`, {
+      method: 'PATCH',
+      token: ownerToken,
+      body: { status: 'cancelled' },
+    });
+    assert.equal(patchCancel.status, 200);
+    assert.equal(patchCancel.body.data.item.status, 'cancelled');
+    assert.equal(patchCancel.body.data.counts.active, 0);
+    assert.equal(patchCancel.body.data.counts.history, 5);
+  } finally {
+    await bridge.close();
+  }
+});

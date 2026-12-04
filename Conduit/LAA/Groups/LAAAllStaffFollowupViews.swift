@@ -6,36 +6,55 @@ extension LAACopy {
     enum AllStaffFollowups {
         static let title = "依頼一覧"
         static let buttonLabel = "依頼一覧"
-        static let buttonHint = "All Staffで指示した依頼の進捗・完了内容の確認と最終完了を行います"
+        static let buttonHint = "All Staffで指示した依頼の進捗・成果物の確認とクローズを行います"
+        // Kept for backward compatibility with existing unit tests.
         static let tabActive = "進行・確認待ち"
-        static let tabHistory = "完了済み"
+        static let tabPendingOwner = "確認待ち"
+        static let tabInProgress = "進行中"
+        static let tabHistory = "完了履歴"
         static let pendingOwnerSection = "完了確認待ち"
         static let inProgressSection = "対応中"
         static let readySection = "着手待ち"
         static let waitingSection = "待機中（完了後予約）"
+        static let emptyPendingTitle = "確認待ちの依頼はありません"
+        static let emptyPendingNote = "完了報告が届いた依頼がここに並び、成果物を確認してクローズできます。"
         static let emptyTitle = "進行中の依頼はありません"
-        static let emptyNote = "All Staffで指示した内容や「〇〇完了後に実行」の予約がここにまとまります。"
-        static let emptyHistoryTitle = "完了済みの依頼はまだありません"
+        static let emptyNote = "All Staffで指示した依頼や完了後予約がここにまとまります。"
+        static let emptyHistoryTitle = "完了履歴はまだありません"
+        static let emptyHistoryNote = "クローズまたは取り消した依頼がここに記録されます。"
+        static let selectPromptTitle = "依頼を選択"
+        static let selectPromptNote = "左の一覧から項目を選ぶと成果物とクローズ操作が表示されます。"
         static let add = "追加"
         static let edit = "編集"
         static let save = "保存"
         static let cancelItem = "取り消す"
         static let deleteItem = "削除"
         static let runNow = "All Staffへ渡す"
-        static let confirmDoneAction = "依頼を完了にする"
-        static let confirmDoneHint = "完了内容を確認し、この依頼を最終完了として閉じます"
-        static let reopenAction = "追加修正を依頼"
+        static let confirmDoneAction = "完了してクローズ"
+        static let confirmDoneProgress = "更新中…"
+        static let confirmDoneHint = "内容を確認し、この依頼を完了としてクローズします"
+        static let bulkConfirmButton = "すべて完了にする"
+        static let bulkConfirmTitle = "確認待ちをすべて完了にしますか？"
+        static let bulkConfirmAction = "すべて完了にしてクローズ"
+        static let reopenAction = "差し戻す・追加指示"
+        static let reopenHistoryAction = "再オープンして依頼"
         static let reopenPlaceholder = "追加で直したい点や確認したいことを入力"
         static let reopenSubmit = "差し戻してAll Staffへ送る"
-        static let completionSectionTitle = "完了内容"
-        static let verifiedArtifactsTitle = "実物確認済み"
-        static let requestSectionTitle = "依頼内容"
+        static let completionSectionTitle = "成果の要点"
+        static let activeSummaryTitle = "進捗・内容"
+        static let verifiedArtifactsTitle = "成果物"
+        static let requestSectionTitle = "依頼の概要"
+        static let technicalSectionTitle = "技術詳細"
         static let metaSectionTitle = "対応情報"
-        static let ownerConfirmedBadge = "社長完了確認済み"
+        static let ownerConfirmedBadge = "完了確認済み"
+        static let cancelledBadge = "取消済み"
+        static let swipeClose = "完了"
+        static let swipeCancel = "取消"
         static let confirmLockedRunTitle = "社長承認ロック中の項目です"
         static let confirmLockedRunAction = "確認してAll Staffへ渡す"
         static let confirmLockedRunNote = "この項目は社長承認ロック対象です。All Staffチャットへ指示を渡し、Monetと着手確認を行います（プロジェクトのロック自体は自動解除されません）。"
         static let confirmDeleteTitle = "この依頼を削除しますか？"
+        static let confirmCancelTitle = "この依頼を取り消しますか？"
         static let lockBadge = "社長承認ロック"
         static let fieldTitle = "依頼タイトル"
         static let fieldTitlePlaceholder = "例: Gazania改修の着手確認"
@@ -111,32 +130,77 @@ struct LAAAllStaffFollowupButton: View {
     }
 }
 
-/// All Staff Request List sheet: keeps every owner instruction in one clean,
-/// scannable list (confirm-pending -> in-progress -> ready -> waiting | done)
-/// so nothing is buried in chat, and lets the owner review concise completion
-/// summaries before confirming final completion.
+private struct LAAAllStaffDetailSelection: Identifiable, Equatable {
+    let id: String
+}
+
+/// All Staff Request List sheet: scannable 3-tab list (`確認待ち` / `進行中` / `完了履歴`),
+/// swipe-to-close and bulk confirm, and a concise deliverable-first detail view
+/// (modal sheet on iPhone, side-by-side detail pane on Mac).
 struct LAAAllStaffFollowupSheet: View {
     let onClose: () -> Void
     @EnvironmentObject private var appState: AppState
     @EnvironmentObject private var bridge: LAABridgeSession
     @ObservedObject private var store = LAAAllStaffFollowupsStore.shared
+    @Environment(\.laaDesktop) private var laaDesktop
 
     private enum Tab: String, CaseIterable, Identifiable {
-        case active, history
+        case pendingOwner, inProgress, history
         var id: String { rawValue }
+
+        var title: String {
+            switch self {
+            case .pendingOwner: return LAACopy.AllStaffFollowups.tabPendingOwner
+            case .inProgress: return LAACopy.AllStaffFollowups.tabInProgress
+            case .history: return LAACopy.AllStaffFollowups.tabHistory
+            }
+        }
     }
 
-    @State private var selectedTab: Tab = .active
+    @State private var selectedTab: Tab
+    @State private var hasAppliedInitialTab = false
+    @State private var phoneSelection: LAAAllStaffDetailSelection?
+    @State private var desktopSelectedID: String?
     @State private var editorItem: LAAAllStaffFollowup?
     @State private var showingCreate = false
+    @State private var confirmingBulkClose = false
     @State private var actionError: String?
+    @State private var feedbackNotice: String?
+
+    init(onClose: @escaping () -> Void) {
+        self.onClose = onClose
+        let initialStore = LAAAllStaffFollowupsStore.shared
+        let initialTab: Tab = (initialStore.pendingOwnerCount > 0 || initialStore.items.isEmpty) ? .pendingOwner : .inProgress
+        _selectedTab = State(initialValue: initialTab)
+    }
+
+    private var visibleItems: [LAAAllStaffFollowup] {
+        switch selectedTab {
+        case .pendingOwner: return store.pendingOwnerItems
+        case .inProgress: return store.workingItems
+        case .history: return store.historyItems
+        }
+    }
 
     var body: some View {
         NavigationStack {
-            VStack(spacing: 0) {
-                tabBar
-                Divider().overlay(LAAColor.separator)
-                content
+            Group {
+                if bridge.status != .paired {
+                    emptyState(
+                        symbol: "link.badge.plus",
+                        title: LAACopy.AllStaffFollowups.unpairedNotice,
+                        note: nil,
+                        showAdd: false
+                    )
+                } else if laaDesktop {
+                    LAAMacListDetail(listWidth: 370) {
+                        listColumn
+                    } detail: {
+                        desktopDetailPane
+                    }
+                } else {
+                    listColumn
+                }
             }
             .background(LAAColor.background.ignoresSafeArea())
             .navigationTitle(Text(verbatim: LAACopy.AllStaffFollowups.title))
@@ -148,9 +212,12 @@ struct LAAAllStaffFollowupSheet: View {
                 LAAChromeToolbarItem {
                     HStack(spacing: LAAButtonMetrics.clusterSpacing) {
                         LAAChromeIconButton(systemName: "arrow.clockwise", label: LAACopy.AllStaffFollowups.refresh,
-                                            identifier: "laa.allStaff.followup.refresh") { Task { await store.refresh(bridge) } }
-                            .disabled(store.loading || bridge.status != .paired)
-                        LAAChromeIconButton(systemName: "plus", label: LAACopy.AllStaffFollowups.add, identifier: "laa.allStaff.followup.add") {
+                                            identifier: "laa.allStaff.followup.refresh") {
+                            Task { await store.refresh(bridge) }
+                        }
+                        .disabled(store.loading || bridge.status != .paired)
+                        LAAChromeIconButton(systemName: "plus", label: LAACopy.AllStaffFollowups.add,
+                                            identifier: "laa.allStaff.followup.add") {
                             showingCreate = true
                         }
                         .disabled(bridge.status != .paired || store.unavailableOnBridge)
@@ -160,6 +227,14 @@ struct LAAAllStaffFollowupSheet: View {
             }
             .task(id: bridge.revision) {
                 await store.refresh(bridge)
+                applyInitialSelectionIfNeeded()
+            }
+            .onChange(of: selectedTab) { _, _ in
+                syncDesktopSelection()
+            }
+            .onChange(of: store.items) { _, _ in
+                applyInitialSelectionIfNeeded()
+                syncDesktopSelection()
             }
             .laaMacSectionCommands(LAAMacSectionCommands(
                 newTitle: LAACopy.AllStaffFollowups.newTitle,
@@ -180,14 +255,43 @@ struct LAAAllStaffFollowupSheet: View {
                 }
                 .environmentObject(bridge)
             }
-            .navigationDestination(for: String.self) { itemID in
-                LAAAllStaffRequestDetailView(
-                    itemID: itemID,
-                    onEdit: { editorItem = $0 },
-                    onDismissSheet: onClose
-                )
-                .environmentObject(appState)
-                .environmentObject(bridge)
+            .sheet(item: $phoneSelection) { selection in
+                NavigationStack {
+                    LAAAllStaffRequestDetailView(
+                        itemID: selection.id,
+                        embeddedInSplit: false,
+                        onEdit: { target in
+                            phoneSelection = nil
+                            editorItem = target
+                        },
+                        onClosedItem: { message in
+                            phoneSelection = nil
+                            showFeedback(message)
+                        },
+                        onDismissDetail: { phoneSelection = nil },
+                        onDismissSheet: {
+                            phoneSelection = nil
+                            onClose()
+                        }
+                    )
+                    .environmentObject(appState)
+                    .environmentObject(bridge)
+                }
+                .tint(LAAColor.link)
+                .presentationBackground(LAAColor.background)
+                .presentationDragIndicator(.visible)
+            }
+            .confirmationDialog(
+                Text(verbatim: LAACopy.AllStaffFollowups.bulkConfirmTitle),
+                isPresented: $confirmingBulkClose,
+                titleVisibility: .visible
+            ) {
+                Button(LAACopy.AllStaffFollowups.bulkConfirmAction) {
+                    confirmAllPending()
+                }
+                Button(role: .cancel) {} label: { Text(verbatim: LAACopy.cancel) }
+            } message: {
+                Text(verbatim: "確認待ちの\(store.pendingOwnerItems.count)件をすべて完了履歴へ移します。")
             }
         }
         .tint(LAAColor.link)
@@ -196,106 +300,181 @@ struct LAAAllStaffFollowupSheet: View {
         .accessibilityIdentifier("laa.allStaff.followup.sheet")
     }
 
-    private var tabBar: some View {
-        Picker(selection: $selectedTab) {
-            Text(verbatim: "\(LAACopy.AllStaffFollowups.tabActive) (\(store.activeItems.count))").tag(Tab.active)
-            Text(verbatim: "\(LAACopy.AllStaffFollowups.tabHistory) (\(store.historyItems.count))").tag(Tab.history)
-        } label: {
-            Text(verbatim: LAACopy.AllStaffFollowups.title)
+    private var listColumn: some View {
+        VStack(spacing: 0) {
+            tabBar
+            statusBanners
+            if selectedTab == .pendingOwner && store.pendingOwnerItems.count >= 2 {
+                bulkConfirmBar
+            }
+            Rectangle().fill(LAAColor.separator).frame(height: LAAStroke.rule).accessibilityHidden(true)
+            listContent
         }
-        .pickerStyle(.segmented)
+    }
+
+    private var tabBar: some View {
+        LAASegmentedControl(
+            values: Tab.allCases,
+            selection: $selectedTab,
+            title: \.title,
+            identifier: { "laa.allStaff.followup.tab.\($0.rawValue)" },
+            count: { tab in
+                switch tab {
+                case .pendingOwner: return store.pendingOwnerItems.count
+                case .inProgress: return store.workingItems.count
+                case .history: return store.historyItems.count
+                }
+            },
+            compact: laaDesktop
+        )
         .padding(.horizontal, LAASpacing.horizontal)
-        .padding(.vertical, LAASpacing.x3)
+        .padding(.vertical, LAASpacing.x2)
         .accessibilityIdentifier("laa.allStaff.followup.tabs")
     }
 
     @ViewBuilder
-    private var content: some View {
-        if bridge.status != .paired {
-            emptyState(
-                symbol: "link.badge.plus",
-                title: LAACopy.AllStaffFollowups.unpairedNotice,
-                note: nil,
-                showAdd: false
-            )
+    private var statusBanners: some View {
+        if let message = actionError {
+            bannerRow(text: message, color: LAAColor.attention, symbol: "exclamationmark.circle")
+                .accessibilityIdentifier("laa.allStaff.followup.error")
+        } else if let notice = feedbackNotice {
+            bannerRow(text: notice, color: LAAColor.positive, symbol: "checkmark.circle")
+                .accessibilityIdentifier("laa.allStaff.followup.feedback")
+        } else if let message = store.errorMessage {
+            if !store.items.isEmpty && store.readIsStale {
+                LAAReconnectNotice(active: store.loading)
+                    .padding(.horizontal, LAASpacing.horizontal)
+                    .padding(.bottom, LAASpacing.x2)
+                    .accessibilityIdentifier("laa.allStaff.followup.error")
+            } else {
+                bannerRow(text: message, color: LAAColor.attention, symbol: "exclamationmark.circle")
+                    .accessibilityIdentifier("laa.allStaff.followup.error")
+            }
+        }
+    }
+
+    private func bannerRow(text: String, color: Color, symbol: String) -> some View {
+        HStack(alignment: .center, spacing: LAASpacing.x2) {
+            Image(systemName: symbol)
+                .font(.system(size: LAAType.secondarySize, weight: .regular))
+                .foregroundStyle(color)
+                .accessibilityHidden(true)
+            Text(verbatim: text)
+                .laaTextStyle(.secondary)
+                .foregroundStyle(color)
+                .fixedSize(horizontal: false, vertical: true)
+            Spacer(minLength: 0)
+        }
+        .padding(.horizontal, LAASpacing.horizontal)
+        .padding(.bottom, LAASpacing.x2)
+    }
+
+    private var bulkConfirmBar: some View {
+        HStack(spacing: LAASpacing.x2) {
+            Text(verbatim: "確認待ち \(store.pendingOwnerItems.count)件")
+                .laaTextStyle(.note)
+                .monospacedDigit()
+                .foregroundStyle(LAAColor.secondaryText)
+            Spacer(minLength: 0)
+            Button {
+                confirmingBulkClose = true
+            } label: {
+                HStack(spacing: LAASpacing.x1) {
+                    if store.saving {
+                        ProgressView().controlSize(.small)
+                    } else {
+                        Image(systemName: "checkmark.circle")
+                            .font(.system(size: LAAType.secondarySize, weight: .regular))
+                    }
+                    Text(verbatim: LAACopy.AllStaffFollowups.bulkConfirmButton)
+                }
+            }
+            .laaButton(.text)
+            .disabled(store.saving)
+            .accessibilityIdentifier("laa.allStaff.followup.bulkConfirm")
+        }
+        .padding(.horizontal, LAASpacing.horizontal)
+        .padding(.bottom, LAASpacing.x1)
+    }
+
+    @ViewBuilder
+    private var listContent: some View {
+        if store.loading && store.items.isEmpty {
+            LAALoadingDots().padding(.vertical, LAASpace.s24)
+        } else if visibleItems.isEmpty {
+            switch selectedTab {
+            case .pendingOwner:
+                emptyState(
+                    symbol: "checkmark.circle",
+                    title: LAACopy.AllStaffFollowups.emptyPendingTitle,
+                    note: LAACopy.AllStaffFollowups.emptyPendingNote,
+                    showAdd: false
+                )
+            case .inProgress:
+                emptyState(
+                    symbol: "checklist",
+                    title: LAACopy.AllStaffFollowups.emptyTitle,
+                    note: LAACopy.AllStaffFollowups.emptyNote,
+                    showAdd: !store.unavailableOnBridge
+                )
+            case .history:
+                emptyState(
+                    symbol: "clock.arrow.circlepath",
+                    title: LAACopy.AllStaffFollowups.emptyHistoryTitle,
+                    note: LAACopy.AllStaffFollowups.emptyHistoryNote,
+                    showAdd: false
+                )
+            }
         } else {
-            ScrollView {
-                VStack(alignment: .leading, spacing: LAASpacing.x4) {
-                    if let message = actionError {
-                        errorBanner(message)
-                    } else if let message = store.errorMessage {
-                        if !store.items.isEmpty && store.readIsStale {
-                            LAAReconnectNotice(active: store.loading)
-                                .accessibilityIdentifier("laa.allStaff.followup.error")
-                        } else {
-                            errorBanner(message)
+            List {
+                if selectedTab == .inProgress, hasMultipleWorkingSubgroups {
+                    if !store.inProgressItems.isEmpty {
+                        Section {
+                            ForEach(store.inProgressItems) { item in
+                                listRow(item)
+                            }
+                        } header: {
+                            sectionHeader(LAACopy.AllStaffFollowups.inProgressSection, count: store.inProgressItems.count)
                         }
                     }
-                    if store.loading && store.items.isEmpty {
-                        LAALoadingDots().padding(.vertical, LAASpace.s24)
-                    } else if selectedTab == .active {
-                        activeList
-                    } else {
-                        historyList
+                    if !store.readyItems.isEmpty {
+                        Section {
+                            ForEach(store.readyItems) { item in
+                                listRow(item)
+                            }
+                        } header: {
+                            sectionHeader(LAACopy.AllStaffFollowups.readySection, count: store.readyItems.count)
+                        }
+                    }
+                    if !store.waitingItems.isEmpty {
+                        Section {
+                            ForEach(store.waitingItems) { item in
+                                listRow(item)
+                            }
+                        } header: {
+                            sectionHeader(LAACopy.AllStaffFollowups.waitingSection, count: store.waitingItems.count)
+                        }
+                    }
+                } else {
+                    ForEach(visibleItems) { item in
+                        listRow(item)
                     }
                 }
-                .padding(.horizontal, LAASpacing.horizontal)
-                .padding(.vertical, LAASpacing.x4)
+            }
+            .listStyle(.plain)
+            .scrollContentBackground(.hidden)
+            .background(LAAColor.background)
+            .refreshable {
+                await store.refresh(bridge)
             }
         }
     }
 
-    @ViewBuilder
-    private var activeList: some View {
-        if store.activeItems.isEmpty {
-            emptyState(
-                symbol: "checklist",
-                title: LAACopy.AllStaffFollowups.emptyTitle,
-                note: LAACopy.AllStaffFollowups.emptyNote,
-                showAdd: !store.unavailableOnBridge
-            )
-        } else {
-            if !store.pendingOwnerItems.isEmpty {
-                sectionHeader(LAACopy.AllStaffFollowups.pendingOwnerSection, count: store.pendingOwnerItems.count)
-                ForEach(store.pendingOwnerItems) { item in
-                    rowLink(item, isHistory: false)
-                }
-            }
-            if !store.inProgressItems.isEmpty {
-                sectionHeader(LAACopy.AllStaffFollowups.inProgressSection, count: store.inProgressItems.count)
-                ForEach(store.inProgressItems) { item in
-                    rowLink(item, isHistory: false)
-                }
-            }
-            if !store.readyItems.isEmpty {
-                sectionHeader(LAACopy.AllStaffFollowups.readySection, count: store.readyItems.count)
-                ForEach(store.readyItems) { item in
-                    rowLink(item, isHistory: false)
-                }
-            }
-            if !store.waitingItems.isEmpty {
-                sectionHeader(LAACopy.AllStaffFollowups.waitingSection, count: store.waitingItems.count)
-                ForEach(store.waitingItems) { item in
-                    rowLink(item, isHistory: false)
-                }
-            }
-        }
-    }
-
-    @ViewBuilder
-    private var historyList: some View {
-        if store.historyItems.isEmpty {
-            emptyState(
-                symbol: "checkmark.circle",
-                title: LAACopy.AllStaffFollowups.emptyHistoryTitle,
-                note: nil,
-                showAdd: false
-            )
-        } else {
-            ForEach(store.historyItems) { item in
-                rowLink(item, isHistory: true)
-            }
-        }
+    private var hasMultipleWorkingSubgroups: Bool {
+        let nonEmptyCount = [!store.inProgressItems.isEmpty, !store.readyItems.isEmpty, !store.waitingItems.isEmpty]
+            .filter { $0 }
+            .count
+        return nonEmptyCount > 1
     }
 
     private func sectionHeader(_ title: String, count: Int) -> some View {
@@ -309,32 +488,172 @@ struct LAAAllStaffFollowupSheet: View {
                 .foregroundStyle(LAAColor.secondaryText)
             Spacer(minLength: 0)
         }
-        .padding(.top, LAASpacing.x1)
+        .textCase(nil)
+        .listRowInsets(EdgeInsets(top: LAASpacing.x2, leading: LAASpacing.horizontal, bottom: LAASpacing.x1, trailing: LAASpacing.horizontal))
+        .listRowBackground(LAAColor.background)
     }
 
-    private func rowLink(_ item: LAAAllStaffFollowup, isHistory: Bool) -> some View {
-        NavigationLink(value: item.id) {
-            LAAAllStaffFollowupRow(item: item, isHistory: isHistory)
+    private func listRow(_ item: LAAAllStaffFollowup) -> some View {
+        let isSelected = laaDesktop && desktopSelectedID == item.id
+        return Button {
+            Haptics.selection()
+            if laaDesktop {
+                desktopSelectedID = item.id
+            } else {
+                phoneSelection = LAAAllStaffDetailSelection(id: item.id)
+            }
+        } label: {
+            LAAAllStaffFollowupRow(item: item, isSelected: isSelected)
         }
         .buttonStyle(.plain)
+        .listRowInsets(EdgeInsets(top: 0, leading: LAASpacing.horizontal, bottom: 0, trailing: LAASpacing.horizontal))
+        .listRowBackground(isSelected ? LAAColor.selectionFill : LAAColor.background)
+        .listRowSeparatorTint(LAAColor.separator)
+        .swipeActions(edge: .trailing, allowsFullSwipe: item.canOwnerClose) {
+            if item.canOwnerClose {
+                Button {
+                    quickClose(item)
+                } label: {
+                    Label(LAACopy.AllStaffFollowups.swipeClose, systemImage: "checkmark.circle")
+                }
+                .tint(LAAColor.filledButton)
+
+                Button(role: .destructive) {
+                    quickCancel(item)
+                } label: {
+                    Label(LAACopy.AllStaffFollowups.swipeCancel, systemImage: "xmark.circle")
+                }
+                .tint(LAAColor.critical)
+            }
+        }
+        .contextMenu {
+            if item.canOwnerClose {
+                Button {
+                    quickClose(item)
+                } label: {
+                    Label(LAACopy.AllStaffFollowups.confirmDoneAction, systemImage: "checkmark.circle")
+                }
+            }
+            Button {
+                editorItem = item
+            } label: {
+                Label(LAACopy.AllStaffFollowups.edit, systemImage: "pencil")
+            }
+            if item.canOwnerClose {
+                Button(role: .destructive) {
+                    quickCancel(item)
+                } label: {
+                    Label(LAACopy.AllStaffFollowups.cancelItem, systemImage: "xmark.circle")
+                }
+            }
+        }
     }
 
-    private func errorBanner(_ message: String) -> some View {
-        HStack(alignment: .top, spacing: LAASpacing.x2) {
-            Rectangle().fill(LAAColor.attention).frame(width: 2).accessibilityHidden(true)
-            Text(verbatim: message)
-                .laaTextStyle(.secondary)
-                .foregroundStyle(LAAColor.attention)
-                .fixedSize(horizontal: false, vertical: true)
+    @ViewBuilder
+    private var desktopDetailPane: some View {
+        if let selectedID = desktopSelectedID, store.item(id: selectedID) != nil {
+            LAAAllStaffRequestDetailView(
+                itemID: selectedID,
+                embeddedInSplit: true,
+                onEdit: { editorItem = $0 },
+                onClosedItem: { message in
+                    showFeedback(message)
+                    syncDesktopSelection()
+                },
+                onDismissDetail: {},
+                onDismissSheet: onClose
+            )
+            .id(selectedID)
+            .environmentObject(appState)
+            .environmentObject(bridge)
+        } else {
+            LAAMacEmptyDetail(
+                symbol: "checklist",
+                title: LAACopy.AllStaffFollowups.selectPromptTitle,
+                message: LAACopy.AllStaffFollowups.selectPromptNote
+            )
         }
-        .padding(.vertical, LAASpacing.x1)
-        .accessibilityIdentifier("laa.allStaff.followup.error")
+    }
+
+    private func applyInitialSelectionIfNeeded() {
+        if !hasAppliedInitialTab, !store.items.isEmpty {
+            hasAppliedInitialTab = true
+            if store.pendingOwnerItems.isEmpty && !store.workingItems.isEmpty {
+                selectedTab = .inProgress
+            }
+        }
+        syncDesktopSelection()
+    }
+
+    private func syncDesktopSelection() {
+        guard laaDesktop else { return }
+        if let current = desktopSelectedID, visibleItems.contains(where: { $0.id == current }) {
+            return
+        }
+        desktopSelectedID = visibleItems.first?.id
+    }
+
+    private func quickClose(_ item: LAAAllStaffFollowup) {
+        actionError = nil
+        Task { @MainActor in
+            do {
+                _ = try await store.confirm(bridge, id: item.id)
+                Haptics.selection()
+                showFeedback("完了にしてクローズしました")
+                syncDesktopSelection()
+            } catch {
+                actionError = LAAAllStaffFollowupAPI.errorMessage(error)
+                Haptics.error()
+            }
+        }
+    }
+
+    private func quickCancel(_ item: LAAAllStaffFollowup) {
+        actionError = nil
+        Task { @MainActor in
+            do {
+                try await store.cancel(bridge, id: item.id)
+                Haptics.selection()
+                showFeedback("依頼を取り消しました")
+                syncDesktopSelection()
+            } catch {
+                actionError = LAAAllStaffFollowupAPI.errorMessage(error)
+                Haptics.error()
+            }
+        }
+    }
+
+    private func confirmAllPending() {
+        actionError = nil
+        Task { @MainActor in
+            do {
+                let ids = try await store.confirmAllPendingOwner(bridge)
+                Haptics.selection()
+                if !ids.isEmpty {
+                    showFeedback("確認待ち\(ids.count)件を完了にしました")
+                }
+                syncDesktopSelection()
+            } catch {
+                actionError = LAAAllStaffFollowupAPI.errorMessage(error)
+                Haptics.error()
+            }
+        }
+    }
+
+    private func showFeedback(_ message: String) {
+        feedbackNotice = message
+        Task { @MainActor in
+            try? await Task.sleep(for: .milliseconds(2600))
+            if feedbackNotice == message {
+                feedbackNotice = nil
+            }
+        }
     }
 
     private func emptyState(symbol: String, title: String, note: String?, showAdd: Bool) -> some View {
         VStack(alignment: .leading, spacing: LAASpacing.x3) {
             Image(systemName: symbol)
-                .font(.system(size: LAASpace.s24))
+                .font(.system(size: LAASpace.s24, weight: .regular))
                 .foregroundStyle(LAAColor.secondaryText)
                 .accessibilityHidden(true)
             Text(verbatim: title)
@@ -356,145 +675,147 @@ struct LAAAllStaffFollowupSheet: View {
                     } icon: {
                         Image(systemName: "plus")
                     }
-                    .laaTextStyle(.body)
-                    .padding(.horizontal, LAASpacing.x4)
-                    .frame(minHeight: LAASpacing.minimumTouchTarget)
-                    .foregroundStyle(LAAColor.filledControlText)
-                    .background(LAAColor.filledControl, in: RoundedRectangle(cornerRadius: LAARadius.card))
                 }
-                .buttonStyle(.plain)
+                .laaButton(.primary)
                 .accessibilityIdentifier("laa.allStaff.followup.emptyAdd")
             }
         }
-        .frame(maxWidth: .infinity, alignment: .leading)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         .padding(.vertical, LAASpacing.x6)
         .padding(.horizontal, LAASpacing.horizontal)
     }
 }
 
-/// Compact, scannable row for one All Staff request: concise title, status pill,
-/// single-block preview (completion summary when done, else concise request),
-/// and quiet metadata chip. Tapping opens `LAAAllStaffRequestDetailView`.
+/// Scannable, clutter-free row for one All Staff request:
+/// clean title (max 2 lines), concise status mark, and 1-2 line human summary.
+/// Raw internal IDs, git SHAs, and execution model strings are omitted from list cards.
 private struct LAAAllStaffFollowupRow: View {
     let item: LAAAllStaffFollowup
-    let isHistory: Bool
+    let isSelected: Bool
 
     var body: some View {
-        VStack(alignment: .leading, spacing: LAASpacing.x2) {
+        VStack(alignment: .leading, spacing: LAASpacing.x1) {
             HStack(alignment: .firstTextBaseline, spacing: LAASpacing.x2) {
-                Image(systemName: item.status.symbolName)
-                    .font(.system(size: LAAType.bodySize, weight: .semibold))
-                    .foregroundStyle(statusColor)
-                    .accessibilityHidden(true)
-                Text(verbatim: item.title)
+                statusDot
+                Text(verbatim: item.displayTitle)
                     .laaTextStyle(.body)
                     .fontWeight(.semibold)
                     .foregroundStyle(LAAColor.text)
                     .lineLimit(2)
                     .multilineTextAlignment(.leading)
                 Spacer(minLength: LAASpacing.x2)
-                Text(verbatim: statusText)
+                Text(verbatim: trailingMeta)
                     .laaTextStyle(.note)
+                    .monospacedDigit()
                     .fontWeight(item.status == .completedPendingOwner ? .semibold : .regular)
                     .foregroundStyle(statusColor)
             }
 
-            if !item.concisePreview.isEmpty {
-                Text(verbatim: item.concisePreview)
+            let preview = item.concisePreview
+            if !preview.isEmpty {
+                Text(verbatim: preview)
                     .laaTextStyle(.secondary)
-                    .foregroundStyle(item.status == .completedPendingOwner ? LAAColor.text : LAAColor.secondaryText)
+                    .foregroundStyle(LAAColor.secondaryText)
                     .lineLimit(2)
                     .multilineTextAlignment(.leading)
+                    .padding(.leading, LAASpace.s16)
             }
 
-            footerRow
+            if item.isApprovalLocked || showsDeliverableHint {
+                HStack(spacing: LAASpacing.x2) {
+                    if item.isApprovalLocked {
+                        Label {
+                            Text(verbatim: LAACopy.AllStaffFollowups.lockBadge)
+                        } icon: {
+                            Image(systemName: "lock.fill")
+                        }
+                        .laaTextStyle(.note)
+                        .fontWeight(.semibold)
+                        .foregroundStyle(LAAColor.attention)
+                        .accessibilityIdentifier("laa.allStaff.followup.lock.\(item.id)")
+                    } else if showsDeliverableHint {
+                        let count = item.humanDeliverables.count
+                        Text(verbatim: "成果物 \(count)件")
+                            .laaTextStyle(.note)
+                            .monospacedDigit()
+                            .foregroundStyle(LAAColor.link)
+                    }
+                    Spacer(minLength: 0)
+                    if let shortDate = LAAAllStaffFollowupAPI.formattedShortDate(item.historyTimestamp),
+                       !item.status.isHistory {
+                        Text(verbatim: shortDate)
+                            .laaTextStyle(.note)
+                            .monospacedDigit()
+                            .foregroundStyle(LAAColor.secondaryText)
+                    }
+                }
+                .padding(.leading, LAASpace.s16)
+                .padding(.top, LAASpacing.x1)
+            }
         }
         .padding(.vertical, LAASpacing.x3)
+        .frame(maxWidth: .infinity, minHeight: LAASpacing.minimumRowHeight, alignment: .leading)
         .contentShape(Rectangle())
-        .overlay(alignment: .top) {
-            Rectangle().fill(LAAColor.separator).frame(height: LAAStroke.rule).accessibilityHidden(true)
-        }
         .accessibilityElement(children: .combine)
         .accessibilityIdentifier("laa.allStaff.followup.row.\(item.id)")
     }
 
-    private var statusText: String {
-        if isHistory, let timestamp = LAAAllStaffFollowupAPI.formattedTimestamp(item.historyTimestamp) {
-            return "\(item.status.japaneseLabel) · \(timestamp)"
+    private var showsDeliverableHint: Bool {
+        item.status == .completedPendingOwner && !item.humanDeliverables.isEmpty
+    }
+
+    private var statusDot: some View {
+        Circle()
+            .fill(statusColor)
+            .frame(width: LAASpace.s8, height: LAASpace.s8)
+            .alignmentGuide(.firstTextBaseline) { d in d[VerticalAlignment.center] + 3 }
+            .accessibilityHidden(true)
+    }
+
+    private var trailingMeta: String {
+        if item.status.isHistory, let date = LAAAllStaffFollowupAPI.formattedShortDate(item.historyTimestamp) {
+            return "\(item.status.japaneseLabel) · \(date)"
         }
         return item.status.japaneseLabel
     }
 
     private var statusColor: Color {
         switch item.status {
-        case .completedPendingOwner, .ready, .inProgress, .triggered, .completed:
-            return LAAColor.link
-        case .waiting, .cancelled, .unknown:
-            return LAAColor.secondaryText
-        }
-    }
-
-    @ViewBuilder
-    private var footerRow: some View {
-        let hasCondition = (item.status == .waiting || item.status == .ready) && !item.trigger.conditionText.isEmpty
-        let linked = item.linkedContextSummary
-        let model = item.modelEffortLabel
-        if hasCondition || linked != nil || model != nil || item.isApprovalLocked {
-            HStack(spacing: LAASpacing.x2) {
-                if item.isApprovalLocked {
-                    Label {
-                        Text(verbatim: LAACopy.AllStaffFollowups.lockBadge)
-                    } icon: {
-                        Image(systemName: "lock.fill")
-                    }
-                    .laaTextStyle(.note)
-                    .fontWeight(.semibold)
-                    .foregroundStyle(LAAColor.attention)
-                    .accessibilityIdentifier("laa.allStaff.followup.lock.\(item.id)")
-                }
-                if hasCondition {
-                    Label {
-                        Text(verbatim: item.trigger.conditionText)
-                    } icon: {
-                        Image(systemName: item.trigger.type.symbolName)
-                    }
-                    .laaTextStyle(.note)
-                    .foregroundStyle(LAAColor.secondaryText)
-                    .lineLimit(1)
-                } else if let linked {
-                    Text(verbatim: linked)
-                        .laaTextStyle(.note)
-                        .foregroundStyle(LAAColor.secondaryText)
-                        .lineLimit(1)
-                }
-                Spacer(minLength: 0)
-                if let model {
-                    Text(verbatim: model)
-                        .laaTextStyle(.note)
-                        .foregroundStyle(LAAColor.secondaryText)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
-            }
+        case .completedPendingOwner: return LAAColor.link
+        case .completed: return LAAColor.positive
+        case .ready: return LAAColor.caution
+        case .inProgress, .triggered: return LAAColor.link
+        case .waiting, .cancelled, .unknown: return LAAColor.secondaryText
         }
     }
 }
 
-/// Detail screen for a single All Staff request: displays concise completion
-/// summary + verified artifacts once Monet finishes, and puts final request
-/// completion strictly in the owner's hands (`依頼を完了にする`).
+/// Deliverable-first detail screen for a single All Staff request.
+/// Places the concise Japanese summary and human-readable deliverables at the top,
+/// tucks raw repo SHAs / prompts / IDs into a collapsed `技術詳細` disclosure,
+/// and pins a thumb-reachable `完了してクローズ` bar at the bottom for every active item.
 struct LAAAllStaffRequestDetailView: View {
     let itemID: String
+    var embeddedInSplit: Bool = false
     let onEdit: (LAAAllStaffFollowup) -> Void
+    var onClosedItem: ((String) -> Void)? = nil
+    var onDismissDetail: (() -> Void)? = nil
     let onDismissSheet: () -> Void
+
     @EnvironmentObject private var appState: AppState
     @EnvironmentObject private var bridge: LAABridgeSession
     @ObservedObject private var store = LAAAllStaffFollowupsStore.shared
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.openURL) private var openURL
+    @Environment(\.laaDesktop) private var laaDesktop
 
     @State private var showingReopenInput = false
     @State private var reopenNote = ""
+    @State private var showingTechnicalDetails = false
     @State private var confirmingLockedRun = false
+    @State private var confirmingCancel = false
     @State private var confirmingDelete = false
+    @State private var isMutating = false
     @State private var actionError: String?
 
     private var item: LAAAllStaffFollowup? { store.item(id: itemID) }
@@ -503,40 +824,55 @@ struct LAAAllStaffRequestDetailView: View {
         Group {
             if let item {
                 ScrollView {
-                    VStack(alignment: .leading, spacing: LAASpacing.x4) {
-                        if let actionError {
-                            HStack(alignment: .top, spacing: LAASpacing.x2) {
-                                Rectangle().fill(LAAColor.attention).frame(width: 2)
-                                Text(verbatim: actionError)
-                                    .laaTextStyle(.secondary)
-                                    .foregroundStyle(LAAColor.attention)
-                            }
+                    VStack(alignment: .leading, spacing: LAASpacing.x6) {
+                        headerSection(item)
+                        summarySection(item)
+
+                        let deliverables = item.humanDeliverables
+                        if !deliverables.isEmpty {
+                            deliverablesSection(deliverables)
                         }
 
-                        headerCard(item)
-
-                        if item.status == .completedPendingOwner || item.status == .completed || (item.completionSummary?.isEmpty == false) {
-                            completionCard(item)
+                        if shouldShowContextOverview(item) {
+                            contextOverviewSection(item)
                         }
 
-                        requestCard(item)
+                        if showingReopenInput {
+                            reopenComposer(item)
+                        }
 
-                        if item.status != .completed && item.status != .cancelled {
-                            secondaryActions(item)
+                        if LAAAllStaffFollowupPresentation.hasTechnicalDetails(for: item) {
+                            technicalDetailsDisclosure(item)
                         }
                     }
-                    .padding(.horizontal, LAASpacing.horizontal)
-                    .padding(.vertical, LAASpacing.x4)
+                    .padding(.horizontal, embeddedInSplit ? LAASpacing.x6 : LAASpacing.horizontal)
+                    .padding(.top, LAASpacing.x4)
+                    .padding(.bottom, LAASpacing.x8)
+                    .frame(maxWidth: .infinity, alignment: .leading)
                 }
-                .background(LAAColor.background.ignoresSafeArea())
-                .navigationTitle(Text(verbatim: item.status.japaneseLabel))
+                .scrollDismissesKeyboard(.interactively)
+                .safeAreaInset(edge: .bottom, spacing: 0) {
+                    stickyActionBar(item)
+                }
+                .background(embeddedInSplit ? LAAColor.surface : LAAColor.background)
+                .navigationTitle(Text(verbatim: embeddedInSplit ? "" : item.status.japaneseLabel))
                 .navigationBarTitleDisplayMode(.inline)
                 .toolbar {
-                    LAAChromeToolbarItem {
-                        LAAChromeIconButton(systemName: "trash", label: LAACopy.AllStaffFollowups.deleteItem,
-                                            identifier: "laa.allStaff.followup.delete.\(item.id)", tint: LAAColor.attention,
-                                            role: .destructive) { confirmingDelete = true }
-                            .disabled(store.saving)
+                    if !embeddedInSplit {
+                        LAAChromeToolbarItem(placement: .cancellationAction) {
+                            LAACloseButton {
+                                if let onDismissDetail { onDismissDetail() } else { dismiss() }
+                            }
+                            .accessibilityIdentifier("laa.allStaff.followup.detail.close")
+                        }
+                        LAAChromeToolbarItem {
+                            LAAChromeIconButton(systemName: "trash", label: LAACopy.AllStaffFollowups.deleteItem,
+                                                identifier: "laa.allStaff.followup.delete.\(item.id)",
+                                                tint: LAAColor.critical, role: .destructive) {
+                                confirmingDelete = true
+                            }
+                            .disabled(isMutating || store.saving)
+                        }
                     }
                 }
                 .confirmationDialog(
@@ -552,6 +888,18 @@ struct LAAAllStaffRequestDetailView: View {
                     Text(verbatim: LAACopy.AllStaffFollowups.confirmLockedRunNote)
                 }
                 .confirmationDialog(
+                    Text(verbatim: LAACopy.AllStaffFollowups.confirmCancelTitle),
+                    isPresented: $confirmingCancel,
+                    titleVisibility: .visible
+                ) {
+                    Button(role: .destructive) {
+                        cancelItem(item)
+                    } label: {
+                        Text(verbatim: LAACopy.AllStaffFollowups.cancelItem)
+                    }
+                    Button(role: .cancel) {} label: { Text(verbatim: LAACopy.cancel) }
+                }
+                .confirmationDialog(
                     Text(verbatim: LAACopy.AllStaffFollowups.confirmDeleteTitle),
                     isPresented: $confirmingDelete,
                     titleVisibility: .visible
@@ -564,25 +912,30 @@ struct LAAAllStaffRequestDetailView: View {
                     Button(role: .cancel) {} label: { Text(verbatim: LAACopy.cancel) }
                 }
             } else {
-                Text(verbatim: LAACopy.AllStaffFollowups.emptyTitle)
-                    .laaTextStyle(.secondary)
-                    .foregroundStyle(LAAColor.secondaryText)
+                VStack(spacing: LAASpacing.x2) {
+                    Text(verbatim: LAACopy.AllStaffFollowups.emptyTitle)
+                        .laaTextStyle(.secondary)
+                        .foregroundStyle(LAAColor.secondaryText)
+                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
         }
         .accessibilityIdentifier("laa.allStaff.followup.detail")
     }
 
-    private func headerCard(_ item: LAAAllStaffFollowup) -> some View {
+    // MARK: - Sections
+
+    private func headerSection(_ item: LAAAllStaffFollowup) -> some View {
         VStack(alignment: .leading, spacing: LAASpacing.x2) {
-            HStack(spacing: LAASpacing.x2) {
+            HStack(alignment: .center, spacing: LAASpacing.x2) {
                 Label {
-                    Text(verbatim: item.status.japaneseLabel)
+                    Text(verbatim: statusHeaderLabel(item))
                 } icon: {
                     Image(systemName: item.status.symbolName)
                 }
                 .laaTextStyle(.note)
                 .fontWeight(.semibold)
-                .foregroundStyle(LAAColor.link)
+                .foregroundStyle(statusColor(item))
 
                 Spacer(minLength: 0)
 
@@ -592,181 +945,192 @@ struct LAAAllStaffRequestDetailView: View {
                         .monospacedDigit()
                         .foregroundStyle(LAAColor.secondaryText)
                 }
+
+                if embeddedInSplit {
+                    LAAChromeIconButton(systemName: "trash", label: LAACopy.AllStaffFollowups.deleteItem,
+                                        identifier: "laa.allStaff.followup.delete.\(item.id)",
+                                        tint: LAAColor.critical, role: .destructive) {
+                        confirmingDelete = true
+                    }
+                    .disabled(isMutating || store.saving)
+                }
             }
 
-            Text(verbatim: item.title)
+            Text(verbatim: item.displayTitle)
                 .laaTextStyle(.heading)
                 .foregroundStyle(LAAColor.text)
                 .fixedSize(horizontal: false, vertical: true)
+                .accessibilityAddTraits(.isHeader)
 
             if item.isApprovalLocked {
-                HStack(alignment: .firstTextBaseline, spacing: LAASpacing.x2) {
-                    Label {
-                        Text(verbatim: LAACopy.AllStaffFollowups.lockBadge)
-                    } icon: {
-                        Image(systemName: "lock.fill")
-                    }
-                    .laaTextStyle(.note)
-                    .fontWeight(.semibold)
-                    .foregroundStyle(LAAColor.attention)
-                    if let reason = item.ownerApprovalReason, !reason.isEmpty {
-                        Text(verbatim: reason)
-                            .laaTextStyle(.note)
-                            .foregroundStyle(LAAColor.secondaryText)
-                    }
-                }
-            }
-        }
-    }
-
-    private func completionCard(_ item: LAAAllStaffFollowup) -> some View {
-        VStack(alignment: .leading, spacing: LAASpacing.x3) {
-            VStack(alignment: .leading, spacing: LAASpacing.x3) {
-                HStack {
-                    Text(verbatim: LAACopy.AllStaffFollowups.completionSectionTitle)
-                        .laaTextStyle(.section)
-                        .foregroundStyle(LAAColor.link)
-                    Spacer(minLength: 0)
-                    if item.status == .completed, item.ownerConfirmedAt != nil {
+                HStack(alignment: .top, spacing: LAASpacing.x2) {
+                    Rectangle().fill(LAAColor.attention).frame(width: LAAStroke.ruleStrong).accessibilityHidden(true)
+                    VStack(alignment: .leading, spacing: LAASpacing.x1) {
                         Label {
-                            Text(verbatim: LAACopy.AllStaffFollowups.ownerConfirmedBadge)
+                            Text(verbatim: LAACopy.AllStaffFollowups.lockBadge)
                         } icon: {
-                            Image(systemName: "checkmark.circle.fill")
+                            Image(systemName: "lock.fill")
                         }
                         .laaTextStyle(.note)
-                        .foregroundStyle(LAAColor.link)
-                    }
-                }
-
-                if let summary = item.completionSummary, !summary.isEmpty {
-                    Text(verbatim: summary)
-                        .laaTextStyle(.body)
-                        .foregroundStyle(LAAColor.text)
-                        .textSelection(.enabled)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
-
-                if !item.verifiedArtifacts.isEmpty {
-                    Divider().overlay(LAAColor.separator)
-                    VStack(alignment: .leading, spacing: LAASpacing.x1) {
-                        Text(verbatim: LAACopy.AllStaffFollowups.verifiedArtifactsTitle)
-                            .laaTextStyle(.note)
-                            .foregroundStyle(LAAColor.secondaryText)
-                        ForEach(item.verifiedArtifacts, id: \.self) { artifact in
-                            Text(verbatim: "・\(artifact)")
-                                .laaTextStyle(.note)
+                        .fontWeight(.semibold)
+                        .foregroundStyle(LAAColor.attention)
+                        if let reason = item.ownerApprovalReason, !reason.isEmpty {
+                            Text(verbatim: reason)
+                                .laaTextStyle(.secondary)
                                 .foregroundStyle(LAAColor.secondaryText)
-                                .textSelection(.enabled)
+                                .fixedSize(horizontal: false, vertical: true)
                         }
                     }
                 }
-            }
-            .padding(LAASpacing.x3)
-            .background(LAAColor.surface, in: RoundedRectangle(cornerRadius: LAARadius.card))
-            .overlay(
-                RoundedRectangle(cornerRadius: LAARadius.card)
-                    .stroke(item.status == .completedPendingOwner ? LAAColor.link : LAAColor.separator, lineWidth: item.status == .completedPendingOwner ? 1.25 : 1)
-            )
-
-            if item.status == .completedPendingOwner {
-                Button {
-                    confirmCompletion(item)
-                } label: {
-                    HStack(spacing: LAASpacing.x2) {
-                        Image(systemName: "checkmark.circle.fill")
-                        Text(verbatim: LAACopy.AllStaffFollowups.confirmDoneAction)
-                    }
-                }
-                .buttonStyle(.laaPrimary)
-                .disabled(store.saving)
-                .accessibilityHint(Text(verbatim: LAACopy.AllStaffFollowups.confirmDoneHint))
-                .accessibilityIdentifier("laa.allStaff.followup.confirm.\(item.id)")
-            }
-
-            if item.status == .completedPendingOwner || item.status == .completed {
-                if showingReopenInput {
-                    VStack(alignment: .leading, spacing: LAASpacing.x2) {
-                        TextField(text: $reopenNote, axis: .vertical) {
-                            Text(verbatim: LAACopy.AllStaffFollowups.reopenPlaceholder)
-                        }
-                        .laaTextStyle(.secondary)
-                        .lineLimit(2...5)
-                        .padding(LAASpacing.x2)
-                        .overlay(
-                            RoundedRectangle(cornerRadius: LAARadius.selectionChip)
-                                .stroke(LAAColor.separator, lineWidth: 1)
-                        )
-                        .accessibilityIdentifier("laa.allStaff.followup.reopen.input")
-
-                        HStack(spacing: LAASpacing.x3) {
-                            Button {
-                                reopenItem(item)
-                            } label: {
-                                Text(verbatim: LAACopy.AllStaffFollowups.reopenSubmit)
-                                    .laaTextStyle(.secondary)
-                                    .fontWeight(.semibold)
-                                    .foregroundStyle(LAAColor.link)
-                                    .frame(minHeight: LAASpacing.minimumTouchTarget)
-                            }
-                            .buttonStyle(.plain)
-                            .disabled(store.saving)
-                            .accessibilityIdentifier("laa.allStaff.followup.reopen.submit")
-
-                            Button {
-                                showingReopenInput = false
-                                reopenNote = ""
-                            } label: {
-                                Text(verbatim: LAACopy.cancel)
-                                    .laaTextStyle(.secondary)
-                                    .foregroundStyle(LAAColor.secondaryText)
-                                    .frame(minHeight: LAASpacing.minimumTouchTarget)
-                            }
-                            .buttonStyle(.plain)
-                        }
-                    }
-                } else {
-                    Button {
-                        showingReopenInput = true
-                    } label: {
-                        Label {
-                            Text(verbatim: LAACopy.AllStaffFollowups.reopenAction)
-                        } icon: {
-                            Image(systemName: "arrow.uturn.backward")
-                        }
-                        .laaTextStyle(.secondary)
-                        .foregroundStyle(LAAColor.secondaryText)
-                        .frame(minHeight: LAASpacing.minimumTouchTarget)
-                    }
-                    .buttonStyle(.plain)
-                    .disabled(store.saving)
-                    .accessibilityIdentifier("laa.allStaff.followup.reopen.\(item.id)")
-                }
+                .padding(.top, LAASpacing.x1)
             }
         }
     }
 
-    private func requestCard(_ item: LAAAllStaffFollowup) -> some View {
-        VStack(alignment: .leading, spacing: LAASpacing.x3) {
+    private func summarySection(_ item: LAAAllStaffFollowup) -> some View {
+        let isCompletedSide = item.status == .completedPendingOwner || item.status == .completed
+        let heading = isCompletedSide
+            ? LAACopy.AllStaffFollowups.completionSectionTitle
+            : LAACopy.AllStaffFollowups.activeSummaryTitle
+        let accentColor = item.status == .completed ? LAAColor.positive
+            : (item.status == .completedPendingOwner ? LAAColor.link : LAAColor.separator)
+
+        return VStack(alignment: .leading, spacing: LAASpacing.x2) {
+            Text(verbatim: heading)
+                .laaTextStyle(.section)
+                .foregroundStyle(isCompletedSide ? LAAColor.link : LAAColor.secondaryText)
+                .accessibilityAddTraits(.isHeader)
+
+            HStack(alignment: .top, spacing: LAASpacing.x3) {
+                Rectangle()
+                    .fill(accentColor)
+                    .frame(width: LAAStroke.ruleStrong)
+                    .accessibilityHidden(true)
+                Text(verbatim: item.conciseDetailSummary)
+                    .laaTextStyle(.body)
+                    .foregroundStyle(LAAColor.text)
+                    .lineSpacing(3)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .textSelection(.enabled)
+            }
+            .accessibilityIdentifier("laa.allStaff.followup.detail.summary")
+        }
+    }
+
+    private func deliverablesSection(_ deliverables: [LAAAllStaffDeliverable]) -> some View {
+        VStack(alignment: .leading, spacing: LAASpacing.x2) {
+            Text(verbatim: LAACopy.AllStaffFollowups.verifiedArtifactsTitle)
+                .laaTextStyle(.section)
+                .foregroundStyle(LAAColor.secondaryText)
+                .accessibilityAddTraits(.isHeader)
+
+            VStack(spacing: 0) {
+                ForEach(Array(deliverables.enumerated()), id: \.element.id) { index, deliverable in
+                    if index > 0 {
+                        Rectangle()
+                            .fill(LAAColor.separator)
+                            .frame(height: LAAStroke.rule)
+                            .accessibilityHidden(true)
+                    }
+                    deliverableRow(deliverable)
+                }
+            }
+            .background(embeddedInSplit ? LAAColor.background : LAAColor.surface,
+                        in: RoundedRectangle(cornerRadius: LAARadius.card, style: .continuous))
+            .overlay(
+                RoundedRectangle(cornerRadius: LAARadius.card, style: .continuous)
+                    .strokeBorder(LAAColor.separator, lineWidth: LAAStroke.rule)
+            )
+            .accessibilityIdentifier("laa.allStaff.followup.detail.deliverables")
+        }
+    }
+
+    @ViewBuilder
+    private func deliverableRow(_ deliverable: LAAAllStaffDeliverable) -> some View {
+        let rowBody = HStack(alignment: .center, spacing: LAASpacing.x3) {
+            Image(systemName: deliverable.symbolName)
+                .font(.system(size: LAAIconSize.row * LAAType.platformScale, weight: .regular))
+                .foregroundStyle(deliverableTint(deliverable.kind))
+                .frame(width: LAASpace.s24, alignment: .center)
+                .accessibilityHidden(true)
+
+            VStack(alignment: .leading, spacing: LAASpacing.x1) {
+                Text(verbatim: deliverable.title)
+                    .laaTextStyle(.body)
+                    .fontWeight(.medium)
+                    .foregroundStyle(LAAColor.text)
+                    .fixedSize(horizontal: false, vertical: true)
+                if let detail = deliverable.detail, !detail.isEmpty {
+                    Text(verbatim: detail)
+                        .laaTextStyle(.note)
+                        .foregroundStyle(LAAColor.secondaryText)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            }
+
+            Spacer(minLength: LAASpacing.x2)
+
+            if deliverable.url != nil {
+                Image(systemName: "arrow.up.right")
+                    .font(.system(size: LAAIconSize.inline * LAAType.platformScale, weight: .regular))
+                    .foregroundStyle(LAAColor.link)
+                    .accessibilityHidden(true)
+            }
+        }
+        .padding(.horizontal, LAASpacing.x3)
+        .padding(.vertical, LAASpacing.x3)
+        .frame(maxWidth: .infinity, minHeight: LAASpacing.minimumRowHeight, alignment: .leading)
+        .contentShape(Rectangle())
+
+        if let url = deliverable.url {
+            Button {
+                openDeliverableURL(url)
+            } label: {
+                rowBody
+            }
+            .buttonStyle(.plain)
+            .accessibilityHint(Text(verbatim: "リンクを開きます"))
+        } else {
+            rowBody
+        }
+    }
+
+    private func deliverableTint(_ kind: LAAAllStaffDeliverable.Kind) -> Color {
+        switch kind {
+        case .release, .verification: return LAAColor.positive
+        case .link, .document, .code, .highlight: return LAAColor.link
+        }
+    }
+
+    private func shouldShowContextOverview(_ item: LAAAllStaffFollowup) -> Bool {
+        let isCompletedSide = item.status == .completedPendingOwner || item.status == .completed
+        let cleanedSummary = item.summary.map(LAAAllStaffFollowupPresentation.cleanHumanProse) ?? ""
+        let hasDistinctSummary = isCompletedSide
+            && !cleanedSummary.isEmpty
+            && cleanedSummary != item.conciseDetailSummary
+        let hasTriggerNote = !item.trigger.conditionText.isEmpty
+            && item.trigger.conditionText != "社長の指示・確認後に実行"
+        return hasDistinctSummary || hasTriggerNote
+    }
+
+    private func contextOverviewSection(_ item: LAAAllStaffFollowup) -> some View {
+        let cleanedSummary = item.summary.map(LAAAllStaffFollowupPresentation.cleanHumanProse) ?? ""
+        let isCompletedSide = item.status == .completedPendingOwner || item.status == .completed
+
+        return VStack(alignment: .leading, spacing: LAASpacing.x2) {
             Text(verbatim: LAACopy.AllStaffFollowups.requestSectionTitle)
                 .laaTextStyle(.section)
                 .foregroundStyle(LAAColor.secondaryText)
+                .accessibilityAddTraits(.isHeader)
 
-            if let brief = item.summary, !brief.isEmpty {
-                Text(verbatim: brief)
-                    .laaTextStyle(.body)
-                    .foregroundStyle(LAAColor.text)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-
-            if !item.instruction.isEmpty && item.instruction != item.summary {
-                Text(verbatim: item.instruction)
+            if isCompletedSide && !cleanedSummary.isEmpty && cleanedSummary != item.conciseDetailSummary {
+                Text(verbatim: cleanedSummary)
                     .laaTextStyle(.secondary)
                     .foregroundStyle(LAAColor.secondaryText)
-                    .textSelection(.enabled)
                     .fixedSize(horizontal: false, vertical: true)
             }
 
-            if !item.trigger.conditionText.isEmpty {
+            if !item.trigger.conditionText.isEmpty && item.trigger.conditionText != "社長の指示・確認後に実行" {
                 Label {
                     Text(verbatim: "\(item.trigger.type.japaneseBadge): \(item.trigger.conditionText)")
                 } icon: {
@@ -775,105 +1139,315 @@ struct LAAAllStaffRequestDetailView: View {
                 .laaTextStyle(.note)
                 .foregroundStyle(LAAColor.secondaryText)
             }
+        }
+    }
 
-            if item.linkedContextSummary != nil || item.modelEffortLabel != nil {
-                Divider().overlay(LAAColor.separator)
-                VStack(alignment: .leading, spacing: LAASpacing.x1) {
-                    if let linked = item.linkedContextSummary {
-                        Text(verbatim: "対象: \(linked)")
+    private func reopenComposer(_ item: LAAAllStaffFollowup) -> some View {
+        VStack(alignment: .leading, spacing: LAASpacing.x2) {
+            Text(verbatim: LAACopy.AllStaffFollowups.reopenAction)
+                .laaTextStyle(.section)
+                .foregroundStyle(LAAColor.link)
+
+            TextField(text: $reopenNote, axis: .vertical) {
+                Text(verbatim: LAACopy.AllStaffFollowups.reopenPlaceholder)
+            }
+            .laaTextStyle(.body)
+            .lineLimit(2...5)
+            .padding(LAASpacing.x3)
+            .background(LAAColor.subtleSurface, in: RoundedRectangle(cornerRadius: LAARadius.selectionChip))
+            .overlay(
+                RoundedRectangle(cornerRadius: LAARadius.selectionChip)
+                    .strokeBorder(LAAColor.separator, lineWidth: LAAStroke.rule)
+            )
+            .accessibilityIdentifier("laa.allStaff.followup.reopen.input")
+
+            HStack(spacing: LAASpacing.x3) {
+                Button {
+                    reopenItem(item)
+                } label: {
+                    Text(verbatim: LAACopy.AllStaffFollowups.reopenSubmit)
+                }
+                .laaButton(.secondary)
+                .disabled(isMutating || store.saving)
+                .accessibilityIdentifier("laa.allStaff.followup.reopen.submit")
+
+                Button {
+                    showingReopenInput = false
+                    reopenNote = ""
+                } label: {
+                    Text(verbatim: LAACopy.cancel)
+                }
+                .laaButton(.text)
+            }
+        }
+        .padding(.top, LAASpacing.x2)
+        .overlay(alignment: .top) {
+            Rectangle().fill(LAAColor.separator).frame(height: LAAStroke.rule).accessibilityHidden(true)
+        }
+    }
+
+    private func technicalDetailsDisclosure(_ item: LAAAllStaffFollowup) -> some View {
+        DisclosureGroup(isExpanded: $showingTechnicalDetails) {
+            VStack(alignment: .leading, spacing: LAASpacing.x3) {
+                if let rawDone = item.completionSummary?.trimmingCharacters(in: .whitespacesAndNewlines),
+                   !rawDone.isEmpty,
+                   rawDone != item.conciseDetailSummary {
+                    techField(label: "完了報告原文", value: rawDone, monospaced: false)
+                }
+
+                if !item.verifiedArtifacts.isEmpty {
+                    VStack(alignment: .leading, spacing: LAASpacing.x1) {
+                        Text(verbatim: "参照・コミット一覧")
                             .laaTextStyle(.note)
                             .foregroundStyle(LAAColor.secondaryText)
+                        ForEach(item.verifiedArtifacts, id: \.self) { artifact in
+                            Text(verbatim: artifact)
+                                .font(.system(.caption, design: .monospaced))
+                                .foregroundStyle(LAAColor.secondaryText)
+                                .textSelection(.enabled)
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
                     }
-                    if let model = item.modelEffortLabel {
-                        Text(verbatim: "実行設定: \(model)")
-                            .laaTextStyle(.note)
+                }
+
+                if !item.instruction.isEmpty {
+                    techField(label: "依頼原文", value: item.instruction, monospaced: false)
+                }
+
+                if let linked = item.linkedContextSummary {
+                    techField(label: "対象", value: linked, monospaced: false)
+                }
+
+                if let model = item.modelEffortLabel {
+                    techField(label: "実行モデル", value: model, monospaced: false)
+                }
+
+                if let sessionID = item.linkedSessionId, !sessionID.isEmpty {
+                    techField(label: "Session ID", value: sessionID, monospaced: true)
+                }
+
+                techField(label: "依頼 ID", value: item.id, monospaced: true)
+            }
+            .padding(.top, LAASpacing.x3)
+        } label: {
+            Text(verbatim: LAACopy.AllStaffFollowups.technicalSectionTitle)
+                .laaTextStyle(.note)
+                .foregroundStyle(LAAColor.secondaryText)
+        }
+        .tint(LAAColor.secondaryText)
+        .padding(.top, LAASpacing.x2)
+        .overlay(alignment: .top) {
+            Rectangle().fill(LAAColor.separator).frame(height: LAAStroke.rule).accessibilityHidden(true)
+        }
+        .accessibilityIdentifier("laa.allStaff.followup.detail.tech")
+    }
+
+    private func techField(label: String, value: String, monospaced: Bool) -> some View {
+        VStack(alignment: .leading, spacing: LAASpacing.x1) {
+            Text(verbatim: label)
+                .laaTextStyle(.note)
+                .foregroundStyle(LAAColor.secondaryText)
+            Group {
+                if monospaced {
+                    Text(verbatim: value).font(.system(.caption, design: .monospaced))
+                } else {
+                    Text(verbatim: value).laaTextStyle(.note)
+                }
+            }
+            .foregroundStyle(LAAColor.secondaryText)
+            .textSelection(.enabled)
+            .fixedSize(horizontal: false, vertical: true)
+        }
+    }
+
+    // MARK: - Sticky Bottom Action Bar
+
+    private func stickyActionBar(_ item: LAAAllStaffFollowup) -> some View {
+        VStack(alignment: .leading, spacing: LAASpacing.x2) {
+            if let actionError {
+                HStack(alignment: .top, spacing: LAASpacing.x2) {
+                    Rectangle().fill(LAAColor.attention).frame(width: LAAStroke.ruleStrong).accessibilityHidden(true)
+                    Text(verbatim: actionError)
+                        .laaTextStyle(.secondary)
+                        .foregroundStyle(LAAColor.attention)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                .accessibilityIdentifier("laa.allStaff.followup.detail.error")
+            }
+
+            if item.canOwnerClose {
+                Button {
+                    confirmCompletion(item)
+                } label: {
+                    HStack(spacing: LAASpacing.x2) {
+                        if isMutating {
+                            ProgressView()
+                                .controlSize(.small)
+                                .tint(LAAColor.filledButtonText)
+                        } else {
+                            Image(systemName: "checkmark.circle.fill")
+                        }
+                        Text(verbatim: isMutating ? LAACopy.AllStaffFollowups.confirmDoneProgress : LAACopy.AllStaffFollowups.confirmDoneAction)
+                    }
+                    .frame(maxWidth: laaDesktop ? nil : .infinity)
+                }
+                .laaButton(.primary)
+                .frame(maxWidth: laaDesktop ? .infinity : nil, alignment: .trailing)
+                .disabled(isMutating || store.saving)
+                .accessibilityHint(Text(verbatim: LAACopy.AllStaffFollowups.confirmDoneHint))
+                .accessibilityIdentifier("laa.allStaff.followup.confirm.\(item.id)")
+
+                HStack(spacing: LAASpacing.x4) {
+                    if item.status == .completedPendingOwner {
+                        Button {
+                            withAnimation(.snappy) { showingReopenInput.toggle() }
+                        } label: {
+                            Label {
+                                Text(verbatim: LAACopy.AllStaffFollowups.reopenAction)
+                            } icon: {
+                                Image(systemName: "arrow.uturn.backward")
+                            }
+                        }
+                        .laaButton(.text)
+                        .disabled(isMutating || store.saving)
+                        .accessibilityIdentifier("laa.allStaff.followup.reopen.\(item.id)")
+                    } else if item.status == .waiting || item.status == .ready {
+                        Button {
+                            if item.isApprovalLocked {
+                                confirmingLockedRun = true
+                            } else {
+                                runNow(item, ownerConfirmed: false)
+                            }
+                        } label: {
+                            Label {
+                                Text(verbatim: LAACopy.AllStaffFollowups.runNow)
+                            } icon: {
+                                Image(systemName: "paperplane")
+                            }
+                        }
+                        .laaButton(.text)
+                        .disabled(isMutating || store.saving)
+                        .accessibilityIdentifier("laa.allStaff.followup.run.\(item.id)")
+                    }
+
+                    Button {
+                        onEdit(item)
+                    } label: {
+                        Text(verbatim: LAACopy.AllStaffFollowups.edit)
                             .foregroundStyle(LAAColor.secondaryText)
                     }
+                    .laaButton(.text)
+                    .disabled(isMutating || store.saving)
+                    .accessibilityIdentifier("laa.allStaff.followup.edit.\(item.id)")
+
+                    Spacer(minLength: 0)
+
+                    Button {
+                        confirmingCancel = true
+                    } label: {
+                        Text(verbatim: LAACopy.AllStaffFollowups.cancelItem)
+                            .foregroundStyle(LAAColor.secondaryText)
+                    }
+                    .laaButton(.text)
+                    .disabled(isMutating || store.saving)
+                    .accessibilityIdentifier("laa.allStaff.followup.cancel.\(item.id)")
+                }
+            } else {
+                HStack(spacing: LAASpacing.x4) {
+                    Button {
+                        withAnimation(.snappy) { showingReopenInput.toggle() }
+                    } label: {
+                        Label {
+                            Text(verbatim: LAACopy.AllStaffFollowups.reopenHistoryAction)
+                        } icon: {
+                            Image(systemName: "arrow.uturn.backward")
+                        }
+                    }
+                    .laaButton(.text)
+                    .disabled(isMutating || store.saving)
+                    .accessibilityIdentifier("laa.allStaff.followup.reopen.\(item.id)")
+
+                    Spacer(minLength: 0)
+
+                    Button {
+                        onEdit(item)
+                    } label: {
+                        Text(verbatim: LAACopy.AllStaffFollowups.edit)
+                            .foregroundStyle(LAAColor.secondaryText)
+                    }
+                    .laaButton(.text)
+                    .disabled(isMutating || store.saving)
+                    .accessibilityIdentifier("laa.allStaff.followup.edit.\(item.id)")
                 }
             }
         }
-        .padding(LAASpacing.x3)
-        .background(LAAColor.surface, in: RoundedRectangle(cornerRadius: LAARadius.card))
-        .overlay(
-            RoundedRectangle(cornerRadius: LAARadius.card)
-                .stroke(LAAColor.separator, lineWidth: 1)
-        )
+        .padding(.horizontal, embeddedInSplit ? LAASpacing.x6 : LAASpacing.horizontal)
+        .padding(.top, LAASpacing.x3)
+        .padding(.bottom, LAASpacing.x3)
+        .background(embeddedInSplit ? LAAColor.surface : LAAColor.background)
+        .overlay(alignment: .top) {
+            Rectangle().fill(LAAColor.separator).frame(height: LAAStroke.rule).accessibilityHidden(true)
+        }
+        .accessibilityIdentifier("laa.allStaff.followup.detail.actionBar")
     }
 
-    private func secondaryActions(_ item: LAAAllStaffFollowup) -> some View {
-        HStack(spacing: LAASpacing.x3) {
-            if item.status == .waiting || item.status == .ready {
-                Button {
-                    if item.isApprovalLocked {
-                        confirmingLockedRun = true
-                    } else {
-                        runNow(item, ownerConfirmed: false)
-                    }
-                } label: {
-                    Label {
-                        Text(verbatim: LAACopy.AllStaffFollowups.runNow)
-                    } icon: {
-                        Image(systemName: "paperplane")
-                    }
-                    .laaTextStyle(.secondary)
-                    .fontWeight(.semibold)
-                    .foregroundStyle(LAAColor.link)
-                    .frame(minHeight: LAASpacing.minimumTouchTarget)
-                }
-                .buttonStyle(.plain)
-                .disabled(store.saving)
-                .accessibilityIdentifier("laa.allStaff.followup.run.\(item.id)")
-            }
+    // MARK: - Helpers & Actions
 
-            Button {
-                onEdit(item)
-            } label: {
-                Label {
-                    Text(verbatim: LAACopy.AllStaffFollowups.edit)
-                } icon: {
-                    Image(systemName: "pencil")
-                }
-                .laaTextStyle(.secondary)
-                .foregroundStyle(LAAColor.secondaryText)
-                .frame(minHeight: LAASpacing.minimumTouchTarget)
-            }
-            .buttonStyle(.plain)
-            .disabled(store.saving)
-            .accessibilityIdentifier("laa.allStaff.followup.edit.\(item.id)")
+    private func statusHeaderLabel(_ item: LAAAllStaffFollowup) -> String {
+        switch item.status {
+        case .completed: return LAACopy.AllStaffFollowups.ownerConfirmedBadge
+        case .cancelled: return LAACopy.AllStaffFollowups.cancelledBadge
+        default: return item.status.japaneseLabel
+        }
+    }
 
-            Spacer(minLength: 0)
+    private func statusColor(_ item: LAAAllStaffFollowup) -> Color {
+        switch item.status {
+        case .completedPendingOwner, .inProgress, .triggered: return LAAColor.link
+        case .completed: return LAAColor.positive
+        case .ready: return LAAColor.caution
+        case .waiting, .cancelled, .unknown: return LAAColor.secondaryText
+        }
+    }
 
-            Button {
-                cancelItem(item)
-            } label: {
-                Text(verbatim: LAACopy.AllStaffFollowups.cancelItem)
-                    .laaTextStyle(.secondary)
-                    .foregroundStyle(LAAColor.secondaryText)
-                    .frame(minHeight: LAASpacing.minimumTouchTarget)
-            }
-            .buttonStyle(.plain)
-            .disabled(store.saving)
-            .accessibilityIdentifier("laa.allStaff.followup.cancel.\(item.id)")
+    private func openDeliverableURL(_ url: URL) {
+        let scheme = url.scheme?.lowercased() ?? ""
+        if scheme == "hortensia" || scheme == "laa" {
+            onDismissSheet()
+            LAAWorkLinkRequest.shared.open(url)
+        } else {
+            openURL(url)
         }
     }
 
     private func confirmCompletion(_ item: LAAAllStaffFollowup) {
+        guard !isMutating else { return }
         actionError = nil
+        isMutating = true
         Task { @MainActor in
+            defer { isMutating = false }
             do {
                 _ = try await store.confirm(bridge, id: item.id)
                 Haptics.selection()
-                dismiss()
+                if let onClosedItem {
+                    onClosedItem("完了にしてクローズしました")
+                } else {
+                    dismiss()
+                }
             } catch {
                 actionError = LAAAllStaffFollowupAPI.errorMessage(error)
+                Haptics.error()
             }
         }
     }
 
     private func reopenItem(_ item: LAAAllStaffFollowup) {
+        guard !isMutating else { return }
         actionError = nil
+        isMutating = true
         let note = reopenNote.trimmingCharacters(in: .whitespacesAndNewlines)
         Task { @MainActor in
+            defer { isMutating = false }
             do {
                 let result = try await store.reopen(bridge, id: item.id, note: note.isEmpty ? nil : note)
                 showingReopenInput = false
@@ -882,13 +1456,17 @@ struct LAAAllStaffRequestDetailView: View {
                 _ = await appState.sendMessage(result.handoffMessage, queued: appState.isBusy)
             } catch {
                 actionError = LAAAllStaffFollowupAPI.errorMessage(error)
+                Haptics.error()
             }
         }
     }
 
     private func runNow(_ item: LAAAllStaffFollowup, ownerConfirmed: Bool) {
+        guard !isMutating else { return }
         actionError = nil
+        isMutating = true
         Task { @MainActor in
+            defer { isMutating = false }
             do {
                 let result = try await store.trigger(bridge, id: item.id, ownerConfirmed: ownerConfirmed)
                 onDismissSheet()
@@ -898,30 +1476,49 @@ struct LAAAllStaffRequestDetailView: View {
                 _ = await appState.sendMessage(message, queued: appState.isBusy)
             } catch {
                 actionError = LAAAllStaffFollowupAPI.errorMessage(error)
+                Haptics.error()
             }
         }
     }
 
     private func cancelItem(_ item: LAAAllStaffFollowup) {
+        guard !isMutating else { return }
         actionError = nil
+        isMutating = true
         Task { @MainActor in
+            defer { isMutating = false }
             do {
                 try await store.cancel(bridge, id: item.id)
-                dismiss()
+                Haptics.selection()
+                if let onClosedItem {
+                    onClosedItem("依頼を取り消しました")
+                } else {
+                    dismiss()
+                }
             } catch {
                 actionError = LAAAllStaffFollowupAPI.errorMessage(error)
+                Haptics.error()
             }
         }
     }
 
     private func deleteItem(_ item: LAAAllStaffFollowup) {
+        guard !isMutating else { return }
         actionError = nil
+        isMutating = true
         Task { @MainActor in
+            defer { isMutating = false }
             do {
                 try await store.delete(bridge, id: item.id)
-                dismiss()
+                Haptics.selection()
+                if let onClosedItem {
+                    onClosedItem("依頼を削除しました")
+                } else {
+                    dismiss()
+                }
             } catch {
                 actionError = LAAAllStaffFollowupAPI.errorMessage(error)
+                Haptics.error()
             }
         }
     }
@@ -963,7 +1560,7 @@ struct LAAAllStaffFollowupEditorSheet: View {
         _requirementIDsText = State(initialValue: (editing?.trigger.requirementIds ?? []).joined(separator: ", "))
         let parsedAfter: Date = {
             guard let raw = editing?.trigger.afterAt,
-                  let date = ISO8601DateFormatter().date(from: raw) else {
+                  let date = LAAAllStaffFollowupAPI.timestampParserBasic.date(from: raw) else {
                 return Date().addingTimeInterval(3600)
             }
             return date
@@ -1154,13 +1751,12 @@ struct LAAAllStaffFollowupEditorSheet: View {
         let cleanTargetProject = targetProjectID.trimmingCharacters(in: .whitespacesAndNewlines)
         let cleanTargetRequirement = targetRequirementID.trimmingCharacters(in: .whitespacesAndNewlines)
 
-        let isoFormatter = ISO8601DateFormatter()
         let trigger = LAAAllStaffFollowupTrigger(
             type: triggerType,
             sessionIds: triggerType == .sessionCompleted ? parseIDs(sessionIDsText) : [],
             projectId: (triggerType == .projectRequirementsCompleted || triggerType == .allPendingExcept) && !cleanTriggerProject.isEmpty ? cleanTriggerProject : nil,
             requirementIds: (triggerType == .projectRequirementsCompleted || triggerType == .allPendingExcept) ? parseIDs(requirementIDsText) : [],
-            afterAt: triggerType == .time ? isoFormatter.string(from: afterDate) : nil,
+            afterAt: triggerType == .time ? LAAAllStaffFollowupAPI.timestampParserBasic.string(from: afterDate) : nil,
             conditionText: cleanCondition
         )
         let target = LAAAllStaffFollowupTarget(

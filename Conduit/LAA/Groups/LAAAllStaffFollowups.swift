@@ -339,22 +339,36 @@ struct LAAAllStaffFollowup: Identifiable, Codable, Equatable, Hashable {
     var isApprovalLocked: Bool { ownerApprovalBlocked || requiresOwnerApproval }
 
     /// Primary concise preview line shown on the request list row.
+    /// Keeps backward compatibility for tests while `LAAAllStaffFollowupPresentation`
+    /// strips internal boilerplate, git hashes, and raw IDs for the redesigned UI.
     var concisePreview: String {
-        if (status == .completedPendingOwner || status == .completed),
-           let done = completionSummary?.trimmingCharacters(in: .whitespacesAndNewlines),
-           !done.isEmpty {
-            return done
-        }
-        if let brief = summary?.trimmingCharacters(in: .whitespacesAndNewlines), !brief.isEmpty {
-            return brief
-        }
-        return instruction
+        LAAAllStaffFollowupPresentation.rowHighlight(for: self)
     }
 
-    /// Concise execution model + effort label when recorded.
+    /// Clean title for list display without raw internal requirement/followup IDs.
+    var displayTitle: String {
+        LAAAllStaffFollowupPresentation.cleanTitle(title)
+    }
+
+    /// Concise 2-4 line summary shown at the top of the detail sheet.
+    var conciseDetailSummary: String {
+        LAAAllStaffFollowupPresentation.detailSummary(for: self)
+    }
+
+    /// Human-readable deliverable cards shown in the detail sheet.
+    var humanDeliverables: [LAAAllStaffDeliverable] {
+        LAAAllStaffFollowupPresentation.deliverables(for: self)
+    }
+
+    /// True when the owner can close/confirm this request as completed.
+    var canOwnerClose: Bool {
+        status.isActive
+    }
+
+    /// Concise execution model + effort label when recorded (unwrapped safely; never `Optional(...)`).
     var modelEffortLabel: String? {
         guard let model = linkedModel?.trimmingCharacters(in: .whitespacesAndNewlines), !model.isEmpty else { return nil }
-        let readable = LAAModelCapsule.readableName(model)
+        let readable = LAAModelCapsule.readableName(model) ?? model
         if let effort = linkedEffort?.trimmingCharacters(in: .whitespacesAndNewlines), !effort.isEmpty {
             return "\(readable) · \(effort)"
         }
@@ -431,6 +445,7 @@ struct LAAAllStaffFollowupCounts: Codable, Equatable {
 
 enum LAAAllStaffFollowupAPI {
     static let basePath = "/v1/monet/all-staff/followups"
+    static let confirmBulkPath = "\(basePath)/confirm-bulk"
     static func itemPath(_ id: String) -> String { "\(basePath)/\(id)" }
     static func triggerPath(_ id: String) -> String { "\(basePath)/\(id)/trigger" }
     static func confirmPath(_ id: String) -> String { "\(basePath)/\(id)/confirm" }
@@ -443,11 +458,24 @@ enum LAAAllStaffFollowupAPI {
 
     struct ItemResponse: Decodable {
         let item: LAAAllStaffFollowup
+        let counts: LAAAllStaffFollowupCounts?
     }
 
     struct DeleteResponse: Decodable {
         let deleted: Bool
         let id: String
+        let counts: LAAAllStaffFollowupCounts?
+    }
+
+    struct BulkConfirmRequest: Encodable {
+        let ids: [String]?
+        let status: String?
+    }
+
+    struct BulkConfirmResponse: Decodable {
+        let confirmedIds: [String]
+        let items: [LAAAllStaffFollowup]
+        let counts: LAAAllStaffFollowupCounts?
     }
 
     struct TriggerRequest: Encodable {
@@ -458,6 +486,7 @@ enum LAAAllStaffFollowupAPI {
     struct TriggerResponse: Decodable {
         let item: LAAAllStaffFollowup
         let handoffMessage: String
+        let counts: LAAAllStaffFollowupCounts?
     }
 
     struct ReopenRequest: Encodable {
@@ -468,6 +497,7 @@ enum LAAAllStaffFollowupAPI {
     struct ReopenResponse: Decodable {
         let item: LAAAllStaffFollowup
         let handoffMessage: String
+        let counts: LAAAllStaffFollowupCounts?
     }
 
     struct WritePayload: Encodable {
@@ -503,28 +533,57 @@ enum LAAAllStaffFollowupAPI {
         items.filter { $0.status == .completedPendingOwner }.count
     }
 
-    static func formattedTimestamp(_ iso: String?) -> String? {
-        guard let iso, !iso.isEmpty else { return nil }
+    static let timestampParserFractional: ISO8601DateFormatter = {
         let parser = ISO8601DateFormatter()
         parser.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
-        let parsed = parser.date(from: iso) ?? ISO8601DateFormatter().date(from: iso)
-        guard let date = parsed else { return nil }
+        return parser
+    }()
+
+    static let timestampParserBasic: ISO8601DateFormatter = {
+        ISO8601DateFormatter()
+    }()
+
+    static let displayDateFormatter: DateFormatter = {
         let formatter = DateFormatter()
         formatter.locale = Locale(identifier: "ja_JP")
         formatter.dateFormat = "M/d HH:mm"
-        return formatter.string(from: date)
+        return formatter
+    }()
+
+    static let shortDateFormatter: DateFormatter = {
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "ja_JP")
+        formatter.dateFormat = "M/d"
+        return formatter
+    }()
+
+    static func formattedTimestamp(_ iso: String?) -> String? {
+        guard let iso, !iso.isEmpty else { return nil }
+        let parsed = timestampParserFractional.date(from: iso) ?? timestampParserBasic.date(from: iso)
+        guard let date = parsed else { return nil }
+        return displayDateFormatter.string(from: date)
+    }
+
+    static func formattedShortDate(_ iso: String?) -> String? {
+        guard let iso, !iso.isEmpty else { return nil }
+        let parsed = timestampParserFractional.date(from: iso) ?? timestampParserBasic.date(from: iso)
+        guard let date = parsed else { return nil }
+        return shortDateFormatter.string(from: date)
     }
 
     static func errorMessage(_ error: Error) -> String {
         if let http = error as? LAABridgeHTTPError {
             if http.status == 404 {
-                return "MacのBridge更新後に待機キューを利用できます。"
+                return "MacのBridge更新後に依頼一覧の操作を利用できます。"
             }
             if http.code == "owner_approval_required" {
                 return "社長承認ロック中のため確認が必要です。"
             }
             if http.code == "owner_approval_unlock_forbidden" {
                 return "対象要件が社長承認ロック中のため解除できません。"
+            }
+            if http.code == "owner_confirmation_required" {
+                return "この端末の権限では完了確定できません。Bridge接続を確認してください。"
             }
             if let message = http.message, !message.isEmpty {
                 return message
@@ -534,7 +593,571 @@ enum LAAAllStaffFollowupAPI {
         if let bridgeError = error as? LAABridgeError {
             return bridgeError.japaneseText
         }
-        return "待機キューを更新できませんでした。Macとの接続を確認して再試行してください。"
+        return "依頼一覧を更新できませんでした。Macとの接続を確認して再試行してください。"
+    }
+}
+
+/// A human-readable deliverable card shown in the All Staff request detail sheet.
+struct LAAAllStaffDeliverable: Identifiable, Equatable, Hashable {
+    enum Kind: Equatable, Hashable {
+        case link
+        case release
+        case document
+        case code
+        case verification
+        case highlight
+    }
+
+    let id: String
+    let kind: Kind
+    let symbolName: String
+    let title: String
+    let detail: String?
+    let url: URL?
+}
+
+/// Pure, pre-compiled formatter that converts raw follow-up records (including
+/// long English return tickets, Monet verification prefixes, and raw git SHAs)
+/// into concise, scannable Japanese summaries and human-readable deliverables.
+enum LAAAllStaffFollowupPresentation {
+    private static let regexTitleRawID = try! NSRegularExpression(
+        pattern: #"[（(]\s*(?:req_[0-9a-f]{12}|fup_[0-9a-f]{12}|ses_[0-9a-f]{16})\s*[）)]"#,
+        options: [.caseInsensitive]
+    )
+    private static let regexVerifiedPrefix = try! NSRegularExpression(
+        pattern: #"^「[^」]{1,180}」の成果物を実物確認しました[。．.]?\s*"#
+    )
+    private static let regexOwnerDirectivePrefix = try! NSRegularExpression(
+        pattern: #"^社長指摘[（(][^）)]{1,140}[）)][：:]\s*"#
+    )
+    private static let regexParenHashList = try! NSRegularExpression(
+        pattern: #"[（(][^）)]{0,240}(?:[@:=][0-9a-f]{7,40}|\b(?=[0-9a-f]*[a-f])[0-9a-f]{7,40}\b)[^）)]{0,240}[）)]"#,
+        options: [.caseInsensitive]
+    )
+    private static let regexRepoHashToken = try! NSRegularExpression(
+        pattern: #"\b(?:git:)?(?:LaaFloralia/)?(?:[\w.-]+/)?[\w.-]+[@:=][0-9a-f]{7,40}\b|\bcommit\s+[0-9a-f]{7,40}\b"#,
+        options: [.caseInsensitive]
+    )
+    private static let regexBareHash = try! NSRegularExpression(
+        pattern: #"\b(?=[0-9a-f]*[a-f])[0-9a-f]{10,40}\b"#,
+        options: [.caseInsensitive]
+    )
+    private static let regexInternalID = try! NSRegularExpression(
+        pattern: #"\b(?:fup|req|prj)_[0-9a-f]{12}\b|\bses_[0-9a-f]{16}\b|\b[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}\b"#,
+        options: [.caseInsensitive]
+    )
+    private static let regexAbsolutePath = try! NSRegularExpression(
+        pattern: #"/Users/[^\s,、。）)]+"#
+    )
+    private static let regexURL = try! NSRegularExpression(
+        pattern: #"(?:hortensia|laa|https)://[^\s,、。）)>」『』"']+"#,
+        options: [.caseInsensitive]
+    )
+    private static let regexTestFlightBuild = try! NSRegularExpression(
+        pattern: #"testflight(?:[^0-9\n]{0,20}|\s+\d+\.\d+(?:\.\d+)?[^0-9\n]{0,8})(\d{8,12})"#,
+        options: [.caseInsensitive]
+    )
+    private static let regexMacBuild = try! NSRegularExpression(
+        pattern: #"(?:mac(?:both|\s*mini・macbook|\s*版|\s*配布)?|laa\s*voice)(?:[^0-9\n]{0,24}|\s+\d+\.\d+(?:\.\d+)?[^0-9\n]{0,8})(\d{8,12})"#,
+        options: [.caseInsensitive]
+    )
+    private static let regexRepoMention = try! NSRegularExpression(
+        pattern: #"(?:git:)?(?:LaaFloralia/)?(?:/Users/laa/)?(?:dev/)?(hermes-conduit|trading-bot|voice-input|studio|journal|inventory|laa-brand-system|laa-kit(?:-[\w.]+)?|codex-skills|hq|brain|dev)(?:[@:=][0-9a-f]{6,40}|:master=|\s+master|\s+commit|\([0-9a-f]{7,})"#,
+        options: [.caseInsensitive]
+    )
+    private static let regexTestScore = try! NSRegularExpression(
+        pattern: #"(\d{1,4})\s*/\s*(\d{1,4})\s*(?:PASS|合格|テスト|tests?)"#,
+        options: [.caseInsensitive]
+    )
+    private static let regexWhitespace = try! NSRegularExpression(
+        pattern: #"\s+"#
+    )
+
+    private static let genericTriggerNote = "社長の指示・確認後に実行"
+
+    static func cleanTitle(_ raw: String) -> String {
+        let stripped = replace(regexTitleRawID, in: raw, with: "")
+        return collapseSpaces(stripped)
+    }
+
+    static func rowHighlight(for item: LAAAllStaffFollowup) -> String {
+        if item.status == .completedPendingOwner || item.status == .completed {
+            if let done = item.completionSummary?.trimmingCharacters(in: .whitespacesAndNewlines), !done.isEmpty {
+                let cleanedDone = cleanHumanProse(done)
+                if !isMostlyEnglish(cleanedDone), !cleanedDone.isEmpty {
+                    return truncate(firstSentence(cleanedDone), maxLength: 92)
+                }
+                if let brief = item.summary?.trimmingCharacters(in: .whitespacesAndNewlines), !brief.isEmpty {
+                    let cleanedBrief = cleanHumanProse(brief)
+                    if !isMostlyEnglish(cleanedBrief), !cleanedBrief.isEmpty {
+                        return truncate(firstSentence(cleanedBrief), maxLength: 92)
+                    }
+                }
+                if !cleanedDone.isEmpty {
+                    return truncate(firstSentence(cleanedDone), maxLength: 92)
+                }
+            }
+        }
+
+        if let brief = item.summary?.trimmingCharacters(in: .whitespacesAndNewlines), !brief.isEmpty {
+            let cleanedBrief = cleanHumanProse(brief)
+            if !cleanedBrief.isEmpty {
+                return truncate(firstSentence(cleanedBrief), maxLength: 92)
+            }
+        }
+
+        if (item.status == .waiting || item.status == .ready),
+           !item.trigger.conditionText.isEmpty,
+           item.trigger.conditionText != genericTriggerNote {
+            return truncate(cleanHumanProse(item.trigger.conditionText), maxLength: 92)
+        }
+
+        let cleanedInstruction = cleanHumanProse(item.instruction)
+        return truncate(firstSentence(cleanedInstruction), maxLength: 92)
+    }
+
+    static func detailSummary(for item: LAAAllStaffFollowup) -> String {
+        let hasCompletion = !(item.completionSummary?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ?? true)
+        if item.status == .completedPendingOwner || item.status == .completed || hasCompletion {
+            if let done = item.completionSummary?.trimmingCharacters(in: .whitespacesAndNewlines), !done.isEmpty {
+                let cleanedDone = cleanHumanProse(done)
+                if !isMostlyEnglish(cleanedDone), !cleanedDone.isEmpty {
+                    return truncate(cleanedDone, maxLength: 240)
+                }
+                if let brief = item.summary?.trimmingCharacters(in: .whitespacesAndNewlines), !brief.isEmpty {
+                    let cleanedBrief = cleanHumanProse(brief)
+                    if !isMostlyEnglish(cleanedBrief), !cleanedBrief.isEmpty {
+                        return truncate(cleanedBrief, maxLength: 240)
+                    }
+                }
+                if !cleanedDone.isEmpty {
+                    return truncate(cleanedDone, maxLength: 240)
+                }
+            }
+        }
+
+        if let brief = item.summary?.trimmingCharacters(in: .whitespacesAndNewlines), !brief.isEmpty {
+            let cleanedBrief = cleanHumanProse(brief)
+            if !cleanedBrief.isEmpty {
+                return truncate(cleanedBrief, maxLength: 240)
+            }
+        }
+
+        let cleanedInstruction = cleanHumanProse(item.instruction)
+        return truncate(cleanedInstruction, maxLength: 240)
+    }
+
+    static func deliverables(for item: LAAAllStaffFollowup) -> [LAAAllStaffDeliverable] {
+        var result: [LAAAllStaffDeliverable] = []
+        var seenIDs = Set<String>()
+        var repoNames: [String] = []
+        var seenRepos = Set<String>()
+        var repoRefCount = 0
+        var hasTestFlight = false
+        var hasMacRelease = false
+        var hasVerification = false
+
+        func appendUnique(_ deliverable: LAAAllStaffDeliverable) {
+            guard !seenIDs.contains(deliverable.id) else { return }
+            seenIDs.insert(deliverable.id)
+            result.append(deliverable)
+        }
+
+        func recordRepo(_ rawSlug: String) {
+            let display = friendlyRepoName(rawSlug)
+            if !seenRepos.contains(display) {
+                seenRepos.insert(display)
+                repoNames.append(display)
+            }
+        }
+
+        // 1. Parse explicit verifiedArtifacts first.
+        for rawArtifact in item.verifiedArtifacts {
+            let artifact = rawArtifact.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !artifact.isEmpty else { continue }
+
+            // Skip bare internal project/requirement refs from top deliverable cards (preserved in technical details).
+            if artifact.hasPrefix("prj_") && artifact.contains("/req_") {
+                continue
+            }
+
+            // Clickable deep links / URLs.
+            if let url = extractFirstURL(in: artifact) {
+                let label = friendlyURLLabel(url)
+                appendUnique(LAAAllStaffDeliverable(
+                    id: "link:\(url.absoluteString)",
+                    kind: .link,
+                    symbolName: "arrow.up.right.square",
+                    title: label.title,
+                    detail: label.detail,
+                    url: url
+                ))
+                continue
+            }
+
+            // iPhone TestFlight release.
+            if artifact.localizedCaseInsensitiveContains("testflight") {
+                hasTestFlight = true
+                let build = firstCapture(regexTestFlightBuild, in: artifact)
+                appendUnique(LAAAllStaffDeliverable(
+                    id: "release:testflight",
+                    kind: .release,
+                    symbolName: "iphone",
+                    title: "iPhone TestFlight 配信済み",
+                    detail: build.map { "ビルド \($0)" },
+                    url: nil
+                ))
+                continue
+            }
+
+            // Mac release.
+            let lower = artifact.lowercased()
+            if lower.hasPrefix("mac:") || lower.hasPrefix("macboth:") || lower.contains("mac mini") || lower.contains("macbook") {
+                hasMacRelease = true
+                let build = firstCapture(regexMacBuild, in: artifact)
+                appendUnique(LAAAllStaffDeliverable(
+                    id: "release:mac",
+                    kind: .release,
+                    symbolName: "laptopcomputer",
+                    title: "Mac 配布・照合済み",
+                    detail: build.map { "ビルド \($0)" },
+                    url: nil
+                ))
+                continue
+            }
+
+            // Git / repository commit references -> group cleanly instead of raw SHA walls.
+            let matchedRepos = allCaptures(regexRepoMention, in: artifact)
+            if !matchedRepos.isEmpty {
+                for slug in matchedRepos { recordRepo(slug) }
+                repoRefCount += 1
+                // Also extract notable markdown/doc paths if parenthesized inside the artifact.
+                if let docNote = extractDocPathNote(in: artifact) {
+                    appendUnique(LAAAllStaffDeliverable(
+                        id: "doc:\(docNote)",
+                        kind: .document,
+                        symbolName: "doc.text",
+                        title: "資料・手順を更新",
+                        detail: docNote,
+                        url: nil
+                    ))
+                }
+                continue
+            }
+
+            // Document / file deliverable (non-SHA path).
+            if artifact.hasSuffix(".md") || artifact.hasSuffix(".pdf") || artifact.hasSuffix(".html") || artifact.hasPrefix("work/") {
+                let name = (artifact as NSString).lastPathComponent
+                appendUnique(LAAAllStaffDeliverable(
+                    id: "doc:\(name)",
+                    kind: .document,
+                    symbolName: "doc.text",
+                    title: name,
+                    detail: artifact.replacingOccurrences(of: "/Users/laa/", with: ""),
+                    url: nil
+                ))
+                continue
+            }
+
+            // Verification / test / runtime evidence.
+            if lower.contains("pass") || lower.contains("mismatch 0") || lower.contains("ok")
+                || lower.contains("msg=") || lower.contains("test") || artifact.contains("合格") || artifact.contains("稼働") {
+                hasVerification = true
+                let detail = friendlyVerificationNote(artifact)
+                appendUnique(LAAAllStaffDeliverable(
+                    id: "verify:\(detail)",
+                    kind: .verification,
+                    symbolName: "checkmark.shield",
+                    title: "検証・実稼働を確認",
+                    detail: detail,
+                    url: nil
+                ))
+                continue
+            }
+
+            let cleanText = cleanHumanProse(artifact)
+            if !cleanText.isEmpty {
+                appendUnique(LAAAllStaffDeliverable(
+                    id: "item:\(cleanText)",
+                    kind: .highlight,
+                    symbolName: "checkmark.circle",
+                    title: truncate(cleanText, maxLength: 72),
+                    detail: nil,
+                    url: nil
+                ))
+            }
+        }
+
+        // 2. Supplement from completionSummary so items with empty verifiedArtifacts
+        //    still present concise, concrete deliverables at a glance.
+        if let done = item.completionSummary?.trimmingCharacters(in: .whitespacesAndNewlines), !done.isEmpty {
+            if let url = extractFirstURL(in: done) {
+                let label = friendlyURLLabel(url)
+                appendUnique(LAAAllStaffDeliverable(
+                    id: "link:\(url.absoluteString)",
+                    kind: .link,
+                    symbolName: "arrow.up.right.square",
+                    title: label.title,
+                    detail: label.detail,
+                    url: url
+                ))
+            }
+            if !hasTestFlight, done.localizedCaseInsensitiveContains("testflight") {
+                hasTestFlight = true
+                let build = firstCapture(regexTestFlightBuild, in: done)
+                appendUnique(LAAAllStaffDeliverable(
+                    id: "release:testflight",
+                    kind: .release,
+                    symbolName: "iphone",
+                    title: "iPhone TestFlight 配信済み",
+                    detail: build.map { "ビルド \($0)" },
+                    url: nil
+                ))
+            }
+            if !hasMacRelease,
+               (done.contains("3端末配信") || done.contains("Mac mini・MacBook") || done.contains("Mac両端末") || done.contains("両Mac") || done.contains("Mac版配布")) {
+                hasMacRelease = true
+                let build = firstCapture(regexMacBuild, in: done)
+                appendUnique(LAAAllStaffDeliverable(
+                    id: "release:mac",
+                    kind: .release,
+                    symbolName: "laptopcomputer",
+                    title: done.contains("3端末配信") ? "iPhone・両Macへ3端末配信済み" : "Mac 配布・照合済み",
+                    detail: build.map { "ビルド \($0)" },
+                    url: nil
+                ))
+            }
+            if repoNames.isEmpty {
+                let foundRepos = allCaptures(regexRepoMention, in: done)
+                for slug in foundRepos { recordRepo(slug) }
+                repoRefCount = max(repoRefCount, repoNames.count)
+            }
+            if !hasVerification {
+                if let score = extractTestScore(in: done) {
+                    hasVerification = true
+                    appendUnique(LAAAllStaffDeliverable(
+                        id: "verify:\(score)",
+                        kind: .verification,
+                        symbolName: "checkmark.shield",
+                        title: "テスト・検証に合格",
+                        detail: score,
+                        url: nil
+                    ))
+                } else if done.contains("稼働") || done.contains("確認済み") || done.contains("mismatch 0") || done.contains("合格") {
+                    hasVerification = true
+                    appendUnique(LAAAllStaffDeliverable(
+                        id: "verify:runtime",
+                        kind: .verification,
+                        symbolName: "checkmark.shield",
+                        title: "実稼働・実物照合を確認",
+                        detail: nil,
+                        url: nil
+                    ))
+                }
+            }
+            if done.contains("Brain提案書") {
+                appendUnique(LAAAllStaffDeliverable(
+                    id: "doc:brain-proposal",
+                    kind: .document,
+                    symbolName: "doc.text",
+                    title: "Brain 提案書を反映",
+                    detail: nil,
+                    url: nil
+                ))
+            }
+        }
+
+        // Emit one grouped repository update row if any code/config repos were updated.
+        if !repoNames.isEmpty {
+            let repoList = repoNames.prefix(5).joined(separator: "・")
+            let suffix = repoNames.count > 5 ? " ほか" : ""
+            let detail = repoRefCount > 1 ? "\(repoList)\(suffix)（\(max(repoRefCount, repoNames.count))件の反映）" : "\(repoList)\(suffix)"
+            appendUnique(LAAAllStaffDeliverable(
+                id: "code:repos",
+                kind: .code,
+                symbolName: "chevron.left.forwardslash.chevron.right",
+                title: "コード・設定を反映",
+                detail: detail,
+                url: nil
+            ))
+        }
+
+        // 3. Guaranteed fallback for completed/pending items with no structured tokens:
+        //    distill 1-2 clean highlight bullets from the cleaned summary.
+        if result.isEmpty, item.status == .completedPendingOwner || item.status == .completed {
+            let source = detailSummary(for: item)
+            let clauses = source
+                .components(separatedBy: CharacterSet(charactersIn: "。\n"))
+                .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+                .filter { !$0.isEmpty }
+            for clause in clauses.prefix(2) {
+                appendUnique(LAAAllStaffDeliverable(
+                    id: "highlight:\(clause)",
+                    kind: .highlight,
+                    symbolName: "checkmark.circle",
+                    title: truncate(clause, maxLength: 84),
+                    detail: nil,
+                    url: nil
+                ))
+            }
+        }
+
+        return Array(result.prefix(6))
+    }
+
+    static func hasTechnicalDetails(for item: LAAAllStaffFollowup) -> Bool {
+        !item.verifiedArtifacts.isEmpty
+            || item.linkedSessionId != nil
+            || item.linkedContextSummary != nil
+            || item.modelEffortLabel != nil
+            || !item.instruction.isEmpty
+            || !(item.completionSummary?.isEmpty ?? true)
+    }
+
+    // MARK: - Private helpers
+
+    static func cleanHumanProse(_ raw: String) -> String {
+        var text = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !text.isEmpty else { return "" }
+        text = replace(regexVerifiedPrefix, in: text, with: "")
+        text = replace(regexOwnerDirectivePrefix, in: text, with: "")
+        text = replace(regexParenHashList, in: text, with: "")
+        text = replace(regexRepoHashToken, in: text, with: "")
+        text = replace(regexAbsolutePath, in: text, with: "")
+        text = replace(regexInternalID, in: text, with: "")
+        text = replace(regexBareHash, in: text, with: "")
+        text = text.replacingOccurrences(of: "()", with: "")
+        text = text.replacingOccurrences(of: "（）", with: "")
+        while text.contains("・・") {
+            text = text.replacingOccurrences(of: "・・", with: "・")
+        }
+        text = collapseSpaces(text)
+        text = text.trimmingCharacters(in: CharacterSet(charactersIn: " ・、,.:：-"))
+        return text
+    }
+
+    private static func isMostlyEnglish(_ text: String) -> Bool {
+        var asciiLetters = 0
+        var japaneseChars = 0
+        for scalar in text.unicodeScalars {
+            if (scalar.value >= 0x41 && scalar.value <= 0x5A) || (scalar.value >= 0x61 && scalar.value <= 0x7A) {
+                asciiLetters += 1
+            } else if (scalar.value >= 0x3040 && scalar.value <= 0x30FF) || (scalar.value >= 0x4E00 && scalar.value <= 0x9FFF) {
+                japaneseChars += 1
+            }
+        }
+        let total = asciiLetters + japaneseChars
+        guard total >= 24 else { return false }
+        return Double(asciiLetters) / Double(total) > 0.72 && japaneseChars < 8
+    }
+
+    private static func firstSentence(_ text: String) -> String {
+        guard !text.isEmpty else { return "" }
+        if let idx = text.firstIndex(where: { $0 == "。" || $0 == "\n" }) {
+            let end = text[idx] == "。" ? text.index(after: idx) : idx
+            let sentence = String(text[..<end]).trimmingCharacters(in: .whitespacesAndNewlines)
+            if sentence.count >= 12 { return sentence }
+        }
+        return text
+    }
+
+    private static func truncate(_ text: String, maxLength: Int) -> String {
+        guard text.count > maxLength else { return text }
+        let idx = text.index(text.startIndex, offsetBy: maxLength)
+        return String(text[..<idx]).trimmingCharacters(in: .whitespacesAndNewlines) + "…"
+    }
+
+    private static func collapseSpaces(_ text: String) -> String {
+        replace(regexWhitespace, in: text, with: " ").trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    private static func replace(_ regex: NSRegularExpression, in text: String, with template: String) -> String {
+        let range = NSRange(text.startIndex..., in: text)
+        return regex.stringByReplacingMatches(in: text, options: [], range: range, withTemplate: template)
+    }
+
+    private static func firstCapture(_ regex: NSRegularExpression, in text: String) -> String? {
+        let range = NSRange(text.startIndex..., in: text)
+        guard let match = regex.firstMatch(in: text, options: [], range: range),
+              match.numberOfRanges > 1,
+              let capture = Range(match.range(at: 1), in: text) else { return nil }
+        return String(text[capture])
+    }
+
+    private static func allCaptures(_ regex: NSRegularExpression, in text: String) -> [String] {
+        let range = NSRange(text.startIndex..., in: text)
+        return regex.matches(in: text, options: [], range: range).compactMap { match in
+            guard match.numberOfRanges > 1, let capture = Range(match.range(at: 1), in: text) else { return nil }
+            return String(text[capture])
+        }
+    }
+
+    private static func extractFirstURL(in text: String) -> URL? {
+        let range = NSRange(text.startIndex..., in: text)
+        guard let match = regexURL.firstMatch(in: text, options: [], range: range),
+              let matchRange = Range(match.range, in: text) else { return nil }
+        let candidate = String(text[matchRange]).trimmingCharacters(in: CharacterSet(charactersIn: ".,;:)）"))
+        return URL(string: candidate)
+    }
+
+    private static func friendlyURLLabel(_ url: URL) -> (title: String, detail: String?) {
+        let scheme = url.scheme?.lowercased() ?? ""
+        if scheme == "hortensia" || scheme == "laa" {
+            let host = url.host?.lowercased() ?? ""
+            switch host {
+            case "drive", "assets": return ("Drive ファイルを開く", url.path.isEmpty ? nil : url.path)
+            case "brain", "doc": return ("Doc ノートを開く", url.path.isEmpty ? nil : url.path)
+            case "work": return ("Work 画面を開く", url.path.isEmpty ? nil : url.path)
+            case "chat": return ("チャットを開く", url.path.isEmpty ? nil : url.path)
+            default: return ("アプリ内で開く", url.absoluteString)
+            }
+        }
+        let host = url.host ?? url.absoluteString
+        let path = url.path == "/" ? nil : url.path
+        return (host, path)
+    }
+
+    private static func friendlyRepoName(_ raw: String) -> String {
+        let lower = raw.lowercased()
+        if lower.hasPrefix("laa-kit") || lower == "laa-brand-system" { return "LAAKit" }
+        switch lower {
+        case "hermes-conduit": return "Hortensia"
+        case "trading-bot": return "Gazania"
+        case "voice-input": return "Campanula"
+        case "studio": return "Astrantia"
+        case "journal": return "Triteleia"
+        case "inventory": return "Alstroemeria"
+        case "codex-skills": return "スキル"
+        case "hq": return "HQ"
+        case "brain": return "Brain"
+        case "dev": return "共通基盤"
+        default: return raw
+        }
+    }
+
+    private static func extractDocPathNote(in artifact: String) -> String? {
+        guard let start = artifact.firstIndex(of: "("), let end = artifact.lastIndex(of: ")"), start < end else { return nil }
+        let inside = String(artifact[artifact.index(after: start)..<end])
+            .replacingOccurrences(of: "/Users/laa/", with: "")
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !inside.isEmpty, inside.contains(".md") || inside.contains("skills") else { return nil }
+        return truncate(inside, maxLength: 68)
+    }
+
+    private static func friendlyVerificationNote(_ artifact: String) -> String {
+        if let score = extractTestScore(in: artifact) { return score }
+        if artifact.localizedCaseInsensitiveContains("mismatch 0") { return "定期実行・設定の不整合 0件" }
+        if artifact.localizedCaseInsensitiveContains("all staff msg=") { return "All Staff への自動報告を確認" }
+        return truncate(cleanHumanProse(artifact), maxLength: 68)
+    }
+
+    private static func extractTestScore(in text: String) -> String? {
+        let range = NSRange(text.startIndex..., in: text)
+        guard let match = regexTestScore.firstMatch(in: text, options: [], range: range),
+              match.numberOfRanges > 2,
+              let passed = Range(match.range(at: 1), in: text),
+              let total = Range(match.range(at: 2), in: text) else { return nil }
+        return "テスト \(text[passed])/\(text[total]) 合格"
     }
 }
 
@@ -571,6 +1194,12 @@ final class LAAAllStaffFollowupsStore: ObservableObject {
 
     var waitingItems: [LAAAllStaffFollowup] {
         items.filter { $0.status == .waiting }
+    }
+
+    /// All non-pending-owner active requests (in_progress, triggered, ready, waiting)
+    /// shown together in the `進行中` tab in priority order.
+    var workingItems: [LAAAllStaffFollowup] {
+        inProgressItems + readyItems + waitingItems
     }
 
     var historyItems: [LAAAllStaffFollowup] {
@@ -679,6 +1308,46 @@ final class LAAAllStaffFollowupsStore: ObservableObject {
         upsert(response.data.item)
         errorMessage = nil
         return response.data.item
+    }
+
+    /// Safely confirms all `completed_pending_owner` items in one atomic Bridge call,
+    /// with a graceful sequential fallback if running against a pre-bulk Bridge.
+    @discardableResult
+    func confirmAllPendingOwner(_ bridge: LAABridgeSession) async throws -> [String] {
+        let pendingIDs = pendingOwnerItems.map(\.id)
+        guard !pendingIDs.isEmpty else { return [] }
+        saving = true
+        defer { saving = false }
+        let payload = try JSONEncoder().encode(
+            LAAAllStaffFollowupAPI.BulkConfirmRequest(ids: nil, status: "completed_pending_owner")
+        )
+        do {
+            let response: LAABridgeResponse<LAAAllStaffFollowupAPI.BulkConfirmResponse> = try await bridge.request(
+                method: "POST",
+                path: LAAAllStaffFollowupAPI.confirmBulkPath,
+                jsonBody: payload,
+                timeout: 25
+            )
+            for updated in response.data.items {
+                upsert(updated)
+            }
+            errorMessage = nil
+            return response.data.confirmedIds
+        } catch let http as LAABridgeHTTPError where http.status == 404 {
+            var confirmed: [String] = []
+            for id in pendingIDs {
+                let response: LAABridgeResponse<LAAAllStaffFollowupAPI.ItemResponse> = try await bridge.request(
+                    method: "POST",
+                    path: LAAAllStaffFollowupAPI.confirmPath(id),
+                    jsonBody: Data("{}".utf8),
+                    timeout: 20
+                )
+                upsert(response.data.item)
+                confirmed.append(id)
+            }
+            errorMessage = nil
+            return confirmed
+        }
     }
 
     func reopen(
