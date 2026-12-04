@@ -3535,6 +3535,8 @@ private struct AppearanceSettingsDetail: View {
                         }
                     }
                 }
+                LAAListDivider()
+                LAAAppearanceOrbStyleRow()
             }
             #else
             ConduitSettingsSection(title: AppLocalization.string("Theme"), symbol: "circle.lefthalf.filled", tint: .conduitAccent) {

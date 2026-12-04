@@ -39,6 +39,63 @@ final class LAAOrbTests: XCTestCase {
         XCTAssertEqual(LAATranscriptMetrics.thoughtTextSize, 14 * LAATranscriptMetrics.scale)
     }
 
+    func testOrbStyleDefaultsToGlowingBurstAndPersistsSelection() throws {
+        let suite = "laa.appearance-test.orb.\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+
+        let store = LAAOrbStyleStore(defaults: defaults)
+        XCTAssertEqual(store.style, .glowingBurst)
+        XCTAssertEqual(LAAOrbStyleStore.storedStyle(in: defaults), .glowingBurst)
+
+        store.select(.classic)
+        XCTAssertEqual(store.style, .classic)
+        XCTAssertEqual(LAAOrbStyleStore.storedStyle(in: defaults), .classic)
+
+        let reloaded = LAAOrbStyleStore(defaults: defaults)
+        XCTAssertEqual(reloaded.style, .classic)
+
+        defaults.set("unknown-orb-style", forKey: LAAOrbStyleStore.defaultsKey)
+        reloaded.reload()
+        XCTAssertEqual(reloaded.style, .glowingBurst)
+    }
+
+    func testOrbViewPreservesExactLayoutFrameForBothStyles() {
+        for style in LAAOrbStyle.allCases {
+            for diameter: CGFloat in [20, 24, 32, 160] {
+                let orb = LAAOrbView(state: .thinking, level: 0.4, diameter: diameter, isOnScreen: false, styleOverride: style)
+                let renderer = ImageRenderer(content: orb)
+                renderer.render { size, _ in
+                    XCTAssertEqual(size, CGSize(width: diameter, height: diameter))
+                }
+            }
+        }
+    }
+
+    func testGlowingBurstParametersCoverAllStatesAndPowerModes() {
+        XCTAssertEqual(MemoryLayout<LAABurstOrbUniforms>.stride, 48, "16-byte aligned 3x float4 Metal uniform layout")
+        XCTAssertGreaterThanOrEqual(LAAGlowingParticleBurstMetrics.canvasScale, 1.8)
+
+        let idle = LAAGlowingBurstParameters.target(for: .idle, level: 0)
+        let thinking = LAAGlowingBurstParameters.target(for: .thinking, level: 0)
+        let tool = LAAGlowingBurstParameters.target(for: .tool, level: 0)
+        let listeningLow = LAAGlowingBurstParameters.target(for: .listening, level: -1)
+        let listeningHigh = LAAGlowingBurstParameters.target(for: .listening, level: 2.5)
+        let speaking = LAAGlowingBurstParameters.target(for: .speaking, level: 0.8)
+
+        XCTAssertLessThan(idle.speed, thinking.speed)
+        XCTAssertLessThan(idle.burstRadius, thinking.burstRadius)
+        XCTAssertGreaterThan(tool.turbulence, thinking.turbulence)
+        XCTAssertEqual(listeningLow.audioLevel, 0.0)
+        XCTAssertEqual(listeningHigh.audioLevel, 1.0)
+        XCTAssertGreaterThan(speaking.burstRadius, idle.burstRadius)
+
+        XCTAssertEqual(LAAGlowingBurstParameters.framesPerSecond(animates: true, lowPower: false, thermalState: .nominal), 60)
+        XCTAssertEqual(LAAGlowingBurstParameters.framesPerSecond(animates: true, lowPower: true, thermalState: .nominal), 20)
+        XCTAssertEqual(LAAGlowingBurstParameters.framesPerSecond(animates: true, lowPower: false, thermalState: .serious), 30)
+        XCTAssertEqual(LAAGlowingBurstParameters.framesPerSecond(animates: false, lowPower: false, thermalState: .nominal), 0)
+    }
+
     func testTheRimReflectionIsOneClosedLoopOfLight() {
         let stops = LAAGlassRimReflection.stops
         XCTAssertEqual(stops.first?.at, 0)

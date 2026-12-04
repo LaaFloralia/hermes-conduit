@@ -5,23 +5,48 @@ import SwiftUI
 typealias LAAOrbState = LAAParticleOrb.State
 
 /// Keeps existing transcript, working-strip, and loading callers on the unified glowing burst orb.
+/// Defaults to the borderless Metal glowing particle burst (`LAAGlowingParticleBurstOrbView`)
+/// while preserving the classic starburst disc (`LAABurstOrbView`) via Appearance Settings.
 struct LAAOrbView: View {
     var state: LAAOrbState
     var level: Double = 0
     var diameter: CGFloat = LAASpace.s32
     var isOnScreen = true
+    var styleOverride: LAAOrbStyle? = nil
     @Environment(\.laaForceReduceMotion) private var forceStill
 
+    private var activeStyle: LAAOrbStyle {
+        styleOverride ?? LAAOrbStyleStore.shared.style
+    }
+
     var body: some View {
-        let hero = diameter >= LAAIconSize.tab
-        let renderSize = hero ? diameter + LAASpace.s4 : diameter
-        LAABurstOrbView(
-            state: state,
-            level: level,
-            size: renderSize,
-            isOnScreen: isOnScreen && !forceStill
-        )
-        .frame(width: diameter, height: diameter)
+        switch activeStyle {
+        case .glowingBurst:
+            let canvasExtent = diameter * LAAGlowingParticleBurstMetrics.canvasScale
+            Color.clear
+                .frame(width: diameter, height: diameter)
+                .overlay {
+                    LAAGlowingParticleBurstOrbView(
+                        state: state,
+                        level: level,
+                        diameter: diameter,
+                        isOnScreen: isOnScreen && !forceStill
+                    )
+                    .frame(width: canvasExtent, height: canvasExtent)
+                    .allowsHitTesting(false)
+                }
+                .accessibilityHidden(true)
+        case .classic:
+            let hero = diameter >= LAAIconSize.tab
+            let renderSize = hero ? diameter + LAASpace.s4 : diameter
+            LAABurstOrbView(
+                state: state,
+                level: level,
+                size: renderSize,
+                isOnScreen: isOnScreen && !forceStill
+            )
+            .frame(width: diameter, height: diameter)
+        }
     }
 }
 
