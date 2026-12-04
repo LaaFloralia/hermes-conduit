@@ -286,7 +286,7 @@ private struct LAAStockTrayHeader: View {
             if hold != nil {
                 Button(action: onResume) {
                     Text(verbatim: StockCopy.resume).laaTextStyle(.secondary).foregroundStyle(LAAColor.link)
-                        .frame(minHeight: LAAGlassActionButton.touch).contentShape(Rectangle())
+                        .fixedSize().frame(minHeight: LAAGlassActionButton.touch).contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
                 .disabled(!canResume)
@@ -295,7 +295,7 @@ private struct LAAStockTrayHeader: View {
             if showsClear {
                 Button(action: onClear) {
                     Text(verbatim: StockCopy.clear).laaTextStyle(.note).foregroundStyle(LAAColor.secondaryText)
-                        .frame(minHeight: LAAGlassActionButton.touch).contentShape(Rectangle())
+                        .fixedSize().frame(minHeight: LAAGlassActionButton.touch).contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
                 .disabled(!canClear)

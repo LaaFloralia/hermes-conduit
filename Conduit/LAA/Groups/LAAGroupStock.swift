@@ -64,11 +64,11 @@ struct LAAGroupStockRetry: Codable, Equatable {
     var displayText: String {
         let cause: String
         switch reason {
-        case "restart": cause = "再起動のため"
-        case "dispatch_failed": cause = "送信エラーのため"
-        default: cause = "応答エラーのため"
+        case "restart": cause = "再起動"
+        case "dispatch_failed": cause = "送信エラー"
+        default: cause = "応答エラー"
         }
-        return "\(cause)少し待って自動で再送します"
+        return "\(cause)・自動で再送します"
     }
 }
 
