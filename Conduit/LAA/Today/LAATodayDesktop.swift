@@ -2,14 +2,23 @@
 import LAAKit
 import SwiftUI
 
-/// Today on the Mac: a persistent agenda column on the left, the selected
-/// event (or a wide month overview) on the right.
+/// Today on the Mac: persistent 3-internal-tab switcher (`予定 / 支払い / ルーティン`),
+/// cohesive CollectUI Liquid Glass calendar header & agenda column on the left,
+/// and the selected event or spacious Day / Week / Month / Year canvas on the right.
 struct LAATodayDesktopView: View {
     @EnvironmentObject private var bridge: LAABridgeSession
+    @Binding var section: LAATodaySection
     @ObservedObject var calendar: LAATodayCalendar
+    @ObservedObject var payments: LAATodayPaymentsStore
+    @ObservedObject var routine: LAATodayRoutineStore
     @Binding var selectedEventID: String?
     @Binding var showNewEvent: Bool
+    @Binding var paymentsCreateID: Int
+    @Binding var routineCreateID: Int
+    let onConnect: () -> Void
     let openBrain: () -> Void
+
+    @Environment(\.colorScheme) private var colorScheme
     @State private var hoveredEventID: String?
     @State private var hoveredDay: Date?
     @FocusState private var listFocused: Bool
@@ -19,26 +28,74 @@ struct LAATodayDesktopView: View {
     }
 
     private var days: [Date] {
-        let calendarValue = Calendar.current
-        if calendar.mode == .month { return [calendarValue.startOfDay(for: calendar.selectedDate)] }
-        let range = calendar.mode.range(containing: calendar.selectedDate)
-        let count = calendarValue.dateComponents([.day], from: range.start, to: range.end).day ?? 1
-        let all = (0..<max(1, count)).compactMap { calendarValue.date(byAdding: .day, value: $0, to: range.start) }
-        guard calendar.mode == .list else { return all }
-        return LAACalendarMode.agendaDays(events: calendar.events, now: calendar.selectedDate)
+        let cal = Calendar.current
+        switch calendar.mode {
+        case .day, .month, .year:
+            return [cal.startOfDay(for: calendar.selectedDate)]
+        case .week:
+            return LAACalendarMode.weekDays(containing: calendar.selectedDate, calendar: cal)
+        case .list:
+            return LAACalendarMode.agendaDays(events: calendar.events, now: calendar.selectedDate, calendar: cal)
+        }
     }
 
     var body: some View {
+        Group {
+            switch section {
+            case .schedule:
+                scheduleSplit
+            case .payments:
+                VStack(alignment: .leading, spacing: 0) {
+                    desktopTopHeader
+                    Rectangle().fill(LAAColor.separator).frame(height: LAAStroke.rule)
+                    LAATodayPaymentsView(
+                        store: payments,
+                        createID: paymentsCreateID,
+                        onCreateConsumed: { paymentsCreateID = 0 },
+                        onConnect: onConnect
+                    )
+                }
+            case .routine:
+                VStack(alignment: .leading, spacing: 0) {
+                    desktopTopHeader
+                    Rectangle().fill(LAAColor.separator).frame(height: LAAStroke.rule)
+                    LAATodayRoutineView(
+                        store: routine,
+                        createID: routineCreateID,
+                        onCreateConsumed: { routineCreateID = 0 },
+                        onConnect: onConnect
+                    )
+                }
+            }
+        }
+        .background(LAAColor.background)
+        .accessibilityIdentifier("laa.today.desktop")
+    }
+
+    private var desktopTopHeader: some View {
+        VStack(alignment: .leading, spacing: LAASpace.s12) {
+            LAAScreenHeader(title: "Today", identifier: "laa.today.title")
+            LAATodaySectionSelector(selection: $section)
+        }
+        .padding(.horizontal, LAASpacing.horizontal)
+        .padding(.vertical, LAASpace.s12)
+    }
+
+    private var scheduleSplit: some View {
         LAAMacListDetail(listWidth: 440) {
             VStack(spacing: 0) {
                 controls
-                Rectangle().fill(LAAColor.separator).frame(height: 1)
+                Rectangle().fill(LAAColor.separator).frame(height: LAAStroke.rule)
                 ScrollView {
                     LazyVStack(alignment: .leading, spacing: LAASpacing.section) {
                         if calendar.isLoading && !calendar.loaded { LAALoadingDots() }
-                        ForEach(days, id: \.timeIntervalSince1970) { day in daySection(day) }
-
-                    }.padding(LAASpacing.horizontal)
+                        if bridge.status != .paired && !calendar.loaded {
+                            unpairedInlinePrompt
+                        } else {
+                            ForEach(days, id: \.timeIntervalSince1970) { day in daySection(day) }
+                        }
+                    }
+                    .padding(LAASpacing.horizontal)
                 }
             }
             .background(LAAColor.background)
@@ -53,7 +110,7 @@ struct LAATodayDesktopView: View {
             // for the menu's per-section new item, and ⌘R reloads from the
             // menu like every other section.
             .laaMacSectionCommands(LAAMacSectionCommands(
-                newTitle: "Add Event",
+                newTitle: LAACopy.Today.addEvent,
                 newShortcut: "n",
                 newModifiers: [.command, .shift],
                 canCreate: calendar.calendars.contains(where: \.writable),
@@ -64,54 +121,45 @@ struct LAATodayDesktopView: View {
         } detail: {
             detail
         }
-        .accessibilityIdentifier("laa.today.desktop")
         .onChange(of: calendar.events.map(\.id), initial: true) { _, ids in
             if let selectedEventID, !ids.contains(selectedEventID) { self.selectedEventID = nil }
-            if calendar.mode != .month, selectedEventID == nil, let first = calendar.events.first { selectedEventID = first.id }
         }
         .onChange(of: calendar.mode) { _, mode in
-            if mode == .month { selectedEventID = nil }
+            if mode == .month || mode == .year { selectedEventID = nil }
         }
     }
 
     private var controls: some View {
-        VStack(alignment: .leading, spacing: LAASpacing.x3) {
+        VStack(alignment: .leading, spacing: LAASpace.s12) {
             LAAScreenHeader(title: "Today", identifier: "laa.today.title")
-            LAASegmentedControl(values: LAACalendarMode.visibleModes, selection: $calendar.mode, title: \.title, identifier: { "laa.calendar.mode." + $0.rawValue })
-            .accessibilityElement(children: .contain)
-            .accessibilityIdentifier("laa.calendar.mode")
+            LAATodaySectionSelector(selection: $section)
 
-            if calendar.mode != .list {
-            HStack(spacing: LAASpacing.x2) {
-                LAAChromeIconButton(icon: .back, label: "Back", tint: LAAColor.text) { moveDate(-1) }
-                DatePicker(selection: $calendar.selectedDate, displayedComponents: .date) {
-                    Text(verbatim: "Date")
+            LAATodayCalendarHeaderCard(
+                calendar: calendar,
+                onMovePeriod: moveDate,
+                onJumpToday: {
+                    calendar.jumpToToday()
+                    selectedEventID = nil
+                },
+                onSelectDate: { date in
+                    calendar.selectedDate = date
+                    selectedEventID = nil
                 }
-                .labelsHidden()
-                .frame(maxWidth: 190)
-                Button { calendar.selectedDate = Date(); selectedEventID = nil } label: { Text(verbatim: "Today") }
-                    .buttonStyle(.laaSecondary)
-                LAAChromeIconButton(systemName: "chevron.right", label: "Next", tint: LAAColor.text) { moveDate(1) }
-                Spacer(minLength: 0)
-            }
-            }
+            )
 
-            if !calendar.calendars.isEmpty {
-                LAASectionHeader("Calendar") {
-                    ForEach(calendar.calendars) { item in
-                        Button {
-                            if calendar.selectedCalendarIDs.contains(item.id) { calendar.selectedCalendarIDs.remove(item.id) }
-                            else { calendar.selectedCalendarIDs.insert(item.id) }
-                        } label: {
-                            Label { Text(verbatim: item.title) }
-                            icon: { Image(systemName: calendar.selectedCalendarIDs.contains(item.id) ? "checkmark.circle.fill" : "circle") }
-                        }
-                    }
+            LAATodayCalendarModeDock(
+                calendar: calendar,
+                onSelectMode: { mode in calendar.selectMode(mode) },
+                onToggleAgenda: { calendar.toggleAgendaList() },
+                onJumpToday: {
+                    calendar.jumpToToday()
+                    selectedEventID = nil
                 }
-            }
+            )
 
             if let message = calendar.errorMessage {
                 LAAInlineFailure(reason: message) { Task { await calendar.refresh(bridge: bridge) } }
+                    .accessibilityIdentifier("laa.today.error")
             }
             if calendar.skippedCount > 0 {
                 Text(verbatim: "読み取れない予定を\(calendar.skippedCount)件除外しました。")
@@ -121,15 +169,30 @@ struct LAATodayDesktopView: View {
         .padding(LAASpacing.horizontal)
     }
 
+    private var unpairedInlinePrompt: some View {
+        VStack(alignment: .leading, spacing: LAASpace.s12) {
+            Text(verbatim: LAACopy.macOffline)
+                .laaTextStyle(.heading)
+                .foregroundStyle(LAAColor.text)
+            Text(verbatim: "設定からMacに接続してください")
+                .laaTextStyle(.secondary)
+                .foregroundStyle(LAAColor.secondaryText)
+            Button(action: onConnect) { Text(verbatim: LAACopy.WorkTab.connect) }
+                .laaGlassButton(prominent: true)
+                .accessibilityIdentifier("work.connect")
+        }
+        .padding(.vertical, LAASpace.s16)
+    }
+
     private func daySection(_ day: Date) -> some View {
         let end = Calendar.current.date(byAdding: .day, value: 1, to: day) ?? day
         let events = calendar.events.filter { $0.overlaps(start: day, end: end) }
-        return VStack(alignment: .leading, spacing: LAASpacing.x2) {
+        return VStack(alignment: .leading, spacing: LAASpace.s8) {
             LAASectionHeader(Calendar.current.isDateInToday(day)
-                 ? "今日 · " + LAADateText.string(day, .day)
+                 ? LAACopy.Today.todayBadge + " · " + LAADateText.string(day, .day)
                  : LAADateText.string(day, .day))
             if events.isEmpty {
-                LAAEmptyState(message: "No Events")
+                LAAEmptyState(message: LAACopy.Today.noEvents)
             } else {
                 LAAListSurface {
                     ForEach(Array(events.enumerated()), id: \.element.id) { index, event in
@@ -143,11 +206,16 @@ struct LAATodayDesktopView: View {
 
     private func eventRow(_ event: LAACalendarEvent) -> some View {
         Button { selectedEventID = event.id } label: {
-            HStack(alignment: .top, spacing: LAASpacing.x3) {
-                RoundedRectangle(cornerRadius: 4).fill(color(for: event)).frame(width: 4)
+            HStack(alignment: .top, spacing: LAASpace.s12) {
+                RoundedRectangle(cornerRadius: LAARadius.small)
+                    .fill(LAATodayCalendarPalette.accent(for: event, in: calendar.calendars))
+                    .frame(width: 4)
+                    .accessibilityHidden(true)
                 VStack(alignment: .leading, spacing: 3) {
-                    Text(verbatim: event.allDay ? "All Day" : LAADateText.string(event.start, .time) + "–" + LAADateText.string(event.end, .time))
-                        .laaTextStyle(.secondary).foregroundStyle(LAAColor.secondaryText)
+                    Text(verbatim: event.allDay ? LAACopy.Today.allDay : LAADateText.string(event.start, .time) + "–" + LAADateText.string(event.end, .time))
+                        .laaTextStyle(.secondary)
+                        .monospacedDigit()
+                        .foregroundStyle(LAAColor.secondaryText)
                     Text(verbatim: event.title).laaTextStyle(.rowTitle)
                         .foregroundStyle(LAAColor.text).lineLimit(2)
                     if let location = event.location, !location.isEmpty {
@@ -157,9 +225,9 @@ struct LAATodayDesktopView: View {
                 }
                 Spacer(minLength: 0)
             }
-            .padding(.horizontal, LAASpacing.x4)
+            .padding(.horizontal, LAASpace.s16)
             .frame(maxWidth: .infinity, minHeight: LAASpacing.minimumRowHeight, alignment: .leading)
-            .padding(.vertical, 8)
+            .padding(.vertical, LAASpace.s8)
             .background(rowBackground(event.id))
             .contentShape(Rectangle())
         }
@@ -174,20 +242,63 @@ struct LAATodayDesktopView: View {
             LAACalendarDetail(event: selectedEvent, calendars: calendar.calendars, changed: {
                 Task { await calendar.refresh(bridge: bridge) }
             }, onClose: { selectedEventID = nil })
-        } else if calendar.mode == .month {
-            monthOverview
-        } else if let message = calendar.errorMessage {
-            VStack(spacing: LAASpacing.x3) {
-                Image(systemName: "calendar.badge.exclamationmark")
-                    .font(.system(size: 36, weight: .light)).foregroundStyle(LAAColor.secondaryText)
-                Text(verbatim: message).multilineTextAlignment(.center).foregroundStyle(LAAColor.text)
-                Button { Task { await calendar.refresh(bridge: bridge) } } label: { Text(verbatim: "Retry") }
-                    .laaGlassButton(prominent: true)
-            }
-            .padding(LAASpacing.x8).frame(maxWidth: 560)
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
         } else {
-            LAAMacEmptyDetail(symbol: "calendar", title: LAACopy.macNoEventTitle)
+            switch calendar.mode {
+            case .day:
+                LAATodayDayTimelineView(
+                    day: calendar.selectedDate,
+                    events: calendar.events,
+                    calendars: calendar.calendars,
+                    selectedEventID: selectedEventID,
+                    onSelect: { selectedEventID = $0.id }
+                )
+                .padding(.horizontal, LAASpace.s24)
+                .padding(.vertical, LAASpace.s16)
+                .background(LAAColor.background)
+            case .week:
+                LAATodayWeekMatrixView(
+                    selectedDate: calendar.selectedDate,
+                    events: calendar.events,
+                    calendars: calendar.calendars,
+                    onSelectDay: { date in
+                        calendar.selectedDate = date
+                        selectedEventID = nil
+                    },
+                    onSelectEvent: { selectedEventID = $0.id }
+                )
+                .padding(.horizontal, LAASpace.s24)
+                .padding(.vertical, LAASpace.s16)
+                .background(LAAColor.background)
+            case .month:
+                monthOverview
+            case .year:
+                LAATodayYearOverviewView(
+                    selectedDate: calendar.selectedDate,
+                    events: calendar.events,
+                    onSelectMonth: { monthStart in
+                        let cal = Calendar.current
+                        calendar.selectedDate = cal.isDate(monthStart, equalTo: Date(), toGranularity: .month) ? Date() : monthStart
+                        calendar.selectMode(.month)
+                    }
+                )
+                .padding(.horizontal, LAASpace.s24)
+                .padding(.vertical, LAASpace.s16)
+                .background(LAAColor.background)
+            case .list:
+                if let message = calendar.errorMessage {
+                    VStack(spacing: LAASpace.s12) {
+                        Image(systemName: "calendar.badge.exclamationmark")
+                            .font(.system(size: 36, weight: .light)).foregroundStyle(LAAColor.secondaryText)
+                        Text(verbatim: message).multilineTextAlignment(.center).foregroundStyle(LAAColor.text)
+                        Button { Task { await calendar.refresh(bridge: bridge) } } label: { Text(verbatim: "Retry") }
+                            .laaGlassButton(prominent: true)
+                    }
+                    .padding(LAASpace.s32).frame(maxWidth: 560)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                } else {
+                    LAAMacEmptyDetail(symbol: "calendar", title: LAACopy.macNoEventTitle)
+                }
+            }
         }
     }
 
@@ -199,14 +310,14 @@ struct LAATodayDesktopView: View {
         return GeometryReader { proxy in
             let metrics = LAATodayMonthLayout.metrics(for: proxy.size)
             ScrollView {
-                VStack(alignment: .leading, spacing: LAASpacing.x4) {
+                VStack(alignment: .leading, spacing: LAASpace.s16) {
                     Text(verbatim: month).font(LAAType.title(month)).foregroundStyle(LAAColor.text)
                     LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 1), count: 7), spacing: 1) {
                         ForEach(["日", "月", "火", "水", "木", "金", "土"], id: \.self) { symbol in
                             Text(verbatim: symbol).laaTextStyle(.secondary).fontWeight(.semibold)
                                 .foregroundStyle(LAAColor.secondaryText)
                                 .frame(maxWidth: .infinity, minHeight: 28)
-                                .background(LAAColor.surface)
+                                .background(LAAColor.subtleSurface)
                         }
                         ForEach(days, id: \.timeIntervalSince1970) { day in
                             monthCell(day,
@@ -217,14 +328,14 @@ struct LAATodayDesktopView: View {
                     }
                     .background(LAAColor.separator)
                     .clipShape(RoundedRectangle(cornerRadius: LAARadius.card))
-                    .overlay(RoundedRectangle(cornerRadius: LAARadius.card).stroke(LAAColor.separator, lineWidth: 1))
+                    .overlay(RoundedRectangle(cornerRadius: LAARadius.card).stroke(LAAColor.separator, lineWidth: LAAStroke.rule))
                     .accessibilityIdentifier("laa.today.month.grid")
                 }
                 .padding(.horizontal, metrics.horizontalPadding)
-                .padding(.vertical, LAASpacing.x6)
+                .padding(.vertical, LAASpace.s24)
                 .frame(maxWidth: .infinity, alignment: .topLeading)
             }
-            .background(LAAColor.surface)
+            .background(LAAColor.background)
         }
     }
 
@@ -236,31 +347,38 @@ struct LAATodayDesktopView: View {
         return Button {
             calendar.selectedDate = day; selectedEventID = nil
         } label: {
-            VStack(alignment: .leading, spacing: LAASpacing.x1) {
-                HStack(spacing: LAASpacing.x1) {
+            VStack(alignment: .leading, spacing: LAASpace.s4) {
+                HStack(spacing: LAASpace.s4) {
                     Text(verbatim: LAADateText.string(day, .dayNumber))
                         .monospacedDigit()
                         .laaTextStyle(.body).fontWeight(selected || today ? .semibold : .regular)
-                        .foregroundStyle(today ? LAAColor.link : (inMonth ? LAAColor.text : LAAColor.secondaryText.opacity(0.55)))
+                        .foregroundStyle(selected ? LAAColor.filledButtonText
+                                         : (today ? LAAColor.link : (inMonth ? LAAColor.text : LAAColor.secondaryText.opacity(0.55))))
+                        .frame(minWidth: 26, minHeight: 26)
+                        .background {
+                            if selected { Circle().fill(LAAColor.filledButton) }
+                            else if today { Circle().fill(LAAColor.selectionFill) }
+                        }
                     Spacer(minLength: 0)
-                    if today {
-                        Circle().fill(LAAColor.link).frame(width: 6, height: 6)
-                            .accessibilityHidden(true)
-                    }
                 }
                 if displayed.shown > 0 {
                     VStack(alignment: .leading, spacing: 3) {
                         ForEach(events.prefix(displayed.shown)) { event in
-                            HStack(spacing: 4) {
-                                RoundedRectangle(cornerRadius: 4)
-                                    .fill(color(for: event))
+                            let tint = LAATodayCalendarPalette.cardTint(for: event, in: calendar.calendars, colorScheme: colorScheme)
+                            HStack(spacing: LAASpace.s4) {
+                                RoundedRectangle(cornerRadius: LAARadius.small)
+                                    .fill(LAATodayCalendarPalette.accent(for: event, in: calendar.calendars))
                                     .frame(width: 3, height: 12)
                                     .accessibilityHidden(true)
                                 Text(verbatim: event.title)
                                     .laaTextStyle(.note)
                                     .foregroundStyle(inMonth ? LAAColor.text : LAAColor.secondaryText)
                                     .lineLimit(1)
+                                Spacer(minLength: 0)
                             }
+                            .padding(.horizontal, LAASpace.s4)
+                            .padding(.vertical, 2)
+                            .background(tint, in: RoundedRectangle(cornerRadius: LAARadius.small, style: .continuous))
                         }
                     }
                 }
@@ -272,8 +390,7 @@ struct LAATodayDesktopView: View {
                 }
                 Spacer(minLength: 0)
             }
-            .padding(LAASpacing.x2)
-            // laa-design:allow oversized-button month-grid-cell
+            .padding(LAASpace.s8)
             .frame(maxWidth: .infinity, minHeight: metrics.cellHeight, alignment: .topLeading)
             .background(cellBackground(day: day, selected: selected, today: today))
             .contentShape(Rectangle())
@@ -287,7 +404,7 @@ struct LAATodayDesktopView: View {
     private func cellBackground(day: Date, selected: Bool, today: Bool) -> Color {
         if selected { return LAAColor.selectionFill }
         if hoveredDay == day || today { return LAAColor.subtleSurface }
-        return LAAColor.surface
+        return LAAColor.background
     }
 
     private func rowBackground(_ id: String) -> Color {
@@ -297,9 +414,7 @@ struct LAATodayDesktopView: View {
     }
 
     private func moveDate(_ direction: Int) {
-        let component: Calendar.Component = calendar.mode == .month ? .month : .day
-        let step = calendar.mode == .week || calendar.mode == .list ? 7 : 1
-        calendar.selectedDate = Calendar.current.date(byAdding: component, value: direction * step, to: calendar.selectedDate) ?? calendar.selectedDate
+        calendar.selectedDate = calendar.mode.step(calendar.selectedDate, by: direction)
         selectedEventID = nil
     }
 
@@ -309,13 +424,6 @@ struct LAATodayDesktopView: View {
         if let next = LAAWorkDesktopList.next(current: current, count: ids.count, delta: delta) {
             selectedEventID = ids[next]
         }
-    }
-
-    private func color(for event: LAACalendarEvent) -> Color {
-        guard let hex = calendar.calendars.first(where: { $0.id == event.calendarId })?.color,
-              let value = UInt(hex.trimmingCharacters(in: CharacterSet(charactersIn: "#")), radix: 16) else { return LAAColor.link }
-        // laa-design:allow hard-colour calendar-provided-event-colour
-        return Color(red: Double((value >> 16) & 255) / 255, green: Double((value >> 8) & 255) / 255, blue: Double(value & 255) / 255)
     }
 }
 

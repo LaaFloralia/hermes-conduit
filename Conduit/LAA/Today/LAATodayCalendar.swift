@@ -78,14 +78,57 @@ struct LAACalendarResponse: Codable {
     @Published private(set) var calendars: [LAAGoogleCalendar] = []
     @Published var selectedCalendarIDs: Set<String> = []
     @Published var selectedDate = Date()
-    /// Today opens on the month (the owner, 2026-11-11); Agenda and Week stay
-    /// one tap away in the switcher.
-    @Published var mode: LAACalendarMode = .month
+    /// Today › 予定 opens on the CollectUI Day timeline with its cohesive Liquid Glass
+    /// week strip and large date surface; Week, Month, Year and Agenda stay one tap away.
+    @Published var mode: LAACalendarMode = .day
+    /// Remembers the last non-list calendar mode when toggling between Agenda and Calendar.
+    @Published private(set) var lastCalendarMode: LAACalendarMode = .day
     private var cacheKey: String?
     private var generation = 0
     private var currentDay = Calendar.current.startOfDay(for: Date())
     // LAA personal copy is rendered with Text(verbatim:).
     private static let connectMessage = "Disconnected"
+
+    init() {
+        #if DEBUG
+        if let launched = LAACalendarMode.launched {
+            mode = launched
+            if launched != .list { lastCalendarMode = launched }
+        }
+        #endif
+    }
+
+    func selectMode(_ next: LAACalendarMode) {
+        if next != .list { lastCalendarMode = next }
+        mode = next
+    }
+
+    func toggleAgendaList() {
+        if mode == .list {
+            mode = lastCalendarMode
+        } else {
+            lastCalendarMode = mode
+            mode = .list
+        }
+    }
+
+    func jumpToToday(now: Date = Date(), calendar: Calendar = .current) {
+        selectedDate = now
+        currentDay = calendar.startOfDay(for: now)
+    }
+
+    func isViewingToday(now: Date = Date(), calendar: Calendar = .current) -> Bool {
+        switch mode {
+        case .day, .list:
+            return calendar.isDate(selectedDate, inSameDayAs: now)
+        case .week:
+            return calendar.isDate(selectedDate, equalTo: now, toGranularity: .weekOfYear)
+        case .month:
+            return calendar.isDate(selectedDate, equalTo: now, toGranularity: .month)
+        case .year:
+            return calendar.isDate(selectedDate, equalTo: now, toGranularity: .year)
+        }
+    }
 
     /// Preserve deliberately browsed weeks/months; the agenda always follows today.
     @discardableResult func updateToday(now: Date = Date(), calendar: Calendar = .current) -> Bool {
@@ -108,7 +151,6 @@ struct LAACalendarResponse: Codable {
     }
 
     func refresh(bridge: LAABridgeSession, now: Date = Date()) async {
-        guard mode != .habits else { return }
         guard bridge.status == .paired, let deviceID = bridge.deviceID else {
             cacheKey = nil; calendars = []; selectedCalendarIDs = []
             await refresh(isPaired: false) { LAACalendarResponse(items: []) }; return
@@ -136,7 +178,7 @@ struct LAACalendarResponse: Codable {
                 WidgetCenter.shared.reloadTimelines(ofKind: "LAANextEvent")
                 return
             }
-            let range = mode.range(containing: selectedDate)
+            let range = mode.fetchRange(containing: selectedDate)
             var parts = URLComponents(); parts.path = "/v1/calendar/events"
             let iso = ISO8601DateFormatter()
             parts.queryItems = [URLQueryItem(name: "start", value: iso.string(from: range.start)), URLQueryItem(name: "end", value: iso.string(from: range.end))]
@@ -146,7 +188,7 @@ struct LAACalendarResponse: Codable {
             let values = try response.data.items.map { try $0.value() }.sorted { $0.start < $1.start }
             guard current == generation, !Task.isCancelled else { return }
             events = values; skippedCount = response.data.skippedCount ?? 0; loaded = true; saveLocal()
-            // Only publish a next-event snapshot when this range contains now.
+            // Only publish a next-event snapshot when this range contains now (avoid Foundation Date >=).
             if !(now < range.start) && range.end > now {
                 LAACalendarSnapshot.save(.init(updatedAt: now, events: values))
                 WidgetCenter.shared.reloadTimelines(ofKind: "LAANextEvent")
@@ -219,6 +261,54 @@ struct LAACalendarResponse: Codable {
         events = eventsForTesting ?? []
         loaded = eventsForTesting != nil
         errorMessage = errorForTesting
+    }
+
+    /// Rich sample schedule for DEBUG-only visual capture (`-LAA_UI_TEST_TODAY_FIXTURE`).
+    /// Never compiled into Release binaries.
+    static func debugFixture(now: Date = Date(), calendar: Calendar = .current) -> LAATodayCalendar {
+        let day = calendar.startOfDay(for: now)
+        let calendars = [
+            LAAGoogleCalendar(id: "work@laa-inc.com", title: "LAA Work", color: "#00585E", selected: true, writable: true),
+            LAAGoogleCalendar(id: "design@laa-inc.com", title: "Atelier", color: "#6C244C", selected: true, writable: true),
+            LAAGoogleCalendar(id: "personal@laa-inc.com", title: "Personal", color: "#2E6B4A", selected: true, writable: true)
+        ]
+        func makeEvent(_ id: String, _ title: String, dayOffset: Int, startHour: Double, durationHours: Double,
+                       calendarID: String, location: String? = nil, allDay: Bool = false) -> LAACalendarEvent {
+            let base = calendar.date(byAdding: .day, value: dayOffset, to: day) ?? day
+            let start = allDay ? base : base.addingTimeInterval(startHour * 3600)
+            let end = allDay ? (calendar.date(byAdding: .day, value: 1, to: base) ?? base.addingTimeInterval(86400))
+                             : start.addingTimeInterval(durationHours * 3600)
+            var event = LAACalendarEvent(id: calendarID + ":" + id, title: title, start: start, end: end,
+                                         allDay: allDay, location: location)
+            event.googleID = id
+            event.calendarId = calendarID
+            event.etag = "fixture-etag"
+            return event
+        }
+        let samples: [LAACalendarEvent] = [
+            makeEvent("allday-1", "展示会チェック", dayOffset: 0, startHour: 0, durationHours: 24,
+                      calendarID: "design@laa-inc.com", location: "東京", allDay: true),
+            makeEvent("ev-1", "朝会・スタンドアップ", dayOffset: 0, startHour: 10.0, durationHours: 0.75,
+                      calendarID: "work@laa-inc.com", location: "オンライン"),
+            makeEvent("ev-2", "Lunch", dayOffset: 0, startHour: 12.5, durationHours: 0.75,
+                      calendarID: "personal@laa-inc.com"),
+            makeEvent("ev-3", "Team sync", dayOffset: 0, startHour: 16.5, durationHours: 1.0,
+                      calendarID: "work@laa-inc.com", location: "Studio"),
+            makeEvent("ev-4", "デザインレビュー", dayOffset: 0, startHour: 17.0, durationHours: 1.0,
+                      calendarID: "design@laa-inc.com"),
+            makeEvent("ev-5", "スプリント計画", dayOffset: 1, startHour: 11.0, durationHours: 1.5,
+                      calendarID: "work@laa-inc.com"),
+            makeEvent("ev-6", "ヨガ", dayOffset: -1, startHour: 8.5, durationHours: 1.0,
+                      calendarID: "personal@laa-inc.com"),
+            makeEvent("ev-7", "月次レビュー", dayOffset: 2, startHour: 14.0, durationHours: 1.5,
+                      calendarID: "design@laa-inc.com")
+        ]
+        let model = LAATodayCalendar(eventsForTesting: samples, calendarsForTesting: calendars)
+        model.selectedDate = now
+        if let launched = LAACalendarMode.launched {
+            model.selectMode(launched)
+        }
+        return model
     }
     #endif
 }

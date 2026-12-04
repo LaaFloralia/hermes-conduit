@@ -25,8 +25,20 @@ enum LAACopy {
     static let brand = "LAA"
     static let agent = "Monet"
     static let settings = "Settings"
-    /// The Today tab's fourth segment. English like the tab names; not an upstream catalog key.
-    static let habitsMode = "Habits"
+    enum Today {
+        static let sectionSchedule = "予定"
+        static let sectionPayments = "支払い"
+        static let sectionRoutine = "ルーティン"
+        static let todayBadge = "今日"
+        static let jumpToToday = "Today"
+        static let nowLabel = "now"
+        static let allDay = "All Day"
+        static let noEvents = "No Events"
+        static let addEvent = "Add Event"
+        static let addPayment = "Add Payment"
+        static let addRoutine = "Add Routine"
+        static let visibleCalendars = "Visible Calendars"
+    }
     static let loginMacAddress = "Mac Address"
     static let loginMacSubtitle = "Connect to Mac"
     static let plugin = "Connection Status"

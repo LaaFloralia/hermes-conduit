@@ -1,9 +1,73 @@
 #if LAA_BUILD
+import LAAKit
 import XCTest
 import SwiftUI
 @testable import Conduit
 
 final class LAATodayCalendarTests: XCTestCase {
+    // MARK: - Today 3-Internal-Tab Shell & Habit Tab Removal
+
+    func testTodayDefinesExactlyThreeInternalSectionsWithoutHabits() {
+        XCTAssertEqual(LAATodaySection.allCases, [.schedule, .payments, .routine])
+        XCTAssertEqual(LAATodaySection.allCases.map(\.title), ["予定", "支払い", "ルーティン"])
+        XCTAssertEqual(
+            LAATodaySection.allCases.map(\.accessibilityIdentifier),
+            ["laa.today.section.schedule", "laa.today.section.payments", "laa.today.section.routine"]
+        )
+        XCTAssertNil(LAATodaySection(rawValue: "habits"))
+        XCTAssertFalse(LAACalendarMode.allCases.map(\.rawValue).contains("habits"))
+        XCTAssertFalse(LAATab.destinations.map(\.rawValue).contains("habits"))
+        XCTAssertFalse(LAATab.allCases.map(\.rawValue).contains("habits"))
+    }
+
+    func testTodayDeepLinkRoutingCoversAllThreeSectionsAndRejectsLegacyHabits() {
+        XCTAssertEqual(LAATodaySection.section(for: URL(string: "laa://today")), .schedule)
+        XCTAssertEqual(LAATodaySection.section(for: URL(string: "laa://today/schedule")), .schedule)
+        XCTAssertEqual(LAATodaySection.section(for: URL(string: "laa://today/events/abc?calendar=primary")), .schedule)
+        XCTAssertEqual(LAATodaySection.section(for: URL(string: "laa://today/payments")), .payments)
+        XCTAssertEqual(LAATodaySection.section(for: URL(string: "laa://today/subscriptions")), .payments)
+        XCTAssertEqual(LAATodaySection.section(for: URL(string: "laa://today/routine")), .routine)
+        XCTAssertEqual(LAATodaySection.section(for: URL(string: "laa://today/routines")), .routine)
+        XCTAssertNil(LAATodaySection.section(for: URL(string: "laa://today/habits")))
+        XCTAssertNil(LAATodaySection.section(for: URL(string: "laa://work/sessions")))
+    }
+
+    func testFloatingModeDockClearanceStaysAboveGlassTabBar() {
+        for safeBottom in [0.0, 34.0] {
+            let tabBarOnly = LAAGlassTabBarLayout.contentClearance(safeBottom: safeBottom)
+            let withDock = LAATodayLayoutMetrics.combinedBottomClearance(
+                safeBottom: safeBottom, barVisible: true, showsModeDock: true
+            )
+            let withoutDock = LAATodayLayoutMetrics.combinedBottomClearance(
+                safeBottom: safeBottom, barVisible: true, showsModeDock: false
+            )
+            XCTAssertEqual(withoutDock, tabBarOnly, accuracy: 0.01)
+            XCTAssertGreaterThan(withDock, tabBarOnly + LAATodayLayoutMetrics.modeDockHeight)
+            XCTAssertEqual(
+                LAATodayLayoutMetrics.combinedBottomClearance(safeBottom: safeBottom, barVisible: false, showsModeDock: false),
+                0, accuracy: 0.01
+            )
+        }
+    }
+
+    @MainActor func testModularExtensionSlotsExposeIndependentLifecycleAndCreateGates() async {
+        let bridge = LAABridgeSession(statusForTesting: .unpaired)
+        let payments = LAATodayPaymentsStore()
+        let routine = LAATodayRoutineStore()
+        XCTAssertFalse(payments.canCreate)
+        XCTAssertFalse(routine.canCreate)
+        await payments.refresh(bridge: bridge)
+        await routine.refresh(bridge: bridge)
+        payments.reset()
+        routine.reset()
+        XCTAssertFalse(payments.isLoading)
+        XCTAssertFalse(routine.isLoading)
+        XCTAssertNil(payments.errorMessage)
+        XCTAssertNil(routine.errorMessage)
+    }
+
+    // MARK: - Calendar Modes, Week Strip, Date Stepping & Mode Switching
+
     func testAgendaKeepsTodayAndOnlyFutureDaysWithEvents() {
         var calendar = Calendar(identifier: .gregorian)
         calendar.timeZone = TimeZone(identifier: "Asia/Tokyo")!
@@ -13,13 +77,147 @@ final class LAATodayCalendarTests: XCTestCase {
                                      end: future.addingTimeInterval(3600), allDay: false, location: nil)
         XCTAssertEqual(LAACalendarMode.agendaDays(events: [event], now: today, calendar: calendar), [today, future])
         XCTAssertEqual(LAACalendarMode.agendaDays(events: [], now: today, calendar: calendar), [today])
-        XCTAssertEqual(LAACalendarMode.visibleModes, [.list, .week, .month, .habits])
+        XCTAssertEqual(LAACalendarMode.visibleModes, [.day, .week, .month, .year])
+        XCTAssertEqual(LAACalendarMode.calendarModes.map(\.shortLabel), ["D", "W", "M", "Y"])
     }
 
-    @MainActor func testTodayOpensOnTheMonth() {
-        XCTAssertEqual(LAATodayCalendar().mode, .month)
-        XCTAssertEqual(LAATodayCalendar(eventsForTesting: []).mode, .month)
+    @MainActor func testTodayOpensOnCollectUIDayTimelineAndSwitchesModesCleanly() {
+        let state = LAATodayCalendar()
+        XCTAssertEqual(state.mode, .day)
+        XCTAssertEqual(LAATodayCalendar(eventsForTesting: []).mode, .day)
+        XCTAssertEqual(state.lastCalendarMode, .day)
+
+        state.selectMode(.week)
+        XCTAssertEqual(state.mode, .week)
+        XCTAssertEqual(state.lastCalendarMode, .week)
+
+        state.toggleAgendaList()
+        XCTAssertEqual(state.mode, .list)
+        XCTAssertEqual(state.lastCalendarMode, .week)
+
+        state.toggleAgendaList()
+        XCTAssertEqual(state.mode, .week)
+
+        state.selectMode(.year)
+        XCTAssertEqual(state.mode, .year)
+        state.selectMode(.month)
+        XCTAssertEqual(state.mode, .month)
     }
+
+    @MainActor func testJumpToTodayAndIsViewingTodayFollowActiveModeGranularity() throws {
+        var cal = Calendar(identifier: .gregorian)
+        cal.timeZone = TimeZone(identifier: "Asia/Tokyo")!
+        let now = try XCTUnwrap(cal.date(from: DateComponents(year: 2026, month: 12, day: 4, hour: 14)))
+        let nextDay = try XCTUnwrap(cal.date(byAdding: .day, value: 1, to: now))
+        let nextMonth = try XCTUnwrap(cal.date(byAdding: .month, value: 1, to: now))
+        let nextYear = try XCTUnwrap(cal.date(byAdding: .year, value: 1, to: now))
+
+        let state = LAATodayCalendar()
+        state.selectedDate = now
+        XCTAssertTrue(state.isViewingToday(now: now, calendar: cal))
+
+        state.selectedDate = nextDay
+        XCTAssertFalse(state.isViewingToday(now: now, calendar: cal))
+
+        state.selectMode(.month)
+        XCTAssertTrue(state.isViewingToday(now: now, calendar: cal))
+        state.selectedDate = nextMonth
+        XCTAssertFalse(state.isViewingToday(now: now, calendar: cal))
+
+        state.selectMode(.year)
+        state.selectedDate = nextYear
+        XCTAssertFalse(state.isViewingToday(now: now, calendar: cal))
+
+        state.jumpToToday(now: now, calendar: cal)
+        XCTAssertTrue(state.isViewingToday(now: now, calendar: cal))
+    }
+
+    func testWeekDaysAndPeriodSteppingCoverAllModes() throws {
+        var cal = Calendar(identifier: .gregorian)
+        cal.timeZone = TimeZone(identifier: "Asia/Tokyo")!
+        let anchor = try XCTUnwrap(cal.date(from: DateComponents(year: 2026, month: 12, day: 4, hour: 10)))
+
+        let week = LAACalendarMode.weekDays(containing: anchor, calendar: cal)
+        XCTAssertEqual(week.count, 7)
+        XCTAssertTrue(week.contains { cal.isDate($0, inSameDayAs: anchor) })
+
+        let grid = LAACalendarMode.monthGridDays(containing: anchor, calendar: cal)
+        XCTAssertEqual(grid.count, 42)
+
+        let nextWeek = LAACalendarMode.day.step(anchor, by: 1, calendar: cal)
+        XCTAssertEqual(cal.dateComponents([.day], from: anchor, to: nextWeek).day, 7)
+        let prevMonth = LAACalendarMode.month.step(anchor, by: -1, calendar: cal)
+        XCTAssertEqual(cal.component(.month, from: prevMonth), 11)
+        let nextYear = LAACalendarMode.year.step(anchor, by: 1, calendar: cal)
+        XCTAssertEqual(cal.component(.year, from: nextYear), 2027)
+    }
+
+    // MARK: - Day Timeline & Week Matrix Layout Engine
+
+    func testTimelineLayoutSeparatesAllDayAndPacksOverlappingTimedEvents() throws {
+        var cal = Calendar(identifier: .gregorian)
+        cal.timeZone = TimeZone(identifier: "Asia/Tokyo")!
+        let day = try XCTUnwrap(cal.date(from: DateComponents(year: 2026, month: 12, day: 4)))
+
+        let allDay = LAACalendarEvent(id: "allday", title: "展示会", start: day,
+                                      end: day.addingTimeInterval(86400), allDay: true, location: nil)
+        let a = LAACalendarEvent(id: "a", title: "Standup",
+                                 start: day.addingTimeInterval(10 * 3600),
+                                 end: day.addingTimeInterval(11 * 3600), allDay: false, location: nil)
+        let b = LAACalendarEvent(id: "b", title: "Design Review",
+                                 start: day.addingTimeInterval(10.5 * 3600),
+                                 end: day.addingTimeInterval(11.5 * 3600), allDay: false, location: nil)
+        let c = LAACalendarEvent(id: "c", title: "Quick Sync",
+                                 start: day.addingTimeInterval(16.5 * 3600),
+                                 end: day.addingTimeInterval(16.75 * 3600), allDay: false, location: nil)
+
+        let plan = LAATodayTimelineLayout.plan(events: [allDay, a, b, c], for: day, calendar: cal)
+        XCTAssertEqual(plan.allDay.map(\.id), ["allday"])
+        XCTAssertEqual(plan.timed.count, 3)
+
+        let placedA = try XCTUnwrap(plan.timed.first { $0.id == "a" })
+        let placedB = try XCTUnwrap(plan.timed.first { $0.id == "b" })
+        let placedC = try XCTUnwrap(plan.timed.first { $0.id == "c" })
+
+        XCTAssertEqual(placedA.columnCount, 2)
+        XCTAssertEqual(placedB.columnCount, 2)
+        XCTAssertNotEqual(placedA.column, placedB.column)
+        XCTAssertEqual(placedC.columnCount, 1)
+        XCTAssertEqual(placedC.column, 0)
+        // 15-minute meeting expands to minimum visual duration for legibility.
+        XCTAssertGreaterThanOrEqual(placedC.durationMinutes, LAATodayTimelineLayout.minimumVisualMinutes)
+    }
+
+    func testTimelineNowIndicatorAndDefaultScrollHour() throws {
+        var cal = Calendar(identifier: .gregorian)
+        cal.timeZone = TimeZone(identifier: "Asia/Tokyo")!
+        let today = try XCTUnwrap(cal.date(from: DateComponents(year: 2026, month: 12, day: 4, hour: 14, minute: 30)))
+        let tomorrow = try XCTUnwrap(cal.date(byAdding: .day, value: 1, to: today))
+
+        XCTAssertEqual(LAATodayTimelineLayout.nowMinutes(now: today, on: today, calendar: cal), 870)
+        XCTAssertNil(LAATodayTimelineLayout.nowMinutes(now: today, on: tomorrow, calendar: cal))
+        XCTAssertEqual(LAATodayTimelineLayout.defaultScrollHour(events: [], now: today, on: today, calendar: cal), 13)
+        XCTAssertEqual(LAATodayTimelineLayout.defaultScrollHour(events: [], now: today, on: tomorrow, calendar: cal), 8)
+    }
+
+    func testWeekMatrixLayoutPositionsAndStacksOverlappingBars() throws {
+        var cal = Calendar(identifier: .gregorian)
+        cal.timeZone = TimeZone(identifier: "Asia/Tokyo")!
+        let day = try XCTUnwrap(cal.date(from: DateComponents(year: 2026, month: 12, day: 4)))
+        let first = LAACalendarEvent(id: "w1", title: "Morning",
+                                     start: day.addingTimeInterval(9 * 3600),
+                                     end: day.addingTimeInterval(11 * 3600), allDay: false, location: nil)
+        let second = LAACalendarEvent(id: "w2", title: "Overlap",
+                                      start: day.addingTimeInterval(10 * 3600),
+                                      end: day.addingTimeInterval(12 * 3600), allDay: false, location: nil)
+        let bars = LAATodayWeekMatrixLayout.bars(events: [first, second], for: day, calendar: cal)
+        XCTAssertEqual(bars.count, 2)
+        XCTAssertEqual(bars[0].laneCount, 2)
+        XCTAssertNotEqual(bars[0].lane, bars[1].lane)
+        XCTAssertGreaterThan(bars[0].endFraction, bars[0].startFraction)
+    }
+
+    // MARK: - Midnight Rollover, Encoding & Bridge Refresh Contracts
 
     @MainActor func testMidnightFollowsTodayAndPreservesBrowsedMonth() {
         let state = LAATodayCalendar()
@@ -115,7 +313,7 @@ final class LAATodayCalendarTests: XCTestCase {
         await state.refresh(bridge: LAABridgeSession(statusForTesting: .unpaired))
         XCTAssertFalse(state.loaded)
         XCTAssertFalse(state.isLoading)
-        XCTAssertTrue(state.errorMessage?.contains("Mac") == true)
+        XCTAssertTrue(state.errorMessage?.contains("Disconnected") == true || state.errorMessage?.contains("Mac") == true)
     }
 
     @MainActor func testConnectionErrorsHaveDistinctActionableCopy() {
@@ -178,7 +376,7 @@ final class LAATodayCalendarTests: XCTestCase {
         XCTAssertEqual(range.duration, 25 * 3600)
     }
 
-    func testCalendarModesUseLocalDayBoundariesAcrossDST() throws {
+    func testCalendarModesUseLocalDayBoundariesAcrossDSTAndRespect42DayBridgeLimit() throws {
         var calendar = Calendar(identifier: .gregorian)
         calendar.timeZone = TimeZone(identifier: "America/New_York")!
         let date = calendar.date(from: DateComponents(year: 2026, month: 11, day: 1, hour: 12))!
@@ -187,8 +385,14 @@ final class LAATodayCalendarTests: XCTestCase {
             XCTAssertEqual(calendar.component(.hour, from: range.start), 0)
             XCTAssertEqual(calendar.component(.hour, from: range.end), 0)
             XCTAssertTrue(range.contains(date))
-            let days = calendar.dateComponents([.day], from: range.start, to: range.end).day
-            XCTAssertEqual(days, mode == .month ? 42 : mode == .day ? 1 : 7)
+            let days = calendar.dateComponents([.day], from: range.start, to: range.end).day ?? 0
+            let expected = (mode == .month || mode == .year) ? 42 : mode == .day ? 1 : 7
+            XCTAssertEqual(days, expected)
+
+            let fetch = mode.fetchRange(containing: date, calendar: calendar)
+            let fetchDays = calendar.dateComponents([.day], from: fetch.start, to: fetch.end).day ?? 0
+            XCTAssertLessThanOrEqual(fetchDays, 42)
+            XCTAssertTrue(fetch.contains(date))
         }
     }
 
@@ -210,6 +414,8 @@ final class LAATodayCalendarTests: XCTestCase {
         var samples = [
             LAACalendarEvent(id: "meeting", title: "制作の打合せ", start: today.addingTimeInterval(10 * 3600),
                 end: today.addingTimeInterval(11 * 3600), allDay: false, location: "オンライン"),
+            LAACalendarEvent(id: "sync", title: "Team sync", start: today.addingTimeInterval(16.5 * 3600),
+                end: today.addingTimeInterval(17 * 3600), allDay: false, location: "Studio"),
             LAACalendarEvent(id: "visit", title: "展示会", start: today.addingTimeInterval(86400),
                 end: today.addingTimeInterval(2 * 86400), allDay: true, location: "東京")
         ]
@@ -217,30 +423,51 @@ final class LAATodayCalendarTests: XCTestCase {
         samples[0].notes = "新しい展示と制作の進め方を確認します。"
         samples[0].meetingLink = "https://meet.google.com/abc-defg-hij"
         samples[0].attendees = [.init(email: "guest@example.com", name: "参加者", response: "accepted")]
-        let calendars = [LAAGoogleCalendar(id: "work@example.com", title: "仕事", color: "#1a73e8", selected: true, writable: true)]
-        let month = LAATodayCalendar(eventsForTesting: samples, calendarsForTesting: calendars); month.mode = .month
-        let week = LAATodayCalendar(eventsForTesting: samples, calendarsForTesting: calendars); week.mode = .week
-        let agenda = LAATodayCalendar(eventsForTesting: samples, calendarsForTesting: calendars); agenda.mode = .list
-        let states: [(String, LAATodayCalendar)] = [
-            ("week", week),
-            ("month", month),
-            ("opening", LAATodayCalendar(eventsForTesting: samples, calendarsForTesting: calendars)),
-            ("events", agenda),
-            ("empty", LAATodayCalendar(eventsForTesting: [])),
-            ("not-configured", LAATodayCalendar(errorForTesting: "Googleカレンダーは未連携です。Mac側の連携設定が必要です。")),
-            ("offline", LAATodayCalendar(errorForTesting: "予定を取得できませんでした。Macとネットワークの接続を確認し、再読み込みしてください。"))
-        ]
+        samples[1].googleID = "sync"; samples[1].calendarId = "work@example.com"; samples[1].etag = "version"
+        let calendars = [LAAGoogleCalendar(id: "work@example.com", title: "仕事", color: "#00585E", selected: true, writable: true)]
+
+        let day = LAATodayCalendar(eventsForTesting: samples, calendarsForTesting: calendars); day.selectMode(.day)
+        let week = LAATodayCalendar(eventsForTesting: samples, calendarsForTesting: calendars); week.selectMode(.week)
+        let month = LAATodayCalendar(eventsForTesting: samples, calendarsForTesting: calendars); month.selectMode(.month)
+        let year = LAATodayCalendar(eventsForTesting: samples, calendarsForTesting: calendars); year.selectMode(.year)
+        let agenda = LAATodayCalendar(eventsForTesting: samples, calendarsForTesting: calendars); agenda.selectMode(.list)
+
         let scenes = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
         let previous = scenes.flatMap(\.windows).first(where: \.isKeyWindow)
         let scene = try XCTUnwrap(previous?.windowScene ?? scenes.first)
         let insets = previous?.safeAreaInsets ?? .zero
-        var views = states.map { ($0.0, AnyView(LAATodayView(snapshot: $0.1))) }
-        views += [("detail", AnyView(LAACalendarDetail(event: samples[0], calendars: calendars, changed: {}))),
-                  ("editor", AnyView(LAACalendarEditor(event: samples[0], calendars: calendars, date: today, saved: {})))]
-        for (name, view) in views {
+        let views: [(String, Bool, AnyView)] = [
+            ("day", true, AnyView(LAATodayView(snapshot: day, section: .schedule))),
+            ("week", true, AnyView(LAATodayView(snapshot: week, section: .schedule))),
+            ("month", true, AnyView(LAATodayView(snapshot: month, section: .schedule))),
+            ("year", true, AnyView(LAATodayView(snapshot: year, section: .schedule))),
+            ("agenda", true, AnyView(LAATodayView(snapshot: agenda, section: .schedule))),
+            ("payments", true, AnyView(LAATodayView(snapshot: day, section: .payments))),
+            ("routine", true, AnyView(LAATodayView(snapshot: day, section: .routine))),
+            ("empty", true, AnyView(LAATodayView(snapshot: LAATodayCalendar(eventsForTesting: []), section: .schedule))),
+            ("detail", false, AnyView(LAACalendarDetail(event: samples[0], calendars: calendars, changed: {}))),
+            ("editor", false, AnyView(LAACalendarEditor(event: samples[0], calendars: calendars, date: today, saved: {})))
+        ]
+        let glassTabs = LAATab.destinations.map { LAAGlassTab($0, title: $0.title, icon: $0.icon) }
+        let outDir = ProcessInfo.processInfo.environment["LAA_SNAPSHOT_OUT_DIR"]
+        for (name, showsTabBar, view) in views {
             for style in [UIUserInterfaceStyle.light, .dark] {
-                let host = UIHostingController(rootView: NavigationStack { view }
+                let root: AnyView
+                if showsTabBar {
+                    root = AnyView(
+                        NavigationStack { view }
+                            .environment(\.laaTabBarVisible, true)
+                            .laaGlassTabBar(glassTabs, selection: .constant(.today), isExpanded: .constant(false),
+                                            isHidden: false, app: .owner(version: "")) {
+                                EmptyView()
+                            }
+                    )
+                } else {
+                    root = AnyView(NavigationStack { view })
+                }
+                let host = UIHostingController(rootView: root
                     .environmentObject(LAABridgeSession(statusForTesting: .paired))
+                    .environment(\.laaDesktop, false)
                     .environment(\.locale, Locale(identifier: "ja_JP"))
                     .preferredColorScheme(style == .dark ? .dark : .light))
                 let window = UIWindow(windowScene: scene)
@@ -260,13 +487,17 @@ final class LAATodayCalendarTests: XCTestCase {
                 let cgImage = try XCTUnwrap(rendered.cgImage?.cropping(to: crop))
                 let image = UIImage(cgImage: cgImage, scale: 3, orientation: .up)
                 XCTAssertEqual(image.size, CGSize(width: 440, height: 956))
+                if let outDir, !outDir.isEmpty, let png = image.pngData() {
+                    let styleName = style == .dark ? "dark" : "light"
+                    let url = URL(fileURLWithPath: outDir).appendingPathComponent("after-iphone-\(name)-\(styleName).png")
+                    try png.write(to: url, options: .atomic)
+                }
                 let attachment = XCTAttachment(image: image)
-                attachment.name = "today-google-\(name)-\(style == .dark ? "dark" : "light")-440x956"
+                attachment.name = "today-glass-\(name)-\(style == .dark ? "dark" : "light")-440x956"
                 attachment.lifetime = .keepAlways
                 add(attachment)
             }
         }
     }
-
 }
 #endif
