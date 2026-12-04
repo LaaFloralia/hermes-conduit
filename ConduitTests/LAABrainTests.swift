@@ -224,5 +224,46 @@ final class LAABrainTests: XCTestCase {
             [.folder("Brain")]
         )
     }
+
+    func testFolderSortByNameAndUpdatedNewestFirst() {
+        let files = [
+            LAABrainFile(id: "1", path: "Brain/Inbox/Alpha.md", title: "Alpha", modifiedAt: "2026-12-01T10:00:00Z", area: "inbox", unreadable: nil),
+            LAABrainFile(id: "2", path: "Brain/Inbox/Zeta.md", title: "Zeta", modifiedAt: "2026-12-04T15:30:00.250Z", area: "inbox", unreadable: nil),
+            LAABrainFile(id: "3", path: "Brain/Inbox/Beta.md", title: "Beta", modifiedAt: "", area: "inbox", unreadable: nil),
+            LAABrainFile(id: "4", path: "Brain/Inbox/Gamma.md", title: "Gamma", modifiedAt: "2026-12-04T15:30:00.250Z", area: "inbox", unreadable: nil),
+        ]
+
+        XCTAssertEqual(
+            LAABrainHierarchy.sortedFiles(files, by: .name).map(\.title),
+            ["Alpha", "Beta", "Gamma", "Zeta"]
+        )
+        // Updated newest-first: tied timestamps break by title ascending, undated placed last.
+        XCTAssertEqual(
+            LAABrainHierarchy.sortedFiles(files, by: .updated).map(\.title),
+            ["Gamma", "Zeta", "Alpha", "Beta"]
+        )
+
+        // Subfolders sort by newest descendant file when `.updated` is active.
+        let nested = [
+            LAABrainFile(id: "a", path: "Brain/Company/Old.md", title: "Old", modifiedAt: "2026-11-10T01:00:00Z", area: "company", unreadable: nil),
+            LAABrainFile(id: "b", path: "Brain/Personal/Sub/Fresh.md", title: "Fresh", modifiedAt: "2026-12-05T02:00:00Z", area: "personal", unreadable: nil),
+        ]
+        XCTAssertEqual(
+            LAABrainHierarchy.sortedFolderNames(["Personal", "Company", "Empty"], parent: "Brain", files: nested, by: .name),
+            ["Company", "Empty", "Personal"]
+        )
+        XCTAssertEqual(
+            LAABrainHierarchy.sortedFolderNames(["Company", "Empty", "Personal"], parent: "Brain", files: nested, by: .updated),
+            ["Personal", "Company", "Empty"]
+        )
+
+        // Badge formatting in JST.
+        let jst = TimeZone(identifier: "Asia/Tokyo")!
+        XCTAssertEqual(LAABrainHierarchy.updatedBadge(for: "2026-12-04T06:00:00Z", timeZone: jst), "12/4 更新")
+        XCTAssertEqual(LAABrainHierarchy.updatedBadge(for: "2026-12-04T16:00:00.123Z", timeZone: jst), "12/5 更新")
+        XCTAssertNil(LAABrainHierarchy.updatedBadge(for: "", timeZone: jst))
+        XCTAssertEqual(LAABrainFolderSort.name.toggled, .updated)
+        XCTAssertEqual(LAABrainFolderSort.updated.toggled, .name)
+    }
 }
 #endif

@@ -2,8 +2,137 @@
 import LAAKit
 import SwiftUI
 
+/// Sort order for files & subfolders inside Doc folders (fup_37cffec9f50f).
+/// Defaults to `.name`; persisted per device in UserDefaults.
+enum LAABrainFolderSort: String, CaseIterable, Identifiable, Sendable {
+    case name
+    case updated
+
+    static let storageKey = "laa.doc.folderSort"
+
+    var id: String { rawValue }
+
+    var shortLabel: String {
+        switch self {
+        case .name: "名前"
+        case .updated: "更新"
+        }
+    }
+
+    var menuLabel: String {
+        switch self {
+        case .name: "名前順"
+        case .updated: "更新順"
+        }
+    }
+
+    var toggled: LAABrainFolderSort {
+        self == .name ? .updated : .name
+    }
+}
+
 /// Pure hierarchy, root-routing, and rename/delete state helpers for Doc on iPhone.
 enum LAABrainHierarchy {
+    /// Parses an ISO8601 modification timestamp to epoch seconds without using weak Date operators.
+    static func modifiedTimestamp(_ iso: String) -> TimeInterval? {
+        guard !iso.isEmpty else { return nil }
+        let fractional = ISO8601DateFormatter()
+        fractional.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+        if let date = fractional.date(from: iso) { return date.timeIntervalSince1970 }
+        let plain = ISO8601DateFormatter()
+        plain.formatOptions = [.withInternetDateTime]
+        if let date = plain.date(from: iso) { return date.timeIntervalSince1970 }
+        return nil
+    }
+
+    /// Formats a concise relative/month-day label such as `"12/4 更新"` for updated-sort rows.
+    static func updatedBadge(for modifiedAt: String, timeZone: TimeZone = TimeZone(identifier: "Asia/Tokyo") ?? .current) -> String? {
+        guard let seconds = modifiedTimestamp(modifiedAt) else { return nil }
+        let date = Date(timeIntervalSince1970: seconds)
+        var cal = Calendar(identifier: .gregorian)
+        cal.timeZone = timeZone
+        let comps = cal.dateComponents([.month, .day], from: date)
+        guard let month = comps.month, let day = comps.day else { return nil }
+        return "\(month)/\(day) 更新"
+    }
+
+    /// Sorts notes inside a folder by name (ascending) or updated timestamp (newest first),
+    /// with deterministic title/path tie-breaking and undated notes placed after dated notes.
+    static func sortedFiles(_ files: [LAABrainFile], by order: LAABrainFolderSort) -> [LAABrainFile] {
+        switch order {
+        case .name:
+            return files.sorted { lhs, rhs in
+                let cmp = lhs.title.localizedStandardCompare(rhs.title)
+                if cmp != .orderedSame { return cmp == .orderedAscending }
+                return lhs.path.localizedStandardCompare(rhs.path) == .orderedAscending
+            }
+        case .updated:
+            let stamps: [String: TimeInterval] = Dictionary(uniqueKeysWithValues: files.compactMap { file in
+                modifiedTimestamp(file.modifiedAt).map { (file.id, $0) }
+            })
+            return files.sorted { lhs, rhs in
+                let lt = stamps[lhs.id]
+                let rt = stamps[rhs.id]
+                switch (lt, rt) {
+                case let (l?, r?) where l != r:
+                    return l > r
+                case (_?, nil):
+                    return true
+                case (nil, _?):
+                    return false
+                default:
+                    let cmp = lhs.title.localizedStandardCompare(rhs.title)
+                    if cmp != .orderedSame { return cmp == .orderedAscending }
+                    return lhs.path.localizedStandardCompare(rhs.path) == .orderedAscending
+                }
+            }
+        }
+    }
+
+    /// Sorts child folder names by name (ascending) or by the newest modified file within each
+    /// subfolder subtree (newest first) when `.updated` is active.
+    static func sortedFolderNames(
+        _ names: [String],
+        parent: String,
+        files: [LAABrainFile],
+        by order: LAABrainFolderSort
+    ) -> [String] {
+        switch order {
+        case .name:
+            return names.sorted { $0.localizedStandardCompare($1) == .orderedAscending }
+        case .updated:
+            var newestByFolder: [String: TimeInterval] = [:]
+            let parentPrefix = parent.isEmpty ? "" : parent + "/"
+            for file in files {
+                guard let stamp = modifiedTimestamp(file.modifiedAt) else { continue }
+                let folder = file.folder
+                guard parentPrefix.isEmpty || folder.hasPrefix(parentPrefix) else { continue }
+                let remainder = parentPrefix.isEmpty ? folder : String(folder.dropFirst(parentPrefix.count))
+                guard let firstSegment = remainder.split(separator: "/").first.map(String.init),
+                      !firstSegment.isEmpty else { continue }
+                if let existing = newestByFolder[firstSegment] {
+                    if stamp > existing { newestByFolder[firstSegment] = stamp }
+                } else {
+                    newestByFolder[firstSegment] = stamp
+                }
+            }
+            return names.sorted { lhs, rhs in
+                let lt = newestByFolder[lhs]
+                let rt = newestByFolder[rhs]
+                switch (lt, rt) {
+                case let (l?, r?) where l != r:
+                    return l > r
+                case (_?, nil):
+                    return true
+                case (nil, _?):
+                    return false
+                default:
+                    return lhs.localizedStandardCompare(rhs) == .orderedAscending
+                }
+            }
+        }
+    }
+
     static func folderPaths(for files: [LAABrainFile]) -> [String] {
         var folders = Set<String>()
         for file in files {

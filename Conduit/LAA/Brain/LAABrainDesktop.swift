@@ -61,6 +61,7 @@ struct LAABrainDesktopNoteRow: View {
     let isSelected: Bool
     let showsPath: Bool
     let isPinned: Bool
+    var updatedLabel: String? = nil
     let open: () -> Void
     let togglePin: () -> Void
     @State private var hovering = false
@@ -86,6 +87,13 @@ struct LAABrainDesktopNoteRow: View {
                     }
                 }
                 Spacer(minLength: 0)
+                if let updatedLabel {
+                    Text(verbatim: updatedLabel)
+                        .laaTextStyle(.note)
+                        .monospacedDigit()
+                        .foregroundStyle(LAAColor.secondaryText)
+                        .lineLimit(1)
+                }
                 if isPinned {
                     Image(systemName: "pin.fill").font(.caption).foregroundStyle(LAAColor.secondaryText)
                         .accessibilityHidden(true)

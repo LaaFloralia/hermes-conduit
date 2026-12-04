@@ -43,7 +43,7 @@ struct LAABrainView: View {
     @State private var files: [LAABrainFile] = []
     @State private var folderPaths: [String] = []
     @State private var localMode = 1
-    @State private var folderSortNewest = false
+    @AppStorage(LAABrainFolderSort.storageKey) private var folderSortRaw = LAABrainFolderSort.name.rawValue
     @State private var showMacSource = true
     @State private var localCreate: LAABrainLocalCreateTarget?
     @State private var localCreateDrafts: [LAABrainLocalCreateView.DraftKey: LAABrainLocalCreateView.Draft] = [:]
@@ -736,6 +736,39 @@ struct LAABrainView: View {
         }
     }
 
+    private var folderSort: LAABrainFolderSort {
+        get { LAABrainFolderSort(rawValue: folderSortRaw) ?? .name }
+    }
+
+    private func setFolderSort(_ next: LAABrainFolderSort) {
+        folderSortRaw = next.rawValue
+    }
+
+    /// Compact heading-right toggle (`名前` / `更新`) visible inside every Doc folder view
+    /// on both iPhone and Mac (fup_37cffec9f50f).
+    private var folderSortToggle: some View {
+        Button {
+            setFolderSort(folderSort.toggled)
+        } label: {
+            HStack(spacing: LAASpace.s4) {
+                Image(systemName: "arrow.up.arrow.down")
+                    .font(.system(size: LAAType.canvas.label, weight: .semibold))
+                    .accessibilityHidden(true)
+                Text(verbatim: folderSort.shortLabel)
+                    .laaTextStyle(.secondary)
+                    .fontWeight(folderSort == .updated ? .semibold : .regular)
+            }
+            .foregroundStyle(folderSort == .updated ? LAAColor.link : LAAColor.secondaryText)
+            .padding(.horizontal, LAASpace.s8)
+            .frame(minHeight: (laaDesktop ? LAACanvas.mac : .iphone).touchTarget)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(Text(verbatim: "並び替え: \(folderSort.menuLabel)"))
+        .accessibilityValue(Text(verbatim: folderSort.menuLabel))
+        .accessibilityIdentifier("laa.brain.folder.sort")
+    }
+
     private var desktopFolderBrowser: some View {
         VStack(alignment: .leading, spacing: LAASpacing.x2) {
             Button { desktopFolder = ""; desktopFolderOpen = false } label: {
@@ -743,7 +776,10 @@ struct LAABrainView: View {
                     .laaControlHitTarget()
             }
             .buttonStyle(LAATactileButtonStyle())
-            LAABrainDesktopBreadcrumb(folder: desktopFolder, rootName: local.location?.rawValue ?? "Brain") { desktopFolder = $0 }
+            HStack(alignment: .center, spacing: LAASpace.s8) {
+                LAABrainDesktopBreadcrumb(folder: desktopFolder, rootName: local.location?.rawValue ?? "Brain") { desktopFolder = $0 }
+                folderSortToggle
+            }
             paperPanel { folderContents(desktopFolder) }
         }
     }
@@ -818,8 +854,16 @@ struct LAABrainView: View {
             Button("Gallery") { localMode = 4 }.accessibilityIdentifier("laa.brain.filter.gallery")
             if rootRows.hasConflicts { Button("Conflicts") { localMode = 3 } }
             Divider()
-            Button("Sort by Name") { folderSortNewest = false }
-            Button("Sort by Date") { folderSortNewest = true }
+            Button { setFolderSort(.name) } label: {
+                if folderSort == .name { Label { Text(verbatim: "名前順") } icon: { Image(systemName: "checkmark") } }
+                else { Text(verbatim: "名前順") }
+            }
+            .accessibilityIdentifier("laa.brain.sort.name")
+            Button { setFolderSort(.updated) } label: {
+                if folderSort == .updated { Label { Text(verbatim: "更新順") } icon: { Image(systemName: "checkmark") } }
+                else { Text(verbatim: "更新順") }
+            }
+            .accessibilityIdentifier("laa.brain.sort.updated")
             if !laaDesktop && local.isReady {
                 Divider()
                 Button("Choose Folder") { chooseFolder = true }
@@ -1019,9 +1063,12 @@ struct LAABrainView: View {
             let children = folderNames(folder)
             let notes = folderNotes(folder)
             List {
-                LAABrainDesktopBreadcrumb(folder: folder, rootName: folder.isEmpty ? (local.rootName?.caseInsensitiveCompare("HQ") == .orderedSame ? "HQ" : "Brain") : "Doc") { parent in
-                    if parent.isEmpty { path = []; return }
-                    path = LAABrainHierarchy.routePath(to: parent)
+                HStack(alignment: .center, spacing: LAASpace.s8) {
+                    LAABrainDesktopBreadcrumb(folder: folder, rootName: folder.isEmpty ? (local.rootName?.caseInsensitiveCompare("HQ") == .orderedSame ? "HQ" : "Brain") : "Doc") { parent in
+                        if parent.isEmpty { path = []; return }
+                        path = LAABrainHierarchy.routePath(to: parent)
+                    }
+                    folderSortToggle
                 }
                 .listRowInsets(EdgeInsets(top: LAASpacing.x1, leading: LAACanvas.iphone.margin,
                                           bottom: LAASpacing.x1, trailing: LAACanvas.iphone.margin))
@@ -1175,7 +1222,13 @@ struct LAABrainView: View {
                 if file.unreadable != nil { Text(verbatim: "本文を読み込めません").laaTextStyle(.secondary).foregroundStyle(LAAColor.attention) }
             }
             Spacer(minLength: 0)
-            if !local.isReady, let date = MessageTimestampFormatter.date(from: file.modifiedAt) {
+            if folderSort == .updated, let badge = LAABrainHierarchy.updatedBadge(for: file.modifiedAt) {
+                Text(verbatim: badge)
+                    .laaTextStyle(.note)
+                    .monospacedDigit()
+                    .foregroundStyle(LAAColor.secondaryText)
+                    .lineLimit(1)
+            } else if !local.isReady, let date = MessageTimestampFormatter.date(from: file.modifiedAt) {
                 Text(verbatim: LAADateText.string(date, .monthDay)).laaTextStyle(.secondary).foregroundStyle(LAAColor.secondaryText)
             }
         }
@@ -1271,11 +1324,12 @@ struct LAABrainView: View {
                 guard candidate.hasPrefix(prefix) else { return nil }
                 let remainder = String(candidate.dropFirst(prefix.count))
                 return remainder.isEmpty || remainder.contains("/") ? nil : remainder
-            }.sorted { $0.localizedStandardCompare($1) == .orderedAscending }
+            }
         } else {
             names = LAABrainPaths.folders(in: files, parent: folder)
         }
-        return Self.visibleFolderNames(names, parent: folder)
+        let visible = Self.visibleFolderNames(names, parent: folder)
+        return LAABrainHierarchy.sortedFolderNames(visible, parent: folder, files: files, by: folderSort)
     }
 
     static func visibleFolderNames(_ names: [String], parent: String) -> [String] {
@@ -1284,9 +1338,7 @@ struct LAABrainView: View {
     }
 
     private func folderNotes(_ folder: String) -> [LAABrainFile] {
-        files.filter { $0.folder == folder }.sorted {
-            folderSortNewest ? $0.modifiedAt > $1.modifiedAt : $0.title.localizedStandardCompare($1.title) == .orderedAscending
-        }
+        LAABrainHierarchy.sortedFiles(files.filter { $0.folder == folder }, by: folderSort)
     }
 
     @ViewBuilder private func folderContents(_ folder: String, excluding excluded: Set<String> = []) -> some View {
@@ -1306,6 +1358,7 @@ struct LAABrainView: View {
         if let desktop = desktopActions {
             LAABrainDesktopNoteRow(file: file, isSelected: desktop.selectedPath == file.path,
                                    showsPath: !local.isReady, isPinned: pins.contains(file.path),
+                                   updatedLabel: folderSort == .updated ? LAABrainHierarchy.updatedBadge(for: file.modifiedAt) : nil,
                                    open: { desktop.select(reference) },
                                    togglePin: { togglePin(file.path) })
         } else {
