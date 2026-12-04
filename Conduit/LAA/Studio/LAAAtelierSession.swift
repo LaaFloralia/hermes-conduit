@@ -2,6 +2,40 @@
 import Foundation
 import Observation
 
+/// Why Atelier's Start cannot act now. Every guard on Start maps to exactly one
+/// case, so a disabled button always has a reason to show (owner, 2026-12-04:
+/// Start sometimes did nothing when pressed).
+enum LAAAtelierStartBlocker: Equatable {
+    case unsupported, disconnected, receiptStorage, sending, pendingReceipt, generating, cachedChecks
+    case emptyPrompt, promptTooLong, sourceMissing, engineUnavailable, studioUnavailable
+
+    /// The Japanese reason shown beside the composer. `nil` only where the
+    /// state already explains itself: an empty field, or a send in flight.
+    var reason: String? {
+        switch self {
+        case .unsupported: "このMacのAstrantiaはAtelierに対応していません。Macのアプリを更新してください。"
+        case .disconnected: "Macに接続されていません。接続してからもう一度お試しください。"
+        case .receiptStorage: "送信控えを確認できないため開始できません。上の案内に従って控えを確認してください。"
+        case .sending, .emptyPrompt: nil
+        case .pendingReceipt: "前回の依頼が届いたか確認中です。「Check Status」で確かめてから次を始めてください。"
+        case .generating: "制作中です。完了するか停止してから次を始めてください。"
+        case .cachedChecks: "Macの最新状態を確認できていません（前回の確認結果を表示中）。再接続すると開始できます。"
+        case .promptTooLong: "6,000文字以内にしてください。"
+        case .sourceMissing: "高解像度化する元作品と倍率を選んでください。"
+        case .engineUnavailable: "選択したエンジンを利用できません。別のエンジンを選んでください。"
+        case .studioUnavailable: "MacのAstrantiaが制作を受け付けられません。Macで状態を確認してください。"
+        }
+    }
+
+    /// Attention ink for conditions the owner has to resolve; plain ink for waits.
+    var needsAttention: Bool {
+        switch self {
+        case .generating, .sending, .pendingReceipt, .cachedChecks, .emptyPrompt: false
+        default: true
+        }
+    }
+}
+
 /// An ambiguous delivery is reconciled by ID, not replaced by a new job.
 @MainActor @Observable
 final class LAAAtelierSession {
@@ -113,23 +147,52 @@ final class LAAAtelierSession {
                      target: kind == "upscale" ? target : nil)
     }
 
-    func canSubmit(_ snapshot: LAAStudioSnapshot) -> Bool {
-        guard let capability = snapshot.atelier, scope != nil, !blocksStart, !snapshot.atelierChecksAreCached else { return false }
+    /// An Atelier job that is still being produced (not one awaiting recovery).
+    func isGenerating(in snapshot: LAAStudioSnapshot) -> Bool {
+        records(in: snapshot).contains(where: \.active)
+    }
+
+    /// The first condition that stops Start, in the order the owner can act on
+    /// them; `nil` when Start may send. `canSubmit` and `submit` both use it.
+    func startBlocker(_ snapshot: LAAStudioSnapshot, bridgeAvailable: Bool = true,
+                      retrying: Bool = false) -> LAAAtelierStartBlocker? {
+        guard let capability = snapshot.atelier else { return .unsupported }
+        guard scope != nil, bridgeAvailable else { return .disconnected }
+        if storageFailure { return .receiptStorage }
+        if busy { return .sending }
+        if pending != nil { return .pendingReceipt }
+        if isGenerating(in: snapshot) { return .generating }
+        if snapshot.atelierChecksAreCached { return .cachedChecks }
+        if retrying { return nil }
         let clean = prompt.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard clean.utf16.count <= 6000 else { return false }
-        if kind != "upscale", clean.isEmpty { return false }
+        guard clean.utf16.count <= 6000 else { return .promptTooLong }
+        if kind != "upscale", clean.isEmpty { return .emptyPrompt }
         if let media = selectedMedia(in: capability), media.lane == "studio" {
-            return media.engines.contains { $0.id == provider && $0.selectable }
+            return media.engines.contains { $0.id == provider && $0.selectable } ? nil : .studioUnavailable
         }
-        return snapshot.permitsAtelier(generation(in: capability))
+        let generate = generation(in: capability)
+        if snapshot.permitsAtelier(generate) { return nil }
+        if kind == "upscale", capability.permits(generate) || generate.sourceAssetId == nil || generate.target == nil {
+            return .sourceMissing
+        }
+        return .engineUnavailable
+    }
+
+    func canSubmit(_ snapshot: LAAStudioSnapshot, bridgeAvailable: Bool = true) -> Bool {
+        startBlocker(snapshot, bridgeAvailable: bridgeAvailable) == nil
     }
 
     func submit(_ snapshot: LAAStudioSnapshot, retry: LAAStudioRecord? = nil, bridge: LAABridgeSession) async {
-        guard let capability = snapshot.atelier, scope != nil, !blocksStart,
-              !snapshot.atelierChecksAreCached, LAAStudioData.available(bridge) else { return }
+        // The composer shows the blocker's reason beside the disabled Start, so a tap that
+        // races a state change is not silent; a second tap while sending is the duplicate guard.
+        guard startBlocker(snapshot, bridgeAvailable: LAAStudioData.available(bridge), retrying: retry != nil) == nil else { return }
+        guard let capability = snapshot.atelier else { return }
         if let retry {
-            guard retry.canRequestAgain, retry.revisionRoute(in: snapshot) == .atelier else { return }
-        } else { guard canSubmit(snapshot) else { return } }
+            guard retry.canRequestAgain, retry.revisionRoute(in: snapshot) == .atelier else {
+                notice = "この依頼は再試行できません。Atelierの一覧を更新してください。"
+                return
+            }
+        }
         let revision = bridge.revision, epoch = self.epoch
         let clean = prompt.trimmingCharacters(in: .whitespacesAndNewlines)
         let media = selectedMedia(in: capability)
@@ -138,12 +201,19 @@ final class LAAAtelierSession {
         defer { if epoch == self.epoch { busy = false } }
         do {
             let id = try await LAAStudioData.requestID(bridge)
-            guard epoch == self.epoch, revision == bridge.revision, LAAStudioData.available(bridge) else { return }
+            guard epoch == self.epoch else { return }
+            guard revision == bridge.revision, LAAStudioData.available(bridge) else {
+                notice = "Macとの接続が切り替わったため送信を中止しました。もう一度お試しください。"
+                return
+            }
             let request: LAAStudioRequest?
             if let retry { request = retry.atelierRevision(id: id, in: snapshot) }
             else if let media, media.lane == "studio" { request = snapshot.atelierCreation(id: id, prompt: clean, kind: media.kind) }
             else { request = snapshot.atelierRequest(id: id, prompt: clean.isEmpty && generate.kind == "upscale" ? "Upscale the selected work." : clean, generate: generate) }
-            guard let request else { return }
+            guard let request else {
+                notice = "依頼を作成できませんでした。種類・エンジン・設定を見直してもう一度お試しください。"
+                return
+            }
             let receipt = LAAAtelierReceipt(request: request, key: LAABridgeIdempotencyKey().value, body: try JSONEncoder().encode(request))
             guard persist(receipt) else { return }
             await deliver(receipt, bridge: bridge)

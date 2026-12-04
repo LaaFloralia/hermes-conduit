@@ -433,6 +433,106 @@ final class LAAStudioTests: XCTestCase {
         XCTAssertEqual(session.provider, "google-ultra")
     }
 
+    // MARK: Atelier stage and Start (owner, 2026-12-04)
+
+    func testAtelierStageHidesThePreviousPieceWhileGeneratingAndKeepsHistory() {
+        let history = ["new-piece", "older-piece"]
+        for (active, pending, sending) in [(true, nil, false), (false, "pending-id", false), (false, nil, true)] as [(Bool, String?, Bool)] {
+            let generating = LAAStudioHomeView.atelierStageIsGenerating(activeJob: active, pendingID: pending, sending: sending)
+            XCTAssertTrue(generating)
+            XCTAssertNil(LAAStudioHomeView.atelierHeroPiece(latest: history.first, generating: generating))
+        }
+        let idle = LAAStudioHomeView.atelierStageIsGenerating(activeJob: false, pendingID: nil, sending: false)
+        XCTAssertFalse(idle)
+        XCTAssertEqual(LAAStudioHomeView.atelierHeroPiece(latest: history.first, generating: idle), "new-piece")
+        // The stage decision never touches the history list itself.
+        XCTAssertEqual(history, ["new-piece", "older-piece"])
+    }
+
+    @MainActor
+    func testAtelierStartBlockerNamesEveryGuardWithAJapaneseReason() throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let session = LAAAtelierSession(store: .init(directory: directory))
+        let ready = atelierSnapshot()
+
+        XCTAssertEqual(session.startBlocker(ready), .disconnected, "no pairing scope yet")
+        session.connect("scope-a")
+        XCTAssertEqual(session.startBlocker(ready, bridgeAvailable: false), .disconnected)
+        XCTAssertEqual(session.startBlocker(ready), .emptyPrompt)
+        XCTAssertNil(LAAAtelierStartBlocker.emptyPrompt.reason)
+
+        session.prompt = "カワセミがみずをのむ"
+        XCTAssertNil(session.startBlocker(ready))
+        XCTAssertTrue(session.canSubmit(ready))
+
+        session.prompt = String(repeating: "あ", count: 6001)
+        XCTAssertEqual(session.startBlocker(ready), .promptTooLong)
+        session.prompt = "カワセミがみずをのむ"
+
+        XCTAssertEqual(session.startBlocker(atelierSnapshot(online: false)), .cachedChecks)
+        XCTAssertEqual(session.startBlocker(atelierSnapshot(readiness: "blocked")), .engineUnavailable)
+        XCTAssertEqual(session.startBlocker(atelierSnapshot(withAtelier: false)), .unsupported)
+
+        // A piece in production blocks the next Start; a failed one does not.
+        XCTAssertEqual(session.startBlocker(atelierSnapshot(jobStatus: "running")), .generating)
+        XCTAssertEqual(session.startBlocker(atelierSnapshot(jobStatus: "approval")), .generating)
+        XCTAssertNil(session.startBlocker(atelierSnapshot(jobStatus: "failed")))
+
+        // An unconfirmed earlier send keeps the duplicate-submission guard and says why.
+        let request = atelierRequest()
+        let receipt = LAAAtelierReceipt(request: request, key: LAABridgeIdempotencyKey().value, body: try JSONEncoder().encode(request))
+        XCTAssertTrue(LAAAtelierReceiptStore(directory: directory).save(receipt, scope: "scope-b"))
+        session.connect("scope-b")
+        session.prompt = "次の作品"
+        XCTAssertEqual(session.pendingID, request.id)
+        XCTAssertEqual(session.startBlocker(ready), .pendingReceipt)
+        XCTAssertTrue(session.blocksStart)
+
+        let silent: Set<LAAAtelierStartBlocker> = [.sending, .emptyPrompt]
+        for blocker in [LAAAtelierStartBlocker.unsupported, .disconnected, .receiptStorage, .sending, .pendingReceipt, .generating,
+                        .cachedChecks, .emptyPrompt, .promptTooLong, .sourceMissing, .engineUnavailable, .studioUnavailable] {
+            if silent.contains(blocker) { XCTAssertNil(blocker.reason) }
+            else { XCTAssertFalse(blocker.reason?.isEmpty ?? true, "\(blocker) must explain itself") }
+        }
+    }
+
+    @MainActor
+    func testAtelierBlockedSubmitSendsNothingAndKeepsItsVisibleReason() async throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let session = LAAAtelierSession(store: .init(directory: directory))
+        session.connect("scope-a")
+        session.prompt = "カワセミがみずをのむ"
+        let bridge = LAABridgeSession(statusForTesting: .paired)
+        let running = atelierSnapshot(jobStatus: "running")
+        await session.submit(running, bridge: bridge)
+        await session.submit(running, bridge: bridge)
+        XCTAssertNil(session.pendingID, "nothing was sent")
+        XCTAssertFalse(session.busy)
+        XCTAssertNotNil(session.startBlocker(running)?.reason, "the composer shows why Start is disabled")
+    }
+
+    private func atelierRequest(id: String = "0f6b1c2e-6f1a-4c55-9d43-0d5f6f3b8a12") -> LAAStudioRequest {
+        LAAStudioRequest(id: id, projectId: "atelier-202612", expectedRevision: 0, prompt: "カワセミがみずをのむ",
+                         create: nil, principle: nil, generate: .init(kind: "image", provider: "google-ultra", aspect: nil))
+    }
+
+    private func atelierSnapshot(online: Bool = true, readiness: String = "ready", withAtelier: Bool = true,
+                                 jobStatus: String? = nil) -> LAAStudioSnapshot {
+        let capability = LAAAtelierCapability(
+            version: 1, projectId: "atelier-202612",
+            providers: [.init(id: "google-ultra", label: "Google AI Ultra", kinds: ["image"], readiness: readiness, checkedAt: "2026-12-04T00:00:00Z")],
+            aspects: ["1:1"], stylePacks: [],
+            media: [.init(kind: "image", label: "Image", lane: "direct", engines: [
+                .init(id: "google-ultra", label: "Google AI Ultra", readiness: readiness, checkedAt: "2026-12-04T00:00:00Z"),
+            ])])
+        let records = jobStatus.map { [LAAStudioRecord(request: atelierRequest(id: requestID), status: $0, bootId: "boot-1",
+                                                        updatedAt: "2026-12-04T00:00:00Z", report: nil)] } ?? []
+        return LAAStudioSnapshot(online: online, accepting: true, lastSeen: nil, projects: [], principles: [],
+                                 requests: records, contract: 2, atelier: withAtelier ? capability : nil)
+    }
+
     func testAtelierFailureMessageUsesCuratedJapaneseReportAndSafeFallback() {
         let req = LAAStudioRequest(
             id: requestID,

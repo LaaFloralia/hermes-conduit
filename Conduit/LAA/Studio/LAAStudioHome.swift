@@ -192,6 +192,22 @@ struct LAAStudioHomeView: View {
     }
 
     private var latest: LAAAtelierWorkItem? { canDisplay ? cachedPieces.first : nil }
+
+    /// A new piece is on its way: sending, awaiting its receipt check, or in production.
+    private var atelierGenerating: Bool {
+        Self.atelierStageIsGenerating(activeJob: activeJob != nil, pendingID: atelier.pendingID, sending: atelier.busy)
+    }
+
+    /// While a new piece is being made the stage shows only the waiting canvas, never the
+    /// previous result (owner, 2026-12-04: the last piece stayed on top and looked finished).
+    /// The previous pieces stay in Recent.
+    nonisolated static func atelierStageIsGenerating(activeJob: Bool, pendingID: String?, sending: Bool) -> Bool {
+        activeJob || pendingID != nil || sending
+    }
+
+    nonisolated static func atelierHeroPiece<Item>(latest: Item?, generating: Bool) -> Item? {
+        generating ? nil : latest
+    }
     private var selectedPiece: LAAAtelierWorkItem? {
         guard canDisplay, case let .piece(id) = detail else { return nil }
         return piecesByID[id]
@@ -276,11 +292,13 @@ struct LAAStudioHomeView: View {
     private func atelierContent(_ snapshot: LAAStudioSnapshot, capability: LAAAtelierCapability) -> some View {
         let isEmptyGallery = cachedPieces.isEmpty
         let hasIssue = displayedJob != nil && activeJob == nil && atelier.pendingID == nil
+        let generating = atelierGenerating
+        let hero = Self.atelierHeroPiece(latest: latest, generating: generating)
         let centerStage = !desktop && isEmptyGallery
         return GeometryReader { proxy in
             ScrollView {
                 VStack(alignment: centerStage ? .center : .leading, spacing: LAASpacing.x4) {
-                    if activeJob == nil {
+                    if !generating {
                         if isEmptyGallery {
                             irisHeroStage(compactForIssue: hasIssue)
                         } else {
@@ -288,12 +306,13 @@ struct LAAStudioHomeView: View {
                         }
                     }
                     if desktop { composer(snapshot, capability: capability).padding(.bottom, LAASpacing.x2) }
-                    else if let latest {
-                        Button { preview = latest } label: { LAAAtelierCover(item: latest) }
-                            .buttonStyle(.plain)
-                            .accessibilityLabel(Text(verbatim: latest.firstLine))
+                    else if let hero {
+                        Button { preview = hero } label: { LAAAtelierCover(item: hero) }
+                            .buttonStyle(LAATactilePressButtonStyle())
+                            .accessibilityLabel(Text(verbatim: hero.firstLine))
                             .accessibilityIdentifier("laa.atelier.hero")
                     }
+                    if generating, activeJob == nil, atelier.busy { sendingStage }
                     jobStatus(snapshot)
                     recentList
                 }
@@ -316,6 +335,14 @@ struct LAAStudioHomeView: View {
                     .padding(.bottom, LAASpacing.x2)
             }
         }
+    }
+
+    /// The clean waiting canvas between Start and the job's first report.
+    private var sendingStage: some View {
+        LAAAtelierIrisCraftView(size: desktop ? 104 : 132, status: "Sending", phase: nil, centered: true)
+            .frame(maxWidth: .infinity)
+            .padding(.vertical, LAASpacing.x4)
+            .accessibilityIdentifier("laa.atelier.job.sending")
     }
 
     private func irisHeroStage(compactForIssue: Bool) -> some View {
@@ -367,7 +394,8 @@ struct LAAStudioHomeView: View {
     }
 
     private func composer(_ snapshot: LAAStudioSnapshot, capability: LAAAtelierCapability) -> some View {
-        LAAAtelierComposer(session: atelier, snapshot: snapshot, capability: capability, sourceWorks: sourceWorks, focused: $promptFocused) {
+        LAAAtelierComposer(session: atelier, snapshot: snapshot, capability: capability, sourceWorks: sourceWorks,
+                           focused: $promptFocused, bridgeAvailable: LAAStudioData.available(bridge)) {
             promptFocused = false
             if desktop { recentFocused = true }
             Task { await atelier.submit(snapshot, bridge: bridge) }
@@ -633,7 +661,9 @@ struct LAAStudioHomeView: View {
         if canDisplay, let snapshot {
             switch detail {
             case .piece(let id):
-                if let piece = piecesByID[id] {
+                if desktop, section == .atelier, atelierGenerating, id == latest?.id {
+                    LAAMacEmptyDetail(symbol: "hourglass", title: "In Production")
+                } else if let piece = piecesByID[id] {
                     LAAAtelierDetail(item: piece, providerLabel: providerLabel(piece), authorizedRevision: bridge.revision)
                 }
             case .work(let id):
