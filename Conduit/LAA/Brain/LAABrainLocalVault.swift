@@ -109,6 +109,15 @@ import Darwin
                     try Data("# \(target.rawValue) Only\n".utf8).write(to: directory.appendingPathComponent("\(target.rawValue)Only.md"))
                     fixtureRoots[target] = directory
                 }
+                // The notes the Chat doc-links fixture links to, with a heading far down.
+                if ProcessInfo.processInfo.arguments.contains("doclinks"), let brain = fixtureRoots[.brain], let hq = fixtureRoots[.hq] {
+                    try FileManager.default.createDirectory(at: brain.appendingPathComponent("Inbox"), withIntermediateDirectories: true)
+                    try FileManager.default.createDirectory(at: hq.appendingPathComponent("tools"), withIntermediateDirectories: true)
+                    let sections = (1...40).map { "## 節\($0)\n\n調査メモ \($0) の本文です。\n" }.joined(separator: "\n")
+                    try Data("# Harness調査\n\n\(sections)\n## 結論\n\n結論の本文です。\n".utf8)
+                        .write(to: brain.appendingPathComponent("Inbox/Harness調査.md"))
+                    try Data("# APP-RELEASE\n\n配信手順の本文です。\n".utf8).write(to: hq.appendingPathComponent("tools/APP-RELEASE.md"))
+                }
                 location = .brain
                 activate(fixtureRoots[.brain]!, scoped: false)
             } catch { state = .needsAccess }

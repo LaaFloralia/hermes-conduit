@@ -1475,6 +1475,14 @@ final class SelectableTextViewHostView: UIView {
         canvas?.frame = bounds
     }
 
+#if LAA_BUILD
+    /// Doc file links take a 44 pt tap band (LAAChatDocLinkTapRecognizer).
+    override func didMoveToWindow() {
+        super.didMoveToWindow()
+        if window != nil { LAAChatDocLinkTapRecognizer.register(self) }
+    }
+#endif
+
     /// Assistive technology gets the text view, whose links are targets:
     /// Voice Control and Full Keyboard Access can't be detected, so a drawn
     /// host mounts its text view, laid out as for a touch, when one asks for

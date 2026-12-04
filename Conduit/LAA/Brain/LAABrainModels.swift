@@ -62,9 +62,22 @@ struct LAABrainReference: Hashable {
     let path: String
     let inbox: Bool
     let anchor: String?
+    /// An HQ note read through the Bridge's read-only HQ reader (a Chat link
+    /// on a device that reads Doc from the Bridge, which serves only Brain).
+    var isRemoteHQ = false
 
     init(file: LAABrainFile, includeInbox: Bool, anchor: String? = nil) {
         id = file.id; path = file.path; inbox = includeInbox; self.anchor = anchor
+    }
+
+    /// `path` is HQ-relative; the id is the Bridge's HQ document id.
+    init(remoteHQPath path: String, anchor: String? = nil) {
+        let normalized = path.precomposedStringWithCanonicalMapping
+        id = LAAChatDocLinks.hqDocumentID(path: normalized)
+        self.path = normalized
+        inbox = false
+        self.anchor = anchor
+        isRemoteHQ = true
     }
 
     init(path: String, includeInbox: Bool, anchor: String? = nil) {

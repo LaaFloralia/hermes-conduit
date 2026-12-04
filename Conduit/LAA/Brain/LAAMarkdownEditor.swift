@@ -24,6 +24,8 @@ struct LAAMarkdownEditor: View {
     @State private var imageInsertion: LAAMarkdownDocumentModel.ImageInsertion?
     @State private var imageTask: Task<Void, Never>?
     @State private var imageNotice: String?
+    /// A zero-size view inside the scroll view, for the heading scroll.
+    @State private var scrollProbe = UIView()
 
     struct AttachmentVault { let root: URL; let notePath: String }
     let attachmentVault: AttachmentVault?
@@ -39,6 +41,9 @@ struct LAAMarkdownEditor: View {
     var status: String? = nil
     var readingPositions: LAABrainReadingPositions? = nil
     var positionKey = ""
+    /// A heading to open at (a Chat link's `#heading`); the saved reading
+    /// position yields to it.
+    var anchor: String? = nil
     var attachments: ((String) -> AnyView)? = nil
     var footer: AnyView?
     var onOpenLink: ((String) -> Void)? = nil
@@ -56,6 +61,7 @@ struct LAAMarkdownEditor: View {
          placeholder: String? = nil,
          title: String? = nil, breadcrumb: String? = nil, status: String? = nil,
          readingPositions: LAABrainReadingPositions? = nil, positionKey: String = "",
+         anchor: String? = nil,
          attachments: ((String) -> AnyView)? = nil, footer: AnyView? = nil,
          attachmentVault: AttachmentVault? = nil,
          attachmentWriter: (@Sendable (Data) async throws -> String)? = nil,
@@ -73,6 +79,7 @@ struct LAAMarkdownEditor: View {
         self.placeholder = placeholder
         self.title = title; self.breadcrumb = breadcrumb; self.status = status
         self.readingPositions = readingPositions; self.positionKey = positionKey
+        self.anchor = anchor
         self.onOpenLink = onOpenLink; self.attachments = attachments; self.footer = footer
         self.attachmentVault = attachmentVault
         self.attachmentWriter = attachmentWriter
@@ -140,8 +147,19 @@ struct LAAMarkdownEditor: View {
                 .padding(.horizontal, margin)
                 .padding(.vertical, title != nil ? LAASpacing.x6 : LAASpacing.x3)
                 .frame(maxWidth: .infinity, alignment: .center)
+                .background(alignment: .topLeading) { LAAEditorScrollProbe(view: scrollProbe).frame(width: 0, height: 0) }
             }
-            .modifier(BrainEditorReadingPosition(store: readingPositions, key: positionKey))
+            .modifier(BrainEditorReadingPosition(store: readingPositions, key: positionKey, hasAnchor: anchor != nil))
+            .task(id: anchor) {
+                // The text views lay out after the first pass; try until one
+                // holds the heading (about 3 s at most).
+                guard let anchor, !anchor.isEmpty else { return }
+                for _ in 0..<20 {
+                    try? await Task.sleep(nanoseconds: 150_000_000)
+                    guard !Task.isCancelled else { return }
+                    if LAAChatDocLinkTouch.revealHeading(anchor, near: scrollProbe) { return }
+                }
+            }
             .modifier(LAADocPaperTopEdge())
             .scrollDismissesKeyboard(.interactively)
             .safeAreaInset(edge: .bottom, spacing: 0) {
@@ -400,11 +418,18 @@ private struct LAAMarkdownImageDrop: ViewModifier {
     }
 }
 
+private struct LAAEditorScrollProbe: UIViewRepresentable {
+    let view: UIView
+    func makeUIView(context: Context) -> UIView { view.isUserInteractionEnabled = false; return view }
+    func updateUIView(_ uiView: UIView, context: Context) {}
+}
+
 private struct BrainEditorReadingPosition: ViewModifier {
     let store: LAABrainReadingPositions?
     let key: String
+    var hasAnchor = false
     @ViewBuilder func body(content: Content) -> some View {
-        if let store { content.modifier(LAABrainReadingPosition(store: store, key: key, loaded: true, hasAnchor: false)) }
+        if let store { content.modifier(LAABrainReadingPosition(store: store, key: key, loaded: true, hasAnchor: hasAnchor)) }
         else { content }
     }
 }

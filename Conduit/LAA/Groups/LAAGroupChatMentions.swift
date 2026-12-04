@@ -145,6 +145,8 @@ enum LAAGroupChatMentions {
     /// are unwrapped and rendered as mentions, while unknown tokens, emails, real
     /// code snippets, fenced code blocks, and links stay untouched.
     static func linkingMarkdown(_ text: String, group: LAAGroup?) -> String {
+        // Brain/HQ notes a message names open in Doc (1:1 and groups alike).
+        let text = LAAChatDocLinks.linkified(text)
         guard let group else { return text }
         let members = members(of: group)
         guard !members.isEmpty else { return text }
@@ -422,6 +424,8 @@ enum LAAGroupChatMentions {
                 content = addingOwnerLeadingMention(to: content, addressee: message.laaAddressee, group: group)
             }
             content = linkingMarkdown(content, group: group)
+        } else {
+            content = LAAChatDocLinks.linkified(content)
         }
         guard content != message.content else { return message }
         var copy = message

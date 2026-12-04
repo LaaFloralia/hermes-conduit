@@ -22,6 +22,8 @@ struct LAABrainSaveEditor: View {
     @State private var hasSaved = false
     let didSave: () -> Void
     var inline = false
+    /// A heading a Chat link named: the editor opens scrolled to it.
+    var anchor: String? = nil
     var showsBackButton = true
     var backTitle = "Back"
     var isPinned = false
@@ -69,7 +71,7 @@ struct LAABrainSaveEditor: View {
     @State private var injectFixtureMissingStage = ProcessInfo.processInfo.arguments.contains("-laa-brain-save-missing-stage-fixture")
     #endif
 
-    init(root: URL, path: String, autoFocus: Bool = false, inline: Bool = false, updatedAt: Date? = nil,
+    init(root: URL, path: String, autoFocus: Bool = false, inline: Bool = false, anchor: String? = nil, updatedAt: Date? = nil,
          showsBackButton: Bool = true, backTitle: String = "Back", isPinned: Bool = false, togglePin: @escaping () -> Void = {},
          leave: (() -> Void)? = nil, manage: (() -> Void)? = nil,
          readingPositions: LAABrainReadingPositions? = nil, onOpenLink: ((String) -> Void)? = nil,
@@ -81,7 +83,7 @@ struct LAABrainSaveEditor: View {
         self.autoFocus = autoFocus
         self.updatedAt = updatedAt
         self.didSave = didSave
-        self.inline = inline; self.showsBackButton = showsBackButton; self.backTitle = backTitle
+        self.inline = inline; self.anchor = anchor; self.showsBackButton = showsBackButton; self.backTitle = backTitle
         self.isPinned = isPinned; self.togglePin = togglePin; self.leave = leave; self.manage = manage
         self.readingPositions = readingPositions; self.onOpenLink = onOpenLink; self.attachments = attachments
         self.relatedNotes = relatedNotes
@@ -112,6 +114,7 @@ struct LAABrainSaveEditor: View {
                                           breadcrumb: path.split(separator: "/").dropLast().joined(separator: " / "),
                                           status: saveStatus,
                                           readingPositions: readingPositions, positionKey: root.absoluteString + path,
+                                          anchor: anchor,
                                           attachments: attachments, footer: relatedNotes?(saveAndOpenLink),
                                           attachmentVault: .init(root: root, notePath: path), onOpenLink: saveAndOpenLink) { changed in
                             // Closed metadata stays byte-for-byte outside the editable body.

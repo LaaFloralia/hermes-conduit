@@ -39,7 +39,7 @@ struct LAABrainNoteView: View {
             Group {
                 if isLocal, let root = try? local.snapshot(), !LAABrainSaveCoordinator.isConflictCopy(reference.path) {
                     LAABrainSaveEditor(root: root, path: reference.path,
-                        autoFocus: autoFocusRequested, inline: true,
+                        autoFocus: autoFocusRequested, inline: true, anchor: reference.anchor,
                         updatedAt: files.first { $0.path == reference.path }.flatMap { MessageTimestampFormatter.date(from: $0.modifiedAt) },
                         showsBackButton: showsBackButton, backTitle: LAABrainHierarchy.backTitle(for: path),
                         isPinned: isPinned, togglePin: togglePin,
@@ -143,7 +143,9 @@ struct LAABrainNoteView: View {
                     LAAChromeToolbarItem {
                         LAAChromeIconMenu(systemName: "ellipsis", label: AppLocalization.string("Note Menu"), identifier: "laa.brain.menu") {
                             Button(String("Find")) { showQuickSwitch = true }
-                            Button(isPinned ? LAACopy.Brain.unpin : LAACopy.Brain.pin, action: togglePin)
+                            if !reference.isRemoteHQ {
+                                Button(isPinned ? LAACopy.Brain.unpin : LAACopy.Brain.pin, action: togglePin)
+                            }
                             Button(raw ? String("Preview") : String("Markdown")) { raw.toggle() }.accessibilityIdentifier("laa.brain.rawToggle")
                             Button(String("Info")) { showInfo = true }
                         }
@@ -282,7 +284,12 @@ struct LAABrainNoteView: View {
             catch { localError = (error as? LAABrainVaultError)?.message ?? LAABrainVaultError.unreadable.message; loading = false }
             return
         }
-        guard let route = LAABrainPaths.request("/v1/brain/files/" + reference.id, includeInbox: reference.inbox) else {
+        // HQ through the Bridge's read-only HQ reader; Brain through its files.
+        var hqRequest = URLComponents()
+        hqRequest.path = "/v1/search/doc"
+        hqRequest.queryItems = [URLQueryItem(name: "id", value: reference.id)]
+        guard let route = reference.isRemoteHQ ? hqRequest.string
+                : LAABrainPaths.request("/v1/brain/files/" + reference.id, includeInbox: reference.inbox) else {
             error = .invalidResponse; loading = false; return
         }
         do {

@@ -267,14 +267,29 @@ enum LAAFileLinks {
     static func decorated(_ text: NSAttributedString, color: UIColor) -> NSAttributedString {
         var inserts: [(Int, String)] = []
         var monos: [NSRange] = []
+        var docLinks: [(range: NSRange, url: URL)] = []
         text.enumerateAttribute(.link, in: NSRange(location: 0, length: text.length)) { value, range, _ in
             let url = (value as? URL) ?? (value as? String).flatMap(URL.init(string:))
-            guard let url, let reference = reference(for: url) else { return }
+            guard let url else { return }
+            // A Brain/HQ note (Chat → Doc): Doc's glyph and a 1 px underline
+            // in the link colour, drawn by the text itself (LAAChatDocLinks.attribute).
+            if LAAChatDocLinks.target(for: url) != nil {
+                inserts.append((range.location, "doc.text"))
+                monos.append(range)
+                docLinks.append((range, url))
+                return
+            }
+            guard let reference = reference(for: url) else { return }
             inserts.append((range.location, reference.symbol))
             monos.append(range)
         }
         guard !inserts.isEmpty else { return text }
         let result = NSMutableAttributedString(attributedString: text)
+        for link in docLinks {
+            result.removeAttribute(.link, range: link.range)
+            result.addAttributes([LAAChatDocLinks.attribute: link.url, .foregroundColor: color,
+                                  .underlineStyle: NSUnderlineStyle.single.rawValue, .underlineColor: color], range: link.range)
+        }
         for range in monos {
             text.enumerateAttribute(.font, in: range) { value, subrange, _ in
                 guard let font = value as? UIFont, !font.fontDescriptor.symbolicTraits.contains(.traitMonoSpace) else { return }
@@ -295,6 +310,7 @@ enum LAAFileLinks {
             glyph.append(NSAttributedString(string: "\u{2009}"))
             var attributes = result.attributes(at: location, effectiveRange: nil)
             attributes[.link] = nil
+            attributes[.underlineStyle] = nil
             attributes[MarkdownProseRun.copiesAs] = ""
             glyph.addAttributes(attributes, range: NSRange(location: 0, length: glyph.length))
             result.insert(glyph, at: location)

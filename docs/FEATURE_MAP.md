@@ -2296,22 +2296,25 @@ drawn until a touch mounts its text view.
 VoiceOver and Switch Control (text view always mounted) · Voice Control and Full
 Keyboard Access (the text view mounts and lays out when they ask for the
 reply's elements) · long-press Open Link · file paths, linked to the Folder
-(Workspace files)
+(Workspace files) · LAA Brain/HQ notes, linked to Doc (1:1 chats, All Staff and
+groups; Mac and iPhone)
 
 **Code**
 - Drawn until touched, mounted on touch: `Conduit/Views/Components/SelectableTextView.swift` (drawsUntilTouched, SelectableTextViewHostView.hitTest and accessibilityElements, mountTextViewForTouch)
 - File paths: `Conduit/Views/Components/SelectableTextView.swift` (bridge), `Conduit/Services/WorkspaceFiles.swift` (WorkspacePathLinks), `Conduit/Services/ConduitAppLink.swift` (file), `Conduit/Services/AppState+Workspace.swift` (absoluteWorkspacePath, revealWorkspaceFile)
 - Test: `ConduitTests/DrawnTextLinkTapTests.swift`
+- LAA Brain/HQ notes → Doc: `Conduit/LAA/Chat/LAAChatDocLinks.swift` (recognition, refusal, Markdown linking, Doc resolution), `Conduit/LAA/Chat/LAAChatDocLinkTouch.swift` (44 pt tap band, heading scroll), `Conduit/LAA/Groups/LAAGroupChatMentions.swift` (presenting, linkingMarkdown), `Conduit/LAA/Chat/LAAChatPresentation.swift` (LAAGroupMemberMessage), `Conduit/ConduitApp.swift` (openURL), `Conduit/LAA/Search/LAASearchRouter.swift` (openDoc), `Conduit/LAA/LAAAppShell.swift`, `Conduit/LAA/Mac/LAAMacShell.swift`, `Conduit/LAA/Brain/LAABrainView.swift` (openDocTarget), `Conduit/LAA/Brain/LAABrainNoteView.swift` (remote HQ), `Conduit/LAA/Design/Transcript/LAAFileLinks.swift` (decorated); test `ConduitTests/LAAChatDocLinkTests.swift`
 - Surfaces that draw until touched: `Conduit/Views/ChatView.swift`, `Conduit/Views/GroupChatView.swift` (selectableTextDrawsUntilTouched)
 
 **Rulings**
 - The touch that mounts a reply's text view is routed to it laid out, so it finds the link under the finger; a link never needs a second tap (2026-10-26, #1303, carried in #1311).
 - A file path in a reply is a `conduit://file` link, drawn as a link, that opens the Folder at that file; only inside the app (2026-10-27, #1399).
+- LAA: a Brain or HQ note a chat message names (file URLs and paths under the home folder's Brain or hq, or vault-relative Brain/HQ paths, with a heading fragment) is a `laa://doc` link in the accent colour with a 1 px underline and a 44 pt tap band, and opens that note in Doc at the heading; traversal, hidden parts, other folders and non-Markdown files keep their old route, web pages still open in the browser, and staff mentions stay plain. Only inside the app (owner, 2026-12-04, feat/chat-file-link-to-doc-20261204).
 
 **Open gaps**
 - None known.
 
-**Checked:** 2026-10-27, #1399 (file paths); #1311 (carries #1303; Voice Control and Full Keyboard Access in Siblings).
+**Checked:** 2026-12-04, feat/chat-file-link-to-doc-20261204 (LAA Brain/HQ notes open in Doc); 2026-10-27, #1399 (file paths); #1311 (carries #1303; Voice Control and Full Keyboard Access in Siblings).
 
 ## Markdown lists in messages
 
