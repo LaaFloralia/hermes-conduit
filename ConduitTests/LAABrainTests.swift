@@ -145,6 +145,28 @@ final class LAABrainTests: XCTestCase {
         XCTAssertEqual(LAABrainHierarchy.inboxParent(in: directVault), "Inbox")
     }
 
+    /// Owner, 2026-12-04: Doc's first page shows Inbox with Daily Note, Brain and HQ.
+    func testInboxRowDestinationForEveryRoot() {
+        // The folder that holds Brain and HQ.
+        let container = ["Brain", "Brain/Inbox", "Brain/Company", "HQ"]
+        XCTAssertEqual(LAABrainHierarchy.inboxDestination(in: container, rootName: "LAA"), "Brain/Inbox")
+        XCTAssertFalse(LAABrainHierarchy.isMissingContainer("Brain/Inbox", in: container))
+        // Brain chosen directly (iPhone) or the Mac's ~/Brain, and the Bridge's vault listing.
+        let brainRoot = ["Company", "Inbox", "Memory"]
+        XCTAssertEqual(LAABrainHierarchy.inboxDestination(in: brainRoot, rootName: "Brain"), "Inbox")
+        XCTAssertEqual(LAABrainHierarchy.inboxDestination(in: brainRoot), "Inbox")
+        XCTAssertFalse(LAABrainHierarchy.isMissingContainer("Inbox", in: brainRoot))
+        // A Brain with no Inbox yet still opens Inbox, where new notes go.
+        XCTAssertEqual(LAABrainHierarchy.inboxDestination(in: ["Company"], rootName: "Brain"), "Inbox")
+        // HQ chosen directly: Inbox is outside it, so the row asks for the container.
+        let hqRoot = ["design", "tools"]
+        XCTAssertEqual(LAABrainHierarchy.inboxDestination(in: hqRoot, rootName: "HQ"), "Brain/Inbox")
+        XCTAssertEqual(LAABrainHierarchy.inboxDestination(in: hqRoot, rootName: "hq"), "Brain/Inbox")
+        XCTAssertTrue(LAABrainHierarchy.isMissingContainer("Brain/Inbox", in: hqRoot))
+        XCTAssertFalse(LAABrainHierarchy.isMissingContainer("Company/Inbox", in: hqRoot))
+        XCTAssertFalse(LAABrainHierarchy.isMissingContainer("", in: hqRoot))
+    }
+
     func testRemoteFolderPinCanOpenDirectlyAndSurvivesMissingListing() throws {
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: directory) }
