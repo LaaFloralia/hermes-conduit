@@ -84,8 +84,16 @@ extension AppState {
                 return showLogin ? .failed(AppLocalization.string("WidgetLaunch.WorkspaceUnavailable")) : .deferred
             }
         } else if !isConnected && !isConnecting {
-            await switchDashboard(to: workspace.dashboardID, widgetLease: lease)
-            guard lease.isCurrent else { return .deferred }
+            if connection != nil, !showLogin, !signInRequiredForReconnect {
+                // Reconnect on the already-selected dashboard directly without
+                // retiring the warm ticket bridge / cookies or forcing a full
+                // password re-login.
+                await reconnect()
+                guard lease.isCurrent else { return .deferred }
+            } else {
+                await switchDashboard(to: workspace.dashboardID, widgetLease: lease)
+                guard lease.isCurrent else { return .deferred }
+            }
         }
         guard activeDashboardID == workspace.dashboardID else {
             return .failed(AppLocalization.string("WidgetLaunch.WorkspaceUnavailable"))

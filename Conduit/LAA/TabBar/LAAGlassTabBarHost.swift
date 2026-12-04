@@ -140,7 +140,6 @@ struct LAAAppSettingsCard: View {
                         .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
-                .disabled(appState.isConnecting)
                 .accessibilityLabel(Text(verbatim: "Reconnect"))
                 .accessibilityIdentifier("laa.tabbar.reconnect")
             }

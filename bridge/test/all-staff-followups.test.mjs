@@ -821,3 +821,39 @@ test('Owner direct close of active items (in_progress/waiting/ready) and atomic 
     await bridge.close();
   }
 });
+
+test('all-staff followups pre-indexed session lookup matches direct lookup across large session stores', async () => {
+  const { indexSessions, decorateFollowup } = await import('../src/all-staff-followups.mjs');
+  const sessions = [];
+  for (let i = 0; i < 400; i += 1) {
+    sessions.push({
+      id: `ses_${i.toString(16).padStart(16, '0')}`,
+      name: `Session ${i}`,
+      phase: i % 2 === 0 ? 'completed' : 'working',
+      delegate: i === 250 ? { sessionId: '11111111-2222-3333-4444-555555555555' } : undefined,
+    });
+  }
+  const sessionsById = new Map(sessions.map((s) => [s.id, s]));
+  const sessionIndex = indexSessions(sessionsById);
+
+  const item = {
+    id: 'fup_0123456789abcdef',
+    title: 'All Staff index test',
+    instruction: 'Verify session decoration',
+    status: 'in_progress',
+    requiresOwnerApproval: false,
+    trigger: {
+      type: 'session_completed',
+      sessionIds: [sessions[42].id, '11111111-2222-3333-4444-555555555555'],
+      requirementIds: [],
+    },
+    target: {},
+    linkedSessionId: sessions[250].id,
+  };
+
+  const withPrebuilt = decorateFollowup(item, { sessionIndex });
+  const withoutPrebuilt = decorateFollowup(item, { sessionsById });
+  assert.deepEqual(withPrebuilt, withoutPrebuilt);
+  assert.deepEqual(withPrebuilt.linkedSessionNames, ['Session 42', 'Session 250']);
+  assert.equal(withPrebuilt.linkedSessionName, 'Session 250');
+});

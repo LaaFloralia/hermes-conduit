@@ -107,7 +107,9 @@ struct LAAEmployeeConversationHeader: View {
     /// that gave up say why at once (D-25).
     private var phase: LAAConnectionWait.Phase {
         if sameCall { return .quiet }
-        if !appState.isConnected, appState.laaReconnectGaveUp { return .stalled(appState.laaConnectionStallReason) }
+        if !appState.isConnected, appState.laaReconnectGaveUp || appState.signInRequiredForReconnect {
+            return .stalled(appState.laaConnectionStallReason)
+        }
         return LAAConnectionWait.phase(connectingTarget, scope: connectingScope, fired: connectingFired,
                                        stalled: connectingStalled, reason: appState.laaConnectionStallReason)
     }

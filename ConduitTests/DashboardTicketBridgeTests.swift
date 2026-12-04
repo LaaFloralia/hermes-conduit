@@ -791,6 +791,50 @@ extension DashboardTicketBridgeTests {
         XCTAssertFalse(fits.oversized)
         XCTAssertEqual(fits.data.count, 1_024)
     }
+
+    func testForegroundTicketUsesBoundedTimeoutAndHonorsCancellation() async throws {
+        let base = "https://cancel-ticket-\(UUID().uuidString.lowercased()).invalid"
+        let bridge = DashboardTicketBridge(
+            baseURL: base,
+            readinessPollAttempts: 2,
+            readinessPollInterval: .milliseconds(10)
+        )
+        bridge.prefersNativeTransport = true
+        bridge.webViewCanRun = { true }
+        if let host = URL(string: base)?.host,
+           let cookie = HTTPCookie(properties: [.name: "session", .value: "fixture", .domain: host, .path: "/"]) {
+            bridge.backgroundIssuedCookies = [cookie]
+        }
+        defer { bridge.invalidate() }
+        var seenTimeout: TimeInterval?
+        bridge.loadWithoutPageForTesting = { request in
+            seenTimeout = request.timeoutInterval
+            let data = try JSONSerialization.data(withJSONObject: ["ticket": "fast-ticket"])
+            return (data, HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: "HTTP/1.1", headerFields: nil)!)
+        }
+        let ticket = try await bridge.mintTicket()
+        XCTAssertEqual(ticket, "fast-ticket")
+        XCTAssertEqual(seenTimeout ?? 0, TimeInterval(DashboardTicketBridge.ticketMintTimeoutMilliseconds) / 1_000, accuracy: 0.01)
+
+        // Cancelled task fails immediately with CancellationError instead of falling back to the page loop.
+        var attemptsAfterCancel = 0
+        bridge.loadWithoutPageForTesting = { _ in
+            attemptsAfterCancel += 1
+            try await Task.sleep(for: .seconds(5))
+            throw URLError(.timedOut)
+        }
+        let cancelledTask = Task { try await bridge.mintTicket() }
+        cancelledTask.cancel()
+        let started = ContinuousClock.now
+        do {
+            _ = try await cancelledTask.value
+            XCTFail("Cancelled mintTicket must throw CancellationError")
+        } catch is CancellationError {
+            // expected
+        }
+        XCTAssertLessThan(started.duration(to: .now), .seconds(2))
+        XCTAssertEqual(bridge.reloadCount, 0)
+    }
 }
 
 /// Accepts a request and never answers it.

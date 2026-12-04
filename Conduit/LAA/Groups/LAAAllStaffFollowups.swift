@@ -1175,6 +1175,7 @@ final class LAAAllStaffFollowupsStore: ObservableObject {
     @Published private(set) var unavailableOnBridge = false
 
     private var lastLoadedAt: Date?
+    private var inFlightRefreshTask: Task<Void, Never>?
 
     var activeItems: [LAAAllStaffFollowup] {
         items.filter(\.status.isActive)
@@ -1227,28 +1228,40 @@ final class LAAAllStaffFollowupsStore: ObservableObject {
 
     func refresh(_ bridge: LAABridgeSession) async {
         guard bridge.status == .paired else { return }
-        loading = true
-        defer { loading = false }
-        do {
-            let response: LAABridgeResponse<LAAAllStaffFollowupAPI.ListResponse> = try await bridge.request(
-                method: "GET",
-                path: LAAAllStaffFollowupAPI.basePath,
-                timeout: 15
-            )
-            items = response.data.items
-            errorMessage = nil
-            readIsStale = false
-            unavailableOnBridge = false
-            lastLoadedAt = Date()
-        } catch is CancellationError {
+        if let existing = inFlightRefreshTask {
+            await existing.value
             return
-        } catch let http as LAABridgeHTTPError where http.status == 404 {
-            unavailableOnBridge = true
-            readIsStale = false
-            errorMessage = LAAAllStaffFollowupAPI.errorMessage(http)
-        } catch {
-            readIsStale = (error as? LAABridgeError)?.isConnectionInterrupted == true
-            errorMessage = LAAAllStaffFollowupAPI.errorMessage(error)
+        }
+        let task = Task { @MainActor [weak self] in
+            guard let self else { return }
+            self.loading = true
+            defer { self.loading = false }
+            do {
+                let response: LAABridgeResponse<LAAAllStaffFollowupAPI.ListResponse> = try await bridge.request(
+                    method: "GET",
+                    path: LAAAllStaffFollowupAPI.basePath,
+                    timeout: 15
+                )
+                self.items = response.data.items
+                self.errorMessage = nil
+                self.readIsStale = false
+                self.unavailableOnBridge = false
+                self.lastLoadedAt = Date()
+            } catch is CancellationError {
+                return
+            } catch let http as LAABridgeHTTPError where http.status == 404 {
+                self.unavailableOnBridge = true
+                self.readIsStale = false
+                self.errorMessage = LAAAllStaffFollowupAPI.errorMessage(http)
+            } catch {
+                self.readIsStale = (error as? LAABridgeError)?.isConnectionInterrupted == true
+                self.errorMessage = LAAAllStaffFollowupAPI.errorMessage(error)
+            }
+        }
+        inFlightRefreshTask = task
+        await task.value
+        if inFlightRefreshTask == task {
+            inFlightRefreshTask = nil
         }
     }
 

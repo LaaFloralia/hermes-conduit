@@ -231,23 +231,82 @@ extension DashboardTicketBridge {
     /// native sign-in jar (a silent re-sign-in lands there), and cookies
     /// issued to requests sent without the page.
     func cookiesForRequestsWithoutPage() async -> [HTTPCookie] {
-        var cookies = DashboardCookiePersistence.mirroredCookies(dashboardID: dashboardID)
+        let mirrored = DashboardCookiePersistence.mirroredCookies(dashboardID: dashboardID)
+        let native = DashboardCookiePersistence.nativeCookieStorage(for: dashboardID).cookies ?? []
+        let background = backgroundIssuedCookies
         if keepsWebKitCookies, let kept = keptWebKitCookies {
-            cookies += kept
-        } else {
-            let generation = cookieReadGeneration
-            if let webKit = await webKitCookies(timeout: .seconds(2)) {
-                cookies += webKit
+            return Self.freshestCookies(mirrored + kept + native + background)
+        }
+        let localCookies = mirrored + native + background
+        let hasLocalSession = Self.hasApplicableCookies(localCookies, forBaseURL: baseURL)
+        if hasLocalSession,
+           let cooldown = webKitCookieTimeoutUntil,
+           ContinuousClock.now < cooldown {
+            // WebKit's network process timed out recently; reuse the valid
+            // local cookies right away while warming WebKit asynchronously.
+            warmWebKitCookiesInBackground()
+            return Self.freshestCookies(localCookies)
+        }
+        let timeout: Duration = hasLocalSession ? .milliseconds(150) : .milliseconds(750)
+        if let webKit = await coalescedWebKitCookies(timeout: timeout) {
+            return Self.freshestCookies(mirrored + webKit + native + background)
+        }
+        return Self.freshestCookies(localCookies)
+    }
+
+    private nonisolated static func hasApplicableCookies(_ cookies: [HTTPCookie], forBaseURL baseURL: String) -> Bool {
+        guard !cookies.isEmpty, let url = Self.pageRequestURL(path: "/api/status", baseURL: baseURL) else {
+            return false
+        }
+        return !NativeAuthCookiePolicy.headerFields(for: cookies, url: url).isEmpty
+    }
+
+    private func warmWebKitCookiesInBackground() {
+        guard !isInvalidated, keepsWebKitCookies, keptWebKitCookies == nil, webKitCookieReadTask == nil else { return }
+        _ = startCoalescedWebKitCookieRead(timeout: .seconds(2))
+    }
+
+    private func coalescedWebKitCookies(timeout: Duration) async -> [HTTPCookie]? {
+        let task = webKitCookieReadTask ?? startCoalescedWebKitCookieRead(timeout: timeout)
+        return await withTaskCancellationHandler {
+            await withTaskGroup(of: [HTTPCookie]?.self) { group in
+                group.addTask { await task.value }
+                group.addTask {
+                    try? await Task.sleep(for: timeout)
+                    return nil
+                }
+                let first = await group.next() ?? nil
+                group.cancelAll()
+                return first
+            }
+        } onCancel: {
+            // Do not cancel the shared warm task for other callers; only wake
+            // this caller promptly.
+        }
+    }
+
+    private func startCoalescedWebKitCookieRead(timeout: Duration) -> Task<[HTTPCookie]?, Never> {
+        let generation = cookieReadGeneration
+        let task = Task { @MainActor [weak self] () -> [HTTPCookie]? in
+            guard let self else { return nil }
+            let result = await self.webKitCookies(timeout: timeout)
+            if self.webKitCookieReadTask != nil, self.cookieReadGeneration == generation {
+                self.webKitCookieReadTask = nil
+            }
+            if let result {
+                self.webKitCookieTimeoutUntil = nil
                 // Kept only if nothing changed the store meanwhile; a read
                 // that timed out is never kept.
-                if keepsWebKitCookies, generation == cookieReadGeneration {
-                    keptWebKitCookies = webKit
+                if self.keepsWebKitCookies, generation == self.cookieReadGeneration {
+                    self.keptWebKitCookies = result
                 }
+            } else if !Task.isCancelled, !self.isInvalidated, generation == self.cookieReadGeneration {
+                self.webKitCookieTimeoutUntil = ContinuousClock.now.advanced(by: .seconds(5))
             }
+            return result
         }
-        cookies += DashboardCookiePersistence.nativeCookieStorage(for: dashboardID).cookies ?? []
-        cookies += backgroundIssuedCookies
-        return Self.freshestCookies(cookies)
+        webKitCookieReadTask = task
+        return task
     }
 
     /// One copy of each cookie (name, domain, path): the one that expires
@@ -282,17 +341,25 @@ extension DashboardTicketBridge {
     private func webKitCookies(timeout: Duration) async -> [HTTPCookie]? {
         let store = webView.configuration.websiteDataStore.httpCookieStore
         let once = DashboardCookieAnswer()
-        return await withCheckedContinuation { continuation in
-            once.continuation = continuation
-            store.getAllCookies { cookies in
-                // A hop rather than assuming the main queue: a wrong-queue
-                // callback must not trap in a car.
-                Task { @MainActor in once.resume(cookies) }
+        return await withTaskCancellationHandler {
+            await withCheckedContinuation { continuation in
+                once.continuation = continuation
+                if Task.isCancelled {
+                    once.resume(nil)
+                    return
+                }
+                store.getAllCookies { cookies in
+                    // A hop rather than assuming the main queue: a wrong-queue
+                    // callback must not trap in a car.
+                    Task { @MainActor in once.resume(cookies) }
+                }
+                once.timeout = Task { @MainActor in
+                    try? await Task.sleep(for: timeout)
+                    once.resume(nil)
+                }
             }
-            once.timeout = Task { @MainActor in
-                try? await Task.sleep(for: timeout)
-                once.resume(nil)
-            }
+        } onCancel: {
+            Task { @MainActor in once.resume(nil) }
         }
     }
 }
@@ -421,6 +488,9 @@ enum DashboardBackgroundSession {
         configuration.httpShouldSetCookies = false
         configuration.httpCookieAcceptPolicy = .never
         configuration.httpCookieStorage = nil
+        configuration.waitsForConnectivity = false
+        configuration.timeoutIntervalForRequest = 10
+        configuration.timeoutIntervalForResource = 15
         return URLSession(configuration: configuration, delegate: SameOriginRedirects(), delegateQueue: nil)
     }()
 

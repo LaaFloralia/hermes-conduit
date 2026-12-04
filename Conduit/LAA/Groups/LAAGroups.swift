@@ -245,6 +245,8 @@ final class LAAGroupsStore: ObservableObject {
     private var bySession: [String: String] = [:]
     private let defaults: UserDefaults
     private static let cacheKey = "laa.groups.listing.v1"
+    private var inFlightLoad: (dashboardID: UUID, clientID: ObjectIdentifier, task: Task<Void, Never>)?
+    private var lastLoadedClient: (dashboardID: UUID, clientID: ObjectIdentifier, at: ContinuousClock.Instant)?
 
     init(defaults: UserDefaults = .standard) { self.defaults = defaults }
 
@@ -338,22 +340,50 @@ final class LAAGroupsStore: ObservableObject {
     }
 
     /// Reads the list (Hermes makes All Staff, 定期実行 and Monet's 1:1 on
-    /// first use). A gateway without groups leaves the kept list alone.
-    func load(_ client: HermesClient, dashboardID: UUID) async {
+    /// first use). Concurrent callers for the same live client and dashboard
+    /// coalesce onto one in-flight RPC so reconnect/open paths never stack
+    /// duplicate `laa.groups.list` calls. A gateway without groups leaves the
+    /// kept list alone.
+    func load(_ client: HermesClient, dashboardID: UUID, force: Bool = false) async {
         restore(dashboardID: dashboardID)
         guard client.laaHasGroups else {
             phase = .unsupported
             return
         }
-        if phase != .ready { phase = .loading }
-        do {
-            let wire = try await client.laaGroupsRPC("laa.groups.list")
-            guard let listing = LAAGroupsDecoder.listing(wire) else { throw LAAGroupsFailure.unreadable }
-            guard self.dashboardID == dashboardID else { return }
-            adopt(listing, dashboardID: dashboardID)
-        } catch {
-            guard self.dashboardID == dashboardID else { return }
-            if listing == nil { phase = .failed(LAAGroupsFailure.message(error)) }
+        let clientID = ObjectIdentifier(client)
+        if !force,
+           let existing = inFlightLoad,
+           existing.dashboardID == dashboardID,
+           existing.clientID == clientID {
+            await existing.task.value
+            return
+        }
+        if !force,
+           listing != nil,
+           let last = lastLoadedClient,
+           last.dashboardID == dashboardID,
+           last.clientID == clientID,
+           ContinuousClock.now < last.at.advanced(by: .seconds(2)) {
+            return
+        }
+        let task = Task { @MainActor [weak self] in
+            guard let self else { return }
+            if self.phase != .ready { self.phase = .loading }
+            do {
+                let wire = try await client.laaGroupsRPC("laa.groups.list")
+                guard let listing = LAAGroupsDecoder.listing(wire) else { throw LAAGroupsFailure.unreadable }
+                guard self.dashboardID == dashboardID else { return }
+                self.adopt(listing, dashboardID: dashboardID)
+                self.lastLoadedClient = (dashboardID: dashboardID, clientID: clientID, at: ContinuousClock.now)
+            } catch {
+                guard self.dashboardID == dashboardID else { return }
+                if self.listing == nil { self.phase = .failed(LAAGroupsFailure.message(error)) }
+            }
+        }
+        inFlightLoad = (dashboardID: dashboardID, clientID: clientID, task: task)
+        await task.value
+        if inFlightLoad?.task == task {
+            inFlightLoad = nil
         }
     }
 
@@ -363,7 +393,7 @@ final class LAAGroupsStore: ObservableObject {
     /// if `staleSessionID` was All Staff).
     func refreshGroupSession(matching staleSessionID: String, using client: HermesClient, dashboardID: UUID) async -> LAAGroup? {
         let priorGroupID = bySession[staleSessionID]
-        await load(client, dashboardID: dashboardID)
+        await load(client, dashboardID: dashboardID, force: true)
         guard self.dashboardID == dashboardID else { return nil }
         if let priorGroupID { return group(id: priorGroupID) }
         return listing?.allStaff

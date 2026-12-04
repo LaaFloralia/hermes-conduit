@@ -663,6 +663,7 @@ private struct LAAGroupMemberRuntimePickers: View {
     @ObservedObject private var groups = LAAGroupsStore.shared
 
     @State private var optionsByProfile: [String: LAAGroupMemberOptionsResult] = [:]
+    @State private var loadedClientByProfile: [String: ObjectIdentifier] = [:]
     @State private var loadingProfile: String?
     @State private var failedProfiles: Set<String> = []
     @State private var switching = false
@@ -788,7 +789,7 @@ private struct LAAGroupMemberRuntimePickers: View {
         .onAppear { readCachedRecord() }
         .onChange(of: profile) { _, _ in readCachedRecord() }
         .onChange(of: dashboardID) { _, _ in readCachedRecord() }
-        .onReceive(appState.$client.map { $0 != nil }.removeDuplicates()) { connected = $0 }
+        .onReceive(appState.$isConnected.removeDuplicates()) { connected = $0 }
         .task(id: "\(profile)|\(connected)|\(dashboardID?.uuidString ?? "")") {
             await loadOptions(for: profile)
         }
@@ -809,7 +810,7 @@ private struct LAAGroupMemberRuntimePickers: View {
         if failedProfiles.contains(profile) {
             actions.append(.init(id: "reload", title: "読み直す", systemImage: "arrow.clockwise",
                                  accessibilityIdentifier: nil) {
-                Task { await loadOptions(for: profile) }
+                Task { await loadOptions(for: profile, force: true) }
             })
         }
         return LAAChatModelCatalog.pickerSnapshot(
@@ -844,9 +845,16 @@ private struct LAAGroupMemberRuntimePickers: View {
         cachedRecord = dashboardID.flatMap { LAAChatRuntimeCache.last(dashboardID: $0, profile: profile) }
     }
 
-    @MainActor private func loadOptions(for targetProfile: String) async {
+    @MainActor private func loadOptions(for targetProfile: String, force: Bool = false) async {
         readCachedRecord()
-        guard connected, let client = appState.client else { return }
+        guard connected, let client = appState.client, client.isConnected else { return }
+        let clientID = ObjectIdentifier(client)
+        if !force,
+           loadedClientByProfile[targetProfile] == clientID,
+           let cached = optionsByProfile[targetProfile],
+           !cached.providers.isEmpty {
+            return
+        }
         loadingProfile = targetProfile
         defer {
             if loadingProfile == targetProfile { loadingProfile = nil }
@@ -856,6 +864,7 @@ private struct LAAGroupMemberRuntimePickers: View {
             let result = try await client.laaGroupsMemberOptions(profile: targetProfile)
             guard !Task.isCancelled else { return }
             optionsByProfile[targetProfile] = result
+            loadedClientByProfile[targetProfile] = clientID
             failedProfiles.remove(targetProfile)
             if !result.providers.isEmpty { LAAChatModelCatalog.recordProviders(result.providers) }
             groups.updateMemberRuntime(profile: result.profile,

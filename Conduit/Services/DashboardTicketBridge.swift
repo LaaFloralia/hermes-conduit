@@ -747,10 +747,20 @@ final class DashboardTicketBridge: NSObject {
     /// a change overtook.
     var keptWebKitCookies: [HTTPCookie]?
     var cookieReadGeneration = 0
+    /// Coalesced in-flight WebKit cookie-store read so concurrent startup
+    /// requests never stack duplicate IPC waits.
+    var webKitCookieReadTask: Task<[HTTPCookie]?, Never>?
+    /// Monotonic cooldown set after a WebKit cookie-store IPC timeout so
+    /// requests that already hold valid local cookies do not repeatedly block
+    /// behind a suspended WebKit process.
+    var webKitCookieTimeoutUntil: ContinuousClock.Instant?
     var keepsWebKitCookies: Bool { cookieMirrorObserver != nil && !isInvalidated }
     func forgetWebKitCookies() {
         keptWebKitCookies = nil
         cookieReadGeneration &+= 1
+        webKitCookieReadTask?.cancel()
+        webKitCookieReadTask = nil
+        webKitCookieTimeoutUntil = nil
     }
     /// Foreground cookie-mode reads and the ticket go out natively first,
     /// with the page's cookies, instead of waiting for the hidden page to
@@ -1008,11 +1018,21 @@ final class DashboardTicketBridge: NSObject {
         return try await requestAuthorizer.mintTicket()
     }
 
+    /// Bounded timeout for single-use WebSocket ticket minting. The endpoint is
+    /// a tiny JSON POST; failing fast on a dead TCP/Tailscale socket prevents
+    /// reconnects from sitting in "接続中…" for 12–54 s.
+    static let ticketMintTimeoutMilliseconds = 6_000
+
     /// Cookie mode's ticket: through the dashboard page, or natively with the
     /// page's cookies while the page cannot run.
     private func mintCookieTicket() async throws -> String {
+        try Task.checkCancellation()
         if !webViewCanRun() {
-            let response = try await requestJSONWithoutPage(path: "/api/auth/ws-ticket", method: "POST")
+            let response = try await requestJSONWithoutPage(
+                path: "/api/auth/ws-ticket",
+                method: "POST",
+                timeoutMilliseconds: Self.ticketMintTimeoutMilliseconds
+            )
             guard let ticket = response["ticket"] as? String, !ticket.isEmpty else {
                 throw DashboardTicketBridgeError.requestFailed(DashboardTicketBridgeError.noSessionTicketDetail)
             }
@@ -1023,7 +1043,11 @@ final class DashboardTicketBridge: NSObject {
             // of anything yet: the page's loop below settles both, with its
             // reload. Anything else is the ticket request's own answer.
             do {
-                let response = try await requestJSONWithoutPage(path: "/api/auth/ws-ticket", method: "POST")
+                let response = try await requestJSONWithoutPage(
+                    path: "/api/auth/ws-ticket",
+                    method: "POST",
+                    timeoutMilliseconds: Self.ticketMintTimeoutMilliseconds
+                )
                 guard let ticket = response["ticket"] as? String, !ticket.isEmpty else {
                     throw DashboardTicketBridgeError.requestFailed(DashboardTicketBridgeError.noSessionTicketDetail)
                 }
@@ -1031,6 +1055,7 @@ final class DashboardTicketBridge: NSObject {
             } catch DashboardTicketBridgeError.notReady {
             } catch DashboardTicketBridgeError.signInRequired {
             }
+            try Task.checkCancellation()
             guard !isInvalidated else { throw DashboardTicketBridgeError.notReady }
         }
         // Retry twice on the two recoverable failures, then let the final
@@ -1046,9 +1071,14 @@ final class DashboardTicketBridge: NSObject {
         //    and restarting it would abort a navigation that may be about to
         //    finish, so keep polling the same load instead.
         for attempt in 0..<3 {
+            try Task.checkCancellation()
             do {
                 try await waitUntilReady()
-                let response = try await requestJSON(path: "/api/auth/ws-ticket", method: "POST")
+                let response = try await requestJSON(
+                    path: "/api/auth/ws-ticket",
+                    method: "POST",
+                    timeoutMilliseconds: Self.ticketMintTimeoutMilliseconds
+                )
                 guard let ticket = response["ticket"] as? String, !ticket.isEmpty else {
                     throw DashboardTicketBridgeError.requestFailed(DashboardTicketBridgeError.noSessionTicketDetail)
                 }

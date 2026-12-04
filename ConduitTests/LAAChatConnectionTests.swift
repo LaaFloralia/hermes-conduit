@@ -805,6 +805,262 @@ final class LAAChatConnectionTests: XCTestCase {
         client.disconnect()
     }
 
+    func testHermesClientConnectCancellationAndBoundedTimeoutTearDownWedgedSocketImmediately() async throws {
+        // 1. Cooperative task cancellation must abort a wedged handshake immediately.
+        let cancelTransport = LaneR1Transport()
+        let cancelClient = HermesClient(
+            connection: .init(baseUrl: "https://r1.invalid", ticket: "fixture-cancel"),
+            profile: "laa-monet",
+            transportFactory: { cancelTransport },
+            socketOpenTimeout: 10,
+            monitorsPath: false
+        )
+        let startedCancel = ContinuousClock.now
+        let connectTask = Task { try await cancelClient.connect() }
+        try await wait { cancelTransport.open != nil }
+        connectTask.cancel()
+        do {
+            try await connectTask.value
+            XCTFail("Cancelling a wedged connect must throw CancellationError")
+        } catch is CancellationError {
+            // expected
+        }
+        XCTAssertLessThan(startedCancel.duration(to: .now), .seconds(2))
+        XCTAssertTrue(cancelTransport.socket.cancelled, "Half-open socket must be torn down on cancel")
+        XCTAssertFalse(cancelClient.isConnected)
+
+        // 2. Bounded open timeout fails fast and tears down the half-open socket.
+        let timeoutTransport = LaneR1Transport()
+        let timeoutClient = HermesClient(
+            connection: .init(baseUrl: "https://r1.invalid", ticket: "fixture-timeout"),
+            profile: "laa-monet",
+            transportFactory: { timeoutTransport },
+            socketOpenTimeout: 0.15,
+            monitorsPath: false
+        )
+        let startedTimeout = ContinuousClock.now
+        do {
+            try await timeoutClient.connect()
+            XCTFail("An unanswered handshake must time out within socketOpenTimeout")
+        } catch HermesError.timeout {
+            // expected
+        }
+        XCTAssertLessThan(startedTimeout.duration(to: .now), .seconds(2))
+        XCTAssertTrue(timeoutTransport.socket.cancelled)
+        XCTAssertFalse(timeoutClient.isConnected)
+    }
+
+    func testManualReconnectInterruptsWedgedConnectingAttemptAndIgnoresLateStaleFailure() async throws {
+        let dashboard = SavedDashboard(id: UUID(), label: "Fixture", normalizedURL: "https://r1.invalid")
+        let defaults = makeScratchDefaults("LAAChatConnectionTests-manual-reconnect")
+        var mintAttempt = 0
+        var releaseWedgedMint: CheckedContinuation<String, Error>?
+        var wedgedMintStarted = false
+        var scheduledReconnects = 0
+        var ops = ChatResumeLifecycleOperations()
+        ops.connectClient = { _ in }
+        ops.loadCatalog = { _, _ in [self.employeeRow(profile: "laa-monet")] }
+        ops.mintTicket = { _ in
+            mintAttempt += 1
+            if mintAttempt == 1 {
+                return try await withCheckedThrowingContinuation { continuation in
+                    releaseWedgedMint = continuation
+                    wedgedMintStarted = true
+                }
+            }
+            return "fresh-ticket-\(mintAttempt)"
+        }
+        ops.openSession = { _, sessionID, _ in
+            SessionResumeResult(
+                sessionId: sessionID,
+                storedSessionId: self.stored,
+                messages: [],
+                snapshot: SessionRuntimeSnapshot(object: ["running": .bool(false)])
+            )
+        }
+        ops.refreshContext = { _, _ in }
+        ops.loadProfiles = {}
+        ops.loadBotRoster = {}
+        let state = AppState(
+            defaults: defaults,
+            loadSavedConnection: false,
+            dashboardRegistry: .init(activeDashboardID: dashboard.id, dashboards: [dashboard]),
+            reconnectScheduler: { _, _ in
+                scheduledReconnects += 1
+                return {}
+            },
+            chatResumeLifecycleOperations: ops,
+            sessionPresentationCache: SessionPresentationCache(defaults: defaults)
+        )
+        _ = state.handleScenePhase(.active)
+        state.deviceConditionsChanged(.init(pathSatisfied: true))
+        state.showLogin = false
+        state.setActiveProfileForTesting("laa-monet")
+        let wedgedClient = HermesClient(
+            connection: .init(baseUrl: dashboard.normalizedURL, ticket: "stale-ticket"),
+            profile: "laa-monet",
+            transportFactory: { LaneR1Transport() },
+            monitorsPath: false
+        )
+        state.connection = wedgedClient.connection
+        state.client = wedgedClient
+        state.activeSessionId = stored
+
+        // Start a wedged reconnect stuck in "接続中…" during ticket minting.
+        let wedgedTask = Task { @MainActor in
+            await state.reconnectForRetry(purpose: .preserveCurrent)
+        }
+        try await wait { wedgedMintStarted }
+        XCTAssertTrue(state.isConnecting)
+
+        // User taps 再接続: must immediately supersede the wedged attempt and connect.
+        await state.reconnect()
+        XCTAssertTrue(state.isConnected)
+        XCTAssertFalse(state.isConnecting)
+        XCTAssertEqual(state.connection?.ticket, "fresh-ticket-2")
+        XCTAssertEqual(scheduledReconnects, 0)
+
+        // Late failure from the superseded wedged mint must be completely ignored.
+        releaseWedgedMint?.resume(throwing: URLError(.timedOut))
+        await wedgedTask.value
+        XCTAssertTrue(state.isConnected, "Stale failure must not mark healthy connection disconnected")
+        XCTAssertFalse(state.isConnecting)
+        XCTAssertEqual(state.connection?.ticket, "fresh-ticket-2")
+        XCTAssertEqual(scheduledReconnects, 0, "Stale failure must not arm rogue backoff")
+    }
+
+    func testLAARetryEmployeeChatForcesReconnectWhenWedgedInConnecting() async throws {
+        let dashboard = SavedDashboard(id: UUID(), label: "Fixture", normalizedURL: "https://r1.invalid")
+        let profile = "laa-monet"
+        let workspace = WidgetWorkspaceID(dashboardID: dashboard.id, profile: profile)
+        let link = try XCTUnwrap(WidgetLaunchLink(action: .employeeChat, workspace: workspace, reference: nil))
+        let defaults = makeScratchDefaults("LAAChatConnectionTests-retry-wedged")
+        var mintAttempt = 0
+        var releaseWedgedMint: CheckedContinuation<String, Error>?
+        var wedgedMintStarted = false
+        let freshTransport = LaneR1Transport()
+        var ops = ChatResumeLifecycleOperations()
+        ops.loadCatalog = { _, _ in [self.employeeRow(profile: profile)] }
+        ops.mintTicket = { _ in
+            mintAttempt += 1
+            if mintAttempt == 1 {
+                return try await withCheckedThrowingContinuation { continuation in
+                    releaseWedgedMint = continuation
+                    wedgedMintStarted = true
+                }
+            }
+            return "recovered-ticket-\(mintAttempt)"
+        }
+        ops.openSession = { _, sessionID, _ in
+            SessionResumeResult(
+                sessionId: sessionID,
+                storedSessionId: self.stored,
+                messages: [],
+                snapshot: SessionRuntimeSnapshot(object: ["running": .bool(false)])
+            )
+        }
+        ops.refreshContext = { _, _ in }
+        ops.makeTransport = { freshTransport }
+        ops.loadProfiles = {}
+        ops.loadBotRoster = {}
+        let state = AppState(
+            defaults: defaults,
+            loadSavedConnection: false,
+            dashboardRegistry: .init(activeDashboardID: dashboard.id, dashboards: [dashboard]),
+            chatResumeLifecycleOperations: ops,
+            sessionPresentationCache: SessionPresentationCache(defaults: defaults)
+        )
+        _ = state.handleScenePhase(.active)
+        state.deviceConditionsChanged(.init(pathSatisfied: true))
+        state.showLogin = false
+        state.setActiveProfileForTesting(profile)
+        state.profiles = [profile]
+        state.connection = HermesConnection(baseUrl: dashboard.normalizedURL, ticket: "old-ticket")
+
+        // Wedge transport inside reconnectForRetry (isConnecting == true).
+        let wedgedTask = Task { @MainActor in
+            await state.reconnectForRetry(purpose: .preserveCurrent)
+        }
+        try await wait { wedgedMintStarted }
+        XCTAssertTrue(state.isConnecting)
+
+        // Open All Staff while wedged: opening screen sits waiting.
+        XCTAssertTrue(state.routeWidgetLaunchURL(link.url))
+        XCTAssertEqual(state.laaOpeningEmployeeChat, profile)
+
+        // Tap 接続を再試行: must tear down the wedged attempt and open a fresh socket.
+        state.laaRetryEmployeeChat()
+        try await wait { freshTransport.open != nil }
+        freshTransport.open?(freshTransport.socket)
+        try await wait { state.isConnected && state.laaOpeningEmployeeChat == nil }
+        XCTAssertEqual(state.connection?.ticket, "recovered-ticket-2")
+
+        releaseWedgedMint?.resume(throwing: URLError(.timedOut))
+        await wedgedTask.value
+        XCTAssertTrue(state.isConnected)
+        state.client?.disconnect()
+    }
+
+    func testLAAGroupsStoreCoalescesConcurrentLoadsOnSameClient() async throws {
+        let suite = "LAAChatConnectionTests-groups-coalesce-\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let store = LAAGroupsStore(defaults: defaults)
+        let dashboardID = UUID()
+        let (client, socket) = try await connect(profile: "laa-monet", capabilities: ["laa_groups": true])
+        defer { client.disconnect() }
+
+        let load1 = Task { await store.load(client, dashboardID: dashboardID) }
+        let load2 = Task { await store.load(client, dashboardID: dashboardID) }
+        let load3 = Task { await store.load(client, dashboardID: dashboardID) }
+
+        let rpc = try await request("laa.groups.list", socket)
+        // Give concurrent callers a moment to verify they coalesced rather than firing extras.
+        try await Task.sleep(for: .milliseconds(30))
+        XCTAssertEqual(socket.methods.filter { $0 == "laa.groups.list" }.count, 1)
+
+        try socket.reply(rpc, [
+            "groups": [[
+                "id": "all-staff",
+                "kind": "all_staff",
+                "name": "All Staff",
+                "members": ["laa-monet", "laa-cto"],
+                "main": "laa-monet",
+                "context": "",
+                "session_id": stored,
+            ]],
+            "direct": ["laa-monet": "direct-monet"],
+        ])
+        await load1.value
+        await load2.value
+        await load3.value
+
+        XCTAssertEqual(store.listing?.allStaff?.sessionID, stored)
+        XCTAssertEqual(socket.methods.filter { $0 == "laa.groups.list" }.count, 1)
+
+        // Immediate non-forced load on same client reuses fresh listing without extra RPC.
+        await store.load(client, dashboardID: dashboardID)
+        XCTAssertEqual(socket.methods.filter { $0 == "laa.groups.list" }.count, 1)
+
+        // Forced reload (e.g. session rotation recovery) still issues a fresh RPC.
+        let forced = Task { await store.load(client, dashboardID: dashboardID, force: true) }
+        let rpc2 = try await request("laa.groups.list", socket, occurrence: 2)
+        try socket.reply(rpc2, [
+            "groups": [[
+                "id": "all-staff",
+                "kind": "all_staff",
+                "name": "All Staff",
+                "members": ["laa-monet", "laa-cto"],
+                "main": "laa-monet",
+                "context": "",
+                "session_id": "rotated-all-staff",
+            ]],
+        ])
+        await forced.value
+        XCTAssertEqual(store.listing?.allStaff?.sessionID, "rotated-all-staff")
+        XCTAssertEqual(socket.methods.filter { $0 == "laa.groups.list" }.count, 2)
+    }
+
     private func frame(_ type: String, at sequence: Int, text: String) -> [String: Any] {
         ["type": type, "session_id": session, "seq": sequence,
          "payload": ["text": text, "kind": "lifecycle", "tool": "fixture", "tool_use_id": "fixture-tool"]]
@@ -871,14 +1127,19 @@ private final class LaneR1Socket: HermesWebSocket, @unchecked Sendable {
     private struct Disconnected: Error {}
     private let lock = NSLock()
     private var _requests: [[String: Any]] = []
+    private var _cancelled = false
     private let stream = AsyncThrowingStream<URLSessionWebSocketTask.Message, Error>.makeStream()
     // HermesClient has one receiver per socket; its iterator is never used concurrently.
     private lazy var iterator = stream.stream.makeAsyncIterator()
     var requests: [[String: Any]] { lock.withLock { _requests } }
+    var cancelled: Bool { lock.withLock { _cancelled } }
     var methods: [String] { requests.compactMap { $0["method"] as? String } }
     var closeCode: URLSessionWebSocketTask.CloseCode { .invalid }
     func resume() {}
-    func cancel(with closeCode: URLSessionWebSocketTask.CloseCode, reason: Data?) { drop() }
+    func cancel(with closeCode: URLSessionWebSocketTask.CloseCode, reason: Data?) {
+        lock.withLock { _cancelled = true }
+        drop()
+    }
     func send(_ message: URLSessionWebSocketTask.Message, completionHandler: @escaping @Sendable (Error?) -> Void) {
         do {
             if case .string(let text) = message,

@@ -2401,7 +2401,12 @@ final class AppState: ObservableObject {
         }
         laaEmployeeChatPreview.onMetricsFinished = { [weak self] metrics in
             self?.noteConnectionStep(metrics.summary)
-            let outcome = metrics.outcome ?? "ok"
+            let outcome: String
+            switch metrics.outcome {
+            case "handled", "ok", nil: outcome = "ok"
+            case "superseded", "cancelled": outcome = "cancelled"
+            default: outcome = metrics.outcome ?? "error"
+            }
             if metrics.scenario == .switch, let milliseconds = metrics.cachedTranscriptMs ?? metrics.totalMs {
                 LAAPerfSignpost.shared.record(.staffSwitch, durationMs: Double(milliseconds), outcome: outcome)
             }
@@ -5876,6 +5881,17 @@ final class AppState: ObservableObject {
     /// Bumped when a scheduled reconnect is canceled (Connection Repair, a
     /// sign-out), so a cycle waiting on its readiness probe doesn't go on.
     private var reconnectCycleGeneration = 0
+    /// Monotonic generation fencing every in-flight connect/reconnect/restore
+    /// attempt. Advancing it immediately invalidates superseded attempts so
+    /// their late completions or failures never overwrite newer state or arm
+    /// rogue backoff timers.
+    private var transportAttemptGeneration: UInt64 = 0
+    /// Currently executing manual reconnect/retry task so an explicit user
+    /// reconnect can cooperatively cancel a wedged attempt immediately.
+    private var activeTransportAttemptTask: Task<Void, Never>?
+    /// Currently executing cold/saved-dashboard restore task so a manual
+    /// reconnect or dashboard switch cancels it cleanly.
+    private var activeRestoreTask: Task<Void, Never>?
     /// The Chats list's poll pace, the sleep a return to the app or a tap
     /// cuts short, and a count of catalog reads that changed the list.
     private(set) var chatListPollPacer = ChatListPollPacer()
@@ -7422,10 +7438,19 @@ final class AppState: ObservableObject {
     /// The network path changed. A usable one checks the open socket at
     /// once. A reconnect waiting out its backoff (or the network) runs now,
     /// from the first step, when the network came back or the last such
-    /// restart is 30 s old: the drop was most likely the old path.
+    /// restart is 30 s old: the drop was most likely the old path. When the
+    /// network genuinely returns (`cameBack == true`) while a previous connect
+    /// attempt is wedged on the dead path, tear down and restart immediately.
     func networkPathChanged(satisfied: Bool, cameBack: Bool = false, now: Date = Date()) {
         guard satisfied else { return }
         client?.networkPathChanged()
+        if cameBack, connection != nil, !isConnected, isConnecting, canRunTransportRecovery {
+            lastPathReconnectAt = now
+            abortInFlightTransportAttemptsForManualReconnect()
+            noteConnectionStep("Network returned during connect")
+            scheduleReconnect(immediately: true, purpose: .preserveCurrent)
+            return
+        }
         guard connection != nil, !isConnected, !isConnecting, reconnectTask != nil,
               canRunTransportRecovery else { return }
         if !cameBack, let lastPathReconnectAt,
@@ -14006,17 +14031,22 @@ final class AppState: ObservableObject {
         // retried on screen, then the user picked another dashboard) owns
         // the flow.
         let switchGeneration = dashboardSwitchGeneration
+        activeRestoreTask?.cancel()
+        activeRestoreTask = nil
+        let restoreGeneration = beginTransportAttemptGeneration()
         if KeychainHelper.loadNativeOAuthTokens(dashboardID: activeID) != nil {
             beginConnectionTimeline("\(trigger), browser sign-in (OAuth)")
             presentOfflineChatIfAvailable(dashboardID: activeID)
             showLogin = false
             isConnecting = true
             turnState = .synchronizing
-            Task {
-                await restoreNativeOAuthConnection(
+            activeRestoreTask = Task { @MainActor [weak self] in
+                guard let self else { return }
+                await self.restoreNativeOAuthConnection(
                     baseURL: dashboard.normalizedURL,
                     dashboardID: activeID,
-                    switchGeneration: switchGeneration
+                    switchGeneration: switchGeneration,
+                    transportAttemptGeneration: restoreGeneration
                 )
             }
         } else if let credentials = KeychainHelper.loadCredentials(dashboardID: activeID) {
@@ -14034,11 +14064,13 @@ final class AppState: ObservableObject {
                     isConnecting = true
                 }
             }
-            Task {
-                await restoreSavedCredentials(
+            activeRestoreTask = Task { @MainActor [weak self] in
+                guard let self else { return }
+                await self.restoreSavedCredentials(
                     credentials,
                     dashboardID: activeID,
-                    switchGeneration: switchGeneration
+                    switchGeneration: switchGeneration,
+                    transportAttemptGeneration: restoreGeneration
                 )
             }
         } else if let saved = KeychainHelper.loadConnection(dashboardID: activeID) {
@@ -14051,7 +14083,14 @@ final class AppState: ObservableObject {
             showLogin = false
             isConnecting = true
             turnState = .synchronizing
-            Task { await restoreSavedConnection(saved, switchGeneration: switchGeneration) }
+            activeRestoreTask = Task { @MainActor [weak self] in
+                guard let self else { return }
+                await self.restoreSavedConnection(
+                    saved,
+                    switchGeneration: switchGeneration,
+                    transportAttemptGeneration: restoreGeneration
+                )
+            }
         } else {
             // The selected dashboard has no reusable auth left (signed out or
             // removed on another surface): present its sign-in, seeded with
@@ -14064,29 +14103,37 @@ final class AppState: ObservableObject {
         baseURL: String,
         dashboardID: UUID,
         switchGeneration: UInt64? = nil,
-        widgetLease: WidgetLaunchLease? = nil
+        widgetLease: WidgetLaunchLease? = nil,
+        transportAttemptGeneration: UInt64? = nil
     ) async {
-        guard widgetLease?.isCurrent != false else { return }
+        guard widgetLease?.isCurrent != false,
+              transportAttemptIsCurrent(transportAttemptGeneration) else { return }
         do {
             let ticket = try await mintChatResumeTicket(for: HermesConnection(baseUrl: baseURL, ticket: ""))
-            // A dashboard switch made meanwhile owns the flow.
-            guard restoreOwnsFlow(switchGeneration) else { return }
+            // A dashboard switch or newer reconnect made meanwhile owns the flow.
+            guard restoreOwnsFlow(switchGeneration, transportAttemptGeneration: transportAttemptGeneration) else { return }
             // So does a newer widget launch, or the expiry of this one.
             guard widgetLease?.isCurrent != false else { return }
-            await connect(with: HermesConnection(baseUrl: baseURL, ticket: ticket), profile: activeProfile)
+            await connect(
+                with: HermesConnection(baseUrl: baseURL, ticket: ticket),
+                profile: activeProfile,
+                syncPurpose: .automaticReturn,
+                cancelsResumeRestoration: true,
+                transportAttemptGeneration: transportAttemptGeneration
+            )
             if isConnected {
                 clearSavedPassword(dashboardID: dashboardID)
                 KeychainHelper.clearDashboardCookies(dashboardID: dashboardID)
             }
         } catch is CancellationError {
-            if restoreOwnsFlow(switchGeneration) {
+            if restoreOwnsFlow(switchGeneration, transportAttemptGeneration: transportAttemptGeneration) {
                 isConnecting = false
                 // As for the saved-ticket restore: no synchronizing state
                 // left with nothing to clear it.
                 if turnState == .synchronizing { setRunning(false) }
             }
         } catch {
-            guard restoreOwnsFlow(switchGeneration) else { return }
+            guard restoreOwnsFlow(switchGeneration, transportAttemptGeneration: transportAttemptGeneration) else { return }
             // A rejected grant can clear storage while the bridge still owns
             // its old in-memory session. Tear it down before presenting login.
             dashboardTicketBridge?.invalidate()
@@ -14119,8 +14166,11 @@ final class AppState: ObservableObject {
         syncPurpose: ChatResumeSyncPurpose,
         cancelsResumeRestoration: Bool,
         automaticWorkToken existingAutomaticWorkToken: ChatResumeAutomaticWorkToken? = nil,
-        automaticReconnectOperationID: UUID? = nil
+        automaticReconnectOperationID: UUID? = nil,
+        transportAttemptGeneration existingTransportAttemptGeneration: UInt64? = nil
     ) async {
+        let attemptGeneration = existingTransportAttemptGeneration ?? beginTransportAttemptGeneration()
+        guard transportAttemptIsCurrent(attemptGeneration) else { return }
         if cancelsResumeRestoration {
             cancelChatResumeTransportRecovery()
         }
@@ -14207,6 +14257,7 @@ final class AppState: ObservableObject {
 
         do {
             try await connectChatResumeClient(client)
+            guard transportAttemptIsCurrent(attemptGeneration) else { return }
             if self.client === client {
                 owedPostConnectBootstrap = OwedPostConnectBootstrap(
                     client: client,
@@ -14219,6 +14270,7 @@ final class AppState: ObservableObject {
                     automaticWorkToken: automaticWorkToken,
                     automaticReconnectOperationID: transportOperationID
                   ),
+                  transportAttemptIsCurrent(attemptGeneration),
                   let activeClient = self.client, activeClient === client else { return }
             var continuationPurpose = continuation.purpose
             var continuationAutomaticWorkToken = continuation.automaticWorkToken
@@ -14247,7 +14299,7 @@ final class AppState: ObservableObject {
                 purpose: continuationPurpose,
                 automaticWorkToken: continuationAutomaticWorkToken,
                 automaticReconnectOperationID: transportOperationID
-            ) else { return }
+            ), transportAttemptIsCurrent(attemptGeneration) else { return }
             continuationPurpose = continuation.purpose
             continuationAutomaticWorkToken = continuation.automaticWorkToken
             handedOffAutomaticIntent = handedOffAutomaticIntent
@@ -14259,7 +14311,7 @@ final class AppState: ObservableObject {
                 automaticReconnectOperationID: transportOperationID,
                 client: client,
                 profile: profile
-            ) else { return }
+            ), transportAttemptIsCurrent(attemptGeneration) else { return }
             continuationPurpose = continuation.purpose
             continuationAutomaticWorkToken = continuation.automaticWorkToken
             handedOffAutomaticIntent = handedOffAutomaticIntent
@@ -14290,12 +14342,14 @@ final class AppState: ObservableObject {
             Task { await refreshNotifierPluginStatus() }
             #endif
         } catch {
-            guard let continuation = transportContinuation(
+            guard transportAttemptIsCurrent(attemptGeneration),
+                  let continuation = transportContinuation(
                     purpose: syncPurpose,
                     automaticWorkToken: automaticWorkToken,
                     automaticReconnectOperationID: transportOperationID
                   ),
                   let activeClient = self.client, activeClient === client else { return }
+            if error is CancellationError { return }
             handedOffAutomaticIntent = continuation.handedOffAutomaticIntent
             if stopRecoveryForRefusedSocket(error) { return }
             isConnecting = false
@@ -14653,6 +14707,14 @@ final class AppState: ObservableObject {
         cancelOwnedAutomaticOperations()
         activeAutomaticChatResumeWork = nil
         cancelScheduledReconnect()
+        transportAttemptGeneration &+= 1
+        activeTransportAttemptTask?.cancel()
+        activeTransportAttemptTask = nil
+        activeRestoreTask?.cancel()
+        activeRestoreTask = nil
+        #if LAA_BUILD
+        laaBootstrappingClient = nil
+        #endif
         recoverySequence.cancel()
         chatResumeRestorationRequest = nil
         invalidateReconciliation()
@@ -15170,6 +15232,14 @@ final class AppState: ObservableObject {
         cancelChatResumeTransportRecovery()
         cancelScenePhaseAttempt()
         cancelScheduledReconnect()
+        transportAttemptGeneration &+= 1
+        activeTransportAttemptTask?.cancel()
+        activeTransportAttemptTask = nil
+        activeRestoreTask?.cancel()
+        activeRestoreTask = nil
+        #if LAA_BUILD
+        laaBootstrappingClient = nil
+        #endif
         owedPostConnectBootstrap = nil
         lastConnectionFailure = nil
         pendingLoginFailure = nil
@@ -15421,46 +15491,48 @@ final class AppState: ObservableObject {
     /// saved Hermes session into login), but the fallback handshake can still
     /// be refused: `stopRecoveryForRefusedSocket` then stops recovery at the
     /// sign-in screen, while any other connect failure schedules a reconnect.
-    private func restoreSavedConnection(_ saved: HermesConnection, switchGeneration: UInt64? = nil, widgetLease: WidgetLaunchLease? = nil) async {
-        guard widgetLease?.isCurrent != false else { return }
+    private func restoreSavedConnection(
+        _ saved: HermesConnection,
+        switchGeneration: UInt64? = nil,
+        widgetLease: WidgetLaunchLease? = nil,
+        transportAttemptGeneration: UInt64? = nil
+    ) async {
+        guard widgetLease?.isCurrent != false,
+              transportAttemptIsCurrent(transportAttemptGeneration) else { return }
         if let switchGeneration, !switchGenerationIsCurrent(switchGeneration) {
             return
         }
         prepareDashboardBridge(for: saved.baseUrl)
         // Re-fence after the bridge's async setup window: never install a
         // stale switch's connection.
-        if let switchGeneration, !switchGenerationIsCurrent(switchGeneration) {
+        guard restoreOwnsFlow(switchGeneration, transportAttemptGeneration: transportAttemptGeneration) else {
             return
         }
         guard widgetLease?.isCurrent != false else { return }
-        // The saved ticket was spent when it last opened the socket (Hermes'
-        // tickets are single-use and last 30 seconds), so a fresh one is
-        // minted with the dashboard's cookies first, as the OAuth restore
-        // does. A mint that fails leaves the saved record, which `connect`
-        // handles like any other: a refused handshake goes to sign-in, any
-        // other failure schedules a reconnect. A cancelled one (the bridge
-        // torn down by a switch or a sign-out) ends this restore, as it
-        // does the OAuth restore's: the spent ticket is never tried.
         var connection = saved
         do {
             let ticket = try await mintChatResumeTicket(for: saved)
             connection = HermesConnection(baseUrl: saved.baseUrl, ticket: ticket)
         } catch is CancellationError {
-            if restoreOwnsFlow(switchGeneration), widgetLease?.isCurrent != false {
+            if restoreOwnsFlow(switchGeneration, transportAttemptGeneration: transportAttemptGeneration),
+               widgetLease?.isCurrent != false {
                 isConnecting = false
-                // The synchronizing state loadSavedConnection set goes too,
-                // as a foreground boundary leaves an aborted recovery's: it
-                // would keep the composer off with nothing left to clear it.
                 if turnState == .synchronizing { setRunning(false) }
             }
             return
         } catch {}
         // Re-fence after the mint await.
-        if let switchGeneration, !switchGenerationIsCurrent(switchGeneration) {
+        guard restoreOwnsFlow(switchGeneration, transportAttemptGeneration: transportAttemptGeneration) else {
             return
         }
         guard widgetLease?.isCurrent != false else { return }
-        await connect(with: connection, profile: activeProfile)
+        await connect(
+            with: connection,
+            profile: activeProfile,
+            syncPurpose: .automaticReturn,
+            cancelsResumeRestoration: true,
+            transportAttemptGeneration: transportAttemptGeneration
+        )
         guard widgetLease?.isCurrent != false else { return }
     }
 
@@ -15468,12 +15540,14 @@ final class AppState: ObservableObject {
         _ credentials: DashboardCredentials,
         dashboardID: UUID? = nil,
         switchGeneration: UInt64? = nil,
-        widgetLease: WidgetLaunchLease? = nil
+        widgetLease: WidgetLaunchLease? = nil,
+        transportAttemptGeneration: UInt64? = nil
     ) async {
-        // A superseded dashboard switch owns the flow; this stale restore
-        // must not prompt, spend network, or install its connection — and it
-        // must not touch presentation state the newer switch now owns.
-        if let switchGeneration, !switchGenerationIsCurrent(switchGeneration) {
+        // A superseded dashboard switch or manual reconnect owns the flow; this
+        // stale restore must not prompt, spend network, or install its
+        // connection — and it must not touch presentation state the newer flow
+        // now owns.
+        guard restoreOwnsFlow(switchGeneration, transportAttemptGeneration: transportAttemptGeneration) else {
             return
         }
         guard widgetLease?.isCurrent != false else { return }
@@ -15557,20 +15631,28 @@ final class AppState: ObservableObject {
                 throw error
             }
             // Re-fence after the network await: never install a stale
-            // switch's connection (its adoptDashboard would flip selection).
-            if let switchGeneration, !switchGenerationIsCurrent(switchGeneration) {
+            // switch's or superseded reconnect's connection.
+            guard restoreOwnsFlow(switchGeneration, transportAttemptGeneration: transportAttemptGeneration) else {
                 return
             }
             if let scopedDashboardID {
                 authenticatedConnection.commitCookies(dashboardID: scopedDashboardID)
             }
-            await connect(with: HermesConnection(baseUrl: credentials.baseURL, ticket: authenticatedConnection.ticket), profile: activeProfile)
+            await connect(
+                with: HermesConnection(baseUrl: credentials.baseURL, ticket: authenticatedConnection.ticket),
+                profile: activeProfile,
+                syncPurpose: .automaticReturn,
+                cancelsResumeRestoration: true,
+                transportAttemptGeneration: transportAttemptGeneration
+            )
         } catch is CancellationError {
             // A superseded connect owns the flow from here; fall back to the
             // login screen silently — but only if THIS restore still owns
-            // the flow. A stale restore (a newer switch won) writes nothing.
-            if restoreOwnsFlow(switchGeneration) { showLogin = true }
+            // the flow. A stale restore (a newer switch or manual reconnect
+            // won) writes nothing.
+            if restoreOwnsFlow(switchGeneration, transportAttemptGeneration: transportAttemptGeneration) { showLogin = true }
         } catch {
+            guard restoreOwnsFlow(switchGeneration, transportAttemptGeneration: transportAttemptGeneration) else { return }
             // A rejected saved password falls back to the native login screen
             // without erasing it, allowing the user to correct the account.
             // The typed classified handoff replaces the old string write, so
@@ -15680,9 +15762,13 @@ final class AppState: ObservableObject {
             || KeychainHelper.loadConnection(dashboardID: dashboardID) != nil
     }
 
-    /// Whether a restore that started under this switch generation may still
-    /// write state. Nil generations (non-switch restore paths) always own.
-    private func restoreOwnsFlow(_ generation: UInt64?) -> Bool {
+    /// Whether a restore that started under this switch and transport attempt
+    /// generation may still write state. Nil generations always own.
+    private func restoreOwnsFlow(
+        _ generation: UInt64?,
+        transportAttemptGeneration: UInt64? = nil
+    ) -> Bool {
+        guard transportAttemptIsCurrent(transportAttemptGeneration) else { return false }
         guard let generation else { return true }
         return switchGenerationIsCurrent(generation)
     }
@@ -15735,21 +15821,25 @@ final class AppState: ObservableObject {
         return true
     }
 
-    /// Retry from the offline copy. With no connection yet (the cold-launch
-    /// restore never completed) this re-runs the saved-dashboard restore;
-    /// otherwise the normal reconnect path owns recovery.
+    /// Retry from the offline copy. Forces teardown of any wedged connecting
+    /// attempt so tapping Retry always starts fresh immediately. With no
+    /// connection yet (the cold-launch restore never completed) this re-runs
+    /// the saved-dashboard restore; otherwise the normal reconnect path owns
+    /// recovery.
     func retryFromOfflineChat() {
-        guard offlineChatPresentation != nil, !isConnecting else { return }
+        guard offlineChatPresentation != nil else { return }
+        abortInFlightTransportAttemptsForManualReconnect()
         if connection == nil {
             loadSavedConnection(trigger: "retry from offline copy")
         } else {
             // Same purpose rule as a foreground recovery: with no conversation
             // selected yet (a cold launch), the automatic resume picks it.
             let purpose = foregroundRecoveryPurpose
-            Task {
-                cancelChatResumeTransportRecovery()
-                await executeReconnect(purpose: purpose)
+            let task = Task { @MainActor [weak self] in
+                guard let self else { return }
+                await self.executeReconnect(purpose: purpose)
             }
+            activeTransportAttemptTask = task
         }
     }
 
@@ -16098,7 +16188,17 @@ final class AppState: ObservableObject {
             // to a process that no longer exists after a relaunch.
             let readTicket = takeSessionListReadTicket()
             pendingCatalogReadTicket = readTicket
+            #if LAA_BUILD
+            let skipsAuxiliaryOnSync = chatResumeLifecycleOperations.loadCatalog == nil
+            let catalogLoad = try await profileCatalog(
+                using: client,
+                deferringOlderPages: true,
+                skippingAuxiliaryCatalogs: skipsAuxiliaryOnSync
+            )
+            #else
+            let skipsAuxiliaryOnSync = false
             let catalogLoad = try await profileCatalog(using: client, deferringOlderPages: true)
+            #endif
             pendingCatalogReadTicket = nil
             // The rest of a due full read runs once this sync is over, so
             // the drawer still fills in without holding up the chat. Only a
@@ -16107,7 +16207,7 @@ final class AppState: ObservableObject {
             // the sync that replaced it.
             var publishedCatalog = false
             defer {
-                if catalogLoad.olderPagesDeferred, publishedCatalog {
+                if (catalogLoad.olderPagesDeferred || skipsAuxiliaryOnSync), publishedCatalog {
                     loadDeferredCatalogPages(after: client, profile: profile, dashboardID: dashboardID)
                 }
             }
@@ -19420,6 +19520,46 @@ final class AppState: ObservableObject {
         scheduleReconnect(purpose: retryPurpose)
     }
 
+    private func beginTransportAttemptGeneration() -> UInt64 {
+        transportAttemptGeneration &+= 1
+        return transportAttemptGeneration
+    }
+
+    private func transportAttemptIsCurrent(_ generation: UInt64?) -> Bool {
+        guard !Task.isCancelled else { return false }
+        guard let generation else { return true }
+        return transportAttemptGeneration == generation
+    }
+
+    /// Cancels any wedged connect/reconnect/restore/scenePhase attempt, tears
+    /// down any half-open socket (keeping the client reference available for
+    /// delta-replay cursor lookup in `reconnectForRetry`), clears bootstrap
+    /// latches, and resets reconnect backoff so manual recovery starts clean.
+    private func abortInFlightTransportAttemptsForManualReconnect() {
+        transportAttemptGeneration &+= 1
+        cancelChatResumeTransportRecovery()
+        cancelScenePhaseAttempt()
+        activeTransportAttemptTask?.cancel()
+        activeTransportAttemptTask = nil
+        activeRestoreTask?.cancel()
+        activeRestoreTask = nil
+        if let existingClient = client {
+            // Advance the epoch before disconnecting so late callbacks from the
+            // wedged socket cannot schedule backoff or mutate state.
+            activeClientEpoch = UUID()
+            existingClient.disconnect()
+        }
+        #if LAA_BUILD
+        laaBootstrappingClient = nil
+        #endif
+        isConnected = false
+        isConnecting = false
+        reconnectAttempts = 0
+        if lastConnectionFailure != .loginRequired {
+            errorMessage = nil
+        }
+    }
+
     func reconnect() async {
         // The dashboard already said sign-in is required and automatic
         // recovery stopped: another reconnect would only be refused again,
@@ -19430,8 +19570,25 @@ final class AppState: ObservableObject {
             performSignInRequired(pendingFailure: .signInExpired, keepingNativeGrant: true)
             return
         }
-        cancelChatResumeTransportRecovery()
-        await executeReconnect(purpose: .preserveCurrent)
+        abortInFlightTransportAttemptsForManualReconnect()
+        if reconnectExecutor == nil, connection == nil {
+            if let activeID = activeDashboardID, hasSavedSignIn(dashboardID: activeID) {
+                loadSavedConnection(trigger: "manual reconnect")
+                if let restoreTask = activeRestoreTask {
+                    await restoreTask.value
+                }
+            }
+            return
+        }
+        let task = Task { @MainActor [weak self] in
+            guard let self else { return }
+            await self.executeReconnect(purpose: .preserveCurrent)
+        }
+        activeTransportAttemptTask = task
+        await task.value
+        if activeTransportAttemptTask == task {
+            activeTransportAttemptTask = nil
+        }
     }
 
     /// Whether the active dashboard is known to need sign-in before any
@@ -19479,6 +19636,7 @@ final class AppState: ObservableObject {
         let renewalDashboardID = resolveDashboardID(forURL: savedConnection.baseUrl, registerIfMissing: false)
             ?? activeDashboardID
         let renewalSwitchGeneration = dashboardSwitchGeneration
+        let attemptGeneration = beginTransportAttemptGeneration()
         let purpose = beginChatResumeRecovery(purpose: requestedPurpose)
         let automaticWorkToken = purpose == .automaticReturn
             ? beginAutomaticChatResumeWork()
@@ -19489,6 +19647,7 @@ final class AppState: ObservableObject {
         var continuationAutomaticWorkToken = automaticWorkToken
         var handedOffAutomaticIntent = false
         func refreshTransportContinuation() -> Bool {
+            guard transportAttemptIsCurrent(attemptGeneration) else { return false }
             guard let continuation = transportContinuation(
                 purpose: continuationPurpose,
                 automaticWorkToken: continuationAutomaticWorkToken,
@@ -19572,7 +19731,8 @@ final class AppState: ObservableObject {
                             syncPurpose: continuationPurpose,
                             cancelsResumeRestoration: false,
                             automaticWorkToken: continuationAutomaticWorkToken,
-                            automaticReconnectOperationID: automaticOperationID
+                            automaticReconnectOperationID: automaticOperationID,
+                            transportAttemptGeneration: attemptGeneration
                         )
                         guard refreshTransportContinuation() else { return }
                         return
@@ -19608,6 +19768,7 @@ final class AppState: ObservableObject {
                 )
             } else {
                 guard refreshTransportContinuation() else { return }
+                if error is CancellationError { return }
                 isConnected = false
                 isConnecting = false
                 turnState = .reconnecting
@@ -19712,6 +19873,7 @@ final class AppState: ObservableObject {
         } catch {
             guard refreshTransportContinuation(),
                   let activeClient = self.client, activeClient === client else { return }
+            if error is CancellationError { return }
             if stopRecoveryForRefusedSocket(error) { return }
             isConnected = false
             isConnecting = false
@@ -19842,12 +20004,12 @@ final class AppState: ObservableObject {
         // is what the authority gates read.
         guard botRosterVerifiedForCurrentConnection else {
             #if LAA_BUILD
-            // LAA (owner, 2026-11-14: 「チャット画面に行った時に最初の読み込み速度が遅い」):
-            // the roster read took 3.24 s of a 5.19 s reconnect and held the
-            // chat sync behind it. A roster this process already verified
-            // against the same server (a server boundary clears it) is the
-            // resume evidence; the fresh read runs beside the sync.
-            if botModePhase == .available, !botRoster.isEmpty {
+            // LAA (owner, 2026-11-14 / 2026-12-04): the roster read took 3.24 s
+            // of a 5.19 s reconnect and held the chat sync behind it. Once this
+            // process has already verified the server's bot roster (including an
+            // empty roster, the normal LAA group setup), run the fresh read
+            // beside the sync instead of serially blocking All Staff reconnect.
+            if botModePhase == .available {
                 let startedAt = Date()
                 Task { @MainActor [weak self] in
                     await self?.refreshBotRoster()
@@ -25699,15 +25861,18 @@ final class AppState: ObservableObject {
                                         sessionID: $0, isUnverified: false)
         }
         guard let link = WidgetLaunchLink(action: .employeeChat, workspace: workspace, reference: reference) else { return }
+        let needsTransportReset = !isConnected || isConnecting || laaEmployeeBootstrapInFlight || client?.isConnected != true
+        // Keep the copy on screen and any reserved message intact while
+        // superseding a stalled open or tearing down a wedged transport.
+        laaRestartingEmployeeChat = workspace
         if let pending = widgetLaunchCoordinator.pendingLink, pending.action == .employeeChat,
            pending.workspace == workspace {
-            // A stalled open (D-25) starts over. The coordinator ignores the
-            // same link while it is in flight, so end it first, keeping the
-            // copy on screen and the reserved message, which still goes once.
-            laaRestartingEmployeeChat = workspace
             widgetLaunchCoordinator.supersede()
-            laaRestartingEmployeeChat = nil
         }
+        if needsTransportReset {
+            abortInFlightTransportAttemptsForManualReconnect()
+        }
+        laaRestartingEmployeeChat = nil
         _ = routeWidgetLaunchURL(link.url)
     }
 
@@ -31403,7 +31568,11 @@ final class AppState: ObservableObject {
         var covered = rawRows.count
         var reachedOldest = false
         var walked = 0
-        while !reachedOldest,
+        var didAppendRows = false
+        let walkDeadline = ContinuousClock.now.advanced(by: .seconds(3))
+        while !Task.isCancelled,
+              ContinuousClock.now < walkDeadline,
+              !reachedOldest,
               walked < PersistedTranscriptPagination.ownerTurnWalkPages,
               !PersistedTranscriptWindow.containsOwnerExchange(messages) {
             walked += 1
@@ -31416,6 +31585,7 @@ final class AppState: ObservableObject {
                 ),
                 using: bridge
             )
+            guard !Task.isCancelled else { break }
             guard case .payload(let response) = outcome,
                   let older = Self.persistedMessageRows(in: response),
                   let page = PersistedTranscriptPagination.parse(response, rawRowCount: older.count),
@@ -31440,9 +31610,16 @@ final class AppState: ObservableObject {
             covered += older.count
             if !page.mayHaveOlderRows(fetchedRowCount: older.count) { reachedOldest = true }
             rows = fresh + rows
-            messages = await Self.normalizeTranscriptRows(rows, imageScope: imageScope)
+            didAppendRows = true
+            let freshNormalized = await Self.normalizeTranscriptRows(fresh, imageScope: imageScope)
+            messages = freshNormalized + messages
         }
         guard covered > rawRows.count || reachedOldest else { return transcript }
+        if didAppendRows {
+            // Single final normalization across the combined run preserves
+            // cross-page tool-call/result folding in O(P) instead of O(P^2).
+            messages = await Self.normalizeTranscriptRows(rows, imageScope: imageScope)
+        }
         var walkedTranscript = transcript
         walkedTranscript.messages = messages
         walkedTranscript.durableRowIDs = seen

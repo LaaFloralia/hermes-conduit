@@ -326,7 +326,7 @@ function asMap(collection, keySelector = (item) => item?.id) {
   return new Map();
 }
 
-function indexSessions(sessionsById) {
+export function indexSessions(sessionsById) {
   const byId = new Map();
   const map = asMap(sessionsById);
   for (const [key, session] of map.entries()) {
@@ -516,7 +516,9 @@ export function evaluateFollowupTriggers(followups, context = {}) {
   const nowMs = typeof context.nowMs === 'number' && Number.isFinite(context.nowMs) ? context.nowMs : Date.now();
   const evaluatedAt = new Date(nowMs).toISOString();
   const projects = asMap(context.projectsById ?? context.projects);
-  const sessionIndex = indexSessions(context.sessionsById ?? context.sessions);
+  const sessionIndex = context.sessionIndex instanceof Map
+    ? context.sessionIndex
+    : indexSessions(context.sessionsById ?? context.sessions);
   const completedSet = new Set();
   for (const id of context.completedSessionIds ?? []) {
     if (typeof id === 'string' && id.trim()) {
@@ -600,9 +602,9 @@ export function evaluateFollowupTriggers(followups, context = {}) {
 
 // Decorate a stored follow-up with live linked Project/Requirement/Session names
 // and real-time server-side owner-approval lock state.
-export function decorateFollowup(item, { projectsById = null, sessionsById = null } = {}) {
+export function decorateFollowup(item, { projectsById = null, sessionsById = null, sessionIndex: prebuiltSessionIndex = null } = {}) {
   const projects = asMap(projectsById);
-  const sessionIndex = indexSessions(sessionsById);
+  const sessionIndex = prebuiltSessionIndex instanceof Map ? prebuiltSessionIndex : indexSessions(sessionsById);
   const lock = resolveOwnerApprovalLock(item, projects);
 
   const projectId = item.target?.projectId ?? item.trigger?.projectId ?? null;

@@ -211,7 +211,16 @@ final class NativeAuthClient {
         self.baseURL = (try? ConnectionURLPolicy.normalizedBaseURL(baseURL))
             ?? baseURL.trimmingCharacters(in: CharacterSet(charactersIn: "/"))
         self.cloudflareAccess = cloudflareAccess
-        let configuration = sessionConfiguration ?? URLSessionConfiguration.default
+        let configuration: URLSessionConfiguration
+        if let sessionConfiguration {
+            configuration = sessionConfiguration
+        } else {
+            let defaultConfig = URLSessionConfiguration.default
+            defaultConfig.timeoutIntervalForRequest = 10
+            defaultConfig.timeoutIntervalForResource = 15
+            defaultConfig.waitsForConnectivity = false
+            configuration = defaultConfig
+        }
         // Every Cookie header is built from this login's captured cookies:
         // never let URLSession auto-accept response cookies into a jar or
         // send from one. The shared jar is written only by

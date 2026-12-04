@@ -19,6 +19,7 @@ import {
   FOLLOWUP_STATUSES,
   computeFollowupCounts,
   decorateFollowup,
+  indexSessions,
 } from '../all-staff-followups.mjs';
 
 function makeDualAuthorizer({ deviceStore, tokenHash }) {
@@ -96,8 +97,12 @@ export function createAllStaffFollowupRoutes({
 
   function readContext() {
     const projectsById = new Map((projectStore?.list?.() ?? []).map((project) => [project.id, project]));
-    const sessionsById = new Map((sessionStore?.all?.() ?? []).map((session) => [session.id, session]));
-    return { projectsById, sessionsById };
+    const sessions = sessionStore?.all?.() ?? [];
+    const sessionsById = new Map(sessions.map((session) => [session.id, session]));
+    // Build the session lookup index once per request instead of rebuilding it
+    // inside `decorateFollowup` for every follow-up item (O(F * N) -> O(N + F)).
+    const sessionIndex = indexSessions(sessionsById);
+    return { projectsById, sessionsById, sessionIndex };
   }
 
   function currentCounts() {
@@ -201,6 +206,7 @@ export function createAllStaffFollowupRoutes({
       nowMs: now(),
       projectsById: context.projectsById,
       sessionsById: context.sessionsById,
+      sessionIndex: context.sessionIndex,
       completedSessionIds: body.completedSessionIds ?? [],
       treatAwaitingReviewAsCompleted: body.treatAwaitingReviewAsCompleted === true,
     });

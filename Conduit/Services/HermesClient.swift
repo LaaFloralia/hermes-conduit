@@ -1003,8 +1003,10 @@ final class URLSessionWebSocketTransport: HermesWebSocketTransport {
         onCloseBeforeOpen: @escaping (any HermesWebSocket) -> Void
     ) -> any HermesWebSocket {
         let delegate = DashboardWebSocketDelegate()
+        let configuration = DashboardWebSocketSessionPolicy.configuration(waitsForConnectivity: false)
+        configuration.timeoutIntervalForRequest = 10
         let session = URLSession(
-            configuration: DashboardWebSocketSessionPolicy.configuration(waitsForConnectivity: true),
+            configuration: configuration,
             delegate: delegate,
             delegateQueue: nil
         )
@@ -1134,6 +1136,7 @@ final class HermesClient: ObservableObject {
     /// Off screen (audio keeps Conduit running): the longer quiet interval.
     private var keepaliveBackgrounded = false
     private let keepalivePingTimeout: TimeInterval
+    private let socketOpenTimeout: TimeInterval
     private let monitorsPath: Bool
     /// Bumped by every connect(): a connect suspended while its upgrade is
     /// authorized must not install a socket after a newer one began.
@@ -1264,6 +1267,10 @@ final class HermesClient: ObservableObject {
     /// the old `session.list` health-check budget; a timed-out probe takes
     /// the same fallback paths as any other probe failure.
     static let livenessProbeTimeout: TimeInterval = 8
+    /// Budget for the WebSocket handshake upgrade (`waitForSocketOpen`).
+    /// Eight seconds fails dead Tailscale/cellular sockets fast instead of
+    /// holding the UI in "接続中…" while leaving plenty of room for slow links.
+    static let defaultSocketOpenTimeout: TimeInterval = 8
     /// Budget for the foreground `ping` (`healthCheck`). See there.
     static let pingTimeout: TimeInterval = 5
     /// Quiet time before a keepalive `ping` (PollCadence explains the 30 s
@@ -1315,6 +1322,7 @@ final class HermesClient: ObservableObject {
         keepaliveInterval: TimeInterval? = HermesClient.defaultKeepaliveInterval,
         backgroundKeepaliveInterval: TimeInterval? = HermesClient.defaultBackgroundKeepaliveInterval,
         keepalivePingTimeout: TimeInterval = HermesClient.keepalivePingTimeout,
+        socketOpenTimeout: TimeInterval = HermesClient.defaultSocketOpenTimeout,
         monitorsPath: Bool = true
     ) {
         self.monitorsPath = monitorsPath
@@ -1322,6 +1330,7 @@ final class HermesClient: ObservableObject {
         // Never shorter than the foreground interval (tests pass short ones).
         self.backgroundKeepaliveInterval = keepaliveInterval.map { max($0, backgroundKeepaliveInterval ?? $0) }
         self.keepalivePingTimeout = keepalivePingTimeout
+        self.socketOpenTimeout = max(0.05, socketOpenTimeout)
         self.connection = connection
         self.profile = profile
         self.cloudflareAccess = cloudflareAccess
@@ -1385,7 +1394,9 @@ final class HermesClient: ObservableObject {
         let generation = connectGeneration
 
         let request = try await upgradeRequest(ticket: connection.ticket, generation: generation)
+        try Task.checkCancellation()
         let socket = try await openSocket(with: request, generation: generation)
+        try Task.checkCancellation()
         isConnected = true
         #if LAA_BUILD
         // Ready normally arrives before the host processes its first RPC.
@@ -1447,7 +1458,7 @@ final class HermesClient: ObservableObject {
         )
         self.socket = socket
         socket.resume()
-        try await waitForSocketOpen(socket)
+        try await waitForSocketOpen(socket, generation: generation)
         return socket
     }
 
@@ -1476,10 +1487,14 @@ final class HermesClient: ObservableObject {
     /// The network path changed and is usable (AppState hears it from the
     /// app's one path monitor). A change (Wi-Fi to cellular, the VPN tunnel
     /// coming back) usually leaves the old TCP connection dead: check it at
-    /// once instead of at the next quiet interval.
+    /// once with a single short probe instead of waiting 20 s on two full
+    /// keepalive timeouts.
     func networkPathChanged() {
         guard monitorsPath, keepaliveTask != nil, let socket else { return }
-        Task { @MainActor [weak self] in await self?.probe(socket) }
+        let fastTimeout = min(keepalivePingTimeout, 3)
+        Task { @MainActor [weak self] in
+            await self?.probe(socket, timeout: fastTimeout, attempts: 1)
+        }
     }
 
     /// Sleeps until the socket has been quiet for the interval, then pings.
@@ -1534,10 +1549,15 @@ final class HermesClient: ObservableObject {
         keepaliveTask = nil
     }
 
-    /// Pings the gateway, once more if the first goes unanswered, and closes
-    /// the socket when neither does. Closing fails the receive loop, which
-    /// reports the disconnect so AppState reconnects as for any other drop.
-    private func probe(_ socket: any HermesWebSocket) async {
+    /// Pings the gateway, once more if the first goes unanswered (or once on
+    /// an explicit path change), and closes the socket when unanswered. Closing
+    /// fails the receive loop, which reports the disconnect so AppState
+    /// reconnects as for any other drop.
+    private func probe(
+        _ socket: any HermesWebSocket,
+        timeout: TimeInterval? = nil,
+        attempts: Int = 2
+    ) async {
         guard !isProbing, self.socket === socket, !closedIntentionally else { return }
         // Behind a large frame still being written the pings can't be
         // answered in time (#1265). A path change that really killed the
@@ -1547,9 +1567,11 @@ final class HermesClient: ObservableObject {
         isProbing = true
         defer { isProbing = false }
         let probeStarted = Date()
-        for _ in 0..<2 {
+        let pingBudget = timeout ?? keepalivePingTimeout
+        let maxAttempts = max(1, attempts)
+        for _ in 0..<maxAttempts {
             do {
-                try await ping(timeout: keepalivePingTimeout)
+                try await ping(timeout: pingBudget)
                 return
             } catch HermesError.connectionClosed, HermesError.notConnected {
                 return
@@ -1560,22 +1582,40 @@ final class HermesClient: ObservableObject {
             }
         }
         guard self.socket === socket, !closedIntentionally, requestsBeingWritten.isEmpty else { return }
-        logger.error("Keepalive ping unanswered twice; closing the socket")
+        logger.error("Keepalive ping unanswered; closing the socket")
         socket.cancel(with: .goingAway, reason: nil)
     }
 
-    private func waitForSocketOpen(_ socket: any HermesWebSocket) async throws {
+    private func waitForSocketOpen(_ socket: any HermesWebSocket, generation: UInt64) async throws {
         // The prior continuation (if any) is already resumed by connect()'s
-        // teardown before we reach here, so just install this one.
-        try await withCheckedThrowingContinuation { continuation in
-            openContinuation = continuation
-            openTimeoutTask?.cancel()
-            openTimeoutTask = Task { [weak self] in
-                try? await Task.sleep(for: .seconds(15))
-                guard !Task.isCancelled else { return }
-                self?.failSocketOpen(socket, error: HermesError.timeout(AppLocalization.string("WebSocket connection")))
+        // teardown before we reach here, so just install this one. Cooperative
+        // cancellation tears down a wedged half-open upgrade immediately so
+        // manual reconnect never waits out the handshake timeout.
+        let timeout = socketOpenTimeout
+        try await withTaskCancellationHandler {
+            try await withCheckedThrowingContinuation { continuation in
+                openContinuation = continuation
+                if Task.isCancelled {
+                    failSocketOpen(socket, error: CancellationError())
+                    return
+                }
+                openTimeoutTask?.cancel()
+                openTimeoutTask = Task { [weak self] in
+                    try? await Task.sleep(for: .seconds(timeout))
+                    guard !Task.isCancelled else { return }
+                    self?.failSocketOpen(socket, error: HermesError.timeout(AppLocalization.string("WebSocket connection")))
+                }
+            }
+        } onCancel: {
+            Task { @MainActor [weak self] in
+                self?.cancelSocketOpen(generation: generation)
             }
         }
+    }
+
+    private func cancelSocketOpen(generation: UInt64) {
+        guard connectGeneration == generation, !socketHasOpened, let socket else { return }
+        failSocketOpen(socket, error: CancellationError())
     }
 
     private func didOpen(_ socket: any HermesWebSocket) {
