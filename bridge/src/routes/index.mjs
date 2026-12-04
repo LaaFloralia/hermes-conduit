@@ -33,6 +33,8 @@ import { createTaskRunStore, createTaskDispatchService, taskCleanup } from '../t
 import { skillRoutes } from './skills.mjs';
 import { ownerTaskRoutes } from './owner-tasks.mjs';
 import { habitRoutes } from './habits.mjs';
+import { paymentRoutes } from './payments.mjs';
+import { ownerRoutineRoutes } from './owner-routines.mjs';
 import { createOwnerTaskStore } from '../tasks/owner-store.mjs';
 import { createOwnerTaskService } from '../tasks/owner-service.mjs';
 import { brainRoutes } from './brain.mjs';
@@ -366,6 +368,8 @@ export function businessRoutes({ store, now = () => Date.now(), options = {}, la
     ...callEngineRoutes({ ...options.calls, log: options.log, lane }),
     ...ownerTaskRoutes({ service: ownerTaskService }),
     ...habitRoutes({ dir: store.dir, now, ...options.habits }),
+    ...paymentRoutes({ dir: store.dir, now, ...options.payments }),
+    ...ownerRoutineRoutes({ dir: store.dir, now, ...options.ownerRoutines }),
     ...(!lane ? brainRoutes({
       store,
       now,

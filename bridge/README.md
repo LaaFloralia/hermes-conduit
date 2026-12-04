@@ -732,3 +732,8 @@ recovers unsent reminders after restart, sleep or upstream errors. Enable pollin
 after parent setup (`LAA_GOOGLE_REMINDERS_ENABLED=1`). Delivery dedupes on calendar,
 instance, start and reminder offset, persisting only successful deliveries.
 Notification links are `laa://today/events/<id>?calendar=<calendarId>`.
+
+## Today recurring payments and custom routines
+
+- `GET /v1/payments?month=YYYY-MM` (`tasks:read`) merges read-only ledger contracts from `laa-console contracts` with personal subscriptions and per-month paid/day overrides stored in `payments.json` (0600). `POST /v1/payments`, `PATCH /v1/payments/:id`, and `DELETE /v1/payments/:id` (`tasks:write` + `tasks:read`) manage personal items and per-month paid status; ledger items reject deletion with `403 ledger_read_only`.
+- `GET /v1/owner-routines?date=YYYY-MM-DD` (`tasks:read`) reads Alstroemeria's `hq/owner/habits.yaml` and daily JST checkoffs in `owner-routine-checks.json` (0600). `POST /v1/owner-routines`, `PATCH /v1/owner-routines/:id`, `PUT /v1/owner-routines/order`, `DELETE /v1/owner-routines/:id`, and `PUT /v1/owner-routines/:id/check/:date` (`tasks:write` + `tasks:read`) sync edits atomically back to `habits.yaml`.

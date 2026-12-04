@@ -13,7 +13,7 @@ import { createStore } from '../src/store.mjs';
 import { createBridge } from '../src/http.mjs';
 import { grantStudio, issuePairing } from '../src/pairing.mjs';
 
-export async function startBridge({ now, testEndpoints = true, drive = null, workspace, tasks = null, sessions = null, decisions = null, brain = null, usage = null, studio = null, ownerTasks = null, habits = null, linearOwnerTasks = null, skills = null, routines = null, staff = null, calls = null, calendar = null, instructions = null, voice = null, campaigns = null, rejectedUploadDrainer, log = null, refs = null, monet = null, flow = null, supervisorFile = null } = {}) {
+export async function startBridge({ now, testEndpoints = true, drive = null, workspace, tasks = null, sessions = null, decisions = null, brain = null, usage = null, studio = null, ownerTasks = null, habits = null, payments = null, ownerRoutines = null, linearOwnerTasks = null, skills = null, routines = null, staff = null, calls = null, calendar = null, instructions = null, voice = null, campaigns = null, rejectedUploadDrainer, log = null, refs = null, monet = null, flow = null, supervisorFile = null } = {}) {
   const clock = now ?? (() => Date.now());
   const dir = mkdtempSync(join(tmpdir(), 'laa-bridge-test-'));
   const stateDir = join(dir, 'state');
@@ -36,6 +36,8 @@ export async function startBridge({ now, testEndpoints = true, drive = null, wor
     ...(studio ? { studio } : {}),
     ...(ownerTasks ? { ownerTasks } : {}),
     ...(habits ? { habits } : {}),
+    payments: payments ?? { readLedgerContracts: async () => ({ ratesDate: null, contracts: [] }) },
+    ownerRoutines: ownerRoutines ?? { habitsFile: join(dir, 'owner-habits.yaml') },
     ...(linearOwnerTasks ? { linearOwnerTasks } : {}),
     ...(skills ? { skills } : {}),
     // A stub keeps every test from spawning the real `laa-console jobs` at startup.

@@ -1,0 +1,182 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { mkdtempSync, rmSync, statSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { createPaymentService, inferIconKey, inferCategory } from '../src/payments.mjs';
+import { startBridge } from './helpers.mjs';
+
+const dirFor = (t) => {
+  const dir = mkdtempSync(join(tmpdir(), 'laa-payments-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  return dir;
+};
+
+const sampleLedger = async () => ({
+  ratesDate: '2026-12-03',
+  contracts: [
+    {
+      id: 'contract:cloudflare',
+      name: 'Cloudflare',
+      plan: 'Workers Paid',
+      status: 'active',
+      amount: 5,
+      currency: 'USD',
+      cadence: 'monthly',
+      monthlyYen: 800,
+      next: { kind: 'date', date: '2026-12-11' },
+      attention: [],
+    },
+    {
+      id: 'contract:onepassword',
+      name: '1Password',
+      plan: 'Individual Annual',
+      status: 'active',
+      amount: 39.5,
+      currency: 'USD',
+      cadence: 'yearly',
+      monthlyYen: 527,
+      next: { kind: 'date', date: '2027-04-12' },
+      attention: [],
+    },
+    {
+      id: 'contract:free:github',
+      name: 'GitHub',
+      plan: 'Free',
+      status: 'active',
+      amount: 0,
+      currency: 'JPY',
+      cadence: 'free',
+      monthlyYen: 0,
+      next: { kind: 'unknown' },
+      attention: [],
+    },
+    {
+      id: 'contract:claude-subscription',
+      name: 'Claude（Ultra）',
+      plan: 'Ultra',
+      status: 'active',
+      amount: null,
+      currency: 'USD',
+      cadence: 'monthly',
+      monthlyYen: null,
+      next: { kind: 'monthly' },
+      attention: ['金額が未確認'],
+    },
+  ],
+});
+
+test('payments: merges read-only ledger contracts with personal recurring payments and overrides', async (t) => {
+  const dir = dirFor(t);
+  const service = createPaymentService({
+    dir,
+    now: () => Date.parse('2026-12-05T00:00:00Z'),
+    readLedgerContracts: sampleLedger,
+  });
+
+  // Initial list excludes free/usage contracts and normalizes ledger billing days.
+  const first = await service.list({ month: '2026-12' });
+  assert.equal(first.month, '2026-12');
+  assert.equal(first.ratesDate, '2026-12-03');
+  assert.equal(first.items.length, 3);
+  const cf = first.items.find((i) => i.id === 'contract:cloudflare');
+  assert.equal(cf.source, 'ledger');
+  assert.equal(cf.editable, false);
+  assert.equal(cf.billingDay, 11);
+  assert.equal(cf.iconKey, 'cloudflare');
+  assert.equal(cf.billingYen, 800);
+  const op = first.items.find((i) => i.id === 'contract:onepassword');
+  assert.equal(op.billingMonth, 4);
+  assert.equal(op.billingDay, 12);
+
+  // Create personal recurring payment.
+  const created = await service.create({
+    body: {
+      name: 'YouTube Premium',
+      plan: '個人',
+      amount: 1280,
+      currency: 'JPY',
+      cadence: 'monthly',
+      billingDay: 6,
+      note: 'カード自動引き落とし',
+    },
+  });
+  assert.equal(created.source, 'personal');
+  assert.equal(created.editable, true);
+  assert.equal(created.iconKey, 'youtube');
+  assert.equal(created.category, 'media');
+  assert.equal(created.billingYen, 1280);
+  assert.equal(statSync(service.file).mode & 0o777, 0o600);
+
+  // Assign billingDay + amount override to ledger contract without mutating inventory.yaml.
+  const patchedLedger = await service.update({
+    id: 'contract:claude-subscription',
+    body: { billingDay: 10, amount: 200, currency: 'USD', month: '2026-12', paid: true },
+  });
+  assert.equal(patchedLedger.billingDay, 10);
+  assert.equal(patchedLedger.amount, 200);
+  assert.ok(patchedLedger.billingYen > 25000);
+
+  // Ledger items cannot be deleted.
+  assert.throws(() => service.remove({ id: 'contract:cloudflare' }), (e) => e.status === 403 && e.code === 'ledger_read_only');
+
+  // Reload from disk verifies persistence.
+  const reloaded = createPaymentService({
+    dir,
+    now: () => Date.parse('2026-12-05T00:00:00Z'),
+    readLedgerContracts: sampleLedger,
+  });
+  const after = await reloaded.list({ month: '2026-12' });
+  assert.equal(after.items.length, 4);
+  assert.equal(after.paidOverrides['contract:claude-subscription|2026-12'], true);
+  assert.equal(after.items.find((i) => i.id === 'contract:claude-subscription').billingDay, 10);
+
+  // Delete personal item cleans up paid override too.
+  await reloaded.update({ id: created.id, body: { month: '2026-12', paid: true } });
+  const removed = reloaded.remove({ id: created.id });
+  assert.equal(removed.deleted, true);
+  const finalList = await reloaded.list({ month: '2026-12' });
+  assert.equal(finalList.items.length, 3);
+  assert.equal(finalList.paidOverrides[`${created.id}|2026-12`], undefined);
+});
+
+test('payments: icon & category inference', () => {
+  assert.equal(inferIconKey('', 'Spotify Duo'), 'spotify');
+  assert.equal(inferIconKey('', 'X Premium'), 'x');
+  assert.equal(inferIconKey('', 'GitHub Pro'), 'github');
+  assert.equal(inferCategory('', 'ソフトバンク光'), 'telecom');
+  assert.equal(inferCategory('', 'TradingView Plus'), 'finance');
+});
+
+test('payments API: scopes, CRUD, paid toggle, and persistence across HTTP', async (t) => {
+  const bridge = await startBridge({ payments: { readLedgerContracts: sampleLedger } });
+  t.after(() => bridge.close());
+  const token = await bridge.token();
+  assert.equal((await bridge.request('/v1/payments')).status, 401);
+
+  const getRes = await bridge.request('/v1/payments?month=2026-12', { token });
+  assert.equal(getRes.status, 200);
+  assert.equal(getRes.body.data.items.length, 3);
+
+  const postRes = await bridge.request('/v1/payments', {
+    method: 'POST',
+    token,
+    body: { name: 'Spotify', amount: 980, currency: 'JPY', cadence: 'monthly', billingDay: 28 },
+  });
+  assert.equal(postRes.status, 201);
+  const payId = postRes.body.data.id;
+  assert.equal(postRes.body.data.iconKey, 'spotify');
+
+  const patchPaid = await bridge.request(`/v1/payments/${encodeURIComponent(payId)}`, {
+    method: 'PATCH',
+    token,
+    body: { month: '2026-12', paid: true },
+  });
+  assert.equal(patchPaid.status, 200);
+  assert.equal(patchPaid.body.data.paid, true);
+
+  const readOnly = await bridge.token(['tasks:read']);
+  assert.equal((await bridge.request('/v1/payments', { method: 'POST', token: readOnly, body: { name: 'X' } })).status, 403);
+  assert.equal((await bridge.request(`/v1/payments/${encodeURIComponent('contract:cloudflare')}`, { method: 'DELETE', token })).status, 403);
+  assert.equal((await bridge.request(`/v1/payments/${encodeURIComponent(payId)}`, { method: 'DELETE', token })).status, 200);
+});
