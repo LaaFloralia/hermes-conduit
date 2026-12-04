@@ -25,6 +25,8 @@ enum LAAWidgetEmployee: String, CaseIterable {
     }
 
     var profile: String { "laa-\(rawValue)" }
+    /// Monet（無検閲） is text-only, so its widget keeps Chat only.
+    var showsCallAction: Bool { self != .monetUncensored }
     var heroImage: String { "LAAEmployee-\(rawValue)-hero" }
 
     static func forProfile(_ profile: String) -> Self? {
@@ -39,6 +41,24 @@ enum LAAEmployeeWidgetLinks {
     static let missingDashboardMessage = "Macの接続先がありません。アプリで接続してください。"
     static let missingProfileMessage = "社員のプロフィールが見つかりません。Macの設定を確認してください。"
     static let offlineMessage = "Macに接続できません。接続を確認してからお試しください。"
+
+    /// Owner, 2026-12-04: whichever employee the widget shows, its Chat
+    /// opens All Staff and its Call calls Monet. Monet's chat link without a
+    /// reference is the app's All Staff route (`laaEmployeeChatReference`).
+    static let chatTarget: LAAWidgetEmployee = .monet
+    static let callTarget: LAAWidgetEmployee = .monet
+    static let chatTargetName = "All Staff"
+    static let callTargetName = "Monet"
+
+    /// The widget's Chat button: All Staff, for every displayed employee.
+    static func chat(snapshot: WidgetSnapshot?) -> WidgetLaunchLink {
+        link(employee: chatTarget, action: .employeeChat, snapshot: snapshot)
+    }
+
+    /// The widget's Call button: a call to Monet, for every displayed employee.
+    static func call(snapshot: WidgetSnapshot?) -> WidgetLaunchLink {
+        link(employee: callTarget, action: .talk, snapshot: snapshot)
+    }
 
     static func link(employee: LAAWidgetEmployee, action: WidgetLaunchAction, snapshot: WidgetSnapshot?) -> WidgetLaunchLink {
         precondition(action == .employeeChat || action == .talk)

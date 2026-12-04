@@ -167,6 +167,53 @@ final class LAAEmployeeWidgetTests: XCTestCase {
         XCTAssertNil(state.laaOpeningEmployeeChat)
     }
 
+    /// Owner, 2026-12-04: the widget's Chat is All Staff and its Call is
+    /// Monet, so the app receives Monet's chat (All Staff) and Monet's call
+    /// whatever employee the widget shows.
+    func testWidgetChatResolvesToAllStaffAndCallToMonet() throws {
+        let dashboard = SavedDashboard(id: dashboardID, label: "Test", normalizedURL: "https://widget-test.invalid")
+        let snapshot = WidgetSnapshot(appLanguage: "ja", currentWorkspaceID: WidgetWorkspaceID(dashboardID: dashboardID, profile: "laa-cto"),
+                                      workspaces: [])
+        let chat = try XCTUnwrap(WidgetLaunchLink(url: LAAEmployeeWidgetLinks.chat(snapshot: snapshot).url))
+        let call = try XCTUnwrap(WidgetLaunchLink(url: LAAEmployeeWidgetLinks.call(snapshot: snapshot).url))
+        XCTAssertEqual(chat.action, .employeeChat)
+        XCTAssertEqual(chat.workspace, WidgetWorkspaceID(dashboardID: dashboardID, profile: LAAGroup.monet))
+        XCTAssertNil(chat.reference)
+        XCTAssertEqual(call.action, .talk)
+        XCTAssertEqual(call.workspace, WidgetWorkspaceID(dashboardID: dashboardID, profile: LAAGroup.monet))
+        XCTAssertNil(call.reference)
+        XCTAssertTrue(LAAWidgetEmployee.allCases.filter { $0 != .monet }.allSatisfy { $0.profile != chat.workspace?.profile })
+
+        // The app reads Monet's reference-free chat as All Staff.
+        let groups = LAAGroupsStore.shared
+        let priorDashboardID = groups.dashboardID
+        let cacheKey = "laa.groups.listing.v1"
+        let priorCache = UserDefaults.standard.object(forKey: cacheKey)
+        defer {
+            UserDefaults.standard.set(priorCache, forKey: cacheKey)
+            groups.restore(dashboardID: priorDashboardID ?? UUID())
+        }
+        let allStaff = LAAGroup(id: LAAGroup.allStaffID, kind: .allStaff, name: "All Staff",
+                                members: [LAAGroup.monet, "laa-cto"], main: LAAGroup.monet, context: "", sessionID: "all-staff-session")
+        groups.adopt(LAAGroupsListing(groups: [allStaff], direct: [LAAGroup.monet: "direct-monet"]), dashboardID: dashboardID)
+        let state = try makeState(dashboards: [dashboard])
+        let workspace = try XCTUnwrap(chat.workspace)
+        XCTAssertEqual(state.laaEmployeeChatReference(chat, workspace: workspace)?.sessionID, "all-staff-session")
+
+        // Chat reaches the router as Monet's opening chat while connecting
+        // (cold launch). Call is the plain Monet Talk link the existing Talk
+        // routing tests cover (`AppStateWidgetLaunchTests`).
+        state.setActiveProfileForTesting("laa-cto")
+        state.isConnected = false
+        state.isConnecting = true
+        XCTAssertTrue(state.routeWidgetLaunchURL(chat.url))
+        XCTAssertEqual(state.laaOpeningEmployeeChat, LAAGroup.monet)
+        XCTAssertEqual(state.widgetLaunchCoordinator.pendingLink, chat)
+        state.laaCancelOpeningEmployeeChat()
+        XCTAssertEqual(call, WidgetLaunchLink(action: .talk, workspace: WidgetWorkspaceID(dashboardID: dashboardID, profile: LAAGroup.monet),
+                                              reference: nil))
+    }
+
     private func makeState(dashboards: [SavedDashboard]) throws -> AppState {
         let suite = "LAAEmployeeWidgetTests.\(UUID().uuidString)"
         let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))

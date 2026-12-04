@@ -1001,6 +1001,93 @@ final class LAAChatConnectionTests: XCTestCase {
         state.client?.disconnect()
     }
 
+    /// Owner, 2026-12-04: a widget's Chat opens All Staff whichever
+    /// employee it shows, never Monet's 1:1 or the employee's own chat, both
+    /// with the groups list already read (warm) and read on demand (cold).
+    func testWidgetChatOpensAllStaffWhicheverEmployeeIsShown() async throws {
+        let dashboard = SavedDashboard(id: UUID(), label: "Fixture", normalizedURL: "https://r1.invalid")
+        let groups = LAAGroupsStore.shared
+        let priorDashboardID = groups.dashboardID
+        let cacheKey = "laa.groups.listing.v1"
+        let priorCache = UserDefaults.standard.object(forKey: cacheKey)
+        defer {
+            UserDefaults.standard.set(priorCache, forKey: cacheKey)
+            groups.restore(dashboardID: priorDashboardID ?? UUID())
+        }
+        let allStaff = LAAGroup(id: LAAGroup.allStaffID, kind: .allStaff, name: "All Staff",
+                                members: [LAAGroup.monet, "laa-argus"], main: LAAGroup.monet, context: "", sessionID: "all-staff-stored")
+        let groupsReply: [String: Any] = [
+            "groups": [["id": LAAGroup.allStaffID, "kind": "all_staff", "name": "All Staff", "members": [LAAGroup.monet, "laa-argus"],
+                        "main": LAAGroup.monet, "context": "", "session_id": "all-staff-stored"]],
+            "direct": [LAAGroup.monet: "direct-monet"],
+        ]
+        for (shown, cold) in [("laa-argus", false), ("laa-cto", true), ("laa-monet-uncensored", false)] {
+            UserDefaults.standard.removeObject(forKey: cacheKey)
+            if cold {
+                groups.restore(dashboardID: UUID())
+                XCTAssertNil(groups.listing)
+            } else {
+                groups.adopt(LAAGroupsListing(groups: [allStaff], direct: [LAAGroup.monet: "direct-monet"]), dashboardID: dashboard.id)
+            }
+            let snapshot = WidgetSnapshot(appLanguage: "ja", currentWorkspaceID: WidgetWorkspaceID(dashboardID: dashboard.id, profile: shown),
+                                          workspaces: [])
+            let link = try XCTUnwrap(WidgetLaunchLink(url: LAAEmployeeWidgetLinks.chat(snapshot: snapshot).url))
+            let workspace = try XCTUnwrap(link.workspace)
+            let defaults = makeScratchDefaults("LAAChatConnectionTests-widget-all-staff-\(shown)")
+            let state = AppState(defaults: defaults, loadSavedConnection: false,
+                                 dashboardRegistry: .init(activeDashboardID: dashboard.id, dashboards: [dashboard]),
+                                 sessionPresentationCache: SessionPresentationCache(defaults: defaults))
+            state.setActiveProfileForTesting(LAAGroup.monet)
+            let (client, socket) = try await connect(profile: LAAGroup.monet, capabilities: ["laa_groups": true])
+            state.client = client
+            state.connection = client.connection
+            state.isConnected = true
+            // Monet's 1:1 is the newest chat: a fallback would pick it.
+            state.sessions = [employeeRow(profile: LAAGroup.monet, durableID: "direct-monet")]
+            state.widgetSettledCatalogOwner = workspace
+            let result = OutcomeBox()
+            let performing = Task { @MainActor in
+                result.outcome = await state.performWidgetLaunch(link, lease: WidgetLaunchLease(isCurrent: { true }))
+            }
+            // Answer the gateway: the groups list, the All Staff resume, and
+            // no optional reads (an older gateway's method-not-found).
+            var answered = Set<Int>()
+            var resumed: [String] = []
+            let deadline = ContinuousClock.now + .seconds(20)
+            while ContinuousClock.now < deadline {
+                for request in socket.requests {
+                    guard let id = request["id"] as? Int, !answered.contains(id), let method = request["method"] as? String else { continue }
+                    switch method {
+                    case "laa.groups.list":
+                        answered.insert(id)
+                        try socket.reply(request, groupsReply)
+                    case "session.resume":
+                        answered.insert(id)
+                        resumed.append(((request["params"] as? [String: Any])?["session_id"] as? String) ?? "")
+                        try socket.reply(request, ["session_id": session, "stored_session_id": "all-staff-stored", "running": false])
+                    case "client.capabilities", "ping":
+                        continue
+                    default:
+                        answered.insert(id)
+                        try socket.deliver(["jsonrpc": "2.0", "id": id, "error": ["code": -32601, "message": "Method not found"]])
+                    }
+                }
+                if result.outcome != nil { break }
+                try await Task.sleep(for: .milliseconds(5))
+            }
+            XCTAssertEqual(result.outcome, .handled, shown)
+            XCTAssertEqual(resumed, ["all-staff-stored"], "\(shown): Chat resumes All Staff only")
+            XCTAssertEqual(socket.methods.contains("laa.groups.list"), cold, "\(shown): the list is read only when not known")
+            XCTAssertFalse(socket.methods.contains("session.create"), shown)
+            XCTAssertEqual(state.activeProfile, LAAGroup.monet, shown)
+            performing.cancel()
+            state.client = nil
+            client.disconnect()
+        }
+    }
+
+    @MainActor private final class OutcomeBox { var outcome: WidgetLaunchOutcome? }
+
     func testLAAGroupsStoreCoalescesConcurrentLoadsOnSameClient() async throws {
         let suite = "LAAChatConnectionTests-groups-coalesce-\(UUID().uuidString)"
         let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
