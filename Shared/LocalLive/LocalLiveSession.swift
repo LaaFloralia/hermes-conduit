@@ -130,7 +130,7 @@ final class LocalLiveSession: GeminiLiveSessionControlling {
     init(
         client: LocalLiveConnecting,
         openSocket: @escaping @MainActor (URLRequest) -> GeminiLiveSocket = { URLSessionGeminiLiveSocket(request: $0) },
-        setupTimeout: Duration = .seconds(15),
+        setupTimeout: Duration = .seconds(25),
         readinessTimeout: Duration = LocalLiveProtocol.readinessTimeout,
         keepaliveInterval: Duration = LocalLiveProtocol.keepaliveInterval,
         reconnectDelay: @escaping @MainActor @Sendable (Int) async throws -> Void = { attempt in
