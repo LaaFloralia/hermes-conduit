@@ -434,6 +434,9 @@ struct LAAModelCapsule: View {
         if let parsed = parseKimiWireID(raw) {
             return parsed
         }
+        if let parsed = parseMiniMaxWireID(raw) {
+            return parsed
+        }
         if let parsed = parseQwenWireID(raw) {
             return parsed
         }
@@ -455,6 +458,22 @@ struct LAAModelCapsule: View {
         guard !parts.isEmpty else { return "Kimi" }
         let words = parts.map { $0.prefix(1).uppercased() + $0.dropFirst() }
         return (["Kimi"] + words).joined(separator: " ")
+    }
+
+    private static func parseMiniMaxWireID(_ raw: String) -> String? {
+        let lower = raw.lowercased()
+        guard lower.hasPrefix("minimax-") else { return nil }
+        let parts = raw.dropFirst("minimax-".count).split(separator: "-")
+        guard !parts.isEmpty else { return "MiniMax" }
+        let words = parts.map { part -> String in
+            let s = String(part)
+            if s.lowercased().hasPrefix("m"), s.count > 1,
+               s.dropFirst().allSatisfy({ ($0 >= "0" && $0 <= "9") || $0 == "." }) {
+                return "M" + s.dropFirst()
+            }
+            return s.prefix(1).uppercased() + s.dropFirst()
+        }
+        return (["MiniMax"] + words).joined(separator: " ")
     }
 
     private static func parseQwenWireID(_ raw: String) -> String? {
@@ -817,6 +836,7 @@ struct LAAModelPickerCategory: Identifiable {
         let isCurrent: Bool
         let isDisabled: Bool
         let accessibilityIdentifier: String
+        var nonConfidential: Bool = false
         let onSelect: @MainActor () -> Void
     }
 
@@ -835,22 +855,28 @@ enum LAAModelPickerCategorizer {
     ) -> LAAModelPickerCategory.Kind {
         let rawModel = (model ?? "").lowercased()
         let rawProvider = (provider ?? "").lowercased()
+        let cleanProvider = rawProvider.replacingOccurrences(of: "custom:", with: "")
+        let normalizedModel = LAAModelFilter.normalizeKey(rawModel)
         let rawHarness = harness.raw.lowercased()
         let rawTitle = harness.name.lowercased()
         let rawBilling = (billing ?? "").lowercased()
 
         if harness.kind == .devin
+            || cleanProvider == "devin"
+            || cleanProvider == "laa-devin"
+            || normalizedModel.hasPrefix("swe-")
             || rawHarness.contains("12-08")
             || rawTitle.contains("12-08")
             || rawBilling.contains("12-08") {
             return .limitedTime
         }
         if harness.kind == .dshOrchestrator
-            || rawProvider == "laa-monet-uncensored"
-            || rawProvider == "dsh-refuseless"
-            || rawProvider == "pi-colab-llm"
-            || rawProvider == "pi-local"
-            || rawProvider == "local"
+            || cleanProvider == "laa-monet-uncensored"
+            || cleanProvider == "dsh-refuseless"
+            || cleanProvider == "pi-refuseless"
+            || cleanProvider == "pi-colab-llm"
+            || cleanProvider == "pi-local"
+            || cleanProvider == "local"
             || rawModel == "laa-colab-open-llm"
             || rawModel.contains("uncensored")
             || rawModel.contains("abliterated")
@@ -858,8 +884,6 @@ enum LAAModelPickerCategorizer {
             || rawModel.contains("\"local\"") {
             return .uncensoredLocal
         }
-        let cleanProvider = rawProvider.replacingOccurrences(of: "custom:", with: "")
-        let normalizedModel = LAAModelFilter.normalizeKey(rawModel)
         let isPiChatGPTSubscription = !metered
             && (cleanProvider == "pi"
                 || ((cleanProvider == "laa-pi" || cleanProvider == "codex")
@@ -867,7 +891,13 @@ enum LAAModelPickerCategorizer {
         if isPiChatGPTSubscription {
             return .mainSubscription
         }
-        if harness.kind == .pi || metered || rawProvider == "pi-refuseless" {
+        if harness.kind == .pi
+            || metered
+            || cleanProvider == "laa-pi"
+            || cleanProvider.hasPrefix("pi-")
+            || cleanProvider == "opencode-go"
+            || cleanProvider == "claude-api"
+            || cleanProvider == "gpt-api" {
             return .piAndApi
         }
         return .mainSubscription
@@ -966,6 +996,16 @@ struct LAAModelPickerSheet: View {
                                                     .padding(.vertical, 2)
                                                     .background(LAAModelInk.uncensoredFill, in: RoundedRectangle(cornerRadius: LAAKit.LAARadius.small, style: .continuous))
                                                     .overlay(RoundedRectangle(cornerRadius: LAAKit.LAARadius.small, style: .continuous).strokeBorder(LAAModelInk.uncensoredBorder, lineWidth: 0.75))
+                                            }
+                                            if item.nonConfidential {
+                                                Text(verbatim: "非機密専用")
+                                                    .laaTextStyle(.note)
+                                                    .fontWeight(.medium)
+                                                    .foregroundStyle(LAAColor.attention)
+                                                    .padding(.horizontal, 6)
+                                                    .padding(.vertical, 2)
+                                                    .background(LAAColor.attention.opacity(0.12), in: RoundedRectangle(cornerRadius: LAAKit.LAARadius.small, style: .continuous))
+                                                    .overlay(RoundedRectangle(cornerRadius: LAAKit.LAARadius.small, style: .continuous).strokeBorder(LAAColor.attention.opacity(0.35), lineWidth: 0.75))
                                             }
                                         }
                                         if let subtitle = item.subtitle, !subtitle.isEmpty {

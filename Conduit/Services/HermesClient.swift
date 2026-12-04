@@ -1183,7 +1183,7 @@ final class HermesClient: ObservableObject {
     }
 
     func laaGroupsMemberOptions(profile: String) async throws -> LAAGroupMemberOptionsResult {
-        let result = try await laaGroupsRPC("laa.groups.member_options", params: ["profile": profile])
+        let result = try await laaGroupsRPC("laa.groups.member_options", params: ["profile": profile, "explicit_only": true])
         let obj = result.objectValue ?? [:]
         let resolvedProfile = obj["profile"]?.stringValue?.trimmingCharacters(in: .whitespacesAndNewlines)
         let model = obj["model"]?.stringValue?.trimmingCharacters(in: .whitespacesAndNewlines)

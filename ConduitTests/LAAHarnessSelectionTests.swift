@@ -160,13 +160,20 @@ final class LAAHarnessSelectionTests: XCTestCase {
 
     private func info(_ id: String) -> ModelInfo { ModelInfo(id: id, label: nil, reasoningCapable: true) }
 
-    /// hq/logs/refuseless-route-20261126.md §1: Hermes hosts every chat; the
-    /// provider decides what runs the turn.
+    /// Owner 2026-11-27 & 2026-12-04: Hermes hosts every Staff Chat route,
+    /// so Staff Neon (`laa-agy`), Claude subscription, Pi, Devin, DSH, and
+    /// OpenCode Go consistently show the Hermes icon in both picker and
+    /// post-selection capsule (no AGY-in-picker -> Hermes-after-select flip).
+    /// Dedicated non-Hermes bridges (`laa-monet-uncensored`, `laa-muse`,
+    /// `laa-dots`) keep their own harness kinds.
     func testChatHarnessesFollowTheHermesRouteTable() {
-        XCTAssertEqual(LAAHarness.chat(provider: "laa-agy").kind, .antigravity)
-        XCTAssertEqual(LAAHarness.chat(provider: "custom:laa-agy").kind, .antigravity)
-        XCTAssertEqual(LAAHarness.chat(provider: "claude-subscription-directsdk-experimental").kind, .claudeCode)
-        XCTAssertEqual(LAAHarness.chat(provider: "laa-dsh").kind, .dsh)
+        XCTAssertEqual(LAAHarness.chat(provider: "laa-agy").kind, .hermes)
+        XCTAssertEqual(LAAHarness.chat(provider: "custom:laa-agy").kind, .hermes)
+        XCTAssertEqual(LAAHarness.chat(provider: "claude-subscription-directsdk-experimental").kind, .hermes)
+        XCTAssertEqual(LAAHarness.chat(provider: "laa-pi").kind, .hermes)
+        XCTAssertEqual(LAAHarness.chat(provider: "laa-devin").kind, .hermes)
+        XCTAssertEqual(LAAHarness.chat(provider: "laa-dsh").kind, .hermes)
+        XCTAssertEqual(LAAHarness.chat(provider: "opencode-go").kind, .hermes)
         XCTAssertEqual(LAAHarness.chat(provider: "laa-monet-uncensored").kind, .dshOrchestrator)
         XCTAssertEqual(LAAHarness.chat(provider: "openai-codex").kind, .hermes, "Hermes' own Codex route, not the Codex CLI")
         XCTAssertEqual(LAAHarness.chat(provider: "gpt-api").kind, .hermes)
@@ -219,21 +226,21 @@ final class LAAHarnessSelectionTests: XCTestCase {
         let choices = LAAChatModelCatalog.choices(providers, visibility: ModelVisibility(),
                                                   runningModel: "gemini-4-neon", runningProvider: "laa-agy")
         let groups = LAAChatModelCatalog.harnesses(choices)
-        XCTAssertEqual(groups.map(\.harness.name), ["Claude Code", "Hermes", "DeepSeek", "Antigravity"])
-        XCTAssertEqual(groups[0].choices.map(\.model), ["claude-mythos-5-2", "claude-opus-5-5[1m]"])
-        XCTAssertEqual(groups[1].choices.map(\.provider), ["openai-codex", "openai-codex", "gpt-api"])
-        XCTAssertEqual(LAAChatModelCatalog.sections(groups[1].choices).map(\.name), ["openai-codex", "GPT API"])
-        XCTAssertTrue(LAAChatModelCatalog.meteredSection(groups[1].choices.filter { $0.provider == "gpt-api" }))
-        XCTAssertFalse(LAAChatModelCatalog.meteredSection(groups[1].choices.filter { $0.provider == "openai-codex" }))
-        // Every choice under a harness is switched through its own provider, so the harness is that route's.
+        XCTAssertEqual(groups.map(\.harness.kind), [.hermes], "all Hermes-hosted staff routes unify under Hermes")
+        XCTAssertEqual(groups[0].choices.filter { $0.provider == slug }.map(\.model), ["claude-mythos-5-2", "claude-opus-5-5[1m]"])
+        XCTAssertEqual(LAAChatModelCatalog.sections(groups[0].choices).map(\.name),
+                       [slug, "openai-codex", "laa-dsh", "Gemini", "GPT API"])
+        XCTAssertTrue(LAAChatModelCatalog.meteredSection(groups[0].choices.filter { $0.provider == "gpt-api" }))
+        XCTAssertFalse(LAAChatModelCatalog.meteredSection(groups[0].choices.filter { $0.provider == "openai-codex" }))
+        // Every choice under a harness matches its resolved chat harness.
         for group in groups {
             for choice in group.choices { XCTAssertEqual(LAAHarness.chat(provider: choice.provider).id, group.harness.id) }
         }
-        // A hidden provider takes its harness out with it.
+        // A hidden provider removes its choices cleanly.
         var hidden = ModelVisibility()
         hidden.hiddenProviders = ["laa-dsh"]
         let fewer = LAAChatModelCatalog.choices(providers, visibility: hidden, runningModel: nil, runningProvider: nil)
-        XCTAssertFalse(LAAChatModelCatalog.harnesses(fewer).contains { $0.harness.kind == .dsh })
+        XCTAssertFalse(fewer.contains { $0.provider == "laa-dsh" })
         XCTAssertTrue(LAAChatModelCatalog.harnesses([]).isEmpty)
     }
 
