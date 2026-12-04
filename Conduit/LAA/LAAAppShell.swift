@@ -149,6 +149,11 @@ struct LAAAppShell: View {
                 selectedTab = .brain
                 appState.requestSettingsDismissal()
             }
+            .onChange(of: searchRouter.pendingDocTarget, initial: true) { _, target in
+                guard target != nil else { return }
+                selectedTab = .brain
+                appState.requestSettingsDismissal()
+            }
             .onChange(of: searchRouter.pendingStudioID, initial: true) { _, id in
                 guard let id, !id.isEmpty else { return }
                 selectedTab = .studio

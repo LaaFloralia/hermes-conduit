@@ -166,6 +166,11 @@ struct LAAMacShell: View {
                 storedSection = LAAMacSection.brain.rawValue
                 appState.requestSettingsDismissal()
             }
+            .onChange(of: searchRouter.pendingDocTarget, initial: true) { _, target in
+                guard target != nil else { return }
+                storedSection = LAAMacSection.brain.rawValue
+                appState.requestSettingsDismissal()
+            }
             .onChange(of: searchRouter.pendingStudioID, initial: true) { _, id in
                 guard let id, !id.isEmpty else { return }
                 storedSection = LAAMacSection.studio.rawValue

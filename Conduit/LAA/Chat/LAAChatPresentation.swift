@@ -435,7 +435,7 @@ struct LAAGroupMemberMessage: View {
                 VStack(alignment: .leading, spacing: 0) {
                 VStack(alignment: .leading, spacing: 8) {
                     if let reply { ReplyReferenceQuoteCard(quote: reply.quote, onAccentSurface: false, authorName: reply.author) }
-                    HugsIdealWidth { MarkdownText(source: GroupRoomMentions.linkingMarkdown(ownText, members: members)) }
+                    HugsIdealWidth { MarkdownText(source: LAAChatDocLinks.linkified(GroupRoomMentions.linkingMarkdown(ownText, members: members))) }
                     // Preserve attachment rendering through the original component.
                     if !parts.files.isEmpty { GroupMessageFilesForLAA(text: text) }
                 }

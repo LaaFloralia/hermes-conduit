@@ -120,7 +120,14 @@ final class LAABackgroundFixture: ObservableObject {
             ChatMessage(id: "assistant", role: .assistant, content: "是。予定を確認して、必要な情報をお伝えします。", timestamp: "2")
         ]
         if let chatFixture {
-            if chatFixture == "media" {
+            if chatFixture == "doclinks" {
+                // Chat → Doc file links: Brain/HQ notes, a Markdown link to
+                // one, a staff mention and a web page side by side.
+                app.messages = [
+                    ChatMessage(id: "user", role: .user, content: "Harnessの調査結果と配信手順はどこ？", timestamp: String(now - 60), rowId: 1),
+                    ChatMessage(id: "assistant", role: .assistant, content: Self.docLinksReply, timestamp: String(now), rowId: 2),
+                ]
+            } else if chatFixture == "media" {
                 app.messages = [ChatMessage(id: "assistant", role: .assistant,
                     content: "# 素材をまとめました\n\n画像とファイルをこの会話から開けます。\n\nMEDIA: /fixtures/monet.png\n\nMEDIA: /fixtures/design-notes.pdf",
                     timestamp: String(now))]
@@ -329,6 +336,12 @@ final class LAABackgroundFixture: ObservableObject {
             ),
         ]
     }
+
+    static let docLinksReply = """
+    調査結果は Brain/Inbox/Harness調査.md#結論 にまとめました。
+    配信手順は `HQ/tools/APP-RELEASE.md`、過去の決定は [決定の索引](Brain/Memory/decisions.md) です。
+    @Ada にも共有済みです。公式の資料は https://developer.apple.com/testflight/ です。
+    """
 
     private static var captureReply: String {
         guard LAALabCaptureFixture.longJapanese else { return richMessage }

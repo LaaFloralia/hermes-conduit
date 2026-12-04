@@ -73,6 +73,12 @@ struct LAABrainView: View {
     @State private var pending: LAABrainPending?
     @State private var loadedSource: BrainLoadedSource?
     @State private var activeRemoteScope: BrainRemoteScope?
+    /// The note a Chat link just opened, kept for a moment so the Bridge
+    /// listing's first sync (which clears the stack) does not close it.
+    @State private var docLinkRoute: (route: LAABrainRoute, at: Date)?
+    /// Why a Chat link's note didn't open; kept apart from `localError`,
+    /// which the first load clears, until another note opens.
+    @State private var docLinkMessage: String?
 
     private var remoteScope: BrainRemoteScope? {
         guard !local.isSelected, showMacSource || useBridgeFixture, LAABrainData.available(bridge) else { return nil }
@@ -98,7 +104,7 @@ struct LAABrainView: View {
                 ScrollView {
                     VStack(alignment: .leading, spacing: LAASpacing.section) {
                         heading
-                        if let localError { localErrorText(localError) }
+                        if let message = localError ?? docLinkMessage { localErrorText(message) }
                         if local.isSelected {
                             if local.state == .needsAccess { localAccessView }
                             else { localBrowser }
@@ -305,6 +311,13 @@ struct LAABrainView: View {
             searchRouter.pendingBrainPath = nil
             open(.note(LAABrainReference(path: targetPath, includeInbox: true)))
         }
+        .onChange(of: desktopSelection?.path) { _, selected in if selected != nil { docLinkMessage = nil } }
+        .onChange(of: path.count) { _, depth in if depth > 0 { docLinkMessage = nil } }
+        .onChange(of: searchRouter.pendingDocTarget, initial: true) { _, target in
+            guard let target else { return }
+            searchRouter.pendingDocTarget = nil
+            openDocTarget(target)
+        }
         // Include presented sheets: upstream keys otherwise turn only some actions English.
         .environment(\.locale, Locale(identifier: "ja_JP"))
     }
@@ -364,7 +377,7 @@ struct LAABrainView: View {
                             localIntroduction
                         }
                         #endif
-                        if let localError { localErrorText(localError) }
+                        if let message = localError ?? docLinkMessage { localErrorText(message) }
                     }
                     .padding(.horizontal, LAASpacing.x4)
                     .padding(.vertical, LAASpacing.x4)
@@ -524,6 +537,59 @@ struct LAABrainView: View {
         #else
         false
         #endif
+    }
+
+    /// A Brain/HQ note a Chat link named: the note itself, at its heading,
+    /// from the folder or Bridge listing Doc reads (LAAChatDocLinks.resolve).
+    @MainActor private func openDocTarget(_ target: LAADocTarget) {
+        #if targetEnvironment(macCatalyst)
+        let usesLocal = local.isSelected || !useBridgeFixture
+        let canSwitch = true
+        #else
+        let usesLocal = local.isSelected
+        let canSwitch = false
+        #endif
+        let root = try? local.snapshot()
+        let resolution = LAAChatDocLinks.resolve(
+            target, usesLocal: usesLocal, localRootName: local.isReady ? local.rootName : nil,
+            canSwitchLocation: canSwitch, remoteAvailable: LAABrainData.available(bridge)
+        ) { candidate in
+            guard let root else { return false }
+            var isDirectory: ObjCBool = false
+            return FileManager.default.fileExists(atPath: root.appendingPathComponent(candidate).path, isDirectory: &isDirectory)
+                && !isDirectory.boolValue
+        }
+        docLinkMessage = nil
+        switch resolution {
+        case .note(let notePath):
+            let route = LAABrainRoute.note(LAABrainReference(path: notePath, includeInbox: true, anchor: target.anchor))
+            if !usesLocal { showMacSource = true; docLinkRoute = (route, Date()) }
+            showBrainRoute(route)
+        case .remoteHQ(let notePath):
+            let route = LAABrainRoute.note(LAABrainReference(remoteHQPath: notePath, anchor: target.anchor))
+            showMacSource = true
+            docLinkRoute = (route, Date())
+            showBrainRoute(route)
+        case .switchLocation(let docRoot, let notePath):
+            #if targetEnvironment(macCatalyst)
+            let location: LAABrainLocalVault.Location = docRoot == .brain ? .brain : .hq
+            resetLocalNavigation()
+            local.select(location)
+            if local.isReady, let switched = try? local.snapshot(),
+               FileManager.default.fileExists(atPath: switched.appendingPathComponent(notePath).path) {
+                showBrainRoute(.note(LAABrainReference(path: notePath, includeInbox: true, anchor: target.anchor)))
+            } else if !local.isReady {
+                chooseFolder = true
+            } else {
+                docLinkMessage = LAAChatDocLinks.missingMessage(target)
+            }
+            #else
+            _ = (docRoot, notePath)
+            docLinkMessage = LAAChatDocLinks.missingMessage(target)
+            #endif
+        case .unavailable:
+            docLinkMessage = LAAChatDocLinks.missingMessage(target)
+        }
     }
 
     private func resetLocalNavigation() {
@@ -962,8 +1028,8 @@ struct LAABrainView: View {
                 .listRowBackground(Color.clear)
                 .listRowSeparator(.hidden)
 
-                if let localError {
-                    localErrorText(localError)
+                if let message = localError ?? docLinkMessage {
+                    localErrorText(message)
                         .listRowInsets(EdgeInsets(top: LAASpacing.x1, leading: LAACanvas.iphone.margin,
                                                   bottom: LAASpacing.x1, trailing: LAACanvas.iphone.margin))
                         .listRowBackground(Color.clear)
@@ -1336,6 +1402,7 @@ struct LAABrainView: View {
         guard activeRemoteScope != scope else { return }
         activeRemoteScope = scope
         if !local.isSelected { clearRemotePresentation(); listError = nil; isLoading = false }
+        if let docLinkRoute, Date().timeIntervalSince(docLinkRoute.at) < 5 { showBrainRoute(docLinkRoute.route) }
     }
 
     @MainActor private func load() async {

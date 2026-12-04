@@ -633,6 +633,11 @@ struct ConduitApp: App {
                 if appState.routeConnectLink(url) { return .handled }
                 #if LAA_BUILD
                 if LAADriveDeepLink(url: url) != nil, LAAWorkLinkRequest.shared.open(url) { return .handled }
+                // A Brain/HQ note a chat names opens in Doc, at its heading.
+                if let target = LAAChatDocLinks.target(for: url) {
+                    LAASearchRouter.shared.openDoc(target)
+                    return .handled
+                }
                 #endif
                 guard let link = ConduitAppLink(url: url) else {
                     // The scheme is registered, so the system would hand a

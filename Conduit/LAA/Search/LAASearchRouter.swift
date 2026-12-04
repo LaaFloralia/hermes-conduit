@@ -15,6 +15,14 @@ import UIKit
     @Published var pendingStudioID: String?
     @Published var pendingHQDocID: String?
     @Published var pendingTab: LAATab?
+    /// A Brain/HQ note a chat link named; the shell shows Doc and Doc opens it.
+    @Published var pendingDocTarget: LAADocTarget?
+
+    /// Doc opens `target` (Chat's file links). Validated by `LAAChatDocLinks`.
+    func openDoc(_ target: LAADocTarget) {
+        isPresented = false
+        pendingDocTarget = target
+    }
 
     func present(query: String = "", domain: LAASearchDomain? = nil) {
         initialQuery = query
