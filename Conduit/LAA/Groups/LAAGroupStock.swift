@@ -32,9 +32,44 @@ enum LAAGroupStockHoldReason: String, Codable, Equatable, CaseIterable {
     }
 }
 
+enum LAAGroupStockStatus {
+    /// The tray header's second line: a hold (Stop, invalid addressee) waits
+    /// for Resume; an automatic retry is not a pause and resumes by itself.
+    static func subtitle(hold: LAAGroupStockHold?, retry: LAAGroupStockRetry?, activity: LAAGroupStockActivity,
+                         now: Date = Date()) -> String? {
+        if let hold { return hold.reason.displayText }
+        if let retry, now < retry.until, activity.state == .idle { return retry.displayText }
+        switch activity.state {
+        case .idle: return nil
+        case .chairWrap: return "Monet 統括後に自動送信"
+        case .monet, .staff, .dispatching: return "整理完了後に自動送信"
+        }
+    }
+}
+
 struct LAAGroupStockHold: Codable, Equatable {
     let reason: LAAGroupStockHoldReason
     let at: Date
+}
+
+/// A transient failure (gateway restart, failed turn or send) never holds
+/// the queue: the gateway retries on its own after `until` (2026-12-04).
+/// Only Stop and an invalid addressee are holds. The reason stays a string
+/// so a new gateway reason never makes the whole snapshot unreadable.
+struct LAAGroupStockRetry: Codable, Equatable {
+    let reason: String
+    let until: Date
+    var failures: Int? = nil
+
+    var displayText: String {
+        let cause: String
+        switch reason {
+        case "restart": cause = "再起動"
+        case "dispatch_failed": cause = "送信エラー"
+        default: cause = "応答エラー"
+        }
+        return "\(cause)・自動で再送します"
+    }
 }
 
 struct LAAGroupStockItem: Codable, Equatable, Identifiable {
@@ -47,9 +82,13 @@ struct LAAGroupStockItem: Codable, Equatable, Identifiable {
     let createdAt: Date
     let state: State
     let attempts: Int
+    /// Stocked picture file names on the gateway (Monet only); nil from an older gateway.
+    var images: [String]? = nil
+
+    var imageCount: Int { images?.count ?? 0 }
 
     private enum CodingKeys: String, CodingKey {
-        case id, text, state, attempts
+        case id, text, state, attempts, images
         case clientItemID = "client_item_id"
         case laaAddressee = "laa_addressee"
         case createdAt = "created_at"
@@ -96,6 +135,7 @@ struct LAAGroupStockSnapshot: Codable, Equatable {
     let items: [LAAGroupStockItem]
     let dispatch: LAAGroupStockDispatch?
     let receipts: [LAAGroupStockReceipt]?
+    var retry: LAAGroupStockRetry? = nil
 }
 
 enum LAAGroupStockDecoder {
@@ -137,8 +177,44 @@ struct LAAGroupStockReconciledRestore: Equatable {
     let record: ComposerDraftStore.PendingStockRestore
 }
 
+/// A stocked picture as `laa.groups.stock.add` sends it.
+struct LAAGroupStockPicture: Equatable {
+    let base64: String
+    let filename: String
+}
+
+/// Whether the composer's draft can go into the stock, or why not. The
+/// Stock button only ever adds; it never opens or closes the tray (owner,
+/// 2026-12-04: an image request only toggled the tray). A refusal is shown.
+enum LAAGroupStockComposerCheck: Equatable {
+    case ready(text: String, imageCount: Int)
+    case empty
+    case blocked(String)
+}
+
 enum LAAGroupStockDraft {
     private static let journalPrefix = "laa-stock:"
+    static let maxImages = 4
+
+    static func check(_ text: String, attachments: [Attachment], hasScreenshot: Bool = false,
+                      hasVoiceMessage: Bool = false, reply: ComposerReplyReference? = nil,
+                      addressee: String?) -> LAAGroupStockComposerCheck {
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        if trimmed.isEmpty, attachments.isEmpty, !hasScreenshot, !hasVoiceMessage { return .empty }
+        if trimmed.hasPrefix("/") { return .blocked("コマンドはストックできません。そのまま送信してください。") }
+        if hasVoiceMessage { return .blocked("音声メッセージはストックできません。") }
+        if hasScreenshot { return .blocked("撮影待ちの画面はストックできません。画像として添付してください。") }
+        if attachments.contains(where: { $0.kind != .image }) {
+            return .blocked("画像以外の添付（ファイル・動画）はストックできません。")
+        }
+        if attachments.count > maxImages { return .blocked("ストックに入れられる画像は\(maxImages)枚までです。") }
+        if !attachments.isEmpty, addressee != LAAGroup.monet {
+            return .blocked("画像付きはMonet宛てでストックできます。宛先をMonetにしてください。")
+        }
+        let outbound = trimmed.isEmpty ? "" : ComposerReplyReference.outboundText(trimmed, hasAttachments: false,
+                                                                                    replyingTo: reply)
+        return .ready(text: outbound, imageCount: attachments.count)
+    }
 
     static func isAvailable(in group: LAAGroup) -> Bool {
         group.kind != .routines && group.id != LAAGroup.routinesID
@@ -241,16 +317,21 @@ final class LAAGroupStockStore: ObservableObject {
     }
 
     func add(groupID: String, clientItemID: UUID, text: String, addressee: String?,
+             pictures: [LAAGroupStockPicture] = [],
              dashboardID expectedDashboardID: UUID? = nil,
              using client: HermesClient) async -> LAAGroupStockAddOutcome {
         let scope = generation
         let localID = clientItemID.uuidString.lowercased()
         do {
             if let expectedDashboardID, !ownsDashboard(expectedDashboardID) { throw Failure.unavailable }
-            let (snapshot, wire) = try await send("add", groupID: groupID, params: [
+            var params: [String: Any] = [
                 "client_item_id": localID, "text": text,
                 "laa_addressee": addressee.map { $0 as Any } ?? NSNull()
-            ], using: client)
+            ]
+            if !pictures.isEmpty {
+                params["images"] = pictures.map { ["content_base64": $0.base64, "filename": $0.filename] }
+            }
+            let (snapshot, wire) = try await send("add", groupID: groupID, params: params, using: client)
             adopt(snapshot)
             guard let result = wire.objectValue, result["duplicate"]?.boolValue != nil else { throw Failure.unreadable }
             if let existing = result["already_dispatched"]?.objectValue,

@@ -24,36 +24,68 @@ private enum StockCopy {
     static let conflictServerLabel = "現在のサーバー内容"
     static let conflictAdoptServer = "最新の内容を反映"
     static let alreadyGone = "この項目はすでに送信または削除されました。"
+    static let picturesOnly = "（画像のみ）"
+    static func picturesNote(_ count: Int) -> String {
+        "画像\(count)枚つき：宛先はMonetのみ。入力欄には戻せません（不要なら削除）。"
+    }
 }
 
 struct LAAGroupStockButton: View {
     let groupID: String
-    let canStock: Bool
-    let isExpanded: Bool
+    /// Nil while the composer can't add at all (offline, a send in flight).
+    let check: LAAGroupStockComposerCheck?
     let onStock: () -> Void
-    let onToggle: () -> Void
+    let onBlocked: (String) -> Void
     @ObservedObject private var stock = LAAGroupStockStore.shared
+
+    /// The button's single job, whatever the queue holds: add the draft, or
+    /// say why it can't. It never opens or closes the tray (owner, 2026-12-04).
+    enum Action: Equatable {
+        case add
+        case explain(String)
+        case none
+    }
+
+    static func action(for check: LAAGroupStockComposerCheck?) -> Action {
+        switch check {
+        case .ready?: .add
+        case .blocked(let reason)?: .explain(reason)
+        case .empty?, nil: .none
+        }
+    }
 
     var body: some View {
         let count = stock.items(for: groupID).count
-        let isInteractive = canStock || count > 0
+        let action = Self.action(for: check)
+        let canStock = action == .add
         let discussionActive = stock.isDiscussionActive(for: groupID)
-        let ink = (canStock && discussionActive) || (!canStock && count > 0) ? LAAColor.link
-            : (canStock ? LAAColor.text : LAAColor.secondaryText)
-        let label = canStock ? "送信待ちストックに追加" : "送信待ちストック"
+        let ink = canStock && discussionActive ? LAAColor.link
+            : (action == .none ? LAAColor.secondaryText : LAAColor.text)
         let holding = stock.hold(for: groupID) != nil
-        let addHint = holding ? "再開するまで自動送信されません。"
-            : (discussionActive ? "整理完了後に自動送信します。" : "本文を送信待ちに追加します。")
-        let hint = canStock ? addHint
-            : (count == 0 ? "本文のみ追加できます。" : (isExpanded ? "一覧を閉じます。" : "一覧を開きます。"))
-        Button(action: canStock ? onStock : onToggle) {
-            LAAChromeIconSurface(systemName: "tray.and.arrow.down", tint: ink, interactive: isInteractive,
+        let label = "送信待ちストックに追加"
+        let hint: String = {
+            switch action {
+            case .add:
+                return holding ? "再開するまで自動送信されません。"
+                    : (discussionActive ? "整理完了後に自動送信します。" : "本文と画像を送信待ちに追加します。")
+            case .explain(let reason): return reason
+            case .none: return "本文または画像を入力すると追加できます。"
+            }
+        }()
+        Button {
+            switch action {
+            case .add: onStock()
+            case .explain(let reason): onBlocked(reason)
+            case .none: break
+            }
+        } label: {
+            LAAChromeIconSurface(systemName: "tray.and.arrow.down", tint: ink, interactive: action != .none,
                                  badgeCount: count, badgeStyle: .prominent,
                                  badgeIdentifier: "composer.group.stock.badge",
                                  probeIdentifier: "composer.group.stock")
         }
         .buttonStyle(LAATactilePressButtonStyle())
-        .disabled(!isInteractive)
+        .disabled(action == .none)
         .accessibilityLabel(Text(verbatim: label))
         .accessibilityValue(Text(verbatim: "\(count)件"))
         .accessibilityHint(Text(verbatim: hint))
@@ -82,7 +114,7 @@ struct LAAGroupStockTray: View {
     var body: some View {
         trayContent.sheet(item: $editing) { selection in
             LAAGroupStockEditSheet(group: group, selection: selection, isWorking: isWorking,
-                                   canRestore: canRestore, error: errorMessage,
+                                   canRestore: canRestore && selection.item.imageCount == 0, error: errorMessage,
                                    onSave: { text, addressee, baseRev in
                                        await save(selection, text: text, addressee: addressee, baseRev: baseRev)
                                    },
@@ -97,7 +129,7 @@ struct LAAGroupStockTray: View {
             let canAct = client?.laaHasGroupStock == true && client?.isConnected == true && !isWorking
             VStack(spacing: 0) {
                 LAAStockTrayHeader(count: snapshot.items.count, activity: snapshot.activity, hold: snapshot.hold,
-                                   isExpanded: $isExpanded, showsClear: queuedCount >= 2,
+                                   retry: snapshot.retry, isExpanded: $isExpanded, showsClear: queuedCount >= 2,
                                    canClear: canAct && queuedCount == snapshot.items.count,
                                    canResume: canAct, onResume: resume, onClear: { confirmsClear = true })
                 if let error = errorMessage ?? stock.lastError[group.id] {
@@ -114,7 +146,8 @@ struct LAAGroupStockTray: View {
                         LazyVStack(spacing: 0) {
                             ForEach(Array(snapshot.items.enumerated()), id: \.element.id) { index, item in
                                 if index != 0 { rule }
-                                LAAStockTrayRow(item: item, index: index + 1, canAct: canAct, canRestore: canRestore,
+                                LAAStockTrayRow(item: item, index: index + 1, canAct: canAct,
+                                                canRestore: canRestore && item.imageCount == 0,
                                                 onEdit: { edit(item, rev: snapshot.rev) }, onPromote: { promote(item) },
                                                 onRestore: { restore(item) }, onDelete: { remove(item) })
                             }
@@ -224,6 +257,7 @@ private struct LAAStockTrayHeader: View {
     let count: Int
     let activity: LAAGroupStockActivity
     let hold: LAAGroupStockHold?
+    let retry: LAAGroupStockRetry?
     @Binding var isExpanded: Bool
     let showsClear: Bool
     let canClear: Bool
@@ -252,7 +286,7 @@ private struct LAAStockTrayHeader: View {
             if hold != nil {
                 Button(action: onResume) {
                     Text(verbatim: StockCopy.resume).laaTextStyle(.secondary).foregroundStyle(LAAColor.link)
-                        .frame(minHeight: LAAGlassActionButton.touch).contentShape(Rectangle())
+                        .fixedSize().frame(minHeight: LAAGlassActionButton.touch).contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
                 .disabled(!canResume)
@@ -261,7 +295,7 @@ private struct LAAStockTrayHeader: View {
             if showsClear {
                 Button(action: onClear) {
                     Text(verbatim: StockCopy.clear).laaTextStyle(.note).foregroundStyle(LAAColor.secondaryText)
-                        .frame(minHeight: LAAGlassActionButton.touch).contentShape(Rectangle())
+                        .fixedSize().frame(minHeight: LAAGlassActionButton.touch).contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
                 .disabled(!canClear)
@@ -283,12 +317,7 @@ private struct LAAStockTrayHeader: View {
     }
 
     private var subtitle: String? {
-        if let hold { return hold.reason.displayText }
-        switch activity.state {
-        case .idle: return nil
-        case .chairWrap: return "Monet 統括後に自動送信"
-        case .monet, .staff, .dispatching: return "整理完了後に自動送信"
-        }
+        LAAGroupStockStatus.subtitle(hold: hold, retry: retry, activity: activity)
     }
 }
 
@@ -365,9 +394,16 @@ private struct LAAStockTrayRow: View {
                 .lineLimit(1)
                 .padding(.horizontal, LAASpacing.x1)
                 .background(LAAColor.subtleSurface, in: RoundedRectangle(cornerRadius: LAARadius.control))
-            Text(verbatim: item.text)
-                .laaTextStyle(.secondary).foregroundStyle(LAAColor.text).lineLimit(2)
+            Text(verbatim: item.text.isEmpty ? StockCopy.picturesOnly : item.text)
+                .laaTextStyle(.secondary).foregroundStyle(item.text.isEmpty ? LAAColor.secondaryText : LAAColor.text)
+                .lineLimit(2)
                 .frame(maxWidth: .infinity, alignment: .leading)
+            if item.imageCount > 0 {
+                Label { Text(verbatim: "\(item.imageCount)") } icon: { Image(systemName: "photo") }
+                    .labelStyle(.titleAndIcon)
+                    .laaTextStyle(.note).foregroundStyle(LAAColor.secondaryText)
+                    .accessibilityLabel(Text(verbatim: "画像\(item.imageCount)枚"))
+            }
         }
         .padding(.vertical, LAASpacing.x1)
         .frame(minHeight: LAAGlassActionButton.touch)
@@ -414,6 +450,15 @@ private struct LAAGroupStockEditSheet: View {
     @State private var conflictItem: LAAGroupStockItem?
     @State private var conflictNotice: String?
     @State private var itemGone = false
+
+    private var hasPictures: Bool { selection.item.imageCount > 0 }
+
+    /// A picture item may keep an empty text; a text-only item may not.
+    private var savableText: String? {
+        if let clean = LAAGroupStockDraft.outboundText(text) { return clean }
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        return hasPictures && trimmed.isEmpty ? "" : nil
+    }
 
     init(group: LAAGroup, selection: LAAStockEditSelection, isWorking: Bool, canRestore: Bool, error: String?,
          onSave: @escaping @MainActor (String, String, Int) async -> LAAGroupStockEditSaveResult,
@@ -465,6 +510,11 @@ private struct LAAGroupStockEditSheet: View {
                         Text(verbatim: staff.name).tag(LAAGroup.profile(staff))
                     }
                 }
+                .disabled(hasPictures)
+                if hasPictures {
+                    Text(verbatim: StockCopy.picturesNote(selection.item.imageCount))
+                        .laaTextStyle(.note).foregroundStyle(LAAColor.secondaryText)
+                }
                 TextEditor(text: $text)
                     .font(.body)
                     .foregroundStyle(LAAColor.text)
@@ -485,7 +535,7 @@ private struct LAAGroupStockEditSheet: View {
                 }
                 ToolbarItem(placement: .confirmationAction) {
                     Button(StockCopy.save) {
-                        guard let clean = LAAGroupStockDraft.outboundText(text) else { return }
+                        guard let clean = savableText else { return }
                         let expectedRev = baseRev
                         Task { @MainActor in
                             let outcome = await onSave(clean, addressee, expectedRev)
@@ -507,7 +557,7 @@ private struct LAAGroupStockEditSheet: View {
                             }
                         }
                     }
-                    .disabled(isWorking || itemGone || LAAGroupStockDraft.outboundText(text) == nil)
+                    .disabled(isWorking || itemGone || savableText == nil)
                 }
             }
         }

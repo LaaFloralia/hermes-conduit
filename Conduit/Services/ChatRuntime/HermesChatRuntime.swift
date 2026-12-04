@@ -302,7 +302,14 @@ import Foundation
     }
 
     func interrupt(conversationID id: String) async throws -> ChatControlStatus {
-        try await typed { try await host().cancel(binding(id).runtimeID); return .interrupted }
+        try await interrupt(conversationID: id, holdsGroupStock: true)
+    }
+
+    func interrupt(conversationID id: String, holdsGroupStock: Bool) async throws -> ChatControlStatus {
+        try await typed {
+            try await host().cancel(binding(id).runtimeID, holdsGroupStock: holdsGroupStock)
+            return .interrupted
+        }
     }
 
     func respond(conversationID id: String, requestID: String, answer: ChatRequestAnswer) async throws {

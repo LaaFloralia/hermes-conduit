@@ -12,12 +12,21 @@ import Foundation
     func submit(_ request: ChatSubmitRequest) async throws -> ChatAcceptance
     func steer(conversationID: String, text: String) async throws -> ChatControlStatus
     func interrupt(conversationID: String) async throws -> ChatControlStatus
+    /// `holdsGroupStock: false` replaces the reply without holding an LAA
+    /// group's queued stock; only the owner's Stop holds it.
+    func interrupt(conversationID: String, holdsGroupStock: Bool) async throws -> ChatControlStatus
     func respond(conversationID: String, requestID: String, answer: ChatRequestAnswer) async throws
     func set(conversationID: String, model: String?, provider: String?, effort: String?, confirmed: Bool) async throws -> ChatSettingsResult
     func context(conversationID: String) async throws -> ChatContext
     func compact(conversationID: String, focus: String?) async -> ContextCompactResult
     func addAttachment(conversationID: String, kind: ChatAttachment.Kind, name: String, data: Data) async throws -> String
     func events(conversationID: String, sinceSeq: UInt64?) -> AsyncStream<ChatRuntimeEvent>
+}
+
+extension ChatRuntime {
+    func interrupt(conversationID: String, holdsGroupStock: Bool) async throws -> ChatControlStatus {
+        try await interrupt(conversationID: conversationID)
+    }
 }
 
 struct ChatCapabilities {
