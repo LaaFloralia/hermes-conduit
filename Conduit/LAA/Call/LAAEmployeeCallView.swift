@@ -177,7 +177,7 @@ private struct CallGlassButton: View {
             .frame(maxWidth: .infinity)
             .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(LAATactilePressButtonStyle())
         .accessibilityIdentifier(identifier)
         .accessibilityLabel(accessibilityTitle ?? title)
     }

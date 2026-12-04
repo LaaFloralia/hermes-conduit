@@ -25,11 +25,7 @@ struct LAASectionHeader<MenuContent: View>: View {
                 .accessibilityAddTraits(.isHeader)
             Spacer(minLength: LAASpacing.x2)
             if MenuContent.self != EmptyView.self {
-                Menu { menu } label: {
-                    Image(systemName: "ellipsis").frame(minWidth: 44, minHeight: 44)
-                }
-                .foregroundStyle(LAAColor.link)
-                .accessibilityLabel(Text(verbatim: "\(title)のメニュー"))
+                LAAChromeIconMenu(icon: .more, label: "\(title)のメニュー") { menu }
             }
         }.textCase(nil)
     }
@@ -80,10 +76,9 @@ struct LAASegmentedControl<Value: Hashable>: View {
                             .laaTextStyle(compact ? .note : .secondary).fontWeight(selected ? .semibold : .medium)
                             .monospacedDigit()
                             .foregroundStyle(selected ? LAAColor.link : LAAColor.text)
-                        if let number = count(value) {
-                            Text(verbatim: "\(number)")
-                                .laaTextStyle(compact ? .note : .section).monospacedDigit()
-                                .foregroundStyle(LAAColor.link)
+                        if let number = count(value), number > 0 {
+                            LAANotificationBadge(count: number, style: .prominent, size: .compact, separationRing: false)
+                                .accessibilityHidden(true)
                         }
                     }
                         .lineLimit(1)
@@ -337,14 +332,17 @@ struct LAACompactGlassIcon: View {
 /// Each control gets a separate ToolbarItem, including on Catalyst.
 struct LAAScreenToolbar: ToolbarContent {
     @Environment(\.laaDesktop) private var desktop
+    @Environment(\.laaBehindSettingsCard) private var behindSettingsCard
     let createLabel: String
     var createIdentifier = ""
     var canCreate = true
     let create: () -> Void
     let settings: () -> Void
     @ToolbarContentBuilder var body: some ToolbarContent {
-        createItem
-        if !desktop && LAASettingsEntry.showsToolbarGear { settingsItem }
+        if !behindSettingsCard {
+            createItem
+            if !desktop && LAASettingsEntry.showsToolbarGear { settingsItem }
+        }
     }
     @ToolbarContentBuilder private var createItem: some ToolbarContent {
         if #available(iOS 26.0, *) {

@@ -18,6 +18,7 @@ struct LAAAssetsView: View {
     @State private var uploadFolderID: String?
     @State private var driveRevision = 0
     @State private var driveLayoutToggle = 0
+    @State private var driveIsGrid = true
     @State private var driveAccount: LAADriveAccountID = .workspace
     @State private var section: LAAStudioHomeView.Section
     @State private var atelier = LAAAtelierSession()
@@ -67,7 +68,9 @@ struct LAAAssetsView: View {
             // accessibility tree even when its SwiftUI content is hidden.
             if section == .drive && !behindSettingsCard {
                 LAAChromeToolbarItem {
-                    LAAChromeIconButton(systemName: "square.grid.2x2", label: "Toggle View", identifier: "laa.drive.layout") {
+                    LAAChromeIconButton(systemName: driveIsGrid ? "list.bullet" : "square.grid.2x2",
+                                        label: driveIsGrid ? "List View" : "Grid View",
+                                        identifier: "laa.drive.layout") {
                         driveLayoutToggle &+= 1
                     }
                 }
@@ -200,7 +203,7 @@ struct LAAAssetsView: View {
         }, saveFile: { entry in
             saveFile(entry)
         }, desktop: laaDesktop, selectedID: desktopSelected?.id, layoutToggle: driveLayoutToggle,
-           deepLinkTrail: deepLinkTrail, deepLinkToken: deepLinkToken)
+           onLayoutChange: { driveIsGrid = $0 }, deepLinkTrail: deepLinkTrail, deepLinkToken: deepLinkToken)
     }
 
     @ViewBuilder private var deepLinkStatus: some View {

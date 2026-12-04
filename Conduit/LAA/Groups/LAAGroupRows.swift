@@ -189,7 +189,7 @@ struct LAAChatsUnreadMark: View {
 
     var body: some View {
         if count > 0 {
-            LAANotificationBadge(count: count, style: .prominent, size: .standard, separationRing: false)
+            LAANotificationBadge(count: count, style: .prominent, size: .compact, separationRing: false)
                 .accessibilityElement(children: .ignore)
                 .accessibilityLabel(Text(verbatim: LAACopy.chatsUnread(count)))
         }

@@ -83,7 +83,7 @@ struct LAAAllStaffFollowupButton: View {
             showSheet = true
         } label: {
             LAAChromeIconSurface(systemName: "checklist", tint: LAAColor.link, badgeCount: badgeCount,
-                                 badgeStyle: store.pendingOwnerCount > 0 ? .prominent : .subtle,
+                                 badgeStyle: .prominent,
                                  badgeIdentifier: "laa.allStaff.followup.badge", probeIdentifier: "laa.allStaff.followup.button")
         }
         .buttonStyle(LAATactilePressButtonStyle())
@@ -146,15 +146,16 @@ struct LAAAllStaffFollowupSheet: View {
                     LAACloseButton(action: onClose).accessibilityIdentifier("laa.allStaff.followup.close")
                 }
                 LAAChromeToolbarItem {
-                    LAAChromeIconButton(systemName: "arrow.clockwise", label: LAACopy.AllStaffFollowups.refresh,
-                                        identifier: "laa.allStaff.followup.refresh") { Task { await store.refresh(bridge) } }
-                        .disabled(store.loading || bridge.status != .paired)
-                }
-                LAAChromeToolbarItem {
-                    LAAChromeIconButton(systemName: "plus", label: LAACopy.AllStaffFollowups.add, identifier: "laa.allStaff.followup.add") {
-                        showingCreate = true
+                    HStack(spacing: LAAButtonMetrics.clusterSpacing) {
+                        LAAChromeIconButton(systemName: "arrow.clockwise", label: LAACopy.AllStaffFollowups.refresh,
+                                            identifier: "laa.allStaff.followup.refresh") { Task { await store.refresh(bridge) } }
+                            .disabled(store.loading || bridge.status != .paired)
+                        LAAChromeIconButton(systemName: "plus", label: LAACopy.AllStaffFollowups.add, identifier: "laa.allStaff.followup.add") {
+                            showingCreate = true
+                        }
+                        .disabled(bridge.status != .paired || store.unavailableOnBridge)
                     }
-                    .disabled(bridge.status != .paired || store.unavailableOnBridge)
+                    .fixedSize()
                 }
             }
             .task(id: bridge.revision) {

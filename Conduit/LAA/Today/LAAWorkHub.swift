@@ -39,6 +39,7 @@ struct LAAWorkHub: View {
     @EnvironmentObject private var bridge: LAABridgeSession
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.laaDesktop) private var laaDesktop
+    @Environment(\.laaBehindSettingsCard) private var behindSettingsCard
     @ObservedObject private var linkRequest = LAAWorkLinkRequest.shared
     @StateObject private var storage = LAAWorkHubStorage()
     @EnvironmentObject private var usageState: LAAUsageState
@@ -158,42 +159,42 @@ struct LAAWorkHub: View {
         .navigationTitle(Text(verbatim: "")).navigationBarTitleDisplayMode(.inline)
         .toolbarBackground(.hidden, for: .navigationBar)
         .toolbar {
-            LAAChromeToolbarItem {
-                let lowest = LAAUsageGauge.lowestWeeklyRemaining(usageState.usage.value ?? [])
-                let usageLevel = LAAMeterLevel(remainingPercent: lowest)
-                LAAChromeIconButton(systemName: LAAUsageGauge.symbol(lowest), label: "Usage", identifier: "work.usage",
-                                    tint: usageLevel == .unknown ? LAAColor.secondaryText : palette.meter(usageLevel)) {
-                    showUsage = true
-                }
-                .accessibilityValue(Text(verbatim: lowest.map {
-                    LAACopy.Usage.lowestWeekly + " " + $0.formatted(.number.precision(.fractionLength(0))) + "%"
-                } ?? ""))
-            }
-            LAASettingsToolbar(action: onRequestSettings)
-            // Separate item: a grouped toolbar control can collapse into a
-            // menu on Catalyst, where the session stays open in its pane.
-            if section == .projects && !laaDesktop {
-                LAAChromeToolbarItem {
-                    LAAChromeIconButton(systemName: "plus", label: AppLocalization.string("New Project"), identifier: "work.projects.new") { createID += 1 }
-                        .disabled(bridge.status != .paired)
-                }
-            } else if section == .sessions {
-                LAAChromeToolbarItem {
-                    if laaDesktop {
+            if !behindSettingsCard {
+                LAASettingsToolbar(action: onRequestSettings)
+                #if targetEnvironment(macCatalyst)
+                // Separate items on Catalyst: a grouped toolbar control can collapse into a menu.
+                LAAChromeToolbarItem { usageButton }
+                if section == .sessions {
+                    LAAChromeToolbarItem {
                         LAAChromeIconButton(systemName: "plus", label: AppLocalization.string("New Session"), identifier: "work.sessions.new") { createID += 1 }
                             .disabled(bridge.status != .paired)
-                    } else {
-                        LAAChromeIconMenu(systemName: "plus", label: AppLocalization.string("New"), identifier: "work.create") {
-                            Button("New Session") { createID += 1 }.accessibilityIdentifier("work.sessions.new")
-                        }
-                        .disabled(bridge.status != .paired)
+                    }
+                } else if section == .tasks {
+                    LAAChromeToolbarItem {
+                        LAAChromeIconButton(systemName: "plus", label: AppLocalization.string("New Task"), identifier: "work.linear.add") { createID += 1 }
+                            .disabled(bridge.status != .paired)
                     }
                 }
-            } else if section == .tasks {
+                #else
                 LAAChromeToolbarItem {
-                    LAAChromeIconButton(systemName: "plus", label: AppLocalization.string("New Task"), identifier: "work.linear.add") { createID += 1 }
-                        .disabled(bridge.status != .paired)
+                    HStack(spacing: LAAButtonMetrics.clusterSpacing) {
+                        usageButton
+                        if section == .projects && !laaDesktop {
+                            LAAChromeIconButton(systemName: "plus", label: AppLocalization.string("New Project"), identifier: "work.projects.new") { createID += 1 }
+                                .disabled(bridge.status != .paired)
+                        } else if section == .sessions {
+                            LAAChromeIconMenu(systemName: "plus", label: AppLocalization.string("New"), identifier: "work.create") {
+                                Button("New Session") { createID += 1 }.accessibilityIdentifier("work.sessions.new")
+                            }
+                            .disabled(bridge.status != .paired)
+                        } else if section == .tasks {
+                            LAAChromeIconButton(systemName: "plus", label: AppLocalization.string("New Task"), identifier: "work.linear.add") { createID += 1 }
+                                .disabled(bridge.status != .paired)
+                        }
+                    }
+                    .fixedSize()
                 }
+                #endif
             }
         }
         .tint(LAAColor.link)
@@ -236,6 +237,18 @@ struct LAAWorkHub: View {
             .environmentObject(bridge)
             .presentationDragIndicator(.visible)
         }
+    }
+
+    private var usageButton: some View {
+        let lowest = LAAUsageGauge.lowestWeeklyRemaining(usageState.usage.value ?? [])
+        let usageLevel = LAAMeterLevel(remainingPercent: lowest)
+        return LAAChromeIconButton(systemName: LAAUsageGauge.symbol(lowest), label: "Usage", identifier: "work.usage",
+                                   tint: usageLevel == .unknown ? LAAColor.secondaryText : palette.meter(usageLevel)) {
+            showUsage = true
+        }
+        .accessibilityValue(Text(verbatim: lowest.map {
+            LAACopy.Usage.lowestWeekly + " " + $0.formatted(.number.precision(.fractionLength(0))) + "%"
+        } ?? ""))
     }
 
     @ViewBuilder private func sectionContent(drafts: ComposerDraftStore, findings: LAAFindingBoard, campaigns: LAACampaignBoard) -> some View {
@@ -281,13 +294,8 @@ struct LAAWorkHub: View {
         return Menu {
             Picker("Decision Board", selection: selection) {
                 ForEach(DecisionSection.allCases, id: \.self) { page in
-                    HStack {
-                        Text(verbatim: page.title)
-                        LAANotificationBadge(count: page.count(decisions: decisions, findings: findings), size: .compact, separationRing: false)
-                            .accessibilityHidden(true)
-                    }
-                    .accessibilityLabel(Text(verbatim: page.title(decisions: decisions, findings: findings)))
-                    .tag(page)
+                    Text(verbatim: page.title(decisions: decisions, findings: findings))
+                        .tag(page)
                 }
             }
             .pickerStyle(.inline)
@@ -295,7 +303,7 @@ struct LAAWorkHub: View {
             Label {
                 HStack(spacing: LAASpacing.x1) {
                     Text(verbatim: selected.title).laaTextStyle(.body)
-                    LAANotificationBadge(count: count, size: .compact, separationRing: false)
+                    LAANotificationBadge(count: count, style: .prominent, size: .compact, separationRing: false)
                         .accessibilityHidden(true)
                 }
             } icon: {

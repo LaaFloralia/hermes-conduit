@@ -59,16 +59,10 @@ struct LAAChatProjectDetail: View {
             modelPicker(for: project)
                 .disabled(running || project.pending != nil)
             Spacer(minLength: 0)
-            Menu {
+            LAAChromeIconMenu(icon: .more, label: LAACopy.ChatProjects.edit, identifier: "laa.chatProject.edit") {
                 Button(LAACopy.ChatProjects.edit) { showEdit = true }
                 Button(LAACopy.ChatProjects.delete, role: .destructive) { showDelete = true }
-            } label: {
-                Image(systemName: "ellipsis")
-                    .frame(width: LAASpacing.minimumTouchTarget, height: LAASpacing.minimumTouchTarget)
-                    .foregroundStyle(LAAColor.link)
             }
-            .accessibilityLabel(LAACopy.ChatProjects.edit)
-            .accessibilityIdentifier("laa.chatProject.edit")
             .disabled(running || project.pending != nil)
         }
         .padding(.horizontal, LAASpacing.x4)

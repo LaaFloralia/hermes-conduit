@@ -1069,11 +1069,12 @@ struct ComposerBar: View, Equatable {
             // A group's addressee, else the chat's model and effort.
             LAAComposerRuntimeSlot(appState: appState)
             // One child, whatever the slot holds (Stop and Send while a reply runs).
-            HStack(spacing: LAASpacing.x2) {
+            HStack(spacing: LAAButtonMetrics.clusterSpacing) {
                 if let group = activeStockGroup, updates.inputs.laaHasGroupStock {
                     LAAGroupStockButton(groupID: group.id, canStock: stockOutboundText != nil,
                                         isExpanded: stockTrayExpanded, onStock: stockCurrentDraft,
                                         onToggle: { stockTrayExpanded.toggle() })
+                        .zIndex(1)
                 }
                 groupStopCompanion
                 trailingSlot(size: ComposerShared.rowControlSize)
@@ -1679,7 +1680,7 @@ struct ComposerBar: View, Equatable {
         // Open while Hermes replies: the files go as Queue (#1146).
         .disabled(!appState.composerIsEnabled)
 #if LAA_BUILD
-        .menuStyle(.button).menuIndicator(.hidden).buttonStyle(.plain).fixedSize()
+        .menuStyle(.borderlessButton).menuIndicator(.hidden).buttonStyle(LAATactilePressButtonStyle()).fixedSize()
 #else
         .conduitGlassControl(cornerRadius: ComposerShared.controlSize / 2, tint: .conduitAccent.opacity(0.08))
 #endif
@@ -1804,8 +1805,13 @@ struct ComposerBar: View, Equatable {
             } primaryAction: {
                 performComposerAction()
             }
+            #if LAA_BUILD
+            .menuStyle(.borderlessButton)
+            .buttonStyle(LAATactilePressButtonStyle())
+            #else
             .menuStyle(.button)
             .buttonStyle(.plain)
+            #endif
             .menuIndicator(.hidden)
             .modifier(composerActionChrome)
             .accessibilityLabel(accessibilityLabel)
