@@ -125,6 +125,14 @@ import Darwin
                 try Data("# 見出し\n\nオフラインの検索本文です。 fixture-search #garden\n\n[[Other#Details|次のメモ]]\n\n![[Assets/fixture.png]]\n\n![[Other]]\n".utf8)
                     .write(to: root.appendingPathComponent("Company/Start.md"))
                 try Data("# 別のメモ\n\n## Details\n本文\n".utf8).write(to: root.appendingPathComponent("Company/Other.md"))
+                // Doc's first page lists Inbox beside Daily Note, Brain and HQ; an
+                // older date keeps it out of Recents.
+                try FileManager.default.createDirectory(at: root.appendingPathComponent("Inbox"), withIntermediateDirectories: true)
+                let inboxNote = root.appendingPathComponent("Inbox/Idea.md")
+                try Data("# 受信メモ\n\nInboxの内容です。\n".utf8).write(to: inboxNote)
+                if let older = ISO8601DateFormatter().date(from: "2026-10-01T00:00:00Z") {
+                    try FileManager.default.setAttributes([.modificationDate: older], ofItemAtPath: inboxNote.path)
+                }
                 if ProcessInfo.processInfo.arguments.contains("-laa-brain-review-fixture") {
                     let note = root.appendingPathComponent("Company/2026-11-11.md")
                     let text = "# 今日の記録\n\n午前は予定を確認し、午後は紹介資料を仕上げる。\n\n[[Other#Details|次のメモ]]\n"

@@ -655,6 +655,8 @@ struct LAABrainView: View {
                                  identifier: "laa.brain.folder.Brain")
                 rootContainerRow(title: "HQ", destination: LAABrainHierarchy.hqDestination(in: folderPaths, rootName: local.rootName),
                                  identifier: "laa.brain.folder.HQ")
+                rootContainerRow(title: "Inbox", destination: LAABrainHierarchy.inboxDestination(in: folderPaths, rootName: local.rootName),
+                                 identifier: "laa.brain.root.inbox", systemImage: "tray", localRoot: (location: .brain, folder: "Inbox"))
                 ForEach(rootRows.pinnedFolders, id: \.self) { folder in pinnedFolderRow(folder) }
                 ForEach(rootRows.pinnedFiles) { noteLink($0) }
             }
@@ -710,26 +712,29 @@ struct LAABrainView: View {
         .accessibilityIdentifier("laa.brain.daily")
     }
 
-    private func rootContainerRow(title: String, destination: String, identifier: String) -> some View {
+    /// `localRoot` is the Mac folder a row opens when its own folder is outside
+    /// the selected one (Inbox: Brain's Inbox); Brain and HQ open their roots.
+    private func rootContainerRow(title: String, destination: String, identifier: String, systemImage: String = "folder",
+                                  localRoot: (location: LAABrainLocalVault.Location, folder: String)? = nil) -> some View {
         Button {
             #if targetEnvironment(macCatalyst)
             if laaDesktop && !showsRemoteListing && (!local.isReady || LAABrainHierarchy.isMissingContainer(destination, in: folderPaths)),
-               let location = LAABrainLocalVault.Location(rawValue: title) {
-                resetLocalNavigation(); local.select(location)
+               let target = localRoot ?? LAABrainLocalVault.Location(rawValue: title).map({ (location: $0, folder: "") }) {
+                resetLocalNavigation(); local.select(target.location)
                 if !local.isReady { chooseFolder = true }
-                else { showBrainRoute(.folder("")) }
+                else { showBrainRoute(.folder(target.folder)) }
                 return
             }
             #endif
             showBrainRoute(.folder(destination))
-        } label: { rootFolderContent(title) }
+        } label: { rootFolderContent(title, systemImage: systemImage) }
         .buttonStyle(LAATactileButtonStyle())
         .accessibilityIdentifier(identifier)
     }
 
-    private func rootFolderContent(_ title: String) -> some View {
+    private func rootFolderContent(_ title: String, systemImage: String = "folder") -> some View {
         HStack(spacing: LAASpacing.x3) {
-            Image(systemName: "folder").foregroundStyle(LAAColor.link)
+            Image(systemName: systemImage).foregroundStyle(LAAColor.link)
             Text(verbatim: title).laaTextStyle(.body).foregroundStyle(LAAColor.text)
             Spacer(minLength: 0)
             Image(systemName: "chevron.forward")

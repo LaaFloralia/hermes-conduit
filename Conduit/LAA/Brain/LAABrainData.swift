@@ -94,9 +94,13 @@ enum LAABrainData {
         let first = "Company/Start.md", second = "Company/Other.md"
         let firstID = LAABrainReference(path: first, includeInbox: false).id
         let secondID = LAABrainReference(path: second, includeInbox: false).id
+        // The owner listing includes Inbox (non-default area); Doc's first page shows it.
+        let inbox = "Inbox/Idea.md"
+        let inboxID = LAABrainReference(path: inbox, includeInbox: true).id
         var items: [[String: Any]] = mode == "empty" ? [] : [
             ["id": firstID, "path": first, "title": LAALabCaptureFixture.expanded("Start"), "modifiedAt": "2026-10-29T00:00:00.000Z", "area": "company"],
             ["id": secondID, "path": second, "title": LAALabCaptureFixture.expanded("Other"), "modifiedAt": "2026-10-28T00:00:00.000Z", "area": "company"],
+            ["id": inboxID, "path": inbox, "title": "Idea", "modifiedAt": "2026-10-01T00:00:00.000Z", "area": "inbox"],
         ]
         if mode == "many" {
             for number in 3...4 {
@@ -117,6 +121,8 @@ enum LAABrainData {
             return try decode(["id": firstID, "path": first, "text": "---\nstatus: draft\n---\n# 見出し\n\n- [x] 確認\n\n[[Other|次のメモ]]\n\n![図](images/example.png)\n\n::: unknown\n" + extra])
         case "/v1/brain/files/" + secondID:
             return try decode(["id": secondID, "path": second, "text": "# 別のメモ\n\n内容です。"])
+        case "/v1/brain/files/" + inboxID:
+            return try decode(["id": inboxID, "path": inbox, "text": "# 受信メモ\n\nInboxの内容です。"])
         default: throw LAABridgeError.other(status: 404, code: "not_found")
         }
     }

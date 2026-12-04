@@ -207,6 +207,33 @@ final class LAABrainUITests: XCTestCase {
         XCTAssertTrue(app.buttons["laa.brain.rawToggle"].waitForExistence(timeout: 10))
     }
 
+    /// Owner, 2026-12-04: Doc's first page shows Daily Note, Brain, HQ and Inbox,
+    /// from the Mac's Bridge listing and from a folder on this device.
+    func testInitialViewShowsInboxAndOpensItsNote() {
+        let remote = launch("normal")
+        assertInitialRowsAndOpenInbox(remote)
+        remote.terminate()
+
+        let local = XCUIApplication()
+        local.launchArguments += ["-laa-tab", "brain", "-LAA_UI_TEST_ISOLATED_BRIDGE", "-laa-brain-local-fixture"]
+        local.launchInLab()
+        assertInitialRowsAndOpenInbox(local)
+    }
+
+    private func assertInitialRowsAndOpenInbox(_ app: XCUIApplication) {
+        let inbox = app.buttons["laa.brain.root.inbox"]
+        XCTAssertTrue(inbox.waitForExistence(timeout: 30), "Inbox row missing. Tree:\n\(app.debugDescription)")
+        for identifier in ["laa.brain.daily", "laa.brain.folder.Brain", "laa.brain.folder.HQ"] {
+            XCTAssertTrue(app.buttons[identifier].exists, identifier)
+        }
+        if !inbox.isHittable { app.swipeUp() }
+        inbox.tap()
+        let note = app.staticTexts["Idea"]
+        XCTAssertTrue(note.waitForExistence(timeout: 15), "Inbox note missing. Tree:\n\(app.debugDescription)")
+        note.tap()
+        XCTAssertTrue(app.staticTexts["laa.brain.note.title"].waitForExistence(timeout: 15))
+    }
+
     func testNoteHomeStartsWithFoldersNotRecent() {
         let app = launch("normal")
         XCTAssertTrue(app.staticTexts["Folders"].waitForExistence(timeout: 30))
