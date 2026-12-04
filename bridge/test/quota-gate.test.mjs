@@ -29,6 +29,9 @@ function makeService({ dir, quotaGate }) {
   const profiles = [
     { id: 'agy-opus-high', provider: 'antigravity', model: 'claude-opus-5-5', effort: 'high', available: true },
     { id: 'hydrogen-high', provider: 'antigravity', model: 'gemini-4-hydrogen', effort: 'high', available: true },
+    { id: 'agy-opus-medium', provider: 'antigravity', model: 'claude-opus-5-5', effort: 'medium', available: true },
+    { id: 'opus-medium', provider: 'claude', model: 'claude-opus-5-5', effort: 'medium', available: true },
+    { id: 'opus-high', provider: 'claude', model: 'claude-opus-5-5', effort: 'high', available: true },
     { id: 'pi-api-hydrogen-high', provider: 'pi-gemini-api', model: 'gemini-4-hydrogen', effort: 'high', available: true },
     { id: 'neon-high', provider: 'antigravity', model: 'gemini-4-neon', effort: 'high', available: true },
     { id: 'pi-api-neon-high', provider: 'pi-gemini-api', model: 'gemini-4-neon', effort: 'high', available: true },
@@ -198,6 +201,49 @@ test('createSessionService substitutes profile pre-flight, records quotaSubstitu
   assert.equal(retry.created, false);
   assert.equal(retry.session.id, first.session.id);
   assert.equal(calls.length, 1);
+});
+
+test('agy-opus cascade: AGY 3p closed substitutes Claude subscription Opus at matching effort (owner 2026-12-04)', async (t) => {
+  const dir = mkdtempSync(join(tmpdir(), 'bridge-qg-opus-'));
+  const savedOverride = process.env.LAA_GEMINI_API_OVERRIDE;
+  process.env.LAA_GEMINI_API_OVERRIDE = '0';
+  t.after(() => {
+    if (savedOverride === undefined) delete process.env.LAA_GEMINI_API_OVERRIDE;
+    else process.env.LAA_GEMINI_API_OVERRIDE = savedOverride;
+    rmSync(dir, { recursive: true, force: true });
+  });
+  const verdict = (profile, resolved) => ({
+    schema: 'laa.quota-gate.v1', decision: 'substitute',
+    requested: { profile, provider: 'antigravity', model: 'claude-opus-5-5', effort: resolved.effort, group: '3p' },
+    resolved: { provider: 'claude', model: 'claude-opus-5-5', pool: 'claude-ultra', group: 'claude', ...resolved },
+    reason: 'agy_3p_marks_wait', detail: 'antigravity/claude-opus-5-5 closed (agy_3p_marks_wait); substituted to Claude subscription',
+    resetsAt: '2026-12-06T00:04:42Z',
+  });
+  for (const [requested, resolved] of [['agy-opus-medium', { profile: 'opus-medium', effort: 'medium' }], ['agy-opus-high', { profile: 'opus-high', effort: 'high' }]]) {
+    const bin = makeFakeGate(dir, verdict(requested, resolved));
+    const res = await checkQuotaGate({ profile: requested, role: 'child', isChild: true, parentProvider: 'antigravity', parentAgentId: 'p1', bin });
+    assert.equal(res.decision, 'substitute');
+    assert.equal(res.profile, resolved.profile);
+    assert.deepEqual([res.substitution.provider, res.substitution.model, res.substitution.effort], ['claude', 'claude-opus-5-5', resolved.effort]);
+    assert.equal(res.resetsAt, '2026-12-06T00:04:42Z');
+  }
+
+  // Rule G: under a Claude parent the gate never returns antigravity; Claude Opus is what the child runs.
+  const ruleG = makeFakeGate(dir, { ...verdict('agy-opus-high', { profile: 'opus-high', effort: 'high' }), reason: 'rule_g_violation' });
+  const rg = await checkQuotaGate({ profile: 'agy-opus-high', role: 'child', isChild: true, parentProvider: 'claude', parentAgentId: 'p2', bin: ruleG });
+  assert.equal(rg.profile, 'opus-high');
+  assert.notEqual(rg.substitution.provider, 'antigravity');
+
+  const { service, calls } = makeService({ dir, quotaGate: ({ profile }) => ({
+    decision: 'substitute', profile: 'opus-medium', requestedProfile: profile, reason: 'agy_3p_marks_wait', detail: '3p closed',
+    resetsAt: '2026-12-06T00:04:42Z',
+    substitution: { requestedProfile: profile, resolvedProfile: 'opus-medium', provider: 'claude', model: 'claude-opus-5-5', effort: 'medium',
+      reason: 'agy_3p_marks_wait', detail: '3p closed', resetsAt: '2026-12-06T00:04:42Z' },
+  }) });
+  const created = await service.createSession({ deviceId: 'dev-1', body: { requestId: 'req-opus-1', profile: 'agy-opus-medium', prompt: 'light task' } });
+  assert.equal(created.session.profile, 'opus-medium');
+  assert.equal(created.session.quotaSubstitution.requestedProfile, 'agy-opus-medium');
+  assert.equal(calls[0].profile, 'opus-medium');
 });
 
 test('adapter maps quota_exhausted and quota_blocked to 409 retryable quota_exhausted', () => {
