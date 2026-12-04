@@ -87,57 +87,100 @@ struct LAASelectionStyle: Equatable {
 /// Send's burst (BUS-452). The owner's reference is the clip's 24–25.5 s
 /// (owner, 2026-11-15 11時, replacing 5.8–9 s): Send lights in the clip's
 /// blue (#3487F8; 「参考元と同じく色は蒼にして」), and small blue squares with a
-/// soft light bleed up and to the left of it to about five times its size,
-/// then everything is gone within about half a second (「ちょっとでかくなり
-/// すぎたのでもう少し抑え目に」, after the 10時 「画面右下から大きく」). Every value
-/// the burst reads is here, so a new look is a change of these numbers only.
+/// soft light bleed up and to the left of it (「ちょっとでかくなりすぎたので
+/// もう少し抑え目に」, after the 10時 「画面右下から大きく」). Owner 2026-12-05
+/// 「送信ボタン押下時の青エフェクトも超強化」: the same single blue, made stronger
+/// by fidelity rather than by covering the screen — a tight luminous halo on
+/// Send, two shockwave rings (a soft wide band under a crisp line), a wider
+/// light, more and faster panes over about seven times Send — still one
+/// burst per send, gone within `maxDuration`, Reduce Motion the tint only.
+/// Every value the burst reads is here, so a new look is a change of these
+/// numbers only.
 /// Times are seconds from the tap; lengths are points; the origin is Send's
 /// center and y grows downward, so the field lies at negative x and y.
 struct LAASendEffectStyle {
     /// Where the burst starts, from Send's center.
     var originOffset = CGSize.zero
     /// How far up and to the left of Send the panes reach, before the window
-    /// edge caps it.
-    var reach = CGSize(width: 190, height: 140)
+    /// edge caps it (2026-12-05: 190 × 140 → 260 × 200, about seven times Send).
+    var reach = CGSize(width: 260, height: 200)
     /// The fan they spread over, in degrees: 0 straight left, 90 straight up.
-    var fan: ClosedRange<Double> = -14...104
+    var fan: ClosedRange<Double> = -16...106
     /// The grid every pane lands on.
     var grid: CGFloat = 4
     /// Panes: how many, and in Low Power Mode.
-    var paneCount = 30
-    var lowPowerPaneCount = 10
+    var paneCount = 52
+    var lowPowerPaneCount = 14
     /// Pane sides, nearer panes taking the smaller ones.
-    var paneSides: [CGFloat] = [4, 8, 8, 12, 16]
+    var paneSides: [CGFloat] = [4, 8, 8, 12, 16, 20]
     var paneCorner: CGFloat = 2
+    /// Where a pane starts, as a fraction of its landing point: nearer Send
+    /// is a longer, faster flight in the same `travel`.
+    var paneLaunch: CGFloat = 0.06
     /// The accent's opacity in a pane at its nearest and farthest, light then
     /// dark; a far pane is fainter, as if out of focus.
-    var paneTint = (near: 0.85, far: 0.30)
-    var paneTintDark = (near: 0.90, far: 0.35)
-    /// The 1 pt rim of the glass's rim light on every other pane.
+    var paneTint = (near: 0.92, far: 0.32)
+    var paneTintDark = (near: 0.95, far: 0.38)
+    /// The 1 pt rim light on every other pane: the accent lifted toward
+    /// white (the same blue, brighter), never the glass's tan.
     var paneRim: CGFloat = 1
+    var rimLift: CGFloat = 0.55
     /// The soft light that spreads with the panes (a radial gradient, no blur).
-    var bloomRadius: CGFloat = 120
-    var bloomOpacity = 0.45
-    var bloomOpacityDark = 0.55
+    var bloomRadius: CGFloat = 180
+    var bloomOpacity = 0.6
+    var bloomOpacityDark = 0.72
+    /// The tight luminous halo that flashes on Send as it is pressed.
+    var haloRadius: CGFloat = 56
+    var haloOpacity = 0.9
+    var haloPeak: CFTimeInterval = 0.07
+    /// Shockwave rings leaving Send's edge, each a soft wide band under a
+    /// crisp line of the same blue.
+    struct Ring: Equatable {
+        var delay: CFTimeInterval
+        var scale: CGFloat
+        var line: CGFloat
+        var band: CGFloat
+        var bandOpacity: Float
+        var travel: CFTimeInterval
+    }
+    var rings: [Ring] = [
+        Ring(delay: 0.02, scale: 5.5, line: 1.5, band: 7, bandOpacity: 0.3, travel: 0.42),
+        Ring(delay: 0.12, scale: 3.6, line: 1, band: 4, bandOpacity: 0.22, travel: 0.40),
+    ]
     /// Send's own glass: the accent it takes, then the orb it turns into.
     var buttonSide: CGFloat = 36
     var litOpacity = 1
-    var orbScale: CGFloat = 1.25
+    var orbScale: CGFloat = 1.5
     /// The colour; nil is the app's accent (LAAColor.link).
     var color: LAASelectionStyle.Pair? = .init(dark: Self.clipBlue, light: Self.clipBlue)
     /// The clip's blue, #3487F8.
     static let clipBlue = LAASelectionStyle.RGB(r: 52.0 / 255, g: 135.0 / 255, b: 248.0 / 255)
+    /// The pane rims' colour: `color` lifted `rimLift` toward white (the same
+    /// hue, brighter); nil with `color`, when the rims take the accent.
+    var rimColor: LAASelectionStyle.Pair? {
+        guard let color else { return nil }
+        func lift(_ c: LAASelectionStyle.RGB) -> LAASelectionStyle.RGB {
+            let k = Double(rimLift)
+            return .init(r: c.r + (1 - c.r) * k, g: c.g + (1 - c.g) * k, b: c.b + (1 - c.b) * k)
+        }
+        return .init(dark: lift(color.dark), light: lift(color.light))
+    }
 
     /// Steps: Send takes the colour (`lit`), the panes leave Send (from
     /// `spreadStart`, each `travel` long, the farthest `stagger` later), Send
     /// becomes an orb (`orbStart`…`duration`) and everything is gone by
     /// `duration`, when the thinking row carries on.
-    var lit: CFTimeInterval = 0.08
-    var spreadStart: CFTimeInterval = 0.04
-    var travel: CFTimeInterval = 0.30
-    var stagger: CFTimeInterval = 0.08
-    var orbStart: CFTimeInterval = 0.24
-    var duration: CFTimeInterval = 0.56
+    var lit: CFTimeInterval = 0.06
+    var spreadStart: CFTimeInterval = 0.03
+    var travel: CFTimeInterval = 0.34
+    var stagger: CFTimeInterval = 0.12
+    var orbStart: CFTimeInterval = 0.34
+    var duration: CFTimeInterval = 0.78
+    /// The hard ceiling: whatever the values say, a burst never outlives one
+    /// second (Iris, 2026-12-05).
+    static let maxDuration: CFTimeInterval = 1.0
+    /// The duration the burst actually plays.
+    var playedDuration: CFTimeInterval { min(duration, Self.maxDuration) }
     /// LAA's state curve, cubic-bezier(.25,.9,.3,1).
     var curve: [Float] = [0.25, 0.9, 0.3, 1]
 
