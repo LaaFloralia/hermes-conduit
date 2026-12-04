@@ -193,8 +193,19 @@ final class LAAStudioUITests: XCTestCase {
     }
 
     private func openLibrary(_ app: XCUIApplication, item: String) {
-        let library = app.buttons["laa.atelier.section.library"]
-        XCTAssertTrue(library.waitForExistence(timeout: 30)); library.tap()
+        if item == "review" {
+            openWorks(app)
+            let menu = app.buttons["laa.studio.menu"].firstMatch
+            XCTAssertTrue(menu.waitForExistence(timeout: 15)); menu.tap()
+            let entry = app.buttons["laa.studio.review.open"].firstMatch
+            XCTAssertTrue(entry.waitForExistence(timeout: 15)); entry.tap()
+            return
+        }
+        let drive = app.buttons["studio.drive"]
+        XCTAssertTrue(drive.waitForExistence(timeout: 30)); drive.tap()
+        let bucketID = item == "references" ? "laa.drive.bucket.references" : "laa.drive.bucket.official"
+        let bucket = app.buttons[bucketID]
+        XCTAssertTrue(bucket.waitForExistence(timeout: 20)); bucket.tap()
         let row = app.buttons["laa.atelier.library.\(item)"]
         XCTAssertTrue(row.waitForExistence(timeout: 20)); row.tap()
     }

@@ -36,19 +36,22 @@ struct LAADriveBrowserView: View {
     let onLayoutChange: ((Bool) -> Void)?
     let deepLinkTrail: [LAADriveListingItem]?
     let deepLinkToken: UInt64
+    let onOpenLibraryItem: ((String) -> Void)?
 
     init(revision: Int, refreshID: Int = 0, account: LAADriveAccountID = .workspace, onSelectAccount: ((LAADriveAccountID) -> Void)? = nil, cached: @escaping (LAADriveBrowseQuery) -> LAADriveListingPage? = { _ in nil }, upload: @escaping (String?) -> Void = { _ in }, load: @escaping Loader, loadThumbnail: @escaping ThumbnailLoader,
          resolveShortcut: @escaping ShortcutLoader,
          errorMessage: @escaping (Error) -> String, open: @escaping (LAADriveListingItem, [LAADriveItem]) -> Void,
          saveFolder: @escaping (LAADriveListingItem) -> Void = { _ in },
          saveFile: @escaping (LAADriveListingItem) -> Void = { _ in },
-         desktop: Bool = false, selectedID: String? = nil, layoutToggle: Int = 0, onLayoutChange: ((Bool) -> Void)? = nil, deepLinkTrail: [LAADriveListingItem]? = nil, deepLinkToken: UInt64 = 0) {
+         desktop: Bool = false, selectedID: String? = nil, layoutToggle: Int = 0, onLayoutChange: ((Bool) -> Void)? = nil, deepLinkTrail: [LAADriveListingItem]? = nil, deepLinkToken: UInt64 = 0,
+         onOpenLibraryItem: ((String) -> Void)? = nil) {
         self.desktop = desktop
         self.selectedID = selectedID
         self.layoutToggle = layoutToggle
         self.onLayoutChange = onLayoutChange
         self.deepLinkTrail = deepLinkTrail
         self.deepLinkToken = deepLinkToken
+        self.onOpenLibraryItem = onOpenLibraryItem
         self.cached = cached; self.upload = upload
         self.revision = revision; self.refreshID = refreshID
         self.account = account; self.onSelectAccount = onSelectAccount
@@ -81,14 +84,23 @@ struct LAADriveBrowserView: View {
     @State private var fileType: LAADriveFileFilter = .all
     @State private var availableKinds: Set<LAADriveFileFilter> = []
     @State private var sort: LAADriveBrowseOrder = .name
+    @State private var bucket: LAADriveCognitiveBucket = .all
+    @State private var showSystemFolders = false
     private enum Layout: String { case grid, list }
     private var preferenceKey: String { "drive.presentation.\(bridge.deviceID ?? "none").\(account.rawValue).\(section.rawValue).\(folders.last?.id ?? "root")" }
-    private var visibleItems: [LAADriveListingItem] {
-        controller.items.sorted {
+    private var taxonomyResult: LAADriveTaxonomyResult {
+        let sorted = controller.items.sorted {
             if sort == .recent, $0.item.modifiedAt != $1.item.modifiedAt { return ($0.item.modifiedAt ?? "") > ($1.item.modifiedAt ?? "") }
             return $0.item.name.localizedStandardCompare($1.item.name) == .orderedAscending
         }
+        return LAADriveFolderTaxonomy.filter(
+            sorted,
+            bucket: bucket,
+            includeSystem: showSystemFolders,
+            atRoot: folders.isEmpty && search.isEmpty
+        )
     }
+    private var visibleItems: [LAADriveListingItem] { taxonomyResult.visible }
     /// A dropped file copied where the upload sheet can read it.
     private struct DroppedFile: Identifiable {
         let id = UUID()
@@ -124,10 +136,41 @@ struct LAADriveBrowserView: View {
     private var browser: some View {
         VStack(alignment: .leading, spacing: LAASpacing.x4) {
             accountSwitcher
+            if folders.isEmpty && search.isEmpty {
+                cognitiveBucketBar
+            }
             desktopBreadcrumb
+            if let depthNote = LAADriveFolderTaxonomy.depthGuidance(trailCount: folders.count) {
+                Text(verbatim: depthNote)
+                    .laaTextStyle(.note)
+                    .foregroundStyle(LAAColor.secondaryText)
+                    .accessibilityIdentifier("laa.drive.depthGuidance")
+            }
             if desktop { searchField }
             if availableKinds.count > 1 { filters }
+            if folders.isEmpty && search.isEmpty {
+                studioLibraryShortcuts
+            }
             results
+            if taxonomyResult.hiddenSystemCount > 0 && !showSystemFolders {
+                HStack(spacing: LAASpace.s8) {
+                    Text(verbatim: "機械・一時フォルダ \(taxonomyResult.hiddenSystemCount)件を非表示")
+                        .laaTextStyle(.note)
+                        .foregroundStyle(LAAColor.secondaryText)
+                    Spacer(minLength: 0)
+                    Button {
+                        showSystemFolders = true
+                    } label: {
+                        Text(verbatim: "表示")
+                            .laaTextStyle(.note)
+                            .foregroundStyle(LAAColor.link)
+                            .frame(minHeight: (desktop ? LAACanvas.mac : .iphone).touchTarget)
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityIdentifier("laa.drive.systemFolders.show")
+                }
+                .accessibilityIdentifier("laa.drive.systemFolders.note")
+            }
         }
         .tint(LAAColor.link)
         .navigationDestination(isPresented: $showRules) { LAADriveOperatingRulesView(surface: .drive, account: account) }
@@ -250,6 +293,10 @@ struct LAADriveBrowserView: View {
                     .accessibilityIdentifier("laa.drive.account.\(option.rawValue)")
                 }
                 Spacer(minLength: 0)
+                Text(verbatim: LAADriveFolderTaxonomy.storageRoleHint(for: account))
+                    .laaTextStyle(.note)
+                    .foregroundStyle(LAAColor.secondaryText)
+                    .lineLimit(1)
             }
             .overlay(alignment: .bottom) {
                 Rectangle().fill(LAAColor.separator).frame(height: LAAStroke.rule)
@@ -259,10 +306,110 @@ struct LAADriveBrowserView: View {
         }
     }
 
-    /// Section ▸ folder ▸ subfolder, each step clickable, replaces the phone's
-    /// single "Back to" button in the desktop column.
+    /// Cognitive-load entrance filter (`すべて` / `案件` / `参考` / `公式`) at Drive root.
+    private var cognitiveBucketBar: some View {
+        VStack(alignment: .leading, spacing: LAASpace.s4) {
+            HStack(spacing: LAASpace.s12) {
+                ForEach(LAADriveCognitiveBucket.allCases) { option in
+                    let selected = bucket == option
+                    Button {
+                        bucket = option
+                        searchFocused = false
+                    } label: {
+                        Text(verbatim: option.jaTitle)
+                            .laaTextStyle(.secondary)
+                            .fontWeight(selected ? .semibold : .regular)
+                            .foregroundStyle(selected ? LAAColor.link : LAAColor.secondaryText)
+                            .padding(.horizontal, LAASpace.s4)
+                            .frame(minHeight: (desktop ? LAACanvas.mac : .iphone).touchTarget)
+                            .overlay(alignment: .bottom) {
+                                if selected {
+                                    Rectangle().fill(LAAColor.link).frame(height: LAAStroke.ruleStrong)
+                                }
+                            }
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityAddTraits(selected ? .isSelected : [])
+                    .accessibilityIdentifier(option.accessibilityIdentifier)
+                }
+                Spacer(minLength: 0)
+            }
+            .overlay(alignment: .bottom) {
+                Rectangle().fill(LAAColor.separator).frame(height: LAAStroke.rule)
+            }
+            if bucket != .all {
+                Text(verbatim: bucket.caption)
+                    .laaTextStyle(.note)
+                    .foregroundStyle(LAAColor.secondaryText)
+            }
+        }
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("laa.drive.buckets")
+    }
+
+    /// Unified Library entry points consolidated into their cognitive buckets (`参考` & `公式`)
+    /// so Studio References / Principles / Catalog live naturally alongside Drive folders.
+    @ViewBuilder private var studioLibraryShortcuts: some View {
+        if let onOpenLibraryItem {
+            if bucket == .references {
+                VStack(spacing: 0) {
+                    libraryShortcutRow(title: "References", detail: "Studio 参考ライブラリ", symbol: "photo.on.rectangle", id: "references", action: { onOpenLibraryItem("references") })
+                }
+            } else if bucket == .official {
+                VStack(spacing: 0) {
+                    libraryShortcutRow(title: "Principles", detail: "ブランド基準・審美眼", symbol: "book.closed", id: "principles", action: { onOpenLibraryItem("principles") })
+                    libraryShortcutRow(title: "Catalog", detail: "制作カタログ・仕様", symbol: "square.stack.3d.up", id: "catalog", action: { onOpenLibraryItem("catalog") })
+                }
+            }
+        }
+    }
+
+    private func libraryShortcutRow(title: String, detail: String, symbol: String, id: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            HStack(spacing: LAASpace.s12) {
+                Image(systemName: symbol)
+                    .font(.system(size: desktop ? LAAIconSize.inline : LAAIconSize.default))
+                    .foregroundStyle(LAAColor.link)
+                    .accessibilityHidden(true)
+                VStack(alignment: .leading, spacing: LAASpace.s4) {
+                    Text(verbatim: title)
+                        .laaTextStyle(.body)
+                        .foregroundStyle(LAAColor.text)
+                    Text(verbatim: detail)
+                        .laaTextStyle(.note)
+                        .foregroundStyle(LAAColor.secondaryText)
+                }
+                Spacer(minLength: 0)
+            }
+            .padding(.vertical, LAASpace.s8)
+            .frame(maxWidth: .infinity, minHeight: (desktop ? LAACanvas.mac : .iphone).rowMinHeight, alignment: .leading)
+            .overlay(alignment: .bottom) { Rectangle().fill(LAAColor.separator).frame(height: LAAStroke.rule) }
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(LAATactilePressButtonStyle())
+        .accessibilityIdentifier("laa.atelier.library.\(id)")
+    }
+
+    /// Persistent current-location bar with explicit Back button + clickable breadcrumbs
+    /// so neither iPhone nor Mac ever loses orientation inside nested Drive folders.
     private var desktopBreadcrumb: some View {
         HStack(spacing: LAASpacing.x1) {
+            if !folders.isEmpty {
+                Button {
+                    folders.removeLast()
+                    search = ""
+                } label: {
+                    Image(systemName: "arrow.left")
+                        .font(.system(size: LAAIconSize.inline, weight: .semibold))
+                        .foregroundStyle(LAAColor.link)
+                        .frame(minWidth: LAASpacing.minimumTouchTarget, minHeight: LAASpacing.minimumTouchTarget)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel(Text(verbatim: "前のフォルダ"))
+                .accessibilityIdentifier("laa.drive.browser.back")
+            }
             Button { folders = []; search = "" } label: {
                 section.label.laaTextStyle(.secondary)
                     .foregroundStyle(folders.isEmpty ? LAAColor.text : LAAColor.link)
@@ -320,6 +467,13 @@ struct LAADriveBrowserView: View {
                 Picker("Sort", selection: $sort) {
                     ForEach(LAADriveBrowseOrder.allCases, id: \.self) { $0.label.tag($0) }
                 }
+                Button {
+                    showSystemFolders.toggle()
+                } label: {
+                    if showSystemFolders { Label(String("システム枠を隠す"), systemImage: "eye.slash") }
+                    else { Label(String("システム枠を表示"), systemImage: "eye") }
+                }
+                .accessibilityIdentifier("laa.drive.systemFolders.toggle")
                 Button("Rules", systemImage: "doc.text") { showRules = true }
                     .accessibilityIdentifier("laa.drive.rules")
                 Button("Upload", systemImage: "plus") { upload(folders.last?.id) }

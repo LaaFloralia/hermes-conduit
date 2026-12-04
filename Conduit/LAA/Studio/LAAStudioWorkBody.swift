@@ -114,7 +114,16 @@ struct LAAStudioWorkBody: View {
                         }
                         if let url = LAAStudioMedia.driveURL(driveURL) {
                             ShareLink(String("Share"), item: url).frame(minHeight: 44)
-                            Link("Open in Drive", destination: url).frame(minHeight: 44)
+                            Button {
+                                if !LAAWorkLinkRequest.shared.open(url) {
+                                    UIApplication.shared.open(url)
+                                }
+                            } label: {
+                                Label(String("Open in Drive"), systemImage: "folder")
+                                    .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+                            }
+                            .buttonStyle(LAATactilePressButtonStyle())
+                            .accessibilityIdentifier("laa.studio.work.openInDrive")
                         }
                     }
                 }

@@ -41,6 +41,7 @@ struct LAAAssetsView: View {
     @State private var deepLinkExternalURL: URL?
     @State private var deepLinkFailed = false
     @State private var preserveSelectionOnAccountChange = false
+    @State private var requestedLibraryID: String?
 
     init(onRequestSettings: @escaping () -> Void, initialSection: LAAStudioHomeView.Section = .atelier, isActive: Bool = true) {
         self.onRequestSettings = onRequestSettings
@@ -49,13 +50,16 @@ struct LAAAssetsView: View {
     }
 
     var body: some View {
-        Group {
-            if section == .drive {
-                if laaDesktop { desktopContent } else { driveColumn.laaTabBarClearance(tabBarVisible) }
-            } else {
-                LAAStudioHomeView(section: $section, isActive: isActive, atelier: atelier)
-            }
-        }
+        LAAStudioHomeView(
+            section: $section,
+            isActive: isActive,
+            atelier: atelier,
+            requestedLibraryID: $requestedLibraryID,
+            canReloadDrive: LAADriveData.available(bridge),
+            onReloadDrive: { driveRevision &+= 1 },
+            driveContent: { AnyView(driveBody) },
+            driveDesktopDetail: { AnyView(desktopDetail) }
+        )
         .background(LAAColor.background.ignoresSafeArea())
         .laaSubTabEdgeSwipe(selection: $section, items: LAAStudioHomeView.Section.allCases,
                            enabled: isActive && !laaDesktop && selected == nil && !showUpload && !showPairing)
@@ -128,27 +132,22 @@ struct LAAAssetsView: View {
         }
     }
 
-    private var desktopContent: some View {
-        LAAMacListDetail(listWidth: LAADesktopMetrics.listIdealWidth) { driveColumn } detail: { desktopDetail }
-    }
-
-    private var driveColumn: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            LAAStudioTabChrome(section: $section, canReload: LAADriveData.available(bridge)) { driveRevision &+= 1 }
-            ScrollView {
-                VStack(alignment: .leading, spacing: LAASpacing.x4) {
-                    if LAADriveData.available(bridge) {
-                        driveBrowser
-                        folderStatus
-                    } else { connection }
-                    deepLinkStatus
-                }
-                .padding(.horizontal, LAASpacing.horizontal)
-                .padding(.vertical, LAASpacing.x4)
-                .frame(maxWidth: .infinity, alignment: .leading)
+    private var driveBody: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: LAASpacing.x4) {
+                if LAADriveData.available(bridge) {
+                    driveBrowser
+                    folderStatus
+                } else { connection }
+                deepLinkStatus
             }
+            .padding(.horizontal, LAASpacing.horizontal)
+            .padding(.vertical, LAASpacing.x4)
+            .frame(maxWidth: .infinity, alignment: .leading)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("laa.atelier.screen.drive")
         .laaMacSectionCommands(.init(canReload: LAADriveData.available(bridge), reload: { driveRevision &+= 1 }))
     }
 
@@ -203,7 +202,8 @@ struct LAAAssetsView: View {
         }, saveFile: { entry in
             saveFile(entry)
         }, desktop: laaDesktop, selectedID: desktopSelected?.id, layoutToggle: driveLayoutToggle,
-           onLayoutChange: { driveIsGrid = $0 }, deepLinkTrail: deepLinkTrail, deepLinkToken: deepLinkToken)
+           onLayoutChange: { driveIsGrid = $0 }, deepLinkTrail: deepLinkTrail, deepLinkToken: deepLinkToken,
+           onOpenLibraryItem: { itemID in requestedLibraryID = itemID })
     }
 
     @ViewBuilder private var deepLinkStatus: some View {

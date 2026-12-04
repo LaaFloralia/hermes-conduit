@@ -338,8 +338,8 @@ final class LAAStudioTests: XCTestCase {
     }
 
     func testStatusNamesAndWorkTitle() {
-        let statuses = ["queued": "受付済み", "unreceived": "受付待ち", "accepted": "受付済み", "running": "制作中",
-                        "approval": "確認待ち", "completed": "完了", "failed": "失敗", "stopped": "停止済み", "interrupted": "中断"]
+        let statuses = ["queued": "Accepted", "unreceived": "Pending", "accepted": "Accepted", "running": "In Production",
+                        "approval": "Awaiting Review", "completed": "Done", "failed": "Failed", "stopped": "Stopped", "interrupted": "Interrupted"]
         for (status, label) in statuses { XCTAssertEqual(LAAStudioPresentation.status(status), label) }
         XCTAssertEqual(LAAStudioPresentation.status("new-state"), "Unknown")
         let request = LAAStudioRequest(id: requestID, projectId: requestID, expectedRevision: 0, prompt: "test",

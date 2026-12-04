@@ -28,7 +28,9 @@ struct LAAStudioAllWorksView: View {
     var onNew: () -> Void = {}
     var onRules: () -> Void = {}
     var onLibrary: () -> Void = {}
+    var onOpenLibraryKind: (String) -> Void = { _ in }
     @State private var kind: LAAStudioWorkKind?
+    @State private var showReviewOnly = false
     @State private var page = 0
     private let top = "worksTop"
 
@@ -42,9 +44,9 @@ struct LAAStudioAllWorksView: View {
     }
 
     var body: some View {
-        let projects = reviewOnly ? reviews : snapshot.projects
+        let projects = (reviewOnly || showReviewOnly) ? reviews : snapshot.projects
         let works = LAAStudioWorksPage(projects: projects, kind: kind, requestedPage: page)
-        let kinds = LAAStudioWorkGroup.availableKinds(in: projects)
+        let kinds = LAAStudioWorkGroup.availableKinds(in: snapshot.projects)
         let awaiting = Set(reviews.map(\.id))
         return ScrollViewReader { proxy in
             ScrollView {
@@ -57,7 +59,7 @@ struct LAAStudioAllWorksView: View {
                             ForEach(pending) { requestRow($0) }
                         }
                     }
-                    if kinds.count > 1 { filters(kinds).padding(.vertical, LAASpacing.x2) }
+                    if kinds.count > 1 || (!reviewOnly && !reviews.isEmpty) { filters(kinds).padding(.vertical, LAASpacing.x2) }
                     if works.projects.isEmpty {
                         Text(verbatim: LAACopy.Studio.emptyWorks).laaTextStyle(.body).foregroundStyle(LAAColor.secondaryText)
                             .padding(.vertical, LAASpacing.x3)
@@ -97,11 +99,14 @@ struct LAAStudioAllWorksView: View {
             LAAChromeIconButton(systemName: "plus", label: "New", identifier: "laa.studio.new", action: onNew)
             LAAChromeIconMenu(systemName: "ellipsis", label: "Works Menu", identifier: "laa.studio.menu") {
                 if snapshot.supportsV2 {
-                    Button(String("Library"), action: onLibrary).accessibilityIdentifier("laa.studio.library.open")
+                    Button(String("Catalog"), action: onLibrary).accessibilityIdentifier("laa.studio.library.open")
+                    Button(String("Principles")) { onOpenLibraryKind("principles") }.accessibilityIdentifier("laa.studio.principles.open")
+                    Button(String("References")) { onOpenLibraryKind("references") }.accessibilityIdentifier("laa.studio.references.open")
+                    Button(String("Review")) { onOpenLibraryKind("review") }.accessibilityIdentifier("laa.studio.review.open")
                 }
                 Button(String("Rules"), action: onRules)
                     .accessibilityIdentifier("laa.studio.rules")
-                Button(String("All Works")) { kind = nil; page = 0 }
+                Button(String("All Works")) { kind = nil; showReviewOnly = false; page = 0 }
                     .accessibilityIdentifier("laa.studio.allWorks")
             }
         }
@@ -168,13 +173,21 @@ struct LAAStudioAllWorksView: View {
     private func filters(_ available: [LAAStudioWorkKind]) -> some View {
         LAAMacFlowLayout(spacing: LAASpacing.x2) {
             ForEach([nil] + available.map(Optional.some), id: \.self) { option in
-                let selected = kind == option
-                Button { kind = option } label: {
+                let selected = !showReviewOnly && kind == option
+                Button { showReviewOnly = false; kind = option } label: {
                     Text(verbatim: option?.rawValue ?? "All").studioFilterChip(selected: selected)
                 }
                 .buttonStyle(.plain)
                 .accessibilityAddTraits(selected ? .isSelected : [])
                 .accessibilityIdentifier("laa.studio.filter.\(option?.rawValue ?? "all")")
+            }
+            if !reviewOnly && !reviews.isEmpty {
+                Button { showReviewOnly = true; kind = nil; page = 0 } label: {
+                    Text(verbatim: "Review (\(reviews.count))").studioFilterChip(selected: showReviewOnly)
+                }
+                .buttonStyle(.plain)
+                .accessibilityAddTraits(showReviewOnly ? .isSelected : [])
+                .accessibilityIdentifier("laa.studio.filter.review")
             }
         }
     }

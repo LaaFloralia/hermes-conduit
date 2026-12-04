@@ -42,9 +42,11 @@ final class LAADocRulesAndStudioUITests: XCTestCase {
         let atelier = screen(app, "laa.atelier.screen.atelier")
         XCTAssertTrue(atelier.waitForExistence(timeout: 20))
         XCTAssertFalse(app.buttons["laa.studio.work.fixture-image"].exists)
-        let library = app.buttons["laa.atelier.section.library"]
-        XCTAssertTrue(library.waitForExistence(timeout: 15)); library.tap()
-        XCTAssertTrue(screen(app, "laa.atelier.screen.library").waitForExistence(timeout: 15))
+        let drive = app.buttons["studio.drive"]
+        XCTAssertTrue(drive.waitForExistence(timeout: 15)); drive.tap()
+        XCTAssertTrue(screen(app, "laa.atelier.screen.drive").waitForExistence(timeout: 15))
+        let officialBucket = app.buttons["laa.drive.bucket.official"]
+        XCTAssertTrue(officialBucket.waitForExistence(timeout: 15)); officialBucket.tap()
         XCTAssertTrue(app.buttons["laa.atelier.library.catalog"].exists)
         app.buttons["laa.atelier.section.works"].tap()
         XCTAssertTrue(screen(app, "laa.atelier.screen.works").waitForExistence(timeout: 15))

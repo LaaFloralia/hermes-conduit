@@ -52,7 +52,7 @@ final class LAACompactStudioSnapshotTests: XCTestCase {
             try capture("review-list-after", style, bridge) { AnyView(LAAStudioHomeView(section: .constant(.works))) }
             LAAStudioData.snapshotFixture = "v2"
             try capture("v2-works", style, bridge) { AnyView(LAAStudioHomeView(section: .constant(.works))) }
-            try capture("v2-library", style, bridge) { AnyView(LAAStudioHomeView(section: .constant(.library))) }
+            try capture("v2-drive", style, bridge) { AnyView(LAAAssetsView(onRequestSettings: {}, initialSection: .drive)) }
             try capture("work-review-after", style, bridge) { AnyView(LAAStudioWorkView(project: project, snapshot: snapshot)) }
             try capture("v2-review", style, bridge) {
                 AnyView(LAAStudioReviewView(snapshot: snapshot, project: project, target: .project,

@@ -13,8 +13,8 @@ struct LAAStudioPollKey: Equatable {
 }
 
 struct LAAStudioHomeView: View {
-    enum Section: String, CaseIterable { case atelier = "Atelier", works = "Works", drive = "Drive", library = "Library" }
-    private enum Library: String, CaseIterable, Identifiable {
+    enum Section: String, CaseIterable { case atelier = "Atelier", works = "Works", drive = "Drive" }
+    enum Library: String, CaseIterable, Identifiable {
         case principles = "Principles", references = "References", catalog = "Catalog", review = "Review"
         var id: String { rawValue }
     }
@@ -45,6 +45,11 @@ struct LAAStudioHomeView: View {
     @Environment(\.laaTabBarVisible) private var tabBarVisible
     let isActive: Bool
     let atelier: LAAAtelierSession
+    let driveContent: () -> AnyView
+    let driveDesktopDetail: () -> AnyView
+    let canReloadDrive: Bool
+    let onReloadDrive: () -> Void
+    @Binding var requestedLibraryID: String?
     @State private var snapshot: LAAStudioSnapshot?
     @State private var loading = false
     @State private var reloadAfterCompletion = false
@@ -68,10 +73,24 @@ struct LAAStudioHomeView: View {
     @FocusState private var promptFocused: Bool
     @FocusState private var recentFocused: Bool
 
-    @MainActor init(section: Binding<Section>, isActive: Bool = true, atelier: LAAAtelierSession? = nil) {
+    @MainActor init(
+        section: Binding<Section>,
+        isActive: Bool = true,
+        atelier: LAAAtelierSession? = nil,
+        requestedLibraryID: Binding<String?> = .constant(nil),
+        canReloadDrive: Bool = false,
+        onReloadDrive: @escaping () -> Void = {},
+        driveContent: @escaping () -> AnyView = { AnyView(EmptyView()) },
+        driveDesktopDetail: @escaping () -> AnyView = { AnyView(EmptyView()) }
+    ) {
         _section = section
         self.isActive = isActive
         self.atelier = atelier ?? .init()
+        _requestedLibraryID = requestedLibraryID
+        self.canReloadDrive = canReloadDrive
+        self.onReloadDrive = onReloadDrive
+        self.driveContent = driveContent
+        self.driveDesktopDetail = driveDesktopDetail
     }
 
     nonisolated static func macCommands(available: Bool, loading: Bool, supportsAtelier: Bool = false,
@@ -138,9 +157,13 @@ struct LAAStudioHomeView: View {
         }
         .onChange(of: section) { _, item in
             promptFocused = false
-            if case .library = detail, item == .library { return }
             detail = item == .atelier ? latest.map { .piece($0.id) } : nil
             if desktop && item == .atelier { recentFocused = true }
+        }
+        .onChange(of: requestedLibraryID) { _, id in
+            guard let id, let target = Library.allCases.first(where: { $0.rawValue.lowercased() == id.lowercased() }) else { return }
+            requestedLibraryID = nil
+            open(target)
         }
         .onReceive(NotificationCenter.default.publisher(for: .laaStudioChanged)) { notice in
             guard canDisplay else { return }
@@ -232,51 +255,61 @@ struct LAAStudioHomeView: View {
 
     private var column: some View {
         VStack(alignment: .leading, spacing: 0) {
-            LAAStudioTabChrome(section: $section, canReload: LAAStudioData.available(bridge) && !loading) {
-                Task { await load(refreshReviews: true) }
-            }
-            if canDisplay, let error {
-                VStack(alignment: .leading, spacing: LAASpacing.x1) {
-                    if snapshot != nil { LAAReconnectNotice(active: loading) }
-                    else { Text(verbatim: error).laaTextStyle(.secondary).foregroundStyle(LAAColor.attention) }
-                }
-                .padding(.horizontal, LAASpacing.horizontal)
-                .padding(.vertical, LAASpacing.x2)
-            }
-            if !LAAStudioData.available(bridge) {
-                VStack(alignment: .leading, spacing: LAASpacing.x3) {
-                    Text(verbatim: bridge.studioAuthorizationRevoked ? LAACopy.Studio.permission : "Macに接続してください")
-                        .foregroundStyle(LAAColor.secondaryText)
-                    Button(String("Connect")) { pairing = true }.laaButton(.primary)
-                        .accessibilityIdentifier("laa.studio.pair")
-                }.padding(LAASpacing.horizontal)
-                Spacer(minLength: 0)
-            } else if canDisplay, let snapshot {
-                if atelier.storageFailure { receiptRecovery }
-                switch section {
-                case .atelier:
-                    if snapshot.supportsAtelier, let capability = snapshot.atelier {
-                        atelierContent(snapshot, capability: capability)
-                    } else { LAAStudioCreateView(snapshot: snapshot, embedded: true) }
-                case .works:
-                    works(snapshot)
-                case .library: library
-                case .drive: EmptyView()
-                }
-            } else {
-                if loading && section == .atelier {
-                    Spacer(minLength: 0)
-                    LAAAtelierIrisCraftView(
-                        size: desktop ? 104 : 132,
-                        status: "Connecting",
-                        phase: nil,
-                        centered: true
-                    )
-                    .padding(LAASpacing.horizontal)
-                    Spacer(minLength: 0)
+            LAAStudioTabChrome(
+                section: $section,
+                canReload: section == .drive ? canReloadDrive : (LAAStudioData.available(bridge) && !loading)
+            ) {
+                if section == .drive {
+                    onReloadDrive()
                 } else {
-                    if loading { LAALoadingDots().padding(LAASpacing.horizontal) }
+                    Task { await load(refreshReviews: true) }
+                }
+            }
+            if section == .drive {
+                driveContent()
+            } else {
+                if canDisplay, let error {
+                    VStack(alignment: .leading, spacing: LAASpacing.x1) {
+                        if snapshot != nil { LAAReconnectNotice(active: loading) }
+                        else { Text(verbatim: error).laaTextStyle(.secondary).foregroundStyle(LAAColor.attention) }
+                    }
+                    .padding(.horizontal, LAASpacing.horizontal)
+                    .padding(.vertical, LAASpacing.x2)
+                }
+                if !LAAStudioData.available(bridge) {
+                    VStack(alignment: .leading, spacing: LAASpacing.x3) {
+                        Text(verbatim: bridge.studioAuthorizationRevoked ? LAACopy.Studio.permission : "Macに接続してください")
+                            .foregroundStyle(LAAColor.secondaryText)
+                        Button(String("Connect")) { pairing = true }.laaButton(.primary)
+                            .accessibilityIdentifier("laa.studio.pair")
+                    }.padding(LAASpacing.horizontal)
                     Spacer(minLength: 0)
+                } else if canDisplay, let snapshot {
+                    if atelier.storageFailure { receiptRecovery }
+                    switch section {
+                    case .atelier:
+                        if snapshot.supportsAtelier, let capability = snapshot.atelier {
+                            atelierContent(snapshot, capability: capability)
+                        } else { LAAStudioCreateView(snapshot: snapshot, embedded: true) }
+                    case .works:
+                        works(snapshot)
+                    case .drive: EmptyView()
+                    }
+                } else {
+                    if loading && section == .atelier {
+                        Spacer(minLength: 0)
+                        LAAAtelierIrisCraftView(
+                            size: desktop ? 104 : 132,
+                            status: "Connecting",
+                            phase: nil,
+                            centered: true
+                        )
+                        .padding(LAASpacing.horizontal)
+                        Spacer(minLength: 0)
+                    } else {
+                        if loading { LAALoadingDots().padding(LAASpacing.horizontal) }
+                        Spacer(minLength: 0)
+                    }
                 }
             }
         }
@@ -596,7 +629,12 @@ struct LAAStudioHomeView: View {
                               desktopSelection: desktopSelection, onOpen: { openDetail(.work($0.id)) },
                               onRequest: { openDetail(.request($0.id)) },
                               onNew: { openDetail(.create) }, onRules: { openDetail(.rules) },
-                              onLibrary: { switchTo(.library); open(.catalog) })
+                              onLibrary: { open(.catalog) },
+                              onOpenLibraryKind: { key in
+                                  if let target = Library.allCases.first(where: { $0.rawValue.lowercased() == key.lowercased() }) {
+                                      open(target)
+                                  }
+                              })
     }
     private var desktopSelection: LAAStudioDesktopSelection? {
         switch detail {
@@ -604,17 +642,6 @@ struct LAAStudioHomeView: View {
         case .request(let id): .request(id)
         default: nil
         }
-    }
-
-    private var library: some View {
-        ScrollView {
-            VStack(spacing: 0) {
-                ForEach(Library.allCases) { item in
-                    LAAStudioDesktopRow(title: item.rawValue, detail: "", symbol: nil, isSelected: detail == .library(item)) { open(item) }
-                        .accessibilityIdentifier("laa.atelier.library.\(item.rawValue.lowercased())")
-                }
-            }.padding(LAASpacing.horizontal)
-        }.accessibilityElement(children: .contain).accessibilityIdentifier("laa.atelier.screen.library")
     }
 
     private func openDetail(_ item: Detail) {
@@ -652,7 +679,9 @@ struct LAAStudioHomeView: View {
 
     @ViewBuilder private var desktopDetail: some View {
         if let detail { renderDetail(detail) }
-        else if canDisplay, section == .atelier, latest != nil {
+        else if section == .drive {
+            driveDesktopDetail()
+        } else if canDisplay, section == .atelier, latest != nil {
             LAAMacEmptyDetail(symbol: "photo", title: "Preview")
         }
     }
@@ -823,13 +852,29 @@ struct LAAStudioHomeView: View {
     }
 }
 
+/// Unified 3-section header chrome for Astrantia (`Atelier` / `Works` / `Drive`),
+/// matching Today's Liquid Glass segmented track on iPhone and underline bar on Mac Catalyst.
 struct LAAStudioTabChrome: View {
     @Binding var section: LAAStudioHomeView.Section
     let canReload: Bool
     let reload: () -> Void
 
+    @Environment(\.laaDesktop) private var desktop
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.dynamicTypeSize) private var typeSize
+    @Namespace private var highlight
+    @State private var hovered: LAAStudioHomeView.Section?
+
+    private var hitHeight: CGFloat {
+        desktop ? LAAControl.Mac.hitArea * LAAType.platformScale : LAAControl.IPhone.hitArea
+    }
+
+    private var trackHeight: CGFloat {
+        desktop ? LAAControl.Mac.secondary.height * LAAType.platformScale : 36
+    }
+
     var body: some View {
-        VStack(alignment: .leading, spacing: 0) {
+        VStack(alignment: .leading, spacing: LAASpace.s12) {
             HStack(spacing: LAASpacing.x2) {
                 LAATabHeading(title: LAACopy.tabTitle(.studio), identifier: "laa.assets.title")
                 Spacer(minLength: 0)
@@ -837,26 +882,97 @@ struct LAAStudioTabChrome: View {
                                     identifier: "laa.studio.refresh", action: reload)
                     .disabled(!canReload)
             }
-            LAAMacFlowLayout(spacing: LAASpacing.x3) {
-                ForEach(LAAStudioHomeView.Section.allCases, id: \.self) { item in
-                    let selected = section == item
-                    Button { section = item } label: {
-                        Text(verbatim: item.rawValue).laaTextStyle(.body)
-                            .foregroundStyle(selected ? LAAColor.link : LAAColor.secondaryText)
-                            .laaControlHitTarget()
-                            .overlay(alignment: .bottom) {
-                                if selected { Rectangle().fill(LAAColor.link).frame(height: LAAStroke.ruleStrong) }
-                            }
-                    }
-                    .buttonStyle(LAATactileButtonStyle())
-                    .accessibilityAddTraits(selected ? .isSelected : [])
-                    .accessibilityIdentifier(item == .drive ? "studio.drive" : "laa.atelier.section.\(item.rawValue.lowercased())")
-                }
-            }
-            .overlay(alignment: .bottom) { LAAListDivider().allowsHitTesting(false) }
+            sectionSelector
         }
         .padding(.horizontal, LAASpacing.horizontal)
         .padding(.top, LAASpacing.x3)
+        .padding(.bottom, LAASpace.s8)
+    }
+
+    private var sectionSelector: some View {
+        let items = LAAStudioHomeView.Section.allCases
+        return HStack(spacing: 0) {
+            ForEach(Array(items.enumerated()), id: \.element) { index, item in
+                let selected = section == item
+                if !desktop && index > 0 {
+                    Rectangle()
+                        .fill(LAAColor.separator)
+                        .frame(width: LAAStroke.rule, height: LAASpace.s12)
+                        .opacity(section != item && section != items[index - 1] ? 1 : 0)
+                        .accessibilityHidden(true)
+                }
+                Button {
+                    if reduceMotion {
+                        section = item
+                    } else {
+                        withAnimation(.spring(response: LAAMotionToken.snappy.response,
+                                              dampingFraction: LAAMotionToken.snappy.damping)) {
+                            section = item
+                        }
+                    }
+                } label: {
+                    Text(verbatim: item.rawValue)
+                        .laaTextStyle(.secondary)
+                        .fontWeight(selected ? .semibold : .medium)
+                        .foregroundStyle(selected ? LAAColor.link : LAAColor.text)
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.85)
+                        .padding(.horizontal, desktop ? LAASpace.s12 : LAASpace.s8)
+                        .frame(maxWidth: desktop ? nil : .infinity, minHeight: desktop ? trackHeight : 30)
+                        .background {
+                            if selected && !desktop {
+                                // laa-design:allow pill Selection inside the glass segmented track follows the OS shape.
+                                Capsule()
+                                    .fill(LAAColor.selectionFill)
+                                    .matchedGeometryEffect(id: "studio.section.pill", in: highlight)
+                            } else if desktop && hovered == item && !selected {
+                                RoundedRectangle(cornerRadius: LAARadius.selection)
+                                    .fill(LAAColor.subtleSurface)
+                            }
+                        }
+                        .overlay(alignment: .bottom) {
+                            if desktop && selected {
+                                Rectangle()
+                                    .fill(LAAColor.link)
+                                    .frame(height: LAAStroke.ruleStrong)
+                                    .padding(.horizontal, LAASpace.s12)
+                                    .accessibilityHidden(true)
+                            }
+                        }
+                        .frame(minHeight: hitHeight)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .onHover { inside in
+                    if inside { hovered = item } else if hovered == item { hovered = nil }
+                }
+                .accessibilityLabel(Text(verbatim: item.rawValue))
+                .accessibilityAddTraits(selected ? .isSelected : [])
+                .accessibilityIdentifier(item == .drive ? "studio.drive" : "laa.atelier.section.\(item.rawValue.lowercased())")
+            }
+        }
+        .padding(.horizontal, LAASpace.s4)
+        .frame(height: (!desktop && !typeSize.isAccessibilitySize) ? trackHeight : nil)
+        .modifier(LAAStudioSectionTrackModifier(desktop: desktop))
+        .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
+        .overlay(alignment: .bottom) {
+            if desktop {
+                LAAListDivider().allowsHitTesting(false)
+            }
+        }
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("laa.atelier.sections")
+    }
+}
+
+private struct LAAStudioSectionTrackModifier: ViewModifier {
+    let desktop: Bool
+    func body(content: Content) -> some View {
+        if desktop {
+            content
+        } else {
+            content.laaGlassCapsule(interactive: false)
+        }
     }
 }
 #endif
