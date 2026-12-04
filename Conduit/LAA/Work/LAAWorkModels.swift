@@ -312,6 +312,8 @@ struct LAAWorkSessionOptions: Decodable {
         var manual: Bool? = nil
         /// Human-readable money-source label from the Bridge (e.g. "Claude 定額").
         var billing: String? = nil
+        /// Non-confidential public-only route (e.g. OpenCode Go).
+        var nonConfidential: Bool? = nil
     }
     /// The efforts Paseo can apply to one model of a running session. More
     /// than the profiles: those name what a new session may start with.
@@ -338,6 +340,9 @@ struct LAAWorkSessionOptions: Decodable {
         var surfaces: [String]? = nil
         var billing: String? = nil
         var manual: Bool? = nil
+        var metered: Bool? = nil
+        var uncensored: Bool? = nil
+        var nonConfidential: Bool? = nil
     }
     let profiles: [Profile]
     let defaultProfile: String?
@@ -355,7 +360,15 @@ struct LAAWorkSessionOptions: Decodable {
         struct Model: Decodable, Hashable {
             let chatModel: String
             var chatProvider: String? = nil
+            var provider: String? = nil
+            var label: String? = nil
             var efforts: [String]? = nil
+            var defaultEffort: String? = nil
+            var billing: String? = nil
+            var metered: Bool? = nil
+            var manual: Bool? = nil
+            var uncensored: Bool? = nil
+            var nonConfidential: Bool? = nil
         }
         var models: [Model]? = nil
     }

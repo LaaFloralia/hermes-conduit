@@ -139,31 +139,20 @@ struct LAAHarness: Hashable, Identifiable {
 
     // MARK: Chat
 
-    /// What runs a Hermes provider's turns (hq/logs/refuseless-route-20261126.md
-    /// §1): Hermes keeps the conversation either way; `laa-agy` hands each
-    /// turn to Antigravity (`agy acp`), the Claude subscription plugin to
-    /// Claude Code through the Agent SDK, `laa-dsh` and Monet (uncensored)
-    /// to DSH, the Muse and Dots bridges (`custom:laa-muse`,
-    /// `custom:laa-dots`) to those agents. Every other row (`openai-codex` is
-    /// Hermes' own Codex route to the ChatGPT plan, the API routes) is Hermes
-    /// itself, so it is labelled Hermes, never Codex.
+    /// What runs a Staff Chat turn (owner 2026-11-27 & 2026-12-04):
+    /// Hermes hosts every staff chat route (`laa-agy`, Claude subscription
+    /// DirectSDK, `laa-pi`, `laa-devin`, `laa-dsh`, `opencode-go`, API
+    /// routes), so both the picker and the post-selection capsule show the
+    /// Hermes icon consistently (no AGY-in-picker -> Hermes-after-select flip).
+    /// Only dedicated external bridges (`laa-monet-uncensored`, `laa-muse`,
+    /// `laa-dots`) keep their own harness marks.
     static func chat(_ provider: ProviderInfo) -> LAAHarness {
         chat(provider: provider.name, aliases: [provider.displayName ?? ""] + provider.aliases)
     }
 
     static func chat(provider name: String, aliases: [String] = []) -> LAAHarness {
         let names = ([name] + aliases).map { $0.lowercased().replacingOccurrences(of: "custom:", with: "") }
-        if names.contains(where: { $0.hasPrefix("claude-subscription-directsdk") }) {
-            return LAAHarness(kind: .claudeCode, raw: name)
-        }
-        if names.contains(where: { $0 == "laa-agy" || $0.hasPrefix("laa-agy-") }) {
-            return LAAHarness(kind: .antigravity, raw: name)
-        }
-        if names.contains(where: { $0 == "laa-pi" || $0.hasPrefix("pi-") }) {
-            return LAAHarness(kind: .pi, raw: name)
-        }
         if names.contains("laa-monet-uncensored") { return LAAHarness(kind: .dshOrchestrator, raw: name) }
-        if names.contains("laa-dsh") { return LAAHarness(kind: .dsh, raw: name) }
         if names.contains("laa-muse") { return LAAHarness(kind: .muse, raw: name) }
         if names.contains("laa-dots") { return LAAHarness(kind: .dots, raw: name) }
         return LAAHarness(kind: .hermes, raw: name)

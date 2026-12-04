@@ -28,9 +28,10 @@ const PAID_ROUTES = { 'hermes-claude-api': { prefix: 'anthropic:', suffix: '（A
   'hermes-openai-api': { prefix: 'openai-api:', suffix: '（API）' }, 'dsh-venice': { prefix: '', suffix: '（Venice）' },
   'claude-api': { prefix: '', suffix: '（API）' }, 'pi-openai-api': { prefix: '', suffix: '（API）' },
   'pi-gemini-api': { prefix: '', suffix: '（API）' }, 'pi-claude-api': { prefix: '', suffix: '（API）' } };
-const MANUAL_API_ROUTES = new Set(['dsh-refuseless', 'pi-refuseless', 'pi-opencode-go', 'pi-gemini-api', 'pi-claude-api', 'claude-api', 'pi-openai-api', 'hermes-claude-api', 'hermes-openai-api', 'dsh-venice']);
-const MANUAL_OPT_IN_ROUTES = new Set(['pi-colab-llm']);
+const MANUAL_API_ROUTES = new Set(['dsh-refuseless', 'pi-refuseless', 'pi-gemini-api', 'pi-claude-api', 'claude-api', 'pi-openai-api', 'hermes-claude-api', 'hermes-openai-api', 'dsh-venice']);
+const MANUAL_OPT_IN_ROUTES = new Set(['pi-opencode-go', 'pi-colab-llm']);
 const UNCENSORED_ROUTES = new Set(['dsh-refuseless', 'pi-refuseless', 'pi-colab-llm']);
+const NON_CONFIDENTIAL_ROUTES = new Set(['dsh', 'pi-opencode-go', 'opencode-go']);
 const NON_DEFAULT_PROVIDERS = new Set([...MANUAL_API_ROUTES, ...MANUAL_OPT_IN_ROUTES, 'pi-local', 'dsh']);
 // The model id a Work entrance and the launch body carry for a profile.
 const DSH_ROUTES = { dsh: 'opencode-go', 'dsh-venice': 'venice', 'dsh-refuseless': 'refuseless' };
@@ -45,7 +46,7 @@ function billingLabel(provider, model) {
     case 'pi-gemini-api': return 'Gemini API（月上限解除・自動チャージOFF）';
     case 'pi-claude-api': return 'Claude APIクレジット（12-13期限）';
     case 'dsh': return 'OpenCode Go 定額 · DSH Worker';
-    case 'pi-opencode-go': return 'OpenCode Go 定額 · Pi（手動）';
+    case 'pi-opencode-go': return 'OpenCode Go 定額 · Pi（手動・非機密専用）';
     case 'dsh-refuseless': return 'Refuseless 従量 · DSH Orchestrator';
     case 'pi-refuseless': return 'Refuseless 従量 · Pi（Abliterated）';
     case 'pi-colab-llm': return 'Colab L4 · Pi（無検閲 / Mildly Routine）';
@@ -98,7 +99,7 @@ function entranceExists(table, profile, statuses = ['manual']) {
   return typeof modelId === 'string' && (table.entrances ?? []).some((entry) => {
     const route = workRoute(entry);
     return statuses.includes(entry.status) && route?.provider === profile.harness && expandModelId(table, route.model) === wire &&
-      (route.thinking === profile.effort || (['dsh-venice', 'dsh-refuseless', 'pi-refuseless', 'pi-colab-llm', 'pi-gemini-api', 'pi-claude-api', 'antigravity'].includes(profile.harness) && route.thinking == null));
+      (route.thinking === profile.effort || (['dsh-venice', 'dsh-refuseless', 'pi-refuseless', 'pi-opencode-go', 'pi-colab-llm', 'pi-gemini-api', 'pi-claude-api', 'antigravity'].includes(profile.harness) && route.thinking == null));
   });
 }
 
@@ -137,12 +138,14 @@ function pickerOptions(table, availability) {
       const uncensored = UNCENSORED_ROUTES.has(provider) || /abliterated|uncensored/i.test(modelId);
       const agy3p = provider === 'antigravity' && !model.startsWith('gemini-');
       if ((metered || manualOptIn) && !(profile.manual === true && entranceExists(table, profile, ['manual']))) continue;
-      if (agy3p && !entranceExists(table, profile, profile.manual === true ? ['manual'] : ['active'])) continue;
+      if (agy3p && !entranceExists(table, profile, profile.manual === true ? ['manual', 'active'] : ['active'])) continue;
       const billing = billingLabel(provider, model);
+      const nonConfidential = NON_CONFIDENTIAL_ROUTES.has(provider);
       choices.push(withAvailability({ id, label: table.models[model].label ?? modelId, provider,
         model: wire, effort, fast: fastSupported(provider, modelId),
         ...(billing ? { billing } : {}),
         ...(uncensored ? { uncensored: true } : {}),
+        ...(nonConfidential ? { nonConfidential: true } : {}),
         ...(metered ? { manual: true, metered: true } : (provider === 'dsh' || manualOptIn || profile.manual === true) ? { manual: true, metered: false } : {}) },
       availability?.(provider) ?? null));
       efforts.add(effort);
@@ -159,20 +162,22 @@ function pickerOptions(table, availability) {
     const allManual = choices.every((choice) => choice.manual === true);
     const anyMetered = choices.some((choice) => choice.metered === true);
     const anyUncensored = choices.some((choice) => choice.uncensored === true);
+    const anyNonConfidential = choices.some((choice) => choice.nonConfidential === true);
     models.push({ harnessId: effectiveHarnessId, provider: first.provider, model: first.model, label: first.label,
       ...('harness' in first ? { harness: first.harness } : {}),
       ...(first.billing ? { billing: first.billing } : {}),
       ...(first.available === false ? { available: false, unavailableReason: first.unavailableReason } : {}),
       ...('fastHarness' in first ? { fastHarness: first.fastHarness } : {}),
       ...(anyUncensored ? { uncensored: true } : {}),
+      ...(anyNonConfidential ? { nonConfidential: true } : {}),
       ...(anyMetered ? { metered: true, manual: true } : allManual ? { manual: true } : {}),
       efforts: [...efforts], defaultEffort, profiles: choices.map((choice) => choice.id), surfaces });
     const { provider } = first;
-    // D-33 追記7: the uncensored DeepSeek (Refuseless, manual) is offered in Chat
-    // too, on Hermes' own uncensored route; every other Chat row is a subscription.
-    const chatUncensored = provider === 'dsh-refuseless' || provider === 'pi-refuseless';
-    if (!chatHarness || !surfaces.includes('chat') || !(SUBSCRIPTION_PROVIDERS.has(provider) || chatUncensored)) continue;
-    const chatProvider = chatUncensored ? 'laa-monet-uncensored'
+    // Owner 2026-12-04: every active Work Session model tagged for Chat is also selectable
+    // in Staff Chat on its Hermes provider (legacy dsh-refuseless keeps laa-monet-uncensored;
+    // Pi routes map through laa-pi; Devin maps through laa-devin; Antigravity maps through laa-agy).
+    if (!chatHarness || !surfaces.includes('chat')) continue;
+    const chatProvider = provider === 'dsh-refuseless' ? 'laa-monet-uncensored'
       : table.employees?.providers?.[provider] ?? (provider === 'dsh' ? 'laa-dsh' : null);
     if (typeof chatProvider !== 'string' || !chatProvider) continue;
     // DSH's two Session groups share one Hermes route. Chat availability comes
@@ -180,7 +185,11 @@ function pickerOptions(table, availability) {
     const key = JSON.stringify([chatProvider, modelId]);
     if (!chatModels.has(key)) chatModels.set(key, { harnessId: chatHarness.id,
       provider, model: first.model, chatProvider, chatModel: modelId, label: table.models[model].label ?? modelId,
-      efforts: [...efforts], defaultEffort, ...(chatUncensored ? { metered: true, manual: true } : {}) });
+      efforts: [...efforts], defaultEffort,
+      ...(first.billing ? { billing: first.billing } : {}),
+      ...(anyUncensored ? { uncensored: true } : {}),
+      ...(anyNonConfidential ? { nonConfidential: true } : {}),
+      ...(anyMetered ? { metered: true, manual: true } : allManual ? { manual: true } : {}) });
   }
   const published = validDefault ? [...profiles.values()] : [];
   const usedHarnesses = new Set(models.flatMap((row) => [row.harnessId, row.fastHarness]));

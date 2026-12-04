@@ -18,6 +18,10 @@ enum LAAWorkModelSelection {
         var usageNote: String? { profiles.compactMap(\.usageNote).first }
         var billing: String? { profiles.compactMap(\.billing).first }
         var manual: Bool { !profiles.isEmpty && profiles.allSatisfy { $0.manual == true } }
+        var nonConfidential: Bool {
+            profiles.contains { $0.nonConfidential == true }
+                || ["dsh", "pi-opencode-go", "opencode-go"].contains(provider.lowercased())
+        }
     }
 
     /// The models in the model table's order, each once.
@@ -113,7 +117,7 @@ extension LAAWorkModelSelection {
         if profile.available == false { return false }
         if metered(profile) || profile.manual == true { return false }
         let provider = profile.provider.lowercased()
-        if ["dsh", "dsh-refuseless", "dsh-venice", "deepseek", "pi-colab-llm", "pi-local"].contains(provider) { return false }
+        if ["dsh", "dsh-refuseless", "dsh-venice", "deepseek", "pi-opencode-go", "opencode-go", "pi-colab-llm", "pi-local"].contains(provider) { return false }
         if let harness = profile.harness?.lowercased(),
            ["dsh", "dsh-worker", "dsh-orchestrator", "deepseek"].contains(harness) { return false }
         return true
@@ -346,6 +350,7 @@ extension LAAWorkModelSelection {
                         isCurrent: isCurrent,
                         isDisabled: lock != nil || isCurrent || disabled(model),
                         accessibilityIdentifier: "\(identifier).\(group.id).\(model.provider).\(model.model)",
+                        nonConfidential: model.nonConfidential,
                         onSelect: { pick(group, model) }
                     )
                     categorized.append((kind: kind, item: item))

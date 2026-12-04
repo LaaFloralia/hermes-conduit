@@ -638,6 +638,9 @@ enum LAAWorkSessionStyle {
                 ? "DeepSeek V4.1 Flash Abliterated" : "DeepSeek V4.1 Flash"
         }
         if lower == "gemini-pro-orchestrator-neon" { return "Orchestrator（Neon＋Hydrogen）" }
+        if lower.hasPrefix("minimax-") {
+            return LAAModelCapsule.readableName(raw) ?? shortLabel(raw)
+        }
         if lower.hasPrefix("gpt-oss-120b") { return "GPT-OSS 120B" }
         if lower.contains("gpt-6.1-sol") { return "GPT 6.1 Sol" }
         if lower.contains("gpt-6.1-terra") { return "GPT 6.1 Terra" }

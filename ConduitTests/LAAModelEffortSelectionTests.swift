@@ -602,8 +602,9 @@ final class LAAModelEffortSelectionTests: XCTestCase {
         XCTAssertEqual(LAAHarness.work("agy")?.kind, .antigravity)
         XCTAssertEqual(LAAHarness.work("swe-2.1")?.kind, .devin)
         XCTAssertEqual(LAAHarness.work("hermes")?.kind, .hermes)
-        XCTAssertEqual(LAAHarness.chat(provider: "laa-pi").kind, .pi)
-        XCTAssertEqual(LAAHarness.chat(provider: "pi-local").kind, .pi)
+        XCTAssertEqual(LAAHarness.chat(provider: "laa-pi").kind, .hermes)
+        XCTAssertEqual(LAAHarness.chat(provider: "laa-agy").kind, .hermes)
+        XCTAssertEqual(LAAHarness.chat(provider: "pi-local").kind, .hermes)
 
         func makeSession(harness: String?, observedProvider: String?, requestedProvider: String?) throws -> LAAWorkSession {
             var json: [String: Any] = [
@@ -686,6 +687,123 @@ final class LAAModelEffortSelectionTests: XCTestCase {
         XCTAssertFalse(LAAModelFilter.isUncensored(model: "gemma-3-27b-it", provider: "pi-local"))
 
         XCTAssertTrue(LAAModelFilter.isUncensored(model: nil, provider: "laa-monet-uncensored"))
+    }
+
+    /// Owner 2026-12-04 regressions:
+    /// 1) MiniMax M4 via Pi formats cleanly, carries non-confidential warning, and never becomes Work default.
+    /// 2) Full Session -> Staff Chat model parity across all 18 active routes with per-provider efforts and zero duplicate provider leaks.
+    /// 3) Staff Neon and all Hermes-hosted staff routes display Hermes icon consistently in picker and post-selection capsule.
+    func testPiMiniMaxM4FullStaffParityAndHermesIconConsistency() throws {
+        // 1. MiniMax M4 display naming (pure string parsing, no Regex)
+        XCTAssertEqual(LAAModelCapsule.readableName("minimax-m4"), "MiniMax M4")
+        XCTAssertEqual(LAAModelDisplay.name("minimax-m4"), "MiniMax M4")
+        XCTAssertEqual(LAAWorkSessionStyle.displayModel("minimax-m4"), "MiniMax M4")
+
+        // 2. Full 18-model Bridge options fixture mirroring live HQ models.json
+        let json = #"""
+        {"profiles":[
+          {"id":"opus-medium","label":"Claude Opus 5.5","provider":"claude","model":"claude-opus-5-5","effort":"medium","fast":true,"billing":"Claude 定額"},
+          {"id":"pi-minimax-m4-high","label":"MiniMax M4","provider":"pi-opencode-go","model":"minimax-m4","effort":"high","fast":false,"manual":true,"nonConfidential":true,"billing":"OpenCode Go 定額 · Pi（手動・非機密専用）"},
+          {"id":"pi-minimax-m4-max","label":"MiniMax M4","provider":"pi-opencode-go","model":"minimax-m4","effort":"max","fast":false,"manual":true,"nonConfidential":true,"billing":"OpenCode Go 定額 · Pi（手動・非機密専用）"}
+        ],"defaultProfile":"opus-medium","defaultMode":"bypass",
+         "chat":{"models":[
+           {"chatProvider":"claude-subscription-directsdk-experimental","chatModel":"claude-opus-5-5","efforts":["medium","high","xhigh","max"],"billing":"Claude 定額"},
+           {"chatProvider":"claude-subscription-directsdk-experimental","chatModel":"claude-mythos-5-2","efforts":["high","xhigh","max"],"billing":"Claude 定額","manual":true},
+           {"chatProvider":"claude-subscription-directsdk-experimental","chatModel":"claude-sonnet-5-5","efforts":["medium","high"],"billing":"Claude 定額"},
+           {"chatProvider":"laa-pi","chatModel":"gpt-6.2-astra","efforts":["high","xhigh","max"],"billing":"ChatGPT 定額 · Pi","manual":true},
+           {"chatProvider":"laa-pi","chatModel":"gpt-6.2-sol","efforts":["medium","high","xhigh"],"billing":"ChatGPT 定額 · Pi","manual":true},
+           {"chatProvider":"laa-pi","chatModel":"gpt-6.1-terra","efforts":["high","xhigh","max"],"billing":"ChatGPT 定額 · Pi","manual":true},
+           {"chatProvider":"laa-pi","chatModel":"claude-opus-5-5","efforts":["medium"],"billing":"Claude APIクレジット（12-13期限）","metered":true,"manual":true},
+           {"chatProvider":"laa-pi","chatModel":"claude-mythos-5-2","efforts":["high","xhigh","max"],"billing":"Claude APIクレジット（12-13期限）","metered":true,"manual":true},
+           {"chatProvider":"laa-pi","chatModel":"gemini-4-neon","efforts":["high"],"billing":"Gemini API（月上限解除・自動チャージOFF）","metered":true,"manual":true},
+           {"chatProvider":"laa-pi","chatModel":"gemini-4-hydrogen","efforts":["high"],"billing":"Gemini API（月上限解除・自動チャージOFF）","metered":true,"manual":true},
+           {"chatProvider":"laa-pi","chatModel":"deepseek-v4.1-flash","efforts":["high","max"],"billing":"OpenCode Go 定額 · Pi（手動・非機密専用）","manual":true,"nonConfidential":true},
+           {"chatProvider":"laa-pi","chatModel":"minimax-m4","efforts":["high","xhigh","max"],"billing":"OpenCode Go 定額 · Pi（手動・非機密専用）","manual":true,"nonConfidential":true},
+           {"chatProvider":"laa-pi","chatModel":"kimi-k3.1-pro-abliterated","efforts":["high"],"billing":"Refuseless 従量 · Pi（Abliterated）","metered":true,"manual":true,"uncensored":true},
+           {"chatProvider":"laa-pi","chatModel":"laa-colab-open-llm","efforts":["medium","high"],"billing":"Colab L4 · Pi（無検閲 / Mildly Routine）","manual":true,"uncensored":true},
+           {"chatProvider":"laa-devin","chatModel":"swe-2-1-medium","efforts":["high","xhigh","max"],"billing":"Devin Pro（12-08まで無料）","manual":true},
+           {"chatProvider":"laa-agy","chatModel":"gemini-4-neon","efforts":["high","xhigh"],"billing":"Pro優先 → Ultra · 開始時固定"},
+           {"chatProvider":"laa-agy","chatModel":"gemini-4-hydrogen","efforts":["low","medium","high","xhigh"],"billing":"Pro優先 → Ultra · 開始時固定"},
+           {"chatProvider":"laa-agy","chatModel":"claude-opus-5-5","efforts":["low","medium","high"],"billing":"Pro優先 → Ultra · Claude & GPT別枠"}
+         ]}}
+        """#
+        let options = try JSONDecoder().decode(LAAWorkSessionOptions.self, from: Data(json.utf8))
+        // Pi MiniMax M4 is never chosen as Work Session initial default
+        XCTAssertEqual(
+            LAAWorkModelSelection.initialDefaultProfile(in: options, last: .init(profile: "pi-minimax-m4-high", fast: false)).profile,
+            "opus-medium"
+        )
+        let allow = try XCTUnwrap(LAAChatModelAllowList(options: options))
+        // Per-provider efforts keep the 3 Claude Opus routes distinct
+        XCTAssertEqual(LAAChatModelCatalog.efforts(current: "medium", model: "claude-opus-5-5[1m]", provider: "claude-subscription-directsdk-experimental", table: allow), ["medium", "high", "xhigh", "max"])
+        XCTAssertEqual(LAAChatModelCatalog.efforts(current: "medium", model: "claude-opus-5-5", provider: "laa-agy", table: allow), ["low", "medium", "high"])
+        XCTAssertEqual(LAAChatModelCatalog.efforts(current: "medium", model: "claude-opus-5-5", provider: "laa-pi", table: allow), ["medium"])
+        XCTAssertEqual(LAAChatModelCatalog.efforts(current: "high", model: "minimax-m4", provider: "laa-pi", table: allow), ["high", "xhigh", "max"])
+
+        // Live Hermes providers including legacy duplicate providers (openai-codex, claude-api, laa-dsh)
+        func info(_ id: String) -> ModelInfo { ModelInfo(id: id, label: nil, reasoningCapable: true) }
+        let providers = [
+            ProviderInfo(name: "openai-codex", models: ["gpt-6.2-sol", "gpt-6.2-astra", "gpt-6.1-terra"].map(info)),
+            ProviderInfo(name: "laa-agy", models: ["gemini-4-neon", "gemini-4-hydrogen", "claude-opus-5-5"].map(info)),
+            ProviderInfo(name: "laa-devin", models: ["swe-2-1-medium"].map(info)),
+            ProviderInfo(name: "laa-dsh", models: ["deepseek-v4.1-flash", "deepseek-v4-1-flash-1017-uncensored"].map(info)),
+            ProviderInfo(name: "laa-pi", models: [
+                "gpt-6.2-astra", "gpt-6.2-sol", "gpt-6.1-terra", "kimi-k3.1-pro-abliterated",
+                "deepseek-v4.1-flash", "minimax-m4", "gemini-4-neon", "gemini-4-hydrogen",
+                "claude-opus-5-5", "claude-mythos-5-2", "laa-colab-open-llm",
+            ].map(info)),
+            ProviderInfo(name: "claude-subscription-directsdk-experimental", models: ["claude-sonnet-5-5[1m]", "claude-opus-5-5[1m]"].map(info)),
+            ProviderInfo(name: "claude-api", models: ["claude-opus-5-5", "claude-mythos-5-2"].map(info)),
+        ]
+        let choices = LAAChatModelCatalog.choices(
+            providers,
+            visibility: ModelVisibility(),
+            runningModel: "gemini-4-neon",
+            runningProvider: "laa-agy",
+            allowed: allow,
+            profile: "laa-monet"
+        )
+        XCTAssertEqual(choices.count, 18, "all 18 active Work Session models appear in Staff Chat with zero duplicate leaks")
+        XCTAssertFalse(choices.contains { ["openai-codex", "claude-api", "laa-dsh"].contains($0.provider) })
+
+        let snapshot = LAAChatModelCatalog.pickerSnapshot(
+            choices: choices,
+            runningHarness: LAAHarness.chat(provider: "laa-agy"),
+            currentChoiceID: "laa-agy\u{1F}gemini-4-neon",
+            identifier: "composer.runtime"
+        ) { _ in }
+        let allItems = snapshot.categories.flatMap(\.items)
+        XCTAssertEqual(allItems.count, 18)
+        // 3. Every staff picker item (especially Staff Neon on laa-agy) displays Hermes icon — matching post-selection capsule
+        for item in allItems {
+            XCTAssertEqual(item.harness.kind, .hermes, "Staff picker item \(item.id) must display Hermes icon")
+        }
+        let neonItem = try XCTUnwrap(allItems.first { $0.provider == "laa-agy" && $0.model == "gemini-4-neon" })
+        XCTAssertEqual(neonItem.harness.kind, .hermes)
+        XCTAssertTrue(neonItem.isCurrent)
+
+        let minimaxItem = try XCTUnwrap(allItems.first { $0.provider == "laa-pi" && $0.model == "minimax-m4" })
+        XCTAssertEqual(minimaxItem.title, "MiniMax M4")
+        XCTAssertTrue(minimaxItem.nonConfidential)
+        XCTAssertEqual(minimaxItem.subtitle, "OpenCode Go 定額 · Pi（手動・非機密専用）")
+
+        let categoryByID = Dictionary(uniqueKeysWithValues: snapshot.categories.flatMap { cat in
+            cat.items.map { ($0.id, cat.id) }
+        })
+        XCTAssertEqual(categoryByID["hermes|laa-agy\u{1F}gemini-4-neon"], LAAModelPickerCategory.Kind.mainSubscription.rawValue)
+        XCTAssertEqual(categoryByID["hermes|laa-agy\u{1F}claude-opus-5-5"], LAAModelPickerCategory.Kind.mainSubscription.rawValue)
+        XCTAssertEqual(categoryByID["hermes|laa-pi\u{1F}gpt-6.2-astra"], LAAModelPickerCategory.Kind.mainSubscription.rawValue)
+        XCTAssertEqual(categoryByID["hermes|laa-pi\u{1F}minimax-m4"], LAAModelPickerCategory.Kind.piAndApi.rawValue)
+        XCTAssertEqual(categoryByID["hermes|laa-pi\u{1F}claude-opus-5-5"], LAAModelPickerCategory.Kind.piAndApi.rawValue)
+        XCTAssertEqual(categoryByID["hermes|laa-pi\u{1F}kimi-k3.1-pro-abliterated"], LAAModelPickerCategory.Kind.uncensoredLocal.rawValue)
+        XCTAssertEqual(categoryByID["hermes|laa-pi\u{1F}laa-colab-open-llm"], LAAModelPickerCategory.Kind.uncensoredLocal.rawValue)
+        XCTAssertEqual(categoryByID["hermes|laa-devin\u{1F}swe-2-1-medium"], LAAModelPickerCategory.Kind.limitedTime.rawValue)
+
+        // Work Session harness icons stay distinct (Antigravity / Claude Code / Pi / Devin)
+        XCTAssertEqual(LAAHarness.work("antigravity")?.kind, .antigravity)
+        XCTAssertEqual(LAAHarness.work("claude")?.kind, .claudeCode)
+        XCTAssertEqual(LAAHarness.work("pi-opencode-go")?.kind, .pi)
+        XCTAssertEqual(LAAHarness.work("devin")?.kind, .devin)
     }
 }
 #endif
