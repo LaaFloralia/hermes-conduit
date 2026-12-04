@@ -30,13 +30,47 @@ final class LAAEmployeeWidgetConfigurationTests: XCTestCase {
             XCTAssertEqual(entry.defaultLink(for: .systemMedium).action, .usage)
             XCTAssertEqual(WidgetLaunchLink(url: entry.usageLink.url)?.action, .usage)
             XCTAssertNil(WidgetLaunchLink(action: .usage, workspace: workspace, reference: nil))
-            XCTAssertEqual(entry.defaultLink(for: .accessoryRectangular).url, entry.call.url)
-            XCTAssertEqual(entry.defaultLink(for: .accessoryCircular).url, entry.call.url)
-            for (link, action) in [(entry.call, employee == .monetUncensored ? WidgetLaunchAction.employeeChat : .talk), (entry.chat, .employeeChat)] {
+            let accessory = employee == .monetUncensored ? entry.chat : entry.call
+            XCTAssertEqual(entry.defaultLink(for: .accessoryRectangular).url, accessory.url)
+            XCTAssertEqual(entry.defaultLink(for: .accessoryCircular).url, accessory.url)
+            // Owner, 2026-12-04: the employee is only the face. Chat is All
+            // Staff (Monet's chat with no reference) and Call is Monet.
+            for (link, action) in [(entry.call, WidgetLaunchAction.talk), (entry.chat, .employeeChat)] {
                 let decoded = try XCTUnwrap(WidgetLaunchLink(url: link.url))
-                XCTAssertEqual(decoded.action, action)
+                XCTAssertEqual(decoded.action, action, employee.rawValue)
                 XCTAssertEqual(decoded.workspace?.dashboardID, dashboard)
-                XCTAssertEqual(decoded.workspace?.profile, employee.profile)
+                XCTAssertEqual(decoded.workspace?.profile, "laa-monet", employee.rawValue)
+                XCTAssertNil(decoded.reference, employee.rawValue)
+            }
+        }
+    }
+
+    /// Owner, 2026-12-04: whichever employee is selected, Chat goes to All
+    /// Staff and Call to Monet, with or without a published dashboard.
+    func testEverySelectedEmployeeChatsInAllStaffAndCallsMonet() throws {
+        let dashboard = UUID(uuidString: "8D516B21-6B3C-4F5A-A0D6-6F6E8B73A901")!
+        let snapshot = WidgetSnapshot(appLanguage: "ja", currentWorkspaceID: WidgetWorkspaceID(dashboardID: dashboard, profile: "laa-argus"), workspaces: [])
+        let monetChat = try XCTUnwrap(LAAEmployeeTimelineProvider.makeTimeline(configuration: LAAEmployeeWidgetIntent(), snapshot: snapshot).entries.first).chat
+        let monetCall = try XCTUnwrap(LAAEmployeeTimelineProvider.makeTimeline(configuration: LAAEmployeeWidgetIntent(), snapshot: snapshot).entries.first).call
+        for snap in [snapshot, nil] as [WidgetSnapshot?] {
+            for employee in LAAWidgetEmployee.allCases {
+                var configuration = LAAEmployeeWidgetIntent()
+                configuration.employee = employee
+                let entries = LAAEmployeeTimelineProvider.makeTimeline(configuration: configuration, snapshot: snap).entries
+                for entry in entries {
+                    XCTAssertEqual(entry.employee, employee, "the widget still shows the selected employee")
+                    XCTAssertEqual(entry.chat, LAAEmployeeWidgetLinks.chat(snapshot: snap), employee.rawValue)
+                    XCTAssertEqual(entry.call, LAAEmployeeWidgetLinks.call(snapshot: snap), employee.rawValue)
+                    XCTAssertEqual(entry.chat.action, .employeeChat)
+                    XCTAssertEqual(entry.call.action, .talk)
+                    XCTAssertEqual(entry.chat.workspace?.profile, LAAGroup.monet)
+                    XCTAssertEqual(entry.call.workspace?.profile, LAAGroup.monet)
+                    XCTAssertEqual(entry.chat.workspace?.dashboardID, snap == nil ? LAAEmployeeWidgetLinks.unresolvedDashboard : dashboard)
+                    if snap != nil {
+                        XCTAssertEqual(entry.chat.url, monetChat.url, "\(employee.rawValue) Chat is Monet's widget Chat (All Staff)")
+                        XCTAssertEqual(entry.call.url, monetCall.url, "\(employee.rawValue) Call is Monet's widget Call")
+                    }
+                }
             }
         }
     }

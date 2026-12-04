@@ -18,7 +18,7 @@ extension LAAWidgetEmployee: AppEnum {
 
 struct LAAEmployeeWidgetIntent: WidgetConfigurationIntent {
     static let title: LocalizedStringResource = "Employee"
-    static let description = IntentDescription("Open an employee's chat or call from the Home Screen.")
+    static let description = IntentDescription("Show an employee on the Home Screen. Chat opens All Staff and Call calls Monet.")
     @Parameter(title: "Employee", default: .monet) var employee: LAAWidgetEmployee
     init() { employee = .defaultEmployee }
 }
@@ -41,15 +41,19 @@ struct LAAEmployeeWidgetEntry: TimelineEntry {
                                 hasOtherUsage: usage.hasOtherUsage ?? false)
         }
         return Self(date: date, freshnessAnchor: freshnessAnchor ?? date, employee: employee,
-             chat: LAAEmployeeWidgetLinks.link(employee: employee, action: .employeeChat, snapshot: snapshot),
-             call: LAAEmployeeWidgetLinks.link(employee: employee, action: employee == .monetUncensored ? .employeeChat : .talk, snapshot: snapshot),
+             // Owner, 2026-12-04: the displayed employee is only the face;
+             // Chat always opens All Staff and Call always calls Monet.
+             chat: LAAEmployeeWidgetLinks.chat(snapshot: snapshot),
+             call: LAAEmployeeWidgetLinks.call(snapshot: snapshot),
              usageLink: WidgetLaunchLink(action: .usage, workspace: nil, reference: nil)!,
              usage: usage)
     }
 
     func defaultLink(for family: WidgetFamily) -> WidgetLaunchLink {
         if family == .systemMedium { return usageLink }
-        return family == .systemSmall ? chat : call
+        // Lock Screen shows one action: Call, or Chat where the employee
+        // has no Call button (Monet（無検閲）).
+        return family == .systemSmall || !employee.showsCallAction ? chat : call
     }
 }
 
@@ -94,7 +98,7 @@ struct LAAEmployeeWidget: Widget {
 
 private extension LAACopy {
     static let widgetDisplayName = "LAA Employee"
-    static let widgetDescription = "Open employee chats and calls, and check AI usage."
+    static let widgetDescription = "Show an employee, open All Staff, call Monet and check AI usage."
     static let widgetCall = "Call"
     static let widgetChat = "Chat"
     static let widgetBrand = "LAA"
@@ -136,7 +140,7 @@ struct LAAEmployeeWidgetView: View {
     @Environment(\.showsWidgetContainerBackground) private var showsBackground
     private var effectiveRenderingMode: WidgetRenderingMode { renderingModeOverride ?? renderingMode }
     private var renderedAt: Date { max(entry.date, renderedAtOverride ?? Date()) }
-    private var hasCall: Bool { entry.employee != .monetUncensored }
+    private var hasCall: Bool { entry.employee.showsCallAction }
 
     static func isPast(_ meter: WidgetUsageMeter, entryDate: Date, renderedAt: Date, anchor: Date? = nil) -> Bool {
         meter.isPast(at: max(entryDate, renderedAt), anchor: anchor ?? entryDate)
@@ -238,17 +242,17 @@ struct LAAEmployeeWidgetView: View {
     private func actions(lastCentre: CGFloat) -> some View {
         ZStack(alignment: .topLeading) {
             if hasCall {
-                iconAction(entry.call.url, icon: .call, label: LAACopy.widgetCall)
+                iconAction(entry.call.url, icon: .call, label: LAACopy.widgetCall, target: LAAEmployeeWidgetLinks.callTargetName)
                     .position(x: lastCentre - LAAWidgetPeek.target, y: LAAWidgetPeek.iconCentre)
             }
-            iconAction(entry.chat.url, icon: .chat, label: LAACopy.widgetChat)
+            iconAction(entry.chat.url, icon: .chat, label: LAACopy.widgetChat, target: LAAEmployeeWidgetLinks.chatTargetName)
                 .position(x: lastCentre, y: LAAWidgetPeek.iconCentre)
         }
     }
 
     // Bare line icons (LAA Kit's Phosphor set), like the system's own widget
     // controls: a filled plate reads as a hazy glow on tinted and clear Home Screens.
-    private func iconAction(_ url: URL, icon: LAAIcon, label: String) -> some View {
+    private func iconAction(_ url: URL, icon: LAAIcon, label: String, target: String) -> some View {
         Link(destination: url) {
             LAAIconImage(icon, size: LAAWidgetPeek.iconSize)
                 .foregroundStyle(LAAColor.link)
@@ -256,7 +260,7 @@ struct LAAEmployeeWidgetView: View {
                 .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .accessibilityLabel("\(entry.employee.name), \(label)")
+        .accessibilityLabel("\(target), \(label)")
     }
 
     /// The selected employee's hero, fitted into a `height` square whose
@@ -320,6 +324,11 @@ struct LAAEmployeeWidgetView: View {
     }
 
     private var accessoryLabel: String { hasCall ? LAACopy.widgetCall : LAACopy.widgetChat }
+    /// VoiceOver names where the one action goes, not the employee shown.
+    private var accessoryAccessibilityLabel: String {
+        let target = hasCall ? LAAEmployeeWidgetLinks.callTargetName : LAAEmployeeWidgetLinks.chatTargetName
+        return "\(entry.employee.name), \(target), \(accessoryLabel)"
+    }
 
     /// Lock Screen: the employee peeks in from the bottom left, with no
     /// plate behind it, beside the name and the one action.
@@ -353,7 +362,7 @@ struct LAAEmployeeWidgetView: View {
         .dynamicTypeSize(...DynamicTypeSize.xxLarge)
         .widgetURL(entry.defaultLink(for: .accessoryRectangular).url)
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel("\(entry.employee.name), \(accessoryLabel)")
+        .accessibilityLabel(accessoryAccessibilityLabel)
     }
 
     /// Lock Screen: the employee peeks in from the bottom of the OS disc,
@@ -369,7 +378,7 @@ struct LAAEmployeeWidgetView: View {
         }
         .widgetURL(entry.defaultLink(for: .accessoryCircular).url)
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel("\(entry.employee.name), \(accessoryLabel)")
+        .accessibilityLabel(accessoryAccessibilityLabel)
     }
 
     private func widgetImage(_ name: String) -> Image {
