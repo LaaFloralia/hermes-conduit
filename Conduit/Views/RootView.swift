@@ -576,6 +576,8 @@ struct MainView: View {
             #endif
             .environmentObject(laaBridge)
             .onChange(of: laaScenePhase, initial: true) { _, phase in
+                // Chat replies' stamps are kept on this Bridge (LAAMessageStamps).
+                LAAMessageStampStore.shared.bridge = laaBridge
                 if phase == .active { laaBridge.retryReadingCredentialsIfNeeded() }
             }
             .modifier(LAACallPresentation(calls: employeeCalls, topBanner: AnyView(callTopBanners),

@@ -55,7 +55,9 @@ enum LAAWorkLikes {
 /// place for them: a hold on the text selects it, as in Safari, so there is no
 /// long-press menu, and 返信 and the reactions the menu had are here (owner,
 /// 2026-11-16 07:00). In order: コピー, 返信 (Chat, rooms) or 引用 (Work),
-/// リアクション, グッド, 読み上げ.
+/// リアクション, グッド, 読み上げ. All Staff's staff replies pass no good and
+/// no read aloud: 👍 is in the stamp palette there, and the owner can put
+/// several stamps on one reply (owner, 2026-12-04).
 struct LAAMessageActionBar: View {
     let text: String
     /// Puts the message into the composer as a quote; nil hides 引用.
@@ -70,6 +72,13 @@ struct LAAMessageActionBar: View {
     var onLike: (() -> Void)? = nil
     /// Reads the message aloud, or stops it; nil hides 読み上げ.
     var onRead: (() -> Void)? = nil
+    /// The owner's stamps on this message, highlighted in the palette.
+    var selectedStamps: [String] = []
+    /// The palette toggles stamps and stays open, so several can be put on
+    /// one message; otherwise a pick closes it (one reaction, Tapback).
+    var multiStamp = false
+    /// 44 pt touch areas for the bar's buttons (All Staff's three-button bar).
+    var wideTargets = false
     var identifierPrefix = "chat.message"
     @State private var copied = false
     @State private var picking = false
@@ -93,7 +102,16 @@ struct LAAMessageActionBar: View {
             if let onReact {
                 action("smiley", label: "リアクション", id: "react", tint: LAAColor.secondaryText) { picking = true }
                     .popover(isPresented: $picking, arrowEdge: .bottom) {
-                        reactionStrip(onReact).presentationCompactAdaptation(.popover)
+                        Group {
+                            if multiStamp {
+                                LAAStampPalette(selected: selectedStamps, identifierPrefix: identifierPrefix,
+                                                onToggle: onReact,
+                                                onAdd: { picking = false; addingStamp = true })
+                            } else {
+                                reactionStrip(onReact)
+                            }
+                        }
+                        .presentationCompactAdaptation(.popover)
                     }
                     .alert(String("スタンプを追加"), isPresented: $addingStamp) {
                         TextField(String("絵文字"), text: $stamp)
@@ -161,13 +179,74 @@ struct LAAMessageActionBar: View {
                 .font(.system(size: 13, weight: .medium))
                 .foregroundStyle(tint)
                 .contentTransition(.symbolEffect(.replace))
-                .frame(width: 32, height: 30)
+                .frame(width: wideTargets ? 44 : 32, height: 30)
+                // All Staff: a 44 pt square to touch, the row still 30 tall.
+                .padding(.vertical, wideTargets ? 7 : 0)
                 .contentShape(Rectangle())
+                .padding(.vertical, wideTargets ? -7 : 0)
         }
         .buttonStyle(.plain)
         .accessibilityLabel(Text(verbatim: label))
         .accessibilityIdentifier(identifierPrefix + "." + id)
         .help(Text(verbatim: label))
+    }
+}
+
+/// The stamp palette: 👍 and the quick five, ＋ for any emoji, then more
+/// stamps, in 44 pt cells. Each cell toggles its stamp and the palette stays
+/// open; the owner's stamps are drawn selected (the selection fill and a 1 pt
+/// accent edge, the selection radius).
+struct LAAStampPalette: View {
+    let selected: [String]
+    var identifierPrefix = "chat.message"
+    let onToggle: (String) -> Void
+    let onAdd: () -> Void
+
+    var body: some View {
+        let columns = LAAStampSet.quick.count + 1
+        let rows = [LAAStampSet.quick] + stride(from: 0, to: LAAStampSet.more.count, by: columns).map {
+            Array(LAAStampSet.more[$0..<min($0 + columns, LAAStampSet.more.count)])
+        }
+        VStack(alignment: .leading, spacing: 2) {
+            ForEach(rows.indices, id: \.self) { index in
+                HStack(spacing: 2) {
+                    ForEach(rows[index], id: \.self) { emoji in cell(emoji) }
+                    if index == 0 {
+                        Button(action: onAdd) {
+                            Image(systemName: "plus").font(.system(size: 18)).foregroundStyle(LAAColor.text)
+                                .frame(width: 44, height: 44).contentShape(Rectangle())
+                        }
+                        .accessibilityLabel(Text(verbatim: "スタンプを追加"))
+                        .accessibilityIdentifier(identifierPrefix + ".reaction.add")
+                    }
+                }
+            }
+        }
+        .buttonStyle(.plain)
+        .padding(6)
+    }
+
+    private func cell(_ emoji: String) -> some View {
+        let on = selected.contains(emoji)
+        return Button { onToggle(emoji) } label: {
+            Text(verbatim: emoji).font(.system(size: 24))
+                .frame(width: 44, height: 44)
+                .background {
+                    if on {
+                        RoundedRectangle(cornerRadius: LAARadius.selection, style: .continuous)
+                            .fill(LAAColor.selectionFill)
+                            .overlay {
+                                RoundedRectangle(cornerRadius: LAARadius.selection, style: .continuous)
+                                    .strokeBorder(LAAColor.link, lineWidth: 1)
+                            }
+                    }
+                }
+                .contentShape(Rectangle())
+        }
+        .accessibilityLabel(Text(verbatim: on ? "スタンプ \(emoji) を外す" : "スタンプ \(emoji)"))
+        .accessibilityAddTraits(on ? .isSelected : [])
+        .accessibilityIdentifier(identifierPrefix + ".reaction." + emoji)
+        .sensoryFeedback(.selection, trigger: on)
     }
 }
 

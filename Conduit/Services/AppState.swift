@@ -26106,6 +26106,11 @@ final class AppState: ObservableObject {
     /// back and says why. Hermes passes the reaction to the agent with the
     /// next message, so nothing is sent now.
     func react(to messageId: String, with emoji: String) async {
+#if LAA_BUILD
+        // LAA keeps several stamps per reply on the Bridge (LAAMessageStamps);
+        // Hermes' one-reaction Tapback is the fallback without it.
+        if await laaToggleStamp(on: messageId, emoji: emoji) { return }
+#endif
         guard let sessionId = activeSessionId,
               let index = messages.firstIndex(where: { $0.id == messageId }),
               canReact(to: messages[index]),

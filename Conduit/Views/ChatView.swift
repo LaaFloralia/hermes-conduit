@@ -3092,8 +3092,9 @@ struct AssistantBubble: View {
             let text = ReplyQuoteEnvelope.parse(message.content)?.message ?? message.content
             VStack(alignment: .leading, spacing: 0) {
                 // A hold on the text selects it, as in Safari (owner,
-                // 2026-11-16); copy, reply, reactions, good and read aloud
-                // are the row below. Good is the 👍 reaction Hermes keeps.
+                // 2026-11-16); copy, reply, stamps, good and read aloud are
+                // the row below. Good is the 👍 stamp. In All Staff the row
+                // is copy, reply and stamps only (owner, 2026-12-04).
                 // The container keeps its children's own identifiers
                 // (code-block Copy stays chat.code.copy, BUS-411).
                 reply.accessibilityElement(children: .contain)
@@ -3101,15 +3102,15 @@ struct AssistantBubble: View {
                     // A Drive file a reply names opens in the app's Drive viewer.
                     .modifier(LAADriveLinkOpener())
                 if message.role == .assistant {
-                    LAAMessageActionBar(
+                    LAAReplyActionBar(
+                        message: message,
                         text: text,
-                        onQuote: nil,
+                        profile: appState.laaStampProfile,
+                        isAllStaff: appState.laaIsAllStaffChat,
                         onReply: rowState.isOffline ? nil : { appState.replyInComposer(to: message) },
-                        onReact: rowState.canReact(to: message) ? { emoji in Task { await appState.react(to: message.id, with: emoji) } } : nil,
-                        liked: rowState.canReact(to: message)
-                            ? message.reactions.contains { $0.isFromUser && $0.emoji == "👍" } : nil,
-                        onLike: { Task { await appState.react(to: message.id, with: "👍") } },
-                        onRead: laaReadAloud)
+                        onToggle: laaStampToggle,
+                        onRead: laaReadAloud,
+                        online: !rowState.isOffline)
                     .padding(.leading, -8)
                 }
             }
@@ -3121,6 +3122,13 @@ struct AssistantBubble: View {
     }
 
 #if LAA_BUILD
+    /// Turns one of the owner's stamps on or off; nil where the reply cannot
+    /// take reactions (offline, a turn writing it).
+    private var laaStampToggle: ((String) -> Void)? {
+        guard rowState.canReact(to: message) else { return nil }
+        return { emoji in Task { await appState.react(to: message.id, with: emoji) } }
+    }
+
     /// Read aloud, under an employee's reply on the iPhone. The Mac's chat
     /// has no read-aloud button (HO-29).
     private var laaReadAloud: (() -> Void)? {
@@ -3159,17 +3167,25 @@ struct AssistantBubble: View {
                 ? ChatPinReplyAction(message: message, appState: appState)
                 : nil)
 
+#if LAA_BUILD
+            // The stamps follow the prose; tapping one takes it off or adds it.
+            LAAReplyStampRow(
+                message: message,
+                agentName: identity.name,
+                profile: appState.laaStampProfile,
+                canStamp: rowState.canReact(to: message),
+                onToggle: { emoji in Task { await appState.react(to: message.id, with: emoji) } }
+            )
+            .zIndex(1)
+#else
             if !message.reactions.isEmpty {
                 MessageReactionChips(
                     reactions: message.reactions,
                     agentName: identity.name,
                     onTap: rowState.canReact(to: message) ? { showsTapback = true } : nil
                 )
-#if LAA_BUILD
-                // No bubble edge to sit on: the chips follow the prose.
-                .zIndex(1)
-#endif
             }
+#endif
 
 #if !LAA_BUILD
             HStack(spacing: 4) {
