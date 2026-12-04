@@ -401,3 +401,103 @@ test('unified 5-group picker exposes billing labels, both DeepSeek seats, Pi API
   badDefault.picker.defaultProfile = 'deepseek-flash-high';
   assert.equal(sessionOptionsFrom(badDefault).defaultProfile, null);
 });
+
+test('Pi MiniMax M4 and full Session -> Staff Chat parity preserve billing, metered, uncensored, and non-confidential flags', () => {
+  const table = {
+    models: {
+      'claude-opus-5-5': { label: 'Claude Opus 5.5', modelId: 'claude-opus-5-5' },
+      'gemini-4-neon': { label: 'Gemini 4 Neon', modelId: 'gemini-4-neon' },
+      'minimax-m4': { label: 'MiniMax M4', modelId: 'minimax-m4' },
+      'deepseek-flash': { label: 'DeepSeek V4.1 Flash', modelId: 'deepseek-v4.1-flash' },
+      'kimi-abliterated': { label: 'Kimi 3.1 Pro Abliterated', modelId: 'kimi-k3.1-pro-abliterated' },
+      'colab-gemma-4-26b-a4b': { label: 'Gemma 4 26B-A4B Abliterated', modelId: 'laa-colab-open-llm' },
+      'swe-2.1': { label: 'SWE-2.1', modelId: 'swe-2-1-medium' },
+    },
+    profiles: {
+      'opus-medium': { model: 'claude-opus-5-5', harness: 'claude', effort: 'medium' },
+      'neon-high': { model: 'gemini-4-neon', harness: 'antigravity', effort: 'high' },
+      'agy-opus-low': { model: 'claude-opus-5-5', harness: 'antigravity', effort: 'low', manual: true },
+      'agy-opus-medium': { model: 'claude-opus-5-5', harness: 'antigravity', effort: 'medium' },
+      'agy-opus-high': { model: 'claude-opus-5-5', harness: 'antigravity', effort: 'high' },
+      'pi-api-neon-high': { model: 'gemini-4-neon', harness: 'pi-gemini-api', effort: 'high', manual: true },
+      'pi-api-opus-medium': { model: 'claude-opus-5-5', harness: 'pi-claude-api', effort: 'medium', manual: true },
+      'pi-deepseek-flash-high': { model: 'deepseek-flash', harness: 'pi-opencode-go', effort: 'high', manual: true },
+      'pi-deepseek-flash-max': { model: 'deepseek-flash', harness: 'pi-opencode-go', effort: 'max', manual: true },
+      'pi-minimax-m4-high': { model: 'minimax-m4', harness: 'pi-opencode-go', effort: 'high', manual: true },
+      'pi-minimax-m4-xhigh': { model: 'minimax-m4', harness: 'pi-opencode-go', effort: 'xhigh', manual: true },
+      'pi-minimax-m4-max': { model: 'minimax-m4', harness: 'pi-opencode-go', effort: 'max', manual: true },
+      'pi-kimi-abliterated-high': { model: 'kimi-abliterated', harness: 'pi-refuseless', effort: 'high', manual: true },
+      'pi-colab-llm-medium': { model: 'colab-gemma-4-26b-a4b', harness: 'pi-colab-llm', effort: 'medium', manual: true },
+      'swe-high': { model: 'swe-2.1', harness: 'devin', effort: 'high', manual: true },
+    },
+    entrances: [
+      { kind: 'work', status: 'active', work: { provider: 'antigravity', model: '{{id:claude-opus-5-5}}', thinking: null } },
+      { kind: 'work', status: 'manual', work: { provider: 'pi-gemini-api', model: '{{id:gemini-4-neon}}', thinking: null } },
+      { kind: 'work', status: 'manual', work: { provider: 'pi-claude-api', model: '{{id:claude-opus-5-5}}', thinking: null } },
+      { kind: 'work', status: 'manual', work: { provider: 'pi-opencode-go', model: '{{id:deepseek-flash}}', thinking: null } },
+      { kind: 'work', status: 'manual', work: { provider: 'pi-opencode-go', model: '{{id:minimax-m4}}', thinking: null } },
+      { kind: 'work', status: 'manual', work: { provider: 'pi-refuseless', model: '{{id:kimi-abliterated}}', thinking: 'high' } },
+      { kind: 'work', status: 'manual', work: { provider: 'pi-colab-llm', model: '{{id:colab-gemma-4-26b-a4b}}', thinking: null } },
+    ],
+    employees: {
+      providers: {
+        claude: 'claude-subscription-directsdk-experimental',
+        antigravity: 'laa-agy',
+        devin: 'laa-devin',
+        'pi-gemini-api': 'laa-pi',
+        'pi-claude-api': 'laa-pi',
+        'pi-opencode-go': 'laa-pi',
+        'pi-refuseless': 'laa-pi',
+        'pi-colab-llm': 'laa-pi',
+      },
+    },
+    picker: {
+      defaultProfile: 'opus-medium',
+      harnesses: [
+        group('hermes', 'Hermes', 0),
+        group('antigravity', 'Antigravity', 1),
+        group('claude', 'Claude', 2),
+        group('pi', 'Pi', 3),
+        group('devin', 'Devin', 4),
+      ],
+      models: [
+        model('claude', 'claude-opus-5-5', ['opus-medium'], 'medium', ['session', 'chat']),
+        model('antigravity', 'gemini-4-neon', ['neon-high'], 'high', ['session', 'chat']),
+        model('antigravity', 'claude-opus-5-5', ['agy-opus-low', 'agy-opus-medium', 'agy-opus-high'], 'medium', ['session', 'chat']),
+        model('pi', 'gemini-4-neon', ['pi-api-neon-high'], 'high', ['session', 'chat']),
+        model('pi', 'claude-opus-5-5', ['pi-api-opus-medium'], 'medium', ['session', 'chat']),
+        model('pi', 'deepseek-flash', ['pi-deepseek-flash-high', 'pi-deepseek-flash-max'], 'high', ['session', 'chat']),
+        model('pi', 'minimax-m4', ['pi-minimax-m4-high', 'pi-minimax-m4-xhigh', 'pi-minimax-m4-max'], 'high', ['session', 'chat']),
+        model('pi', 'kimi-abliterated', ['pi-kimi-abliterated-high'], 'high', ['session', 'chat']),
+        model('pi', 'colab-gemma-4-26b-a4b', ['pi-colab-llm-medium'], 'medium', ['session', 'chat']),
+        model('devin', 'swe-2.1', ['swe-high'], 'high', ['session', 'chat']),
+      ],
+    },
+  };
+  const opt = sessionOptionsFrom(table, () => ({ available: true }));
+  assert.equal(opt.models.length, 10);
+  assert.equal(opt.chat.models.length, 10, 'every active Session model must be published in Staff Chat');
+  assert.ok(opt.chat.models.every((row) => row.harnessId === 'hermes'));
+
+  const sessionMm = opt.models.find((m) => m.provider === 'pi-opencode-go' && m.model === 'minimax-m4');
+  assert.deepEqual([sessionMm.efforts, sessionMm.defaultEffort, sessionMm.manual, sessionMm.metered, sessionMm.nonConfidential],
+    [['high', 'xhigh', 'max'], 'high', true, undefined, true]);
+  const chatMm = opt.chat.models.find((m) => m.provider === 'pi-opencode-go' && m.chatModel === 'minimax-m4');
+  assert.deepEqual([chatMm.chatProvider, chatMm.efforts, chatMm.manual, chatMm.metered, chatMm.nonConfidential],
+    ['laa-pi', ['high', 'xhigh', 'max'], true, undefined, true]);
+
+  const chatKimi = opt.chat.models.find((m) => m.provider === 'pi-refuseless');
+  assert.deepEqual([chatKimi.chatProvider, chatKimi.chatModel, chatKimi.metered, chatKimi.uncensored, chatKimi.manual],
+    ['laa-pi', 'kimi-k3.1-pro-abliterated', true, true, true]);
+  const chatColab = opt.chat.models.find((m) => m.provider === 'pi-colab-llm');
+  assert.deepEqual([chatColab.chatProvider, chatColab.chatModel, chatColab.uncensored, chatColab.manual],
+    ['laa-pi', 'laa-colab-open-llm', true, true]);
+  const chatDevin = opt.chat.models.find((m) => m.provider === 'devin');
+  assert.deepEqual([chatDevin.chatProvider, chatDevin.chatModel, chatDevin.manual], ['laa-devin', 'swe-2-1-medium', true]);
+  const chatAgy3p = opt.chat.models.find((m) => m.provider === 'antigravity' && m.chatModel === 'claude-opus-5-5');
+  assert.deepEqual([chatAgy3p.chatProvider, chatAgy3p.efforts], ['laa-agy', ['low', 'medium', 'high']]);
+
+  const badDefault = structuredClone(table);
+  badDefault.picker.defaultProfile = 'pi-minimax-m4-high';
+  assert.equal(sessionOptionsFrom(badDefault).defaultProfile, null, 'Pi MiniMax M4 must never become the automatic default');
+});

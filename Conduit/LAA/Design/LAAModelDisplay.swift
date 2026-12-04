@@ -5,7 +5,7 @@ import Foundation
 enum LAAModelDisplay {
     static func name(_ identifier: String, label: String? = nil) -> String {
         if let label, !label.isEmpty, label != identifier, isDisplayLabel(label),
-           !["gpt-", "deepseek-", "claude-", "opus-", "sonnet-", "haiku-", "fable-", "mythos-", "gemini-"].contains(where: { label.lowercased().hasPrefix($0) }) { return label }
+           !["gpt-", "deepseek-", "minimax-", "claude-", "opus-", "sonnet-", "haiku-", "fable-", "mythos-", "gemini-"].contains(where: { label.lowercased().hasPrefix($0) }) { return label }
         var model = identifier
         if let data = model.data(using: .utf8), let route = try? JSONDecoder().decode([String].self, from: data), route.count == 2 {
             model = route[1]
@@ -33,6 +33,17 @@ enum LAAModelDisplay {
         }
         if lower.hasPrefix("deepseek-v") {
             return "DeepSeek V" + model.dropFirst("deepseek-v".count).split(separator: "-").map { $0.prefix(1).uppercased() + $0.dropFirst() }.joined(separator: " ")
+        }
+        if lower.hasPrefix("minimax-") {
+            let words = model.dropFirst("minimax-".count).split(separator: "-").map { part -> String in
+                let s = String(part)
+                if s.lowercased().hasPrefix("m"), s.count > 1,
+                   s.dropFirst().allSatisfy({ ($0 >= "0" && $0 <= "9") || $0 == "." }) {
+                    return "M" + s.dropFirst()
+                }
+                return s.prefix(1).uppercased() + s.dropFirst()
+            }
+            return (["MiniMax"] + words).joined(separator: " ")
         }
         if lower.hasPrefix("gpt-") {
             return "GPT-" + model.dropFirst(4).split(separator: "-").map { $0.prefix(1).uppercased() + $0.dropFirst() }.joined(separator: " ")
