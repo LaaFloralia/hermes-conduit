@@ -75,18 +75,17 @@ struct LAAAppearanceOrbStyleRow: View {
             LAAOrbView(state: .thinking, diameter: LAASpace.s24)
                 .id(store.style)
                 .accessibilityHidden(true)
-            Picker(
-                selection: Binding(
-                    get: { store.style },
-                    set: { next in
-                        Haptics.selection()
-                        store.select(next)
-                    }
-                ),
-                label: { Text(verbatim: "Thinking Orb") }
-            ) {
+            Picker(selection: Binding(
+                get: { store.style },
+                set: { next in
+                    Haptics.selection()
+                    store.select(next)
+                }
+            )) {
                 Text(verbatim: "Glowing Burst").tag(LAAOrbStyle.glowingBurst)
                 Text(verbatim: "Classic").tag(LAAOrbStyle.classic)
+            } label: {
+                Text(verbatim: "Thinking Orb")
             }
             .pickerStyle(.menu)
             .labelsHidden()
