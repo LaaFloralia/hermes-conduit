@@ -85,7 +85,7 @@ struct LAAOwnerTasksView: View {
             Button { showingPending = true } label: {
                 HStack(spacing: LAASpacing.x1) {
                     Text(verbatim: "送信待ち・下書き")
-                    LAANotificationBadge(count: pendingCount, style: .subtle, separationRing: false).accessibilityHidden(true)
+                    LAANotificationBadge(count: pendingCount, style: .prominent, size: .compact, separationRing: false).accessibilityHidden(true)
                 }
             }
             .accessibilityValue(Text(verbatim: "\(pendingCount)"))

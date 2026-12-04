@@ -68,20 +68,10 @@ struct LAATaskBatchBar: View {
 
     var body: some View {
         HStack(spacing: LAASpacing.x1) {
-            Button(action: clear) {
-                Image(systemName: "xmark")
-                    .font(.system(size: 12, weight: .semibold))
-                    .foregroundStyle(LAAColor.secondaryText)
-                    .frame(width: height, height: height)
-                    .laaGlass(in: Circle())
-                    .frame(width: LAASpacing.minimumTouchTarget, height: LAASpacing.minimumTouchTarget)
-                    .contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
-            .disabled(progress != nil)
-            .padding(.leading, -6)
-            .accessibilityLabel(Text(verbatim: "Clear Selection"))
-            .accessibilityIdentifier("work.tasks.clearSelection")
+            LAAChromeIconButton(icon: .close, label: "Clear Selection", identifier: "work.tasks.clearSelection",
+                                tint: LAAColor.secondaryText, action: clear)
+                .disabled(progress != nil)
+                .padding(.leading, -6)
             Text(verbatim: "\(count)件を選択中")
                 .laaTextStyle(.secondary).monospacedDigit()
                 .foregroundStyle(LAAColor.secondaryText)

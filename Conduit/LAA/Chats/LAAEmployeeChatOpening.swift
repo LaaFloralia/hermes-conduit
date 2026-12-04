@@ -255,12 +255,10 @@ struct LAAEmployeeChatOpeningView: View {
                             LAAMenuReason(text: "接続後に推論の強さを変更できます")
                         }
                         Spacer(minLength: 0)
-                        Button { _ = queueSend() } label: {
-                            Image(systemName: "arrow.up").frame(width: ComposerShared.rowControlSize, height: ComposerShared.rowControlSize)
-                        }.buttonStyle(.plain)
-                            .disabled(!canQueue)
-                            .accessibilityLabel(Text(verbatim: LAACopy.chatSend))
-                            .accessibilityIdentifier("laa.chats.preview.send")
+                        LAAGlassActionButton(systemImage: "arrow.up", label: LAACopy.chatSend, role: .send,
+                                             enabled: canQueue, identifier: "laa.chats.preview.send") {
+                            _ = queueSend()
+                        }
                     }
                 }.fixedSize(horizontal: false, vertical: true).padding(.horizontal, 20).padding(.vertical, 8)
             }

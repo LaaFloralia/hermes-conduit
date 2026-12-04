@@ -122,8 +122,12 @@ struct LAATodayView: View {
     @ViewBuilder private var desktopBody: some View {
         if calendar.mode == .habits {
             VStack(alignment: .leading, spacing: LAASpacing.x3) {
-                LAAScreenHeader(title: "Today", identifier: "laa.today.title")
-                LAASegmentedControl(values: LAACalendarMode.visibleModes, selection: $calendar.mode, title: \.title, identifier: { "laa.calendar.mode." + $0.rawValue })
+                VStack(alignment: .leading, spacing: LAASpacing.x3) {
+                    LAAScreenHeader(title: "Today", identifier: "laa.today.title")
+                    LAASegmentedControl(values: LAACalendarMode.visibleModes, selection: $calendar.mode, title: \.title, identifier: { "laa.calendar.mode." + $0.rawValue })
+                }
+                .padding(.horizontal, LAASpacing.horizontal)
+                .padding(.top, LAASpacing.horizontal)
                 LAAHabitsView(model: habits, showCreate: $showNewHabit, connect: { showPairing = true })
             }
         } else if bridge.status != .paired {

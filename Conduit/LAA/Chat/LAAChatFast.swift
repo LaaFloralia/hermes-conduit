@@ -118,7 +118,8 @@ struct LAAChatFastCapsule: View {
                         }
                     }
                 } label: { label }
-                .menuStyle(.button)
+                .menuStyle(.borderlessButton)
+                .menuIndicator(.hidden)
                 .buttonStyle(.plain)
             }
         }

@@ -159,6 +159,25 @@ final class LAADesignTokensTests: XCTestCase {
         XCTAssertEqual(LAAGlassActionButton.touch, LAASpacing.minimumTouchTarget, accuracy: 0.001)
         XCTAssertEqual(LAAGlassActionButton.size, LAAType.iconButton.visual * LAAType.platformScale, accuracy: 0.001)
     }
+
+    func testChromeButtonClusterSpacingAndProportionalBadgeAnchor() {
+        let metrics = LAAButtonMetrics.chromeIcon
+        XCTAssertGreaterThanOrEqual(LAAButtonMetrics.clusterSpacing, 0)
+        // Visual gap between adjacent glass circles is consistently 8 pt (native) on both iPhone and Mac.
+        let visualGap = (LAAButtonMetrics.chromeSurfaceHit - metrics.visual) + LAAButtonMetrics.clusterSpacing
+        XCTAssertEqual(visualGap / LAAType.platformScale, LAASpace.s8, accuracy: 0.001)
+        // Top-right badge anchor keeps identical ~39% X / ~28% Y proportions across 36 pt (iPhone) and 28 pt (Mac) circles.
+        XCTAssertEqual(LAAButtonMetrics.badgeTrailingInset / metrics.visual, 0.39, accuracy: 0.02)
+        XCTAssertEqual(LAAButtonMetrics.badgeTopInset / metrics.visual, 0.28, accuracy: 0.02)
+    }
+
+    func testCanonicalNotificationBadgeFormattingAndThemeRowBudget() {
+        XCTAssertNil(LAANotificationBadge.label(for: 0))
+        XCTAssertEqual(LAANotificationBadge.label(for: 1), "1")
+        XCTAssertEqual(LAANotificationBadge.label(for: 99), "99")
+        XCTAssertEqual(LAANotificationBadge.label(for: 100), "99+")
+        XCTAssertEqual(LAASettingsCardThemeRow.swatchHitWidth * Double(LAAThemeSets.all.count), 140, accuracy: 0.001)
+    }
 }
 
 final class LAATabModelTests: XCTestCase {

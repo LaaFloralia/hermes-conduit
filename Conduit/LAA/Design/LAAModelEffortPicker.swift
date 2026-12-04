@@ -152,7 +152,8 @@ struct LAAModelEffortPickers<ModelMenu: View, EffortMenu: View>: View {
                                     attention: attention, changing: changingModel, harness: harness,
                                     placeholder: placeholder)
                 }
-                .menuStyle(.button)
+                .menuStyle(.borderlessButton)
+                .menuIndicator(.hidden)
                 .buttonStyle(.plain)
                 .accessibilityLabel(Text(verbatim: "Model"))
                 .accessibilityValue(Text(verbatim: spokenModel))
@@ -173,7 +174,8 @@ struct LAAModelEffortPickers<ModelMenu: View, EffortMenu: View>: View {
                     LAAEffortCapsule(effort: effort, current: current, changing: changingEffort,
                                      tone: LAAModelRank.of(model).tone, placeholder: placeholder)
                 }
-                .menuStyle(.button)
+                .menuStyle(.borderlessButton)
+                .menuIndicator(.hidden)
                 .buttonStyle(.plain)
                 .fixedSize()
                 .accessibilityLabel(Text(verbatim: "Effort"))

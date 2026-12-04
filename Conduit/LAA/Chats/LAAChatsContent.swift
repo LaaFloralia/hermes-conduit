@@ -33,6 +33,7 @@ struct LAAChatsContent: View {
     var projectsAppeared: (() -> Void)? = nil
 
     @Environment(\.laaDesktop) private var laaDesktop
+    @Environment(\.laaBehindSettingsCard) private var behindSettingsCard
     @State private var query = ""
     @State private var showSearch = false
     @State private var hoveredRow: String?
@@ -125,8 +126,10 @@ struct LAAChatsContent: View {
         .navigationBarTitleDisplayMode(.inline)
         .toolbarBackground(.hidden, for: .navigationBar)
         .toolbar {
-            if settingsAvailable && !laaDesktop { LAASettingsToolbar(action: openSettings) }
-            if !laaDesktop { LAAChromeToolbarItem { newChatButton } }
+            if !behindSettingsCard {
+                if settingsAvailable && !laaDesktop { LAASettingsToolbar(action: openSettings) }
+                if !laaDesktop { LAAChromeToolbarItem { newChatButton } }
+            }
         }
         .scrollDismissesKeyboard(.interactively)
         .onChange(of: query) { _, _ in

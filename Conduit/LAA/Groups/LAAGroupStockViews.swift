@@ -47,35 +47,18 @@ struct LAAGroupStockButton: View {
         let hint = canStock ? addHint
             : (count == 0 ? "本文のみ追加できます。" : (isExpanded ? "一覧を閉じます。" : "一覧を開きます。"))
         Button(action: canStock ? onStock : onToggle) {
-            Image(systemName: "tray.and.arrow.down")
-                .font(.system(size: LAAType.iconButton.icon * LAAType.platformScale, weight: .regular))
-                .foregroundStyle(ink)
-                .frame(width: LAAGlassActionButton.size, height: LAAGlassActionButton.size)
-                .laaGlass(in: Circle(), interactive: isInteractive)
-                .overlay(alignment: .topTrailing) {
-                    LAANotificationBadge(count: count, style: .prominent, size: .standard, separationRing: true)
-                        .accessibilityHidden(true)
-                        .laaChromeBadgeAnchor()
-                }
-                .contentShape(Circle().inset(by: -(LAAGlassActionButton.touch - LAAGlassActionButton.size) / 2))
+            LAAChromeIconSurface(systemName: "tray.and.arrow.down", tint: ink, interactive: isInteractive,
+                                 badgeCount: count, badgeStyle: .prominent,
+                                 badgeIdentifier: "composer.group.stock.badge",
+                                 probeIdentifier: "composer.group.stock")
         }
-        .buttonStyle(LAAStockPressStyle())
+        .buttonStyle(LAATactilePressButtonStyle())
         .disabled(!isInteractive)
         .accessibilityLabel(Text(verbatim: label))
         .accessibilityValue(Text(verbatim: "\(count)件"))
         .accessibilityHint(Text(verbatim: hint))
         .accessibilityIdentifier("composer.group.stock")
         .macTooltip(label)
-    }
-}
-
-private struct LAAStockPressStyle: ButtonStyle {
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-
-    func makeBody(configuration: Configuration) -> some View {
-        configuration.label
-            .scaleEffect(configuration.isPressed && !reduceMotion ? 0.94 : 1)
-            .animation(reduceMotion ? nil : .easeOut(duration: 0.08), value: configuration.isPressed)
     }
 }
 
@@ -496,7 +479,10 @@ private struct LAAGroupStockEditSheet: View {
             .disabled(isWorking)
             .navigationTitle(Text(verbatim: StockCopy.editTitle))
             .toolbar {
-                ToolbarItem(placement: .cancellationAction) { Button(StockCopy.close) { dismiss() } }
+                LAAChromeToolbarItem(placement: .cancellationAction) {
+                    LAACloseButton(label: StockCopy.close) { dismiss() }
+                        .accessibilityIdentifier("laa.group.stock.edit.close")
+                }
                 ToolbarItem(placement: .confirmationAction) {
                     Button(StockCopy.save) {
                         guard let clean = LAAGroupStockDraft.outboundText(text) else { return }

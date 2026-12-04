@@ -111,17 +111,11 @@ struct LAAFindingBoardView: View {
                 HStack(spacing: LAASpacing.x2) {
                     if board.loading && board.items.isEmpty { LAALoadingDots() }
                     Spacer(minLength: 0)
-                    Button { Task { await board.load(bridge) } } label: {
-                        Image(systemName: "arrow.clockwise")
-                            .frame(width: LAASpacing.minimumTouchTarget, height: LAASpacing.minimumTouchTarget)
-                            .contentShape(Rectangle())
+                    LAAChromeIconButton(systemName: "arrow.clockwise", label: "再読み込み", identifier: "work.findings.reload") {
+                        Task { await board.load(bridge) }
                     }
-                    .buttonStyle(.plain)
-                    .foregroundStyle(LAAColor.link)
-                    .accessibilityLabel(Text(verbatim: "再読み込み"))
                     .macTooltip("Reload (⌘R)")
                     .disabled(board.loading)
-                    .accessibilityIdentifier("work.findings.reload")
                 }
                 .padding(.horizontal, LAASpacing.x3)
                 .padding(.vertical, LAASpacing.x2)

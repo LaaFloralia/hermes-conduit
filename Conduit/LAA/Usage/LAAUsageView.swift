@@ -42,8 +42,8 @@ struct LAAUsageSheetClose: ViewModifier {
 
     func body(content: Content) -> some View {
         content.toolbar {
-            ToolbarItem(placement: .cancellationAction) {
-                Button("Close") { dismiss() }
+            LAAChromeToolbarItem(placement: .cancellationAction) {
+                LAACloseButton { dismiss() }
                     .accessibilityIdentifier("laa.usage.close")
             }
         }

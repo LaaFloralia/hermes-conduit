@@ -725,7 +725,8 @@ struct LAAWorkRequirementStatusControl: View {
                 .frame(width: LAASpacing.minimumTouchTarget, height: LAASpacing.minimumTouchTarget)
                 .contentShape(Rectangle())
         }
-        .menuStyle(.button)
+        .menuStyle(.borderlessButton)
+        .menuIndicator(.hidden)
         .buttonStyle(.plain)
         .disabled(busy || !canChange)
         .padding(.leading, -12)
