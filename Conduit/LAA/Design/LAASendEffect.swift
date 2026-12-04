@@ -8,6 +8,9 @@ import UIKit
 /// the screen up and to the left with a soft light under them, Send turns
 /// into a lit orb and everything is gone in under a second, where the
 /// thinking row carries on. The send itself never waits for it.
+/// 2026-12-05 (owner 「送信ボタン押下時の青エフェクトも超強化」): a luminous halo
+/// flashes on Send and two shockwave rings leave it; every layer is the one
+/// blue (pane rims are that blue lifted toward white, not the glass's tan).
 /// Every value is `LAASendEffectStyle` (LAAEffectStyles.swift). Plain Core
 /// Animation layers: no Canvas, blur or offscreen surface; a display link
 /// lives only while a burst plays, to keep it on Send as Send moves.
@@ -21,7 +24,8 @@ struct LAASendEffect: UIViewRepresentable {
     }
     var request: Request?
     var color: Color
-    /// The glass's rim light (tan on the paper, the light glass in the dark).
+    /// The glass's rim light. Kept for the call site; the burst no longer
+    /// draws it (2026-12-05: one blue only, the tan read as brown).
     var rim: Color
     var reduceMotion: Bool
     var style: LAASendEffectStyle = .current
@@ -34,10 +38,7 @@ struct LAASendEffect: UIViewRepresentable {
         return view
     }
     func updateUIView(_ view: LAASendEffectView, context: Context) {
-        guard let request, view.seenRequest != request.id else { return }
-        view.seenRequest = request.id
-        guard LAASendEffectView.claim(request) else { return }
-        view.play(color: UIColor(color), rim: UIColor(rim), reduceMotion: reduceMotion, style: style)
+        view.receive(request, color: UIColor(color), reduceMotion: reduceMotion, style: style)
     }
 }
 
@@ -75,6 +76,20 @@ final class LAASendEffectView: UIView, CAAnimationDelegate {
     }
     required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
 
+    /// A SwiftUI update carrying the current request. Updates repeat for
+    /// every state change while the request is unchanged; only the first,
+    /// fresh hearing of a send plays it. Returns whether it played.
+    @discardableResult
+    func receive(_ request: LAASendEffect.Request?, color: UIColor, reduceMotion: Bool,
+                 style: LAASendEffectStyle = .current, now: CFTimeInterval = CACurrentMediaTime(),
+                 lowPower: Bool = ProcessInfo.processInfo.isLowPowerModeEnabled) -> Bool {
+        guard let request, seenRequest != request.id else { return false }
+        seenRequest = request.id
+        guard Self.claim(request, now: now) else { return false }
+        play(color: color, rim: color, reduceMotion: reduceMotion, style: style, lowPower: lowPower)
+        return true
+    }
+
     /// The burst draws on the window's own layer, above the transcript and
     /// the composer, so no container clips the field it spreads over; on
     /// this view's layer when there is no window.
@@ -83,11 +98,12 @@ final class LAASendEffectView: UIView, CAAnimationDelegate {
         clearBurst()
         let dark = traitCollection.userInterfaceStyle == .dark
         let accent = style.color?.ui(dark: dark) ?? color.resolvedColor(with: traitCollection)
-        let light = rim.resolvedColor(with: traitCollection)
+        // The pane rims: the same blue lifted toward white (`rim` is not drawn).
+        let light = style.rimColor?.ui(dark: dark) ?? accent
         let curve = CAMediaTimingFunction(controlPoints: style.curve[0], style.curve[1], style.curve[2], style.curve[3])
         let now = CACurrentMediaTime()
         startedAt = now
-        let total = style.duration
+        let total = style.playedDuration
         func at(_ time: CFTimeInterval) -> NSNumber { NSNumber(value: min(1, max(0, time / total))) }
 
         originOffset = style.originOffset
@@ -153,29 +169,66 @@ final class LAASendEffectView: UIView, CAAnimationDelegate {
             bloomGroup.beginTime = now
             bloom.add(bloomGroup, forKey: "bloom")
 
-            // The rim light leaves Send's glass edge once.
-            let ring = CAShapeLayer()
-            ring.path = core.path
-            ring.fillColor = nil
-            ring.strokeColor = accent.cgColor
-            ring.lineWidth = style.paneRim
-            ring.opacity = 0
-            root.addSublayer(ring)
-            let grow = CABasicAnimation(keyPath: "transform.scale")
-            grow.fromValue = 1
-            grow.toValue = 3
-            grow.duration = style.travel
-            grow.timingFunction = curve
-            let glow = CAKeyframeAnimation(keyPath: "opacity")
-            glow.values = [0, 0.9, 0]
-            glow.keyTimes = [0, 0.25, 1]
-            glow.duration = style.travel
-            let release = CAAnimationGroup()
-            release.animations = [grow, glow]
-            release.duration = style.travel
-            release.beginTime = now + style.spreadStart
-            release.fillMode = .backwards
-            ring.add(release, forKey: "release")
+            // A tight luminous halo flashes on Send as it is pressed.
+            let halo = CAGradientLayer()
+            halo.type = .radial
+            halo.colors = [accent.withAlphaComponent(1).cgColor, accent.withAlphaComponent(0.5).cgColor, accent.withAlphaComponent(0).cgColor]
+            halo.locations = [0, 0.45, 1]
+            halo.startPoint = CGPoint(x: 0.5, y: 0.5)
+            halo.endPoint = CGPoint(x: 1, y: 1)
+            halo.bounds = CGRect(x: 0, y: 0, width: 2 * style.haloRadius, height: 2 * style.haloRadius)
+            halo.opacity = 0
+            root.insertSublayer(halo, above: bloom)
+            let haloFade = CAKeyframeAnimation(keyPath: "opacity")
+            haloFade.values = [0, style.haloOpacity, style.haloOpacity * 0.35, 0, 0]
+            haloFade.keyTimes = [0, at(style.haloPeak), at(style.orbStart), at(style.orbStart + 0.16), 1]
+            haloFade.duration = total
+            let haloGrow = CAKeyframeAnimation(keyPath: "transform.scale")
+            haloGrow.values = [0.5, 1, 1.15]
+            haloGrow.keyTimes = [0, at(style.haloPeak), 1]
+            haloGrow.duration = total
+            let haloGroup = CAAnimationGroup()
+            haloGroup.animations = [haloFade, haloGrow]
+            haloGroup.duration = total
+            haloGroup.beginTime = now
+            halo.add(haloGroup, forKey: "halo")
+
+            // Shockwave rings leave Send's glass edge: each a soft wide band
+            // under a crisp line, both the one blue.
+            for spec in style.rings {
+                for crisp in [false, true] {
+                    let ring = CAShapeLayer()
+                    ring.path = core.path
+                    ring.fillColor = nil
+                    ring.strokeColor = accent.cgColor
+                    ring.lineWidth = crisp ? spec.line : spec.band
+                    ring.opacity = 0
+                    root.addSublayer(ring)
+                    let peak: Float = crisp ? 0.95 : spec.bandOpacity
+                    let grow = CABasicAnimation(keyPath: "transform.scale")
+                    grow.fromValue = 1
+                    grow.toValue = spec.scale
+                    grow.duration = spec.travel
+                    grow.timingFunction = curve
+                    // The scale would thicken the stroke with it: the line
+                    // thins as it grows, so it lands as crisp as it left.
+                    let width = CABasicAnimation(keyPath: "lineWidth")
+                    width.fromValue = ring.lineWidth
+                    width.toValue = ring.lineWidth / spec.scale
+                    width.duration = spec.travel
+                    width.timingFunction = curve
+                    let glow = CAKeyframeAnimation(keyPath: "opacity")
+                    glow.values = [0, peak, peak * 0.6, 0]
+                    glow.keyTimes = [0, 0.18, 0.55, 1]
+                    glow.duration = spec.travel
+                    let release = CAAnimationGroup()
+                    release.animations = [grow, width, glow]
+                    release.duration = spec.travel
+                    release.beginTime = now + spec.delay
+                    release.fillMode = .backwards
+                    ring.add(release, forKey: "release")
+                }
+            }
 
             // Send turns into a lit orb as the panes settle.
             let orb = CAGradientLayer()
@@ -223,7 +276,7 @@ final class LAASendEffectView: UIView, CAAnimationDelegate {
                 let delay = style.spreadStart + spec.reach * style.stagger
                 let life = total - delay
                 let travel = CABasicAnimation(keyPath: "position")
-                travel.fromValue = NSValue(cgPoint: CGPoint(x: spec.end.x * 0.15, y: spec.end.y * 0.15))
+                travel.fromValue = NSValue(cgPoint: CGPoint(x: spec.end.x * style.paneLaunch, y: spec.end.y * style.paneLaunch))
                 travel.toValue = NSValue(cgPoint: spec.end)
                 travel.duration = style.travel
                 travel.timingFunction = curve

@@ -11,13 +11,22 @@ final class SendEffectTests: XCTestCase {
         view.frame = CGRect(x: 0, y: 0, width: 36, height: 36)
         for _ in 0..<30 { view.play(color: .systemTeal, rim: .white, reduceMotion: false, lowPower: false) }
         XCTAssertEqual(view.layer.sublayers?.count, 1, "A second press replaces the burst")
-        // The light, the tint, the rim light, the orb and one layer per pane.
-        XCTAssertLessThanOrEqual(view.burst?.sublayers?.count ?? 0, 4 + style.paneCount)
+        // The light, the halo, the tint, the orb, a band and a line per
+        // shockwave ring, and one layer per pane.
+        let decor = 4 + 2 * style.rings.count
+        XCTAssertLessThanOrEqual(view.burst?.sublayers?.count ?? 0, decor + style.paneCount)
+        XCTAssertGreaterThan(view.burst?.sublayers?.count ?? 0, decor + style.paneCount * 3 / 4, "The boosted field is drawn")
         view.play(color: .systemTeal, rim: .white, reduceMotion: false, lowPower: true)
-        XCTAssertLessThanOrEqual(view.burst?.sublayers?.count ?? 0, 4 + style.lowPowerPaneCount)
+        XCTAssertLessThanOrEqual(view.burst?.sublayers?.count ?? 0, decor + style.lowPowerPaneCount)
         view.play(color: .systemTeal, rim: .white, reduceMotion: true)
         XCTAssertEqual(view.layer.sublayers?.count, 1)
         XCTAssertEqual(view.burst?.sublayers?.count, 1, "Reduce Motion keeps only the tint")
+        // Reduce Motion: a colour change in place, nothing flies or scales.
+        let tint = try? XCTUnwrap(view.burst?.sublayers?.first)
+        XCTAssertEqual(tint?.animationKeys() ?? [], ["lit"])
+        XCTAssertEqual((tint?.animation(forKey: "lit") as? CAKeyframeAnimation)?.keyPath, "opacity")
+        XCTAssertEqual(view.burst?.animationKeys() ?? [], ["lifetime"])
+        XCTAssertEqual((view.burst?.animation(forKey: "lifetime") as? CABasicAnimation)?.keyPath, "opacity")
         XCTAssertFalse(view.isUserInteractionEnabled)
         view.didMoveToWindow()
         XCTAssertEqual(view.layer.sublayers?.count ?? 0, 0)
@@ -94,8 +103,11 @@ final class SendEffectTests: XCTestCase {
     /// glass, up and to the left within the field and the window.
     func testStyleHoldsTheValuesAndPanesLandOnTheGrid() {
         let style = LAASendEffectStyle.current
-        XCTAssertLessThan(style.duration, 1.0, "Over within a second, before the thinking row settles")
+        XCTAssertLessThanOrEqual(style.duration, LAASendEffectStyle.maxDuration, "Over within a second, before the thinking row settles")
+        XCTAssertLessThanOrEqual(style.playedDuration, 1.0)
         XCTAssertLessThanOrEqual(style.spreadStart + style.stagger + style.travel, style.duration)
+        for ring in style.rings { XCTAssertLessThanOrEqual(ring.delay + ring.travel, style.duration) }
+        XCTAssertLessThanOrEqual(style.orbStart + 0.18, style.duration)
         let panes = style.panes()
         XCTAssertEqual(panes, style.panes(), "The same send draws the same")
         XCTAssertGreaterThanOrEqual(panes.count, style.paneCount * 3 / 4)
@@ -114,9 +126,11 @@ final class SendEffectTests: XCTestCase {
             reach = pane.reach
         }
         XCTAssertGreaterThan(panes.map { -$0.end.y }.max() ?? 0, style.reach.height * 0.5, "The burst spreads well above Send")
-        // Restrained (owner, 2026-11-15 11時): about five times Send, never most of the screen.
-        XCTAssertLessThanOrEqual(max(style.reach.width, style.reach.height), 6 * style.buttonSide)
-        XCTAssertLessThan(style.duration, 0.7, "About half a second, as in the reference")
+        // Boosted (owner, 2026-12-05 「青エフェクトも超強化」) yet never most of the
+        // screen (owner, 2026-11-15 11時 「抑え目に」): about seven times Send.
+        XCTAssertLessThanOrEqual(max(style.reach.width, style.reach.height), 8 * style.buttonSide)
+        XCTAssertLessThan(style.reach.width, 440 * 0.65, "Well inside the 440 pt phone")
+        XCTAssertLessThanOrEqual(style.duration, 0.8, "A beat under a second; the thinking row follows")
         let blue = style.color?.ui(dark: false)
         var hue: CGFloat = 0
         blue?.getHue(&hue, saturation: nil, brightness: nil, alpha: nil)
@@ -189,6 +203,98 @@ final class SendEffectTests: XCTestCase {
             RunLoop.current.run(until: Date(timeIntervalSinceNow: style.duration + 0.12))
             XCTAssertNil(view.burst, "One-shot must release all layers")
             XCTAssertFalse(window.layer.sublayers?.contains { $0.zPosition == 1000 } ?? false)
+        }
+    }
+    /// The boost (owner, 2026-12-05): wider, brighter and richer than the
+    /// 2026-11-15 burst (190 × 140 pt, 30 panes, one ring, 120 pt light).
+    func testBoostIsStrongerThanTheRestrainedBurst() {
+        let style = LAASendEffectStyle.current
+        XCTAssertGreaterThanOrEqual(style.reach.width, 190 * 1.3)
+        XCTAssertGreaterThanOrEqual(style.reach.height, 140 * 1.3)
+        XCTAssertGreaterThanOrEqual(style.paneCount, 48)
+        XCTAssertGreaterThanOrEqual(style.panes().count, 48, "The field holds the richer count")
+        XCTAssertGreaterThan(style.lowPowerPaneCount, 10)
+        XCTAssertGreaterThanOrEqual(style.rings.count, 2, "Layered shockwave")
+        XCTAssertGreaterThanOrEqual(style.rings.map(\.scale).max() ?? 0, 5)
+        XCTAssertGreaterThanOrEqual(style.bloomRadius, 160)
+        XCTAssertGreaterThan(style.bloomOpacity, 0.45)
+        XCTAssertGreaterThan(style.haloOpacity, 0.5)
+        XCTAssertGreaterThan(style.haloRadius, style.buttonSide)
+        XCTAssertGreaterThan(style.orbScale, 1.25)
+        XCTAssertLessThan(style.paneLaunch, 0.15, "Panes fly farther in the same time: faster")
+    }
+
+    /// Every animation of a burst ends within one second of the tap.
+    func testEveryLayerEndsWithinOneSecond() {
+        var long = LAASendEffectStyle.current
+        long.duration = 3
+        XCTAssertEqual(long.playedDuration, LAASendEffectStyle.maxDuration, "The ceiling holds whatever the value")
+        for style in [LAASendEffectStyle.current, long] {
+            let view = LAASendEffectView()
+            view.frame = CGRect(x: 0, y: 0, width: 36, height: 36)
+            view.play(color: .systemBlue, rim: .white, reduceMotion: false, style: style, lowPower: false)
+            let root = try? XCTUnwrap(view.burst)
+            var ends: [CFTimeInterval] = []
+            for layer in [root].compactMap({ $0 }) + (root?.sublayers ?? []) {
+                for key in layer.animationKeys() ?? [] {
+                    guard let animation = layer.animation(forKey: key) else { continue }
+                    let begin = animation.beginTime == 0 ? 0 : animation.beginTime - view.startedAt
+                    XCTAssertGreaterThanOrEqual(begin, -0.001)
+                    ends.append(begin + animation.duration)
+                    if let group = animation as? CAAnimationGroup {
+                        for child in group.animations ?? [] {
+                            XCTAssertLessThanOrEqual(child.beginTime + child.duration, group.duration + 0.001)
+                        }
+                    }
+                }
+            }
+            XCTAssertFalse(ends.isEmpty)
+            XCTAssertLessThanOrEqual(ends.max() ?? 0, LAASendEffectStyle.maxDuration + 0.001)
+        }
+    }
+
+    /// SwiftUI updates the representable on every state change; a send plays
+    /// once however many updates carry it, and the next send plays again.
+    func testRepeatedUpdatesPlayOncePerSend() {
+        let view = LAASendEffectView()
+        view.frame = CGRect(x: 0, y: 0, width: 36, height: 36)
+        let request = LAASendEffect.Request(id: UUID(), at: 500)
+        var plays = 0
+        for step in 0..<20 {
+            if view.receive(request, color: .systemBlue, reduceMotion: false, now: 500 + Double(step) * 0.01, lowPower: false) { plays += 1 }
+        }
+        XCTAssertEqual(plays, 1, "Rapid updates with the same send")
+        let other = LAASendEffectView()
+        XCTAssertFalse(other.receive(request, color: .systemBlue, reduceMotion: false, now: 500.02, lowPower: false),
+                       "A second Send hearing the same send")
+        XCTAssertFalse(view.receive(nil, color: .systemBlue, reduceMotion: false, now: 501, lowPower: false))
+        let next = LAASendEffect.Request(id: UUID(), at: 600)
+        XCTAssertTrue(view.receive(next, color: .systemBlue, reduceMotion: true, now: 600, lowPower: false))
+        XCTAssertFalse(view.receive(next, color: .systemBlue, reduceMotion: true, now: 600.01, lowPower: false))
+    }
+
+    /// One blue: every drawn colour in the burst is the clip's blue (or that
+    /// blue lifted toward white, or the orb's white core), never a second hue.
+    func testEveryColourIsTheOneBlue() {
+        let style = LAASendEffectStyle.current
+        for dark in [false, true] {
+            let view = LAASendEffectView()
+            view.overrideUserInterfaceStyle = dark ? .dark : .light
+            view.frame = CGRect(x: 0, y: 0, width: 36, height: 36)
+            view.play(color: .systemGreen, rim: .brown, reduceMotion: false, style: style, lowPower: false)
+            var colours: [CGColor] = []
+            for layer in view.burst?.sublayers ?? [] {
+                colours += [layer.backgroundColor, layer.borderColor].compactMap { $0 }
+                if let shape = layer as? CAShapeLayer { colours += [shape.fillColor, shape.strokeColor].compactMap { $0 } }
+                if let gradient = layer as? CAGradientLayer { colours += (gradient.colors as? [CGColor]) ?? [] }
+            }
+            XCTAssertGreaterThan(colours.count, style.paneCount)
+            for colour in colours {
+                var hue: CGFloat = 0, saturation: CGFloat = 0, alpha: CGFloat = 0
+                UIColor(cgColor: colour).getHue(&hue, saturation: &saturation, brightness: nil, alpha: &alpha)
+                guard alpha > 0.01, saturation > 0.05 else { continue }
+                XCTAssertEqual(hue * 360, 214, accuracy: 4, "dark \(dark): a second hue in the burst")
+            }
         }
     }
 }
