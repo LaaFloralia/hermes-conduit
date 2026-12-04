@@ -4593,13 +4593,28 @@ final class AppState: ObservableObject {
             }
             if let own = self.localLiveOwnChat {
                 let runtimeID = try await self.liveVoiceThreadRuntime(own)
-                return LocalLiveTurnRunner.Chat(runtimeID: runtimeID)
+                return LocalLiveTurnRunner.Chat(runtimeID: runtimeID, profile: own.profile)
             }
             // A call from Home or Siri has no chat: its first turn makes one,
             // and the rest of the call goes on there.
-            let created = try await client.createSession()
-            self.localLiveOwnChat = VoiceThreadTarget(runtimeSessionID: created.sessionId, storedSessionID: created.storedSessionId, title: "")
-            return LocalLiveTurnRunner.Chat(runtimeID: created.sessionId)
+            #if LAA_BUILD
+            let staffProfile: String? = {
+                guard let profile = self.laaStaffCallPlan?.profile,
+                      !profile.isEmpty,
+                      profile != self.activeProfile else { return nil }
+                return profile
+            }()
+            #else
+            let staffProfile: String? = nil
+            #endif
+            let created = try await client.createSession(inProfile: staffProfile)
+            self.localLiveOwnChat = VoiceThreadTarget(
+                runtimeSessionID: created.sessionId,
+                storedSessionID: created.storedSessionId,
+                title: "",
+                profile: staffProfile
+            )
+            return LocalLiveTurnRunner.Chat(runtimeID: created.sessionId, profile: staffProfile)
         },
         isBusy: { [weak self] chat in
             guard let self else { return false }
