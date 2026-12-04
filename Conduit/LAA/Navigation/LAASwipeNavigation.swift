@@ -106,10 +106,58 @@ enum LAASwipeNavigation {
 }
 
 #if canImport(UIKit)
-private extension LAASwipeNavigation {
+/// A `UIPanGestureRecognizer` that records the true touch-down location in
+/// `touchesBegan` before UIKit's ~10pt pan hysteresis shifts `location(in:)`.
+/// Without this, `location - translation` at `gestureRecognizerShouldBegin` is
+/// shifted ~10pt inward (translation is still ~0), rejecting valid edge drags.
+class LAATrackStartPanGestureRecognizer: UIPanGestureRecognizer {
+    private(set) var initialTouchLocationInView: CGPoint?
+
+    override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent) {
+        if initialTouchLocationInView == nil {
+            initialTouchLocationInView = touches.first?.location(in: view)
+        }
+        super.touchesBegan(touches, with: event)
+    }
+
+    override func reset() {
+        super.reset()
+        initialTouchLocationInView = nil
+    }
+
+    func resolvedStartLocation(in targetView: UIView) -> CGPoint {
+        if let initial = initialTouchLocationInView {
+            if let ownView = view, ownView !== targetView {
+                return ownView.convert(initial, to: targetView)
+            }
+            return initial
+        }
+        let current = location(in: targetView)
+        let delta = translation(in: targetView)
+        return CGPoint(x: current.x - delta.x, y: current.y - delta.y)
+    }
+
+    func setInitialTouchLocationForTesting(_ point: CGPoint?) {
+        initialTouchLocationInView = point
+    }
+}
+
+extension LAASwipeNavigation {
     static func isInteractiveControl(_ view: UIView) -> Bool {
-        if view is UISlider || view is UIPickerView || view is UITextField || view is UITextView || view is UISwitch {
+        if view is UISlider || view is UIPickerView || view is UITextField || view is UISwitch {
             return true
+        }
+        if let textView = view as? UITextView {
+            // Read-only transcript text views (MarkdownText / SelectableTextView)
+            // span the left edge of Session messages and must never veto edge-back
+            // unless actively dragging a text selection or horizontally scrollable.
+            if textView.isEditable || textView.selectedRange.length > 0 {
+                return true
+            }
+            if textView.isScrollEnabled, textView.contentSize.width > textView.bounds.width + 2 {
+                return true
+            }
+            return false
         }
         if let scroll = view as? UIScrollView,
            scroll.isScrollEnabled,
@@ -219,7 +267,7 @@ struct LAASubTabEdgeSwipeOverlay<Item: Equatable>: UIViewRepresentable {
         var enabled: Bool
         var edgeWidth: CGFloat
         private weak var attachedView: UIView?
-        private var panRecognizer: UIPanGestureRecognizer?
+        private var panRecognizer: LAATrackStartPanGestureRecognizer?
         private var activeEdge: LAAEdgeSwipeNavigationLogic.Edge?
 
         init(selection: Binding<Item>, items: [Item], enabled: Bool, edgeWidth: CGFloat) {
@@ -233,7 +281,7 @@ struct LAASubTabEdgeSwipeOverlay<Item: Equatable>: UIViewRepresentable {
             let target = resolveLocalContainer(from: probe)
             guard let target, target !== attachedView else { return }
             detach()
-            let pan = UIPanGestureRecognizer(target: self, action: #selector(handlePan(_:)))
+            let pan = LAATrackStartPanGestureRecognizer(target: self, action: #selector(handlePan(_:)))
             pan.delegate = self
             pan.cancelsTouchesInView = false
             pan.maximumNumberOfTouches = 1
@@ -322,7 +370,8 @@ struct LAASubTabEdgeSwipeOverlay<Item: Equatable>: UIViewRepresentable {
                 return false
             }
 
-            let location = pan.location(in: view)
+            let location = (pan as? LAATrackStartPanGestureRecognizer)?.resolvedStartLocation(in: view)
+                ?? pan.location(in: view)
             guard let edge = LAAEdgeSwipeNavigationLogic.edge(
                 forStartX: location.x,
                 containerWidth: view.bounds.width,
@@ -369,9 +418,15 @@ struct LAASubTabEdgeSwipeOverlay<Item: Equatable>: UIViewRepresentable {
                 return true
             }
             if let view = attachedView,
-               let edgePop = LAASwipeNavigation.enclosingNavigationController(for: view)?.interactivePopGestureRecognizer,
-               otherGestureRecognizer === edgePop {
-                return true
+               let nav = LAASwipeNavigation.enclosingNavigationController(for: view) {
+                if let edgePop = nav.interactivePopGestureRecognizer, otherGestureRecognizer === edgePop {
+                    return true
+                }
+                if #available(iOS 26.0, macCatalyst 26.0, *),
+                   let contentPop = nav.interactiveContentPopGestureRecognizer,
+                   otherGestureRecognizer === contentPop {
+                    return true
+                }
             }
             return false
         }
@@ -391,7 +446,7 @@ struct LAASubTabEdgeSwipeOverlay<Item: Equatable>: UIViewRepresentable {
 /// and adds a leading-edge rightward pan gesture fallback so pushed screens (Session chat,
 /// Project detail, Chat thread, Doc detail) pop cleanly on both iOS and Mac Catalyst.
 struct LAAInteractivePopEnabler: UIViewControllerRepresentable {
-    final class BackPanGestureRecognizer: UIPanGestureRecognizer {}
+    final class BackPanGestureRecognizer: LAATrackStartPanGestureRecognizer {}
 
     func makeCoordinator() -> Coordinator { Coordinator() }
 
@@ -445,9 +500,11 @@ struct LAAInteractivePopEnabler: UIViewControllerRepresentable {
             } else {
                 edgeDelegate?.navigationController = nav
             }
-            if let recognizer = nav.interactivePopGestureRecognizer,
-               !(recognizer.delegate is LAAEdgeSwipeBackController), recognizer.delegate !== edgeDelegate {
-                recognizer.delegate = edgeDelegate
+            if let recognizer = nav.interactivePopGestureRecognizer {
+                let hasActiveEdgeGuard = (recognizer.delegate as? LAAEdgeSwipeBackController)?.installed == true
+                if !hasActiveEdgeGuard && recognizer.delegate !== edgeDelegate {
+                    recognizer.delegate = edgeDelegate
+                }
             }
             guard navigationController !== nav else { return }
             detach()
@@ -473,8 +530,10 @@ struct LAAInteractivePopEnabler: UIViewControllerRepresentable {
                   let nav = navigationController,
                   let view = recognizer.view,
                   nav.viewControllers.count > 1,
-                  nav.transitionCoordinator == nil, nav.presentedViewController == nil,
-                  (nav.interactivePopGestureRecognizer?.delegate as? LAAEdgeSwipeBackController)?.onAttempt == nil else { return }
+                  nav.transitionCoordinator == nil, nav.presentedViewController == nil else { return }
+            if let guardController = nav.interactivePopGestureRecognizer?.delegate as? LAAEdgeSwipeBackController,
+               guardController.installed,
+               guardController.onAttempt != nil { return }
             let translation = recognizer.translation(in: view)
             let velocity = recognizer.velocity(in: view)
             guard LAAEdgeSwipeNavigationLogic.shouldCommit(
@@ -494,8 +553,10 @@ struct LAAInteractivePopEnabler: UIViewControllerRepresentable {
                   nav.presentedViewController == nil,
                   let pan = gestureRecognizer as? UIPanGestureRecognizer,
                   let view = pan.view else { return false }
-            let current = pan.location(in: view), delta = pan.translation(in: view)
-            let location = CGPoint(x: current.x - delta.x, y: current.y - delta.y)
+            let location = (pan as? LAATrackStartPanGestureRecognizer)?.resolvedStartLocation(in: view) ?? {
+                let current = pan.location(in: view), delta = pan.translation(in: view)
+                return CGPoint(x: current.x - delta.x, y: current.y - delta.y)
+            }()
             // Leading-edge only so mid-screen drags, text selection, and carousels stay untouched.
             guard LAAEdgeSwipeNavigationLogic.edge(
                 forStartX: location.x,
@@ -504,10 +565,14 @@ struct LAAInteractivePopEnabler: UIViewControllerRepresentable {
             // The native edge recognizer gets priority via the failure
             // dependency below. If it fails, the edge fallback still works.
             if let guardController = nav.interactivePopGestureRecognizer?.delegate as? LAAEdgeSwipeBackController,
+               guardController.installed,
                guardController.onAttempt != nil { return false }
             let velocity = pan.velocity(in: view)
             guard velocity.x > 0, abs(velocity.x) > abs(velocity.y) * 1.5 else { return false }
-            return location.x < 20 || !LAASwipeNavigation.containsInteractiveControlOrExclusion(at: location, in: view)
+            if location.x < 24 { return true }
+            let hitHost = nav.topViewController?.view ?? view
+            let hitPoint = hitHost === view ? location : view.convert(location, to: hitHost)
+            return !LAASwipeNavigation.containsInteractiveControlOrExclusion(at: hitPoint, in: hitHost)
         }
 
         func gestureRecognizer(
@@ -524,6 +589,11 @@ struct LAAInteractivePopEnabler: UIViewControllerRepresentable {
             if let edge = navigationController?.interactivePopGestureRecognizer, otherGestureRecognizer === edge {
                 return true
             }
+            if #available(iOS 26.0, macCatalyst 26.0, *),
+               let contentPop = navigationController?.interactiveContentPopGestureRecognizer,
+               otherGestureRecognizer === contentPop {
+                return true
+            }
             return LAASwipeNavigation.isSwipeActionRecognizer(otherGestureRecognizer)
         }
 
@@ -531,8 +601,17 @@ struct LAAInteractivePopEnabler: UIViewControllerRepresentable {
             _ gestureRecognizer: UIGestureRecognizer,
             shouldBeRequiredToFailBy otherGestureRecognizer: UIGestureRecognizer
         ) -> Bool {
-            guard let scroll = otherGestureRecognizer.view as? UIScrollView else { return false }
-            return otherGestureRecognizer === scroll.panGestureRecognizer
+            if let scroll = otherGestureRecognizer.view as? UIScrollView,
+               otherGestureRecognizer === scroll.panGestureRecognizer {
+                return true
+            }
+            if let textView = otherGestureRecognizer.view as? UITextView,
+               !textView.isEditable,
+               textView.selectedRange.length == 0,
+               otherGestureRecognizer is UIPanGestureRecognizer {
+                return true
+            }
+            return false
         }
     }
 
@@ -559,9 +638,17 @@ struct LAAInteractivePopEnabler: UIViewControllerRepresentable {
             _ gestureRecognizer: UIGestureRecognizer,
             shouldBeRequiredToFailBy otherGestureRecognizer: UIGestureRecognizer
         ) -> Bool {
-            guard let scroll = otherGestureRecognizer.view as? UIScrollView,
-                  otherGestureRecognizer === scroll.panGestureRecognizer else { return false }
-            return true
+            if let scroll = otherGestureRecognizer.view as? UIScrollView,
+               otherGestureRecognizer === scroll.panGestureRecognizer {
+                return true
+            }
+            if let textView = otherGestureRecognizer.view as? UITextView,
+               !textView.isEditable,
+               textView.selectedRange.length == 0,
+               otherGestureRecognizer is UIPanGestureRecognizer {
+                return true
+            }
+            return false
         }
     }
 }

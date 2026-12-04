@@ -256,19 +256,15 @@ struct LAAWorkHub: View {
         case .projects:
             if laaDesktop { LAAWorkDesktopProjectsView(drafts: drafts, refreshID: refreshID, linkedProject: $linkedProject) }
             else {
-                ScrollView {
-                    LAAWorkProjectsSection(drafts: drafts, refreshID: refreshID, query: search, linkedProject: $linkedProject,
-                                           createID: createID, onCreateConsumed: { createID = 0 })
-                        .padding(.horizontal, LAASpacing.horizontal).padding(.bottom, LAASpacing.x8)
-                }.refreshable { refreshID += 1 }
+                LAAWorkProjectsSection(drafts: drafts, refreshID: refreshID, query: search, linkedProject: $linkedProject,
+                                       createID: createID, onCreateConsumed: { createID = 0 },
+                                       scrollsInternally: true, onRefresh: { refreshID += 1 })
             }
         case .sessions:
             if laaDesktop { LAAWorkDesktopSessionsView(drafts: drafts, refreshID: refreshID, createID: createID, onCreateConsumed: { createID = 0 }) }
             else {
-                ScrollView {
-                    LAAWorkSessionsSection(drafts: drafts, refreshID: refreshID, query: search, createID: createID, onCreateConsumed: { createID = 0 })
-                        .padding(.horizontal, LAASpacing.horizontal).padding(.bottom, LAASpacing.x8)
-                }.refreshable { refreshID += 1; await decisions.load(bridge) }
+                LAAWorkSessionsSection(drafts: drafts, refreshID: refreshID, query: search, createID: createID, onCreateConsumed: { createID = 0 },
+                                       scrollsInternally: true, onRefresh: { refreshID += 1; await decisions.load(bridge) })
             }
         case .decisions:
             switch decisionSection {

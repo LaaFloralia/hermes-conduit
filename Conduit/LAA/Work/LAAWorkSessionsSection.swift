@@ -13,6 +13,10 @@ struct LAAWorkSessionsSection: View {
     var query: String? = nil
     var createID = 0
     var onCreateConsumed: () -> Void = {}
+    /// Wraps the list in its own `ScrollView` so `.navigationDestination(item:)`
+    /// modifiers stay attached OUTSIDE the `ScrollView` (as SwiftUI requires).
+    var scrollsInternally = false
+    var onRefresh: (() async -> Void)? = nil
     @State private var projectOrder = false
     @State private var editingProject: LAAWorkProject?
     @State private var projectHome: LAAWorkProject?
@@ -41,6 +45,76 @@ struct LAAWorkSessionsSection: View {
     private var searching: Bool { !searchText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
 
     var body: some View {
+        container
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("work.sessions")
+        .laaWorkArchivePrompt($archivePrompt)
+        .navigationDestination(item: $opened) { session in
+            LAAWorkSessionDetail(id: session.id, projects: projects, workspaces: [], drafts: drafts, seed: session)
+        }
+        .navigationDestination(item: $linkedSessionID) { id in
+            LAAWorkSessionDetail(id: id, projects: projects, workspaces: [], drafts: drafts,
+                                 seed: sessions.first { $0.id == id })
+        }
+        .onChange(of: createID, initial: true) { _, value in
+            guard value > 0 else { return }; showLauncher = true; onCreateConsumed()
+        }
+        .sheet(item: $editingProject, onDismiss: { Task { await load() } }) { project in
+            LAAWorkProjectEditor(project: project, canEditInstructions: true, drafts: drafts).environmentObject(bridge)
+        }
+        .navigationDestination(item: $projectHome) { project in
+            LAAWorkProjectHome(project: project, drafts: drafts)
+                .onAppear { LAAWorkSessionProjects.noteOpened(project.id) }
+        }
+        .task(id: linkRequest.generation) { await openLinkedSession() }
+        .sheet(isPresented: $showLauncher) {
+            LAAWorkSessionLauncher(projects: projects, options: options, drafts: drafts) { created in
+                showLauncher = false
+                showArchived = false
+                Task {
+                    await load()
+                    opened = created
+                }
+            }
+            .environmentObject(bridge)
+        }
+        .task(id: "\(bridge.revision)-\(refreshID)") {
+            let target = showArchived ? "archived" : "list"
+            if sessions.isEmpty {
+                let cached = LAAWorkSessionCache.read([LAAWorkSession].self, store: drafts, device: bridge.deviceID, target: target) ?? []
+                if !cached.isEmpty {
+                    sessions = cached
+                    hasLoaded = true
+                }
+                LAAWorkPrefetcher.shared.prefetch(sessions: sessions, bridge: bridge, drafts: drafts, archived: showArchived)
+            }
+            if projects.isEmpty {
+                let cachedProjects = LAAWorkSessionCache.read([LAAWorkProject].self, store: drafts, device: bridge.deviceID, target: "projects:list") ?? []
+                if !cachedProjects.isEmpty { projects = cachedProjects }
+            }
+            LAAPerfSignpost.shared.attach(bridge: bridge)
+            await load()
+            while !Task.isCancelled {
+                do { try await Task.sleep(for: .seconds(5)) } catch { return }
+                await load()
+            }
+        }
+    }
+
+    @ViewBuilder private var container: some View {
+        if scrollsInternally {
+            ScrollView {
+                listBody
+                    .padding(.horizontal, LAASpacing.horizontal)
+                    .padding(.bottom, LAASpacing.x8)
+            }
+            .refreshable { await onRefresh?() }
+        } else {
+            listBody
+        }
+    }
+
+    private var listBody: some View {
         VStack(alignment: .leading, spacing: LAASpacing.x4) {
             // The list's view is one pulldown labelled with the current
             // choice, the same control the Tasks list starts with.
@@ -112,59 +186,6 @@ struct LAAWorkSessionsSection: View {
                           headingID: showArchived ? "work.sessions.archived.heading" : "work.sessions.recent.heading",
                           shown(sections.recent), children)
                 }
-            }
-        }
-        .accessibilityElement(children: .contain)
-        .accessibilityIdentifier("work.sessions")
-        .laaWorkArchivePrompt($archivePrompt)
-        .navigationDestination(item: $opened) { session in
-            LAAWorkSessionDetail(id: session.id, projects: projects, workspaces: [], drafts: drafts, seed: session)
-        }
-        .navigationDestination(item: $linkedSessionID) { id in
-            LAAWorkSessionDetail(id: id, projects: projects, workspaces: [], drafts: drafts,
-                                 seed: sessions.first { $0.id == id })
-        }
-        .onChange(of: createID, initial: true) { _, value in
-            guard value > 0 else { return }; showLauncher = true; onCreateConsumed()
-        }
-        .sheet(item: $editingProject, onDismiss: { Task { await load() } }) { project in
-            LAAWorkProjectEditor(project: project, canEditInstructions: true, drafts: drafts).environmentObject(bridge)
-        }
-        .navigationDestination(item: $projectHome) { project in
-            LAAWorkProjectHome(project: project, drafts: drafts)
-                .onAppear { LAAWorkSessionProjects.noteOpened(project.id) }
-        }
-        .task(id: linkRequest.generation) { await openLinkedSession() }
-        .sheet(isPresented: $showLauncher) {
-            LAAWorkSessionLauncher(projects: projects, options: options, drafts: drafts) { created in
-                showLauncher = false
-                showArchived = false
-                Task {
-                    await load()
-                    opened = created
-                }
-            }
-            .environmentObject(bridge)
-        }
-        .task(id: "\(bridge.revision)-\(refreshID)") {
-            let target = showArchived ? "archived" : "list"
-            if sessions.isEmpty {
-                let cached = LAAWorkSessionCache.read([LAAWorkSession].self, store: drafts, device: bridge.deviceID, target: target) ?? []
-                if !cached.isEmpty {
-                    sessions = cached
-                    hasLoaded = true
-                }
-                LAAWorkPrefetcher.shared.prefetch(sessions: sessions, bridge: bridge, drafts: drafts, archived: showArchived)
-            }
-            if projects.isEmpty {
-                let cachedProjects = LAAWorkSessionCache.read([LAAWorkProject].self, store: drafts, device: bridge.deviceID, target: "projects:list") ?? []
-                if !cachedProjects.isEmpty { projects = cachedProjects }
-            }
-            LAAPerfSignpost.shared.attach(bridge: bridge)
-            await load()
-            while !Task.isCancelled {
-                do { try await Task.sleep(for: .seconds(5)) } catch { return }
-                await load()
             }
         }
     }

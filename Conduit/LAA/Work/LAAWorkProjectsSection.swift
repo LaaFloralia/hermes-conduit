@@ -15,12 +15,18 @@ struct LAAWorkProjectsSection: View {
     /// project editor here. Zero means no request.
     var createID = 0
     var onCreateConsumed: () -> Void = {}
+    /// Wraps the list in its own `ScrollView` so `.navigationDestination(item:)`
+    /// stays attached OUTSIDE the `ScrollView` (as SwiftUI requires).
+    var scrollsInternally = false
+    var onRefresh: (() async -> Void)? = nil
 
     init(drafts: ComposerDraftStore, refreshID: Int, query: String = "", linkedProject: Binding<String?> = .constant(nil),
-         createID: Int = 0, onCreateConsumed: @escaping () -> Void = {}) {
+         createID: Int = 0, onCreateConsumed: @escaping () -> Void = {},
+         scrollsInternally: Bool = false, onRefresh: (() async -> Void)? = nil) {
         self.drafts = drafts; self.refreshID = refreshID; self.query = query
         _linkedProject = linkedProject
         self.createID = createID; self.onCreateConsumed = onCreateConsumed
+        self.scrollsInternally = scrollsInternally; self.onRefresh = onRefresh
     }
 
     @State private var projects: [LAAWorkProject] = []
@@ -39,6 +45,62 @@ struct LAAWorkProjectsSection: View {
     @State private var openRow: String?
 
     var body: some View {
+        container
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("work.projects")
+        .laaWorkArchivePrompt($archivePrompt)
+        .navigationDestination(item: $opened) { project in
+            LAAWorkProjectHome(project: project, drafts: drafts)
+                .onAppear { LAAWorkSessionProjects.noteOpened(project.id) }
+        }
+        // The New action lives in the top bar, not as a filled button above the list.
+        .onChange(of: createID, initial: true) { _, value in
+            guard value > 0 else { return }; showNew = true; onCreateConsumed()
+        }
+        .sheet(isPresented: $showNew, onDismiss: { editorID += 1 }) {
+            LAAWorkProjectEditor(project: nil, canEditInstructions: true, drafts: drafts).environmentObject(bridge)
+        }
+        .task(id: "\(bridge.revision)-\(linkedProject ?? "")") {
+            guard let id = linkedProject, bridge.status == .paired else { return }
+            do {
+                let project: LAAWorkProject = try await bridge.read("/v1/projects/\(id)")
+                guard !Task.isCancelled, linkedProject == id else { return }
+                opened = project
+                linkedProject = nil
+            } catch is CancellationError {
+                return
+            } catch {
+                guard !Task.isCancelled, linkedProject == id else { return }
+                linkedProject = nil
+                failure = (error as? LAABridgeError)?.japaneseText ?? "プロジェクトを開けませんでした。"
+            }
+        }
+        // Re-read like the session list (every five seconds while shown), so
+        // a requirement Monet finishes moves the row's count without a pull.
+        .task(id: "\(bridge.revision)-\(refreshID)-\(editorID)-\(showArchived)") {
+            restoreCache(archived: showArchived)
+            await load()
+            while !Task.isCancelled {
+                do { try await Task.sleep(for: LAAWorkProjectHome.interval) } catch { return }
+                await load()
+            }
+        }
+    }
+
+    @ViewBuilder private var container: some View {
+        if scrollsInternally {
+            ScrollView {
+                listBody
+                    .padding(.horizontal, LAASpacing.horizontal)
+                    .padding(.bottom, LAASpacing.x8)
+            }
+            .refreshable { await onRefresh?() }
+        } else {
+            listBody
+        }
+    }
+
+    private var listBody: some View {
         VStack(alignment: .leading, spacing: LAASpacing.x4) {
             if let failure { LAAWorkFailure(text: failure) { Task { await load() } } }
             if loading && projects.isEmpty { LAALoadingDots() }
@@ -80,45 +142,6 @@ struct LAAWorkProjectsSection: View {
             }
             .buttonStyle(.plain)
             .accessibilityIdentifier("work.projects.archiveToggle")
-        }
-        .accessibilityElement(children: .contain)
-        .accessibilityIdentifier("work.projects")
-        .laaWorkArchivePrompt($archivePrompt)
-        .navigationDestination(item: $opened) { project in
-            LAAWorkProjectHome(project: project, drafts: drafts)
-                .onAppear { LAAWorkSessionProjects.noteOpened(project.id) }
-        }
-        // The New action lives in the top bar, not as a filled button above the list.
-        .onChange(of: createID, initial: true) { _, value in
-            guard value > 0 else { return }; showNew = true; onCreateConsumed()
-        }
-        .sheet(isPresented: $showNew, onDismiss: { editorID += 1 }) {
-            LAAWorkProjectEditor(project: nil, canEditInstructions: true, drafts: drafts).environmentObject(bridge)
-        }
-        .task(id: "\(bridge.revision)-\(linkedProject ?? "")") {
-            guard let id = linkedProject, bridge.status == .paired else { return }
-            do {
-                let project: LAAWorkProject = try await bridge.read("/v1/projects/\(id)")
-                guard !Task.isCancelled, linkedProject == id else { return }
-                opened = project
-                linkedProject = nil
-            } catch is CancellationError {
-                return
-            } catch {
-                guard !Task.isCancelled, linkedProject == id else { return }
-                linkedProject = nil
-                failure = (error as? LAABridgeError)?.japaneseText ?? "プロジェクトを開けませんでした。"
-            }
-        }
-        // Re-read like the session list (every five seconds while shown), so
-        // a requirement Monet finishes moves the row's count without a pull.
-        .task(id: "\(bridge.revision)-\(refreshID)-\(editorID)-\(showArchived)") {
-            restoreCache(archived: showArchived)
-            await load()
-            while !Task.isCancelled {
-                do { try await Task.sleep(for: LAAWorkProjectHome.interval) } catch { return }
-                await load()
-            }
         }
     }
 

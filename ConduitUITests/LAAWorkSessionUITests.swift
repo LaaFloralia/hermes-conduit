@@ -556,5 +556,56 @@ final class LAAWorkSessionUITests: XCTestCase {
         back.tap()
         XCTAssertTrue(app.buttons["work.section.sessions"].waitForExistence(timeout: 10))
     }
+
+    /// Left-edge swipe back from Session detail must return to the Sessions list
+    /// identically to Chat (inner edge, wider 44pt edge over read-only transcript
+    /// text views, and after a cancelled partial swipe), while Work root sub-tab
+    /// edge swipes continue stepping between Projects and Sessions.
+    func testSessionDetailLeftEdgeSwipeReturnsToSessionList() throws {
+        let app = try launchFixture()
+
+        func edgeSwipe(fromX: CGFloat, toX: CGFloat, y: CGFloat = 0.5) {
+            let start = app.coordinate(withNormalizedOffset: CGVector(dx: fromX, dy: y))
+            let end = app.coordinate(withNormalizedOffset: CGVector(dx: toX, dy: y))
+            start.press(forDuration: 0.02, thenDragTo: end, withVelocity: .fast, thenHoldForDuration: 0.02)
+        }
+
+        // 1. Inner left-edge swipe (dx 0.02 -> 0.65) on long transcript pops to Sessions list.
+        open(longID, app)
+        XCTAssertTrue(wait(field(app), hittable: true))
+        edgeSwipe(fromX: 0.02, toX: 0.65)
+        XCTAssertTrue(app.buttons["work.section.sessions"].waitForExistence(timeout: 10),
+                      "Inner left-edge swipe must return from Session detail to Sessions list")
+        XCTAssertTrue(header(app).waitForNonExistence(timeout: 5))
+
+        // 2. Wider edge swipe (dx 0.05 -> 0.65, ~22pt on 440pt iPhone over transcript text) pops too.
+        tapRow(longID, app)
+        XCTAssertTrue(wait(field(app), hittable: true))
+        edgeSwipe(fromX: 0.05, toX: 0.65)
+        XCTAssertTrue(app.buttons["work.section.sessions"].waitForExistence(timeout: 10),
+                      "Leading-edge swipe over transcript text must return from Session detail")
+        XCTAssertTrue(header(app).waitForNonExistence(timeout: 5))
+
+        // 3. Cancel partial swipe then perform full left-edge swipe.
+        tapRow(longID, app)
+        XCTAssertTrue(wait(field(app), hittable: true))
+        let partialStart = app.coordinate(withNormalizedOffset: CGVector(dx: 0.02, dy: 0.5))
+        let partialMid = app.coordinate(withNormalizedOffset: CGVector(dx: 0.07, dy: 0.5))
+        partialStart.press(forDuration: 0.02, thenDragTo: partialMid, withVelocity: .slow, thenHoldForDuration: 0.05)
+        XCTAssertTrue(header(app).exists, "Short partial swipe should remain on Session detail")
+        edgeSwipe(fromX: 0.02, toX: 0.65)
+        XCTAssertTrue(app.buttons["work.section.sessions"].waitForExistence(timeout: 10),
+                      "Left-edge swipe after cancelled swipe must still return to Sessions list")
+
+        // 4. Work root sub-tab edge swipe (Sessions <-> Projects) still works without popping.
+        XCTAssertTrue(app.buttons["work.section.sessions"].isSelected)
+        edgeSwipe(fromX: 0.03, toX: 0.65, y: 0.35)
+        let projects = app.buttons["work.section.projects"]
+        XCTAssertTrue(projects.waitForExistence(timeout: 5))
+        XCTAssertTrue(projects.isSelected, "Leading-edge swipe at Work Sessions root must switch to Projects")
+        edgeSwipe(fromX: 0.97, toX: 0.35, y: 0.35)
+        XCTAssertTrue(app.buttons["work.section.sessions"].isSelected,
+                      "Trailing-edge swipe at Work Projects root must switch back to Sessions")
+    }
 }
 #endif

@@ -42,6 +42,9 @@ private struct LAAWorkScrollRequest: Equatable {
 /// iOS 18 placement. `ScrollPosition` holds the target itself, so a lazy row
 /// that is still being measured — or an image that arrives later — keeps the
 /// bottom in place instead of stopping short of it.
+/// User scrolling is observed via `onScrollPhaseChange` (never a SwiftUI
+/// `DragGesture`, which attaches a `UIKitResponderGestureRecognizer` that
+/// blocks UINavigationController interactive pop and edge-swipe back).
 @available(iOS 18.0, *)
 private struct LAAWorkPositionedScroll<Content: View>: View {
     let request: LAAWorkScrollRequest
@@ -64,7 +67,9 @@ private struct LAAWorkPositionedScroll<Content: View>: View {
             } action: { _, value in
                 onGeometry(value.content, value.container)
             }
-            .simultaneousGesture(DragGesture(minimumDistance: 10).onChanged { _ in onDrag() })
+            .onScrollPhaseChange { _, phase in
+                if phase == .interacting { onDrag() }
+            }
             .refreshable { await refresh() }
             .onChange(of: request) { _, value in
                 switch value.target {
@@ -74,6 +79,67 @@ private struct LAAWorkPositionedScroll<Content: View>: View {
                 case .message(let id): position.scrollTo(id: id, anchor: .top)
                 }
             }
+    }
+}
+
+/// iOS 17 drag observer that listens directly to the enclosing `UIScrollView`'s
+/// own `panGestureRecognizer` without adding a competing SwiftUI `DragGesture`.
+private struct LAAWorkLegacyScrollDragObserver: UIViewRepresentable {
+    let onDrag: () -> Void
+
+    func makeCoordinator() -> Coordinator { Coordinator(onDrag: onDrag) }
+
+    func makeUIView(context: Context) -> ProbeView {
+        let view = ProbeView()
+        view.backgroundColor = .clear
+        view.isUserInteractionEnabled = false
+        view.onWindowChange = { [weak coordinator = context.coordinator, weak view] in
+            guard let coordinator, let view else { return }
+            coordinator.attachIfNeeded(from: view)
+        }
+        return view
+    }
+
+    func updateUIView(_ uiView: ProbeView, context: Context) {
+        context.coordinator.onDrag = onDrag
+        context.coordinator.attachIfNeeded(from: uiView)
+    }
+
+    static func dismantleUIView(_ uiView: ProbeView, coordinator: Coordinator) {
+        coordinator.detach()
+    }
+
+    final class ProbeView: UIView {
+        var onWindowChange: (() -> Void)?
+        override func didMoveToWindow() { super.didMoveToWindow(); onWindowChange?() }
+        override func didMoveToSuperview() { super.didMoveToSuperview(); onWindowChange?() }
+    }
+
+    final class Coordinator: NSObject {
+        var onDrag: () -> Void
+        private weak var scrollView: UIScrollView?
+
+        init(onDrag: @escaping () -> Void) { self.onDrag = onDrag }
+
+        func attachIfNeeded(from view: UIView) {
+            var candidate: UIView? = view.superview
+            while let current = candidate, !(current is UIScrollView) {
+                candidate = current.superview
+            }
+            guard let found = candidate as? UIScrollView, found !== scrollView else { return }
+            detach()
+            found.panGestureRecognizer.addTarget(self, action: #selector(handlePan(_:)))
+            scrollView = found
+        }
+
+        func detach() {
+            scrollView?.panGestureRecognizer.removeTarget(self, action: #selector(handlePan(_:)))
+            scrollView = nil
+        }
+
+        @objc private func handlePan(_ recognizer: UIPanGestureRecognizer) {
+            if recognizer.state == .began { onDrag() }
+        }
     }
 }
 
@@ -256,7 +322,9 @@ struct LAAWorkSessionDetail: View {
         .tint(LAAColor.link)
         .navigationBarTitleDisplayMode(.inline)
         .laaHidesTabBar()
-        .laaEdgeSwipeBack()
+        // Uses the system Back button and the stack root's `laaInteractivePopEnabled()`;
+        // do not layer `.laaEdgeSwipeBack()` here (displacing EdgeDelegate / adding a
+        // duplicate edge recognizer fights interactive pop and child-session pops).
         // The bar keeps the system's glass, as in Chat; painting the paper
         // here flattened it under the session pill.
         .toolbarBackground(.hidden, for: .navigationBar)
@@ -587,16 +655,18 @@ struct LAAWorkSessionDetail: View {
 
     private var legacyScroll: some View {
         ScrollViewReader { scroll in
-            ScrollView { page }
+            ScrollView {
+                page
+                    .background(LAAWorkLegacyScrollDragObserver {
+                        userDragged = true; parkedOnDecision = false
+                    })
+            }
                 .modifier(LAAWorkScrollHeightReader { height in
                     // Only growth matters here: a late image or a freshly
                     // measured lazy row must still reach the bottom.
                     let grew = height > scrollContentHeight + 1
                     scrollContentHeight = height
                     if !openingReady || grew { place(max(contentHeight, scrollContentHeight), viewportHeight) }
-                })
-                .simultaneousGesture(DragGesture(minimumDistance: 10).onChanged { _ in
-                    userDragged = true; parkedOnDecision = false
                 })
                 .refreshable { await refreshSnapshot() }
                 .onPreferenceChange(LAAWorkContentHeightKey.self) { height in
