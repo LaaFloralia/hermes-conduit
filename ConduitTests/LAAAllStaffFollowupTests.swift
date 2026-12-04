@@ -200,5 +200,72 @@ final class LAAAllStaffFollowupTests: XCTestCase {
         XCTAssertNil(store.liveTurnStartedAt)
         XCTAssertNil(store.liveSessionID)
     }
+
+    func testPresentationStripsBoilerplateAndRawHashesAndGroupsDeliverables() {
+        let item = LAAAllStaffFollowup(
+            id: "fup_112233445566",
+            title: "Wave 2A：Hortensia Doc画面改修（req_37b0e2b4109f）",
+            summary: "Doc画面の構成と編集操作を刷新",
+            instruction: "社長指摘（2026-12-04）：Doc画面を直す",
+            status: .completedPendingOwner,
+            linkedModel: "gemini-4-neon",
+            linkedEffort: "xhigh",
+            completionSummary: "「統括｜Iris・Brain・HQ強化」の成果物を実物確認しました。5リポジトリ(hq@1484e072,dev@8b35673d,Brain@3089ae3)同期・Brain提案書実在を確認。",
+            verifiedArtifacts: [
+                "hermes-conduit:9f3d18146d3593cf2ec2f62b81470b6ba96675da",
+                "hq@1484e072",
+                "testflight:2612040340:f335519c-c259-47d1-ad2e-66e646b3df8a",
+                "mac:2612040340:cdhash=9bbbaa66a1f07019a2f131a15eadf6aa23d8409b",
+                "hortensia://drive/open?id=abc123",
+            ]
+        )
+
+        XCTAssertEqual(item.displayTitle, "Wave 2A：Hortensia Doc画面改修")
+        XCTAssertFalse(item.concisePreview.contains("成果物を実物確認しました"))
+        XCTAssertFalse(item.concisePreview.contains("1484e072"))
+        XCTAssertFalse(item.modelEffortLabel?.contains("Optional(") ?? true)
+        XCTAssertTrue(item.canOwnerClose)
+
+        let deliverables = item.humanDeliverables
+        XCTAssertTrue(deliverables.contains { $0.kind == .link && $0.url?.absoluteString == "hortensia://drive/open?id=abc123" })
+        XCTAssertTrue(deliverables.contains { $0.kind == .release && $0.title.contains("TestFlight") && ($0.detail?.contains("2612040340") ?? false) })
+        XCTAssertTrue(deliverables.contains { $0.kind == .release && $0.title.contains("Mac") && ($0.detail?.contains("2612040340") ?? false) })
+        // Multiple repo@SHA entries collapse into a single readable code update entry
+        let codeDeliverables = deliverables.filter { $0.kind == .code }
+        XCTAssertEqual(codeDeliverables.count, 1)
+        XCTAssertTrue(codeDeliverables[0].detail?.contains("Hortensia") ?? false)
+        XCTAssertFalse(codeDeliverables[0].detail?.contains("9f3d1814") ?? true)
+    }
+
+    func testPresentationPrefersJapaneseSummaryOverLongEnglishTicketAndSupportsDirectCloseOnInProgress() {
+        let englishCompleted = LAAAllStaffFollowup(
+            id: "fup_223344556677",
+            title: "Gazania全面改修",
+            summary: "AI自動売買を維持しつつTradingView級の裁量分析UIへ刷新",
+            instruction: "Run full Gazania overhaul...",
+            status: .completedPendingOwner,
+            completionSummary: "Completed Gazania full design and UI overhaul across macOS and iOS with TradingView-grade charts and zero regressions across 84 unit tests.",
+            verifiedArtifacts: []
+        )
+        XCTAssertEqual(englishCompleted.concisePreview, "AI自動売買を維持しつつTradingView級の裁量分析UIへ刷新")
+        XCTAssertFalse(englishCompleted.humanDeliverables.isEmpty)
+
+        let active = LAAAllStaffFollowup(
+            id: "fup_334455667788",
+            title: "進行中の依頼",
+            summary: "UI刷新を実装中",
+            instruction: "UI刷新を進める",
+            status: .inProgress
+        )
+        XCTAssertTrue(active.canOwnerClose)
+
+        let closed = LAAAllStaffFollowup(
+            id: "fup_445566778899",
+            title: "完了済みの依頼",
+            instruction: "完了済み",
+            status: .completed
+        )
+        XCTAssertFalse(closed.canOwnerClose)
+    }
 }
 #endif
