@@ -652,5 +652,128 @@ final class LAAGroupStockTests: XCTestCase {
         XCTAssertTrue(store.finishSubmission(rejected, restoring: true))
         XCTAssertEqual(ComposerDraftStore(fileURL: journal).draft(for: key), draft)
     }
+
+    // MARK: - 2026-12-04: only the owner's Stop holds; the Stock button only adds
+
+    func testRetrySnapshotIsAnAutomaticRetryNotAHoldAndUnknownReasonsStillDecode() throws {
+        let until = Date().addingTimeInterval(60).timeIntervalSince1970
+        let pictured = item.merging(["images": ["stock_ab.png"], "laa_addressee": LAAGroup.monet]) { _, new in new }
+        let snapshot = try decode(payload(items: [pictured]).merging(
+            ["retry": ["reason": "turn_failed", "until": until, "failures": 2]]) { _, new in new })
+        XCTAssertNil(snapshot.hold)
+        XCTAssertEqual(snapshot.retry?.reason, "turn_failed")
+        XCTAssertEqual(snapshot.retry?.failures, 2)
+        XCTAssertEqual(snapshot.items.first?.imageCount, 1)
+        let idle = LAAGroupStockActivity.idle
+        let subtitle = try XCTUnwrap(LAAGroupStockStatus.subtitle(hold: nil, retry: snapshot.retry, activity: idle))
+        XCTAssertTrue(subtitle.contains("自動"), subtitle)
+        XCTAssertFalse(subtitle.contains("停止"), subtitle)
+        XCTAssertNil(LAAGroupStockStatus.subtitle(hold: nil, retry: snapshot.retry, activity: idle,
+                                                  now: Date(timeIntervalSince1970: until + 1)))
+        let stopped = LAAGroupStockHold(reason: .stopped, at: Date())
+        XCTAssertEqual(LAAGroupStockStatus.subtitle(hold: stopped, retry: snapshot.retry, activity: idle), "中断により停止")
+        // A reason this build doesn't know never makes the queue unreadable.
+        let future = try decode(payload().merging(["retry": ["reason": "gateway_moved", "until": until]]) { _, new in new })
+        XCTAssertEqual(future.retry?.reason, "gateway_moved")
+        // An older gateway sends neither key.
+        XCTAssertNil(try decode(payload(items: [item])).retry)
+        XCTAssertEqual(try decode(payload(items: [item])).items.first?.imageCount, 0)
+    }
+
+    private func attachment(_ kind: Attachment.Kind, _ name: String = "shot.png") -> Attachment {
+        Attachment(id: UUID().uuidString, name: name, uri: "file:///tmp/\(name)", mimeType: nil, kind: kind)
+    }
+
+    func testStockButtonOnlyAddsOrExplainsAndNeverTogglesTheTray() {
+        // fup_3fa61f2f83e8: with stock waiting, an image request only opened/closed the tray.
+        let monet = LAAGroup.monet
+        let image = attachment(.image)
+        XCTAssertEqual(LAAGroupStockDraft.check("次の議題", attachments: [], addressee: "laa-cto"),
+                       .ready(text: "次の議題", imageCount: 0))
+        XCTAssertEqual(LAAGroupStockDraft.check("この画面のように", attachments: [image], addressee: monet),
+                       .ready(text: "この画面のように", imageCount: 1))
+        XCTAssertEqual(LAAGroupStockDraft.check("", attachments: [image, image], addressee: monet),
+                       .ready(text: "", imageCount: 2))
+        let refusals: [LAAGroupStockComposerCheck] = [
+            LAAGroupStockDraft.check("見て", attachments: [image], addressee: "laa-cto"),
+            LAAGroupStockDraft.check("資料", attachments: [attachment(.document, "a.pdf")], addressee: monet),
+            LAAGroupStockDraft.check("動画", attachments: [attachment(.video, "a.mov")], addressee: monet),
+            LAAGroupStockDraft.check("多い", attachments: Array(repeating: image, count: 5), addressee: monet),
+            LAAGroupStockDraft.check("/stop", attachments: [], addressee: monet),
+            LAAGroupStockDraft.check("", attachments: [], hasVoiceMessage: true, addressee: monet),
+            LAAGroupStockDraft.check("撮影", attachments: [], hasScreenshot: true, addressee: monet),
+        ]
+        for refusal in refusals {
+            guard case .blocked(let reason) = refusal else { return XCTFail("expected a refusal, got \(refusal)") }
+            XCTAssertFalse(reason.isEmpty)
+            XCTAssertEqual(LAAGroupStockButton.action(for: refusal), .explain(reason))
+        }
+        XCTAssertEqual(LAAGroupStockDraft.check("  ", attachments: [], addressee: monet), .empty)
+        // The button's action depends only on the draft, never on how many items wait in the tray.
+        XCTAssertEqual(LAAGroupStockButton.action(for: .ready(text: "x", imageCount: 1)), .add)
+        XCTAssertEqual(LAAGroupStockButton.action(for: .empty), .none)
+        XCTAssertEqual(LAAGroupStockButton.action(for: nil), .none)
+    }
+
+    func testAddSendsStockedPicturesForMonet() async throws {
+        let pictured = item.merging(["laa_addressee": LAAGroup.monet, "images": ["stock_1.png"]]) { _, new in new }
+        let added = payload(1, items: [pictured]).merging(["duplicate": false, "item": pictured]) { _, new in new }
+        var sent: [[String: String]] = []
+        let store = LAAGroupStockStore { _, method, params in
+            XCTAssertEqual(method, "laa.groups.stock.add")
+            sent = params["images"] as? [[String: String]] ?? []
+            XCTAssertEqual(params["laa_addressee"] as? String, LAAGroup.monet)
+            return AnyCodable.from(added)
+        }
+        let outcome = await store.add(groupID: groupID, clientItemID: clientItemID, text: body, addressee: LAAGroup.monet,
+                                      pictures: [LAAGroupStockPicture(base64: "iVBORw0K", filename: "shot.png")],
+                                      using: client())
+        XCTAssertEqual(outcome, .succeeded)
+        XCTAssertEqual(sent, [["content_base64": "iVBORw0K", "filename": "shot.png"]])
+        XCTAssertEqual(store.items(for: groupID).first?.imageCount, 1)
+    }
+
+    func testOnlyTheOwnersStopHoldsStockAReplacingOrVoiceInterruptDoesNot() async throws {
+        // Owner bug 2026-12-04 22:03: an image sent while Monet answered went as interrupt-and-send, and the
+        // gateway read that interrupt as Stop: two stocked items sat at 中断により停止.
+        let keeps = client()
+        XCTAssertNil(keeps.interruptParams("s", holdsGroupStock: false)["laa_stock_hold"],
+                     "never send the key to a gateway that doesn't advertise it (it would refuse with 4000)")
+        keeps.setLAAStockInterruptKeepForTesting(true)
+        XCTAssertEqual(keeps.interruptParams("s", holdsGroupStock: false)["laa_stock_hold"] as? Bool, false)
+        XCTAssertNil(keeps.interruptParams("s", holdsGroupStock: true)["laa_stock_hold"])
+
+        let dashboardID = UUID()
+        let group = LAAGroup(id: groupID, kind: .allStaff, name: "All Staff", members: [LAAGroup.monet, "laa-cto"],
+                             main: LAAGroup.monet, context: "", sessionID: sessionID)
+        let groups = LAAGroupsStore.shared
+        let priorDashboardID = groups.dashboardID
+        let cacheKey = "laa.groups.listing.v1"
+        let priorCache = UserDefaults.standard.object(forKey: cacheKey)
+        let stock = LAAGroupStockStore.shared
+        stock.useDashboard(dashboardID)
+        defer {
+            stock.clear(dashboardID: dashboardID)
+            UserDefaults.standard.set(priorCache, forKey: cacheKey)
+            groups.restore(dashboardID: priorDashboardID ?? UUID())
+        }
+        groups.adopt(LAAGroupsListing(groups: [group]), dashboardID: dashboardID)
+        var operations = ChatResumeLifecycleOperations()
+        var holds: [Bool] = []
+        operations.interruptHoldingStock = { _, _, holdsStock in holds.append(holdsStock) }
+        for rev in 0..<2 {
+            let app = app(dashboardID: dashboardID, operations: operations)
+            app.setActiveProfileForTesting(LAAGroup.monet)
+            app.client = client()
+            app.isConnected = true
+            stock.adopt(try decode(payload(rev, state: "staff")))
+            XCTAssertTrue(ComposerInputs(app).laaGroupDiscussionActive)
+            app.isConnected = false  // no post-stop resume probe over a socket
+            let stopped = rev == 0 ? await app.cancelCurrent() : await app.interruptForVoice()
+            XCTAssertTrue(stopped)
+        }
+        // The Stop button (cancelCurrent's default) holds; a voice barge-in only replaces the reply.
+        XCTAssertEqual(holds, [true, false])
+    }
 }
 #endif

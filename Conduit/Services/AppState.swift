@@ -116,6 +116,9 @@ struct ChatResumeLifecycleOperations {
         String
     ) async throws -> SessionRedirectOutcome)?
     var interrupt: (@MainActor (HermesClient, String) async throws -> Void)?
+    /// Test seam that also sees whether the stop holds an LAA group's queued
+    /// stock (the owner's Stop) or only replaces the reply. Wins over `interrupt`.
+    var interruptHoldingStock: (@MainActor (HermesClient, String, Bool) async throws -> Void)? = nil
     var executeSlash: (@MainActor (HermesClient, String, String) async throws -> AnyCodable)?
     var dispatchCommand: (@MainActor (
         HermesClient,
@@ -30577,7 +30580,9 @@ final class AppState: ObservableObject {
         attachments: [Attachment] = [],
         context: ComposerSubmissionContext
     ) async -> Bool {
-        guard await interruptForReplacement(context: context) else { return false }
+        // Replacing the reply is not the owner's Stop: an LAA group's queued
+        // stock keeps draining (2026-12-04, `中断により停止` after an image send).
+        guard await interruptForReplacement(context: context, holdsGroupStock: false) else { return false }
         guard let currentContext = currentComposerSubmissionContextIfOwnedAndAliased(context) else {
             return false
         }
@@ -30704,7 +30709,8 @@ final class AppState: ObservableObject {
     }
 
     private func interruptForReplacement(
-        context: ComposerSubmissionContext? = nil
+        context: ComposerSubmissionContext? = nil,
+        holdsGroupStock: Bool
     ) async -> Bool {
         let submissionContext = context ?? composerSubmissionContext()
         guard let currentContext = currentComposerSubmissionContextIfOwnedAndAliased(submissionContext) else {
@@ -30714,13 +30720,15 @@ final class AppState: ObservableObject {
         cancelChatResumeRestoration()
         turnState = .synchronizing
         do {
-            if let interrupt = chatResumeLifecycleOperations.interrupt {
+            if let interrupt = chatResumeLifecycleOperations.interruptHoldingStock {
+                try await interrupt(client, sessionId, holdsGroupStock)
+            } else if let interrupt = chatResumeLifecycleOperations.interrupt {
                 try await interrupt(client, sessionId)
             } else {
 #if LAA_BUILD
                 if let id = laaBindChatRuntime(client, runtimeID: sessionId, durableID: currentContext.durableSessionID) {
-                    _ = try await client.chatRuntime.interrupt(conversationID: id)
-                } else { try await client.cancel(sessionId) }
+                    _ = try await client.chatRuntime.interrupt(conversationID: id, holdsGroupStock: holdsGroupStock)
+                } else { try await client.cancel(sessionId, holdsGroupStock: holdsGroupStock) }
 #else
                 try await client.cancel(sessionId)
 #endif
@@ -30742,15 +30750,18 @@ final class AppState: ObservableObject {
     /// Cancels the authoritative Hermes turn, reporting whether the
     /// cancellation succeeded. "Success" also covers nothing being left to
     /// cancel (the turn already settled server-side).
+    /// `holdsGroupStock` is true only for the owner's own Stop (the Stop
+    /// button, `/stop`): it also holds an LAA group's queued stock. Leaving or
+    /// replacing a reply (voice barge-in, starting a call elsewhere) passes false.
     @discardableResult
-    func cancelCurrent() async -> Bool {
+    func cancelCurrent(holdsGroupStock: Bool = true) async -> Bool {
         #if LAA_BUILD
         guard isBusy || laaGroupDiscussionActive else { return true }
         #else
         guard isBusy else { return true }
         #endif
         let submissionContext = composerSubmissionContext()
-        guard await interruptForReplacement(context: submissionContext) else { return false }
+        guard await interruptForReplacement(context: submissionContext, holdsGroupStock: holdsGroupStock) else { return false }
         guard let currentContext = currentComposerSubmissionContextIfOwnedAndAliased(submissionContext) else { return true }
         await recoverComposerSubmission(using: currentContext)
         return true
@@ -35384,13 +35395,27 @@ final class AppState: ObservableObject {
     @MainActor
     func stockComposerMessage(group: LAAGroup, text: String, addressee: String,
                               clientItemID: UUID, dashboardID: UUID,
+                              pictures: [LAAGroupStockPicture] = [],
                               store: LAAGroupStockStore = .shared) async -> LAAGroupStockAddOutcome {
         guard LAAGroupStockDraft.isAvailable(in: group), laaActiveGroup?.id == group.id,
               activeDashboardID == dashboardID, store.ownsDashboard(dashboardID),
               laaHasGroupStock, let client, client.laaHasGroupStock, client.isConnected else {
             return .rejected("送信待ちストックを使えません。接続を確認してください。")
         }
-        guard let outbound = LAAGroupStockDraft.outboundText(text), group.members.contains(addressee) else {
+        guard group.members.contains(addressee) else { return .rejected("本文または宛先を確認してください。") }
+        if !pictures.isEmpty {
+            guard pictures.count <= LAAGroupStockDraft.maxImages else {
+                return .rejected("ストックに入れられる画像は\(LAAGroupStockDraft.maxImages)枚までです。")
+            }
+            guard addressee == LAAGroup.monet else {
+                return .rejected("画像付きはMonet宛てでストックできます。宛先をMonetにしてください。")
+            }
+            let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !trimmed.hasPrefix("/") else { return .rejected("本文または宛先を確認してください。") }
+            return await store.add(groupID: group.id, clientItemID: clientItemID, text: trimmed,
+                                   addressee: addressee, pictures: pictures, dashboardID: dashboardID, using: client)
+        }
+        guard let outbound = LAAGroupStockDraft.outboundText(text) else {
             return .rejected("本文または宛先を確認してください。")
         }
         return await store.add(groupID: group.id, clientItemID: clientItemID,
@@ -37310,7 +37335,7 @@ final class AppState: ObservableObject {
     /// barge-in, or Voice orphan cancellation wins the race with model
     /// generation. Reports whether the cancellation succeeded.
     func interruptForVoice() async -> Bool {
-        await cancelCurrent()
+        await cancelCurrent(holdsGroupStock: false)
     }
 
     /// Who speaks Classic voice replies for the active profile.
@@ -38166,7 +38191,7 @@ final class AppState: ObservableObject {
                 errorMessage = AppLocalization.string("Stop the current response before starting voice in this conversation.")
                 return .failed(AppLocalization.string("Stop the current response before starting voice in this conversation."))
             }
-            await cancelCurrent()
+            await cancelCurrent(holdsGroupStock: false)
             guard widgetLease?.isCurrent != false else { return .deferred }
         }
         await refreshVoiceCapabilities()

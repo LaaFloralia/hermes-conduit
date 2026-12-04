@@ -1071,9 +1071,9 @@ struct ComposerBar: View, Equatable {
             // One child, whatever the slot holds (Stop and Send while a reply runs).
             HStack(spacing: LAAButtonMetrics.clusterSpacing) {
                 if let group = activeStockGroup, updates.inputs.laaHasGroupStock {
-                    LAAGroupStockButton(groupID: group.id, canStock: stockOutboundText != nil,
-                                        isExpanded: stockTrayExpanded, onStock: stockCurrentDraft,
-                                        onToggle: { stockTrayExpanded.toggle() })
+                    // Adds only: the tray opens and closes with its own header control.
+                    LAAGroupStockButton(groupID: group.id, check: stockCheck(in: group),
+                                        onStock: stockCurrentDraft, onBlocked: showStockRefusal)
                         .zIndex(1)
                 }
                 groupStopCompanion
@@ -1089,13 +1089,20 @@ struct ComposerBar: View, Equatable {
         return group
     }
 
-    private var stockOutboundText: String? {
+    /// Nil while the composer can't add at all (offline, a send or stock add
+    /// in flight, dictation); else ready, empty, or refused with a reason.
+    private func stockCheck(in group: LAAGroup) -> LAAGroupStockComposerCheck? {
         guard updates.inputs.isConnected, !updates.inputs.waitsForChat, !isStockingDraft,
               unknownSubmission == nil, !draftStore.persistenceFailed,
               !dictation.isDictating, !dictation.isStarting, !dictation.isTranscribing else { return nil }
-        return LAAGroupStockDraft.outboundText(text, hasAttachments: !attachments.isEmpty,
-                                              hasScreenshot: pendingScreenshot != nil, hasVoiceMessage: showsVoiceMessage,
-                                              reply: replyReference)
+        return LAAGroupStockDraft.check(text, attachments: attachments, hasScreenshot: pendingScreenshot != nil,
+                                        hasVoiceMessage: showsVoiceMessage, reply: replyReference,
+                                        addressee: stockGroups.addressee(in: group))
+    }
+
+    private func showStockRefusal(_ reason: String) {
+        composerErrorMessage = reason
+        Haptics.error()
     }
 
     @ViewBuilder
@@ -1152,15 +1159,17 @@ struct ComposerBar: View, Equatable {
     }
 
     private func stockCurrentDraft() {
-        guard updates.inputs.laaHasGroupStock, let group = activeStockGroup, let outboundText = stockOutboundText,
+        guard updates.inputs.laaHasGroupStock, let group = activeStockGroup,
+              case .ready(let outboundText, _)? = stockCheck(in: group),
               let dashboardID = appState.activeDashboardID else { return }
         let key = loadedDraftKey ?? activeDraftKey
         guard appState.composerDraftKeysAreSameChat(key, activeDraftKey) else { return }
         let submittedReply = replyReference
+        let submittedPictures = attachments.filter { $0.kind == .image }
         let addressee = stockGroups.addressee(in: group)
         let submission = ComposerDraftStore.Submission(
             id: UUID(), key: key, dashboardID: dashboardID,
-            draft: ComposerDraft(text: text, attachments: [], replyReference: submittedReply),
+            draft: ComposerDraft(text: text, attachments: submittedPictures, replyReference: submittedReply),
             pendingSendID: nil, groupEventID: LAAGroupStockDraft.journalGroup(group.id)
         )
         guard draftStore.beginSubmission(
@@ -1175,9 +1184,21 @@ struct ComposerBar: View, Equatable {
         stockGroups.resetAddressee(group)
         Task { @MainActor in
             defer { isStockingDraft = false }
-            let outcome = await appState.stockComposerMessage(group: group, text: outboundText,
-                                                              addressee: addressee, clientItemID: submission.id,
-                                                              dashboardID: dashboardID)
+            var pictures: [LAAGroupStockPicture] = []
+            var unreadable = false
+            for attachment in submittedPictures {
+                // Resized as a normal send resizes it (#1265).
+                guard let picture = await AttachmentHelper.pictureForHermes(attachment), !picture.base64.isEmpty else {
+                    unreadable = true
+                    break
+                }
+                pictures.append(LAAGroupStockPicture(base64: picture.base64, filename: picture.filename))
+            }
+            let outcome: LAAGroupStockAddOutcome = unreadable
+                ? .rejected("画像を読み込めませんでした。添付し直してください。")
+                : await appState.stockComposerMessage(group: group, text: outboundText,
+                                                      addressee: addressee, clientItemID: submission.id,
+                                                      dashboardID: dashboardID, pictures: pictures)
             // An exact stock event may have closed this reservation before
             // the response; neither a late error nor a timeout can revive it.
             let sameDashboard = appState.activeDashboardID == dashboardID
@@ -1188,7 +1209,10 @@ struct ComposerBar: View, Equatable {
             switch outcome {
             case .succeeded, .alreadyDispatched:
                 draftStore.finishSubmission(submission.id, restoring: false)
-                if sameDashboard { Haptics.light() }
+                if sameDashboard {
+                    stockTrayExpanded = true  // show what was added; the header chevron closes it
+                    Haptics.light()
+                }
             case .rejected(let message):
                 let currentKey = loadedDraftKey ?? activeDraftKey
                 let isCurrent = sameDashboard && appState.composerDraftKeysAreSameChat(key, currentKey)

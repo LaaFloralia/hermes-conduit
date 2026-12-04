@@ -1170,6 +1170,11 @@ final class HermesClient: ObservableObject {
     /// never sent a group's addressee: it refuses unknown `prompt.submit` keys.
     private(set) var laaHasGroups = false
     private(set) var laaHasGroupStock = false
+    /// The gateway takes `session.interrupt`'s `laa_stock_hold: false`: a
+    /// reply replaced by a new message (an attachment sent while busy, a voice
+    /// barge-in) stops without holding the group's queued stock. Only the
+    /// owner's Stop holds it (2026-12-04).
+    private(set) var laaStockInterruptKeep = false
     var onLAAGroupStock: ((String, LAAGroupStockSnapshot) -> Void)?
     /// `laa.group.speaker`: who answers next in a group conversation (runtime
     /// session id, optional speaker profile, optional closed source_kind,
@@ -1386,6 +1391,7 @@ final class HermesClient: ObservableObject {
         laaReasoningAdvertisementDeadline = nil
         laaHasClientTurnID = false
         laaHasGroupStock = false
+        laaStockInterruptKeep = false
         laaReplay = LAAChatEventReplay()
         laaReplayFlight = nil
         #endif
@@ -1803,6 +1809,7 @@ final class HermesClient: ObservableObject {
             laaHasChatProjects = payload?["laa_chat_projects"]?.boolValue == true
             laaHasGroups = payload?["laa_groups"]?.boolValue == true
             laaHasGroupStock = payload?["laa_group_stock"]?.boolValue == true
+            laaStockInterruptKeep = payload?["laa_stock_interrupt_keep"]?.boolValue == true
             if laaHasGroups || laaHasGroupStock { onLAAGroupsReady?() }
         }
         guard laaReplay.admit(eventObject) else { return }
@@ -2126,6 +2133,7 @@ final class HermesClient: ObservableObject {
     func disconnect() {
         #if LAA_BUILD
         laaHasGroupStock = false
+        laaStockInterruptKeep = false
         #endif
         closedIntentionally = true
         stopKeepalive()
@@ -3088,9 +3096,28 @@ final class HermesClient: ObservableObject {
     }
 
     func cancel(_ sessionId: String) async throws {
-        _ = try await rpc("session.interrupt", params: [
-            "session_id": sessionId
-        ])
+        try await cancel(sessionId, holdsGroupStock: true)
+    }
+
+    /// `holdsGroupStock: false` stops only the reply: an LAA group's queued
+    /// stock keeps draining. The owner's Stop passes true (the gateway's
+    /// default, and what an older gateway always does).
+    func cancel(_ sessionId: String, holdsGroupStock: Bool) async throws {
+        _ = try await rpc("session.interrupt", params: interruptParams(sessionId, holdsGroupStock: holdsGroupStock))
+    }
+
+    #if DEBUG
+    func setLAAStockInterruptKeepForTesting(_ value: Bool) { laaStockInterruptKeep = value }
+    #endif
+
+    /// The `session.interrupt` parameters for a stop, for tests of the
+    /// gateway contract (no socket needed).
+    func interruptParams(_ sessionId: String, holdsGroupStock: Bool) -> [String: Any] {
+        var params: [String: Any] = ["session_id": sessionId]
+        #if LAA_BUILD
+        if !holdsGroupStock, laaStockInterruptKeep { params["laa_stock_hold"] = false }
+        #endif
+        return params
     }
 
     /// Outcome of `clarify.respond`. Batch questions report the gateway's
