@@ -10,6 +10,11 @@ struct MessageReactionChips: View {
     let agentName: String
     /// Tapping a chip opens the picker on replies the user can react to.
     var onTap: (() -> Void)?
+#if LAA_BUILD
+    /// Tapping a chip toggles the owner's own stamp of that emoji (several
+    /// stamps per reply, `LAAStampSet`); it takes precedence over `onTap`.
+    var onToggle: ((String) -> Void)? = nil
+#endif
 
     struct ChipGroup: Equatable {
         let emoji: String
@@ -59,8 +64,15 @@ struct MessageReactionChips: View {
         .padding(.horizontal, 8)
         .padding(.vertical, 3)
 #if LAA_BUILD
-        .background(LAAColor.surface, in: Capsule())
-        .overlay { Capsule().strokeBorder(LAAColor.separator, lineWidth: 0.75) }
+        // The owner's own stamps in the accent; the agent's on the plain surface.
+        // A small chip keeps the 8 pt corner: 12 would round it into a pill.
+        .background(group.includesUser ? LAAColor.selectionFill : LAAColor.surface,
+                    in: RoundedRectangle(cornerRadius: LAARadius.medium, style: .continuous))
+        .overlay {
+            RoundedRectangle(cornerRadius: LAARadius.medium, style: .continuous)
+                .strokeBorder(group.includesUser ? LAAColor.link : LAAColor.separator,
+                              lineWidth: group.includesUser ? 1 : 0.75)
+        }
 #else
         .background(Capsule().fill(Color.conduitSurface))
         .overlay(
@@ -71,7 +83,41 @@ struct MessageReactionChips: View {
         )
 #endif
 
+#if LAA_BUILD
+        if let onToggle {
+            // A 44 pt touch area around the small chip, the row still compact.
+            Button { onToggle(group.emoji) } label: {
+                label
+                    .padding(.vertical, 8)
+                    .contentShape(Rectangle())
+                    .padding(.vertical, -8)
+            }
+            .buttonStyle(.plain)
+            .frame(minWidth: 44)
+            .accessibilityLabel(accessibilityLabel(for: group))
+            .accessibilityHint(group.includesUser ? String("タップで外します") : String("タップでスタンプします"))
+            .accessibilityAddTraits(group.includesUser ? .isSelected : [])
+            .accessibilityIdentifier("chat.message.stamp." + group.emoji)
+            .sensoryFeedback(.selection, trigger: group.includesUser)
+        } else if let onTap {
+            tapChip(group, label: label, onTap: onTap)
+        } else {
+            label
+                .accessibilityElement(children: .ignore)
+                .accessibilityLabel(accessibilityLabel(for: group))
+        }
+#else
         if let onTap {
+            tapChip(group, label: label, onTap: onTap)
+        } else {
+            label
+                .accessibilityElement(children: .ignore)
+                .accessibilityLabel(accessibilityLabel(for: group))
+        }
+#endif
+    }
+
+    private func tapChip(_ group: ChipGroup, label: some View, onTap: @escaping () -> Void) -> some View {
             // The capsule stays small inside a 44 pt touch area of its own,
             // so it never takes taps from the reply text or the action row.
             Button(action: onTap) {
@@ -90,11 +136,6 @@ struct MessageReactionChips: View {
                         ? AppLocalization.string("Change your reaction")
                         : AppLocalization.string("React to this response")
                 )
-        } else {
-            label
-                .accessibilityElement(children: .ignore)
-                .accessibilityLabel(accessibilityLabel(for: group))
-        }
     }
 
     private func accessibilityLabel(for group: ChipGroup) -> String {

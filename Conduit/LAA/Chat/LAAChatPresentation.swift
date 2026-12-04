@@ -189,6 +189,10 @@ enum LAAChatVisibility {
         }
     }
     static let reactions = ["❤️", "👍", "👎", "‼️", "😂", "✅"]
+    /// The stamp palette (LAAStampSet): 👍 first, now that All Staff has no
+    /// good button, then more stamps to put on a reply (owner, 2026-12-04).
+    static let reactionsQuick = ["👍", "❤️", "😂", "‼️", "✅", "👎"]
+    static let reactionsMore = ["🙏", "🎉", "👏", "🔥", "💯", "👀", "🤔", "😮", "😢", "💡", "⭐️", "🙌"]
 }
 
 /// The working mark of every LAA chat: the orb (24 pt), what the agent is

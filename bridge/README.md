@@ -185,6 +185,19 @@ remove `o`, then fall back to the legacy link if necessary. Stored retries keep
 the exact same encoded value. A link that exceeds 512 bytes even without metadata
 is rejected as `invalid_notification`, preserving the plugin limit.
 
+`GET /v1/message-stamps?profile=<name>` (`sessions:read`) returns the owner's
+stamps on chat replies, `{profile,rows:{"<rowId>":[{emoji,at}]}}`, for one
+Hermes profile. `PUT /v1/message-stamps/{profile}/{rowId}` (`sessions:write` +
+`sessions:read`) takes `{emoji,on,seed?}` and answers `{profile,rowId,stamps}`:
+`on` turns that one emoji on or off and keeps the others (up to 24 per row), so
+a retry lands on the same state and needs no `Idempotency-Key`. `seed` is the
+row's Hermes user reaction and is used only when the row has no record yet, so
+a legacy 👍 carries over. An emptied row stays recorded as `[]`. Hermes keeps
+one reaction per author and is not changed; the app mirrors the newest stamp
+into `message.react`. Rows live in locked atomic 0600 `message-stamps.json`,
+5000 per profile, oldest-touched first out. Invalid input is 400
+`message_stamps_invalid` (`message_stamps_full` past 24).
+
 `GET /v1/notifications/preferences` (`sessions:read`) returns
 `{kinds:{decision,question,approval,error,finished,task,calendar,report},updatedAt}`.
 `PUT` on that path (`sessions:write`, `Idempotency-Key`) partially merges

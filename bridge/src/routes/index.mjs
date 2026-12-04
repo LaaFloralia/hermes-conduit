@@ -14,6 +14,7 @@
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { notificationRoutes } from './notifications.mjs';
+import { messageStampRoutes } from './message-stamps.mjs';
 import { notifyOwner, flushOwnerNotifications } from '../notify/index.mjs';
 import { daemonAdapter } from '../sessions/daemon.mjs';
 import { personalAgentAdapter } from '../sessions/adapter.mjs';
@@ -351,6 +352,7 @@ export function businessRoutes({ store, now = () => Date.now(), options = {}, la
     }),
     ...(monetFlow?.routes ?? []),
     ...notificationRoutes({ file: `${store.dir}/notification-preferences.json`, now }),
+    ...messageStampRoutes({ dir: store.dir, now }),
     ...createDecisionRoutes({ service: decisions }),
     ...createFindingRoutes({ service: findings }),
     ...createSearchRoutes({ service: searchService }),
