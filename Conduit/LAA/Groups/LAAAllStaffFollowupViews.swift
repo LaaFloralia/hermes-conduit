@@ -101,8 +101,8 @@ struct LAAAllStaffFollowupButton: View {
             Haptics.selection()
             showSheet = true
         } label: {
-            LAAChromeIconSurface(systemName: "checklist", tint: LAAColor.link, badgeCount: badgeCount,
-                                 badgeStyle: .prominent,
+            LAAChromeIconSurface(systemName: "checklist", tint: LAAColor.secondaryText, badgeCount: badgeCount,
+                                 badgeStyle: .subtle,
                                  badgeIdentifier: "laa.allStaff.followup.badge", probeIdentifier: "laa.allStaff.followup.button")
         }
         .buttonStyle(LAATactilePressButtonStyle())

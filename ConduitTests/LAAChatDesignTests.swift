@@ -262,6 +262,64 @@ final class LAAChatDesignTests: XCTestCase {
         XCTAssertEqual(LAAGroupHeader.nextShowcaseProfile(from: "laa-monet", offset: 1), "laa-cio")
         XCTAssertEqual(LAAGroupHeader.nextShowcaseProfile(from: "laa-cto", offset: 1), "laa-monet")
         XCTAssertEqual(LAAGroupHeader.normalizedShowcaseProfile("laa-argus"), "laa-monet")
+
+        // 4. Unified Owner Confirmation queue (Decision Board owner items + Followups owner-review items, no new ledger)
+        let ownerDecision = LAADecision(
+            id: "dec_1111222233334444",
+            title: "実口座テスト開始の最終承認",
+            summary: "資金上限と損失ガードを確認のうえ開始します。",
+            options: [
+                .init(label: "推奨案で承認", detail: "上限10万円・1日最大損失1%で開始", recommended: true),
+                .init(label: "保留にする", detail: "条件を再調整", recommended: false),
+            ],
+            impact: "【必ず社長：実口座の売買】",
+            category: "owner"
+        )
+        let monetDelegable = LAADecision(
+            id: "dec_aaaabbbbccccdddd",
+            title: "ATR幅制御の白紙検証へ進めるか",
+            summary: "Monetと社員で自律判断する実務項目",
+            impact: "【任せられる】",
+            category: "delegable"
+        )
+        let pendingOwnerFollowup = LAAAllStaffFollowup(
+            id: "fup_owner000001",
+            title: "All Staff最終最適化の成果物確認",
+            instruction: "UI・報告漏れゼロ化・音声補正の確認",
+            status: .completedPendingOwner,
+            completionSummary: "全テスト合格・Light/Dark検証済み"
+        )
+        let activeProgressFollowup = LAAAllStaffFollowup(
+            id: "fup_active00002",
+            title: "進行中の通常依頼",
+            instruction: "通常作業",
+            status: .inProgress
+        )
+        let lockedFollowup = LAAAllStaffFollowup(
+            id: "fup_locked00003",
+            title: "本番リリース着手承認",
+            instruction: "社長承認ロック付き依頼",
+            status: .ready,
+            requiresOwnerApproval: true
+        )
+        let unified = LAAOwnerConfirmationQueue.items(
+            decisions: [ownerDecision, monetDelegable],
+            followups: [pendingOwnerFollowup, activeProgressFollowup, lockedFollowup]
+        )
+        XCTAssertEqual(unified.map(\.id), [
+            "decision:dec_1111222233334444",
+            "followup:fup_owner000001",
+            "followup:fup_locked00003",
+        ])
+        XCTAssertEqual(
+            LAAOwnerConfirmationQueue.nextID(after: "decision:dec_1111222233334444", in: unified),
+            "followup:fup_owner000001"
+        )
+        XCTAssertEqual(
+            LAAOwnerConfirmationQueue.nextID(after: "followup:fup_locked00003", in: unified),
+            "followup:fup_owner000001"
+        )
+        XCTAssertNil(LAAOwnerConfirmationQueue.nextID(after: "decision:dec_1111222233334444", in: [.decision(ownerDecision)]))
     }
 
     @MainActor
@@ -275,13 +333,17 @@ final class LAAChatDesignTests: XCTestCase {
         }
 
         func capture<V: View>(name: String, width: Int = 440, height: Int = 956,
-                              style: UIUserInterfaceStyle, @ViewBuilder content: () -> V) throws {
+                              style: UIUserInterfaceStyle, wrapNav: Bool = true, @ViewBuilder content: () -> V) throws {
             let previous = scene.windows.first(where: \.isKeyWindow)
             let window = UIWindow(windowScene: scene)
             window.frame = CGRect(x: 0, y: 0, width: width, height: height)
             window.traitOverrides.horizontalSizeClass = .compact
             window.traitOverrides.userInterfaceStyle = style
-            window.rootViewController = UIHostingController(rootView: NavigationStack { content() })
+            if wrapNav {
+                window.rootViewController = UIHostingController(rootView: NavigationStack { content() })
+            } else {
+                window.rootViewController = UIHostingController(rootView: content())
+            }
             window.makeKeyAndVisible()
             defer { window.isHidden = true; window.rootViewController = nil; previous?.makeKeyAndVisible() }
             window.layoutIfNeeded()
@@ -309,6 +371,19 @@ final class LAAChatDesignTests: XCTestCase {
             sessionPresentationCache: SessionPresentationCache(defaults: defaults)
         )
         let bridge = LAABridgeSession(statusForTesting: .unpaired, readCredentials: { nil })
+        let decisionBoard = LAADecisionBoard()
+        let sampleOwnerDecision = LAADecision(
+            id: "dec_9999888877776666",
+            title: "All Staff最終最適化のTestFlight配信承認",
+            summary: "報告漏れゼロ化・Instant統合・iPhone UI最適化・社長確認枠を検証済みです。配信を承認するとTestFlight・Mac miniへ反映します。",
+            options: [
+                .init(label: "推奨案で承認して配信", detail: "全テスト合格・Light/Dark検証済みの現行ビルドをそのまま配信", recommended: true),
+                .init(label: "軽微調整後に配信", detail: "追加の確認項目を添えて差し戻す", recommended: false),
+            ],
+            impact: "【必ず社長：最終確認】",
+            category: "owner"
+        )
+        decisionBoard.setForTesting([sampleOwnerDecision])
         let allStaff = LAAGroup(
             id: LAAGroup.allStaffID,
             kind: .allStaff,
@@ -412,7 +487,7 @@ final class LAAChatDesignTests: XCTestCase {
                     .padding(LAASpacing.x4)
                 }
 
-                // Bottom composer with single-staff toggle + Stock + Follow-ups right of Stock (+ optional Stop)
+                // Bottom composer with + & 社長確認 (left) + single-staff toggle + Stock & 依頼一覧 (+ optional Stop) & Send (right)
                 VStack(spacing: LAASpacing.x2) {
                     Text(verbatim: "メッセージを入力...")
                         .laaTextStyle(.body)
@@ -421,7 +496,10 @@ final class LAAChatDesignTests: XCTestCase {
                         .padding(.horizontal, LAASpacing.x4)
                         .padding(.vertical, LAASpacing.x2)
                     LAAComposerControlsRow {
-                        LAAChromeIconSurface(systemName: "plus", tint: LAAColor.text)
+                        HStack(spacing: LAAButtonMetrics.clusterSpacing) {
+                            LAAChromeIconSurface(systemName: "plus", tint: LAAColor.text)
+                            LAAOwnerConfirmationButton()
+                        }
                         LAAGroupAddresseePicker(group: allStaff, dashboardID: nil, appState: appState)
                         HStack(spacing: LAAButtonMetrics.clusterSpacing) {
                             LAAGroupStockButton(groupID: allStaff.id, check: .ready(text: "サンプル", imageCount: 0), onStock: {}, onBlocked: { _ in })
@@ -441,6 +519,7 @@ final class LAAChatDesignTests: XCTestCase {
             .background(LAAColor.background)
             .environmentObject(appState)
             .environmentObject(bridge)
+            .environmentObject(decisionBoard)
         }
 
         for (suffix, style) in [("light", UIUserInterfaceStyle.light), ("dark", .dark)] {
@@ -450,6 +529,14 @@ final class LAAChatDesignTests: XCTestCase {
         }
         try capture(name: "allstaff-narrow-stop-light", width: 375, height: 812, style: .light) {
             allStaffPreview(showStop: true)
+        }
+        for (suffix, style) in [("light", UIUserInterfaceStyle.light), ("dark", .dark)] {
+            try capture(name: "owner-confirm-\(suffix)", style: style, wrapNav: false) {
+                LAAOwnerConfirmationSheet(onClose: {})
+                    .environmentObject(appState)
+                    .environmentObject(bridge)
+                    .environmentObject(decisionBoard)
+            }
         }
 
         // (3) Tasks UI (Light + Dark)
