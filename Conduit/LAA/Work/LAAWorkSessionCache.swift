@@ -460,6 +460,16 @@ enum LAAConditionalRead<Value> {
               parts[2].range(of: "^dec_[0-9a-f]{16}$|^ses_[0-9a-f]{16}$", options: .regularExpression) != nil else { return nil }
         return parts[2]
     }
+    /// `laa://work/decisions/proposals` or `laa://work/decisions/proposals/<id>`.
+    var proposalsLink: Bool {
+        guard decisionsLink, let parts = url?.pathComponents, parts.count >= 3 else { return false }
+        return parts[2] == "proposals"
+    }
+    var proposalTarget: String? {
+        guard proposalsLink, let parts = url?.pathComponents, parts.count == 4,
+              parts[3].range(of: "^tpr_[0-9a-f]{16}$", options: .regularExpression) != nil else { return nil }
+        return parts[3]
+    }
     var sessionID: String? {
         guard let id = sessionTarget, id.range(of: "^ses_[0-9a-f]{16}$", options: .regularExpression) != nil else { return nil }
         return id

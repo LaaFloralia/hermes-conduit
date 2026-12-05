@@ -29,6 +29,7 @@ enum LAACopy {
         static let sectionSchedule = "Schedule"
         static let sectionPayments = "Payments"
         static let sectionRoutine = "Routine"
+        static let sectionGoals = "Goals"
         static let todayBadge = "Today"
         static let jumpToToday = "Today"
         static let nowLabel = "Now"
@@ -37,6 +38,7 @@ enum LAACopy {
         static let addEvent = "Add Event"
         static let addPayment = "Add Payment"
         static let addRoutine = "Add Routine"
+        static let addGoal = "Add Goal"
         static let visibleCalendars = "Visible Calendars"
 
         // Short UI words for Today › Payments (2026-12-05 owner English convention)
@@ -106,6 +108,21 @@ enum LAACopy {
         static let action = "Action"
         static let firstStep = "First Step"
         static let detail = "Detail"
+
+        // Short UI words for Today › Goals (owner 2026-12-05, fup_75f517321672)
+        static let horizonShort = "Short"
+        static let horizonMid = "Mid"
+        static let horizonLong = "Long"
+        static let horizonAuto = "Auto"
+        static let horizon = "Horizon"
+        static let milestones = "Milestones"
+        static let addMilestone = "Add Milestone"
+        static let monthlyTarget = "Monthly Target"
+        static let completed = "Done"
+        static let targetDate = "Target Date"
+        static let successCriteria = "Criteria"
+        static let title = "Title"
+        static let noGoals = "No Goals"
     }
     static let loginMacAddress = "Mac Address"
     static let loginMacSubtitle = "Connect to Mac"

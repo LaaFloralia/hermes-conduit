@@ -2,14 +2,16 @@
 import LAAKit
 import SwiftUI
 
-/// The three internal tabs hosted inside Today (owner, 2026-12-04):
+/// The four internal tabs hosted inside Today (owner, 2026-12-05, fup_75f517321672):
 /// - `schedule` (予定): CollectUI-crafted Liquid Glass Calendar & Schedule.
 /// - `payments` (支払い): Modular slot for recurring payments / subscriptions (fup_b7accf1be938).
 /// - `routine` (ルーティン): Modular slot for custom daily routines (fup_454d2876fd52), replacing legacy Habits.
+/// - `goals` (目標): Short/Mid/Long goals & monthly profit target synced with Bridge `/v1/owner-goals`.
 enum LAATodaySection: String, CaseIterable, Identifiable, Sendable {
     case schedule
     case payments
     case routine
+    case goals
 
     var id: String { rawValue }
 
@@ -18,6 +20,7 @@ enum LAATodaySection: String, CaseIterable, Identifiable, Sendable {
         case .schedule: LAACopy.Today.sectionSchedule
         case .payments: LAACopy.Today.sectionPayments
         case .routine: LAACopy.Today.sectionRoutine
+        case .goals: LAACopy.Today.sectionGoals
         }
     }
 
@@ -26,6 +29,7 @@ enum LAATodaySection: String, CaseIterable, Identifiable, Sendable {
         case .schedule: .calendar
         case .payments: .chart
         case .routine: .routine
+        case .goals: .requirementOpen
         }
     }
 
@@ -43,6 +47,7 @@ enum LAATodaySection: String, CaseIterable, Identifiable, Sendable {
         case "schedule", "calendar", "events": return .schedule
         case "payments", "subscriptions": return .payments
         case "routine", "routines": return .routine
+        case "goals", "goal": return .goals
         default: return nil
         }
     }

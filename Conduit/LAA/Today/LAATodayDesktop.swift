@@ -11,10 +11,12 @@ struct LAATodayDesktopView: View {
     @ObservedObject var calendar: LAATodayCalendar
     @ObservedObject var payments: LAATodayPaymentsStore
     @ObservedObject var routine: LAATodayRoutineStore
+    @ObservedObject var goals: LAATodayGoalsStore
     @Binding var selectedEventID: String?
     @Binding var showNewEvent: Bool
     @Binding var paymentsCreateID: Int
     @Binding var routineCreateID: Int
+    @Binding var goalsCreateID: Int
     let onConnect: () -> Void
     let openBrain: () -> Void
 
@@ -63,6 +65,17 @@ struct LAATodayDesktopView: View {
                         store: routine,
                         createID: routineCreateID,
                         onCreateConsumed: { routineCreateID = 0 },
+                        onConnect: onConnect
+                    )
+                }
+            case .goals:
+                VStack(alignment: .leading, spacing: 0) {
+                    desktopTopHeader
+                    Rectangle().fill(LAAColor.separator).frame(height: LAAStroke.rule)
+                    LAATodayGoalsView(
+                        store: goals,
+                        createID: goalsCreateID,
+                        onCreateConsumed: { goalsCreateID = 0 },
                         onConnect: onConnect
                     )
                 }

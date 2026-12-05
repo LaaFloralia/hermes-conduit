@@ -139,16 +139,19 @@ final class LAACampaignBoardTests: XCTestCase {
     func testCampaignsIsOnlyASectionWithinDecisions() {
         XCTAssertEqual(LAAWorkHub.Section.allCases, [.projects, .sessions, .decisions, .tasks])
         XCTAssertFalse(LAAWorkHub.Section.decisions.searchable)
-        XCTAssertEqual(LAAWorkHub.DecisionSection.allCases.map(\.title), ["Decisions", "Findings", "Campaigns"])
-        // D-18: findings send no notification, so the pull-down carries the counts; zero stays plain.
+        XCTAssertEqual(LAAWorkHub.DecisionSection.allCases.map(\.title), ["Decisions", "Findings", "Campaigns", "Proposals"])
+        // D-18: findings and proposals send no notification, so the sub-tabs carry counts; zero stays plain.
         XCTAssertEqual(LAAWorkHub.DecisionSection.decisions.title(decisions: 2, findings: 4), "Decisions 2")
         XCTAssertEqual(LAAWorkHub.DecisionSection.findings.title(decisions: 2, findings: 4), "Findings 4")
         XCTAssertEqual(LAAWorkHub.DecisionSection.findings.title(decisions: 2, findings: 0), "Findings")
         XCTAssertEqual(LAAWorkHub.DecisionSection.campaigns.title(decisions: 2, findings: 4), "Campaigns")
-        // The Findings count is read on every Decisions page, not only after Findings is opened.
-        XCTAssertTrue(LAAWorkHub.boardReads(section: .decisions, page: .decisions) == (findings: true, campaigns: false))
-        XCTAssertTrue(LAAWorkHub.boardReads(section: .decisions, page: .campaigns) == (findings: true, campaigns: true))
-        XCTAssertTrue(LAAWorkHub.boardReads(section: .sessions, page: .findings) == (findings: false, campaigns: false))
+        XCTAssertEqual(LAAWorkHub.DecisionSection.proposals.title(decisions: 2, findings: 4, proposals: 3), "Proposals 3")
+        XCTAssertEqual(LAAWorkHub.DecisionSection.proposals.title(decisions: 2, findings: 4, proposals: 0), "Proposals")
+        // Findings and Proposals counts are read on every Decisions page.
+        XCTAssertTrue(LAAWorkHub.boardReads(section: .decisions, page: .decisions) == (findings: true, campaigns: false, proposals: true))
+        XCTAssertTrue(LAAWorkHub.boardReads(section: .decisions, page: .campaigns) == (findings: true, campaigns: true, proposals: true))
+        XCTAssertTrue(LAAWorkHub.boardReads(section: .decisions, page: .proposals) == (findings: true, campaigns: false, proposals: true))
+        XCTAssertTrue(LAAWorkHub.boardReads(section: .sessions, page: .findings) == (findings: false, campaigns: false, proposals: false))
     }
 
     func testCampaignListLightAndDark() throws {

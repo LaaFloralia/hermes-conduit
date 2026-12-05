@@ -14,10 +14,12 @@ struct LAATodayView: View {
     @StateObject private var calendar: LAATodayCalendar
     @StateObject private var payments = LAATodayPaymentsStore()
     @StateObject private var routine = LAATodayRoutineStore()
+    @StateObject private var goals = LAATodayGoalsStore()
     @State private var showPairing = false
     @State private var showNewEvent = false
     @State private var paymentsCreateID = 0
     @State private var routineCreateID = 0
+    @State private var goalsCreateID = 0
     @State private var selectedEvent: LAACalendarEvent?
     @State private var selectedEventID: String?
     private let initialEventID: String?
@@ -48,7 +50,8 @@ struct LAATodayView: View {
     #if DEBUG
     init(snapshot: LAATodayCalendar, section: LAATodaySection = .schedule,
          paymentsSnapshot: LAATodayPaymentsStore? = nil,
-         routineSnapshot: LAATodayRoutineStore? = nil) {
+         routineSnapshot: LAATodayRoutineStore? = nil,
+         goalsSnapshot: LAATodayGoalsStore? = nil) {
         openBrain = {}
         onRequestSettings = {}
         automaticallyRefresh = false
@@ -58,6 +61,7 @@ struct LAATodayView: View {
         _calendar = StateObject(wrappedValue: snapshot)
         _payments = StateObject(wrappedValue: paymentsSnapshot ?? LAATodayPaymentsStore())
         _routine = StateObject(wrappedValue: routineSnapshot ?? LAATodayRoutineStore())
+        _goals = StateObject(wrappedValue: goalsSnapshot ?? LAATodayGoalsStore())
     }
     #endif
 
@@ -191,6 +195,11 @@ struct LAATodayView: View {
                 routineCreateID += 1
             }
             .disabled(!routine.canCreate)
+        case .goals:
+            LAAChromeIconButton(icon: .new, label: LAACopy.Today.addGoal, identifier: "laa.today.goals.create") {
+                goalsCreateID += 1
+            }
+            .disabled(!goals.canCreate)
         }
     }
 
@@ -236,6 +245,14 @@ struct LAATodayView: View {
                         store: routine,
                         createID: routineCreateID,
                         onCreateConsumed: { routineCreateID = 0 },
+                        onConnect: { showPairing = true }
+                    )
+                    .padding(.horizontal, LAASpacing.horizontal)
+                case .goals:
+                    LAATodayGoalsView(
+                        store: goals,
+                        createID: goalsCreateID,
+                        onCreateConsumed: { goalsCreateID = 0 },
                         onConnect: { showPairing = true }
                     )
                     .padding(.horizontal, LAASpacing.horizontal)
@@ -359,10 +376,12 @@ struct LAATodayView: View {
             calendar: calendar,
             payments: payments,
             routine: routine,
+            goals: goals,
             selectedEventID: $selectedEventID,
             showNewEvent: $showNewEvent,
             paymentsCreateID: $paymentsCreateID,
             routineCreateID: $routineCreateID,
+            goalsCreateID: $goalsCreateID,
             onConnect: { showPairing = true },
             openBrain: openBrain
         )
@@ -396,6 +415,8 @@ struct LAATodayView: View {
             await payments.refresh(bridge: bridge)
         case .routine:
             await routine.refresh(bridge: bridge)
+        case .goals:
+            await goals.load(bridge)
         }
     }
 

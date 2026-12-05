@@ -11,6 +11,7 @@ import Combine
     private(set) var drafts: ComposerDraftStore?
     private(set) var findings: LAAFindingBoard?
     private(set) var campaigns: LAACampaignBoard?
+    private(set) var proposals: LAAToolProposalBoard?
     private var cancellables: Set<AnyCancellable> = []
 
     init() {}
@@ -20,12 +21,15 @@ import Combine
         let drafts = LAAWorkDrafts.makeStore(asyncLoad: true)
         let findings = LAAFindingBoard()
         let campaigns = LAACampaignBoard()
+        let proposals = LAAToolProposalBoard()
         self.drafts = drafts
         self.findings = findings
         self.campaigns = campaigns
+        self.proposals = proposals
         for publisher in [drafts.objectWillChange.eraseToAnyPublisher(),
                           findings.objectWillChange.eraseToAnyPublisher(),
-                          campaigns.objectWillChange.eraseToAnyPublisher()] {
+                          campaigns.objectWillChange.eraseToAnyPublisher(),
+                          proposals.objectWillChange.eraseToAnyPublisher()] {
             publisher.sink { [weak self] _ in
                 MainActor.assumeIsolated { self?.objectWillChange.send() }
             }.store(in: &cancellables)
@@ -76,33 +80,35 @@ struct LAAWorkHub: View {
     }
 
     enum DecisionSection: String, CaseIterable {
-        case decisions, findings, campaigns
+        case decisions, findings, campaigns, proposals
         var title: String {
             switch self {
             case .decisions: Section.decisions.title
             case .findings: String("Findings")
             case .campaigns: LAACampaignCopy.section
+            case .proposals: LAAToolProposalCopy.section
             }
         }
-        /// Findings send no notification, so this count is how the owner notices them (D-18).
-        func title(decisions: Int, findings: Int, campaigns: Int = 0) -> String {
-            let number = count(decisions: decisions, findings: findings, campaigns: campaigns)
+        /// Findings and proposals send no notification, so this count is how the owner notices them (D-18).
+        func title(decisions: Int, findings: Int, campaigns: Int = 0, proposals: Int = 0) -> String {
+            let number = count(decisions: decisions, findings: findings, campaigns: campaigns, proposals: proposals)
             return number > 0 ? "\(title) \(number)" : title
         }
-        func count(decisions: Int, findings: Int, campaigns: Int = 0) -> Int {
+        func count(decisions: Int, findings: Int, campaigns: Int = 0, proposals: Int = 0) -> Int {
             switch self {
             case .decisions: decisions
             case .findings: findings
             case .campaigns: campaigns
+            case .proposals: proposals
             }
         }
     }
 
-    /// Which boards the Decisions section reads. The pull-down's Findings number
-    /// is the owner's only notice (D-18), so findings are read on every page.
-    static func boardReads(section: Section, page: DecisionSection) -> (findings: Bool, campaigns: Bool) {
-        guard section == .decisions else { return (false, false) }
-        return (true, page == .campaigns)
+    /// Which boards the Decisions section reads. The sub-tab number is the owner's
+    /// only notice for findings and proposals, so both are read on every Decisions page.
+    static func boardReads(section: Section, page: DecisionSection) -> (findings: Bool, campaigns: Bool, proposals: Bool) {
+        guard section == .decisions else { return (false, false, false) }
+        return (true, page == .campaigns, true)
     }
 
     private func select(_ value: Section) {
@@ -114,8 +120,9 @@ struct LAAWorkHub: View {
 
     var body: some View {
         Group {
-            if let drafts = storage.drafts, let findings = storage.findings, let campaigns = storage.campaigns {
-                content(drafts: drafts, findings: findings, campaigns: campaigns)
+            if let drafts = storage.drafts, let findings = storage.findings,
+               let campaigns = storage.campaigns, let proposals = storage.proposals {
+                content(drafts: drafts, findings: findings, campaigns: campaigns, proposals: proposals)
             } else {
                 Color.clear
             }
@@ -126,7 +133,8 @@ struct LAAWorkHub: View {
         }
     }
 
-    private func content(drafts: ComposerDraftStore, findings: LAAFindingBoard, campaigns: LAACampaignBoard) -> some View {
+    private func content(drafts: ComposerDraftStore, findings: LAAFindingBoard,
+                         campaigns: LAACampaignBoard, proposals: LAAToolProposalBoard) -> some View {
         VStack(alignment: .leading, spacing: LAASpacing.x4) {
             LAAScreenHeader(title: "Work", identifier: "laa.work.title")
                 .padding(.horizontal, LAASpacing.horizontal)
@@ -145,12 +153,13 @@ struct LAAWorkHub: View {
             .padding(.horizontal, LAASpacing.horizontal)
             if section == .decisions {
                 Self.decisionPicker(selection: $decisionSection, decisions: decisions.count,
-                                    findings: findings.openCount, campaigns: campaigns.importantCount)
+                                    findings: findings.openCount, campaigns: campaigns.importantCount,
+                                    proposals: proposals.openCount)
                     .padding(.horizontal, LAASpacing.horizontal)
             }
             if bridge.status != .paired { connectionState }
             else {
-                sectionContent(drafts: drafts, findings: findings, campaigns: campaigns)
+                sectionContent(drafts: drafts, findings: findings, campaigns: campaigns, proposals: proposals)
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
         }
@@ -215,6 +224,10 @@ struct LAAWorkHub: View {
             linkedProject = linkRequest.projectTarget
             if linkedProject != nil {
                 section = .projects
+            } else if linkRequest.proposalsLink {
+                decisionSection = .proposals
+                proposals.linkedID = linkRequest.proposalTarget
+                select(.decisions)
             } else if linkRequest.decisionsLink {
                 decisionSection = .decisions
                 decisions.linkedID = linkRequest.decisionTarget
@@ -223,16 +236,17 @@ struct LAAWorkHub: View {
                 select(linkRequest.sessionTarget == nil ? .tasks : .sessions)
             }
         }
-        .onChange(of: bridge.revision) { _, _ in campaigns.reset(); findings.reset() }
+        .onChange(of: bridge.revision) { _, _ in campaigns.reset(); findings.reset(); proposals.reset() }
         .task(id: "board|\(bridge.revision)|\(scenePhase == .active)|\(section)|\(decisionSection)") {
             let reads = Self.boardReads(section: section, page: decisionSection)
-            guard scenePhase == .active, reads.findings || reads.campaigns else { return }
+            guard scenePhase == .active, reads.findings || reads.campaigns || reads.proposals else { return }
             if section == .decisions && campaigns.phase == .idle {
                 await campaigns.refreshIfStale(bridge)
             }
             while !Task.isCancelled {
                 if reads.campaigns { await campaigns.refreshIfStale(bridge) }
                 if reads.findings { await findings.refreshIfStale(bridge) }
+                if reads.proposals { await proposals.refreshIfStale(bridge) }
                 do { try await Task.sleep(for: .seconds(15)) } catch { return }
             }
         }
@@ -265,7 +279,8 @@ struct LAAWorkHub: View {
         } ?? ""))
     }
 
-    @ViewBuilder private func sectionContent(drafts: ComposerDraftStore, findings: LAAFindingBoard, campaigns: LAACampaignBoard) -> some View {
+    @ViewBuilder private func sectionContent(drafts: ComposerDraftStore, findings: LAAFindingBoard,
+                                             campaigns: LAACampaignBoard, proposals: LAAToolProposalBoard) -> some View {
         switch section {
         case .projects:
             if laaDesktop {
@@ -288,6 +303,7 @@ struct LAAWorkHub: View {
             case .decisions: LAADecisionBoardView(board: decisions, drafts: drafts)
             case .findings: LAAFindingBoardView(board: findings)
             case .campaigns: LAACampaignBoardView(board: campaigns)
+            case .proposals: LAAToolProposalBoardView(board: proposals)
             }
         case .tasks: LAALinearTasksView(drafts: drafts, query: search, createID: createID, onCreateConsumed: { createID = 0 })
         }
@@ -297,14 +313,13 @@ struct LAAWorkHub: View {
     // Keep SwiftUI's opaque picker/tag types inside the app module when an
     // optimized, testable iOS build links the Campaigns snapshot bundle.
     @inline(never) static func decisionPickerForSnapshot(_ page: DecisionSection) -> AnyView {
-        AnyView(decisionPicker(selection: .constant(page), decisions: 0, findings: 0, campaigns: 0))
+        AnyView(decisionPicker(selection: .constant(page), decisions: 0, findings: 0, campaigns: 0, proposals: 0))
     }
     #endif
 
-    /// Clean internal tab bar for Decisions / Findings / Campaigns with important-only notification badges
-    /// (replacing the hidden dropdown menu; owner, 2026-12-05).
-    static func decisionPicker(selection: Binding<DecisionSection>, decisions: Int, findings: Int, campaigns: Int = 0) -> some View {
-        LAAWorkDecisionSubTabs(selection: selection, decisions: decisions, findings: findings, campaigns: campaigns)
+    /// Clean internal tab bar for Decisions / Findings / Campaigns / Proposals with important-only notification badges.
+    static func decisionPicker(selection: Binding<DecisionSection>, decisions: Int, findings: Int, campaigns: Int = 0, proposals: Int = 0) -> some View {
+        LAAWorkDecisionSubTabs(selection: selection, decisions: decisions, findings: findings, campaigns: campaigns, proposals: proposals)
     }
 
     #if DEBUG
@@ -323,6 +338,9 @@ struct LAAWorkHub: View {
             if raw == DecisionSection.campaigns.rawValue {
                 section = .decisions
                 decisionSection = .campaigns
+            } else if raw == DecisionSection.proposals.rawValue {
+                section = .decisions
+                decisionSection = .proposals
             } else if let wanted = Section(rawValue: raw) { section = wanted }
         }
         guard arguments.contains("-LAA_UI_TEST_ISOLATED_BRIDGE"), let code = value("-LAA_UI_TEST_PAIR_CODE"),
@@ -357,13 +375,14 @@ struct LAAWorkHub: View {
     }
 }
 
-/// Editorial paper-level 3-tab bar inside Work › Decisions (`Decisions` | `Findings` | `Campaigns`).
+/// Editorial paper-level 4-tab bar inside Work › Decisions (`Decisions` | `Findings` | `Campaigns` | `Proposals`).
 /// Displays crisp notification badges exclusively for important items needing owner attention.
 private struct LAAWorkDecisionSubTabs: View {
     @Binding var selection: LAAWorkHub.DecisionSection
     let decisions: Int
     let findings: Int
     let campaigns: Int
+    let proposals: Int
     @Environment(\.laaDesktop) private var desktop
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Namespace private var underline
@@ -372,7 +391,7 @@ private struct LAAWorkDecisionSubTabs: View {
         HStack(spacing: desktop ? LAASpace.s24 : LAASpace.s12) {
             ForEach(LAAWorkHub.DecisionSection.allCases, id: \.self) { page in
                 let isSelected = selection == page
-                let badgeCount = page.count(decisions: decisions, findings: findings, campaigns: campaigns)
+                let badgeCount = page.count(decisions: decisions, findings: findings, campaigns: campaigns, proposals: proposals)
                 Button {
                     if reduceMotion {
                         selection = page

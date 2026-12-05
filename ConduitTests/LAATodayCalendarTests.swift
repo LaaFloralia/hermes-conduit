@@ -5,14 +5,14 @@ import SwiftUI
 @testable import Conduit
 
 final class LAATodayCalendarTests: XCTestCase {
-    // MARK: - Today 3-Internal-Tab Shell & Habit Tab Removal
+    // MARK: - Today 4-Internal-Tab Shell & Habit Tab Removal
 
-    func testTodayDefinesExactlyThreeInternalSectionsWithoutHabits() {
-        XCTAssertEqual(LAATodaySection.allCases, [.schedule, .payments, .routine])
-        XCTAssertEqual(LAATodaySection.allCases.map(\.title), ["Schedule", "Payments", "Routine"])
+    func testTodayDefinesExactlyFourInternalSectionsWithoutHabits() {
+        XCTAssertEqual(LAATodaySection.allCases, [.schedule, .payments, .routine, .goals])
+        XCTAssertEqual(LAATodaySection.allCases.map(\.title), ["Schedule", "Payments", "Routine", "Goals"])
         XCTAssertEqual(
             LAATodaySection.allCases.map(\.accessibilityIdentifier),
-            ["laa.today.section.schedule", "laa.today.section.payments", "laa.today.section.routine"]
+            ["laa.today.section.schedule", "laa.today.section.payments", "laa.today.section.routine", "laa.today.section.goals"]
         )
         XCTAssertNil(LAATodaySection(rawValue: "habits"))
         XCTAssertFalse(LAACalendarMode.allCases.map(\.rawValue).contains("habits"))
@@ -20,7 +20,7 @@ final class LAATodayCalendarTests: XCTestCase {
         XCTAssertFalse(LAATab.allCases.map(\.rawValue).contains("habits"))
     }
 
-    func testTodayDeepLinkRoutingCoversAllThreeSectionsAndRejectsLegacyHabits() {
+    func testTodayDeepLinkRoutingCoversAllFourSectionsAndRejectsLegacyHabits() {
         XCTAssertEqual(LAATodaySection.section(for: URL(string: "laa://today")), .schedule)
         XCTAssertEqual(LAATodaySection.section(for: URL(string: "laa://today/schedule")), .schedule)
         XCTAssertEqual(LAATodaySection.section(for: URL(string: "laa://today/events/abc?calendar=primary")), .schedule)
@@ -28,6 +28,8 @@ final class LAATodayCalendarTests: XCTestCase {
         XCTAssertEqual(LAATodaySection.section(for: URL(string: "laa://today/subscriptions")), .payments)
         XCTAssertEqual(LAATodaySection.section(for: URL(string: "laa://today/routine")), .routine)
         XCTAssertEqual(LAATodaySection.section(for: URL(string: "laa://today/routines")), .routine)
+        XCTAssertEqual(LAATodaySection.section(for: URL(string: "laa://today/goals")), .goals)
+        XCTAssertEqual(LAATodaySection.section(for: URL(string: "laa://today/goal")), .goals)
         XCTAssertNil(LAATodaySection.section(for: URL(string: "laa://today/habits")))
         XCTAssertNil(LAATodaySection.section(for: URL(string: "laa://work/sessions")))
     }

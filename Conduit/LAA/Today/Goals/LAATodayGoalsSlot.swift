@@ -1,0 +1,1148 @@
+#if LAA_BUILD
+import LAAKit
+import SwiftUI
+
+// MARK: - Store
+
+@MainActor final class LAATodayGoalsStore: ObservableObject {
+    enum Phase: Equatable { case idle, loaded, unsupported, failed(String) }
+
+    @Published private(set) var payload: LAATodayGoalsPayload?
+    @Published private(set) var phase: Phase = .idle
+    @Published private(set) var loading = false
+    @Published private(set) var saving = false
+    @Published var horizon: LAATodayGoalHorizon = .short
+    @Published var failure: String?
+
+    private var loadsStarted = 0
+    private var writeRevision = 0
+
+    var canCreate: Bool {
+        phase == .loaded && payload?.capabilities.writable == true
+    }
+
+    var visibleGoals: [LAATodayGoal] {
+        (payload?.goals ?? []).filter(\.isVisible)
+    }
+
+    func goals(for horizon: LAATodayGoalHorizon) -> [LAATodayGoal] {
+        visibleGoals.filter { $0.horizon == horizon }
+    }
+
+    func openCount(for horizon: LAATodayGoalHorizon) -> Int {
+        visibleGoals.filter { $0.horizon == horizon && $0.isOpen }.count
+    }
+
+    func reset() {
+        payload = nil
+        phase = .idle
+        loading = false
+        saving = false
+        failure = nil
+    }
+
+    func load(_ bridge: LAABridgeSession) async {
+        guard bridge.status == .paired else {
+            payload = nil
+            phase = .idle
+            failure = nil
+            return
+        }
+        loading = true
+        defer { loading = false }
+        loadsStarted += 1
+        let start = loadsStarted
+        let revision = writeRevision
+        do {
+            let fresh: LAATodayGoalsPayload = try await bridge.read("/v1/owner-goals")
+            guard start == loadsStarted, revision == writeRevision else { return }
+            payload = fresh
+            phase = .loaded
+        } catch is CancellationError {
+        } catch let error as LAABridgeHTTPError {
+            guard start == loadsStarted, revision == writeRevision, !Task.isCancelled else { return }
+            if error.status == 404 {
+                payload = nil
+                phase = .unsupported
+            } else {
+                phase = .failed(LAATodayGoalsCopy.actionError(error))
+            }
+        } catch let error as LAABridgeError {
+            guard start == loadsStarted, revision == writeRevision, !Task.isCancelled else { return }
+            if case .other(status: 404, code: _) = error {
+                payload = nil
+                phase = .unsupported
+            } else {
+                phase = .failed(error.japaneseText)
+            }
+        } catch {
+            guard start == loadsStarted, revision == writeRevision, !Task.isCancelled else { return }
+            phase = .failed(LAABridgeError.invalidResponse.japaneseText)
+        }
+    }
+
+    @discardableResult
+    func create(_ draft: LAATodayGoalDraft, bridge: LAABridgeSession) async -> Bool {
+        guard bridge.status == .paired, draft.isValid, !saving else { return false }
+        saving = true
+        failure = nil
+        writeRevision += 1
+        defer { saving = false }
+        do {
+            let body = try Self.encodeCreateBody(draft, baseRevision: payload?.revision)
+            let updated: LAATodayGoalsPayload = try await LAAWorkHTTP.write(
+                bridge,
+                path: "/v1/owner-goals",
+                body: body,
+                key: LAABridgeIdempotencyKey()
+            )
+            payload = updated
+            phase = .loaded
+            if let chosen = draft.horizon { horizon = chosen }
+            return true
+        } catch {
+            await handleWriteError(error, bridge: bridge)
+            return false
+        }
+    }
+
+    @discardableResult
+    func update(_ id: String, _ patch: LAATodayGoalPatch, bridge: LAABridgeSession) async -> Bool {
+        guard bridge.status == .paired, LAATodayGoal.validID(id), !saving else { return false }
+        saving = true
+        failure = nil
+        writeRevision += 1
+        defer { saving = false }
+        do {
+            let body = try Self.encodePatchBody(patch, baseRevision: payload?.revision)
+            let response: LAABridgeResponse<LAATodayGoalsPayload> = try await bridge.request(
+                method: "PATCH",
+                path: "/v1/owner-goals/\(id)",
+                jsonBody: body
+            )
+            payload = response.data
+            phase = .loaded
+            return true
+        } catch {
+            await handleWriteError(error, bridge: bridge)
+            return false
+        }
+    }
+
+    @discardableResult
+    func delete(_ id: String, bridge: LAABridgeSession) async -> Bool {
+        guard bridge.status == .paired, LAATodayGoal.validID(id), !saving else { return false }
+        saving = true
+        failure = nil
+        writeRevision += 1
+        defer { saving = false }
+        do {
+            let query = payload?.revision.isEmpty == false ? "?baseRevision=\(payload!.revision)" : ""
+            let response: LAABridgeResponse<LAATodayGoalsPayload> = try await bridge.request(
+                method: "DELETE",
+                path: "/v1/owner-goals/\(id)\(query)"
+            )
+            payload = response.data
+            phase = .loaded
+            return true
+        } catch {
+            await handleWriteError(error, bridge: bridge)
+            return false
+        }
+    }
+
+    @discardableResult
+    func addMilestone(goal goalID: String, title: String, targetDate: String?, bridge: LAABridgeSession) async -> Bool {
+        let trimmed = title.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard bridge.status == .paired, LAATodayGoal.validID(goalID), !trimmed.isEmpty, !saving else { return false }
+        saving = true
+        failure = nil
+        writeRevision += 1
+        defer { saving = false }
+        do {
+            var dict: [String: Any] = ["title": trimmed]
+            if let targetDate, !targetDate.isEmpty { dict["targetDate"] = targetDate }
+            if let rev = payload?.revision, !rev.isEmpty { dict["baseRevision"] = rev }
+            let body = try JSONSerialization.data(withJSONObject: dict)
+            let updated: LAATodayGoalsPayload = try await LAAWorkHTTP.write(
+                bridge,
+                path: "/v1/owner-goals/\(goalID)/milestones",
+                body: body,
+                key: LAABridgeIdempotencyKey()
+            )
+            payload = updated
+            phase = .loaded
+            return true
+        } catch {
+            await handleWriteError(error, bridge: bridge)
+            return false
+        }
+    }
+
+    @discardableResult
+    func setMilestone(_ milestoneID: String, done: Bool, bridge: LAABridgeSession) async -> Bool {
+        guard bridge.status == .paired, LAATodayGoal.validID(milestoneID), !saving else { return false }
+        saving = true
+        failure = nil
+        writeRevision += 1
+        defer { saving = false }
+        do {
+            var dict: [String: Any] = ["done": done]
+            if let rev = payload?.revision, !rev.isEmpty { dict["baseRevision"] = rev }
+            let body = try JSONSerialization.data(withJSONObject: dict)
+            let response: LAABridgeResponse<LAATodayGoalsPayload> = try await bridge.request(
+                method: "PATCH",
+                path: "/v1/owner-goals/milestones/\(milestoneID)",
+                jsonBody: body
+            )
+            payload = response.data
+            phase = .loaded
+            return true
+        } catch {
+            await handleWriteError(error, bridge: bridge)
+            return false
+        }
+    }
+
+    @discardableResult
+    func setProfitTarget(month: String, yen: Int?, bridge: LAABridgeSession) async -> Bool {
+        guard bridge.status == .paired, !saving else { return false }
+        guard month.range(of: #"^\d{4}-(0[1-9]|1[0-2])$"#, options: .regularExpression) != nil else { return false }
+        saving = true
+        failure = nil
+        writeRevision += 1
+        defer { saving = false }
+        do {
+            let dict: [String: Any] = ["targetYen": yen ?? NSNull()]
+            let body = try JSONSerialization.data(withJSONObject: dict)
+            let response: LAABridgeResponse<LAATodayGoalsPayload> = try await bridge.request(
+                method: "PUT",
+                path: "/v1/owner-goals/profit-target/\(month)",
+                jsonBody: body
+            )
+            payload = response.data
+            phase = .loaded
+            return true
+        } catch {
+            await handleWriteError(error, bridge: bridge)
+            return false
+        }
+    }
+
+    private func handleWriteError(_ error: Error, bridge: LAABridgeSession) async {
+        if let http = error as? LAABridgeHTTPError, http.status == 409 && http.code == "plan_conflict" {
+            await load(bridge)
+            failure = LAATodayGoalsCopy.conflictReloaded
+            return
+        }
+        failure = LAATodayGoalsCopy.actionError(error)
+    }
+
+    static func encodeCreateBody(_ draft: LAATodayGoalDraft, baseRevision: String?) throws -> Data {
+        var dict: [String: Any] = [
+            "title": draft.title.trimmingCharacters(in: .whitespacesAndNewlines),
+            "successCriteria": draft.successCriteria.trimmingCharacters(in: .whitespacesAndNewlines),
+            "status": draft.status.rawValue,
+        ]
+        if let date = draft.targetDate, !date.isEmpty {
+            dict["targetDate"] = date
+        } else {
+            dict["targetDate"] = NSNull()
+        }
+        if let horizon = draft.horizon {
+            dict["horizon"] = horizon.rawValue
+        }
+        if let note = draft.note?.trimmingCharacters(in: .whitespacesAndNewlines), !note.isEmpty {
+            dict["note"] = note
+        }
+        if let rev = baseRevision, !rev.isEmpty {
+            dict["baseRevision"] = rev
+        }
+        return try JSONSerialization.data(withJSONObject: dict)
+    }
+
+    static func encodePatchBody(_ patch: LAATodayGoalPatch, baseRevision: String?) throws -> Data {
+        var dict: [String: Any] = [:]
+        if let title = patch.title { dict["title"] = title.trimmingCharacters(in: .whitespacesAndNewlines) }
+        if let criteria = patch.successCriteria { dict["successCriteria"] = criteria.trimmingCharacters(in: .whitespacesAndNewlines) }
+        if let targetDate = patch.targetDate {
+            if let value = targetDate, !value.isEmpty { dict["targetDate"] = value }
+            else { dict["targetDate"] = NSNull() }
+        }
+        if let horizon = patch.horizon {
+            dict["horizon"] = horizon?.rawValue ?? NSNull()
+        }
+        if let status = patch.status { dict["status"] = status.rawValue }
+        if let note = patch.note {
+            if let value = note?.trimmingCharacters(in: .whitespacesAndNewlines), !value.isEmpty { dict["note"] = value }
+            else { dict["note"] = NSNull() }
+        }
+        if let rev = baseRevision, !rev.isEmpty { dict["baseRevision"] = rev }
+        return try JSONSerialization.data(withJSONObject: dict)
+    }
+
+    #if DEBUG
+    func setForTesting(_ payload: LAATodayGoalsPayload?, phase: Phase = .loaded, failure: String? = nil) {
+        self.payload = payload
+        self.phase = phase
+        self.failure = failure
+    }
+    #endif
+}
+
+// MARK: - Main View
+
+struct LAATodayGoalsView: View {
+    @ObservedObject var store: LAATodayGoalsStore
+    let createID: Int
+    let onCreateConsumed: () -> Void
+    let onConnect: () -> Void
+
+    @EnvironmentObject private var bridge: LAABridgeSession
+    @Environment(\.laaDesktop) private var desktop
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Namespace private var horizonUnderline
+
+    @State private var selectedPhoneGoal: LAATodayGoal?
+    @State private var selectedDesktopGoalID: String?
+    @State private var showCreateSheet = false
+    @State private var editingGoal: LAATodayGoal?
+    @State private var showProfitTargetSheet = false
+
+    private var filteredGoals: [LAATodayGoal] {
+        store.goals(for: store.horizon)
+    }
+
+    private var selectedDesktopGoal: LAATodayGoal? {
+        guard let id = selectedDesktopGoalID else { return nil }
+        return store.visibleGoals.first { $0.id == id }
+    }
+
+    var body: some View {
+        Group {
+            if desktop {
+                LAAMacListDetail(listWidth: 440) {
+                    listShell
+                        .padding(.horizontal, LAASpacing.horizontal)
+                        .padding(.top, LAASpace.s12)
+                        .background(LAAColor.background)
+                        .laaMacSectionCommands(LAAMacSectionCommands(
+                            newTitle: LAACopy.Today.addGoal,
+                            newShortcut: "n",
+                            newModifiers: [.command, .shift],
+                            canCreate: store.canCreate,
+                            create: { showCreateSheet = true },
+                            canReload: bridge.status == .paired && !store.loading,
+                            reload: { Task { await store.load(bridge) } }
+                        ))
+                } detail: {
+                    if let goal = selectedDesktopGoal {
+                        LAATodayGoalDetailView(
+                            goal: goal,
+                            store: store,
+                            onEdit: { editingGoal = goal },
+                            onDeleted: { selectedDesktopGoalID = nil },
+                            onClose: { selectedDesktopGoalID = nil }
+                        )
+                        .id(goal.id)
+                    } else {
+                        LAAMacEmptyDetail(symbol: "target", title: LAATodayGoalsCopy.chooseGoal)
+                    }
+                }
+            } else {
+                listShell
+            }
+        }
+        .accessibilityIdentifier("laa.today.goals")
+        .onChange(of: createID) { _, value in
+            guard value > 0 else { return }
+            onCreateConsumed()
+            if store.canCreate { showCreateSheet = true }
+        }
+        .onChange(of: filteredGoals.map(\.id), initial: true) { _, ids in
+            guard desktop else { return }
+            if let current = selectedDesktopGoalID, ids.contains(current) { return }
+            selectedDesktopGoalID = ids.first
+        }
+        .laaPhoneDetail(desktop: desktop, item: $selectedPhoneGoal) { goal in
+            NavigationStack {
+                LAATodayGoalDetailView(
+                    goal: store.visibleGoals.first { $0.id == goal.id } ?? goal,
+                    store: store,
+                    onEdit: {
+                        let target = store.visibleGoals.first { $0.id == goal.id } ?? goal
+                        selectedPhoneGoal = nil
+                        editingGoal = target
+                    },
+                    onDeleted: { selectedPhoneGoal = nil },
+                    onClose: { selectedPhoneGoal = nil }
+                )
+            }
+            .environmentObject(bridge)
+            .laaSheetSize(.page)
+        }
+        .sheet(isPresented: $showCreateSheet) {
+            LAATodayGoalEditorSheet(existing: nil, defaultHorizon: store.horizon) { draft in
+                await store.create(draft, bridge: bridge)
+            } onPatch: { _, _ in
+                false
+            }
+            .environmentObject(bridge)
+            .laaSheetSize(.form)
+        }
+        .sheet(item: $editingGoal) { goal in
+            LAATodayGoalEditorSheet(existing: goal, defaultHorizon: goal.horizon ?? store.horizon) { _ in
+                false
+            } onPatch: { id, patch in
+                await store.update(id, patch, bridge: bridge)
+            }
+            .environmentObject(bridge)
+            .laaSheetSize(.form)
+        }
+        .sheet(isPresented: $showProfitTargetSheet) {
+            LAATodayProfitTargetSheet(
+                month: store.payload?.profitTarget?.month ?? String(LAATodayRoutineEngine.isoDate(Date()).prefix(7)),
+                currentTargetYen: store.payload?.profitTarget?.targetYen
+            ) { month, yen in
+                await store.setProfitTarget(month: month, yen: yen, bridge: bridge)
+            }
+            .laaSheetSize(.form)
+        }
+    }
+
+    @ViewBuilder
+    private var listShell: some View {
+        if bridge.status != .paired && store.payload == nil {
+            unpairedPrompt
+        } else {
+            switch store.phase {
+            case .idle:
+                LAALoadingDots()
+                    .padding(LAASpace.s24)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+            case .unsupported:
+                stateMessage(title: LAATodayGoalsCopy.unsupported, detail: LAATodayGoalsCopy.unsupportedDetail, identifier: "laa.today.goals.unsupported")
+            case .failed(let message) where store.payload == nil:
+                stateMessage(title: LAATodayGoalsCopy.loadFailed, detail: message, identifier: "laa.today.goals.error", retry: true)
+            default:
+                loadedContent
+            }
+        }
+    }
+
+    private var loadedContent: some View {
+        VStack(alignment: .leading, spacing: LAASpace.s12) {
+            horizonSubTabs
+
+            if let payload = store.payload, !payload.capabilities.writable {
+                Text(verbatim: LAATodayGoalsCopy.readOnlyNote)
+                    .laaTextStyle(.secondary)
+                    .foregroundStyle(LAAColor.attention)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .accessibilityIdentifier("laa.today.goals.readonly")
+            }
+
+            if let failure = store.failure {
+                Text(verbatim: failure)
+                    .laaTextStyle(.secondary)
+                    .foregroundStyle(LAAColor.attention)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .accessibilityIdentifier("laa.today.goals.failure")
+            }
+
+            ScrollView {
+                LazyVStack(alignment: .leading, spacing: 0) {
+                    monthlyTargetRow
+                    Rectangle().fill(LAAColor.separator).frame(height: LAAStroke.rule)
+
+                    if filteredGoals.isEmpty {
+                        VStack(spacing: LAASpace.s8) {
+                            Text(verbatim: LAACopy.Today.noGoals)
+                                .laaTextStyle(.body)
+                                .foregroundStyle(LAAColor.secondaryText)
+                            Text(verbatim: LAATodayGoalsCopy.emptyDetail)
+                                .laaTextStyle(.secondary)
+                                .foregroundStyle(LAAColor.secondaryText)
+                        }
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, LAASpace.s32)
+                        .accessibilityIdentifier("laa.today.goals.empty")
+                    } else {
+                        ForEach(filteredGoals) { goal in
+                            goalRow(goal)
+                            Rectangle().fill(LAAColor.separator).frame(height: LAAStroke.rule)
+                        }
+                    }
+                }
+            }
+            .refreshable { await store.load(bridge) }
+        }
+    }
+
+    // Paper underline sub-tabs (Short | Mid | Long) — never a second glass capsule
+    private var horizonSubTabs: some View {
+        HStack(spacing: desktop ? LAASpace.s24 : LAASpace.s12) {
+            ForEach(LAATodayGoalHorizon.allCases) { item in
+                let selected = store.horizon == item
+                let count = store.openCount(for: item)
+                Button {
+                    if reduceMotion {
+                        store.horizon = item
+                    } else {
+                        withAnimation(.spring(response: LAAMotionToken.snappy.response,
+                                              dampingFraction: LAAMotionToken.snappy.damping)) {
+                            store.horizon = item
+                        }
+                    }
+                } label: {
+                    HStack(spacing: LAASpace.s4) {
+                        Text(verbatim: item.title)
+                            .laaTextStyle(.secondary)
+                            .fontWeight(selected ? .semibold : .medium)
+                            .foregroundStyle(selected ? LAAColor.link : LAAColor.secondaryText)
+                            .lineLimit(1)
+                        if count > 0 {
+                            Text(verbatim: "\(count)")
+                                .laaTextStyle(.secondary)
+                                .monospacedDigit()
+                                .foregroundStyle(LAAColor.secondaryText)
+                        }
+                    }
+                    .frame(maxWidth: desktop ? nil : .infinity,
+                           minHeight: desktop ? LAAControl.Mac.hitArea : LAAControl.IPhone.hitArea)
+                    .overlay(alignment: .bottom) {
+                        if selected {
+                            Rectangle()
+                                .fill(LAAColor.link)
+                                .frame(height: LAAStroke.ruleStrong)
+                                .matchedGeometryEffect(id: "today.goals.horizon.rule", in: horizonUnderline)
+                                .accessibilityHidden(true)
+                        }
+                    }
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityAddTraits(selected ? .isSelected : [])
+                .accessibilityIdentifier("laa.today.goals.horizon.\(item.rawValue)")
+            }
+            if desktop { Spacer(minLength: 0) }
+        }
+        .overlay(alignment: .bottom) {
+            Rectangle().fill(LAAColor.separator).frame(height: LAAStroke.rule).accessibilityHidden(true)
+        }
+    }
+
+    private var monthlyTargetRow: some View {
+        let pt = store.payload?.profitTarget
+        let targetText = pt?.targetYen.map(LAATodayGoalsCopy.formatYen) ?? LAATodayGoalsCopy.noTargetSet
+        return Button {
+            showProfitTargetSheet = true
+        } label: {
+            VStack(alignment: .leading, spacing: LAASpace.s8) {
+                HStack(alignment: .firstTextBaseline, spacing: LAASpace.s8) {
+                    Text(verbatim: LAACopy.Today.monthlyTarget)
+                        .laaTextStyle(.secondary)
+                        .foregroundStyle(LAAColor.secondaryText)
+                    if pt?.isProvisional == true {
+                        Text(verbatim: "▲")
+                            .laaTextStyle(.secondary)
+                            .foregroundStyle(LAAColor.attention)
+                            .accessibilityLabel(Text(verbatim: LAATodayGoalsCopy.provisionalHint))
+                    }
+                    Spacer(minLength: LAASpace.s8)
+                    Text(verbatim: targetText)
+                        .laaTextStyle(.body)
+                        .fontWeight(.semibold)
+                        .monospacedDigit()
+                        .foregroundStyle(pt?.targetYen == nil ? LAAColor.secondaryText : LAAColor.text)
+                }
+
+                if let ratio = pt?.progressRatio, let realized = pt?.realizedYen {
+                    GeometryReader { proxy in
+                        let width = max(proxy.size.width, 0)
+                        let filled = width * ratio
+                        ZStack(alignment: .leading) {
+                            Rectangle()
+                                .fill(LAAColor.separator)
+                                .frame(height: LAAStroke.rule)
+                            Rectangle()
+                                .fill(LAAColor.link)
+                                .frame(width: filled, height: LAAStroke.ruleStrong)
+                            Circle()
+                                .fill(LAAColor.link)
+                                .frame(width: LAASpace.s8, height: LAASpace.s8)
+                                .offset(x: max(0, min(filled - LAASpace.s4, width - LAASpace.s8)))
+                        }
+                        .frame(maxHeight: .infinity, alignment: .center)
+                    }
+                    .frame(height: LAASpace.s12)
+
+                    HStack(spacing: LAASpace.s8) {
+                        Text(verbatim: LAATodayGoalsCopy.formatYen(realized))
+                            .laaTextStyle(.secondary)
+                            .monospacedDigit()
+                            .foregroundStyle(LAAColor.secondaryText)
+                        if pt?.isProvisional == true {
+                            Text(verbatim: LAATodayGoalsCopy.provisionalHint)
+                                .laaTextStyle(.secondary)
+                                .foregroundStyle(LAAColor.attention)
+                                .lineLimit(1)
+                        }
+                        Spacer(minLength: 0)
+                    }
+                }
+            }
+            .padding(.vertical, LAASpace.s12)
+            .frame(maxWidth: .infinity, minHeight: LAASpacing.minimumRowHeight, alignment: .leading)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .disabled(store.payload?.capabilities.writable == false)
+        .accessibilityIdentifier("laa.today.goals.profit-target")
+    }
+
+    private func goalRow(_ goal: LAATodayGoal) -> some View {
+        let isSelected = desktop && selectedDesktopGoalID == goal.id
+        return Button {
+            if desktop { selectedDesktopGoalID = goal.id }
+            else { selectedPhoneGoal = goal }
+        } label: {
+            HStack(alignment: .top, spacing: LAASpace.s12) {
+                Text(verbatim: goal.statusSymbol)
+                    .laaTextStyle(.body)
+                    .foregroundStyle(goal.overdue ? LAAColor.attention : (goal.status == .adopted ? LAAColor.link : LAAColor.secondaryText))
+                    .accessibilityHidden(true)
+
+                VStack(alignment: .leading, spacing: LAASpace.s4) {
+                    Text(verbatim: goal.title)
+                        .laaTextStyle(.body)
+                        .fontWeight(goal.status == .completed ? .regular : .semibold)
+                        .foregroundStyle(isSelected ? LAAColor.link : (goal.status == .completed ? LAAColor.secondaryText : LAAColor.text))
+                        .lineLimit(2)
+                        .multilineTextAlignment(.leading)
+
+                    if !goal.successCriteria.isEmpty {
+                        Text(verbatim: goal.successCriteria)
+                            .laaTextStyle(.secondary)
+                            .foregroundStyle(LAAColor.secondaryText)
+                            .lineLimit(1)
+                    }
+                }
+
+                Spacer(minLength: LAASpace.s8)
+
+                VStack(alignment: .trailing, spacing: LAASpace.s4) {
+                    if let dateLabel = LAATodayGoalsCopy.shortDateLabel(goal.targetDate) {
+                        HStack(spacing: LAASpace.s4) {
+                            if goal.overdue {
+                                Text(verbatim: "▲")
+                                    .laaTextStyle(.secondary)
+                                    .foregroundStyle(LAAColor.attention)
+                            }
+                            Text(verbatim: dateLabel)
+                                .laaTextStyle(.secondary)
+                                .monospacedDigit()
+                                .foregroundStyle(goal.overdue ? LAAColor.attention : LAAColor.secondaryText)
+                        }
+                    }
+                    if let progress = goal.progressLabel {
+                        Text(verbatim: progress)
+                            .laaTextStyle(.secondary)
+                            .monospacedDigit()
+                            .foregroundStyle(LAAColor.secondaryText)
+                    }
+                }
+            }
+            .padding(.vertical, LAASpace.s12)
+            .padding(.horizontal, desktop ? LAASpace.s8 : 0)
+            .frame(maxWidth: .infinity, minHeight: LAASpacing.minimumRowHeight, alignment: .leading)
+            .background(isSelected ? LAAColor.selectionFill : Color.clear)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityAddTraits(isSelected ? .isSelected : [])
+        .accessibilityIdentifier("laa.today.goal.\(goal.id)")
+    }
+
+    private var unpairedPrompt: some View {
+        VStack(alignment: .leading, spacing: LAASpace.s12) {
+            Text(verbatim: LAACopy.macOffline)
+                .laaTextStyle(.heading)
+                .foregroundStyle(LAAColor.text)
+            Text(verbatim: "設定からMacに接続してください")
+                .laaTextStyle(.secondary)
+                .foregroundStyle(LAAColor.secondaryText)
+            Button(action: onConnect) { Text(verbatim: LAACopy.pairingConnect) }
+                .laaGlassButton(prominent: true)
+        }
+        .padding(.vertical, LAASpace.s16)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+    }
+
+    private func stateMessage(title: String, detail: String, identifier: String, retry: Bool = false) -> some View {
+        VStack(spacing: LAASpace.s12) {
+            Text(verbatim: title)
+                .laaTextStyle(.body)
+                .foregroundStyle(LAAColor.secondaryText)
+                .multilineTextAlignment(.center)
+            Text(verbatim: detail)
+                .laaTextStyle(.secondary)
+                .foregroundStyle(LAAColor.secondaryText)
+                .multilineTextAlignment(.center)
+            if retry {
+                Button { Task { await store.load(bridge) } } label: { Text(verbatim: LAACopy.macRefresh) }
+                    .laaGlassButton()
+            }
+        }
+        .padding(LAASpace.s24)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .accessibilityIdentifier(identifier)
+    }
+}
+
+// MARK: - Goal Detail View
+
+private struct LAATodayGoalDetailView: View {
+    let goal: LAATodayGoal
+    @ObservedObject var store: LAATodayGoalsStore
+    let onEdit: () -> Void
+    let onDeleted: () -> Void
+    let onClose: () -> Void
+
+    @EnvironmentObject private var bridge: LAABridgeSession
+    @Environment(\.laaDesktop) private var desktop
+
+    @State private var showAddMilestone = false
+    @State private var newMilestoneTitle = ""
+    @State private var newMilestoneHasDate = false
+    @State private var newMilestoneDate = Date()
+    @State private var confirmDelete = false
+
+    private var liveGoal: LAATodayGoal {
+        store.visibleGoals.first { $0.id == goal.id } ?? goal
+    }
+
+    private var writable: Bool {
+        store.payload?.capabilities.writable == true
+    }
+
+    var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: LAASpace.s24) {
+                VStack(alignment: .leading, spacing: LAASpace.s8) {
+                    Text(verbatim: liveGoal.title)
+                        .laaTextStyle(.heading)
+                        .fontWeight(.semibold)
+                        .foregroundStyle(LAAColor.text)
+                        .fixedSize(horizontal: false, vertical: true)
+                    Text(verbatim: liveGoal.successCriteria)
+                        .laaTextStyle(.body)
+                        .foregroundStyle(LAAColor.secondaryText)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+
+                // Status & horizon quick controls
+                VStack(alignment: .leading, spacing: LAASpace.s12) {
+                    Text(verbatim: LAACopy.Today.status)
+                        .laaTextStyle(.secondary)
+                        .foregroundStyle(LAAColor.secondaryText)
+                    Picker(LAACopy.Today.status, selection: Binding(
+                        get: { liveGoal.status ?? .adopted },
+                        set: { next in
+                            Task {
+                                await store.update(liveGoal.id, LAATodayGoalPatch(status: next), bridge: bridge)
+                            }
+                        }
+                    )) {
+                        ForEach(LAATodayGoalStatus.allCases) { st in
+                            Text(verbatim: st.title).tag(st)
+                        }
+                    }
+                    .pickerStyle(.segmented)
+                    .disabled(!writable || store.saving)
+                }
+
+                VStack(alignment: .leading, spacing: LAASpace.s8) {
+                    detailRow(label: LAACopy.Today.targetDate,
+                              value: liveGoal.targetDate ?? LAATodayGoalsCopy.noTargetSet,
+                              attention: liveGoal.overdue)
+                    Rectangle().fill(LAAColor.separator).frame(height: LAAStroke.rule)
+                    detailRow(label: LAACopy.Today.horizon,
+                              value: liveGoal.horizonSource == "explicit"
+                                ? (liveGoal.horizon?.title ?? LAACopy.Today.horizonAuto)
+                                : "\(liveGoal.horizon?.title ?? "") (\(LAACopy.Today.horizonAuto))",
+                              attention: false)
+                    if let note = liveGoal.note, !note.isEmpty {
+                        Rectangle().fill(LAAColor.separator).frame(height: LAAStroke.rule)
+                        detailRow(label: LAACopy.Today.note, value: note, attention: false)
+                    }
+                }
+
+                // Milestones
+                VStack(alignment: .leading, spacing: LAASpace.s8) {
+                    HStack {
+                        Text(verbatim: LAACopy.Today.milestones)
+                            .laaTextStyle(.section)
+                            .fontWeight(.semibold)
+                            .foregroundStyle(LAAColor.secondaryText)
+                        Spacer(minLength: 0)
+                        if writable {
+                            Button { showAddMilestone = true } label: {
+                                Text(verbatim: LAACopy.Today.addMilestone)
+                                    .laaTextStyle(.secondary)
+                                    .foregroundStyle(LAAColor.link)
+                            }
+                            .buttonStyle(.plain)
+                            .disabled(store.saving)
+                        }
+                    }
+
+                    if liveGoal.milestones.isEmpty {
+                        Text(verbatim: LAATodayGoalsCopy.noMilestones)
+                            .laaTextStyle(.secondary)
+                            .foregroundStyle(LAAColor.secondaryText)
+                            .padding(.vertical, LAASpace.s8)
+                    } else {
+                        ForEach(liveGoal.milestones) { ms in
+                            milestoneRow(ms)
+                            Rectangle().fill(LAAColor.separator).frame(height: LAAStroke.rule)
+                        }
+                    }
+                }
+
+                if writable {
+                    HStack(spacing: LAASpace.s16) {
+                        Button(action: onEdit) {
+                            Text(verbatim: LAACopy.Today.edit)
+                                .laaTextStyle(.body)
+                                .foregroundStyle(LAAColor.link)
+                        }
+                        .buttonStyle(.plain)
+                        .disabled(store.saving)
+
+                        Spacer(minLength: 0)
+
+                        Button(role: .destructive) {
+                            confirmDelete = true
+                        } label: {
+                            Text(verbatim: LAACopy.Today.delete)
+                                .laaTextStyle(.body)
+                                .foregroundStyle(LAAColor.attention)
+                        }
+                        .buttonStyle(.plain)
+                        .disabled(store.saving)
+                    }
+                    .padding(.top, LAASpace.s8)
+                }
+            }
+            .padding(.horizontal, desktop ? LAASpace.s24 : LAASpacing.horizontal)
+            .padding(.vertical, LAASpace.s16)
+        }
+        .background(LAAColor.background)
+        .navigationBarTitleDisplayMode(.inline)
+        .toolbar {
+            if !desktop {
+                LAAChromeToolbarItem(placement: .cancellationAction) {
+                    LAACloseButton(action: onClose)
+                }
+            }
+        }
+        .confirmationDialog(
+            LAATodayGoalsCopy.deleteConfirmTitle,
+            isPresented: $confirmDelete,
+            titleVisibility: .visible
+        ) {
+            Button(LAACopy.Today.delete, role: .destructive) {
+                Task {
+                    if await store.delete(liveGoal.id, bridge: bridge) {
+                        onDeleted()
+                    }
+                }
+            }
+            Button(LAACopy.cancel, role: .cancel) {}
+        } message: {
+            Text(verbatim: LAATodayGoalsCopy.deleteConfirmMessage)
+        }
+        .sheet(isPresented: $showAddMilestone) {
+            NavigationStack {
+                Form {
+                    TextField(LAACopy.Today.title, text: $newMilestoneTitle)
+                    Toggle(LAACopy.Today.targetDate, isOn: $newMilestoneHasDate)
+                    if newMilestoneHasDate {
+                        DatePicker(LAACopy.Today.targetDate, selection: $newMilestoneDate, displayedComponents: .date)
+                    }
+                }
+                .navigationTitle(Text(verbatim: LAACopy.Today.addMilestone))
+                .navigationBarTitleDisplayMode(.inline)
+                .toolbar {
+                    ToolbarItem(placement: .cancellationAction) {
+                        Button(LAACopy.cancel) { showAddMilestone = false }
+                    }
+                    ToolbarItem(placement: .confirmationAction) {
+                        Button(LAACopy.save) {
+                            let title = newMilestoneTitle
+                            let dateStr = newMilestoneHasDate ? LAATodayRoutineEngine.isoDate(newMilestoneDate) : nil
+                            Task {
+                                if await store.addMilestone(goal: liveGoal.id, title: title, targetDate: dateStr, bridge: bridge) {
+                                    newMilestoneTitle = ""
+                                    newMilestoneHasDate = false
+                                    showAddMilestone = false
+                                }
+                            }
+                        }
+                        .disabled(newMilestoneTitle.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || store.saving)
+                    }
+                }
+            }
+            .laaSheetSize(.form)
+        }
+    }
+
+    private func detailRow(label: String, value: String, attention: Bool) -> some View {
+        HStack(alignment: .firstTextBaseline, spacing: LAASpace.s12) {
+            Text(verbatim: label)
+                .laaTextStyle(.secondary)
+                .foregroundStyle(LAAColor.secondaryText)
+            Spacer(minLength: LAASpace.s8)
+            Text(verbatim: value)
+                .laaTextStyle(.body)
+                .monospacedDigit()
+                .foregroundStyle(attention ? LAAColor.attention : LAAColor.text)
+                .multilineTextAlignment(.trailing)
+        }
+        .padding(.vertical, LAASpace.s8)
+    }
+
+    private func milestoneRow(_ ms: LAATodayMilestone) -> some View {
+        Button {
+            Task { await store.setMilestone(ms.id, done: !ms.done, bridge: bridge) }
+        } label: {
+            HStack(spacing: LAASpace.s12) {
+                Image(systemName: ms.done ? "checkmark.circle.fill" : "circle")
+                    .foregroundStyle(ms.done ? LAAColor.link : LAAColor.secondaryText)
+                Text(verbatim: ms.title)
+                    .laaTextStyle(.body)
+                    .foregroundStyle(ms.done ? LAAColor.secondaryText : LAAColor.text)
+                    .strikethrough(ms.done)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                if let date = LAATodayGoalsCopy.shortDateLabel(ms.targetDate) {
+                    Text(verbatim: ms.overdue ? "▲ \(date)" : date)
+                        .laaTextStyle(.secondary)
+                        .monospacedDigit()
+                        .foregroundStyle(ms.overdue ? LAAColor.attention : LAAColor.secondaryText)
+                }
+            }
+            .padding(.vertical, LAASpace.s8)
+            .frame(minHeight: LAASpacing.minimumRowHeight)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .disabled(store.saving)
+    }
+}
+
+// MARK: - Goal Editor Sheet
+
+private struct LAATodayGoalEditorSheet: View {
+    let existing: LAATodayGoal?
+    let defaultHorizon: LAATodayGoalHorizon
+    let onCreate: (LAATodayGoalDraft) async -> Bool
+    let onPatch: (String, LAATodayGoalPatch) async -> Bool
+
+    @Environment(\.dismiss) private var dismiss
+    @State private var title: String
+    @State private var successCriteria: String
+    @State private var hasTargetDate: Bool
+    @State private var targetDate: Date
+    @State private var horizonSelection: String
+    @State private var status: LAATodayGoalStatus
+    @State private var note: String
+    @State private var submitting = false
+
+    init(
+        existing: LAATodayGoal?,
+        defaultHorizon: LAATodayGoalHorizon,
+        onCreate: @escaping (LAATodayGoalDraft) async -> Bool,
+        onPatch: @escaping (String, LAATodayGoalPatch) async -> Bool
+    ) {
+        self.existing = existing
+        self.defaultHorizon = defaultHorizon
+        self.onCreate = onCreate
+        self.onPatch = onPatch
+        _title = State(initialValue: existing?.title ?? "")
+        _successCriteria = State(initialValue: existing?.successCriteria ?? "")
+        if let rawDate = existing?.targetDate, let parsed = LAATodayRoutineEngine.parseISODate(rawDate) {
+            _hasTargetDate = State(initialValue: true)
+            _targetDate = State(initialValue: parsed)
+        } else {
+            _hasTargetDate = State(initialValue: false)
+            _targetDate = State(initialValue: Date())
+        }
+        if let existing {
+            _horizonSelection = State(initialValue: existing.horizonSource == "explicit" ? (existing.horizon?.rawValue ?? "auto") : "auto")
+        } else {
+            _horizonSelection = State(initialValue: defaultHorizon.rawValue)
+        }
+        _status = State(initialValue: existing?.status ?? .adopted)
+        _note = State(initialValue: existing?.note ?? "")
+    }
+
+    private var valid: Bool {
+        let t = title.trimmingCharacters(in: .whitespacesAndNewlines)
+        let c = successCriteria.trimmingCharacters(in: .whitespacesAndNewlines)
+        return !t.isEmpty && t.count <= 320 && !c.isEmpty && c.count <= 320
+    }
+
+    var body: some View {
+        NavigationStack {
+            Form {
+                Section {
+                    TextField(LAACopy.Today.title, text: $title)
+                    TextField(LAACopy.Today.successCriteria, text: $successCriteria, axis: .vertical)
+                        .lineLimit(2...4)
+                }
+                Section {
+                    Toggle(LAACopy.Today.targetDate, isOn: $hasTargetDate)
+                    if hasTargetDate {
+                        DatePicker(LAACopy.Today.targetDate, selection: $targetDate, displayedComponents: .date)
+                    }
+                    Picker(LAACopy.Today.horizon, selection: $horizonSelection) {
+                        Text(verbatim: LAACopy.Today.horizonAuto).tag("auto")
+                        ForEach(LAATodayGoalHorizon.allCases) { h in
+                            Text(verbatim: h.title).tag(h.rawValue)
+                        }
+                    }
+                    Picker(LAACopy.Today.status, selection: $status) {
+                        ForEach(existing == nil ? [.adopted, .draft, .paused] : LAATodayGoalStatus.allCases) { st in
+                            Text(verbatim: st.title).tag(st)
+                        }
+                    }
+                }
+                Section {
+                    TextField(LAACopy.Today.note, text: $note, axis: .vertical)
+                        .lineLimit(1...3)
+                }
+            }
+            .navigationTitle(Text(verbatim: existing == nil ? LAACopy.Today.addGoal : LAACopy.Today.edit))
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button(LAACopy.cancel) { dismiss() }
+                }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button(LAACopy.save) {
+                        Task { await submit() }
+                    }
+                    .disabled(!valid || submitting)
+                }
+            }
+        }
+    }
+
+    private func submit() async {
+        submitting = true
+        defer { submitting = false }
+        let dateStr = hasTargetDate ? LAATodayRoutineEngine.isoDate(targetDate) : nil
+        let selectedHorizon = LAATodayGoalHorizon(rawValue: horizonSelection)
+        let trimmedNote = note.trimmingCharacters(in: .whitespacesAndNewlines)
+
+        let ok: Bool
+        if let existing {
+            let patch = LAATodayGoalPatch(
+                title: title,
+                successCriteria: successCriteria,
+                targetDate: .some(dateStr),
+                horizon: .some(selectedHorizon),
+                status: status,
+                note: .some(trimmedNote.isEmpty ? nil : trimmedNote)
+            )
+            ok = await onPatch(existing.id, patch)
+        } else {
+            let draft = LAATodayGoalDraft(
+                title: title,
+                successCriteria: successCriteria,
+                targetDate: dateStr,
+                horizon: selectedHorizon,
+                status: status,
+                note: trimmedNote.isEmpty ? nil : trimmedNote
+            )
+            ok = await onCreate(draft)
+        }
+        if ok { dismiss() }
+    }
+}
+
+// MARK: - Profit Target Sheet
+
+private struct LAATodayProfitTargetSheet: View {
+    let month: String
+    let currentTargetYen: Int?
+    let onSave: (String, Int?) async -> Bool
+
+    @Environment(\.dismiss) private var dismiss
+    @State private var yenText: String
+    @State private var submitting = false
+
+    init(month: String, currentTargetYen: Int?, onSave: @escaping (String, Int?) async -> Bool) {
+        self.month = month
+        self.currentTargetYen = currentTargetYen
+        self.onSave = onSave
+        _yenText = State(initialValue: currentTargetYen.map(String.init) ?? "")
+    }
+
+    private var parsedYen: Int? {
+        let digits = yenText.trimmingCharacters(in: .whitespacesAndNewlines).replacingOccurrences(of: ",", with: "")
+        if digits.isEmpty { return nil }
+        guard let value = Int(digits), value >= 0 else { return nil }
+        return value
+    }
+
+    private var isValidInput: Bool {
+        let digits = yenText.trimmingCharacters(in: .whitespacesAndNewlines).replacingOccurrences(of: ",", with: "")
+        if digits.isEmpty { return true }
+        guard let value = Int(digits) else { return false }
+        return value >= 0 && value <= 1_000_000_000_000
+    }
+
+    var body: some View {
+        NavigationStack {
+            Form {
+                Section {
+                    HStack {
+                        Text(verbatim: month)
+                            .laaTextStyle(.secondary)
+                            .monospacedDigit()
+                            .foregroundStyle(LAAColor.secondaryText)
+                        Spacer()
+                        TextField(text: $yenText, prompt: Text(verbatim: "0")) {
+                            EmptyView()
+                        }
+                            .keyboardType(.numberPad)
+                            .multilineTextAlignment(.trailing)
+                            .monospacedDigit()
+                    }
+                } footer: {
+                    Text(verbatim: LAATodayGoalsCopy.profitTargetHelp)
+                }
+            }
+            .navigationTitle(Text(verbatim: LAACopy.Today.monthlyTarget))
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button(LAACopy.cancel) { dismiss() }
+                }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button(LAACopy.save) {
+                        Task {
+                            submitting = true
+                            defer { submitting = false }
+                            if await onSave(month, parsedYen) { dismiss() }
+                        }
+                    }
+                    .disabled(!isValidInput || submitting)
+                }
+            }
+        }
+    }
+}
+#endif
