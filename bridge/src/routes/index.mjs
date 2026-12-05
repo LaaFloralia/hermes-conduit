@@ -83,7 +83,22 @@ import { createSearchRoutes } from './search.mjs';
 import { createStudioBackend } from '../studio/backend.mjs';
 
 export function businessRoutes({ store, now = () => Date.now(), options = {}, lane = null } = {}) {
-  const projectStore = createProjectStore({ file: `${store.dir}/projects.json`, now });
+  // A requirement completed anywhere (Monet, laa-verify, the owner) evaluates follow-up triggers
+  // at once instead of waiting for the supervisor's 120 s tick (Harness 1-3).
+  let followupTimer = null;
+  const evaluateFollowupsSoon = () => {
+    if (followupTimer) return;
+    followupTimer = setTimeout(() => {
+      followupTimer = null;
+      try {
+        const projectsById = new Map(projectStore.list().map((project) => [project.id, project]));
+        const sessionsById = new Map(sessionStore.all().map((session) => [session.id, session]));
+        followupStore.evaluate({ nowMs: now(), projectsById, sessionsById, completedSessionIds: [], verifiedSessionIds: verifiedSessionIds() });
+      } catch { /* the periodic evaluate is the safety net */ }
+    }, 500);
+    followupTimer.unref?.();
+  };
+  const projectStore = createProjectStore({ file: `${store.dir}/projects.json`, now, onRequirementCompleted: evaluateFollowupsSoon });
   const followupStore = options.followups?.store ?? createAllStaffFollowupStore({ file: `${store.dir}/all-staff-followups.json`, now });
   const evaluateFollowupsOnTransition = (transition) => {
     try {

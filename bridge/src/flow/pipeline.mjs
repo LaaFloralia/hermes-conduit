@@ -16,6 +16,8 @@ import { isVerified } from '../notify/completion-report.mjs';
 import { decisionEvents, findingEvents, sessionEvent } from '../monet/events.mjs';
 import { monetDigest } from '../monet/inbox.mjs';
 import { packetFor } from '../monet/evidence.mjs';
+import { CODE_VERIFIER, GATE_HANDLER, gateChecks, MAX_CODE_REWORK, reworkText, verificationSummary } from '../verify/gate.mjs';
+import { acceptancePatch } from '../verify/laa-verify.mjs';
 import { needsAdvisor, pickAdvisor, RISKS, SIZES } from './config.mjs';
 import { parseDesign, parseVerdict } from './parse.mjs';
 import { advisorRepair, advisorTask, clipBytes, packageTask, staffPrompt, synthesizeDesign, verifyPrompt } from './prompts.mjs';
@@ -32,7 +34,7 @@ const chars = (value, max) => { const all = [...String(value ?? '')]; return all
 const codeOf = (error) => (error instanceof BridgeError ? error.code : error?.message && /^[a-z0-9_:.-]{1,80}$/i.test(error.message) ? error.message : 'internal_error');
 
 export function createFlowPipeline({ flows, inbox, requirements, projects, sessionStore, decisionStore, decisions = null, findingStore = null,
-  followupStore = null, runners, config, reporter = null, onMonetEvent = null, now = () => Date.now(), log = null }) {
+  followupStore = null, runners, config, reporter = null, onMonetEvent = null, verifyGate = null, now = () => Date.now(), log = null }) {
   const stamp = () => new Date(now()).toISOString();
   const busy = new Set();
   const background = new Set();
@@ -380,6 +382,16 @@ export function createFlowPipeline({ flows, inbox, requirements, projects, sessi
           ...(session?.profile && session.profile !== ready.profile ? { effectiveProfile: session.profile } : {}),
           ...(session?.quotaSubstitution ? { quotaSubstitution: session.quotaSubstitution } : {}) }); Object.assign(whole, ok); });
       } catch (error) {
+        // A design that named a profile the Session service cannot take now is not a reason to stop
+        // the flow (model_choice_invalid was the most common dispatch failure): fall back once to
+        // the configured implementation default before the failure rule applies.
+        const code = codeOf(error);
+        const fallback = cfg.implementation?.defaultProfile;
+        if (['model_choice_invalid', 'profile_unsupported'].includes(code) && fallback && fallback !== ready.profile && !ready.profileFallback) {
+          flows.setPackage(flow.id, ready.id, (draft) => Object.assign(draft, { profile: fallback, profileFallback: { from: ready.profile, code, at: stamp() } }));
+          report('flow_package_profile_fallback', { flowId: flow.id, packageId: ready.id, from: ready.profile, to: fallback, code });
+          return;
+        }
         fail(flow.id, `dispatch:${ready.id}`, error);
         return;
       }
@@ -478,6 +490,94 @@ export function createFlowPipeline({ flows, inbox, requirements, projects, sessi
     return { event, created };
   }
 
+  // --- laa-verify gate (Harness 1-3) -------------------------------------------
+
+  const wake = (id) => { try { onMonetEvent?.(inbox.get(id)); } catch { /* Best-effort wakeup. */ } };
+  // Back to Monet with what the gate learned (or why it could not decide).
+  function handBack(id, verification) {
+    try {
+      const event = inbox.get(id);
+      if (event.handler !== GATE_HANDLER) return;
+      inbox.annotate(id, { handler: 'monet', packet: { verification } });
+      wake(id);
+    } catch (error) { report('verify_gate_handback_failed', { code: codeOf(error) }); }
+  }
+
+  // Code reworks in a row for this session and requirement, newest first.
+  function codeReworkStreak(event) {
+    const rows = inbox.list({ kind: 'session.returned', state: 'acked', limit: 500 })
+      .filter((row) => row.sessionId === event.sessionId && row.requirementId === event.requirementId && row.id !== event.id)
+      .sort((a, b) => b.at.localeCompare(a.at));
+    let streak = 0;
+    for (const row of rows) {
+      if (row.verdict?.verdict === 'noted' && /統合/u.test(row.verdict?.note ?? '')) continue;
+      if (row.verdict?.verdict === 'rework' && row.verdict?.by === CODE_VERIFIER) streak += 1;
+      else break;
+    }
+    return streak;
+  }
+
+  function startGate(event, row) {
+    if (!verifyGate || !verifyGate.enabled()) return false;
+    const projectId = event.projectId ?? row?.projectId ?? null;
+    if (!event.requirementId || !projectId) return false;
+    const requirement = requirements.get(projectId, event.requirementId);
+    const checks = gateChecks(requirement);
+    if (!checks.length) return false;
+    inbox.annotate(event.id, { handler: GATE_HANDLER, projectId, packet: { verification: { state: 'running', by: CODE_VERIFIER, startedAt: stamp(), checks: checks.length } } });
+    report('verify_gate_started', { inboxEventId: event.id, requirementId: requirement.id, checks: checks.length });
+    track(verifyGate.run({ checks, sessionId: event.sessionId, requirementId: requirement.id, projectId })
+      .then(({ evidence, path }) => applyCodeVerdict(event.id, evidence, path))
+      .catch((error) => handBack(event.id, { state: 'error', by: CODE_VERIFIER, error: chars(String(error?.message ?? error), 160) })));
+    return true;
+  }
+
+  async function applyCodeVerdict(id, evidence, path) {
+    const event = inbox.get(id);
+    if (event.state !== 'new' || event.handler !== GATE_HANDLER) return;
+    const summary = verificationSummary(evidence, path);
+    const projectId = event.projectId;
+    const requirement = requirements.get(projectId, event.requirementId);
+    const session = event.sessionId ? sessionStore.get(event.sessionId) : null;
+    const flow = event.flowId ? flows.get(event.flowId) : null;
+    const pkg = flow && event.packageId ? flow.packages.find((item) => item.id === event.packageId) ?? null : null;
+    report('verify_gate_done', { inboxEventId: id, verdict: evidence.verdict, contentHash: evidence.contentHash });
+    if (!requirement || !session) { handBack(id, { ...summary, state: 'unapplied', reason: requirement ? 'session_missing' : 'requirement_missing' }); return; }
+    const patch = acceptancePatch(requirement.acceptance ?? [], evidence);
+    if (evidence.verdict === 'rework') {
+      const limited = (pkg && pkg.rework >= config().maxRework) || codeReworkStreak(event) >= MAX_CODE_REWORK;
+      requirements.update(projectId, requirement.id, { acceptance: patch.acceptance }, 'bridge');
+      if (limited) { handBack(id, { ...summary, state: 'rework_limit' }); return; }
+      await runners.send({ sessionId: session.id, messageId: `${id}:laa-verify-rework`, text: reworkText(evidence) });
+      if (pkg) flows.setPackage(flow.id, pkg.id, (draft) => Object.assign(draft, { state: 'running', rework: draft.rework + 1, returnedAt: null, resumedAt: stamp() }));
+      inbox.annotate(id, { handler: 'monet', packet: { verification: summary } });
+      inbox.ack(id, { verdict: 'rework', note: chars(`機械検証で不合格（${summary.failed.concat(summary.errors).join(', ')}）`, 200) }, { by: CODE_VERIFIER });
+      return;
+    }
+    if (evidence.verdict === 'passed') {
+      const others = flow && pkg ? flow.packages.filter((item) => item.requirementId === pkg.requirementId && item.id !== pkg.id && item.state !== 'verified') : [];
+      const body = others.length ? { acceptance: patch.acceptance } : { acceptance: patch.acceptance, status: 'completed', verifiedBy: CODE_VERIFIER, note: patch.note };
+      requirements.update(projectId, requirement.id, body, 'bridge');
+      if (pkg) flows.setPackage(flow.id, pkg.id, (draft) => Object.assign(draft, { state: 'verified', verifiedAt: stamp(), note: patch.note }));
+      inbox.annotate(id, { handler: 'monet', packet: { verification: summary } });
+      inbox.ack(id, { verdict: 'verified', note: chars(`機械検証で全項目合格（${evidence.contentHash.slice(0, 12)}）`, 200) }, { by: CODE_VERIFIER });
+      if (flow) await run(flow.id);
+      await settle();
+      return;
+    }
+    // needs_human: mechanical items passed; Monet looks only at what a person must judge.
+    requirements.update(projectId, requirement.id, { acceptance: patch.acceptance }, 'bridge');
+    handBack(id, { ...summary, state: 'needs_human' });
+  }
+
+  // A gate run lost to a restart: give the event back to Monet after the timeout.
+  function reclaimStaleGates(maxAgeMs = 45 * 60_000) {
+    for (const event of inbox.list({ state: 'new', handler: GATE_HANDLER, limit: 200 })) {
+      const started = Date.parse(event.packet?.verification?.startedAt ?? event.at);
+      if (now() - started > maxAgeMs) handBack(event.id, { state: 'interrupted', by: CODE_VERIFIER });
+    }
+  }
+
   // Called by the session service for every phase change it sees, any origin.
   function onTransition({ previous, current, child = false, labels = null }) {
     try {
@@ -486,6 +586,8 @@ export function createFlowPipeline({ flows, inbox, requirements, projects, sessi
       if (!input) return null;
       const offered = offerSession(input, current);
       if (offered.created && offered.event.handler === 'pipeline') track(consume());
+      // Mechanical acceptance runs first; Monet is woken (or not) when it is done.
+      if (offered.created && offered.event.handler === 'monet' && offered.event.kind === 'session.returned' && startGate(offered.event, current)) return offered.event;
       if (offered.created && offered.event.handler === 'monet' && (offered.event.kind === 'session.returned' || offered.event.kind === 'session.error')) {
         try { onMonetEvent?.(offered.event); } catch { /* Best-effort wakeup never breaks transition handling. */ }
       }
@@ -497,6 +599,7 @@ export function createFlowPipeline({ flows, inbox, requirements, projects, sessi
   }
 
   function reconcileInbox() {
+    if (verifyGate) reclaimStaleGates();
     const openDecisions = new Set(decisionStore.all().filter((row) => row.status === 'open').map((row) => row.id));
     const hasSessions = typeof sessionStore?.all === 'function';
     const sessionsById = hasSessions ? new Map(sessionStore.all().map((row) => [row.id, row])) : null;

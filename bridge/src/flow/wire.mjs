@@ -12,6 +12,7 @@ import { createFlowPipeline } from './pipeline.mjs';
 import { createFlowRequirements } from './requirements.mjs';
 import { createRunners } from './runners.mjs';
 import { createFlowStore } from './store.mjs';
+import { createVerifyRunner, gateEnabled } from '../verify/gate.mjs';
 
 export function createSupervisorWaker({ now = () => Date.now(), minIntervalMs = 30_000, spawnFn = spawn, log = null } = {}) {
   let lastKickAt = 0;
@@ -46,7 +47,11 @@ export function createMonetFlow({ dir, now, options = {}, projects, sessionStore
   const onMonetEvent = options.onMonetEvent !== undefined
     ? options.onMonetEvent
     : (options.live === true && process.platform === 'darwin' ? createSupervisorWaker({ now, log }) : null);
-  const pipeline = createFlowPipeline({ flows, inbox, requirements, projects, sessionStore, decisionStore, decisions, findingStore, followupStore, runners, config, reporter, onMonetEvent, now, log });
+  // laa-verify runs acceptance checks before Monet is woken (production, or a test that passes its own gate).
+  const verifyGate = options.verifyGate !== undefined
+    ? options.verifyGate
+    : (options.live === true ? { enabled: () => gateEnabled(dir), run: createVerifyRunner({ stateDir: dir }) } : null);
+  const pipeline = createFlowPipeline({ flows, inbox, requirements, projects, sessionStore, decisionStore, decisions, findingStore, followupStore, runners, config, reporter, onMonetEvent, verifyGate, now, log });
   return {
     pipeline, inbox, flows, config,
     routes: flowRoutes({ pipeline, flows, inbox, tokenHash }),

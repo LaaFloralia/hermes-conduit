@@ -55,7 +55,16 @@ const FILES_PER_PROJECT = 20;
 
 // --- store ------------------------------------------------------------------
 
-export function createProjectStore({ file, now = () => Date.now() }) {
+// Requirement IDs currently completed in a projects map (raw rows, including withdrawn ones).
+function completedRequirementIds(projects) {
+  const out = new Set();
+  for (const project of Object.values(projects ?? {})) for (const row of project?.requirements ?? []) if (row?.status === 'completed' && row.id) out.add(row.id);
+  return out;
+}
+
+// `onRequirementCompleted(ids)` runs after a write that completed requirements (event-driven
+// follow-up triggers, Harness 1-3); it never runs inside the file lock and never fails a write.
+export function createProjectStore({ file, now = () => Date.now(), onRequirementCompleted = null }) {
   migrateLegacyProjects(file);
   const state = createStateFile({ file, schema: PROJECT_SCHEMA, initial: () => ({ projects: {} }), migrate: upgradeProjectRecord });
 
@@ -89,10 +98,16 @@ export function createProjectStore({ file, now = () => Date.now() }) {
       return (project?.files ?? []).map((item) => ({ name: item.name, path: item.path, sha256: item.sha256 }));
     },
     mutate(fn) {
-      return state.mutate((doc) => {
+      let completed = [];
+      const out = state.mutate((doc) => {
         doc.projects ??= {};
-        return fn(doc.projects);
+        const before = onRequirementCompleted ? completedRequirementIds(doc.projects) : null;
+        const result = fn(doc.projects);
+        if (before) completed = [...completedRequirementIds(doc.projects)].filter((id) => !before.has(id));
+        return result;
       });
+      if (completed.length) queueMicrotask(() => { try { onRequirementCompleted(completed); } catch { /* never fails a write */ } });
+      return out;
     },
     // The instructions a session must apply: the stored body only. A legacy
     // `instructionRef` is metadata and is deliberately not read.

@@ -1,6 +1,6 @@
 // C-3 → C-2: only a verified owner request and an authenticated Monet trigger
 // can enqueue a completion report. The default resolver refuses all callers.
-import { isVerifier, projectRequirements, REQUEST_ID_PATTERN, validVerificationNote } from '../routes/project-requirements.mjs';
+import { isRecordedVerifier, projectRequirements, REQUEST_ID_PATTERN, validVerificationNote } from '../routes/project-requirements.mjs';
 
 export const REPORT_KIND = 'monet.report';
 const PROJECT_ID = /^prj_[0-9a-f]{12}$/;
@@ -10,7 +10,7 @@ const validIso = (v) => typeof v === 'string' && Number.isFinite(Date.parse(v));
 // C-3.1/3.2: verified = completed + verifiedAt + verifiedBy (monet | Work session id) + note ≤200.
 export function isVerified(req) {
   return req?.status === 'completed' && validIso(req.verifiedAt)
-    && isVerifier(req.verifiedBy) && validVerificationNote(req.note);
+    && isRecordedVerifier(req.verifiedBy) && validVerificationNote(req.note);
 }
 
 // Open decisions are linked to a project only through their source session (decision records carry no projectId).

@@ -23,6 +23,10 @@ const MAX_ACCEPTANCE = 12;
 const ACCEPTANCE_STATES = new Set(['open', 'passed', 'failed']);
 export const REQUEST_ID_PATTERN = /^[A-Za-z0-9._:-]{1,200}$/;
 export const isVerifier = (value) => value === 'monet' || (typeof value === 'string' && SESSION_ID_PATTERN.test(value));
+// laa-verify's mechanical gate. Only Bridge code (author `bridge`) may record it; no request body can.
+export const CODE_VERIFIER = 'code:laa-verify';
+export const isRecordedVerifier = (value) => isVerifier(value) || value === CODE_VERIFIER;
+const verifierFor = (author) => (value) => isVerifier(value) || (author === 'bridge' && value === CODE_VERIFIER);
 export const validVerificationNote = (value) => typeof value === 'string' && Boolean(value.trim()) && [...value].length <= 200 && !/[\r\n\u2028\u2029\0]/u.test(value);
 
 export function isOwnerApprovalBlocked(item) {
@@ -133,14 +137,15 @@ function verification(next, body, iso, author) {
     next.note = body.note;
   }
   if (body.evidence !== undefined) next.evidence = text(body.evidence, 'evidence', 8192, true);
-  if (body.verifiedBy !== undefined && body.verifiedBy !== null && !isVerifier(body.verifiedBy)) {
+  const okVerifier = verifierFor(author);
+  if (body.verifiedBy !== undefined && body.verifiedBy !== null && !okVerifier(body.verifiedBy)) {
     throw new BridgeError(422, 'requirement_verifier_invalid', 'verifiedBy must be monet or a Bridge session ID');
   }
-  if (agent && body.status === 'completed' && (!isVerifier(body.verifiedBy) || !validVerificationNote(body.note))) {
+  if (agent && body.status === 'completed' && (!okVerifier(body.verifiedBy) || !validVerificationNote(body.note))) {
     throw new BridgeError(422, 'requirement_verification_required', 'completed requires verifiedBy and note');
   }
   if (body.status !== undefined || body.verifiedBy !== undefined || body.note !== undefined || body.requestId !== undefined) {
-    const verified = body.status === 'completed' && isVerifier(body.verifiedBy) && validVerificationNote(body.note);
+    const verified = body.status === 'completed' && okVerifier(body.verifiedBy) && validVerificationNote(body.note);
     next.verifiedBy = verified ? body.verifiedBy : null;
     next.verifiedAt = verified ? iso : null;
   }

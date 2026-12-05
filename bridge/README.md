@@ -579,6 +579,10 @@ laa-bridge monet replay ses_…           # 指定Sessionの戻りをもう一�
 
 設定は `src/flow/requirement-flow.json`（`~/hq/harness/requirement-flow.json` か `LAA_BRIDGE_FLOW_CONFIG` で項目ごとに上書き）。助言役は `advisorProfiles` の順で、`neon-high` は契約待ちのため無効。社員の検討は `hermes -p laa-<役割> -z` の1回の呼出しで、`dryStaff: true` なら省く。
 
+機械照合（Harness 1-3、`src/verify/gate.mjs`）：要件に紐づくSessionが戻った時、その受入項目に実行できる確認（`check` のコマンド、または `type` が command・file_exists・ast_grep・app_gate の項目）があれば、Monetを起こす前に `bin/laa-verify` を子プロセスで実行する。全項目合格なら要件を `verifiedBy: code:laa-verify` で完了し、機械項目の不合格はSessionへ直接手直しを送る（同じ要件で2回続いた後はMonetへ回す）。人が見る項目が残る時と実行できなかった時は、証跡を `packet.verification` に付けてMonetへ渡す。証跡は `<state>/evidence/<session>/<contentHash>.json`。止める時は `<state>/verify-gate.mode` に `off` と書く（既定 on）。`code:laa-verify` を記録できるのはBridgeのコードだけで、要求本文からは指定できない。
+
+bridge.db（Harness 1-2、`src/store/`）：JSONを正本のまま `bridge.db`（SQLite WAL）へ写す。切替は `<state>/bridge-db.mode` の `off`・`dual`・`shadow`（既定 off）と `launchctl kickstart -k gui/$(id -u)/com.laa.bridge`。
+
 ```sh
 node --test test/flow-parse.test.mjs test/monet-inbox.test.mjs test/flow-pipeline.test.mjs test/flow-runners.test.mjs test/cli-flow.test.mjs test/requirement-acceptance.test.mjs
 ```

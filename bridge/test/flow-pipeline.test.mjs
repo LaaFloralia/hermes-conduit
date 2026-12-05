@@ -841,3 +841,20 @@ test('onMonetEvent fires once for new monet session.returned events and createSu
   assert.equal(spawned[0].args[0], 'kickstart');
   assert.ok(spawned[0].args[1].endsWith('/com.laa.supervisor-tick'));
 });
+
+test('a package whose profile cannot take a session falls back once to the implementation default', async (t) => {
+  const h = harness(t, { config: { implementation: { allowedProfiles: ['opus-medium', 'sonnet-high'], defaultProfile: 'sonnet-high' } } });
+  h.failStart.set('opus-medium', 'model_choice_invalid');
+  const { flow } = await h.start({ size: 'M' });
+  await h.settle(); await h.settle();
+  const adviser = h.flows.get(flow.id).advisor.sessionId;
+  h.returns(adviser, designReply());
+  await h.settle(); await h.settle(); await h.settle();
+  const current = h.flows.get(flow.id);
+  const wp1 = current.packages.find((item) => item.id === 'wp1');
+  assert.equal(wp1.profile, 'sonnet-high');
+  assert.deepEqual([wp1.profileFallback.from, wp1.profileFallback.code], ['opus-medium', 'model_choice_invalid']);
+  assert.equal(wp1.state, 'running');
+  assert.notEqual(current.state, 'failed');
+  assert.deepEqual(h.calls.start.filter((call) => call.requestId === `${flow.id}:wp1`).map((call) => call.profile), ['opus-medium', 'sonnet-high']);
+});
