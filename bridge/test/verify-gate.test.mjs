@@ -207,3 +207,17 @@ test('the real CLI runner writes sealed evidence under the state dir', async (t)
   assert.equal(JSON.parse(readFileSync(path, 'utf8')).contentHash, evidence.contentHash);
   assert.match(reworkText(evidence), /a2 \[command\] failed exit=4/);
 });
+
+test('checks run without credentials and rework text is redacted', async (t) => {
+  const { minimalEnv, redact } = await import('../src/verify/gate.mjs');
+  const env = minimalEnv({ PATH: '/usr/bin', HOME: '/Users/x', LAA_BRIDGE_MONET_TOKEN: 'secret', OP_SERVICE_ACCOUNT_TOKEN: 'ops_x', ANTHROPIC_API_KEY: 'k' });
+  assert.deepEqual(Object.keys(env).sort(), ['HOME', 'LAA_VERIFY_GATE', 'PATH']);
+  assert.equal(redact('token sk-abcdefghijklmnop1234 and Bearer abcdefghijklmnopqrstu ok'), 'token [redacted] and [redacted] ok');
+  const dir = mkdtempSync(join(tmpdir(), 'verify-gate-env-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  process.env.LAA_FAKE_SECRET_FOR_TEST = 'leak';
+  t.after(() => { delete process.env.LAA_FAKE_SECRET_FOR_TEST; });
+  const run = createVerifyRunner({ stateDir: dir });
+  const { evidence } = await run({ checks: [{ id: 'a1', type: 'command', run: 'test -z "$LAA_FAKE_SECRET_FOR_TEST"', cwd: dir }], sessionId: S, requirementId: 'req_aaaaaaaaaaaa', projectId: P });
+  assert.equal(evidence.verdict, 'passed');
+});

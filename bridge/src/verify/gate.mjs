@@ -24,6 +24,19 @@ const DEFAULT_TIMEOUT_MS = 30 * 60_000;
 // Consecutive code reworks on one requirement before Monet decides instead.
 export const MAX_CODE_REWORK = 2;
 const OUTPUT_CHARS = 1200;
+// The only variables a check sees: no Bridge, Monet, 1Password or provider credentials
+// (acceptance commands are written by Monet and the flow, but they still run unattended).
+const ENV_ALLOW = ['PATH', 'HOME', 'USER', 'LOGNAME', 'SHELL', 'LANG', 'LC_ALL', 'LC_CTYPE', 'TMPDIR', 'TZ'];
+export function minimalEnv(source = process.env) {
+  const out = {};
+  for (const key of ENV_ALLOW) if (typeof source[key] === 'string') out[key] = source[key];
+  out.PATH = [out.PATH, '/opt/homebrew/bin', '/usr/local/bin', '/usr/bin', '/bin'].filter(Boolean).join(':');
+  out.LAA_VERIFY_GATE = '1';
+  return out;
+}
+// Credential-shaped strings never travel back to a session in a rework message.
+const SECRET_RE = /(?:\b(?:sk|pk|rk|ghp|gho|ghs|github_pat|xox[abpr]|AKIA|AIza|ya29|op)[-_][A-Za-z0-9_\-]{12,}|\bBearer\s+[A-Za-z0-9._\-]{12,})/g;
+export const redact = (text) => String(text ?? '').replace(SECRET_RE, '[redacted]');
 
 // The checks laa-verify can run for a requirement: typed mechanical items, or a
 // legacy free-form `check` (a shell command Monet would otherwise run by hand).
@@ -44,7 +57,7 @@ export function gateEnabled(stateDir) {
   try { return readFileSync(join(stateDir, 'verify-gate.mode'), 'utf8').trim() !== 'off'; } catch { return true; }
 }
 
-const clip = (text, chars) => { const all = [...String(text ?? '')]; return all.length > chars ? `${all.slice(0, chars).join('')}…` : all.join(''); };
+const clip = (text, chars) => { const all = [...redact(text)]; return all.length > chars ? `${all.slice(0, chars).join('')}…` : all.join(''); };
 
 // What the session reads when its return failed mechanically.
 export function reworkText(evidence) {
@@ -66,7 +79,7 @@ export function verificationSummary(evidence, path) {
 }
 
 // Runs one laa-verify child for a spec and resolves to the sealed evidence (or throws).
-export function createVerifyRunner({ stateDir, spawnFn = spawn, node = process.execPath, cli = CLI, timeoutMs = DEFAULT_TIMEOUT_MS, env = process.env } = {}) {
+export function createVerifyRunner({ stateDir, spawnFn = spawn, node = process.execPath, cli = CLI, timeoutMs = DEFAULT_TIMEOUT_MS, env = minimalEnv() } = {}) {
   return ({ checks, sessionId, requirementId, projectId }) => new Promise((resolve, reject) => {
     const dir = join(stateDir, 'evidence', sessionId ?? 'unknown');
     mkdirSync(dir, { recursive: true, mode: 0o700 });
