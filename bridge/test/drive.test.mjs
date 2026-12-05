@@ -919,3 +919,73 @@ describe('multi-account drive routing (workspace vs ultra)', () => {
     }
   });
 });
+
+describe('drive folder metadata cache for deep-link ancestor resolution', () => {
+  it('caches folder metadata per account, warms from listings, never caches files, and respects refresh=1 and TTL', async () => {
+    let clock = 1_700_000_000_000;
+    const gets = [];
+    const wsFolders = {
+      folder_root_1: folder('folder_root_1', 'Studio'),
+      folder_leaf_1: folder('folder_leaf_1', '納品', ['folder_root_1']),
+      file_video_1: { ...file('file_video_1', 'PR.mp4', VIDEO), parents: ['folder_leaf_1'] },
+    };
+    const ultraFolders = {
+      folder_root_1: folder('folder_root_1', 'UltraStudio'),
+    };
+    const makeAdapter = (account, map) => ({
+      async list() {
+        return { items: Object.values(map).map(({ body: _b, ...pub }) => pub), nextPageToken: null, incompleteSearch: false };
+      },
+      async get(id) {
+        gets.push(`${account}:${id}`);
+        const item = map[id];
+        if (!item) return null;
+        const { body: _b, ...pub } = item;
+        return { item: pub };
+      },
+      async open() { return null; },
+    });
+    const ws = makeAdapter('workspace', wsFolders);
+    const ultra = makeAdapter('ultra', ultraFolders);
+    const bridge = await startBridge({
+      now: () => clock,
+      drive: { ...ws, forAccount: (acct) => (acct === 'ultra' ? ultra : ws) },
+    });
+    try {
+      const token = await pairDevice(bridge);
+      // 1. Repeated folder metadata GET hits cache on the second request.
+      assert.equal((await bridge.request('/v1/drive/files/folder_leaf_1', { token })).body.data.name, '納品');
+      assert.equal((await bridge.request('/v1/drive/files/folder_leaf_1', { token })).body.data.name, '納品');
+      assert.deepEqual(gets, ['workspace:folder_leaf_1']);
+
+      // 2. Account isolation: ultra with same folder ID does NOT hit workspace cache.
+      assert.equal((await bridge.request('/v1/drive/files/folder_root_1?account=ultra', { token })).body.data.name, 'UltraStudio');
+      assert.equal((await bridge.request('/v1/drive/files/folder_root_1?account=workspace', { token })).body.data.name, 'Studio');
+      assert.deepEqual(gets, ['workspace:folder_leaf_1', 'ultra:folder_root_1', 'workspace:folder_root_1']);
+
+      // 3. Files are NEVER cached (permissions/versions must stay fresh).
+      assert.equal((await bridge.request('/v1/drive/files/file_video_1', { token })).status, 200);
+      assert.equal((await bridge.request('/v1/drive/files/file_video_1', { token })).status, 200);
+      assert.equal(gets.filter((x) => x === 'workspace:file_video_1').length, 2);
+
+      // 4. refresh=1 bypasses the folder cache; TTL expiry also re-fetches.
+      const beforeRefresh = gets.length;
+      assert.equal((await bridge.request('/v1/drive/files/folder_leaf_1?refresh=1', { token })).status, 200);
+      assert.equal(gets.length, beforeRefresh + 1);
+
+      clock += 6 * 60 * 1000;
+      assert.equal((await bridge.request('/v1/drive/files/folder_leaf_1', { token })).status, 200);
+      assert.equal(gets.length, beforeRefresh + 2);
+
+      // 5. listFiles warms folder cache after TTL expiry so subsequent folder GET needs 0 adapter gets.
+      clock += 6 * 60 * 1000;
+      const beforeList = gets.length;
+      assert.equal((await bridge.request('/v1/drive/files?account=workspace', { token })).status, 200);
+      assert.equal((await bridge.request('/v1/drive/files/folder_root_1', { token })).body.data.name, 'Studio');
+      assert.equal((await bridge.request('/v1/drive/files/folder_leaf_1', { token })).body.data.name, '納品');
+      assert.equal(gets.length, beforeList);
+    } finally {
+      await bridge.close();
+    }
+  });
+});

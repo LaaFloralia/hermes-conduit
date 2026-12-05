@@ -251,3 +251,57 @@ test('http handler wires unified search, spotlight, hq docs, owner brain FTS5, a
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test('search index and spotlight guard out-of-range timestamps and self-heal unsafe 64-bit mtime_ms rows', async () => {
+  const dir = tmp();
+  try {
+    const dbPath = join(dir, 'search-index.sqlite');
+    // Seed a legacy DB containing an unsafe 64-bit mtime_ms (exceeding Number.MAX_SAFE_INTEGER)
+    // and an out-of-range updated_at_ms (> 8.64e15 ms), which previously caused HTTP 500 RangeError.
+    const seeded = createSearchIndex({ dbPath });
+    seeded.db.exec(`
+      INSERT INTO docs (
+        id, domain, title, subtitle, ref, link, updated_at_ms, local_only, restricted,
+        source_kind, mtime_ms, size_bytes, norm_title, norm_body, body_preview
+      ) VALUES
+        ('studio:legacy-unsafe', 'studio', 'Legacy Studio', '', NULL, 'laa://studio/legacy', 0, 0, 0, 'work', 710641263837063936, 10, 'legacy studio', 'legacy', 'legacy'),
+        ('doc:bad-date', 'doc', 'Bad Date Doc', 'Memory/bad.md', NULL, 'laa://brain/bad', 9000000000000000, 0, 0, 'brain', 100, 10, 'bad date doc', 'bad', 'bad');
+    `);
+    seeded.close();
+
+    // Opening the index must self-heal unsafe rows so syncSource/spotlightItems/search never throw RangeError.
+    const index = createSearchIndex({ dbPath });
+    assert.deepEqual(
+      index.syncSource('work', [
+        { id: 'task:good', domain: 'task', title: 'Valid Task', body: 'ok', link: 'laa://work/tasks/1', updatedAtMs: 1796452625233, mtimeMs: 1796452625233, sizeBytes: 2 },
+        { id: 'doc:overflow-ts', domain: 'doc', title: 'Overflow Timestamp', body: 'safe body', link: 'laa://brain/overflow', updatedAtMs: 9e15, mtimeMs: 9e18, sizeBytes: 9 },
+      ]),
+      { scanned: 2, changed: 2, removed: 0 },
+    );
+    const spot = index.spotlightItems({ limit: 50 });
+    const overflow = spot.find((item) => item.id === 'doc:overflow-ts');
+    assert.ok(overflow);
+    assert.equal(overflow.updatedAt, null);
+    assert.equal(index.search({ query: 'Overflow' })[0]?.updatedAt, null);
+    index.close();
+
+    // Studio items with missing updatedAt must hash to a safe JS integer mtime_ms and survive repeated sync + spotlight.
+    const service = createSearchService({
+      storeDir: dir,
+      readStudio: async () => [
+        { id: 'studio-no-ts-1', title: 'Studio Work Alpha' },
+        { id: 'studio-no-ts-2', title: 'Studio Work Beta' },
+        { id: 'studio-no-ts-3', title: 'Studio Work Gamma' },
+      ],
+      readSessions: () => [{ id: 'ses_bad', name: 'Bad Date Session', updatedAt: 9_000_000_000_000_000 }],
+    });
+    const first = await service.spotlight({ limit: 50 });
+    assert.equal(first.items.some((item) => item.id === 'session:ses_bad' && item.updatedAt === null), true);
+    await service.sync({ force: true });
+    const second = await service.spotlight({ limit: 50 });
+    assert.equal(second.items.some((item) => item.id === 'session:ses_bad'), true);
+    service.close();
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});

@@ -28,7 +28,8 @@ function arrayOf(value) {
 
 function fingerprint(text) {
   const hash = createHash('sha256').update(String(text)).digest();
-  return hash.readUInt32BE(0) + hash.readUInt32BE(4) * 2 ** 32;
+  // Keep within Number.MAX_SAFE_INTEGER (53 bits) so node:sqlite reads it back without RangeError.
+  return (hash.readUInt32BE(0) & 0x1fffff) * 2 ** 32 + hash.readUInt32BE(4);
 }
 
 function millis(...values) {

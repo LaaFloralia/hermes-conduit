@@ -9,6 +9,8 @@ const BODY_CAP_BYTES = 8 * 1024;
 const RESTRICTED_BODY_CAP_BYTES = 4 * 1024;
 const PREVIEW_CAP_BYTES = 2 * 1024;
 const DAY_MS = 24 * 60 * 60 * 1000;
+const MAX_DATE_MS = 8_640_000_000_000_000;
+const MAX_SAFE_INT = Number.MAX_SAFE_INTEGER;
 const SCHEMA_VERSION = 3;
 
 function visibleText(text) {
@@ -35,8 +37,21 @@ function ftsQuote(token) {
   return `"${String(token).replace(/"/g, '""')}"`;
 }
 
+function safeInt(value) {
+  if (!Number.isFinite(value)) return 0;
+  const truncated = Math.trunc(value);
+  return Math.abs(truncated) <= MAX_SAFE_INT ? truncated : 0;
+}
+
+function safeTimestampMs(value) {
+  if (!Number.isFinite(value)) return 0;
+  const truncated = Math.trunc(value);
+  return truncated > 0 && truncated <= MAX_DATE_MS ? truncated : 0;
+}
+
 function iso(ms) {
-  return ms > 0 ? new Date(ms).toISOString() : null;
+  if (!Number.isFinite(ms) || ms <= 0 || ms > MAX_DATE_MS) return null;
+  return new Date(ms).toISOString();
 }
 
 function rowToItem(row, query) {
@@ -122,6 +137,10 @@ export function createSearchIndex({ dbPath, now = () => Date.now() } = {}) {
     CREATE INDEX IF NOT EXISTS docs_source_id ON docs(source_kind, id);
     CREATE INDEX IF NOT EXISTS docs_domain ON docs(domain, updated_at_ms DESC, rowid DESC);
     CREATE INDEX IF NOT EXISTS docs_ref ON docs(ref);
+    DELETE FROM docs
+      WHERE mtime_ms > ${MAX_SAFE_INT} OR mtime_ms < -${MAX_SAFE_INT}
+         OR updated_at_ms > ${MAX_DATE_MS} OR updated_at_ms < -${MAX_DATE_MS}
+         OR size_bytes > ${MAX_SAFE_INT} OR size_bytes < -${MAX_SAFE_INT};
     PRAGMA user_version = ${SCHEMA_VERSION};
   `);
 
@@ -146,8 +165,8 @@ export function createSearchIndex({ dbPath, now = () => Date.now() } = {}) {
     for (const raw of documents ?? []) {
       if (!raw || typeof raw.id !== 'string' || raw.id === '') continue;
       seen.add(raw.id);
-      const mtimeMs = Number.isFinite(raw.mtimeMs) ? raw.mtimeMs : 0;
-      const hintSize = Number.isFinite(raw.sizeBytes) ? raw.sizeBytes : null;
+      const mtimeMs = safeInt(raw.mtimeMs);
+      const hintSize = Number.isFinite(raw.sizeBytes) ? safeInt(raw.sizeBytes) : null;
       const old = existing.get(raw.id);
       if (old && hintSize !== null && old.mtime_ms === mtimeMs && old.size_bytes === hintSize) {
         continue;
@@ -172,7 +191,7 @@ export function createSearchIndex({ dbPath, now = () => Date.now() } = {}) {
         subtitle,
         ref: typeof raw.ref === 'string' && raw.ref !== '' ? raw.ref : null,
         link: String(raw.link ?? ''),
-        updatedAtMs: Number.isFinite(raw.updatedAtMs) ? raw.updatedAtMs : Date.parse(raw.updatedAt ?? '') || 0,
+        updatedAtMs: safeTimestampMs(Number.isFinite(raw.updatedAtMs) ? raw.updatedAtMs : Date.parse(raw.updatedAt ?? '') || 0),
         localOnly: raw.localOnly === true,
         restricted,
         sourceKind: kind,

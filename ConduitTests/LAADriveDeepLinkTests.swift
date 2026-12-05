@@ -119,6 +119,51 @@ final class LAADriveDeepLinkTests: XCTestCase {
         XCTAssertEqual(trail.map(\.id).last, "folder9xyz")
     }
 
+    func testResolverImmediateFileSkipsSerialAncestorsAndFolderCacheAvoidsRepeatFetches() async throws {
+        let root = try driveItem("folderRoot1", name: "Studio", kind: "folder")
+        let leaf = try driveItem("folderLeaf1", name: "納品", kind: "folder", parents: [root.id])
+        let file = try driveItem(fileID, name: "PR.mp4", kind: "file", parents: [leaf.id])
+        let items = [root.id: root, leaf.id: leaf, file.id: file]
+
+        var fetchedIDs: [String] = []
+        let resolution = try await LAADriveDeepLinkResolver.resolve(
+            try XCTUnwrap(LAADriveDeepLink(url: URL(string: "hortensia://drive?account=workspace&id=\(fileID)&kind=file")!)),
+            includeFileAncestors: false,
+            fetchMetadata: { id, _ in
+                fetchedIDs.append(id)
+                return try XCTUnwrap(items[id])
+            },
+            fetchListing: { _ in throw LAABridgeError.invalidResponse }
+        )
+        guard case .file(let account, let immediateTrail, let resolved) = resolution else { return XCTFail("expected file") }
+        XCTAssertEqual(account, .workspace)
+        XCTAssertTrue(immediateTrail.isEmpty, "Immediate file resolution must not block on parent folder GETs")
+        XCTAssertEqual(resolved.id, fileID)
+        XCTAssertEqual(fetchedIDs, [fileID])
+
+        // Background ancestor resolution warms the folder cache; a second walk needs zero network calls.
+        let cache = LAADriveFolderMetadataCache(capacity: 8, ttl: 60)
+        cache.store(file, revision: 1, account: .workspace)
+        XCTAssertNil(cache.folder(for: .init(revision: 1, account: .workspace, id: file.id)), "Files must never be cached")
+
+        var networkCalls = 0
+        let cachedFetch: (String, LAADriveAccountID) async throws -> LAADriveListingItem = { id, acct in
+            if let hit = cache.folder(for: .init(revision: 1, account: acct, id: id)) { return hit }
+            networkCalls += 1
+            let fetched = try XCTUnwrap(items[id])
+            cache.store(fetched, revision: 1, account: acct)
+            return fetched
+        }
+        let firstTrail = try await LAADriveDeepLinkResolver.ancestorTrail(of: resolved, account: .workspace, fetchMetadata: cachedFetch)
+        XCTAssertEqual(firstTrail.map(\.id), [root.id, leaf.id])
+        XCTAssertEqual(networkCalls, 2)
+
+        let secondTrail = try await LAADriveDeepLinkResolver.ancestorTrail(of: resolved, account: .workspace, fetchMetadata: cachedFetch)
+        XCTAssertEqual(secondTrail.map(\.id), [root.id, leaf.id])
+        XCTAssertEqual(networkCalls, 2, "Cached folder ancestors must resolve with zero network fetches")
+        XCTAssertNil(cache.folder(for: .init(revision: 2, account: .workspace, id: root.id)), "Bridge revision change isolates cache")
+    }
+
     func testResolverFolderIncludesTargetAndStopsParentCycle() async throws {
         let a = try driveItem("folderA123", name: "A", kind: "folder", parents: ["folderB123"])
         let b = try driveItem("folderB123", name: "B", kind: "folder", parents: ["folderA123"])

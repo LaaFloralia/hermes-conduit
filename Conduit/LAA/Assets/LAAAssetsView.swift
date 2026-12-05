@@ -36,6 +36,7 @@ struct LAAAssetsView: View {
     @Environment(\.laaBehindSettingsCard) private var behindSettingsCard
     @State private var desktopSelected: LAADriveSelection?
     @State private var deepLinkTask: Task<Void, Never>?
+    @State private var deepLinkTrailTask: Task<Void, Never>?
     @State private var deepLinkTrail: [LAADriveListingItem]?
     @State private var deepLinkToken: UInt64 = 0
     @State private var deepLinkExternalURL: URL?
@@ -105,9 +106,10 @@ struct LAAAssetsView: View {
             confirmFolder = false
             folderMessage = nil
             LAADriveDecodedThumbnails.removeAll()
+            LAADriveFolderMetadataCache.shared.removeAll()
             Task { await thumbnailCache.removeAll() }
         }
-        .onDisappear { folderTask?.cancel(); deepLinkTask?.cancel() }
+        .onDisappear { folderTask?.cancel(); deepLinkTask?.cancel(); deepLinkTrailTask?.cancel() }
         // A Drive link opens the Studio tab on its Drive page, then resolves
         // to the exact folder or file once.
         .task { openWorkLink() }
@@ -177,7 +179,9 @@ struct LAAAssetsView: View {
         }, cached: { query in
             LAADriveData.cachedListing(query, bridge: bridge)
         }, upload: { folderID in uploadFolderID = folderID; showUpload = true }, load: { query in
-            try await LAADriveData.listingPage(query, bridge: bridge)
+            let page = try await LAADriveData.listingPage(query, bridge: bridge)
+            LAADriveFolderMetadataCache.shared.store(page.items, revision: bridge.revision, account: query.account)
+            return page
         }, loadThumbnail: { entry in
             try await thumbnail(entry)
         }, resolveShortcut: { entry, visited in
@@ -213,12 +217,25 @@ struct LAAAssetsView: View {
         }
     }
 
+    private func cachedFolderOrFreshMetadata(id: String, account: LAADriveAccountID, allowFolderCache: Bool) async throws -> LAADriveListingItem {
+        let revision = bridge.revision
+        if allowFolderCache,
+           let cached = LAADriveFolderMetadataCache.shared.folder(for: .init(revision: revision, account: account, id: id)) {
+            return cached
+        }
+        let fetched = try await LAADriveData.listingMetadata(id, account: account, bridge: bridge)
+        LAADriveFolderMetadataCache.shared.store(fetched, revision: revision, account: account)
+        return fetched
+    }
+
     private func openWorkLink() {
         guard linkRequest.driveLink != nil || ["assets", "drive"].contains(linkRequest.url?.host ?? ""),
               linkRequest.claim("assets.drive") != nil else { return }
         let generation = linkRequest.generation
         deepLinkTask?.cancel()
         deepLinkTask = nil
+        deepLinkTrailTask?.cancel()
+        deepLinkTrailTask = nil
         section = .drive
         deepLinkFailed = false
         deepLinkExternalURL = nil
@@ -230,14 +247,40 @@ struct LAAAssetsView: View {
         deepLinkTask = Task { @MainActor in
             defer { if linkRequest.generation == generation { deepLinkTask = nil } }
             do {
-                let resolution = try await LAADriveDeepLinkResolver.resolve(link, fetchMetadata: { id, account in
-                    try await LAADriveData.listingMetadata(id, account: account, bridge: bridge)
-                }, fetchListing: { query in
-                    try await LAADriveData.listingPage(query, bridge: bridge)
-                })
+                let targetID = link.itemID
+                // Open file deep links after a single metadata GET instead of blocking
+                // playback on 5-6 serial ancestor folder GETs; resolve the breadcrumb
+                // trail asynchronously in the background.
+                let resolution = try await LAADriveDeepLinkResolver.resolve(
+                    link,
+                    includeFileAncestors: false,
+                    fetchMetadata: { id, account in
+                        try await cachedFolderOrFreshMetadata(id: id, account: account, allowFolderCache: id != targetID || link.kind == .folder)
+                    },
+                    fetchListing: { query in
+                        let page = try await LAADriveData.listingPage(query, bridge: bridge)
+                        LAADriveFolderMetadataCache.shared.store(page.items, revision: bridge.revision, account: query.account)
+                        return page
+                    }
+                )
                 try Task.checkCancellation()
                 guard linkRequest.generation == generation else { return }
                 apply(resolution)
+                if case .file(let account, let trail, let item) = resolution, trail.isEmpty, !item.parents.isEmpty {
+                    deepLinkTrailTask = Task { @MainActor in
+                        defer { if linkRequest.generation == generation { deepLinkTrailTask = nil } }
+                        guard let resolvedTrail = try? await LAADriveDeepLinkResolver.ancestorTrail(
+                            of: item,
+                            account: account,
+                            fetchMetadata: { id, acct in
+                                try await cachedFolderOrFreshMetadata(id: id, account: acct, allowFolderCache: true)
+                            }
+                        ) else { return }
+                        guard !Task.isCancelled, linkRequest.generation == generation, !resolvedTrail.isEmpty else { return }
+                        deepLinkTrail = resolvedTrail
+                        deepLinkToken &+= 1
+                    }
+                }
             } catch is CancellationError {
             } catch {
                 guard !Task.isCancelled, linkRequest.generation == generation else { return }

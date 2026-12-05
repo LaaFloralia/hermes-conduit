@@ -167,6 +167,68 @@ struct LAADriveDeepLink: Equatable, Hashable, Sendable {
     }
 }
 
+/// Bounded in-memory folder metadata cache so repeated Drive deep links and
+/// folder breadcrumb walks skip redundant serial parent GETs. Only folder items
+/// are cached; file permissions and versions are always read fresh.
+@MainActor
+final class LAADriveFolderMetadataCache {
+    struct Key: Hashable, Sendable {
+        let revision: Int
+        let account: LAADriveAccountID
+        let id: String
+    }
+
+    private struct Entry {
+        let item: LAADriveListingItem
+        let expiresAt: Date
+        var lastUsed: UInt64
+    }
+
+    static let shared = LAADriveFolderMetadataCache()
+
+    private let capacity: Int
+    private let ttl: TimeInterval
+    private var entries: [Key: Entry] = [:]
+    private var tick: UInt64 = 0
+
+    init(capacity: Int = 256, ttl: TimeInterval = 300) {
+        self.capacity = max(1, capacity)
+        self.ttl = max(1, ttl)
+    }
+
+    func folder(for key: Key, now: Date = Date()) -> LAADriveListingItem? {
+        guard var entry = entries[key] else { return nil }
+        guard entry.expiresAt > now else {
+            entries.removeValue(forKey: key)
+            return nil
+        }
+        tick &+= 1
+        entry.lastUsed = tick
+        entries[key] = entry
+        return entry.item
+    }
+
+    func store(_ item: LAADriveListingItem, revision: Int, account: LAADriveAccountID, now: Date = Date()) {
+        guard item.item.isFolder else { return }
+        let key = Key(revision: revision, account: account, id: item.id)
+        tick &+= 1
+        entries[key] = Entry(item: item, expiresAt: now.addingTimeInterval(ttl), lastUsed: tick)
+        while entries.count > capacity, let oldest = entries.min(by: { $0.value.lastUsed < $1.value.lastUsed })?.key {
+            entries.removeValue(forKey: oldest)
+        }
+    }
+
+    func store(_ items: [LAADriveListingItem], revision: Int, account: LAADriveAccountID, now: Date = Date()) {
+        for item in items where item.item.isFolder {
+            store(item, revision: revision, account: account, now: now)
+        }
+    }
+
+    func removeAll() {
+        entries.removeAll()
+    }
+}
+
 @MainActor
 enum LAADriveDeepLinkResolver {
     enum Resolution: Equatable {
@@ -177,12 +239,13 @@ enum LAADriveDeepLinkResolver {
 
     static func resolve(
         _ link: LAADriveDeepLink,
+        includeFileAncestors: Bool = true,
         fetchMetadata: (String, LAADriveAccountID) async throws -> LAADriveListingItem,
         fetchListing: (LAADriveBrowseQuery) async throws -> LAADriveListingPage
     ) async throws -> Resolution {
         if let itemID = link.itemID {
             let (item, account) = try await metadata(itemID, preferredAccount: link.account, fetchMetadata: fetchMetadata)
-            return try await resolveItem(item, link: link, account: account, fetchMetadata: fetchMetadata)
+            return try await resolveItem(item, link: link, account: account, includeFileAncestors: includeFileAncestors, fetchMetadata: fetchMetadata)
         }
         if let path = link.path, !path.isEmpty {
             return try await resolvePath(path, account: link.account ?? .workspace, fetchListing: fetchListing)
@@ -210,6 +273,7 @@ enum LAADriveDeepLinkResolver {
         _ item: LAADriveListingItem,
         link: LAADriveDeepLink,
         account: LAADriveAccountID,
+        includeFileAncestors: Bool,
         fetchMetadata: (String, LAADriveAccountID) async throws -> LAADriveListingItem
     ) async throws -> Resolution {
         var resolved = item
@@ -224,13 +288,16 @@ enum LAADriveDeepLinkResolver {
             trail.append(resolved)
             return .folder(account: account, trail: trail)
         }
+        if !includeFileAncestors {
+            return .file(account: account, trail: [], item: resolved)
+        }
         let trail = try await ancestorTrail(of: resolved, account: account, fetchMetadata: fetchMetadata)
         return .file(account: account, trail: trail, item: resolved)
     }
 
     /// Root-to-leaf ancestors. Permission gaps truncate the trail instead of
     /// failing the destination itself: the item was already readable.
-    private static func ancestorTrail(
+    static func ancestorTrail(
         of item: LAADriveListingItem,
         account: LAADriveAccountID,
         fetchMetadata: (String, LAADriveAccountID) async throws -> LAADriveListingItem

@@ -12,6 +12,8 @@ const MAX_QUERY_LENGTH = 200;
 const VIEWS = new Set(['my', 'shared', 'sharedWithMe', 'recent', 'starred']);
 const ACCOUNTS = new Set(['workspace', 'ultra']);
 const CURSOR_TTL_MS = 24 * 60 * 60 * 1000;
+const FOLDER_META_CACHE_TTL_MS = 5 * 60 * 1000;
+const FOLDER_META_CACHE_MAX = 512;
 const ID_PATTERN = /^[A-Za-z0-9_-]{5,2048}$/;
 const RELAYED_HEADERS = [
   'content-type',
@@ -128,6 +130,35 @@ function checkVersion(item, requestedVersion) {
 
 export function driveRoutes({ adapter = null, now = () => Date.now(), log = defaultDriveLog() } = {}) {
   const uploadAccounts = new Map();
+  // Read-only bounded cache for folder metadata only (used exclusively by
+  // GET /v1/drive/files/:id to avoid 5-6 serial Google Drive round-trips when
+  // walking ancestor folders for deep links; never caches files or permissions).
+  const folderMetaCache = new Map();
+
+  function cachedFolderMeta(account, id) {
+    const key = `${account}:${id}`;
+    const entry = folderMetaCache.get(key);
+    if (!entry) return null;
+    if (now() >= entry.expiresAt) {
+      folderMetaCache.delete(key);
+      return null;
+    }
+    // Refresh LRU order.
+    folderMetaCache.delete(key);
+    folderMetaCache.set(key, entry);
+    return entry.item;
+  }
+
+  function rememberFolderMeta(account, item) {
+    if (!item || item.kind !== 'folder' || typeof item.id !== 'string' || !item.id) return;
+    const key = `${account}:${item.id}`;
+    folderMetaCache.delete(key);
+    folderMetaCache.set(key, { item, expiresAt: now() + FOLDER_META_CACHE_TTL_MS });
+    while (folderMetaCache.size > FOLDER_META_CACHE_MAX) {
+      const oldest = folderMetaCache.keys().next().value;
+      folderMetaCache.delete(oldest);
+    }
+  }
 
   function parseAccount(raw) {
     if (raw === null || raw === undefined || raw === '') return 'workspace';
@@ -257,6 +288,7 @@ export function driveRoutes({ adapter = null, now = () => Date.now(), log = defa
     } finally {
       res.off('close', onClose);
     }
+    for (const listed of page.items ?? []) rememberFolderMeta(account, listed);
     const nextCursor = page.nextPageToken
       ? encodeCursor({ pageToken: page.nextPageToken, filter, issuedAt: now() })
       : null;
@@ -284,8 +316,14 @@ export function driveRoutes({ adapter = null, now = () => Date.now(), log = defa
   }
 
   async function fileMetadata({ req, params }) {
-    const account = parseAccount(new URL(req.url ?? '/', 'http://127.0.0.1').searchParams.get('account'));
+    const url = new URL(req.url ?? '/', 'http://127.0.0.1');
+    const account = parseAccount(url.searchParams.get('account'));
+    const refresh = url.searchParams.get('refresh') === '1';
     const id = params[0];
+    if (!refresh) {
+      const cached = cachedFolderMeta(account, id);
+      if (cached) return { status: 200, data: cached };
+    }
     let found;
     try {
       found = await requireAccountAdapter(account).get(id);
@@ -293,6 +331,7 @@ export function driveRoutes({ adapter = null, now = () => Date.now(), log = defa
       throw driveError(error);
     }
     if (!found) throw new BridgeError(404, 'not_found', 'no such Drive file in the allowed range');
+    rememberFolderMeta(account, found.item);
     return { status: 200, data: found.item };
   }
 
