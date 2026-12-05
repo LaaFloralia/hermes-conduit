@@ -105,14 +105,19 @@ struct LAAGroupHeader: View {
         }
         return LAAGroupAddresseeSelection.profile(movingFrom: displayedProfile, offset: 1, in: group)
     }
-    /// The connection or call status when there is one; for All Staff shows the
-    /// currently displayed showcase member (decoupled from bottom `@` addressee).
-    private var line: String {
+    /// The pill's second line: the connection or call status when there is
+    /// one. An idle All Staff shows its name alone on one line (owner,
+    /// 2026-12-06: 「Monet・9人」を消す); a custom group keeps its addressee
+    /// and member count.
+    static func subtitle(status: String, isAllStaff: Bool, addresseeName: String, memberCount: Int) -> String? {
         if !status.isEmpty { return status }
-        if group.isAllStaff {
-            return "\(displayedName) · \(LAACopy.Groups.memberCount(group.members.count))"
-        }
-        return "@\(currentName) · \(LAACopy.Groups.memberCount(group.members.count))"
+        if isAllStaff { return nil }
+        return "@\(addresseeName) · \(LAACopy.Groups.memberCount(memberCount))"
+    }
+
+    private var line: String? {
+        Self.subtitle(status: status, isAllStaff: group.isAllStaff, addresseeName: currentName,
+                      memberCount: group.members.count)
     }
 
     var body: some View {
@@ -122,7 +127,7 @@ struct LAAGroupHeader: View {
             Button { showEditor = true } label: { namePill }
                 .buttonStyle(.plain)
                 .accessibilityLabel(Text(verbatim: LAACopy.Groups.headerLabel(group.name)))
-                .accessibilityValue(Text(verbatim: line))
+                .accessibilityValue(Text(verbatim: line ?? displayedName))
                 .accessibilityIdentifier("laa.group.header")
         }
         .fixedSize(horizontal: false, vertical: true)
@@ -231,7 +236,9 @@ struct LAAGroupHeader: View {
         VStack(spacing: 3) {
             Text(verbatim: group.name).laaTextStyle(.body)
                 .lineLimit(1).minimumScaleFactor(0.8)
-            Text(verbatim: line).laaTextStyle(.note).foregroundStyle(LAAColor.secondaryText).lineLimit(1)
+            if let line {
+                Text(verbatim: line).laaTextStyle(.note).foregroundStyle(LAAColor.secondaryText).lineLimit(1)
+            }
         }
         .fixedSize(horizontal: true, vertical: true)
         .modifier(LAAEmployeeHeaderGlass(clear: clearGlass))

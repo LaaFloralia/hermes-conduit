@@ -173,9 +173,9 @@ struct LAAEmployeeConversationHeader: View {
         }
             .frame(maxWidth: LAAConversationHeaderLayout.nameWidth(screenWidth: screenWidth))
             .frame(maxWidth: .infinity)
-            // The mascot's top is the navigation controls' top; only what
-            // hangs below that row insets the transcript.
-            .padding(.top, -LAAConversationHeaderLayout.controlHeight)
+            // The mascot starts above the navigation controls' top by
+            // `topLift`; only what hangs below that row insets the transcript.
+            .padding(.top, -LAAConversationHeaderLayout.topOverlap)
             .laaConnectionWait(connectingTarget, scope: connectingScope, fired: $connectingFired,
                                stalled: $connectingStalled)
             #if DEBUG
@@ -378,6 +378,18 @@ enum LAAConversationHeaderLayout {
     static let mascotSize: CGFloat = 90
     /// At accessibility text sizes, where the name needs the room.
     static let compactMascotSize: CGFloat = 76
+    /// How far the heading rises above the navigation controls' top (owner,
+    /// 2026-12-06: 3Dアイコン上部の余白を詰めて上へ). The 3D's art starts
+    /// about a quarter of its frame below the frame's top, so on iPhone the
+    /// art stays below the status bar and Dynamic Island; Mac's taller
+    /// toolbar row leaves less room under the window's top edge.
+    #if targetEnvironment(macCatalyst)
+    static let topLift: CGFloat = 8
+    #else
+    static let topLift: CGFloat = 14
+    #endif
+    /// The heading's negative top inset: the control row plus the lift.
+    static var topOverlap: CGFloat { controlHeight + topLift }
     /// What the call/menu capsule and its margin take on the trailing side.
     /// A name no wider than the screen less this on both sides fits between
     /// equal margins, so the bar keeps it on the screen's center.
