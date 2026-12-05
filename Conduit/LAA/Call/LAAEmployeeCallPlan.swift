@@ -62,9 +62,8 @@ struct LAAEmployeeCallVoice: Equatable, Identifiable {
 
 extension LAAStaff {
     /// The voice an employee starts with on `engine`, chosen independently
-    /// for each of them. Local Live carries the staff slot ID.
+    /// for each of them; nil where the engine has no voices.
     func defaultCallVoice(engine: VoiceCallEngine) -> String? {
-        if engine == .localLive { return "laa-\(rawValue)" }
         guard engine == .geminiLive else { return nil }
         // Google's prebuilt voices (GeminiLiveVoice.all).
         switch self {

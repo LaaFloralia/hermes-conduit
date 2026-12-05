@@ -46,13 +46,12 @@ extension LAACopy {
 }
 
 extension AppState {
-    /// The employee's selectable Gemini voice. Local Live resolves its
-    /// staff slot on the host and has no picker.
+    /// The employee's call voice on the engine the Mac chose last, or nil
+    /// where there is none to choose: a profile with no in-app call, or
+    /// Local Live, which speaks in the speech server's own voice.
     func laaEmployeeVoiceBinding(profile: String) -> Binding<String>? {
-        let engine = LAAStaffCallEngineStore.shared.engine
         guard let staff = LAAStaff(profile: profile), staff.supportsCalls,
-              !LAAEmployeeCallVoice.choices(engine: engine).isEmpty,
-              let fallback = staff.defaultCallVoice(engine: engine) else { return nil }
+              let fallback = staff.defaultCallVoice(engine: LAAStaffCallEngineStore.shared.engine) else { return nil }
         return Binding(get: { self.laaEmployeeVoice(profile: profile) ?? fallback },
                        set: { self.setLAAEmployeeVoice($0, profile: profile) })
     }
