@@ -258,10 +258,11 @@ final class LAADrivePlaybackCoordinator: ObservableObject {
         // prediction. Keep automatic waiting enabled so an empty buffer retains
         // playback intent; a native pause always cancels that waiting state.
         let position = player.currentTime().seconds
+        let minBuffered = min(0.35, max(0.1, item.duration.seconds - position))
         guard position.isFinite, item.loadedTimeRanges.contains(where: { value in
             let range = value.timeRangeValue
             let start = range.start.seconds, end = CMTimeRangeGetEnd(range).seconds
-            return start.isFinite && end.isFinite && start <= position + 0.05 && end - position >= min(1, max(0.1, item.duration.seconds - position))
+            return start.isFinite && end.isFinite && start <= position + 0.05 && (end - position >= minBuffered || item.isPlaybackLikelyToKeepUp)
         }) else { return }
         player.playImmediately(atRate: player.defaultRate)
     }

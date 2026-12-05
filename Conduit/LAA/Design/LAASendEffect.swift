@@ -2,70 +2,283 @@
 import SwiftUI
 import UIKit
 
-/// Send's one-shot burst (BUS-452; owner, 2026-11-14 the reference clip's
-/// 9-second mark, 2026-11-15 「もう少し派手に…画面右下から大きく」). Send takes the
-/// accent, panes of the accent on a grid spread from it over a large part of
-/// the screen up and to the left with a soft light under them, Send turns
-/// into a lit orb and everything is gone in under a second, where the
-/// thinking row carries on. The send itself never waits for it.
-/// 2026-12-05 (owner 「送信ボタン押下時の青エフェクトも超強化」): a luminous halo
-/// flashes on Send and two shockwave rings leave it; every layer is the one
-/// blue (pane rims are that blue lifted toward white, not the glass's tan).
-/// Every value is `LAASendEffectStyle` (LAAEffectStyles.swift). Plain Core
-/// Animation layers: no Canvas, blur or offscreen surface; a display link
-/// lives only while a burst plays, to keep it on Send as Send moves.
+/// Send / Start one-shot bottom-up primary-blue luminous wave (BUS-452; Wave-2
+/// 2026-12-05).
+///
+/// Hosted directly on the active key `UIWindow.layer` via
+/// `LAASendEffectCoordinator` so the wave:
+/// 1. NEVER disappears when SwiftUI swaps `Button` <-> `Menu` or dismisses a
+///    sheet (`LAAWorkSessionLauncher`, `ComposerFullEditor`),
+/// 2. Tracks the live iPhone software keyboard top edge and launches upward
+///    from right above the keyboard (or from the bottom viewport edge when
+///    closed) so Return/Enter and Send taps are always clearly visible,
+/// 3. Plays strictly once per send within `LAASendEffectStyle.maxDuration`
+///    (<= 1.0 s), using pure Core Animation layers and single LAA primary blue
+///    (#3487F8), falling back to an in-place color-only flash under Reduce Motion.
 struct LAASendEffect: UIViewRepresentable {
-    /// One send's request to play. A send plays once, at the Send it was
-    /// pressed on (owner, 2026-11-15: two bursts for one send).
+    /// One send's request to play. A send plays strictly once across all inputs.
     struct Request: Equatable {
         let id: UUID
         let at: CFTimeInterval
         init(id: UUID = UUID(), at: CFTimeInterval = CACurrentMediaTime()) { self.id = id; self.at = at }
     }
+
     var request: Request?
     var color: Color
-    /// The glass's rim light. Kept for the call site; the burst no longer
-    /// draws it (2026-12-05: one blue only, the tan read as brown).
+    /// Kept for source compatibility with older call sites; wave uses single blue.
     var rim: Color
     var reduceMotion: Bool
     var style: LAASendEffectStyle = .current
 
+    /// Direct window-hosted trigger used by every Chat and Session send/start
+    /// path (button tap and keyboard Return/Enter).
+    @MainActor
+    @discardableResult
+    static func trigger(
+        id: UUID = UUID(),
+        reduceMotion: Bool = UIAccessibility.isReduceMotionEnabled,
+        style: LAASendEffectStyle = .current,
+        window: UIWindow? = nil,
+        lowPower: Bool = ProcessInfo.processInfo.isLowPowerModeEnabled
+    ) -> Bool {
+        let request = Request(id: id)
+        return LAASendEffectCoordinator.shared.trigger(
+            request,
+            reduceMotion: reduceMotion,
+            style: style,
+            window: window,
+            lowPower: lowPower
+        )
+    }
+
     func makeUIView(context: Context) -> LAASendEffectView {
         let view = LAASendEffectView()
-        // A Send that appears after the send (the keyboard closing, a taller
-        // field) only learns of it: it never plays an earlier request.
         view.seenRequest = request?.id
         return view
     }
+
     func updateUIView(_ view: LAASendEffectView, context: Context) {
         view.receive(request, color: UIColor(color), reduceMotion: reduceMotion, style: style)
+    }
+}
+
+/// Window-level coordinator owning the active bottom-up blue send wave and
+/// live keyboard frame tracking so the wave starts right above the software
+/// keyboard on iPhone and survives view/sheet teardown.
+@MainActor
+final class LAASendEffectCoordinator: NSObject, CAAnimationDelegate {
+    static let shared = LAASendEffectCoordinator()
+
+    private(set) var activeWave: CALayer?
+    private(set) var startedAt: CFTimeInterval = 0
+    private(set) var lastBaselineY: CGFloat = 0
+    private var activeWaveToken: UInt64 = 0
+
+    /// Latest keyboard end frame in screen coordinates while visible.
+    private var keyboardScreenFrame: CGRect?
+    /// Short handoff window after `keyboardWillHide` so a submit that also
+    /// dismisses the keyboard still ignites cleanly above the retreating keyboard.
+    private var retreatingKeyboardFrame: (frame: CGRect, until: CFTimeInterval)?
+    private var observersInstalled = false
+    private var observers: [NSObjectProtocol] = []
+
+    /// Test seam: explicit keyboard occlusion height in points; nil uses live notifications.
+    var keyboardOcclusionOverride: CGFloat?
+
+    override init() {
+        super.init()
+        installKeyboardObserversIfNeeded()
+    }
+
+    func installKeyboardObserversIfNeeded() {
+        guard !observersInstalled else { return }
+        observersInstalled = true
+        let center = NotificationCenter.default
+        observers.append(center.addObserver(forName: UIResponder.keyboardWillShowNotification, object: nil, queue: .main) { [weak self] note in
+            let frame = (note.userInfo?[UIResponder.keyboardFrameEndUserInfoKey] as? NSValue)?.cgRectValue
+            Task { @MainActor [weak self] in
+                guard let self, let frame, frame.height > 1 else { return }
+                self.keyboardScreenFrame = frame
+                self.retreatingKeyboardFrame = nil
+            }
+        })
+        observers.append(center.addObserver(forName: UIResponder.keyboardWillChangeFrameNotification, object: nil, queue: .main) { [weak self] note in
+            let frame = (note.userInfo?[UIResponder.keyboardFrameEndUserInfoKey] as? NSValue)?.cgRectValue
+            Task { @MainActor [weak self] in
+                guard let self, let frame else { return }
+                if frame.height > 1 {
+                    self.keyboardScreenFrame = frame
+                }
+            }
+        })
+        observers.append(center.addObserver(forName: UIResponder.keyboardWillHideNotification, object: nil, queue: .main) { [weak self] note in
+            let beginFrame = (note.userInfo?[UIResponder.keyboardFrameBeginUserInfoKey] as? NSValue)?.cgRectValue
+            Task { @MainActor [weak self] in
+                guard let self else { return }
+                if let current = beginFrame ?? self.keyboardScreenFrame, current.height > 1 {
+                    self.retreatingKeyboardFrame = (current, CACurrentMediaTime() + 0.25)
+                }
+                self.keyboardScreenFrame = nil
+            }
+        })
+        observers.append(center.addObserver(forName: UIResponder.keyboardDidHideNotification, object: nil, queue: .main) { [weak self] _ in
+            Task { @MainActor [weak self] in
+                self?.keyboardScreenFrame = nil
+            }
+        })
+    }
+
+    /// Computes the visible bottom edge Y in `window`'s coordinate space:
+    /// right at the top of the software keyboard when visible, or at
+    /// `window.bounds.maxY` when hidden.
+    func baselineY(in window: UIWindow, now: CFTimeInterval = CACurrentMediaTime()) -> CGFloat {
+        let maxY = window.bounds.maxY
+        if let override = keyboardOcclusionOverride {
+            let clamped = max(0, min(maxY * 0.68, override))
+            return maxY - clamped
+        }
+        let activeScreenFrame: CGRect?
+        if let visible = keyboardScreenFrame {
+            activeScreenFrame = visible
+        } else if let retreating = retreatingKeyboardFrame, now < retreating.until {
+            activeScreenFrame = retreating.frame
+        } else {
+            activeScreenFrame = nil
+        }
+        guard let screenFrame = activeScreenFrame, screenFrame.height > 1 else { return maxY }
+        let local = window.convert(screenFrame, from: nil)
+        let overlap = maxY - local.minY
+        guard overlap > 24 else { return maxY }
+        let minAllowedY = max(window.safeAreaInsets.top + 120, maxY * 0.32)
+        return max(minAllowedY, min(maxY, local.minY))
+    }
+
+    private func resolveKeyWindow() -> UIWindow? {
+        let scenes = UIApplication.shared.connectedScenes
+            .compactMap { $0 as? UIWindowScene }
+            .sorted { a, b in
+                (a.activationState == .foregroundActive ? 0 : 1) < (b.activationState == .foregroundActive ? 0 : 1)
+            }
+        for scene in scenes {
+            if let key = scene.windows.first(where: { $0.isKeyWindow && !$0.isHidden && $0.windowLevel == .normal }) {
+                return key
+            }
+            if let normal = scene.windows.first(where: { !$0.isHidden && $0.windowLevel == .normal }) {
+                return normal
+            }
+        }
+        return nil
+    }
+
+    @discardableResult
+    func trigger(
+        _ request: LAASendEffect.Request,
+        reduceMotion: Bool,
+        style: LAASendEffectStyle = .current,
+        window explicitWindow: UIWindow? = nil,
+        color: UIColor = UIColor(LAAColor.link),
+        now: CFTimeInterval = CACurrentMediaTime(),
+        lowPower: Bool = ProcessInfo.processInfo.isLowPowerModeEnabled
+    ) -> Bool {
+        guard LAASendEffectView.claim(request, now: now) else { return false }
+        guard let targetWindow = explicitWindow ?? resolveKeyWindow() else { return false }
+        play(
+            on: targetWindow.layer,
+            viewportSize: targetWindow.bounds.size,
+            baselineY: baselineY(in: targetWindow, now: now),
+            topInset: targetWindow.safeAreaInsets.top,
+            traits: targetWindow.traitCollection,
+            color: color,
+            reduceMotion: reduceMotion,
+            style: style,
+            lowPower: lowPower
+        )
+        return true
+    }
+
+    func play(
+        on host: CALayer,
+        viewportSize: CGSize,
+        baselineY: CGFloat,
+        topInset: CGFloat,
+        traits: UITraitCollection,
+        color: UIColor,
+        reduceMotion: Bool,
+        style: LAASendEffectStyle = .current,
+        lowPower: Bool = ProcessInfo.processInfo.isLowPowerModeEnabled
+    ) {
+        clearWave()
+        activeWaveToken &+= 1
+        let token = activeWaveToken
+        let built = LAASendEffectView.buildWaveRoot(
+            viewportSize: viewportSize,
+            baselineY: baselineY,
+            topInset: topInset,
+            traits: traits,
+            color: color,
+            reduceMotion: reduceMotion,
+            style: style,
+            lowPower: lowPower,
+            delegate: self,
+            token: token
+        )
+        host.addSublayer(built.root)
+        activeWave = built.root
+        startedAt = built.startedAt
+        lastBaselineY = baselineY
+    }
+
+    func clearWave() {
+        let previous = activeWave
+        activeWave = nil
+        previous?.removeAllAnimations()
+        previous?.removeFromSuperlayer()
+    }
+
+    nonisolated func animationDidStop(_ anim: CAAnimation, finished flag: Bool) {
+        guard flag else { return }
+        let finishedToken = anim.value(forKey: LAASendEffectView.tokenKey) as? UInt64
+        if Thread.isMainThread {
+            MainActor.assumeIsolated {
+                guard finishedToken == nil || finishedToken == self.activeWaveToken else { return }
+                self.clearWave()
+            }
+        } else {
+            Task { @MainActor [weak self] in
+                guard let self, finishedToken == nil || finishedToken == self.activeWaveToken else { return }
+                self.clearWave()
+            }
+        }
     }
 }
 
 final class LAASendEffectView: UIView, CAAnimationDelegate {
     /// The last send this view has heard of, played or not.
     var seenRequest: UUID?
-    /// The sends already played, newest last, across every Send on screen.
+    /// The sends already played, newest last, across every input on screen.
     private static var played: [UUID] = []
-    /// How long a request may wait for its Send: a layout pass, not the
-    /// keyboard's whole closing animation.
+    /// How long a request may wait for its host: a layout pass, not a whole
+    /// keyboard closing animation.
     static let freshness: CFTimeInterval = 0.25
-    /// The one Send that plays a send. The first to hear it, while it is
-    /// fresh, plays; a second Send, or one that hears it later after a
-    /// layout change, does not.
+
+    /// Enforces strictly one wave per send across every composer & button.
     static func claim(_ request: LAASendEffect.Request, now: CFTimeInterval = CACurrentMediaTime()) -> Bool {
         guard now - request.at <= freshness, !played.contains(request.id) else { return false }
         played.append(request.id)
-        if played.count > 16 { played.removeFirst(played.count - 16) }
+        if played.count > 24 { played.removeFirst(played.count - 24) }
         return true
     }
-    /// Keeps the burst on Send while the keyboard closes or the field
-    /// grows, for the burst's lifetime only.
-    private var follow: CADisplayLink?
-    /// The burst playing now, if any.
+
+    /// The wave playing now on this view (or its window), if any.
     private(set) var burst: CALayer?
-    /// When the burst playing now started, in media time.
+    /// When the wave playing now started, in media time.
     private(set) var startedAt: CFTimeInterval = 0
+    /// Baseline Y where the last wave ignited.
+    private(set) var lastBaselineY: CGFloat = 0
+    private var burstToken: UInt64 = 0
+
+    static let burstName = "laa.sendBurst"
+    static let tokenKey = "laa.sendBurstToken"
 
     init() {
         super.init(frame: .zero)
@@ -76,9 +289,6 @@ final class LAASendEffectView: UIView, CAAnimationDelegate {
     }
     required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
 
-    /// A SwiftUI update carrying the current request. Updates repeat for
-    /// every state change while the request is unchanged; only the first,
-    /// fresh hearing of a send plays it. Returns whether it played.
     @discardableResult
     func receive(_ request: LAASendEffect.Request?, color: UIColor, reduceMotion: Bool,
                  style: LAASendEffectStyle = .current, now: CFTimeInterval = CACurrentMediaTime(),
@@ -90,272 +300,272 @@ final class LAASendEffectView: UIView, CAAnimationDelegate {
         return true
     }
 
-    /// The burst draws on the window's own layer, above the transcript and
-    /// the composer, so no container clips the field it spreads over; on
-    /// this view's layer when there is no window.
+    /// Draws the bottom-up primary-blue luminous wave on the window's layer
+    /// (above transcript, composer, and sheets — starting right above any
+    /// visible software keyboard), or on this view's own layer when detached.
     func play(color: UIColor, rim: UIColor, reduceMotion: Bool, style: LAASendEffectStyle = .current,
               lowPower: Bool = ProcessInfo.processInfo.isLowPowerModeEnabled) {
         clearBurst()
-        let dark = traitCollection.userInterfaceStyle == .dark
-        let accent = style.color?.ui(dark: dark) ?? color.resolvedColor(with: traitCollection)
-        // The pane rims: the same blue lifted toward white (`rim` is not drawn).
-        let light = style.rimColor?.ui(dark: dark) ?? accent
+        let host: CALayer
+        let viewportSize: CGSize
+        let baselineY: CGFloat
+        let topInset: CGFloat
+        if let window {
+            host = window.layer
+            viewportSize = window.bounds.size
+            baselineY = LAASendEffectCoordinator.shared.baselineY(in: window)
+            topInset = window.safeAreaInsets.top
+        } else {
+            host = layer
+            viewportSize = CGSize(width: max(bounds.width, 390), height: max(bounds.height, 420))
+            baselineY = viewportSize.height
+            topInset = 0
+        }
+        burstToken &+= 1
+        let built = Self.buildWaveRoot(
+            viewportSize: viewportSize,
+            baselineY: baselineY,
+            topInset: topInset,
+            traits: traitCollection,
+            color: color,
+            reduceMotion: reduceMotion,
+            style: style,
+            lowPower: lowPower,
+            delegate: self,
+            token: burstToken
+        )
+        host.addSublayer(built.root)
+        burst = built.root
+        startedAt = built.startedAt
+        lastBaselineY = baselineY
+    }
+
+    /// Builds the complete Core Animation bottom-up primary-blue wave hierarchy.
+    /// Shared by `LAASendEffectCoordinator` and `LAASendEffectView`.
+    static func buildWaveRoot(
+        viewportSize: CGSize,
+        baselineY: CGFloat,
+        topInset: CGFloat,
+        traits: UITraitCollection,
+        color: UIColor,
+        reduceMotion: Bool,
+        style: LAASendEffectStyle,
+        lowPower: Bool,
+        delegate: CAAnimationDelegate,
+        token: UInt64 = 0
+    ) -> (root: CALayer, startedAt: CFTimeInterval) {
+        let dark = traits.userInterfaceStyle == .dark
+        let accent = style.color?.ui(dark: dark) ?? color.resolvedColor(with: traits)
+        let crestLight = style.rimColor?.ui(dark: dark) ?? accent
         let curve = CAMediaTimingFunction(controlPoints: style.curve[0], style.curve[1], style.curve[2], style.curve[3])
         let now = CACurrentMediaTime()
-        startedAt = now
         let total = style.playedDuration
         func at(_ time: CFTimeInterval) -> NSNumber { NSNumber(value: min(1, max(0, time / total))) }
 
-        originOffset = style.originOffset
-        let host: CALayer
-        let origin = currentOrigin()
-        var limit: CGSize? = nil
-        if let window {
-            host = window.layer
-            limit = CGSize(width: max(0, origin.x - 8), height: max(0, origin.y - window.safeAreaInsets.top))
-        } else {
-            host = layer
-        }
+        let width = max(120, viewportSize.width)
+        let sweep = style.effectiveSweep(baselineY: baselineY, topInset: topInset)
+
+        // Root is clipped to [0, baselineY] vertically so nothing bleeds beneath the
+        // keyboard top edge while the full upward sweep above it is unclipped.
         let root = CALayer()
         root.name = Self.burstName
-        root.position = origin
+        root.frame = CGRect(x: 0, y: 0, width: width, height: max(1, baselineY))
+        root.masksToBounds = true
         root.zPosition = 1000
-        host.addSublayer(root)
-        burst = root
-        if window != nil {
-            let link = CADisplayLink(target: LAASendEffectFollow(self), selector: #selector(LAASendEffectFollow.tick))
-            link.add(to: .main, forMode: .common)
-            follow = link
-        }
 
-        // Send takes the accent: the only change Reduce Motion keeps.
-        let side = style.buttonSide
-        let core = CAShapeLayer()
-        core.path = UIBezierPath(ovalIn: CGRect(x: -side / 2, y: -side / 2, width: side, height: side)).cgPath
-        core.fillColor = accent.cgColor
-        core.opacity = 0
-        root.addSublayer(core)
+        // 1. Bottom-edge luminous ignition band (kept in place under Reduce Motion:
+        //    pure opacity color pulse, zero motion/scale).
+        let ignitionH = style.ignitionHeight
+        let ignition = CAGradientLayer()
+        ignition.type = .axial
+        ignition.colors = [
+            accent.withAlphaComponent(0).cgColor,
+            accent.withAlphaComponent(0.45).cgColor,
+            accent.withAlphaComponent(0.95).cgColor,
+        ]
+        ignition.locations = [0.0, 0.55, 1.0]
+        ignition.startPoint = CGPoint(x: 0.5, y: 0.0)
+        ignition.endPoint = CGPoint(x: 0.5, y: 1.0)
+        ignition.frame = CGRect(x: 0, y: baselineY - ignitionH, width: width, height: ignitionH)
+        ignition.opacity = 0
+        root.addSublayer(ignition)
+
+        let ignitionPeakOpacity = Float(style.ignition(dark: dark))
         let lit = CAKeyframeAnimation(keyPath: "opacity")
-        lit.values = [0, style.litOpacity, style.litOpacity, 0]
-        lit.keyTimes = [0, at(style.lit), at(style.orbStart), 1]
+        lit.values = [0, ignitionPeakOpacity, ignitionPeakOpacity * 0.65, 0]
+        lit.keyTimes = [0, at(style.ignitionPeak), at(min(total * 0.55, style.ignitionPeak + 0.28)), 1]
         lit.duration = total
         lit.beginTime = now
-        core.add(lit, forKey: "lit")
+        ignition.add(lit, forKey: "lit")
 
         if !reduceMotion {
-            // The soft light spreading under the panes.
-            let bloom = CAGradientLayer()
-            bloom.type = .radial
-            bloom.colors = [accent.withAlphaComponent(1).cgColor, accent.withAlphaComponent(0.45).cgColor, accent.withAlphaComponent(0).cgColor]
-            bloom.locations = [0, 0.4, 1]
-            bloom.startPoint = CGPoint(x: 0.5, y: 0.5)
-            bloom.endPoint = CGPoint(x: 1, y: 1)
-            bloom.bounds = CGRect(x: 0, y: 0, width: 2 * style.bloomRadius, height: 2 * style.bloomRadius)
-            bloom.opacity = 0
-            root.insertSublayer(bloom, at: 0)
-            let bloomFade = CAKeyframeAnimation(keyPath: "opacity")
-            let strength = style.bloom(dark: dark)
-            bloomFade.values = [0, strength, strength * 0.7, 0]
-            bloomFade.keyTimes = [0, at(style.spreadStart + style.travel * 0.5), at(style.orbStart + 0.12), 1]
-            bloomFade.duration = total
-            let bloomGrow = CABasicAnimation(keyPath: "transform.scale")
-            bloomGrow.fromValue = 0.12
-            bloomGrow.toValue = 1
-            bloomGrow.duration = style.spreadStart + style.travel
-            bloomGrow.timingFunction = curve
-            let bloomGroup = CAAnimationGroup()
-            bloomGroup.animations = [bloomFade, bloomGrow]
-            bloomGroup.duration = total
-            bloomGroup.beginTime = now
-            bloom.add(bloomGroup, forKey: "bloom")
+            // 2. Full-width feathered primary-blue luminous wash sweeping upward
+            //    from the visible bottom edge / keyboard top edge.
+            let bandH = style.bandHeight
+            let wash = CAGradientLayer()
+            wash.type = .axial
+            wash.colors = [
+                accent.withAlphaComponent(0).cgColor,
+                crestLight.withAlphaComponent(0.75).cgColor,
+                accent.withAlphaComponent(0.92).cgColor,
+                accent.withAlphaComponent(0.32).cgColor,
+                accent.withAlphaComponent(0).cgColor,
+            ]
+            wash.locations = [0.0, 0.16, 0.34, 0.72, 1.0]
+            wash.startPoint = CGPoint(x: 0.5, y: 0.0)
+            wash.endPoint = CGPoint(x: 0.5, y: 1.0)
+            wash.bounds = CGRect(x: 0, y: 0, width: width, height: bandH)
+            wash.position = CGPoint(x: width * 0.5, y: baselineY + bandH * 0.22)
+            wash.opacity = 0
+            root.addSublayer(wash)
 
-            // A tight luminous halo flashes on Send as it is pressed.
-            let halo = CAGradientLayer()
-            halo.type = .radial
-            halo.colors = [accent.withAlphaComponent(1).cgColor, accent.withAlphaComponent(0.5).cgColor, accent.withAlphaComponent(0).cgColor]
-            halo.locations = [0, 0.45, 1]
-            halo.startPoint = CGPoint(x: 0.5, y: 0.5)
-            halo.endPoint = CGPoint(x: 1, y: 1)
-            halo.bounds = CGRect(x: 0, y: 0, width: 2 * style.haloRadius, height: 2 * style.haloRadius)
-            halo.opacity = 0
-            root.insertSublayer(halo, above: bloom)
-            let haloFade = CAKeyframeAnimation(keyPath: "opacity")
-            haloFade.values = [0, style.haloOpacity, style.haloOpacity * 0.35, 0, 0]
-            haloFade.keyTimes = [0, at(style.haloPeak), at(style.orbStart), at(style.orbStart + 0.16), 1]
-            haloFade.duration = total
-            let haloGrow = CAKeyframeAnimation(keyPath: "transform.scale")
-            haloGrow.values = [0.5, 1, 1.15]
-            haloGrow.keyTimes = [0, at(style.haloPeak), 1]
-            haloGrow.duration = total
-            let haloGroup = CAAnimationGroup()
-            haloGroup.animations = [haloFade, haloGrow]
-            haloGroup.duration = total
-            haloGroup.beginTime = now
-            halo.add(haloGroup, forKey: "halo")
+            let washDuration = min(style.waveTravel, total)
+            let washStartY = baselineY + bandH * 0.22
+            let washEndY = baselineY - sweep
+            let washRise = CABasicAnimation(keyPath: "position.y")
+            washRise.fromValue = washStartY
+            washRise.toValue = washEndY
+            washRise.duration = washDuration
+            washRise.timingFunction = curve
 
-            // Shockwave rings leave Send's glass edge: each a soft wide band
-            // under a crisp line, both the one blue.
-            for spec in style.rings {
+            let washStrength = Float(style.wash(dark: dark))
+            let washFade = CAKeyframeAnimation(keyPath: "opacity")
+            washFade.values = [0, washStrength, washStrength * 0.78, 0]
+            washFade.keyTimes = [0, 0.14, 0.58, 1.0]
+            washFade.duration = total
+
+            let washGroup = CAAnimationGroup()
+            washGroup.animations = [washRise, washFade]
+            washGroup.duration = total
+            washGroup.beginTime = now
+            wash.add(washGroup, forKey: "waveWash")
+
+            // 3. Twin luminous arched wave-crest ribbons (wide soft glow under a
+            //    crisp bright blue-white crest line) rising seamlessly from below.
+            let crestPath = UIBezierPath()
+            crestPath.move(to: CGPoint(x: -12, y: style.crestArch * 0.35))
+            crestPath.addQuadCurve(
+                to: CGPoint(x: width + 12, y: style.crestArch * 0.35),
+                controlPoint: CGPoint(x: width * 0.5, y: -style.crestArch)
+            )
+            for spec in style.crests {
+                let travel = min(spec.travel, max(0.05, total - spec.delay))
+                let riseDistance = sweep * spec.travelFraction
                 for crisp in [false, true] {
-                    let ring = CAShapeLayer()
-                    ring.path = core.path
-                    ring.fillColor = nil
-                    ring.strokeColor = accent.cgColor
-                    ring.lineWidth = crisp ? spec.line : spec.band
-                    ring.opacity = 0
-                    root.addSublayer(ring)
-                    let peak: Float = crisp ? 0.95 : spec.bandOpacity
-                    let grow = CABasicAnimation(keyPath: "transform.scale")
-                    grow.fromValue = 1
-                    grow.toValue = spec.scale
-                    grow.duration = spec.travel
-                    grow.timingFunction = curve
-                    // The scale would thicken the stroke with it: the line
-                    // thins as it grows, so it lands as crisp as it left.
-                    let width = CABasicAnimation(keyPath: "lineWidth")
-                    width.fromValue = ring.lineWidth
-                    width.toValue = ring.lineWidth / spec.scale
-                    width.duration = spec.travel
-                    width.timingFunction = curve
-                    let glow = CAKeyframeAnimation(keyPath: "opacity")
-                    glow.values = [0, peak, peak * 0.6, 0]
-                    glow.keyTimes = [0, 0.18, 0.55, 1]
-                    glow.duration = spec.travel
-                    let release = CAAnimationGroup()
-                    release.animations = [grow, width, glow]
-                    release.duration = spec.travel
-                    release.beginTime = now + spec.delay
-                    release.fillMode = .backwards
-                    ring.add(release, forKey: "release")
+                    let ribbon = CAShapeLayer()
+                    ribbon.path = crestPath.cgPath
+                    ribbon.fillColor = nil
+                    ribbon.strokeColor = (crisp ? crestLight : accent).cgColor
+                    ribbon.lineWidth = crisp ? spec.line : spec.band
+                    ribbon.lineCap = .round
+                    ribbon.position = CGPoint(x: 0, y: baselineY)
+                    ribbon.opacity = 0
+                    root.addSublayer(ribbon)
+
+                    let rise = CABasicAnimation(keyPath: "position.y")
+                    rise.fromValue = baselineY + 4
+                    rise.toValue = baselineY - riseDistance
+                    rise.duration = travel
+                    rise.timingFunction = curve
+
+                    let peak: Float = crisp ? 0.94 : spec.bandOpacity
+                    let fade = CAKeyframeAnimation(keyPath: "opacity")
+                    fade.values = [0, peak, peak * 0.65, 0]
+                    fade.keyTimes = [0, 0.16, 0.58, 1.0]
+                    fade.duration = travel
+
+                    let group = CAAnimationGroup()
+                    group.animations = [rise, fade]
+                    group.duration = travel
+                    group.beginTime = now + spec.delay
+                    group.fillMode = .backwards
+                    ribbon.add(group, forKey: "waveCrest")
                 }
             }
 
-            // Send turns into a lit orb as the panes settle.
-            let orb = CAGradientLayer()
-            orb.type = .radial
-            orb.colors = [UIColor.white.withAlphaComponent(0.9).cgColor, accent.cgColor, accent.withAlphaComponent(0).cgColor]
-            orb.locations = [0, 0.55, 1]
-            orb.startPoint = CGPoint(x: 0.5, y: 0.5)
-            orb.endPoint = CGPoint(x: 1, y: 1)
-            orb.bounds = CGRect(x: 0, y: 0, width: side * 1.6, height: side * 1.6)
-            orb.opacity = 0
-            root.addSublayer(orb)
-            let orbFade = CAKeyframeAnimation(keyPath: "opacity")
-            orbFade.values = [0, 0, 1, 0]
-            orbFade.keyTimes = [0, at(style.orbStart), at(style.orbStart + 0.18), 1]
-            orbFade.duration = total
-            let orbGrow = CAKeyframeAnimation(keyPath: "transform.scale")
-            orbGrow.values = [0.7, 0.7, style.orbScale, style.orbScale * 1.08]
-            orbGrow.keyTimes = orbFade.keyTimes
-            orbGrow.duration = total
-            let orbGroup = CAAnimationGroup()
-            orbGroup.animations = [orbFade, orbGrow]
-            orbGroup.duration = total
-            orbGroup.beginTime = now
-            orb.add(orbGroup, forKey: "orb")
-
-            let all = style.panes(limit: limit)
-            let panes = lowPower ? Array(all.prefix(style.lowPowerPaneCount)) : all
+            // 4. Rising primary-blue light streamers across the viewport width.
+            let all = style.streamers(width: width, sweep: sweep)
+            let streamers = lowPower ? Array(all.prefix(style.lowPowerStreamerCount)) : all
             let tint = style.tint(dark: dark)
-            for (index, spec) in panes.enumerated() {
-                let pane = CALayer()
-                pane.bounds = CGRect(x: 0, y: 0, width: spec.side, height: spec.side)
-                pane.cornerRadius = style.paneCorner
-                pane.cornerCurve = .continuous
-                let alpha = tint.near + (tint.far - tint.near) * spec.reach
-                pane.backgroundColor = accent.withAlphaComponent(CGFloat(alpha)).cgColor
+            for (index, spec) in streamers.enumerated() {
+                let streak = CALayer()
+                streak.bounds = CGRect(x: 0, y: 0, width: spec.width, height: spec.height)
+                streak.cornerRadius = min(style.streamerCorner, spec.width * 0.5)
+                streak.cornerCurve = .continuous
+                let alpha = tint.near + (tint.far - tint.near) * spec.progress
+                streak.backgroundColor = accent.withAlphaComponent(CGFloat(alpha)).cgColor
                 if index % 2 == 0 {
-                    pane.borderColor = light.withAlphaComponent(CGFloat(0.4 + 0.6 * (1 - spec.reach))).cgColor
-                    pane.borderWidth = style.paneRim
+                    streak.borderColor = crestLight.withAlphaComponent(CGFloat(0.45 + 0.55 * (1 - spec.progress))).cgColor
+                    streak.borderWidth = style.streamerRim
                 }
-                // Each pane leaves Send for its own grid square and rests
-                // there (the model value) while it fades.
-                pane.position = spec.end
-                pane.opacity = 0
-                root.addSublayer(pane)
-                let delay = style.spreadStart + spec.reach * style.stagger
-                let life = total - delay
-                let travel = CABasicAnimation(keyPath: "position")
-                travel.fromValue = NSValue(cgPoint: CGPoint(x: spec.end.x * style.paneLaunch, y: spec.end.y * style.paneLaunch))
-                travel.toValue = NSValue(cgPoint: spec.end)
-                travel.duration = style.travel
-                travel.timingFunction = curve
-                let size = CAKeyframeAnimation(keyPath: "transform.scale")
-                size.values = [0.4, 1, 0.92]
-                size.keyTimes = [0, NSNumber(value: style.travel / life), 1]
-                size.duration = life
+                let startY = baselineY + spec.height * 0.4
+                let endY = baselineY - spec.rise
+                streak.position = CGPoint(x: spec.x, y: endY)
+                streak.opacity = 0
+                root.addSublayer(streak)
+
+                let delay = style.streamerStart + spec.progress * style.streamerStagger
+                let life = max(0.05, total - delay)
+                let travelDur = min(style.streamerTravel, life)
+
+                let rise = CABasicAnimation(keyPath: "position.y")
+                rise.fromValue = startY
+                rise.toValue = endY
+                rise.duration = travelDur
+                rise.timingFunction = curve
+
+                let stretch = CAKeyframeAnimation(keyPath: "transform.scale.y")
+                stretch.values = [0.55, 1.15, 0.85]
+                stretch.keyTimes = [0, NSNumber(value: min(0.95, travelDur / life)), 1]
+                stretch.duration = life
+
                 let fade = CAKeyframeAnimation(keyPath: "opacity")
-                fade.values = [0, 1, 0.8, 0]
-                fade.keyTimes = [0, 0.18, NSNumber(value: style.travel / life), 1]
+                fade.values = [0, 1, 0.72, 0]
+                fade.keyTimes = [0, 0.16, NSNumber(value: min(0.95, travelDur / life)), 1]
                 fade.duration = life
+
                 let group = CAAnimationGroup()
-                group.animations = [travel, size, fade]
+                group.animations = [rise, stretch, fade]
                 group.duration = life
                 group.beginTime = now + delay
                 group.fillMode = .backwards
-                pane.add(group, forKey: "send")
+                streak.add(group, forKey: "streamer")
             }
         }
+
         let lifetime = CABasicAnimation(keyPath: "opacity")
         lifetime.fromValue = 1
         lifetime.toValue = 1
         lifetime.duration = total
-        lifetime.delegate = self
+        lifetime.beginTime = now
+        lifetime.setValue(token, forKey: Self.tokenKey)
+        lifetime.delegate = delegate
         root.add(lifetime, forKey: "lifetime")
-    }
-
-    static let burstName = "laa.sendBurst"
-    private var originOffset: CGSize = .zero
-
-    /// Send's centre in the burst's host, as it is on screen now (the
-    /// presentation tree, so a moving Send is followed mid-animation).
-    func currentOrigin() -> CGPoint {
-        let center = CGPoint(x: bounds.midX + originOffset.width, y: bounds.midY + originOffset.height)
-        guard let window else { return center }
-        // Both in the presentation tree, or both in the model tree.
-        if let from = layer.presentation(), let to = window.layer.presentation() {
-            return from.convert(center, to: to)
-        }
-        return layer.convert(center, to: window.layer)
-    }
-
-    /// Moves the burst with Send, without implicit animation.
-    func followSend() {
-        guard let burst else { return }
-        let origin = currentOrigin()
-        guard burst.position != origin else { return }
-        CATransaction.begin()
-        CATransaction.setDisableActions(true)
-        burst.position = origin
-        CATransaction.commit()
+        return (root, now)
     }
 
     func animationDidStop(_ anim: CAAnimation, finished flag: Bool) {
         guard flag else { return }
+        if let finishedToken = anim.value(forKey: Self.tokenKey) as? UInt64, finishedToken != burstToken {
+            return
+        }
         clearBurst()
     }
-    private func clearBurst() {
-        follow?.invalidate()
-        follow = nil
+
+    func clearBurst() {
         let previous = burst
         burst = nil
         previous?.removeAllAnimations()
         previous?.removeFromSuperlayer()
     }
+
     override func didMoveToWindow() {
         super.didMoveToWindow()
-        if window == nil { clearBurst() }
+        // Only clear bursts hosted directly on this view's own layer; waves
+        // mounted on a window survive button/menu swaps or sheet dismissal.
+        if window == nil, burst?.superlayer === layer {
+            clearBurst()
+        }
     }
 }
-
-/// The display link's target, so the link never retains the view.
-private final class LAASendEffectFollow: NSObject {
-    weak var view: LAASendEffectView?
-    init(_ view: LAASendEffectView) { self.view = view }
-    @objc func tick(_ link: CADisplayLink) {
-        guard let view else { link.invalidate(); return }
-        view.followSend()
-    }
-}
-
 #endif

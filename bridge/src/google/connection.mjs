@@ -270,13 +270,24 @@ export function createGoogleConnection({
     writeDiskCache((data) => { data.scoped[scope] = value; });
     return value;
   }
+  function triggerBackgroundScopedRefresh(scope) {
+    if (laneEnabled(env) || process.env.NODE_TEST_CONTEXT !== undefined) return;
+    if (pendingScoped.has(scope)) return;
+    const job = refreshScoped(scope).catch(() => null).finally(() => pendingScoped.delete(scope));
+    pendingScoped.set(scope, job);
+  }
   function scopedAccessToken(scope, { minValidityMs = 10 * 60_000 } = {}) {
+    const refreshAheadMs = minValidityMs + 10 * 60_000;
     const cached = scopedTokens.get(scope);
-    if (cached && now() + minValidityMs < cached.expiresAt) return Promise.resolve(cached);
+    if (cached && now() + minValidityMs < cached.expiresAt) {
+      if (now() + refreshAheadMs >= cached.expiresAt) triggerBackgroundScopedRefresh(scope);
+      return Promise.resolve(cached);
+    }
     const disk = readDiskCache()?.scoped?.[scope];
     if (disk && typeof disk.value === 'string' && disk.value && Number.isFinite(disk.expiresAt) && now() + minValidityMs < disk.expiresAt) {
       const entry = { value: disk.value, expiresAt: disk.expiresAt };
       scopedTokens.set(scope, entry);
+      if (now() + refreshAheadMs >= entry.expiresAt) triggerBackgroundScopedRefresh(scope);
       return Promise.resolve(entry);
     }
     if (!pendingScoped.has(scope)) {

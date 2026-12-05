@@ -67,6 +67,7 @@ final class ConduitAppDelegate: NSObject, UIApplicationDelegate, UNUserNotificat
         // first draws and does not redraw when a late registration lands, so
         // deferring it could leave the first screen on a fallback face.
         LAALaunchSignpost.measure("Fonts.register") { _ = LAAReadingStyle.fontsAvailable }
+        LAASendEffectCoordinator.shared.installKeyboardObserversIfNeeded()
         #endif
         #if LAA_BUILD && !targetEnvironment(macCatalyst)
         let badgeColor = UIColor(LAAColor.attention)

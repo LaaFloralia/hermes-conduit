@@ -1,5 +1,6 @@
 #if LAA_BUILD && DEBUG
 import LAAKit
+import Metal
 import SwiftUI
 import UIKit
 import XCTest
@@ -94,6 +95,106 @@ final class LAAOrbTests: XCTestCase {
         XCTAssertEqual(LAAGlowingBurstParameters.framesPerSecond(animates: true, lowPower: true, thermalState: .nominal), 20)
         XCTAssertEqual(LAAGlowingBurstParameters.framesPerSecond(animates: true, lowPower: false, thermalState: .serious), 30)
         XCTAssertEqual(LAAGlowingBurstParameters.framesPerSecond(animates: false, lowPower: false, thermalState: .nominal), 0)
+    }
+
+    /// Verifies the restored Hortensia Thinking orb geometry and palettes directly
+    /// on the compiled Metal shader: incandescent central core, open contrasty
+    /// mid-zone, distinct spherical outer particle contour at r ~ 0.85..1.00,
+    /// clean zero-alpha outer quad perimeter, and preserved Light/Dark palettes.
+    func testThinkingOrbRestoresParticleContourAndCoreWhilePreservingPalettes() throws {
+        let pipeline = try XCTUnwrap(LAAGlowingParticleBurstPipeline.shared, "Metal pipeline required")
+        let size = 256
+        let canvasScale: Float = Float(LAAGlowingParticleBurstMetrics.canvasScale)
+
+        for isDark in [false, true] {
+            let desc = MTLTextureDescriptor.texture2DDescriptor(
+                pixelFormat: .bgra8Unorm, width: size, height: size, mipmapped: false
+            )
+            desc.usage = [.renderTarget, .shaderRead]
+            let texture = try XCTUnwrap(pipeline.device.makeTexture(descriptor: desc))
+            let pass = MTLRenderPassDescriptor()
+            pass.colorAttachments[0].texture = texture
+            pass.colorAttachments[0].loadAction = .clear
+            pass.colorAttachments[0].clearColor = MTLClearColor(red: 0, green: 0, blue: 0, alpha: 0)
+            pass.colorAttachments[0].storeAction = .store
+
+            let params = LAAGlowingBurstParameters.target(for: .thinking, level: 0)
+            var uniforms = LAABurstOrbUniforms(
+                resolution: SIMD2<Float>(Float(size), Float(size)),
+                time: LAAGlowingParticleBurstMetrics.stillFrameTime,
+                diameterPt: 120,
+                canvasScale: canvasScale,
+                intensity: params.intensity,
+                burstRadius: params.burstRadius,
+                turbulence: params.turbulence,
+                audioLevel: params.audioLevel,
+                isDark: isDark ? 1.0 : 0.0,
+                stateMode: params.stateMode,
+                reduceMotion: 0.0
+            )
+            let cmd = try XCTUnwrap(pipeline.commandQueue.makeCommandBuffer())
+            let enc = try XCTUnwrap(cmd.makeRenderCommandEncoder(descriptor: pass))
+            enc.setRenderPipelineState(pipeline.state)
+            enc.setFragmentBytes(&uniforms, length: MemoryLayout<LAABurstOrbUniforms>.stride, index: 0)
+            enc.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: 3)
+            enc.endEncoding()
+            cmd.commit()
+            cmd.waitUntilCompleted()
+
+            var pixels = [UInt8](repeating: 0, count: size * size * 4)
+            texture.getBytes(&pixels, bytesPerRow: size * 4, from: MTLRegionMake2D(0, 0, size, size), mipmapLevel: 0)
+
+            var coreAlphaSum = 0.0, coreCount = 0
+            var midAlphaSum = 0.0, midCount = 0
+            var contourAlphaSum = 0.0, contourCount = 0
+            var contourPeakAlpha = 0.0
+            var farEdgeMaxAlpha = 0.0
+            var sumR = 0.0, sumG = 0.0, sumB = 0.0
+
+            for y in 0..<size {
+                for x in 0..<size {
+                    let nx = ((Float(x) + 0.5) / Float(size) * 2.0 - 1.0) * canvasScale
+                    let ny = ((Float(y) + 0.5) / Float(size) * 2.0 - 1.0) * canvasScale
+                    let r = hypot(nx, ny)
+                    let idx = (y * size + x) * 4
+                    let b = Double(pixels[idx]) / 255.0
+                    let g = Double(pixels[idx + 1]) / 255.0
+                    let red = Double(pixels[idx + 2]) / 255.0
+                    let a = Double(pixels[idx + 3]) / 255.0
+
+                    if r < 0.22 {
+                        coreAlphaSum += a; coreCount += 1
+                    } else if r >= 0.54 && r <= 0.72 {
+                        midAlphaSum += a; midCount += 1
+                    } else if r >= 0.85 && r <= 1.01 {
+                        contourAlphaSum += a; contourCount += 1
+                        contourPeakAlpha = max(contourPeakAlpha, a)
+                    } else if r > 1.75 {
+                        farEdgeMaxAlpha = max(farEdgeMaxAlpha, a)
+                    }
+                    if r <= 1.05 && a > 0.1 {
+                        sumR += red; sumG += g; sumB += b
+                    }
+                }
+            }
+
+            let coreMean = coreAlphaSum / Double(max(1, coreCount))
+            let midMean = midAlphaSum / Double(max(1, midCount))
+            let contourMean = contourAlphaSum / Double(max(1, contourCount))
+
+            XCTAssertGreaterThan(coreMean, 0.70, "dark=\(isDark): strong central core")
+            XCTAssertGreaterThan(contourPeakAlpha, 0.55, "dark=\(isDark): bright outer particle contour")
+            XCTAssertGreaterThan(contourMean, midMean * 0.85, "dark=\(isDark): outer particle contour remains distinct relative to mid-zone")
+            XCTAssertLessThan(midMean, coreMean * 0.72, "dark=\(isDark): open mid-zone contrast between core and rim")
+            XCTAssertLessThan(farEdgeMaxAlpha, 0.01, "dark=\(isDark): clean zero-alpha dissolve inside overscan bounds")
+            if isDark {
+                XCTAssertGreaterThanOrEqual(sumB, sumG * 0.98, "Dark mode preserves cool ice-blue/white palette")
+                XCTAssertGreaterThanOrEqual(sumG, sumR * 0.98)
+            } else {
+                XCTAssertGreaterThan(sumB, sumR * 2.0, "Light mode preserves cerulean/jewel-teal palette")
+                XCTAssertGreaterThan(sumG, sumR * 1.5)
+            }
+        }
     }
 
     func testTheRimReflectionIsOneClosedLoopOfLight() {

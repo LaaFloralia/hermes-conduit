@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { after, before, describe, it } from 'node:test';
 import { startBridge } from './helpers.mjs';
 import { createGoogleConnection } from '../src/google/connection.mjs';
+import { createGoogleDrive } from '../src/drive/google.mjs';
 
 const READONLY = 'https://www.googleapis.com/auth/drive.readonly';
 
@@ -150,6 +151,39 @@ describe('scope-limited Google token', () => {
     const calls = [];
     const connection = connectionWith(`${READONLY} https://www.googleapis.com/auth/calendar.events`, calls);
     await assert.rejects(connection.scopedAccessToken(READONLY), error => error.code === 'drive_scope_unavailable');
+  });
+
+  it('warmStreamTokens pre-caches both shared and drive.readonly tokens so streamGrant avoids cold OAuth', async () => {
+    const oauthCalls = [];
+    const fetchImpl = async (url, options) => {
+      if (String(url).startsWith('https://oauth2.googleapis.com/token')) {
+        const params = new URLSearchParams(String(options.body));
+        oauthCalls.push(params.get('scope') ?? 'shared');
+        const requestedScope = params.get('scope');
+        return new Response(JSON.stringify({
+          access_token: `tok-${oauthCalls.length}`,
+          ...(requestedScope ? { scope: requestedScope } : {}),
+          expires_in: 3599,
+        }), { status: 200 });
+      }
+      return new Response(JSON.stringify({
+        id: 'file_video_warm',
+        name: 'clip.mp4',
+        mimeType: 'video/mp4',
+        size: '2048',
+        version: '7',
+        capabilities: { canDownload: true },
+      }), { status: 200, headers: { 'content-type': 'application/json' } });
+    };
+    const connection = createGoogleConnection({ env, fetchImpl, readCredential: async () => { throw new Error('unused'); } });
+    const drive = createGoogleDrive({ connection, ultraConnection: null });
+    await drive.warmStreamTokens();
+    assert.deepEqual(oauthCalls.sort(), [READONLY, 'shared']);
+    const beforeGrant = oauthCalls.length;
+    const grant = await drive.streamGrant('file_video_warm');
+    assert.equal(oauthCalls.length, beforeGrant, 'streamGrant hits warm cached tokens without extra OAuth round-trips');
+    assert.equal(grant.item.id, 'file_video_warm');
+    assert.ok(grant.token.startsWith('tok-'));
   });
 });
 

@@ -84,79 +84,73 @@ struct LAASelectionStyle: Equatable {
     var crossingSeconds: Double { LAAAppSelectionTokens.secondsPerCrossing * model.speed * step.tokens.speed }
 }
 
-/// Send's burst (BUS-452). The owner's reference is the clip's 24–25.5 s
-/// (owner, 2026-11-15 11時, replacing 5.8–9 s): Send lights in the clip's
-/// blue (#3487F8; 「参考元と同じく色は蒼にして」), and small blue squares with a
-/// soft light bleed up and to the left of it (「ちょっとでかくなりすぎたので
-/// もう少し抑え目に」, after the 10時 「画面右下から大きく」). Owner 2026-12-05
-/// 「送信ボタン押下時の青エフェクトも超強化」: the same single blue, made stronger
-/// by fidelity rather than by covering the screen — a tight luminous halo on
-/// Send, two shockwave rings (a soft wide band under a crisp line), a wider
-/// light, more and faster panes over about seven times Send — still one
-/// burst per send, gone within `maxDuration`, Reduce Motion the tint only.
-/// Every value the burst reads is here, so a new look is a change of these
-/// numbers only.
-/// Times are seconds from the tap; lengths are points; the origin is Send's
-/// center and y grows downward, so the field lies at negative x and y.
+/// Send's bottom-up primary-blue luminous wave (BUS-452; owner Wave-2
+/// 2026-12-05 「chatやSessionで開始ボタン押した時のモーション見直しと、それがたまに
+/// 出ない時があるので直してほしい。iPhoneではキーボード入力なので、キーボードで
+/// エンターおしたあとでも視認がちゃんとできるエフェクト → 下から青のやつが流れる
+/// 感じのエフェクト」).
+///
+/// A single LAA primary-blue (#3487F8) luminous wave sweeps upward from the
+/// visible bottom edge (the top edge of the software keyboard when visible on
+/// iPhone, or the bottom edge of the viewport when closed):
+/// - Bottom-edge luminous ignition band (kept in place under Reduce Motion)
+/// - Full-width feathered blue wave wash rising cleanly upward
+/// - Twin luminous arched wave-crest filaments (soft wide band + crisp crest)
+/// - Rising blue light streamers across the viewport width
+/// One trigger per send across every Chat & Session path (button tap and
+/// Return/Enter), gone within `maxDuration` (<= 1.0 s), zero second hue.
 struct LAASendEffectStyle {
-    /// Where the burst starts, from Send's center.
-    var originOffset = CGSize.zero
-    /// How far up and to the left of Send the panes reach, before the window
-    /// edge caps it (2026-12-05: 190 × 140 → 260 × 200, about seven times Send).
-    var reach = CGSize(width: 260, height: 200)
-    /// The fan they spread over, in degrees: 0 straight left, 90 straight up.
-    var fan: ClosedRange<Double> = -16...106
-    /// The grid every pane lands on.
+    /// Upward sweep travel in points before viewport capping.
+    var sweepHeight: CGFloat = 320
+    /// Height of the bottom-edge ignition band (also the Reduce Motion static tint).
+    var ignitionHeight: CGFloat = 56
+    /// Height of the rising feathered primary-blue wave wash.
+    var bandHeight: CGFloat = 172
+    /// Subtle upward center arch of the luminous wave crests in points.
+    var crestArch: CGFloat = 18
+    /// Rising blue light streamers across the viewport width, and in Low Power Mode.
+    var streamerCount = 28
+    var lowPowerStreamerCount = 10
+    /// Streamer base widths and heights (thin luminous vertical streaks & micro-panes).
+    var streamerWidths: [CGFloat] = [2.5, 3.0, 4.0, 5.0]
+    var streamerHeights: [CGFloat] = [14, 22, 30, 40]
+    var streamerCorner: CGFloat = 2
+    /// Grid snap for deterministic streamer X placement.
     var grid: CGFloat = 4
-    /// Panes: how many, and in Low Power Mode.
-    var paneCount = 52
-    var lowPowerPaneCount = 14
-    /// Pane sides, nearer panes taking the smaller ones.
-    var paneSides: [CGFloat] = [4, 8, 8, 12, 16, 20]
-    var paneCorner: CGFloat = 2
-    /// Where a pane starts, as a fraction of its landing point: nearer Send
-    /// is a longer, faster flight in the same `travel`.
-    var paneLaunch: CGFloat = 0.06
-    /// The accent's opacity in a pane at its nearest and farthest, light then
-    /// dark; a far pane is fainter, as if out of focus.
-    var paneTint = (near: 0.92, far: 0.32)
-    var paneTintDark = (near: 0.95, far: 0.38)
-    /// The 1 pt rim light on every other pane: the accent lifted toward
-    /// white (the same blue, brighter), never the glass's tan.
-    var paneRim: CGFloat = 1
-    var rimLift: CGFloat = 0.55
-    /// The soft light that spreads with the panes (a radial gradient, no blur).
-    var bloomRadius: CGFloat = 180
-    var bloomOpacity = 0.6
-    var bloomOpacityDark = 0.72
-    /// The tight luminous halo that flashes on Send as it is pressed.
-    var haloRadius: CGFloat = 56
-    var haloOpacity = 0.9
-    var haloPeak: CFTimeInterval = 0.07
-    /// Shockwave rings leaving Send's edge, each a soft wide band under a
-    /// crisp line of the same blue.
-    struct Ring: Equatable {
+    /// Opacity of the bottom ignition band (light / dark).
+    var ignitionOpacity = 0.54
+    var ignitionOpacityDark = 0.68
+    /// Peak opacity of the rising feathered wave wash (light / dark).
+    var washOpacity = 0.44
+    var washOpacityDark = 0.56
+    /// Opacity of the rising streamers at bottom launch vs top fade (light / dark).
+    var streamerTint = (near: 0.90, far: 0.42)
+    var streamerTintDark = (near: 0.94, far: 0.48)
+    /// 1 pt bright blue-white rim light on alternating streamers (same hue, brighter).
+    var streamerRim: CGFloat = 1
+    var rimLift: CGFloat = 0.60
+
+    /// Layered wave crests riding the upward wave front.
+    struct Crest: Equatable {
         var delay: CFTimeInterval
-        var scale: CGFloat
+        var travelFraction: CGFloat
         var line: CGFloat
         var band: CGFloat
         var bandOpacity: Float
         var travel: CFTimeInterval
     }
-    var rings: [Ring] = [
-        Ring(delay: 0.02, scale: 5.5, line: 1.5, band: 7, bandOpacity: 0.3, travel: 0.42),
-        Ring(delay: 0.12, scale: 3.6, line: 1, band: 4, bandOpacity: 0.22, travel: 0.40),
+    var crests: [Crest] = [
+        Crest(delay: 0.00, travelFraction: 1.00, line: 2.0, band: 12, bandOpacity: 0.34, travel: 0.58),
+        Crest(delay: 0.09, travelFraction: 0.78, line: 1.25, band: 7, bandOpacity: 0.24, travel: 0.52),
     ]
-    /// Send's own glass: the accent it takes, then the orb it turns into.
-    var buttonSide: CGFloat = 36
-    var litOpacity = 1
-    var orbScale: CGFloat = 1.5
-    /// The colour; nil is the app's accent (LAAColor.link).
+
+    /// The single primary blue (#3487F8); nil falls back to the app's accent.
     var color: LAASelectionStyle.Pair? = .init(dark: Self.clipBlue, light: Self.clipBlue)
-    /// The clip's blue, #3487F8.
+    /// The reference's primary blue, #3487F8 (hue ~214°).
     static let clipBlue = LAASelectionStyle.RGB(r: 52.0 / 255, g: 135.0 / 255, b: 248.0 / 255)
-    /// The pane rims' colour: `color` lifted `rimLift` toward white (the same
-    /// hue, brighter); nil with `color`, when the rims take the accent.
+
+    /// Crest & streamer highlight colour: `color` lifted `rimLift` toward white
+    /// (same blue hue, brighter).
     var rimColor: LAASelectionStyle.Pair? {
         guard let color else { return nil }
         func lift(_ c: LAASelectionStyle.RGB) -> LAASelectionStyle.RGB {
@@ -166,62 +160,73 @@ struct LAASendEffectStyle {
         return .init(dark: lift(color.dark), light: lift(color.light))
     }
 
-    /// Steps: Send takes the colour (`lit`), the panes leave Send (from
-    /// `spreadStart`, each `travel` long, the farthest `stagger` later), Send
-    /// becomes an orb (`orbStart`…`duration`) and everything is gone by
-    /// `duration`, when the thinking row carries on.
-    var lit: CFTimeInterval = 0.06
-    var spreadStart: CFTimeInterval = 0.03
-    var travel: CFTimeInterval = 0.34
-    var stagger: CFTimeInterval = 0.12
-    var orbStart: CFTimeInterval = 0.34
+    /// Timing (seconds from trigger):
+    /// - ignition peaks immediately (`ignitionPeak`)
+    /// - wave wash rises smoothly over `waveTravel`
+    /// - streamers launch with small stagger (`streamerStagger`) over `streamerTravel`
+    /// - everything completes cleanly by `playedDuration` <= `maxDuration` (1.0 s).
+    var ignitionPeak: CFTimeInterval = 0.08
+    var waveTravel: CFTimeInterval = 0.62
+    var streamerStart: CFTimeInterval = 0.02
+    var streamerTravel: CFTimeInterval = 0.54
+    var streamerStagger: CFTimeInterval = 0.14
     var duration: CFTimeInterval = 0.78
-    /// The hard ceiling: whatever the values say, a burst never outlives one
-    /// second (Iris, 2026-12-05).
+    /// Hard duration ceiling (Iris, 2026-12-05): never outlives 1.0 second.
     static let maxDuration: CFTimeInterval = 1.0
-    /// The duration the burst actually plays.
     var playedDuration: CFTimeInterval { min(duration, Self.maxDuration) }
     /// LAA's state curve, cubic-bezier(.25,.9,.3,1).
     var curve: [Float] = [0.25, 0.9, 0.3, 1]
 
     static let current = LAASendEffectStyle()
 
-    func tint(dark: Bool) -> (near: Double, far: Double) { dark ? paneTintDark : paneTint }
-    func bloom(dark: Bool) -> Double { dark ? bloomOpacityDark : bloomOpacity }
+    func ignition(dark: Bool) -> Double { dark ? ignitionOpacityDark : ignitionOpacity }
+    func wash(dark: Bool) -> Double { dark ? washOpacityDark : washOpacity }
+    func tint(dark: Bool) -> (near: Double, far: Double) { dark ? streamerTintDark : streamerTint }
 
-    struct Pane: Equatable { var end: CGPoint; var side: CGFloat; var reach: Double }
+    /// Effective upward sweep distance for a given baseline Y inside a window.
+    func effectiveSweep(baselineY: CGFloat, topInset: CGFloat = 0) -> CGFloat {
+        let available = max(120, baselineY - topInset)
+        return min(sweepHeight, max(160, available * 0.58))
+    }
 
-    /// The panes for a field this far from Send (capped by the window), the
-    /// nearest first, each on its own grid square outside Send's glass.
-    /// A pure function of the style: the same send always draws the same.
-    func panes(limit: CGSize? = nil) -> [Pane] {
-        let width = min(reach.width, limit?.width ?? reach.width)
-        let height = min(reach.height, limit?.height ?? reach.height)
+    struct Streamer: Equatable {
+        var x: CGFloat
+        var rise: CGFloat
+        var width: CGFloat
+        var height: CGFloat
+        var progress: Double
+    }
+
+    /// Deterministic horizontal distribution of rising blue light streamers
+    /// across `width`, snapped to `grid`. Pure function of style and bounds.
+    func streamers(width: CGFloat, sweep: CGFloat) -> [Streamer] {
+        let usableWidth = max(48, width - 24)
         var seed: UInt64 = 0x5EED_1A55
         func next() -> Double {
             seed = seed &* 6364136223846793005 &+ 1442695040888963407
             return Double(seed >> 11) / Double(1 << 53)
         }
-        var taken = Set<String>()
-        var found: [Pane] = []
-        var tries = 0
-        while found.count < paneCount, tries < paneCount * 40 {
-            tries += 1
-            // Denser near Send, thinning toward the edge of the field.
-            let r = 0.12 + 0.88 * pow(next(), 0.8)
-            let angle = (fan.lowerBound + (fan.upperBound - fan.lowerBound) * next()) * .pi / 180
-            let x = (-cos(angle) * r * width / grid).rounded() * grid
-            let y = (-sin(angle) * r * height / grid).rounded() * grid
-            let key = "\(Int(x)),\(Int(y))"
-            guard hypot(x, y) > buttonSide, !taken.contains(key) else { continue }
-            let index = min(paneSides.count - 1, Int(r * Double(paneSides.count)))
-            let side = paneSides[index]
-            // Neighbours never sit on top of each other.
-            guard !found.contains(where: { abs($0.end.x - x) < ($0.side + side) / 2 && abs($0.end.y - y) < ($0.side + side) / 2 }) else { continue }
-            taken.insert(key)
-            found.append(Pane(end: CGPoint(x: x, y: y), side: side, reach: r))
+        var found: [Streamer] = []
+        found.reserveCapacity(streamerCount)
+        let count = max(1, streamerCount)
+        let step = usableWidth / CGFloat(count)
+        for index in 0..<count {
+            let jitter = (next() - 0.5) * Double(step) * 0.72
+            let rawX = 12 + (CGFloat(index) + 0.5) * step + CGFloat(jitter)
+            let x = max(8, min(width - 8, (rawX / grid).rounded() * grid))
+            let depth = 0.25 + 0.75 * pow(next(), 0.75)
+            let rise = max(48, sweep * CGFloat(0.45 + 0.62 * depth))
+            let wIndex = min(streamerWidths.count - 1, Int(next() * Double(streamerWidths.count)))
+            let hIndex = min(streamerHeights.count - 1, Int(depth * Double(streamerHeights.count)))
+            found.append(Streamer(
+                x: x,
+                rise: rise,
+                width: streamerWidths[wIndex],
+                height: streamerHeights[hIndex],
+                progress: depth
+            ))
         }
-        return found.sorted { $0.reach < $1.reach }
+        return found.sorted { $0.progress < $1.progress }
     }
 }
 

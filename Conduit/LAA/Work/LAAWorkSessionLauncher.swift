@@ -37,6 +37,7 @@ struct LAAWorkSessionLauncher: View {
     }
     @EnvironmentObject private var bridge: LAABridgeSession
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var projects: [LAAWorkProject]
     @ObservedObject var drafts: ComposerDraftStore
     let onCreated: (LAAWorkSession) -> Void
@@ -378,6 +379,7 @@ struct LAAWorkSessionLauncher: View {
         }
         remember()
         revision &+= 1; prompt = ""
+        LAASendEffect.trigger(id: item.id, reduceMotion: reduceMotion)
         Task { await perform(item) }
     }
 

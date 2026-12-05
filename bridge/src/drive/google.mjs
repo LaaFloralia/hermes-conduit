@@ -435,10 +435,25 @@ export function createGoogleDrive({
     throw new BridgeError(400, 'account_invalid', 'unknown Drive account');
   }
 
+  async function warmStreamTokens({ minValidityMs = 15 * 60_000 } = {}) {
+    const targets = [connection, effectiveUltraConnection].filter(Boolean);
+    const tasks = [];
+    for (const conn of targets) {
+      if (typeof conn.accessToken === 'function') {
+        tasks.push(conn.accessToken('drive').catch(() => null));
+      }
+      if (typeof conn.scopedAccessToken === 'function') {
+        tasks.push(conn.scopedAccessToken(DRIVE_READONLY_SCOPE, { minValidityMs }).catch(() => null));
+      }
+    }
+    await Promise.all(tasks);
+  }
+
   return {
     ...workspaceDrive,
     forAccount,
     listAccounts,
     quota,
+    warmStreamTokens,
   };
 }

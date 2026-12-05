@@ -25027,6 +25027,7 @@ final class AppState: ObservableObject {
             return (.failed, reconciliationWasIdentityRejected || reconciliationSessionWasNotFound)
         }
         #if LAA_BUILD
+        cancelChatResumeRestoration()
         chatOpenLatestRequest &+= 1
         #else
         if opensUnreadReply { chatReplyStartLandingRequest &+= 1 }

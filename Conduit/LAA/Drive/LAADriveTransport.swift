@@ -73,6 +73,197 @@ private struct LAADriveErrorEnvelope: Decodable {
     let requestId: String?
 }
 
+/// Chunked URLSessionDataDelegate for Bridge Drive ranges. Validates HTTP 206,
+/// Content-Range, and x-laa-drive-version in `didReceive response` (cancelling
+/// immediately on HTTP 200 or invalid headers so full downloads never occur)
+/// and appends whole Data chunks instead of iterating one byte at a time.
+private final class LAADriveRangeReceiver: NSObject, URLSessionDataDelegate, @unchecked Sendable {
+    private let offset: Int64
+    private let length: Int
+    private let expectedVersion: String?
+    private let lock = NSLock()
+    private var continuation: CheckedContinuation<LAADriveRangeResponse, Error>?
+    private var finished = false
+    private var statusCode = 0
+    private var total: Int64 = 0
+    private var expectedBytes = 0
+    private var mimeType: String?
+    private var version: String?
+    private var isErrorBody = false
+    private var buffer = Data()
+
+    init(offset: Int64, length: Int, expectedVersion: String?) {
+        self.offset = offset
+        self.length = length
+        self.expectedVersion = expectedVersion
+    }
+
+    func attach(_ continuation: CheckedContinuation<LAADriveRangeResponse, Error>) {
+        lock.withLock { self.continuation = continuation }
+    }
+
+    private func finish(_ result: Result<LAADriveRangeResponse, Error>) {
+        let cont: CheckedContinuation<LAADriveRangeResponse, Error>? = lock.withLock {
+            guard !finished else { return nil }
+            finished = true
+            let current = continuation
+            continuation = nil
+            return current
+        }
+        cont?.resume(with: result)
+    }
+
+    func urlSession(_ session: URLSession, task: URLSessionTask,
+                    willPerformHTTPRedirection response: HTTPURLResponse,
+                    newRequest request: URLRequest,
+                    completionHandler: @escaping (URLRequest?) -> Void) {
+        completionHandler(nil)
+    }
+
+    func urlSession(_ session: URLSession, dataTask: URLSessionDataTask,
+                    didReceive response: URLResponse,
+                    completionHandler: @escaping (URLSession.ResponseDisposition) -> Void) {
+        #if DEBUG
+        do {
+            try LAALabNetworkPolicy.current.verifyBridgeResponse(response)
+        } catch {
+            finish(.failure(error))
+            completionHandler(.cancel)
+            return
+        }
+        #endif
+        guard let http = response as? HTTPURLResponse else {
+            finish(.failure(LAABridgeError.invalidResponse))
+            completionHandler(.cancel)
+            return
+        }
+        if http.statusCode == 416 {
+            finish(.failure(LAADriveRangeError.unsatisfiable))
+            completionHandler(.cancel)
+            return
+        }
+        if http.statusCode == 200 {
+            finish(.failure(LAADriveRangeError.rangeUnsupported))
+            completionHandler(.cancel)
+            return
+        }
+        if http.statusCode != 206 {
+            lock.withLock {
+                statusCode = http.statusCode
+                isErrorBody = true
+                buffer.reserveCapacity(1024)
+            }
+            completionHandler(.allow)
+            return
+        }
+        guard let header = http.value(forHTTPHeaderField: "Content-Range"),
+              let range = LAABridgeClient.parseDriveRange(header),
+              range.start == offset,
+              range.end <= offset + Int64(length - 1),
+              range.total > range.end else {
+            finish(.failure(LAADriveRangeError.invalidRange))
+            completionHandler(.cancel)
+            return
+        }
+        let receivedVersion = http.value(forHTTPHeaderField: "x-laa-drive-version")
+        if let receivedVersion, !LAADrivePaths.validVersion(receivedVersion) {
+            finish(.failure(LAADriveRangeError.invalidRange))
+            completionHandler(.cancel)
+            return
+        }
+        if let expectedVersion, receivedVersion != expectedVersion {
+            finish(.failure(LAADriveRangeError.versionChanged))
+            completionHandler(.cancel)
+            return
+        }
+        let expected = Int(range.end - range.start + 1)
+        lock.withLock {
+            statusCode = 206
+            total = range.total
+            expectedBytes = expected
+            mimeType = http.mimeType
+            version = receivedVersion
+            buffer.reserveCapacity(expected)
+        }
+        completionHandler(.allow)
+    }
+
+    func urlSession(_ session: URLSession, dataTask: URLSessionDataTask, didReceive data: Data) {
+        var shouldCancel = false
+        var failError: Error?
+        lock.withLock {
+            guard !finished else { shouldCancel = true; return }
+            if isErrorBody {
+                let remaining = max(0, 8192 - buffer.count)
+                if remaining > 0 {
+                    buffer.append(data.prefix(remaining))
+                }
+                if buffer.count >= 8192 {
+                    shouldCancel = true
+                }
+                return
+            }
+            if buffer.count + data.count > expectedBytes {
+                failError = LAADriveRangeError.invalidRange
+                shouldCancel = true
+                return
+            }
+            buffer.append(data)
+        }
+        if let failError {
+            finish(.failure(failError))
+            dataTask.cancel()
+        } else if shouldCancel {
+            dataTask.cancel()
+        }
+    }
+
+    func urlSession(_ session: URLSession, task: URLSessionTask, didCompleteWithError error: Error?) {
+        let snapshot: (alreadyFinished: Bool, isErrorBody: Bool, statusCode: Int,
+                       data: Data, expectedBytes: Int, total: Int64, mimeType: String?, version: String?) = lock.withLock {
+            (finished, isErrorBody, statusCode, buffer, expectedBytes, total, mimeType, version)
+        }
+        guard !snapshot.alreadyFinished else { return }
+        if snapshot.isErrorBody {
+            let envelope = try? JSONDecoder().decode(LAADriveErrorEnvelope.self, from: snapshot.data)
+            finish(.failure(LAABridgeHTTPError(
+                status: snapshot.statusCode,
+                code: envelope?.error.code,
+                message: envelope?.error.message,
+                retryable: envelope?.error.retryable,
+                details: nil,
+                requestId: envelope?.requestId,
+                currentETag: nil
+            )))
+            return
+        }
+        if let error {
+            if let urlError = error as? URLError {
+                if urlError.code == .cancelled {
+                    finish(.failure(CancellationError()))
+                    return
+                }
+                switch urlError.code {
+                case .secureConnectionFailed, .serverCertificateHasBadDate, .serverCertificateUntrusted,
+                     .serverCertificateHasUnknownRoot, .serverCertificateNotYetValid, .clientCertificateRejected,
+                     .clientCertificateRequired:
+                    finish(.failure(LAABridgeError.tlsFailed))
+                default:
+                    finish(.failure(LAABridgeError.networkUnreachable))
+                }
+            } else {
+                finish(.failure(error))
+            }
+            return
+        }
+        guard snapshot.statusCode == 206, snapshot.data.count == snapshot.expectedBytes else {
+            finish(.failure(LAADriveRangeError.invalidRange))
+            return
+        }
+        finish(.success(.init(data: snapshot.data, total: snapshot.total, mimeType: snapshot.mimeType, version: snapshot.version)))
+    }
+}
+
 extension LAABridgeClient {
     /// Bound every request and inspect its headers before consuming bytes. In
     /// particular, a server ignoring Range must never trigger a whole download.
@@ -94,53 +285,21 @@ extension LAABridgeClient {
         #if DEBUG
         request = try await prepareLabRequest(request)
         #endif
-        do {
-            let (bytes, response) = try await rangeSession.bytes(for: request)
-            defer { bytes.task.cancel() }
-            #if DEBUG
-            try LAALabNetworkPolicy.current.verifyBridgeResponse(response)
-            #endif
-            guard let http = response as? HTTPURLResponse else { throw LAABridgeError.invalidResponse }
-            if http.statusCode == 416 { throw LAADriveRangeError.unsatisfiable }
-            if http.statusCode == 200 { throw LAADriveRangeError.rangeUnsupported }
-            guard http.statusCode == 206 else {
-                var body = Data()
-                for try await byte in bytes {
-                    try Task.checkCancellation()
-                    guard body.count < 8192 else { break }
-                    body.append(byte)
+        try Task.checkCancellation()
+        let receiver = LAADriveRangeReceiver(offset: offset, length: length, expectedVersion: expectedVersion)
+        let dataTask = rangeSession.dataTask(with: request)
+        dataTask.delegate = receiver
+        return try await withTaskCancellationHandler {
+            try await withCheckedThrowingContinuation { continuation in
+                receiver.attach(continuation)
+                if Task.isCancelled {
+                    dataTask.cancel()
+                } else {
+                    dataTask.resume()
                 }
-                let envelope = try? JSONDecoder().decode(LAADriveErrorEnvelope.self, from: body)
-                throw LAABridgeHTTPError(status: http.statusCode, code: envelope?.error.code,
-                                         message: envelope?.error.message, retryable: envelope?.error.retryable,
-                                         details: nil, requestId: envelope?.requestId, currentETag: nil)
             }
-            guard let header = http.value(forHTTPHeaderField: "Content-Range"),
-                  let range = Self.parseDriveRange(header), range.start == offset,
-                  range.end <= offset + Int64(length - 1), range.total > range.end else {
-                throw LAADriveRangeError.invalidRange
-            }
-            let version = http.value(forHTTPHeaderField: "x-laa-drive-version")
-            if let version, !LAADrivePaths.validVersion(version) { throw LAADriveRangeError.invalidRange }
-            if let expectedVersion, version != expectedVersion { throw LAADriveRangeError.versionChanged }
-            let expected = Int(range.end - range.start + 1)
-            var data = Data(capacity: expected)
-            for try await byte in bytes {
-                try Task.checkCancellation()
-                guard data.count < expected else { throw LAADriveRangeError.invalidRange }
-                data.append(byte)
-            }
-            guard data.count == expected else { throw LAADriveRangeError.invalidRange }
-            return .init(data: data, total: range.total, mimeType: http.mimeType, version: version)
-        } catch is CancellationError { throw CancellationError() }
-        catch let error as URLError {
-            if error.code == .cancelled { throw CancellationError() }
-            switch error.code {
-            case .secureConnectionFailed, .serverCertificateHasBadDate, .serverCertificateUntrusted,
-                 .serverCertificateHasUnknownRoot, .serverCertificateNotYetValid, .clientCertificateRejected,
-                 .clientCertificateRequired: throw LAABridgeError.tlsFailed
-            default: throw LAABridgeError.networkUnreachable
-            }
+        } onCancel: {
+            dataTask.cancel()
         }
     }
 

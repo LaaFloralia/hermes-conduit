@@ -64,6 +64,9 @@ struct ChatView: View {
     /// concern — this is view-lifetime only.)
     @State private var backfillViewportTask: Task<Void, Never>?
     @State private var latestAnimationTask: Task<Void, Never>?
+#if LAA_BUILD
+    @State private var laaBottomSettleTask: Task<Void, Never>?
+#endif
     /// The overview of every pinned reply, from the pinned bar (#918).
     @State private var showsPinnedReplies = false
     /// The pin whose label is being edited from the bar (#1147).
@@ -504,9 +507,20 @@ struct ChatView: View {
         }
 #if LAA_BUILD
         // Once more when the keyboard is up: it raises the composer after
-        // focus does, and the transcript would stay where it was.
+        // focus does, and the transcript would stay where it was. Snap without
+        // animation so pinning is never suspended while keyboard avoidance runs.
         .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardDidShowNotification)) { _ in
-            if composerTyping, scrollEngine.isFollowingLatest { requestLatest(animated: true) }
+            if composerTyping, scrollEngine.isFollowingLatest { requestLatest(animated: false) }
+        }
+        .onChange(of: showsOfflineCopy) { wasOffline, isOffline in
+            if wasOffline, !isOffline, scrollEngine.isFollowingLatest {
+                requestLatest(animated: false)
+            }
+        }
+        .onChange(of: transcriptScrollID) { _, _ in
+            if scrollEngine.isFollowingLatest {
+                scheduleLAABottomSettle()
+            }
         }
 #endif
         .environment(\.chatTextSize, chatTextSize)
@@ -869,6 +883,10 @@ struct ChatView: View {
                 scrollEventRouter.rebuildTranscript = nil
                 backfillViewportTask?.cancel()
                 latestAnimationTask?.cancel()
+#if LAA_BUILD
+                laaBottomSettleTask?.cancel()
+                laaBottomSettleTask = nil
+#endif
                 pinnedRevealFallbackTask?.cancel()
                 pinnedRevealFallbackTask = nil
                 pinnedRevealFallbackReveal = nil
@@ -1096,6 +1114,11 @@ struct ChatView: View {
                     viaNotification: appState.isOpeningNotificationSession,
                     viewportTransitionGeneration: appState.chatViewportTransitionGeneration
                 )
+#if LAA_BUILD
+                if scrollEngine.isFollowingLatest {
+                    scheduleLAABottomSettle()
+                }
+#endif
             }
             .onChange(of: appState.activeProfile) { _, _ in
                 ChatViewportTrace.shared.log(
@@ -1114,6 +1137,11 @@ struct ChatView: View {
                     viaNotification: appState.isOpeningNotificationSession,
                     viewportTransitionGeneration: appState.chatViewportTransitionGeneration
                 )
+#if LAA_BUILD
+                if scrollEngine.isFollowingLatest {
+                    scheduleLAABottomSettle()
+                }
+#endif
             }
             .onChange(of: appState.activeChatScrollSessionIdentity) { _, _ in
                 scrollEngine.activeIdentityRefreshed(
@@ -1148,13 +1176,38 @@ struct ChatView: View {
     private func requestLatest(animated: Bool, armsReplyHold: Bool = false) {
         scrollEngine.explicitLatestRequested(animated: animated, armsReplyHold: armsReplyHold)
         latestAnimationTask?.cancel()
+#if LAA_BUILD
+        if !animated {
+            scheduleLAABottomSettle()
+        }
+#endif
         guard animated else { return }
         latestAnimationTask = Task { @MainActor in
             try? await Task.sleep(for: .seconds(ChatScrollEngine.latestAnimationDuration))
             guard !Task.isCancelled else { return }
             scrollEngine.latestAnimationFinished()
+#if LAA_BUILD
+            scheduleLAABottomSettle()
+#endif
         }
     }
+
+#if LAA_BUILD
+    /// Two bounded post-layout verification passes after an open, send,
+    /// keyboard lift, or transcript rebuild so LazyVStack row measurement
+    /// never leaves a following chat short of the bottom or stranded at top.
+    private func scheduleLAABottomSettle() {
+        laaBottomSettleTask?.cancel()
+        laaBottomSettleTask = Task { @MainActor in
+            try? await Task.sleep(for: .milliseconds(120))
+            guard !Task.isCancelled else { return }
+            _ = scrollEngine.verifyFollowingBottomIfNeeded(allowsReveal: true)
+            try? await Task.sleep(for: .milliseconds(300))
+            guard !Task.isCancelled else { return }
+            _ = scrollEngine.verifyFollowingBottomIfNeeded(allowsReveal: false)
+        }
+    }
+#endif
 
     /// Engine-driven restoration: the .task restarts whenever the published
     /// request generation changes and ticks every 25 ms until the engine has
@@ -1163,7 +1216,18 @@ struct ChatView: View {
     /// the engine.
     @MainActor
     private func runViewportRestoration(_ request: ChatResumeRestorationRequest) async {
+#if LAA_BUILD
+        // Hortensia always opens and returns to the latest message rather than
+        // automatically jumping upward to an older snapshot or clarify anchor.
+        let effectiveRequest = ChatResumeRestorationRequest(
+            generation: request.generation,
+            sessionKey: request.sessionKey,
+            destination: .latest
+        )
+        scrollEngine.restorationRequested(effectiveRequest)
+#else
         scrollEngine.restorationRequested(request)
+#endif
         while !Task.isCancelled,
               scrollEngine.restorationTick(transcriptRevision: appState.chatTranscriptRevision) {
             do {
@@ -1172,6 +1236,11 @@ struct ChatView: View {
                 return
             }
         }
+#if LAA_BUILD
+        if !Task.isCancelled, scrollEngine.isFollowingLatest {
+            scheduleLAABottomSettle()
+        }
+#endif
     }
 
     // MARK: - Scroll engine wiring

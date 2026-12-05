@@ -2932,4 +2932,73 @@ final class ChatScrollEngineTests: XCTestCase {
         XCTAssertTrue(scheduled.isEmpty)
         XCTAssertEqual(surface.contentOffsetY, 3200)
     }
+
+    #if LAA_BUILD
+    func testPinArmsOverwriteHoldEvenWhenDefaultScrollAnchorAlreadyStartedAtBottom() {
+        let preAnchored = FakeChatScrollSurface()
+        preAnchored.contentOffsetY = preAnchored.maxOffsetY
+        let (engine, surface) = makeEngine(surface: preAnchored)
+        // SwiftUI's .defaultScrollAnchor(.bottom) already placed offset at maxOffsetY
+        // so `pin` saw delta == 0 on initial attach (`surface.sets.isEmpty`), followed by
+        // HostingScrollView.updateContext jumping offset back to 0.
+        XCTAssertTrue(surface.sets.isEmpty)
+        XCTAssertEqual(surface.contentOffsetY, 3200)
+
+        surface.contentOffsetY = 0
+        engine.surfaceScrolled()
+        drainMainQueue()
+
+        XCTAssertEqual(surface.contentOffsetY, 3200)
+        XCTAssertTrue(engine.isFollowingLatest)
+    }
+
+    func testPinWasOverwrittenCatchesMaxOffsetGrowthDuringHold() {
+        let (engine, surface) = makeEngine()
+        surface.layOut(contentHeight: 4600)
+        XCTAssertEqual(surface.contentOffsetY, 3800)
+        surface.sets.removeAll()
+
+        // Content grows (e.g. async markdown/image sizing) while offset stays stuck at 3800
+        // and SwiftUI notifies scroll without another layout pass.
+        surface.contentHeight = 5200
+        surface.contentOffsetY = 3800
+        engine.surfaceScrolled()
+        drainMainQueue()
+
+        XCTAssertEqual(surface.contentOffsetY, 4400)
+        XCTAssertTrue(engine.isFollowingLatest)
+    }
+
+    func testVerifyFollowingBottomRecoversDriftedOrUnplacedLatestRowWithoutMovingBrowsingUser() {
+        let (engine, surface) = makeEngine()
+        surface.sets.removeAll()
+        events = []
+
+        // 1. Drifted above bottom while still following: pins and reveals latest.
+        surface.contentOffsetY = 1200
+        XCTAssertTrue(engine.verifyFollowingBottomIfNeeded(allowsReveal: true))
+        XCTAssertEqual(surface.contentOffsetY, 3200)
+        XCTAssertEqual(events.last, .revealLatest)
+
+        // 2. At bottom offset, but latest row frame is still unplaced in LazyVStack: reveals latest.
+        events = []
+        engine.rowFramesChanged(["m0": ChatScrollRowFrame(minY: 0, maxY: 80, order: 0)])
+        XCTAssertTrue(engine.verifyFollowingBottomIfNeeded(allowsReveal: true))
+        XCTAssertEqual(events.last, .revealLatest)
+
+        // 3. Once latest row is visibly placed at bottom (within visibleStackRange upperBound = 3982),
+        //    verification is a clean no-op.
+        events = []
+        engine.rowFramesChanged(["m9": ChatScrollRowFrame(minY: 3900, maxY: 3980, order: 9)])
+        XCTAssertFalse(engine.verifyFollowingBottomIfNeeded(allowsReveal: true))
+        XCTAssertTrue(events.isEmpty)
+
+        // 4. User manually browses upward: verification must NEVER yank them back down.
+        surface.userScroll(to: 900)
+        events = []
+        XCTAssertFalse(engine.verifyFollowingBottomIfNeeded(allowsReveal: true))
+        XCTAssertEqual(surface.contentOffsetY, 900)
+        XCTAssertEqual(engine.mode, .browsing)
+    }
+    #endif
 }

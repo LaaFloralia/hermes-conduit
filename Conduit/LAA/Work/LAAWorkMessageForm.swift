@@ -30,6 +30,7 @@ struct LAAWorkMessageForm: View {
     static func delivery(mode: Mode, queue: Bool = false) -> String? { mode == .followUp ? "now" : nil }
 
     @EnvironmentObject private var bridge: LAABridgeSession
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @ObservedObject var drafts: ComposerDraftStore
     let sessionID: String
     let readiness: Readiness
@@ -374,6 +375,7 @@ struct LAAWorkMessageForm: View {
         revision &+= 1
         text = ""
         attachments = []
+        LAASendEffect.trigger(id: item.id, reduceMotion: reduceMotion)
         Task { await perform(item) }
     }
 

@@ -740,6 +740,9 @@ struct GroupRoomComposer: View {
         let files = attachments
         dictation.stop()
         Haptics.light()
+#if LAA_BUILD
+        LAASendEffect.trigger(reduceMotion: reduceMotion)
+#endif
         isShowingFullEditor = false
         if files.isEmpty {
             isRegisteringSend = true

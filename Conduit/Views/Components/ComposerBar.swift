@@ -55,10 +55,6 @@ struct ComposerBar: View, Equatable {
     @EnvironmentObject private var laaBridge: LAABridgeSession
     #endif
     @State private var text = ""
-#if LAA_BUILD
-    /// The send now playing its burst, by submission (LAASendEffect).
-    @State private var sendEffectRequest: LAASendEffect.Request?
-#endif
     @State private var composerTextHeight = ComposerPasteTextView.minimumHeight
     @State private var attachments: [Attachment] = []
     /// A whole reply attached with its Quote button (#385); it rides along
@@ -1738,10 +1734,13 @@ struct ComposerBar: View, Equatable {
     }
 
 #if LAA_BUILD
-    /// A message that goes out now plays the send burst once: Send, and
-    /// sending now into a running reply. Steer and Queue wait, so they don't.
+    /// Every real send action (Send, Interrupt, Steer, Queue) plays the
+    /// bottom-up primary-blue wave once across both tap and Return/Enter.
     static func sendEffectPlays(for action: ComposerAction) -> Bool {
-        action == .send || action == .interrupt
+        switch action {
+        case .send, .interrupt, .steer, .queue: true
+        case .stop, .unavailable: false
+        }
     }
 #endif
 
@@ -1770,14 +1769,6 @@ struct ComposerBar: View, Equatable {
         switch control {
         case .voice: voiceButton
         case .action: composerActionButton(size: size)
-#if LAA_BUILD
-            .overlay {
-                LAASendEffect(request: sendEffectRequest, color: .conduitAccent, rim: LAAColor.rimLight,
-                              reduceMotion: reduceMotion)
-                    .allowsHitTesting(false)
-                    .accessibilityHidden(true)
-            }
-#endif
         case .dictation: ComposerDictationStopButton(dictation: dictation)
         }
     }
@@ -2089,7 +2080,7 @@ struct ComposerBar: View, Equatable {
 
 #if LAA_BUILD
         if Self.sendEffectPlays(for: submittedAction) {
-            sendEffectRequest = LAASendEffect.Request(id: submission.id)
+            LAASendEffect.trigger(id: submission.id, reduceMotion: reduceMotion)
         }
 #endif
         switch submittedAction {
@@ -2182,6 +2173,9 @@ struct ComposerBar: View, Equatable {
         for aliasKey in appState.equivalentComposerDraftKeys(for: submittedDraftKey) where aliasKey != submittedDraftKey {
             draftStore.removeDraft(for: aliasKey)
         }
+#if LAA_BUILD
+        LAASendEffect.trigger(reduceMotion: reduceMotion)
+#endif
         Haptics.medium()
         return true
     }

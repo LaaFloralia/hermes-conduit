@@ -27,6 +27,7 @@ struct LAAEmployeeChatOpeningView: View {
     var compositionChanged: (Bool) -> Void = { _ in }
     @EnvironmentObject private var appState: AppState
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var draft = ""
     @State private var focused = false
     @State private var composing = false
@@ -100,6 +101,7 @@ struct LAAEmployeeChatOpeningView: View {
         guard canQueue, let key = savedKey,
               appState.laaQueueEmployeeOpeningSend(draft, draftKey: key) else { return false }
         draft = ""
+        LAASendEffect.trigger(reduceMotion: reduceMotion)
         return true
     }
     private var previewComposer: some View {

@@ -43,7 +43,212 @@ extension LAABridgeClient {
     }
 }
 
+/// Shared thread-safe in-memory cache of direct Google stream grants so
+/// reopening a video or switching between items avoids redundant Bridge grant
+/// round-trips while keeping tokens strictly in RAM.
+final class LAADriveStreamGrantCache: @unchecked Sendable {
+    struct Key: Hashable, Sendable {
+        let revision: Int
+        let account: LAADriveAccountID
+        let id: String
+    }
+
+    private struct Entry {
+        let grant: LAADriveStreamGrant
+        let expiresAt: Date
+        var lastUsed: UInt64
+    }
+
+    static let shared = LAADriveStreamGrantCache()
+
+    private let lock = NSLock()
+    private let capacity: Int
+    private var entries: [Key: Entry] = [:]
+    private var tick: UInt64 = 0
+
+    init(capacity: Int = 64) {
+        self.capacity = max(1, capacity)
+    }
+
+    func grant(for key: Key, minRemainingSeconds: TimeInterval = 120) -> LAADriveStreamGrant? {
+        lock.withLock {
+            guard var entry = entries[key] else { return nil }
+            guard entry.expiresAt.timeIntervalSinceNow > minRemainingSeconds else {
+                entries.removeValue(forKey: key)
+                return nil
+            }
+            tick &+= 1
+            entry.lastUsed = tick
+            entries[key] = entry
+            return entry.grant
+        }
+    }
+
+    func store(_ grant: LAADriveStreamGrant, for key: Key) {
+        let expiry = Date().addingTimeInterval(TimeInterval(grant.expiresIn))
+        lock.withLock {
+            tick &+= 1
+            entries[key] = Entry(grant: grant, expiresAt: expiry, lastUsed: tick)
+            while entries.count > capacity, let oldest = entries.min(by: { $0.value.lastUsed < $1.value.lastUsed })?.key {
+                entries.removeValue(forKey: oldest)
+            }
+        }
+    }
+
+    func invalidate(_ key: Key) {
+        lock.withLock { _ = entries.removeValue(forKey: key) }
+    }
+
+    func removeAll() {
+        lock.withLock { entries.removeAll() }
+    }
+}
+
+/// Bounded in-memory byte-range cache for Drive video playback. Coalesces
+/// AVFoundation's small header (`bytes=0-1`, `bytes=0-65535`) and non-faststart
+/// MP4 tail `moov` probes into a single network fetch and makes re-opens or
+/// seeks back to buffered regions instantaneous.
+final class LAADriveByteRangeCache: @unchecked Sendable {
+    struct Key: Hashable, Sendable {
+        let account: LAADriveAccountID
+        let id: String
+        let version: String
+    }
+
+    private struct Segment {
+        var start: Int64
+        var data: Data
+        var end: Int64 { start + Int64(data.count) }
+    }
+
+    private struct FileEntry {
+        var segments: [Segment] = []
+        var totalBytes: Int = 0
+        var lastUsed: UInt64 = 0
+    }
+
+    static let shared = LAADriveByteRangeCache()
+
+    private let lock = NSLock()
+    private let maxTotalBytes: Int
+    private let maxBytesPerFile: Int
+    private var files: [Key: FileEntry] = [:]
+    private var totalBytes = 0
+    private var tick: UInt64 = 0
+
+    init(maxTotalBytes: Int = 24 * 1024 * 1024, maxBytesPerFile: Int = 6 * 1024 * 1024) {
+        self.maxTotalBytes = max(64 * 1024, maxTotalBytes)
+        self.maxBytesPerFile = max(64 * 1024, min(maxTotalBytes, maxBytesPerFile))
+    }
+
+    /// Returns the longest contiguous cached prefix starting at `offset`, up to `maxLength`.
+    func read(key: Key, offset: Int64, maxLength: Int) -> Data? {
+        guard offset >= 0, maxLength > 0 else { return nil }
+        return lock.withLock {
+            guard var entry = files[key] else { return nil }
+            for seg in entry.segments where offset >= seg.start && offset < seg.end {
+                let localStart = Int(offset - seg.start)
+                let available = seg.data.count - localStart
+                let take = min(maxLength, available)
+                guard take > 0 else { return nil }
+                tick &+= 1
+                entry.lastUsed = tick
+                files[key] = entry
+                return seg.data.subdata(in: localStart..<(localStart + take))
+            }
+            return nil
+        }
+    }
+
+    /// Stores `data` starting at `start`, merging adjacent/overlapping segments
+    /// and evicting least-recently-used entries to stay strictly within budget.
+    func store(key: Key, start: Int64, data: Data) {
+        guard start >= 0, !data.isEmpty, data.count <= maxBytesPerFile else { return }
+        lock.withLock {
+            var entry = files[key] ?? FileEntry()
+            let previousFileBytes = entry.totalBytes
+
+            var merged = Segment(start: start, data: data)
+            var kept: [Segment] = []
+            kept.reserveCapacity(entry.segments.count + 1)
+
+            for seg in entry.segments {
+                if seg.end < merged.start || seg.start > merged.end {
+                    kept.append(seg)
+                    continue
+                }
+                // Merge overlapping or touching segments.
+                let newStart = min(seg.start, merged.start)
+                let newEnd = max(seg.end, merged.end)
+                let span = Int(newEnd - newStart)
+                if span > maxBytesPerFile {
+                    // Too big to merge cleanly: keep the newer segment.
+                    continue
+                }
+                var combined = Data(count: span)
+                combined.withUnsafeMutableBytes { dst in
+                    guard let base = dst.baseAddress else { return }
+                    seg.data.withUnsafeBytes { src in
+                        if let srcBase = src.baseAddress {
+                            memcpy(base.advanced(by: Int(seg.start - newStart)), srcBase, seg.data.count)
+                        }
+                    }
+                    merged.data.withUnsafeBytes { src in
+                        if let srcBase = src.baseAddress {
+                            memcpy(base.advanced(by: Int(merged.start - newStart)), srcBase, merged.data.count)
+                        }
+                    }
+                }
+                merged = Segment(start: newStart, data: combined)
+            }
+            kept.append(merged)
+            kept.sort { $0.start < $1.start }
+
+            // Bound per-file storage while keeping head (start == 0) and newest segment.
+            var fileBytes = kept.reduce(0) { $0 + $1.data.count }
+            while fileBytes > maxBytesPerFile, kept.count > 1 {
+                if let dropIndex = kept.indices.first(where: { kept[$0].start != merged.start && kept[$0].start != 0 })
+                    ?? kept.indices.first(where: { kept[$0].start != merged.start }) {
+                    fileBytes -= kept[dropIndex].data.count
+                    kept.remove(at: dropIndex)
+                } else {
+                    break
+                }
+            }
+
+            tick &+= 1
+            entry.segments = kept
+            entry.totalBytes = fileBytes
+            entry.lastUsed = tick
+            files[key] = entry
+            totalBytes += (fileBytes - previousFileBytes)
+
+            while totalBytes > maxTotalBytes,
+                  let victim = files.filter({ $0.key != key }).min(by: { $0.value.lastUsed < $1.value.lastUsed })?.key {
+                totalBytes -= files[victim]?.totalBytes ?? 0
+                files.removeValue(forKey: victim)
+            }
+        }
+    }
+
+    func removeAll() {
+        lock.withLock {
+            files.removeAll()
+            totalBytes = 0
+        }
+    }
+
+    var cachedByteCount: Int { lock.withLock { totalBytes } }
+}
+
 enum LAADriveDirectStream {
+    /// Minimum coalesced range window for small AVFoundation header/tail probes.
+    static let probeWindowBytes: Int64 = 512 * 1024
+    /// Maximum head prefix cached per video for instant re-probes and re-opens.
+    static let headCacheLimit: Int64 = 2 * 1024 * 1024
+    /// Tail window cached for non-faststart MP4 `moov` atoms.
+    static let tailCacheLimit: Int64 = 512 * 1024
+
     /// No cache, no cookies: the token travels only in this request's header.
     static let session: URLSession = {
         let configuration = URLSessionConfiguration.ephemeral
@@ -51,22 +256,35 @@ enum LAADriveDirectStream {
         configuration.urlCache = nil
         configuration.httpCookieStorage = nil
         configuration.httpShouldSetCookies = false
+        configuration.httpMaximumConnectionsPerHost = 6
+        configuration.waitsForConnectivity = false
         configuration.timeoutIntervalForRequest = 30
         return URLSession(configuration: configuration)
     }()
 
     private enum Event: Sendable { case response(HTTPURLResponse), data(Data) }
 
-    /// Hands bytes over in batches so the main queue (the resource loader's)
-    /// wakes a few times a second, not for every network packet.
+    /// Progressive batching: flushes the very first 16 KiB immediately so
+    /// AVFoundation can parse MP4 atoms and decode the first frame with minimal
+    /// latency, then widens batches to 64 KiB and 128 KiB for low-overhead playback.
     private final class Loader: NSObject, URLSessionDataDelegate, @unchecked Sendable {
         private let continuation: AsyncThrowingStream<Event, Error>.Continuation
-        private let flushSize: Int
+        private let requestedLength: Int64
+        private var flushCount = 0
         private var buffer = Data()
 
-        init(_ continuation: AsyncThrowingStream<Event, Error>.Continuation, flushSize: Int) {
+        init(_ continuation: AsyncThrowingStream<Event, Error>.Continuation, requestedLength: Int64) {
             self.continuation = continuation
-            self.flushSize = flushSize
+            self.requestedLength = requestedLength
+        }
+
+        private var currentFlushThreshold: Int {
+            let cap = Int(min(requestedLength, Int64(128 * 1024)))
+            switch flushCount {
+            case 0: return min(cap, 16 * 1024)
+            case 1: return min(cap, 64 * 1024)
+            default: return min(cap, 128 * 1024)
+            }
         }
 
         func urlSession(_ session: URLSession, dataTask: URLSessionDataTask, didReceive response: URLResponse,
@@ -82,7 +300,8 @@ enum LAADriveDirectStream {
 
         func urlSession(_ session: URLSession, dataTask: URLSessionDataTask, didReceive data: Data) {
             buffer.append(data)
-            guard buffer.count >= flushSize else { return }
+            guard buffer.count >= currentFlushThreshold else { return }
+            flushCount += 1
             continuation.yield(.data(buffer))
             buffer = Data()
         }
@@ -110,17 +329,15 @@ enum LAADriveDirectStream {
     }
 
     /// Streams bytes `from..<to` of the grant's media into `deliver`, in order.
-    /// Returns early, without throwing, when the caller's task is cancelled.
-    @MainActor
+    /// Runs completely off the main actor; returns early without throwing on cancellation.
     static func stream(grant: LAADriveStreamGrant, from: Int64, to: Int64, deliver: (Data) -> Void) async throws {
         guard from >= 0, from < to, to <= grant.size else { throw LAADriveDirectError.unavailable }
         var request = URLRequest(url: grant.url)
         request.setValue("Bearer \(grant.token)", forHTTPHeaderField: "Authorization")
         request.setValue("bytes=\(from)-\(to - 1)", forHTTPHeaderField: "Range")
         request.setValue("identity", forHTTPHeaderField: "Accept-Encoding")
-        let flushSize = to - from <= 64 * 1024 ? Int(to - from) : 256 * 1024
         let events = AsyncThrowingStream<Event, Error> { continuation in
-            let loader = Loader(continuation, flushSize: flushSize)
+            let loader = Loader(continuation, requestedLength: to - from)
             let task = session.dataTask(with: request)
             task.delegate = loader
             continuation.onTermination = { _ in task.cancel() }

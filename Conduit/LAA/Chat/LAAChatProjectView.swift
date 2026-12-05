@@ -9,6 +9,7 @@ struct LAAChatProjectDetail: View {
     var showsGlassTabBar = false
     var onClose: (() -> Void)? = nil
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var text = ""
     @State private var draftRevision: UInt64 = 0
     @State private var live = ""
@@ -228,11 +229,13 @@ struct LAAChatProjectDetail: View {
             if case .local(let answer) = lookup {
                 try store.complete(question, answer: answer, in: id, localOnly: true)
                 setDraft("")
+                LAASendEffect.trigger(id: question.id, reduceMotion: reduceMotion)
                 return
             }
             try store.reserve(question, in: id)
         } catch { issue = .init(.localStorage); return }
         setDraft("")
+        LAASendEffect.trigger(id: question.id, reduceMotion: reduceMotion)
         store.startTurn(in: id)
         Task { @MainActor in
             defer { store.endTurn(in: id); live = "" }

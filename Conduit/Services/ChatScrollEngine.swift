@@ -1519,7 +1519,13 @@ final class ChatScrollEngine: ObservableObject {
     private func pinWasOverwritten(on surface: ChatScrollSurface) -> Bool {
         guard canPinWhileFollowing(surface), let lastPin,
               now() - lastPin.at <= Self.pinHoldDuration else { return false }
+        #if LAA_BUILD
+        if surface.contentOffsetY < lastPin.offsetY - 0.5 { return true }
+        if surface.maxOffsetY > lastPin.offsetY + 0.5 && surface.distanceFromBottom > 0.5 { return true }
+        return false
+        #else
         return surface.contentOffsetY < lastPin.offsetY - 0.5
+        #endif
     }
 
     private func pin(_ surface: ChatScrollSurface, renewsHold: Bool = true) {
@@ -1546,12 +1552,48 @@ final class ChatScrollEngine: ObservableObject {
                 }
             }
         }
+        #if LAA_BUILD
+        // Arm the overwrite hold even when SwiftUI's defaultScrollAnchor(.bottom)
+        // already placed the viewport at `target`: HostingScrollView.updateContext
+        // can still reset offset back to 0 right after, and `lastPin` must exist
+        // for `pinWasOverwritten` to catch it.
+        if renewsHold, surface.contentHeight > 0 {
+            lastPin = (target, now())
+        }
+        #endif
         guard abs(surface.contentOffsetY - target) > 0.5 else { return }
         if renewsHold {
             lastPin = (target, now())
         }
         surface.setContentOffsetY(target, animated: false)
     }
+
+    #if LAA_BUILD
+    /// Verifies a following viewport truly landed at the latest row after
+    /// SwiftUI's LazyVStack, keyboard avoidance, or transcript rebuild settles.
+    /// Leaves the viewport untouched once the user drags, browses, or pauses.
+    @discardableResult
+    func verifyFollowingBottomIfNeeded(allowsReveal: Bool = true) -> Bool {
+        guard mode == .following, !isPaused, !isUserScrolling, !latestAnimationInFlight,
+              let surface, surface.contentHeight > 0 else { return false }
+        let drifted = abs(surface.distanceFromBottom) > 0.5
+        let lastRowUnplaced: Bool = {
+            guard !liveTailShowing(), let last = targetCache.targets.last else { return false }
+            guard let frame = rowFrames[last.id] else { return true }
+            return frame.maxY > visibleStackRange(of: surface).upperBound + 4
+        }()
+        guard drifted || lastRowUnplaced else { return false }
+        pin(surface)
+        if allowsReveal,
+           (lastRowUnplaced || surface.distanceFromBottom > Self.nearBottomTolerance),
+           targetCache.targets.last != nil {
+            emit(.revealLatest)
+        }
+        refreshTrackedMessageVisibility()
+        refreshJumpButton()
+        return true
+    }
+    #endif
 
     /// Where following stops for the reply the hold is armed for: the
     /// offset that puts the bottom of the user's latest message at the

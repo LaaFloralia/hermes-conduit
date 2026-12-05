@@ -142,6 +142,58 @@ final class LAADriveRangeTests: XCTestCase {
         XCTAssertNil(LAADriveThumbnail.safeURL(URL(string: "https://example.com/image")))
         XCTAssertNotNil(LAADriveThumbnail.safeURL(URL(string: "https://lh3.googleusercontent.com/image")))
     }
+
+    func testByteRangeCacheMergesAdjacentSegmentsIsolatesVersionsAndBoundsMemory() {
+        let cache = LAADriveByteRangeCache(maxTotalBytes: 256 * 1024, maxBytesPerFile: 128 * 1024)
+        let keyV1 = LAADriveByteRangeCache.Key(account: .workspace, id: "vid1", version: "1")
+        let keyV2 = LAADriveByteRangeCache.Key(account: .workspace, id: "vid1", version: "2")
+        let partA = Data((0..<4096).map { UInt8($0 & 0xFF) })
+        let partB = Data((4096..<8192).map { UInt8($0 & 0xFF) })
+
+        cache.store(key: keyV1, start: 0, data: partA)
+        cache.store(key: keyV1, start: 4096, data: partB)
+
+        // Merged contiguous read spanning both stored chunks
+        let combined = cache.read(key: keyV1, offset: 2048, maxLength: 4096)
+        XCTAssertEqual(combined?.count, 4096)
+        XCTAssertEqual(combined, Data((2048..<6144).map { UInt8($0 & 0xFF) }))
+        // Version isolation prevents serving stale bytes after file change
+        XCTAssertNil(cache.read(key: keyV2, offset: 0, maxLength: 16))
+
+        // LRU eviction keeps total memory strictly bounded
+        for index in 0..<8 {
+            let other = LAADriveByteRangeCache.Key(account: .ultra, id: "vid-\(index)", version: "1")
+            cache.store(key: other, start: 0, data: Data(repeating: UInt8(index), count: 64 * 1024))
+        }
+        XCTAssertLessThanOrEqual(cache.cachedByteCount, 256 * 1024)
+    }
+
+    func testStreamGrantCacheReusesFreshGrantAndRejectsExpiringGrant() throws {
+        let cache = LAADriveStreamGrantCache(capacity: 2)
+        let keyA = LAADriveStreamGrantCache.Key(revision: 1, account: .workspace, id: "videoA")
+        let keyB = LAADriveStreamGrantCache.Key(revision: 1, account: .workspace, id: "videoB")
+        let keyC = LAADriveStreamGrantCache.Key(revision: 1, account: .ultra, id: "videoC")
+        let fresh = LAADriveStreamGrant(
+            url: try XCTUnwrap(URL(string: "https://www.googleapis.com/drive/v3/files/videoA?alt=media")),
+            token: "tok-a", expiresIn: 3500, size: 1024, mimeType: "video/mp4", version: "1"
+        )
+        let expiring = LAADriveStreamGrant(
+            url: try XCTUnwrap(URL(string: "https://www.googleapis.com/drive/v3/files/videoB?alt=media")),
+            token: "tok-b", expiresIn: 90, size: 1024, mimeType: "video/mp4", version: "1"
+        )
+        let third = LAADriveStreamGrant(
+            url: try XCTUnwrap(URL(string: "https://www.googleapis.com/drive/v3/files/videoC?alt=media")),
+            token: "tok-c", expiresIn: 3500, size: 2048, mimeType: "video/mp4", version: "2"
+        )
+        cache.store(fresh, for: keyA)
+        XCTAssertEqual(cache.grant(for: keyA), fresh)
+        cache.store(expiring, for: keyB)
+        XCTAssertNil(cache.grant(for: keyB), "Grant with <= 120s left must not be reused")
+        cache.store(third, for: keyC)
+        XCTAssertEqual(cache.grant(for: keyC), third)
+        cache.invalidate(keyA)
+        XCTAssertNil(cache.grant(for: keyA))
+    }
 }
 
 private final class DriveRangeTimeoutProtocol: URLProtocol {

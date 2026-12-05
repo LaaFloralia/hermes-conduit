@@ -334,6 +334,19 @@ export function createBridge({
   }
 
   const driveAdapter = lane ? null : (drive === undefined ? createGoogleDrive() : drive);
+  if (!lane && drive === undefined && process.env.NODE_TEST_CONTEXT === undefined && typeof driveAdapter?.warmStreamTokens === 'function') {
+    const warm = () => {
+      driveAdapter.warmStreamTokens().catch(() => {});
+    };
+    const initialWarm = setTimeout(warm, 1500);
+    initialWarm.unref();
+    const keepFresh = setInterval(warm, 35 * 60_000);
+    keepFresh.unref();
+    cleanup.push(() => {
+      clearTimeout(initialWarm);
+      clearInterval(keepFresh);
+    });
+  }
   const ROUTES = [
     { method: 'GET', path: '/v1/health', auth: false, handler: health },
     { method: 'GET', path: '/v1/status', auth: true, scope: 'usage:read', handler: status },
