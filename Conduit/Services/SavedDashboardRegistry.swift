@@ -99,6 +99,39 @@ struct SavedDashboardRegistry: Codable, Equatable {
     func dashboardID(atNormalizedURL url: String) -> UUID? {
         dashboard(atNormalizedURL: url)?.id
     }
+
+    /// RFC 2606 reserves `.example` and `.invalid` exclusively for tests and
+    /// documentation; production dashboards never use them.
+    static func isReservedTestHostURL(_ urlString: String) -> Bool {
+        guard let host = URL(string: urlString)?.host?
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+            .lowercased(),
+              !host.isEmpty else { return false }
+        return host == "example"
+            || host.hasSuffix(".example")
+            || host == "invalid"
+            || host.hasSuffix(".invalid")
+    }
+
+    /// Removes RFC 2606 test-only host entries (e.g. `current.example` /
+    /// `requested.example`) and repairs `activeDashboardID` if it pointed to
+    /// a removed entry.
+    func pruningReservedTestHosts() -> (registry: SavedDashboardRegistry, removedIDs: [UUID]) {
+        let removed = dashboards.filter { Self.isReservedTestHostURL($0.normalizedURL) }
+        guard !removed.isEmpty else { return (self, []) }
+        let kept = dashboards.filter { !Self.isReservedTestHostURL($0.normalizedURL) }
+        let removedSet = Set(removed.map(\.id))
+        let nextActive: UUID?
+        if let active = activeDashboardID, !removedSet.contains(active) {
+            nextActive = active
+        } else {
+            nextActive = kept.first?.id
+        }
+        return (
+            SavedDashboardRegistry(activeDashboardID: nextActive, dashboards: kept),
+            removed.map(\.id)
+        )
+    }
 }
 
 // MARK: - Label derivation
@@ -302,13 +335,48 @@ enum SavedDashboardMigrator {
         // read: migrate again now that it can.
         if let existing = SavedDashboardRegistryStore.load(),
            !(existing.dashboards.isEmpty && KeychainHelper.loadCredentials() != nil) {
+            var registry = existing
+            #if LAA_BUILD
+            if !KeychainHelper.isTestIsolatedProcess {
+                let (pruned, removedIDs) = registry.pruningReservedTestHosts()
+                if !removedIDs.isEmpty {
+                    for id in removedIDs {
+                        KeychainHelper.clearConnection(dashboardID: id)
+                        KeychainHelper.clearCredentials(dashboardID: id)
+                        KeychainHelper.clearCloudflareAccess(dashboardID: id)
+                        KeychainHelper.clearDashboardCookies(dashboardID: id)
+                    }
+                    SavedDashboardRegistryStore.save(pruned)
+                    if let remembered = defaults.string(forKey: "conduit.dashboardURL"),
+                       SavedDashboardRegistry.isReservedTestHostURL(remembered) {
+                        if let activeURL = pruned.activeDashboardID.flatMap({ pruned.dashboard(with: $0)?.normalizedURL }) {
+                            defaults.set(activeURL, forKey: "conduit.dashboardURL")
+                        } else {
+                            defaults.removeObject(forKey: "conduit.dashboardURL")
+                        }
+                    }
+                    if var activeProfiles = defaults.dictionary(forKey: "conduit.activeProfileByDashboard.v1") as? [String: String] {
+                        var changed = false
+                        for id in removedIDs {
+                            if activeProfiles.removeValue(forKey: id.uuidString) != nil {
+                                changed = true
+                            }
+                        }
+                        if changed {
+                            defaults.set(activeProfiles, forKey: "conduit.activeProfileByDashboard.v1")
+                        }
+                    }
+                    registry = pruned
+                }
+            }
+            #endif
             // The password record is adoptLeftoverCredentials' to retire:
             // still unreadable, it waits for a load that can read it.
-            adoptLeftoverCredentials(into: existing)
+            adoptLeftoverCredentials(into: registry)
             if !LegacyDashboardReader.read(defaults: defaults).isEmpty {
                 LegacyDashboardReader.retireLegacy(keepingCredentials: true)
             }
-            return existing
+            return registry
         }
         let legacy = LegacyDashboardReader.read(defaults: defaults)
         let outcome = SavedDashboardMigration.outcome(

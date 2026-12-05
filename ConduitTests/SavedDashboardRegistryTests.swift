@@ -460,4 +460,104 @@ final class SavedDashboardRegistryTests: XCTestCase {
         let reloaded = try JSONDecoder().decode(SavedDashboardRegistry.self, from: JSONEncoder().encode(named))
         XCTAssertEqual(reloaded.dashboard(with: id)?.username, "eric")
     }
+
+    // MARK: - Test-process Keychain, Widget, and SyncedPreferences isolation
+
+    func testKeychainHelperNeverRestoresSystemBackendInsideTestProcess() {
+        XCTAssertTrue(KeychainHelper.isTestIsolatedProcess)
+        KeychainHelper.useBackendForTesting(KeychainHelper.SystemKeychainBackend())
+        XCTAssertFalse(
+            KeychainHelper.backend is KeychainHelper.SystemKeychainBackend,
+            "Restoring SystemKeychainBackend in teardown must stay isolated in-memory during tests"
+        )
+        XCTAssertTrue(KeychainHelper.backend is KeychainHelper.EphemeralKeychainBackend)
+
+        // Writing a bogus test registry after teardown stays strictly inside the
+        // ephemeral backend and never touches the live system Keychain.
+        let current = SavedDashboard(
+            id: UUID(uuidString: "00000000-0000-0000-0000-0000000000a5")!,
+            label: "Current",
+            normalizedURL: "https://current.example"
+        )
+        let requested = SavedDashboard(
+            id: UUID(uuidString: "00000000-0000-0000-0000-0000000000a6")!,
+            label: "Requested",
+            normalizedURL: "https://requested.example"
+        )
+        let polluted = SavedDashboardRegistry(activeDashboardID: requested.id, dashboards: [current, requested])
+        SavedDashboardRegistryStore.save(polluted)
+        XCTAssertEqual(SavedDashboardRegistryStore.load(), polluted)
+
+        // Resetting again yields a clean fresh ephemeral backend.
+        KeychainHelper.useBackendForTesting(KeychainHelper.SystemKeychainBackend())
+        XCTAssertNil(SavedDashboardRegistryStore.load())
+    }
+
+    func testIsTestIsolatedDetectsUnitAndUITestLaunchesButNotProduction() {
+        XCTAssertFalse(KeychainHelper.isTestIsolated(environment: [:], arguments: ["/Applications/LAA.app/Contents/MacOS/Hortensia"], hasXCTestClass: false))
+        XCTAssertTrue(KeychainHelper.isTestIsolated(environment: [:], arguments: [], hasXCTestClass: true))
+        XCTAssertTrue(KeychainHelper.isTestIsolated(environment: ["XCTestConfigurationFilePath": "/tmp/x.xctestconfiguration"], arguments: [], hasXCTestClass: false))
+        XCTAssertTrue(KeychainHelper.isTestIsolated(environment: ["CONDUIT_UITEST": "1"], arguments: [], hasXCTestClass: false))
+        XCTAssertTrue(KeychainHelper.isTestIsolated(environment: ["LAA_LANE_ID": "lane-1"], arguments: [], hasXCTestClass: false))
+        XCTAssertTrue(KeychainHelper.isTestIsolated(environment: [:], arguments: ["-CONDUIT_UI_TEST_CONNECTED_DASHBOARD"], hasXCTestClass: false))
+        XCTAssertTrue(KeychainHelper.isTestIsolated(environment: [:], arguments: ["-LAA_UI_TEST_ISOLATED_BRIDGE"], hasXCTestClass: false))
+    }
+
+    func testPruningReservedTestHostsRemovesExampleAndInvalidDashboards() {
+        let prod = SavedDashboard(id: UUID(), label: "Mac", normalizedURL: "https://mac.tailnet.ts.net:8444")
+        let current = SavedDashboard(id: UUID(), label: "Current", normalizedURL: "https://current.example")
+        let requested = SavedDashboard(id: UUID(), label: "Requested", normalizedURL: "https://requested.example")
+        let invalid = SavedDashboard(id: UUID(), label: "Invalid", normalizedURL: "https://fixture.invalid")
+
+        XCTAssertFalse(SavedDashboardRegistry.isReservedTestHostURL(prod.normalizedURL))
+        XCTAssertTrue(SavedDashboardRegistry.isReservedTestHostURL(current.normalizedURL))
+        XCTAssertTrue(SavedDashboardRegistry.isReservedTestHostURL(requested.normalizedURL))
+        XCTAssertTrue(SavedDashboardRegistry.isReservedTestHostURL(invalid.normalizedURL))
+
+        let polluted = SavedDashboardRegistry(
+            activeDashboardID: requested.id,
+            dashboards: [current, prod, requested, invalid]
+        )
+        let (pruned, removedIDs) = polluted.pruningReservedTestHosts()
+        XCTAssertEqual(pruned.dashboards, [prod])
+        XCTAssertEqual(pruned.activeDashboardID, prod.id)
+        XCTAssertEqual(Set(removedIDs), Set([current.id, requested.id, invalid.id]))
+
+        let onlyBogus = SavedDashboardRegistry(activeDashboardID: requested.id, dashboards: [current, requested])
+        let (emptyPruned, emptyRemoved) = onlyBogus.pruningReservedTestHosts()
+        XCTAssertTrue(emptyPruned.dashboards.isEmpty)
+        XCTAssertNil(emptyPruned.activeDashboardID)
+        XCTAssertEqual(Set(emptyRemoved), Set([current.id, requested.id]))
+    }
+
+    func testSyncedDashboardsSlotFiltersAndRejectsReservedTestHosts() throws {
+        let prod = SavedDashboard(id: UUID(), label: "Mac", normalizedURL: "https://mac.tailnet.ts.net:8444")
+        let bogus = SavedDashboard(id: UUID(), label: "Current", normalizedURL: "https://current.example")
+        let appState = AppState(
+            defaults: defaults,
+            loadSavedConnection: false,
+            dashboardRegistry: SavedDashboardRegistry(activeDashboardID: prod.id, dashboards: [prod, bogus]),
+            clearSessionPresentationCache: {},
+            sessionPresentationCache: SessionPresentationCache(defaults: defaults)
+        )
+        let slot = try XCTUnwrap(appState.syncedPreferenceSlots.first(where: { $0.key == "app.dashboards" }))
+        let exported = try XCTUnwrap(slot.read() as? [String])
+        XCTAssertEqual(exported, ["https://mac.tailnet.ts.net:8444"])
+
+        slot.write(["https://requested.example", "https://fixture.invalid", "https://vps.tailnet.ts.net:8444"])
+        let urls = appState.savedDashboardRegistry.dashboards.map(\.normalizedURL)
+        XCTAssertFalse(urls.contains("https://requested.example"))
+        XCTAssertFalse(urls.contains("https://fixture.invalid"))
+        XCTAssertTrue(urls.contains("https://vps.tailnet.ts.net:8444"))
+    }
+
+    func testWidgetSnapshotStoreProductionIsIsolatedToTemporaryDirectoryDuringTests() throws {
+        let store = try XCTUnwrap(WidgetSnapshotStore.production)
+        let tempRoot = FileManager.default.temporaryDirectory.standardizedFileURL.path
+        let storePath = store.storageDirectoryURLForTesting.standardizedFileURL.path
+        XCTAssertTrue(
+            storePath.hasPrefix(tempRoot),
+            "WidgetSnapshotStore.production must not point at the live App Group during tests: \(storePath)"
+        )
+    }
 }

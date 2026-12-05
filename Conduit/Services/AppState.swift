@@ -39833,12 +39833,126 @@ enum KeychainHelper {
         }
     }
 
-    nonisolated(unsafe) private(set) static var backend: Backend = SystemKeychainBackend()
+    #if DEBUG
+    /// Thread-safe ephemeral in-memory backend automatically installed whenever
+    /// this process runs under XCTest or a UI-test/lab launch. Mac Catalyst
+    /// test hosts share the live app's Keychain access group, so defaulting to
+    /// `SystemKeychainBackend` caused tests that forgot `useBackendForTesting`
+    /// (and teardown blocks that restored `SystemKeychainBackend`) to overwrite
+    /// production `SavedDashboardRegistry` records with `*.example` hosts.
+    final class EphemeralKeychainBackend: Backend {
+        private struct Key: Hashable {
+            let service: String
+            let account: String
+        }
+
+        private let lock = NSLock()
+        private var storage: [Key: Data] = [:]
+        private let defaultService = "com.milim.conduit"
+
+        private func key(for query: [String: Any]) -> Key? {
+            guard let account = query[kSecAttrAccount as String] as? String else { return nil }
+            let queryService = query[kSecAttrService as String] as? String ?? defaultService
+            return Key(service: queryService, account: account)
+        }
+
+        func data(for query: [String: Any]) -> Data? {
+            guard let key = key(for: query) else { return nil }
+            lock.lock()
+            defer { lock.unlock() }
+            return storage[key]
+        }
+
+        func update(_ data: Data, for query: [String: Any]) -> Int32 {
+            guard let key = key(for: query) else { return errSecParam }
+            lock.lock()
+            defer { lock.unlock() }
+            guard storage[key] != nil else { return errSecItemNotFound }
+            storage[key] = data
+            return errSecSuccess
+        }
+
+        func add(_ query: [String: Any]) -> Int32 {
+            guard let key = key(for: query) else { return errSecParam }
+            lock.lock()
+            defer { lock.unlock() }
+            storage[key] = query[kSecValueData as String] as? Data
+            return errSecSuccess
+        }
+
+        func delete(_ query: [String: Any]) {
+            guard let key = key(for: query) else { return }
+            lock.lock()
+            defer { lock.unlock() }
+            storage.removeValue(forKey: key)
+        }
+
+        func setAccessibility(_ accessibility: CFString, for query: [String: Any]) -> Int32 {
+            guard let key = key(for: query) else { return errSecParam }
+            lock.lock()
+            defer { lock.unlock() }
+            return storage[key] != nil ? errSecSuccess : errSecItemNotFound
+        }
+    }
+
+    static func isTestIsolated(
+        environment: [String: String],
+        arguments: [String],
+        hasXCTestClass: Bool
+    ) -> Bool {
+        if hasXCTestClass { return true }
+        if environment["XCTestConfigurationFilePath"] != nil
+            || environment["XCTestBundlePath"] != nil
+            || environment["XCTestSessionIdentifier"] != nil
+            || environment["CONDUIT_UITEST"] == "1"
+            || environment["LAA_LANE_ID"] != nil
+            || environment["LAA_BRIDGE_DEFAULT_ADDRESS"] != nil {
+            return true
+        }
+        return arguments.contains { arg in
+            arg.hasPrefix("-CONDUIT_UI_TEST_")
+                || arg.hasPrefix("-LAA_UI_TEST_")
+                || arg == "-conduitSelectionFixture"
+                || arg == "-CONNECTION_SETUP_TEST_RESULT"
+        }
+    }
+
+    static var isTestIsolatedProcess: Bool {
+        isTestIsolated(
+            environment: ProcessInfo.processInfo.environment,
+            arguments: ProcessInfo.processInfo.arguments,
+            hasXCTestClass: NSClassFromString("XCTestCase") != nil
+        )
+    }
+
+    private static func defaultBackend() -> Backend {
+        isTestIsolatedProcess ? EphemeralKeychainBackend() : SystemKeychainBackend()
+    }
+    #else
+    static let isTestIsolatedProcess = false
+
+    private static func defaultBackend() -> Backend {
+        SystemKeychainBackend()
+    }
+    #endif
+
+    nonisolated(unsafe) private(set) static var backend: Backend = defaultBackend()
 
     /// Swaps the backend (tests). Not thread-safe by design: XCTest suites
-    /// run serially within a simulator, and the swap is restored in teardown.
+    /// run serially within a test host, and the swap is restored in teardown.
+    /// In a test-isolated Debug process, restoring `SystemKeychainBackend`
+    /// installs a fresh `EphemeralKeychainBackend` instead so no subsequent
+    /// test can write to the live system Keychain.
     static func useBackendForTesting(_ backend: Backend) {
+        #if DEBUG
+        if isTestIsolatedProcess && (backend is SystemKeychainBackend) {
+            Self.backend = EphemeralKeychainBackend()
+        } else {
+            Self.backend = backend
+        }
+        #else
         Self.backend = backend
+        #endif
         credentialsAccessibilityMoves.lock()
         credentialsMovedAccounts = []
         credentialsAccessibilityMoves.unlock()

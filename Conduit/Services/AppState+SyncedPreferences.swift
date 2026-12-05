@@ -225,12 +225,16 @@ extension AppState {
             key: "app.dashboards",
             read: { [weak self] in
                 guard let self else { return nil }
-                return self.savedDashboardRegistry.dashboards.map(\.normalizedURL).sorted()
+                return self.savedDashboardRegistry.dashboards
+                    .map(\.normalizedURL)
+                    .filter { !SavedDashboardRegistry.isReservedTestHostURL($0) }
+                    .sorted()
             },
             write: { [weak self] value in
                 guard let self else { return }
                 for url in value as? [String] ?? [] {
                     guard let normalized = try? ConnectionURLPolicy.normalizedBaseURL(url), normalized == url,
+                          !SavedDashboardRegistry.isReservedTestHostURL(normalized),
                           self.savedDashboardRegistry.dashboard(claiming: normalized) == nil else { continue }
                     self.registerDashboard(forNormalizedURL: normalized)
                 }

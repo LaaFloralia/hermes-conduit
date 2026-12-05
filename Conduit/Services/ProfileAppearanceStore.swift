@@ -276,6 +276,14 @@ final class ProfileAppearanceStore {
             if create { try? FileManager.default.createDirectory(at: avatarsRootOverride, withIntermediateDirectories: true) }
             return avatarsRootOverride
         }
+        #if DEBUG
+        if KeychainHelper.isTestIsolatedProcess {
+            let root = FileManager.default.temporaryDirectory
+                .appendingPathComponent("conduit-profile-avatars-test-\(ProcessInfo.processInfo.processIdentifier)", isDirectory: true)
+            if create { try? FileManager.default.createDirectory(at: root, withIntermediateDirectories: true) }
+            return root
+        }
+        #endif
         let manager = FileManager.default
         guard let base = try? manager.url(for: .documentDirectory, in: .userDomainMask, appropriateFor: nil, create: create) else { return nil }
         return base.appendingPathComponent("profile-avatars", isDirectory: true)
@@ -298,6 +306,11 @@ final class ProfileAppearanceStore {
     /// root, and an older Application Support folder.
     private func legacyAvatarDirectories() -> [URL] {
         if let legacyAvatarDirectoriesOverride { return legacyAvatarDirectoriesOverride }
+        #if DEBUG
+        if KeychainHelper.isTestIsolatedProcess {
+            return []
+        }
+        #endif
         var directories: [URL] = []
         if let root = avatarsRoot(create: false) { directories.append(root) }
         if let base = try? FileManager.default.url(for: .applicationSupportDirectory, in: .userDomainMask, appropriateFor: nil, create: false) {

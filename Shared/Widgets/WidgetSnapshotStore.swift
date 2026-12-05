@@ -38,7 +38,37 @@ struct WidgetSnapshotStore {
         self.writeObserver = writeObserver
     }
 
+    #if DEBUG
+    var storageDirectoryURLForTesting: URL { directory }
+
+    private static var isTestIsolatedProcess: Bool {
+        if NSClassFromString("XCTestCase") != nil { return true }
+        let env = ProcessInfo.processInfo.environment
+        if env["XCTestConfigurationFilePath"] != nil
+            || env["XCTestBundlePath"] != nil
+            || env["XCTestSessionIdentifier"] != nil
+            || env["CONDUIT_UITEST"] == "1"
+            || env["LAA_LANE_ID"] != nil
+            || env["LAA_BRIDGE_DEFAULT_ADDRESS"] != nil {
+            return true
+        }
+        return ProcessInfo.processInfo.arguments.contains { arg in
+            arg.hasPrefix("-CONDUIT_UI_TEST_")
+                || arg.hasPrefix("-LAA_UI_TEST_")
+                || arg == "-conduitSelectionFixture"
+                || arg == "-CONNECTION_SETUP_TEST_RESULT"
+        }
+    }
+    #endif
+
     static var production: WidgetSnapshotStore? {
+        #if DEBUG
+        if isTestIsolatedProcess {
+            let directory = FileManager.default.temporaryDirectory
+                .appendingPathComponent("conduit-widget-test-\(ProcessInfo.processInfo.processIdentifier)", isDirectory: true)
+            return WidgetSnapshotStore(directory: directory)
+        }
+        #endif
         guard let directory = FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: appGroup) else { return nil }
         return WidgetSnapshotStore(directory: directory)
     }
