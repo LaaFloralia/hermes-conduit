@@ -1,0 +1,5 @@
+architecture hydrogen-medium,opus-medium,neon-high,neon-xhigh,neon-xhigh
+implementation hydrogen-medium,opus-medium,neon-high,neon-xhigh,neon-xhigh
+japanese hydrogen-low,hydrogen-high,neon-high,neon-xhigh,neon-xhigh
+research hydrogen-medium,neon-medium,neon-high,neon-xhigh,neon-xhigh
+security sonnet-medium,opus-medium,neon-high,neon-xhigh,neon-xhigh
