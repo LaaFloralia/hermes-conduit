@@ -67,6 +67,7 @@ export function createGoogleConnection({
 } = {}) {
   let cachedToken = null;
   let pendingRefresh = null;
+  let pendingCredential = null;
 
   const cacheFile = (() => {
     const safeKey = typeof cacheKey === 'string' && /^[a-z0-9_-]{1,32}$/i.test(cacheKey) ? cacheKey : 'default';
@@ -141,40 +142,48 @@ export function createGoogleConnection({
     }
   }
 
-  async function credential() {
-    const envClientId = nonEmpty(env.LAA_GOOGLE_CALENDAR_CLIENT_ID);
-    const envClientSecret = nonEmpty(env.LAA_GOOGLE_CALENDAR_CLIENT_SECRET);
-    const envRefreshToken = nonEmpty(env.LAA_GOOGLE_CALENDAR_REFRESH_TOKEN);
-    let clientId;
-    let clientSecret;
-    let refreshToken;
-    let helperCalendarId = null;
-    if (envClientId && envClientSecret && envRefreshToken) {
-      // Explicit test override; all three values must be present.
-      clientId = envClientId;
-      clientSecret = envClientSecret;
-      refreshToken = envRefreshToken;
-    } else {
-      let value;
+  function credential() {
+    if (pendingCredential) return pendingCredential;
+    pendingCredential = (async () => {
       try {
-        value = await readCredential();
-      } catch {
-        throw unavailable();
+        const envClientId = nonEmpty(env.LAA_GOOGLE_CALENDAR_CLIENT_ID);
+        const envClientSecret = nonEmpty(env.LAA_GOOGLE_CALENDAR_CLIENT_SECRET);
+        const envRefreshToken = nonEmpty(env.LAA_GOOGLE_CALENDAR_REFRESH_TOKEN);
+        let clientId;
+        let clientSecret;
+        let refreshToken;
+        let helperCalendarId = null;
+        if (envClientId && envClientSecret && envRefreshToken) {
+          // Explicit test override; all three values must be present.
+          clientId = envClientId;
+          clientSecret = envClientSecret;
+          refreshToken = envRefreshToken;
+        } else {
+          let value;
+          try {
+            value = await readCredential();
+          } catch {
+            throw unavailable();
+          }
+          if (!value || typeof value !== 'object' || Array.isArray(value)) throw unavailable();
+          clientId = nonEmpty(value.client_id);
+          clientSecret = nonEmpty(value.client_secret);
+          refreshToken = nonEmpty(value.refresh_token);
+          if (!clientId || !clientSecret || !refreshToken) throw unavailable();
+          if (value.calendar_id != null && typeof value.calendar_id !== 'string') throw unavailable();
+          helperCalendarId = nonEmpty(value.calendar_id);
+        }
+        return {
+          clientId,
+          clientSecret,
+          refreshToken,
+          calendarId: nonEmpty(env.LAA_GOOGLE_CALENDAR_ID) ?? helperCalendarId ?? 'primary',
+        };
+      } finally {
+        pendingCredential = null;
       }
-      if (!value || typeof value !== 'object' || Array.isArray(value)) throw unavailable();
-      clientId = nonEmpty(value.client_id);
-      clientSecret = nonEmpty(value.client_secret);
-      refreshToken = nonEmpty(value.refresh_token);
-      if (!clientId || !clientSecret || !refreshToken) throw unavailable();
-      if (value.calendar_id != null && typeof value.calendar_id !== 'string') throw unavailable();
-      helperCalendarId = nonEmpty(value.calendar_id);
-    }
-    return {
-      clientId,
-      clientSecret,
-      refreshToken,
-      calendarId: nonEmpty(env.LAA_GOOGLE_CALENDAR_ID) ?? helperCalendarId ?? 'primary',
-    };
+    })();
+    return pendingCredential;
   }
 
   const request = async (signal, url, options, area = 'calendar') => {
@@ -221,11 +230,24 @@ export function createGoogleConnection({
     return cachedToken;
   }
 
+  function triggerBackgroundSharedRefresh() {
+    if (laneEnabled(env) || process.env.NODE_TEST_CONTEXT !== undefined) return;
+    if (pendingRefresh) return;
+    pendingRefresh = refresh().catch(() => null).finally(() => {
+      pendingRefresh = null;
+    });
+  }
+
   function sharedAccessToken() {
-    if (cachedToken && now() < cachedToken.expiresAt) return Promise.resolve(cachedToken);
+    const refreshAheadMs = 10 * 60_000;
+    if (cachedToken && now() < cachedToken.expiresAt) {
+      if (now() + refreshAheadMs >= cachedToken.expiresAt) triggerBackgroundSharedRefresh();
+      return Promise.resolve(cachedToken);
+    }
     const disk = readDiskCache()?.shared;
     if (disk && typeof disk.value === 'string' && disk.value && Number.isFinite(disk.expiresAt) && now() < disk.expiresAt) {
       cachedToken = { value: disk.value, calendarId: nonEmpty(disk.calendarId) ?? 'primary', expiresAt: disk.expiresAt };
+      if (now() + refreshAheadMs >= cachedToken.expiresAt) triggerBackgroundSharedRefresh();
       return Promise.resolve(cachedToken);
     }
     if (!pendingRefresh) {
@@ -322,13 +344,14 @@ export function createGoogleConnection({
     scopedAccessToken,
     async request(url, options = {}, area = 'calendar') {
       let target = targetURL(url);
-      const token = await accessToken(area);
-      const signal = options.signal ?? AbortSignal.timeout(REQUEST_TIMEOUT_MS);
-      const method = options.method ?? 'GET';
+      const { scope, ...fetchOptions } = options;
+      const token = scope ? await scopedAccessToken(scope) : await accessToken(area);
+      const signal = fetchOptions.signal ?? AbortSignal.timeout(REQUEST_TIMEOUT_MS);
+      const method = fetchOptions.method ?? 'GET';
       let response;
       for (let hop = 0; hop <= 3; hop++) {
-        response = await request(signal, target, { ...options, method,
-          headers: { ...options.headers, authorization: `Bearer ${token.value}` } }, area);
+        response = await request(signal, target, { ...fetchOptions, method,
+          headers: { ...fetchOptions.headers, authorization: `Bearer ${token.value}` } }, area);
         // Resumable uploads use 308 as an acknowledgement, never a redirect.
         if (![301,302,303,307].includes(response.status)) break;
         const location = response.headers.get('location');
@@ -341,9 +364,14 @@ export function createGoogleConnection({
         target = targetURL(next);
       }
       if (!response.ok && response.status !== 308 && response.status !== 416) {
-        if (response.status === 401 && cachedToken === token) {
-          cachedToken = null;
-          writeDiskCache((data) => { data.shared = null; });
+        if (response.status === 401) {
+          if (scope && scopedTokens.get(scope) === token) {
+            scopedTokens.delete(scope);
+            writeDiskCache((data) => { delete data.scoped[scope]; });
+          } else if (!scope && cachedToken === token) {
+            cachedToken = null;
+            writeDiskCache((data) => { data.shared = null; });
+          }
         }
         const conflict = [409,412].includes(response.status);
         const code = response.status === 401 ? `${area}_auth_required`

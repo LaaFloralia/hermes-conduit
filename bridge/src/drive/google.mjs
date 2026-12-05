@@ -85,10 +85,11 @@ function createAccountDrive({ connection, now = Date.now, studioRuleName, accoun
     }
   };
   const json = response => connection.json(response, 'drive');
-  async function get(id, { signal } = {}) {
+  async function get(id, { signal, scope } = {}) {
     const url = new URL(`${api}/files/${encodeURIComponent(id)}`);
     url.search = new URLSearchParams({ fields, supportsAllDrives: 'true' });
-    return { item: driveItem(await json(await request(url, { signal }))) };
+    const opts = scope ? { signal, scope } : { signal };
+    return { item: driveItem(await json(await request(url, opts))) };
   }
   async function bounded(response, limit) {
     const parts = []; let size = 0;
@@ -270,10 +271,13 @@ function createAccountDrive({ connection, now = Date.now, studioRuleName, accoun
     open,
     // Direct playback: the device fetches the media from Google itself with a
     // short-lived token limited to drive.readonly, so playback no longer runs
-    // through this Mac. Metadata is read fresh for the route's checks.
+    // through this Mac. Metadata is read fresh using the same drive.readonly
+    // token so a cold shared token never stalls playback startup on 1Password/OAuth.
     async streamGrant(id, { signal } = {}) {
       if (typeof connection.scopedAccessToken !== 'function') throw fail('stream_unavailable', 'Direct Drive playback is unavailable');
-      const [{ item }, token] = await Promise.all([get(id, { signal }), connection.scopedAccessToken(DRIVE_READONLY_SCOPE)]);
+      await connection.scopedAccessToken(DRIVE_READONLY_SCOPE);
+      const { item } = await get(id, { signal, scope: DRIVE_READONLY_SCOPE });
+      const token = await connection.scopedAccessToken(DRIVE_READONLY_SCOPE);
       return { item, url: `${api}/files/${encodeURIComponent(id)}?alt=media&supportsAllDrives=true`,
         token: token.value, expiresAt: token.expiresAt };
     },

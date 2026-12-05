@@ -248,6 +248,11 @@ enum LAADriveDirectStream {
     static let headCacheLimit: Int64 = 2 * 1024 * 1024
     /// Tail window cached for non-faststart MP4 `moov` atoms.
     static let tailCacheLimit: Int64 = 512 * 1024
+    /// Ranges larger than 2 MiB use a paired 2-stream sliding window (empirically
+    /// doubles Google Drive throughput without hitting >2-stream throttling).
+    static let parallelThresholdBytes: Int64 = 2 * 1024 * 1024
+    /// Per-segment byte size for paired 2-stream downloads (bounds lookahead RAM to <= 2 MiB).
+    static let parallelChunkBytes: Int64 = 2 * 1024 * 1024
 
     /// No cache, no cookies: the token travels only in this request's header.
     static let session: URLSession = {
@@ -330,7 +335,79 @@ enum LAADriveDirectStream {
 
     /// Streams bytes `from..<to` of the grant's media into `deliver`, in order.
     /// Runs completely off the main actor; returns early without throwing on cancellation.
-    static func stream(grant: LAADriveStreamGrant, from: Int64, to: Int64, deliver: (Data) -> Void) async throws {
+    /// Ranges above `parallelThresholdBytes` use a paired 2-stream sliding window
+    /// (streaming the current 2 MiB segment progressively while prefetching the next
+    /// 2 MiB segment concurrently) to maximize Google Drive throughput with <= 2 MiB RAM.
+    static func stream(grant: LAADriveStreamGrant, from: Int64, to: Int64,
+                       session: URLSession = Self.session, deliver: (Data) -> Void) async throws {
+        guard from >= 0, from < to, to <= grant.size else { throw LAADriveDirectError.unavailable }
+        if to - from <= parallelThresholdBytes {
+            try await streamSingle(grant: grant, from: from, to: to, session: session, deliver: deliver)
+            return
+        }
+        var cursor = from
+        let chunkSize = parallelChunkBytes
+        while cursor < to {
+            if Task.isCancelled { return }
+            let firstEnd = min(to, cursor + chunkSize)
+            let secondStart = firstEnd
+            let secondEnd = min(to, secondStart + chunkSize)
+            let lookahead: Task<Data, Error>? = secondStart < secondEnd
+                ? Task { try await downloadSegment(grant: grant, from: secondStart, to: secondEnd, session: session) }
+                : nil
+            defer { lookahead?.cancel() }
+
+            var deliveredFirst: Int64 = 0
+            do {
+                try await withTaskCancellationHandler {
+                    try await streamSingle(grant: grant, from: cursor, to: firstEnd, session: session) { chunk in
+                        deliveredFirst += Int64(chunk.count)
+                        deliver(chunk)
+                    }
+                } onCancel: {
+                    lookahead?.cancel()
+                }
+            } catch {
+                lookahead?.cancel()
+                throw error
+            }
+            if Task.isCancelled { return }
+            guard cursor + deliveredFirst >= firstEnd else { return }
+            cursor = firstEnd
+
+            if let lookahead {
+                let buffered = try await withTaskCancellationHandler {
+                    try await lookahead.value
+                } onCancel: {
+                    lookahead.cancel()
+                }
+                if Task.isCancelled { return }
+                let expectedSecond = Int(secondEnd - secondStart)
+                var sliceOffset = 0
+                let sliceStep = 128 * 1024
+                while sliceOffset < buffered.count {
+                    if Task.isCancelled { return }
+                    let sliceEnd = min(buffered.count, sliceOffset + sliceStep)
+                    deliver(buffered.subdata(in: sliceOffset..<sliceEnd))
+                    sliceOffset = sliceEnd
+                }
+                guard buffered.count >= expectedSecond else { return }
+                cursor = secondEnd
+            }
+        }
+    }
+
+    private static func downloadSegment(grant: LAADriveStreamGrant, from: Int64, to: Int64, session: URLSession) async throws -> Data {
+        var collected = Data()
+        collected.reserveCapacity(Int(to - from))
+        try await streamSingle(grant: grant, from: from, to: to, session: session) { chunk in
+            collected.append(chunk)
+        }
+        return collected
+    }
+
+    private static func streamSingle(grant: LAADriveStreamGrant, from: Int64, to: Int64,
+                                     session: URLSession, deliver: (Data) -> Void) async throws {
         guard from >= 0, from < to, to <= grant.size else { throw LAADriveDirectError.unavailable }
         var request = URLRequest(url: grant.url)
         request.setValue("Bearer \(grant.token)", forHTTPHeaderField: "Authorization")

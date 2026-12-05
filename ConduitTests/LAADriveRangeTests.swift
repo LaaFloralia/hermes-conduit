@@ -194,6 +194,76 @@ final class LAADriveRangeTests: XCTestCase {
         cache.invalidate(keyA)
         XCTAssertNil(cache.grant(for: keyA))
     }
+
+    func testDirectStreamParallelPairedWindowDeliversOrderedBytes() async throws {
+        // 5 MiB synthetic payload (> 2 MiB parallelThresholdBytes) to exercise 2-stream paired download + tail segment.
+        let total = 5 * 1024 * 1024
+        let payload = Data((0..<total).map { UInt8(($0 * 31 + 7) & 0xFF) })
+        DriveDirectRangeProtocol.configure(payload: payload)
+        let configuration = URLSessionConfiguration.ephemeral
+        configuration.protocolClasses = [DriveDirectRangeProtocol.self]
+        let session = URLSession(configuration: configuration)
+        defer { session.invalidateAndCancel() }
+        let grant = LAADriveStreamGrant(
+            url: try XCTUnwrap(URL(string: "https://www.googleapis.com/drive/v3/files/parallel01?alt=media")),
+            token: "tok-par", expiresIn: 3500, size: Int64(total), mimeType: "video/mp4", version: "1"
+        )
+        var received = Data()
+        received.reserveCapacity(total)
+        try await LAADriveDirectStream.stream(grant: grant, from: 0, to: Int64(total), session: session) { chunk in
+            received.append(chunk)
+        }
+        XCTAssertEqual(received.count, total)
+        XCTAssertEqual(received, payload)
+        XCTAssertEqual(DriveDirectRangeProtocol.recordedRanges.count, 3)
+        XCTAssertEqual(Set(DriveDirectRangeProtocol.recordedRanges), [
+            "bytes=0-\(2 * 1024 * 1024 - 1)",
+            "bytes=\(2 * 1024 * 1024)-\(4 * 1024 * 1024 - 1)",
+            "bytes=\(4 * 1024 * 1024)-\(total - 1)",
+        ])
+    }
+}
+
+private final class DriveDirectRangeProtocol: URLProtocol {
+    private static let lock = NSLock()
+    private static var payload = Data()
+    private static var ranges: [String] = []
+    static var recordedRanges: [String] { lock.withLock { ranges } }
+    static func configure(payload: Data) {
+        lock.withLock {
+            self.payload = payload
+            self.ranges = []
+        }
+    }
+    override class func canInit(with request: URLRequest) -> Bool { true }
+    override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
+    override func startLoading() {
+        let rangeHeader = request.value(forHTTPHeaderField: "Range") ?? ""
+        let data = Self.lock.withLock { () -> Data in
+            Self.ranges.append(rangeHeader)
+            return Self.payload
+        }
+        let cleaned = rangeHeader.replacingOccurrences(of: "bytes=", with: "")
+        let parts = cleaned.split(separator: "-")
+        guard parts.count == 2, let start = Int(parts[0]), let end = Int(parts[1]),
+              start >= 0, end >= start, end < data.count else {
+            client?.urlProtocol(self, didFailWithError: URLError(.badServerResponse))
+            return
+        }
+        let slice = data.subdata(in: start..<(end + 1))
+        let response = HTTPURLResponse(
+            url: request.url!, statusCode: 206, httpVersion: nil,
+            headerFields: [
+                "Content-Range": "bytes \(start)-\(end)/\(data.count)",
+                "Content-Length": "\(slice.count)",
+                "Content-Type": "video/mp4",
+            ]
+        )!
+        client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
+        client?.urlProtocol(self, didLoad: slice)
+        client?.urlProtocolDidFinishLoading(self)
+    }
+    override func stopLoading() {}
 }
 
 private final class DriveRangeTimeoutProtocol: URLProtocol {

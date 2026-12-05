@@ -26,6 +26,9 @@ final class LAADrivePlayer: NSObject, ObservableObject, @preconcurrency AVAssetR
     private var directGrantExpiry = Date.distantPast
     private var directGrantTask: Task<LAADriveStreamGrant?, Never>?
     private var headPrefetchTask: Task<Void, Never>?
+    private var headPrefetchActive = false
+    private var headPrefetchGeneration: UInt64 = 0
+    private var headWaiters: [UUID: CheckedContinuation<Void, Never>] = [:]
     private var directDisabled = false
     private var directFailures = 0
     private let sessionCacheNonce = UUID().uuidString
@@ -88,20 +91,62 @@ final class LAADrivePlayer: NSObject, ObservableObject, @preconcurrency AVAssetR
         }
     }
 
+    private func notifyHeadProgress() {
+        guard !headWaiters.isEmpty else { return }
+        let pending = Array(headWaiters.values)
+        headWaiters.removeAll()
+        for continuation in pending { continuation.resume() }
+    }
+
+    private func waitForHeadProgress() async throws {
+        try Task.checkCancellation()
+        guard headPrefetchActive else { return }
+        let waiterID = UUID()
+        await withTaskCancellationHandler {
+            await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
+                guard self.headPrefetchActive, !Task.isCancelled else {
+                    continuation.resume()
+                    return
+                }
+                self.headWaiters[waiterID] = continuation
+            }
+        } onCancel: {
+            Task { @MainActor [weak self] in
+                self?.headWaiters.removeValue(forKey: waiterID)?.resume()
+            }
+        }
+        try Task.checkCancellation()
+    }
+
     private func startDirectWarmup() {
         headPrefetchTask?.cancel()
+        headPrefetchGeneration &+= 1
+        let gen = headPrefetchGeneration
+        headPrefetchActive = true
         headPrefetchTask = Task { @MainActor [weak self] in
+            defer {
+                if let self, self.headPrefetchGeneration == gen {
+                    self.headPrefetchActive = false
+                    self.notifyHeadProgress()
+                }
+            }
             guard let self, let grant = await self.directPlaybackGrant(), !Task.isCancelled else { return }
             let key = self.byteCacheKey(version: grant.version ?? self.resolvedVersion)
             let headEnd = min(grant.size, LAADriveDirectStream.probeWindowBytes)
             guard headEnd > 0, LAADriveByteRangeCache.shared.read(key: key, offset: 0, maxLength: 1) == nil else { return }
-            await Task.detached(priority: .userInitiated) {
+            let worker = Task.detached(priority: .userInitiated) { [weak self] in
                 var cursor: Int64 = 0
                 try? await LAADriveDirectStream.stream(grant: grant, from: 0, to: headEnd) { chunk in
                     LAADriveByteRangeCache.shared.store(key: key, start: cursor, data: chunk)
                     cursor += Int64(chunk.count)
+                    Task { @MainActor [weak self] in self?.notifyHeadProgress() }
                 }
-            }.value
+            }
+            await withTaskCancellationHandler {
+                await worker.value
+            } onCancel: {
+                worker.cancel()
+            }
         }
     }
 
@@ -117,7 +162,9 @@ final class LAADrivePlayer: NSObject, ObservableObject, @preconcurrency AVAssetR
     }
     func close() {
         player.pause(); playing = false
+        headPrefetchGeneration &+= 1
         headPrefetchTask?.cancel(); headPrefetchTask = nil
+        headPrefetchActive = false; notifyHeadProgress()
         directGrantTask?.cancel(); directGrantTask = nil
         requests.values.forEach { $0.cancel() }; requests.removeAll()
         if let observer { player.removeTimeObserver(observer); self.observer = nil }
@@ -228,27 +275,47 @@ final class LAADrivePlayer: NSObject, ObservableObject, @preconcurrency AVAssetR
             var offset = max(dataRequest.requestedOffset, dataRequest.currentOffset)
             guard offset < end else { return }
 
+            var servedFromCache = false
             // 1. Serve immediately from in-memory range cache (0 ms).
             while offset < end {
                 let remaining = Int(min(Int64(512 * 1024), end - offset))
                 guard let hit = LAADriveByteRangeCache.shared.read(key: cacheKey, offset: offset, maxLength: remaining) else { break }
                 deliverToRequest(hit)
                 offset += Int64(hit.count)
+                servedFromCache = true
             }
             guard offset < end else { return }
 
-            // 2. If the open() head-prefetch is currently downloading `0..<512 KiB`,
-            // wait briefly for it rather than firing a duplicate Google request.
-            if offset < LAADriveDirectStream.probeWindowBytes, let prefetch = headPrefetchTask {
-                await prefetch.value
-                try Task.checkCancellation()
-                while offset < end {
-                    let remaining = Int(min(Int64(512 * 1024), end - offset))
-                    guard let hit = LAADriveByteRangeCache.shared.read(key: cacheKey, offset: offset, maxLength: remaining) else { break }
+            // 2. While the open() head-prefetch is streaming `0..<512 KiB`, wake on
+            // every 16 KiB flush instead of blocking `0..<2` or `moov` probes for
+            // the entire 512 KiB download.
+            while offset < LAADriveDirectStream.probeWindowBytes, headPrefetchActive {
+                let remaining = Int(min(Int64(512 * 1024), end - offset))
+                if let hit = LAADriveByteRangeCache.shared.read(key: cacheKey, offset: offset, maxLength: remaining) {
                     deliverToRequest(hit)
                     offset += Int64(hit.count)
+                    servedFromCache = true
+                    if offset >= end { return }
+                    continue
                 }
-                guard offset < end else { return }
+                try await waitForHeadProgress()
+            }
+            while offset < end {
+                let remaining = Int(min(Int64(512 * 1024), end - offset))
+                guard let hit = LAADriveByteRangeCache.shared.read(key: cacheKey, offset: offset, maxLength: remaining) else { break }
+                deliverToRequest(hit)
+                offset += Int64(hit.count)
+                servedFromCache = true
+            }
+            guard offset < end else { return }
+
+            // Yield once after serving cached MP4 header bytes on a to-end request so
+            // AVFoundation can parse `moov` and cancel obsolete probe requests before
+            // we open a full-file body connection to Google.
+            if servedFromCache, dataRequest.requestsAllDataToEndOfResource {
+                await Task.yield()
+                try Task.checkCancellation()
+                if request.isCancelled { return }
             }
 
             // 3. Coalesce small AVFoundation header/tail probes (< 512 KiB) into a

@@ -185,6 +185,97 @@ describe('scope-limited Google token', () => {
     assert.equal(grant.item.id, 'file_video_warm');
     assert.ok(grant.token.startsWith('tok-'));
   });
+
+  it('streamGrant reuses warm drive.readonly token for metadata even when shared token is cold', async () => {
+    const oauthCalls = [];
+    const seenAuth = [];
+    const fetchImpl = async (url, options) => {
+      if (String(url).startsWith('https://oauth2.googleapis.com/token')) {
+        const params = new URLSearchParams(String(options.body));
+        const requestedScope = params.get('scope');
+        oauthCalls.push(requestedScope ?? 'shared');
+        return new Response(JSON.stringify({
+          access_token: requestedScope ? 'tok-readonly-1' : 'tok-shared-should-not-happen',
+          ...(requestedScope ? { scope: requestedScope } : {}),
+          expires_in: 3599,
+        }), { status: 200 });
+      }
+      seenAuth.push(options.headers?.authorization);
+      return new Response(JSON.stringify({
+        id: 'file_video_cold_shared',
+        name: 'clip.mp4',
+        mimeType: 'video/mp4',
+        size: '4096',
+        version: '3',
+        capabilities: { canDownload: true },
+      }), { status: 200, headers: { 'content-type': 'application/json' } });
+    };
+    const connection = createGoogleConnection({ env, fetchImpl, readCredential: async () => { throw new Error('unused'); } });
+    // Warm ONLY the scoped readonly token (simulating cold/missing shared token).
+    await connection.scopedAccessToken(READONLY);
+    assert.deepEqual(oauthCalls, [READONLY]);
+    const drive = createGoogleDrive({ connection, ultraConnection: null });
+    const grant = await drive.streamGrant('file_video_cold_shared');
+    assert.deepEqual(oauthCalls, [READONLY], 'streamGrant must never trigger a cold shared OAuth refresh');
+    assert.deepEqual(seenAuth, ['Bearer tok-readonly-1']);
+    assert.equal(grant.token, 'tok-readonly-1');
+    assert.equal(grant.item.id, 'file_video_cold_shared');
+  });
+
+  it('streamGrant refreshes a revoked scoped token on 401 and hands out the new token', async () => {
+    let scopedCount = 0;
+    let metaAttempts = 0;
+    const fetchImpl = async (url, options) => {
+      if (String(url).startsWith('https://oauth2.googleapis.com/token')) {
+        const params = new URLSearchParams(String(options.body));
+        const requestedScope = params.get('scope');
+        scopedCount += 1;
+        return new Response(JSON.stringify({
+          access_token: `tok-ro-${scopedCount}`,
+          scope: requestedScope,
+          expires_in: 3599,
+        }), { status: 200 });
+      }
+      metaAttempts += 1;
+      if (metaAttempts === 1) return new Response('unauthorized', { status: 401 });
+      return new Response(JSON.stringify({
+        id: 'file_video_retry',
+        name: 'clip.mp4',
+        mimeType: 'video/mp4',
+        size: '4096',
+        version: '5',
+        capabilities: { canDownload: true },
+      }), { status: 200, headers: { 'content-type': 'application/json' } });
+    };
+    const connection = createGoogleConnection({ env, fetchImpl, readCredential: async () => { throw new Error('unused'); } });
+    const drive = createGoogleDrive({ connection, ultraConnection: null });
+    const grant = await drive.streamGrant('file_video_retry');
+    assert.equal(metaAttempts, 2);
+    assert.equal(scopedCount, 2);
+    assert.equal(grant.token, 'tok-ro-2');
+  });
+
+  it('deduplicates concurrent credential helper calls during parallel warmStreamTokens', async () => {
+    let credReads = 0;
+    const readCredential = async () => {
+      credReads += 1;
+      await new Promise((resolve) => setTimeout(resolve, 20));
+      return { client_id: 'id', client_secret: 'secret', refresh_token: 'refresh' };
+    };
+    const fetchImpl = async (url, options) => {
+      const params = new URLSearchParams(String(options.body));
+      const requestedScope = params.get('scope');
+      return new Response(JSON.stringify({
+        access_token: requestedScope ? 'tok-ro' : 'tok-shared',
+        ...(requestedScope ? { scope: requestedScope } : {}),
+        expires_in: 3599,
+      }), { status: 200 });
+    };
+    const connection = createGoogleConnection({ env: {}, fetchImpl, readCredential });
+    const drive = createGoogleDrive({ connection, ultraConnection: null });
+    await drive.warmStreamTokens();
+    assert.equal(credReads, 1, 'concurrent shared + scoped warmup shares a single credential helper read');
+  });
 });
 
 describe('drive direct playback grant when Google refuses the token', () => {
