@@ -10,6 +10,7 @@
 // error stops the flow and tells Monet once; nothing loops.
 
 import { BridgeError, badRequest, conflict, notFound } from '../errors.mjs';
+import { monetReviewHighRiskKind, ownerOnlyKind, parseOwnerImpact } from '../decisions/store.mjs';
 import { isOwnerSurface } from '../owner-surface.mjs';
 import { assertOwnerApprovalUnlocked, isOwnerApprovalBlocked, projectRequirements, REQUIREMENT_ID, REQUEST_ID_PATTERN } from '../routes/project-requirements.mjs';
 import { isVerified } from '../notify/completion-report.mjs';
@@ -267,10 +268,26 @@ export function createFlowPipeline({ flows, inbox, requirements, projects, sessi
     { note: `${ids.length} requirement(s), ${packages.length} package(s)` });
   }
 
+  // Flow-raised decisions reach the owner only for the four owner-only kinds
+  // (physical, auth, trade, productionAdoption) or keep monet-review high-risk
+  // kinds (money, publish, deletion, legal, scope) as filed. Unmarked,
+  // delegable, or unknown 【必ず社長：K】 prefixes become 【任せられる】 while
+  // retaining any declared kind in the text.
+  function normalizeFlowImpact(impact) {
+    const raw = typeof impact === 'string' ? impact.trim() : '';
+    if (raw.startsWith('【任せられる】')) return raw;
+    const parsed = parseOwnerImpact(raw);
+    if (parsed) {
+      if (ownerOnlyKind(parsed.kind) || monetReviewHighRiskKind(parsed.kind)) return raw;
+      const rest = parsed.rest.trim();
+      return rest ? `【任せられる】${parsed.kind}：${rest}` : `【任せられる】${parsed.kind}`;
+    }
+    return `【任せられる】${raw || '要件フローでの選択'}`;
+  }
+
   // The board's own limits (title 60, summary 600, label 80, detail 200, impact 200 characters).
-  function raiseDecision({ requestId, title, summary, options, recommended, impact, risk = [], sessionId = null, name = null }) {
-    const marked = /^【(?:必ず社長：[^】]+|任せられる)】/u.test(impact ?? '') ? impact
-      : `${risk.length ? '【必ず社長：判断】' : '【任せられる】'}${impact || '要件フローでの選択'}`;
+  function raiseDecision({ requestId, title, summary, options, recommended, impact, sessionId = null, name = null }) {
+    const marked = normalizeFlowImpact(impact);
     const body = { title: chars(title, 60), summary: chars(summary || title, 600), impact: chars(marked, 200), allowOther: true, requestId,
       options: options.map((label, index) => ({ label: chars(label, 80), detail: [...label].length > 80 ? chars(label, 200) : null, recommended: index === recommended })),
       source: { paseoAgentId: null, sessionId, name: name ? chars(name, 200) : null } };
@@ -283,7 +300,7 @@ export function createFlowPipeline({ flows, inbox, requirements, projects, sessi
       const made = new Map();
       for (const item of pending) {
         const decision = raiseDecision({ requestId: `${flow.id}:${item.key}`, title: item.title, summary: item.summary, options: item.options,
-          recommended: item.recommended, impact: item.impact, risk: flow.risk, name: `要件フロー｜${chars(flow.request.title, 40)}` });
+          recommended: item.recommended, impact: item.impact, name: `要件フロー｜${chars(flow.request.title, 40)}` });
         made.set(item.key, decision.id);
       }
       flows.advance(flow.id, 'designed', 'awaiting_decision', (draft) => {
@@ -789,8 +806,7 @@ export function createFlowPipeline({ flows, inbox, requirements, projects, sessi
       if (pkg) flows.setPackage(flow.id, pkg.id, (draft) => Object.assign(draft, { state: 'running', rework: draft.rework + 1, returnedAt: null, resumedAt: iso }));
     } else if (effective === 'needs_owner') {
       const d = verdict.decision;
-      const impact = /^【(?:必ず社長：[^】]+|任せられる)】/u.test(d.impact ?? '') ? d.impact : `【必ず社長：判断】${d.impact ?? ''}`;
-      const decision = raiseDecision({ requestId: `${event.id}:decision`, title: d.title, summary: d.summary, options: d.options, recommended: d.recommended, impact,
+      const decision = raiseDecision({ requestId: `${event.id}:decision`, title: d.title, summary: d.summary, options: d.options, recommended: d.recommended, impact: d.impact,
         sessionId: session?.id ?? null, name: session?.name ?? (flow ? `要件フロー｜${chars(flow.request.title, 40)}` : null) });
       result.decisionId = decision.id;
       if (requirement && requirement.status !== 'completed') requirements.update(projectId, requirement.id, { status: 'awaiting_decision' }, 'monet');
