@@ -1253,6 +1253,7 @@ final class AppState: ObservableObject {
         var settled = 0, open = 0
         for submission in composerDraftStore.unknownSubmissions
         where submission.dashboardID == dashboardID && submission.groupEventID == nil
+            && submission.draft.attachments.isEmpty
             && composerDraftKeysAreSameChat(submission.key, onScreen) {
             guard LAAUnknownDelivery.landed(submission.draft.text, reservedAt: submission.reservedAt,
                                             messages: messages, durableIDs: durablePersistedRowIDs) else {
@@ -1280,6 +1281,7 @@ final class AppState: ObservableObject {
         for file in pendingComposerSendFiles(dashboardID: dashboardID)
         where file.id != pendingComposerSend?.id
             && !deliveringPendingComposerSendIDs.contains(file.id)
+            && file.attachments.isEmpty
             && composerDraftKeysAreSameChat(file.draftKey, onScreen)
             && LAAUnknownDelivery.landed(file.draftText, reservedAt: file.queuedAt,
                                          messages: messages, durableIDs: durablePersistedRowIDs) {
@@ -2308,13 +2310,13 @@ final class AppState: ObservableObject {
         #if LAA_BUILD
         if !hasText, !hasAttachments, isConnected, composerIsEnabled, laaGroupDiscussionActive { return .stop }
         #endif
-        // A chat on its way takes a message to send once it's ready;
-        // attachments wait for the chat itself (AppState+PendingSend.swift).
+        // A chat on its way takes text and/or attachments to send once ready
+        // (AppState+PendingSend.swift).
         if composerWaitsForChat {
-            // A waiting send must not hide Stop for a live running turn.
-            // Further text still joins the pending message, preserving order.
-            if !hasText, turnState.isRunning, composerIsEnabled, isConnected { return .stop }
-            return hasText && !hasAttachments ? .send : .unavailable
+            // A waiting send must not hide Stop for a live running turn when nothing is composed.
+            // Further text or attachments still join the pending message, preserving order.
+            if !hasText, !hasAttachments, turnState.isRunning, composerIsEnabled, isConnected { return .stop }
+            return (hasText || hasAttachments) ? .send : .unavailable
         }
         guard offlineChatPresentation == nil, !showsPendingNewChat else { return .unavailable }
         return turnState.composerAction(
@@ -35495,7 +35497,17 @@ final class AppState: ObservableObject {
     }
 
     private func appendLAAGroupStockMessage(_ dispatch: LAAGroupStockDispatch, id: String, rowID: Int?) {
-        var message = ChatMessage(id: id, role: .user, content: dispatch.text,
+        let trimmed = dispatch.text.trimmingCharacters(in: .whitespacesAndNewlines)
+        let imageCount = dispatch.images?.count ?? 0
+        let provisionalContent: String
+        if !trimmed.isEmpty {
+            provisionalContent = dispatch.text
+        } else if imageCount > 0 {
+            provisionalContent = "（画像\(imageCount)枚）"
+        } else {
+            provisionalContent = dispatch.text
+        }
+        var message = ChatMessage(id: id, role: .user, content: provisionalContent,
                                   timestamp: Self.localTimestamp(), rowId: rowID)
         message.laaAddressee = LAAGroup.validatedSpeaker(dispatch.laaAddressee)
         messages.append(message)

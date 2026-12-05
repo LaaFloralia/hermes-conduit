@@ -18,6 +18,9 @@ struct PendingComposerSend: Codable, Equatable, Identifiable {
     /// The words as typed: what the bubble shows and what goes back into
     /// the composer if it isn't sent.
     var draftText: String
+    /// Pictures or files queued alongside (or without) text while the chat
+    /// connects/reconnects, so image-only sends never drop or stall.
+    var attachments: [Attachment] = []
     /// A whole reply attached with its Quote button (#385), kept as its
     /// parts so it can go back into the composer as the chip.
     var replyAuthor: String?
@@ -51,17 +54,18 @@ struct PendingComposerSend: Codable, Equatable, Identifiable {
 
     /// What goes to Hermes: the words, with the quoted reply when there is one.
     var outboundText: String {
-        ComposerReplyReference.outboundText(draftText, hasAttachments: false, replyingTo: replyReference)
+        ComposerReplyReference.outboundText(draftText, hasAttachments: !attachments.isEmpty, replyingTo: replyReference)
     }
 
     /// The draft it goes back into the composer as.
     var draft: ComposerDraft {
-        ComposerDraft(text: draftText, attachments: [], replyReference: replyReference)
+        ComposerDraft(text: draftText, attachments: attachments, replyReference: replyReference)
     }
 
     init(
         id: UUID = UUID(),
         draftText: String,
+        attachments: [Attachment] = [],
         replyReference: ComposerReplyReference?,
         dashboardID: UUID,
         profile: String,
@@ -73,6 +77,7 @@ struct PendingComposerSend: Codable, Equatable, Identifiable {
     ) {
         self.id = id
         self.draftText = draftText
+        self.attachments = attachments
         self.replyAuthor = replyReference?.authorName
         self.replyText = replyReference?.text
         self.replyIsOwnMessage = replyReference?.isOwnMessage
@@ -85,11 +90,32 @@ struct PendingComposerSend: Codable, Equatable, Identifiable {
         self.queuedAt = queuedAt
     }
 
+    init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        id = try container.decode(UUID.self, forKey: .id)
+        draftText = try container.decode(String.self, forKey: .draftText)
+        attachments = try container.decodeIfPresent([Attachment].self, forKey: .attachments) ?? []
+        replyAuthor = try container.decodeIfPresent(String.self, forKey: .replyAuthor)
+        replyText = try container.decodeIfPresent(String.self, forKey: .replyText)
+        replyIsOwnMessage = try container.decodeIfPresent(Bool.self, forKey: .replyIsOwnMessage)
+        dashboardID = try container.decode(UUID.self, forKey: .dashboardID)
+        profile = try container.decode(String.self, forKey: .profile)
+        sessionIDs = try container.decode(Set<String>.self, forKey: .sessionIDs)
+        draftSessionID = try container.decode(String.self, forKey: .draftSessionID)
+        isNewChat = try container.decode(Bool.self, forKey: .isNewChat)
+        title = try container.decode(String.self, forKey: .title)
+        queuedAt = try container.decode(Date.self, forKey: .queuedAt)
+    }
+
     /// Another send before this one went: one message, in the order typed.
     /// A reply already attached stays the one quoted.
-    func appending(_ more: String, replyReference moreReply: ComposerReplyReference?) -> PendingComposerSend {
+    func appending(_ more: String, attachments moreAttachments: [Attachment] = [],
+                   replyReference moreReply: ComposerReplyReference?) -> PendingComposerSend {
         var combined = self
         combined.draftText = ComposerDraft.joined(draftText, more)
+        if !moreAttachments.isEmpty {
+            combined.attachments.append(contentsOf: moreAttachments)
+        }
         if combined.replyReference == nil, let moreReply {
             combined.replyAuthor = moreReply.authorName
             combined.replyText = moreReply.text

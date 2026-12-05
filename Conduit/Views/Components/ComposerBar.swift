@@ -2141,21 +2141,23 @@ struct ComposerBar: View, Equatable {
         appState.schedulePendingComposerSendCheck()
     }
 
-    /// The chat on screen is still on its way: the message waits in it as
-    /// "Sends when connected" and goes once the chat is ready
-    /// (AppState+PendingSend.swift). Text only.
+    /// The chat on screen is still on its way: the message (text and/or
+    /// attachments) waits in it as "Sends when connected" and goes once the
+    /// chat is ready (AppState+PendingSend.swift).
     private func queueUntilChatIsReady(_ trimmed: String) -> Bool {
-        guard action == .send, attachments.isEmpty, pendingScreenshot == nil else { return false }
-        let submittedReply = ComposerReplyReference.appliesToDraft(trimmed, hasAttachments: false)
+        guard action == .send, pendingScreenshot == nil else { return false }
+        let submittedAttachments = attachments
+        let submittedReply = ComposerReplyReference.appliesToDraft(trimmed, hasAttachments: !submittedAttachments.isEmpty)
             ? replyReference : nil
         let submittedDraftKey = loadedDraftKey ?? activeDraftKey
-        let composerDraft = ComposerDraft(text: text, attachments: attachments, replyReference: submittedReply)
-        guard appState.sendWhenConnected(trimmed, replyReference: submittedReply,
+        let composerDraft = ComposerDraft(text: text, attachments: submittedAttachments, replyReference: submittedReply)
+        guard appState.sendWhenConnected(trimmed, attachments: submittedAttachments, replyReference: submittedReply,
                                          draftKey: submittedDraftKey, composerDraft: composerDraft) else {
             // If persistence failed after a reservation was made, its journal
             // owns the words and needs review; don't leave a second copy in
             // the visible field.
             if unknownSubmission != nil {
+                if !submittedAttachments.isEmpty { rotateAttachmentGeneration() }
                 collapseSubmittedDraft(clearingReply: submittedReply != nil)
                 Haptics.error()
                 return true
@@ -2168,6 +2170,7 @@ struct ComposerBar: View, Equatable {
             dictation.cancel()
         }
         isShowingFullEditor = false
+        if !submittedAttachments.isEmpty { rotateAttachmentGeneration() }
         collapseSubmittedDraft(clearingReply: submittedReply != nil)
         draftStore.removeDraft(for: submittedDraftKey)
         for aliasKey in appState.equivalentComposerDraftKeys(for: submittedDraftKey) where aliasKey != submittedDraftKey {

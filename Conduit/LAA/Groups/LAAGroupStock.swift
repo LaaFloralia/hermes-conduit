@@ -105,9 +105,10 @@ struct LAAGroupStockDispatch: Codable, Equatable {
     let laaAddressee: String
     let rowID: Int?
     let error: String?
+    var images: [String]? = nil
 
     private enum CodingKeys: String, CodingKey {
-        case phase, text, error
+        case phase, text, error, images
         case itemID = "item_id"
         case clientItemID = "client_item_id"
         case laaAddressee = "laa_addressee"

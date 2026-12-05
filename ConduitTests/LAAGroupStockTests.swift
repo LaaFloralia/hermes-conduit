@@ -775,5 +775,21 @@ final class LAAGroupStockTests: XCTestCase {
         // The Stop button (cancelCurrent's default) holds; a voice barge-in only replaces the reply.
         XCTAssertEqual(holds, [true, false])
     }
+
+    func testImageOnlyStockDispatchDecodesImagesAndRendersProvisionalPlaceholder() throws {
+        var wire = edgeWire("dispatching")
+        wire["text"] = ""
+        wire["images"] = ["stock_img_1.png"]
+        let snapshot = try decode(payload(state: "dispatching", dispatch: wire))
+        let dispatch = try XCTUnwrap(snapshot.dispatch)
+        XCTAssertEqual(dispatch.text, "")
+        XCTAssertEqual(dispatch.images, ["stock_img_1.png"])
+
+        let dashboardID = UUID()
+        let app = app(dashboardID: dashboardID)
+        app.handleLAAGroupStockDispatch(sessionID: sessionID, dispatch: dispatch, revision: 1)
+        XCTAssertEqual(app.messages.count, 1)
+        XCTAssertEqual(app.messages.first?.content, "（画像1枚）")
+    }
 }
 #endif

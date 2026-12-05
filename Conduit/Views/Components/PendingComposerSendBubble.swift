@@ -22,8 +22,15 @@ struct PendingComposerSendBubble: View {
             id: "pending-\(pending.id.uuidString)",
             role: .user,
             content: pending.outboundText,
-            timestamp: Self.timestampFormatter.string(from: pending.queuedAt)
+            timestamp: Self.timestampFormatter.string(from: pending.queuedAt),
+            attachments: pending.attachments.isEmpty ? nil : pending.attachments
         )
+    }
+
+    private var accessibilityText: String {
+        if !pending.draftText.isEmpty { return pending.draftText }
+        if !pending.attachments.isEmpty { return "画像\(pending.attachments.count)枚" }
+        return ""
     }
 
     var body: some View {
@@ -65,7 +72,7 @@ struct PendingComposerSendBubble: View {
                 }
             }
             .accessibilityElement(children: .ignore)
-            .accessibilityLabel(Text(pending.draftText))
+            .accessibilityLabel(Text(accessibilityText))
             .accessibilityHint(Text(pending.replyText ?? ""))
             .accessibilityValue(Text("Sends when connected"))
             .accessibilityAction(named: Text("Edit")) {

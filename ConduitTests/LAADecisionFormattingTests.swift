@@ -193,5 +193,49 @@ final class LAADecisionFormattingTests: XCTestCase {
         XCTAssertEqual(LAAWorkLinkRequest.shared.driveLink?.account?.rawValue, "workspace")
         XCTAssertNil(page)
     }
+
+    func testJ4BulletedSummaryHyphenAndUnderscoreDriveIDsAndMarkdownInOptionsAreClickable() throws {
+        let videoRaw = "hortensia://drive?account=workspace&id=1kdPkFDutyfCWITBZMvU3ekZ2WomFbi-q&kind=file"
+        let cutsPromptRaw = "hortensia://drive?account=workspace&id=1p_-PPI2JDSrdNzli7mgDOj5t1zITKuhC&kind=file"
+        let cutsActualRaw = "hortensia://drive?account=workspace&id=1p_-PPI2JDSrdNzIi7mgDOj5t1zlTKuhC&kind=file"
+        let videoURL = try XCTUnwrap(URL(string: videoRaw))
+        let cutsPromptURL = try XCTUnwrap(URL(string: cutsPromptRaw))
+        let cutsActualURL = try XCTUnwrap(URL(string: cutsActualRaw))
+
+        // Exact bulleted Japanese summary shape from J4 (dec_5332e6eb429563ad), including trailing CJK prose immediately after URL.
+        let summary = """
+        HP PR動画v2の確認をお願いします。
+        ・動画（最新版）：\(videoRaw)
+        ・全34カット一覧：\(cutsPromptRaw)を確認してください
+        ・実ID確認：\(cutsActualRaw)。
+        """
+        let formatted = LAADecisionTextFormatter.format(summary)
+        let summaryLinks = formatted.blocks.flatMap { block in
+            LAADecisionTextFormatter.inlineSegments(in: block.text).compactMap { segment -> URL? in
+                if case .link(_, let url) = segment { return url }
+                return nil
+            }
+        }
+        XCTAssertEqual(summaryLinks, [videoURL, cutsPromptURL, cutsActualURL])
+
+        // Trailing Japanese prose immediately after bare URL stays plain text (never swallowed into URL).
+        let adjacentSegments = LAADecisionTextFormatter.inlineSegments(in: "一覧：\(cutsPromptRaw)を確認")
+        XCTAssertEqual(adjacentSegments, [
+            .text("一覧："),
+            .link(label: "Drive（workspace）を開く ↗", url: cutsPromptURL),
+            .text("を確認"),
+        ])
+
+        // LAADecisionLinks (options/impact/answerBlock) handles BOTH bare & Markdown hortensia:// and https:// URLs,
+        // and plainDisplayText matches attributed visible string 1:1.
+        let optionDetail = "動画: \(videoRaw) / [カット一覧](\(cutsPromptRaw)) / [仕様](https://example.com/spec)"
+        let urls = LAADecisionLinks.urls(in: optionDetail)
+        XCTAssertEqual(urls, [videoURL, cutsPromptURL, URL(string: "https://example.com/spec")!])
+        let attributed = LAADecisionLinks.attributed(optionDetail)
+        XCTAssertEqual(attributed.runs.compactMap(\.link), [videoURL, cutsPromptURL, URL(string: "https://example.com/spec")!])
+        XCTAssertEqual(String(attributed.characters), LAADecisionLinks.plainDisplayText(optionDetail))
+        XCTAssertTrue(LAADecisionLinks.plainDisplayText(optionDetail).contains("カット一覧"))
+        XCTAssertFalse(LAADecisionLinks.plainDisplayText(optionDetail).contains("[カット一覧]"))
+    }
 }
 #endif

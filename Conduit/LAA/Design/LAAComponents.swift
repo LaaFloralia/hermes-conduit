@@ -90,6 +90,10 @@ struct LAASegmentedControl<Value: Hashable>: View {
                             if selected {
                                 // laa-design:allow pill Selection inside the glass segmented bar follows the OS shape.
                                 Capsule().fill(LAAColor.selectionFill)
+                                    .overlay(
+                                        // laa-design:allow pill Selected capsule border clarifies contrast on glass.
+                                        Capsule().strokeBorder(LAAColor.link.opacity(0.35), lineWidth: LAAStroke.rule)
+                                    )
                                     .matchedGeometryEffect(id: "selection", in: pill)
                             }
                         }
@@ -103,9 +107,8 @@ struct LAASegmentedControl<Value: Hashable>: View {
             }
         }
         .padding(.horizontal, LAASpace.s4)
-        .background {
-            Color.clear.frame(height: trackHeight).laaGlass(in: Capsule())
-        }
+        .frame(height: trackHeight)
+        .laaGlassCapsule(interactive: false)
         // The track is one line: past this size the names no longer fit and
         // each one shrank on its own. Touch and hold shows a name large.
         .dynamicTypeSize(...DynamicTypeSize.xxxLarge)

@@ -10,6 +10,7 @@ struct LAADecisionDetailView: View {
     @EnvironmentObject private var bridge: LAABridgeSession
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.laaDesktop) private var laaDesktop
+    @Environment(\.displayScale) private var displayScale
     @ObservedObject var board: LAADecisionBoard
     @ObservedObject var drafts: ComposerDraftStore
     /// Called with the answered record so the list can move the row to Answered.
@@ -323,7 +324,7 @@ struct LAADecisionDetailView: View {
                     // Under the links layer the copy only keeps the place and
                     // carries no link: a Button exposes the links inside its
                     // label even when hidden, so it would be found twice.
-                    Text(layer == .underLinks ? AttributedString(detail) : LAADecisionLinks.attributed(detail))
+                    Text(layer == .underLinks ? AttributedString(LAADecisionLinks.plainDisplayText(detail)) : LAADecisionLinks.attributed(detail))
                         .laaTextStyle(.secondary).foregroundStyle(LAAColor.secondaryText)
                         .lineSpacing(4)
                         .fixedSize(horizontal: false, vertical: true)
@@ -440,8 +441,12 @@ struct LAADecisionDetailView: View {
             .accessibilityIdentifier("work.decision.send")
         }
         .padding(.horizontal, LAASpacing.horizontal)
-        .padding(.top, LAASpacing.x2)
+        .padding(.top, LAASpacing.x3)
         .padding(.bottom, LAASpacing.x2)
+        .background(LAAColor.background.ignoresSafeArea(edges: .bottom))
+        .overlay(alignment: .top) {
+            LAAColor.separator.frame(height: 1 / displayScale).accessibilityHidden(true)
+        }
     }
 
     /// On the Mac the action sits at the end of the page, not in a bar.

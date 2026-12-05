@@ -79,18 +79,24 @@ struct LAAWorkSectionSelector: View {
                     }
                         .fixedSize(horizontal: true, vertical: true)
                         .padding(.horizontal, desktop ? LAASpace.s12 : LAASpace.s8)
-                        .frame(maxWidth: equal ? .infinity : nil, minHeight: hit)
+                        .frame(maxWidth: equal ? .infinity : nil,
+                               minHeight: (!desktop && !typeSize.isAccessibilitySize) ? max(control.height - 6, 28) : hit)
                         .background {
                             if selected && !desktop {
-                                RoundedRectangle(cornerRadius: control.radius)
+                                let pillRadius = max(control.radius - 3, 6)
+                                RoundedRectangle(cornerRadius: pillRadius, style: .continuous)
                                     .fill(LAAColor.selectionFill)
-                                    .frame(height: typeSize.isAccessibilitySize ? nil : control.height)
+                                    .overlay(
+                                        RoundedRectangle(cornerRadius: pillRadius, style: .continuous)
+                                            .strokeBorder(LAAColor.link.opacity(0.35), lineWidth: LAAStroke.rule)
+                                    )
                             } else if desktop && hovered == section && !selected {
                                 RoundedRectangle(cornerRadius: control.radius)
                                     .fill(LAAColor.subtleSurface)
                                     .frame(height: typeSize.isAccessibilitySize ? nil : control.height)
                             }
                         }
+                        .frame(minHeight: hit)
                         .overlay(alignment: .bottom) {
                             if desktop && selected {
                                 Rectangle().fill(LAAColor.link).frame(height: LAAStroke.ruleStrong)
@@ -109,17 +115,9 @@ struct LAAWorkSectionSelector: View {
                 .accessibilityIdentifier("work.section.\(section.rawValue)")
             }
         }
-        .padding(.horizontal, desktop ? LAASpace.s4 : 0)
-        .background {
-            if !desktop {
-                RoundedRectangle(cornerRadius: control.radius)
-                    .fill(.clear)
-                    .frame(height: typeSize.isAccessibilitySize ? nil : control.height)
-                    .laaGlass(in: RoundedRectangle(cornerRadius: control.radius), interactive: false, tinted: false)
-                    .allowsHitTesting(false)
-                    .accessibilityHidden(true)
-            }
-        }
+        .padding(.horizontal, desktop ? LAASpace.s4 : LAASpace.s4)
+        .frame(height: (!desktop && !typeSize.isAccessibilitySize) ? control.height : nil)
+        .modifier(LAAWorkSectionTrackModifier(desktop: desktop, radius: control.radius))
     }
 
     private func count(_ section: Section) -> Int {
@@ -129,6 +127,23 @@ struct LAAWorkSectionSelector: View {
     private func label(_ section: Section) -> String {
         let number = count(section)
         return number > 0 ? "\(section.title) \(number)" : section.title
+    }
+}
+
+/// Applies Liquid Glass directly to the selector HStack on iPhone so iOS 26/27
+/// `GlassEffectContainer` renders segment labels and the selected pill crisply
+/// above the glass layer instead of fogging them behind a `.background` glass slab.
+private struct LAAWorkSectionTrackModifier: ViewModifier {
+    let desktop: Bool
+    let radius: CGFloat
+
+    func body(content: Content) -> some View {
+        if desktop {
+            content
+        } else {
+            content.laaGlass(in: RoundedRectangle(cornerRadius: radius, style: .continuous),
+                             interactive: false, tinted: false)
+        }
     }
 }
 #endif

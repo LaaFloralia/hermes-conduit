@@ -465,8 +465,12 @@ final class OfflineChatCacheTests: XCTestCase {
         XCTAssertTrue(appState.composerWaitsForChat)
         XCTAssertEqual(appState.composerAction(hasText: true, hasAttachments: false), .send)
         XCTAssertEqual(
-            appState.composerAction(hasText: true, hasAttachments: true), .unavailable,
-            "Attachments wait for the chat itself"
+            appState.composerAction(hasText: true, hasAttachments: true), .send,
+            "Text+attachments queue in PendingComposerSend while the chat connects"
+        )
+        XCTAssertEqual(
+            appState.composerAction(hasText: false, hasAttachments: true), .send,
+            "Image-only sends also queue in PendingComposerSend while the chat connects"
         )
         appState.isConnecting = false
         appState.isConnected = true
@@ -497,7 +501,8 @@ final class OfflineChatCacheTests: XCTestCase {
         XCTAssertEqual(pending.draftSessionID, "stored-a")
         XCTAssertFalse(appState.isConnected, "Queueing must not claim transport or send directly")
         XCTAssertFalse(appState.composerIsEnabled, "Live controls remain unavailable")
-        XCTAssertEqual(appState.composerAction(hasText: true, hasAttachments: true), .unavailable)
+        XCTAssertEqual(appState.composerAction(hasText: true, hasAttachments: true), .send)
+        XCTAssertEqual(appState.composerAction(hasText: false, hasAttachments: true), .send)
 
         appState.lastConnectionFailure = .loginRequired
         XCTAssertFalse(appState.composerWaitsForChat, "A refused sign-in cannot queue automatic sends")
@@ -2340,10 +2345,46 @@ final class OfflineChatCacheTests: XCTestCase {
         XCTAssertEqual(appState.turnState, .running)
         XCTAssertNotNil(appState.pendingComposerSendOnScreen)
         XCTAssertEqual(appState.composerAction(hasText: false, hasAttachments: false), .stop)
-        XCTAssertEqual(appState.composerAction(hasText: false, hasAttachments: true), .stop)
+        XCTAssertEqual(appState.composerAction(hasText: false, hasAttachments: true), .send,
+                       "Image-only send joins the waiting message in order")
         XCTAssertEqual(appState.composerAction(hasText: true, hasAttachments: false), .send,
                        "Further text joins the waiting message in order")
-        XCTAssertEqual(appState.composerAction(hasText: true, hasAttachments: true), .unavailable)
+        XCTAssertEqual(appState.composerAction(hasText: true, hasAttachments: true), .send,
+                       "Text with attachments joins the waiting message in order")
+    }
+
+    func testImageOnlyPendingComposerSendQueuesPersistsAppendsAndRestores() throws {
+        let (appState, store, dashboard) = makeAppState()
+        seedCopy(store, dashboard: dashboard)
+        appState.presentOfflineChatIfAvailable(dashboardID: dashboard)
+        appState.isConnecting = true
+
+        let photo = Attachment(id: "img-1", name: "shot.png", uri: "file:///tmp/shot.png", mimeType: "image/png", kind: .image)
+        XCTAssertTrue(appState.sendWhenConnected("", attachments: [photo], replyReference: nil))
+        let pending = try XCTUnwrap(appState.pendingComposerSendOnScreen)
+        XCTAssertEqual(pending.draftText, "")
+        XCTAssertEqual(pending.attachments, [photo])
+        XCTAssertEqual(pending.draft.attachments, [photo])
+
+        // Round-trips cleanly on disk including attachments.
+        let reloaded = store.loadPendingSends(dashboardID: dashboard)
+        XCTAssertEqual(reloaded.count, 1)
+        XCTAssertEqual(reloaded.first?.attachments, [photo])
+
+        // Appending text (or a second image) preserves the original image in order.
+        let photo2 = Attachment(id: "img-2", name: "shot2.png", uri: "file:///tmp/shot2.png", mimeType: "image/png", kind: .image)
+        XCTAssertTrue(appState.sendWhenConnected("確認お願いします", attachments: [photo2], replyReference: nil))
+        let combined = try XCTUnwrap(appState.pendingComposerSendOnScreen)
+        XCTAssertEqual(combined.draftText, "確認お願いします")
+        XCTAssertEqual(combined.attachments, [photo, photo2])
+
+        // Legacy JSON without `attachments` key still decodes cleanly with [].
+        let legacyJSON = """
+        {"id":"\(UUID().uuidString)","draftText":"legacy","dashboardID":"\(dashboard.uuidString)","profile":"default","sessionIDs":["stored-a"],"draftSessionID":"stored-a","isNewChat":false,"title":"A","queuedAt":0}
+        """.data(using: .utf8)!
+        let decodedLegacy = try JSONDecoder().decode(PendingComposerSend.self, from: legacyJSON)
+        XCTAssertEqual(decodedLegacy.draftText, "legacy")
+        XCTAssertTrue(decodedLegacy.attachments.isEmpty)
     }
 
     func testRestoringOneMessageDoesNotOverwriteAnotherWaitingMessage() throws {

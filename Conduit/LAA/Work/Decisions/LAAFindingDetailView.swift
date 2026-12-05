@@ -7,6 +7,7 @@ import SwiftUI
 struct LAAFindingDetailView: View {
     @EnvironmentObject private var bridge: LAABridgeSession
     @Environment(\.laaDesktop) private var laaDesktop
+    @Environment(\.displayScale) private var displayScale
     @ObservedObject var board: LAAFindingBoard
     let onFinished: () -> Void
 
@@ -146,7 +147,12 @@ struct LAAFindingDetailView: View {
             dismissButton
         }
         .padding(.horizontal, LAASpacing.horizontal)
-        .padding(.vertical, LAASpacing.x2)
+        .padding(.top, LAASpacing.x3)
+        .padding(.bottom, LAASpacing.x2)
+        .background(LAAColor.background.ignoresSafeArea(edges: .bottom))
+        .overlay(alignment: .top) {
+            LAAColor.separator.frame(height: 1 / displayScale).accessibilityHidden(true)
+        }
     }
 
     private var desktopAction: some View {

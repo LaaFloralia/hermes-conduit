@@ -2,13 +2,23 @@
 import SwiftUI
 import SafariServices
 
-/// D-17: web addresses in a decision's summary, option detail and impact are
-/// links. Only http(s) is detected; the text itself is never parsed as
-/// Markdown, so an agent's words show exactly as written.
+/// D-17: web (`http(s)`) and in-app (`hortensia://`, `laa://`) addresses in a
+/// decision's summary, option detail, impact, and answer are tappable links.
+/// Supports both bare URLs and explicit Markdown `[label](url)` links without
+/// altering surrounding prose.
 enum LAADecisionLinks {
-    private static let detector = try? NSDataDetector(types: NSTextCheckingResult.CheckingType.link.rawValue)
-    private static let appLinkPattern = try! NSRegularExpression(pattern: #"(?:hortensia|laa)://[A-Za-z0-9_\-./?=&%+]+"#)
-    private static let trailingPunctuation: Set<Character> = [".", ",", ";", ":", "!", "?", ")", "。", "、", "，", "；", "：", "！", "？", "）", "」", "』"]
+    /// RFC-3986 ASCII URL characters only so adjacent Japanese/CJK prose or fullwidth
+    /// punctuation never gets swallowed into a bare URL.
+    private static let linkPattern = try! NSRegularExpression(
+        pattern: #"\[([^\]\n]+)\]\(((?i:https?|hortensia|laa)://[A-Za-z0-9\-._~:/?#\[\]@!$&'()*+,;=%]+)\)|((?i:https?|hortensia|laa)://[A-Za-z0-9\-._~:/?#\[\]@!$&'()*+,;=%]+)"#
+    )
+    private static let trailingPunctuation: Set<Character> = [".", ",", ";", ":", "!", "?", ")", "]", "}", "。", "、", "，", "；", "：", "！", "？", "）", "」", "』"]
+
+    private struct Match {
+        let range: NSRange
+        let displayLabel: String
+        let url: URL
+    }
 
     /// Supported web (`http(s)`) and in-app (`hortensia://`, `laa://`) addresses in `text`, without duplicates.
     static func urls(in text: String) -> [URL] {
@@ -16,16 +26,48 @@ enum LAADecisionLinks {
         return matches(in: text).map(\.url).filter { seen.insert($0).inserted }
     }
 
+    /// The exact visible plain text produced by `attributed(_:)` (resolving Markdown `[label](url)`
+    /// to `label`) so layout-mirroring layers wrap identically without exposing duplicate links.
+    static func plainDisplayText(_ text: String) -> String {
+        let found = matches(in: text)
+        guard !found.isEmpty else { return text }
+        let ns = text as NSString
+        var output = ""
+        var cursor = 0
+        for match in found {
+            if match.range.location > cursor {
+                output += ns.substring(with: NSRange(location: cursor, length: match.range.location - cursor))
+            }
+            output += match.displayLabel
+            cursor = NSMaxRange(match.range)
+        }
+        if cursor < ns.length {
+            output += ns.substring(from: cursor)
+        }
+        return output
+    }
+
     /// `text` with each address carrying `.link`, accent colour, and an underline.
     static func attributed(_ text: String) -> AttributedString {
-        var result = AttributedString(text)
-        for match in matches(in: text) {
-            guard let range = Range(match.range, in: text),
-                  let lower = AttributedString.Index(range.lowerBound, within: result),
-                  let upper = AttributedString.Index(range.upperBound, within: result) else { continue }
-            result[lower..<upper].link = match.url
-            result[lower..<upper].underlineStyle = .single
-            result[lower..<upper].foregroundColor = LAAColor.link
+        let found = matches(in: text)
+        guard !found.isEmpty else { return AttributedString(text) }
+        let ns = text as NSString
+        var result = AttributedString()
+        var cursor = 0
+        for match in found {
+            if match.range.location > cursor {
+                let plain = ns.substring(with: NSRange(location: cursor, length: match.range.location - cursor))
+                result.append(AttributedString(plain))
+            }
+            var linkText = AttributedString(match.displayLabel)
+            linkText.link = match.url
+            linkText.underlineStyle = .single
+            linkText.foregroundColor = LAAColor.link
+            result.append(linkText)
+            cursor = NSMaxRange(match.range)
+        }
+        if cursor < ns.length {
+            result.append(AttributedString(ns.substring(from: cursor)))
         }
         return result
     }
@@ -38,29 +80,43 @@ enum LAADecisionLinks {
         return ["drive", "assets", "work", "today", "brain", "chat"].contains(host)
     }
 
+    /// Whether `url` is a supported web (`http(s)`) or in-app (`hortensia://`, `laa://`) link.
+    static func isSupportedURL(_ url: URL) -> Bool {
+        if isSupportedAppLink(url) { return true }
+        guard let scheme = url.scheme?.lowercased(), scheme == "https" || scheme == "http" else { return false }
+        return url.host()?.isEmpty == false
+    }
+
     /// VoiceOver's name for one link: 「リンクを開く example.com」.
     static func actionName(_ url: URL) -> String { "リンクを開く \(url.host() ?? url.absoluteString)" }
 
-    private static func matches(in text: String) -> [(range: NSRange, url: URL)] {
+    private static func matches(in text: String) -> [Match] {
         guard !text.isEmpty else { return [] }
-        let whole = NSRange(text.startIndex..., in: text)
-        var found: [(range: NSRange, url: URL)] = detector?.matches(in: text, range: whole).compactMap { match in
-            guard let url = match.url, let scheme = url.scheme?.lowercased(), scheme == "https" || scheme == "http",
-                  url.host()?.isEmpty == false else { return nil }
-            return (match.range, url)
-        } ?? []
         let ns = text as NSString
-        for match in appLinkPattern.matches(in: text, range: whole) {
-            var range = match.range
-            var token = ns.substring(with: range)
-            while let last = token.last, trailingPunctuation.contains(last) {
-                token.removeLast()
-                range.length -= 1
+        let whole = NSRange(location: 0, length: ns.length)
+        var found: [Match] = []
+        for match in linkPattern.matches(in: text, range: whole) {
+            if match.range(at: 1).location != NSNotFound, match.range(at: 2).location != NSNotFound {
+                let label = ns.substring(with: match.range(at: 1))
+                let rawURL = ns.substring(with: match.range(at: 2))
+                guard let url = URL(string: rawURL), isSupportedURL(url) else { continue }
+                found.append(Match(range: match.range, displayLabel: label, url: url))
+            } else if match.range(at: 3).location != NSNotFound {
+                var range = match.range(at: 3)
+                var token = ns.substring(with: range)
+                while let last = token.last, trailingPunctuation.contains(last) {
+                    if last == ")" && token.filter({ $0 == "(" }).count >= token.filter({ $0 == ")" }).count { break }
+                    token.removeLast()
+                    range.length -= 1
+                }
+                guard let url = URL(string: token), isSupportedURL(url) else { continue }
+                let label = LAADriveDeepLink(url: url) != nil
+                    ? LAADecisionTextFormatter.compactLinkLabel(for: url)
+                    : token
+                found.append(Match(range: range, displayLabel: label, url: url))
             }
-            guard let url = URL(string: token), isSupportedAppLink(url) else { continue }
-            found.append((range, url))
         }
-        return found.sorted { $0.range.location < $1.range.location }
+        return found
     }
 }
 

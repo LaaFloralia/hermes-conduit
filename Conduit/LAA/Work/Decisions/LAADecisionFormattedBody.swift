@@ -197,7 +197,7 @@ enum LAADecisionTextFormatter {
     }
 
     private static let inlinePattern = try! NSRegularExpression(pattern:
-        #"\[([^\]\n]+)\]\(((?:https?|hortensia|laa)://[^\s)]+)\)|\*\*([^*\n]+?)\*\*|`([^`\n]+)`|((?:https?|hortensia|laa)://[^\s\[\]\{\}<>"“”'‘’（）「」『』]+)"#)
+        #"\[([^\]\n]+)\]\(((?i:https?|hortensia|laa)://[A-Za-z0-9\-._~:/?#\[\]@!$&'()*+,;=%]+)\)|\*\*([^*\n]+?)\*\*|`([^`\n]+)`|((?i:https?|hortensia|laa)://[A-Za-z0-9\-._~:/?#\[\]@!$&'()*+,;=%]+)"#)
 
     private static let trailingURLPunctuation: Set<Character> = [".", ",", ";", ":", "!", "?", ")", "。", "、", "，", "；", "：", "！", "？", "）", "」", "』"]
 

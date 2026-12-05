@@ -1,4 +1,6 @@
 #if LAA_BUILD
+import LAAKit
+import SwiftUI
 import XCTest
 @testable import Conduit
 
@@ -854,6 +856,40 @@ final class LAAWorkTests: XCTestCase {
         XCTAssertFalse(LAAWorkSectionSelector.showsDivider(before: 3, in: sections, selection: .decisions))
         XCTAssertTrue(LAAWorkSectionSelector.showsDivider(before: 2, in: sections, selection: .projects))
         XCTAssertTrue(LAAWorkSectionSelector.showsDivider(before: 3, in: sections, selection: .projects))
+    }
+
+    func testWorkSectionSelectorContrastMeetsWCAGAAInLightAndDarkThemes() {
+        func relativeLuminance(_ rgb: LAARGB) -> Double {
+            func linear(_ c: Double) -> Double {
+                c <= 0.03928 ? c / 12.92 : pow((c + 0.055) / 1.055, 2.4)
+            }
+            return 0.2126 * linear(rgb.red) + 0.7152 * linear(rgb.green) + 0.0722 * linear(rgb.blue)
+        }
+        func contrast(_ a: LAARGB, _ b: LAARGB) -> Double {
+            let l1 = max(relativeLuminance(a), relativeLuminance(b))
+            let l2 = min(relativeLuminance(a), relativeLuminance(b))
+            return (l1 + 0.05) / (l2 + 0.05)
+        }
+        for theme in LAAThemeSets.all {
+            for dark in [false, true] {
+                let c = theme.colors(dark: dark)
+                let selectedRatio = contrast(c.accent, c.selection)
+                let unselectedSurfaceRatio = contrast(c.text, c.surface)
+                let unselectedBgRatio = contrast(c.text, c.bg)
+                XCTAssertGreaterThanOrEqual(
+                    selectedRatio, 4.5,
+                    "Selected Work tab label contrast failed for \(theme.id) dark=\(dark): \(selectedRatio)"
+                )
+                XCTAssertGreaterThanOrEqual(
+                    unselectedSurfaceRatio, 4.5,
+                    "Unselected Work tab label contrast (surface) failed for \(theme.id) dark=\(dark): \(unselectedSurfaceRatio)"
+                )
+                XCTAssertGreaterThanOrEqual(
+                    unselectedBgRatio, 4.5,
+                    "Unselected Work tab label contrast (bg) failed for \(theme.id) dark=\(dark): \(unselectedBgRatio)"
+                )
+            }
+        }
     }
 }
 #endif

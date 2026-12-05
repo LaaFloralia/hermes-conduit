@@ -153,18 +153,21 @@ extension AppState {
     /// it, after any message already waiting there. False when there is no
     /// chat it could wait for.
     @discardableResult
-    func sendWhenConnected(_ text: String, replyReference: ComposerReplyReference?,
+    func sendWhenConnected(_ text: String, attachments: [Attachment] = [], replyReference: ComposerReplyReference?,
                            draftKey: ComposerDraftKey? = nil, composerDraft: ComposerDraft? = nil) -> Bool {
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard composerWaitsForChat, !trimmed.isEmpty, Self.parseSlashCommand(trimmed) == nil,
+        let hasContent = !trimmed.isEmpty || !attachments.isEmpty
+        let isSlashCommand = attachments.isEmpty && !trimmed.isEmpty && Self.parseSlashCommand(trimmed) != nil
+        guard composerWaitsForChat, hasContent, !isSlashCommand,
               let dashboardID = activeDashboardID else { return false }
         let pending: PendingComposerSend
         if let waiting = pendingComposerSendOnScreen {
-            pending = waiting.appending(trimmed, replyReference: replyReference)
+            pending = waiting.appending(trimmed, attachments: attachments, replyReference: replyReference)
         } else {
             guard let chat = waitingChatOnScreen() else { return false }
             pending = PendingComposerSend(
                 draftText: trimmed,
+                attachments: attachments,
                 replyReference: replyReference,
                 dashboardID: dashboardID,
                 profile: activeProfile,
@@ -358,10 +361,10 @@ extension AppState {
             guard let self else { return }
             #if LAA_BUILD
             let sent = await LAAChatTurnIdentity.$pendingID.withValue(pending.id) {
-                await self.submitComposer(text: pending.outboundText, context: context)
+                await self.submitComposer(text: pending.outboundText, attachments: pending.attachments, context: context)
             }
             #else
-            let sent = await self.submitComposer(text: pending.outboundText, context: context)
+            let sent = await self.submitComposer(text: pending.outboundText, attachments: pending.attachments, context: context)
             #endif
             self.deliveringPendingComposerSendIDs.remove(pending.id)
             if sent {

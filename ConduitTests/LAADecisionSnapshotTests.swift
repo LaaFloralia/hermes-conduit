@@ -1,4 +1,5 @@
 #if LAA_BUILD && DEBUG
+import LAAKit
 import SwiftUI
 import UIKit
 import XCTest
@@ -83,6 +84,61 @@ final class LAADecisionSnapshotTests: XCTestCase {
         }
     }
 
+    func testWorkSubTabsAndJ4DecisionSheetLightAndDark() throws {
+        let j4 = LAADecision(
+            id: "dec_5332e6eb429563ad",
+            title: "HP PR動画v2の確認・承認",
+            summary: """
+            HP PR動画v2の確認をお願いします。
+            ・動画（最新版）：hortensia://drive?account=workspace&id=1kdPkFDutyfCWITBZMvU3ekZ2WomFbi-q&kind=file
+            ・全34カット一覧：hortensia://drive?account=workspace&id=1p_-PPI2JDSrdNzli7mgDOj5t1zITKuhC&kind=file
+            """,
+            options: [
+                .init(label: "社長確認OK（このまま確定・HP反映）", detail: "Driveの最新版で公開準備へ進みます。", recommended: true),
+                .init(label: "カット差し替え・修正を依頼", detail: "修正点をコメントに書いてください。"),
+                .init(label: "一旦保留して再検討する", detail: "別案と並べて判断します。"),
+            ],
+            impact: "確定した動画をLAA公式サイトのヒーローへ反映します。",
+            deadline: iso(24),
+            source: .init(paseoAgentId: "a4", sessionId: nil, name: "HP｜PR動画v2"),
+            createdAt: iso(-1)
+        )
+        let board = LAADecisionBoard()
+        board.setForTesting([j4])
+
+        for style in [UIUserInterfaceStyle.light, .dark] {
+            let suffix = style == .dark ? "dark" : "light"
+            let workScreen = VStack(alignment: .leading, spacing: LAASpacing.x4) {
+                LAAScreenHeader(title: "Work", identifier: "laa.work.title")
+                    .padding(.horizontal, LAASpacing.horizontal)
+                LAAGlassCluster(spacing: LAASpace.s12) {
+                    VStack(alignment: .leading, spacing: LAASpace.s12) {
+                        LAAWorkSectionSelector(selection: .constant(.projects), decisions: 3)
+                        LAASearchField(placeholder: "Search", text: .constant(""), identifier: "laa.work.search", glass: true)
+                    }
+                }
+                .padding(.horizontal, LAASpacing.horizontal)
+                LAASegmentedControl(
+                    values: LAAWorkHub.DecisionSection.allCases,
+                    selection: .constant(LAAWorkHub.DecisionSection.decisions),
+                    title: { $0.title },
+                    identifier: { "work.decisions.tab.\($0.rawValue)" },
+                    count: { $0 == .decisions ? 3 : nil }
+                )
+                .padding(.horizontal, LAASpacing.horizontal)
+                Spacer()
+            }
+            .padding(.top, LAASpacing.x4)
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .background(LAAColor.background.ignoresSafeArea())
+            .environment(\.laaDesktop, false)
+
+            try capture(workScreen, style: style, name: "after-work-subtabs-\(suffix)")
+            try capture(detail(j4, board: board, preselected: nil).environment(\.laaDesktop, false),
+                        style: style, name: "after-decision-j4-\(suffix)")
+        }
+    }
+
     private func list(_ board: LAADecisionBoard) -> some View {
         NavigationStack {
             LAADecisionBoardView(board: board, drafts: LAAWorkDrafts.makeStore(fileURL: tempFile()), loadsOnAppear: false)
@@ -130,6 +186,11 @@ final class LAADecisionSnapshotTests: XCTestCase {
         attachment.name = name
         attachment.lifetime = .keepAlways
         add(attachment)
+        if let dir = ProcessInfo.processInfo.environment["LAA_CAPTURE_SHOTS_DIR"], !dir.isEmpty,
+           let png = image.pngData() {
+            let outURL = URL(fileURLWithPath: dir).appendingPathComponent("\(name).png")
+            try? png.write(to: outURL, options: .atomic)
+        }
     }
 }
 #endif
