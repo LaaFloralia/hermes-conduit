@@ -825,6 +825,12 @@ export function createSessionService({
     };
   }
 
+  function sentMessageIds(record) {
+    return outboxEntries(record)
+      .filter((entry) => entry?.status === 'sent' && typeof entry.id === 'string' && entry.id.length > 0)
+      .map((entry) => entry.id);
+  }
+
   /// Take back a message that has not been delivered (queued or failed). The
   /// text is returned so the app can put it back into the draft.
   function withdrawQueued(id, messageId) {
@@ -1804,6 +1810,9 @@ export function createSessionService({
       // end. The app shows them as 順番待ち so an accepted message never looks
       // lost while it is held.
       queue: queueView(record),
+      // Recently delivered follow-up message IDs so clients can deterministically
+      // confirm acceptance via read-only GET after a transport drop.
+      recentSentMessageIds: sentMessageIds(record),
       result: record.result ?? null,
       stopRequestedAt: record.stopRequestedAt ?? null,
       createdAt: record.createdAt,

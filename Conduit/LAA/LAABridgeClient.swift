@@ -1,6 +1,9 @@
 #if LAA_BUILD
 import Foundation
+import OSLog
 import Security
+
+private let laaBridgeClientLog = Logger(subsystem: "com.laa.hortensia", category: "BridgeClient")
 
 struct LAABridgeCredentials: Codable, Equatable {
     let baseURL: URL
@@ -156,6 +159,20 @@ struct LAABridgeHTTPError: Error, Equatable {
     var legacyError: LAABridgeError { .response(status: status, code: code) }
 }
 
+/// Preserves exact transport/decode classification for Work submission recovery
+/// without altering `LAABridgeError`'s existing cases for other callers.
+struct LAABridgeDetailedError: Error, Equatable {
+    enum Kind: Equatable {
+        case decodeMismatch(status: Int, requestId: String?, summary: String)
+        case timeout(seconds: TimeInterval)
+        case connectionLost(code: Int)
+        case networkUnreachable(code: Int)
+        case invalidHTTPResponse
+    }
+    let bridgeError: LAABridgeError
+    let kind: Kind
+}
+
 private struct BridgeEnvelope<T: Decodable>: Decodable {
     let data: T
     let requestId: String
@@ -282,7 +299,41 @@ struct LAABridgeClient {
                                timeout: TimeInterval? = nil) async throws -> LAABridgeResponse<T> {
         try await send(baseURL: credentials.baseURL, path: path, method: method, body: jsonBody,
                        token: credentials.token, key: idempotencyKey, ifMatch: ifMatch,
-                       ifNoneMatch: ifNoneMatch, timeout: timeout)
+                       ifNoneMatch: ifNoneMatch, timeout: timeout, detailed: false)
+    }
+
+    /// Same wire request as `request(...)`, but surfaces `LAABridgeDetailedError`
+    /// on decode mismatch / timeout / transport drop instead of collapsing them.
+    func requestDetailed<T: Decodable>(method: String, path: String, jsonBody: Data? = nil,
+                                       credentials: LAABridgeCredentials, idempotencyKey: LAABridgeIdempotencyKey? = nil,
+                                       ifMatch: String? = nil, ifNoneMatch: String? = nil,
+                                       timeout: TimeInterval? = nil) async throws -> LAABridgeResponse<T> {
+        try await send(baseURL: credentials.baseURL, path: path, method: method, body: jsonBody,
+                       token: credentials.token, key: idempotencyKey, ifMatch: ifMatch,
+                       ifNoneMatch: ifNoneMatch, timeout: timeout, detailed: true)
+    }
+
+    /// Formats a non-PII diagnostic summary of a `DecodingError` (coding path +
+    /// failure kind only; never logs response payload values or user text).
+    static func describeDecodingError(_ error: Error) -> String {
+        func formatPath(_ path: [CodingKey]) -> String {
+            path.isEmpty ? "<root>" : path.map { $0.intValue.map { "[\($0)]" } ?? $0.stringValue }.joined(separator: ".")
+        }
+        guard let decoding = error as? DecodingError else {
+            return String(describing: type(of: error))
+        }
+        switch decoding {
+        case .keyNotFound(let key, let ctx):
+            return "keyNotFound(\(formatPath(ctx.codingPath + [key])))"
+        case .typeMismatch(let type, let ctx):
+            return "typeMismatch(\(type)@\(formatPath(ctx.codingPath)))"
+        case .valueNotFound(let type, let ctx):
+            return "valueNotFound(\(type)@\(formatPath(ctx.codingPath)))"
+        case .dataCorrupted(let ctx):
+            return "dataCorrupted(\(formatPath(ctx.codingPath)))"
+        @unknown default:
+            return "decodingError"
+        }
     }
 
     /// Mac Catalyst enrolls as a Mac; every other build keeps the value the
@@ -300,14 +351,15 @@ struct LAABridgeClient {
     private func send<T: Decodable>(baseURL: URL, path: String, method: String = "GET",
                                      body: Data? = nil, token: String? = nil,
                                      key: LAABridgeIdempotencyKey? = nil, ifMatch: String? = nil, ifNoneMatch: String? = nil,
-                                     timeout: TimeInterval? = nil) async throws -> LAABridgeResponse<T> {
+                                     timeout: TimeInterval? = nil, detailed: Bool = false) async throws -> LAABridgeResponse<T> {
         guard path.hasPrefix("/v1/"), !path.hasPrefix("//"),
               let url = URL(string: path, relativeTo: baseURL)?.absoluteURL,
               url.host == baseURL.host, url.scheme == baseURL.scheme, url.port == baseURL.port else {
             throw LAABridgeError.invalidAddress
         }
+        let effectiveTimeout = timeout ?? 20
         var request = URLRequest(url: url)
-        request.timeoutInterval = timeout ?? 20
+        request.timeoutInterval = effectiveTimeout
         request.httpMethod = method
         request.httpBody = body
         request.setValue("application/json", forHTTPHeaderField: "Accept")
@@ -331,33 +383,79 @@ struct LAABridgeClient {
                  .serverCertificateHasUnknownRoot, .serverCertificateNotYetValid, .clientCertificateRejected,
                  .clientCertificateRequired:
                 throw LAABridgeError.tlsFailed
-            case .cancelled: throw CancellationError()
-            default: throw LAABridgeError.networkUnreachable
+            case .cancelled:
+                throw CancellationError()
+            case .timedOut:
+                laaBridgeClientLog.error("Bridge transport timeout: \(method, privacy: .public) \(path, privacy: .public) timeout=\(effectiveTimeout, privacy: .public)s")
+                if detailed {
+                    throw LAABridgeDetailedError(bridgeError: .networkUnreachable, kind: .timeout(seconds: effectiveTimeout))
+                }
+                throw LAABridgeError.networkUnreachable
+            case .networkConnectionLost, .cannotLoadFromNetwork:
+                laaBridgeClientLog.error("Bridge connection lost: \(method, privacy: .public) \(path, privacy: .public) code=\(error.code.rawValue, privacy: .public)")
+                if detailed {
+                    throw LAABridgeDetailedError(bridgeError: .networkUnreachable, kind: .connectionLost(code: error.code.rawValue))
+                }
+                throw LAABridgeError.networkUnreachable
+            default:
+                laaBridgeClientLog.error("Bridge transport error: \(method, privacy: .public) \(path, privacy: .public) code=\(error.code.rawValue, privacy: .public)")
+                if detailed {
+                    throw LAABridgeDetailedError(bridgeError: .networkUnreachable, kind: .networkUnreachable(code: error.code.rawValue))
+                }
+                throw LAABridgeError.networkUnreachable
             }
-        } catch { throw LAABridgeError.networkUnreachable }
+        } catch {
+            laaBridgeClientLog.error("Bridge unexpected transport error: \(method, privacy: .public) \(path, privacy: .public) type=\(String(describing: type(of: error)), privacy: .public)")
+            if detailed {
+                throw LAABridgeDetailedError(bridgeError: .networkUnreachable, kind: .networkUnreachable(code: -1))
+            }
+            throw LAABridgeError.networkUnreachable
+        }
         #if DEBUG
         try labPolicy.verifyBridgeResponse(response)
         #endif
-        guard let http = response as? HTTPURLResponse else { throw LAABridgeError.invalidResponse }
+        guard let http = response as? HTTPURLResponse else {
+            if detailed {
+                throw LAABridgeDetailedError(bridgeError: .invalidResponse, kind: .invalidHTTPResponse)
+            }
+            throw LAABridgeError.invalidResponse
+        }
         guard (200..<300).contains(http.statusCode) else {
             if http.statusCode == 304 {
                 throw LAABridgeHTTPError(status: 304, code: nil, message: nil, retryable: nil, details: nil,
                                          requestId: http.value(forHTTPHeaderField: "X-Request-Id"),
                                          currentETag: http.value(forHTTPHeaderField: "ETag"))
             }
-            let envelope = try? JSONDecoder().decode(BridgeErrorEnvelope.self, from: data)
+            let envelope: BridgeErrorEnvelope?
+            do {
+                envelope = try JSONDecoder().decode(BridgeErrorEnvelope.self, from: data)
+            } catch {
+                let summary = Self.describeDecodingError(error)
+                laaBridgeClientLog.warning("Bridge error envelope decode failed: \(method, privacy: .public) \(path, privacy: .public) status=\(http.statusCode, privacy: .public) bytes=\(data.count, privacy: .public) detail=\(summary, privacy: .public)")
+                envelope = nil
+            }
             let details = envelope?.error.details
             let currentETag = http.value(forHTTPHeaderField: "ETag") ??
                 ([412, 428].contains(http.statusCode) ? details?.currentETag : nil)
             throw LAABridgeHTTPError(status: http.statusCode, code: envelope?.error.code,
                                      message: envelope?.error.message, retryable: envelope?.error.retryable,
-                                     details: details, requestId: envelope?.requestId, currentETag: currentETag)
+                                     details: details, requestId: envelope?.requestId ?? http.value(forHTTPHeaderField: "X-Request-Id"),
+                                     currentETag: currentETag)
         }
-        guard let envelope = try? JSONDecoder().decode(BridgeEnvelope<T>.self, from: data) else {
+        do {
+            let envelope = try JSONDecoder().decode(BridgeEnvelope<T>.self, from: data)
+            return LAABridgeResponse(data: envelope.data, requestId: envelope.requestId,
+                                     status: http.statusCode, etag: http.value(forHTTPHeaderField: "ETag"))
+        } catch {
+            let summary = Self.describeDecodingError(error)
+            let reqID = http.value(forHTTPHeaderField: "X-Request-Id")
+            laaBridgeClientLog.error("Bridge response decode failed: \(method, privacy: .public) \(path, privacy: .public) status=\(http.statusCode, privacy: .public) target=\(String(describing: T.self), privacy: .public) reqId=\(reqID ?? "-", privacy: .public) detail=\(summary, privacy: .public)")
+            if detailed {
+                throw LAABridgeDetailedError(bridgeError: .invalidResponse,
+                                             kind: .decodeMismatch(status: http.statusCode, requestId: reqID, summary: summary))
+            }
             throw LAABridgeError.invalidResponse
         }
-        return LAABridgeResponse(data: envelope.data, requestId: envelope.requestId,
-                                 status: http.statusCode, etag: http.value(forHTTPHeaderField: "ETag"))
     }
 }
 

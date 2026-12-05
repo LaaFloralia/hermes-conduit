@@ -675,6 +675,16 @@ final class ComposerDraftStore: ObservableObject {
         submissions.filter { !activeSubmissions.contains($0.id) }
     }
 
+    func isSubmissionActive(_ id: UUID) -> Bool {
+        activeSubmissions.contains(id)
+    }
+
+    func markSubmissionActive(_ id: UUID) {
+        guard submissions.contains(where: { $0.id == id }) else { return }
+        objectWillChange.send()
+        activeSubmissions.insert(id)
+    }
+
     /// Once a new conversation exists, persist its identity before any
     /// message is sent into it. The journal then remains discoverable even
     /// when a process dies before the network response.

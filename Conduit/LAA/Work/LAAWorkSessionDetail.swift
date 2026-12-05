@@ -277,6 +277,9 @@ struct LAAWorkSessionDetail: View {
     private var pendingStop: ComposerDraftStore.Submission? {
         stopKey.flatMap { LAAWorkDrafts.pending(drafts, key: $0) }
     }
+    private var unknownPendingStop: ComposerDraftStore.Submission? {
+        stopKey.flatMap { LAAWorkDrafts.unknownPending(drafts, key: $0) }
+    }
 
     /// The page with its bars. Apart from `body` so the compiler checks the
     /// two halves of the modifier chain separately (it timed out on one).
@@ -533,7 +536,7 @@ struct LAAWorkSessionDetail: View {
                     // One line while the turn runs, in place of the tool
                     // traffic the transcript no longer lists (owner, 2026-11-12).
                     if canStop(session) { LAAWorkProgressLine(compacting: compacting) }
-                    if !canInterrupt(session) || session.resumedTo != nil { actions(session) }
+                    if unknownPendingStop != nil || session.phase == "stop_unconfirmed" { actions(session) }
                 } else if let failure {
                     Label(failure, systemImage: "exclamationmark.triangle.fill").foregroundStyle(LAAColor.attention)
                     Button(LAACopy.WorkTab.retry) { observationEpoch += 1 }
@@ -776,11 +779,11 @@ struct LAAWorkSessionDetail: View {
 
     private func actions(_ session: LAAWorkSession) -> some View {
         VStack(alignment: .leading, spacing: LAASpacing.x3) {
-            if pendingStop != nil {
+            if let unknownStop = unknownPendingStop {
                 Label(LAAWorkPresentation.japanese("中断要求の結果は未確認です。状態を確認してから同じ要求を再照合できます。"), systemImage: "exclamationmark.triangle.fill")
                     .foregroundStyle(LAAColor.attention)
                 Button(LAACopy.WorkTab.checkStop) { Task { await refreshSnapshot() } }.disabled(stopping)
-                Button(LAACopy.WorkTab.retryStop) { if let pendingStop { Task { await performStop(pendingStop) } } }
+                Button(LAACopy.WorkTab.retryStop) { Task { await performStop(unknownStop) } }
                     .disabled(stopping)
             } else if session.phase == "stop_unconfirmed" {
                 Label(LAAWorkPresentation.japanese("停止はまだ確認できていません。"), systemImage: "exclamationmark.triangle.fill")
@@ -1219,6 +1222,7 @@ struct LAAWorkSessionDetail: View {
     @MainActor private func performStop(_ item: ComposerDraftStore.Submission) async {
         guard LAAWorkDrafts.canRepeat(item) else { failure = LAAWorkDrafts.expiredMessage; return }
         guard let (body, key) = LAAWorkDrafts.request(item) else { failure = "中断要求の記録を読み取れません。"; return }
+        drafts.markSubmissionActive(item.id)
         stopping = true
         defer { stopping = false }
         do {

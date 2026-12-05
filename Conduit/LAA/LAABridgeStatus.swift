@@ -207,6 +207,24 @@ final class LAABridgeSession: ObservableObject {
             throw error
         }
     }
+
+    func requestDetailed<T: Decodable>(method: String, path: String, jsonBody: Data? = nil,
+                                       idempotencyKey: LAABridgeIdempotencyKey? = nil, ifMatch: String? = nil,
+                                       ifNoneMatch: String? = nil, timeout: TimeInterval? = nil) async throws -> LAABridgeResponse<T> {
+        guard let current = credentials, status == .paired else { throw LAABridgeError.unauthorized }
+        if studioAuthorizationRevoked, path.hasPrefix("/v1/studio/") { throw LAABridgeError.forbidden }
+        do {
+            let result: LAABridgeResponse<T> = try await client.requestDetailed(
+                method: method, path: path, jsonBody: jsonBody, credentials: current,
+                idempotencyKey: idempotencyKey, ifMatch: ifMatch, ifNoneMatch: ifNoneMatch, timeout: timeout)
+            guard current == credentials, status == .paired,
+                  !path.hasPrefix("/v1/studio/") || !studioAuthorizationRevoked else { throw CancellationError() }
+            return result
+        } catch let error as LAABridgeHTTPError {
+            recordAuthorizationError(error, current: current, path: path)
+            throw error
+        }
+    }
 }
 
 #endif

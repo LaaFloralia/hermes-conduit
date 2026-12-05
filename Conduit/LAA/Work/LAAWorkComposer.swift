@@ -276,6 +276,20 @@ enum LAAWorkDrafts {
     @MainActor static func pending(_ store: ComposerDraftStore, key: ComposerDraftKey) -> ComposerDraftStore.Submission? {
         store.submissions.first { $0.key == key }
     }
+    /// Unresolved submissions whose outcome is genuinely unknown (excludes active
+    /// in-flight writes so a normal request never flashes an unconfirmed warning).
+    @MainActor static func unknownPending(_ store: ComposerDraftStore, key: ComposerDraftKey) -> ComposerDraftStore.Submission? {
+        store.unknownSubmissions.first { $0.key == key }
+    }
+    @MainActor static func unknownPendingAll(_ store: ComposerDraftStore, key: ComposerDraftKey) -> [ComposerDraftStore.Submission] {
+        store.unknownSubmissions.filter { $0.key == key }
+    }
+    @MainActor static func activePending(_ store: ComposerDraftStore, key: ComposerDraftKey) -> ComposerDraftStore.Submission? {
+        store.submissions.first { $0.key == key && store.isSubmissionActive($0.id) }
+    }
+    @MainActor static func activePendingAll(_ store: ComposerDraftStore, key: ComposerDraftKey) -> [ComposerDraftStore.Submission] {
+        store.submissions.filter { $0.key == key && store.isSubmissionActive($0.id) }
+    }
     @MainActor static func personalSubmissions(_ store: ComposerDraftStore) -> [ComposerDraftStore.Submission] {
         store.submissions.filter { $0.key.dashboardID == dashboardID && $0.key.profile == "laa-bridge" &&
             $0.key.sessionID.contains(":linear:") }

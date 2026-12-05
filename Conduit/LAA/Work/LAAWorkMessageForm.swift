@@ -32,6 +32,7 @@ struct LAAWorkMessageForm: View {
     @EnvironmentObject private var bridge: LAABridgeSession
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @ObservedObject var drafts: ComposerDraftStore
+    @ObservedObject private var submissions = LAAWorkSessionSubmissionCoordinator.shared
     let sessionID: String
     let readiness: Readiness
     let onCheckState: () -> Void
@@ -85,8 +86,21 @@ struct LAAWorkMessageForm: View {
     private var draftKey: ComposerDraftKey? {
         bridge.deviceID.map { LAAWorkDrafts.key(deviceID: $0, target: "message:\(sessionID)") }
     }
-    private var pending: ComposerDraftStore.Submission? {
+    /// Any reserved submission (in-flight OR unknown): prevents starting a
+    /// conflicting second write on the same session while one is pending.
+    private var anyPending: ComposerDraftStore.Submission? {
         draftKey.flatMap { LAAWorkDrafts.pending(drafts, key: $0) }
+    }
+    /// Only genuinely unresolved submissions (excludes active in-flight writes
+    /// so normal sends never flash an unconfirmed warning card).
+    private var unknownPending: ComposerDraftStore.Submission? {
+        draftKey.flatMap { LAAWorkDrafts.unknownPending(drafts, key: $0) }
+    }
+    private var activePending: ComposerDraftStore.Submission? {
+        draftKey.flatMap { LAAWorkDrafts.activePending(drafts, key: $0) }
+    }
+    private var activePhase: LAAWorkSubmissionPhase? {
+        activePending.flatMap { submissions.phase(for: $0.id) }
     }
     private func pendingMode(_ item: ComposerDraftStore.Submission) -> Mode? {
         guard let (body, _) = LAAWorkDrafts.request(item), let payload = try? JSONDecoder().decode(Payload.self, from: body) else {
@@ -97,10 +111,10 @@ struct LAAWorkMessageForm: View {
     private var promptPlaceholder: String { mode == .resume ? "続きの指示" : "追加の指示" }
     private var composerPrefix: String { mode == .resume ? "work.resume.composer" : "work.composer" }
     private var canSubmit: Bool {
-        canStart && !sending && pending == nil && !drafts.persistenceFailed
+        canStart && !sending && anyPending == nil && !drafts.persistenceFailed
             && !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
     }
-    private var canAttach: Bool { !sending && pending == nil && attachments.count < 4 }
+    private var canAttach: Bool { !sending && anyPending == nil && attachments.count < 4 }
 
     /// The follow-up row, in the order the owner reads it: the picture, the
     /// model and Fast, then the stop and Send at the trailing edge. Everything
@@ -203,7 +217,15 @@ struct LAAWorkMessageForm: View {
                 Text(verbatim: LAACopy.WorkTab.resumeNewConversation)
                     .laaTextStyle(.secondary).foregroundStyle(LAAColor.secondaryText)
             }
-            if let pending {
+            if activePhase == .reconciling {
+                HStack(spacing: LAASpacing.x2) {
+                    ProgressView().controlSize(.small)
+                    Text(verbatim: "送信結果を確認しています...")
+                }
+                .laaTextStyle(.secondary).foregroundStyle(LAAColor.secondaryText)
+                .accessibilityIdentifier("work.composer.reconciling")
+            }
+            if let pending = unknownPending {
                 VStack(alignment: .leading, spacing: LAASpacing.x2) {
                     Label(LAAWorkPresentation.japanese("送信結果は未確認"), systemImage: "exclamationmark.triangle.fill").foregroundStyle(LAAColor.attention)
                     let resume = pendingMode(pending) == .resume
@@ -211,11 +233,11 @@ struct LAAWorkMessageForm: View {
                                           : LAACopy.WorkTab.unknownFollowUp)
                     Text(verbatim: pending.draft.text).laaTextStyle(.secondary).lineLimit(4)
                     if resume {
-                        Button(LAACopy.WorkTab.checkSuccessor) { Task { await reconcile(pending) } }.disabled(sending)
+                        Button(LAACopy.WorkTab.checkSuccessor) { Task { await reconcileOrRetry(pending, allowResend: false) } }.disabled(sending)
                     } else {
-                        // The same body and key: the Bridge and the engine
-                        // accept one message id once (WP-W1).
-                        Button(LAACopy.WorkTab.resendSameID) { Task { await perform(pending) } }
+                        // Read-only check first, then replay the exact same body
+                        // and idempotency key only if absent on the Bridge.
+                        Button(LAACopy.WorkTab.resendSameID) { Task { await reconcileOrRetry(pending, allowResend: true) } }
                             .disabled(sending || !LAAWorkDrafts.canRepeat(pending))
                             .accessibilityIdentifier("work.composer.resendSameID")
                         Button(LAACopy.WorkTab.resolveSend) { showResolution = true }.disabled(sending)
@@ -237,7 +259,7 @@ struct LAAWorkMessageForm: View {
                 Text(verbatim: LAACopy.WorkTab.resumeRemoveImages).laaTextStyle(.secondary).foregroundStyle(LAAColor.secondaryText)
             }
             LAAWorkComposer(text: $text, revision: $revision, placeholder: promptPlaceholder,
-                            enabled: !sending && pending == nil && !drafts.persistenceFailed, canSend: canStart,
+                            enabled: !sending && anyPending == nil && !drafts.persistenceFailed, canSend: canStart,
                             onChange: saveDraft, onSubmit: { submit() },
                             submitLabel: mode == .resume ? LAACopy.WorkTab.startSuccessor : LAACopy.WorkTab.send,
                             accessibilityPrefix: mode == .resume ? "work.resume.composer" : "work.composer",
@@ -266,16 +288,21 @@ struct LAAWorkMessageForm: View {
                 LAAWorkMessageForm.samplePictures().forEach(addImage)
             }
             #endif
+            if let persisted = LAAWorkDrafts.unknownPending(drafts, key: key),
+               let outcome = await submissions.reconcilePersistedMessage(key: key, sessionID: sessionID,
+                                                                         drafts: drafts, transport: .live(bridge)) {
+                applyMessageOutcome(outcome, item: persisted)
+            }
         }
         .onChange(of: quote) { _, request in
-            guard let request, mode == .followUp, pending == nil, !sending else { return }
+            guard let request, mode == .followUp, anyPending == nil, !sending else { return }
             text = LAAWorkQuoteRequest.inserting(LAAWorkQuoteRequest.markdown(request.text), into: text)
             revision &+= 1
             saveDraft(text)
             focusRequest &+= 1
         }
         .onChange(of: restore) { _, request in
-            guard let request, mode == .followUp, pending == nil, !sending,
+            guard let request, mode == .followUp, anyPending == nil, !sending,
                   text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
             text = request.text
             revision &+= 1
@@ -291,7 +318,7 @@ struct LAAWorkMessageForm: View {
         }
         .laaImagePreview($preview)
         .confirmationDialog(LAAWorkPresentation.japanese("送信状況を確認しましたか？"), isPresented: $showResolution, titleVisibility: .visible) {
-            if let pending, mode == .followUp {
+            if let pending = unknownPending, mode == .followUp {
                 Button(LAACopy.WorkTab.confirmSent) { resolve(pending, restoring: false) }
                 Button(LAACopy.WorkTab.restoreDraft) { resolve(pending, restoring: true) }
             }
@@ -334,7 +361,7 @@ struct LAAWorkMessageForm: View {
     }
 
     private func resolve(_ item: ComposerDraftStore.Submission, restoring: Bool) {
-        guard !sending, pending?.id == item.id else { return }
+        guard !sending, unknownPending?.id == item.id else { return }
         guard drafts.finishSubmission(item.id, restoring: restoring) else {
             error = "確認結果を端末に保存できませんでした。"; return
         }
@@ -355,7 +382,7 @@ struct LAAWorkMessageForm: View {
 
     private func submit() {
         guard let key = draftKey, canSubmit else { return }
-        held = nil; refusedForDecision = false
+        error = nil; held = nil; refusedForDecision = false
         let message = text
         let images = attachments.compactMap { attachment -> LAAWorkImagePayload? in
             guard let value = attachment.uri.components(separatedBy: ",").last else { return nil }
@@ -380,69 +407,50 @@ struct LAAWorkMessageForm: View {
     }
 
     @MainActor private func perform(_ item: ComposerDraftStore.Submission) async {
-        guard LAAWorkDrafts.canRepeat(item) else { error = LAAWorkDrafts.expiredMessage; return }
-        guard let (body, key) = LAAWorkDrafts.request(item) else { error = "送信記録を読み取れません。"; return }
         sending = true
         defer { sending = false }
-        do {
-            guard let requestMode = pendingMode(item) else { error = "送信記録を読み取れません。"; return }
-            let path = "/v1/sessions/\(sessionID)/\(requestMode == .resume ? "resume" : "messages")"
-            let result: LAAWorkSession = try await LAAWorkHTTP.write(bridge, path: path, body: body, key: key)
-            guard drafts.finishSubmission(item.id, restoring: false) else {
-                error = "送信結果を端末に保存できません。再送せず状態を確認してください。"; return
-            }
+        let outcome = await submissions.submitMessage(item, sessionID: sessionID, drafts: drafts, transport: .live(bridge))
+        applyMessageOutcome(outcome, item: item)
+    }
+
+    @MainActor private func reconcileOrRetry(_ item: ComposerDraftStore.Submission, allowResend: Bool) async {
+        sending = true
+        defer { sending = false }
+        let outcome = await submissions.reconcileOrRetryMessage(item, sessionID: sessionID, drafts: drafts,
+                                                                transport: .live(bridge), allowResend: allowResend)
+        applyMessageOutcome(outcome, item: item)
+    }
+
+    @MainActor private func applyMessageOutcome(_ outcome: LAAWorkSessionSubmissionCoordinator.MessageOutcome,
+                                                item: ComposerDraftStore.Submission) {
+        switch outcome {
+        case .confirmed(let result, let requestMode, let heldEngineDown, _):
             error = nil
             refusedForDecision = false
             if requestMode == .followUp {
-                if result.queued == true {
-                    let sentID = (try? JSONDecoder().decode(Payload.self, from: body))?.messageId
-                    let row = result.queue?.items?.first { $0.id == sentID }
-                    if row?.reason == "engine_unreachable" {
-                        held = LAACopy.WorkTab.followUpHeldEngineDown
-                    }
+                if heldEngineDown {
+                    held = LAACopy.WorkTab.followUpHeldEngineDown
                 }
                 onSent?(item.draft.text, item.draft.attachments)
             }
             onSuccess(result)
-        } catch let failure as LAABridgeHTTPError {
-            if LAAWorkHTTP.outcomeUnknown(failure) { drafts.markSubmissionUnknown(item.id) }
-            else if drafts.finishSubmission(item.id, restoring: true), let draftKey {
-                revision &+= 1; text = drafts.draft(for: draftKey).text
-            attachments = drafts.draft(for: draftKey).attachments
+        case .rejected(let failure, let message, let restoredDraft):
+            if restoredDraft, let draftKey {
+                revision &+= 1
+                text = drafts.draft(for: draftKey).text
+                attachments = drafts.draft(for: draftKey).attachments
             }
             refusedForDecision = failure.code == "pending_decision_requires_reply"
-            error = refusedForDecision ? LAACopy.WorkTab.followUpDecisionDraft : LAAWorkHTTP.message(failure)
+            error = refusedForDecision ? LAACopy.WorkTab.followUpDecisionDraft : message
             if ["pending_decision_requires_reply", "session_stopped", "stop_unconfirmed"].contains(failure.code ?? "") {
                 onCheckState()
             }
-        } catch let failure as LAABridgeError {
-            drafts.markSubmissionUnknown(item.id)
-            error = failure.japaneseText
-        } catch {
-            drafts.markSubmissionUnknown(item.id)
-            self.error = "送信結果を確認できませんでした。"
+        case .unconfirmed(_, let message):
+            refusedForDecision = false
+            error = message
+        case .localFailure(let message):
+            error = message
         }
-    }
-
-    @MainActor private func reconcile(_ item: ComposerDraftStore.Submission) async {
-        guard let (body, _) = LAAWorkDrafts.request(item),
-              let payload = try? JSONDecoder().decode(Payload.self, from: body), let requestID = payload.requestId else {
-            error = "再開要求の記録を読み取れません。"; return
-        }
-        sending = true; defer { sending = false }
-        do {
-            let path = LAAWorkPresentation.path("/v1/sessions", query: [URLQueryItem(name: "requestId", value: requestID)])
-            let page: LAAWorkPage<LAAWorkSession> = try await bridge.read(path)
-            guard page.items.count == 1, page.items[0].requestId == requestID,
-                  page.items[0].resumedFrom == sessionID else {
-                error = "後継セッションをまだ確認できません。同じIDの記録を保持しています。"; return
-            }
-            guard drafts.finishSubmission(item.id, restoring: false) else {
-                error = "再開結果を端末に保存できません。"; return
-            }
-            error = nil; onSuccess(page.items[0])
-        } catch let failure as LAABridgeError { error = failure.japaneseText }
-        catch { self.error = "後継セッションを確認できませんでした。" }
     }
 }
 
