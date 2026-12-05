@@ -4000,6 +4000,12 @@ private struct NotificationsSettingsDetail: View {
 
             #endif
 
+            #if LAA_BUILD
+            // Granular per-category notification ON/OFF toggles synced with Mac Bridge
+            // (always visible in Settings so the owner can tune categories directly).
+            LAAWorkNotificationSettingsSection()
+            #endif
+
             if notifications.isEnabled {
                 ConduitSettingsSection(title: AppLocalization.string("Notify me when"), symbol: "slider.horizontal.3", tint: .conduitAccent) {
                     // The relay keeps one set of preferences per iPhone.
@@ -4020,12 +4026,6 @@ private struct NotificationsSettingsDetail: View {
                     notificationDetailPicker
                     notificationToggle(AppLocalization.string("Approval cards in pushes"), detail: AppLocalization.string("Include approval details so cards work from notifications. Disable for maximum privacy."), keyPath: \.decisionCards)
                 }
-
-                #if LAA_BUILD
-                // The Mac's own notifications (decisions, Work conversations,
-                // tasks, events): which arrive, and which arrive quietly.
-                LAAWorkNotificationSettingsSection()
-                #endif
 
                 // #115: which sources' replies notify, per profile on the host.
                 if notifications.preferences.responseReady, appState.activeDashboardID != nil,

@@ -50,7 +50,9 @@ struct LAAFindingDetailView: View {
             LAADecisionImageViewer(request: request).environmentObject(bridge)
                 .presentationDetents([.large]).presentationDragIndicator(.visible)
         }
-        .laaDecisionLinks($browser)
+        .laaDecisionLinks($browser, onAppLink: {
+            if !laaDesktop { onFinished() }
+        })
         .onChange(of: viewer != nil) { _, open in viewerOpen?.wrappedValue = open }
     }
 

@@ -1,4 +1,5 @@
 #if LAA_BUILD
+import SwiftUI
 import XCTest
 @testable import Conduit
 
@@ -149,6 +150,48 @@ final class LAADecisionFormattingTests: XCTestCase {
         XCTAssertTrue(formatted.technicalDetails.isEmpty)
         XCTAssertTrue(LAADecisionTextFormatter.inlineSegments(in: "").isEmpty)
         _ = LAADecisionFormattedBody(text: "")
+    }
+
+    func testDecisionBoardHortensiaDriveLinksAreParsedAndOpenedInApp() throws {
+        let rawDrive = "hortensia://drive?account=workspace&id=1AbCdefGhIjKlMnOpQrStUvWxYz&kind=file"
+        let driveURL = try XCTUnwrap(URL(string: rawDrive))
+
+        // Bare, backtick-wrapped, and Markdown Drive links all become tappable .link segments (fup_3189b3346eb2).
+        let bareSegments = LAADecisionTextFormatter.inlineSegments(in: "資料は \(rawDrive)。")
+        XCTAssertEqual(bareSegments, [
+            .text("資料は "),
+            .link(label: "Drive（workspace）を開く ↗", url: driveURL),
+            .text("。"),
+        ])
+
+        let backtickSegments = LAADecisionTextFormatter.inlineSegments(in: "確認先: `\(rawDrive)`")
+        XCTAssertEqual(backtickSegments, [
+            .text("確認先: "),
+            .link(label: "Drive（workspace）を開く ↗", url: driveURL),
+        ])
+
+        let mdSegments = LAADecisionTextFormatter.inlineSegments(in: "[確認ファイル](\(rawDrive))")
+        XCTAssertEqual(mdSegments, [
+            .link(label: "確認ファイル（drive）", url: driveURL),
+        ])
+
+        // LAADecisionLinks detects both hortensia://drive and https:// URLs and attaches `.link` attributes.
+        let mixed = "Drive: \(rawDrive) / Web: https://example.com/spec。"
+        let detected = LAADecisionLinks.urls(in: mixed)
+        XCTAssertEqual(detected, [driveURL, URL(string: "https://example.com/spec")!])
+        let attributed = LAADecisionLinks.attributed(mixed)
+        let linkedURLs = attributed.runs.compactMap(\.link)
+        XCTAssertEqual(linkedURLs, [driveURL, URL(string: "https://example.com/spec")!])
+
+        // Opening a hortensia://drive URL routes via LAAWorkLinkRequest and invokes onAppLink to dismiss modal sheets.
+        var page: LAADecisionBrowserPage? = nil
+        var dismissed = false
+        let binding = Binding(get: { page }, set: { page = $0 })
+        _ = LAADecisionLinkOpener.open(driveURL, page: binding, onAppLink: { dismissed = true })
+        XCTAssertTrue(dismissed)
+        XCTAssertEqual(LAAWorkLinkRequest.shared.driveLink?.itemID, "1AbCdefGhIjKlMnOpQrStUvWxYz")
+        XCTAssertEqual(LAAWorkLinkRequest.shared.driveLink?.account?.rawValue, "workspace")
+        XCTAssertNil(page)
     }
 }
 #endif

@@ -64,7 +64,7 @@ enum LAADecisionTextFormatter {
             if match.range(at: 1).location != NSNotFound {
                 let label = ns.substring(with: match.range(at: 1))
                 let target = ns.substring(with: match.range(at: 2))
-                if let url = URL(string: target), let scheme = url.scheme?.lowercased(), scheme == "https" || scheme == "http" {
+                if let url = URL(string: target), isSupportedLink(url) {
                     append(.link(label: markdownLinkLabel(label, for: url), url: url), to: &segments)
                 } else {
                     append(.text(ns.substring(with: match.range)), to: &segments)
@@ -72,7 +72,13 @@ enum LAADecisionTextFormatter {
             } else if match.range(at: 3).location != NSNotFound {
                 append(.bold(ns.substring(with: match.range(at: 3))), to: &segments)
             } else if match.range(at: 4).location != NSNotFound {
-                append(.code(ns.substring(with: match.range(at: 4))), to: &segments)
+                let codeValue = ns.substring(with: match.range(at: 4))
+                let trimmed = codeValue.trimmingCharacters(in: .whitespacesAndNewlines)
+                if let url = URL(string: trimmed), isSupportedLink(url) {
+                    append(.link(label: compactLinkLabel(for: url), url: url), to: &segments)
+                } else {
+                    append(.code(codeValue), to: &segments)
+                }
             } else if match.range(at: 5).location != NSNotFound {
                 var range = match.range(at: 5)
                 var token = ns.substring(with: range)
@@ -80,7 +86,7 @@ enum LAADecisionTextFormatter {
                     token.removeLast()
                     range.length -= 1
                 }
-                if let url = URL(string: token), !token.isEmpty {
+                if let url = URL(string: token), !token.isEmpty, isSupportedLink(url) {
                     append(.link(label: compactLinkLabel(for: url), url: url), to: &segments)
                 } else {
                     append(.text(token), to: &segments)
@@ -153,7 +159,14 @@ enum LAADecisionTextFormatter {
     }
 
     /// Host first and never shortened, so the registrable domain always shows; only the path and query are cut.
+    /// In-app Drive deep links render as a clean tappable label so long Drive IDs never clutter decision cards.
     static func compactLinkLabel(for url: URL) -> String {
+        if let drive = LAADriveDeepLink(url: url) {
+            if let account = drive.account?.rawValue, !account.isEmpty {
+                return "Drive（\(account)）を開く ↗"
+            }
+            return "Driveを開く ↗"
+        }
         let host = displayHost(for: url)
         guard !host.isEmpty else {
             var text = url.absoluteString
@@ -176,10 +189,17 @@ enum LAADecisionTextFormatter {
         return host + rest
     }
 
-    private static let inlinePattern = try! NSRegularExpression(pattern:
-        #"\[([^\]\n]+)\]\((https?://[^\s)]+)\)|\*\*([^*\n]+?)\*\*|`([^`\n]+)`|(https?://[^\s\[\]\{\}<>"“”'‘’（）]+)"#)
+    private static func isSupportedLink(_ url: URL) -> Bool {
+        if let scheme = url.scheme?.lowercased(), scheme == "https" || scheme == "http" {
+            return url.host()?.isEmpty == false
+        }
+        return LAADecisionLinks.isSupportedAppLink(url)
+    }
 
-    private static let trailingURLPunctuation: Set<Character> = [".", ",", ";", ":", "!", "?", "。", "、", "，", "；", "：", "！", "？"]
+    private static let inlinePattern = try! NSRegularExpression(pattern:
+        #"\[([^\]\n]+)\]\(((?:https?|hortensia|laa)://[^\s)]+)\)|\*\*([^*\n]+?)\*\*|`([^`\n]+)`|((?:https?|hortensia|laa)://[^\s\[\]\{\}<>"“”'‘’（）「」『』]+)"#)
+
+    private static let trailingURLPunctuation: Set<Character> = [".", ",", ";", ":", "!", "?", ")", "。", "、", "，", "；", "：", "！", "？", "）", "」", "』"]
 
     private static func append(_ segment: LAADecisionInlineSegment, to segments: inout [LAADecisionInlineSegment]) {
         switch segment {
@@ -429,7 +449,7 @@ struct LAADecisionFormattedBody: View {
         DisclosureGroup(isExpanded: $detailsOpen) {
             VStack(alignment: .leading, spacing: LAASpacing.x1) {
                 ForEach(formatted.technicalDetails, id: \.self) { detail in
-                    Text(verbatim: detail)
+                    Text(LAADecisionLinks.attributed(detail))
                         .laaTextStyle(.secondary)
                         .foregroundStyle(LAAColor.secondaryText)
                         .fixedSize(horizontal: false, vertical: true)
@@ -446,29 +466,33 @@ struct LAADecisionFormattedBody: View {
         .accessibilityIdentifier("work.decision.technical-details")
     }
 
+    /// Builds a single unified `AttributedString` rather than `Text + Text` concatenation so
+    /// iOS SwiftUI registers link tap hit-testing reliably inside scrolling decision sheets (fup_3189b3346eb2).
     private func inlineText(_ text: String) -> Text {
-        var output = Text(verbatim: "")
+        var combined = AttributedString()
         for segment in LAADecisionTextFormatter.inlineSegments(in: text) {
             switch segment {
             case .text(let value):
-                output = output + Text(verbatim: value)
+                combined += AttributedString(value)
             case .bold(let value):
-                output = output + Text(verbatim: value).fontWeight(.semibold)
+                var piece = AttributedString(value)
+                piece.inlinePresentationIntent = .stronglyEmphasized
+                combined += piece
             case .code(let value):
                 var piece = AttributedString(value)
                 piece.inlinePresentationIntent = .code
                 piece.backgroundColor = LAAColor.subtleSurface
                 piece.foregroundColor = LAAColor.secondaryText
-                output = output + Text(piece)
+                combined += piece
             case .link(let label, let url):
                 var piece = AttributedString(label)
                 piece.link = url
                 piece.underlineStyle = .single
                 piece.foregroundColor = LAAColor.link
-                output = output + Text(piece)
+                combined += piece
             }
         }
-        return output
+        return Text(combined)
     }
 }
 #endif

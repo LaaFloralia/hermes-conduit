@@ -122,11 +122,42 @@ final class LAATodayPaymentsTests: XCTestCase {
         XCTAssertNil(LAATodayPaymentsEngine.formatOriginalCurrency(amount: 1000, currency: .jpy))
     }
 
-    func testGlyphDescriptorsMatchMajorServices() {
-        XCTAssertEqual(LAAPaymentGlyph.descriptor(for: "claude", name: "Claude").monogram, "Cl")
-        XCTAssertEqual(LAAPaymentGlyph.descriptor(for: "x", name: "X").monogram, "X")
-        XCTAssertEqual(LAAPaymentGlyph.descriptor(for: "onepassword", name: "1Password").monogram, "1P")
-        XCTAssertEqual(LAAPaymentGlyph.descriptor(for: "unknown", name: "Netflix").symbol, "creditcard")
+    func testGlyphDescriptorsMatchMajorServicesWithOfficialAssets() {
+        XCTAssertEqual(LAAPaymentGlyph.descriptor(for: "claude", name: "Claude").assetName, "LAAClaudeMark")
+        XCTAssertEqual(LAAPaymentGlyph.descriptor(for: "cloudflare", name: "Cloudflare").assetName, "LAACloudflareMark")
+        XCTAssertEqual(LAAPaymentGlyph.descriptor(for: "google", name: "Google AI Ultra").assetName, "LAAGoogleMark")
+        XCTAssertEqual(LAAPaymentGlyph.descriptor(for: "x", name: "X").assetName, "LAAXMark")
+        XCTAssertEqual(LAAPaymentGlyph.descriptor(for: "onepassword", name: "1Password").assetName, "LAAOnePasswordMark")
+        XCTAssertEqual(LAAPaymentGlyph.descriptor(for: "softbank", name: "ソフトバンク").assetName, "LAASoftBankMark")
+        // Name-based fallback resolves official brand mark even when iconKey is unknown/creditcard.
+        XCTAssertEqual(LAAPaymentGlyph.descriptor(for: "unknown", name: "Netflix").assetName, "LAANetflixMark")
+        XCTAssertEqual(LAAPaymentGlyph.descriptor(for: "creditcard", name: "Cloudflare Registrar").assetName, "LAACloudflareMark")
+        // Unknown custom service falls back to generic creditcard SF Symbol (no text monogram).
+        let custom = LAAPaymentGlyph.descriptor(for: "unknown", name: "Local Gym")
+        XCTAssertNil(custom.assetName)
+        XCTAssertEqual(custom.symbol, "creditcard")
+        // Every selectable brand key except generic creditcard has an official asset.
+        for key in LAAPaymentGlyph.selectableKeys where key != "creditcard" {
+            XCTAssertNotNil(LAAPaymentGlyph.descriptor(for: key, name: key).assetName, "Missing asset for \(key)")
+        }
+    }
+
+    func testProjectionHidesCancellingThisMonthServices() {
+        let items = [
+            makePayment(id: "contract:devin", name: "Devin Pro", source: .ledger, billingYen: 3100, billingDay: 27),
+            makePayment(id: "contract:opencode-free", name: "OpenCode Go", source: .ledger, billingYen: 1550, billingDay: 26),
+            makePayment(id: "pay_framer", name: "Framer F1", source: .personal, billingYen: 3000, billingDay: 15),
+            makePayment(id: "contract:claude-subscription", name: "Claude（Ultra）", source: .ledger, billingYen: 34100, billingDay: 10, iconKey: "claude"),
+        ]
+        let summary = LAATodayPaymentsEngine.project(
+            items: items,
+            paidOverrides: [:],
+            year: 2026,
+            month: 12,
+            today: jstDate(2026, 12, 5)
+        )
+        XCTAssertEqual(summary.itemCount, 1)
+        XCTAssertEqual(summary.occurrences.first?.payment.id, "contract:claude-subscription")
     }
 }
 #endif

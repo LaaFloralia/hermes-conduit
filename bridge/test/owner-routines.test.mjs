@@ -172,3 +172,61 @@ test('owner-routines API: scopes, CRUD, reorder, and daily checkoff over HTTP', 
   assert.equal((await bridge.request('/v1/owner-routines', { method: 'POST', token: readOnly, body: { period: '朝', name: 'X', action: 'Y' } })).status, 403);
   assert.equal((await bridge.request(`/v1/owner-routines/${encodeURIComponent(newId)}`, { method: 'DELETE', token })).status, 200);
 });
+
+test('owner-routines: tag-based fixed routines CRUD, durations, and weekday habits.yaml isolation', async (t) => {
+  const dir = dirFor(t);
+  const habitsFile = join(dir, 'habits.yaml');
+  writeFileSync(habitsFile, SAMPLE_YAML, 'utf8');
+  const bridge = await startBridge({ ownerRoutines: { habitsFile } });
+  t.after(() => bridge.close());
+
+  const token = await bridge.token();
+  const weekday = await bridge.request('/v1/owner-routines', { token });
+  assert.equal(weekday.status, 200);
+  assert.equal(weekday.body.data.activeTagId, 'weekday');
+  assert.deepEqual(weekday.body.data.tags.map((tag) => tag.name), ['平日', '休日', '祝日']);
+
+  // Create custom tag and add a timed block with durationMinutes.
+  const createdTag = await bridge.request('/v1/owner-routines/tags', {
+    method: 'POST',
+    token,
+    body: { name: '出張日' },
+  });
+  assert.equal(createdTag.status, 201);
+  const customTagId = createdTag.body.data.activeTagId;
+  assert.equal(createdTag.body.data.items.length, 0);
+
+  const added = await bridge.request(`/v1/owner-routines?tag=${encodeURIComponent(customTagId)}`, {
+    method: 'POST',
+    token,
+    body: { period: '午前', time: '07:00', durationMinutes: 45, name: 'ホテル朝食', action: 'タンパク質中心' },
+  });
+  assert.equal(added.status, 201);
+  assert.equal(added.body.data.durationMinutes, 45);
+
+  const fetched = await bridge.request(`/v1/owner-routines?tag=${encodeURIComponent(customTagId)}`, { token });
+  assert.equal(fetched.status, 200);
+  assert.equal(fetched.body.data.items.length, 1);
+  assert.equal(fetched.body.data.items[0].durationMinutes, 45);
+
+  // Weekday habits.yaml remains strictly untouched by custom tag edits.
+  const yamlAfter = parseOwnerHabitsYaml(readFileSync(habitsFile, 'utf8'));
+  assert.equal(yamlAfter.habits.length, 3);
+
+  // Rename and delete custom tag cleanly; weekday tag cannot be deleted.
+  const renamed = await bridge.request(`/v1/owner-routines/tags/${encodeURIComponent(customTagId)}`, {
+    method: 'PATCH',
+    token,
+    body: { name: '遠征日' },
+  });
+  assert.equal(renamed.status, 200);
+  assert.equal(renamed.body.data.tags.find((tag) => tag.id === customTagId).name, '遠征日');
+
+  assert.equal((await bridge.request('/v1/owner-routines/tags/weekday', { method: 'DELETE', token })).status, 400);
+  const deleted = await bridge.request(`/v1/owner-routines/tags/${encodeURIComponent(customTagId)}`, {
+    method: 'DELETE',
+    token,
+  });
+  assert.equal(deleted.status, 200);
+  assert.equal(deleted.body.data.activeTagId, 'weekday');
+});

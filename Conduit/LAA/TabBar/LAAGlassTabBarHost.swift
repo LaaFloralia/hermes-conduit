@@ -131,11 +131,16 @@ struct LAAAppSettingsCard: View {
                     .foregroundStyle(palette.textMuted)
                     .lineLimit(1)
                 let hit = LAAPlatform.current == .mac ? LAAControl.Mac.hitArea : LAAControl.IPhone.hitArea
+                let needsAttention = bridge.status != .paired || !appState.isConnected
                 Button {
                     if bridge.status == .paired { Task { await appState.reconnect() } } else { openSettings() }
                 } label: {
-                    LAAIconImage(.sync, size: LAAIconSize.row)
-                        .foregroundStyle(palette.accent)
+                    Image(systemName: "arrow.clockwise")
+                        .font(.system(size: LAAPlatform.current == .mac ? 13 : 14, weight: .medium))
+                        .foregroundStyle(needsAttention ? palette.accent : palette.textMuted)
+                        .rotationEffect(.degrees(appState.isConnecting ? 360 : 0))
+                        .animation(appState.isConnecting ? .linear(duration: 0.9).repeatForever(autoreverses: false) : .default,
+                                   value: appState.isConnecting)
                         .frame(width: hit, height: hit)
                         .contentShape(Rectangle())
                 }

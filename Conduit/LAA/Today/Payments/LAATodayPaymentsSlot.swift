@@ -222,6 +222,16 @@ import SwiftUI
         isMutating = false
         errorMessage = nil
     }
+
+    #if DEBUG
+    func setForTesting(items: [LAARecurringPayment], paidOverrides: [String: Bool] = [:], year: Int? = nil, month: Int? = nil, selectedDay: Int? = nil) {
+        self.items = items
+        self.paidOverrides = paidOverrides
+        if let year { self.displayYear = year }
+        if let month { self.displayMonth = month }
+        if let selectedDay { self.selectedDay = selectedDay }
+    }
+    #endif
 }
 
 // MARK: - Today › 支払い Main View
@@ -243,7 +253,7 @@ struct LAATodayPaymentsView: View {
     @State private var inspectedOccurrence: LAAPaymentOccurrence?
     @State private var desktopSelectedID: String?
 
-    private let weekdayLabels = ["月", "火", "水", "木", "金", "土", "日"]
+    private let weekdayLabels = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"]
     private let gridColumns = Array(repeating: GridItem(.flexible(), spacing: LAASpace.s8), count: 7)
 
     var body: some View {
@@ -264,6 +274,7 @@ struct LAATodayPaymentsView: View {
                     mainColumn
                         .padding(.vertical, LAASpace.s12)
                 }
+                .scrollIndicators(.hidden)
             }
         }
         .onChange(of: createID) { _, value in
@@ -394,7 +405,7 @@ struct LAATodayPaymentsView: View {
                     Button {
                         store.jumpToToday()
                     } label: {
-                        Text(verbatim: "今月")
+                        Text(verbatim: LAACopy.Today.thisMonth)
                             .laaTextStyle(.note)
                             .fontWeight(.semibold)
                             .foregroundStyle(LAAColor.link)
@@ -422,7 +433,7 @@ struct LAATodayPaymentsView: View {
                             .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
-                    .accessibilityLabel(Text(verbatim: "前の月"))
+                    .accessibilityLabel(Text(verbatim: "Previous"))
                     .accessibilityIdentifier("laa.today.payments.prev")
 
                     Button {
@@ -440,7 +451,7 @@ struct LAATodayPaymentsView: View {
                             .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
-                    .accessibilityLabel(Text(verbatim: "次の月"))
+                    .accessibilityLabel(Text(verbatim: "Next"))
                     .accessibilityIdentifier("laa.today.payments.next")
                 }
 
@@ -454,7 +465,7 @@ struct LAATodayPaymentsView: View {
                         }
                     }
                 } label: {
-                    Text(verbatim: store.showAnnualOverview ? "月" : "年")
+                    Text(verbatim: store.showAnnualOverview ? LAACopy.Today.monthLabel : LAACopy.Today.yearLabel)
                         .laaTextStyle(.secondary)
                         .fontWeight(.semibold)
                         .foregroundStyle(store.showAnnualOverview ? LAAColor.filledButtonText : LAAColor.text)
@@ -469,7 +480,7 @@ struct LAATodayPaymentsView: View {
                         .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
-                .accessibilityLabel(Text(verbatim: store.showAnnualOverview ? "月カレンダー表示" : "年間合計表示"))
+                .accessibilityLabel(Text(verbatim: store.showAnnualOverview ? LAACopy.Today.monthLabel : LAACopy.Today.yearLabel))
                 .accessibilityIdentifier("laa.today.payments.periodToggle")
             }
 
@@ -477,7 +488,7 @@ struct LAATodayPaymentsView: View {
             let annualSum = store.annualTotals.reduce(0) { $0 + $1.totalYen }
             HStack(alignment: .firstTextBaseline, spacing: LAASpace.s12) {
                 VStack(alignment: .leading, spacing: LAASpace.s4) {
-                    Text(verbatim: store.showAnnualOverview ? "年間予定" : "\(summary.itemCount)件")
+                    Text(verbatim: store.showAnnualOverview ? LAACopy.Today.annualTotal : "\(summary.itemCount) \(summary.itemCount == 1 ? "item" : "items")")
                         .laaTextStyle(.note)
                         .monospacedDigit()
                         .foregroundStyle(LAAColor.secondaryText)
@@ -495,17 +506,17 @@ struct LAATodayPaymentsView: View {
 
                 VStack(alignment: .trailing, spacing: LAASpace.s4) {
                     if store.showAnnualOverview {
-                        Text(verbatim: "月平均 \(LAATodayPaymentsEngine.formatYen(annualSum / 12))")
+                        Text(verbatim: "\(LAACopy.Today.monthlyAverage) \(LAATodayPaymentsEngine.formatYen(annualSum / 12))")
                             .laaTextStyle(.secondary)
                             .monospacedDigit()
                             .foregroundStyle(LAAColor.secondaryText)
                     } else {
-                        Text(verbatim: "予定 \(LAATodayPaymentsEngine.formatYen(summary.upcomingYen))")
+                        Text(verbatim: "\(LAACopy.Today.upcoming) \(LAATodayPaymentsEngine.formatYen(summary.upcomingYen))")
                             .laaTextStyle(.secondary)
                             .monospacedDigit()
                             .foregroundStyle(LAAColor.link)
                             .accessibilityIdentifier("laa.today.payments.upcomingTotal")
-                        Text(verbatim: "支払済 \(LAATodayPaymentsEngine.formatYen(summary.paidYen))")
+                        Text(verbatim: "\(LAACopy.Today.paid) \(LAATodayPaymentsEngine.formatYen(summary.paidYen))")
                             .laaTextStyle(.note)
                             .monospacedDigit()
                             .foregroundStyle(LAAColor.secondaryText)
@@ -662,7 +673,7 @@ struct LAATodayPaymentsView: View {
 
             VStack(alignment: .leading, spacing: LAASpace.s8) {
                 HStack(alignment: .firstTextBaseline) {
-                    Text(verbatim: "\(summary.month)月\(day)日 \(weekday)" + (isToday ? "・今日" : ""))
+                    Text(verbatim: "\(summary.month)月\(day)日 \(weekday)" + (isToday ? " · \(LAACopy.Today.todayBadge)" : ""))
                         .laaTextStyle(.body)
                         .fontWeight(.semibold)
                         .foregroundStyle(LAAColor.text)
@@ -686,7 +697,7 @@ struct LAATodayPaymentsView: View {
                         Button {
                             showCreateSheet = true
                         } label: {
-                            Text(verbatim: "追加")
+                            Text(verbatim: LAACopy.Today.add)
                                 .laaTextStyle(.secondary)
                                 .fontWeight(.semibold)
                                 .foregroundStyle(LAAColor.link)
@@ -764,31 +775,31 @@ struct LAATodayPaymentsView: View {
     private func monthlySummaryList(summary: LAAPaymentsMonthSummary) -> some View {
         VStack(alignment: .leading, spacing: LAASpace.s8) {
             HStack(alignment: .firstTextBaseline) {
-                Text(verbatim: "\(summary.month)月の定期支払い")
+                Text(verbatim: "\(LAACopy.Today.sectionPayments) · \(summary.month)月")
                     .laaTextStyle(.body)
                     .fontWeight(.semibold)
                     .foregroundStyle(LAAColor.text)
                 Spacer(minLength: LAASpace.s8)
-                Text(verbatim: "\(summary.itemCount)件")
+                Text(verbatim: "\(summary.itemCount) \(summary.itemCount == 1 ? "item" : "items")")
                     .laaTextStyle(.note)
                     .monospacedDigit()
                     .foregroundStyle(LAAColor.secondaryText)
             }
 
             HStack(spacing: LAASpace.s8) {
-                Text(verbatim: "支払済 \(LAATodayPaymentsEngine.formatYen(summary.paidYen))")
+                Text(verbatim: "\(LAACopy.Today.paid) \(LAATodayPaymentsEngine.formatYen(summary.paidYen))")
                     .laaTextStyle(.note)
                     .monospacedDigit()
                     .foregroundStyle(LAAColor.secondaryText)
                 Text(verbatim: "·")
                     .laaTextStyle(.note)
                     .foregroundStyle(LAAColor.secondaryText)
-                Text(verbatim: "予定 \(LAATodayPaymentsEngine.formatYen(summary.upcomingYen))")
+                Text(verbatim: "\(LAACopy.Today.upcoming) \(LAATodayPaymentsEngine.formatYen(summary.upcomingYen))")
                     .laaTextStyle(.note)
                     .monospacedDigit()
                     .foregroundStyle(LAAColor.link)
                 if summary.unconfirmedCount > 0 {
-                    Text(verbatim: "· ▲ 金額未確認 \(summary.unconfirmedCount)件")
+                    Text(verbatim: "· ▲ \(LAACopy.Today.unconfirmed) \(summary.unconfirmedCount)")
                         .laaTextStyle(.note)
                         .foregroundStyle(LAAColor.attention)
                 }
@@ -805,7 +816,7 @@ struct LAATodayPaymentsView: View {
                         Button {
                             showCreateSheet = true
                         } label: {
-                            Text(verbatim: "定期支払いを追加")
+                            Text(verbatim: LAACopy.Today.addPayment)
                         }
                         .laaButton(.secondary)
                         .accessibilityIdentifier("laa.today.payments.emptyAdd")
@@ -839,7 +850,7 @@ struct LAATodayPaymentsView: View {
                 LAAPaymentServiceIcon(
                     iconKey: occ.payment.iconKey,
                     name: occ.payment.name,
-                    size: 28
+                    size: 26
                 )
                 .frame(width: 32, height: 32)
 
@@ -850,7 +861,7 @@ struct LAATodayPaymentsView: View {
                             .fontWeight(.medium)
                             .foregroundStyle(LAAColor.text)
                             .lineLimit(1)
-                        Text(verbatim: occ.payment.source.jaTitle)
+                        Text(verbatim: occ.payment.source.title)
                             .laaTextStyle(.note)
                             .foregroundStyle(LAAColor.secondaryText)
                     }
@@ -863,11 +874,11 @@ struct LAATodayPaymentsView: View {
                                 .monospacedDigit()
                                 .foregroundStyle(LAAColor.secondaryText)
                         } else {
-                            Text(verbatim: "引き落とし日未設定")
+                            Text(verbatim: LAACopy.Today.notSet)
                                 .laaTextStyle(.note)
                                 .foregroundStyle(LAAColor.attention)
                         }
-                        Text(verbatim: occ.isPaid ? "● 支払済" : "○ 予定")
+                        Text(verbatim: occ.isPaid ? "● \(LAACopy.Today.paid)" : "○ \(LAACopy.Today.upcoming)")
                             .laaTextStyle(.note)
                             .foregroundStyle(occ.isPaid ? LAAColor.secondaryText : LAAColor.link)
                     }
@@ -883,7 +894,7 @@ struct LAATodayPaymentsView: View {
                             .monospacedDigit()
                             .foregroundStyle(LAAColor.text)
                     } else {
-                        Text(verbatim: "未確認")
+                        Text(verbatim: LAACopy.Today.unconfirmed)
                             .laaTextStyle(.note)
                             .foregroundStyle(LAAColor.attention)
                     }
@@ -945,7 +956,7 @@ struct LAATodayPaymentsView: View {
     }
 }
 
-// MARK: - Service Icon Tile
+// MARK: - Official Brand Service Icon (Zero Text Monograms, fup_6da932e87865)
 
 struct LAAPaymentServiceIcon: View {
     let iconKey: String
@@ -955,14 +966,17 @@ struct LAAPaymentServiceIcon: View {
     var body: some View {
         let glyph = LAAPaymentGlyph.descriptor(for: iconKey, name: name)
         ZStack {
-            if let monogram = glyph.monogram, glyph.iconKey != "creditcard" {
-                Text(verbatim: monogram)
-                    .font(.system(size: max(12, size * 0.48), weight: .bold))
-                    .foregroundStyle(glyph.usesAccent ? LAAColor.link : LAAColor.text)
+            if let assetName = glyph.assetName {
+                Image(assetName)
+                    .resizable()
+                    .renderingMode(.original)
+                    .interpolation(.high)
+                    .aspectRatio(contentMode: .fit)
+                    .frame(width: size * 0.86, height: size * 0.86)
             } else {
                 Image(systemName: glyph.symbol)
                     .font(.system(size: max(14, size * 0.58), weight: .semibold))
-                    .foregroundStyle(glyph.usesAccent ? LAAColor.link : LAAColor.text)
+                    .foregroundStyle(glyph.usesAccent ? LAAColor.link : LAAColor.secondaryText)
             }
         }
         .frame(width: size, height: size)
@@ -990,6 +1004,7 @@ private struct LAATodayPaymentDetailSheet: View {
                 )
                 .padding(LAASpace.s16)
             }
+            .scrollIndicators(.hidden)
             .background(LAAColor.background.ignoresSafeArea())
             .navigationTitle(Text(verbatim: occurrence.payment.name))
             .navigationBarTitleDisplayMode(.inline)
@@ -1014,7 +1029,7 @@ private struct LAATodayPaymentDetailContent: View {
         let item = occurrence.payment
         VStack(alignment: .leading, spacing: LAASpace.s16) {
             HStack(spacing: LAASpace.s12) {
-                LAAPaymentServiceIcon(iconKey: item.iconKey, name: item.name, size: 44)
+                LAAPaymentServiceIcon(iconKey: item.iconKey, name: item.name, size: 36)
                     .frame(width: 48, height: 48)
                     .background(LAAColor.surface, in: RoundedRectangle(cornerRadius: LAARadius.medium, style: .continuous))
                     .overlay(
@@ -1035,22 +1050,22 @@ private struct LAATodayPaymentDetailContent: View {
             }
 
             VStack(spacing: 0) {
-                detailRow(label: "金額", value: occurrence.amountYen.map(LAATodayPaymentsEngine.formatYen) ?? "未確認")
+                detailRow(label: LAACopy.Today.amount, value: occurrence.amountYen.map(LAATodayPaymentsEngine.formatYen) ?? LAACopy.Today.unconfirmed)
                 if let orig = LAATodayPaymentsEngine.formatOriginalCurrency(amount: item.amount, currency: item.parsedCurrency) {
-                    detailRow(label: "外貨金額", value: orig)
+                    detailRow(label: LAACopy.Today.originalAmount, value: orig)
                 }
                 if let monthly = item.monthlyYen, item.parsedCadence != .monthly {
-                    detailRow(label: "月額換算", value: LAATodayPaymentsEngine.formatYen(monthly))
+                    detailRow(label: LAACopy.Today.monthlyEquivalent, value: LAATodayPaymentsEngine.formatYen(monthly))
                 }
-                detailRow(label: "周期", value: item.parsedCadence.jaTitle)
+                detailRow(label: LAACopy.Today.cycle, value: item.parsedCadence.title)
                 detailRow(
-                    label: "引き落とし日",
-                    value: occurrence.day.map { "\(occurrence.month)月\($0)日" } ?? "未設定"
+                    label: LAACopy.Today.billingDay,
+                    value: occurrence.day.map { "\(occurrence.month)月\($0)日" } ?? LAACopy.Today.notSet
                 )
-                detailRow(label: "区分", value: "\(item.source.jaTitle) · \(item.parsedCategory.jaTitle)")
-                detailRow(label: "状態", value: occurrence.isPaid ? "● 支払済" : "○ 予定")
+                detailRow(label: LAACopy.Today.category, value: "\(item.source.title) · \(item.parsedCategory.title)")
+                detailRow(label: LAACopy.Today.status, value: occurrence.isPaid ? "● \(LAACopy.Today.paid)" : "○ \(LAACopy.Today.upcoming)")
                 if !item.note.isEmpty {
-                    detailRow(label: "メモ", value: item.note)
+                    detailRow(label: LAACopy.Today.note, value: item.note)
                 }
             }
 
@@ -1062,13 +1077,13 @@ private struct LAATodayPaymentDetailContent: View {
 
             HStack(spacing: LAASpace.s12) {
                 Button(action: onTogglePaid) {
-                    Text(verbatim: occurrence.isPaid ? "予定に戻す" : "支払済にする")
+                    Text(verbatim: occurrence.isPaid ? LAACopy.Today.markUpcoming : LAACopy.Today.markPaid)
                 }
                 .laaButton(.primary)
                 .accessibilityIdentifier("laa.today.payments.detail.togglePaid")
 
                 Button(action: onEdit) {
-                    Text(verbatim: item.editable ? "編集" : "日付・金額を調整")
+                    Text(verbatim: item.editable ? LAACopy.Today.edit : LAACopy.Today.adjust)
                 }
                 .laaButton(.secondary)
                 .accessibilityIdentifier("laa.today.payments.detail.edit")
@@ -1078,7 +1093,7 @@ private struct LAATodayPaymentDetailContent: View {
                 Button(role: .destructive) {
                     confirmDelete = true
                 } label: {
-                    Text(verbatim: "この定期支払いを削除")
+                    Text(verbatim: LAACopy.Today.delete)
                         .laaTextStyle(.secondary)
                         .foregroundStyle(LAAColor.attention)
                         .frame(minHeight: LAASpacing.minimumTouchTarget)
@@ -1086,8 +1101,8 @@ private struct LAATodayPaymentDetailContent: View {
                 .buttonStyle(.plain)
                 .accessibilityIdentifier("laa.today.payments.detail.delete")
                 .confirmationDialog(Text(verbatim: "「\(item.name)」を削除しますか？"), isPresented: $confirmDelete, titleVisibility: .visible) {
-                    Button(String("削除"), role: .destructive) { onDelete?() }
-                    Button(String("キャンセル"), role: .cancel) {}
+                    Button(String(LAACopy.Today.delete), role: .destructive) { onDelete?() }
+                    Button(String(LAACopy.cancel), role: .cancel) {}
                 }
             }
         }
@@ -1169,13 +1184,13 @@ private struct LAATodayPaymentEditorSheet: View {
         NavigationStack {
             Form {
                 if !isLedger {
-                    Section(header: Text(verbatim: "サービス")) {
+                    Section(header: Text(verbatim: LAACopy.Today.service)) {
                         TextField(String("サービス名（例：YouTube Premium）"), text: $name)
                             .accessibilityIdentifier("laa.today.payments.editor.name")
                         TextField(String("プラン（任意）"), text: $plan)
-                        Picker(String("カテゴリ"), selection: $category) {
+                        Picker(String(LAACopy.Today.category), selection: $category) {
                             ForEach(LAAPaymentCategory.allCases) { item in
-                                Text(verbatim: item.jaTitle).tag(item)
+                                Text(verbatim: item.title).tag(item)
                             }
                         }
                     }
@@ -1185,12 +1200,12 @@ private struct LAATodayPaymentEditorSheet: View {
                     }
                 }
 
-                Section(header: Text(verbatim: "金額と周期")) {
+                Section(header: Text(verbatim: "\(LAACopy.Today.amount) & \(LAACopy.Today.cycle)")) {
                     HStack {
-                        TextField(String("金額"), text: $amountText)
+                        TextField(String(LAACopy.Today.amount), text: $amountText)
                             .keyboardType(.decimalPad)
                             .accessibilityIdentifier("laa.today.payments.editor.amount")
-                        Picker(String("通貨"), selection: $currency) {
+                        Picker(String(LAACopy.Today.currency), selection: $currency) {
                             ForEach(LAAPaymentCurrency.allCases) { cur in
                                 Text(verbatim: cur.rawValue).tag(cur)
                             }
@@ -1198,22 +1213,22 @@ private struct LAATodayPaymentEditorSheet: View {
                         .labelsHidden()
                     }
                     if !isLedger {
-                        Picker(String("周期"), selection: $cadence) {
+                        Picker(String(LAACopy.Today.cycle), selection: $cadence) {
                             ForEach(LAAPaymentCadence.allCases) { item in
-                                Text(verbatim: item.jaTitle).tag(item)
+                                Text(verbatim: item.title).tag(item)
                             }
                         }
                     }
-                    Toggle(String("引き落とし日を指定"), isOn: $hasBillingDay)
+                    Toggle(String(LAACopy.Today.billingDay), isOn: $hasBillingDay)
                     if hasBillingDay {
-                        Picker(String("引き落とし日"), selection: $billingDay) {
+                        Picker(String(LAACopy.Today.billingDay), selection: $billingDay) {
                             ForEach(1...31, id: \.self) { day in
                                 Text(verbatim: "\(day)日").tag(day)
                             }
                         }
                     }
                     if cadence == .yearly || cadence == .quarterly {
-                        Picker(String("引き落とし月"), selection: $billingMonth) {
+                        Picker(String(LAACopy.Today.billingMonth), selection: $billingMonth) {
                             ForEach(1...12, id: \.self) { m in
                                 Text(verbatim: "\(m)月").tag(m)
                             }
@@ -1221,7 +1236,7 @@ private struct LAATodayPaymentEditorSheet: View {
                     }
                 }
 
-                Section(header: Text(verbatim: "アイコン")) {
+                Section(header: Text(verbatim: LAACopy.Today.icon)) {
                     ScrollView(.horizontal, showsIndicators: false) {
                         HStack(spacing: LAASpace.s8) {
                             ForEach(LAAPaymentGlyph.selectableKeys, id: \.self) { key in
@@ -1246,13 +1261,14 @@ private struct LAATodayPaymentEditorSheet: View {
                     }
                 }
 
-                Section(header: Text(verbatim: "メモ")) {
+                Section(header: Text(verbatim: LAACopy.Today.note)) {
                     TextField(String("メモ（任意）"), text: $note)
                 }
             }
+            .scrollIndicators(.hidden)
             .scrollContentBackground(.hidden)
             .background(LAAColor.background)
-            .navigationTitle(Text(verbatim: existing == nil ? "定期支払いを追加" : "定期支払いを編集"))
+            .navigationTitle(Text(verbatim: existing == nil ? LAACopy.Today.addPayment : "Edit Payment"))
             .navigationBarTitleDisplayMode(.inline)
             .tint(LAAColor.link)
             .toolbar {

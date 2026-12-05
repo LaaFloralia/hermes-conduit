@@ -1,7 +1,7 @@
 #if LAA_BUILD
 import Foundation
 
-// MARK: - Custom Routine Models synced with Alstroemeria (`hq/owner/habits.yaml`, fup_454d2876fd52)
+// MARK: - Tag-Based Fixed Routine Models (fup_9c805b96bd0e, fup_25551c3e4e4e)
 
 enum LAAOwnerRoutineStatus: String, CaseIterable, Codable, Hashable, Identifiable, Sendable {
     case adopted
@@ -10,13 +10,29 @@ enum LAAOwnerRoutineStatus: String, CaseIterable, Codable, Hashable, Identifiabl
 
     var id: String { rawValue }
 
-    var jaTitle: String {
+    var title: String {
         switch self {
-        case .adopted: "採用済み"
-        case .draft: "草案"
-        case .paused: "一時停止"
+        case .adopted: LAACopy.Today.adopted
+        case .draft: LAACopy.Today.draft
+        case .paused: LAACopy.Today.paused
         }
     }
+
+    var jaTitle: String { title }
+}
+
+struct LAAOwnerRoutineTag: Codable, Hashable, Identifiable, Sendable {
+    let id: String
+    let name: String
+    let builtIn: Bool
+    let itemCount: Int
+
+    static let weekdayID = "weekday"
+    static let defaultTags: [LAAOwnerRoutineTag] = [
+        LAAOwnerRoutineTag(id: "weekday", name: "平日", builtIn: true, itemCount: 0),
+        LAAOwnerRoutineTag(id: "holiday", name: "休日", builtIn: true, itemCount: 0),
+        LAAOwnerRoutineTag(id: "public-holiday", name: "祝日", builtIn: true, itemCount: 0),
+    ]
 }
 
 struct LAAOwnerRoutineRest: Codable, Hashable, Sendable {
@@ -33,6 +49,29 @@ struct LAAOwnerRoutineItem: Codable, Hashable, Identifiable, Sendable {
     let firstStep: String?
     let goalId: String?
     let status: String
+    let durationMinutes: Int?
+
+    init(
+        id: String,
+        period: String,
+        time: String?,
+        name: String,
+        action: String,
+        firstStep: String?,
+        goalId: String?,
+        status: String,
+        durationMinutes: Int? = nil
+    ) {
+        self.id = id
+        self.period = period
+        self.time = time
+        self.name = name
+        self.action = action
+        self.firstStep = firstStep
+        self.goalId = goalId
+        self.status = status
+        self.durationMinutes = durationMinutes
+    }
 
     var parsedStatus: LAAOwnerRoutineStatus {
         LAAOwnerRoutineStatus(rawValue: status) ?? .adopted
@@ -51,11 +90,22 @@ struct LAAOwnerRoutineProgress: Codable, Equatable, Sendable {
 
 struct LAAOwnerRoutineListResponse: Decodable, Sendable {
     let date: String
+    let activeTagId: String?
+    let tags: [LAAOwnerRoutineTag]?
     let scheduleLabel: String?
     let rest: LAAOwnerRoutineRest?
     let items: [LAAOwnerRoutineItem]
     let checkedIds: [String]
     let progress: LAAOwnerRoutineProgress
+}
+
+struct LAAOwnerRoutineTagCreatePayload: Encodable, Sendable {
+    let name: String
+    let copyFromTagId: String?
+}
+
+struct LAAOwnerRoutineTagPatchPayload: Encodable, Sendable {
+    let name: String
 }
 
 struct LAAOwnerRoutineCreatePayload: Encodable, Sendable {
@@ -66,6 +116,30 @@ struct LAAOwnerRoutineCreatePayload: Encodable, Sendable {
     let firstStep: String?
     let goalId: String?
     let status: String
+    let durationMinutes: Int?
+    let tagId: String?
+
+    init(
+        period: String,
+        time: String?,
+        name: String,
+        action: String,
+        firstStep: String?,
+        goalId: String?,
+        status: String,
+        durationMinutes: Int? = nil,
+        tagId: String? = nil
+    ) {
+        self.period = period
+        self.time = time
+        self.name = name
+        self.action = action
+        self.firstStep = firstStep
+        self.goalId = goalId
+        self.status = status
+        self.durationMinutes = durationMinutes
+        self.tagId = tagId
+    }
 }
 
 struct LAAOwnerRoutinePatchPayload: Encodable, Sendable {
@@ -76,15 +150,24 @@ struct LAAOwnerRoutinePatchPayload: Encodable, Sendable {
     var firstStep: String?
     var goalId: String?
     var status: String?
+    var durationMinutes: Int?
+    var tagId: String?
 }
 
 struct LAAOwnerRoutineOrderPayload: Encodable, Sendable {
     var ids: [String]?
     var scheduleLabel: String?
+    var tagId: String?
 }
 
 struct LAAOwnerRoutineCheckPayload: Encodable, Sendable {
     let done: Bool
+    let tagId: String?
+
+    init(done: Bool, tagId: String? = nil) {
+        self.done = done
+        self.tagId = tagId
+    }
 }
 
 struct LAAOwnerRoutineDeleteResponse: Decodable, Sendable {
@@ -92,7 +175,7 @@ struct LAAOwnerRoutineDeleteResponse: Decodable, Sendable {
     let deleted: Bool
 }
 
-// MARK: - Grouping & Date Engine
+// MARK: - Grouping, Tag & Schedule-'D' Timeline Engine
 
 struct LAAOwnerRoutineGroup: Identifiable, Equatable, Sendable {
     let period: String
@@ -107,19 +190,48 @@ enum LAATodayRoutineFilter: String, CaseIterable, Identifiable, Sendable {
 
     var id: String { rawValue }
 
-    var jaTitle: String {
+    var title: String {
         switch self {
-        case .active: "稼働中"
-        case .timed: "時刻あり"
-        case .all: "すべて"
+        case .active: LAACopy.Today.active
+        case .timed: LAACopy.Today.timed
+        case .all: LAACopy.Today.all
         }
     }
+
+    var jaTitle: String { title }
+}
+
+struct LAATodayRoutinePlacedBlock: Identifiable, Equatable, Sendable {
+    let id: String
+    let item: LAAOwnerRoutineItem
+    /// Minutes from 00:00 (`0..<1440`).
+    let startMinutes: Double
+    /// Actual logical duration in minutes (used for time range label).
+    let actualDurationMinutes: Int
+    /// Visual duration in minutes (clamped to `LAATodayTimelineLayout.minimumVisualMinutes` for card legibility).
+    let visualDurationMinutes: Double
+    let column: Int
+    let columnCount: Int
+
+    var timeRangeLabel: String {
+        let start = Int(startMinutes.rounded())
+        let end = min(24 * 60, start + actualDurationMinutes)
+        return "\(LAATodayRoutineEngine.formatMinutes(start)) – \(LAATodayRoutineEngine.formatMinutes(end))"
+    }
+}
+
+struct LAATodayRoutineTimelinePlan: Equatable, Sendable {
+    let flexible: [LAAOwnerRoutineItem]
+    let timed: [LAATodayRoutinePlacedBlock]
 }
 
 enum LAATodayRoutineEngine {
     static let presetPeriods: [String] = [
         "起床後", "午前", "昼", "午後", "夜", "就寝前", "平日", "週3回", "日曜", "月末",
     ]
+
+    static let durationChoices: [Int] = [15, 20, 30, 45, 60, 90, 120, 180]
+    static let defaultBlockDurationMinutes = 30
 
     static var calendar: Calendar {
         var cal = Calendar(identifier: .gregorian)
@@ -153,15 +265,6 @@ enum LAATodayRoutineEngine {
         return isoDate(next, cal: cal)
     }
 
-    static func displayDateLabel(_ iso: String, todayISO: String, cal: Calendar = calendar) -> String {
-        guard let date = parseISODate(iso, cal: cal) else { return iso }
-        let c = cal.dateComponents([.month, .day, .weekday], from: date)
-        let weekdays = ["日", "月", "火", "水", "木", "金", "土"]
-        let wd = weekdays[max(0, min(6, (c.weekday ?? 1) - 1))]
-        let base = "\(c.month ?? 1)月\(c.day ?? 1)日 \(wd)曜"
-        return iso == todayISO ? "\(base)・今日" : base
-    }
-
     static func filtered(_ items: [LAAOwnerRoutineItem], by filter: LAATodayRoutineFilter) -> [LAAOwnerRoutineItem] {
         switch filter {
         case .active:
@@ -173,8 +276,6 @@ enum LAATodayRoutineEngine {
         }
     }
 
-    /// Groups items by `period` preserving canonical daily chronological order first,
-    /// followed by any custom user-defined periods in order of first appearance.
     static func grouped(_ items: [LAAOwnerRoutineItem]) -> [LAAOwnerRoutineGroup] {
         var order: [String] = []
         var buckets: [String: [LAAOwnerRoutineItem]] = [:]
@@ -209,11 +310,127 @@ enum LAATodayRoutineEngine {
         String(format: "%02d:%02d", max(0, min(23, hour)), max(0, min(59, minute)))
     }
 
+    static func formatMinutes(_ totalMinutes: Int) -> String {
+        let clamped = max(0, min(24 * 60, totalMinutes))
+        if clamped == 24 * 60 { return "24:00" }
+        return String(format: "%02d:%02d", clamped / 60, clamped % 60)
+    }
+
     static func parseTime(_ text: String?) -> (hour: Int, minute: Int)? {
         guard let text else { return nil }
         let parts = text.split(separator: ":").compactMap { Int($0) }
         guard parts.count == 2, (0...23).contains(parts[0]), (0...59).contains(parts[1]) else { return nil }
         return (parts[0], parts[1])
+    }
+
+    /// Minutes elapsed since local midnight for the live `Now` indicator on the Routine timeline.
+    static func nowMinutes(now: Date = Date(), calendar: Calendar = .current) -> Double {
+        let start = calendar.startOfDay(for: now)
+        return max(0, min(LAATodayTimelineLayout.minutesPerDay, now.timeIntervalSince(start) / 60.0))
+    }
+
+    /// Plans a tag's fixed routines onto the exact same 24-hour overlap-packed timeline geometry as Schedule `D`.
+    static func timelinePlan(items: [LAAOwnerRoutineItem]) -> LAATodayRoutineTimelinePlan {
+        var flexible: [LAAOwnerRoutineItem] = []
+        var parsedTimed: [(item: LAAOwnerRoutineItem, startMin: Int)] = []
+
+        for item in items {
+            if let parsed = parseTime(item.time) {
+                parsedTimed.append((item, parsed.hour * 60 + parsed.minute))
+            } else {
+                flexible.append(item)
+            }
+        }
+
+        parsedTimed.sort { lhs, rhs in
+            if lhs.startMin != rhs.startMin { return lhs.startMin < rhs.startMin }
+            return lhs.item.id < rhs.item.id
+        }
+
+        guard !parsedTimed.isEmpty else {
+            return LAATodayRoutineTimelinePlan(flexible: flexible, timed: [])
+        }
+
+        struct RawBlock {
+            let item: LAAOwnerRoutineItem
+            let startMin: Double
+            let actualDuration: Int
+            let endMin: Double
+        }
+
+        let minVisual = LAATodayTimelineLayout.minimumVisualMinutes
+        let dayMax = LAATodayTimelineLayout.minutesPerDay
+
+        let rawBlocks: [RawBlock] = parsedTimed.enumerated().map { idx, entry in
+            let nextStart = idx + 1 < parsedTimed.count ? parsedTimed[idx + 1].startMin : nil
+            let inferredDuration: Int
+            if let explicit = entry.item.durationMinutes, explicit >= 5 {
+                inferredDuration = explicit
+            } else if let next = nextStart, next > entry.startMin {
+                let gap = next - entry.startMin
+                inferredDuration = max(15, min(60, gap))
+            } else {
+                inferredDuration = defaultBlockDurationMinutes
+            }
+            let startDouble = max(0, min(dayMax - minVisual, Double(entry.startMin)))
+            let visualDuration = min(dayMax - startDouble, max(minVisual, Double(inferredDuration)))
+            return RawBlock(
+                item: entry.item,
+                startMin: startDouble,
+                actualDuration: inferredDuration,
+                endMin: startDouble + visualDuration
+            )
+        }
+
+        var placed: [LAATodayRoutinePlacedBlock] = []
+        var clusterStart = 0
+        while clusterStart < rawBlocks.count {
+            var clusterEnd = clusterStart + 1
+            var maxEnd = rawBlocks[clusterStart].endMin
+            while clusterEnd < rawBlocks.count && rawBlocks[clusterEnd].startMin < maxEnd {
+                maxEnd = max(maxEnd, rawBlocks[clusterEnd].endMin)
+                clusterEnd += 1
+            }
+
+            let slice = rawBlocks[clusterStart..<clusterEnd]
+            var columnEnds: [Double] = []
+            var assigned: [(RawBlock, Int)] = []
+            for block in slice {
+                if let reusable = columnEnds.firstIndex(where: { !(block.startMin < $0) }) {
+                    columnEnds[reusable] = block.endMin
+                    assigned.append((block, reusable))
+                } else {
+                    assigned.append((block, columnEnds.count))
+                    columnEnds.append(block.endMin)
+                }
+            }
+
+            let totalColumns = max(1, columnEnds.count)
+            for (block, col) in assigned {
+                placed.append(LAATodayRoutinePlacedBlock(
+                    id: block.item.id,
+                    item: block.item,
+                    startMinutes: block.startMin,
+                    actualDurationMinutes: block.actualDuration,
+                    visualDurationMinutes: block.endMin - block.startMin,
+                    column: col,
+                    columnCount: totalColumns
+                ))
+            }
+            clusterStart = clusterEnd
+        }
+
+        return LAATodayRoutineTimelinePlan(flexible: flexible, timed: placed)
+    }
+
+    /// Frames the `Now` indicator immediately in the Routine timeline viewport (matching Schedule `D`).
+    static func defaultScrollHour(items: [LAAOwnerRoutineItem], now: Date = Date(), calendar: Calendar = .current) -> Int {
+        let plan = timelinePlan(items: items)
+        let nowHour = Int(nowMinutes(now: now, calendar: calendar) / 60.0)
+        if nowHour < 6, let first = plan.timed.first, first.startMinutes >= 6 * 60 {
+            return max(0, min(19, Int(first.startMinutes / 60.0) - 1))
+        }
+        return max(0, min(19, nowHour - 1))
     }
 }
 #endif

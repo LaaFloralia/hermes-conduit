@@ -85,12 +85,16 @@ struct LAAWorkHub: View {
             }
         }
         /// Findings send no notification, so this count is how the owner notices them (D-18).
-        func title(decisions: Int, findings: Int) -> String {
-            let number = count(decisions: decisions, findings: findings)
+        func title(decisions: Int, findings: Int, campaigns: Int = 0) -> String {
+            let number = count(decisions: decisions, findings: findings, campaigns: campaigns)
             return number > 0 ? "\(title) \(number)" : title
         }
-        func count(decisions: Int, findings: Int) -> Int {
-            self == .decisions ? decisions : (self == .findings ? findings : 0)
+        func count(decisions: Int, findings: Int, campaigns: Int = 0) -> Int {
+            switch self {
+            case .decisions: decisions
+            case .findings: findings
+            case .campaigns: campaigns
+            }
         }
     }
 
@@ -126,24 +130,26 @@ struct LAAWorkHub: View {
         VStack(alignment: .leading, spacing: LAASpacing.x4) {
             LAAScreenHeader(title: "Work", identifier: "laa.work.title")
                 .padding(.horizontal, LAASpacing.horizontal)
-            LAAWorkSectionSelector(selection: Binding(get: { section }, set: select),
-                                   decisions: decisions.count)
-                .padding(.horizontal, LAASpacing.horizontal)
+            LAAGlassCluster(spacing: LAASpace.s12) {
+                VStack(alignment: .leading, spacing: LAASpace.s12) {
+                    LAAWorkSectionSelector(selection: Binding(get: { section }, set: select),
+                                           decisions: decisions.count)
+                    if bridge.status == .paired && !laaDesktop && section.searchable {
+                        // Unified Liquid Glass search bar matching Drive/Astrantia (owner, 2026-12-05).
+                        LAASearchField(placeholder: "Search", text: $search, identifier: "laa.work.search",
+                                       focus: $searchFocused, glass: true)
+                            .id(section)
+                    }
+                }
+            }
+            .padding(.horizontal, LAASpacing.horizontal)
             if section == .decisions {
                 Self.decisionPicker(selection: $decisionSection, decisions: decisions.count,
-                                    findings: findings.count ?? 0)
+                                    findings: findings.openCount, campaigns: campaigns.importantCount)
                     .padding(.horizontal, LAASpacing.horizontal)
             }
             if bridge.status != .paired { connectionState }
             else {
-                if !laaDesktop && section.searchable {
-                    // On the paper, not glass: with the top bar, the switcher
-                    // and the tab bar the screen keeps three glass groups.
-                    LAASearchField(placeholder: "Search", text: $search, identifier: "laa.work.search",
-                                   focus: $searchFocused, glass: false)
-                        .padding(.horizontal, LAASpacing.horizontal)
-                        .id(section)
-                }
                 sectionContent(drafts: drafts, findings: findings, campaigns: campaigns)
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
@@ -216,6 +222,9 @@ struct LAAWorkHub: View {
         .task(id: "board|\(bridge.revision)|\(scenePhase == .active)|\(section)|\(decisionSection)") {
             let reads = Self.boardReads(section: section, page: decisionSection)
             guard scenePhase == .active, reads.findings || reads.campaigns else { return }
+            if section == .decisions && campaigns.phase == .idle {
+                await campaigns.refreshIfStale(bridge)
+            }
             while !Task.isCancelled {
                 if reads.campaigns { await campaigns.refreshIfStale(bridge) }
                 if reads.findings { await findings.refreshIfStale(bridge) }
@@ -280,37 +289,14 @@ struct LAAWorkHub: View {
     // Keep SwiftUI's opaque picker/tag types inside the app module when an
     // optimized, testable iOS build links the Campaigns snapshot bundle.
     @inline(never) static func decisionPickerForSnapshot(_ page: DecisionSection) -> AnyView {
-        AnyView(decisionPicker(selection: .constant(page), decisions: 0, findings: 0))
+        AnyView(decisionPicker(selection: .constant(page), decisions: 0, findings: 0, campaigns: 0))
     }
     #endif
 
-    static func decisionPicker(selection: Binding<DecisionSection>, decisions: Int, findings: Int) -> some View {
-        let selected = selection.wrappedValue
-        let count = selected.count(decisions: decisions, findings: findings)
-        return Menu {
-            Picker("Decision Board", selection: selection) {
-                ForEach(DecisionSection.allCases, id: \.self) { page in
-                    Text(verbatim: page.title(decisions: decisions, findings: findings))
-                        .tag(page)
-                }
-            }
-            .pickerStyle(.inline)
-        } label: {
-            Label {
-                HStack(spacing: LAASpacing.x1) {
-                    Text(verbatim: selected.title).laaTextStyle(.body)
-                    LAANotificationBadge(count: count, style: .prominent, size: .compact, separationRing: false)
-                        .accessibilityHidden(true)
-                }
-            } icon: {
-                Image(systemName: "chevron.down").accessibilityHidden(true)
-            }
-            .frame(minHeight: LAASpacing.minimumTouchTarget)
-            .contentShape(Rectangle())
-        }
-        .accessibilityLabel(Text(verbatim: selected.title))
-        .accessibilityValue(Text(verbatim: count > 0 ? count.formatted() : ""))
-        .accessibilityIdentifier("work.decisions.sections")
+    /// Clean internal tab bar for Decisions / Findings / Campaigns with important-only notification badges
+    /// (replacing the hidden dropdown menu; owner, 2026-12-05).
+    static func decisionPicker(selection: Binding<DecisionSection>, decisions: Int, findings: Int, campaigns: Int = 0) -> some View {
+        LAAWorkDecisionSubTabs(selection: selection, decisions: decisions, findings: findings, campaigns: campaigns)
     }
 
     #if DEBUG
@@ -361,6 +347,76 @@ struct LAAWorkHub: View {
         .padding(LAASpacing.horizontal)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
+}
 
+/// Editorial paper-level 3-tab bar inside Work › Decisions (`Decisions` | `Findings` | `Campaigns`).
+/// Displays crisp notification badges exclusively for important items needing owner attention.
+private struct LAAWorkDecisionSubTabs: View {
+    @Binding var selection: LAAWorkHub.DecisionSection
+    let decisions: Int
+    let findings: Int
+    let campaigns: Int
+    @Environment(\.laaDesktop) private var desktop
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Namespace private var underline
+
+    var body: some View {
+        HStack(spacing: desktop ? LAASpace.s24 : LAASpace.s12) {
+            ForEach(LAAWorkHub.DecisionSection.allCases, id: \.self) { page in
+                let isSelected = selection == page
+                let badgeCount = page.count(decisions: decisions, findings: findings, campaigns: campaigns)
+                Button {
+                    if reduceMotion {
+                        selection = page
+                    } else {
+                        withAnimation(.spring(response: LAAMotionToken.snappy.response,
+                                              dampingFraction: LAAMotionToken.snappy.damping)) {
+                            selection = page
+                        }
+                    }
+                } label: {
+                    HStack(spacing: LAASpace.s4) {
+                        Text(verbatim: page.title)
+                            .laaTextStyle(.secondary)
+                            .fontWeight(isSelected ? .semibold : .medium)
+                            .foregroundStyle(isSelected ? LAAColor.link : LAAColor.secondaryText)
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.85)
+                        if badgeCount > 0 {
+                            LAANotificationBadge(
+                                count: badgeCount,
+                                style: page == .decisions ? .prominent : .subtle,
+                                size: .compact,
+                                separationRing: false
+                            )
+                            .accessibilityHidden(true)
+                        }
+                    }
+                    .frame(maxWidth: desktop ? nil : .infinity, minHeight: desktop ? LAAControl.Mac.hitArea : LAAControl.IPhone.hitArea)
+                    .overlay(alignment: .bottom) {
+                        if isSelected {
+                            Rectangle()
+                                .fill(LAAColor.link)
+                                .frame(height: LAAStroke.ruleStrong)
+                                .matchedGeometryEffect(id: "work.decision.subtab.rule", in: underline)
+                                .accessibilityHidden(true)
+                        }
+                    }
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel(Text(verbatim: page.title))
+                .accessibilityValue(Text(verbatim: badgeCount > 0 ? badgeCount.formatted() : ""))
+                .accessibilityAddTraits(isSelected ? .isSelected : [])
+                .accessibilityIdentifier("work.decisions.tab.\(page.rawValue)")
+            }
+            if desktop { Spacer(minLength: 0) }
+        }
+        .overlay(alignment: .bottom) {
+            Rectangle().fill(LAAColor.separator).frame(height: LAAStroke.rule).accessibilityHidden(true)
+        }
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("work.decisions.sections")
+    }
 }
 #endif

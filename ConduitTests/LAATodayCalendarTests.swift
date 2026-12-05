@@ -9,7 +9,7 @@ final class LAATodayCalendarTests: XCTestCase {
 
     func testTodayDefinesExactlyThreeInternalSectionsWithoutHabits() {
         XCTAssertEqual(LAATodaySection.allCases, [.schedule, .payments, .routine])
-        XCTAssertEqual(LAATodaySection.allCases.map(\.title), ["予定", "支払い", "ルーティン"])
+        XCTAssertEqual(LAATodaySection.allCases.map(\.title), ["Schedule", "Payments", "Routine"])
         XCTAssertEqual(
             LAATodaySection.allCases.map(\.accessibilityIdentifier),
             ["laa.today.section.schedule", "laa.today.section.payments", "laa.today.section.routine"]
@@ -432,6 +432,28 @@ final class LAATodayCalendarTests: XCTestCase {
         let year = LAATodayCalendar(eventsForTesting: samples, calendarsForTesting: calendars); year.selectMode(.year)
         let agenda = LAATodayCalendar(eventsForTesting: samples, calendarsForTesting: calendars); agenda.selectMode(.list)
 
+        let paymentsStore = LAATodayPaymentsStore()
+        paymentsStore.setForTesting(items: [
+            LAARecurringPayment(id: "contract:claude-subscription", source: .ledger, editable: false, name: "Claude（Ultra）", plan: "Ultra", category: "ai", iconKey: "claude", amount: 220, currency: "USD", billingYen: 34100, monthlyYen: 34100, cadence: "monthly", billingDay: 10, billingMonth: nil, nextDate: nil, status: "active", note: "", attention: []),
+            LAARecurringPayment(id: "contract:google-ai-ultra", source: .ledger, editable: false, name: "Google AI Ultra（20x）", plan: "30 TB", category: "ai", iconKey: "google", amount: 32000, currency: "JPY", billingYen: 32000, monthlyYen: 32000, cadence: "monthly", billingDay: 28, billingMonth: nil, nextDate: nil, status: "active", note: "", attention: []),
+            LAARecurringPayment(id: "contract:cloudflare:laa-inc-registrar", source: .ledger, editable: false, name: "Cloudflare Registrar", plan: ".com", category: "cloud", iconKey: "cloudflare", amount: 10.46, currency: "USD", billingYen: 1621, monthlyYen: 135, cadence: "monthly", billingDay: 11, billingMonth: nil, nextDate: nil, status: "active", note: "", attention: []),
+            LAARecurringPayment(id: "contract:softbank", source: .ledger, editable: false, name: "ソフトバンク", plan: "通信プラン", category: "telecom", iconKey: "softbank", amount: 10000, currency: "JPY", billingYen: 10000, monthlyYen: 10000, cadence: "monthly", billingDay: 15, billingMonth: nil, nextDate: nil, status: "active", note: "", attention: []),
+            LAARecurringPayment(id: "pay_yt", source: .personal, editable: true, name: "YouTube Premium", plan: "個人", category: "media", iconKey: "youtube", amount: 1280, currency: "JPY", billingYen: 1280, monthlyYen: 1280, cadence: "monthly", billingDay: 5, billingMonth: nil, nextDate: nil, status: "active", note: "", attention: []),
+            LAARecurringPayment(id: "pay_x", source: .personal, editable: true, name: "X Premium", plan: "Plus", category: "media", iconKey: "x", amount: 980, currency: "JPY", billingYen: 980, monthlyYen: 980, cadence: "monthly", billingDay: 11, billingMonth: nil, nextDate: nil, status: "active", note: "", attention: []),
+        ], selectedDay: 11)
+
+        let routineStore = LAATodayRoutineStore()
+        routineStore.setForTesting(tags: LAAOwnerRoutineTag.defaultTags, activeTagID: "weekday", items: [
+            LAAOwnerRoutineItem(id: "r1", period: "起床後", time: "06:30", name: "起床・光・水", action: "水を飲む", firstStep: "水を1杯", goalId: nil, status: "adopted", durationMinutes: 30),
+            LAAOwnerRoutineItem(id: "r2", period: "午前", time: "07:30", name: "通勤は学習", action: "読書30分", firstStep: "1ページ開く", goalId: nil, status: "adopted", durationMinutes: 60),
+            LAAOwnerRoutineItem(id: "r3", period: "午前", time: "09:00", name: "本業は社長の仕事として", action: "引継ぎと知見共有", firstStep: nil, goalId: nil, status: "adopted", durationMinutes: 180),
+            LAAOwnerRoutineItem(id: "r4", period: "昼", time: "12:30", name: "昼食と歩行", action: "食後に10分歩く", firstStep: "5分歩く", goalId: nil, status: "adopted", durationMinutes: 45),
+            LAAOwnerRoutineItem(id: "r5", period: "午後", time: "15:00", name: "立つ・水", action: "50分ごとに立つ", firstStep: nil, goalId: nil, status: "adopted", durationMinutes: 30),
+            LAAOwnerRoutineItem(id: "r6", period: "夜", time: "19:00", name: "食事・入浴・身体ケア", action: "ストレッチとケア", firstStep: "入浴する", goalId: nil, status: "adopted", durationMinutes: 60),
+            LAAOwnerRoutineItem(id: "r7", period: "週3回", time: nil, name: "筋トレ", action: "自重サーキット", firstStep: "7分だけ", goalId: nil, status: "adopted", durationMinutes: nil),
+            LAAOwnerRoutineItem(id: "r8", period: "平日", time: nil, name: "英語に触れる", action: "英語5分", firstStep: nil, goalId: nil, status: "adopted", durationMinutes: nil),
+        ], checkedIDs: ["r1", "r2"])
+
         let scenes = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
         let previous = scenes.flatMap(\.windows).first(where: \.isKeyWindow)
         let scene = try XCTUnwrap(previous?.windowScene ?? scenes.first)
@@ -442,8 +464,8 @@ final class LAATodayCalendarTests: XCTestCase {
             ("month", true, AnyView(LAATodayView(snapshot: month, section: .schedule))),
             ("year", true, AnyView(LAATodayView(snapshot: year, section: .schedule))),
             ("agenda", true, AnyView(LAATodayView(snapshot: agenda, section: .schedule))),
-            ("payments", true, AnyView(LAATodayView(snapshot: day, section: .payments))),
-            ("routine", true, AnyView(LAATodayView(snapshot: day, section: .routine))),
+            ("payments", true, AnyView(LAATodayView(snapshot: day, section: .payments, paymentsSnapshot: paymentsStore))),
+            ("routine", true, AnyView(LAATodayView(snapshot: day, section: .routine, routineSnapshot: routineStore))),
             ("empty", true, AnyView(LAATodayView(snapshot: LAATodayCalendar(eventsForTesting: []), section: .schedule))),
             ("detail", false, AnyView(LAACalendarDetail(event: samples[0], calendars: calendars, changed: {}))),
             ("editor", false, AnyView(LAACalendarEditor(event: samples[0], calendars: calendars, date: today, saved: {})))

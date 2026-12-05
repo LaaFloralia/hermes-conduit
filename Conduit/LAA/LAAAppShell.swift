@@ -312,6 +312,8 @@ struct LAAAppShell: View {
         }
         .onChange(of: selectedTab) { _, _ in settingsCardOpen = false }
         .onChange(of: scenePhase) { _, phase in if phase != .active { settingsCardOpen = false } }
+        // Hide scrollbar indicators across iPhone tabs so vertical/horizontal scrollbars never clutter phone chrome (fup_d1afac1f5519).
+        .scrollIndicators(.hidden)
     }
 
     private var glassTabs: [LAAGlassTab<LAATab>] {

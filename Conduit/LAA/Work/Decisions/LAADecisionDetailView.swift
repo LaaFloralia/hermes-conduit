@@ -90,7 +90,9 @@ struct LAADecisionDetailView: View {
             LAADecisionImageViewer(request: request).environmentObject(bridge)
                 .presentationDetents([.large]).presentationDragIndicator(.visible)
         }
-        .laaDecisionLinks($browser)
+        .laaDecisionLinks($browser, onAppLink: {
+            if !laaDesktop { onFinished(false) }
+        })
         .onChange(of: viewer != nil) { _, open in viewerOpen?.wrappedValue = open }
         .sensoryFeedback(.selection, trigger: choice)
         .sensoryFeedback(.warning, trigger: undelivered) { old, new in old == nil && new != nil }
@@ -121,6 +123,7 @@ struct LAADecisionDetailView: View {
             .padding(.top, laaDesktop ? LAASpacing.x6 : LAASpacing.x2)
             .padding(.bottom, LAASpacing.x8)
         }
+        .scrollIndicators(laaDesktop ? .automatic : .hidden)
         .scrollDismissesKeyboard(.interactively)
     }
 
@@ -379,7 +382,7 @@ struct LAADecisionDetailView: View {
             Text(verbatim: answer.label).laaTextStyle(.body).fontWeight(.semibold)
                 .fixedSize(horizontal: false, vertical: true)
             if let detail = answer.reason ?? answer.note, !detail.isEmpty {
-                Text(verbatim: detail).laaTextStyle(.secondary).foregroundStyle(LAAColor.secondaryText)
+                Text(LAADecisionLinks.attributed(detail)).laaTextStyle(.secondary).foregroundStyle(LAAColor.secondaryText)
                     .fixedSize(horizontal: false, vertical: true)
             }
         }

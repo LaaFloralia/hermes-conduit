@@ -46,7 +46,9 @@ struct LAATodayView: View {
     }
 
     #if DEBUG
-    init(snapshot: LAATodayCalendar, section: LAATodaySection = .schedule) {
+    init(snapshot: LAATodayCalendar, section: LAATodaySection = .schedule,
+         paymentsSnapshot: LAATodayPaymentsStore? = nil,
+         routineSnapshot: LAATodayRoutineStore? = nil) {
         openBrain = {}
         onRequestSettings = {}
         automaticallyRefresh = false
@@ -54,6 +56,8 @@ struct LAATodayView: View {
         initialCalendarID = nil
         _section = State(initialValue: section)
         _calendar = StateObject(wrappedValue: snapshot)
+        _payments = StateObject(wrappedValue: paymentsSnapshot ?? LAATodayPaymentsStore())
+        _routine = StateObject(wrappedValue: routineSnapshot ?? LAATodayRoutineStore())
     }
     #endif
 

@@ -1,5 +1,6 @@
 #if LAA_BUILD
 import Foundation
+import LAAKit
 import SwiftUI
 
 /// A campaign-hunt ledger entry. Only verified, live rows are shown. Kinds
@@ -70,6 +71,14 @@ struct LAACampaign: Codable, Equatable, Identifiable, Sendable {
     var approved: Bool { status == "approved" }
     /// A drafted grant has been acted on; the ledger no longer takes a change.
     var changeable: Bool { status == "approved" || status == "declined" }
+
+    /// Only truly important items surface notification badges/labels:
+    /// grants, explicit owner-action (`needs_owner`) rows, or deadlines within 3 days.
+    func isImportant(now: Date = Date()) -> Bool {
+        guard waiting else { return false }
+        if category == .grant || kind == .grant || status == "needs_owner" { return true }
+        return LAACampaignSchedule.isUrgent(deadline, withinDays: 3, now: now)
+    }
 
     private enum CodingKeys: String, CodingKey {
         case key, kind, action, category, categoryLabel, genre, service, addedAt, status, eligible, title, organizer, benefit, prize, deadline, reason, conditions, nextStep, gbizid, url, at, decidedAt
@@ -192,6 +201,15 @@ enum LAACampaignSchedule {
     static func expired(_ item: LAACampaign, now: Date = Date()) -> Bool {
         guard let day = day(item.deadline, now: now) else { return false }
         return day < calendar.startOfDay(for: now)
+    }
+
+    /// True when `deadline` lands before `today + withinDays + 1` (strict `<`, never `<=`).
+    static func isUrgent(_ deadline: String?, withinDays: Int = 3, now: Date = Date()) -> Bool {
+        guard let target = day(deadline, now: now) else { return false }
+        let today = calendar.startOfDay(for: now)
+        if target < today { return false }
+        guard let cutoff = calendar.date(byAdding: .day, value: withinDays + 1, to: today) else { return false }
+        return target < cutoff
     }
 
     static func groups(_ waiting: [LAACampaign], order: Order = .category, now: Date = Date()) -> [Group] {
@@ -343,6 +361,23 @@ enum LAACampaignCopy {
         return parts.isEmpty ? nil : parts.joined(separator: "\n")
     }
 
+    /// Normalizes verbose multi-line campaign summaries (e.g. long generated descriptions)
+    /// into a clean, scannable preview capped at `maxChars` without mutating raw `body`.
+    static func formattedSummary(_ text: String, maxChars: Int = 140) -> (preview: String, full: String, truncated: Bool) {
+        let normalizedLines = text
+            .replacingOccurrences(of: "\r\n", with: "\n")
+            .components(separatedBy: "\n")
+            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+            .filter { !$0.isEmpty }
+        let full = normalizedLines.joined(separator: "\n")
+        let collapsed = normalizedLines.joined(separator: " / ")
+        if collapsed.count <= maxChars && normalizedLines.count <= 2 {
+            return (full, full, false)
+        }
+        let head = String(collapsed.prefix(maxChars)).trimmingCharacters(in: .whitespacesAndNewlines)
+        return (head + "…", full, true)
+    }
+
     /// `応募させる · 11月15日（日） 17:30`: what was chosen and when.
     static func decision(_ item: LAACampaign) -> String {
         let choice = item.applied ? applied : item.status == "drafted" ? "下書き済み" : item.approved ? approve(item.act) : decline
@@ -385,6 +420,11 @@ enum LAACampaignCopy {
     func waiting(_ kind: LAACampaign.Kind) -> [LAACampaign] { waiting.filter { $0.kind == kind } }
     var categories: [LAACampaign.Category] { LAACampaignSchedule.categories(in: current) }
     var count: Int { waiting.count }
+    /// Important-only count for the Campaigns tab notification badge (grants, urgent deadlines, needs_owner).
+    var importantCount: Int {
+        let date = now()
+        return waiting.filter { $0.isImportant(now: date) }.count
+    }
 
     func visible(category: LAACampaign.Category?, appliedOnly: Bool, query: String) -> [LAACampaign] {
         let term = query.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -464,6 +504,8 @@ struct LAACampaignBoardView: View {
     @State private var categoryRaw = ""
     @State private var appliedOnly = false
     @State private var query = ""
+    @State private var expandedSummaries = Set<String>()
+    @State private var browser: LAADecisionBrowserPage?
     @FocusState private var searching: Bool
     @AppStorage("laa.work.campaigns.order") private var orderRaw = LAACampaignSchedule.Order.category.rawValue
     #if DEBUG
@@ -479,6 +521,7 @@ struct LAACampaignBoardView: View {
         content
             .background(LAAColor.background)
             .tint(LAAColor.link)
+            .laaDecisionLinks($browser)
             .task(id: bridge.revision) {
                 #if DEBUG
                 guard loadsOnAppear else { return }
@@ -557,6 +600,7 @@ struct LAACampaignBoardView: View {
             .laaPageWidth()
             .animation(reduceMotion ? nil : .snappy(duration: 0.3), value: board.items)
         }
+        .scrollIndicators(laaDesktop ? .automatic : .hidden)
         .refreshable { await board.load(bridge) }
     }
 
@@ -630,11 +674,27 @@ struct LAACampaignBoardView: View {
     }
 
     private func row(_ item: LAACampaign, showsCategory: Bool = true) -> some View {
-        VStack(alignment: .leading, spacing: LAASpacing.x2) {
+        let important = item.isImportant()
+        let isExpanded = expandedSummaries.contains(item.id)
+        return VStack(alignment: .leading, spacing: LAASpacing.x2) {
+            if important {
+                HStack(spacing: LAASpace.s4) {
+                    Text(verbatim: "▲")
+                        .laaTextStyle(.note)
+                        .foregroundStyle(LAAColor.attention)
+                        .accessibilityHidden(true)
+                    Text(verbatim: item.category == .grant || item.kind == .grant ? "IMPORTANT · GRANT" : "IMPORTANT")
+                        .font(.system(size: LAAType.canvas.label, weight: .semibold))
+                        .tracking(LAAType.canvas.label * 0.11)
+                        .foregroundStyle(LAAColor.attention)
+                }
+                .accessibilityIdentifier("work.campaign.important.\(item.id)")
+            }
             HStack(alignment: .firstTextBaseline, spacing: LAASpacing.x2) {
                 Text(verbatim: item.title)
                     .laaTextStyle(.body).fontWeight(.semibold)
                     .foregroundStyle(item.waiting || item.listed ? LAAColor.text : LAAColor.secondaryText)
+                    .lineLimit(2)
                     .fixedSize(horizontal: false, vertical: true)
                     .frame(maxWidth: .infinity, alignment: .leading)
                 // One menu per waiting row, not a pair of buttons under each.
@@ -642,19 +702,54 @@ struct LAACampaignBoardView: View {
             }
             let meta = LAACampaignCopy.meta(item, category: showsCategory)
             if !meta.isEmpty {
-                Text(verbatim: meta).laaTextStyle(.secondary).foregroundStyle(LAAColor.secondaryText)
+                Text(verbatim: meta)
+                    .laaTextStyle(.secondary)
+                    .foregroundStyle(LAAColor.secondaryText)
+                    .lineLimit(2)
             }
             if (item.waiting || item.listed), let body = LAACampaignCopy.body(item) {
-                Text(verbatim: body).laaTextStyle(.secondary).foregroundStyle(LAAColor.text)
-                    .lineLimit(4)
-                    .fixedSize(horizontal: false, vertical: true)
+                let formatted = LAACampaignCopy.formattedSummary(body)
+                VStack(alignment: .leading, spacing: LAASpace.s4) {
+                    Text(verbatim: isExpanded ? formatted.full : formatted.preview)
+                        .laaTextStyle(.secondary)
+                        .foregroundStyle(LAAColor.text)
+                        .lineLimit(isExpanded ? nil : 3)
+                        .fixedSize(horizontal: false, vertical: true)
+                    if formatted.truncated {
+                        Button {
+                            if isExpanded { expandedSummaries.remove(item.id) } else { expandedSummaries.insert(item.id) }
+                        } label: {
+                            Text(verbatim: isExpanded ? "Collapse" : "Expand")
+                                .laaTextStyle(.note)
+                                .fontWeight(.semibold)
+                                .foregroundStyle(LAAColor.link)
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityIdentifier("work.campaign.expand.\(item.id)")
+                    }
+                }
             }
             if item.waiting, let next = item.nextStep {
-                Text(verbatim: "必要な準備: " + next).laaTextStyle(.secondary).foregroundStyle(LAAColor.secondaryText)
-                    .lineLimit(3)
+                let formattedNext = LAACampaignCopy.formattedSummary(next, maxChars: 100)
+                Text(verbatim: "必要な準備: " + (isExpanded ? formattedNext.full : formattedNext.preview))
+                    .laaTextStyle(.secondary)
+                    .foregroundStyle(LAAColor.secondaryText)
+                    .lineLimit(isExpanded ? nil : 2)
                     .fixedSize(horizontal: false, vertical: true)
             }
-            Button { if let url = URL(string: item.url) { openURL(url) } } label: {
+            Button {
+                if let url = URL(string: item.url) {
+                    #if targetEnvironment(macCatalyst)
+                    openURL(url)
+                    #else
+                    if let scheme = url.scheme?.lowercased(), scheme == "https" || scheme == "http" {
+                        browser = LAADecisionBrowserPage(url: url)
+                    } else {
+                        openURL(url)
+                    }
+                    #endif
+                }
+            } label: {
                 Label { Text(verbatim: LAACampaignCopy.open) } icon: { Image(systemName: "arrow.up.right.square") }
                     .laaTextStyle(.secondary).foregroundStyle(LAAColor.link)
                     .frame(minHeight: LAASpacing.minimumTouchTarget)

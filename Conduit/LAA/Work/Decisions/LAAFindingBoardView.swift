@@ -102,6 +102,7 @@ struct LAAFindingBoardView: View {
             }
         }
         .listStyle(.plain)
+        .scrollIndicators(.hidden)
         .scrollContentBackground(.hidden)
     }
 
@@ -233,9 +234,16 @@ private struct LAAFindingRow: View {
         Button(action: open) {
             VStack(alignment: .leading, spacing: LAASpacing.x1) {
                 HStack(alignment: .firstTextBaseline, spacing: LAASpacing.x2) {
+                    if item.isOpen {
+                        Circle()
+                            .fill(LAAColor.link)
+                            .frame(width: 6, height: 6)
+                            .alignmentGuide(.firstTextBaseline) { $0[VerticalAlignment.center] + 3 }
+                            .accessibilityHidden(true)
+                    }
                     Text(verbatim: item.title)
-                        .laaTextStyle(.body).fontWeight(.semibold)
-                        .foregroundStyle(selected ? LAAColor.link : LAAColor.text)
+                        .laaTextStyle(.body).fontWeight(item.isOpen ? .semibold : .regular)
+                        .foregroundStyle(selected ? LAAColor.link : (item.isOpen ? LAAColor.text : LAAColor.secondaryText))
                         .lineLimit(2)
                         .multilineTextAlignment(.leading)
                     if !item.images.isEmpty {

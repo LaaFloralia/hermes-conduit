@@ -1,4 +1,5 @@
 #if LAA_BUILD
+import LAAKit
 import SwiftUI
 import UniformTypeIdentifiers
 
@@ -94,6 +95,7 @@ struct LAAWorkProjectsSection: View {
                     .padding(.horizontal, LAASpacing.horizontal)
                     .padding(.bottom, LAASpacing.x8)
             }
+            .scrollIndicators(.hidden)
             .refreshable { await onRefresh?() }
         } else {
             listBody
@@ -110,6 +112,7 @@ struct LAAWorkProjectsSection: View {
             }
             if !visibleProjects.isEmpty {
                 VStack(spacing: 0) {
+                    Rectangle().fill(LAAColor.separator).frame(height: LAAStroke.rule).accessibilityHidden(true)
                     ForEach(visibleProjects) { project in
                         LAAWorkSwipeRow(id: project.id, openID: $openRow,
                                         leading: .init(title: project.isArchived ? LAACopy.WorkTab.unarchive : LAACopy.WorkTab.archive,
@@ -126,11 +129,9 @@ struct LAAWorkProjectsSection: View {
                             }
                         }
                         .accessibilityIdentifier("work.project.\(project.id)")
-                        if project.id != visibleProjects.last?.id { Divider().overlay(LAAColor.separator).padding(.leading, LAASpacing.x4) }
+                        Rectangle().fill(LAAColor.separator).frame(height: LAAStroke.rule).accessibilityHidden(true)
                     }
                 }
-                .background(LAAColor.surface, in: RoundedRectangle(cornerRadius: LAARadius.card, style: .continuous))
-                .clipShape(RoundedRectangle(cornerRadius: LAARadius.card, style: .continuous))
             }
             Button {
                 showArchived.toggle()

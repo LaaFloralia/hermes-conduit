@@ -7,16 +7,16 @@ import SafariServices
 /// Markdown, so an agent's words show exactly as written.
 enum LAADecisionLinks {
     private static let detector = try? NSDataDetector(types: NSTextCheckingResult.CheckingType.link.rawValue)
-    private static let appLinkPattern = try! NSRegularExpression(pattern: #"(?:hortensia|laa)://(?:drive|assets)[A-Za-z0-9_\-./?=&%+]*"#)
+    private static let appLinkPattern = try! NSRegularExpression(pattern: #"(?:hortensia|laa)://[A-Za-z0-9_\-./?=&%+]+"#)
+    private static let trailingPunctuation: Set<Character> = [".", ",", ";", ":", "!", "?", ")", "。", "、", "，", "；", "：", "！", "？", "）", "」", "』"]
 
-    /// The http(s) addresses in `text`, in order, without duplicates.
+    /// Supported web (`http(s)`) and in-app (`hortensia://`, `laa://`) addresses in `text`, without duplicates.
     static func urls(in text: String) -> [URL] {
         var seen = Set<URL>()
         return matches(in: text).map(\.url).filter { seen.insert($0).inserted }
     }
 
-    /// `text` with each address carrying `.link` and an underline; the
-    /// surrounding view's tint colours it.
+    /// `text` with each address carrying `.link`, accent colour, and an underline.
     static func attributed(_ text: String) -> AttributedString {
         var result = AttributedString(text)
         for match in matches(in: text) {
@@ -25,8 +25,17 @@ enum LAADecisionLinks {
                   let upper = AttributedString.Index(range.upperBound, within: result) else { continue }
             result[lower..<upper].link = match.url
             result[lower..<upper].underlineStyle = .single
+            result[lower..<upper].foregroundColor = LAAColor.link
         }
         return result
+    }
+
+    /// Whether `url` is a supported in-app Hortensia / LAA deep link.
+    static func isSupportedAppLink(_ url: URL) -> Bool {
+        if LAADriveDeepLink(url: url) != nil { return true }
+        guard let scheme = url.scheme?.lowercased(), scheme == "hortensia" || scheme == "laa" else { return false }
+        let host = (url.host ?? "").lowercased()
+        return ["drive", "assets", "work", "today", "brain", "chat"].contains(host)
     }
 
     /// VoiceOver's name for one link: 「リンクを開く example.com」.
@@ -44,8 +53,11 @@ enum LAADecisionLinks {
         for match in appLinkPattern.matches(in: text, range: whole) {
             var range = match.range
             var token = ns.substring(with: range)
-            while let last = token.last, ".,;:!?)".contains(last) { token.removeLast(); range.length -= 1 }
-            guard let url = URL(string: token), LAADriveDeepLink(url: url) != nil else { continue }
+            while let last = token.last, trailingPunctuation.contains(last) {
+                token.removeLast()
+                range.length -= 1
+            }
+            guard let url = URL(string: token), isSupportedAppLink(url) else { continue }
             found.append((range, url))
         }
         return found.sorted { $0.range.location < $1.range.location }
@@ -55,16 +67,20 @@ enum LAADecisionLinks {
 /// A link waiting for the in-app browser.
 struct LAADecisionBrowserPage: Identifiable { let id = UUID(); let url: URL }
 
-/// Opens a decision's links: the in-app browser on the iPhone, the default
-/// browser on the Mac.
+/// Opens a decision's links: in-app Drive/app deep links dismiss any modal sheet and route
+/// directly inside Hortensia; web links open in SFSafariViewController on iPhone.
 struct LAADecisionLinkOpener: ViewModifier {
     @Binding var page: LAADecisionBrowserPage?
+    var onAppLink: (() -> Void)? = nil
 
     /// The one rule for every way a link is opened (tap and VoiceOver action).
-    static func open(_ url: URL, page: Binding<LAADecisionBrowserPage?>) -> OpenURLAction.Result {
-        if LAADriveDeepLink(url: url) != nil {
-            _ = LAAWorkLinkRequest.shared.open(url)
-            return .handled
+    @MainActor
+    static func open(_ url: URL, page: Binding<LAADecisionBrowserPage?>, onAppLink: (() -> Void)? = nil) -> OpenURLAction.Result {
+        if LAADecisionLinks.isSupportedAppLink(url) {
+            if LAAWorkLinkRequest.shared.open(url) {
+                onAppLink?()
+                return .handled
+            }
         }
         guard let scheme = url.scheme?.lowercased(), scheme == "https" || scheme == "http" else { return .discarded }
         #if targetEnvironment(macCatalyst)
@@ -77,7 +93,7 @@ struct LAADecisionLinkOpener: ViewModifier {
 
     func body(content: Content) -> some View {
         content
-            .environment(\.openURL, OpenURLAction { url in Self.open(url, page: $page) })
+            .environment(\.openURL, OpenURLAction { url in Self.open(url, page: $page, onAppLink: onAppLink) })
             .sheet(item: $page) { page in
                 LAADecisionBrowser(url: page.url) { self.page = nil }
                     .presentationDetents([.large]).presentationDragIndicator(.visible)
@@ -113,8 +129,8 @@ private struct LAADecisionBrowser: UIViewControllerRepresentable {
 }
 
 extension View {
-    func laaDecisionLinks(_ page: Binding<LAADecisionBrowserPage?>) -> some View {
-        modifier(LAADecisionLinkOpener(page: page))
+    func laaDecisionLinks(_ page: Binding<LAADecisionBrowserPage?>, onAppLink: (() -> Void)? = nil) -> some View {
+        modifier(LAADecisionLinkOpener(page: page, onAppLink: onAppLink))
     }
 }
 #endif

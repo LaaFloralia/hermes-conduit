@@ -2,20 +2,21 @@
 import LAAKit
 import SwiftUI
 
-/// Modular state boundary for Today › ルーティン (Custom Daily Routines synced with Alstroemeria,
-/// `fup_454d2876fd52`). Replaces the retired standalone Habit tab.
+/// Modular state boundary for Today › Routine (`fup_9c805b96bd0e`, `fup_25551c3e4e4e`):
+/// tag-based fixed routines (`平日`, `休日`, `祝日`, plus custom user tags) rendered on the
+/// exact Schedule `D` 24-hour time-axis timeline with live `Now` indicator.
 @MainActor final class LAATodayRoutineStore: ObservableObject {
     @Published private(set) var items: [LAAOwnerRoutineItem] = []
+    @Published private(set) var tags: [LAAOwnerRoutineTag] = LAAOwnerRoutineTag.defaultTags
+    @Published private(set) var activeTagID: String = LAAOwnerRoutineTag.weekdayID
     @Published private(set) var checkedIDs: Set<String> = []
-    @Published private(set) var scheduleLabel: String = "平日・出勤日"
+    @Published private(set) var scheduleLabel: String = "平日"
     @Published private(set) var rest: LAAOwnerRoutineRest?
     @Published private(set) var isLoading = false
     @Published private(set) var isMutating = false
     @Published private(set) var errorMessage: String?
 
-    @Published var selectedDateISO: String
     @Published var filter: LAATodayRoutineFilter = .active
-    @Published var isReordering = false
 
     private let todayProvider: () -> Date
 
@@ -23,36 +24,56 @@ import SwiftUI
 
     init(todayProvider: @escaping () -> Date = { Date() }) {
         self.todayProvider = todayProvider
-        self.selectedDateISO = LAATodayRoutineEngine.isoDate(todayProvider())
     }
 
     var todayISO: String {
         LAATodayRoutineEngine.isoDate(todayProvider())
     }
 
-    var isViewingToday: Bool {
-        selectedDateISO == todayISO
+    var activeTag: LAAOwnerRoutineTag? {
+        tags.first { $0.id == activeTagID }
     }
 
     var visibleItems: [LAAOwnerRoutineItem] {
         LAATodayRoutineEngine.filtered(items, by: filter)
     }
 
-    var groupedItems: [LAAOwnerRoutineGroup] {
-        LAATodayRoutineEngine.grouped(visibleItems)
+    var timelinePlan: LAATodayRoutineTimelinePlan {
+        LAATodayRoutineEngine.timelinePlan(items: visibleItems)
     }
 
     var progress: LAAOwnerRoutineProgress {
         LAATodayRoutineEngine.progress(items: items, checkedIDs: checkedIDs)
     }
 
-    func shiftDay(by delta: Int, bridge: LAABridgeSession) {
-        selectedDateISO = LAATodayRoutineEngine.shiftISODate(selectedDateISO, byDays: delta)
-        Task { await refresh(bridge: bridge) }
+    private func encodedTagQuery() -> String {
+        let encoded = activeTagID.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? activeTagID
+        return "tag=\(encoded)"
     }
 
-    func jumpToToday(bridge: LAABridgeSession) {
-        selectedDateISO = todayISO
+    private func applyResponse(_ response: LAAOwnerRoutineListResponse) {
+        items = response.items
+        checkedIDs = Set(response.checkedIds)
+        if let incomingTags = response.tags, !incomingTags.isEmpty {
+            tags = incomingTags
+        }
+        if let active = response.activeTagId, !active.isEmpty {
+            activeTagID = active
+        }
+        if let label = response.scheduleLabel, !label.isEmpty {
+            scheduleLabel = label
+        } else if let current = tags.first(where: { $0.id == activeTagID }) {
+            scheduleLabel = current.name
+        }
+        rest = response.rest
+    }
+
+    func selectTag(_ tagID: String, bridge: LAABridgeSession) {
+        guard tagID != activeTagID else { return }
+        activeTagID = tagID
+        if let current = tags.first(where: { $0.id == tagID }) {
+            scheduleLabel = current.name
+        }
         Task { await refresh(bridge: bridge) }
     }
 
@@ -65,13 +86,9 @@ import SwiftUI
         errorMessage = nil
         defer { isLoading = false }
         do {
-            let response: LAAOwnerRoutineListResponse = try await bridge.read("/v1/owner-routines?date=\(selectedDateISO)")
-            items = response.items
-            checkedIDs = Set(response.checkedIds)
-            if let label = response.scheduleLabel, !label.isEmpty {
-                scheduleLabel = label
-            }
-            rest = response.rest
+            let path = "/v1/owner-routines?date=\(todayISO)&\(encodedTagQuery())"
+            let response: LAAOwnerRoutineListResponse = try await bridge.read(path)
+            applyResponse(response)
         } catch is CancellationError {
             return
         } catch {
@@ -79,29 +96,83 @@ import SwiftUI
         }
     }
 
+    func createTag(name: String, copyFromTagID: String?, bridge: LAABridgeSession) async -> Bool {
+        let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty, bridge.status == .paired else { return false }
+        isMutating = true
+        errorMessage = nil
+        defer { isMutating = false }
+        do {
+            let body = try JSONEncoder().encode(LAAOwnerRoutineTagCreatePayload(name: trimmed, copyFromTagId: copyFromTagID))
+            let result: LAABridgeResponse<LAAOwnerRoutineListResponse> = try await bridge.request(
+                method: "POST",
+                path: "/v1/owner-routines/tags",
+                jsonBody: body
+            )
+            applyResponse(result.data)
+            return true
+        } catch {
+            errorMessage = (error as? LAABridgeError)?.japaneseText ?? "タグを作成できませんでした。"
+            return false
+        }
+    }
+
+    func renameTag(tagID: String, name: String, bridge: LAABridgeSession) async -> Bool {
+        let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty, bridge.status == .paired else { return false }
+        isMutating = true
+        errorMessage = nil
+        defer { isMutating = false }
+        do {
+            let body = try JSONEncoder().encode(LAAOwnerRoutineTagPatchPayload(name: trimmed))
+            let encoded = tagID.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? tagID
+            let result: LAABridgeResponse<LAAOwnerRoutineListResponse> = try await bridge.request(
+                method: "PATCH",
+                path: "/v1/owner-routines/tags/\(encoded)",
+                jsonBody: body
+            )
+            applyResponse(result.data)
+            return true
+        } catch {
+            errorMessage = (error as? LAABridgeError)?.japaneseText ?? "タグ名を変更できませんでした。"
+            return false
+        }
+    }
+
+    func deleteTag(tagID: String, bridge: LAABridgeSession) async -> Bool {
+        guard tagID != LAAOwnerRoutineTag.weekdayID, bridge.status == .paired else { return false }
+        isMutating = true
+        errorMessage = nil
+        defer { isMutating = false }
+        do {
+            let encoded = tagID.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? tagID
+            let result: LAABridgeResponse<LAAOwnerRoutineListResponse> = try await bridge.request(
+                method: "DELETE",
+                path: "/v1/owner-routines/tags/\(encoded)"
+            )
+            applyResponse(result.data)
+            return true
+        } catch {
+            errorMessage = (error as? LAABridgeError)?.japaneseText ?? "タグを削除できませんでした。"
+            return false
+        }
+    }
+
     func toggleCheck(id: String, bridge: LAABridgeSession) async {
         guard bridge.status == .paired else { return }
         let nextDone = !checkedIDs.contains(id)
-        if nextDone {
-            checkedIDs.insert(id)
-        } else {
-            checkedIDs.remove(id)
-        }
+        if nextDone { checkedIDs.insert(id) } else { checkedIDs.remove(id) }
         do {
-            let body = try JSONEncoder().encode(LAAOwnerRoutineCheckPayload(done: nextDone))
+            let body = try JSONEncoder().encode(LAAOwnerRoutineCheckPayload(done: nextDone, tagId: activeTagID))
             let encoded = id.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? id
             let response: LAABridgeResponse<LAAOwnerRoutineListResponse> = try await bridge.request(
                 method: "PUT",
-                path: "/v1/owner-routines/\(encoded)/check/\(selectedDateISO)",
+                path: "/v1/owner-routines/\(encoded)/check/\(todayISO)?\(encodedTagQuery())",
                 jsonBody: body
             )
             checkedIDs = Set(response.data.checkedIds)
         } catch {
-            if nextDone {
-                checkedIDs.remove(id)
-            } else {
-                checkedIDs.insert(id)
-            }
+            if nextDone { checkedIDs.remove(id) } else { checkedIDs.insert(id) }
             errorMessage = (error as? LAABridgeError)?.japaneseText ?? "達成状態を更新できませんでした。"
         }
     }
@@ -115,10 +186,21 @@ import SwiftUI
         errorMessage = nil
         defer { isMutating = false }
         do {
-            let body = try JSONEncoder().encode(payload)
+            let scoped = LAAOwnerRoutineCreatePayload(
+                period: payload.period,
+                time: payload.time,
+                name: payload.name,
+                action: payload.action,
+                firstStep: payload.firstStep,
+                goalId: payload.goalId,
+                status: payload.status,
+                durationMinutes: payload.durationMinutes,
+                tagId: activeTagID
+            )
+            let body = try JSONEncoder().encode(scoped)
             let result: LAABridgeResponse<LAAOwnerRoutineItem> = try await bridge.request(
                 method: "POST",
-                path: "/v1/owner-routines",
+                path: "/v1/owner-routines?\(encodedTagQuery())",
                 jsonBody: body
             )
             items.append(result.data)
@@ -135,11 +217,13 @@ import SwiftUI
         errorMessage = nil
         defer { isMutating = false }
         do {
-            let body = try JSONEncoder().encode(payload)
+            var scoped = payload
+            scoped.tagId = activeTagID
+            let body = try JSONEncoder().encode(scoped)
             let encoded = id.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? id
             let result: LAABridgeResponse<LAAOwnerRoutineItem> = try await bridge.request(
                 method: "PATCH",
-                path: "/v1/owner-routines/\(encoded)",
+                path: "/v1/owner-routines/\(encoded)?\(encodedTagQuery())",
                 jsonBody: body
             )
             if let idx = items.firstIndex(where: { $0.id == id }) {
@@ -161,7 +245,7 @@ import SwiftUI
             let encoded = id.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? id
             let _: LAABridgeResponse<LAAOwnerRoutineDeleteResponse> = try await bridge.request(
                 method: "DELETE",
-                path: "/v1/owner-routines/\(encoded)"
+                path: "/v1/owner-routines/\(encoded)?\(encodedTagQuery())"
             )
             items.removeAll { $0.id == id }
             checkedIDs.remove(id)
@@ -172,59 +256,26 @@ import SwiftUI
         }
     }
 
-    func moveItem(id: String, direction: Int, bridge: LAABridgeSession) async {
-        guard let idx = items.firstIndex(where: { $0.id == id }) else { return }
-        let target = idx + direction
-        guard items.indices.contains(target) else { return }
-        let previous = items
-        items.swapAt(idx, target)
-        let ids = items.map(\.id)
-        do {
-            let body = try JSONEncoder().encode(LAAOwnerRoutineOrderPayload(ids: ids))
-            let response: LAABridgeResponse<LAAOwnerRoutineListResponse> = try await bridge.request(
-                method: "PUT",
-                path: "/v1/owner-routines/order",
-                jsonBody: body
-            )
-            items = response.data.items
-        } catch {
-            items = previous
-            errorMessage = (error as? LAABridgeError)?.japaneseText ?? "並び順を保存できませんでした。"
-        }
-    }
-
-    func updateScheduleLabel(_ nextLabel: String, bridge: LAABridgeSession) async -> Bool {
-        let trimmed = nextLabel.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty, bridge.status == .paired else { return false }
-        isMutating = true
-        errorMessage = nil
-        defer { isMutating = false }
-        do {
-            let body = try JSONEncoder().encode(LAAOwnerRoutineOrderPayload(scheduleLabel: trimmed))
-            let response: LAABridgeResponse<LAAOwnerRoutineListResponse> = try await bridge.request(
-                method: "PUT",
-                path: "/v1/owner-routines/order",
-                jsonBody: body
-            )
-            scheduleLabel = response.data.scheduleLabel ?? trimmed
-            return true
-        } catch {
-            errorMessage = (error as? LAABridgeError)?.japaneseText ?? "スケジュール名を更新できませんでした。"
-            return false
-        }
-    }
-
     func reset() {
         items = []
         checkedIDs = []
         isLoading = false
         isMutating = false
         errorMessage = nil
-        isReordering = false
     }
+
+    #if DEBUG
+    func setForTesting(tags: [LAAOwnerRoutineTag], activeTagID: String, items: [LAAOwnerRoutineItem], checkedIDs: Set<String> = []) {
+        self.tags = tags
+        self.activeTagID = activeTagID
+        self.items = items
+        self.checkedIDs = checkedIDs
+        self.scheduleLabel = tags.first(where: { $0.id == activeTagID })?.name ?? "平日"
+    }
+    #endif
 }
 
-// MARK: - Today › ルーティン Main View
+// MARK: - Today › Routine Main View (Schedule 'D' Timeline + Tag-Based Fixed Routines)
 
 struct LAATodayRoutineView: View {
     @ObservedObject var store: LAATodayRoutineStore
@@ -234,32 +285,33 @@ struct LAATodayRoutineView: View {
 
     @EnvironmentObject private var bridge: LAABridgeSession
     @Environment(\.laaDesktop) private var desktop
+    @Environment(\.colorScheme) private var colorScheme
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Namespace private var tagHighlight
 
     @State private var showCreateSheet = false
     @State private var editingItem: LAAOwnerRoutineItem?
     @State private var inspectedItem: LAAOwnerRoutineItem?
     @State private var desktopSelectedID: String?
-    @State private var showScheduleSheet = false
+    @State private var showNewTagSheet = false
+    @State private var renamingTag: LAAOwnerRoutineTag?
+
+    private var hourHeight: CGFloat { desktop ? 68 : 64 }
+    private var gutterWidth: CGFloat { desktop ? 56 : 52 }
 
     var body: some View {
         Group {
             if desktop {
-                LAAMacListDetail(listWidth: 440) {
-                    ScrollView(.vertical) {
-                        mainColumn
-                            .padding(.horizontal, LAASpacing.horizontal)
-                            .padding(.vertical, LAASpace.s16)
-                    }
-                    .background(LAAColor.background)
+                LAAMacListDetail(listWidth: 520) {
+                    routineTimelinePane
+                        .padding(.horizontal, LAASpacing.horizontal)
+                        .padding(.top, LAASpace.s12)
+                        .background(LAAColor.background)
                 } detail: {
                     desktopDetailPane
                 }
             } else {
-                ScrollView(.vertical) {
-                    mainColumn
-                        .padding(.vertical, LAASpace.s12)
-                }
+                routineTimelinePane
             }
         }
         .onChange(of: createID) { _, value in
@@ -268,7 +320,11 @@ struct LAATodayRoutineView: View {
             showCreateSheet = true
         }
         .sheet(isPresented: $showCreateSheet) {
-            LAATodayRoutineEditorSheet(existing: nil) { payload in
+            LAATodayRoutineEditorSheet(
+                existing: nil,
+                activeTagName: store.activeTag?.name ?? store.scheduleLabel,
+                isWeekdayCanonical: store.activeTagID == LAAOwnerRoutineTag.weekdayID
+            ) { payload in
                 await store.createItem(payload, bridge: bridge)
             } onPatch: { _, _ in
                 false
@@ -276,7 +332,11 @@ struct LAATodayRoutineView: View {
             .laaSheetSize(.form)
         }
         .sheet(item: $editingItem) { item in
-            LAATodayRoutineEditorSheet(existing: item) { _ in
+            LAATodayRoutineEditorSheet(
+                existing: item,
+                activeTagName: store.activeTag?.name ?? store.scheduleLabel,
+                isWeekdayCanonical: store.activeTagID == LAAOwnerRoutineTag.weekdayID
+            ) { _ in
                 false
             } onPatch: { id, patch in
                 await store.updateItem(id: id, payload: patch, bridge: bridge)
@@ -286,6 +346,8 @@ struct LAATodayRoutineView: View {
         .sheet(item: $inspectedItem) { item in
             LAATodayRoutineDetailSheet(
                 item: item,
+                tagName: store.activeTag?.name ?? store.scheduleLabel,
+                isWeekdayCanonical: store.activeTagID == LAAOwnerRoutineTag.weekdayID,
                 isChecked: store.checkedIDs.contains(item.id),
                 onToggleCheck: {
                     Task { await store.toggleCheck(id: item.id, bridge: bridge) }
@@ -304,9 +366,23 @@ struct LAATodayRoutineView: View {
             )
             .laaSheetSize(.form)
         }
-        .sheet(isPresented: $showScheduleSheet) {
-            LAATodayRoutineScheduleSheet(currentLabel: store.scheduleLabel) { nextLabel in
-                await store.updateScheduleLabel(nextLabel, bridge: bridge)
+        .sheet(isPresented: $showNewTagSheet) {
+            LAATodayRoutineTagSheet(
+                mode: .create,
+                availableTags: store.tags,
+                defaultCopySourceID: store.activeTagID
+            ) { name, copyFrom in
+                await store.createTag(name: name, copyFromTagID: copyFrom, bridge: bridge)
+            }
+            .laaSheetSize(.form)
+        }
+        .sheet(item: $renamingTag) { tag in
+            LAATodayRoutineTagSheet(
+                mode: .rename(tag),
+                availableTags: store.tags,
+                defaultCopySourceID: nil
+            ) { name, _ in
+                await store.renameTag(tagID: tag.id, name: name, bridge: bridge)
             }
             .laaSheetSize(.form)
         }
@@ -314,10 +390,11 @@ struct LAATodayRoutineView: View {
         .accessibilityIdentifier("laa.today.routine.root")
     }
 
-    // MARK: - Main Column
+    // MARK: - Tag Header + Schedule-'D' Vertical Timeline Pane
 
-    private var mainColumn: some View {
-        VStack(alignment: .leading, spacing: LAASpace.s16) {
+    private var routineTimelinePane: some View {
+        let plan = store.timelinePlan
+        return VStack(alignment: .leading, spacing: LAASpace.s8) {
             if bridge.status != .paired {
                 pairingBanner
             }
@@ -329,25 +406,42 @@ struct LAATodayRoutineView: View {
                     .accessibilityIdentifier("laa.today.routine.error")
             }
 
-            headerAndProgress
-            filterBar
+            tagHeaderCard
 
-            if store.groupedItems.isEmpty {
-                emptyState
-            } else {
-                LazyVStack(alignment: .leading, spacing: LAASpace.s24) {
-                    ForEach(store.groupedItems) { group in
-                        periodSection(group)
+            if !plan.flexible.isEmpty {
+                flexibleStrip(plan.flexible)
+            }
+
+            ScrollViewReader { proxy in
+                ScrollView(.vertical) {
+                    VStack(alignment: .leading, spacing: 0) {
+                        if store.isLoading && store.items.isEmpty {
+                            LAALoadingDots()
+                                .padding(.vertical, LAASpace.s8)
+                        } else if plan.flexible.isEmpty && plan.timed.isEmpty {
+                            emptyBanner
+                        }
+                        timelineGrid(plan: plan)
                     }
+                    .padding(.vertical, LAASpace.s8)
+                }
+                .scrollIndicators(desktop ? .automatic : .hidden)
+                .onAppear {
+                    let target = LAATodayRoutineEngine.defaultScrollHour(items: store.visibleItems)
+                    proxy.scrollTo("routine-hour-\(target)", anchor: .top)
+                }
+                .onChange(of: store.activeTagID) { _, _ in
+                    let target = LAATodayRoutineEngine.defaultScrollHour(items: store.visibleItems)
+                    proxy.scrollTo("routine-hour-\(target)", anchor: .top)
                 }
             }
         }
-        .frame(maxWidth: .infinity, alignment: .leading)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
     }
 
     private var pairingBanner: some View {
         HStack(spacing: LAASpace.s12) {
-            Text(verbatim: "Macへ接続するとAlstroemeriaのルーティンと同期します。")
+            Text(verbatim: "Macへ接続するとルーティンと同期します。")
                 .laaTextStyle(.secondary)
                 .foregroundStyle(LAAColor.secondaryText)
             Spacer(minLength: LAASpace.s8)
@@ -361,311 +455,369 @@ struct LAATodayRoutineView: View {
         .overlay(alignment: .bottom) { Rectangle().fill(LAAColor.separator).frame(height: LAAStroke.rule) }
     }
 
-    private var headerAndProgress: some View {
+    private var tagHeaderCard: some View {
         let prog = store.progress
-        let ratio: CGFloat = prog.total > 0 ? CGFloat(prog.done) / CGFloat(prog.total) : 0
-        return VStack(alignment: .leading, spacing: LAASpace.s12) {
-            HStack(alignment: .center, spacing: LAASpace.s8) {
-                VStack(alignment: .leading, spacing: LAASpace.s4) {
-                    Button {
-                        showScheduleSheet = true
-                    } label: {
-                        Text(verbatim: store.scheduleLabel)
-                            .laaTextStyle(.note)
-                            .foregroundStyle(LAAColor.link)
-                            .accessibilityIdentifier("laa.today.routine.scheduleLabel")
-                    }
-                    .buttonStyle(.plain)
-
-                    Text(verbatim: LAATodayRoutineEngine.displayDateLabel(store.selectedDateISO, todayISO: store.todayISO))
-                        .laaTextStyle(.heading)
-                        .monospacedDigit()
-                        .foregroundStyle(LAAColor.text)
-                        .accessibilityIdentifier("laa.today.routine.dateTitle")
-                }
+        return VStack(alignment: .leading, spacing: LAASpace.s8) {
+            HStack(alignment: .firstTextBaseline, spacing: LAASpace.s8) {
+                Text(verbatim: LAACopy.Today.routineTags.uppercased())
+                    .font(.system(size: LAAType.canvas.label, weight: .semibold))
+                    .tracking(LAAType.canvas.label * 0.11)
+                    .foregroundStyle(LAAColor.secondaryText)
 
                 Spacer(minLength: LAASpace.s8)
 
-                if !store.isViewingToday {
-                    Button {
-                        store.jumpToToday(bridge: bridge)
-                    } label: {
-                        Text(verbatim: "今日")
-                            .laaTextStyle(.note)
-                            .fontWeight(.semibold)
-                            .foregroundStyle(LAAColor.link)
-                            .padding(.horizontal, LAASpace.s8)
-                            .frame(minHeight: desktop ? LAAControl.Mac.hitArea : LAAControl.IPhone.hitArea)
-                    }
-                    .buttonStyle(.plain)
-                    .accessibilityIdentifier("laa.today.routine.today")
+                if prog.total > 0 {
+                    Text(verbatim: "\(prog.done) / \(prog.total)")
+                        .laaTextStyle(.note)
+                        .fontWeight(.semibold)
+                        .monospacedDigit()
+                        .foregroundStyle(LAAColor.link)
+                        .accessibilityIdentifier("laa.today.routine.progress")
                 }
 
-                HStack(spacing: LAASpace.s4) {
-                    Button {
-                        store.shiftDay(by: -1, bridge: bridge)
-                    } label: {
-                        Image(systemName: "arrow.left")
-                            .font(.system(size: LAAIconSize.inline, weight: .semibold))
-                            .foregroundStyle(LAAColor.text)
-                            .frame(minWidth: desktop ? LAAControl.Mac.hitArea : LAAControl.IPhone.hitArea,
-                                   minHeight: desktop ? LAAControl.Mac.hitArea : LAAControl.IPhone.hitArea)
-                            .contentShape(Rectangle())
-                    }
-                    .buttonStyle(.plain)
-                    .accessibilityLabel(Text(verbatim: "前の日"))
-                    .accessibilityIdentifier("laa.today.routine.prevDay")
-
-                    Button {
-                        store.shiftDay(by: 1, bridge: bridge)
-                    } label: {
-                        Image(systemName: "arrow.right")
-                            .font(.system(size: LAAIconSize.inline, weight: .semibold))
-                            .foregroundStyle(LAAColor.text)
-                            .frame(minWidth: desktop ? LAAControl.Mac.hitArea : LAAControl.IPhone.hitArea,
-                                   minHeight: desktop ? LAAControl.Mac.hitArea : LAAControl.IPhone.hitArea)
-                            .contentShape(Rectangle())
-                    }
-                    .buttonStyle(.plain)
-                    .accessibilityLabel(Text(verbatim: "次の日"))
-                    .accessibilityIdentifier("laa.today.routine.nextDay")
-                }
-            }
-
-            // Progress indicator: DESIGN.md dot-on-rule meter + fraction on right
-            HStack(spacing: LAASpace.s12) {
-                GeometryReader { proxy in
-                    let x = max(0, min(proxy.size.width, proxy.size.width * ratio))
-                    ZStack(alignment: .leading) {
-                        Rectangle()
-                            .fill(LAAColor.separator)
-                            .frame(height: LAAStroke.rule)
-                        if prog.total > 0 {
-                            Rectangle()
-                                .fill(LAAColor.link)
-                                .frame(width: x, height: LAAStroke.ruleStrong)
-                            Circle()
-                                .fill(LAAColor.link)
-                                .frame(width: 6, height: 6)
-                                .offset(x: max(0, x - 3))
-                        }
-                    }
-                    .frame(maxHeight: .infinity, alignment: .center)
-                }
-                .frame(height: 16)
-
-                Text(verbatim: "\(prog.done) / \(prog.total)")
-                    .laaTextStyle(.body)
-                    .fontWeight(.semibold)
-                    .monospacedDigit()
-                    .foregroundStyle(LAAColor.text)
-                    .accessibilityIdentifier("laa.today.routine.progress")
-            }
-        }
-        .padding(.vertical, LAASpace.s8)
-        .overlay(alignment: .bottom) { Rectangle().fill(LAAColor.separator).frame(height: LAAStroke.rule) }
-    }
-
-    private var filterBar: some View {
-        HStack(spacing: LAASpace.s12) {
-            ForEach(LAATodayRoutineFilter.allCases) { option in
-                let selected = store.filter == option
-                Button {
-                    store.filter = option
-                } label: {
-                    Text(verbatim: option.jaTitle)
-                        .laaTextStyle(.secondary)
-                        .fontWeight(selected ? .semibold : .regular)
-                        .foregroundStyle(selected ? LAAColor.link : LAAColor.secondaryText)
-                        .frame(minHeight: desktop ? LAAControl.Mac.hitArea : LAAControl.IPhone.hitArea)
-                        .overlay(alignment: .bottom) {
-                            if selected {
-                                Rectangle().fill(LAAColor.link).frame(height: LAAStroke.ruleStrong)
+                Menu {
+                    ForEach(LAATodayRoutineFilter.allCases) { option in
+                        Button {
+                            store.filter = option
+                        } label: {
+                            if store.filter == option {
+                                Label(option.title, systemImage: "checkmark")
+                            } else {
+                                Text(verbatim: option.title)
                             }
                         }
+                    }
+                    if let active = store.activeTag {
+                        Divider()
+                        Button {
+                            renamingTag = active
+                        } label: {
+                            Label(LAACopy.Today.renameTag, systemImage: "pencil")
+                        }
+                        if active.id != LAAOwnerRoutineTag.weekdayID {
+                            Button(role: .destructive) {
+                                Task { _ = await store.deleteTag(tagID: active.id, bridge: bridge) }
+                            } label: {
+                                Label(LAACopy.Today.deleteTag, systemImage: "trash")
+                            }
+                        }
+                    }
+                } label: {
+                    Image(systemName: "ellipsis")
+                        .font(.system(size: LAAIconSize.inline, weight: .medium))
+                        .foregroundStyle(LAAColor.secondaryText)
+                        .frame(minWidth: desktop ? LAAControl.Mac.hitArea : 36,
+                               minHeight: desktop ? LAAControl.Mac.hitArea : 32)
                         .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
-                .accessibilityAddTraits(selected ? .isSelected : [])
-                .accessibilityIdentifier("laa.today.routine.filter.\(option.rawValue)")
+                .accessibilityLabel(Text(verbatim: LAACopy.Today.editTag))
+                .accessibilityIdentifier("laa.today.routine.tagMenu")
             }
 
-            Spacer(minLength: LAASpace.s8)
-
-            Button {
-                if reduceMotion {
-                    store.isReordering.toggle()
-                } else {
-                    withAnimation(.spring(response: LAAMotionToken.snappy.response,
-                                          dampingFraction: LAAMotionToken.snappy.damping)) {
-                        store.isReordering.toggle()
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: LAASpace.s8) {
+                    ForEach(store.tags) { tag in
+                        tagChip(tag)
                     }
+                    Button {
+                        showNewTagSheet = true
+                    } label: {
+                        HStack(spacing: LAASpace.s4) {
+                            Image(systemName: "plus")
+                                .font(.system(size: 12, weight: .semibold))
+                            Text(verbatim: LAACopy.Today.addTag)
+                                .laaTextStyle(.note)
+                                .fontWeight(.medium)
+                        }
+                        .foregroundStyle(LAAColor.secondaryText)
+                        .padding(.horizontal, LAASpace.s12)
+                        .frame(height: desktop ? 28 : 32)
+                        .background(LAAColor.subtleSurface, in: RoundedRectangle(cornerRadius: LAARadius.medium, style: .continuous))
+                        .overlay {
+                            RoundedRectangle(cornerRadius: LAARadius.medium, style: .continuous)
+                                .strokeBorder(LAAColor.separator, lineWidth: LAAStroke.rule)
+                        }
+                        .frame(minHeight: desktop ? LAAControl.Mac.hitArea : LAAControl.IPhone.hitArea)
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityIdentifier("laa.today.routine.tag.add")
                 }
-            } label: {
-                Text(verbatim: store.isReordering ? "完了" : "並替")
-                    .laaTextStyle(.secondary)
-                    .fontWeight(.semibold)
-                    .foregroundStyle(store.isReordering ? LAAColor.link : LAAColor.secondaryText)
-                    .frame(minHeight: desktop ? LAAControl.Mac.hitArea : LAAControl.IPhone.hitArea)
-                    .contentShape(Rectangle())
             }
-            .buttonStyle(.plain)
-            .accessibilityIdentifier("laa.today.routine.reorderToggle")
         }
+        .padding(.bottom, LAASpace.s4)
         .overlay(alignment: .bottom) { Rectangle().fill(LAAColor.separator).frame(height: LAAStroke.rule) }
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("laa.today.routine.tagBar")
     }
 
-    private func periodSection(_ group: LAAOwnerRoutineGroup) -> some View {
-        VStack(alignment: .leading, spacing: 0) {
-            HStack {
-                Text(verbatim: group.period)
-                    .laaTextStyle(.section)
-                    .fontWeight(.semibold)
-                    .foregroundStyle(LAAColor.secondaryText)
-                Spacer(minLength: 0)
-                let doneInGroup = group.items.filter { store.checkedIDs.contains($0.id) }.count
-                Text(verbatim: "\(doneInGroup)/\(group.items.count)")
-                    .laaTextStyle(.note)
-                    .monospacedDigit()
-                    .foregroundStyle(LAAColor.secondaryText)
+    private func tagChip(_ tag: LAAOwnerRoutineTag) -> some View {
+        let selected = store.activeTagID == tag.id
+        return Button {
+            if reduceMotion {
+                store.selectTag(tag.id, bridge: bridge)
+            } else {
+                withAnimation(.spring(response: LAAMotionToken.snappy.response,
+                                      dampingFraction: LAAMotionToken.snappy.damping)) {
+                    store.selectTag(tag.id, bridge: bridge)
+                }
             }
-            .padding(.bottom, LAASpace.s8)
-
-            ForEach(group.items) { item in
-                routineRow(item)
+        } label: {
+            Text(verbatim: tag.name)
+                .laaTextStyle(.secondary)
+                .fontWeight(selected ? .semibold : .medium)
+                .foregroundStyle(selected ? LAAColor.filledButtonText : LAAColor.text)
+                .padding(.horizontal, LAASpace.s12)
+                .frame(height: desktop ? 28 : 32)
+                .background {
+                    if selected {
+                        RoundedRectangle(cornerRadius: LAARadius.medium, style: .continuous)
+                            .fill(LAAColor.filledButton)
+                            .matchedGeometryEffect(id: "routine.tag.selected", in: tagHighlight)
+                    } else {
+                        RoundedRectangle(cornerRadius: LAARadius.medium, style: .continuous)
+                            .fill(LAAColor.subtleSurface)
+                    }
+                }
+                .overlay {
+                    if !selected {
+                        RoundedRectangle(cornerRadius: LAARadius.medium, style: .continuous)
+                            .strokeBorder(LAAColor.separator, lineWidth: LAAStroke.rule)
+                    }
+                }
+                .frame(minHeight: desktop ? LAAControl.Mac.hitArea : LAAControl.IPhone.hitArea)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .contextMenu {
+            Button {
+                renamingTag = tag
+            } label: {
+                Label(LAACopy.Today.renameTag, systemImage: "pencil")
+            }
+            if tag.id != LAAOwnerRoutineTag.weekdayID {
+                Button(role: .destructive) {
+                    Task { _ = await store.deleteTag(tagID: tag.id, bridge: bridge) }
+                } label: {
+                    Label(LAACopy.Today.deleteTag, systemImage: "trash")
+                }
             }
         }
+        .accessibilityAddTraits(selected ? .isSelected : [])
+        .accessibilityIdentifier("laa.today.routine.tag.\(tag.id)")
     }
 
-    private func routineRow(_ item: LAAOwnerRoutineItem) -> some View {
-        let checked = store.checkedIDs.contains(item.id)
-        let selected = desktop && desktopSelectedID == item.id
-        return HStack(alignment: .center, spacing: LAASpace.s12) {
-            Button {
-                Task { await store.toggleCheck(id: item.id, bridge: bridge) }
-            } label: {
-                ZStack {
-                    Circle()
-                        .fill(checked ? LAAColor.link : Color.clear)
-                        .frame(width: 20, height: 20)
-                    Circle()
-                        .strokeBorder(checked ? LAAColor.link : LAAColor.secondaryText, lineWidth: 1.5)
-                        .frame(width: 20, height: 20)
-                    if checked {
-                        Image(systemName: "checkmark")
-                            .font(.system(size: 12, weight: .bold))
-                            .foregroundStyle(LAAColor.filledButtonText)
-                    }
-                }
-                .frame(minWidth: desktop ? LAAControl.Mac.hitArea : LAAControl.IPhone.hitArea,
-                       minHeight: desktop ? LAAControl.Mac.hitArea : LAAControl.IPhone.hitArea)
-                .contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
-            .accessibilityLabel(Text(verbatim: checked ? "\(item.name)の達成を取り消す" : "\(item.name)を達成にする"))
-            .accessibilityIdentifier("laa.today.routine.check.\(item.id)")
+    // MARK: - Anytime (Flexible / Untimed) Strip — mirrors Schedule 'D' All Day Strip
 
-            Button {
-                if desktop {
-                    desktopSelectedID = item.id
-                } else {
-                    inspectedItem = item
-                }
-            } label: {
-                HStack(alignment: .top, spacing: LAASpace.s12) {
-                    if let time = item.time, !time.isEmpty {
-                        Text(verbatim: time)
-                            .laaTextStyle(.secondary)
-                            .monospacedDigit()
-                            .foregroundStyle(checked ? LAAColor.secondaryText : LAAColor.link)
-                            .frame(width: 48, alignment: .leading)
-                    }
-
-                    VStack(alignment: .leading, spacing: LAASpace.s4) {
-                        HStack(spacing: LAASpace.s8) {
+    private func flexibleStrip(_ items: [LAAOwnerRoutineItem]) -> some View {
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: LAASpace.s8) {
+                Text(verbatim: LAACopy.Today.flexible)
+                    .laaTextStyle(.note)
+                    .foregroundStyle(LAAColor.secondaryText)
+                ForEach(items) { item in
+                    let checked = store.checkedIDs.contains(item.id)
+                    let tint = routineCardTint(checked: checked, status: item.parsedStatus)
+                    let border = routineCardBorder(checked: checked, selected: desktop && desktopSelectedID == item.id)
+                    Button {
+                        if desktop { desktopSelectedID = item.id } else { inspectedItem = item }
+                    } label: {
+                        HStack(spacing: LAASpace.s4) {
+                            RoundedRectangle(cornerRadius: LAARadius.small)
+                                .fill(checked ? LAAColor.secondaryText : LAAColor.link)
+                                .frame(width: 3, height: 14)
+                                .accessibilityHidden(true)
                             Text(verbatim: item.name)
-                                .laaTextStyle(.body)
+                                .laaTextStyle(.secondary)
                                 .fontWeight(.medium)
                                 .foregroundStyle(checked ? LAAColor.secondaryText : LAAColor.text)
                                 .strikethrough(checked, color: LAAColor.secondaryText)
-                            if item.parsedStatus != .adopted {
-                                Text(verbatim: "○ \(item.parsedStatus.jaTitle)")
-                                    .laaTextStyle(.note)
-                                    .foregroundStyle(LAAColor.secondaryText)
+                                .lineLimit(1)
+                        }
+                        .padding(.horizontal, LAASpace.s12)
+                        .padding(.vertical, LAASpace.s8)
+                        .background {
+                            ZStack {
+                                RoundedRectangle(cornerRadius: LAARadius.selection, style: .continuous).fill(LAAColor.surface)
+                                RoundedRectangle(cornerRadius: LAARadius.selection, style: .continuous).fill(tint)
+                                RoundedRectangle(cornerRadius: LAARadius.selection, style: .continuous)
+                                    .strokeBorder(border, lineWidth: LAAStroke.rule)
                             }
                         }
-
-                        if let step = item.firstStep, !step.isEmpty {
-                            Text(verbatim: step)
-                                .laaTextStyle(.note)
-                                .foregroundStyle(LAAColor.secondaryText)
-                                .lineLimit(2)
-                        }
                     }
-
-                    Spacer(minLength: 0)
-                }
-                .padding(.vertical, LAASpace.s12)
-                .frame(maxWidth: .infinity, minHeight: LAACanvas.iphone.rowTwoLine, alignment: .leading)
-                .contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
-            .accessibilityIdentifier("laa.today.routine.item.\(item.id)")
-
-            if store.isReordering {
-                HStack(spacing: LAASpace.s4) {
-                    Button {
-                        Task { await store.moveItem(id: item.id, direction: -1, bridge: bridge) }
-                    } label: {
-                        Image(systemName: "arrow.up")
-                            .font(.system(size: LAAIconSize.inline, weight: .semibold))
-                            .foregroundStyle(LAAColor.link)
-                            .frame(minWidth: desktop ? LAAControl.Mac.hitArea : LAAControl.IPhone.hitArea,
-                                   minHeight: desktop ? LAAControl.Mac.hitArea : LAAControl.IPhone.hitArea)
-                    }
-                    .buttonStyle(.plain)
-                    .accessibilityLabel(Text(verbatim: "上へ移動"))
-
-                    Button {
-                        Task { await store.moveItem(id: item.id, direction: 1, bridge: bridge) }
-                    } label: {
-                        Image(systemName: "arrow.down")
-                            .font(.system(size: LAAIconSize.inline, weight: .semibold))
-                            .foregroundStyle(LAAColor.link)
-                            .frame(minWidth: desktop ? LAAControl.Mac.hitArea : LAAControl.IPhone.hitArea,
-                                   minHeight: desktop ? LAAControl.Mac.hitArea : LAAControl.IPhone.hitArea)
-                    }
-                    .buttonStyle(.plain)
-                    .accessibilityLabel(Text(verbatim: "下へ移動"))
+                    .buttonStyle(LAATactilePressButtonStyle())
+                    .accessibilityIdentifier("laa.today.routine.item.\(item.id)")
                 }
             }
+            .padding(.vertical, LAASpace.s4)
         }
-        .padding(.horizontal, selected ? LAASpace.s8 : 0)
-        .background(
-            selected ? LAAColor.selectionFill : Color.clear,
-            in: RoundedRectangle(cornerRadius: LAARadius.selection, style: .continuous)
-        )
-        .overlay(alignment: .bottom) { Rectangle().fill(LAAColor.separator).frame(height: LAAStroke.rule) }
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("laa.today.routine.flexible")
     }
 
-    private var emptyState: some View {
-        VStack(alignment: .leading, spacing: LAASpace.s12) {
-            if store.isLoading {
-                LAALoadingDots()
-            } else {
-                Text(verbatim: "表示するルーティンがありません。")
-                    .laaTextStyle(.secondary)
-                    .foregroundStyle(LAAColor.secondaryText)
-                Button {
-                    showCreateSheet = true
-                } label: {
-                    Text(verbatim: "ルーティンを追加")
+    // MARK: - Exact Schedule 'D' 24-Hour Vertical Timeline Grid + Live 'Now' Line
+
+    private func timelineGrid(plan: LAATodayRoutineTimelinePlan) -> some View {
+        let totalHeight = hourHeight * 24
+        return ZStack(alignment: .topLeading) {
+            VStack(spacing: 0) {
+                ForEach(0..<24, id: \.self) { hour in
+                    LAATodayTimelineHourRow(hour: hour, gutterWidth: gutterWidth)
+                        .frame(height: hourHeight, alignment: .top)
+                        .id("routine-hour-\(hour)")
                 }
-                .laaButton(.secondary)
-                .accessibilityIdentifier("laa.today.routine.emptyAdd")
+            }
+
+            GeometryReader { proxy in
+                let canvasWidth = max(0, proxy.size.width - gutterWidth - LAASpace.s8)
+                ForEach(plan.timed) { placed in
+                    let topY = CGFloat(placed.startMinutes / 60.0) * hourHeight
+                    let height = max(36, CGFloat(placed.visualDurationMinutes / 60.0) * hourHeight - 2)
+                    let colGap: CGFloat = LAASpace.s4
+                    let colWidth = max(44, (canvasWidth - colGap * CGFloat(max(0, placed.columnCount - 1)))
+                                       / CGFloat(max(1, placed.columnCount)))
+                    let xOffset = gutterWidth + LAASpace.s8 + CGFloat(placed.column) * (colWidth + colGap)
+                    timelineRoutineCard(placed, height: height)
+                        .frame(width: colWidth, height: height, alignment: .topLeading)
+                        .offset(x: xOffset, y: topY)
+                }
+            }
+            .frame(height: totalHeight)
+
+            // Live "Now" indicator (always shown on Routine fixed daily timeline)
+            TimelineView(.periodic(from: .now, by: 60)) { context in
+                let minutes = LAATodayRoutineEngine.nowMinutes(now: context.date)
+                LAATodayTimelineNowIndicator(y: CGFloat(minutes / 60.0) * hourHeight, gutterWidth: gutterWidth)
             }
         }
-        .padding(.vertical, LAASpace.s16)
+        .frame(height: totalHeight)
+        .accessibilityIdentifier("laa.today.routine.timeline")
+    }
+
+    private func timelineRoutineCard(_ placed: LAATodayRoutinePlacedBlock, height: CGFloat) -> some View {
+        let item = placed.item
+        let checked = store.checkedIDs.contains(item.id)
+        let isSelected = desktop && desktopSelectedID == item.id
+        let tint = routineCardTint(checked: checked, status: item.parsedStatus)
+        let border = routineCardBorder(checked: checked, selected: isSelected)
+        let compact = height < 54
+
+        return Button {
+            if desktop {
+                desktopSelectedID = item.id
+            } else {
+                inspectedItem = item
+            }
+        } label: {
+            VStack(alignment: .leading, spacing: compact ? 2 : LAASpace.s4) {
+                HStack(alignment: .center, spacing: LAASpace.s8) {
+                    Image(systemName: checked ? "checkmark.circle.fill" : "circle")
+                        .font(.system(size: LAAIconSize.inline, weight: .semibold))
+                        .foregroundStyle(checked ? LAAColor.positive : LAAColor.link)
+                        .accessibilityHidden(true)
+
+                    Text(verbatim: item.name)
+                        .laaTextStyle(compact ? .secondary : .body)
+                        .fontWeight(.semibold)
+                        .foregroundStyle(checked ? LAAColor.secondaryText : LAAColor.text)
+                        .strikethrough(checked, color: LAAColor.secondaryText)
+                        .lineLimit(compact ? 1 : 2)
+                        .multilineTextAlignment(.leading)
+
+                    Spacer(minLength: LAASpace.s4)
+
+                    if compact {
+                        Text(verbatim: placed.timeRangeLabel)
+                            .laaTextStyle(.note)
+                            .monospacedDigit()
+                            .foregroundStyle(LAAColor.secondaryText)
+                            .lineLimit(1)
+                    }
+                }
+
+                if !compact {
+                    HStack(spacing: LAASpace.s4) {
+                        Image(systemName: "clock")
+                            .font(.system(size: LAAType.canvas.label, weight: .regular))
+                            .foregroundStyle(LAAColor.secondaryText)
+                            .accessibilityHidden(true)
+                        Text(verbatim: placed.timeRangeLabel)
+                            .laaTextStyle(.note)
+                            .monospacedDigit()
+                            .foregroundStyle(LAAColor.secondaryText)
+                            .lineLimit(1)
+                        if item.parsedStatus != .adopted {
+                            Text(verbatim: "· \(item.parsedStatus.title)")
+                                .laaTextStyle(.note)
+                                .foregroundStyle(LAAColor.secondaryText)
+                                .lineLimit(1)
+                        }
+                    }
+                }
+
+                if height >= 84, let step = item.firstStep, !step.isEmpty {
+                    Text(verbatim: step)
+                        .laaTextStyle(.note)
+                        .foregroundStyle(LAAColor.secondaryText)
+                        .lineLimit(1)
+                }
+
+                Spacer(minLength: 0)
+            }
+            .padding(.horizontal, LAASpace.s12)
+            .padding(.vertical, compact ? LAASpace.s4 : LAASpace.s8)
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+            .background {
+                ZStack {
+                    RoundedRectangle(cornerRadius: LAARadius.card, style: .continuous).fill(LAAColor.surface)
+                    RoundedRectangle(cornerRadius: LAARadius.card, style: .continuous).fill(tint)
+                    RoundedRectangle(cornerRadius: LAARadius.card, style: .continuous)
+                        .strokeBorder(border, lineWidth: isSelected ? 2 : LAAStroke.rule)
+                }
+            }
+            .contentShape(RoundedRectangle(cornerRadius: LAARadius.card, style: .continuous))
+        }
+        .buttonStyle(LAATactilePressButtonStyle())
+        .accessibilityAddTraits(isSelected ? .isSelected : [])
+        .accessibilityLabel(Text(verbatim: "\(item.name) · \(placed.timeRangeLabel)"))
+        .accessibilityIdentifier("laa.today.routine.item.\(item.id)")
+    }
+
+    private func routineCardTint(checked: Bool, status: LAAOwnerRoutineStatus) -> Color {
+        if checked {
+            return LAAColor.positive.opacity(colorScheme == .dark ? 0.14 : 0.08)
+        }
+        if status == .draft || status == .paused {
+            return LAAColor.subtleSurface.opacity(colorScheme == .dark ? 0.55 : 0.7)
+        }
+        return LAAColor.link.opacity(colorScheme == .dark ? 0.22 : 0.12)
+    }
+
+    private func routineCardBorder(checked: Bool, selected: Bool) -> Color {
+        if selected { return LAAColor.link }
+        if checked { return LAAColor.positive.opacity(colorScheme == .dark ? 0.45 : 0.35) }
+        return LAAColor.link.opacity(colorScheme == .dark ? 0.48 : 0.32)
+    }
+
+    private var emptyBanner: some View {
+        HStack(spacing: LAASpace.s12) {
+            Text(verbatim: "このタグの固定ルーティンはまだありません。")
+                .laaTextStyle(.secondary)
+                .foregroundStyle(LAAColor.secondaryText)
+            Spacer(minLength: LAASpace.s8)
+            Button {
+                showCreateSheet = true
+            } label: {
+                Text(verbatim: LAACopy.Today.add)
+                    .laaTextStyle(.secondary)
+                    .fontWeight(.semibold)
+                    .foregroundStyle(LAAColor.link)
+            }
+            .buttonStyle(.plain)
+            .accessibilityIdentifier("laa.today.routine.emptyAdd")
+        }
+        .padding(.bottom, LAASpace.s8)
     }
 
     // MARK: - Desktop Detail Column
@@ -676,6 +828,8 @@ struct LAATodayRoutineView: View {
         if let item = current {
             LAATodayRoutineDetailContent(
                 item: item,
+                tagName: store.activeTag?.name ?? store.scheduleLabel,
+                isWeekdayCanonical: store.activeTagID == LAAOwnerRoutineTag.weekdayID,
                 isChecked: store.checkedIDs.contains(item.id),
                 onToggleCheck: {
                     Task { await store.toggleCheck(id: item.id, bridge: bridge) }
@@ -697,7 +851,7 @@ struct LAATodayRoutineView: View {
             LAAMacEmptyDetail(
                 symbol: "repeat",
                 title: LAACopy.Today.sectionRoutine,
-                message: "左の一覧からルーティンを選ぶと内容と編集項目を表示します。"
+                message: "左のタイムラインからルーティンを選ぶと詳細と編集項目を表示します。"
             )
         }
     }
@@ -707,6 +861,8 @@ struct LAATodayRoutineView: View {
 
 private struct LAATodayRoutineDetailSheet: View {
     let item: LAAOwnerRoutineItem
+    let tagName: String
+    let isWeekdayCanonical: Bool
     let isChecked: Bool
     let onToggleCheck: () -> Void
     let onEdit: () -> Void
@@ -718,6 +874,8 @@ private struct LAATodayRoutineDetailSheet: View {
             ScrollView {
                 LAATodayRoutineDetailContent(
                     item: item,
+                    tagName: tagName,
+                    isWeekdayCanonical: isWeekdayCanonical,
                     isChecked: isChecked,
                     onToggleCheck: {
                         onToggleCheck()
@@ -728,12 +886,13 @@ private struct LAATodayRoutineDetailSheet: View {
                 )
                 .padding(LAASpace.s16)
             }
+            .scrollIndicators(.hidden)
             .background(LAAColor.background.ignoresSafeArea())
             .navigationTitle(Text(verbatim: item.name))
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
-                    Button(String("Done")) { dismiss() }
+                    Button(String(LAACopy.Today.done)) { dismiss() }
                         .accessibilityIdentifier("laa.today.routine.detail.done")
                 }
             }
@@ -743,6 +902,8 @@ private struct LAATodayRoutineDetailSheet: View {
 
 private struct LAATodayRoutineDetailContent: View {
     let item: LAAOwnerRoutineItem
+    let tagName: String
+    let isWeekdayCanonical: Bool
     let isChecked: Bool
     let onToggleCheck: () -> Void
     let onEdit: () -> Void
@@ -752,7 +913,9 @@ private struct LAATodayRoutineDetailContent: View {
     var body: some View {
         VStack(alignment: .leading, spacing: LAASpace.s16) {
             VStack(alignment: .leading, spacing: LAASpace.s4) {
-                Text(verbatim: item.time.map { "\(item.period) · \($0)" } ?? item.period)
+                let timeLabel = item.time ?? LAACopy.Today.flexible
+                let durSuffix = item.durationMinutes.map { " · \($0)m" } ?? ""
+                Text(verbatim: "\(tagName) · \(timeLabel)\(durSuffix)")
                     .laaTextStyle(.note)
                     .monospacedDigit()
                     .foregroundStyle(LAAColor.link)
@@ -762,16 +925,16 @@ private struct LAATodayRoutineDetailContent: View {
             }
 
             VStack(alignment: .leading, spacing: LAASpace.s12) {
-                detailBlock(title: "行動", body: item.action)
+                detailBlock(title: LAACopy.Today.action, body: item.action)
                 if let firstStep = item.firstStep, !firstStep.isEmpty {
-                    detailBlock(title: "最初の一歩", body: firstStep)
+                    detailBlock(title: LAACopy.Today.firstStep, body: firstStep)
                 }
                 HStack {
-                    Text(verbatim: "状態")
+                    Text(verbatim: LAACopy.Today.status)
                         .laaTextStyle(.secondary)
                         .foregroundStyle(LAAColor.secondaryText)
                     Spacer()
-                    Text(verbatim: item.parsedStatus.jaTitle)
+                    Text(verbatim: item.parsedStatus.title)
                         .laaTextStyle(.body)
                         .foregroundStyle(LAAColor.text)
                 }
@@ -781,26 +944,28 @@ private struct LAATodayRoutineDetailContent: View {
 
             HStack(spacing: LAASpace.s12) {
                 Button(action: onToggleCheck) {
-                    Text(verbatim: isChecked ? "未完了に戻す" : "今日を達成にする")
+                    Text(verbatim: isChecked ? LAACopy.Today.markUndone : LAACopy.Today.markDone)
                 }
                 .laaButton(.primary)
                 .accessibilityIdentifier("laa.today.routine.detail.toggle")
 
                 Button(action: onEdit) {
-                    Text(verbatim: "編集")
+                    Text(verbatim: LAACopy.Today.edit)
                 }
                 .laaButton(.secondary)
                 .accessibilityIdentifier("laa.today.routine.detail.edit")
             }
 
-            Text(verbatim: "Alstroemeria（Real › Habits）の正本と同期しています。")
-                .laaTextStyle(.note)
-                .foregroundStyle(LAAColor.secondaryText)
+            if isWeekdayCanonical {
+                Text(verbatim: "「平日」タグはAlstroemeria（Real › Habits）の正本と同期しています。")
+                    .laaTextStyle(.note)
+                    .foregroundStyle(LAAColor.secondaryText)
+            }
 
             Button(role: .destructive) {
                 confirmDelete = true
             } label: {
-                Text(verbatim: "このルーティンを削除")
+                Text(verbatim: LAACopy.Today.delete)
                     .laaTextStyle(.secondary)
                     .foregroundStyle(LAAColor.attention)
                     .frame(minHeight: LAASpacing.minimumTouchTarget)
@@ -808,8 +973,8 @@ private struct LAATodayRoutineDetailContent: View {
             .buttonStyle(.plain)
             .accessibilityIdentifier("laa.today.routine.detail.delete")
             .confirmationDialog(Text(verbatim: "「\(item.name)」を削除しますか？"), isPresented: $confirmDelete, titleVisibility: .visible) {
-                Button(String("削除"), role: .destructive, action: onDelete)
-                Button(String("キャンセル"), role: .cancel) {}
+                Button(String(LAACopy.Today.delete), role: .destructive, action: onDelete)
+                Button(String(LAACopy.cancel), role: .cancel) {}
             }
         }
     }
@@ -834,17 +999,18 @@ private struct LAATodayRoutineDetailContent: View {
 
 private struct LAATodayRoutineEditorSheet: View {
     let existing: LAAOwnerRoutineItem?
+    let activeTagName: String
+    let isWeekdayCanonical: Bool
     let onCreate: (LAAOwnerRoutineCreatePayload) async -> Bool
     let onPatch: (String, LAAOwnerRoutinePatchPayload) async -> Bool
 
     @Environment(\.dismiss) private var dismiss
     @State private var name: String
     @State private var period: String
-    @State private var useCustomPeriod: Bool
-    @State private var customPeriod: String
     @State private var hasTime: Bool
     @State private var hour: Int
     @State private var minute: Int
+    @State private var durationMinutes: Int
     @State private var action: String
     @State private var firstStep: String
     @State private var status: LAAOwnerRoutineStatus
@@ -852,18 +1018,18 @@ private struct LAATodayRoutineEditorSheet: View {
 
     init(
         existing: LAAOwnerRoutineItem?,
+        activeTagName: String,
+        isWeekdayCanonical: Bool,
         onCreate: @escaping (LAAOwnerRoutineCreatePayload) async -> Bool,
         onPatch: @escaping (String, LAAOwnerRoutinePatchPayload) async -> Bool
     ) {
         self.existing = existing
+        self.activeTagName = activeTagName
+        self.isWeekdayCanonical = isWeekdayCanonical
         self.onCreate = onCreate
         self.onPatch = onPatch
-        let initialPeriod = existing?.period ?? "起床後"
-        let isPreset = LAATodayRoutineEngine.presetPeriods.contains(initialPeriod)
         _name = State(initialValue: existing?.name ?? "")
-        _period = State(initialValue: isPreset ? initialPeriod : "起床後")
-        _useCustomPeriod = State(initialValue: !isPreset)
-        _customPeriod = State(initialValue: isPreset ? "" : initialPeriod)
+        _period = State(initialValue: existing?.period ?? "午前")
         if let parsed = LAATodayRoutineEngine.parseTime(existing?.time) {
             _hasTime = State(initialValue: true)
             _hour = State(initialValue: parsed.hour)
@@ -873,81 +1039,79 @@ private struct LAATodayRoutineEditorSheet: View {
             _hour = State(initialValue: 7)
             _minute = State(initialValue: 0)
         }
+        _durationMinutes = State(initialValue: existing?.durationMinutes ?? LAATodayRoutineEngine.defaultBlockDurationMinutes)
         _action = State(initialValue: existing?.action ?? "")
         _firstStep = State(initialValue: existing?.firstStep ?? "")
         _status = State(initialValue: existing?.parsedStatus ?? .adopted)
     }
 
-    private var effectivePeriod: String {
-        useCustomPeriod ? customPeriod.trimmingCharacters(in: .whitespacesAndNewlines) : period
-    }
-
     private var canSave: Bool {
-        !saving
-            && !name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-            && !effectivePeriod.isEmpty
+        !saving && !name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
     }
 
     var body: some View {
         NavigationStack {
             Form {
-                Section(header: Text(verbatim: "ルーティン")) {
+                Section(header: Text(verbatim: "\(LAACopy.Today.sectionRoutine) · \(activeTagName)")) {
                     TextField(String("名前（例：朝のストレッチ）"), text: $name)
                         .accessibilityIdentifier("laa.today.routine.editor.name")
-                    Toggle(String("区分を自由入力する"), isOn: $useCustomPeriod)
-                    if useCustomPeriod {
-                        TextField(String("区分（例：休日・朝）"), text: $customPeriod)
-                    } else {
-                        Picker(String("区分"), selection: $period) {
-                            ForEach(LAATodayRoutineEngine.presetPeriods, id: \.self) { p in
-                                Text(verbatim: p).tag(p)
+                    Toggle(String(LAACopy.Today.startTime), isOn: $hasTime)
+                    if hasTime {
+                        HStack {
+                            Picker(String("Hour"), selection: $hour) {
+                                ForEach(0..<24, id: \.self) { h in
+                                    Text(verbatim: String(format: "%02d", h)).tag(h)
+                                }
+                            }
+                            Picker(String("Min"), selection: $minute) {
+                                ForEach(stride(from: 0, to: 60, by: 5).map { $0 }, id: \.self) { m in
+                                    Text(verbatim: String(format: "%02d", m)).tag(m)
+                                }
+                            }
+                        }
+                        Picker(String(LAACopy.Today.duration), selection: $durationMinutes) {
+                            ForEach(LAATodayRoutineEngine.durationChoices, id: \.self) { mins in
+                                Text(verbatim: "\(mins)m").tag(mins)
                             }
                         }
                     }
-                    Toggle(String("時刻を設定"), isOn: $hasTime)
-                    if hasTime {
-                        HStack {
-                            Picker(String("時"), selection: $hour) {
-                                ForEach(0..<24, id: \.self) { h in
-                                    Text(verbatim: String(format: "%02d時", h)).tag(h)
-                                }
-                            }
-                            Picker(String("分"), selection: $minute) {
-                                ForEach(stride(from: 0, to: 60, by: 5).map { $0 }, id: \.self) { m in
-                                    Text(verbatim: String(format: "%02d分", m)).tag(m)
-                                }
-                            }
+                    Picker(String(LAACopy.Today.block), selection: $period) {
+                        ForEach(LAATodayRoutineEngine.presetPeriods, id: \.self) { p in
+                            Text(verbatim: p).tag(p)
                         }
                     }
                 }
 
-                Section(header: Text(verbatim: "詳細")) {
+                Section(header: Text(verbatim: LAACopy.Today.detail)) {
                     TextField(String("やること（詳細）"), text: $action, axis: .vertical)
                         .lineLimit(2...5)
                         .accessibilityIdentifier("laa.today.routine.editor.action")
                     TextField(String("最初の一歩（任意）"), text: $firstStep)
-                    Picker(String("状態"), selection: $status) {
+                    Picker(String(LAACopy.Today.status), selection: $status) {
                         ForEach(LAAOwnerRoutineStatus.allCases) { st in
-                            Text(verbatim: st.jaTitle).tag(st)
+                            Text(verbatim: st.title).tag(st)
                         }
                     }
                 }
 
-                Section(footer: Text(verbatim: "保存するとAlstroemeria（Real › Habits）の正本へ即時反映されます。")) {
-                    EmptyView()
+                if isWeekdayCanonical {
+                    Section(footer: Text(verbatim: "「平日」タグの保存内容はAlstroemeria（Real › Habits）の正本へ即時反映されます。")) {
+                        EmptyView()
+                    }
                 }
             }
+            .scrollIndicators(.hidden)
             .scrollContentBackground(.hidden)
             .background(LAAColor.background)
-            .navigationTitle(Text(verbatim: existing == nil ? "ルーティンを追加" : "ルーティンを編集"))
+            .navigationTitle(Text(verbatim: existing == nil ? LAACopy.Today.addRoutine : "Edit Routine"))
             .navigationBarTitleDisplayMode(.inline)
             .tint(LAAColor.link)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
-                    Button(String("Cancel")) { dismiss() }.disabled(saving)
+                    Button(String(LAACopy.cancel)) { dismiss() }.disabled(saving)
                 }
                 ToolbarItem(placement: .confirmationAction) {
-                    Button(String("Save")) {
+                    Button(String(LAACopy.save)) {
                         Task { await submit() }
                     }
                     .disabled(!canSave)
@@ -965,27 +1129,30 @@ private struct LAATodayRoutineEditorSheet: View {
         let trimmedAction = action.trimmingCharacters(in: .whitespacesAndNewlines)
         let trimmedStep = firstStep.trimmingCharacters(in: .whitespacesAndNewlines)
         let timeValue: String? = hasTime ? LAATodayRoutineEngine.formatTime(hour: hour, minute: minute) : nil
+        let durValue: Int? = hasTime ? durationMinutes : nil
         let ok: Bool
         if let existing {
             let patch = LAAOwnerRoutinePatchPayload(
-                period: effectivePeriod,
+                period: period,
                 time: timeValue ?? "",
                 name: trimmedName,
                 action: trimmedAction.isEmpty ? trimmedName : trimmedAction,
                 firstStep: trimmedStep,
                 goalId: existing.goalId,
-                status: status.rawValue
+                status: status.rawValue,
+                durationMinutes: durValue
             )
             ok = await onPatch(existing.id, patch)
         } else {
             let payload = LAAOwnerRoutineCreatePayload(
-                period: effectivePeriod,
+                period: period,
                 time: timeValue,
                 name: trimmedName,
                 action: trimmedAction.isEmpty ? trimmedName : trimmedAction,
                 firstStep: trimmedStep.isEmpty ? nil : trimmedStep,
                 goalId: nil,
-                status: status.rawValue
+                status: status.rawValue,
+                durationMinutes: durValue
             )
             ok = await onCreate(payload)
         }
@@ -993,45 +1160,89 @@ private struct LAATodayRoutineEditorSheet: View {
     }
 }
 
-private struct LAATodayRoutineScheduleSheet: View {
-    let currentLabel: String
-    let onSave: (String) async -> Bool
+// MARK: - Create / Rename Routine Tag Sheet
+
+private struct LAATodayRoutineTagSheet: View {
+    enum Mode {
+        case create
+        case rename(LAAOwnerRoutineTag)
+    }
+
+    let mode: Mode
+    let availableTags: [LAAOwnerRoutineTag]
+    let defaultCopySourceID: String?
+    let onSave: (String, String?) async -> Bool
+
     @Environment(\.dismiss) private var dismiss
-    @State private var label: String
+    @State private var name: String
+    @State private var copySourceID: String
     @State private var saving = false
 
-    init(currentLabel: String, onSave: @escaping (String) async -> Bool) {
-        self.currentLabel = currentLabel
+    init(
+        mode: Mode,
+        availableTags: [LAAOwnerRoutineTag],
+        defaultCopySourceID: String?,
+        onSave: @escaping (String, String?) async -> Bool
+    ) {
+        self.mode = mode
+        self.availableTags = availableTags
+        self.defaultCopySourceID = defaultCopySourceID
         self.onSave = onSave
-        _label = State(initialValue: currentLabel)
+        switch mode {
+        case .create:
+            _name = State(initialValue: "")
+            _copySourceID = State(initialValue: defaultCopySourceID ?? "")
+        case .rename(let tag):
+            _name = State(initialValue: tag.name)
+            _copySourceID = State(initialValue: "")
+        }
     }
 
     var body: some View {
         NavigationStack {
             Form {
-                Section(header: Text(verbatim: "スケジュール名")) {
-                    TextField(String("例：平日・出勤日"), text: $label)
+                Section(header: Text(verbatim: LAACopy.Today.routineTags)) {
+                    TextField(String("タグ名（例：出張日・集中日）"), text: $name)
+                        .accessibilityIdentifier("laa.today.routine.tag.nameField")
+                }
+                if case .create = mode {
+                    Section(header: Text(verbatim: "Template")) {
+                        Picker(String("Copy From"), selection: $copySourceID) {
+                            Text(verbatim: "Empty").tag("")
+                            ForEach(availableTags) { tag in
+                                Text(verbatim: tag.name).tag(tag.id)
+                            }
+                        }
+                    }
                 }
             }
+            .scrollIndicators(.hidden)
             .scrollContentBackground(.hidden)
             .background(LAAColor.background)
-            .navigationTitle(Text(verbatim: "スケジュール設定"))
+            .navigationTitle(Text(verbatim: {
+                switch mode {
+                case .create: LAACopy.Today.addTag
+                case .rename: LAACopy.Today.renameTag
+                }
+            }()))
             .navigationBarTitleDisplayMode(.inline)
             .tint(LAAColor.link)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
-                    Button(String("Cancel")) { dismiss() }.disabled(saving)
+                    Button(String(LAACopy.cancel)) { dismiss() }.disabled(saving)
                 }
                 ToolbarItem(placement: .confirmationAction) {
-                    Button(String("Save")) {
+                    Button(String(LAACopy.save)) {
                         saving = true
                         Task {
-                            let ok = await onSave(label)
+                            let source = copySourceID.isEmpty ? nil : copySourceID
+                            let ok = await onSave(name, source)
                             saving = false
                             if ok { dismiss() }
                         }
                     }
-                    .disabled(saving || label.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                    .disabled(saving || name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                    .accessibilityIdentifier("laa.today.routine.tag.save")
                 }
             }
         }

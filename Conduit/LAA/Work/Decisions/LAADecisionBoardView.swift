@@ -168,6 +168,7 @@ struct LAADecisionBoardView: View {
             }
         }
         .listStyle(.plain).textCase(nil)
+        .scrollIndicators(.hidden)
         .environment(\.defaultMinListRowHeight, LAASpacing.minimumRowHeight)
         .scrollContentBackground(.hidden)
     }

@@ -56,5 +56,27 @@ final class LAATodayRoutineTests: XCTestCase {
         XCTAssertEqual(parsed?.minute, 45)
         XCTAssertNil(LAATodayRoutineEngine.parseTime("25:00"))
     }
+
+    func testTimelinePlanMatchesScheduleDPackingAndSeparatesFlexibleItems() throws {
+        let items = [
+            LAAOwnerRoutineItem(id: "r1", period: "起床後", time: "06:30", name: "起床・光・水", action: "水を飲む", firstStep: nil, goalId: nil, status: "adopted", durationMinutes: 30),
+            LAAOwnerRoutineItem(id: "r2", period: "起床後", time: "06:45", name: "ストレッチ", action: "伸ばす", firstStep: nil, goalId: nil, status: "adopted", durationMinutes: 30),
+            LAAOwnerRoutineItem(id: "r3", period: "夜", time: "20:30", name: "観察枠", action: "確認", firstStep: nil, goalId: nil, status: "adopted", durationMinutes: 90),
+            LAAOwnerRoutineItem(id: "r4", period: "週3回", time: nil, name: "筋トレ", action: "自重", firstStep: nil, goalId: nil, status: "adopted", durationMinutes: nil),
+        ]
+        let plan = LAATodayRoutineEngine.timelinePlan(items: items)
+        XCTAssertEqual(plan.flexible.map(\.id), ["r4"])
+        XCTAssertEqual(plan.timed.count, 3)
+
+        let p1 = try XCTUnwrap(plan.timed.first { $0.id == "r1" })
+        let p2 = try XCTUnwrap(plan.timed.first { $0.id == "r2" })
+        let p3 = try XCTUnwrap(plan.timed.first { $0.id == "r3" })
+        XCTAssertEqual(p1.columnCount, 2)
+        XCTAssertEqual(p2.columnCount, 2)
+        XCTAssertNotEqual(p1.column, p2.column)
+        XCTAssertEqual(p3.columnCount, 1)
+        XCTAssertEqual(p3.timeRangeLabel, "20:30 – 22:00")
+        XCTAssertEqual(LAAOwnerRoutineTag.defaultTags.map(\.name), ["平日", "休日", "祝日"])
+    }
 }
 #endif

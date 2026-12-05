@@ -426,6 +426,7 @@ struct LAATodayDayTimelineView: View {
                     }
                     .padding(.vertical, LAASpace.s8)
                 }
+                .scrollIndicators(desktop ? .automatic : .hidden)
                 .onAppear {
                     let target = LAATodayTimelineLayout.defaultScrollHour(events: events, now: Date(), on: day)
                     proxy.scrollTo("hour-\(target)", anchor: .top)
@@ -541,26 +542,7 @@ struct LAATodayDayTimelineView: View {
     }
 
     private func nowIndicator(y: CGFloat) -> some View {
-        HStack(spacing: LAASpace.s8) {
-            Text(verbatim: LAACopy.Today.nowLabel)
-                .laaTextStyle(.note)
-                .fontWeight(.semibold)
-                .foregroundStyle(LAAColor.link)
-                .padding(.horizontal, LAASpace.s8)
-                .padding(.vertical, 2)
-                .background(LAAColor.selectionFill, in: RoundedRectangle(cornerRadius: LAARadius.medium, style: .continuous))
-                .overlay {
-                    RoundedRectangle(cornerRadius: LAARadius.medium, style: .continuous)
-                        .strokeBorder(LAAColor.link.opacity(0.35), lineWidth: LAAStroke.rule)
-                }
-                .frame(width: gutterWidth, alignment: .trailing)
-            Rectangle()
-                .fill(LAAColor.link)
-                .frame(height: 1.5)
-        }
-        .offset(y: max(0, y - 10))
-        .allowsHitTesting(false)
-        .accessibilityHidden(true)
+        LAATodayTimelineNowIndicator(y: y, gutterWidth: gutterWidth)
     }
 
     private func timelineEventCard(_ event: LAACalendarEvent, height: CGFloat) -> some View {
@@ -632,7 +614,8 @@ struct LAATodayDayTimelineView: View {
     }
 }
 
-private struct LAADashedRule: View {
+/// Shared 24-hour dashed hairline rule used by both Schedule `D` and Routine timelines.
+struct LAADashedRule: View {
     let color: Color
     let dash: [CGFloat]
 
@@ -645,6 +628,61 @@ private struct LAADashedRule: View {
             context.stroke(path, with: .color(color), style: StrokeStyle(lineWidth: 0.75, dash: dash))
         }
         .frame(height: 1)
+        .accessibilityHidden(true)
+    }
+}
+
+/// Shared hour row (`HH:00` + hour dashed hairline + half-hour dashed hairline) for Schedule `D` and Routine.
+struct LAATodayTimelineHourRow: View {
+    let hour: Int
+    let gutterWidth: CGFloat
+
+    var body: some View {
+        let label = String(format: "%02d:00", hour)
+        VStack(spacing: 0) {
+            HStack(alignment: .center, spacing: LAASpace.s8) {
+                Text(verbatim: label)
+                    .laaTextStyle(.note)
+                    .monospacedDigit()
+                    .foregroundStyle(LAAColor.secondaryText)
+                    .frame(width: gutterWidth, alignment: .trailing)
+                LAADashedRule(color: LAAColor.separator, dash: [3, 3])
+            }
+            Spacer(minLength: 0)
+            HStack(alignment: .center, spacing: LAASpace.s8) {
+                Color.clear.frame(width: gutterWidth, height: 1)
+                LAADashedRule(color: LAAColor.separator.opacity(0.45), dash: [2, 4])
+            }
+            Spacer(minLength: 0)
+        }
+    }
+}
+
+/// Shared live `Now` pill + horizontal accent rule for Schedule `D` and Routine timelines.
+struct LAATodayTimelineNowIndicator: View {
+    let y: CGFloat
+    let gutterWidth: CGFloat
+
+    var body: some View {
+        HStack(spacing: LAASpace.s8) {
+            Text(verbatim: LAACopy.Today.nowLabel)
+                .laaTextStyle(.note)
+                .fontWeight(.semibold)
+                .foregroundStyle(LAAColor.link)
+                .padding(.horizontal, LAASpace.s8)
+                .padding(.vertical, 2)
+                .background(LAAColor.selectionFill, in: RoundedRectangle(cornerRadius: LAARadius.medium, style: .continuous))
+                .overlay {
+                    RoundedRectangle(cornerRadius: LAARadius.medium, style: .continuous)
+                        .strokeBorder(LAAColor.link.opacity(0.35), lineWidth: LAAStroke.rule)
+                }
+                .frame(width: gutterWidth, alignment: .trailing)
+            Rectangle()
+                .fill(LAAColor.link)
+                .frame(height: 1.5)
+        }
+        .offset(y: max(0, y - 10))
+        .allowsHitTesting(false)
         .accessibilityHidden(true)
     }
 }
@@ -678,6 +716,7 @@ struct LAATodayWeekMatrixView: View {
             }
             .padding(.vertical, LAASpace.s8)
         }
+        .scrollIndicators(desktop ? .automatic : .hidden)
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("laa.today.weekmatrix")
     }
@@ -823,6 +862,7 @@ struct LAATodayMonthCalendarView: View {
     let onSelectEvent: (LAACalendarEvent) -> Void
 
     @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.laaDesktop) private var desktop
     @ScaledMetric(relativeTo: .footnote) private var dayNumberSize: CGFloat = 13
 
     var body: some View {
@@ -837,7 +877,7 @@ struct LAATodayMonthCalendarView: View {
             VStack(alignment: .leading, spacing: LAASpace.s24) {
                 VStack(spacing: 0) {
                     LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 2), count: 7), spacing: 0) {
-                        ForEach(["日", "月", "火", "水", "木", "金", "土"], id: \.self) { weekday in
+                        ForEach(["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"], id: \.self) { weekday in
                             Text(verbatim: weekday)
                                 .laaTextStyle(.note)
                                 .foregroundStyle(LAAColor.secondaryText)
@@ -866,6 +906,7 @@ struct LAATodayMonthCalendarView: View {
             }
             .padding(.vertical, LAASpace.s8)
         }
+        .scrollIndicators(desktop ? .automatic : .hidden)
     }
 
     private func monthCell(day: Date, events: [LAACalendarEvent], inMonth: Bool, calendar cal: Calendar) -> some View {
@@ -954,6 +995,7 @@ struct LAATodayYearOverviewView: View {
             }
             .padding(.vertical, LAASpace.s8)
         }
+        .scrollIndicators(desktop ? .automatic : .hidden)
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("laa.today.year.grid")
     }
@@ -1030,6 +1072,7 @@ struct LAATodayAgendaListView: View {
     let events: [LAACalendarEvent]
     let calendars: [LAAGoogleCalendar]
     let onSelectEvent: (LAACalendarEvent) -> Void
+    @Environment(\.laaDesktop) private var desktop
 
     var body: some View {
         ScrollView(.vertical) {
@@ -1042,6 +1085,7 @@ struct LAATodayAgendaListView: View {
             }
             .padding(.vertical, LAASpace.s8)
         }
+        .scrollIndicators(desktop ? .automatic : .hidden)
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("laa.today.agenda")
     }

@@ -63,6 +63,7 @@ struct LAAWorkProjectHome: View {
                            alignment: .leading)
                     .frame(maxWidth: .infinity, alignment: .leading)
             }
+            .scrollIndicators(laaDesktop ? .automatic : .hidden)
             .onGeometryChange(for: Bool.self) { geometry in
                 LAADesktopMetrics.showsProjectInspector(detailWidth: geometry.size.width)
             } action: { showsInspector = $0 }

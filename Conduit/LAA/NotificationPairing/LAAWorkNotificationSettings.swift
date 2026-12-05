@@ -124,9 +124,10 @@ struct LAAWorkNotificationSettingsSection: View {
 }
 
 struct LAAWorkNotificationSettingsRows: View {
-    private static let sectionTitle = "Work"
+    private static let sectionTitle = "Categories"
     @ObservedObject var model: LAAWorkNotificationSettingsModel
     let onSelect: (String, LAAWorkNotificationPreferences.Level) -> Void
+    @State private var rememberedOnLevel: [String: LAAWorkNotificationPreferences.Level] = [:]
 
     var body: some View {
         ConduitSettingsSection(title: Self.sectionTitle, symbol: "bell.badge", tint: .conduitAccent) {
@@ -134,34 +135,114 @@ struct LAAWorkNotificationSettingsRows: View {
             case .loading:
                 LAALoadingDots()
             case .unpaired:
-                caption("Macと接続すると、Workからの通知を選べます。")
+                caption("Macと接続すると、種類ごとの通知ON/OFFを選べます。")
             case .unsupported:
                 caption("Macのアップデート待ちです。")
             case .failed(let message):
                 caption(message)
             case .loaded:
                 ForEach(model.preferences.shownKinds) { kind in
-                    VStack(alignment: .leading, spacing: 4) {
-                        ConduitMenuPicker(
-                            value: model.preferences.level(kind.id),
-                            choices: kind.levels.map { (id: $0, title: $0.title) },
-                            onSelect: { choice in
-                                guard choice != model.preferences.level(kind.id) else { return }
-                                Haptics.selection()
-                                onSelect(kind.id, choice)
-                            }
-                        ) { Text(verbatim: kind.title) }
-                        .disabled(model.saving != nil)
-                        .accessibilityIdentifier("notifications.work.\(kind.id)")
-                        Text(verbatim: kind.detail).laaTextStyle(.note).foregroundStyle(.secondary)
-                    }
+                    kindRow(kind)
                 }
                 if model.preferences.shownKinds.count < LAAWorkNotificationPreferences.kinds.count {
                     caption("一部の通知項目は、Macのアップデート後に選べます。")
                 }
-                caption("「静かに」は、音と手首への通知なしで通知センターに入ります。iPhone・Mac・Apple Watchで共通です。")
+                caption("種類ごとの設定はiPhone・Mac・Apple Watchで共通です。「静かに」は音なしで通知センターに入ります。")
             }
         }
+    }
+
+    @ViewBuilder
+    private func kindRow(_ kind: LAAWorkNotificationPreferences.Kind) -> some View {
+        let level = model.preferences.level(kind.id)
+        let isOn = level != .off
+        VStack(alignment: .leading, spacing: 6) {
+            if kind.canTurnOff {
+                HStack(alignment: .center, spacing: 12) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(verbatim: kind.title)
+                            .laaTextStyle(.body)
+                            .foregroundStyle(.primary)
+                        Text(verbatim: kind.detail)
+                            .laaTextStyle(.note)
+                            .foregroundStyle(.secondary)
+                    }
+                    Spacer(minLength: 8)
+                    if isOn {
+                        deliveryMenu(kind: kind, level: level)
+                    }
+                    Toggle(kind.title, isOn: Binding(
+                        get: { isOn },
+                        set: { enabled in
+                            Haptics.selection()
+                            if enabled {
+                                let restored = rememberedOnLevel[kind.id] ?? .alert
+                                onSelect(kind.id, restored == .off ? .alert : restored)
+                            } else {
+                                if level != .off { rememberedOnLevel[kind.id] = level }
+                                onSelect(kind.id, .off)
+                            }
+                        }
+                    ))
+                    .labelsHidden()
+                    .tint(.conduitAccent)
+                    .disabled(model.saving != nil)
+                    .accessibilityIdentifier("notifications.work.\(kind.id)")
+                }
+            } else {
+                HStack(alignment: .center, spacing: 12) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        HStack(spacing: 6) {
+                            Text(verbatim: kind.title)
+                                .laaTextStyle(.body)
+                                .foregroundStyle(.primary)
+                            Text(verbatim: "Required")
+                                .laaTextStyle(.note)
+                                .foregroundStyle(.secondary)
+                        }
+                        Text(verbatim: kind.detail)
+                            .laaTextStyle(.note)
+                            .foregroundStyle(.secondary)
+                    }
+                    Spacer(minLength: 8)
+                    deliveryMenu(kind: kind, level: level)
+                        .accessibilityIdentifier("notifications.work.\(kind.id)")
+                }
+            }
+        }
+        .padding(.vertical, 2)
+    }
+
+    private func deliveryMenu(kind: LAAWorkNotificationPreferences.Kind, level: LAAWorkNotificationPreferences.Level) -> some View {
+        Menu {
+            ForEach([LAAWorkNotificationPreferences.Level.alert, .quiet]) { choice in
+                Button {
+                    guard choice != level else { return }
+                    Haptics.selection()
+                    rememberedOnLevel[kind.id] = choice
+                    onSelect(kind.id, choice)
+                } label: {
+                    if choice == level {
+                        Label(choice.title, systemImage: "checkmark")
+                    } else {
+                        Text(verbatim: choice.title)
+                    }
+                }
+            }
+        } label: {
+            HStack(spacing: 4) {
+                Text(verbatim: level.title)
+                    .laaTextStyle(.note)
+                    .foregroundStyle(.secondary)
+                Image(systemName: "chevron.up.chevron.down")
+                    .laaTextStyle(.note)
+                    .foregroundStyle(.secondary)
+            }
+            .padding(.horizontal, 8)
+            .padding(.vertical, 4)
+            .background(Color.primary.opacity(0.05), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+        }
+        .disabled(model.saving != nil)
     }
 
     private func caption(_ text: String) -> some View {

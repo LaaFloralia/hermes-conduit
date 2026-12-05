@@ -5,53 +5,74 @@ import UniformTypeIdentifiers
 
 // MARK: - Progress meter
 
-/// The share of a project's requirements that are done, on the app's one
-/// meter: the Usage bar's track, height and teal, so every bar in the app
-/// reads the same. It counts up and has no warning colour: a finished
-/// project is not a full disk.
+/// Editorial hairline dot-on-rule progress meter (DESIGN.md「残量・進み」& specimens/work-good.png):
+/// 1pt rule track + 2pt accent progress line + 6pt terminal dot. Counts up with no warning colour.
 struct LAAWorkProjectMeter: View {
     let fraction: Double
     var body: some View {
-        LAAUsageMeterTrack(fraction: fraction, level: .normal)
+        let clamped = max(0, min(1, fraction.isFinite ? fraction : 0))
+        GeometryReader { proxy in
+            let width = max(0, proxy.size.width)
+            let head = width * clamped
+            ZStack(alignment: .leading) {
+                Rectangle()
+                    .fill(LAAColor.separator)
+                    .frame(height: LAAStroke.rule)
+                if clamped > 0 {
+                    Rectangle()
+                        .fill(LAAColor.link)
+                        .frame(width: head, height: LAAStroke.ruleStrong)
+                    Circle()
+                        .fill(LAAColor.link)
+                        .frame(width: 6, height: 6)
+                        .offset(x: max(0, min(width - 6, head - 3)))
+                }
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
+        }
+        .frame(height: 12)
+        .accessibilityHidden(true)
     }
 }
 
 // MARK: - List row
 
-/// One project in Work › Projects, on the phone and the Mac: its name, how
-/// many requirements are done, Monet's note in a line, and a mark while any
-/// of its sessions runs or waits for the owner.
+/// One project in Work › Projects, on the phone and the Mac: ruled directly on
+/// ivory paper with its ref, title, editorial count, hairline dot-on-rule meter,
+/// Monet's 1-line note, and live activity mark.
 struct LAAWorkProjectRow: View {
     let project: LAAWorkProject
     var activity: LAAWorkProjectActivity = .idle
     @Environment(\.dynamicTypeSize) private var typeSize
+    @Environment(\.laaDesktop) private var desktop
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 6) {
+        VStack(alignment: .leading, spacing: LAASpace.s8) {
             if typeSize.isAccessibilitySize {
-                // The number and the mark share the first line and the name
-                // takes the next in full: beside them it shrank to "P1 •••".
-                HStack(alignment: .firstTextBaseline, spacing: LAASpacing.x2) {
+                HStack(alignment: .firstTextBaseline, spacing: LAASpace.s8) {
                     LAAWorkRefLabel(ref: project.ref)
-                    Spacer(minLength: LAASpacing.x2)
-                    activityMark
+                    Spacer(minLength: LAASpace.s8)
+                    compactFraction
                 }
                 name.lineLimit(3)
             } else {
-                HStack(alignment: .firstTextBaseline, spacing: LAASpacing.x2) {
+                HStack(alignment: .firstTextBaseline, spacing: LAASpace.s8) {
                     LAAWorkRefLabel(ref: project.ref)
                     name.lineLimit(1).truncationMode(.middle)
-                    Spacer(minLength: LAASpacing.x2)
-                    activityMark
+                    Spacer(minLength: LAASpace.s8)
+                    compactFraction
                 }
             }
             progressLine
             if let note = project.progressNote {
-                Text(verbatim: note).laaTextStyle(.secondary).foregroundStyle(LAAColor.secondaryText).lineLimit(1)
+                Text(verbatim: note)
+                    .laaTextStyle(.secondary)
+                    .foregroundStyle(LAAColor.secondaryText)
+                    .lineLimit(1)
             }
         }
-        .padding(.horizontal, LAASpacing.x4)
-        .padding(.vertical, LAASpacing.x3)
+        .padding(.horizontal, desktop ? LAASpace.s16 : LAASpace.s4)
+        .padding(.vertical, LAASpace.s16)
         .frame(maxWidth: .infinity, minHeight: LAASpacing.minimumRowHeight, alignment: .leading)
         .contentShape(Rectangle())
         .accessibilityElement(children: .combine)
@@ -63,19 +84,33 @@ struct LAAWorkProjectRow: View {
             .foregroundStyle(LAAColor.text)
     }
 
+    @ViewBuilder private var compactFraction: some View {
+        if let progress = project.progress, progress.total > 0 {
+            HStack(alignment: .firstTextBaseline, spacing: 2) {
+                Text(verbatim: "\(progress.completed)")
+                    .laaTextStyle(.body)
+                    .fontWeight(.semibold)
+                    .monospacedDigit()
+                    .foregroundStyle(LAAColor.link)
+                Text(verbatim: "/ \(progress.total)")
+                    .laaTextStyle(.note)
+                    .monospacedDigit()
+                    .foregroundStyle(LAAColor.secondaryText)
+            }
+            .fixedSize()
+        }
+    }
+
     @ViewBuilder private var activityMark: some View {
         switch activity {
         case .idle: EmptyView()
         case .running(let count), .decision(let count):
-            HStack(spacing: 4) {
+            HStack(spacing: LAASpace.s4) {
                 LAAWorkStatusMark(status: activity == .running(count) ? .running : .decision)
-                // The word goes with the number, so it never reads as the
-                // requirements' 9 / 13 beside it (BUS-508).
                 Text(verbatim: "\(LAACopy.WorkProject.sessionStatus(activity == .running(count) ? .running : .decision)) \(count)")
-                    .laaTextStyle(.secondary).monospacedDigit().fixedSize(horizontal: true, vertical: false)
+                    .laaTextStyle(.note).monospacedDigit().fixedSize(horizontal: true, vertical: false)
                     .foregroundStyle(activity == .running(count) ? LAAColor.secondaryText : LAAColor.attention)
             }
-            .alignmentGuide(.firstTextBaseline) { $0[VerticalAlignment.center] + 5 }
             .accessibilityIdentifier("laa.work.project.activity.\(project.id)")
         }
     }
@@ -83,21 +118,37 @@ struct LAAWorkProjectRow: View {
     @ViewBuilder private var progressLine: some View {
         let time = LAAWorkSessionStyle.relative(project.updatedAt ?? "")
         if let progress = project.progress, progress.total > 0 {
-            HStack(spacing: LAASpacing.x3) {
-                LAAWorkProjectMeter(fraction: progress.fraction).frame(maxWidth: 160)
-                Text(verbatim: "\(progress.completed) / \(progress.total)")
-                    .laaTextStyle(.secondary).monospacedDigit().foregroundStyle(LAAColor.text)
-                    .fixedSize()
-                if let time {
-                    Text(verbatim: time).laaTextStyle(.secondary).foregroundStyle(LAAColor.secondaryText)
-                        .lineLimit(1)
+            VStack(alignment: .leading, spacing: LAASpace.s4) {
+                LAAWorkProjectMeter(fraction: progress.fraction)
+                if activity != .idle || time != nil {
+                    HStack(spacing: LAASpace.s8) {
+                        activityMark
+                        Spacer(minLength: 0)
+                        if let time {
+                            Text(verbatim: time)
+                                .laaTextStyle(.note)
+                                .monospacedDigit()
+                                .foregroundStyle(LAAColor.secondaryText)
+                                .lineLimit(1)
+                        }
+                    }
                 }
-                Spacer(minLength: 0)
             }
             .accessibilityIdentifier("laa.work.project.progress.\(project.id)")
         } else {
-            Text(verbatim: ["—", LAACopy.WorkProject.noRequirementsShort, time].compactMap { $0 }.joined(separator: " · "))
-                .laaTextStyle(.secondary).foregroundStyle(LAAColor.secondaryText).lineLimit(1)
+            HStack(spacing: LAASpace.s8) {
+                Text(verbatim: ["—", LAACopy.WorkProject.noRequirementsShort].joined(separator: " · "))
+                    .laaTextStyle(.note).foregroundStyle(LAAColor.secondaryText).lineLimit(1)
+                activityMark
+                Spacer(minLength: 0)
+                if let time {
+                    Text(verbatim: time)
+                        .laaTextStyle(.note)
+                        .monospacedDigit()
+                        .foregroundStyle(LAAColor.secondaryText)
+                        .lineLimit(1)
+                }
+            }
         }
     }
 
@@ -246,14 +297,35 @@ struct LAAWorkProjectPage: View {
     // MARK: Heading
 
     private var heading: some View {
-        VStack(alignment: .leading, spacing: LAASpacing.x1) {
-            LAAWorkRefLabel(ref: project.ref)
-            Text(verbatim: project.name)
-                .font(LAAType.title(project.name))
-                .foregroundStyle(LAAColor.text)
-                .fixedSize(horizontal: false, vertical: true)
-                .accessibilityAddTraits(.isHeader)
-                .accessibilityIdentifier("laa.work.project.title")
+        HStack(alignment: .firstTextBaseline, spacing: LAASpace.s16) {
+            VStack(alignment: .leading, spacing: LAASpace.s4) {
+                let kicker = [project.ref, "WORK"].compactMap { $0 }.joined(separator: " · ")
+                Text(verbatim: kicker)
+                    .font(.system(size: LAAType.canvas.label, weight: .semibold))
+                    .tracking(LAAType.canvas.label * 0.11)
+                    .foregroundStyle(LAAColor.secondaryText)
+                Text(verbatim: project.name)
+                    .font(LAAType.title(project.name))
+                    .foregroundStyle(LAAColor.text)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .accessibilityAddTraits(.isHeader)
+                    .accessibilityIdentifier("laa.work.project.title")
+            }
+            Spacer(minLength: LAASpace.s8)
+            if let board, board.summary.rate != nil {
+                HStack(alignment: .firstTextBaseline, spacing: LAASpace.s4) {
+                    Text(verbatim: "\(board.summary.completed)")
+                        .font(LAAType.display(laaDesktop ? 32 * LAAType.platformScale : 32))
+                        .monospacedDigit()
+                        .foregroundStyle(LAAColor.link)
+                    Text(verbatim: "/ \(board.summary.total)")
+                        .laaTextStyle(.secondary)
+                        .monospacedDigit()
+                        .foregroundStyle(LAAColor.secondaryText)
+                }
+                .fixedSize()
+                .accessibilityHidden(true)
+            }
         }
     }
 
@@ -532,15 +604,20 @@ struct LAAWorkProjectPage: View {
 
     private func sectionHeading(_ title: String, count: Int?,
                                 action: (String, String?, String, () -> Void)?) -> some View {
-        HStack(alignment: .firstTextBaseline, spacing: LAASpacing.x2) {
-            Text(verbatim: title).laaTextStyle(.section).foregroundStyle(LAAColor.text)
-                // One word: shrink a little before breaking it ("Requirement / s").
+        HStack(alignment: .firstTextBaseline, spacing: LAASpace.s8) {
+            Text(verbatim: title.uppercased())
+                .font(.system(size: LAAType.canvas.label, weight: .semibold))
+                .tracking(LAAType.canvas.label * 0.11)
+                .foregroundStyle(LAAColor.secondaryText)
                 .lineLimit(1).minimumScaleFactor(0.8).layoutPriority(1)
                 .accessibilityAddTraits(.isHeader)
             if let count {
-                Text(verbatim: "\(count)").laaTextStyle(.secondary).monospacedDigit().foregroundStyle(LAAColor.secondaryText)
+                Text(verbatim: "\(count)")
+                    .laaTextStyle(.note)
+                    .monospacedDigit()
+                    .foregroundStyle(LAAColor.secondaryText)
             }
-            Spacer(minLength: LAASpacing.x2)
+            Spacer(minLength: LAASpace.s8)
             if let action {
                 Button(action: action.3) {
                     Group {
@@ -562,22 +639,29 @@ struct LAAWorkProjectPage: View {
 
 // MARK: - Summary and note
 
-/// "Done 3 / 7" on the meter. The counts per status are the group headings
-/// below, so they are not repeated here.
+/// Full-width editorial dot-on-rule meter paired with concise progress copy (specimens/work-good.png).
 struct LAAWorkProjectSummary: View {
     let board: LAAWorkRequirementBoard
 
     var body: some View {
-        VStack(alignment: .leading, spacing: LAASpacing.x2) {
-            HStack(spacing: LAASpacing.x3) {
-                LAAWorkProjectMeter(fraction: board.summary.fraction)
+        VStack(alignment: .leading, spacing: LAASpace.s8) {
+            LAAWorkProjectMeter(fraction: board.summary.fraction)
+            HStack(spacing: LAASpace.s8) {
                 Text(verbatim: LAACopy.WorkProject.done(board.summary.completed, of: board.summary.total))
-                    .laaTextStyle(.secondary).monospacedDigit().foregroundStyle(LAAColor.text).fixedSize()
+                    .laaTextStyle(.note)
+                    .monospacedDigit()
+                    .foregroundStyle(LAAColor.secondaryText)
+                Spacer(minLength: 0)
+                let percent = Int((board.summary.fraction * 100).rounded())
+                Text(verbatim: "\(percent)%")
+                    .laaTextStyle(.note)
+                    .monospacedDigit()
+                    .foregroundStyle(LAAColor.link)
             }
-            .accessibilityElement(children: .ignore)
-            .accessibilityLabel(Text(verbatim: LAACopy.WorkProject.progressLabel(board.summary.completed, of: board.summary.total)))
-            .accessibilityIdentifier("laa.work.project.summary.progress")
         }
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(Text(verbatim: LAACopy.WorkProject.progressLabel(board.summary.completed, of: board.summary.total)))
+        .accessibilityIdentifier("laa.work.project.summary.progress")
     }
 }
 

@@ -25,6 +25,27 @@ const VALID_STATUSES = new Set(['active', 'paused', 'archived']);
 const MONTH_PATTERN = /^\d{4}-(0[1-9]|1[0-2])$/;
 const DATE_PATTERN = /^\d{4}-(0[1-9]|1[0-2])-(0[1-9]|[12]\d|3[01])$/;
 const ICON_KEY_PATTERN = /^[a-z0-9][a-z0-9_-]{0,31}$/;
+const CANCELLING_SERVICE_IDS = new Set([
+  'contract:devin',
+  'contract:opencode-free',
+  'contract:framer-f1',
+]);
+const CANCELLING_NAME_PATTERN = /\b(devin(\s+pro)?|framer(\s+f1)?|opencode(\s+go)?)\b/i;
+const CANCELLED_PLAN_PATTERN = /(解約済|解約予定|cancel(?:led|ing)?\s+this\s+month)/i;
+
+/// Returns true for services cancelling this month or non-renewing contracts
+/// that should be hidden from active payment/subscription views (fup_d1124ca84cf3).
+export function isHiddenCancellingPayment(item) {
+  if (!item || typeof item !== 'object') return true;
+  const id = String(item.id ?? '').trim().toLowerCase();
+  if (CANCELLING_SERVICE_IDS.has(id)) return true;
+  if (item.autoRenew === false) return true;
+  const hay = `${id} ${item.name ?? ''} ${item.plan ?? ''}`;
+  if (CANCELLING_NAME_PATTERN.test(hay)) return true;
+  const planOrNote = `${item.plan ?? ''} ${item.note ?? ''}`;
+  if (CANCELLED_PLAN_PATTERN.test(planOrNote)) return true;
+  return false;
+}
 
 export function inferIconKey(id, name) {
   const hay = `${id ?? ''} ${name ?? ''}`.toLowerCase();
@@ -34,7 +55,8 @@ export function inferIconKey(id, name) {
     ['cloudflare', ['cloudflare', 'registrar', 'dns']],
     ['claude', ['claude', 'anthropic']],
     ['chatgpt', ['chatgpt', 'openai']],
-    ['google', ['google', 'workspace', 'gemini', 'ultra']],
+    ['gemini', ['gemini']],
+    ['google', ['google', 'workspace', 'ultra']],
     ['youtube', ['youtube']],
     ['github', ['github']],
     ['x', ['x.com', 'twitter', 'x 订阅', 'x premium', 'xプレミアム', 'contract:x']],
@@ -328,6 +350,7 @@ export function createPaymentService({
   function mapLedgerContract(c) {
     if (!c || typeof c !== 'object') return null;
     if (c.status && c.status !== 'active') return null;
+    if (isHiddenCancellingPayment(c)) return null;
     if (!RECURRING_CADENCES.has(c.cadence)) return null;
     const nextDate = parseYMD(c.next?.date ?? c.renewalAt ?? c.periodEnd)?.iso ?? null;
     return {
@@ -364,7 +387,7 @@ export function createPaymentService({
         .map((raw) => normalizeItem(raw, { source: 'ledger', usdRate, override: overrides[raw.id] ?? null }));
       const personalRows = Array.isArray(doc.personal) ? doc.personal : [];
       const personalItems = personalRows
-        .filter((row) => row && typeof row === 'object' && row.status !== 'archived')
+        .filter((row) => row && typeof row === 'object' && row.status !== 'archived' && !isHiddenCancellingPayment(row))
         .map((raw) => normalizeItem(raw, { source: 'personal', usdRate }));
       const paidRaw = doc.paidMonths && typeof doc.paidMonths === 'object' ? doc.paidMonths : {};
       const paidOverrides = {};

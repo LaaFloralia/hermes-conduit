@@ -8,12 +8,14 @@ enum LAAPaymentSource: String, Codable, Hashable, Sendable {
     case ledger
     case personal
 
-    var jaTitle: String {
+    var title: String {
         switch self {
-        case .ledger: "会社台帳"
-        case .personal: "個人"
+        case .ledger: LAACopy.Today.companySource
+        case .personal: LAACopy.Today.personalSource
         }
     }
+
+    var jaTitle: String { title }
 }
 
 enum LAAPaymentCadence: String, CaseIterable, Codable, Hashable, Identifiable, Sendable {
@@ -24,14 +26,16 @@ enum LAAPaymentCadence: String, CaseIterable, Codable, Hashable, Identifiable, S
 
     var id: String { rawValue }
 
-    var jaTitle: String {
+    var title: String {
         switch self {
-        case .monthly: "毎月"
-        case .yearly: "毎年"
-        case .quarterly: "3か月"
-        case .weekly: "毎週"
+        case .monthly: LAACopy.Today.monthly
+        case .yearly: LAACopy.Today.yearly
+        case .quarterly: LAACopy.Today.quarterly
+        case .weekly: LAACopy.Today.weekly
         }
     }
+
+    var jaTitle: String { title }
 }
 
 enum LAAPaymentCategory: String, CaseIterable, Codable, Hashable, Identifiable, Sendable {
@@ -46,18 +50,20 @@ enum LAAPaymentCategory: String, CaseIterable, Codable, Hashable, Identifiable, 
 
     var id: String { rawValue }
 
-    var jaTitle: String {
+    var title: String {
         switch self {
-        case .ai: "AI"
-        case .cloud: "クラウド"
-        case .dev: "開発"
-        case .media: "メディア"
-        case .productivity: "仕事道具"
-        case .telecom: "通信"
-        case .finance: "金融"
-        case .other: "その他"
+        case .ai: LAACopy.Today.categoryAI
+        case .cloud: LAACopy.Today.categoryCloud
+        case .dev: LAACopy.Today.categoryDev
+        case .media: LAACopy.Today.categoryMedia
+        case .productivity: LAACopy.Today.categoryTools
+        case .telecom: LAACopy.Today.categoryTelecom
+        case .finance: LAACopy.Today.categoryFinance
+        case .other: LAACopy.Today.categoryOther
         }
     }
+
+    var jaTitle: String { title }
 }
 
 enum LAAPaymentCurrency: String, CaseIterable, Codable, Hashable, Identifiable, Sendable {
@@ -162,48 +168,116 @@ struct LAAPaymentDeleteResponse: Decodable, Sendable {
     let deleted: Bool
 }
 
-// MARK: - Service Visual Glyph Descriptor (Strictly LAA Tokens, Zero Emoji)
+// MARK: - Official Service Brand Asset Descriptor (Zero Text Monograms, fup_6da932e87865)
 
 struct LAAPaymentGlyph: Equatable, Sendable {
     let iconKey: String
+    /// Official vector asset name in `assets/laa/LAAAccent.xcassets`, or nil for generic SF Symbol fallback.
+    let assetName: String?
+    /// Clean fallback SF Symbol for unknown custom services (never text monograms).
     let symbol: String
-    let monogram: String?
     let usesAccent: Bool
 
     static let selectableKeys: [String] = [
-        "claude", "chatgpt", "google", "github", "cloudflare", "onepassword",
+        "claude", "chatgpt", "google", "gemini", "github", "cloudflare", "onepassword",
         "tradingview", "x", "youtube", "spotify", "apple", "softbank",
-        "opencode", "devin", "vercel", "supabase", "linear", "notion",
-        "netflix", "amazon", "creditcard",
+        "vercel", "supabase", "linear", "notion", "netflix", "amazon",
+        "adobe", "figma", "discord", "slack", "creditcard",
     ]
 
+    /// Resolves any payment service to its official Asset Catalog brand mark.
+    /// Also infers from service `name` if `iconKey` is empty or generic `"creditcard"`.
     static func descriptor(for key: String, name: String) -> LAAPaymentGlyph {
-        switch key.lowercased() {
-        case "claude": return .init(iconKey: "claude", symbol: "sparkles", monogram: "Cl", usesAccent: true)
-        case "chatgpt", "openai": return .init(iconKey: "chatgpt", symbol: "bubble.left.and.text.bubble.right", monogram: "AI", usesAccent: true)
-        case "google": return .init(iconKey: "google", symbol: "globe", monogram: "G", usesAccent: true)
-        case "youtube": return .init(iconKey: "youtube", symbol: "play.rectangle.fill", monogram: nil, usesAccent: false)
-        case "github": return .init(iconKey: "github", symbol: "chevron.left.forwardslash.chevron.right", monogram: "GH", usesAccent: false)
-        case "cloudflare": return .init(iconKey: "cloudflare", symbol: "cloud.fill", monogram: "CF", usesAccent: true)
-        case "onepassword": return .init(iconKey: "onepassword", symbol: "key.fill", monogram: "1P", usesAccent: true)
-        case "tradingview": return .init(iconKey: "tradingview", symbol: "chart.xyaxis.line", monogram: "TV", usesAccent: true)
-        case "x": return .init(iconKey: "x", symbol: "xmark", monogram: "X", usesAccent: false)
-        case "spotify": return .init(iconKey: "spotify", symbol: "waveform", monogram: nil, usesAccent: true)
-        case "apple": return .init(iconKey: "apple", symbol: "apple.logo", monogram: nil, usesAccent: false)
-        case "softbank": return .init(iconKey: "softbank", symbol: "antenna.radiowaves.left.and.right", monogram: "SB", usesAccent: false)
-        case "opencode": return .init(iconKey: "opencode", symbol: "terminal.fill", monogram: "OC", usesAccent: true)
-        case "devin": return .init(iconKey: "devin", symbol: "cpu.fill", monogram: "Dv", usesAccent: true)
-        case "vercel": return .init(iconKey: "vercel", symbol: "triangle.fill", monogram: nil, usesAccent: false)
-        case "supabase": return .init(iconKey: "supabase", symbol: "bolt.fill", monogram: "SB", usesAccent: true)
-        case "linear": return .init(iconKey: "linear", symbol: "circle.dashed", monogram: "Ln", usesAccent: false)
-        case "notion": return .init(iconKey: "notion", symbol: "doc.text.fill", monogram: "N", usesAccent: false)
-        case "netflix": return .init(iconKey: "netflix", symbol: "film.fill", monogram: "N", usesAccent: false)
-        case "amazon": return .init(iconKey: "amazon", symbol: "shippingbox.fill", monogram: "Az", usesAccent: false)
+        let normalizedKey = resolvedKey(from: key, name: name)
+        switch normalizedKey {
+        case "claude":
+            return .init(iconKey: "claude", assetName: "LAAClaudeMark", symbol: "sparkles", usesAccent: true)
+        case "chatgpt", "openai":
+            return .init(iconKey: "chatgpt", assetName: "LAAOpenAIMark", symbol: "bubble.left.and.text.bubble.right", usesAccent: false)
+        case "gemini":
+            return .init(iconKey: "gemini", assetName: "LAAGeminiMark", symbol: "sparkles", usesAccent: true)
+        case "google":
+            return .init(iconKey: "google", assetName: "LAAGoogleMark", symbol: "globe", usesAccent: false)
+        case "youtube":
+            return .init(iconKey: "youtube", assetName: "LAAYouTubeMark", symbol: "play.rectangle.fill", usesAccent: false)
+        case "github":
+            return .init(iconKey: "github", assetName: "LAAGitHubMark", symbol: "chevron.left.forwardslash.chevron.right", usesAccent: false)
+        case "cloudflare":
+            return .init(iconKey: "cloudflare", assetName: "LAACloudflareMark", symbol: "cloud.fill", usesAccent: false)
+        case "onepassword":
+            return .init(iconKey: "onepassword", assetName: "LAAOnePasswordMark", symbol: "key.fill", usesAccent: false)
+        case "tradingview":
+            return .init(iconKey: "tradingview", assetName: "LAATradingViewMark", symbol: "chart.xyaxis.line", usesAccent: false)
+        case "x":
+            return .init(iconKey: "x", assetName: "LAAXMark", symbol: "xmark", usesAccent: false)
+        case "spotify":
+            return .init(iconKey: "spotify", assetName: "LAASpotifyMark", symbol: "waveform", usesAccent: false)
+        case "apple":
+            return .init(iconKey: "apple", assetName: "LAAAppleMark", symbol: "apple.logo", usesAccent: false)
+        case "softbank":
+            return .init(iconKey: "softbank", assetName: "LAASoftBankMark", symbol: "antenna.radiowaves.left.and.right", usesAccent: false)
+        case "vercel":
+            return .init(iconKey: "vercel", assetName: "LAAVercelMark", symbol: "triangle.fill", usesAccent: false)
+        case "supabase":
+            return .init(iconKey: "supabase", assetName: "LAASupabaseMark", symbol: "bolt.fill", usesAccent: false)
+        case "linear":
+            return .init(iconKey: "linear", assetName: "LAALinearMark", symbol: "circle.dashed", usesAccent: false)
+        case "notion":
+            return .init(iconKey: "notion", assetName: "LAANotionMark", symbol: "doc.text.fill", usesAccent: false)
+        case "netflix":
+            return .init(iconKey: "netflix", assetName: "LAANetflixMark", symbol: "film.fill", usesAccent: false)
+        case "amazon":
+            return .init(iconKey: "amazon", assetName: "LAAAmazonMark", symbol: "shippingbox.fill", usesAccent: false)
+        case "adobe":
+            return .init(iconKey: "adobe", assetName: "LAAAdobeMark", symbol: "paintbrush.fill", usesAccent: false)
+        case "figma":
+            return .init(iconKey: "figma", assetName: "LAAFigmaMark", symbol: "square.on.circle", usesAccent: false)
+        case "discord":
+            return .init(iconKey: "discord", assetName: "LAADiscordMark", symbol: "bubble.left.and.bubble.right.fill", usesAccent: false)
+        case "slack":
+            return .init(iconKey: "slack", assetName: "LAASlackMark", symbol: "number", usesAccent: false)
+        case "devin":
+            return .init(iconKey: "devin", assetName: "LAADevinMark", symbol: "cpu.fill", usesAccent: false)
         default:
-            let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
-            let initial = trimmed.first.map { String($0).uppercased() }
-            return .init(iconKey: "creditcard", symbol: "creditcard", monogram: initial, usesAccent: false)
+            return .init(iconKey: "creditcard", assetName: nil, symbol: "creditcard", usesAccent: false)
         }
+    }
+
+    private static func resolvedKey(from rawKey: String, name: String) -> String {
+        let lower = rawKey.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        if !lower.isEmpty && lower != "creditcard" && lower != "unknown" {
+            return lower
+        }
+        let hay = name.lowercased()
+        let rules: [(String, [String])] = [
+            ("onepassword", ["1password", "onepassword"]),
+            ("tradingview", ["tradingview"]),
+            ("cloudflare", ["cloudflare", "registrar", "dns"]),
+            ("claude", ["claude", "anthropic"]),
+            ("chatgpt", ["chatgpt", "openai"]),
+            ("gemini", ["gemini"]),
+            ("google", ["google", "workspace", "ultra"]),
+            ("youtube", ["youtube"]),
+            ("github", ["github"]),
+            ("x", ["x.com", "twitter", "x premium", "xプレミアム"]),
+            ("spotify", ["spotify"]),
+            ("apple", ["apple", "icloud"]),
+            ("softbank", ["softbank", "ソフトバンク"]),
+            ("vercel", ["vercel"]),
+            ("supabase", ["supabase"]),
+            ("linear", ["linear"]),
+            ("notion", ["notion"]),
+            ("netflix", ["netflix"]),
+            ("amazon", ["amazon", "prime", "aws"]),
+            ("adobe", ["adobe"]),
+            ("figma", ["figma"]),
+            ("discord", ["discord"]),
+            ("slack", ["slack"]),
+        ]
+        for (key, needles) in rules where needles.contains(where: { hay.contains($0) }) {
+            return key
+        }
+        return lower.isEmpty ? "creditcard" : lower
     }
 }
 
@@ -296,6 +370,28 @@ enum LAATodayPaymentsEngine {
         return (nextYear, nextMonth)
     }
 
+    private static let hiddenCancellingIDs: Set<String> = [
+        "contract:devin",
+        "contract:opencode-free",
+        "contract:framer-f1",
+    ]
+
+    /// Defense-in-depth client filter matching Bridge `isHiddenCancellingPayment` (fup_d1124ca84cf3):
+    /// hides Devin Pro, Framer F1, OpenCode Go, and cancelled plans from active display.
+    static func isHiddenCancellingService(_ item: LAARecurringPayment) -> Bool {
+        let lowerID = item.id.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        if hiddenCancellingIDs.contains(lowerID) { return true }
+        let hay = "\(lowerID) \(item.name) \(item.plan)".lowercased()
+        if hay.contains("devin") || hay.contains("framer f1") || hay.contains("framer-f1") || hay.contains("opencode") {
+            return true
+        }
+        let planOrNote = "\(item.plan) \(item.note)".lowercased()
+        if planOrNote.contains("解約済") || planOrNote.contains("解約予定") {
+            return true
+        }
+        return false
+    }
+
     /// Projects recurring payments onto `(year, month)`.
     /// Uses integer YMD comparisons only (never `Date <=` or `Date >=`).
     static func project(
@@ -316,7 +412,7 @@ enum LAATodayPaymentsEngine {
 
         var occurrences: [LAAPaymentOccurrence] = []
 
-        for item in items where item.status == "active" {
+        for item in items where item.status == "active" && !isHiddenCancellingService(item) {
             let cadence = item.parsedCadence
             let matchesMonth: Bool
             switch cadence {

@@ -25,6 +25,8 @@ import SwiftUI
 
     /// Open and delegated, the menu's number; nil until the first read.
     var count: Int? { phase == .loaded ? items.filter(\.counts).count : nil }
+    /// Only open findings waiting on the owner (excludes already-delegated rows) for important-only tab badges.
+    var openCount: Int { phase == .loaded ? items.filter(\.isOpen).count : 0 }
 
     func reset() {
         items = []; phase = .idle; loadedAt = nil; dismissedHere = []; failure = nil; readIsStale = false

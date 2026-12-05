@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { mkdtempSync, rmSync, statSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { createPaymentService, inferIconKey, inferCategory } from '../src/payments.mjs';
+import { createPaymentService, inferIconKey, inferCategory, isHiddenCancellingPayment } from '../src/payments.mjs';
 import { startBridge } from './helpers.mjs';
 
 const dirFor = (t) => {
@@ -146,6 +146,41 @@ test('payments: icon & category inference', () => {
   assert.equal(inferIconKey('', 'GitHub Pro'), 'github');
   assert.equal(inferCategory('', 'ソフトバンク光'), 'telecom');
   assert.equal(inferCategory('', 'TradingView Plus'), 'finance');
+});
+
+test('payments: hides cancelling-this-month services and non-renewing contracts', async (t) => {
+  assert.equal(isHiddenCancellingPayment({ id: 'contract:devin', name: 'Devin Pro' }), true);
+  assert.equal(isHiddenCancellingPayment({ id: 'contract:opencode-free', name: 'OpenCode Go' }), true);
+  assert.equal(isHiddenCancellingPayment({ id: 'pay_1', name: 'Framer F1' }), true);
+  assert.equal(isHiddenCancellingPayment({ id: 'contract:cloudflare', name: 'Cloudflare', autoRenew: false }), true);
+  assert.equal(isHiddenCancellingPayment({ id: 'contract:cloudflare:laa-inc-registrar', name: 'laa-inc.com', autoRenew: true }), false);
+
+  const dir = dirFor(t);
+  const service = createPaymentService({
+    dir,
+    now: () => Date.parse('2026-12-05T00:00:00Z'),
+    readLedgerContracts: async () => ({
+      ratesDate: '2026-12-05',
+      contracts: [
+        { id: 'contract:devin', name: 'Devin Pro', plan: 'Devin Pro', status: 'active', cadence: 'monthly', autoRenew: false, amount: 20, currency: 'USD' },
+        { id: 'contract:opencode-free', name: 'OpenCode Go', plan: 'Go monthly', status: 'active', cadence: 'monthly', amount: 10, currency: 'USD' },
+        { id: 'contract:cloudflare', name: 'Cloudflare', plan: 'Workers Paidは解約済み', status: 'active', cadence: 'monthly', autoRenew: false, amount: 5, currency: 'USD' },
+        { id: 'contract:cloudflare:laa-inc-registrar', name: 'laa-inc.com', plan: 'Registrar', status: 'active', cadence: 'yearly', autoRenew: true, amount: 10.46, currency: 'USD', next: { kind: 'date', date: '2028-03-28' } },
+        { id: 'contract:claude-subscription', name: 'Claude（Ultra）', plan: 'Ultra', status: 'active', cadence: 'monthly', autoRenew: true, amount: 220, currency: 'USD' },
+      ],
+    }),
+  });
+
+  await service.create({ body: { name: 'Framer F1', amount: 20, currency: 'USD', cadence: 'monthly', billingDay: 15 } });
+  await service.create({ body: { name: 'YouTube Premium', amount: 1280, currency: 'JPY', cadence: 'monthly', billingDay: 6 } });
+
+  const list = await service.list({ month: '2026-12' });
+  const idsAndNames = list.items.map((i) => `${i.id}:${i.name}`);
+  assert.equal(list.items.some((i) => /devin|framer|opencode/i.test(`${i.id} ${i.name}`)), false, `Unexpected hidden item in ${idsAndNames}`);
+  assert.equal(list.items.some((i) => i.id === 'contract:cloudflare'), false);
+  assert.equal(list.items.some((i) => i.id === 'contract:cloudflare:laa-inc-registrar'), true);
+  assert.equal(list.items.some((i) => i.id === 'contract:claude-subscription'), true);
+  assert.equal(list.items.some((i) => i.name === 'YouTube Premium'), true);
 });
 
 test('payments API: scopes, CRUD, paid toggle, and persistence across HTTP', async (t) => {
