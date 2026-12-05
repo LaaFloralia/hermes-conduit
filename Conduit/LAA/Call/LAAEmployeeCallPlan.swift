@@ -6,8 +6,8 @@ import Foundation
 struct LAAEmployeeCallPlan: Equatable {
     let id: UUID = UUID()
     let profile: String
-    /// The engine's own name for the voice. Nil where the engine has none to
-    /// choose: Local Live speaks in the speech server's voice.
+    /// The engine's voice selector. Local Live receives the staff profile ID;
+    /// the host resolves it to that employee's reference WAV on each call.
     let voice: String?
     let dashboardID: UUID?
     /// Resolved for this call from the Mac's setting (LAAStaffCallEngine).
@@ -41,9 +41,10 @@ struct LAAEmployeeCallVoice: Equatable, Identifiable {
         }
     }
 
-    /// The saved voice when the engine still has it, else the employee's
-    /// own default; nil where the engine has no voices.
+    /// Local Live always carries the employee's slot ID. Gemini uses the
+    /// saved voice when available, else the employee's own default.
     static func resolved(_ saved: String?, staff: LAAStaff, engine: VoiceCallEngine) -> String? {
+        if engine == .localLive { return "laa-\(staff.rawValue)" }
         let names = choices(engine: engine).map(\.name)
         guard !names.isEmpty else { return nil }
         return saved.flatMap { names.contains($0) ? $0 : nil } ?? staff.defaultCallVoice(engine: engine)
@@ -61,8 +62,9 @@ struct LAAEmployeeCallVoice: Equatable, Identifiable {
 
 extension LAAStaff {
     /// The voice an employee starts with on `engine`, chosen independently
-    /// for each of them; nil where the engine has no voices.
+    /// for each of them. Local Live carries the staff slot ID.
     func defaultCallVoice(engine: VoiceCallEngine) -> String? {
+        if engine == .localLive { return "laa-\(rawValue)" }
         guard engine == .geminiLive else { return nil }
         // Google's prebuilt voices (GeminiLiveVoice.all).
         switch self {

@@ -52,7 +52,7 @@ final class LAAEmployeeCallPlanTests: XCTestCase {
 
     // MARK: The plan
 
-    func testSevenDefaultsAreDistinctGeminiVoicesAndLocalLiveHasNone() throws {
+    func testSevenDefaultsAreDistinctGeminiVoicesAndLocalLiveUsesStaffSlots() throws {
         let voices = Set(GeminiLiveVoice.all.map(\.name))
         let callable = LAAStaff.allCases.filter { $0.supportsCalls }
         let gemini = try callable.map {
@@ -63,7 +63,9 @@ final class LAAEmployeeCallPlanTests: XCTestCase {
         let local = try callable.map {
             try XCTUnwrap(LAAEmployeeCallPlan.make(profile: "laa-\($0.rawValue)", engine: .localLive, savedVoice: "Kore"))
         }
-        XCTAssertTrue(local.allSatisfy { $0.voice == nil && $0.engine == .localLive }, "Local Live speaks in the speech server's voice")
+        let expectedSlots = Set(callable.map { "laa-\($0.rawValue)" })
+        XCTAssertEqual(Set(local.compactMap(\.voice)), expectedSlots)
+        XCTAssertTrue(local.allSatisfy { $0.engine == .localLive }, "Local Live resolves the staff slot on the host")
         XCTAssertNil(LAAEmployeeCallPlan.make(profile: "default", engine: .localLive, savedVoice: nil))
         XCTAssertNil(LAAEmployeeCallPlan.make(profile: "laa-monet-uncensored", engine: .localLive, savedVoice: nil))
         XCTAssertNil(LAAEmployeeCallPlan.make(profile: "laa-monet-dots", engine: .geminiLive, savedVoice: "Kore"))
