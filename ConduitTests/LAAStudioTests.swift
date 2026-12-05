@@ -1,5 +1,6 @@
 #if LAA_BUILD
 import Foundation
+import SwiftUI
 import XCTest
 @testable import Conduit
 
@@ -562,6 +563,64 @@ final class LAAStudioTests: XCTestCase {
                           text: "Check Astrantia on the Mac for a saved output before retrying.", revision: nil, approvals: [], computerCalls: nil)
         )
         XCTAssertTrue(LAAStudioHomeView.atelierFailureMessage(for: withLegacyEnglish).contains("制作を完了できませんでした"))
+    }
+
+    func testTransientGatewayAndStudioErrorsPreserveDisplayAndUseActionableJapaneseCopy() {
+        let badGateway = LAABridgeHTTPError(status: 502, code: nil, message: nil, retryable: nil, details: nil, requestId: nil, currentETag: nil)
+        let gatewayTimeout = LAABridgeHTTPError(status: 504, code: nil, message: nil, retryable: nil, details: nil, requestId: nil, currentETag: nil)
+        let invalidSnapshot = LAABridgeHTTPError(status: 502, code: "studio_response_invalid", message: nil, retryable: false, details: nil, requestId: nil, currentETag: nil)
+        let disconnected = LAABridgeHTTPError(status: 503, code: "studio_not_connected", message: nil, retryable: true, details: nil, requestId: nil, currentETag: nil)
+        let forbidden = LAABridgeHTTPError(status: 403, code: "insufficient_scope", message: nil, retryable: false, details: nil, requestId: nil, currentETag: nil)
+        let unauthorized = LAABridgeHTTPError(status: 401, code: "token_revoked", message: nil, retryable: false, details: nil, requestId: nil, currentETag: nil)
+
+        XCTAssertTrue(LAAStudioData.isTransportInterruption(badGateway))
+        XCTAssertTrue(LAAStudioData.isTransportInterruption(gatewayTimeout))
+        XCTAssertTrue(LAAStudioData.isTransportInterruption(invalidSnapshot))
+        XCTAssertTrue(LAAStudioData.isTransportInterruption(disconnected))
+        XCTAssertTrue(LAAStudioData.isTransportInterruption(LAABridgeError.networkUnreachable))
+        XCTAssertTrue(LAAStudioData.isTransportInterruption(LAABridgeError.unavailable))
+
+        XCTAssertFalse(LAAStudioData.isTransportInterruption(forbidden))
+        XCTAssertFalse(LAAStudioData.isTransportInterruption(unauthorized))
+        XCTAssertTrue(LAAStudioData.isAuthorizationFailure(forbidden))
+        XCTAssertTrue(LAAStudioData.isAuthorizationFailure(unauthorized))
+
+        // Transient 502/504/studio_response_invalid must NEVER fall through to generic "Macが要求を受け付けませんでした".
+        for error in [badGateway, gatewayTimeout, invalidSnapshot, disconnected] {
+            let copy = LAAStudioData.message(error)
+            XCTAssertFalse(copy.contains("Macが要求を受け付けませんでした"), "unexpected fallback copy: \(copy)")
+            XCTAssertFalse(copy.isEmpty)
+        }
+        XCTAssertEqual(LAAStudioData.message(LAABridgeHTTPError(status: 400, code: "invalid_request", message: nil, retryable: false, details: nil, requestId: nil, currentETag: nil)),
+                       LAACopy.Studio.invalid)
+        XCTAssertEqual(LAAStudioData.message(LAABridgeHTTPError(status: 413, code: "payload_too_large", message: nil, retryable: false, details: nil, requestId: nil, currentETag: nil)),
+                       LAACopy.Studio.tooLong)
+    }
+
+    @MainActor
+    func testAstrantiaHeaderChromeHeightIsPixelIdenticalAcrossAtelierWorksAndDrive() throws {
+        var heights: [LAAStudioHomeView.Section: CGFloat] = [:]
+        for section in LAAStudioHomeView.Section.allCases {
+            let view = LAAStudioTabChrome(
+                section: .constant(section),
+                canReload: true,
+                driveIsGrid: true,
+                showsDriveLayoutToggle: true,
+                onToggleDriveLayout: {},
+                reload: {}
+            )
+            .frame(width: 390)
+            let renderer = ImageRenderer(content: view)
+            renderer.render { size, _ in
+                heights[section] = size.height
+            }
+        }
+        let atelierHeight = try XCTUnwrap(heights[.atelier])
+        let worksHeight = try XCTUnwrap(heights[.works])
+        let driveHeight = try XCTUnwrap(heights[.drive])
+        XCTAssertGreaterThan(atelierHeight, 60)
+        XCTAssertEqual(atelierHeight, worksHeight, accuracy: 0.01, "Atelier and Works header chrome heights must match")
+        XCTAssertEqual(atelierHeight, driveHeight, accuracy: 0.01, "Drive header chrome height must match Atelier pixel-for-pixel")
     }
 
     private func project(driveURL: String? = nil, deliveredRevision: Int? = nil,

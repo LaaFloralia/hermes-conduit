@@ -291,7 +291,9 @@ final class LAAAtelierSession {
             accept(record)
         } catch {
             guard epoch == self.epoch, revision == bridge.revision, LAAStudioData.available(bridge), pending?.key == receipt.key else { return }
-            if let failure = error as? LAABridgeHTTPError, [400, 413, 422, 429].contains(failure.status) {
+            if let failure = error as? LAABridgeHTTPError,
+               [400, 413, 422, 429].contains(failure.status)
+                || ["studio_revision_changed", "studio_principle_changed", "studio_project_missing", "insufficient_scope"].contains(failure.code ?? "") {
                 if clearPending() { notice = LAAStudioData.message(error) }
             } else { notice = LAACopy.Studio.uncertain }
         }

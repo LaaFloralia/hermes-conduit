@@ -173,13 +173,32 @@ enum LAAStudioData {
             case "studio_approval_on_mac", "studio_approval_expired": return LAACopy.Studio.approvalOnMac
             case "idempotency_key_in_flight": return LAACopy.Studio.actionInFlight
             case "studio_stopping": return LAACopy.Studio.stopping
-            default: return error.legacyError.japaneseText
+            case "studio_response_invalid": return "MacのAstrantiaの応答を一時的に読み取れませんでした。再試行してください。"
+            case "invalid_request": return LAACopy.Studio.invalid
+            case "payload_too_large": return LAACopy.Studio.tooLong
+            case "not_found": return "対象の項目が見つかりませんでした。一覧を更新してください。"
+            default:
+                if error.status == 503 { return LAACopy.Studio.disconnected }
+                if [500, 502, 504].contains(error.status) {
+                    return "MacのAstrantiaへ一時的に接続できませんでした。少し待って再試行してください。"
+                }
+                return error.legacyError.japaneseText
             }
         }
         return (error as? LAABridgeError)?.japaneseText ?? LAABridgeError.invalidResponse.japaneseText
     }
     static func isTransportInterruption(_ error: Error) -> Bool {
-        (error as? LAABridgeError) == .networkUnreachable
+        if let bridgeError = error as? LAABridgeError {
+            return bridgeError == .networkUnreachable || bridgeError == .unavailable
+        }
+        if let failure = error as? LAABridgeHTTPError {
+            if failure.retryable == true { return true }
+            if [500, 502, 503, 504].contains(failure.status) { return true }
+            if ["studio_not_connected", "studio_not_accepting", "studio_response_invalid"].contains(failure.code ?? "") {
+                return true
+            }
+        }
+        return false
     }
     static func isAuthorizationFailure(_ error: Error) -> Bool {
         if let failure = error as? LAABridgeHTTPError { return [401, 403].contains(failure.status) }

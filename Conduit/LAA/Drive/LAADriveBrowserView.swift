@@ -129,8 +129,9 @@ struct LAADriveBrowserView: View {
     }
 
     var body: some View {
+        // Inline search inside the Drive body keeps the enclosing NavigationBar
+        // height identical across Atelier, Works, and Drive (no navigationBarDrawer shift).
         browser
-            .modifier(LAADriveSearchPlacement(desktop: desktop, query: $search))
     }
 
     private var browser: some View {
@@ -146,7 +147,7 @@ struct LAADriveBrowserView: View {
                     .foregroundStyle(LAAColor.secondaryText)
                     .accessibilityIdentifier("laa.drive.depthGuidance")
             }
-            if desktop { searchField }
+            searchField
             if availableKinds.count > 1 { filters }
             if folders.isEmpty && search.isEmpty {
                 studioLibraryShortcuts
@@ -716,20 +717,6 @@ struct LAADriveBrowserView: View {
         } catch is CancellationError {
             if key == requested { waiting = false }
         } catch { waiting = false }
-    }
-}
-
-private struct LAADriveSearchPlacement: ViewModifier {
-    let desktop: Bool
-    @Binding var query: String
-
-    @ViewBuilder func body(content: Content) -> some View {
-        if desktop {
-            content
-        } else {
-            content.searchable(text: $query, placement: .navigationBarDrawer(displayMode: .automatic),
-                               prompt: Text(verbatim: "Search"))
-        }
     }
 }
 

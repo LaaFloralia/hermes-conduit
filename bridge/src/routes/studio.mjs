@@ -87,7 +87,7 @@ export function studioRoutes({ store, backend = createStudioBackend(), now = () 
   const queue = createStudioQueue({ store, backend, now, intervalMs: queueIntervalMs, registerCleanup });
   // Reads must not wait on a slow or absent Studio: the last good answer is
   // served with `fetchedAt`, and one refresh runs behind it.
-  const snapshots = createReadCache({ read: () => backend.snapshot(), waitMs: 1500, cooldownMs: 5000, now });
+  const snapshots = createReadCache({ read: () => backend.snapshot(), waitMs: 3500, cooldownMs: 5000, now });
   const catalogs = createLastGood({ now });
   const iso = (ms) => new Date(ms).toISOString();
   async function snapshot({ device }) {

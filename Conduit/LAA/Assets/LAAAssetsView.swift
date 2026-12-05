@@ -57,6 +57,9 @@ struct LAAAssetsView: View {
             requestedLibraryID: $requestedLibraryID,
             canReloadDrive: LAADriveData.available(bridge),
             onReloadDrive: { driveRevision &+= 1 },
+            driveIsGrid: driveIsGrid,
+            showsDriveLayoutToggle: !behindSettingsCard,
+            onToggleDriveLayout: { driveLayoutToggle &+= 1 },
             driveContent: { AnyView(driveBody) },
             driveDesktopDetail: { AnyView(desktopDetail) }
         )
@@ -67,18 +70,9 @@ struct LAAAssetsView: View {
         .navigationBarTitleDisplayMode(.inline)
         .toolbarBackground(.hidden, for: .navigationBar)
         .toolbar {
+            // Keep navigation bar chrome identical across Atelier, Works, and Drive
+            // so the Astrantia header title stays pixel-locked with zero vertical jump.
             LAASettingsToolbar(action: onRequestSettings)
-            // Removed, not only hidden, while the settings card is open: UIKit keeps a bar item in the
-            // accessibility tree even when its SwiftUI content is hidden.
-            if section == .drive && !behindSettingsCard {
-                LAAChromeToolbarItem {
-                    LAAChromeIconButton(systemName: driveIsGrid ? "list.bullet" : "square.grid.2x2",
-                                        label: driveIsGrid ? "List View" : "Grid View",
-                                        identifier: "laa.drive.layout") {
-                        driveLayoutToggle &+= 1
-                    }
-                }
-            }
         }
         .tint(LAAColor.link)
         .sheet(isPresented: $showUpload) { LAADriveUpload(folderId: uploadFolderID, account: driveAccount) { driveRevision &+= 1 }.environmentObject(bridge).laaSheetSize(.form) }

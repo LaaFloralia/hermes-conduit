@@ -191,10 +191,105 @@ final class LAAOrbTests: XCTestCase {
                 XCTAssertGreaterThanOrEqual(sumB, sumG * 0.98, "Dark mode preserves cool ice-blue/white palette")
                 XCTAssertGreaterThanOrEqual(sumG, sumR * 0.98)
             } else {
-                XCTAssertGreaterThan(sumB, sumR * 2.0, "Light mode preserves cerulean/jewel-teal palette")
+                XCTAssertGreaterThan(sumB, sumR * 2.0, "Light mode preserves rich blue dominance over red")
                 XCTAssertGreaterThan(sumG, sumR * 1.5)
+                XCTAssertGreaterThan(sumB, sumG * 1.35, "Light mode leans rich azure/cobalt blue rather than pale cyan")
             }
         }
+    }
+
+    /// Verifies that Light Mode ONLY enhances central core particle density and blue
+    /// richness while Dark Mode retains its exact untouched cool ice-white/blue balance.
+    func testLightModeBoostsCoreBlueParticleDensityWhileDarkModeRemainsUnchanged() throws {
+        let pipeline = try XCTUnwrap(LAAGlowingParticleBurstPipeline.shared, "Metal pipeline required")
+        let size = 256
+        let canvasScale: Float = Float(LAAGlowingParticleBurstMetrics.canvasScale)
+
+        func render(isDark: Bool) throws -> [UInt8] {
+            let desc = MTLTextureDescriptor.texture2DDescriptor(
+                pixelFormat: .bgra8Unorm, width: size, height: size, mipmapped: false
+            )
+            desc.usage = [.renderTarget, .shaderRead]
+            let texture = try XCTUnwrap(pipeline.device.makeTexture(descriptor: desc))
+            let pass = MTLRenderPassDescriptor()
+            pass.colorAttachments[0].texture = texture
+            pass.colorAttachments[0].loadAction = .clear
+            pass.colorAttachments[0].clearColor = MTLClearColor(red: 0, green: 0, blue: 0, alpha: 0)
+            pass.colorAttachments[0].storeAction = .store
+
+            let params = LAAGlowingBurstParameters.target(for: .thinking, level: 0)
+            var uniforms = LAABurstOrbUniforms(
+                resolution: SIMD2<Float>(Float(size), Float(size)),
+                time: LAAGlowingParticleBurstMetrics.stillFrameTime,
+                diameterPt: 120,
+                canvasScale: canvasScale,
+                intensity: params.intensity,
+                burstRadius: params.burstRadius,
+                turbulence: params.turbulence,
+                audioLevel: params.audioLevel,
+                isDark: isDark ? 1.0 : 0.0,
+                stateMode: params.stateMode,
+                reduceMotion: 0.0
+            )
+            let cmd = try XCTUnwrap(pipeline.commandQueue.makeCommandBuffer())
+            let enc = try XCTUnwrap(cmd.makeRenderCommandEncoder(descriptor: pass))
+            enc.setRenderPipelineState(pipeline.state)
+            enc.setFragmentBytes(&uniforms, length: MemoryLayout<LAABurstOrbUniforms>.stride, index: 0)
+            enc.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: 3)
+            enc.endEncoding()
+            cmd.commit()
+            cmd.waitUntilCompleted()
+
+            var pixels = [UInt8](repeating: 0, count: size * size * 4)
+            texture.getBytes(&pixels, bytesPerRow: size * 4, from: MTLRegionMake2D(0, 0, size, size), mipmapLevel: 0)
+            return pixels
+        }
+
+        let light = try render(isDark: false)
+        let dark = try render(isDark: true)
+
+        var lightCoreR = 0.0, lightCoreG = 0.0, lightCoreB = 0.0, lightCoreA = 0.0
+        var lightCoreDetailSum = 0.0
+        var darkCoreR = 0.0, darkCoreG = 0.0, darkCoreB = 0.0
+        var coreCount = 0
+
+        for y in 1..<(size - 1) {
+            for x in 1..<(size - 1) {
+                let nx = ((Float(x) + 0.5) / Float(size) * 2.0 - 1.0) * canvasScale
+                let ny = ((Float(y) + 0.5) / Float(size) * 2.0 - 1.0) * canvasScale
+                let r = hypot(nx, ny)
+                guard r < 0.36 else { continue }
+                let idx = (y * size + x) * 4
+                let rightIdx = (y * size + x + 1) * 4
+                let downIdx = ((y + 1) * size + x) * 4
+
+                let lb = Double(light[idx]) / 255.0
+                let lg = Double(light[idx + 1]) / 255.0
+                let lr = Double(light[idx + 2]) / 255.0
+                let la = Double(light[idx + 3]) / 255.0
+                lightCoreB += lb; lightCoreG += lg; lightCoreR += lr; lightCoreA += la
+
+                // Local high-frequency blue/green gradient measures discrete particle granulation inside the core.
+                let gx = abs(lb - Double(light[rightIdx]) / 255.0) + abs(lg - Double(light[rightIdx + 1]) / 255.0)
+                let gy = abs(lb - Double(light[downIdx]) / 255.0) + abs(lg - Double(light[downIdx + 1]) / 255.0)
+                lightCoreDetailSum += gx + gy
+
+                darkCoreB += Double(dark[idx]) / 255.0
+                darkCoreG += Double(dark[idx + 1]) / 255.0
+                darkCoreR += Double(dark[idx + 2]) / 255.0
+                coreCount += 1
+            }
+        }
+
+        let count = Double(max(1, coreCount))
+        XCTAssertGreaterThan(lightCoreA / count, 0.72, "Light mode center holds dense core presence")
+        XCTAssertGreaterThan(lightCoreDetailSum / count, 0.015, "Light mode center shows crisp micro-particle detail rather than a flat blur")
+        XCTAssertGreaterThan(lightCoreB, lightCoreG * 1.40, "Light mode center is richly blue-shifted")
+        XCTAssertGreaterThan(lightCoreB, lightCoreR * 3.0, "Light mode center keeps high blue saturation over red")
+
+        // Dark mode retains its hot-white/ice-blue incandescent core without light-mode blue shift.
+        XCTAssertGreaterThan(darkCoreR / max(0.001, darkCoreB), 0.75, "Dark mode core stays hot ice-white, unaffected by light mode blue boost")
+        XCTAssertGreaterThan(darkCoreG / max(0.001, darkCoreB), 0.85, "Dark mode core keeps original cool ice-silver balance")
     }
 
     func testTheRimReflectionIsOneClosedLoopOfLight() {

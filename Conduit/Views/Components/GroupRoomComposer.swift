@@ -741,6 +741,9 @@ struct GroupRoomComposer: View {
         dictation.stop()
         Haptics.light()
 #if LAA_BUILD
+#if !targetEnvironment(macCatalyst)
+        isFocused = false
+#endif
         LAASendEffect.trigger(reduceMotion: reduceMotion)
 #endif
         isShowingFullEditor = false

@@ -381,6 +381,96 @@ static float boilingCoreField(float2 q, float2 dir, float ang, float r, float t,
     return (nucleus + mantle + subBlobs + spikes * 0.80) * (0.94 + 0.12 * sin(t * 3.2 + boil * 2.5));
 }
 
+// MARK: - Light-Mode-Only Dense Central Core Particles
+// Enriches the center of the Light Mode orb with crisp, densely clustered blue
+// micro-particles (dual counter-drifting Cartesian grids to avoid polar pinch
+// at r = 0, plus a tight inner radial micro-droplet shower inside r <= 0.48).
+// Never executed in Dark Mode (u.isDark == 1.0 stays 100% unchanged).
+static float2 lightModeCoreParticleCluster(
+    float2 q,
+    float angle,
+    float r,
+    float time,
+    float turb,
+    float lod,
+    float widthLOD,
+    float boilRadial
+) {
+    constexpr float TAU = 6.28318530718;
+
+    if (r > 0.54) {
+        return float2(0.0);
+    }
+
+    float centerEnv = exp(-r * r * 6.8) * (1.0 - smoothstep(0.36, 0.52, r));
+    float coreSum = 0.0;
+    float haloSum = 0.0;
+
+    // 1. Dual counter-drifting Cartesian micro-particle grids across the core (r < 0.44)
+    for (int layer = 0; layer < 2; ++layer) {
+        float fLayer = float(layer);
+        float spin = (layer == 0 ? 0.24 : -0.19) * time;
+        float cs = cos(spin);
+        float sn = sin(spin);
+        float2 qr = float2(q.x * cs - q.y * sn, q.x * sn + q.y * cs);
+
+        float scale = (layer == 0) ? mix(10.5, 19.5, lod) : mix(15.5, 29.0, lod);
+        float2 p = qr * scale + float2(fLayer * 13.7, fLayer * 29.3);
+        float2 cell = floor(p);
+        float2 f = fract(p);
+
+        for (int dy = -1; dy <= 1; ++dy) {
+            for (int dx = -1; dx <= 1; ++dx) {
+                float2 nb = float2(float(dx), float(dy));
+                float2 id = cell + nb;
+                float3 h = hash33(float3(id + float2(fLayer * 53.1, 17.9), 9.3 + fLayer * 11.7));
+
+                float2 wobble = float2(
+                    sin(time * (2.3 + h.x * 3.1) + h.y * TAU),
+                    cos(time * (2.1 + h.y * 3.4) + h.z * TAU)
+                ) * (0.14 * turb);
+                float2 offset = nb + float2(0.16 + 0.68 * h.x, 0.16 + 0.68 * h.y) + wobble - f;
+                float d2 = dot(offset, offset);
+
+                float dotR = ((layer == 0) ? 0.21 : 0.17) * (0.68 + 0.64 * h.z) * mix(1.22, 0.94, lod);
+                float invR2 = 1.0 / max(0.008, dotR * dotR);
+                if (d2 > dotR * dotR * 9.0) continue;
+
+                float twinkle = 0.42 + 0.58 * smoothstep(0.08, 0.92, 0.5 + 0.5 * sin(time * (3.1 + h.z * 4.8) + h.x * TAU));
+                float prominence = (layer == 0)
+                    ? mix(0.50, 1.55, pow(h.z, 1.15))
+                    : mix(0.38, 1.35, pow(h.z, 1.25));
+
+                float bead = exp(-d2 * invR2 * 2.5);
+                float aura = exp(-d2 * invR2 * 0.58) * 0.42;
+
+                float e = prominence * twinkle * centerEnv;
+                coreSum += bead * e;
+                haloSum += aura * e;
+            }
+        }
+    }
+
+    // 2. Dense inner radial blue micro-droplets erupting out of the core (r = 0.04..0.46)
+    float2 sCoreBurst = radialDropletStratum(
+        angle + 0.377, r,
+        mix(36.0, 104.0, lod),
+        mix(5.4, 9.2, lod),
+        time * 1.48, 7.0,
+        0.0108 * widthLOD,
+        0.036 * mix(1.16, 1.0, lod),
+        1.42,
+        0.96,
+        0.04, 0.46,
+        boilRadial * 0.92
+    );
+    float innerMask = exp(-r * r * 4.2) * (1.0 - smoothstep(0.34, 0.48, r));
+    coreSum += sCoreBurst.x * 1.18 * innerMask;
+    haloSum += sCoreBurst.y * 0.68 * innerMask;
+
+    return float2(coreSum, haloSum);
+}
+
 fragment float4 laaBurstOrbFragment(
     LAABurstOrbVertexOut in [[stage_in]],
     constant LAABurstOrbUniforms& u [[buffer(0)]]
@@ -530,10 +620,10 @@ fragment float4 laaBurstOrbFragment(
     float audioBoost = 1.0 + u.audioLevel * 0.18;
 
     // -------------------------------------------------------------------------
-    // 6. Dark Mode & Light Mode Premultiplied RGBA Output (Original Palettes Preserved!)
+    // 6. Dark Mode (100% Unchanged) & Light Mode (Denser Blue Core Particles)
     // -------------------------------------------------------------------------
-    float4 darkOut;
-    {
+    float4 darkOut = float4(0.0);
+    if (u.isDark > 0.001) {
         float rawLight = (coreEnergy * 0.94 + sparkCore * 1.56 + sparkHalo * 0.72 + ambientBloom)
                        * u.intensity * audioBoost * edgeWindow;
 
@@ -557,31 +647,44 @@ fragment float4 laaBurstOrbFragment(
         darkOut = float4(premulRGB, alpha);
     }
 
-    float4 lightOut;
-    {
-        // Preserved Light Mode palette verbatim over warm ivory paper (#F6F2E9):
-        float3 mistAqua     = float3(0.26, 0.68, 0.84); // Airy luminous glacier mist
-        float3 sparkCerul   = float3(0.04, 0.46, 0.68); // Crisp vibrant cerulean teardrops & contour
-        float3 sparkDeep    = float3(0.04, 0.26, 0.46); // Crisp sapphire spark ridges (never black)
-        float3 jewelCore    = float3(0.06, 0.56, 0.76); // Contrast-carrying luminous electric-teal heart
-        float3 coreFilam    = float3(0.32, 0.82, 0.95); // Bright boiling aqua filaments threaded inside heart
+    float4 lightOut = float4(0.0);
+    if (u.isDark < 0.999) {
+        // Light Mode ONLY: richer azure/cobalt/sapphire blue palette over warm ivory paper (#F6F2E9)
+        // plus denser crisp blue micro-particles right inside the central core.
+        float3 mistBlue     = float3(0.22, 0.54, 0.93); // Airy luminous azure mist
+        float3 sparkAzure   = float3(0.05, 0.36, 0.84); // Crisp vibrant azure teardrops & contour
+        float3 sparkSapph   = float3(0.04, 0.20, 0.62); // Deep sapphire spark ridges (never muddy/black)
+        float3 jewelCore    = float3(0.05, 0.34, 0.82); // Rich royal-cerulean heart
+        float3 coreBeadBlue = float3(0.02, 0.24, 0.72); // Dense crisp cobalt-blue central particles
+        float3 coreSparkHi  = float3(0.28, 0.66, 0.99); // Bright luminous azure glints inside the core
+
+        float2 lightCoreParticles = lightModeCoreParticleCluster(
+            q, ang, r, t * speedLOD, turb, lod, widthLOD, boilRadial
+        ) * sphereClip;
+
+        float lightSparkCore = sparkCore + lightCoreParticles.x * 1.15;
+        float lightSparkHalo = sparkHalo + lightCoreParticles.y * 0.72;
 
         float paperMist = (exp(-r * 4.4) * 0.18 + rimSheen * 0.48 + outerFade * 0.35) * haloLOD * edgeWindow;
-        float coreVis   = coreEnergy * (0.76 + 0.24 * smoothstep(0.08, 0.38, r));
-        float sparkBody = (sparkCore * 1.62 + sparkHalo * 0.48) * u.intensity * audioBoost;
-        float totalVis  = (coreVis * 0.94 + sparkBody + paperMist) * edgeWindow;
+        float coreVis   = coreEnergy * (0.72 + 0.26 * smoothstep(0.08, 0.38, r));
+        float sparkBody = (lightSparkCore * 1.66 + lightSparkHalo * 0.50) * u.intensity * audioBoost;
+        float totalVis  = (coreVis * 0.90 + sparkBody + paperMist) * edgeWindow;
 
-        float alpha = clamp(totalVis / (1.0 + 0.36 * totalVis), 0.0, 0.96);
+        float alpha = clamp(totalVis / (1.0 + 0.35 * totalVis), 0.0, 0.96);
 
-        float sparkMask = smoothstep(0.06, 0.52, sparkCore + sparkHalo * 0.62);
-        float ridgeMask = smoothstep(0.30, 1.10, sparkCore * 1.28);
-        float3 col = mix(mistAqua, sparkCerul, sparkMask);
-        col = mix(col, sparkDeep, ridgeMask * 0.78);
+        float sparkMask = smoothstep(0.06, 0.52, lightSparkCore + lightSparkHalo * 0.62);
+        float ridgeMask = smoothstep(0.28, 1.08, lightSparkCore * 1.28);
+        float3 col = mix(mistBlue, sparkAzure, sparkMask);
+        col = mix(col, sparkSapph, ridgeMask * 0.80);
 
-        float heartZone = smoothstep(0.35, 1.55, coreEnergy) * exp(-r * r * 8.5);
-        float veinGlow  = smoothstep(0.48, 0.86, boil) * exp(-r * r * 12.0);
-        col = mix(col, jewelCore, clamp(heartZone * 0.86, 0.0, 0.88));
-        col = mix(col, coreFilam, clamp(veinGlow * heartZone * 0.78, 0.0, 0.72));
+        float heartZone = smoothstep(0.32, 1.50, coreEnergy) * exp(-r * r * 8.2);
+        float veinGlow  = smoothstep(0.46, 0.86, boil) * exp(-r * r * 12.0);
+        float beadMask  = smoothstep(0.16, 1.05, lightCoreParticles.x);
+        float beadGlint = smoothstep(0.68, 1.55, lightCoreParticles.x);
+
+        col = mix(col, jewelCore, clamp(heartZone * 0.84, 0.0, 0.86));
+        col = mix(col, coreBeadBlue, clamp(beadMask * 0.72, 0.0, 0.76));
+        col = mix(col, coreSparkHi, clamp((veinGlow * heartZone * 0.62) + (beadGlint * 0.58), 0.0, 0.72));
 
         alpha = clamp(alpha * (1.0 + (1.0 - lod) * 0.16), 0.0, 0.96);
         alpha *= smoothstep(0.002, 0.011, alpha) * edgeWindow;

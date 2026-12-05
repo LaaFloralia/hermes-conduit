@@ -311,14 +311,22 @@ struct LAAStudioCreateView: View {
     }
 
     @MainActor private func submit() async {
-        guard !atelierReceiptProblem, LAAStudioData.available(bridge) else { return }
+        guard !atelierReceiptProblem else { return }
+        guard LAAStudioData.available(bridge) else {
+            error = LAACopy.Studio.disconnected
+            return
+        }
         guard !sending && !storageBlocked && (!draft.pending || canRetry) else { return }
         sending = true; error = nil
         defer { sending = false }
         do {
             if draft.requestID == nil { draft.requestID = try await LAAStudioData.requestID(bridge) }
             if draft.isNew && draft.title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                draft.title = String(draft.prompt.trimmingCharacters(in: .whitespacesAndNewlines).prefix(60))
+                let firstLine = draft.prompt
+                    .split(whereSeparator: \.isNewline)
+                    .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+                    .first(where: { !$0.isEmpty }) ?? draft.prompt.trimmingCharacters(in: .whitespacesAndNewlines)
+                draft.title = String(firstLine.prefix(60))
             }
             let rotateKey = draft.pending && draft.workBusy != true
             guard let submission = try draft.submission(rotateKey: rotateKey) else { error = LAACopy.Studio.invalid; return }
@@ -337,7 +345,11 @@ struct LAAStudioCreateView: View {
                 draft.workBusy = true; canRetry = true
                 if !LAAStudioDraftStore.save(draft, deviceID: device, draftID: draftID) { error = LAACopy.Studio.saveFailed }
             } else {
-                let refused = ["studio_revision_changed", "studio_principle_changed", "invalid_request", "studio_payload_invalid", "insufficient_scope"].contains(failure.code ?? "")
+                let refused = [
+                    "studio_revision_changed", "studio_principle_changed", "invalid_request",
+                    "studio_payload_invalid", "insufficient_scope", "studio_queue_full",
+                    "payload_too_large", "studio_project_missing", "idempotency_key_conflict",
+                ].contains(failure.code ?? "")
                 if refused { draft.resetSubmission(); _ = LAAStudioDraftStore.save(draft, deviceID: device, draftID: draftID) }
                 error = LAAStudioData.message(failure)
             }

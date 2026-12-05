@@ -49,6 +49,9 @@ struct LAAStudioHomeView: View {
     let driveDesktopDetail: () -> AnyView
     let canReloadDrive: Bool
     let onReloadDrive: () -> Void
+    let driveIsGrid: Bool
+    let showsDriveLayoutToggle: Bool
+    let onToggleDriveLayout: (() -> Void)?
     @Binding var requestedLibraryID: String?
     @State private var snapshot: LAAStudioSnapshot?
     @State private var loading = false
@@ -80,6 +83,9 @@ struct LAAStudioHomeView: View {
         requestedLibraryID: Binding<String?> = .constant(nil),
         canReloadDrive: Bool = false,
         onReloadDrive: @escaping () -> Void = {},
+        driveIsGrid: Bool = true,
+        showsDriveLayoutToggle: Bool = false,
+        onToggleDriveLayout: (() -> Void)? = nil,
         driveContent: @escaping () -> AnyView = { AnyView(EmptyView()) },
         driveDesktopDetail: @escaping () -> AnyView = { AnyView(EmptyView()) }
     ) {
@@ -89,6 +95,9 @@ struct LAAStudioHomeView: View {
         _requestedLibraryID = requestedLibraryID
         self.canReloadDrive = canReloadDrive
         self.onReloadDrive = onReloadDrive
+        self.driveIsGrid = driveIsGrid
+        self.showsDriveLayoutToggle = showsDriveLayoutToggle
+        self.onToggleDriveLayout = onToggleDriveLayout
         self.driveContent = driveContent
         self.driveDesktopDetail = driveDesktopDetail
     }
@@ -257,7 +266,10 @@ struct LAAStudioHomeView: View {
         VStack(alignment: .leading, spacing: 0) {
             LAAStudioTabChrome(
                 section: $section,
-                canReload: section == .drive ? canReloadDrive : (LAAStudioData.available(bridge) && !loading)
+                canReload: section == .drive ? canReloadDrive : (LAAStudioData.available(bridge) && !loading),
+                driveIsGrid: driveIsGrid,
+                showsDriveLayoutToggle: showsDriveLayoutToggle,
+                onToggleDriveLayout: onToggleDriveLayout
             ) {
                 if section == .drive {
                     onReloadDrive()
@@ -269,9 +281,26 @@ struct LAAStudioHomeView: View {
                 driveContent()
             } else {
                 if canDisplay, let error {
-                    VStack(alignment: .leading, spacing: LAASpacing.x1) {
-                        if snapshot != nil { LAAReconnectNotice(active: loading) }
-                        else { Text(verbatim: error).laaTextStyle(.secondary).foregroundStyle(LAAColor.attention) }
+                    VStack(alignment: .leading, spacing: LAASpacing.x2) {
+                        if snapshot != nil {
+                            LAAReconnectNotice(active: loading)
+                        } else {
+                            HStack(alignment: .center, spacing: LAASpacing.x2) {
+                                Text(verbatim: error)
+                                    .laaTextStyle(.secondary)
+                                    .foregroundStyle(LAAColor.attention)
+                                    .fixedSize(horizontal: false, vertical: true)
+                                Spacer(minLength: 0)
+                                Button {
+                                    Task { await load(refreshReviews: true) }
+                                } label: {
+                                    Text(verbatim: LAACopy.Studio.retry)
+                                }
+                                .laaButton(.text)
+                                .disabled(loading)
+                                .accessibilityIdentifier("laa.studio.retry.load")
+                            }
+                        }
                     }
                     .padding(.horizontal, LAASpacing.horizontal)
                     .padding(.vertical, LAASpacing.x2)
@@ -759,7 +788,8 @@ struct LAAStudioHomeView: View {
         guard pollKey.shouldPoll else { return }
         await load()
         while !Task.isCancelled {
-            do { try await Task.sleep(for: .seconds(8)) } catch { return }
+            let interval = snapshot == nil ? 3 : 8
+            do { try await Task.sleep(for: .seconds(interval)) } catch { return }
             await load()
         }
     }
@@ -825,10 +855,10 @@ struct LAAStudioHomeView: View {
         catch {
             if authorization != currentPresentation { updatePresentation(currentPresentation); return }
             guard !Task.isCancelled else { return }
-            if !LAAStudioData.isTransportInterruption(error) {
+            if LAAStudioData.isAuthorizationFailure(error) {
                 LAAStudioCache.invalidateDisplay(scope: authorization.scope)
                 clearDisplay()
-            } else {
+            } else if LAAStudioData.isTransportInterruption(error) || snapshot != nil {
                 snapshot?.stale = true
             }
             self.error = LAAStudioData.message(error)
@@ -857,6 +887,9 @@ struct LAAStudioHomeView: View {
 struct LAAStudioTabChrome: View {
     @Binding var section: LAAStudioHomeView.Section
     let canReload: Bool
+    var driveIsGrid: Bool = true
+    var showsDriveLayoutToggle: Bool = false
+    var onToggleDriveLayout: (() -> Void)? = nil
     let reload: () -> Void
 
     @Environment(\.laaDesktop) private var desktop
@@ -878,6 +911,14 @@ struct LAAStudioTabChrome: View {
             HStack(spacing: LAASpacing.x2) {
                 LAATabHeading(title: LAACopy.tabTitle(.studio), identifier: "laa.assets.title")
                 Spacer(minLength: 0)
+                if section == .drive && showsDriveLayoutToggle, let onToggleDriveLayout {
+                    LAAChromeIconButton(
+                        systemName: driveIsGrid ? "list.bullet" : "square.grid.2x2",
+                        label: driveIsGrid ? "List View" : "Grid View",
+                        identifier: "laa.drive.layout",
+                        action: onToggleDriveLayout
+                    )
+                }
                 LAAChromeIconButton(systemName: "arrow.clockwise", label: LAACopy.Studio.refresh,
                                     identifier: "laa.studio.refresh", action: reload)
                     .disabled(!canReload)
