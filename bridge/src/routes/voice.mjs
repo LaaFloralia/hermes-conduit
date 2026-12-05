@@ -21,11 +21,14 @@ import {
   CANDIDATES_TIMEOUT_MS, VoiceWorkerError, candidateStringWithinLimit, validCandidateItems,
 } from '../voice/worker.mjs';
 
-const POLISH_MODEL = 'gemini-4-hydrogen';
+const DEFAULT_POLISH_MODEL = 'cf-gemma-4-26b-a4b';
+const DEFAULT_SUMMARY_MODEL = 'cf-deepseek-v4.1-flash';
+const TIDY_MODELS = new Set([DEFAULT_POLISH_MODEL, DEFAULT_SUMMARY_MODEL]);
 const SUMMARY_MAX_CHARS = 2000;
 const TRANSCRIBE_MODEL = 'haas-ja-v1.0-q8_0';
 const COLAB_SUMMARY_MODEL = 'colab-gemma-4-26b-a4b';
 const RETIRED_POLISH_MODELS = new Set([
+  'gemini-4-hydrogen',
   'deepseek-v4.1-flash', 'mac-deepseek', 'mac-haas', 'gpt-6-luna', 'gpt-6.1-terra', 'qwen3-4b', 'mac-local', 'mac-qwen3',
 ]);
 const REPLY_MODEL = /^[a-z0-9.\-]{1,40}$/;
@@ -75,12 +78,13 @@ function parseObject(rawBody, allowed) {
 
 function validatePolish(payload, maxChars, summary = false) {
   const { text, publicSummary } = payload;
-  let model = RETIRED_POLISH_MODELS.has(payload.model) ? POLISH_MODEL : payload.model;
+  const taskDefault = summary ? DEFAULT_SUMMARY_MODEL : DEFAULT_POLISH_MODEL;
+  let model = RETIRED_POLISH_MODELS.has(payload.model) ? taskDefault : payload.model;
   if (publicSummary !== undefined && (publicSummary !== true || model !== COLAB_SUMMARY_MODEL || !summary)) {
     throw badRequest('payload_invalid', 'publicSummary requires an explicit Colab summary');
   }
-  if (summary && model === COLAB_SUMMARY_MODEL && publicSummary !== true) model = POLISH_MODEL;
-  if (model !== undefined && model !== POLISH_MODEL && !(summary && model === COLAB_SUMMARY_MODEL)) {
+  if (summary && model === COLAB_SUMMARY_MODEL && publicSummary !== true) model = taskDefault;
+  if (model !== undefined && !TIDY_MODELS.has(model) && !(summary && model === COLAB_SUMMARY_MODEL)) {
     throw badRequest('payload_invalid', 'model is not supported');
   }
   if (typeof text !== 'string') {
@@ -533,7 +537,7 @@ export function voiceRoutes({
           throw new BridgeError(503, 'voice_not_configured', 'voice polish is not configured on this Mac');
         }
         const result = await run(worker, payload, { res, timeoutMs });
-        const model = replyModel(result?.model, POLISH_MODEL);
+        const model = replyModel(result?.model, DEFAULT_POLISH_MODEL);
         if (result?.nothing === true) {
           // A contradictory payload is a protocol fault, not a no-op.
           if (result.text !== undefined && result.text !== '') throw badReply();
@@ -557,7 +561,7 @@ export function voiceRoutes({
         const result = await run(worker, { kind: 'summarize', ...payload }, { res, timeoutMs });
         const text = typeof result?.text === 'string' ? result.text.trim() : '';
         if (result?.nothing === true || text === '' || text.length > maxOutputChars) throw badReply();
-        return { status: 200, data: { text, model: replyModel(result.model, POLISH_MODEL) } };
+        return { status: 200, data: { text, model: replyModel(result.model, DEFAULT_SUMMARY_MODEL) } };
       },
     },
     {

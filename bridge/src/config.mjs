@@ -106,12 +106,16 @@ export function testEndpointsEnabled(env = process.env) {
 export const VOICE_POLISH_MAX_CHARS = 4000;
 
 // One transcribe request carries at most 25 s of 16 kHz mono PCM16LE audio:
-// 16,000 samples/s x 2 bytes x 25 s. The base64 body is ~1.07 MB, so the route
-// raises the HTTP limit instead of accepting a truncated recording.
+// 16,000 samples/s x 2 bytes x 25 s = 800,000 bytes (~1.07 MB canonical base64).
+// Apple's Foundation JSONEncoder escapes every "/" as "\/" by default, and
+// quiet negative PCM16 samples (high byte 0xFF -> base64 "/") can expand the
+// encoded base64 up to ~2.13 MB before JSON parsing. Keep the HTTP body cap
+// above that worst case (+ vocabulary/metadata) while validateTranscribe still
+// enforces the strict 800,000-byte decoded PCM limit.
 export const VOICE_TRANSCRIBE_SAMPLE_RATE = 16_000;
 export const VOICE_TRANSCRIBE_MAX_SECONDS = 25;
 export const VOICE_TRANSCRIBE_MAX_BYTES = VOICE_TRANSCRIBE_SAMPLE_RATE * 2 * VOICE_TRANSCRIBE_MAX_SECONDS;
-export const VOICE_TRANSCRIBE_BODY_LIMIT_BYTES = 1_200_000;
+export const VOICE_TRANSCRIBE_BODY_LIMIT_BYTES = 2_200_000;
 
 // The worker holds the model in its own process and loads it on the first
 // request of a child. A dictation after speech recognition pays that load

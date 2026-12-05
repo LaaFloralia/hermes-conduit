@@ -79,7 +79,7 @@ test('summary is scoped, bounded, text-only and reaches the summary worker', asy
   const res = await api.request(path, { method: 'POST', token, body: { text: '本文', language: 'ja' } });
   assert.equal(res.status, 200);
   assert.equal(res.body.data.text, 'summary: 本文');
-  assert.equal(res.body.data.model, 'gemini-4-hydrogen');
+  assert.equal(res.body.data.model, 'cf-deepseek-v4.1-flash');
   assert.deepEqual(api.store.read().idempotency, {});
   for (const body of [{ text: 'あ'.repeat(2001) }, { text: '本文', language: 'en' },
                       { text: '本文', messages: [] }]) {
@@ -111,7 +111,7 @@ test('polished text comes back alone, and the request leaves no ledger row', asy
   });
   assert.equal(res.status, 200);
   assert.deepEqual(Object.keys(res.body.data).sort(), ['model', 'text']);
-  assert.equal(res.body.data.model, 'gemini-4-hydrogen');
+  assert.equal(res.body.data.model, 'cf-gemma-4-26b-a4b');
   assert.equal(res.body.data.text, `polished: ${secret}`);
   assert.deepEqual(api.store.read().idempotency, {});
 });
@@ -141,18 +141,29 @@ test('Colab reaches the worker only for explicitly public summaries', async (t) 
   assert.equal((await submit('polish', {})).status, 400);
   assert.equal((await submit('polish', { publicSummary: true })).status, 400);
   assert.equal((await submit('summarize', { publicSummary: 'true' })).status, 400);
-  assert.equal((await submit('summarize', {})).body.data.model, 'gemini-4-hydrogen');
+  assert.equal((await submit('summarize', {})).body.data.model, 'cf-deepseek-v4.1-flash');
   assert.equal((await submit('summarize', { publicSummary: true })).body.data.model, model);
-  assert.deepEqual(seen.map(({ model, publicSummary }) => [model, publicSummary]), [['gemini-4-hydrogen', undefined], [model, true]]);
+  assert.deepEqual(seen.map(({ model, publicSummary }) => [model, publicSummary]), [['cf-deepseek-v4.1-flash', undefined], [model, true]]);
+});
+
+test('explicit Cloudflare ZDR models are accepted on polish and summarize', async (t) => {
+  const { api, token } = await bridge(t, { worker: stubWorker() });
+  for (const kind of ['polish', 'summarize']) {
+    for (const model of ['cf-gemma-4-26b-a4b', 'cf-deepseek-v4.1-flash']) {
+      const res = await api.request(`/v1/voice/${kind}`, { method: 'POST', token, body: { text: 'sample', model } });
+      assert.equal(res.status, 200, `${kind}:${model}`);
+      assert.equal(res.body.data.model, model);
+    }
+  }
 });
 
 test('the retired polish model ids from installed apps reach the worker as the standard engine', async (t) => {
   const { api, token } = await bridge(t, { worker: stubWorker() });
-  for (const kind of ['polish', 'summarize']) {
-    for (const model of ['gpt-6-luna', 'gpt-6.1-terra', 'qwen3-4b', 'mac-local', 'mac-qwen3', 'deepseek-v4.1-flash', 'mac-haas', 'mac-deepseek']) {
+  for (const [kind, expected] of [['polish', 'cf-gemma-4-26b-a4b'], ['summarize', 'cf-deepseek-v4.1-flash']]) {
+    for (const model of ['gemini-4-hydrogen', 'gpt-6-luna', 'gpt-6.1-terra', 'qwen3-4b', 'mac-local', 'mac-qwen3', 'deepseek-v4.1-flash', 'mac-haas', 'mac-deepseek']) {
       const res = await api.request(`/v1/voice/${kind}`, { method: 'POST', token, body: { text: 'sample', model } });
       assert.equal(res.status, 200);
-      assert.equal(res.body.data.model, 'gemini-4-hydrogen');
+      assert.equal(res.body.data.model, expected);
     }
   }
 });
@@ -209,8 +220,8 @@ test('responses report the actual worker model, including a polish no-op and tra
 test('text routes preserve legacy model labels for missing or malformed reply models', async (t) => {
   const { api, token } = await bridge(t, { worker: withReply({ text: 'sample' }), scopes: ['voice:polish', 'voice:transcribe'] });
   const eachRoute = [
-    ['polish', { text: 'sample', model: 'deepseek-v4.1-flash' }, 'gemini-4-hydrogen'],
-    ['summarize', { text: 'sample', model: 'deepseek-v4.1-flash' }, 'gemini-4-hydrogen'],
+    ['polish', { text: 'sample', model: 'deepseek-v4.1-flash' }, 'cf-gemma-4-26b-a4b'],
+    ['summarize', { text: 'sample', model: 'deepseek-v4.1-flash' }, 'cf-deepseek-v4.1-flash'],
     ['transcribe', { pcm16: pcm(), sampleRate: 16000 }, 'haas-ja-v1.0-q8_0'],
   ];
   for (const [kind, body, fallback] of eachRoute) {
@@ -623,7 +634,7 @@ test('a nothing reply is a successful no-op, not text', async (t) => {
     body: { text: '嗯 那个 就是 呃' },
   });
   assert.equal(res.status, 200);
-  assert.deepEqual(res.body.data, { text: '', nothing: true, model: 'gemini-4-hydrogen' });
+  assert.deepEqual(res.body.data, { text: '', nothing: true, model: 'cf-gemma-4-26b-a4b' });
 });
 
 test('a nothing reply carrying text is a protocol failure', async (t) => {
@@ -656,7 +667,7 @@ test('the route returns an empty 200 for a nothing worker result', async () => {
   const route = voiceRoutes({ worker: { request: async () => ({ nothing: true }) } })[0];
   const res = { destroyed: false, writableEnded: false, once() {}, off() {} };
   const result = await route.handler({ rawBody: Buffer.from(JSON.stringify({ text: '嗯' })), res });
-  assert.deepEqual(result, { status: 200, data: { text: '', nothing: true, model: 'gemini-4-hydrogen' } });
+  assert.deepEqual(result, { status: 200, data: { text: '', nothing: true, model: 'cf-gemma-4-26b-a4b' } });
 });
 
 test('the route refuses a nothing result that also carries text', async () => {
@@ -970,12 +981,27 @@ test('transcribe accepts exactly 25 seconds and refuses one sample more', async 
   assert.equal(longer.body.error.code, 'audio_too_large');
 });
 
+test('transcribe accepts a 25-second all-0xFF PCM recording even with Swift JSON slash escaping', async (t) => {
+  const { api, token } = await bridge(t, { worker: stubWorker(), scopes: ['voice:transcribe'] });
+  // Int16 -1 (0xFF bytes) encodes to "/" in Base64; default Foundation JSONEncoder escapes every "/" to "\/".
+  const body = JSON.stringify({ pcm16: pcm(VOICE_TRANSCRIBE_MAX_BYTES, 0xFF), sampleRate: 16000, language: 'ja' })
+    .replaceAll('/', '\\/');
+  assert.ok(Buffer.byteLength(body) > 2_100_000, 'worst-case escaped 25 s body exceeds 2.1 MB');
+  const res = await api.request('/v1/voice/transcribe', {
+    method: 'POST',
+    token,
+    body,
+  });
+  assert.equal(res.status, 200);
+  assert.equal(res.body.data.text, `transcribed ${VOICE_TRANSCRIBE_MAX_BYTES} bytes at 16000`);
+});
+
 test('a transcribe body over the HTTP limit is refused before the model sees it', async (t) => {
   const { api, token } = await bridge(t, { worker: stubWorker(), scopes: ['voice:transcribe'] });
   const res = await api.request('/v1/voice/transcribe', {
     method: 'POST',
     token,
-    body: { pcm16: pcm(1_000_000), sampleRate: 16000 },
+    body: { pcm16: pcm(1_700_000), sampleRate: 16000 },
   });
   assert.equal(res.status, 413);
   assert.equal(res.body.error.code, 'payload_too_large');
