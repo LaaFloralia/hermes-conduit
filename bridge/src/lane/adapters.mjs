@@ -22,6 +22,7 @@ export function refusedLaneEdge(path) {
   if (path === '/v1/brain/search') return 'Brain search';
   if (path === '/v1/brain/gates' || path === '/v1/brain/files') return 'Brain vault / policy / Syncthing';
   if (path.startsWith('/v1/brain/')) return 'Brain vault / policy / Syncthing';
+  if (path.startsWith('/v1/calls/haru/')) return 'Haru Colab runtime';
   const area = path.split('/')[2];
   return blocked.get(area) ?? (area?.startsWith('task-') ? 'Linear' : undefined);
 }

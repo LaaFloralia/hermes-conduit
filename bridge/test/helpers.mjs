@@ -13,7 +13,7 @@ import { createStore } from '../src/store.mjs';
 import { createBridge } from '../src/http.mjs';
 import { grantStudio, issuePairing } from '../src/pairing.mjs';
 
-export async function startBridge({ now, testEndpoints = true, drive = null, workspace, tasks = null, sessions = null, decisions = null, brain = null, usage = null, studio = null, ownerTasks = null, habits = null, payments = null, ownerRoutines = null, linearOwnerTasks = null, skills = null, routines = null, staff = null, calls = null, calendar = null, instructions = null, voice = null, campaigns = null, rejectedUploadDrainer, log = null, refs = null, monet = null, flow = null, supervisorFile = null } = {}) {
+export async function startBridge({ now, testEndpoints = true, drive = null, workspace, tasks = null, sessions = null, decisions = null, brain = null, usage = null, studio = null, ownerTasks = null, habits = null, payments = null, ownerRoutines = null, linearOwnerTasks = null, skills = null, routines = null, staff = null, calls = null, haruCalls = null, calendar = null, instructions = null, voice = null, campaigns = null, rejectedUploadDrainer, log = null, refs = null, monet = null, flow = null, supervisorFile = null } = {}) {
   const clock = now ?? (() => Date.now());
   const dir = mkdtempSync(join(tmpdir(), 'laa-bridge-test-'));
   const stateDir = join(dir, 'state');
@@ -45,6 +45,13 @@ export async function startBridge({ now, testEndpoints = true, drive = null, wor
     staff: staff ?? { path: join(dir, 'roster.yaml') },
     // Never the owner's real engine switch or Hermes env template.
     calls: calls ?? { file: join(dir, 'staff-call-engine.json'), hermesEnvFile: join(dir, 'hermes-personal.env.tpl') },
+    haruCalls: haruCalls ?? {
+      adapter: {
+        status: async () => ({ available: false, state: 'stopped', originConnected: false, realtimeBridge: { ready: false, port: 18767 }, reason: 'no_active_session' }),
+        connectGrant: async () => ({ ok: false }),
+        stop: async () => ({ ok: true, teardown: { vm_stopped: true, remaining_haru_sessions: [], post_stop_client_status_http: null, client_token_wiped: true } }),
+      },
+    },
     ...(calendar ? { calendar } : {}),
     ...(instructions ? { instructions } : {}),
     ...(voice ? { voice } : {}),

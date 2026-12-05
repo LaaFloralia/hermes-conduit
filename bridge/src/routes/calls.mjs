@@ -18,8 +18,9 @@ import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { lanePath } from '../lane/guard.mjs';
 
-export const CALL_ENGINES = Object.freeze(['gemini_live', 'local_live']);
+export const CALL_ENGINES = Object.freeze(['gemini_live', 'local_live', 'haru_live']);
 // Gemini first once it is switched on; Local Live is what answers until then.
+// `haru_live` is strictly opt-in and only appears when configured in the engine file.
 export const DEFAULT_CALL_ENGINE_ORDER = Object.freeze(['gemini_live', 'local_live']);
 
 const WAITING_FOR_CONTRACT = Object.freeze({
@@ -31,6 +32,11 @@ const KEY_REFERENCE_MISSING = Object.freeze({
   code: 'key_reference_missing',
   reason: 'gemini_live is switched on, but the Hermes host env template has no GEMINI_API_KEY reference',
   reasonJa: 'Gemini Liveは有効ですが、HermesホストにGemini APIキーの参照がありません',
+});
+const HARU_RUNTIME_UNAVAILABLE = Object.freeze({
+  code: 'runtime_unavailable',
+  reason: 'haru_live is switched on, but no live Haru voice runtime is serving',
+  reasonJa: 'Haru音声ランタイムが起動していません',
 });
 const SWITCHED_OFF = Object.freeze({
   code: 'switched_off',
@@ -49,12 +55,17 @@ const defaultHermesEnvFile = () => join(homedir(), '.config/laa/hermes-personal.
 
 // A malformed or partial file changes only what it states clearly: an unknown
 // engine name is dropped, a missing one keeps its place in the default order.
-export function resolveCallEngines(config, { keyReference = false } = {}) {
+export function resolveCallEngines(config, { keyReference = false, haruReady = false } = {}) {
   const stated = config !== null && typeof config === 'object' && !Array.isArray(config) ? config : {};
   const listed = Array.isArray(stated.order)
     ? stated.order.filter((name, index, all) => CALL_ENGINES.includes(name) && all.indexOf(name) === index)
     : [];
-  const order = [...listed, ...DEFAULT_CALL_ENGINE_ORDER.filter((name) => !listed.includes(name))];
+  const haruConfigured = (stated.haru_live !== null && typeof stated.haru_live === 'object') || listed.includes('haru_live');
+  const order = [
+    ...listed,
+    ...DEFAULT_CALL_ENGINE_ORDER.filter((name) => !listed.includes(name)),
+    ...(haruConfigured && !listed.includes('haru_live') ? ['haru_live'] : []),
+  ];
   const flag = (name) => (stated[name] !== null && typeof stated[name] === 'object' ? stated[name].enabled : undefined);
 
   const engines = {};
@@ -66,7 +77,13 @@ export function resolveCallEngines(config, { keyReference = false } = {}) {
   else if (!keyReference) engines.gemini_live = { enabled: false, ...KEY_REFERENCE_MISSING };
   else engines.gemini_live = { enabled: true };
 
-  return { engine: order.find((name) => engines[name].enabled) ?? null, order, engines };
+  if (haruConfigured) {
+    if (flag('haru_live') !== true) engines.haru_live = { enabled: false, ...SWITCHED_OFF };
+    else if (!haruReady) engines.haru_live = { enabled: false, ...HARU_RUNTIME_UNAVAILABLE };
+    else engines.haru_live = { enabled: true };
+  }
+
+  return { engine: order.find((name) => engines[name]?.enabled) ?? null, order, engines };
 }
 
 async function readBounded(file, limit) {
@@ -78,6 +95,7 @@ async function readBounded(file, limit) {
 export function callEngineRoutes({
   file = process.env.LAA_STAFF_CALL_ENGINE_FILE,
   hermesEnvFile = process.env.LAA_HERMES_ENV_TEMPLATE,
+  haruStatus = null,
   log,
   lane,
 } = {}) {
@@ -99,7 +117,15 @@ export function callEngineRoutes({
       const path = inLane(hermesEnvFile, 'hermes-personal.env.tpl', 'LAA_HERMES_ENV_TEMPLATE') || defaultHermesEnvFile();
       keyReference = KEY_REFERENCE.test(await readBounded(path, MAX_TEMPLATE_BYTES));
     } catch { /* No template reads as no key reference. */ }
-    return { ...resolveCallEngines(config, { keyReference }), source };
+    let haruReady = false;
+    if (!lane && haruStatus && config?.haru_live?.enabled === true) {
+      try {
+        haruReady = (await haruStatus())?.available === true;
+      } catch {
+        haruReady = false;
+      }
+    }
+    return { ...resolveCallEngines(config, { keyReference, haruReady }), source };
   }
   return [{
     method: 'GET', path: '/v1/calls/engine', auth: true, scope: 'sessions:read',

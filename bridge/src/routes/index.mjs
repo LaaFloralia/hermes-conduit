@@ -47,6 +47,7 @@ import { calendarRoutes } from './calendar.mjs';
 import { routineRoutes } from './routines.mjs';
 import { staffRoutes } from './staff.mjs';
 import { callEngineRoutes } from './calls.mjs';
+import { createHaruCliAdapter, haruCallRoutes } from './calls-haru.mjs';
 import { instructionRoutes } from './instructions.mjs';
 import { voiceRoutes } from './voice.mjs';
 import { voiceLeaseRoutes } from './voice-lease.mjs';
@@ -341,6 +342,7 @@ export function businessRoutes({ store, now = () => Date.now(), options = {}, la
   });
   sessionOptions.registerCleanup?.(() => searchService.close());
 
+  const haruAdapter = lane ? null : (options.haruCalls?.adapter ?? createHaruCliAdapter(options.haruCalls));
   const routes = [
     ...monetRoutes({ reporter: report, proactive, tokenHash: monetTokenHash }),
     ...createAllStaffFollowupRoutes({
@@ -365,7 +367,8 @@ export function businessRoutes({ store, now = () => Date.now(), options = {}, la
     ] : []),
     ...skillRoutes({ ...(options.skills ?? {}), refs }),
     ...staffRoutes({ ...options.staff, log: options.log, lane }),
-    ...callEngineRoutes({ ...options.calls, log: options.log, lane }),
+    ...callEngineRoutes({ ...options.calls, haruStatus: haruAdapter ? () => haruAdapter.status() : null, log: options.log, lane }),
+    ...(!lane ? haruCallRoutes({ file: options.calls?.file, adapter: haruAdapter, log: options.log }) : []),
     ...ownerTaskRoutes({ service: ownerTaskService }),
     ...habitRoutes({ dir: store.dir, now, ...options.habits }),
     ...paymentRoutes({ dir: store.dir, now, ...options.payments }),
