@@ -55,7 +55,9 @@ struct LAAGroupStockButton: View {
     }
 
     var body: some View {
-        let count = stock.items(for: groupID).count
+        let items = stock.items(for: groupID)
+        let count = items.count
+        let showsDot = LAAAllStaffComposerBadges.stockDot(items: items)
         let action = Self.action(for: check)
         let canStock = action == .add
         let discussionActive = stock.isDiscussionActive(for: groupID)
@@ -80,8 +82,8 @@ struct LAAGroupStockButton: View {
             }
         } label: {
             LAAChromeIconSurface(systemName: "tray.and.arrow.down", tint: ink, interactive: action != .none,
-                                 badgeCount: count, badgeStyle: .prominent,
-                                 badgeIdentifier: "composer.group.stock.badge",
+                                 badgeCount: showsDot ? 1 : 0,
+                                 badgeIdentifier: "composer.group.stock.badge", badgeDot: true,
                                  probeIdentifier: "composer.group.stock")
         }
         .buttonStyle(LAATactilePressButtonStyle())

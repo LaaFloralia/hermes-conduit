@@ -31,6 +31,22 @@ struct LAAButtonMetrics: Equatable {
     static var badgeTopInset: CGFloat {
         (LAAPlatform.current == .mac ? 8 : 10) * LAAType.platformScale
     }
+
+    /// Presence dot diameter: the status-dot token (8) on iPhone, one point
+    /// smaller on the 28 pt Mac circle, in Catalyst's scaled space.
+    static var dotDiameter: CGFloat {
+        (LAAPlatform.current == .mac ? LAAComponentToken.statusDot - 1 : LAAComponentToken.statusDot) * LAAType.platformScale
+    }
+
+    /// Background separation ring around the dot, as on `LAANotificationBadge`.
+    static var dotRing: CGFloat { LAAStroke.icon * LAAType.platformScale }
+
+    /// The dot's center sits on the visual circle's rim at 45° (top-right),
+    /// which keeps it clear of the centered glyph on both platforms.
+    static var dotCenterInset: CGFloat {
+        let radius = chromeIcon.visual / 2
+        return radius - radius * 0.7071
+    }
 }
 
 extension View {
@@ -40,6 +56,34 @@ extension View {
     func laaChromeBadgeAnchor() -> some View {
         alignmentGuide(.trailing) { $0[.leading] + LAAButtonMetrics.badgeTrailingInset }
             .alignmentGuide(.top) { $0[.bottom] - LAAButtonMetrics.badgeTopInset }
+    }
+
+    /// Anchor the presence dot (ring included) so its center lies on the
+    /// top-right rim of the visual circle, clear of the centered glyph.
+    /// Apply last inside `.overlay(alignment: .topTrailing)` on the visual circle,
+    /// the same place as `laaChromeBadgeAnchor()`.
+    func laaChromeDotAnchor() -> some View {
+        let center = LAAButtonMetrics.dotCenterInset
+        return alignmentGuide(.trailing) { $0.width / 2 + center }
+            .alignmentGuide(.top) { $0.height / 2 - center }
+    }
+}
+
+/// Presence-only notification mark for the All Staff composer buttons: a filled
+/// accent dot with the badge's background separation ring, no count.
+/// Spoken counts stay on the owning button's `accessibilityValue`.
+struct LAAChromePresenceDot: View {
+    @Environment(\.laaPalette) private var palette
+
+    var body: some View {
+        Circle()
+            .fill(palette.accent)
+            .frame(width: LAAButtonMetrics.dotDiameter, height: LAAButtonMetrics.dotDiameter)
+            .padding(LAAButtonMetrics.dotRing)
+            .background(Circle().fill(palette.bg))
+            .fixedSize()
+            .allowsHitTesting(false)
+            .accessibilityHidden(true)
     }
 }
 
@@ -53,6 +97,8 @@ struct LAAChromeIconSurface: View {
     var badgeCount = 0
     var badgeStyle: LAANotificationBadgeStyle = .prominent
     var badgeIdentifier: String? = nil
+    /// Show a presence dot instead of the numeric badge while `badgeCount > 0`.
+    var badgeDot: Bool = false
     var probeIdentifier: String? = nil
 
     private let metrics = LAAButtonMetrics.chromeIcon
@@ -64,7 +110,11 @@ struct LAAChromeIconSurface: View {
         }
         .overlay { if rimReflection { LAAGlassRimReflection() } }
         .overlay(alignment: .topTrailing) {
-            if badgeCount > 0 {
+            if badgeCount > 0, badgeDot {
+                LAAChromePresenceDot()
+                    .modifier(LAAOptionalIdentifier(identifier: badgeIdentifier))
+                    .laaChromeDotAnchor()
+            } else if badgeCount > 0 {
                 LAANotificationBadge(count: badgeCount, style: badgeStyle, size: .compact, separationRing: true)
                     .modifier(LAAOptionalIdentifier(identifier: badgeIdentifier))
                     .accessibilityHidden(true)

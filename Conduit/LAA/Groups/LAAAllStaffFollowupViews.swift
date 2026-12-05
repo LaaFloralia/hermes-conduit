@@ -87,7 +87,7 @@ extension LAACopy {
 }
 
 /// All Staff-only toolbar request list button (vector SF Symbol, no emoji) with
-/// an accent badge when completed requests await owner final confirmation.
+/// a right-top dot only while completion reports await the owner's confirmation.
 struct LAAAllStaffFollowupButton: View {
     @EnvironmentObject private var appState: AppState
     @EnvironmentObject private var bridge: LAABridgeSession
@@ -95,8 +95,8 @@ struct LAAAllStaffFollowupButton: View {
     @Environment(\.scenePhase) private var scenePhase
     @State private var showSheet = false
 
-    private var badgeCount: Int {
-        store.pendingOwnerCount > 0 ? store.pendingOwnerCount : store.activeCount
+    private var showsDot: Bool {
+        LAAAllStaffComposerBadges.followupDot(items: store.items)
     }
 
     var body: some View {
@@ -104,9 +104,9 @@ struct LAAAllStaffFollowupButton: View {
             Haptics.selection()
             showSheet = true
         } label: {
-            LAAChromeIconSurface(systemName: "checklist", tint: LAAColor.secondaryText, badgeCount: badgeCount,
-                                 badgeStyle: .subtle,
-                                 badgeIdentifier: "laa.allStaff.followup.badge", probeIdentifier: "laa.allStaff.followup.button")
+            LAAChromeIconSurface(systemName: "checklist", tint: LAAColor.secondaryText, badgeCount: showsDot ? 1 : 0,
+                                 badgeIdentifier: "laa.allStaff.followup.badge", badgeDot: true,
+                                 probeIdentifier: "laa.allStaff.followup.button")
         }
         .buttonStyle(LAATactilePressButtonStyle())
         .accessibilityLabel(Text(verbatim: LAACopy.AllStaffFollowups.buttonLabel))
@@ -120,7 +120,8 @@ struct LAAAllStaffFollowupButton: View {
         .task(id: "\(bridge.status)|\(bridge.revision)") {
             await store.refreshIfStale(bridge)
         }
-        .onChange(of: scenePhase) { _, phase in
+        // Mac's main scene is already active at launch; `initial` covers that first phase.
+        .onChange(of: scenePhase, initial: true) { _, phase in
             guard phase == .active else { return }
             Task { await store.refreshIfStale(bridge) }
         }

@@ -7,13 +7,13 @@ extension LAACopy {
     enum OwnerConfirmation {
         static let title = "社長確認"
         static let buttonLabel = "社長確認"
-        static let buttonHint = "社長の承認・確認が必要な判断と成果物をまとめて確認します"
+        static let buttonHint = "社長の判断・承認待ちで止まっている依頼を確認します"
         static let emptyTitle = "社長確認待ちはありません"
-        static let emptyNote = "実務判断はMonetと社員で進めています。本人確認や最終承認が必要な件だけがここに並びます。"
+        static let emptyNote = "社長の判断待ちで止まっている依頼はありません。完了の確認は依頼一覧で行います。"
         static let sourceDecision = "判断確認"
-        static let sourceDeliverable = "成果物確認"
         static let sourceApprovalLock = "着手承認"
         static let recommendedLabel = "推奨案・要点"
+        static let relatedFollowupsLabel = "止まっている依頼"
         static let resultSummaryLabel = "成果の要点"
         static let detailsDisclosure = "詳細・経緯"
         static let approveNext = "承認して次へ"
@@ -38,7 +38,8 @@ extension LAACopy {
 }
 
 /// One unified owner-confirmation item aggregated from the two existing sources
-/// (Decision Board pending items + Followups owner-confirmation-pending items).
+/// (Decision Board items the owner has not answered + approval-locked active
+/// Followups). Completion confirmation lives in the Request List only.
 /// Never introduces a separate ledger: every action writes back idempotently to
 /// the source record.
 enum LAAOwnerConfirmationItem: Identifiable, Equatable {
@@ -55,10 +56,8 @@ enum LAAOwnerConfirmationItem: Identifiable, Equatable {
     var sourceBadge: String {
         switch self {
         case .decision: return LAACopy.OwnerConfirmation.sourceDecision
-        case .followup(let item):
-            return item.status == .completedPendingOwner
-                ? LAACopy.OwnerConfirmation.sourceDeliverable
-                : LAACopy.OwnerConfirmation.sourceApprovalLock
+        case .followup:
+            return LAACopy.OwnerConfirmation.sourceApprovalLock
         }
     }
 
@@ -76,35 +75,22 @@ enum LAAOwnerConfirmationItem: Identifiable, Equatable {
         case .decision(let item):
             return item.createdAt ?? ""
         case .followup(let item):
-            return item.reportedDoneAt ?? item.updatedAt
+            return item.updatedAt
         }
     }
 }
 
 /// Deterministic, side-effect-free queue builder over the existing two stores.
 enum LAAOwnerConfirmationQueue {
-    /// Followup items that require explicit owner confirmation:
-    /// non-quiet completed deliverables/residuals/confirmations awaiting sign-off
-    /// (`completed_pending_owner`, excluding routine quiet completions that live in
-    /// the Request List only) or active items blocked on an owner approval lock.
+    /// Followups stopped until the owner approves the start: active and
+    /// approval-locked, newest update first. A completion report awaiting the
+    /// owner's confirmation never enters, whatever its quiet or attention state;
+    /// it is confirmed in the Request List (owner, 2026-12-06).
     static func pendingFollowups(in items: [LAAAllStaffFollowup]) -> [LAAAllStaffFollowup] {
         items
-            .filter {
-                if $0.status == .completedPendingOwner {
-                    return !$0.isQuietCompletion || $0.effectiveAttentionLevel != "none"
-                }
-                return $0.status.isActive && $0.isApprovalLocked
-            }
+            .filter { $0.status.isOpenWork && $0.isApprovalLocked }
             .sorted { lhs, rhs in
-                let lhsDone = lhs.status == .completedPendingOwner
-                let rhsDone = rhs.status == .completedPendingOwner
-                if lhsDone != rhsDone { return lhsDone }
-                if lhsDone && lhs.attentionPriorityRank != rhs.attentionPriorityRank {
-                    return lhs.attentionPriorityRank < rhs.attentionPriorityRank
-                }
-                let a = lhs.reportedDoneAt ?? lhs.updatedAt
-                let b = rhs.reportedDoneAt ?? rhs.updatedAt
-                if a != b { return a > b }
+                if lhs.updatedAt != rhs.updatedAt { return lhs.updatedAt > rhs.updatedAt }
                 return lhs.id < rhs.id
             }
     }
@@ -118,6 +104,15 @@ enum LAAOwnerConfirmationQueue {
         let pendingFups = pendingFollowups(in: followups)
             .map(LAAOwnerConfirmationItem.followup)
         return pendingDecisions + pendingFups
+    }
+
+    /// Cleaned titles of the requests stopped on a decision, at most `limit`.
+    static func relatedTitles(for decision: LAADecision, limit: Int = 2) -> [String] {
+        decision.relatedFollowups
+            .map { LAAAllStaffFollowupPresentation.cleanTitle($0.title) }
+            .filter { !$0.isEmpty }
+            .prefix(limit)
+            .map { $0 }
     }
 
     /// Computes the next item ID after an action resolves `resolvedID`,
@@ -147,6 +142,10 @@ struct LAAOwnerConfirmationButton: View {
         LAAOwnerConfirmationQueue.items(decisions: decisions.items, followups: followups.items).count
     }
 
+    private var showsDot: Bool {
+        LAAAllStaffComposerBadges.ownerConfirmDot(decisions: decisions.items, followups: followups.items)
+    }
+
     var body: some View {
         Button {
             Haptics.selection()
@@ -166,7 +165,8 @@ struct LAAOwnerConfirmationButton: View {
             async let f: Void = followups.refreshIfStale(bridge)
             _ = await (d, f)
         }
-        .onChange(of: scenePhase) { _, phase in
+        // Mac's main scene is already active at launch; `initial` covers that first phase.
+        .onChange(of: scenePhase, initial: true) { _, phase in
             guard phase == .active, bridge.status == .paired else { return }
             Task {
                 async let d: Void = decisions.refreshIfStale(bridge)
@@ -184,7 +184,7 @@ struct LAAOwnerConfirmationButton: View {
 
     private var surface: some View {
         let metrics = LAAButtonMetrics.chromeIcon
-        let hasPending = pendingCount > 0
+        let hasPending = showsDot
         return Image(systemName: hasPending ? "checkmark.seal.fill" : "checkmark.seal")
             .font(.system(size: metrics.glyph, weight: .regular))
             .foregroundStyle(LAAColor.link)
@@ -199,11 +199,10 @@ struct LAAOwnerConfirmationButton: View {
             }
             .laaGlass(in: Circle(), interactive: true)
             .overlay(alignment: .topTrailing) {
-                if pendingCount > 0 {
-                    LAANotificationBadge(count: pendingCount, style: .prominent, size: .compact, separationRing: true)
+                if hasPending {
+                    LAAChromePresenceDot()
                         .accessibilityIdentifier("laa.allStaff.ownerConfirm.badge")
-                        .accessibilityHidden(true)
-                        .laaChromeBadgeAnchor()
+                        .laaChromeDotAnchor()
                 }
             }
             .frame(width: LAAButtonMetrics.chromeSurfaceHit, height: LAAButtonMetrics.chromeSurfaceHit)
@@ -424,6 +423,8 @@ struct LAAOwnerConfirmationSheet: View {
             }
         }
 
+        relatedFollowupsRow(decision)
+
         if let rec = decision.recommended ?? decision.options.first {
             VStack(alignment: .leading, spacing: LAASpacing.x1) {
                 Text(verbatim: LAACopy.OwnerConfirmation.recommendedLabel)
@@ -506,6 +507,31 @@ struct LAAOwnerConfirmationSheet: View {
         }
     }
 
+    /// Up to two requests stopped on this decision, so a buried request is seen
+    /// where the owner answers. Nothing when the Bridge sends none.
+    @ViewBuilder
+    private func relatedFollowupsRow(_ decision: LAADecision) -> some View {
+        let titles = LAAOwnerConfirmationQueue.relatedTitles(for: decision)
+        if !titles.isEmpty {
+            VStack(alignment: .leading, spacing: LAASpacing.x1) {
+                Text(verbatim: LAACopy.OwnerConfirmation.relatedFollowupsLabel)
+                    .laaTextStyle(.note)
+                    .fontWeight(.medium)
+                    .foregroundStyle(LAAColor.secondaryText)
+                ForEach(titles, id: \.self) { title in
+                    Text(verbatim: title)
+                        .laaTextStyle(.secondary)
+                        .foregroundStyle(LAAColor.text)
+                        .lineLimit(2)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .accessibilityElement(children: .combine)
+            .accessibilityIdentifier("laa.ownerConfirm.relatedFollowups")
+        }
+    }
+
     @ViewBuilder
     private func followupMainContent(_ followup: LAAAllStaffFollowup) -> some View {
         let summary = LAAAllStaffFollowupPresentation.detailSummary(for: followup)
@@ -578,7 +604,7 @@ struct LAAOwnerConfirmationSheet: View {
                     if let project = followup.linkedProjectName, !project.isEmpty {
                         detailRow(label: "プロジェクト", value: project)
                     }
-                    if let reported = LAAAllStaffFollowupAPI.formattedTimestamp(followup.reportedDoneAt ?? followup.updatedAt) {
+                    if let reported = LAAAllStaffFollowupAPI.formattedTimestamp(followup.updatedAt) {
                         detailRow(label: "更新日時", value: reported)
                     }
                 }
@@ -820,11 +846,7 @@ struct LAAOwnerConfirmationSheet: View {
 
         case .followup(let followup):
             do {
-                if followup.status == .completedPendingOwner {
-                    _ = try await followups.confirm(bridge, id: followup.id)
-                } else {
-                    _ = try await followups.trigger(bridge, id: followup.id, ownerConfirmed: true)
-                }
+                _ = try await followups.trigger(bridge, id: followup.id, ownerConfirmed: true)
                 Haptics.light()
                 currentID = nextTargetID
             } catch {
