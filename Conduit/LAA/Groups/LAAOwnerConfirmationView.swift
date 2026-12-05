@@ -128,8 +128,8 @@ enum LAAOwnerConfirmationQueue {
 }
 
 /// Left-side bottom composer control placed next to `+` in All Staff.
-/// Distinct teal/blue-green seal styling separates Owner Confirmation (`社長確認`)
-/// at a glance from Followups (`依頼一覧`) on the right.
+/// The teal seal separates Owner Confirmation (`社長確認`) at a glance from
+/// Followups (`依頼一覧`) on the right; both use the same right-top dot.
 struct LAAOwnerConfirmationButton: View {
     @EnvironmentObject private var appState: AppState
     @EnvironmentObject private var bridge: LAABridgeSession
@@ -182,37 +182,18 @@ struct LAAOwnerConfirmationButton: View {
         }
     }
 
+    /// The shared chrome surface with the same presence dot as 依頼一覧 and 送信予約;
+    /// the filled seal is the only other pending cue (no count, no tinted disc).
     private var surface: some View {
-        let metrics = LAAButtonMetrics.chromeIcon
-        let hasPending = showsDot
-        return Image(systemName: hasPending ? "checkmark.seal.fill" : "checkmark.seal")
-            .font(.system(size: metrics.glyph, weight: .regular))
-            .foregroundStyle(LAAColor.link)
-            .frame(width: metrics.glyph, height: metrics.glyph, alignment: .center)
-            .frame(width: metrics.visual, height: metrics.visual)
-            .background {
-                if hasPending {
-                    Circle()
-                        .fill(LAAColor.link.opacity(0.14))
-                        .overlay(Circle().strokeBorder(LAAColor.link.opacity(0.42), lineWidth: 1))
-                }
-            }
-            .laaGlass(in: Circle(), interactive: true)
-            .overlay(alignment: .topTrailing) {
-                if hasPending {
-                    LAAChromePresenceDot()
-                        .accessibilityIdentifier("laa.allStaff.ownerConfirm.badge")
-                        .laaChromeDotAnchor()
-                }
-            }
-            .frame(width: LAAButtonMetrics.chromeSurfaceHit, height: LAAButtonMetrics.chromeSurfaceHit)
-            .fixedSize()
-            .contentShape(Rectangle())
+        LAAChromeIconSurface(systemName: showsDot ? "checkmark.seal.fill" : "checkmark.seal", tint: LAAColor.link,
+                             badgeCount: showsDot ? 1 : 0,
+                             badgeIdentifier: "laa.allStaff.ownerConfirm.badge", badgeDot: true,
+                             probeIdentifier: "laa.allStaff.ownerConfirm.button")
     }
 }
 
 /// One-handed Owner Confirmation sheet:
-/// - Aggregates pending Decision Board items and owner-confirmation Followups (no new ledger).
+/// - Aggregates unanswered owner decisions and approval-locked Followups (no new ledger).
 /// - Surfaces only key comparison image/preview + concise recommendation rationale on the main card.
 /// - Collapses technical details & full history behind a disclosure by default.
 /// - Pins Approve and Send Back actions to the bottom thumb edge and auto-advances after each decision.
