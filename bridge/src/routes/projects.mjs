@@ -31,7 +31,8 @@ import { appendFileSync, chmodSync, mkdirSync, readFileSync, rmSync, writeFileSy
 import { dirname, join } from 'node:path';
 import { badRequest, BridgeError, conflict, markBeforeWrite, notFound } from '../errors.mjs';
 import { parseCursor, parseLimit, encodeCursor } from './pagination.mjs';
-import { createJsonFile, parseObjectBody } from './state-file.mjs';
+import { parseObjectBody } from './state-file.mjs';
+import { createStateFile } from '../store/sqlite-store.mjs';
 import { projectRefItem } from '../refs/items.mjs';
 import { conditionalJson } from './etag.mjs';
 
@@ -56,7 +57,7 @@ const FILES_PER_PROJECT = 20;
 
 export function createProjectStore({ file, now = () => Date.now() }) {
   migrateLegacyProjects(file);
-  const state = createJsonFile({ file, schema: PROJECT_SCHEMA, initial: () => ({ projects: {} }), migrate: upgradeProjectRecord });
+  const state = createStateFile({ file, schema: PROJECT_SCHEMA, initial: () => ({ projects: {} }), migrate: upgradeProjectRecord });
 
   function all() {
     return state.read().projects ?? {};
@@ -130,7 +131,7 @@ function migrateLegacyProjects(file) {
     return; // createJsonFile reports corruption with the operator-facing error
   }
   if (!doc || ![1, 2].includes(doc.schema)) return;
-  createJsonFile({ file, schema: PROJECT_SCHEMA, migrate: upgradeProjectRecord }).mutate(() => {});
+  createStateFile({ file, schema: PROJECT_SCHEMA, migrate: upgradeProjectRecord }).mutate(() => {});
 }
 
 function upgradeProjectRecord(legacy) {

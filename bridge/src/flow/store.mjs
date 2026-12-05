@@ -5,7 +5,7 @@
 
 import { randomBytes } from 'node:crypto';
 import { join } from 'node:path';
-import { createJsonFile } from '../routes/state-file.mjs';
+import { createStateFile } from '../store/sqlite-store.mjs';
 import { BridgeError, conflict, notFound } from '../errors.mjs';
 
 export const FLOW_ID = /^flw_[0-9a-f]{12}$/;
@@ -16,7 +16,7 @@ const MAX_STEPS = 60;
 
 export function createFlowStore({ dir, now = () => Date.now() }) {
   const stamp = () => new Date(now()).toISOString();
-  const file = createJsonFile({ file: join(dir, 'requirement-flows.json'), initial: () => ({ flows: {} }) });
+  const file = createStateFile({ file: join(dir, 'requirement-flows.json'), initial: () => ({ flows: {} }) });
 
   function access(fn) {
     try { return fn(); } catch (error) {

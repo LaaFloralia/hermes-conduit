@@ -1,7 +1,7 @@
 import { createHash, randomBytes } from 'node:crypto';
 import { join } from 'node:path';
 import { readFileSync } from 'node:fs';
-import { createJsonFile } from '../routes/state-file.mjs';
+import { createStateFile } from '../store/sqlite-store.mjs';
 import { BridgeError, badRequest, conflict, notFound } from '../errors.mjs';
 import { createDecisionImages, DECISION_ID, IMAGE_ID, imageNotFound, validDecisionImages } from './images.mjs';
 
@@ -121,7 +121,7 @@ function input(body) {
 // The CLI and HTTP server open this same file. Every read-modify-write holds
 // the shared state-file lock, including delivery reservations and deduplication.
 export function createDecisionStore({ dir, now = () => Date.now() }) {
-  const file = createJsonFile({ file: join(dir, 'decisions.json'), initial: () => ({ records: [], operations: {}, notifications: {} }) });
+  const file = createStateFile({ file: join(dir, 'decisions.json'), initial: () => ({ records: [], operations: {}, notifications: {} }) });
   const images = createDecisionImages(dir);
   const stamp = () => new Date(now()).toISOString();
   const validTime = (v) => typeof v === 'string' && Number.isFinite(Date.parse(v));

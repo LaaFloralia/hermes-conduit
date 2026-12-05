@@ -7,7 +7,8 @@
 // pruned, so a cursor below `oldestSeq` is an explicit gap and never a silent
 // "no new events".
 
-import { createJsonFile, skipWrite } from '../routes/state-file.mjs';
+import { skipWrite } from '../routes/state-file.mjs';
+import { createStateFile } from '../store/sqlite-store.mjs';
 import { conflict, notFound } from '../errors.mjs';
 
 export const SESSION_SCHEMA = 1;
@@ -50,7 +51,7 @@ export function createSessionStore({
   now = () => Date.now(),
   retentionMs = EVENT_RETENTION_MS,
 }) {
-  const state = createJsonFile({
+  const state = createStateFile({
     file,
     schema: SESSION_SCHEMA,
     initial: () => ({ sessions: {}, streams: {} }),

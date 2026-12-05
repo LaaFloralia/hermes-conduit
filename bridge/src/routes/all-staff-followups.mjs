@@ -91,6 +91,7 @@ export function createAllStaffFollowupRoutes({
   sessionStore = null,
   tokenHash = null,
   proactive = null,
+  verifiedSessionIds = () => [],
   now = () => Date.now(),
 }) {
   const authorize = makeDualAuthorizer({ deviceStore, tokenHash });
@@ -194,12 +195,15 @@ export function createAllStaffFollowupRoutes({
   async function evaluate({ req, rawBody }) {
     const { monetCaller } = authorize(req, { scope: 'sessions:write' });
     const body = parseObjectBody(rawBody);
-    const allowed = ['completedSessionIds', 'treatAwaitingReviewAsCompleted', 'notify'];
+    const allowed = ['completedSessionIds', 'verifiedSessionIds', 'treatAwaitingReviewAsCompleted', 'notify'];
     if (Object.keys(body).some((key) => !allowed.includes(key))) {
       throw badRequest('payload_invalid', `expected fields: ${allowed.join(', ')}`);
     }
     if (body.completedSessionIds !== undefined && !Array.isArray(body.completedSessionIds)) {
       throw badRequest('payload_invalid', 'completedSessionIds must be an array');
+    }
+    if (body.verifiedSessionIds !== undefined && !Array.isArray(body.verifiedSessionIds)) {
+      throw badRequest('payload_invalid', 'verifiedSessionIds must be an array');
     }
     const context = readContext();
     const result = followups.evaluate({
@@ -208,6 +212,8 @@ export function createAllStaffFollowupRoutes({
       sessionsById: context.sessionsById,
       sessionIndex: context.sessionIndex,
       completedSessionIds: body.completedSessionIds ?? [],
+      // Idle sessions whose return was verified count as done (Monet inbox verdicts, laa-verify).
+      verifiedSessionIds: [...(body.verifiedSessionIds ?? []), ...verifiedSessionIds()],
       treatAwaitingReviewAsCompleted: body.treatAwaitingReviewAsCompleted === true,
     });
 

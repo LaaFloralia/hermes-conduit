@@ -91,7 +91,9 @@ export function assertTestStateDir(dir, env = process.env, files = [join(dir, 's
 
 const ADAPTER_ENV = /^(?:LAA_(?:BRIDGE_|GOOGLE_|LINEAR_|OWNER_TASKS_|CAMPAIGN_|PHONE_USE_|VOICE_|WORK_|SESSION_NAMING_|USAGE_UI_REAL_STATE$)|PASEO_|APNS_)/;
 const ALLOWED = new Set(['LAA_BRIDGE_STATE_DIR', 'LAA_BRIDGE_PORT', 'LAA_BRIDGE_BRAIN_ROOT',
-  'LAA_BRIDGE_QUIET', 'LAA_BRIDGE_TEST_ENDPOINTS', 'LAA_WORK_SOCKET']);
+  'LAA_BRIDGE_QUIET', 'LAA_BRIDGE_TEST_ENDPOINTS', 'LAA_WORK_SOCKET',
+  // bridge.db mirror mode: writes only inside the (lane) state directory.
+  'LAA_BRIDGE_DB_MODE', 'LAA_BRIDGE_DB_MIRROR_DELAY_MS']);
 
 /// Whether a lane must refuse this env key: a wiring override, not a path or a port.
 /// Exported so a test that builds a lane inside an agent's environment can clear

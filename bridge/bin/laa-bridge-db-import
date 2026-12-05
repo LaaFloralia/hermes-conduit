@@ -1,0 +1,37 @@
+#!/usr/bin/env node
+// Import a COPY of Bridge JSON state into a bridge.db and print the report.
+// Refuses the live state directory: copy the files first.
+//   laa-bridge-db-import --state-dir <copy> --db <out.db> [--orchestrate-dir <copy>] [--report <out.json>]
+
+import { realpathSync, writeFileSync } from 'node:fs';
+import { homedir } from 'node:os';
+import { join, resolve } from 'node:path';
+import { importState } from '../src/store/importer.mjs';
+
+const args = process.argv.slice(2);
+const flag = (name) => { const i = args.indexOf(`--${name}`); return i >= 0 ? args[i + 1] : null; };
+const stateDir = flag('state-dir');
+const dbPath = flag('db');
+if (!stateDir || !dbPath) {
+  process.stderr.write('usage: laa-bridge-db-import --state-dir <copy> --db <out.db> [--orchestrate-dir <copy>] [--report <out.json>]\n');
+  process.exit(64);
+}
+const live = [join(homedir(), '.local/state/laa-bridge'), join(homedir(), '.local/state/laa-orchestrate')].map((p) => { try { return realpathSync(p); } catch { return p; } });
+for (const path of [stateDir, dbPath, flag('orchestrate-dir')].filter(Boolean)) {
+  let real = resolve(path);
+  try { real = realpathSync(real); } catch { /* not created yet */ }
+  if (live.some((dir) => real === dir || real.startsWith(`${dir}/`))) {
+    process.stderr.write(`refusing live state path ${path}: import a copy\n`);
+    process.exit(64);
+  }
+}
+const report = importState({ stateDir: resolve(stateDir), dbPath: resolve(dbPath), orchestrateDir: flag('orchestrate-dir') ? resolve(flag('orchestrate-dir')) : null });
+const text = `${JSON.stringify(report, null, 2)}\n`;
+if (flag('report')) writeFileSync(flag('report'), text, { mode: 0o600 });
+const summary = {
+  counts: report.counts,
+  areas: report.areas.map(({ rejects, ...rest }) => rest),
+  shadow: report.shadow.map(({ area, match }) => ({ area, match })),
+  cleansing: report.cleansing.reduce((acc, row) => ({ ...acc, [row.issue]: (acc[row.issue] ?? 0) + 1 }), {}),
+};
+process.stdout.write(`${JSON.stringify(summary, null, 2)}\n`);

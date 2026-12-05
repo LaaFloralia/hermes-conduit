@@ -1,0 +1,61 @@
+#!/usr/bin/env node
+// laa-verify — run acceptance checks mechanically and write a sealed evidence JSON.
+//
+//   laa-verify run --spec <checks.json> [--cwd DIR] [--out evidence.json] [--requirement req_…] [--project prj_…] [--session ses_…] [--stop-on-failure]
+//   laa-verify requirement --projects <projects.json copy> --id req_… [--cwd DIR] [--out evidence.json]
+//   laa-verify check-seal <evidence.json>
+//
+// Exit: 0 passed · 2 needs_human (mechanical items passed) · 1 rework · 3 seal mismatch · 64 usage.
+// LAA_VERIFY_HMAC_KEY (injected at run time, e.g. `op run`) adds an HMAC signature; it is never printed.
+
+import { readFileSync, writeFileSync } from 'node:fs';
+import { resolve } from 'node:path';
+import { fromAcceptance, loadSpec, runChecks, verifySeal } from '../src/verify/laa-verify.mjs';
+
+const [command, ...rest] = process.argv.slice(2);
+const flag = (name) => { const i = rest.indexOf(`--${name}`); return i >= 0 ? rest[i + 1] : null; };
+const has = (name) => rest.includes(`--${name}`);
+const usage = () => { process.stderr.write(readFileSync(new URL(import.meta.url)).toString().split('\n').slice(1, 9).map((l) => l.replace(/^\/\/ ?/, '')).join('\n') + '\n'); process.exit(64); };
+const key = process.env.LAA_VERIFY_HMAC_KEY || null;
+const EXIT = { passed: 0, needs_human: 2, rework: 1 };
+
+function emit(evidence) {
+  const text = `${JSON.stringify(evidence, null, 2)}\n`;
+  if (flag('out')) writeFileSync(flag('out'), text, { mode: 0o600 });
+  const line = { verdict: evidence.verdict, contentHash: evidence.contentHash, git: evidence.git, summary: evidence.summary,
+    checks: evidence.checks.map(({ id, type, status, exitCode }) => ({ id, type, status, exitCode })) };
+  process.stdout.write(`${JSON.stringify(line)}\n`);
+  process.exit(EXIT[evidence.verdict]);
+}
+
+try {
+  if (command === 'run') {
+    if (!flag('spec')) usage();
+    const { checks, meta } = loadSpec(resolve(flag('spec')));
+    emit(runChecks(checks, { cwd: resolve(flag('cwd') ?? meta.cwd ?? process.cwd()), requirementId: flag('requirement') ?? meta.requirementId ?? null,
+      projectId: flag('project') ?? meta.projectId ?? null, sessionId: flag('session') ?? meta.sessionId ?? null, hmacKey: key, stopOnFailure: has('stop-on-failure') }));
+  } else if (command === 'requirement') {
+    if (!flag('projects') || !flag('id')) usage();
+    const doc = JSON.parse(readFileSync(resolve(flag('projects')), 'utf8'));
+    let found = null;
+    for (const project of Object.values(doc.projects ?? {})) {
+      const requirement = (project.requirements ?? []).find((r) => r.id === flag('id'));
+      if (requirement) { found = { project, requirement }; break; }
+    }
+    if (!found) throw new Error(`requirement ${flag('id')} not found`);
+    if (!Array.isArray(found.requirement.acceptance) || !found.requirement.acceptance.length) throw new Error(`requirement ${flag('id')} has no acceptance items`);
+    emit(runChecks(found.requirement.acceptance.map(fromAcceptance), { cwd: resolve(flag('cwd') ?? process.cwd()), requirementId: found.requirement.id,
+      projectId: found.project.id, hmacKey: key, stopOnFailure: has('stop-on-failure') }));
+  } else if (command === 'check-seal') {
+    const path = rest[0];
+    if (!path) usage();
+    const result = verifySeal(JSON.parse(readFileSync(resolve(path), 'utf8')), key);
+    process.stdout.write(`${JSON.stringify(result)}\n`);
+    process.exit(result.hashOk && result.signatureOk !== false ? 0 : 3);
+  } else {
+    usage();
+  }
+} catch (error) {
+  process.stderr.write(`laa-verify: ${error.message}\n`);
+  process.exit(64);
+}

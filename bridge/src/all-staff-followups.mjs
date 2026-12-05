@@ -7,7 +7,7 @@
 
 import { randomBytes } from 'node:crypto';
 import { BridgeError, badRequest, conflict, notFound } from './errors.mjs';
-import { createJsonFile } from './routes/state-file.mjs';
+import { createStateFile } from './store/sqlite-store.mjs';
 import { REQUIREMENT_ID, isOwnerApprovalBlocked, projectRequirements } from './routes/project-requirements.mjs';
 import { SESSION_ID_PATTERN } from './sessions/store.mjs';
 import { MESSAGE_UID, splitOwnerItems } from './all-staff-intake.mjs';
@@ -445,7 +445,18 @@ export function indexSessions(sessionsById) {
   return byId;
 }
 
-function isSessionCompleted(sessionId, { sessionIndex, completedSet, treatAwaitingReviewAsCompleted }) {
+// A Work session that returned and then went idle is done once its return was
+// verified (Monet's `verified` verdict or a passing laa-verify evidence): it is
+// never archived by itself, so without this the follow-up waits for a manual
+// archive. A running session is never treated as done, verified or not.
+const IDLE_SESSION_PHASES = new Set(['awaiting_review', 'stopped']);
+
+function isIdleSession(session) {
+  if (session.phase === 'running' || session.daemonStatus === 'running') return false;
+  return session.daemonStatus === 'idle' || IDLE_SESSION_PHASES.has(session.phase);
+}
+
+function isSessionCompleted(sessionId, { sessionIndex, completedSet, verifiedSet = new Set(), treatAwaitingReviewAsCompleted }) {
   const lookupKey = UUID_PATTERN.test(sessionId) ? sessionId.toLowerCase() : sessionId;
   if (completedSet.has(sessionId) || completedSet.has(lookupKey)) return true;
   const session = sessionIndex.get(sessionId) ?? sessionIndex.get(lookupKey) ?? null;
@@ -454,7 +465,33 @@ function isSessionCompleted(sessionId, { sessionIndex, completedSet, treatAwaiti
   if (TERMINAL_SESSION_PHASES.has(session.phase)) return true;
   if (TERMINAL_SESSION_STATUSES.has(session.status)) return true;
   if (treatAwaitingReviewAsCompleted === true && session.phase === 'awaiting_review') return true;
+  if (verifiedSet.size && isIdleSession(session)) {
+    const delegateId = typeof session.delegate?.sessionId === 'string' ? session.delegate.sessionId.toLowerCase() : null;
+    if ([sessionId, lookupKey, session.id, delegateId].some((id) => id && verifiedSet.has(id))) return true;
+  }
   return false;
+}
+
+// Session IDs whose latest return was verified: Monet inbox `session.returned`
+// events acked with verdict `verified`, and laa-verify evidence that passed.
+// A later `rework` verdict for the same session withdraws the verification.
+export function collectVerifiedSessionIds({ inboxEvents = [], evidence = [] } = {}) {
+  const latest = new Map();
+  for (const event of Array.isArray(inboxEvents) ? inboxEvents : []) {
+    if (event?.kind !== 'session.returned' || event.state !== 'acked' || typeof event.sessionId !== 'string') continue;
+    const verdict = event.verdict?.verdict;
+    if (!['verified', 'rework'].includes(verdict)) continue;
+    const at = String(event.ackedAt ?? event.at ?? '');
+    const prev = latest.get(event.sessionId);
+    if (!prev || prev.at <= at) latest.set(event.sessionId, { at, verified: verdict === 'verified' });
+  }
+  for (const item of Array.isArray(evidence) ? evidence : []) {
+    if (item?.verifiedBy !== 'code:laa-verify' || typeof item.sessionId !== 'string') continue;
+    const at = String(item.finishedAt ?? '');
+    const prev = latest.get(item.sessionId);
+    if (!prev || prev.at <= at) latest.set(item.sessionId, { at, verified: item.verdict === 'passed' });
+  }
+  return [...latest].filter(([, value]) => value.verified).map(([id]) => id);
 }
 
 // Cross-checks both the follow-up's own `requiresOwnerApproval` flag AND any
@@ -502,7 +539,7 @@ export function resolveOwnerApprovalLock(item, projectsById = null) {
   };
 }
 
-function evaluateSingleTrigger(item, { nowMs, sessionIndex, completedSet, projects, treatAwaitingReviewAsCompleted }) {
+function evaluateSingleTrigger(item, { nowMs, sessionIndex, completedSet, verifiedSet, projects, treatAwaitingReviewAsCompleted }) {
   const trigger = item.trigger ?? { type: 'manual' };
   switch (trigger.type) {
     case 'session_completed': {
@@ -511,7 +548,7 @@ function evaluateSingleTrigger(item, { nowMs, sessionIndex, completedSet, projec
       const completed = [];
       const pending = [];
       for (const id of ids) {
-        if (isSessionCompleted(id, { sessionIndex, completedSet, treatAwaitingReviewAsCompleted })) {
+        if (isSessionCompleted(id, { sessionIndex, completedSet, verifiedSet, treatAwaitingReviewAsCompleted })) {
           completed.push(id);
         } else {
           pending.push(id);
@@ -631,6 +668,14 @@ export function evaluateFollowupTriggers(followups, context = {}) {
       if (UUID_PATTERN.test(clean)) completedSet.add(clean.toLowerCase());
     }
   }
+  const verifiedSet = new Set();
+  for (const id of context.verifiedSessionIds ?? []) {
+    if (typeof id === 'string' && id.trim()) {
+      const clean = id.trim();
+      verifiedSet.add(clean);
+      if (UUID_PATTERN.test(clean)) verifiedSet.add(clean.toLowerCase());
+    }
+  }
   const treatAwaitingReviewAsCompleted = context.treatAwaitingReviewAsCompleted === true;
 
   const transitions = [];
@@ -661,6 +706,7 @@ export function evaluateFollowupTriggers(followups, context = {}) {
       nowMs,
       sessionIndex,
       completedSet,
+      verifiedSet,
       projects,
       treatAwaitingReviewAsCompleted,
     });
@@ -788,7 +834,7 @@ export function buildAllStaffHandoffMessage(item, { ownerConfirmed = false, reop
 }
 
 export function createAllStaffFollowupStore({ file, now = () => Date.now() }) {
-  const state = createJsonFile({
+  const state = createStateFile({
     file,
     schema: FOLLOWUP_SCHEMA,
     initial: () => ({ items: [] }),

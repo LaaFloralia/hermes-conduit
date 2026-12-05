@@ -16,7 +16,7 @@
 
 import { randomBytes } from 'node:crypto';
 import { join } from 'node:path';
-import { createJsonFile } from '../routes/state-file.mjs';
+import { createStateFile } from '../store/sqlite-store.mjs';
 import { BridgeError, conflict, notFound } from '../errors.mjs';
 import { classifyAudience } from '../notify/audience.mjs';
 
@@ -39,7 +39,7 @@ const claimPriority = (event) => {
 
 export function createMonetInbox({ dir, now = () => Date.now(), leaseMs = 600_000, maxAttempts = 3 }) {
   const stamp = () => new Date(now()).toISOString();
-  const file = createJsonFile({ file: join(dir, 'monet-inbox.json'), initial: () => ({ since: stamp(), events: [] }) });
+  const file = createStateFile({ file: join(dir, 'monet-inbox.json'), initial: () => ({ since: stamp(), events: [] }) });
 
   function access(fn) {
     try { return fn(); } catch (error) {

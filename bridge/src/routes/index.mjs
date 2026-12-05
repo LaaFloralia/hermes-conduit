@@ -60,7 +60,7 @@ import { createFindingStore } from '../findings/store.mjs';
 import { createFindingService } from '../findings/service.mjs';
 import { createFindingRoutes } from './findings.mjs';
 import { monetRoutes, resolveMonetTrigger } from './monet.mjs';
-import { createAllStaffFollowupStore } from '../all-staff-followups.mjs';
+import { collectVerifiedSessionIds, createAllStaffFollowupStore } from '../all-staff-followups.mjs';
 import { createAllStaffFollowupRoutes } from './all-staff-followups.mjs';
 import { createCompletionReporter } from '../notify/completion-report.mjs';
 import { createProactiveNotifier } from '../notify/proactive.mjs';
@@ -88,11 +88,13 @@ export function businessRoutes({ store, now = () => Date.now(), options = {}, la
   const evaluateFollowupsOnTransition = (transition) => {
     try {
       const terminal = transition?.phase === 'closed' || transition?.phase === 'completed' || Boolean(transition?.archivedAt);
-      if (!terminal) return;
+      // An idle return can already be verified (a verdict that arrived before the phase change).
+      const idle = transition?.phase === 'awaiting_review' || transition?.phase === 'stopped' || transition?.daemonStatus === 'idle';
+      if (!terminal && !idle) return;
       const projectsById = new Map(projectStore.list().map((project) => [project.id, project]));
       const sessionsById = new Map(sessionStore.all().map((session) => [session.id, session]));
-      const completedSessionIds = [transition?.id, transition?.delegate?.sessionId].filter(Boolean);
-      followupStore.evaluate({ nowMs: now(), projectsById, sessionsById, completedSessionIds });
+      const completedSessionIds = terminal ? [transition?.id, transition?.delegate?.sessionId].filter(Boolean) : [];
+      followupStore.evaluate({ nowMs: now(), projectsById, sessionsById, completedSessionIds, verifiedSessionIds: verifiedSessionIds() });
     } catch { /* Never let follow-up evaluation interfere with session transitions. */ }
   };
   const workspaceStore = createWorkspaceStore({ file: `${store.dir}/workspaces.json`, now });
@@ -125,6 +127,13 @@ export function businessRoutes({ store, now = () => Date.now(), options = {}, la
     availability: sessionOptions.availability ?? (sessionOptions.live ? sharedProviderAvailability() : null) });
   let sessionService;
   let monetFlow = null;
+  const verifiedSessionIds = () => {
+    try {
+      return collectVerifiedSessionIds({ inboxEvents: monetFlow?.inbox?.list({ kind: 'session.returned', state: 'acked', limit: 500 }) ?? [] });
+    } catch {
+      return [];
+    }
+  };
   const decisionsOptions = options.decisions ?? {};
   const decisionStore = decisionsOptions.store ?? createDecisionStore({ dir: store.dir, now });
   const badgePublisher = !sessionOptions.service && sessionOptions.live && !lane && process.env.NODE_TEST_CONTEXT === undefined
@@ -352,6 +361,7 @@ export function businessRoutes({ store, now = () => Date.now(), options = {}, la
       sessionStore,
       tokenHash: monetTokenHash,
       proactive,
+      verifiedSessionIds,
       now,
     }),
     ...(monetFlow?.routes ?? []),
