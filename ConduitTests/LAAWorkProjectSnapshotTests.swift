@@ -42,17 +42,20 @@ final class LAAWorkProjectSnapshotTests: XCTestCase {
         }
     }
 
-    /// A row without requirements and without a note stays one line of
-    /// progress, the same height class as the others.
+    /// Option A (Editorial Ruled Minimal): every project row shares one spacious
+    /// single-tier height whether it has requirements, a progress note, or neither.
     func testRowWithoutRequirementsKeepsItsLines() {
         let empty = LAAWorkProjectFixtureView.projects[4]
         let full = LAAWorkProjectFixtureView.projects[1]
+        let completed = LAAWorkProjectFixtureView.projects[2]
         func height(_ project: LAAWorkProject) -> CGFloat {
             UIHostingController(rootView: LAAWorkProjectRow(project: project).frame(width: 400))
                 .sizeThatFits(in: CGSize(width: 400, height: 400)).height
         }
-        XCTAssertGreaterThanOrEqual(height(empty), LAASpacing.minimumRowHeight)
-        XCTAssertLessThan(height(empty), height(full), "no note line when there is no note")
+        let expectedMin = LAAType.canvas.rowTwoLine * LAAType.platformScale
+        XCTAssertGreaterThanOrEqual(height(empty), expectedMin)
+        XCTAssertEqual(height(empty), height(full), accuracy: 1, "progressNote stays in detail so every project row has uniform height")
+        XCTAssertEqual(height(empty), height(completed), accuracy: 1, "completed project row shares the same spacious single-tier height")
     }
 
     /// A requirement is one line in the list however long its title, and

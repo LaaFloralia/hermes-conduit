@@ -170,7 +170,12 @@ struct LAAWorkHub: View {
                 #if targetEnvironment(macCatalyst)
                 // Separate items on Catalyst: a grouped toolbar control can collapse into a menu.
                 LAAChromeToolbarItem { usageButton }
-                if section == .sessions {
+                if section == .projects {
+                    LAAChromeToolbarItem {
+                        LAAChromeIconButton(systemName: "plus", label: AppLocalization.string("New Project"), identifier: "work.projects.new") { createID += 1 }
+                            .disabled(bridge.status != .paired)
+                    }
+                } else if section == .sessions {
                     LAAChromeToolbarItem {
                         LAAChromeIconButton(systemName: "plus", label: AppLocalization.string("New Session"), identifier: "work.sessions.new") { createID += 1 }
                             .disabled(bridge.status != .paired)
@@ -263,7 +268,10 @@ struct LAAWorkHub: View {
     @ViewBuilder private func sectionContent(drafts: ComposerDraftStore, findings: LAAFindingBoard, campaigns: LAACampaignBoard) -> some View {
         switch section {
         case .projects:
-            if laaDesktop { LAAWorkDesktopProjectsView(drafts: drafts, refreshID: refreshID, linkedProject: $linkedProject) }
+            if laaDesktop {
+                LAAWorkDesktopProjectsView(drafts: drafts, refreshID: refreshID, linkedProject: $linkedProject,
+                                           createID: createID, onCreateConsumed: { createID = 0 })
+            }
             else {
                 LAAWorkProjectsSection(drafts: drafts, refreshID: refreshID, query: search, linkedProject: $linkedProject,
                                        createID: createID, onCreateConsumed: { createID = 0 },

@@ -15,6 +15,8 @@ struct LAAWorkSectionSelector: View {
     static let sections: [Section] = Section.allCases
     private var hit: CGFloat { desktop ? LAAControl.Mac.hitArea : LAAControl.IPhone.hitArea }
     private var control: LAAControlSize { desktop ? LAAControl.Mac.secondary : LAAControl.IPhone.compact }
+    private var iphoneTrackHeight: CGFloat { LAAControl.IPhone.secondary.height }
+    private var useCapsuleTrack: Bool { !desktop && !typeSize.isAccessibilitySize }
 
     static func showsDivider(before index: Int, in sections: [Section], selection: Section) -> Bool {
         guard index > 0, sections.indices.contains(index) else { return false }
@@ -80,15 +82,22 @@ struct LAAWorkSectionSelector: View {
                         .fixedSize(horizontal: true, vertical: true)
                         .padding(.horizontal, desktop ? LAASpace.s12 : LAASpace.s8)
                         .frame(maxWidth: equal ? .infinity : nil,
-                               minHeight: (!desktop && !typeSize.isAccessibilitySize) ? max(control.height - 6, 28) : hit)
+                               minHeight: useCapsuleTrack ? (iphoneTrackHeight - LAASpace.s8) : hit)
                         .background {
-                            if selected && !desktop {
-                                let pillRadius = max(control.radius - 3, 6)
-                                RoundedRectangle(cornerRadius: pillRadius, style: .continuous)
+                            if selected && useCapsuleTrack {
+                                // laa-design:allow pill Selection inside the glass segmented bar follows the OS shape.
+                                Capsule()
                                     .fill(LAAColor.selectionFill)
                                     .overlay(
-                                        RoundedRectangle(cornerRadius: pillRadius, style: .continuous)
-                                            .strokeBorder(LAAColor.link.opacity(0.35), lineWidth: LAAStroke.rule)
+                                        // laa-design:allow pill Matching subtle outline for crisp glass contrast.
+                                        Capsule().strokeBorder(LAAColor.link.opacity(0.28), lineWidth: LAAStroke.rule)
+                                    )
+                            } else if selected && !desktop {
+                                RoundedRectangle(cornerRadius: control.radius, style: .continuous)
+                                    .fill(LAAColor.selectionFill)
+                                    .overlay(
+                                        RoundedRectangle(cornerRadius: control.radius, style: .continuous)
+                                            .strokeBorder(LAAColor.link.opacity(0.28), lineWidth: LAAStroke.rule)
                                     )
                             } else if desktop && hovered == section && !selected {
                                 RoundedRectangle(cornerRadius: control.radius)
@@ -115,9 +124,9 @@ struct LAAWorkSectionSelector: View {
                 .accessibilityIdentifier("work.section.\(section.rawValue)")
             }
         }
-        .padding(.horizontal, desktop ? LAASpace.s4 : LAASpace.s4)
-        .frame(height: (!desktop && !typeSize.isAccessibilitySize) ? control.height : nil)
-        .modifier(LAAWorkSectionTrackModifier(desktop: desktop, radius: control.radius))
+        .padding(.horizontal, LAASpace.s4)
+        .frame(height: useCapsuleTrack ? iphoneTrackHeight : nil)
+        .modifier(LAAWorkSectionTrackModifier(desktop: desktop, capsule: useCapsuleTrack, radius: control.radius))
     }
 
     private func count(_ section: Section) -> Int {
@@ -133,13 +142,17 @@ struct LAAWorkSectionSelector: View {
 /// Applies Liquid Glass directly to the selector HStack on iPhone so iOS 26/27
 /// `GlassEffectContainer` renders segment labels and the selected pill crisply
 /// above the glass layer instead of fogging them behind a `.background` glass slab.
+/// Matches `LAASegmentedControl` and `LAASearchField` capsule geometry on standard text sizes.
 private struct LAAWorkSectionTrackModifier: ViewModifier {
     let desktop: Bool
+    let capsule: Bool
     let radius: CGFloat
 
     func body(content: Content) -> some View {
         if desktop {
             content
+        } else if capsule {
+            content.laaGlass(in: Capsule(), interactive: false, tinted: false)
         } else {
             content.laaGlass(in: RoundedRectangle(cornerRadius: radius, style: .continuous),
                              interactive: false, tinted: false)

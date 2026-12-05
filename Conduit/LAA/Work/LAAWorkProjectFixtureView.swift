@@ -59,21 +59,20 @@ struct LAAWorkProjectFixtureView: View {
 
     private var phoneList: some View {
         ScrollView {
-            VStack(alignment: .leading, spacing: LAASpacing.x4) {
+            VStack(alignment: .leading, spacing: LAASpace.s8) {
                 VStack(spacing: 0) {
+                    Rectangle().fill(LAAColor.separator).frame(height: LAAStroke.rule).accessibilityHidden(true)
                     ForEach(Self.projects) { project in
                         LAAWorkProjectRow(project: project, activity: Self.activity(project.id))
-                        if project.id != Self.projects.last?.id {
-                            Divider().overlay(LAAColor.separator).padding(.leading, LAASpacing.x4)
-                        }
+                        Rectangle().fill(LAAColor.separator).frame(height: LAAStroke.rule).accessibilityHidden(true)
                     }
                 }
-                .background(LAAColor.surface, in: RoundedRectangle(cornerRadius: LAARadius.card, style: .continuous))
             }
-            .padding(LAASpacing.horizontal)
+            .padding(.horizontal, LAAType.canvas.margin * LAAType.platformScale)
+            .padding(.vertical, LAASpace.s16)
         }
         .background(LAAColor.background.ignoresSafeArea())
-        .navigationTitle(Text(verbatim: "プロジェクト"))
+        .navigationTitle(Text(verbatim: "Projects"))
         .toolbar {
             LAAChromeToolbarItem {
                 LAAChromeIconButton(systemName: "plus", label: "New Project") {}
@@ -126,13 +125,25 @@ struct LAAWorkProjectFixtureView: View {
         LAAMacListDetail {
             ScrollView {
                 LazyVStack(spacing: 0) {
-                    ForEach(Self.projects) { row in
+                    ForEach(Array(Self.projects.enumerated()), id: \.element.id) { index, row in
+                        let isSelected = row.id == project.id
+                        let nextSelected = (index + 1 < Self.projects.count) && Self.projects[index + 1].id == project.id
+                        if index == 0 && !isSelected {
+                            Rectangle().fill(LAAColor.separator).frame(height: LAAStroke.rule)
+                                .padding(.horizontal, LAASpace.s16)
+                                .accessibilityHidden(true)
+                        }
                         LAAWorkProjectRow(project: row, activity: Self.activity(row.id))
-                            .background(row.id == project.id ? LAAColor.selectionFill : .clear,
-                                        in: RoundedRectangle(cornerRadius: LAARadius.card))
+                            .background(isSelected ? LAAColor.selectionFill : .clear,
+                                        in: RoundedRectangle(cornerRadius: LAARadius.selection))
+                        if !isSelected && !nextSelected {
+                            Rectangle().fill(LAAColor.separator).frame(height: LAAStroke.rule)
+                                .padding(.horizontal, LAASpace.s16)
+                                .accessibilityHidden(true)
+                        }
                     }
                 }
-                .padding(.vertical, LAASpacing.x3)
+                .padding(.vertical, LAASpace.s8)
             }
         } detail: {
             NavigationStack { if state == .requirement { requirementScreen } else { detailScreen } }

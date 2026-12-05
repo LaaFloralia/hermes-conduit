@@ -572,10 +572,14 @@ struct LAAWorkDesktopProjectsView: View {
     @ObservedObject var drafts: ComposerDraftStore
     let refreshID: Int
     @Binding var linkedProject: String?
+    var createID = 0
+    var onCreateConsumed: () -> Void = {}
 
-    init(drafts: ComposerDraftStore, refreshID: Int, linkedProject: Binding<String?> = .constant(nil)) {
+    init(drafts: ComposerDraftStore, refreshID: Int, linkedProject: Binding<String?> = .constant(nil),
+         createID: Int = 0, onCreateConsumed: @escaping () -> Void = {}) {
         self.drafts = drafts; self.refreshID = refreshID
         _linkedProject = linkedProject
+        self.createID = createID; self.onCreateConsumed = onCreateConsumed
     }
 
     @State private var projects: [LAAWorkProject] = []
@@ -604,31 +608,31 @@ struct LAAWorkDesktopProjectsView: View {
         LAAMacListDetail {
             VStack(spacing: 0) {
                 VStack(alignment: .leading, spacing: LAASpacing.x3) {
-                    HStack {
-                        Button { showNew = true } label: {
-                            Label { Text(verbatim: "New Project") } icon: { Image(systemName: "plus") }
-                        }
-                        .buttonStyle(.laaPrimary)
-                        .fixedSize()
-                        .accessibilityIdentifier("work.projects.new")
-                        Spacer(minLength: 0)
+                    HStack(spacing: LAASpace.s8) {
+                        LAASearchField(placeholder: "Search", text: $search,
+                                       identifier: "work.projects.desktop.search", focus: $searchFocused)
                         LAAChromeIconButton(icon: .refresh, label: "Reload Project", identifier: "work.projects.reload") { reloadID += 1 }
                     }
-                    LAASearchField(placeholder: "Search", text: $search,
-                                   identifier: "work.projects.desktop.search", focus: $searchFocused)
                     if let failure { Text(verbatim: failure).laaTextStyle(.secondary).foregroundStyle(LAAColor.attention) }
                     if loading && projects.isEmpty { LAALoadingDots() }
                 }
                 .padding(LAASpacing.x3)
-                Rectangle().fill(LAAColor.separator).frame(height: 1)
+                Rectangle().fill(LAAColor.separator).frame(height: LAAStroke.rule)
                 ScrollViewReader { scrollProxy in
                     ScrollView {
                         LazyVStack(spacing: 0) {
-                            ForEach(visible) { project in
+                            ForEach(Array(visible.enumerated()), id: \.element.id) { index, project in
+                                let isSelected = selectedID == project.id
+                                let nextSelected = (index + 1 < visible.count) && visible[index + 1].id == selectedID
+                                if index == 0 && !isSelected {
+                                    Rectangle().fill(LAAColor.separator).frame(height: LAAStroke.rule)
+                                        .padding(.horizontal, LAASpace.s16)
+                                        .accessibilityHidden(true)
+                                }
                                 Button { selectedID = project.id } label: {
                                     LAAWorkProjectRow(project: project,
                                                       activity: project.isArchived ? .idle : LAAWorkProjectActivity.of(project.id, sessions: sessions))
-                                        .modifier(LAAWorkDesktopRowBackground(selected: selectedID == project.id))
+                                        .modifier(LAAWorkDesktopRowBackground(selected: isSelected))
                                 }
                                 .buttonStyle(.plain)
                                 .contextMenu {
@@ -639,9 +643,14 @@ struct LAAWorkDesktopProjectsView: View {
                                         Label { Text(verbatim: project.isArchived ? LAACopy.WorkTab.unarchive : LAACopy.WorkTab.archive) } icon: { Image(systemName: "archivebox") }
                                     }
                                 }
-                                .accessibilityAddTraits(selectedID == project.id ? .isSelected : [])
+                                .accessibilityAddTraits(isSelected ? .isSelected : [])
                                 .accessibilityIdentifier("work.project.\(project.id)")
                                 .id(project.id)
+                                if !isSelected && !nextSelected {
+                                    Rectangle().fill(LAAColor.separator).frame(height: LAAStroke.rule)
+                                        .padding(.horizontal, LAASpace.s16)
+                                        .accessibilityHidden(true)
+                                }
                             }
                             if visible.isEmpty && (hasLoaded || !loading) && failure == nil {
                                 Text(verbatim: showArchived ? LAACopy.macNoArchivedProjects : LAACopy.macNoProjects)
@@ -651,16 +660,23 @@ struct LAAWorkDesktopProjectsView: View {
                             Button {
                                 showArchived.toggle()
                             } label: {
-                                Label { Text(verbatim: showArchived ? "Back" : "Archived") }
-                                    icon: { Image(systemName: showArchived ? "arrow.uturn.left" : "archivebox") }
-                                    .laaTextStyle(.secondary).foregroundStyle(LAAColor.link)
-                                    .frame(minHeight: LAASpacing.minimumTouchTarget)
-                                    .padding(.horizontal, LAASpacing.x3)
-                                    .frame(maxWidth: .infinity, alignment: .leading)
+                                HStack(spacing: LAASpace.s8) {
+                                    LAAIconImage(showArchived ? .back : .archive, size: LAAIconSize.inline)
+                                    Text(verbatim: showArchived ? "Back" : "Archived")
+                                }
+                                .laaTextStyle(.secondary)
+                                .fontWeight(.medium)
+                                .foregroundStyle(LAAColor.secondaryText)
+                                .frame(minHeight: LAASpacing.minimumTouchTarget)
+                                .padding(.horizontal, LAASpace.s16)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                                .contentShape(Rectangle())
                             }
                             .buttonStyle(.plain)
+                            .padding(.top, LAASpace.s8)
                             .accessibilityIdentifier("work.projects.archiveToggle")
                         }
+                        .padding(.vertical, LAASpace.s8)
                     }
                     .onChange(of: scrollTargetID) { _, id in
                         guard let id else { return }
@@ -704,6 +720,9 @@ struct LAAWorkDesktopProjectsView: View {
         }
         .accessibilityIdentifier("work.desktop.projects")
         .laaWorkArchivePrompt($archivePrompt)
+        .onChange(of: createID, initial: true) { _, value in
+            guard value > 0 else { return }; showNew = true; onCreateConsumed()
+        }
         .sheet(isPresented: $showNew, onDismiss: { reloadID += 1 }) {
             LAAWorkProjectEditor(project: nil, canEditInstructions: true, drafts: drafts)
                 .environmentObject(bridge)

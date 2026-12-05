@@ -37,119 +37,89 @@ struct LAAWorkProjectMeter: View {
 
 // MARK: - List row
 
-/// One project in Work › Projects, on the phone and the Mac: ruled directly on
-/// ivory paper with its ref, title, editorial count, hairline dot-on-rule meter,
-/// Monet's 1-line note, and live activity mark.
+/// One project in Work › Projects, on the phone and the Mac (Option A — Editorial Ruled Minimal):
+/// spacious ruled row directly on paper with flush-left Project Title and a single right-aligned
+/// progress metric (fraction, quiet check when complete, or em-dash when no requirements).
+/// Secondary metadata (notes, timestamps, full meter, ref, activity) lives in `LAAWorkProjectHome`
+/// while remaining intact in VoiceOver accessibility labels.
 struct LAAWorkProjectRow: View {
     let project: LAAWorkProject
     var activity: LAAWorkProjectActivity = .idle
     @Environment(\.dynamicTypeSize) private var typeSize
     @Environment(\.laaDesktop) private var desktop
 
+    private var isCompleted: Bool {
+        guard let progress = project.progress, progress.total > 0 else { return false }
+        return progress.completed >= progress.total
+    }
+
+    private var rowMinHeight: CGFloat {
+        LAAType.canvas.rowTwoLine * LAAType.platformScale
+    }
+
     var body: some View {
-        VStack(alignment: .leading, spacing: LAASpace.s8) {
+        Group {
             if typeSize.isAccessibilitySize {
-                HStack(alignment: .firstTextBaseline, spacing: LAASpace.s8) {
-                    LAAWorkRefLabel(ref: project.ref)
-                    Spacer(minLength: LAASpace.s8)
-                    compactFraction
+                VStack(alignment: .leading, spacing: LAASpace.s4) {
+                    name.lineLimit(3)
+                    compactProgress
                 }
-                name.lineLimit(3)
             } else {
-                HStack(alignment: .firstTextBaseline, spacing: LAASpace.s8) {
-                    LAAWorkRefLabel(ref: project.ref)
-                    name.lineLimit(1).truncationMode(.middle)
+                HStack(alignment: .firstTextBaseline, spacing: LAASpace.s16) {
+                    name.lineLimit(1).truncationMode(.tail)
                     Spacer(minLength: LAASpace.s8)
-                    compactFraction
+                    compactProgress
                 }
-            }
-            progressLine
-            if let note = project.progressNote {
-                Text(verbatim: note)
-                    .laaTextStyle(.secondary)
-                    .foregroundStyle(LAAColor.secondaryText)
-                    .lineLimit(1)
             }
         }
-        .padding(.horizontal, desktop ? LAASpace.s16 : LAASpace.s4)
-        .padding(.vertical, LAASpace.s16)
-        .frame(maxWidth: .infinity, minHeight: LAASpacing.minimumRowHeight, alignment: .leading)
+        .padding(.horizontal, desktop ? LAASpace.s16 : 0)
+        .padding(.vertical, desktop ? LAASpace.s12 : LAASpace.s16)
+        .frame(maxWidth: .infinity, minHeight: rowMinHeight, alignment: .leading)
         .contentShape(Rectangle())
         .accessibilityElement(children: .combine)
         .accessibilityLabel(Text(verbatim: accessibilityText))
     }
 
     private var name: some View {
-        Text(verbatim: project.name).laaTextStyle(.body).fontWeight(.semibold)
+        Text(verbatim: project.name)
+            .laaTextStyle(.body)
+            .fontWeight(isCompleted ? .regular : .medium)
             .foregroundStyle(LAAColor.text)
     }
 
-    @ViewBuilder private var compactFraction: some View {
-        if let progress = project.progress, progress.total > 0 {
-            HStack(alignment: .firstTextBaseline, spacing: 2) {
-                Text(verbatim: "\(progress.completed)")
-                    .laaTextStyle(.body)
-                    .fontWeight(.semibold)
-                    .monospacedDigit()
-                    .foregroundStyle(LAAColor.link)
-                Text(verbatim: "/ \(progress.total)")
-                    .laaTextStyle(.note)
-                    .monospacedDigit()
-                    .foregroundStyle(LAAColor.secondaryText)
-            }
-            .fixedSize()
-        }
-    }
-
-    @ViewBuilder private var activityMark: some View {
-        switch activity {
-        case .idle: EmptyView()
-        case .running(let count), .decision(let count):
-            HStack(spacing: LAASpace.s4) {
-                LAAWorkStatusMark(status: activity == .running(count) ? .running : .decision)
-                Text(verbatim: "\(LAACopy.WorkProject.sessionStatus(activity == .running(count) ? .running : .decision)) \(count)")
-                    .laaTextStyle(.note).monospacedDigit().fixedSize(horizontal: true, vertical: false)
-                    .foregroundStyle(activity == .running(count) ? LAAColor.secondaryText : LAAColor.attention)
-            }
-            .accessibilityIdentifier("laa.work.project.activity.\(project.id)")
-        }
-    }
-
-    @ViewBuilder private var progressLine: some View {
-        let time = LAAWorkSessionStyle.relative(project.updatedAt ?? "")
-        if let progress = project.progress, progress.total > 0 {
-            VStack(alignment: .leading, spacing: LAASpace.s4) {
-                LAAWorkProjectMeter(fraction: progress.fraction)
-                if activity != .idle || time != nil {
-                    HStack(spacing: LAASpace.s8) {
-                        activityMark
-                        Spacer(minLength: 0)
-                        if let time {
-                            Text(verbatim: time)
-                                .laaTextStyle(.note)
-                                .monospacedDigit()
-                                .foregroundStyle(LAAColor.secondaryText)
-                                .lineLimit(1)
-                        }
+    @ViewBuilder private var compactProgress: some View {
+        Group {
+            if let progress = project.progress, progress.total > 0 {
+                if progress.completed >= progress.total {
+                    HStack(alignment: .center, spacing: LAASpace.s4) {
+                        LAAIconImage(.check, size: LAAIconSize.inline)
+                            .foregroundStyle(LAAColor.positive)
+                        Text(verbatim: "\(progress.completed)/\(progress.total)")
+                            .laaTextStyle(desktop ? .note : .secondary)
+                            .monospacedDigit()
+                            .foregroundStyle(LAAColor.secondaryText)
+                    }
+                } else {
+                    HStack(alignment: .firstTextBaseline, spacing: 1) {
+                        Text(verbatim: "\(progress.completed)")
+                            .laaTextStyle(.body)
+                            .fontWeight(.medium)
+                            .monospacedDigit()
+                            .foregroundStyle(LAAColor.link)
+                        Text(verbatim: "/\(progress.total)")
+                            .laaTextStyle(desktop ? .note : .secondary)
+                            .monospacedDigit()
+                            .foregroundStyle(LAAColor.secondaryText)
                     }
                 }
-            }
-            .accessibilityIdentifier("laa.work.project.progress.\(project.id)")
-        } else {
-            HStack(spacing: LAASpace.s8) {
-                Text(verbatim: ["—", LAACopy.WorkProject.noRequirementsShort].joined(separator: " · "))
-                    .laaTextStyle(.note).foregroundStyle(LAAColor.secondaryText).lineLimit(1)
-                activityMark
-                Spacer(minLength: 0)
-                if let time {
-                    Text(verbatim: time)
-                        .laaTextStyle(.note)
-                        .monospacedDigit()
-                        .foregroundStyle(LAAColor.secondaryText)
-                        .lineLimit(1)
-                }
+            } else {
+                Text(verbatim: "—")
+                    .laaTextStyle(.body)
+                    .foregroundStyle(LAAColor.secondaryText)
             }
         }
+        .fixedSize()
+        .accessibilityIdentifier("laa.work.project.progress.\(project.id)")
     }
 
     private var accessibilityText: String {

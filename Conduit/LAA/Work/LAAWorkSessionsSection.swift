@@ -908,6 +908,7 @@ struct LAAWorkSwipeRow<Content: View>: View {
     @Binding var openID: String?
     let leading: Action
     var trailing: Action?
+    var rowBackground: Color = LAAColor.surface
     let onOpen: () -> Void
     @ViewBuilder let content: () -> Content
 
@@ -922,7 +923,7 @@ struct LAAWorkSwipeRow<Content: View>: View {
                 if let trailing { actionButton(trailing, shown: offset < 0).frame(width: max(0, -offset)).opacity(offset < 0 ? 1 : 0) }
             }
             content()
-                .background(LAAColor.surface)
+                .background(rowBackground)
                 .contentShape(Rectangle())
                 .offset(x: offset)
                 // A completed drag must not also activate the row. Keep the

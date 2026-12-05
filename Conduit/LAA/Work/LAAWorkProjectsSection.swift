@@ -92,7 +92,8 @@ struct LAAWorkProjectsSection: View {
         if scrollsInternally {
             ScrollView {
                 listBody
-                    .padding(.horizontal, LAASpacing.horizontal)
+                    .padding(.horizontal, LAAType.canvas.margin * LAAType.platformScale)
+                    .padding(.top, LAASpace.s8)
                     .padding(.bottom, LAASpacing.x8)
             }
             .scrollIndicators(.hidden)
@@ -103,7 +104,7 @@ struct LAAWorkProjectsSection: View {
     }
 
     private var listBody: some View {
-        VStack(alignment: .leading, spacing: LAASpacing.x4) {
+        VStack(alignment: .leading, spacing: LAASpace.s8) {
             if let failure { LAAWorkFailure(text: failure) { Task { await load() } } }
             if loading && projects.isEmpty { LAALoadingDots() }
             if visibleProjects.isEmpty && (hasLoaded || !loading) && failure == nil {
@@ -119,6 +120,7 @@ struct LAAWorkProjectsSection: View {
                                                        systemImage: project.isArchived ? "tray.and.arrow.up" : "archivebox",
                                                        tint: LAAColor.attention,
                                                        identifier: "work.project.archive.\(project.id)") { toggleArchive(project) },
+                                        rowBackground: LAAColor.background,
                                         onOpen: { opened = project }) {
                             LAAWorkProjectRow(project: project,
                                               activity: project.isArchived ? .idle : LAAWorkProjectActivity.of(project.id, sessions: sessions))
@@ -136,10 +138,15 @@ struct LAAWorkProjectsSection: View {
             Button {
                 showArchived.toggle()
             } label: {
-                Label { Text(verbatim: showArchived ? "Back" : "Archived") }
-                    icon: { Image(systemName: showArchived ? "arrow.uturn.left" : "archivebox") }
-                    .laaTextStyle(.secondary).foregroundStyle(LAAColor.link)
-                    .frame(minHeight: LAASpacing.minimumTouchTarget)
+                HStack(spacing: LAASpace.s8) {
+                    LAAIconImage(showArchived ? .back : .archive, size: LAAIconSize.inline)
+                    Text(verbatim: showArchived ? "Back" : "Archived")
+                }
+                .laaTextStyle(.secondary)
+                .fontWeight(.medium)
+                .foregroundStyle(LAAColor.secondaryText)
+                .frame(minHeight: LAASpacing.minimumTouchTarget)
+                .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
             .accessibilityIdentifier("work.projects.archiveToggle")
