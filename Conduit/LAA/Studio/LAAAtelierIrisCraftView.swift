@@ -96,6 +96,149 @@ struct LAAAtelierIrisMascot: View {
     }
 }
 
+/// Idle / ready Atelier stage featuring Iris larger and prominently with a quiet,
+/// tasteful ambient craft halo and subtle interactive tap response.
+/// Strictly obeys owner rule: never alters Iris's eyes, mouth, or hands;
+/// Reduce Motion and Low Power Mode stay on the static 1024px hero illustration.
+struct LAAAtelierIrisIdleStage: View {
+    @Environment(\.scenePhase) private var scenePhase
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var lowPower = ProcessInfo.processInfo.isLowPowerModeEnabled
+    @State private var pulseCount = 0
+    @State private var pulseTimestamp: Double = 0
+    let size: CGFloat
+    var isActive = true
+    var promptActive = false
+
+    private var animate: Bool {
+        isActive && scenePhase == .active && !reduceMotion && !lowPower
+    }
+
+    var body: some View {
+        let stageWidth = size * 1.24
+        let stageHeight = size * 1.04
+        TimelineView(.animation(minimumInterval: 1.0 / 30, paused: !animate)) { context in
+            let now = animate ? context.date.timeIntervalSinceReferenceDate : nil
+            let breath = now.map { sin($0 * 2 * .pi / 4.2) } ?? 0
+            let pulseAge = now.map { max(0, $0 - pulseTimestamp) } ?? 99
+            let pulseBoost = (now != nil && pulseAge < 1.2) ? sin((1.0 - pulseAge / 1.2) * .pi) : 0
+            ZStack {
+                Canvas { graphics, frame in
+                    drawAmbientAura(
+                        in: graphics,
+                        size: frame,
+                        time: now,
+                        promptActive: promptActive,
+                        pulseBoost: pulseBoost
+                    )
+                }
+                .frame(width: stageWidth, height: stageHeight)
+                .accessibilityHidden(true)
+
+                LAAAtelierIrisMascot(size: size, allowsClip: false)
+                    .scaleEffect(now == nil ? 1 : 1 + 0.012 * (1 + breath) / 2 + 0.016 * pulseBoost)
+                    .offset(y: now == nil ? 0 : 2.2 * breath - 2.0 * pulseBoost)
+            }
+            .frame(width: stageWidth, height: stageHeight)
+        }
+        .contentShape(Rectangle())
+        .onTapGesture {
+            guard animate else { return }
+            Haptics.selection()
+            pulseTimestamp = Date().timeIntervalSinceReferenceDate
+            pulseCount &+= 1
+        }
+        .onReceive(NotificationCenter.default.publisher(for: .NSProcessInfoPowerStateDidChange)) { _ in
+            lowPower = ProcessInfo.processInfo.isLowPowerModeEnabled
+        }
+        .accessibilityHidden(true)
+    }
+
+    private func drawAmbientAura(
+        in context: GraphicsContext,
+        size: CGSize,
+        time: Double?,
+        promptActive: Bool,
+        pulseBoost: Double
+    ) {
+        let center = CGPoint(x: size.width / 2, y: size.height * 0.54)
+        let baseRadius = min(size.width, size.height) * 0.44
+        let accentAlpha = (promptActive ? 0.34 : 0.20) + 0.18 * pulseBoost
+
+        // Quiet ground orbit ring beneath Iris.
+        let floorRect = CGRect(
+            x: center.x - baseRadius * 0.92,
+            y: size.height * 0.78,
+            width: baseRadius * 1.84,
+            height: max(18, baseRadius * 0.24)
+        )
+        context.stroke(
+            Path(ellipseIn: floorRect),
+            with: .color(LAAColor.separator.opacity(0.72)),
+            lineWidth: LAAStroke.rule
+        )
+
+        // Subtle outer studio drafting circle.
+        let outerRect = CGRect(
+            x: center.x - baseRadius,
+            y: center.y - baseRadius,
+            width: baseRadius * 2,
+            height: baseRadius * 2
+        )
+        context.stroke(
+            Path(ellipseIn: outerRect),
+            with: .color(LAAColor.separator.opacity(0.45)),
+            style: StrokeStyle(lineWidth: LAAStroke.rule, dash: [3, 5])
+        )
+
+        // Two slow counter-drifting hairline arcs (atelier compass aesthetic).
+        let slowAngle = (time?.truncatingRemainder(dividingBy: 14.0) ?? 0) / 14.0 * 360
+        let arcRadius = baseRadius * (1.0 + 0.04 * pulseBoost)
+        var primaryArc = Path()
+        primaryArc.addArc(
+            center: center,
+            radius: arcRadius,
+            startAngle: .degrees(slowAngle - 65),
+            endAngle: .degrees(slowAngle - 10),
+            clockwise: false
+        )
+        context.stroke(primaryArc, with: .color(LAAColor.link.opacity(accentAlpha)), lineWidth: LAAStroke.rule)
+
+        var counterArc = Path()
+        counterArc.addArc(
+            center: center,
+            radius: arcRadius * 0.88,
+            startAngle: .degrees(-slowAngle + 115),
+            endAngle: .degrees(-slowAngle + 158),
+            clockwise: false
+        )
+        context.stroke(counterArc, with: .color(LAAColor.decorativeTan.opacity(0.32 + 0.16 * pulseBoost)), lineWidth: LAAStroke.rule)
+
+        // Three delicate four-point studio glints positioned strictly outside Iris's portrait silhouette.
+        let glints: [(CGPoint, CGFloat, Bool)] = [
+            (CGPoint(x: center.x + baseRadius * 0.86, y: center.y - baseRadius * 0.56), 3.4, true),
+            (CGPoint(x: center.x - baseRadius * 0.88, y: center.y - baseRadius * 0.34), 2.5, false),
+            (CGPoint(x: center.x + baseRadius * 0.78, y: center.y + baseRadius * 0.38), 2.2, false),
+        ]
+        for (index, entry) in glints.enumerated() {
+            let (anchor, radius, primary) = entry
+            let shimmer = time.map { 0.36 + 0.26 * sin($0 * 1.7 + Double(index) * 2.1) } ?? 0.45
+            let scaled = radius * CGFloat(1.0 + 0.25 * pulseBoost)
+            let star = Path { path in
+                for vertex in 0..<8 {
+                    let angle = Double(vertex) * .pi / 4
+                    let r = vertex.isMultiple(of: 2) ? scaled : scaled * 0.28
+                    let pt = CGPoint(x: anchor.x + cos(angle) * r, y: anchor.y + sin(angle) * r)
+                    if vertex == 0 { path.move(to: pt) } else { path.addLine(to: pt) }
+                }
+                path.closeSubpath()
+            }
+            let color = primary ? LAAColor.link : LAAColor.decorativeTan
+            context.fill(star, with: .color(color.opacity(min(0.85, shimmer + 0.2 * pulseBoost))))
+        }
+    }
+}
+
 struct LAAAtelierIrisCraftView: View {
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.accessibilityReduceMotion) private var reduceMotion

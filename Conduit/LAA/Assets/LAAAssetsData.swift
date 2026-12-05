@@ -150,7 +150,18 @@ enum LAADriveData {
             let search = components?.queryItems?.first(where: { $0.name == "query" })?.value
             let type = components?.queryItems?.first(where: { $0.name == "type" })?.value
             let cursor = components?.queryItems?.first(where: { $0.name == "cursor" })?.value
-            var objects: [[String: String]] = fixture == "empty" ? [] : account == "ultra" ? (folder == "ultra_folder_1" ? [
+            var objects: [[String: String]] = fixture == "empty" ? [] : fixture == "reorg" ? (account == "ultra" ? [
+                ["id": "u_final", "name": "確定版", "mimeType": "application/vnd.google-apps.folder", "kind": "folder"],
+                ["id": "u_latest", "name": "最新版", "mimeType": "application/vnd.google-apps.folder", "kind": "folder"],
+                ["id": "u_sys", "name": "LAA-Ultra", "mimeType": "application/vnd.google-apps.folder", "kind": "folder"],
+            ] : [
+                ["id": "ws_final", "name": "確定版", "mimeType": "application/vnd.google-apps.folder", "kind": "folder"],
+                ["id": "ws_latest", "name": "最新版", "mimeType": "application/vnd.google-apps.folder", "kind": "folder"],
+                ["id": "ws_studio", "name": "Studio", "mimeType": "application/vnd.google-apps.folder", "kind": "folder"],
+                ["id": "ws_staff", "name": "AI社員", "mimeType": "application/vnd.google-apps.folder", "kind": "folder"],
+                ["id": "ws_backup", "name": "LAA｜バックアップ", "mimeType": "application/vnd.google-apps.folder", "kind": "folder"],
+                ["id": "ws_rules", "name": "Drive運用ルール", "mimeType": "application/vnd.google-apps.document", "kind": "workspace_document"],
+            ]) : account == "ultra" ? (folder == "ultra_folder_1" ? [
                 ["id": "ultra_doc_2", "name": "Ultra Sample.pdf", "mimeType": "application/pdf", "kind": "file"]
             ] : [
                 ["id": "ultra_folder_1", "name": "LAA-Ultra", "mimeType": "application/vnd.google-apps.folder", "kind": "folder"],
@@ -200,6 +211,20 @@ enum LAADriveData {
         return nil
     }
     #endif
+
+    @MainActor static func accounts(bridge: LAABridgeSession) async throws -> [LAADriveAccountSummary] {
+        #if DEBUG
+        if let fixture {
+            let ultraConfigured = fixture != "ultraUnconfigured"
+            return [
+                LAADriveAccountSummary(id: "workspace", name: "Workspace", role: "company", configured: true, status: "connected", reason: nil),
+                LAADriveAccountSummary(id: "ultra", name: "Ultra", role: "personal", configured: ultraConfigured, status: ultraConfigured ? "connected" : "not_configured", reason: ultraConfigured ? nil : "drive_not_configured"),
+            ]
+        }
+        #endif
+        let result: LAABridgeResponse<LAADriveAccountsResponse> = try await bridge.request(method: "GET", path: "/v1/drive/accounts")
+        return result.data.accounts
+    }
 
     @MainActor static func page(path: String, bridge: LAABridgeSession) async throws -> LAADrivePage {
         #if DEBUG

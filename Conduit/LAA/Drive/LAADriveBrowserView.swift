@@ -18,6 +18,7 @@ struct LAADriveBrowserView: View {
     let revision: Int
     let refreshID: Int
     let account: LAADriveAccountID
+    let availableAccounts: [LAADriveAccountSummary]
     let onSelectAccount: ((LAADriveAccountID) -> Void)?
     let cached: (LAADriveBrowseQuery) -> LAADriveListingPage?
     let upload: (String?) -> Void
@@ -38,7 +39,9 @@ struct LAADriveBrowserView: View {
     let deepLinkToken: UInt64
     let onOpenLibraryItem: ((String) -> Void)?
 
-    init(revision: Int, refreshID: Int = 0, account: LAADriveAccountID = .workspace, onSelectAccount: ((LAADriveAccountID) -> Void)? = nil, cached: @escaping (LAADriveBrowseQuery) -> LAADriveListingPage? = { _ in nil }, upload: @escaping (String?) -> Void = { _ in }, load: @escaping Loader, loadThumbnail: @escaping ThumbnailLoader,
+    init(revision: Int, refreshID: Int = 0, account: LAADriveAccountID = .workspace,
+         availableAccounts: [LAADriveAccountSummary] = [],
+         onSelectAccount: ((LAADriveAccountID) -> Void)? = nil, cached: @escaping (LAADriveBrowseQuery) -> LAADriveListingPage? = { _ in nil }, upload: @escaping (String?) -> Void = { _ in }, load: @escaping Loader, loadThumbnail: @escaping ThumbnailLoader,
          resolveShortcut: @escaping ShortcutLoader,
          errorMessage: @escaping (Error) -> String, open: @escaping (LAADriveListingItem, [LAADriveItem]) -> Void,
          saveFolder: @escaping (LAADriveListingItem) -> Void = { _ in },
@@ -54,7 +57,9 @@ struct LAADriveBrowserView: View {
         self.onOpenLibraryItem = onOpenLibraryItem
         self.cached = cached; self.upload = upload
         self.revision = revision; self.refreshID = refreshID
-        self.account = account; self.onSelectAccount = onSelectAccount
+        self.account = account
+        self.availableAccounts = availableAccounts
+        self.onSelectAccount = onSelectAccount
         self.load = load
         self.loadThumbnail = loadThumbnail
         self.resolveShortcut = resolveShortcut
@@ -67,7 +72,6 @@ struct LAADriveBrowserView: View {
     @State private var section: LAADriveBrowseSection = .my
     @State private var folders: [LAADriveListingItem] = []
     @State private var search = ""
-    @State private var showRules = false
     @State private var layout: Layout = .grid
     @State private var waiting = true
     @State private var displayedKey: LoadKey?
@@ -87,6 +91,14 @@ struct LAADriveBrowserView: View {
     @State private var bucket: LAADriveCognitiveBucket = .all
     @State private var showSystemFolders = false
     private enum Layout: String { case grid, list }
+    private var accountOptions: [LAADriveAccountOption] {
+        LAADriveFolderTaxonomy.accountOptions(from: availableAccounts, selected: account)
+    }
+    private var currentAccountOption: LAADriveAccountOption {
+        accountOptions.first { $0.account == account }
+            ?? LAADriveAccountOption(account: account, displayName: account.accountName,
+                                     roleHint: LAADriveFolderTaxonomy.storageRoleHint(for: account), configured: true)
+    }
     private var preferenceKey: String { "drive.presentation.\(bridge.deviceID ?? "none").\(account.rawValue).\(section.rawValue).\(folders.last?.id ?? "root")" }
     private var taxonomyResult: LAADriveTaxonomyResult {
         let sorted = controller.items.sorted {
@@ -136,18 +148,22 @@ struct LAADriveBrowserView: View {
 
     private var browser: some View {
         VStack(alignment: .leading, spacing: LAASpacing.x4) {
-            accountSwitcher
-            if folders.isEmpty && search.isEmpty {
-                cognitiveBucketBar
+            searchField
+            driveControlsRow
+            if folders.isEmpty && search.isEmpty && bucket != .all {
+                Text(verbatim: bucket.caption)
+                    .laaTextStyle(.note)
+                    .foregroundStyle(LAAColor.secondaryText)
             }
-            desktopBreadcrumb
+            if !folders.isEmpty || section != .my {
+                folderBreadcrumb
+            }
             if let depthNote = LAADriveFolderTaxonomy.depthGuidance(trailCount: folders.count) {
                 Text(verbatim: depthNote)
                     .laaTextStyle(.note)
                     .foregroundStyle(LAAColor.secondaryText)
                     .accessibilityIdentifier("laa.drive.depthGuidance")
             }
-            searchField
             if availableKinds.count > 1 { filters }
             if folders.isEmpty && search.isEmpty {
                 studioLibraryShortcuts
@@ -155,7 +171,7 @@ struct LAADriveBrowserView: View {
             results
             if taxonomyResult.hiddenSystemCount > 0 && !showSystemFolders {
                 HStack(spacing: LAASpace.s8) {
-                    Text(verbatim: "機械・一時フォルダ \(taxonomyResult.hiddenSystemCount)件を非表示")
+                    Text(verbatim: "システム・バックアップ \(taxonomyResult.hiddenSystemCount)件を非表示")
                         .laaTextStyle(.note)
                         .foregroundStyle(LAAColor.secondaryText)
                     Spacer(minLength: 0)
@@ -174,7 +190,6 @@ struct LAADriveBrowserView: View {
             }
         }
         .tint(LAAColor.link)
-        .navigationDestination(isPresented: $showRules) { LAADriveOperatingRulesView(surface: .drive, account: account) }
         .refreshable { await reload(key, debounce: false) }
         .task(id: preferenceKey) {
             layout = Layout(rawValue: UserDefaults.standard.string(forKey: preferenceKey + ".layout") ?? "") ?? (desktop ? .list : .grid)
@@ -243,7 +258,10 @@ struct LAADriveBrowserView: View {
                 return .document
             })
         }
-        .onDisappear { cancelResolution() }
+        .onDisappear {
+            dismissSearchFocus()
+            cancelResolution()
+        }
         // ⌘F and ⌘R act on this column: the search field above the list and
         // the header's reload, the same two controls the Mac shows. Upload
         // keeps its own button, so the File menu's new item is off by name.
@@ -257,95 +275,117 @@ struct LAADriveBrowserView: View {
         ))
     }
 
-    @ViewBuilder private var accountSwitcher: some View {
-        if let onSelectAccount {
-            HStack(spacing: LAASpacing.x4) {
-                ForEach(LAADriveAccountID.allCases, id: \.self) { option in
-                    let isSelected = option == account
-                    Button {
-                        guard option != account else { return }
-                        searchFocused = false
-                        folders = []
-                        search = ""
-                        section = .my
-                        fileType = .all
-                        availableKinds = []
-                        navigationError = nil
-                        cancelResolution()
-                        onSelectAccount(option)
-                    } label: {
-                        Text(verbatim: option.accountName)
-                            .laaTextStyle(.body)
-                            .fontWeight(isSelected ? .semibold : .regular)
-                            .foregroundStyle(isSelected ? LAAColor.link : LAAColor.secondaryText)
-                            .padding(.horizontal, LAASpacing.x1)
-                            .frame(minHeight: (desktop ? LAACanvas.mac : .iphone).touchTarget)
-                            .overlay(alignment: .bottom) {
-                                if isSelected {
-                                    Rectangle()
-                                        .fill(LAAColor.link)
-                                        .frame(height: LAAStroke.ruleStrong)
-                                }
-                            }
-                            .contentShape(Rectangle())
-                    }
-                    .buttonStyle(.plain)
-                    .accessibilityAddTraits(isSelected ? .isSelected : [])
-                    .accessibilityIdentifier("laa.drive.account.\(option.rawValue)")
-                }
-                Spacer(minLength: 0)
-                Text(verbatim: LAADriveFolderTaxonomy.storageRoleHint(for: account))
-                    .laaTextStyle(.note)
-                    .foregroundStyle(LAAColor.secondaryText)
-                    .lineLimit(1)
+    /// Compact dropdown bar for dynamic Drive selection + category filter + Drive menu,
+    /// positioned directly below the Liquid Glass search bar. Uses opaque paper surfaces
+    /// (radius 12) so the screen stays strictly within the 3-glass-cluster limit.
+    private var driveControlsRow: some View {
+        HStack(spacing: LAASpace.s8) {
+            if onSelectAccount != nil {
+                accountDropdown
             }
-            .overlay(alignment: .bottom) {
-                Rectangle().fill(LAAColor.separator).frame(height: LAAStroke.rule)
+            if folders.isEmpty && search.isEmpty {
+                categoryDropdown
             }
-            .accessibilityElement(children: .contain)
-            .accessibilityIdentifier("laa.drive.accounts")
-        }
-    }
-
-    /// Cognitive-load entrance filter (`すべて` / `案件` / `参考` / `公式`) at Drive root.
-    private var cognitiveBucketBar: some View {
-        VStack(alignment: .leading, spacing: LAASpace.s4) {
-            HStack(spacing: LAASpace.s12) {
-                ForEach(LAADriveCognitiveBucket.allCases) { option in
-                    let selected = bucket == option
-                    Button {
-                        bucket = option
-                        searchFocused = false
-                    } label: {
-                        Text(verbatim: option.jaTitle)
-                            .laaTextStyle(.secondary)
-                            .fontWeight(selected ? .semibold : .regular)
-                            .foregroundStyle(selected ? LAAColor.link : LAAColor.secondaryText)
-                            .padding(.horizontal, LAASpace.s4)
-                            .frame(minHeight: (desktop ? LAACanvas.mac : .iphone).touchTarget)
-                            .overlay(alignment: .bottom) {
-                                if selected {
-                                    Rectangle().fill(LAAColor.link).frame(height: LAAStroke.ruleStrong)
-                                }
-                            }
-                            .contentShape(Rectangle())
-                    }
-                    .buttonStyle(.plain)
-                    .accessibilityAddTraits(selected ? .isSelected : [])
-                    .accessibilityIdentifier(option.accessibilityIdentifier)
-                }
-                Spacer(minLength: 0)
-            }
-            .overlay(alignment: .bottom) {
-                Rectangle().fill(LAAColor.separator).frame(height: LAAStroke.rule)
-            }
-            if bucket != .all {
-                Text(verbatim: bucket.caption)
-                    .laaTextStyle(.note)
-                    .foregroundStyle(LAAColor.secondaryText)
-            }
+            Spacer(minLength: 0)
+            fileMenu
         }
         .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("laa.drive.controls")
+    }
+
+    private func dropdownFace(symbol: String, title: String, isFiltered: Bool = false) -> some View {
+        let shape = RoundedRectangle(cornerRadius: LAARadius.button, style: .continuous)
+        return HStack(spacing: LAASpace.s4) {
+            Image(systemName: symbol)
+                .font(.system(size: LAAIconSize.inline, weight: .medium))
+                .foregroundStyle(isFiltered ? LAAColor.link : LAAColor.secondaryText)
+                .accessibilityHidden(true)
+            Text(verbatim: title)
+                .laaTextStyle(.secondary)
+                .fontWeight(.medium)
+                .foregroundStyle(isFiltered ? LAAColor.link : LAAColor.text)
+                .lineLimit(1)
+            Image(systemName: "chevron.up.chevron.down")
+                .font(.system(size: 12, weight: .semibold))
+                .scaleEffect(10.0 / 12.0)
+                .foregroundStyle(LAAColor.secondaryText)
+                .accessibilityHidden(true)
+        }
+        .padding(.horizontal, LAASpace.s12)
+        .frame(height: 36)
+        .background(LAAColor.surface, in: shape)
+        .overlay(shape.strokeBorder(isFiltered ? LAAColor.link : LAAColor.separator, lineWidth: LAAStroke.rule))
+        .frame(minHeight: (desktop ? LAACanvas.mac : .iphone).touchTarget)
+        .contentShape(Rectangle())
+    }
+
+    private var accountDropdown: some View {
+        Menu {
+            ForEach(accountOptions) { option in
+                Button {
+                    guard option.account != account else { return }
+                    dismissSearchFocus()
+                    folders = []
+                    search = ""
+                    section = .my
+                    fileType = .all
+                    availableKinds = []
+                    navigationError = nil
+                    cancelResolution()
+                    onSelectAccount?(option.account)
+                } label: {
+                    if option.account == account {
+                        Label {
+                            Text(verbatim: "\(option.displayName)（\(option.roleHint)）")
+                        } icon: {
+                            Image(systemName: "checkmark")
+                        }
+                    } else {
+                        Text(verbatim: "\(option.displayName)（\(option.roleHint)）")
+                    }
+                }
+                .accessibilityIdentifier("laa.drive.account.\(option.account.rawValue)")
+            }
+        } label: {
+            dropdownFace(symbol: "externaldrive", title: currentAccountOption.displayName)
+        }
+        .menuStyle(.borderlessButton)
+        .menuIndicator(.hidden)
+        .accessibilityLabel(Text(verbatim: "ドライブ切替"))
+        .accessibilityValue(Text(verbatim: currentAccountOption.displayName))
+        .accessibilityIdentifier("laa.drive.accounts")
+    }
+
+    private var categoryDropdown: some View {
+        Menu {
+            ForEach(LAADriveCognitiveBucket.allCases) { option in
+                Button {
+                    dismissSearchFocus()
+                    bucket = option
+                } label: {
+                    if bucket == option {
+                        Label {
+                            Text(verbatim: "\(option.jaTitle) — \(option.caption)")
+                        } icon: {
+                            Image(systemName: "checkmark")
+                        }
+                    } else {
+                        Text(verbatim: "\(option.jaTitle) — \(option.caption)")
+                    }
+                }
+                .accessibilityIdentifier(option.accessibilityIdentifier)
+            }
+        } label: {
+            dropdownFace(
+                symbol: "line.3.horizontal.decrease",
+                title: bucket.jaTitle,
+                isFiltered: bucket != .all
+            )
+        }
+        .menuStyle(.borderlessButton)
+        .menuIndicator(.hidden)
+        .accessibilityLabel(Text(verbatim: "カテゴリ絞り込み"))
+        .accessibilityValue(Text(verbatim: bucket.jaTitle))
         .accessibilityIdentifier("laa.drive.buckets")
     }
 
@@ -392,44 +432,65 @@ struct LAADriveBrowserView: View {
         .accessibilityIdentifier("laa.atelier.library.\(id)")
     }
 
-    /// Persistent current-location bar with explicit Back button + clickable breadcrumbs
-    /// so neither iPhone nor Mac ever loses orientation inside nested Drive folders.
-    private var desktopBreadcrumb: some View {
+    /// Shown only when navigated inside a subfolder (or non-default Drive location),
+    /// eliminating the confusing 'マイドライブ' root row on initial Drive view.
+    private var folderBreadcrumb: some View {
         HStack(spacing: LAASpacing.x1) {
-            if !folders.isEmpty {
-                Button {
+            Button {
+                dismissSearchFocus()
+                if !folders.isEmpty {
                     folders.removeLast()
+                } else {
+                    section = .my
+                }
+                search = ""
+            } label: {
+                Image(systemName: "arrow.left")
+                    .font(.system(size: LAAIconSize.inline, weight: .semibold))
+                    .foregroundStyle(LAAColor.link)
+                    .frame(minWidth: LAASpacing.minimumTouchTarget, minHeight: LAASpacing.minimumTouchTarget)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel(Text(verbatim: "前のフォルダ"))
+            .accessibilityIdentifier("laa.drive.browser.back")
+
+            if section != .my {
+                Button {
+                    dismissSearchFocus()
+                    folders = []
                     search = ""
                 } label: {
-                    Image(systemName: "arrow.left")
-                        .font(.system(size: LAAIconSize.inline, weight: .semibold))
-                        .foregroundStyle(LAAColor.link)
-                        .frame(minWidth: LAASpacing.minimumTouchTarget, minHeight: LAASpacing.minimumTouchTarget)
-                        .contentShape(Rectangle())
+                    section.label.laaTextStyle(.secondary)
+                        .foregroundStyle(folders.isEmpty ? LAAColor.text : LAAColor.link)
                 }
                 .buttonStyle(.plain)
-                .accessibilityLabel(Text(verbatim: "前のフォルダ"))
-                .accessibilityIdentifier("laa.drive.browser.back")
+                .frame(minHeight: LAASpacing.minimumTouchTarget)
             }
-            Button { folders = []; search = "" } label: {
-                section.label.laaTextStyle(.secondary)
-                    .foregroundStyle(folders.isEmpty ? LAAColor.text : LAAColor.link)
-            }
-            .buttonStyle(.plain).frame(minHeight: LAASpacing.minimumTouchTarget)
-            .accessibilityIdentifier("laa.drive.browser.root")
+
             ForEach(Array(folders.enumerated()), id: \.element.id) { index, folder in
-                Text("/").laaTextStyle(.secondary).foregroundStyle(LAAColor.secondaryText)
-                    .accessibilityHidden(true)
-                Button { folders = Array(folders.prefix(index + 1)); search = "" } label: {
-                    Text(verbatim: folder.item.name).laaTextStyle(.secondary).lineLimit(1)
+                if index > 0 || section != .my {
+                    Text("/").laaTextStyle(.secondary).foregroundStyle(LAAColor.secondaryText)
+                        .accessibilityHidden(true)
+                }
+                Button {
+                    dismissSearchFocus()
+                    folders = Array(folders.prefix(index + 1))
+                    search = ""
+                } label: {
+                    Text(verbatim: folder.item.name)
+                        .laaTextStyle(.secondary)
+                        .fontWeight(index == folders.count - 1 ? .semibold : .regular)
+                        .lineLimit(1)
                         .foregroundStyle(index == folders.count - 1 ? LAAColor.text : LAAColor.link)
                 }
-                .buttonStyle(.plain).frame(minHeight: LAASpacing.minimumTouchTarget)
+                .buttonStyle(.plain)
+                .frame(minHeight: LAASpacing.minimumTouchTarget)
             }
             Spacer(minLength: 0)
-            fileMenu
         }
         .frame(minHeight: LAASpacing.minimumTouchTarget)
+        .accessibilityIdentifier("laa.drive.browser.breadcrumb")
     }
 
     private var filters: some View {
@@ -441,7 +502,7 @@ struct LAADriveBrowserView: View {
 
     @ViewBuilder private var filterButtons: some View {
         ForEach(LAADriveFileFilter.allCases.filter { $0 == .all || availableKinds.contains($0) }, id: \.self) { option in
-            Button { fileType = option; searchFocused = false } label: {
+            Button { fileType = option; dismissSearchFocus() } label: {
                 option.label.laaTextStyle(.secondary)
                     .foregroundStyle(option == fileType ? LAAColor.link : LAAColor.secondaryText)
                     .padding(.horizontal, LAASpacing.x2).frame(minHeight: (desktop ? LAACanvas.mac : .iphone).touchTarget)
@@ -456,8 +517,14 @@ struct LAADriveBrowserView: View {
     }
 
     private var searchField: some View {
-        LAASearchField(placeholder: LAACopy.chatsSearch, text: $search,
-                       identifier: "laa.drive.browser.search", focus: $searchFocused)
+        LAASearchField(
+            placeholder: LAACopy.chatsSearch,
+            text: $search,
+            identifier: "laa.drive.browser.search",
+            focus: $searchFocused,
+            showsDismissWhenFocused: true
+        )
+        .laaTabBarKeepsVisibleDuringKeyboard(searchFocused)
     }
 
     private var fileMenu: some View {
@@ -475,14 +542,17 @@ struct LAADriveBrowserView: View {
                     else { Label(String("システム枠を表示"), systemImage: "eye") }
                 }
                 .accessibilityIdentifier("laa.drive.systemFolders.toggle")
-                Button("Rules", systemImage: "doc.text") { showRules = true }
-                    .accessibilityIdentifier("laa.drive.rules")
                 Button("Upload", systemImage: "plus") { upload(folders.last?.id) }
                 if let folder = folders.last {
                     Button(String("Save Offline"), systemImage: "arrow.down.circle") { saveFolder(folder) }
                 }
                 NavigationLink(String("Saved Offline")) { LAADriveOfflineScreen(account: account) }
             }
+    }
+
+    private func dismissSearchFocus() {
+        searchFocused = false
+        UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
     }
 
     @ViewBuilder private var results: some View {
@@ -617,6 +687,7 @@ struct LAADriveBrowserView: View {
     }
 
     private func navigateOrOpen(_ entry: LAADriveListingItem) {
+        dismissSearchFocus()
         if entry.item.isFolder {
             guard !folders.contains(where: { $0.id == entry.id }) else {
                 navigationError = AppLocalization.string("This folder is already in the current path.")
@@ -624,7 +695,6 @@ struct LAADriveBrowserView: View {
             }
             folders.append(entry)
             search = ""
-            searchFocused = false
         } else {
             var images = visibleItems.map(\.item).filter { entry.item.isMedia ? $0.isMedia : $0.isImage }
             if entry.item.isImage && !images.contains(where: { $0.id == entry.id }) { images.append(entry.item) }

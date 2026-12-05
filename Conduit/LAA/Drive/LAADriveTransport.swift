@@ -41,15 +41,59 @@ enum LAADrivePaths {
     }
 }
 
-enum LAADriveAccountID: String, CaseIterable, Codable, Hashable, Sendable {
-    case workspace, ultra
+/// Extensible Drive account identifier (supports Workspace, Ultra, and future drives
+/// dynamically returned by `/v1/drive/accounts` such as Ultra 2 or removed accounts).
+struct LAADriveAccountID: RawRepresentable, CaseIterable, Codable, Hashable, Sendable, Identifiable {
+    let rawValue: String
+    var id: String { rawValue }
+
+    static let workspace = LAADriveAccountID(unchecked: "workspace")
+    static let ultra = LAADriveAccountID(unchecked: "ultra")
+    static let allCases: [LAADriveAccountID] = [.workspace, .ultra]
+
+    private init(unchecked rawValue: String) {
+        self.rawValue = rawValue
+    }
+
+    init?(rawValue: String) {
+        let normalized = rawValue.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        guard (1...40).contains(normalized.utf8.count),
+              let first = normalized.unicodeScalars.first,
+              Self.startScalars.contains(first),
+              normalized.unicodeScalars.allSatisfy(Self.allowedScalars.contains) else {
+            return nil
+        }
+        self.rawValue = normalized
+    }
+
+    init(from decoder: Decoder) throws {
+        let container = try decoder.singleValueContainer()
+        let raw = try container.decode(String.self)
+        guard let parsed = LAADriveAccountID(rawValue: raw) else {
+            throw DecodingError.dataCorruptedError(in: container, debugDescription: "Invalid Drive account id: \(raw)")
+        }
+        self = parsed
+    }
+
+    func encode(to encoder: Encoder) throws {
+        var container = encoder.singleValueContainer()
+        try container.encode(rawValue)
+    }
 
     var accountName: String {
-        switch self {
-        case .workspace: return "Workspace"
-        case .ultra: return "Ultra"
+        switch rawValue {
+        case "workspace": return "Workspace"
+        case "ultra": return "Ultra"
+        default:
+            return rawValue
+                .replacingOccurrences(of: "_", with: " ")
+                .replacingOccurrences(of: "-", with: " ")
+                .capitalized
         }
     }
+
+    private static let startScalars = CharacterSet(charactersIn: "abcdefghijklmnopqrstuvwxyz0123456789")
+    private static let allowedScalars = CharacterSet(charactersIn: "abcdefghijklmnopqrstuvwxyz0123456789_-")
 }
 
 enum LAADriveRangeError: Error, Equatable {

@@ -623,6 +623,51 @@ final class LAAStudioTests: XCTestCase {
         XCTAssertEqual(atelierHeight, driveHeight, accuracy: 0.01, "Drive header chrome height must match Atelier pixel-for-pixel")
     }
 
+    func testAtelierShowsIrisHeroWhenIdleAndTrimsRecentToTwoItems() {
+        XCTAssertTrue(LAAStudioHomeView.atelierShowsIrisHero(generating: false))
+        XCTAssertFalse(LAAStudioHomeView.atelierShowsIrisHero(generating: true))
+        XCTAssertEqual(LAAStudioHomeView.atelierRecentLimit, 2)
+        XCTAssertEqual(LAAStudioHomeView.atelierRecentItems(["a", "b", "c", "d"]), ["a", "b"])
+        XCTAssertEqual(LAAStudioHomeView.atelierRecentItems(["a"]), ["a"])
+        XCTAssertTrue(LAAStudioHomeView.atelierRecentItems([String]()).isEmpty)
+    }
+
+    func testAtelierIssueBannerRespectsDismissalAndNewerCompletedPiece() {
+        let failed = LAAStudioRecord(
+            request: atelierRequest(id: requestID),
+            status: "failed",
+            bootId: "boot-1",
+            updatedAt: "2026-12-05T01:54:19Z",
+            report: nil
+        )
+        XCTAssertTrue(LAAStudioHomeView.shouldDisplayAtelierIssue(failed, dismissedIDs: [], latestPieceStamp: nil))
+        XCTAssertFalse(LAAStudioHomeView.shouldDisplayAtelierIssue(failed, dismissedIDs: [requestID], latestPieceStamp: nil))
+        XCTAssertTrue(LAAStudioHomeView.shouldDisplayAtelierIssue(failed, dismissedIDs: [], latestPieceStamp: "2026-12-04T12:00:00Z"))
+        XCTAssertFalse(LAAStudioHomeView.shouldDisplayAtelierIssue(failed, dismissedIDs: [], latestPieceStamp: "2026-12-05T02:00:00Z"))
+    }
+
+    func testAtelierModelCatalogProvidesHumanClearJapaneseLabelsAndSubtitles() {
+        let chroma = LAAAtelierModelCatalog.modelDisplay(id: "chroma1-hd", rawLabel: "chroma1-hd", engineID: "colab-ultra", kind: "image")
+        XCTAssertTrue(chroma.title.contains("Chroma1-HD"))
+        XCTAssertTrue(chroma.subtitle.contains("Colab"))
+        XCTAssertFalse(chroma.title == "chroma1-hd")
+
+        let wan = LAAAtelierModelCatalog.modelDisplay(id: "wan2.2-ti2v-5b", rawLabel: "wan2.2-ti2v-5b", engineID: "colab-ultra", kind: "video")
+        XCTAssertTrue(wan.title.contains("Wan 2.2"))
+        XCTAssertTrue(wan.subtitle.contains("動画") || wan.subtitle.contains("映像"))
+        XCTAssertFalse(wan.title == "wan2.2-ti2v-5b")
+
+        let googleImage = LAAAtelierCapability.Engine(
+            id: "google-ultra",
+            label: "Google AI Ultra",
+            readiness: "ready",
+            checkedAt: "2026-12-05T00:00:00Z",
+            models: [.init(id: "nano-banana", label: "Nano Banana", selectable: false)]
+        )
+        XCTAssertEqual(LAAAtelierModelCatalog.buttonLabel(engine: googleImage, modelID: nil, kind: "image"), "Nano Banana")
+        XCTAssertNil(LAAAtelierModelCatalog.footerNote(for: googleImage))
+    }
+
     private func project(driveURL: String? = nil, deliveredRevision: Int? = nil,
                          pages: [LAAStudioPage] = [], assets: [LAAStudioAsset]? = nil) -> LAAStudioProject {
         .init(id: "work-1", title: "Work title", revision: 1, pages: pages, assets: assets,

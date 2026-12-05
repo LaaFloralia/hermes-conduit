@@ -19,6 +19,11 @@ struct LAASearchField: View {
     /// opaque `surface` with a 1pt rule, radius 12 (opaque controls are not
     /// capsules).
     var glass = true
+    /// When true, focusing the field exposes a one-tap dismiss action even while the text is empty,
+    /// so inline top search bars (such as Drive) never trap keyboard focus.
+    var showsDismissWhenFocused = false
+
+    private var isFocused: Bool { focus?.wrappedValue == true }
 
     var body: some View {
         HStack(spacing: LAASpacing.x3) {
@@ -37,6 +42,19 @@ struct LAASearchField: View {
                 .accessibilityLabel(Text(verbatim: LAACopy.searchClear))
                 .accessibilityIdentifier("\(identifier).clear")
                 .macTooltip(LAACopy.searchClear)
+            } else if showsDismissWhenFocused && isFocused {
+                Button(action: leaveField) {
+                    Text(verbatim: "完了")
+                        .laaTextStyle(.secondary)
+                        .fontWeight(.medium)
+                        .foregroundStyle(LAAColor.link)
+                        .padding(.horizontal, LAASpace.s8)
+                        .frame(minHeight: LAASpacing.minimumTouchTarget)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel(Text(verbatim: "検索を閉じる"))
+                .accessibilityIdentifier("\(identifier).dismiss")
             }
         }
         // The clear button carries the touch target, so the trailing inset is
@@ -74,8 +92,10 @@ struct LAASearchField: View {
     }
 
     private func leaveField() {
-        guard let focus else { return }
-        focus.wrappedValue = false
+        focus?.wrappedValue = false
+        #if canImport(UIKit)
+        UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
+        #endif
     }
 }
 

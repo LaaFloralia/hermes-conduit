@@ -224,6 +224,27 @@ public enum LAAGlassTabBarLayout {
     static let edgeGiveFraction = 0.25
     /// The lens while a finger is on the bar (Reduce Motion: 1, it does not grow).
     static let lensScale = (width: 1.14, height: 1.16)
+    /// Whether the glass tab bar overlay should hide given host hiding, software keyboard visibility,
+    /// active keyboard-keep opt-in (e.g. top-of-screen Drive search), and settings-card expansion.
+    public static func isBarHidden(
+        isHidden: Bool,
+        keyboardVisible: Bool,
+        keepsVisibleDuringKeyboard: Bool = false,
+        isExpanded: Bool = false,
+        keyboardOwnedByCard: Bool = false
+    ) -> Bool {
+        isHidden || (keyboardVisible && !keepsVisibleDuringKeyboard && !isExpanded && !keyboardOwnedByCard)
+    }
+
+    /// Whether scroll content reserves the tab bar's height at the bottom edge.
+    public static func reservesClearance(
+        visible: Bool,
+        keyboardVisible: Bool,
+        keepsVisibleDuringKeyboard: Bool = false
+    ) -> Bool {
+        visible && (!keyboardVisible || keepsVisibleDuringKeyboard)
+    }
+
     /// The coordinate space of the slide gesture: the tab capsule.
     static let trackSpace = "laa.tabbar.track"
 }
@@ -246,9 +267,27 @@ public extension View {
 
     /// Reserves the bar's height at the bottom of scrolling content so the last row clears the glass while the
     /// content still flows under it. The reserve is given back while the software keyboard is shown (the bar is
-    /// hidden then), so a bottom field sits on the keyboard.
+    /// hidden then), unless an active screen opted into `laaTabBarKeepsVisibleDuringKeyboard`.
     func laaTabBarClearance(_ visible: Bool = true) -> some View {
         modifier(LAATabBarClearance(visible: visible))
+    }
+
+    /// Keeps the bottom glass tab bar visible while the software keyboard is active (for top-of-screen
+    /// search inputs such as Drive Search where focusing search must never cause the bottom tab bar to vanish).
+    func laaTabBarKeepsVisibleDuringKeyboard(_ active: Bool = true) -> some View {
+        modifier(LAATabBarKeyboardKeepModifier(active: active))
+    }
+}
+
+private struct LAATabBarKeyboardKeepModifier: ViewModifier {
+    let active: Bool
+    @State private var token = UUID()
+
+    func body(content: Content) -> some View {
+        content
+            .onAppear { LAAKeyboardState.shared.setKeepTabBarVisible(active, token: token) }
+            .onChange(of: active) { _, next in LAAKeyboardState.shared.setKeepTabBarVisible(next, token: token) }
+            .onDisappear { LAAKeyboardState.shared.setKeepTabBarVisible(false, token: token) }
     }
 }
 
@@ -258,13 +297,19 @@ private struct LAATabBarClearance: ViewModifier {
 
     func body(content: Content) -> some View {
         let keyboard = LAAKeyboardState.shared.isVisible
+        let keepsVisible = LAAKeyboardState.shared.keepsTabBarVisible
+        let reserves = LAAGlassTabBarLayout.reservesClearance(
+            visible: visible,
+            keyboardVisible: keyboard,
+            keepsVisibleDuringKeyboard: keepsVisible
+        )
         return content
             .safeAreaInset(edge: .bottom, spacing: 0) {
                 Color.clear
-                    .frame(height: visible && !keyboard
+                    .frame(height: reserves
                         ? LAAGlassTabBarLayout.contentClearance(safeBottom: safeBottom) : 0)
                     // Only the keyboard's coming and going eases the reserve; a host's own `visible` stays instant.
-                    .animation(.easeInOut(duration: LAAMotionToken.base), value: keyboard)
+                    .animation(.easeInOut(duration: LAAMotionToken.base), value: reserves)
                     .accessibilityHidden(true)
                     .allowsHitTesting(false)
             }
@@ -286,7 +331,14 @@ struct LAAGlassTabBarOverlay<ID: Hashable, Card: View>: View {
 
     var body: some View {
         let keyboard = LAAKeyboardState.shared.isVisible
-        let hidden = isHidden || (keyboard && !isExpanded && !keyboardOwnedByCard)
+        let keepsVisible = LAAKeyboardState.shared.keepsTabBarVisible
+        let hidden = LAAGlassTabBarLayout.isBarHidden(
+            isHidden: isHidden,
+            keyboardVisible: keyboard,
+            keepsVisibleDuringKeyboard: keepsVisible,
+            isExpanded: isExpanded,
+            keyboardOwnedByCard: keyboardOwnedByCard
+        )
         return GeometryReader { proxy in
             let width = proxy.size.width
             let margin = LAAGlassTabBarLayout.margin(forWidth: width)

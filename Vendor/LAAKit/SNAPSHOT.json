@@ -1,5 +1,5 @@
 {
-  "commit": "11b1d0398d0002f9ee912ed0e716326e4c06c33b",
+  "commit": "b58621975897bf08ed4f154f70c7d5cc25fa1bd7",
   "files": {
     "LICENSES.md": "41d821817bce8a51a37a8a9c01791092d79bb4c79865e7c94e7baf94b9e82365",
     "Package.swift": "bd5633c7965dee359a5e114965572580a5b25a3d267f55ab7fa601281eedef4f",
@@ -40,8 +40,8 @@
     "Sources/LAAKit/Selection/LAAPickerLayerHost.swift": "77c0f399d085680fe4b7085db4616abe2a057dc22b3ff6c2062d086364a68fda",
     "Sources/LAAKit/Selection/LAAWrapRow.swift": "9cd4eeddb1633755e0847886be21a4f44cca4900dc55419bf63bbe61104207bb",
     "Sources/LAAKit/Subagent/LAASubagentGroup.swift": "0e73667be2b379688533611e7375b69ab9705a27cefa0de8f2524187a328f80b",
-    "Sources/LAAKit/TabBar/LAAGlassTabBar.swift": "dc3e96e278752287f7cdb365573a7733fc5d8403f28d14ea297f88dc1f588227",
-    "Sources/LAAKit/TabBar/LAAKeyboardState.swift": "3997c93759214eef084dc8af46c17d439fbb308dfe98b9ef1058b6d5560980dc",
+    "Sources/LAAKit/TabBar/LAAGlassTabBar.swift": "0a70c7c8ac2fbbe232371604c03d162be85a8071e9cbf36a65e046f3d31adf99",
+    "Sources/LAAKit/TabBar/LAAKeyboardState.swift": "24d73b656cee7bf35b48e82c5616f414c8614d320c755b020dd6e66f4371eedb",
     "Sources/LAAKit/TabBar/LAASettingsCard.swift": "8888acfad22da8be3908c8e4bd72e5c20955a9b48b849018c9e9fd71c2836b9a",
     "Sources/LAAKit/Transcript/LAATranscript.swift": "cd4b722e0ab4e6b0af439d042a44d9eddfa8e046ee401cb91f81dc32e3fd58fe",
     "Sources/LAAKit/Type/LAAAccessibility.swift": "1d0397522a52e1cd93c8d41b61d07162ab64d66ce747bc987ec3d39d946b3206",
@@ -55,7 +55,7 @@
     "Sources/LAATokens/LAATokenTypes.swift": "187830c67b7f36409f5bd008d96c826ce2845414ed97cf40a5dcb7deef3c87d0",
     "Sources/LAATokens/LAATokens.generated.swift": "ab1039bbdba87578047179dff63779607873c000a28cbf4dd8568162d5da714c",
     "Tests/LAAFontsTests/FontRegistrationTests.swift": "afd21b55d50a9cffb2d4c68d0375aed524b6ab079f91a4024a9d0094c3713691",
-    "Tests/LAAKitTests/GlassTabBarTests.swift": "37eb033fc96636f9c0ab2b432c158b634a00d08fd1a7a0e299a8dd535e32895d",
+    "Tests/LAAKitTests/GlassTabBarTests.swift": "8f513549731ab68cd9d1c676a0cf9ee0f3ae83418733c3532b055120f427a1dd",
     "Tests/LAAKitTests/KitTests.swift": "fc72f6502b22c05435c73cc61480acdcfb88d8155c0f3a9a75df1304a4f9854c",
     "Tests/LAAKitTests/NotificationBadgeTests.swift": "66c6e0a3cf11b3a502fa3aeb4367e4f621d8003439e8b9698e748c9e513e3072",
     "Tests/LAAKitTests/OrbTests.swift": "b1eacce8601b18126fd93a6f88c3beaa886a947414043ea4c1a2feb412bd7c04",

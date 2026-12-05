@@ -66,6 +66,7 @@ struct LAAStudioHomeView: View {
     @State private var piecesByID: [String: LAAAtelierWorkItem] = [:]
     @State private var phoneDetail: Detail?
     @State private var retryJob: LAAStudioRecord?
+    @State private var dismissedJobIDs: Set<String> = []
     @State private var confirmDiscardReceipt = false
     @State private var reviewed: [String: Int] = [:]
     @State private var reviewChecks: [String: Date] = [:]
@@ -124,7 +125,12 @@ struct LAAStudioHomeView: View {
     var body: some View {
         // Catalyst may first report .inactive; the mounted section is enough
         // to start read-only polling. iPhone suspends the task offscreen.
-        let foreground = isActive && (desktop || scenePhase == .active)
+        #if DEBUG
+        let fixtureActive = LAAStudioData.snapshotFixture != nil
+        #else
+        let fixtureActive = false
+        #endif
+        let foreground = isActive && (desktop || scenePhase == .active || fixtureActive)
         let authorization = currentPresentation
         let pollKey = LAAStudioPollKey(revision: bridge.revision, active: foreground && authorization.authorized)
         let jobID = atelier.storageFailure || atelier.knownMissing ? activeJob?.id : atelier.pendingID ?? activeJob?.id
@@ -218,9 +224,49 @@ struct LAAStudioHomeView: View {
     private var displayedJob: LAAStudioRecord? {
         if let activeJob { return activeJob }
         guard let snapshot else { return nil }
-        let latest = atelier.records(in: snapshot).max { $0.updatedAt < $1.updatedAt }
-        guard let latest, latest.awaitingAtelierRecovery || ["failed", "interrupted", "stopped", "expired"].contains(latest.status) else { return nil }
-        return latest
+        let latestRecord = atelier.records(in: snapshot).max { $0.updatedAt < $1.updatedAt }
+        guard let latestRecord,
+              Self.shouldDisplayAtelierIssue(
+                  latestRecord,
+                  dismissedIDs: dismissedJobIDs,
+                  latestPieceStamp: cachedPieces.first?.stamp
+              ) else { return nil }
+        return latestRecord
+    }
+
+    /// Maximum number of recent creations displayed compactly under the Iris stage in Atelier.
+    nonisolated static let atelierRecentLimit = 2
+
+    /// Returns only the latest 1-2 generated items for the compact Atelier Recent list.
+    nonisolated static func atelierRecentItems<Item>(_ items: [Item], limit: Int = atelierRecentLimit) -> [Item] {
+        Array(items.prefix(max(0, limit)))
+    }
+
+    /// Determines whether an Atelier failure/recovery banner should be shown on the idle stage.
+    /// Hides issues already dismissed by the owner or superseded by a newer completed piece.
+    nonisolated static func shouldDisplayAtelierIssue(
+        _ record: LAAStudioRecord,
+        dismissedIDs: Set<String>,
+        latestPieceStamp: String?
+    ) -> Bool {
+        guard !dismissedIDs.contains(record.id) else { return false }
+        guard record.awaitingAtelierRecovery || ["failed", "interrupted", "stopped", "expired"].contains(record.status) else {
+            return false
+        }
+        if !record.awaitingAtelierRecovery,
+           let pieceStamp = latestPieceStamp,
+           let pieceDate = MessageTimestampFormatter.date(from: pieceStamp),
+           let recordDate = MessageTimestampFormatter.date(from: record.updatedAt),
+           pieceDate > recordDate {
+            return false
+        }
+        return true
+    }
+
+    /// Atelier initial/idle screen features Iris prominently rather than placing the previous generated
+    /// artifact in the center; older creations live compactly in Recent.
+    nonisolated static func atelierShowsIrisHero(generating: Bool) -> Bool {
+        !generating
     }
 
     private var latest: LAAAtelierWorkItem? { canDisplay ? cachedPieces.first : nil }
@@ -352,28 +398,17 @@ struct LAAStudioHomeView: View {
     }
 
     private func atelierContent(_ snapshot: LAAStudioSnapshot, capability: LAAAtelierCapability) -> some View {
-        let isEmptyGallery = cachedPieces.isEmpty
         let hasIssue = displayedJob != nil && activeJob == nil && atelier.pendingID == nil
         let generating = atelierGenerating
-        let hero = Self.atelierHeroPiece(latest: latest, generating: generating)
-        let centerStage = !desktop && isEmptyGallery
+        let recentItems = Self.atelierRecentItems(cachedPieces)
+        let centerStage = !desktop && recentItems.isEmpty && !hasIssue
         return GeometryReader { proxy in
             ScrollView {
                 VStack(alignment: centerStage ? .center : .leading, spacing: LAASpacing.x4) {
-                    if !generating {
-                        if isEmptyGallery {
-                            irisHeroStage(compactForIssue: hasIssue)
-                        } else {
-                            irisCompactHeader
-                        }
+                    if Self.atelierShowsIrisHero(generating: generating) {
+                        irisHeroStage(compactForIssue: hasIssue)
                     }
                     if desktop { composer(snapshot, capability: capability).padding(.bottom, LAASpacing.x2) }
-                    else if let hero {
-                        Button { preview = hero } label: { LAAAtelierCover(item: hero) }
-                            .buttonStyle(LAATactilePressButtonStyle())
-                            .accessibilityLabel(Text(verbatim: hero.firstLine))
-                            .accessibilityIdentifier("laa.atelier.hero")
-                    }
                     if generating, activeJob == nil, atelier.busy { sendingStage }
                     jobStatus(snapshot)
                     recentList
@@ -399,27 +434,28 @@ struct LAAStudioHomeView: View {
         }
     }
 
-    /// The clean waiting canvas between Start and the job's first report.
+    /// The live responsive crafting canvas immediately after Send, before the server's first status poll.
     private var sendingStage: some View {
-        LAAAtelierIrisCraftView(size: desktop ? 104 : 132, status: "Sending", phase: nil, centered: true)
-            .frame(maxWidth: .infinity)
-            .padding(.vertical, LAASpacing.x4)
-            .accessibilityIdentifier("laa.atelier.job.sending")
+        LAAAtelierIrisCraftView(
+            size: desktop ? 124 : 164,
+            status: "Sending",
+            phase: .drafting,
+            isActive: isActive && phoneDetail == nil && libraryPage == nil && preview == nil,
+            centered: true
+        )
+        .frame(maxWidth: .infinity)
+        .padding(.vertical, LAASpacing.x4)
+        .accessibilityIdentifier("laa.atelier.job.sending")
     }
 
     private func irisHeroStage(compactForIssue: Bool) -> some View {
-        let irisSize: CGFloat = desktop ? (compactForIssue ? 96 : 132) : (compactForIssue ? 132 : 188)
-        let orbitWidth = irisSize * 0.86
-        let orbitHeight = max(16, irisSize * 0.135)
-        return VStack(spacing: LAASpacing.x3) {
-            ZStack(alignment: .bottom) {
-                Ellipse()
-                    .strokeBorder(LAAColor.separator, lineWidth: LAAStroke.rule)
-                    .frame(width: orbitWidth, height: orbitHeight)
-                    .offset(y: -(irisSize * 0.10))
-                    .accessibilityHidden(true)
-                LAAAtelierIrisMascot(size: irisSize, allowsClip: !compactForIssue)
-            }
+        let irisSize: CGFloat = desktop ? (compactForIssue ? 116 : 148) : (compactForIssue ? 156 : 196)
+        return VStack(spacing: LAASpacing.x2) {
+            LAAAtelierIrisIdleStage(
+                size: irisSize,
+                isActive: isActive && phoneDetail == nil && libraryPage == nil && preview == nil,
+                promptActive: promptFocused || !atelier.prompt.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            )
             VStack(spacing: LAASpacing.x1) {
                 Text(verbatim: LAAStaff.design.name)
                     .laaTextStyle(.title)
@@ -435,23 +471,8 @@ struct LAAStudioHomeView: View {
                 .fixedSize(horizontal: false, vertical: true)
         }
         .frame(maxWidth: .infinity)
-        .padding(.top, desktop ? LAASpacing.x3 : LAASpacing.x2)
-        .padding(.bottom, compactForIssue ? LAASpacing.x1 : LAASpacing.x2)
-        .accessibilityIdentifier("laa.atelier.empty")
-    }
-
-    private var irisCompactHeader: some View {
-        HStack(spacing: LAASpacing.x3) {
-            LAAAtelierIrisMascot(size: desktop ? 64 : 76, allowsClip: true)
-            VStack(alignment: .leading, spacing: LAASpacing.x1) {
-                Text(verbatim: LAAStaff.design.name)
-                    .laaTextStyle(.body)
-                    .fontWeight(.semibold)
-                    .foregroundStyle(LAAColor.text)
-                welcome
-            }
-        }
-        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(.top, desktop ? LAASpacing.x2 : LAASpacing.x1)
+        .padding(.bottom, LAASpacing.x1)
         .accessibilityIdentifier("laa.atelier.empty")
     }
 
@@ -492,7 +513,7 @@ struct LAAStudioHomeView: View {
                 let phase = LAAAtelierCraftPhase(status: job.status, phase: job.report?.phase)
                 VStack(spacing: LAASpacing.x3) {
                     LAAAtelierIrisCraftView(
-                        size: desktop ? 104 : 132,
+                        size: desktop ? 124 : 164,
                         status: LAAStudioPresentation.status(job.status),
                         phase: phase,
                         start: atelier.firstSeen[job.id] ?? MessageTimestampFormatter.date(from: job.updatedAt),
@@ -545,6 +566,20 @@ struct LAAStudioHomeView: View {
                                 Button { retryJob = job } label: { Text(verbatim: "Retry") }
                                     .laaButton(.secondary).disabled(atelier.blocksStart)
                                     .accessibilityIdentifier("laa.atelier.retry")
+                            }
+                            if !job.awaitingAtelierRecovery {
+                                Button {
+                                    dismissedJobIDs.insert(job.id)
+                                } label: {
+                                    Image(systemName: "xmark")
+                                        .font(.system(size: LAAIconSize.inline, weight: .semibold))
+                                        .foregroundStyle(LAAColor.secondaryText)
+                                        .frame(minWidth: LAASpacing.minimumTouchTarget, minHeight: LAASpacing.minimumTouchTarget)
+                                        .contentShape(Rectangle())
+                                }
+                                .buttonStyle(.plain)
+                                .accessibilityLabel(Text(verbatim: "エラー表示を閉じる"))
+                                .accessibilityIdentifier("laa.atelier.job.dismiss")
                             }
                         }
                     }
@@ -617,7 +652,7 @@ struct LAAStudioHomeView: View {
     }
 
     private var recentList: some View {
-        let items = cachedPieces
+        let items = Self.atelierRecentItems(cachedPieces)
         return VStack(alignment: .leading, spacing: 0) {
             if !items.isEmpty {
                 LAASectionHeader("Recent").padding(.bottom, LAASpacing.x1)
@@ -766,6 +801,7 @@ struct LAAStudioHomeView: View {
         snapshot = nil; submitted = nil; snapshotRevision += 1
         cachedPieces = []; sourceWorks = []; piecesByID = [:]; reviewed = [:]; reviewChecks = [:]
         detail = nil; phoneDetail = nil; libraryPage = nil; preview = nil; retryJob = nil
+        dismissedJobIDs = []
         confirmDiscardReceipt = false; promptFocused = false; recentFocused = false
     }
 

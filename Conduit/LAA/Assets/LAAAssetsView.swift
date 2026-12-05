@@ -20,6 +20,7 @@ struct LAAAssetsView: View {
     @State private var driveLayoutToggle = 0
     @State private var driveIsGrid = true
     @State private var driveAccount: LAADriveAccountID = .workspace
+    @State private var driveAccounts: [LAADriveAccountSummary] = []
     @State private var section: LAAStudioHomeView.Section
     @State private var atelier = LAAAtelierSession()
     @ObservedObject private var linkRequest = LAAWorkLinkRequest.shared
@@ -110,6 +111,26 @@ struct LAAAssetsView: View {
             Task { await thumbnailCache.removeAll() }
         }
         .onDisappear { folderTask?.cancel(); deepLinkTask?.cancel(); deepLinkTrailTask?.cancel() }
+        // Keep the bottom glass tab bar visible whenever Drive is active so focusing
+        // the top Drive search bar never hides the bottom navigation bar.
+        .laaTabBarKeepsVisibleDuringKeyboard(isActive && section == .drive)
+        .onChange(of: section) { _, _ in
+            UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
+        }
+        .task(id: "\(bridge.revision)|\(driveRevision)|\(LAADriveData.available(bridge))") {
+            guard LAADriveData.available(bridge) else {
+                driveAccounts = []
+                return
+            }
+            if let loaded = try? await LAADriveData.accounts(bridge: bridge) {
+                driveAccounts = loaded
+                let options = LAADriveFolderTaxonomy.accountOptions(from: loaded, selected: driveAccount)
+                if let current = options.first(where: { $0.account == driveAccount }), !current.configured,
+                   let fallback = options.first(where: \.configured) {
+                    driveAccount = fallback.account
+                }
+            }
+        }
         // A Drive link opens the Studio tab on its Drive page, then resolves
         // to the exact folder or file once.
         .task { openWorkLink() }
@@ -141,6 +162,7 @@ struct LAAAssetsView: View {
             .padding(.vertical, LAASpacing.x4)
             .frame(maxWidth: .infinity, alignment: .leading)
         }
+        .scrollDismissesKeyboard(.interactively)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("laa.atelier.screen.drive")
@@ -174,7 +196,9 @@ struct LAAAssetsView: View {
     }
 
     private var driveBrowser: some View {
-        LAADriveBrowserView(revision: bridge.revision, refreshID: driveRevision, account: driveAccount, onSelectAccount: { next in
+        LAADriveBrowserView(revision: bridge.revision, refreshID: driveRevision, account: driveAccount,
+                            availableAccounts: driveAccounts,
+                            onSelectAccount: { next in
             driveAccount = next
         }, cached: { query in
             LAADriveData.cachedListing(query, bridge: bridge)

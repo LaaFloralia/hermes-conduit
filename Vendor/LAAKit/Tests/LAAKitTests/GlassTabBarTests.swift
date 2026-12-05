@@ -319,4 +319,45 @@ struct GlassTabBarTests {
         }
     }
     #endif
+
+    @Test("Top-search opt-in keeps glass tab bar visible while keyboard is focused")
+    func tabBarVisibilityDuringSearchKeyboardFocus() {
+        #expect(LAAGlassTabBarLayout.isBarHidden(isHidden: false, keyboardVisible: true) == true)
+        #expect(LAAGlassTabBarLayout.isBarHidden(
+            isHidden: false, keyboardVisible: true, keepsVisibleDuringKeyboard: true
+        ) == false)
+        #expect(LAAGlassTabBarLayout.isBarHidden(
+            isHidden: true, keyboardVisible: true, keepsVisibleDuringKeyboard: true
+        ) == true)
+        #expect(LAAGlassTabBarLayout.reservesClearance(
+            visible: true, keyboardVisible: true, keepsVisibleDuringKeyboard: false
+        ) == false)
+        #expect(LAAGlassTabBarLayout.reservesClearance(
+            visible: true, keyboardVisible: true, keepsVisibleDuringKeyboard: true
+        ) == true)
+    }
+
+    @Test("Keyboard keep tokens reference-count across concurrent views and offscreen keyboard frames are ignored")
+    @MainActor func keyboardKeepTokenLifecycleAndOffscreenFrames() {
+        let state = LAAKeyboardState.shared
+        let first = UUID()
+        let second = UUID()
+        defer {
+            state.setKeepTabBarVisible(false, token: first)
+            state.setKeepTabBarVisible(false, token: second)
+        }
+        #expect(!state.keepsTabBarVisible)
+        state.setKeepTabBarVisible(true, token: first)
+        state.setKeepTabBarVisible(true, token: second)
+        #expect(state.keepsTabBarVisible)
+        state.setKeepTabBarVisible(false, token: first)
+        #expect(state.keepsTabBarVisible)
+        state.setKeepTabBarVisible(false, token: second)
+        #expect(!state.keepsTabBarVisible)
+
+        let screen = CGRect(x: 0, y: 0, width: 440, height: 956)
+        #expect(LAAKeyboardState.covers(endFrame: CGRect(x: 0, y: 600, width: 440, height: 356), screen: screen))
+        #expect(!LAAKeyboardState.covers(endFrame: CGRect(x: 0, y: 956, width: 440, height: 356), screen: screen))
+        #expect(!LAAKeyboardState.covers(endFrame: CGRect(x: 0, y: 880, width: 440, height: 76), screen: screen))
+    }
 }

@@ -60,10 +60,190 @@ private struct LAAAtelierMediaPickerSnapshot: Identifiable {
     let groups: [Group]
 }
 
-private struct LAAAtelierEnginePickerSnapshot: Identifiable {
+/// Human-clear Japanese labels and "best for" guidance for Atelier engines and models,
+/// replacing cryptic raw IDs (`chroma1-hd`, `wan2.2-ti2v-5b`, etc.) in the picker and trigger button.
+enum LAAAtelierModelCatalog {
+    struct Display: Equatable, Sendable {
+        let title: String
+        let subtitle: String
+        let compactLabel: String
+    }
+
+    static func engineDisplay(id: String, rawLabel: String, kind: String) -> Display {
+        switch (id.lowercased(), kind.lowercased()) {
+        case ("google-ultra", "image"):
+            return Display(
+                title: "Google AI Ultra（おまかせ・標準）",
+                subtitle: "定額内・高速｜自然な写真やイラスト全般の第一選択",
+                compactLabel: "Nano Banana"
+            )
+        case ("google-ultra", "video"):
+            return Display(
+                title: "Google AI Ultra（Flow 動画）",
+                subtitle: "定額内・高画質｜シネマティックな短尺映像制作に最適",
+                compactLabel: "Flow 動画"
+            )
+        case ("google-ultra", "audio"):
+            return Display(
+                title: "Google AI Ultra（Flow Music）",
+                subtitle: "定額内｜映像向けBGM・アンビエント音楽生成に最適",
+                compactLabel: "Lyria 音楽"
+            )
+        case ("colab-ultra", "image"):
+            return Display(
+                title: "Colab Ultra（専用GPU・画像）",
+                subtitle: "Colab無料枠CU・L4 GPU｜細密アートや自由表現向け",
+                compactLabel: "Chroma1-HD"
+            )
+        case ("colab-ultra", "video"):
+            return Display(
+                title: "Colab Ultra（専用GPU・動画）",
+                subtitle: "Colab無料枠CU・GPU｜オープンモデルで自由に映像生成",
+                compactLabel: "Wan 2.2"
+            )
+        case ("magnific", _):
+            return Display(
+                title: "Magnific 高精細アップスケール",
+                subtitle: "残クレジット消費｜4K/8Kの質感復元・最終仕上げに最適",
+                compactLabel: "Magnific"
+            )
+        case ("local", _):
+            return Display(
+                title: "ローカル高速拡大（Lanczos）",
+                subtitle: "無料・Mac内処理｜クレジット不要で即座に解像度を拡大",
+                compactLabel: "ローカル拡大"
+            )
+        case ("studio", _), ("astrantia", _):
+            return Display(
+                title: "Astrantia（Mac制作室）",
+                subtitle: "MacのAstrantia本体で編集可能な資料・図解・Webを作成",
+                compactLabel: "Astrantia"
+            )
+        default:
+            let fallback = rawLabel.trimmingCharacters(in: .whitespacesAndNewlines)
+            let name = fallback.isEmpty ? id : fallback
+            return Display(
+                title: name,
+                subtitle: "選択中の生成エンジンで制作",
+                compactLabel: name
+            )
+        }
+    }
+
+    static func modelDisplay(id: String, rawLabel: String, engineID: String, kind: String) -> Display {
+        let key = id.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        let labelKey = rawLabel.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+
+        if key.contains("chroma") || labelKey.contains("chroma") {
+            return Display(
+                title: "Chroma1-HD（高精細オープン画像）",
+                subtitle: "細密な描写・構図や表現の自由度が高いアート向け（Colab GPU）",
+                compactLabel: "Chroma1-HD"
+            )
+        }
+        if key.contains("wan2.2") || key.contains("wan") || labelKey.contains("wan") {
+            return Display(
+                title: "Wan 2.2 5B（オープン動画モデル）",
+                subtitle: "テキストや画像から自在に映像化（Colab GPU実行）",
+                compactLabel: "Wan 2.2"
+            )
+        }
+        if key.contains("nano") || labelKey.contains("nano banana") {
+            return Display(
+                title: "Nano Banana（Gemini 標準画像）",
+                subtitle: "高速で自然な光・質感。日常の画像生成の第一選択（定額内）",
+                compactLabel: "Nano Banana"
+            )
+        }
+        if key.contains("omni") || labelKey.contains("omni flash") {
+            return Display(
+                title: "Flow Omni Flash 1.2（高速動画）",
+                subtitle: "テンポ良く映像案を試せる標準シネマ生成（定額内）",
+                compactLabel: "Flow Omni"
+            )
+        }
+        if key.contains("veo") || labelKey.contains("veo") {
+            return Display(
+                title: "Veo 3.1 Lite（高精細動画）",
+                subtitle: "滑らかなカメラワークと自然な光影の映像向け（定額内）",
+                compactLabel: "Veo 3.1 Lite"
+            )
+        }
+        if key.contains("lyria") || labelKey.contains("lyria") || labelKey.contains("flow music") {
+            return Display(
+                title: "Lyria（音楽・サウンド生成）",
+                subtitle: "映像に合うインストBGM・環境音を作成（定額内）",
+                compactLabel: "Lyria 音楽"
+            )
+        }
+        if engineID.lowercased() == "magnific" || labelKey.contains("magnific") {
+            return Display(
+                title: "Magnific Precision（質感復元）",
+                subtitle: "細部のディテールを補いながら4K/8Kへ高精細化",
+                compactLabel: "Magnific"
+            )
+        }
+        if engineID.lowercased() == "local" || labelKey.contains("lanczos") {
+            return Display(
+                title: "Lanczos（高速ローカル拡大）",
+                subtitle: "元の絵柄を変えずに無料で解像度を拡大",
+                compactLabel: "ローカル拡大"
+            )
+        }
+        let clean = rawLabel.trimmingCharacters(in: .whitespacesAndNewlines)
+        let title = clean.isEmpty ? id : clean
+        let fallbackKind = kind == "video" ? "動画生成モデル" : kind == "audio" ? "音声・音楽生成モデル" : "画像生成モデル"
+        return Display(title: title, subtitle: fallbackKind, compactLabel: title)
+    }
+
+    static func buttonLabel(engine: LAAAtelierCapability.Engine?, modelID: String?, kind: String) -> String {
+        guard let engine else { return "生成モデル" }
+        if let modelID, let model = engine.models.first(where: { $0.id == modelID }) {
+            return modelDisplay(id: model.id, rawLabel: model.label, engineID: engine.id, kind: kind).compactLabel
+        }
+        return engineDisplay(id: engine.id, rawLabel: engine.label, kind: kind).compactLabel
+    }
+
+    static func sectionHeader(for engine: LAAAtelierCapability.Engine, kind: String) -> String {
+        switch engine.id.lowercased() {
+        case "google-ultra": return "Google AI Ultra（定額プラン）"
+        case "colab-ultra": return "Colab Ultra（専用GPU・CU消費）"
+        case "magnific": return "Magnific（高精細アップスケール）"
+        case "local": return "ローカル処理（無料・Mac実行）"
+        case "studio", "astrantia": return "Astrantia（Mac制作室）"
+        default:
+            return engineDisplay(id: engine.id, rawLabel: engine.label, kind: kind).title
+        }
+    }
+
+    static func footerNote(for engine: LAAAtelierCapability.Engine) -> String? {
+        guard engine.readiness != "ready" else { return nil }
+        let raw = engine.note?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        if raw.isEmpty {
+            return engine.readiness == "unknown"
+                ? "Mac側で稼働状況を確認しています。"
+                : "現在利用できません。別のモデルを選ぶか、Macで接続状態を確認してください。"
+        }
+        // Keep Japanese operator messages; replace cryptic English diagnostics with plain Japanese.
+        let hasJapanese = raw.unicodeScalars.contains { scalar in
+            (0x3040...0x30FF).contains(scalar.value) || (0x4E00...0x9FFF).contains(scalar.value)
+        }
+        if hasJapanese { return raw }
+        if raw.localizedCaseInsensitiveContains("credit") || raw.localizedCaseInsensitiveContains("quota") {
+            return "クレジットまたは利用枠の上限に達しています。別のモデルを選択してください。"
+        }
+        if raw.localizedCaseInsensitiveContains("chrome") || raw.localizedCaseInsensitiveContains("accessibility") {
+            return "MacのChromeまたはアクセシビリティ権限を確認してください。Colab Ultraはそのまま利用できます。"
+        }
+        return "現在利用できません。Mac側でエンジンの状態を確認してください。"
+    }
+}
+
+struct LAAAtelierEnginePickerSnapshot: Identifiable {
     struct ModelRow: Identifiable {
         let id: String
-        let label: String
+        let title: String
+        let subtitle: String
         let isSelectable: Bool
         let isCurrent: Bool
         let onSelect: @MainActor () -> Void
@@ -71,12 +251,13 @@ private struct LAAAtelierEnginePickerSnapshot: Identifiable {
 
     struct EngineSection: Identifiable {
         let id: String
-        let label: String
+        let headerTitle: String
+        let title: String
+        let subtitle: String
         let readiness: String
         let statusText: String
         let balanceText: String?
-        let note: String?
-        let costNote: String?
+        let footerNote: String?
         let selectable: Bool
         let isDefaultSelected: Bool
         let models: [ModelRow]
@@ -238,7 +419,7 @@ struct LAAAtelierComposer: View {
     }
 
     private var engineCapsuleButton: some View {
-        let display = modelLabel ?? engine?.label ?? "Engine"
+        let display = LAAAtelierModelCatalog.buttonLabel(engine: engine, modelID: session.model, kind: session.kind)
         let readiness = engine?.readiness ?? "unknown"
         return Button {
             Haptics.selection()
@@ -260,13 +441,13 @@ struct LAAAtelierComposer: View {
                 Text(verbatim: display)
                     .fontWeight(.semibold)
                     .foregroundStyle(LAAColor.text)
-                    .multilineTextAlignment(.leading)
-                    .fixedSize(horizontal: false, vertical: true)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.85)
                     .layoutPriority(1)
                 LAAAtelierCapsuleMetrics.chevron()
             }
             .laaTextStyle(.secondary)
-            .padding(.horizontal, LAASpacing.x3)
+            .padding(.horizontal, LAASpace.s12)
             .frame(minHeight: LAAAtelierCapsuleMetrics.height)
             .contentShape(Capsule())
             .laaGlassSelection(
@@ -279,8 +460,8 @@ struct LAAAtelierComposer: View {
         }
         .buttonStyle(LAATactilePressButtonStyle())
         .disabled(mode?.engines.isEmpty != false)
-        .accessibilityLabel(Text(verbatim: "Engine"))
-        .accessibilityValue(Text(verbatim: [engine.map(engineTitle), modelLabel].compactMap { $0 }.joined(separator: ", ")))
+        .accessibilityLabel(Text(verbatim: "生成モデル"))
+        .accessibilityValue(Text(verbatim: display))
         .accessibilityHint(Text(verbatim: "生成エンジン・モデルを変更"))
         .accessibilityIdentifier("laa.atelier.engine")
     }
@@ -376,19 +557,22 @@ struct LAAAtelierComposer: View {
                             }
                         }
                     }
-                    LAASectionHeader("Engines")
+                    LAASectionHeader("生成モデル")
                     ForEach(mode?.engines ?? []) { engine in
+                        let display = LAAAtelierModelCatalog.engineDisplay(id: engine.id, rawLabel: engine.label, kind: session.kind)
                         VStack(alignment: .leading, spacing: LAASpacing.x1) {
-                            Text(verbatim: engineTitle(engine))
+                            Text(verbatim: "\(engine.mark) \(display.title) · \(readinessStatusText(engine))")
                                 .laaTextStyle(.body)
                                 .foregroundStyle(markColor(engine))
+                            engineDetail(display.subtitle)
                             if let balanceText = formattedBalance(engine) { engineDetail(balanceText) }
-                            if let note = engine.note { engineDetail(note) }
-                            if let cost = engine.cost?.note { engineDetail(cost) }
-                            if !engine.checkedAt.isEmpty {
-                                engineDetail("\(snapshot.atelierChecksAreCached ? cachedCheck : "確認日時"): \(engine.checkedAt)")
+                            if let note = LAAAtelierModelCatalog.footerNote(for: engine) { engineDetail(note) }
+                            ForEach(engine.models) { model in
+                                let modelInfo = LAAAtelierModelCatalog.modelDisplay(
+                                    id: model.id, rawLabel: model.label, engineID: engine.id, kind: session.kind
+                                )
+                                engineDetail("・\(modelInfo.title) — \(modelInfo.subtitle)")
                             }
-                            ForEach(engine.models) { engineDetail($0.label) }
                         }
                         LAAListDivider()
                     }
@@ -442,11 +626,19 @@ struct LAAAtelierComposer: View {
 
     private func buildEnginePickerSnapshot() -> LAAAtelierEnginePickerSnapshot {
         let sections = (mode?.engines ?? []).map { engine in
+            let engineInfo = LAAAtelierModelCatalog.engineDisplay(id: engine.id, rawLabel: engine.label, kind: session.kind)
             let models = engine.models.map { model in
                 let selectable = engine.selectable && engine.selectableModel(model, kind: session.kind)
+                let modelInfo = LAAAtelierModelCatalog.modelDisplay(
+                    id: model.id,
+                    rawLabel: model.label,
+                    engineID: engine.id,
+                    kind: session.kind
+                )
                 return LAAAtelierEnginePickerSnapshot.ModelRow(
                     id: "\(engine.id):\(model.id)",
-                    label: model.label,
+                    title: modelInfo.title,
+                    subtitle: modelInfo.subtitle,
                     isSelectable: selectable,
                     isCurrent: session.provider == engine.id && session.model == model.id,
                     onSelect: { session.chooseEngine(engine.id, model: model.id) }
@@ -454,12 +646,13 @@ struct LAAAtelierComposer: View {
             }
             return LAAAtelierEnginePickerSnapshot.EngineSection(
                 id: engine.id,
-                label: engine.label,
+                headerTitle: LAAAtelierModelCatalog.sectionHeader(for: engine, kind: session.kind),
+                title: engineInfo.title,
+                subtitle: engineInfo.subtitle,
                 readiness: engine.readiness,
                 statusText: readinessStatusText(engine),
                 balanceText: formattedBalance(engine),
-                note: engine.note,
-                costNote: engine.cost?.note,
+                footerNote: LAAAtelierModelCatalog.footerNote(for: engine),
                 selectable: engine.selectable,
                 isDefaultSelected: session.provider == engine.id && session.model == nil,
                 models: models,
@@ -582,13 +775,14 @@ private struct LAAAtelierMediaPickerSheet: View {
                             .buttonStyle(LAATactilePressButtonStyle())
                             .accessibilityIdentifier("laa.atelier.kind.\(item.kind)")
                             .accessibilityAddTraits(item.isCurrent ? .isSelected : [])
+                            .listRowBackground(LAAColor.background)
                         }
                     } header: {
                         Text(verbatim: group.title)
                     }
                 }
             }
-            .listStyle(.insetGrouped)
+            .listStyle(.plain)
             .scrollContentBackground(.hidden)
             .background(LAAColor.background.ignoresSafeArea())
             .navigationTitle(Text(verbatim: "制作の種類"))
@@ -606,7 +800,7 @@ private struct LAAAtelierMediaPickerSheet: View {
     }
 }
 
-private struct LAAAtelierEnginePickerSheet: View {
+struct LAAAtelierEnginePickerSheet: View {
     let snapshot: LAAAtelierEnginePickerSnapshot
     let onDismiss: () -> Void
 
@@ -618,6 +812,7 @@ private struct LAAAtelierEnginePickerSheet: View {
                         Text(verbatim: "前回の確認結果（キャッシュ）を表示しています。オンライン接続時に最新状態へ更新されます。")
                             .laaTextStyle(.secondary)
                             .foregroundStyle(LAAColor.secondaryText)
+                            .listRowBackground(LAAColor.background)
                     }
                 }
                 if snapshot.sections.isEmpty {
@@ -625,6 +820,7 @@ private struct LAAAtelierEnginePickerSheet: View {
                         Text(verbatim: "選べる生成エンジンがありません。")
                             .laaTextStyle(.secondary)
                             .foregroundStyle(LAAColor.secondaryText)
+                            .listRowBackground(LAAColor.background)
                     }
                 }
                 ForEach(snapshot.sections) { section in
@@ -641,14 +837,18 @@ private struct LAAAtelierEnginePickerSheet: View {
                                     readiness: section.readiness,
                                     cached: snapshot.isCached
                                 )
-                                VStack(alignment: .leading, spacing: 2) {
-                                    Text(verbatim: section.label)
+                                VStack(alignment: .leading, spacing: 3) {
+                                    Text(verbatim: section.title)
                                         .laaTextStyle(.body)
                                         .fontWeight(section.isDefaultSelected ? .semibold : .regular)
                                         .foregroundStyle(section.selectable || section.isDefaultSelected ? LAAColor.text : LAAColor.secondaryText)
+                                    Text(verbatim: section.subtitle)
+                                        .laaTextStyle(.note)
+                                        .foregroundStyle(LAAColor.secondaryText)
+                                        .lineLimit(2)
                                     Text(verbatim: [section.statusText, section.balanceText].compactMap { $0 }.joined(separator: " · "))
                                         .laaTextStyle(.note)
-                                        .foregroundStyle(section.readiness == "blocked" ? LAAColor.attention : LAAColor.secondaryText)
+                                        .foregroundStyle(section.readiness == "blocked" ? LAAColor.attention : LAAColor.link)
                                 }
                                 Spacer(minLength: LAASpacing.x2)
                                 if section.isDefaultSelected {
@@ -663,6 +863,7 @@ private struct LAAAtelierEnginePickerSheet: View {
                         .disabled(!section.selectable && !section.isDefaultSelected)
                         .accessibilityIdentifier("laa.atelier.provider.\(section.id)")
                         .accessibilityAddTraits(section.isDefaultSelected ? .isSelected : [])
+                        .listRowBackground(LAAColor.background)
 
                         ForEach(section.models) { model in
                             if model.isSelectable {
@@ -674,13 +875,14 @@ private struct LAAAtelierEnginePickerSheet: View {
                                     HStack(spacing: LAASpacing.x3) {
                                         Color.clear.frame(width: 8, height: 8).accessibilityHidden(true)
                                         VStack(alignment: .leading, spacing: 2) {
-                                            Text(verbatim: model.label)
+                                            Text(verbatim: model.title)
                                                 .laaTextStyle(.body)
                                                 .fontWeight(model.isCurrent ? .semibold : .regular)
                                                 .foregroundStyle(LAAColor.text)
-                                            Text(verbatim: "モデルを指定")
+                                            Text(verbatim: model.subtitle)
                                                 .laaTextStyle(.note)
                                                 .foregroundStyle(LAAColor.secondaryText)
+                                                .lineLimit(2)
                                         }
                                         Spacer(minLength: LAASpacing.x2)
                                         if model.isCurrent {
@@ -693,29 +895,37 @@ private struct LAAAtelierEnginePickerSheet: View {
                                 }
                                 .buttonStyle(LAATactilePressButtonStyle())
                                 .accessibilityAddTraits(model.isCurrent ? .isSelected : [])
+                                .listRowBackground(LAAColor.background)
                             } else {
                                 HStack(spacing: LAASpacing.x3) {
                                     Color.clear.frame(width: 8, height: 8).accessibilityHidden(true)
-                                    Text(verbatim: model.label)
-                                        .laaTextStyle(.secondary)
-                                        .foregroundStyle(LAAColor.secondaryText)
+                                    VStack(alignment: .leading, spacing: 2) {
+                                        Text(verbatim: model.title)
+                                            .laaTextStyle(.secondary)
+                                            .fontWeight(.medium)
+                                            .foregroundStyle(LAAColor.text)
+                                        Text(verbatim: model.subtitle)
+                                            .laaTextStyle(.note)
+                                            .foregroundStyle(LAAColor.secondaryText)
+                                            .lineLimit(2)
+                                    }
                                     Spacer(minLength: 0)
                                 }
+                                .listRowBackground(LAAColor.background)
                             }
                         }
                     } header: {
-                        Text(verbatim: section.label)
+                        Text(verbatim: section.headerTitle)
                     } footer: {
-                        let lines = [section.note, section.costNote].compactMap { $0 }.filter { !$0.isEmpty }
-                        if !lines.isEmpty {
-                            Text(verbatim: lines.joined(separator: "\n"))
+                        if let footerNote = section.footerNote, !footerNote.isEmpty {
+                            Text(verbatim: footerNote)
                                 .laaTextStyle(.note)
                                 .foregroundStyle(section.readiness == "blocked" ? LAAColor.attention : LAAColor.secondaryText)
                         }
                     }
                 }
             }
-            .listStyle(.insetGrouped)
+            .listStyle(.plain)
             .scrollContentBackground(.hidden)
             .background(LAAColor.background.ignoresSafeArea())
             .navigationTitle(Text(verbatim: snapshot.title))

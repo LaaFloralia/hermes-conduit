@@ -1,4 +1,5 @@
 #if LAA_BUILD
+import LAAKit
 import XCTest
 @testable import Conduit
 
@@ -71,6 +72,58 @@ final class LAADriveFolderTaxonomyTests: XCTestCase {
 
     func testAstrantiaSectionShellIsConsolidatedToThreeTabs() {
         XCTAssertEqual(LAAStudioHomeView.Section.allCases, [.atelier, .works, .drive])
+    }
+
+    func testPrioritizesFinalAndLatestFoldersAndHidesRulesAndBackups() {
+        let items = [
+            makeEntry(id: "ai", name: "AI社員"),
+            makeEntry(id: "rules", name: "Drive運用ルール", isFolder: false),
+            makeEntry(id: "ultraRules", name: "Ultra運用ルール.md", isFolder: false),
+            makeEntry(id: "backup", name: "LAA｜バックアップ"),
+            makeEntry(id: "ultraSys", name: "LAA-Ultra"),
+            makeEntry(id: "latest", name: "最新版"),
+            makeEntry(id: "final", name: "確定版"),
+            makeEntry(id: "studio", name: "Studio"),
+        ]
+
+        let filtered = LAADriveFolderTaxonomy.filter(items, bucket: .all, includeSystem: false, atRoot: true)
+        XCTAssertEqual(filtered.visible.map(\.id), ["final", "latest", "ai", "studio"])
+        XCTAssertEqual(filtered.hiddenSystemCount, 4)
+
+        XCTAssertEqual(LAADriveFolderTaxonomy.bucket(for: items[6].item), .official)
+        XCTAssertEqual(LAADriveFolderTaxonomy.bucket(for: items[5].item), .projects)
+    }
+
+    func testDynamicDriveAccountOptionsScaleWithAddedAndRemovedAccounts() {
+        let ultraRemoved = [
+            LAADriveAccountSummary(id: "workspace", name: "Workspace", role: "company", configured: true, status: "connected", reason: nil),
+            LAADriveAccountSummary(id: "ultra", name: "Ultra", role: "personal", configured: false, status: "not_configured", reason: "drive_not_configured"),
+        ]
+        let single = LAADriveFolderTaxonomy.accountOptions(from: ultraRemoved, selected: .workspace)
+        XCTAssertEqual(single.map(\.account.rawValue), ["workspace"])
+
+        let expanded = [
+            LAADriveAccountSummary(id: "workspace", name: "Workspace", role: "company", configured: true, status: "connected", reason: nil),
+            LAADriveAccountSummary(id: "ultra", name: "Ultra", role: "personal", configured: true, status: "connected", reason: nil),
+            LAADriveAccountSummary(id: "ultra2", name: "Ultra 2", role: "personal", configured: true, status: "connected", reason: nil),
+        ]
+        let multi = LAADriveFolderTaxonomy.accountOptions(from: expanded, selected: .workspace)
+        XCTAssertEqual(multi.map(\.account.rawValue), ["workspace", "ultra", "ultra2"])
+        XCTAssertEqual(multi.last?.displayName, "Ultra 2")
+        XCTAssertEqual(LAADriveAccountID(rawValue: "ultra2")?.rawValue, "ultra2")
+        XCTAssertNil(LAADriveAccountID(rawValue: "../bad"))
+    }
+
+    func testDriveSearchFocusPreservesGlassTabBarVisibility() {
+        XCTAssertTrue(LAAGlassTabBarLayout.isBarHidden(
+            isHidden: false, keyboardVisible: true, keepsVisibleDuringKeyboard: false
+        ))
+        XCTAssertFalse(LAAGlassTabBarLayout.isBarHidden(
+            isHidden: false, keyboardVisible: true, keepsVisibleDuringKeyboard: true
+        ))
+        XCTAssertTrue(LAAGlassTabBarLayout.reservesClearance(
+            visible: true, keyboardVisible: true, keepsVisibleDuringKeyboard: true
+        ))
     }
 }
 #endif
