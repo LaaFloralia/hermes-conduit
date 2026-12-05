@@ -3647,10 +3647,12 @@ final class AppState: ObservableObject {
     /// names the engine the call runs on (Gemini Live or Local Live).
     @Published var laaStaffCallPlan: LAAEmployeeCallPlan?
 
-    /// The voice the employee's next call speaks with on the engine the Mac
-    /// chose last; nil where that engine has none to choose.
+    /// The selectable Gemini voice. Local Live carries a host-side staff
+    /// slot in the call plan, so it does not expose a voice picker.
     func laaEmployeeVoice(profile: String) -> String? {
-        laaEmployeeCallPlan(profile: profile)?.voice
+        let engine = LAAStaffCallEngineStore.shared.engine
+        guard !LAAEmployeeCallVoice.choices(engine: engine).isEmpty else { return nil }
+        return laaEmployeeCallPlan(profile: profile)?.voice
     }
 
     func setLAAEmployeeVoice(_ voice: String, profile: String) {

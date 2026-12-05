@@ -52,13 +52,13 @@ final class LAAEmployeeCallPlanTests: XCTestCase {
 
     // MARK: The plan
 
-    func testSevenDefaultsAreDistinctGeminiVoicesAndLocalLiveUsesStaffSlots() throws {
+    func testDefaultsAreDistinctGeminiVoicesAndLocalLiveUsesStaffSlots() throws {
         let voices = Set(GeminiLiveVoice.all.map(\.name))
         let callable = LAAStaff.allCases.filter { $0.supportsCalls }
         let gemini = try callable.map {
             try XCTUnwrap(LAAEmployeeCallPlan.make(profile: "laa-\($0.rawValue)", engine: .geminiLive, savedVoice: nil))
         }
-        XCTAssertEqual(Set(gemini.compactMap(\.voice)).count, 7)
+        XCTAssertEqual(Set(gemini.compactMap(\.voice)).count, callable.count)
         XCTAssertTrue(gemini.allSatisfy { $0.voice.map(voices.contains) == true && $0.engine == .geminiLive })
         let local = try callable.map {
             try XCTUnwrap(LAAEmployeeCallPlan.make(profile: "laa-\($0.rawValue)", engine: .localLive, savedVoice: "Kore"))
