@@ -890,3 +890,113 @@ test('a package whose profile cannot take a session falls back once to neon-high
     assert.deepEqual(mh.inbox.list({ kind: 'flow.step' }).map((ev) => [ev.key, ev.packet.code]), [[`${mflow.id}:failed`, code]]);
   }
 });
+
+// A rework-limit item of a flow, raised the way J27 was (synthetic ids only).
+async function reworkLimitItem(h, requestId, title) {
+  const { flow } = await h.start({ dryStaff: true, requestId, title });
+  await h.settle(); await h.settle();
+  const sessionId = h.flows.get(flow.id).packages[0].sessionId;
+  const event = h.returns(sessionId, SLIP);
+  const [turn] = (await h.pipeline.claim({ caller: MONET, ids: [event.id] })).events;
+  const out = await h.pipeline.applyVerdict(turn.id, { verdict: 'rework', note: 'まだ通らない', followup: 'again' }, { caller: MONET });
+  assert.equal(out.escalated, 'rework_limit');
+  assert.equal(h.flows.get(flow.id).state, 'awaiting_decision');
+  return { flowId: flow.id, sessionId, decisionId: out.decisionId };
+}
+
+test('settled flow withdraws its open decisions', async (t) => {
+  const h = harness(t, { config: { maxRework: 0 } });
+  const live = await reworkLimitItem(h, 'r-live', '件数を出す（継続中）');
+  const closed = await reworkLimitItem(h, 'r-closed', '件数を出す（停止）');
+  const done = await reworkLimitItem(h, 'r-done', '件数を出す（要件完了）');
+  const verifiedPkg = await reworkLimitItem(h, 'r-verified', '件数を出す（照合済み）');
+  const answered = await reworkLimitItem(h, 'r-answered', '件数を出す（回答済み）');
+  // An item an agent asked on the board directly, with no flow behind it.
+  const own = h.decisionStore.add({ title: '色を選ぶ', summary: '見出しの色', options: [{ label: '青' }, { label: '緑' }], impact: '【任せられる】見た目',
+    requestId: 'own-1', source: { paseoAgentId: 'agent-own-1', sessionId: null, name: null } }).decision;
+
+  // The flow stopped (a step failed twice) while its item was open.
+  h.flows.advance(closed.flowId, 'awaiting_decision', 'failed', { retryAt: null });
+  // The owner completed the requirement by other means.
+  const doneReq = h.flows.get(done.flowId).requirementIds[0];
+  h.projects.mutate((all) => { all[P].requirements.find((row) => row.id === doneReq).status = 'completed'; });
+  // A return of the package still queued for Monet is verified while its item is open.
+  h.clock.now += 1000;
+  const again = h.pipeline.replay(verifiedPkg.sessionId);
+  const [turn] = (await h.pipeline.claim({ caller: MONET, ids: [again.id] })).events;
+  const ids = turn.packet.acceptance.map((item) => item.id);
+  await h.pipeline.applyVerdict(turn.id, verified(ids), { caller: MONET });
+  assert.equal(h.flows.get(verifiedPkg.flowId).packages[0].state, 'verified');
+  // An answered item (stored for the flow) whose flow then stopped stays answered.
+  await h.decisions.answerAsMonet({ id: answered.decisionId, body: { optionIndex: 0 }, reason: '範囲を見直す' });
+  h.flows.advance(answered.flowId, ['awaiting_decision', 'verifying', 'dispatching'], 'failed', { retryAt: null });
+
+  const due = h.pipeline.settledDecisions(h.decisionStore.all());
+  assert.deepEqual(Object.fromEntries(due), { [closed.decisionId]: 'flow_closed', [done.decisionId]: 'requirement_settled', [verifiedPkg.decisionId]: 'package_settled' });
+
+  // The board's reconcile pass withdraws them, silently.
+  const notices = [];
+  const board = createDecisionService({ store: h.decisionStore, notify: async (event) => { notices.push(event); return { delivered: true }; }, now: () => h.clock.now,
+    settledDecisions: (records) => h.pipeline.settledDecisions(records) });
+  const listed = (await board.list()).items;
+  const status = (id) => h.decisionStore.get(id);
+  for (const id of [closed.decisionId, done.decisionId, verifiedPkg.decisionId]) {
+    assert.equal(status(id).status, 'withdrawn');
+    assert.equal(status(id).withdrawReason, 'flow_settled');
+    assert.ok(!listed.some((item) => item.id === id));
+  }
+  assert.equal(status(live.decisionId).status, 'open');
+  assert.equal(status(own.id).status, 'open');
+  assert.equal(status(answered.decisionId).status, 'answered');
+  assert.deepEqual(listed.filter((item) => item.status === 'open').map((item) => item.id).sort(), [live.decisionId, own.id].sort());
+  assert.ok(listed.some((item) => item.id === answered.decisionId));
+  assert.deepEqual(notices, []);
+  assert.equal(h.pipeline.settledDecisions(h.decisionStore.all()).size, 0);
+
+  // The flows go on: the verified package's flow resumes without sending an answer;
+  // the live flow still waits on its item.
+  const sends = h.calls.send.length;
+  await h.settle(); await h.settle();
+  const resumed = h.flows.get(verifiedPkg.flowId);
+  assert.notEqual(resumed.state, 'awaiting_decision');
+  assert.equal(resumed.decisions.find((item) => item.id === verifiedPkg.decisionId).settled, 'flow_settled');
+  assert.equal(h.calls.send.slice(sends).filter((call) => call.sessionId === verifiedPkg.sessionId).length, 0);
+  assert.equal(h.flows.get(live.flowId).state, 'awaiting_decision');
+  assert.equal(h.decisionStore.get(live.decisionId).status, 'open');
+});
+
+test('the tick withdraws settled items when nobody reads the board', async (t) => {
+  const h = harness(t, { config: { maxRework: 0 } });
+  const closed = await reworkLimitItem(h, 'r-tick', '件数を出す（停止・巡回）');
+  h.flows.advance(closed.flowId, 'awaiting_decision', 'failed', { retryAt: null });
+  await h.settle();
+  assert.equal(h.decisionStore.get(closed.decisionId).withdrawReason, 'flow_settled');
+});
+
+test('the rework-limit escalation raises one item per package while it is open', async (t) => {
+  const h = harness(t, { config: { maxRework: 0 } });
+  const first = await reworkLimitItem(h, 'r-once', '件数を出す（一度だけ）');
+  // A second return of the blocked package still queued for Monet is sent back once more.
+  h.clock.now += 1000;
+  const event = h.pipeline.replay(first.sessionId);
+  const [turn] = (await h.pipeline.claim({ caller: MONET, ids: [event.id] })).events;
+  const out = await h.pipeline.applyVerdict(turn.id, { verdict: 'rework', note: 'まだ通らない', followup: 'again' }, { caller: MONET });
+  assert.equal(out.escalated, 'rework_limit');
+  assert.equal(out.decisionId, first.decisionId);
+  assert.equal(out.joined, first.decisionId);
+  const items = h.decisionStore.all().filter((r) => r.status === 'open' && r.title === '手直しが収束しません');
+  assert.deepEqual(items.map((r) => r.id), [first.decisionId]);
+  const flow = h.flows.get(first.flowId);
+  assert.equal(flow.decisions.filter((item) => item.purpose === 'verdict').length, 1);
+  assert.equal(flow.state, 'awaiting_decision');
+  assert.equal(flow.packages[0].state, 'blocked');
+
+  // Once that item is answered, a later exhaustion asks again.
+  await h.decisions.answerAsMonet({ id: first.decisionId, body: { optionIndex: 1 }, reason: '範囲を絞って続ける' });
+  await h.settle(); await h.settle();
+  const later = h.returns(first.sessionId, SLIP);
+  const [next] = (await h.pipeline.claim({ caller: MONET, ids: [later.id] })).events;
+  const third = await h.pipeline.applyVerdict(next.id, { verdict: 'rework', note: 'まだ通らない', followup: 'again' }, { caller: MONET });
+  assert.notEqual(third.decisionId, first.decisionId);
+  assert.equal(third.joined, undefined);
+});

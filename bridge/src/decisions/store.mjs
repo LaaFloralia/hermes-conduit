@@ -4,6 +4,7 @@ import { readFileSync } from 'node:fs';
 import { createStateFile } from '../store/sqlite-store.mjs';
 import { BridgeError, badRequest, conflict, notFound } from '../errors.mjs';
 import { createDecisionImages, DECISION_ID, IMAGE_ID, imageNotFound, validDecisionImages } from './images.mjs';
+import { FLOW_SETTLED } from './settled.mjs';
 
 const RETENTION = 30 * 86400_000;
 const WAIT_FIELDS = ['waiting', 'waitingSince', 'holds'];
@@ -277,6 +278,16 @@ export function createDecisionStore({ dir, now = () => Date.now() }) {
     withdraw(id, reason, { ifOpen = false } = {}) {
       text(reason, 'reason', 200); // A reason is required; no extra conversation text is retained.
       return mutate((s) => { const r = find(s, id); if (r.status === 'withdrawn' || (ifOpen && r.status !== 'open')) return r; if (r.status !== 'open') throw conflict('decision_closed', 'decision is already closed'); r.status = 'withdrawn'; r.updatedAt = stamp(); return r; });
+    },
+    // Open items whose requirement flow, package or requirement has settled
+    // (settled.mjs). One write for the pass; anything no longer open is left as is.
+    withdrawSettled(ids) {
+      const due = new Set(ids);
+      if (!due.size) return [];
+      return mutate((s) => s.records.filter((r) => due.has(r.id) && r.status === 'open').map((r) => {
+        Object.assign(r, { status: 'withdrawn', withdrawReason: FLOW_SETTLED, updatedAt: stamp() });
+        return r.id;
+      }));
     },
     // The conversation that asked is gone: its saved answer can never be
     // delivered, so it leaves the board and a retry is refused (owner, 2026-11-14).
