@@ -214,7 +214,7 @@ Macも同じ画面を本文幅で使う。値は既存トークンだけ。
 - **思考状態機械 (`LAAStaffMotionMachine` / `LAAStaffThinkingView`)**: `idle`（1.0×）、`thinking`（1.0×・役割別思考ループ）、`researching`（1.05×・リサーチ専用ループ、検索／調査系ツール実行時に `LAAChatWorking.classifyTool` で自動切替）、`tool`（1.15×・思考ループ）、`speaking`（1.4×）、`listening`（0.85×）、`done`（1コマ目へ収束）、`error`（1コマ目静止 `0.0×`）の8状態を持つ。待機↔思考・リサーチの切替は次ループの `isReadyForDisplay` 成立を待ってから `0.12〜0.20s`（既定 `0.16s`）でクロスフェードし、背景静止画の透過二重映りを防ぐ。Reduce Motion / 低電力モードでは `0s` で1コマ目静止へ固定し、音声ポリシー `StaffAvatarIdleAudioPolicy`（BUS-332）と思考文言の絵文字除去を徹底する。大型・通話面（`surface == .call` または `size >= 160`）は `768²` 待機ループを優先し、Watch・Dynamic Island・通知は動画を使わず軽量な `LAAStaffThinkingBadge` を用いる。
 - **立体3Dアプリアイコン (`--kind icon`)**: `.icon` バンドルは `ictool` で `Default` / `Dark` / `TintedLight` / `TintedDark` / `ClearLight` / `ClearDark` の全版を描画し、`29 / 40 / 60 pt` で材質・立体陰影・識別の階調が潰れないこと。
 
-IDは `monet`（藤色の花）、`monet-uncensored`（無検閲版）、`argus`（孔雀）、`cfo`（Morgan）、`cio`（Sherlock）、`cos`（Merlin）、`cto`（Ada）、`cso`（Talos）、`researcher`（Fermi・濃紺アーカイブ洋書）、`design`（Iris・梅渋色アンフォラ壺＋木製ピン）。`soap`（白いフェルト石鹸と泡）の素材は残すが使わない。人物に見える案、吊り目、白目、頬紅やリボンを足した案は社長が退けた。太い輪郭・濃い色・最小限の顔を守る。
+IDは `monet`（藤色の花）、`monet-uncensored`（無検閲版）、`argus`（孔雀）、`cfo`（Morgan）、`cio`（Shannon）、`cos`（Euler）、`cto`（Ada）、`cso`（Talos）、`researcher`（Fermi・濃紺アーカイブ洋書）、`design`（Iris・梅渋色アンフォラ壺＋木製ピン）。`soap`（白いフェルト石鹸と泡）の素材は残すが使わない。人物に見える案、吊り目、白目、頬紅やリボンを足した案は社長が退けた。太い輪郭・濃い色・最小限の顔を守る。
 
 LAA版の `profileAvatarURL` は社員ならHermesの画像ではなく同梱のマスコットを返す。処理中の行や一覧も同じ画像になる。
 
@@ -243,7 +243,7 @@ LAA版の `profileAvatarURL` は社員ならHermesの画像ではなく同梱の
 
 1. 待機ループと同じ開始フレームをKling 2.6（Magnific、1080p・5秒）の開始と終了に入れ、「見えない回転台で等速に1周、カメラ固定、他は動かない、地は平らで影なし」と頼む（225クレジット）。Flowでは試していない。
 2. `python3 scripts/laa/staff_3d/turn_frames.py <作業フォルダ> <id> <動画> 0x<地の色> 0.13` で、1080²へ切り、色を抜き、影を敷き、回転が等間隔になるよう60コマを選び、HEICへ詰める（1体1.4〜2.7MB）。Klingは始めと終わりが遅いので、コマ間の変化量の累計で等分する。
-3. 右へなぞると正面が右へ動く向きに揃える。逆回りの動画は `--reverse` を付ける（Merlin、Sherlock、Talos）。緑地の像は `--despill` で地の色の滲みを抑える。Talosは裏の穴に地が残るので `--fill` も付ける。
+3. 右へなぞると正面が右へ動く向きに揃える。逆回りの動画は `--reverse` を付ける（Euler、Shannon、Talos）。緑地の像は `--despill` で地の色の滲みを抑える。Talosは裏の穴に地が残るので `--fill` も付ける。
 4. 8方向の並びで、向き・輪郭・飾りの消失を見る。
 
 `StaffMascotView` は、指が触れている間だけ `StaffMascotTurner` がコマを1枚ずつ別スレッドで展開する（速いドラッグではコマを飛ばす。メモリに残るのは1枚）。離すと惰性で回り、1.6秒後に近い方から正面へ戻って待機ループへ替わる。Reduce Motionでは惰性も戻りの回転もなく、すぐ替わる。音を使わないので、iOS 26以下とMacでも回る。

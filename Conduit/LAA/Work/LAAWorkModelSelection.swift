@@ -20,7 +20,12 @@ enum LAAWorkModelSelection {
         var manual: Bool { !profiles.isEmpty && profiles.allSatisfy { $0.manual == true } }
         var nonConfidential: Bool {
             profiles.contains { $0.nonConfidential == true }
-                || ["dsh", "pi-opencode-go", "opencode-go"].contains(provider.lowercased())
+                || ["dsh", "pi-opencode-go", "opencode-go", "pi-colab-llm"].contains(provider.lowercased())
+        }
+        var onHold: Bool {
+            if profiles.contains(where: { $0.onHold == true }) { return true }
+            if profiles.allSatisfy({ $0.onHold == false }) { return false }
+            return LAAOnHoldPolicy.isHeldModel(provider: provider, model: model)
         }
     }
 
@@ -115,10 +120,10 @@ extension LAAWorkModelSelection {
     /// never be chosen as New Session's initial default (owner, 2026-11-29).
     static func isAllowedInitialDefault(_ profile: LAAWorkSessionOptions.Profile) -> Bool {
         if profile.available == false { return false }
-        if metered(profile) || profile.manual == true { return false }
+        if metered(profile) || profile.manual == true || profile.onHold == true { return false }
         if profile.model.lowercased().hasPrefix("gemini-pro-orchestrator") { return false }
         let provider = profile.provider.lowercased()
-        if ["dsh", "dsh-refuseless", "dsh-venice", "deepseek", "pi-opencode-go", "opencode-go", "pi-colab-llm", "pi-local"].contains(provider) { return false }
+        if ["dsh", "dsh-refuseless", "dsh-venice", "deepseek", "pi", "pi-opencode-go", "opencode-go", "pi-refuseless", "pi-colab-llm", "pi-local"].contains(provider) { return false }
         if let harness = profile.harness?.lowercased(),
            ["dsh", "dsh-worker", "dsh-orchestrator", "deepseek"].contains(harness) { return false }
         return true
@@ -339,7 +344,8 @@ extension LAAWorkModelSelection {
                         model: model.model,
                         provider: model.provider,
                         metered: isMetered,
-                        billing: model.billing
+                        billing: model.billing,
+                        onHold: model.onHold
                     )
                     let item = LAAModelPickerCategory.Item(
                         id: "\(group.id)|\(model.id)",
@@ -358,11 +364,13 @@ extension LAAWorkModelSelection {
                 }
             }
         }
+        let partitioned = LAAModelPickerCategorizer.partition(categorized)
         return LAAModelPickerSnapshot(
             title: title,
             notices: allNotices,
             topActions: topActions,
-            categories: LAAModelPickerCategorizer.group(categorized),
+            categories: partitioned.categories,
+            onHoldItems: partitioned.onHoldItems,
             toggle: toggle
         )
     }

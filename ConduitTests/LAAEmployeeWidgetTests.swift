@@ -8,8 +8,8 @@ final class LAAEmployeeWidgetTests: XCTestCase {
 
     func testEveryEmployeeHasTheSpecifiedProfileAndArtwork() {
         let expected = [
-            "monet": "Monet", "monet-uncensored": "Monet（無検閲）", "argus": "Argus", "cfo": "Morgan", "cio": "Sherlock",
-            "cos": "Merlin", "cto": "Ada", "cso": "Talos"
+            "monet": "Monet", "monet-uncensored": "Monet（無検閲）", "argus": "Argus", "cfo": "Morgan", "cio": "Shannon",
+            "cos": "Euler", "cto": "Ada", "cso": "Talos"
         ]
         XCTAssertEqual(LAAWidgetEmployee.allCases.count, expected.count)
         XCTAssertEqual(LAAWidgetEmployee.defaultEmployee, .monet)

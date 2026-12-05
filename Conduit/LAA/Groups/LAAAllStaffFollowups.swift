@@ -211,6 +211,9 @@ struct LAAAllStaffFollowup: Identifiable, Codable, Equatable, Hashable {
     var triggerReason: String?
     var kind: String?
     var reportState: String?
+    var completionDelivery: String?
+    var attentionLevel: String?
+    var needsOwnerAttention: Bool?
 
     enum CodingKeys: String, CodingKey {
         case id, title, summary, instruction, source, createdAt, updatedAt, trigger, target, status
@@ -220,7 +223,7 @@ struct LAAAllStaffFollowup: Identifiable, Codable, Equatable, Hashable {
         case completionSummary, verifiedArtifacts, reportedDoneAt, reportedDoneBy
         case ownerConfirmedAt, ownerConfirmedBy, reopenNote, reopenedAt
         case readyAt, triggeredAt, triggeredBy, completedAt, cancelledAt, triggerReason
-        case kind, reportState
+        case kind, reportState, completionDelivery, attentionLevel, needsOwnerAttention
     }
 
     init(
@@ -261,7 +264,10 @@ struct LAAAllStaffFollowup: Identifiable, Codable, Equatable, Hashable {
         cancelledAt: String? = nil,
         triggerReason: String? = nil,
         kind: String? = nil,
-        reportState: String? = nil
+        reportState: String? = nil,
+        completionDelivery: String? = nil,
+        attentionLevel: String? = nil,
+        needsOwnerAttention: Bool? = nil
     ) {
         self.id = id
         self.title = title
@@ -301,6 +307,9 @@ struct LAAAllStaffFollowup: Identifiable, Codable, Equatable, Hashable {
         self.triggerReason = triggerReason
         self.kind = kind
         self.reportState = reportState
+        self.completionDelivery = completionDelivery
+        self.attentionLevel = attentionLevel
+        self.needsOwnerAttention = needsOwnerAttention
     }
 
     init(from decoder: Decoder) throws {
@@ -343,10 +352,48 @@ struct LAAAllStaffFollowup: Identifiable, Codable, Equatable, Hashable {
         triggerReason = try? box.decodeIfPresent(String.self, forKey: .triggerReason)
         kind = try? box.decodeIfPresent(String.self, forKey: .kind)
         reportState = try? box.decodeIfPresent(String.self, forKey: .reportState)
+        completionDelivery = try? box.decodeIfPresent(String.self, forKey: .completionDelivery)
+        attentionLevel = try? box.decodeIfPresent(String.self, forKey: .attentionLevel)
+        needsOwnerAttention = try? box.decodeIfPresent(Bool.self, forKey: .needsOwnerAttention)
     }
 
     var isAwaitingAnswer: Bool {
         status == .inProgress && (reportState == "awaiting_answer" || kind == "question" || kind == "promise")
+    }
+
+    var isQuietCompletion: Bool {
+        completionDelivery == "quiet" || reportState == "recorded_quiet"
+    }
+
+    var effectiveAttentionLevel: String {
+        if let level = attentionLevel, level == "needs_owner" || level == "residual" || level == "deliverable" {
+            return level
+        }
+        if isApprovalLocked { return "needs_owner" }
+        if let note = reopenNote?.trimmingCharacters(in: .whitespacesAndNewlines), !note.isEmpty {
+            let reopened = reopenedAt ?? ""
+            let reported = reportedDoneAt ?? ""
+            if reported.isEmpty || reopened > reported {
+                return "residual"
+            }
+        }
+        return "none"
+    }
+
+    var requiresAttentionInList: Bool {
+        effectiveAttentionLevel != "none" || needsOwnerAttention == true || completionDelivery == "excerpt"
+    }
+
+    var attentionPriorityRank: Int {
+        switch effectiveAttentionLevel {
+        case "needs_owner": return 0
+        case "residual": return 1
+        case "deliverable": return 2
+        default:
+            if completionDelivery == "excerpt" { return 3 }
+            if isQuietCompletion { return 5 }
+            return 4
+        }
     }
 
     var displayStatusLabel: String {
@@ -354,6 +401,16 @@ struct LAAAllStaffFollowup: Identifiable, Codable, Equatable, Hashable {
             return kind == "promise" ? "報告待ち" : "回答待ち"
         }
         if reportState == "report_due" { return "報告待ち" }
+        if status == .completedPendingOwner {
+            switch effectiveAttentionLevel {
+            case "needs_owner": return "要確認"
+            case "residual": return "残件あり"
+            case "deliverable": return "成果物あり"
+            default:
+                if isQuietCompletion { return "一覧記録済" }
+                return status.japaneseLabel
+            }
+        }
         return status.japaneseLabel
     }
 
@@ -426,6 +483,8 @@ struct LAAAllStaffFollowupCounts: Codable, Equatable {
     var ready: Int
     var inProgress: Int
     var pendingOwner: Int
+    var attentionPending: Int
+    var quietPending: Int
     var completed: Int
     var history: Int
 
@@ -436,6 +495,8 @@ struct LAAAllStaffFollowupCounts: Codable, Equatable {
         ready: Int = 0,
         inProgress: Int = 0,
         pendingOwner: Int = 0,
+        attentionPending: Int = 0,
+        quietPending: Int = 0,
         completed: Int = 0,
         history: Int = 0
     ) {
@@ -445,6 +506,8 @@ struct LAAAllStaffFollowupCounts: Codable, Equatable {
         self.ready = ready
         self.inProgress = inProgress
         self.pendingOwner = pendingOwner
+        self.attentionPending = attentionPending
+        self.quietPending = quietPending
         self.completed = completed
         self.history = history
     }
@@ -457,6 +520,8 @@ struct LAAAllStaffFollowupCounts: Codable, Equatable {
         ready = (try? box.decodeIfPresent(Int.self, forKey: .ready)) ?? 0
         inProgress = (try? box.decodeIfPresent(Int.self, forKey: .inProgress)) ?? 0
         pendingOwner = (try? box.decodeIfPresent(Int.self, forKey: .pendingOwner)) ?? 0
+        attentionPending = (try? box.decodeIfPresent(Int.self, forKey: .attentionPending)) ?? 0
+        quietPending = (try? box.decodeIfPresent(Int.self, forKey: .quietPending)) ?? 0
         completed = (try? box.decodeIfPresent(Int.self, forKey: .completed)) ?? 0
         history = (try? box.decodeIfPresent(Int.self, forKey: .history)) ?? 0
     }
@@ -552,6 +617,29 @@ enum LAAAllStaffFollowupAPI {
 
     static func pendingOwnerCount(in items: [LAAAllStaffFollowup]) -> Int {
         items.filter { $0.status == .completedPendingOwner }.count
+    }
+
+    static func sortedPendingOwner(_ items: [LAAAllStaffFollowup]) -> [LAAAllStaffFollowup] {
+        items
+            .filter { $0.status == .completedPendingOwner }
+            .sorted { lhs, rhs in
+                if lhs.attentionPriorityRank != rhs.attentionPriorityRank {
+                    return lhs.attentionPriorityRank < rhs.attentionPriorityRank
+                }
+                if lhs.updatedAt != rhs.updatedAt {
+                    return lhs.updatedAt > rhs.updatedAt
+                }
+                return lhs.id < rhs.id
+            }
+    }
+
+    static func partitionPendingOwner(
+        _ items: [LAAAllStaffFollowup]
+    ) -> (attention: [LAAAllStaffFollowup], quiet: [LAAAllStaffFollowup]) {
+        let sorted = sortedPendingOwner(items)
+        let quiet = sorted.filter { $0.isQuietCompletion && $0.effectiveAttentionLevel == "none" }
+        let attention = sorted.filter { !$0.isQuietCompletion || $0.effectiveAttentionLevel != "none" }
+        return (attention: attention, quiet: quiet)
     }
 
     static let timestampParserFractional: ISO8601DateFormatter = {
@@ -1203,7 +1291,15 @@ final class LAAAllStaffFollowupsStore: ObservableObject {
     }
 
     var pendingOwnerItems: [LAAAllStaffFollowup] {
-        items.filter { $0.status == .completedPendingOwner }
+        LAAAllStaffFollowupAPI.sortedPendingOwner(items)
+    }
+
+    var pendingAttentionItems: [LAAAllStaffFollowup] {
+        LAAAllStaffFollowupAPI.partitionPendingOwner(items).attention
+    }
+
+    var pendingQuietItems: [LAAAllStaffFollowup] {
+        LAAAllStaffFollowupAPI.partitionPendingOwner(items).quiet
     }
 
     var inProgressItems: [LAAAllStaffFollowup] {

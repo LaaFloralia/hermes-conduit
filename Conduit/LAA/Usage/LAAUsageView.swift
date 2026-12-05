@@ -62,6 +62,9 @@ struct LAAUsageView: View {
     /// Cards the owner opened (`provider.google-ai-pro`, `provider.muse`,
     /// `provider.google-ai-ultra-others`), kept across launches.
     @AppStorage("laa.usage.expandedGroups") private var expandedGroups = ""
+    /// Held/cancelling services disclosure at the bottom of Usage: always
+    /// collapsed by default on open (owner, 2026-12-05).
+    @State private var showOnHold: Bool
     private let automaticallyRefresh: Bool
     private let isModalSheet: Bool
 
@@ -69,13 +72,15 @@ struct LAAUsageView: View {
         automaticallyRefresh = true
         self.isModalSheet = isModalSheet
         _state = ObservedObject(wrappedValue: state)
+        _showOnHold = State(initialValue: false)
     }
 
     #if DEBUG
-    init(snapshotState: LAAUsageState, isModalSheet: Bool = false) {
+    init(snapshotState: LAAUsageState, isModalSheet: Bool = false, onHoldInitiallyExpanded: Bool = false) {
         automaticallyRefresh = false
         self.isModalSheet = isModalSheet
         _state = ObservedObject(wrappedValue: snapshotState)
+        _showOnHold = State(initialValue: onHoldInitiallyExpanded)
     }
     #endif
 
@@ -121,6 +126,7 @@ struct LAAUsageView: View {
                     if state.usage.value != nil {
                         services
                         storage
+                        onHoldServices
                     } else if state.usage.error == nil {
                         LAALoadingDots()
                     }
@@ -219,31 +225,59 @@ struct LAAUsageView: View {
         withAnimation(.smooth(duration: 0.25)) { expandedGroups = open.sorted().joined(separator: ",") }
     }
 
-    /// Every service as a card in one column (owner, 2026-11-29): Claude
-    /// Ultra, AI Ultra, AI Ultra (Others), Muse, OpenCode, Magnific, Claude
-    /// API, Refuseless. No folded 「Others」.
+    /// Active service cards in one column; held/cancelling providers (GPT,
+    /// OpenCode, Refuseless) sit in the bottom collapsed `On Hold` disclosure.
     private var services: some View {
         VStack(alignment: .leading, spacing: 12) {
             if state.usage.value == nil && state.isRefreshing {
                 LAALoadingDots()
             } else {
                 let items = state.usage.value ?? []
-                ForEach(LAAWidgetUsageBuilder.cardSlots, id: \.provider) { slot in
-                    switch slot.reading {
-                    case .accountGroup:
-                        accountCard(slot, accounts: LAAUsageCardModel.accounts(items, group: slot.provider))
-                    case .benefits:
-                        benefitsCard(slot, items: items)
-                    case .balance, .credits:
-                        amountCard(slot, items: items)
-                    case .weeklyQuota:
-                        let item = LAAUsageCardModel.item(slot.provider, in: items)
-                        LAAUsageProviderCard(provider: slot.provider, name: slot.name,
-                                             windows: LAAUsageCardModel.windows(provider: slot.provider, item: item, now: evaluatedAt),
-                                             note: item.flatMap(age), now: evaluatedAt) { EmptyView() }
-                    }
+                ForEach(LAAWidgetUsageBuilder.activeCardSlots, id: \.provider) { slot in
+                    slotCard(slot, items: items)
                 }
             }
+        }
+    }
+
+    /// Bottom-placed collapsed-by-default disclosure holding cancelling/held
+    /// services (ChatGPT (Pi), OpenCode, Refuseless) without cluttering active usage.
+    @ViewBuilder private var onHoldServices: some View {
+        let heldSlots = LAAWidgetUsageBuilder.onHoldCardSlots
+        if !heldSlots.isEmpty {
+            let items = state.usage.value ?? []
+            VStack(alignment: .leading, spacing: 12) {
+                LAAOnHoldDisclosureRow(
+                    count: heldSlots.count,
+                    isExpanded: $showOnHold,
+                    accessibilityIdentifier: "laa.usage.onHold.toggle"
+                )
+                if showOnHold {
+                    VStack(alignment: .leading, spacing: 12) {
+                        ForEach(heldSlots, id: \.provider) { slot in
+                            slotCard(slot, items: items)
+                        }
+                    }
+                    .transition(.opacity)
+                    .accessibilityIdentifier("laa.usage.onHold.content")
+                }
+            }
+        }
+    }
+
+    @ViewBuilder private func slotCard(_ slot: LAAWidgetUsageBuilder.Slot, items: [LAAUsageItem]) -> some View {
+        switch slot.reading {
+        case .accountGroup:
+            accountCard(slot, accounts: LAAUsageCardModel.accounts(items, group: slot.provider))
+        case .benefits:
+            benefitsCard(slot, items: items)
+        case .balance, .credits:
+            amountCard(slot, items: items)
+        case .weeklyQuota:
+            let item = LAAUsageCardModel.item(slot.provider, in: items)
+            LAAUsageProviderCard(provider: slot.provider, name: slot.name,
+                                 windows: LAAUsageCardModel.windows(provider: slot.provider, item: item, now: evaluatedAt),
+                                 note: item.flatMap(age), now: evaluatedAt) { EmptyView() }
         }
     }
 

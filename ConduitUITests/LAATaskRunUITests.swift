@@ -127,7 +127,7 @@ final class LAATaskRunUITests: XCTestCase {
         tasks(app)
         // T13 has no run record (Assigned) and sits low in その他, off a
         // 402 pt screen until the range leaves it nearly alone; T15 was
-        // created for Sherlock (Created) and is the first row.
+        // created for Shannon (Created) and is the first row.
         let mine = row(app, "今週の振り返りをまとめる")
         let made = row(app, "名刺の紙を決める")
         XCTAssertTrue(made.waitForExistence(timeout: 20))

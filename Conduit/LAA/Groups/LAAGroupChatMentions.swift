@@ -15,6 +15,9 @@ enum LAAGroupChatMentions {
     static func members(of group: LAAGroup) -> [GroupMember] {
         group.memberStaff.map { staff in
             let profile = LAAGroup.profile(staff)
+            var previous: [String] = [staff.role] + staff.legacyRoleAliases
+            if staff == .cio { previous.append("Sherlock") }
+            if staff == .cos { previous.append("Merlin") }
             return GroupMember(
                 memberID: profile,
                 profile: profile,
@@ -22,7 +25,7 @@ enum LAAGroupChatMentions {
                 displayName: staff.name,
                 target: nil,
                 extra: [:],
-                previousNames: [staff.role] + staff.legacyRoleAliases
+                previousNames: previous
             )
         }
     }
@@ -80,7 +83,7 @@ enum LAAGroupChatMentions {
     /// (`Argus（トレードデスク）`, `Iris（デザイン・見た目確認）`, `Ada(CTO)`), so the
     /// parenthetical role text is replaced inline by that staff member's 3D icon.
     private static let staffParentheticalRegex = try? NSRegularExpression(
-        pattern: #"(?<![A-Za-z0-9_@])(Monet|Argus|Morgan|Sherlock|Merlin|Talos|Ada|Fermi|Iris)\s*[（(]([^）)\n]{1,32})[）)]"#,
+        pattern: #"(?<![A-Za-z0-9_@])(Monet|Argus|Morgan|Shannon|Euler|Sherlock|Merlin|Talos|Ada|Fermi|Iris)\s*[（(]([^）)\n]{1,32})[）)]"#,
         options: [.caseInsensitive]
     )
 
@@ -88,7 +91,7 @@ enum LAAGroupChatMentions {
     /// live/legacy metadata is missing (`Argus（トレードデスク）です。`,
     /// `Iris（デザイン・見た目確認）です。`, `[Argus（トレードデスク）の発言]`).
     private static let openingSpeakerIntroRegex = try? NSRegularExpression(
-        pattern: #"^\s*(?:\[)?(Monet|Argus|Morgan|Sherlock|Merlin|Talos|Ada|Fermi|Iris)\s*[（(]([^）)\n]{1,32})[）)]\s*(?:です(?:[。、！!\s]|$)|の発言\])"#,
+        pattern: #"^\s*(?:\[)?(Monet|Argus|Morgan|Shannon|Euler|Sherlock|Merlin|Talos|Ada|Fermi|Iris)\s*[（(]([^）)\n]{1,32})[）)]\s*(?:です(?:[。、！!\s]|$)|の発言\])"#,
         options: [.caseInsensitive]
     )
 
@@ -128,7 +131,9 @@ enum LAAGroupChatMentions {
         let roleText = String(prefix[roleRange])
         guard looksLikeRoleLabel(roleText) else { return nil }
         let name = String(prefix[nameRange])
-        guard let staff = LAAGroup.eligible.first(where: {
+        let legacy: LAAStaff? = name.localizedCaseInsensitiveCompare("Sherlock") == .orderedSame ? .cio
+            : (name.localizedCaseInsensitiveCompare("Merlin") == .orderedSame ? .cos : nil)
+        guard let staff = legacy ?? LAAGroup.eligible.first(where: {
             LAAChatPerson.name($0.name).localizedCaseInsensitiveCompare(name) == .orderedSame
         }) else {
             return nil

@@ -474,7 +474,12 @@ export function businessRoutes({ store, now = () => Date.now(), options = {}, la
     ] : []),
     ...skillRoutes({ ...(options.skills ?? {}), refs }),
     ...builtStaffRoutes,
-    ...callEngineRoutes({ ...options.calls, haruStatus: haruAdapter ? () => haruAdapter.status() : null, log: options.log, lane }),
+    ...callEngineRoutes({
+      ...options.calls,
+      haruStatus: haruAdapter ? () => (typeof haruAdapter.fastStatus === 'function' ? haruAdapter.fastStatus() : haruAdapter.status()) : null,
+      log: options.log,
+      lane,
+    }),
     ...(!lane ? haruCallRoutes({ file: options.calls?.file, adapter: haruAdapter, log: options.log }) : []),
     ...ownerTaskRoutes({ service: ownerTaskService }),
     ...habitRoutes({ dir: store.dir, now, ...options.habits }),

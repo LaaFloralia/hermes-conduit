@@ -317,7 +317,6 @@ struct LAAUsageGroup: Identifiable {
             "provider.opencode-go": "https://opencode.ai/console",
             "provider.claude": "https://claude.ai/settings/usage",
             "provider.refuseless": "https://refuseless.com/console/billing",
-            "provider.magnific": "https://www.magnific.com/user/my-subscriptions",
             "provider.claude-api": "https://platform.claude.com/settings/billing",
         ]
         return links[id].flatMap(URL.init(string:))

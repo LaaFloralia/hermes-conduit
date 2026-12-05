@@ -17,6 +17,7 @@ import { readFile, stat } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { lanePath } from '../lane/guard.mjs';
+import { normalizeRelayHosts } from './calls-haru.mjs';
 
 export const CALL_ENGINES = Object.freeze(['gemini_live', 'local_live', 'haru_live']);
 // Gemini first once it is switched on; Local Live is what answers until then.
@@ -78,9 +79,18 @@ export function resolveCallEngines(config, { keyReference = false, haruReady = f
   else engines.gemini_live = { enabled: true };
 
   if (haruConfigured) {
-    if (flag('haru_live') !== true) engines.haru_live = { enabled: false, ...SWITCHED_OFF };
-    else if (!haruReady) engines.haru_live = { enabled: false, ...HARU_RUNTIME_UNAVAILABLE };
-    else engines.haru_live = { enabled: true };
+    const haruBlock = stated.haru_live !== null && typeof stated.haru_live === 'object' && !Array.isArray(stated.haru_live)
+      ? stated.haru_live
+      : {};
+    const promoted = haruBlock.promoted === true;
+    const relayHosts = normalizeRelayHosts(haruBlock.relayHosts);
+    const haruMeta = {
+      promoted,
+      ...(relayHosts.length > 0 ? { relayHosts } : {}),
+    };
+    if (flag('haru_live') !== true) engines.haru_live = { enabled: false, ...haruMeta, ...SWITCHED_OFF };
+    else if (!haruReady) engines.haru_live = { enabled: false, ...haruMeta, ...HARU_RUNTIME_UNAVAILABLE };
+    else engines.haru_live = { enabled: true, ...haruMeta };
   }
 
   return { engine: order.find((name) => engines[name]?.enabled) ?? null, order, engines };

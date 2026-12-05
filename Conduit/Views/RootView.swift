@@ -196,7 +196,10 @@ struct MainView: View {
     private var isPersistentSidebarActive: Bool { !isLAABuild && !useV2Shell && sidebarPresentation == .persistent }
 
     private var isVoiceConversationShown: Bool {
-        appState.showVoiceSheet || appState.showQwenLiveSheet || appState.showGeminiLiveSheet || appState.showGPTLiveSheet
+        #if LAA_BUILD
+        if appState.laaHaruCallShown || appState.laaCallHandoff != nil { return true }
+        #endif
+        return appState.showVoiceSheet || appState.showQwenLiveSheet || appState.showGeminiLiveSheet || appState.showGPTLiveSheet
             || appState.showGrokLiveSheet || appState.showLocalLiveSheet
     }
 
@@ -288,6 +291,13 @@ struct MainView: View {
                 voiceSheetShown: appState.showVoiceSheet,
                 liveSheetShown: appState.showQwenLiveSheet || appState.showGeminiLiveSheet || appState.showGPTLiveSheet || appState.showGrokLiveSheet
                     || appState.showLocalLiveSheet
+                    || {
+                        #if LAA_BUILD
+                        return appState.laaHaruCallShown || appState.laaCallHandoff != nil
+                        #else
+                        return false
+                        #endif
+                    }()
             ),
             initial: true
         ) { _, holds in
@@ -530,6 +540,13 @@ struct MainView: View {
             || appState.showGatewaySheet || appState.showAgentsSheet || appState.showVoiceSheet
             || appState.showQwenLiveSheet || appState.showGeminiLiveSheet || appState.showGrokLiveSheet || appState.showGPTLiveSheet
             || appState.showLocalLiveSheet
+            || {
+                #if LAA_BUILD
+                return appState.laaHaruCallShown || appState.laaCallHandoff != nil
+                #else
+                return false
+                #endif
+            }()
         guard !otherSheetUp else { return }
         // A host without calls (or not heard from yet) has no such page:
         // Settings opens at its start.

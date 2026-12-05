@@ -456,3 +456,89 @@ test('restored ChatGPT subscription GPT models (Astra/Sol/Terra) publish under P
     ],
   );
 });
+
+test('on_hold pools emit onHold:true and two-tier Pi local/Colab models publish for both Session and Chat', () => {
+  const twoTier = {
+    pools: {
+      'claude-ultra': { status: 'active' },
+      local: { status: 'active' },
+      'colab-llm': { status: 'manual' },
+      'chatgpt-sub': { status: 'on_hold' },
+      'opencode-go': { status: 'on_hold' },
+      refuseless: { status: 'on_hold' },
+    },
+    models: {
+      'claude-opus-5-5': { label: 'Claude Opus 5.5', modelId: 'claude-opus-5-5' },
+      'local-qwen3.5-4b': { label: 'Qwen 3.5 4B', modelId: 'qwen3.5:4b' },
+      'colab-gemma-4-26b-a4b': { label: 'Gemma 4 26B', modelId: 'laa-colab-open-llm' },
+      'colab-qwen4-35b-a3b': { label: 'Qwen 4 35B Uncensored', modelId: 'laa-colab-open-llm-qwen4' },
+      'gpt-6.2-sol': { label: 'GPT-6.2 Sol', modelId: 'gpt-6.2-sol' },
+      'minimax-m4': { label: 'MiniMax M4', modelId: 'minimax-m4' },
+      'kimi-abliterated': { label: 'Kimi Abliterated', modelId: 'kimi-k3.1-pro-abliterated' },
+    },
+    profiles: {
+      'opus-medium': { model: 'claude-opus-5-5', harness: 'claude', effort: 'medium', pool: 'claude-ultra' },
+      'pi-local-medium': { model: 'local-qwen3.5-4b', harness: 'pi-local', effort: 'medium', manual: true, pool: 'local' },
+      'pi-colab-llm-medium': { model: 'colab-gemma-4-26b-a4b', harness: 'pi-colab-llm', effort: 'medium', manual: true, pool: 'colab-llm' },
+      'pi-colab-qwen4-medium': { model: 'colab-qwen4-35b-a3b', harness: 'pi-colab-llm', effort: 'medium', manual: true, pool: 'colab-llm' },
+      'pi-sol-medium': { model: 'gpt-6.2-sol', harness: 'pi', effort: 'medium', manual: true, pool: 'chatgpt-sub' },
+      'pi-minimax-m4-high': { model: 'minimax-m4', harness: 'pi-opencode-go', effort: 'high', manual: true, pool: 'opencode-go' },
+      'pi-kimi-abliterated-high': { model: 'kimi-abliterated', harness: 'pi-refuseless', effort: 'high', manual: true, pool: 'refuseless' },
+    },
+    entrances: [
+      { kind: 'work', status: 'manual', work: { provider: 'pi-local', model: '{{id:local-qwen3.5-4b}}', thinking: null } },
+      { kind: 'work', status: 'manual', work: { provider: 'pi-colab-llm', model: '{{id:colab-gemma-4-26b-a4b}}', thinking: null } },
+      { kind: 'work', status: 'manual', work: { provider: 'pi-colab-llm', model: '{{id:colab-qwen4-35b-a3b}}', thinking: null } },
+      { kind: 'work', status: 'manual', work: { provider: 'pi', model: '{{id:gpt-6.2-sol}}', thinking: 'medium' } },
+      { kind: 'work', status: 'manual', work: { provider: 'pi-opencode-go', model: '{{id:minimax-m4}}', thinking: null } },
+      { kind: 'work', status: 'manual', work: { provider: 'pi-refuseless', model: '{{id:kimi-abliterated}}', thinking: 'high' } },
+    ],
+    employees: {
+      providers: {
+        claude: 'claude-subscription-directsdk-experimental',
+        'pi-local': 'laa-pi',
+        'pi-colab-llm': 'laa-pi',
+        pi: 'laa-pi',
+        'pi-opencode-go': 'laa-pi',
+        'pi-refuseless': 'laa-pi',
+      },
+    },
+    picker: {
+      defaultProfile: 'opus-medium',
+      harnesses: [
+        { id: 'hermes', name: 'Hermes', order: 0 },
+        { id: 'claude', name: 'Claude', order: 1 },
+        { id: 'pi', name: 'Pi', order: 2 },
+      ],
+      models: [
+        { harnessId: 'claude', model: 'claude-opus-5-5', profiles: ['opus-medium'], defaultEffort: 'medium', surfaces: ['session', 'chat'] },
+        { harnessId: 'pi', model: 'local-qwen3.5-4b', profiles: ['pi-local-medium'], defaultEffort: 'medium', surfaces: ['session', 'chat'] },
+        { harnessId: 'pi', model: 'colab-gemma-4-26b-a4b', profiles: ['pi-colab-llm-medium'], defaultEffort: 'medium', surfaces: ['session', 'chat'] },
+        { harnessId: 'pi', model: 'colab-qwen4-35b-a3b', profiles: ['pi-colab-qwen4-medium'], defaultEffort: 'medium', surfaces: ['session', 'chat'] },
+        { harnessId: 'pi', model: 'gpt-6.2-sol', profiles: ['pi-sol-medium'], defaultEffort: 'medium', surfaces: ['session', 'chat'] },
+        { harnessId: 'pi', model: 'minimax-m4', profiles: ['pi-minimax-m4-high'], defaultEffort: 'high', surfaces: ['session', 'chat'] },
+        { harnessId: 'pi', model: 'kimi-abliterated', profiles: ['pi-kimi-abliterated-high'], defaultEffort: 'high', surfaces: ['session', 'chat'] },
+      ],
+    },
+  };
+  const opts = sessionOptionsFrom(twoTier);
+  assert.equal(opts.defaultProfile, 'opus-medium');
+  const byModel = Object.fromEntries(opts.models.map((m) => [m.model, m]));
+  assert.equal(byModel['qwen3.5:4b'].billing, 'Mac mini ローカル · Pi（私的データ可・従量0）');
+  assert.equal(byModel['qwen3.5:4b'].nonConfidential, undefined);
+  assert.equal(byModel['qwen3.5:4b'].onHold, undefined);
+  assert.equal(byModel['laa-colab-open-llm'].billing, 'Colab L4 · Pi（公開データ専用・高速）');
+  assert.equal(byModel['laa-colab-open-llm'].nonConfidential, true);
+  assert.equal(byModel['laa-colab-open-llm-qwen4'].billing, 'Colab A100 · Pi（公開データ専用・無検閲）');
+  assert.equal(byModel['laa-colab-open-llm-qwen4'].nonConfidential, true);
+  assert.equal(byModel['laa-colab-open-llm-qwen4'].uncensored, true);
+  for (const held of ['gpt-6.2-sol', 'minimax-m4', 'kimi-k3.1-pro-abliterated']) {
+    assert.equal(byModel[held].onHold, true, held);
+  }
+  const chatByModel = Object.fromEntries(opts.chat.models.map((m) => [m.chatModel, m]));
+  assert.equal(chatByModel['qwen3.5:4b'].chatProvider, 'laa-pi');
+  assert.equal(chatByModel['laa-colab-open-llm-qwen4'].chatProvider, 'laa-pi');
+  assert.equal(chatByModel['gpt-6.2-sol'].onHold, true);
+  assert.equal(chatByModel['minimax-m4'].onHold, true);
+  assert.equal(chatByModel['kimi-k3.1-pro-abliterated'].onHold, true);
+});

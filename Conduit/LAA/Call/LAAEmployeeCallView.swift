@@ -27,8 +27,8 @@ struct LAAEmployeeCallView: View {
                                     .laaTextStyle(.secondary)
                                     .foregroundStyle(LAAColor.secondaryText)
                                     .accessibilityIdentifier("laa.call.status")
-                                if snapshot.voiceNote != nil {
-                                    Text(verbatim: "音声の設定を反映できませんでした")
+                                if let note = snapshot.voiceNote, !note.isEmpty {
+                                    Text(verbatim: note)
                                         .laaTextStyle(.secondary)
                                         .foregroundStyle(LAAColor.secondaryText)
                                         .multilineTextAlignment(.center)

@@ -18,7 +18,8 @@ final class LAAUsageViewSnapshotTests: XCTestCase {
         }
         let items = try JSONDecoder().decode([LAAUsageItem].self, from: JSONSerialization.data(withJSONObject: rows))
         XCTAssertTrue(items.allSatisfy { $0.availableValue == nil })
-        XCTAssertEqual(LAAUsageGroup.displayGroups(items).compactMap(\.serviceURL).map(\.scheme), ["https", "https"])
+        XCTAssertEqual(LAAUsageGroup.displayGroups(items).compactMap(\.serviceURL).map(\.scheme), ["https"])
+        XCTAssertNil(LAAUsageGroup(id: "provider.magnific", label: "Magnific", items: []).serviceURL)
         XCTAssertNil(LAAUsageGroup(id: "unknown", label: "Unknown", items: []).serviceURL)
         XCTAssertNil(LAAUsageGroup.billingURL(for: "provider.openai-api.balance"), "GPT API left on 2026-11-28 (D-42)")
         XCTAssertEqual(LAAUsageGroup.billingURL(for: "provider.claude-api.balance")?.host, "platform.claude.com")
@@ -54,8 +55,9 @@ final class LAAUsageViewSnapshotTests: XCTestCase {
         let items = try fixture(stale: false) + googleFixture()
         let groups = LAAUsageGroup.displayGroups(items)
         let google = try XCTUnwrap(groups.first { $0.id == "provider.google-ai-pro" })
-        // Codex left on 2026-11-28 (D-42); the Google card is AI Ultra (2026-11-29).
-        XCTAssertEqual(groups.map(\.id).prefix(4), ["provider.claude", "provider.google-ai-pro", "provider.opencode-go", "provider.magnific"])
+        // Codex is On Hold (2026-12-05), Magnific removed (2026-12-05); Google card is AI Ultra.
+        XCTAssertEqual(groups.map(\.id).prefix(3), ["provider.claude", "provider.google-ai-pro", "provider.opencode-go"])
+        XCTAssertFalse(groups.contains { $0.id == "provider.magnific" })
         XCTAssertEqual(google.label, LAAWidgetUsageBuilder.aiUltraName)
         XCTAssertEqual(google.items.map(\.label), ["Google Sub2", "Google Sub3", "Google Sub4"])
         XCTAssertEqual(LAAUsageGroup.leadingAccount(google.items)?.label, "Google Sub3", "the account in use leads")

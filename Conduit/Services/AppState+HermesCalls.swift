@@ -796,6 +796,12 @@ extension AppState {
     }
 
     private func endVoiceOfNativeCall() {
+        #if LAA_BUILD
+        if isLAAHaruActive || laaHaruCallShown || laaCallHandoff != nil {
+            endLiveVoiceCall()
+            return
+        }
+        #endif
         if isLiveVoiceCallActive || minimisedLiveVoice != nil || hasScheduledLiveVoiceStart {
             endLiveVoiceCall()
         } else if showVoiceSheet || voiceConversationController.hasLiveVoiceSession {
@@ -805,7 +811,12 @@ extension AppState {
 
     /// What the call trace says of voice: which surfaces are up and running.
     var hermesCallVoiceTraceSummary: String {
-        let liveSheet = showQwenLiveSheet || showGeminiLiveSheet || showGPTLiveSheet || showGrokLiveSheet || showLocalLiveSheet
+        #if LAA_BUILD
+        let haruShown = laaHaruCallShown
+        #else
+        let haruShown = false
+        #endif
+        let liveSheet = showQwenLiveSheet || showGeminiLiveSheet || showGPTLiveSheet || showGrokLiveSheet || showLocalLiveSheet || haruShown
         return "voice sheet: \(showVoiceSheet), live sheet: \(liveSheet), live call: \(isLiveVoiceCallActive), "
             + "classic session: \(voiceConversationController.hasLiveVoiceSession), app on screen: \(isSceneActive)"
     }
@@ -855,6 +866,9 @@ extension AppState {
     /// minimised bar, CallKit's): Classic's paused microphone counts. Nil
     /// while no voice runs.
     var nativeCallVoiceMuted: Bool? {
+        #if LAA_BUILD
+        if isLAAHaruActive { return laaHaruController.isMicrophoneMuted }
+        #endif
         if isQwenLiveActive { return qwenLiveController.isMicrophoneMuted }
         if isGeminiLiveActive { return geminiLiveController.isMicrophoneMuted }
         if isGPTLiveActive { return gptLiveController.isMicrophoneMuted }
@@ -875,6 +889,12 @@ extension AppState {
         // is pending. Neither mute nor unmute may start or change its capture
         // until activation; the opening applies the final mute afterwards.
         if voicePlacedCalls.isWaitingForCallAudio { return }
+        #if LAA_BUILD
+        if isLAAHaruActive {
+            laaHaruController.setMicrophoneMuted(muted)
+            return
+        }
+        #endif
         if isQwenLiveActive {
             qwenLiveController.setMicrophoneMuted(muted)
         } else if isGeminiLiveActive {

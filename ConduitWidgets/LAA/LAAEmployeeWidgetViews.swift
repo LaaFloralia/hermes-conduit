@@ -11,8 +11,8 @@ private final class LAAWidgetTestResources {}
 extension LAAWidgetEmployee: AppEnum {
     static let typeDisplayRepresentation = TypeDisplayRepresentation(name: "Employee")
     static let caseDisplayRepresentations: [Self: DisplayRepresentation] = [
-        .monet: "Monet", .monetUncensored: "Monet（無検閲）", .argus: "Argus", .cfo: "Morgan", .cio: "Sherlock",
-        .cos: "Merlin", .cto: "Ada", .cso: "Talos"
+        .monet: "Monet", .monetUncensored: "Monet（無検閲）", .argus: "Argus", .cfo: "Morgan", .cio: "Shannon",
+        .cos: "Euler", .cto: "Ada", .cso: "Talos"
     ]
 }
 
@@ -405,26 +405,35 @@ struct LAAEmployeeWidgetView: View {
 /// (Claude Ultra 5h / 7d / Mythos, AI Ultra 5h / 7d). Each provider's mark stands
 /// once, in a gutter beside its first row; the rows below align under it
 /// without one. A row is the period (12, muted) and, right-aligned in two
-/// columns, the reset time (12, muted, tabular) and the value (13/500,
-/// tabular, the % one step smaller), over the 4pt square bar from the
-/// period's edge to the value's. Under 25% the value carries ▲ in the
-/// meter's colour, never colour alone. Room runs short in this order: the
-/// reset time shortens, then goes, then the provider's name truncates, and
-/// only then do rows give way (five-hour readings, then Mythos). The two
-/// weekly rows never do: Claude Ultra and AI Ultra are on every widget
-/// (owner, 2026-11-29; a long name once pushed AI Ultra out under 「+3」).
+/// columns, the reset time (12, muted, tabular) and the value (widget-only
+/// 11pt tabular, % one step smaller and lighter at 9.5pt), over the 4pt square
+/// bar from the period's edge to the value's. Under 25% low quota is conveyed
+/// by bar length, caution/critical bar & numeric tint (fullColor) and semibold
+/// numeric weight (also legible in monochrome/tinted mode) — no ▲ triangle
+/// (owner, 2026-12-05). Room runs short in this order: the reset time shortens,
+/// then goes, then the provider's name truncates, and only then do rows give
+/// way (five-hour readings, then Mythos). The two weekly rows never do: Claude
+/// Ultra and AI Ultra are on every widget (owner, 2026-11-29).
 struct LAAWidgetUsageColumn: View {
+    /// Widget-only numeric typography scale (decoupled from main-app
+    /// `LAAComponentToken.ProviderCard.windowValue` so app cards stay unchanged).
+    static let widgetReadingBaseSize: CGFloat = 11
+    static let widgetPercentBaseSize: CGFloat = 9.5
+    static let widgetValueColumnWidth: CGFloat = 30
+
     let entry: LAAEmployeeWidgetEntry
     let renderedAt: Date
     var renderingMode: WidgetRenderingMode = .fullColor
     @Environment(\.laaThemeID) private var themeID
     @ScaledMetric(relativeTo: .caption) private var labelSize = LAAComponentToken.ProviderCard.windowLabel
-    @ScaledMetric(relativeTo: .footnote) private var readingSize = LAAComponentToken.ProviderCard.windowValue
+    @ScaledMetric(relativeTo: .caption2) private var readingSize: CGFloat = LAAWidgetUsageColumn.widgetReadingBaseSize
+    @ScaledMetric(relativeTo: .caption2) private var percentSize: CGFloat = LAAWidgetUsageColumn.widgetPercentBaseSize
     /// The mark's gutter: the inline icon size, so the mark sits at the
-    /// height of the 12–13 pt line beside it.
+    /// height of the 12 pt line beside it.
     @ScaledMetric(relativeTo: .caption) private var markSize: CGFloat = LAAIconSize.inline
-    /// "100%" at the value size, so every reset time ends on one line.
-    @ScaledMetric(relativeTo: .footnote) private var valueWidth: CGFloat = 36
+    /// "100%" at the widget value size, so every reset time ends on one line
+    /// with extra horizontal breathing room in the narrow widget column.
+    @ScaledMetric(relativeTo: .caption2) private var valueWidth: CGFloat = LAAWidgetUsageColumn.widgetValueColumnWidth
     @ScaledMetric(relativeTo: .caption) private var rowPitch: CGFloat = 26
 
     private typealias Row = LAAWidgetUsageBuilder.Row
@@ -560,28 +569,33 @@ struct LAAWidgetUsageColumn: View {
         .fixedSize(horizontal: false, vertical: true)
     }
 
-    /// The value, right-aligned in a column as wide as "100%"; an unknown
-    /// reading says 「未取得」 over the bare track, never 0%.
+    /// The value, right-aligned in a compact widget column; an unknown reading
+    /// says 「未取得」 over the bare track, never 0%. Low quota (<25%) is
+    /// expressed by bar length, caution/critical tint (fullColor), and semibold
+    /// numeric emphasis (legible in monochrome/tinted mode as well) without ▲.
     private func reading(_ value: WidgetUsageMeter?) -> some View {
         HStack(alignment: .firstTextBaseline, spacing: 1) {
             if let value {
                 let level = LAAMeterLevel(remaining: value.amount / 100)
-                if level == .caution || level == .critical {
-                    Text(verbatim: LAAShape.attention + " ")
-                        .font(.system(size: labelSize))
-                        .foregroundStyle(renderingMode != .fullColor ? LAAColor.text
-                                         : level == .critical ? LAAColor.critical : LAAColor.caution)
-                }
+                let isLow = level == .caution || level == .critical
+                let valueColor: Color = {
+                    guard renderingMode == .fullColor else { return LAAColor.text }
+                    switch level {
+                    case .critical: return LAAColor.critical
+                    case .caution: return LAAColor.caution
+                    default: return LAAColor.text
+                    }
+                }()
                 let text = LAAEmployeeWidgetView.percentageText(value.amount)
                 Text(verbatim: String(text.dropLast()))
-                    .font(.system(size: readingSize, weight: .medium)).monospacedDigit()
-                    .foregroundStyle(LAAColor.text)
+                    .font(.system(size: readingSize, weight: isLow ? .semibold : .medium)).monospacedDigit()
+                    .foregroundStyle(valueColor)
                 Text(verbatim: "%")
-                    .font(.system(size: labelSize, weight: .medium))
-                    .foregroundStyle(LAAColor.text)
+                    .font(.system(size: percentSize, weight: .regular))
+                    .foregroundStyle(isLow ? valueColor : LAAColor.secondaryText)
             } else {
                 Text(verbatim: LAAWidgetUsageBuilder.notFetched)
-                    .font(.system(size: labelSize))
+                    .font(.system(size: readingSize))
                     .foregroundStyle(LAAColor.secondaryText)
             }
         }

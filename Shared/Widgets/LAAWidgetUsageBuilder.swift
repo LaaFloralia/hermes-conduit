@@ -20,6 +20,17 @@ enum LAAWidgetUsageBuilder {
         let reading: Reading
         /// Whether the home-screen widget lists this provider.
         let showsInWidget: Bool
+        /// Whether this provider is pending cancellation and folded into the
+        /// Usage screen's bottom collapsed `On Hold` disclosure (2026-12-05).
+        let isOnHold: Bool
+
+        init(provider: String, name: String, reading: Reading, showsInWidget: Bool, isOnHold: Bool = false) {
+            self.provider = provider
+            self.name = name
+            self.reading = reading
+            self.showsInWidget = showsInWidget
+            self.isOnHold = isOnHold
+        }
     }
 
     static let slots: [Slot] = [
@@ -31,15 +42,16 @@ enum LAAWidgetUsageBuilder {
         // credit, prepaid balance and month spend, Flow, Flow Music, Colab
         // and storage (hq/harness/benefits.json through the feed).
         Slot(provider: benefitsGroup, name: aiUltraOthersName, reading: .benefits, showsInWidget: false),
-        // ChatGPT subscription via Pi OAuth (2026-12-02): app only.
-        Slot(provider: "codex", name: chatGPTName, reading: .weeklyQuota, showsInWidget: false),
+        // ChatGPT subscription via Pi OAuth (On Hold / pending cancellation, 2026-12-05).
+        Slot(provider: "codex", name: chatGPTName, reading: .weeklyQuota, showsInWidget: false, isOnHold: true),
         // Muse1・Muse2・Muse3 (2026-11-26): app only.
         Slot(provider: "muse", name: "Muse", reading: .accountGroup, showsInWidget: false),
-        Slot(provider: "opencode-go", name: "OpenCode", reading: .weeklyQuota, showsInWidget: false),
-        Slot(provider: "magnific", name: "Magnific", reading: .credits, showsInWidget: false),
+        // OpenCode Go (On Hold / pending cancellation, 2026-12-05).
+        Slot(provider: "opencode-go", name: "OpenCode", reading: .weeklyQuota, showsInWidget: false, isOnHold: true),
+        // Magnific removed completely from Usage on 2026-12-05 (fup_24642ce99de6).
         Slot(provider: "claude-api", name: "Claude API", reading: .balance, showsInWidget: false),
-        // The official read-only /v1/credits balance.
-        Slot(provider: "refuseless", name: "Refuseless", reading: .balance, showsInWidget: false),
+        // Refuseless /v1/credits balance (On Hold / pending cancellation, 2026-12-05).
+        Slot(provider: "refuseless", name: "Refuseless", reading: .balance, showsInWidget: false, isOnHold: true),
     ]
 
     /// The subscription meters' names (owner, 2026-11-29): no account name
@@ -54,6 +66,8 @@ enum LAAWidgetUsageBuilder {
 
     static var widgetSlots: [Slot] { slots.filter(\.showsInWidget) }
     static var cardSlots: [Slot] { slots }
+    static var activeCardSlots: [Slot] { slots.filter { !$0.isOnHold } }
+    static var onHoldCardSlots: [Slot] { slots.filter(\.isOnHold) }
 
     /// The Google group's accounts in display order with their names: the
     /// Ultra account, then the pool accounts sub2・sub3・sub4 as Pro1・Pro2・Pro3.

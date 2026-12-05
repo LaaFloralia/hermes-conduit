@@ -4,7 +4,7 @@ import Foundation
 /// One row of the Bridge's `GET /v1/routines`, as the Mac's staff panel
 /// reads it. `ownerRole`/`receiverRole` are read when the Bridge sends them
 /// (lowercased role ids such as `cio`); today only `destination` names an
-/// employee (`Sherlockのチャット`), and only for chat-delivered routines.
+/// employee (`Shannonのチャット`), and only for chat-delivered routines.
 struct LAAStaffRoutineRow: Decodable, Identifiable, Equatable {
     struct StaffRef: Decodable, Equatable {
         let id: String
@@ -152,7 +152,10 @@ struct LAAStaffAmbientPanelModel: Equatable {
             .filter { !$0.isEmpty }
         if !roles.isEmpty { return roles.contains(key) }
         let name = key == "monet" ? LAAStaff.monet.name : staff.name
-        return row.destination == "\(name)のチャット"
+        if row.destination == "\(name)のチャット" { return true }
+        if key == "cio", row.destination == "Sherlockのチャット" { return true }
+        if key == "cos", row.destination == "Merlinのチャット" { return true }
+        return false
     }
 
     static func mark(_ state: String?) -> Mark {

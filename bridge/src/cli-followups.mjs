@@ -44,15 +44,16 @@ export const FOLLOWUPS_USAGE = `laa-bridge followups list [--status <csv>] [--al
       --target-project <prj_id>    --target-requirement <req_id>    --assign <laa-staff>
       --linked-session <id>    --linked-request <id>    --linked-model <name>    --linked-effort <level>
       --completion-summary <text>    --artifact <text> (repeatable)
-      --source <owner|monet>    --require-approval
+      --attention <needs_owner|residual|deliverable|none>    --source <owner|monet>    --require-approval
   laa-bridge followups update <fup_id> [--file <json|->] [--title <text>] [--summary <text>] [--instruction <text>]
       [--status <waiting|ready|in_progress|triggered|completed_pending_owner|cancelled>] [--condition <text>]
       [--target-project <prj_id>] [--target-requirement <req_id>] [--assign <laa-staff>]
-      [--linked-session <id>] [--linked-request <id>] [--linked-model <name>] [--linked-effort <level>] [--require-approval] [--json]
+      [--linked-session <id>] [--linked-request <id>] [--linked-model <name>] [--linked-effort <level>]
+      [--attention <needs_owner|residual|deliverable|none>] [--require-approval] [--json]
   laa-bridge followups reply <fup_id> (--note-key <key> | --reply-uid <uid> | --turn) [--json]
-  laa-bridge followups report-done <fup_id> --summary <text> [--reply-key <key> | --reply-uid <uid> | --reply-turn]
-      [--check "<n>=<evidence>" ...] [--artifact <text> ...] [--linked-session <id>] [--linked-request <id>] [--json]
-      (an item created from the owner's words needs one --check per verbatim owner item AND an owner-facing reply)
+  laa-bridge followups report-done <fup_id> --summary <text> (--quiet | --reply-key <key> | --reply-uid <uid> | --reply-turn)
+      [--attention <needs_owner|residual|deliverable|none>] [--check "<n>=<evidence>" ...] [--artifact <text> ...] [--linked-session <id>] [--linked-request <id>] [--json]
+      (every verbatim owner item still needs its own --check; use --quiet for routine request completions without an All Staff chat post; questions/promises require a chat reply)
   laa-bridge followups debt [--due] [--json]
   laa-bridge followups sweep [--json]
   laa-bridge followups intake pending [--min-age <seconds>] [--since <iso>] [--json]
@@ -62,7 +63,7 @@ export const FOLLOWUPS_USAGE = `laa-bridge followups list [--status <csv>] [--al
       [--none <reason>] [--status <waiting|ready|in_progress>] [--linked-session <id>] [--json]
   laa-bridge followups confirm <fup_id> --owner-confirmed [--json]
   laa-bridge followups reopen <fup_id> [--note <text>] --owner-confirmed [--json]
-  laa-bridge followups complete <fup_id> [--summary <text>] [--reply-key <key> | --reply-uid <uid> | --reply-turn] [--artifact <text> ...] [--owner-confirmed] [--json]
+  laa-bridge followups complete <fup_id> [--summary <text>] (--quiet | --reply-key <key> | --reply-uid <uid> | --reply-turn) [--attention <needs_owner|residual|deliverable|none>] [--artifact <text> ...] [--owner-confirmed] [--json]
   laa-bridge followups cancel <fup_id> [--json]
   laa-bridge followups delete <fup_id> [--json]
   laa-bridge followups trigger <fup_id> [--reason <text>] [--json]
@@ -76,6 +77,7 @@ const BOOLEAN_FLAGS = new Set([
   'due',
   'turn',
   'reply-turn',
+  'quiet',
   'require-approval',
   'help',
   'awaiting-review',
@@ -358,6 +360,7 @@ export async function followupsCommand(
             ...(flags['linked-effort'] ? { linkedEffort: flags['linked-effort'] } : {}),
             ...(flags['completion-summary'] ? { completionSummary: flags['completion-summary'] } : {}),
             ...(flags.artifact ? { verifiedArtifacts: flags.artifact } : {}),
+            ...(flags.attention ? { attentionLevel: flags.attention } : {}),
             ...(flags['require-approval'] ? { requiresOwnerApproval: true } : {}),
           };
         }
@@ -383,6 +386,7 @@ export async function followupsCommand(
           if (flags['linked-effort'] !== undefined) patch.linkedEffort = flags['linked-effort'];
           if (flags['completion-summary'] !== undefined) patch.completionSummary = flags['completion-summary'];
           if (flags.artifact !== undefined) patch.verifiedArtifacts = flags.artifact;
+          if (flags.attention !== undefined) patch.attentionLevel = flags.attention;
           if (flags['require-approval']) patch.requiresOwnerApproval = true;
           if (flags['target-project'] !== undefined || flags['target-requirement'] !== undefined || flags.assign !== undefined) {
             const existing = store.get(target);
@@ -443,6 +447,8 @@ export async function followupsCommand(
           linkedRequestId: flags['linked-request'],
           itemChecks: parseItemChecks(flags.check),
           reply: replySpec,
+          quiet: flags.quiet === true,
+          ...(flags.attention !== undefined ? { attentionLevel: flags.attention } : {}),
           callerKind: 'monet',
         });
         return printOk({ item: decorateFollowup(updated, getLightContext()) }, json, out);
@@ -523,6 +529,8 @@ export async function followupsCommand(
           linkedRequestId: flags['linked-request'],
           itemChecks: parseItemChecks(flags.check),
           reply: replySpec,
+          quiet: flags.quiet === true,
+          ...(flags.attention !== undefined ? { attentionLevel: flags.attention } : {}),
           callerKind: 'monet',
         });
         return printOk({ item: decorateFollowup(updated, getLightContext()) }, json, out);

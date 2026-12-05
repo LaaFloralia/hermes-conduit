@@ -304,6 +304,97 @@ final class LAAModelEffortSnapshotTests: XCTestCase {
         }
     }
 
+    /// 2026-12-05: Model pickers (Session + Chat) with two-tier local/Colab Pi models
+    /// + bottom collapsed/expanded `On Hold` disclosure, and redesigned New Session
+    /// form compared against New Project editor in Light and Dark modes (iPhone + Mac).
+    func testOnHoldPickersAndRedesignedNewSessionLightAndDark() throws {
+        let fullOptions = LAAWorkSessionOptions(profiles: [
+            .init(id: "opus-medium", label: "Claude Opus 5.5", provider: "claude", model: "claude-opus-5-5", effort: "medium", fast: true, harness: "claude", billing: "Claude 定額"),
+            .init(id: "neon-high", label: "Gemini 4 Neon", provider: "antigravity", model: "gemini-4-neon", effort: "high", fast: false, harness: "antigravity", billing: "Pro優先 → Ultra · 開始時固定"),
+            .init(id: "pi-local-medium", label: "Qwen 3.5 4B (Mac mini)", provider: "pi-local", model: "qwen3.5:4b", effort: "medium", fast: false, harness: "pi-local", manual: true, billing: "Mac mini ローカル · Pi（私的データ可・従量0）"),
+            .init(id: "pi-colab-llm-medium", label: "Gemma 4 26B-A4B (Colab L4)", provider: "pi-colab-llm", model: "laa-colab-open-llm", effort: "medium", fast: false, harness: "pi-colab-llm", manual: true, billing: "Colab L4 · Pi（公開データ専用・無検閲）", nonConfidential: true),
+            .init(id: "pi-colab-qwen36-medium", label: "Qwen 3.6 35B-A3B (Colab L4)", provider: "pi-colab-llm", model: "laa-colab-open-llm-qwen36", effort: "medium", fast: false, harness: "pi-colab-llm", manual: true, billing: "Colab L4 · Pi（公開データ専用・無検閲）", nonConfidential: true),
+            .init(id: "pi-colab-qwen4-medium", label: "Qwen 4 35B-A3B (Colab A100)", provider: "pi-colab-llm", model: "laa-colab-open-llm-qwen4", effort: "medium", fast: false, harness: "pi-colab-llm", manual: true, billing: "Colab A100 · Pi（公開データ専用・無検閲）", nonConfidential: true),
+            .init(id: "pi-colab-heavy-medium", label: "Qwen 3.5 122B-A10B (Colab A100)", provider: "pi-colab-llm", model: "laa-colab-open-llm-heavy", effort: "medium", fast: false, harness: "pi-colab-llm", manual: true, billing: "Colab A100 · Pi（公開データ専用・無検閲）", nonConfidential: true),
+            .init(id: "pi-sol-high", label: "GPT-6.2 Sol", provider: "pi", model: "gpt-6.2-sol", effort: "high", fast: false, harness: "pi", manual: true, billing: "ChatGPT 定額 · Pi", onHold: true),
+            .init(id: "pi-minimax-m4-high", label: "MiniMax M4", provider: "pi-opencode-go", model: "minimax-m4", effort: "high", fast: false, harness: "pi-opencode-go", manual: true, billing: "OpenCode Go 定額 · Pi（手動・非機密専用）", nonConfidential: true, onHold: true),
+            .init(id: "pi-kimi-abliterated-high", label: "Kimi K3.1 Pro Abliterated", provider: "pi-refuseless", model: "kimi-k3.1-pro-abliterated", effort: "high", fast: false, harness: "pi-refuseless", manual: true, billing: "Refuseless 従量 · Pi（Abliterated）", onHold: true),
+        ], defaultProfile: "opus-medium", defaultMode: "bypass")
+
+        let sessionModels = LAAWorkModelSelection.models(fullOptions)
+        let sessionGroups = LAAWorkModelSelection.harnesses(sessionModels)
+        let currentModel = LAAWorkModelSelection.model(of: "opus-medium", in: fullOptions)
+        let currentGroup = LAAWorkModelSelection.group(of: "opus-medium", fast: false, in: sessionGroups)
+        let sessionSnapshot = LAAWorkModelSelection.pickerSnapshot(
+            groups: sessionGroups,
+            current: currentGroup,
+            chosen: currentModel,
+            identifier: "snapshot.session"
+        ) { _, _ in }
+
+        let chatChoices: [LAAChatModelCatalog.Choice] = [
+            .init(model: "claude-opus-5-5[1m]", provider: "claude-subscription-directsdk-experimental", providerName: "Claude", label: "Opus 5.5", reasoning: true, current: true, billing: "Claude 定額"),
+            .init(model: "gemini-4-neon", provider: "laa-agy", providerName: "Gemini", label: "Gemini 4 Neon", reasoning: true, current: false, billing: "Pro優先 → Ultra · 開始時固定"),
+            .init(model: "qwen3.5:4b", provider: "laa-pi", providerName: "Pi", label: "Qwen 3.5 4B (Mac mini)", reasoning: true, current: false, billing: "Mac mini ローカル · Pi（私的データ可・従量0）"),
+            .init(model: "laa-colab-open-llm", provider: "laa-pi", providerName: "Pi", label: "Gemma 4 26B-A4B Abliterated", reasoning: true, current: false, billing: "Colab L4 · Pi（公開データ専用・無検閲）", nonConfidential: true),
+            .init(model: "laa-colab-open-llm-qwen36", provider: "laa-pi", providerName: "Pi", label: "Qwen 3.6 35B-A3B Abliterated", reasoning: true, current: false, billing: "Colab L4 · Pi（公開データ専用・無検閲）", nonConfidential: true),
+            .init(model: "laa-colab-open-llm-qwen4", provider: "laa-pi", providerName: "Pi", label: "Qwen 4 35B-A3B Uncensored", reasoning: true, current: false, billing: "Colab A100 · Pi（公開データ専用・無検閲）", nonConfidential: true),
+            .init(model: "laa-colab-open-llm-heavy", provider: "laa-pi", providerName: "Pi", label: "Qwen 3.5 122B-A10B Abliterated", reasoning: true, current: false, billing: "Colab A100 · Pi（公開データ専用・無検閲）", nonConfidential: true),
+            .init(model: "gpt-6.2-sol", provider: "laa-pi", providerName: "Pi", label: "GPT 6.2 Sol", reasoning: true, current: false, billing: "ChatGPT 定額 · Pi", onHold: true),
+            .init(model: "minimax-m4", provider: "laa-pi", providerName: "Pi", label: "MiniMax M4", reasoning: true, current: false, billing: "OpenCode Go 定額 · Pi（手動・非機密専用）", nonConfidential: true, onHold: true),
+            .init(model: "kimi-k3.1-pro-abliterated", provider: "laa-pi", providerName: "Pi", label: "Kimi K3.1 Pro Abliterated", reasoning: true, current: false, billing: "Refuseless 従量 · Pi（Abliterated）", onHold: true),
+        ]
+        let chatSnapshot = LAAChatModelCatalog.pickerSnapshot(
+            choices: chatChoices,
+            runningHarness: LAAHarness.chat(provider: "claude-subscription-directsdk-experimental"),
+            currentChoiceID: "claude-subscription-directsdk-experimental\u{1F}claude-opus-5-5[1m]",
+            identifier: "snapshot.chat"
+        ) { _ in }
+
+        UserDefaults.standard.removeObject(forKey: LAAWorkModelPreferences.lastKey)
+        for style in [UIUserInterfaceStyle.light, .dark] {
+            let suffix = style == .dark ? "dark" : "light"
+            for expanded in [false, true] {
+                let stateTag = expanded ? "expanded" : "collapsed"
+                try capture(
+                    LAAModelPickerSheet(snapshot: sessionSnapshot, onHoldInitiallyExpanded: expanded) {},
+                    style: style, settle: 0.6, scale: 2,
+                    size: CGSize(width: 440, height: expanded ? 1180 : 956),
+                    name: "picker-session-onhold-\(stateTag)-\(suffix)"
+                )
+                try capture(
+                    LAAModelPickerSheet(snapshot: chatSnapshot, onHoldInitiallyExpanded: expanded) {},
+                    style: style, settle: 0.6, scale: 2,
+                    size: CGSize(width: 440, height: expanded ? 1180 : 956),
+                    name: "picker-chat-onhold-\(stateTag)-\(suffix)"
+                )
+            }
+            try capture(
+                LAAWorkSessionLauncher(projects: [], options: fullOptions,
+                                       drafts: LAAWorkDrafts.makeStore(fileURL: tempFile())) { _ in },
+                style: style, settle: 0.6, scale: 2,
+                size: CGSize(width: 440, height: 956),
+                name: "new-session-redesigned-iphone-\(suffix)"
+            )
+            try capture(
+                LAAWorkSessionLauncher(projects: [], options: fullOptions,
+                                       drafts: LAAWorkDrafts.makeStore(fileURL: tempFile())) { _ in }
+                    .environment(\.laaDesktop, true),
+                style: style, settle: 0.6, scale: 2,
+                size: CGSize(width: 720, height: 820),
+                compact: false,
+                name: "new-session-redesigned-mac-\(suffix)"
+            )
+            try capture(
+                LAAWorkProjectEditor(project: nil, canEditInstructions: true,
+                                     drafts: LAAWorkDrafts.makeStore(fileURL: tempFile())),
+                style: style, settle: 0.6, scale: 2,
+                size: CGSize(width: 440, height: 956),
+                name: "new-project-reference-iphone-\(suffix)"
+            )
+        }
+    }
+
     private func row(_ title: String, _ pickers: some View) -> some View {
         VStack(alignment: .leading, spacing: LAASpacing.x2) {
             Text(verbatim: title).laaTextStyle(.secondary).foregroundStyle(LAAColor.secondaryText)
@@ -353,6 +444,7 @@ final class LAAModelEffortSnapshotTests: XCTestCase {
     }
 
     private func capture<V: View>(_ view: V, style: UIUserInterfaceStyle, settle: TimeInterval = 0.8, scale: CGFloat = 1,
+                                  size: CGSize = CGSize(width: 440, height: 956), compact: Bool = true,
                                   name: String) throws {
         let bridge = LAABridgeSession(statusForTesting: .paired)
         let screen = view.environmentObject(bridge)
@@ -363,9 +455,14 @@ final class LAAModelEffortSnapshotTests: XCTestCase {
         let previous = scenes.flatMap(\.windows).first(where: \.isKeyWindow)
         let scene = try XCTUnwrap(previous?.windowScene ?? scenes.first)
         let window = UIWindow(windowScene: scene)
-        window.frame = CGRect(x: 0, y: 0, width: 440, height: 956)
-        window.traitOverrides.horizontalSizeClass = .compact
-        window.traitOverrides.verticalSizeClass = .regular
+        window.frame = CGRect(origin: .zero, size: size)
+        if compact {
+            window.traitOverrides.horizontalSizeClass = .compact
+            window.traitOverrides.verticalSizeClass = .regular
+        } else {
+            window.traitOverrides.horizontalSizeClass = .regular
+            window.traitOverrides.verticalSizeClass = .regular
+        }
         window.traitOverrides.userInterfaceStyle = style
         window.rootViewController = host
         window.makeKeyAndVisible()
@@ -373,15 +470,21 @@ final class LAAModelEffortSnapshotTests: XCTestCase {
         host.view.layoutIfNeeded()
         RunLoop.current.run(until: Date().addingTimeInterval(settle))
         let format = UIGraphicsImageRendererFormat(); format.scale = scale; format.opaque = true
+        format.preferredRange = .standard
         let image = UIGraphicsImageRenderer(bounds: window.bounds, format: format).image { _ in
             XCTAssertTrue(window.drawHierarchy(in: window.bounds, afterScreenUpdates: true))
         }
-        XCTAssertEqual(image.cgImage?.width, Int(440 * scale))
-        XCTAssertEqual(image.cgImage?.height, Int(956 * scale))
+        XCTAssertEqual(image.cgImage?.width, Int(size.width * scale))
+        XCTAssertEqual(image.cgImage?.height, Int(size.height * scale))
         let attachment = XCTAttachment(image: image)
         attachment.name = name
         attachment.lifetime = .keepAlways
         add(attachment)
+        if let dir = ProcessInfo.processInfo.environment["LAA_CAPTURE_DIR"], !dir.isEmpty,
+           let png = image.pngData() {
+            try? FileManager.default.createDirectory(atPath: dir, withIntermediateDirectories: true)
+            try? png.write(to: URL(fileURLWithPath: dir).appendingPathComponent(name + ".png"))
+        }
     }
 }
 #endif

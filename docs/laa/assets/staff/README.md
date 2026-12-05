@@ -18,9 +18,9 @@
 | monet-uncensored | Monet（無検閲） | 紫の花 | 427 KB | 240 KB | 360 KB | 213 KB | 189 KB | 883 KB | 採用済み |
 | argus | Argus | 孔雀 | 261 KB | 191 KB | 487 KB | 299 KB | 181 KB | 838 KB | 採用済み |
 | cfo | Morgan | サフラン色の丸屋根 | 243 KB | 151 KB | 362 KB | 210 KB | 182 KB | 848 KB | 採用済み |
-| cio | Sherlock | テラコッタの卵 | 317 KB | 209 KB | 610 KB | 336 KB | 206 KB | 911 KB | 採用済み |
+| cio | Shannon | テラコッタの卵 | 317 KB | 209 KB | 610 KB | 336 KB | 206 KB | 911 KB | 採用済み |
 | monet | Monet | 藤色の花 | 329 KB | 326 KB | 635 KB | 377 KB | 182 KB | 829 KB | 採用済み（2026-12-02口除去済み） |
-| cos | Merlin | すもも色の帽子と巻き髭 | 288 KB | 202 KB | 362 KB | 222 KB | 160 KB | 684 KB | 採用済み |
+| cos | Euler | すもも色の帽子と巻き髭 | 288 KB | 202 KB | 362 KB | 222 KB | 160 KB | 684 KB | 採用済み |
 | cso | Talos | 錫色の盾 | 217 KB | 175 KB | 609 KB | 280 KB | 195 KB | 892 KB | 採用済み |
 | cto | Ada | 青緑のクッション | 362 KB | 297 KB | 519 KB | 303 KB | 209 KB | 1022 KB | 採用済み |
 | researcher | Fermi | 濃紺アーカイブ洋書 | 259 KB | 196 KB | 848 KB | 390 KB | 244 KB | 929 KB | 採用済み |

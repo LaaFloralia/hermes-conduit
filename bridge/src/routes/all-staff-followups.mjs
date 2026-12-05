@@ -17,6 +17,7 @@ import {
   ACTIVE_FOLLOWUP_STATUSES,
   FOLLOWUP_ID,
   FOLLOWUP_STATUSES,
+  attentionRank,
   compactFollowupProjection,
   computeFollowupCounts,
   decorateFollowup,
@@ -81,6 +82,8 @@ function sortItems(items) {
   return [...items].sort((a, b) => {
     const diff = (rank[a.status] ?? 9) - (rank[b.status] ?? 9);
     if (diff !== 0) return diff;
+    const attDiff = attentionRank(a) - attentionRank(b);
+    if (attDiff !== 0) return attDiff;
     return String(b.updatedAt ?? '').localeCompare(String(a.updatedAt ?? ''))
       || String(a.id).localeCompare(String(b.id));
   });
@@ -118,12 +121,15 @@ export function createAllStaffFollowupRoutes({
     if (typeof raw !== 'object' || Array.isArray(raw)) {
       throw badRequest('payload_invalid', 'reply must be an object');
     }
-    const allowed = ['noteKey', 'messageUid', 'turn', 'afterRowId'];
+    const allowed = ['noteKey', 'messageUid', 'turn', 'afterRowId', 'quiet'];
     if (Object.keys(raw).some((key) => !allowed.includes(key))) {
       throw badRequest('payload_invalid', `reply expected fields: ${allowed.join(', ')}`);
     }
     if (raw.turn !== undefined && typeof raw.turn !== 'boolean') {
       throw badRequest('payload_invalid', 'reply.turn must be a boolean');
+    }
+    if (raw.quiet !== undefined && typeof raw.quiet !== 'boolean') {
+      throw badRequest('payload_invalid', 'reply.quiet must be a boolean');
     }
     if (raw.noteKey !== undefined && raw.noteKey !== null && typeof raw.noteKey !== 'string') {
       throw badRequest('payload_invalid', 'reply.noteKey must be a string');
@@ -138,11 +144,13 @@ export function createAllStaffFollowupRoutes({
       return {
         turn: true,
         afterRowId: Number.isInteger(raw.afterRowId) ? raw.afterRowId : latestRowId(),
+        ...(raw.quiet === true ? { quiet: true } : {}),
       };
     }
     return {
       noteKey: raw.noteKey ?? null,
       messageUid: raw.messageUid ?? null,
+      ...(raw.quiet === true ? { quiet: true } : {}),
     };
   }
 
@@ -178,12 +186,11 @@ export function createAllStaffFollowupRoutes({
       filtered = filtered.filter((item) => item.linkedSessionId === sessionFilter
         || (Array.isArray(item.linkedSessionIds) && item.linkedSessionIds.includes(sessionFilter)));
     }
-    const sorted = sortItems(filtered);
     if (compact) {
-      return { status: 200, data: { items: sorted.map(compactFollowupProjection), counts } };
+      return { status: 200, data: { items: sortItems(filtered).map(compactFollowupProjection), counts } };
     }
     const context = readContext();
-    return { status: 200, data: { items: sorted.map((item) => decorateFollowup(item, context)), counts } };
+    return { status: 200, data: { items: sortItems(filtered.map((item) => decorateFollowup(item, context))), counts } };
   }
 
   function debt({ req }) {
@@ -341,7 +348,7 @@ export function createAllStaffFollowupRoutes({
     const { callerKind } = authorize(req, { scope: 'sessions:write' });
     const id = params[0];
     const body = parseObjectBody(rawBody);
-    const allowed = ['completionSummary', 'verifiedArtifacts', 'linkedSessionId', 'linkedRequestId', 'itemChecks', 'reply'];
+    const allowed = ['completionSummary', 'verifiedArtifacts', 'linkedSessionId', 'linkedRequestId', 'itemChecks', 'reply', 'quiet', 'completionDelivery', 'attentionLevel'];
     if (Object.keys(body).some((key) => !allowed.includes(key))) {
       throw badRequest('payload_invalid', `expected fields: ${allowed.join(', ')}`);
     }
@@ -354,6 +361,9 @@ export function createAllStaffFollowupRoutes({
       linkedRequestId: body.linkedRequestId,
       itemChecks: body.itemChecks,
       reply: replySpec,
+      ...(body.quiet !== undefined ? { quiet: body.quiet } : {}),
+      ...(body.completionDelivery !== undefined ? { completionDelivery: body.completionDelivery } : {}),
+      ...(body.attentionLevel !== undefined ? { attentionLevel: body.attentionLevel } : {}),
       callerKind,
     });
     return { status: 200, data: { item: decorateFollowup(updated, context), counts: currentCounts() } };

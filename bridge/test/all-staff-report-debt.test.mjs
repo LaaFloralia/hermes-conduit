@@ -4,7 +4,13 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createAllStaffFollowupStore, indexSessions } from '../src/all-staff-followups.mjs';
-import { DEFAULT_DEBT_THRESHOLDS, detectReportDebt } from '../src/all-staff-report-debt.mjs';
+import {
+  DEFAULT_DEBT_THRESHOLDS,
+  attentionRank,
+  deriveAttentionLevel,
+  deriveReportState,
+  detectReportDebt,
+} from '../src/all-staff-report-debt.mjs';
 
 const T0 = Date.parse('2026-12-05T10:00:00Z');
 const MIN = 60_000;
@@ -280,6 +286,80 @@ test('T22 & T23: orphan promise creates 1 item, covered creates 0, idempotent re
     assert.equal(capped.debt.total, 65);
     assert.equal(capped.debt.dueCount, 65);
     assert.equal(capped.debt.entries.length, 50);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('T24: quiet report-done with --check closes verified_unreported debt with zero false positives and preserves attention ranking', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'laa-debt-quiet-'));
+  try {
+    let clock = T0;
+    const store = createAllStaffFollowupStore({ file: join(dir, 'all-staff-followups.json'), now: () => clock });
+    const item = store.create({
+      title: '定型テスト修正',
+      instruction: 'テスト修正してpush',
+      status: 'in_progress',
+      linkedSessionId: 'ses_dddddddddddddddd',
+      ownerItems: [{ messageUid: uid(70), itemIndex: 1, text: 'テスト修正してmasterへpushして' }],
+    }, { defaultSource: 'owner', callerKind: 'monet' });
+
+    const inboxEvents = [{
+      id: 'evt_quiet_debt_1',
+      kind: 'session.returned',
+      state: 'acked',
+      sessionId: 'ses_dddddddddddddddd',
+      ackedAt: iso(T0 + 5 * MIN),
+      verdict: { verdict: 'verified', note: 'テスト合格・masterへpush確認済み。残件なし。' },
+    }];
+    const sessionsById = new Map([['ses_dddddddddddddddd', { id: 'ses_dddddddddddddddd', phase: 'awaiting_review' }]]);
+
+    // Before report-done: verified_unreported debt is due and specifies closureMode='list_quiet_or_excerpt'
+    clock = T0 + 20 * MIN;
+    const before = store.sweep({ inboxEvents, sessionsById, nowMs: clock });
+    assert.equal(before.debt.dueCount, 1);
+    assert.equal(before.debt.entries[0].class, 'verified_unreported');
+    assert.equal(before.debt.entries[0].closureMode, 'list_quiet_or_excerpt');
+    assert.equal(store.counts().reportDebt, 1);
+
+    // Close quietly with physical evidence --check (NO All Staff chat post!)
+    const closed = store.reportDone(item.id, {
+      completionSummary: 'テスト全件合格・master反映確認済み。残件なし。',
+      itemChecks: [{ index: 1, evidence: 'commit abc1234 on origin/master; 50/50 tests green' }],
+      quiet: true,
+      callerKind: 'monet',
+    });
+    assert.equal(closed.status, 'completed_pending_owner');
+    assert.equal(closed.completionDelivery, 'quiet');
+    assert.equal(deriveReportState(closed), 'recorded_quiet');
+    assert.equal(deriveAttentionLevel(closed), 'none');
+
+    // Sweep after quiet closure -> ZERO debt, ZERO false-positive alerts!
+    clock = T0 + 35 * MIN;
+    const after = store.sweep({ inboxEvents, sessionsById, nowMs: clock });
+    assert.equal(after.debt.total, 0);
+    assert.equal(after.debt.dueCount, 0);
+    assert.equal(store.counts().reportDebt, 0);
+    assert.equal(store.counts().quietPending, 1);
+    assert.equal(store.counts().attentionPending, 0);
+
+    // Reopen clears quiet delivery and elevates to residual attention
+    clock = T0 + 40 * MIN;
+    const reopened = store.reopen(item.id, { note: '追加ケースも修正して', callerKind: 'owner' });
+    assert.equal(reopened.item.completionDelivery, null);
+    assert.equal(reopened.item.ownerReply, null);
+    assert.equal(deriveAttentionLevel(reopened.item), 'residual');
+
+    // Attention ranking check: needs_owner < residual < deliverable < excerpt < legacy < quiet
+    const ranks = [
+      attentionRank(baseItem({ attentionLevel: 'needs_owner' })),
+      attentionRank(baseItem({ attentionLevel: 'residual' })),
+      attentionRank(baseItem({ attentionLevel: 'deliverable' })),
+      attentionRank(baseItem({ completionDelivery: 'excerpt' })),
+      attentionRank(baseItem({})),
+      attentionRank(baseItem({ completionDelivery: 'quiet' })),
+    ];
+    assert.deepEqual(ranks, [0, 1, 2, 3, 4, 5]);
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }

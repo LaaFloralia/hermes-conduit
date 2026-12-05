@@ -449,8 +449,9 @@ build (keeps its own chat and call controls)
 - Chat header, composer controls, photo glass and unavailable reasons: `Conduit/LAA/Staff/LAAEmployeeChatToolbar.swift`, `Conduit/Views/V2/V2ConversationScreen.swift`, `Conduit/Views/Components/ComposerBar.swift`, `Conduit/LAA/Backgrounds/LAAConversationBackground.swift`
 - Employee introduction (mascot, role, motto, duty, call voice, the conversation's information) and its two entries: `Conduit/LAA/Staff/LAAStaffIntroView.swift`, `Conduit/LAA/Staff/LAAEmployeeChatToolbar.swift` (`LAAEmployeeHeader`), `Conduit/Views/ChatView.swift` (`EmptyChatState`), `ConduitUITests/LAAStaffCallUITests.swift`, `ConduitUITests/LAABackgroundAndGroupUITests.swift`
 - Call state, existing voice adapter, controls, route labels, return bar and voice settings: `Conduit/LAA/Call/LAACallModel.swift`, `Conduit/LAA/Call/LAAEmployeeVoiceControl.swift`, `Conduit/LAA/Call/LAAEmployeeCallView.swift`, `Conduit/LAA/LAAAppShell.swift`, `Conduit/Views/RootView.swift`, `Conduit/Views/VoiceSettingsView.swift`
-- The call's plan (employee profile, voice, engine) and voice selection: `Conduit/LAA/Call/LAAEmployeeCallPlan.swift`, `Conduit/Services/AppState.swift` (`laaStaffCallPlan`, `laaEmployeeCallPlan`)
-- The engine the Mac chooses, read before each call and kept for when the Bridge is away: `Conduit/LAA/Call/LAAStaffCallEngine.swift`, `bridge/src/routes/calls.mjs`, `bridge/test/calls.test.mjs`, `bridge/README.md`, `docs/laa/EMPLOYEE-CALLS.md`
+- The call's plan (employee profile, voice, engine/route) and voice selection: `Conduit/LAA/Call/LAAEmployeeCallPlan.swift`, `Conduit/Services/AppState.swift` (`laaStaffCallPlan`, `laaEmployeeCallPlan`)
+- The engine/route the Mac chooses, read before each call and kept for when the Bridge is away: `Conduit/LAA/Call/LAAStaffCallEngine.swift`, `bridge/src/routes/calls.mjs`, `bridge/src/routes/calls-haru.mjs`, `bridge/test/calls.test.mjs`, `bridge/test/calls-haru.test.mjs`, `bridge/README.md`, `docs/laa/EMPLOYEE-CALLS.md`
+- Haru full-duplex voice routing (direct WSS binary PCM16, mandatory AEC, per-staff non-confidential voice slots, zero recording/history/tools, client-only revoke, and automatic fallback to existing phone): `Conduit/LAA/Call/HaruLive/HaruLiveProtocol.swift`, `Conduit/LAA/Call/HaruLive/HaruConnectGrant.swift`, `Conduit/LAA/Call/HaruLive/HaruRelaySocket.swift`, `Conduit/LAA/Call/HaruLive/HaruSpeechBurstGate.swift`, `Conduit/LAA/Call/HaruLive/HaruLiveSession.swift`, `Conduit/LAA/Call/LAAHaruOptIn.swift`, `Conduit/LAA/Call/AppState+LAAHaruCall.swift`, `Conduit/LAA/Settings/LAAHaruCallSettingsRow.swift`, `ConduitTests/HaruLiveVoiceTests.swift`
 - GPT-Live kept out of the LAA build (not offered, not enabled, not resumed): `Conduit/Voice/VoiceModeChoice.swift`, `Conduit/Views/VoiceModeMenu.swift`, `Conduit/Services/AppState.swift` (`isGPTLiveEnabled`, `configuredLiveVoiceEngine`, `resumeVoiceCall`), `Conduit/Watch/WatchDirectBroker.swift`
 - Employee call identity (the employee's name ahead of the host's generic persona) and by-name greeting; a live call keeps the chat connection recovering off screen: `Conduit/LAA/Call/LAAEmployeeCallPlan.swift`, `Conduit/Services/AppState.swift` (`makeDirectLiveController`, `liveVoiceStyle`, `localLiveCallUsesAgent`, `liveCallKeepsTransport`), `ConduitTests/LAAStaffCallTransportTests.swift`
 - What a call and Read Aloud speak, without emoji and kaomoji: `Shared/Widgets/LAASpokenWords.swift`, `Conduit/LAA/Call/LAAEmployeeCallPlan.swift`, `Conduit/Voice/SpokenTextFilter.swift`, `ConduitTests/LAAStaffThinkingTests.swift`
@@ -938,8 +939,8 @@ store · the session and project API · the owner-task API · Console job observ
   プロジェクトを管理. While a staff member's task is still queued, running or waiting for a
   decision, the visible list re-reads every 15 seconds; another section or the
   background stops it, and an all-owner list is not polled.
-- Creation offers 担当 (社長, or Monet [default], Argus, Morgan, Sherlock,
-  Merlin, Talos and Ada from `LAAStaff`) and, for staff, the model and the
+- Creation offers 担当 (社長, or Monet [default], Argus, Morgan, Shannon,
+  Euler, Talos and Ada from `LAAStaff`) and, for staff, the model and the
   effort as the shared two capsules (`LAAModelEffortPickers`; the model menu
   lists the table's models, the effort menu that model's efforts, and another
   model keeps the effort, else High, else the nearest; owner, 2026-11-12),

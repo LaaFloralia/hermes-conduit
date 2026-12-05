@@ -8,6 +8,7 @@ Monetを含む7社員の電話は、LAAの通話画面から始める。通話�
 |---|---|---|
 | Local Live（`local_live`） | 稼働（予備） | Macの音声サーバーが聞き取りと読み上げを行い、各発話はその社員のHermesチャットで処理する。社員のモデル・人格・道具をそのまま使う。外部の音声モデルへ送らないので同意は求めない |
 | Gemini Live（`gemini_live`） | 稼働（優先、`gemini-3.8-live`） | Gemini Live APIへWebSocketで接続する。キーはHermesホストに置き、ホストが接続ごとに使い切りのトークンを発行する（`CONDUIT_GEMINI_LIVE_API_VERSION=v1beta`）。アプリにキーを入れない |
+| Haru Live（`haru_live`） | 検証用（オプトイン／検証後に昇格） | Mac Bridge（`POST /v1/calls/haru/connect`）から短命の認証付きWSS接続許可を受け、一時Colab GPU上のHaruへ16kHz/24kHz PCM16で全二重通話する。機密情報・会話履歴・Brain・SOUL・道具は一切送らず、録音・履歴保存もしない。通話終了時にトークン失効とバッファ消去を実行し、接続失敗・切断時は既存の通話（Local Live / Gemini Live）へ自動で切り替える。社員ごとの参照音声スロットに対応（既定は合成音声、非機密WAVのみ取込可） |
 
 アプリは通話の直前にBridgeの `GET /v1/calls/engine` を読み、`order` の順に、ONで接続できる最初のエンジンを使う（`LAAStaffCallEngine.swift`）。Bridgeに届かない時は最後に受け取った答えを使い、一度も受け取っていなければLocal Live。待ち時間は2秒まで。
 

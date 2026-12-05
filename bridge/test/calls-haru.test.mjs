@@ -13,7 +13,7 @@ function callFiles(t) {
   return { file: join(dir, 'staff-call-engine.json'), hermesEnvFile: join(dir, 'hermes-personal.env.tpl') };
 }
 
-function fakeAdapter({ available = true, grantOverride = null } = {}) {
+function fakeAdapter({ available = true, clientConnected = false, grantOverride = null } = {}) {
   const calls = [];
   return {
     calls,
@@ -27,11 +27,12 @@ function fakeAdapter({ available = true, grantOverride = null } = {}) {
           gpu: available ? 'A100' : null,
           voiceLang: available ? 'ja' : null,
           originConnected: available,
-          clientConnected: false,
+          clientConnected,
           relayRegion: available ? 'apac' : null,
           expiresAt: available ? new Date(Date.now() + 900_000).toISOString() : null,
           expiresInMs: available ? 900_000 : 0,
           realtimeBridge: { ready: available, port: 18767 },
+          voiceSlots: [{ staff: 'monet', mode: 'synthetic', ready: true, durationSec: null, nonConfidentialAck: true, updatedAtUtc: null }],
           reason: available ? null : 'no_active_session',
         };
       },
@@ -44,8 +45,11 @@ function fakeAdapter({ available = true, grantOverride = null } = {}) {
           protocol: 'laa-haru.v1',
           token: VALID_TOKEN,
           rotated: opts.rotate,
-          expiresAt: new Date(Date.now() + opts.ttlMinutes * 60_000).toISOString(),
-          expiresInMs: opts.ttlMinutes * 60_000,
+          kicked: Boolean(opts.kick),
+          expiresAt: new Date(Date.now() + 3_600_000).toISOString(),
+          expiresInMs: 3_600_000,
+          connectExpiresAt: new Date(Date.now() + opts.ttlMinutes * 60_000).toISOString(),
+          connectExpiresInMs: opts.ttlMinutes * 60_000,
           model: 'haru-122b',
           gpu: 'A100',
           voiceLang: 'ja',
@@ -56,6 +60,22 @@ function fakeAdapter({ available = true, grantOverride = null } = {}) {
           audioOutputRate: 24000,
           nonConfidentialOnly: true,
           recordingDisabled: true,
+          voiceSlots: [{ staff: 'monet', mode: 'synthetic', ready: true }],
+        };
+      },
+      async disconnect() {
+        calls.push('disconnect');
+        return { ok: true, active: true, rotated: true, kicked: true, originConnected: true };
+      },
+      async voiceSlots() {
+        calls.push('voiceSlots');
+        return {
+          ok: true,
+          defaultMode: 'synthetic',
+          slots: [
+            { staff: 'monet', mode: 'synthetic', ready: true, durationSec: null, nonConfidentialAck: true, updatedAtUtc: null },
+            { staff: 'cto', mode: 'custom_slot', ready: true, durationSec: 4.2, nonConfidentialAck: true, updatedAtUtc: '2026-12-05T12:00:00Z' },
+          ],
         };
       },
       async stop() {
@@ -174,4 +194,66 @@ test('haru_live falls back to local_live when runtime is offline and rejects mal
   const grantRes = await bridge.request('/v1/calls/haru/connect', { method: 'POST', token });
   assert.equal(grantRes.status, 503);
   assert.equal(grantRes.body.error.code, 'haru_bad_grant');
+});
+
+test('haru connect enforces busy guard (409), host pinning, voice slots, and client-only disconnect', async (t) => {
+  const paths = callFiles(t);
+  writeFileSync(paths.file, JSON.stringify({
+    order: ['haru_live', 'local_live'],
+    haru_live: { enabled: true, promoted: false, relayHosts: ['relay.example.test'] },
+  }));
+  const busy = fakeAdapter({ available: true, clientConnected: true });
+  const bridge = await startBridge({ calls: paths, haruCalls: { adapter: busy.adapter } });
+  t.after(() => bridge.close());
+  const readToken = await bridge.token(['sessions:read']);
+  const writeToken = await bridge.token(['sessions:read', 'sessions:write']);
+
+  // Engine response surfaces promoted + pinned relayHosts
+  const engineRes = await bridge.request('/v1/calls/engine', { token: readToken });
+  assert.equal(engineRes.status, 200);
+  assert.equal(engineRes.body.data.engines.haru_live.promoted, false);
+  assert.deepEqual(engineRes.body.data.engines.haru_live.relayHosts, ['relay.example.test']);
+
+  // Busy client returns 409 without rotating when takeover is omitted/false (B5)
+  const busyRes = await bridge.request('/v1/calls/haru/connect', { method: 'POST', token: writeToken, body: { voiceSlot: 'monet' } });
+  assert.equal(busyRes.status, 409);
+  assert.equal(busyRes.body.error.code, 'haru_busy');
+  assert.equal(busy.calls.some((c) => Array.isArray(c) && c[0] === 'connectGrant'), false);
+
+  // Explicit takeover=true passes kick=true and returns pinned grant with selected voiceSlot
+  const takeRes = await bridge.request('/v1/calls/haru/connect', {
+    method: 'POST', token: writeToken, body: { takeover: true, voiceSlot: 'monet' },
+  });
+  assert.equal(takeRes.status, 200);
+  assert.equal(takeRes.body.data.kicked, true);
+  assert.equal(takeRes.body.data.voiceSlot, 'monet');
+
+  // Invalid voiceSlot rejected with 400
+  const badSlot = await bridge.request('/v1/calls/haru/connect', {
+    method: 'POST', token: writeToken, body: { voiceSlot: '../secret' },
+  });
+  assert.equal(badSlot.status, 400);
+
+  // Voice slots endpoint returns sanitized per-staff slots
+  const voicesRes = await bridge.request('/v1/calls/haru/voices', { token: readToken });
+  assert.equal(voicesRes.status, 200);
+  assert.equal(voicesRes.body.data.defaultMode, 'synthetic');
+  assert.equal(voicesRes.body.data.slots.length, 2);
+
+  // Client-only disconnect rotates/kicks without stopping VM and requires sessions:write
+  assert.equal((await bridge.request('/v1/calls/haru/disconnect', { method: 'POST', token: readToken })).status, 403);
+  const discRes = await bridge.request('/v1/calls/haru/disconnect', { method: 'POST', token: writeToken });
+  assert.equal(discRes.status, 200);
+  assert.equal(discRes.headers.get('cache-control'), 'no-store');
+  assert.deepEqual(discRes.body.data, { ok: true, active: true, rotated: true, kicked: true, originConnected: true });
+
+  // Unpinned relay host is rejected fail-closed (B6)
+  writeFileSync(paths.file, JSON.stringify({
+    haru_live: { enabled: true, relayHosts: ['other-pinned.example.test'] },
+  }));
+  const unpinnedRes = await bridge.request('/v1/calls/haru/connect', {
+    method: 'POST', token: writeToken, body: { takeover: true },
+  });
+  assert.equal(unpinnedRes.status, 503);
+  assert.equal(unpinnedRes.body.error.code, 'haru_bad_grant');
 });

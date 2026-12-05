@@ -183,10 +183,13 @@ enum LAASender {
         let trimmed = title.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return nil }
         for staff in LAAGroup.eligible {
-            let name = LAAChatPerson.name(staff.name)
-            guard !name.isEmpty else { continue }
-            for sep in ["｜", ":", "：", " · "] where trimmed.hasPrefix(name + sep) {
-                return staff
+            var prefixes = [LAAChatPerson.name(staff.name)]
+            if staff == .cio { prefixes.append("Sherlock") }
+            if staff == .cos { prefixes.append("Merlin") }
+            for name in prefixes where !name.isEmpty {
+                for sep in ["｜", ":", "：", " · "] where trimmed.hasPrefix(name + sep) {
+                    return staff
+                }
             }
         }
         return nil

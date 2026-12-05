@@ -431,6 +431,21 @@ struct LAAModelCapsule: View {
         if lower == "laa-colab-open-llm" || lower == "colab-gemma-4-26b-a4b" || lower.hasPrefix("gemma-4-26b-a4b") {
             return "Gemma 4 26B-A4B Abliterated"
         }
+        if lower == "laa-colab-open-llm-qwen36" || lower == "colab-qwen3.6-35b-a3b" {
+            return "Qwen 3.6 35B-A3B Abliterated"
+        }
+        if lower == "laa-colab-open-llm-qwen4" || lower == "colab-qwen4-35b-a3b" {
+            return "Qwen 4 35B-A3B Uncensored"
+        }
+        if lower == "laa-colab-open-llm-heavy" || lower == "colab-qwen3.5-122b-a10b" {
+            return "Qwen 3.5 122B-A10B Abliterated"
+        }
+        if lower == "qwen3.5:4b" || lower == "local-qwen3.5-4b" {
+            return "Qwen 3.5 4B"
+        }
+        if lower == "qwen3.5:9b" || lower == "local-qwen3.5-9b" {
+            return "Qwen 3.5 9B"
+        }
         if let parsed = parseKimiWireID(raw) {
             return parsed
         }
@@ -729,7 +744,8 @@ enum LAAModelFilter {
         }
         let normalizedModel = model.map(normalizeKey) ?? ""
         if normalizedModel == "laa-colab-open-llm"
-            || normalizedModel == "colab-gemma-4-26b-a4b"
+            || normalizedModel.hasPrefix("laa-colab-open-llm-")
+            || normalizedModel.hasPrefix("colab-")
             || normalizedModel.hasPrefix("gemma-4-26b-a4b")
             || normalizedModel.contains("abliterat")
             || normalizedModel.contains("obliterat")
@@ -759,7 +775,9 @@ enum LAAModelFilter {
             raw = last.lowercased()
         }
         if let bracket = raw.firstIndex(of: "[") { raw = String(raw[..<bracket]) }
-        if let colon = raw.lastIndex(of: ":") { raw = String(raw[raw.index(after: colon)...]) }
+        for routePrefix in ["openai-api:", "openai:", "anthropic:", "google:", "gemini:", "custom:"] where raw.hasPrefix(routePrefix) {
+            raw = String(raw.dropFirst(routePrefix.count))
+        }
         if let slash = raw.lastIndex(of: "/") { raw = String(raw[raw.index(after: slash)...]) }
         raw = raw.replacingOccurrences(of: ".", with: "-")
         if raw.count > 9 {
@@ -806,6 +824,9 @@ struct LAAModelPickerSnapshot: Identifiable {
     var notices: [Notice] = []
     var topActions: [Action] = []
     var categories: [LAAModelPickerCategory]
+    /// Held / pending-cancellation items (OpenCode, Refuseless, GPT) shown in a
+    /// bottom collapsed-by-default disclosure labeled `LAAHeldServicesCopy.sectionTitle`.
+    var onHoldItems: [LAAModelPickerCategory.Item] = []
     var toggle: ToggleOption? = nil
 }
 
@@ -815,13 +836,15 @@ struct LAAModelPickerCategory: Identifiable {
         case piAndApi
         case uncensoredLocal
         case limitedTime
+        case onHold
 
         var heading: String {
             switch self {
             case .mainSubscription: return "メイン（定額）"
             case .piAndApi: return "Pi（API・専用）"
-            case .uncensoredLocal: return "無検閲 / ローカル"
+            case .uncensoredLocal: return "ローカル / Colab"
             case .limitedTime: return "期間限定（12-08迄）"
+            case .onHold: return LAAHeldServicesCopy.sectionTitle
             }
         }
     }
@@ -851,8 +874,12 @@ enum LAAModelPickerCategorizer {
         model: String?,
         provider: String?,
         metered: Bool,
-        billing: String? = nil
+        billing: String? = nil,
+        onHold: Bool? = nil
     ) -> LAAModelPickerCategory.Kind {
+        if LAAOnHoldPolicy.isHeldModel(explicitFlag: onHold, provider: provider, model: model, harness: harness) {
+            return .onHold
+        }
         let rawModel = (model ?? "").lowercased()
         let rawProvider = (provider ?? "").lowercased()
         let cleanProvider = rawProvider.replacingOccurrences(of: "custom:", with: "")
@@ -870,32 +897,22 @@ enum LAAModelPickerCategorizer {
             || rawBilling.contains("12-08") {
             return .limitedTime
         }
-        if harness.kind == .dshOrchestrator
-            || cleanProvider == "laa-monet-uncensored"
-            || cleanProvider == "dsh-refuseless"
-            || cleanProvider == "pi-refuseless"
-            || cleanProvider == "pi-colab-llm"
+        if cleanProvider == "pi-colab-llm"
             || cleanProvider == "pi-local"
             || cleanProvider == "local"
-            || rawModel == "laa-colab-open-llm"
+            || rawModel.hasPrefix("laa-colab-open-llm")
+            || rawModel.hasPrefix("colab-")
+            || rawModel.hasPrefix("qwen3.5:")
             || rawModel.contains("uncensored")
             || rawModel.contains("abliterated")
             || rawModel.hasPrefix("local-")
             || rawModel.contains("\"local\"") {
             return .uncensoredLocal
         }
-        let isPiChatGPTSubscription = !metered
-            && (cleanProvider == "pi"
-                || ((cleanProvider == "laa-pi" || cleanProvider == "codex")
-                    && (normalizedModel.hasPrefix("gpt-6") || normalizedModel.hasPrefix("gpt-5"))))
-        if isPiChatGPTSubscription {
-            return .mainSubscription
-        }
         if harness.kind == .pi
             || metered
             || cleanProvider == "laa-pi"
             || cleanProvider.hasPrefix("pi-")
-            || cleanProvider == "opencode-go"
             || cleanProvider == "claude-api"
             || cleanProvider == "gpt-api" {
             return .piAndApi
@@ -905,10 +922,18 @@ enum LAAModelPickerCategorizer {
 
     static func group(_ items: [(kind: LAAModelPickerCategory.Kind, item: LAAModelPickerCategory.Item)]) -> [LAAModelPickerCategory] {
         LAAModelPickerCategory.Kind.allCases.compactMap { kind in
+            guard kind != .onHold else { return nil }
             let matching = items.filter { $0.kind == kind }.map(\.item)
             guard !matching.isEmpty else { return nil }
             return LAAModelPickerCategory(id: kind.rawValue, title: kind.heading, items: matching)
         }
+    }
+
+    static func partition(_ items: [(kind: LAAModelPickerCategory.Kind, item: LAAModelPickerCategory.Item)])
+        -> (categories: [LAAModelPickerCategory], onHoldItems: [LAAModelPickerCategory.Item]) {
+        let active = group(items)
+        let held = items.filter { $0.kind == .onHold }.map(\.item)
+        return (active, held)
     }
 }
 
@@ -916,11 +941,14 @@ struct LAAModelPickerSheet: View {
     let snapshot: LAAModelPickerSnapshot
     let onDismiss: () -> Void
     @State private var toggleValue: Bool
+    @State private var showOnHold: Bool
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
-    init(snapshot: LAAModelPickerSnapshot, onDismiss: @escaping () -> Void) {
+    init(snapshot: LAAModelPickerSnapshot, onHoldInitiallyExpanded: Bool = false, onDismiss: @escaping () -> Void) {
         self.snapshot = snapshot
         self.onDismiss = onDismiss
         _toggleValue = State(initialValue: snapshot.toggle?.isOn.wrappedValue ?? false)
+        _showOnHold = State(initialValue: onHoldInitiallyExpanded)
     }
 
     var body: some View {
@@ -950,7 +978,7 @@ struct LAAModelPickerSheet: View {
                     }
                 }
 
-                if snapshot.categories.isEmpty && snapshot.notices.isEmpty {
+                if snapshot.categories.isEmpty && snapshot.onHoldItems.isEmpty && snapshot.notices.isEmpty {
                     Section {
                         Text(verbatim: "選べるモデルがありません。")
                             .laaTextStyle(.secondary)
@@ -961,73 +989,7 @@ struct LAAModelPickerSheet: View {
                 ForEach(snapshot.categories) { category in
                     Section {
                         ForEach(category.items) { item in
-                            Button {
-                                guard !item.isDisabled else { return }
-                                Haptics.selection()
-                                item.onSelect()
-                                onDismiss()
-                            } label: {
-                                let isUncensored = LAAModelFilter.isUncensored(
-                                    model: item.model,
-                                    provider: item.provider,
-                                    harness: item.harness
-                                )
-                                HStack(spacing: LAASpacing.x3) {
-                                    LAAHarnessMark(harness: item.harness, size: 22)
-                                        .overlay {
-                                            if isUncensored {
-                                                Circle().strokeBorder(LAAModelInk.uncensoredBorder, lineWidth: 1.25)
-                                            }
-                                        }
-                                    VStack(alignment: .leading, spacing: 2) {
-                                        HStack(spacing: LAASpacing.x2) {
-                                            Text(verbatim: item.title)
-                                                .laaTextStyle(.body)
-                                                .fontWeight(isUncensored || item.isCurrent ? .semibold : .regular)
-                                                .foregroundStyle(isUncensored
-                                                    ? LAAModelInk.uncensoredAccent
-                                                    : (item.isDisabled && !item.isCurrent ? LAAColor.secondaryText : LAAColor.text))
-                                            if isUncensored {
-                                                Text(verbatim: "無検閲")
-                                                    .laaTextStyle(.note)
-                                                    .fontWeight(.semibold)
-                                                    .foregroundStyle(LAAModelInk.uncensoredAccent)
-                                                    .padding(.horizontal, 6)
-                                                    .padding(.vertical, 2)
-                                                    .background(LAAModelInk.uncensoredFill, in: RoundedRectangle(cornerRadius: LAAKit.LAARadius.small, style: .continuous))
-                                                    .overlay(RoundedRectangle(cornerRadius: LAAKit.LAARadius.small, style: .continuous).strokeBorder(LAAModelInk.uncensoredBorder, lineWidth: 0.75))
-                                            }
-                                            if item.nonConfidential {
-                                                Text(verbatim: "非機密専用")
-                                                    .laaTextStyle(.note)
-                                                    .fontWeight(.medium)
-                                                    .foregroundStyle(LAAColor.attention)
-                                                    .padding(.horizontal, 6)
-                                                    .padding(.vertical, 2)
-                                                    .background(LAAColor.attention.opacity(0.12), in: RoundedRectangle(cornerRadius: LAAKit.LAARadius.small, style: .continuous))
-                                                    .overlay(RoundedRectangle(cornerRadius: LAAKit.LAARadius.small, style: .continuous).strokeBorder(LAAColor.attention.opacity(0.35), lineWidth: 0.75))
-                                            }
-                                        }
-                                        if let subtitle = item.subtitle, !subtitle.isEmpty {
-                                            Text(verbatim: subtitle)
-                                                .laaTextStyle(.note)
-                                                .foregroundStyle(LAAColor.secondaryText)
-                                                .lineLimit(2)
-                                        }
-                                    }
-                                    Spacer(minLength: LAASpacing.x2)
-                                    if item.isCurrent {
-                                        Image(systemName: "checkmark.circle.fill")
-                                            .foregroundStyle(isUncensored ? LAAModelInk.uncensoredAccent : LAAColor.link)
-                                            .accessibilityHidden(true)
-                                    }
-                                }
-                                .contentShape(Rectangle())
-                            }
-                            .buttonStyle(.plain)
-                            .disabled(item.isDisabled && !item.isCurrent)
-                            .accessibilityIdentifier(item.accessibilityIdentifier)
-                            .accessibilityAddTraits(item.isCurrent ? .isSelected : [])
+                            modelRow(item)
                         }
                     } header: {
                         Text(verbatim: category.title)
@@ -1049,6 +1011,50 @@ struct LAAModelPickerSheet: View {
                         .accessibilityIdentifier(toggle.accessibilityIdentifier)
                     }
                 }
+
+                if !snapshot.onHoldItems.isEmpty {
+                    Section {
+                        Button {
+                            if reduceMotion {
+                                showOnHold.toggle()
+                            } else {
+                                withAnimation(.smooth(duration: 0.25)) {
+                                    showOnHold.toggle()
+                                }
+                            }
+                        } label: {
+                            HStack(spacing: LAASpacing.x2) {
+                                Text(verbatim: LAAHeldServicesCopy.sectionTitle)
+                                    .laaTextStyle(.secondary)
+                                    .fontWeight(.medium)
+                                    .foregroundStyle(LAAColor.secondaryText)
+                                Spacer(minLength: LAASpacing.x2)
+                                Text(verbatim: "\(snapshot.onHoldItems.count)")
+                                    .laaTextStyle(.note)
+                                    .monospacedDigit()
+                                    .foregroundStyle(LAAColor.secondaryText)
+                                Image(systemName: "chevron.down")
+                                    .laaTextStyle(.note)
+                                    .fontWeight(.semibold)
+                                    .foregroundStyle(LAAColor.secondaryText)
+                                    .rotationEffect(.degrees(showOnHold ? 180 : 0))
+                                    .accessibilityHidden(true)
+                            }
+                            .frame(minHeight: LAASpacing.minimumTouchTarget)
+                            .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel(Text(verbatim: LAAHeldServicesCopy.sectionTitle))
+                        .accessibilityValue(Text(verbatim: "\(snapshot.onHoldItems.count), \(showOnHold ? LAACopy.Usage.expanded : LAACopy.Usage.collapsed)"))
+                        .accessibilityIdentifier("laa.modelPicker.onHold.toggle")
+
+                        if showOnHold {
+                            ForEach(snapshot.onHoldItems) { item in
+                                modelRow(item)
+                            }
+                        }
+                    }
+                }
             }
             .listStyle(.insetGrouped)
             .scrollContentBackground(.hidden)
@@ -1065,6 +1071,76 @@ struct LAAModelPickerSheet: View {
         .tint(LAAColor.link)
         .presentationDetents([.medium, .large])
         .presentationDragIndicator(.visible)
+    }
+
+    @ViewBuilder private func modelRow(_ item: LAAModelPickerCategory.Item) -> some View {
+        Button {
+            guard !item.isDisabled else { return }
+            Haptics.selection()
+            item.onSelect()
+            onDismiss()
+        } label: {
+            let isUncensored = LAAModelFilter.isUncensored(
+                model: item.model,
+                provider: item.provider,
+                harness: item.harness
+            )
+            HStack(spacing: LAASpacing.x3) {
+                LAAHarnessMark(harness: item.harness, size: 22)
+                    .overlay {
+                        if isUncensored {
+                            Circle().strokeBorder(LAAModelInk.uncensoredBorder, lineWidth: 1.25)
+                        }
+                    }
+                VStack(alignment: .leading, spacing: 2) {
+                    HStack(spacing: LAASpacing.x2) {
+                        Text(verbatim: item.title)
+                            .laaTextStyle(.body)
+                            .fontWeight(isUncensored || item.isCurrent ? .semibold : .regular)
+                            .foregroundStyle(isUncensored
+                                ? LAAModelInk.uncensoredAccent
+                                : (item.isDisabled && !item.isCurrent ? LAAColor.secondaryText : LAAColor.text))
+                        if isUncensored {
+                            Text(verbatim: "無検閲")
+                                .laaTextStyle(.note)
+                                .fontWeight(.semibold)
+                                .foregroundStyle(LAAModelInk.uncensoredAccent)
+                                .padding(.horizontal, 6)
+                                .padding(.vertical, 2)
+                                .background(LAAModelInk.uncensoredFill, in: RoundedRectangle(cornerRadius: LAAKit.LAARadius.small, style: .continuous))
+                                .overlay(RoundedRectangle(cornerRadius: LAAKit.LAARadius.small, style: .continuous).strokeBorder(LAAModelInk.uncensoredBorder, lineWidth: 0.75))
+                        }
+                        if item.nonConfidential {
+                            Text(verbatim: "非機密専用")
+                                .laaTextStyle(.note)
+                                .fontWeight(.medium)
+                                .foregroundStyle(LAAColor.attention)
+                                .padding(.horizontal, 6)
+                                .padding(.vertical, 2)
+                                .background(LAAColor.attention.opacity(0.12), in: RoundedRectangle(cornerRadius: LAAKit.LAARadius.small, style: .continuous))
+                                .overlay(RoundedRectangle(cornerRadius: LAAKit.LAARadius.small, style: .continuous).strokeBorder(LAAColor.attention.opacity(0.35), lineWidth: 0.75))
+                        }
+                    }
+                    if let subtitle = item.subtitle, !subtitle.isEmpty {
+                        Text(verbatim: subtitle)
+                            .laaTextStyle(.note)
+                            .foregroundStyle(LAAColor.secondaryText)
+                            .lineLimit(2)
+                    }
+                }
+                Spacer(minLength: LAASpacing.x2)
+                if item.isCurrent {
+                    Image(systemName: "checkmark.circle.fill")
+                        .foregroundStyle(isUncensored ? LAAModelInk.uncensoredAccent : LAAColor.link)
+                        .accessibilityHidden(true)
+                }
+            }
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .disabled(item.isDisabled && !item.isCurrent)
+        .accessibilityIdentifier(item.accessibilityIdentifier)
+        .accessibilityAddTraits(item.isCurrent ? .isSelected : [])
     }
 }
 #endif

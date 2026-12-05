@@ -144,10 +144,10 @@ roles:
     company: { seat: member, work: [judgment], lens: "費用・資金への影響" }
     confidential: true
   - id: cos
-    name: Merlin
+    name: Euler
     company: { seat: member, work: [simple, bulk], lens: "依存の順番・滞留・完了の証拠" }
   - id: cio
-    name: Sherlock
+    name: Shannon
     company: { seat: member, work: [x_research], lens: "外部環境の事実" }
   - id: argus
     name: Argus

@@ -17,7 +17,7 @@ const video = { kind: 'video', provider: 'colab-ultra', aspect: '9:16', stylePac
 const request = (patch = {}) => ({ id: randomUUID(), projectId, expectedRevision: 2, prompt: '  An iris on paper  ', ...patch });
 const auto = { kind: 'image', provider: 'google-ultra' };
 const audio = { kind: 'audio', provider: 'google-ultra' };
-const upscale = { kind: 'upscale', provider: 'magnific', sourceAssetId: 'asset-1', target: '4k' };
+const upscale = { kind: 'upscale', provider: 'colab-ultra', sourceAssetId: 'asset-1', target: '4k' };
 const good = [image, video, auto, audio, upscale, { ...image, aspect: '4:5' },
   { kind: 'image', provider: 'colab-ultra', model: 'chroma1-hd' },
   { kind: 'video', provider: 'colab-ultra', model: 'wan2.2-ti2v-5b' },
@@ -25,6 +25,7 @@ const good = [image, video, auto, audio, upscale, { ...image, aspect: '4:5' },
 const options = { aspect: '1:1', stylePack: 'paper-ink', model: 'chroma1-hd', sourceAssetId: 'asset-1', target: '4k' };
 const bad = [null, { ...image, fallback: 'google-ultra' }, { kind: 'image', aspect: '1:1' },
   { ...image, kind: 'document' }, { ...auto, provider: 'local' }, { ...video, provider: 'magnific' },
+  { ...upscale, provider: 'magnific' },
   { ...image, model: 'chroma1-hd' }, { ...video, model: 'chroma1-hd' },
   { ...image, provider: 'colab-ultra', model: 'wan2.2-ti2v-5b' },
   ...[image, video].flatMap(item => ['sourceAssetId', 'target'].map(key => ({ ...item, [key]: options[key] }))),

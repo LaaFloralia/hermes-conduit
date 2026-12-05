@@ -205,11 +205,10 @@ test('the HTTP response contains fresh readings only, with reasons for other sou
   assert.equal(byId.get('provider.claude.quota').value, 62);
   assert.equal(byId.get('provider.opencode-go.quota').value, 48);
   assert.equal(byId.has('provider.liquid.usage'), false, 'Liquid AI left Usage on 2026-11-29');
-  for (const id of ['provider.refuseless.balance', 'provider.magnific.credits']) {
-    assert.equal(byId.get(id).value, null);
-    assert.equal(byId.get(id).nullReason, 'not_auto');
-    assert.equal(byId.get(id).detail, undefined);
-  }
+  assert.equal(byId.has('provider.magnific.credits'), false, 'Magnific removed from Usage on 2026-12-05');
+  assert.equal(byId.get('provider.refuseless.balance').value, null);
+  assert.equal(byId.get('provider.refuseless.balance').nullReason, 'not_auto');
+  assert.equal(byId.get('provider.refuseless.balance').detail, undefined);
   assert.equal(items.some(item => item.id.includes('gemini')), false);
   for (const id of ['jev', 'google-cloud', 'google-flow']) {
     assert.equal(items.some(item => item.id.startsWith(`provider.${id}.`)), false);
@@ -316,12 +315,13 @@ test('after ten minutes neither live nor manually verified readings retain numbe
   const token = await api.token(usageRead.scopes);
   const res = await api.request('/v1/usage', { token });
   const byId = new Map(res.body.data.items.map(item => [item.id, item]));
-  for (const id of ['provider.claude.quota', 'provider.refuseless.balance', 'provider.magnific.credits']) {
+  for (const id of ['provider.claude.quota', 'provider.refuseless.balance']) {
     const item = byId.get(id);
     assert.equal(item.availability, 'unavailable');
     assert.equal(item.value, null);
     assert.equal(item.detail, undefined);
   }
+  assert.equal(byId.has('provider.magnific.credits'), false);
 });
 
 test('an unreachable proxy is a 200 with unavailable items, never zeros', async (t) => {

@@ -121,7 +121,9 @@ final class LAAGroupsTests: XCTestCase {
         // Scheduled-run speaker resolution uses display_metadata.speaker first, then title prefix fallback.
         XCTAssertEqual(LAASender.reportStaff(speaker: "laa-cfo", title: "キャンペーン・助成金"), .cfo)
         XCTAssertEqual(LAASender.reportStaff(speaker: "laa-cto", title: "Conduitプラグイン更新の判定"), .cto)
+        XCTAssertEqual(LAASender.reportStaff(speaker: nil, title: "Shannon｜相場チェック"), .cio)
         XCTAssertEqual(LAASender.reportStaff(speaker: nil, title: "Sherlock｜相場チェック"), .cio)
+        XCTAssertEqual(LAASender.reportStaff(speaker: nil, title: "Euler｜進行整理"), .cos)
         XCTAssertNil(LAASender.reportStaff(speaker: nil, title: "一般チェック"))
 
         // Offline cache round-trips laaSpeaker and additive attribution fields.
@@ -180,28 +182,30 @@ extension LAAGroupsTests {
         let incident = """
         この場で 2 人にも短く視点をもらいます！
         - `@Iris`：iPhone 画面で疲れにくい改行リズム・余白のコツ
-        - `@Merlin`：All Staff で複数人が答える時の重複カット・要点圧縮の肝
+        - `@Euler`：All Staff で複数人が答える時の重複カット・要点圧縮の肝
         ・@Fermi：出典チェック
         • @Ada：基盤確認
         -@Talos：権限監査
-        「@Argus」と [see `@Iris`](https://example.com) と `run @Iris check` と ``@Ada``
+        「@Argus」と `@Shannon` と `@Merlin` と [see `@Iris`](https://example.com) と `run @Iris check` と ``@Ada``
         ```
         - @Iris
-        - `@Merlin`
+        - `@Euler`
         ```
         """
         let linked = LAAGroupChatMentions.linkingMarkdown(incident, group: group)
         XCTAssertTrue(linked.contains("- [@Iris](conduit-mention://agent?c=BE185D&p=laa-design)：iPhone"), linked)
-        XCTAssertTrue(linked.contains("- [@Merlin](conduit-mention://agent?c=4338CA&p=laa-cos)：All Staff"), linked)
+        XCTAssertTrue(linked.contains("- [@Euler](conduit-mention://agent?c=4338CA&p=laa-cos)：All Staff"), linked)
         XCTAssertTrue(linked.contains("・[@Fermi](conduit-mention://agent?c=6D28D9&p=laa-researcher)：出典チェック"), linked)
         XCTAssertTrue(linked.contains("• [@Ada](conduit-mention://agent?c=2563EB&p=laa-cto)：基盤確認"), linked)
         XCTAssertTrue(linked.contains("-[@Talos](conduit-mention://agent?c=B91C1C&p=laa-cso)：権限監査"), linked)
         XCTAssertTrue(linked.contains("「[@Argus](conduit-mention://agent?c=0E7490&p=laa-argus)」"), linked)
+        XCTAssertTrue(linked.contains("[@Shannon](conduit-mention://agent?c=B45309&p=laa-cio)"), linked)
+        XCTAssertTrue(linked.contains("[@Merlin](conduit-mention://agent?c=4338CA&p=laa-cos)"), linked)
         // Safety exclusions must remain intact
         XCTAssertTrue(linked.contains("[see `@Iris`](https://example.com)"), linked)
         XCTAssertTrue(linked.contains("`run @Iris check`"), linked)
         XCTAssertTrue(linked.contains("``@Ada``"), linked)
-        XCTAssertTrue(linked.contains("```\n- @Iris\n- `@Merlin`\n```"), linked)
+        XCTAssertTrue(linked.contains("```\n- @Iris\n- `@Euler`\n```"), linked)
 
         // Bridged bullet line renders tinted mention + 3D icon attachment for Iris
         let bulletLine = "- [@Iris](conduit-mention://agent?c=BE185D&p=laa-design)：余白のコツ"

@@ -194,25 +194,25 @@ private extension LAAEmployeeVoiceHost {
                 defer { nativeCallObservation.cancel() }
                 var employeePlan: LAAEmployeeCallPlan?
                 if LAAStaff(profile: context.profile)?.supportsCalls == true {
-                    // The Mac's engine, asked now; the same checks again
-                    // after the wait, since another call may have started.
-                    guard let engine = await app.laaStaffCallEngine(profile: context.profile) else {
+                    // The Mac's route (Haru when eligible, else standard engine), asked now;
+                    // the same checks again after the wait, since another call may have started.
+                    guard let route = await app.laaStaffCallRoute(profile: context.profile, surface: .phone) else {
                         return Task.isCancelled ? .ended : .refused(LAAStaffCallError.noEngine.reason)
                     }
                     guard !Task.isCancelled else { return .ended }
                     guard app.isConnected, !app.isVoiceCallInProgress, app.laaStaffCallPlan == nil,
                           app.conversationIdentityProfile == context.profile,
                           app.activeSessionId == context.conversationID else { return .failed }
-                    employeePlan = app.laaEmployeeCallPlan(profile: context.profile, engine: engine)
+                    employeePlan = app.laaEmployeeCallPlan(profile: context.profile, route: route)
                 }
                 ownedPlan = employeePlan
                 ownsVoiceStart = true
                 app.laaStaffCallPlan = employeePlan
                 let started = await app.openVoiceConversation(PendingVoiceIntent(
                     profile: app.activeProfile, startsFreshConversation: false, source: .composer))
-                if !started, app.laaStaffCallPlan == employeePlan { app.laaStaffCallPlan = nil }
+                if !started, app.laaStaffCallPlan?.id == employeePlan?.id { app.laaStaffCallPlan = nil }
                 guard !Task.isCancelled else {
-                    if app.laaStaffCallPlan == employeePlan { app.laaStaffCallPlan = nil }
+                    if app.laaStaffCallPlan?.id == employeePlan?.id { app.laaStaffCallPlan = nil }
                     return .ended
                 }
                 if !started, nativeCallWasActive, !app.isPlacedPhoneCallActive { return .ended }
@@ -223,7 +223,7 @@ private extension LAAEmployeeVoiceHost {
                         app.endVoiceForPlacedCall()
                         app.voicePlacedCalls.voiceChanged(running: false)
                     }
-                    if app.laaStaffCallPlan == employeePlan { app.laaStaffCallPlan = nil }
+                    if app.laaStaffCallPlan?.id == employeePlan?.id { app.laaStaffCallPlan = nil }
                     return .failed
                 }
                 return .opened(LAAEmployeeCallContext(id: context.id, profile: context.profile, name: context.name,
@@ -244,10 +244,18 @@ private extension LAAEmployeeVoiceHost {
                 var result = [app.objectWillChange.sink { _ in changed() },
                               app.voiceConversationController.objectWillChange.sink { _ in changed() },
                               audio.objectWillChange.sink { _ in changed() }]
-                if app.showGeminiLiveSheet { result.append(app.geminiLiveController.objectWillChange.sink { _ in changed() }) }
+                // Subscribe unconditionally to live controllers that Haru can hand off to (Mythos B14).
+                if app.laaHaruControllerCreated || app.laaHaruCallShown {
+                    result.append(app.laaHaruController.objectWillChange.sink { _ in changed() })
+                }
+                if app.showGeminiLiveSheet || app.laaHaruCallShown || app.laaCallHandoff != nil {
+                    result.append(app.geminiLiveController.objectWillChange.sink { _ in changed() })
+                }
                 if app.showQwenLiveSheet { result.append(app.qwenLiveController.objectWillChange.sink { _ in changed() }) }
                 if app.showGrokLiveSheet { result.append(app.grokLiveController.objectWillChange.sink { _ in changed() }) }
-                if app.showLocalLiveSheet { result.append(app.localLiveController.objectWillChange.sink { _ in changed() }) }
+                if app.showLocalLiveSheet || app.laaHaruCallShown || app.laaCallHandoff != nil {
+                    result.append(app.localLiveController.objectWillChange.sink { _ in changed() })
+                }
                 return result
             },
             beginClassicListening: { [weak app] in app?.startDeferredVoiceSheetAutoListen() },
@@ -256,12 +264,14 @@ private extension LAAEmployeeVoiceHost {
             end: { [weak app] in
                 guard let app, ownsVoiceStart else { return }
                 ownsVoiceStart = false
-                // An unsuccessful or superseded open must never end a call
-                // that another entry point owns.
-                guard app.laaStaffCallPlan == nil || app.laaStaffCallPlan == ownedPlan else { return }
+                // Compare plan ID rather than full struct so Haru -> fallback retains ownership (Mythos B13).
+                guard app.laaStaffCallPlan == nil || app.laaStaffCallPlan?.id == ownedPlan?.id else { return }
                 app.endVoiceForPlacedCall()
                 // A failed live call may no longer be active or scheduled,
                 // but its presentation and context still need full teardown.
+                if app.laaHaruCallShown || app.isLAAHaruActive || app.laaCallHandoff != nil {
+                    app.closeLAAHaruCall(reason: .userEnded)
+                }
                 if app.showGeminiLiveSheet { app.closeGeminiLiveConversation() }
                 if app.showQwenLiveSheet { app.closeQwenLiveConversation() }
                 if app.showGrokLiveSheet { app.closeGrokLiveConversation() }
@@ -286,7 +296,14 @@ private extension LAAEmployeeVoiceHost {
         let phase: LAAEmployeeCallPhase
         var level: Float?
         var speaking = false
-        if app.showVoiceSheet {
+        var voiceNote: String? = app.laaHaruFallbackNotice
+        if app.laaCallHandoff != nil {
+            phase = .reconnecting
+        } else if app.laaHaruCallShown {
+            phase = livePhase(app.laaHaruController.phase, scheduled: app.laaHaruStartTask != nil)
+            speaking = app.laaHaruController.phase == .speaking
+            voiceNote = LAAHaruCopy.activeBanner
+        } else if app.showVoiceSheet {
             if case .failed = app.voiceConversationController.state,
                !app.voiceConversationController.failedForAudioInterruption {
                 phase = .failed("音声に接続できませんでした")
@@ -312,7 +329,7 @@ private extension LAAEmployeeVoiceHost {
         return LAAEmployeeVoiceStatus(phase: phase, muted: app.nativeCallVoiceMuted ?? false,
                                       speaker: audio.conversationSpeakerChosen,
                                       nativeRoute: audio.isInNativeCall, level: level, speaking: speaking,
-                                      activity: .ready, voiceNote: nil)
+                                      activity: .ready, voiceNote: voiceNote)
     }
 
     static func livePhase(_ phase: GeminiLiveConversationController.Phase, scheduled: Bool) -> LAAEmployeeCallPhase {

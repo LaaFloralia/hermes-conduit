@@ -57,6 +57,9 @@ final class LocalLiveSession: GeminiLiveSessionControlling {
     /// the user's greeting setting; nil or blank says nothing. Spoken as the readiness check's
     /// answer, so it doubles as the cue to start talking. Once per call.
     var greeting: (@MainActor () -> String?)?
+    /// Optional per-call voice identifier (e.g. LAA employee profile `laa-monet`)
+    /// forwarded in `session.audio.output.voice` for dynamic speech-server switching.
+    var voice: (@MainActor () -> String?)?
     private var hasGreeted = false
     /// Agent mode (Live > Local): the fast model's instructions and tools,
     /// sent on each connection. Nil runs one Hermes turn per utterance.
@@ -331,7 +334,7 @@ final class LocalLiveSession: GeminiLiveSessionControlling {
         let socket = openSocket(request)
         let agent = agentSetup?()
         do {
-            try await socket.send(try LocalLiveProtocol.encode(LocalLiveProtocol.sessionUpdate))
+            try await socket.send(try LocalLiveProtocol.encode(LocalLiveProtocol.sessionUpdate(voice: voice?())))
             // Before the readiness check, so the plugin answers every
             // utterance after it with the fast model.
             if let agent { try await socket.send(try LocalLiveProtocol.encode(LocalLiveProtocol.agentConfigure(agent))) }

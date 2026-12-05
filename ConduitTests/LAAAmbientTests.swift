@@ -223,12 +223,14 @@ final class LAAAmbientTests: XCTestCase {
     // MARK: Mac staff panel
 
     func testPanelFiltersRoutinesByStaff() {
-        let byDestination = LAAStaffRoutineRow(id: "a", name: "A", destination: "Sherlockのチャット")
+        let byDestination = LAAStaffRoutineRow(id: "a", name: "A", destination: "Shannonのチャット")
+        let byLegacyDestination = LAAStaffRoutineRow(id: "a2", name: "A2", destination: "Sherlockのチャット")
         let byRole = LAAStaffRoutineRow(id: "b", name: "B", destination: "定期実行", ownerRole: "CIO")
-        let otherRole = LAAStaffRoutineRow(id: "c", name: "C", destination: "Sherlockのチャット", ownerRole: "cto")
+        let otherRole = LAAStaffRoutineRow(id: "c", name: "C", destination: "Shannonのチャット", ownerRole: "cto")
         let monet = LAAStaffRoutineRow(id: "d", name: "D", destination: "Monetのチャット")
         let scheduled = LAAStaffRoutineRow(id: "e", name: "E", destination: "定期実行")
         XCTAssertTrue(LAAStaffAmbientPanelModel.belongs(byDestination, to: .cio))
+        XCTAssertTrue(LAAStaffAmbientPanelModel.belongs(byLegacyDestination, to: .cio))
         XCTAssertTrue(LAAStaffAmbientPanelModel.belongs(byRole, to: .cio))
         XCTAssertFalse(LAAStaffAmbientPanelModel.belongs(otherRole, to: .cio), "a role the Bridge names wins over the destination")
         XCTAssertFalse(LAAStaffAmbientPanelModel.belongs(scheduled, to: .cio))
@@ -240,15 +242,15 @@ final class LAAAmbientTests: XCTestCase {
         let now = Date(timeIntervalSince1970: 1_800_000_000)
         let iso = ISO8601DateFormatter()
         let rows = [
-            LAAStaffRoutineRow(id: "late", name: "週次", schedule: "毎週", nextRunAt: iso.string(from: now.addingTimeInterval(86400 * 3)), state: "scheduled", destination: "Sherlockのチャット"),
-            LAAStaffRoutineRow(id: "soon", name: "朝", nextRunAt: iso.string(from: now.addingTimeInterval(600)), state: "running", destination: "Sherlockのチャット"),
-            LAAStaffRoutineRow(id: "broken", name: "壊れた", schedule: "毎日 18:00", state: "error", destination: "Sherlockのチャット"),
-            LAAStaffRoutineRow(id: "paused", name: "停止", state: "paused", destination: "Sherlockのチャット"),
+            LAAStaffRoutineRow(id: "late", name: "週次", schedule: "毎週", nextRunAt: iso.string(from: now.addingTimeInterval(86400 * 3)), state: "scheduled", destination: "Shannonのチャット"),
+            LAAStaffRoutineRow(id: "soon", name: "朝", nextRunAt: iso.string(from: now.addingTimeInterval(600)), state: "running", destination: "Shannonのチャット"),
+            LAAStaffRoutineRow(id: "broken", name: "壊れた", schedule: "毎日 18:00", state: "error", destination: "Shannonのチャット"),
+            LAAStaffRoutineRow(id: "paused", name: "停止", state: "paused", destination: "Shannonのチャット"),
             LAAStaffRoutineRow(id: "other", name: "他", destination: "Adaのチャット"),
         ]
         let model = try XCTUnwrap(LAAStaffAmbientPanelModel.make(profile: "laa-cio", routines: rows, model: "gpt-6.1-sol",
                                                                  lastActivity: now.addingTimeInterval(-120), now: now))
-        XCTAssertEqual(model.name, "Sherlock")
+        XCTAssertEqual(model.name, "Shannon")
         XCTAssertEqual(model.role, "CIO")
         XCTAssertEqual(model.model, "GPT 6.1 Sol")
         XCTAssertNotNil(model.lastActivity)

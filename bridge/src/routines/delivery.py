@@ -23,8 +23,8 @@ import subprocess
 import sys
 import time
 
-STAFF = {'laa-monet': 'Monet', 'laa-cos': 'Merlin', 'laa-cto': 'Ada', 'laa-cfo': 'Morgan',
-         'laa-cio': 'Sherlock', 'laa-cso': 'Talos', 'laa-argus': 'Argus',
+STAFF = {'laa-monet': 'Monet', 'laa-cos': 'Euler', 'laa-cto': 'Ada', 'laa-cfo': 'Morgan',
+         'laa-cio': 'Shannon', 'laa-cso': 'Talos', 'laa-argus': 'Argus',
          'laa-researcher': 'Fermi', 'laa-design': 'Iris'}
 # laa-agent files Linear issues for these roles only.
 FIX_ROLE = {'laa-monet': 'COS', 'laa-cos': 'COS', 'laa-cto': 'CTO', 'laa-cfo': 'CFO',

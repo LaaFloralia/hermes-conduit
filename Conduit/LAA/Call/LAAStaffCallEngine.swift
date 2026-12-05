@@ -10,13 +10,23 @@ enum LAAStaffCallEngineName: String, Codable, CaseIterable {
     /// The host's speech server hears and speaks; the turn runs in the
     /// employee's own Hermes chat. No external voice model.
     case localLive = "local_live"
+    /// Disposable full-duplex Haru runtime over Cloudflare WSS relay.
+    /// Kept outside `VoiceCallEngine` so it never enters Watch, CarPlay,
+    /// or `VoiceHistoryClient` / `VoiceTranscriptRecorder`.
+    case haruLive = "haru_live"
 
-    var engine: VoiceCallEngine {
+    var voiceCallEngine: VoiceCallEngine? {
         switch self {
         case .geminiLive: return .geminiLive
         case .localLive: return .localLive
+        case .haruLive: return nil
         }
     }
+}
+
+enum LAAStaffCallSurface: Equatable {
+    case phone
+    case watch
 }
 
 /// The Mac's choice of engine for employee calls. The app holds no choice of
@@ -25,16 +35,23 @@ struct LAAStaffCallEngineConfig: Codable, Equatable {
     struct Switch: Codable, Equatable {
         var enabled: Bool
         /// Why it is off (`waiting_for_contract`, `key_reference_missing`,
-        /// `switched_off`); nil while it is on.
+        /// `switched_off`, `runtime_unavailable`); nil while it is on.
         var code: String?
         var reason: String?
         var reasonJa: String?
+        /// For `haru_live`: true only after live end-to-end verification promotes Haru to default.
+        var promoted: Bool?
+        /// For `haru_live`: pinned relay hostnames allowlisted by the Mac.
+        var relayHosts: [String]?
 
-        init(enabled: Bool, code: String? = nil, reason: String? = nil, reasonJa: String? = nil) {
+        init(enabled: Bool, code: String? = nil, reason: String? = nil, reasonJa: String? = nil,
+             promoted: Bool? = nil, relayHosts: [String]? = nil) {
             self.enabled = enabled
             self.code = code
             self.reason = reason
             self.reasonJa = reasonJa
+            self.promoted = promoted
+            self.relayHosts = relayHosts
         }
 
         init(from decoder: Decoder) throws {
@@ -44,6 +61,8 @@ struct LAAStaffCallEngineConfig: Codable, Equatable {
             code = (try? container.decodeIfPresent(String.self, forKey: .code)) ?? nil
             reason = (try? container.decodeIfPresent(String.self, forKey: .reason)) ?? nil
             reasonJa = (try? container.decodeIfPresent(String.self, forKey: .reasonJa)) ?? nil
+            promoted = (try? container.decodeIfPresent(Bool.self, forKey: .promoted)) ?? nil
+            relayHosts = (try? container.decodeIfPresent([String].self, forKey: .relayHosts)) ?? nil
         }
     }
 
@@ -79,8 +98,12 @@ struct LAAStaffCallEngineConfig: Codable, Equatable {
 
     func isEnabled(_ name: LAAStaffCallEngineName) -> Bool { engines[name.rawValue]?.enabled == true }
 
-    /// The engines switched on, in the order a call tries them.
-    var candidates: [VoiceCallEngine] { order.filter(isEnabled).map(\.engine) }
+    /// Standard non-Haru voice engines switched on, in the order a call tries them.
+    var candidates: [VoiceCallEngine] { order.filter(isEnabled).compactMap(\.voiceCallEngine) }
+
+    var haruSwitch: Switch? { engines[LAAStaffCallEngineName.haruLive.rawValue] }
+    var haruPromoted: Bool { haruSwitch?.promoted == true }
+    var haruRelayHosts: [String] { haruSwitch?.relayHosts ?? [] }
 
     /// Why an engine is off, in the owner's words; nil while it is on.
     func offReason(_ name: LAAStaffCallEngineName) -> String? {
@@ -101,6 +124,9 @@ final class LAAStaffCallEngineStore {
     static let refreshWait: Duration = .seconds(2)
 
     private(set) var config: LAAStaffCallEngineConfig
+    /// True only when the most recent `refresh()` got a live answer from the Mac.
+    /// Haru never routes from a stale cached config when the Mac is unreachable.
+    private(set) var lastRefreshSucceeded = false
     private let defaults: UserDefaults
     /// One read from the Bridge. Replaced in tests.
     var read: @MainActor () async throws -> LAAStaffCallEngineConfig
@@ -123,7 +149,7 @@ final class LAAStaffCallEngineStore {
     }
 
     /// The engine a plan made without asking the Mac uses (a widget launch,
-    /// the voice picker): the first one switched on in the last answer.
+    /// the voice picker): the first non-Haru one switched on in the last answer.
     var engine: VoiceCallEngine { config.candidates.first ?? .localLive }
 
     /// Asks the Mac now. A failure, an older Bridge (404), a timeout or an
@@ -138,7 +164,12 @@ final class LAAStaffCallEngineStore {
         }
         let fresh = await reading.value
         timeout.cancel()
-        if let fresh, !fresh.order.isEmpty { adopt(fresh) }
+        if let fresh, !fresh.order.isEmpty {
+            lastRefreshSucceeded = true
+            adopt(fresh)
+        } else {
+            lastRefreshSucceeded = false
+        }
         return config
     }
 
@@ -151,17 +182,14 @@ final class LAAStaffCallEngineStore {
 
 @MainActor
 extension AppState {
-    /// The engine this employee's call runs on now. The Mac's order is read
-    /// just before the call (the last answer when the Bridge is away), then
-    /// the first engine in it that can connect is taken. Gemini Live is
-    /// asked for its status on the Hermes host, so a switch turned on before
-    /// the key exists still lands on Local Live; so does a call placed
-    /// before the owner allowed Gemini Live to hear it (the next call asks,
-    /// LAAEmployeeVoiceControl). Local Live is not asked first: its own
-    /// start reports why when the speech server is down. Nil when no engine
-    /// that is switched on can connect.
+    /// Resolves the non-Haru fallback voice engine (`gemini_live` or `local_live`).
+    /// Used directly by Watch (`WatchDirectBroker`) and as the fallback target for Haru calls.
     func laaStaffCallEngine(profile: String) async -> VoiceCallEngine? {
         let config = await LAAStaffCallEngineStore.shared.refresh()
+        return await resolveStandardLAAStaffCallEngine(config: config, profile: profile)
+    }
+
+    private func resolveStandardLAAStaffCallEngine(config: LAAStaffCallEngineConfig, profile: String) async -> VoiceCallEngine? {
         for engine in config.candidates {
             switch engine {
             case .geminiLive:
@@ -175,6 +203,39 @@ extension AppState {
             }
         }
         return nil
+    }
+
+    /// Resolves the phone/watch call route: tries Haru on iPhone/Mac only when the Mac
+    /// answered fresh with `haru_live.enabled == true`, the device opted in (or Mac promoted
+    /// Haru ahead of the fallback engine), and Haru is not in failure cooldown.
+    func laaStaffCallRoute(profile: String, surface: LAAStaffCallSurface = .phone) async -> LAAEmployeeCallPlan.Route? {
+        let config = await LAAStaffCallEngineStore.shared.refresh()
+        let fallback = await resolveStandardLAAStaffCallEngine(config: config, profile: profile)
+        let optIn = laaHaruOptInStore
+
+        let haruEligible: Bool = {
+            guard surface == .phone,
+                  LAAStaffCallEngineStore.shared.lastRefreshSucceeded,
+                  config.isEnabled(.haruLive),
+                  !optIn.isCoolingDown else { return false }
+            if let explicit = optIn.explicitChoice {
+                return explicit
+            }
+            guard config.haruPromoted else { return false }
+            guard let haruIdx = config.order.firstIndex(of: .haruLive) else { return false }
+            if let fallback {
+                let fbName: LAAStaffCallEngineName = (fallback == .geminiLive) ? .geminiLive : .localLive
+                if let fbIdx = config.order.firstIndex(of: fbName) {
+                    return haruIdx < fbIdx
+                }
+            }
+            return true
+        }()
+
+        if haruEligible {
+            return .haru(fallback: fallback)
+        }
+        return fallback.map { .engine($0) }
     }
 }
 #endif

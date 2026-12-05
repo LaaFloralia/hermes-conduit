@@ -40,12 +40,23 @@ final class LAAUsageV2SnapshotTests: XCTestCase {
             let name = "v2-widget-unknown-329x155-\(style == .dark ? "dark" : "light")"
             XCTAssertEqual(try render(unknown, size: Self.compactMedium, style: style, name: name).rows, 5, name)
         }
-        // Low shares: caution and critical bars.
-        var rows = F.rows(fable: F.fable(0.0))
-        let low = entry(try F.decode(rows))
-        for style in [UIUserInterfaceStyle.light, .dark] {
-            try render(low, size: Self.compactMedium, style: style, name: "v2-widget-low-329x155-\(style == .dark ? "dark" : "light")")
+        // Low shares: caution (18%) and critical (6%, 0%) bars across Light, Dark, and Tinted/Monochrome modes.
+        var lowRows = F.rows(fable: F.fable(0.0))
+        if var claudeDetail = lowRows[2]["detail"] as? [String: Any],
+           var windows = claudeDetail["windows"] as? [[String: Any]], windows.count >= 2 {
+            windows[0]["remainingPercent"] = 18.0
+            windows[1]["remainingPercent"] = 6.0
+            claudeDetail["windows"] = windows
+            lowRows[2]["detail"] = claudeDetail
         }
+        let low = entry(try F.decode(lowRows))
+        for (size, tag) in [(Self.proMaxMedium, "364x170"), (Self.compactMedium, "329x155")] {
+            for style in [UIUserInterfaceStyle.light, .dark] {
+                try render(low, size: size, style: style, name: "v2-widget-low-\(tag)-\(style == .dark ? "dark" : "light")")
+            }
+        }
+        try render(low, size: Self.proMaxMedium, style: .light, mode: .accented, name: "v2-widget-low-364x170-tinted")
+        try render(low, size: Self.proMaxMedium, style: .dark, mode: .vibrant, name: "v2-widget-low-364x170-vibrant")
         // No snapshot at all: five empty tracks.
         XCTAssertEqual(try render(entry(nil), size: Self.compactMedium, style: .light, name: "v2-widget-empty-329x155").rows, 5)
     }
@@ -131,6 +142,31 @@ final class LAAUsageV2SnapshotTests: XCTestCase {
         let items = try F.items()
         await state.refreshUsage({ items }, now: { self.now })
         try captureScreen(state: state, style: .light, name: "v2-usage-accessibility", dynamicTypeSize: .accessibility2)
+    }
+
+    func testUsageOnHoldCollapsedAndExpandedLightAndDark() async throws {
+        let key = "laa.usage.expandedGroups"
+        let saved = UserDefaults.standard.object(forKey: key)
+        defer { UserDefaults.standard.set(saved, forKey: key) }
+        UserDefaults.standard.set("", forKey: key)
+        let items = try F.items()
+        let state = LAAUsageState(widgetStore: nil)
+        await state.refreshUsage({ items }, now: { self.now })
+        for expanded in [false, true] {
+            for style in [UIUserInterfaceStyle.light, .dark] {
+                let tag = "\(expanded ? "expanded" : "collapsed")-\(style == .dark ? "dark" : "light")"
+                let bridge = LAABridgeSession(statusForTesting: .paired)
+                let screen = NavigationStack {
+                    LAAUsageView(snapshotState: state, onHoldInitiallyExpanded: expanded)
+                }
+                .environmentObject(bridge)
+                .environment(\.locale, Locale(identifier: "ja_JP"))
+                .preferredColorScheme(style == .dark ? .dark : .light)
+                let height: CGFloat = expanded ? 1680 : 1260
+                try draw(screen, size: CGSize(width: 440, height: height), style: style, scale: 2,
+                         name: "v2-usage-onhold-\(tag)", compact: true)
+            }
+        }
     }
 
     // MARK: Rendering

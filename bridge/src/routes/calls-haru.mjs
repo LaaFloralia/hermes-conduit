@@ -22,15 +22,50 @@ const execFileAsync = promisify(execFile);
 const MAX_CONFIG_BYTES = 16 * 1024;
 const DEFAULT_REALTIME_PORT = 18767;
 const CLI_TIMEOUT_MS = 30_000;
+const STATUS_CLI_TIMEOUT_MS = 6_000;
+const STATUS_CACHE_TTL_MS = 10_000;
+const FAST_STATUS_TIMEOUT_MS = 300;
 const STOP_TIMEOUT_MS = 120_000;
 const REALTIME_PROBE_TIMEOUT_MS = 800;
-const CONNECT_FIELDS = new Set(['rotate', 'ttlMinutes']);
+const CONNECT_FIELDS = new Set(['rotate', 'takeover', 'ttlMinutes', 'voiceSlot']);
 const HARU_TOKEN_RE = /^[a-f0-9]{32}\.[A-Za-z0-9_-]{43}$/;
 const SAFE_MODEL_RE = /^[a-z0-9._-]{1,64}$/i;
 const SAFE_REGION_RE = /^[a-z0-9_-]{1,16}$/i;
+const SAFE_HOST_RE = /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)+$/i;
+const SAFE_VOICE_SLOT_RE = /^[a-z][a-z0-9_-]{0,23}$/;
 
 const defaultConfigFile = () => join(homedir(), '.config/laa/staff-call-engine.json');
 const defaultCliPath = () => process.env.LAA_HARU_CLI || join(homedir(), '.local/bin/laa-colab-haru');
+
+export function normalizeRelayHosts(raw) {
+  if (!Array.isArray(raw)) return [];
+  const hosts = [];
+  for (const item of raw) {
+    if (typeof item !== 'string') continue;
+    const host = item.trim().toLowerCase();
+    if (SAFE_HOST_RE.test(host) && !hosts.includes(host)) hosts.push(host);
+  }
+  return hosts;
+}
+
+function sanitizeVoiceSlots(raw) {
+  if (!Array.isArray(raw)) return [];
+  const out = [];
+  for (const item of raw) {
+    if (!item || typeof item !== 'object') continue;
+    const staff = typeof item.staff === 'string' ? item.staff.trim().toLowerCase() : '';
+    if (!SAFE_VOICE_SLOT_RE.test(staff)) continue;
+    out.push({
+      staff,
+      mode: item.mode === 'custom_slot' ? 'custom_slot' : 'synthetic',
+      ready: item.ready !== false,
+      durationSec: typeof item.durationSec === 'number' && Number.isFinite(item.durationSec) ? item.durationSec : null,
+      nonConfidentialAck: item.nonConfidentialAck !== false,
+      updatedAtUtc: typeof item.updatedAtUtc === 'string' ? item.updatedAtUtc : null,
+    });
+  }
+  return out;
+}
 
 function parseOptionalObject(rawBody, allowed) {
   if (!rawBody || rawBody.length === 0) return {};
@@ -49,16 +84,24 @@ function parseOptionalObject(rawBody, allowed) {
   return parsed;
 }
 
-async function readHaruEnabled(configFile) {
+async function readHaruConfig(configFile) {
   try {
     const info = await stat(configFile);
-    if (!info.isFile() || info.size > MAX_CONFIG_BYTES) return false;
+    if (!info.isFile() || info.size > MAX_CONFIG_BYTES) return { enabled: false, promoted: false, relayHosts: [] };
     const parsed = JSON.parse(await readFile(configFile, 'utf8'));
-    return parsed !== null && typeof parsed === 'object' && !Array.isArray(parsed)
-      && parsed.haru_live !== null && typeof parsed.haru_live === 'object'
-      && parsed.haru_live.enabled === true;
+    if (parsed === null || typeof parsed !== 'object' || Array.isArray(parsed)) {
+      return { enabled: false, promoted: false, relayHosts: [] };
+    }
+    const haru = parsed.haru_live !== null && typeof parsed.haru_live === 'object' && !Array.isArray(parsed.haru_live)
+      ? parsed.haru_live
+      : null;
+    return {
+      enabled: haru?.enabled === true,
+      promoted: haru?.promoted === true,
+      relayHosts: normalizeRelayHosts(haru?.relayHosts),
+    };
   } catch {
-    return false;
+    return { enabled: false, promoted: false, relayHosts: [] };
   }
 }
 
@@ -111,86 +154,163 @@ async function probeRealtimeBridge(port = DEFAULT_REALTIME_PORT) {
 export function createHaruCliAdapter({
   cliPath = defaultCliPath(),
   realtimePort = DEFAULT_REALTIME_PORT,
+  statusCacheTtlMs = STATUS_CACHE_TTL_MS,
+  fastStatusTimeoutMs = FAST_STATUS_TIMEOUT_MS,
 } = {}) {
-  return {
-    async status() {
-      const [cli, realtimeBridge] = await Promise.all([
-        runCliJson(cliPath, ['status', '--json'], CLI_TIMEOUT_MS).catch(() => null),
-        probeRealtimeBridge(realtimePort),
-      ]);
-      if (!cli || cli.ok !== true) {
-        return {
-          available: false,
-          state: 'unavailable',
-          model: null,
-          gpu: null,
-          voiceLang: null,
-          originConnected: false,
-          clientConnected: false,
-          relayRegion: null,
-          expiresAt: null,
-          expiresInMs: 0,
-          realtimeBridge,
-          reason: 'runtime_unreachable',
-        };
-      }
-      const st = cli.state && typeof cli.state === 'object' ? cli.state : {};
-      const relay = cli.relay && typeof cli.relay === 'object' ? cli.relay : null;
-      const stopped = !st.session || st.stopped === true;
-      const originConnected = !stopped && cli.relay_http === 200 && relay?.ok === true && relay?.origin_connected === true;
-      const expiresAtMs = Number(st.expires_at_ms || 0);
-      const expiresAt = expiresAtMs > 0 ? new Date(expiresAtMs).toISOString() : null;
-      const expiresInMs = typeof relay?.expires_in_ms === 'number'
-        ? Math.max(0, Math.floor(relay.expires_in_ms))
-        : (expiresAtMs > 0 ? Math.max(0, expiresAtMs - Date.now()) : 0);
-      const model = typeof st.model === 'string' && SAFE_MODEL_RE.test(st.model) ? st.model : null;
-      const gpu = typeof st.gpu === 'string' && SAFE_MODEL_RE.test(st.gpu) ? st.gpu : null;
-      const voiceLang = st.voice_lang === 'ja' || st.voice_lang === 'en' ? st.voice_lang : null;
-      const rawRegion = relay?.location_hint ?? st.relay_region ?? null;
-      const relayRegion = typeof rawRegion === 'string' && SAFE_REGION_RE.test(rawRegion) ? rawRegion : null;
-      let state = 'stopped';
-      let reason = 'no_active_session';
-      if (!stopped) {
-        if (originConnected && expiresInMs > 0) {
-          state = 'ready';
-          reason = null;
-        } else if (expiresInMs <= 0) {
-          state = 'expired';
-          reason = 'session_expired';
-        } else {
-          state = 'starting';
-          reason = 'origin_not_connected';
-        }
-      }
+  let cachedStatus = null;
+  let cachedAt = 0;
+  let inFlightStatus = null;
+
+  async function fetchStatusFresh() {
+    const [cli, realtimeBridge] = await Promise.all([
+      runCliJson(cliPath, ['status', '--relay-only', '--json'], STATUS_CLI_TIMEOUT_MS).catch(() => null),
+      probeRealtimeBridge(realtimePort),
+    ]);
+    if (!cli || cli.ok !== true) {
       return {
-        available: state === 'ready',
-        state,
-        model,
-        gpu,
-        voiceLang,
-        originConnected,
-        clientConnected: relay?.client_connected === true,
-        relayRegion,
-        expiresAt,
-        expiresInMs,
+        available: false,
+        state: 'unavailable',
+        model: null,
+        gpu: null,
+        voiceLang: null,
+        originConnected: false,
+        clientConnected: false,
+        relayRegion: null,
+        expiresAt: null,
+        expiresInMs: 0,
         realtimeBridge,
-        reason,
+        voiceSlots: [],
+        reason: 'runtime_unreachable',
       };
+    }
+    const st = cli.state && typeof cli.state === 'object' ? cli.state : {};
+    const relay = cli.relay && typeof cli.relay === 'object' ? cli.relay : null;
+    const stopped = !st.session || st.stopped === true;
+    const originConnected = !stopped && cli.relay_http === 200 && relay?.ok === true && relay?.origin_connected === true;
+    const expiresAtMs = Number(st.expires_at_ms || 0);
+    const expiresAt = expiresAtMs > 0 ? new Date(expiresAtMs).toISOString() : null;
+    const expiresInMs = typeof relay?.expires_in_ms === 'number'
+      ? Math.max(0, Math.floor(relay.expires_in_ms))
+      : (expiresAtMs > 0 ? Math.max(0, expiresAtMs - Date.now()) : 0);
+    const model = typeof st.model === 'string' && SAFE_MODEL_RE.test(st.model) ? st.model : null;
+    const gpu = typeof st.gpu === 'string' && SAFE_MODEL_RE.test(st.gpu) ? st.gpu : null;
+    const voiceLang = st.voice_lang === 'ja' || st.voice_lang === 'en' ? st.voice_lang : null;
+    const rawRegion = relay?.location_hint ?? st.relay_region ?? null;
+    const relayRegion = typeof rawRegion === 'string' && SAFE_REGION_RE.test(rawRegion) ? rawRegion : null;
+    let state = 'stopped';
+    let reason = 'no_active_session';
+    if (!stopped) {
+      if (originConnected && expiresInMs > 0) {
+        state = 'ready';
+        reason = null;
+      } else if (expiresInMs <= 0) {
+        state = 'expired';
+        reason = 'session_expired';
+      } else {
+        state = 'starting';
+        reason = 'origin_not_connected';
+      }
+    }
+    return {
+      available: state === 'ready',
+      state,
+      model,
+      gpu,
+      voiceLang,
+      originConnected,
+      clientConnected: relay?.client_connected === true,
+      relayRegion,
+      expiresAt,
+      expiresInMs,
+      realtimeBridge,
+      voiceSlots: sanitizeVoiceSlots(cli.voice_slots),
+      reason,
+    };
+  }
+
+  function refreshStatus() {
+    if (!inFlightStatus) {
+      inFlightStatus = fetchStatusFresh()
+        .then((res) => {
+          cachedStatus = res;
+          cachedAt = Date.now();
+          return res;
+        })
+        .finally(() => {
+          inFlightStatus = null;
+        });
+    }
+    return inFlightStatus;
+  }
+
+  return {
+    async status({ fresh = false } = {}) {
+      if (!fresh && cachedStatus && (Date.now() - cachedAt) < statusCacheTtlMs) {
+        return cachedStatus;
+      }
+      return refreshStatus();
     },
 
-    async connectGrant({ rotate = true, ttlMinutes = 15 } = {}) {
+    async fastStatus() {
+      if (cachedStatus && (Date.now() - cachedAt) < statusCacheTtlMs) {
+        return cachedStatus;
+      }
+      const pending = refreshStatus();
+      let timer;
+      try {
+        return await Promise.race([
+          pending,
+          new Promise((resolve) => {
+            timer = setTimeout(() => {
+              resolve(cachedStatus ?? {
+                available: false,
+                state: 'unavailable',
+                model: null,
+                gpu: null,
+                voiceLang: null,
+                originConnected: false,
+                clientConnected: false,
+                relayRegion: null,
+                expiresAt: null,
+                expiresInMs: 0,
+                realtimeBridge: { ready: false, port: realtimePort },
+                voiceSlots: [],
+                reason: 'status_timeout',
+              });
+            }, fastStatusTimeoutMs);
+            timer.unref?.();
+          }),
+        ]);
+      } finally {
+        clearTimeout(timer);
+      }
+    },
+
+    async connectGrant({ rotate = true, kick = false, ttlMinutes = 5 } = {}) {
+      cachedAt = 0;
       const args = ['client-grant', '--ttl-minutes', String(ttlMinutes), '--json'];
+      if (kick) args.splice(1, 0, '--kick');
       if (rotate) args.splice(1, 0, '--rotate');
       return runCliJson(cliPath, args, CLI_TIMEOUT_MS);
     },
 
+    async disconnect() {
+      cachedAt = 0;
+      return runCliJson(cliPath, ['client-revoke', '--json'], CLI_TIMEOUT_MS);
+    },
+
+    async voiceSlots() {
+      return runCliJson(cliPath, ['voice-slot', 'list', '--json'], STATUS_CLI_TIMEOUT_MS);
+    },
+
     async stop() {
+      cachedAt = 0;
       return runCliJson(cliPath, ['stop', '--json'], STOP_TIMEOUT_MS);
     },
   };
 }
 
-function validateConnectGrant(raw) {
+function validateConnectGrant(raw, { relayHosts = [], selectedVoiceSlot = null } = {}) {
   if (!raw || typeof raw !== 'object' || raw.ok !== true || raw.originConnected !== true) {
     throw new BridgeError(503, 'haru_unavailable', 'Haru voice runtime is not serving', { retryable: true });
   }
@@ -200,8 +320,12 @@ function validateConnectGrant(raw) {
   } catch {
     throw new BridgeError(503, 'haru_bad_grant', 'Haru runtime returned an invalid WebSocket URL', { retryable: false });
   }
-  if (parsedUrl.protocol !== 'wss:' || parsedUrl.pathname !== '/v1/client' || parsedUrl.search !== '') {
+  if (parsedUrl.protocol !== 'wss:' || parsedUrl.pathname !== '/v1/client' || parsedUrl.search !== '' || parsedUrl.hash !== '') {
     throw new BridgeError(503, 'haru_bad_grant', 'Haru runtime returned an invalid WebSocket URL', { retryable: false });
+  }
+  // Host pinning (B6): when relayHosts is configured in staff-call-engine.json, enforce exact allowlist match.
+  if (relayHosts.length > 0 && !relayHosts.includes(parsedUrl.hostname.toLowerCase())) {
+    throw new BridgeError(503, 'haru_bad_grant', 'Haru runtime returned an unpinned relay host', { retryable: false });
   }
   if (typeof raw.token !== 'string' || !HARU_TOKEN_RE.test(raw.token)) {
     throw new BridgeError(503, 'haru_bad_grant', 'Haru runtime returned an invalid session token', { retryable: false });
@@ -210,13 +334,22 @@ function validateConnectGrant(raw) {
   if (typeof raw.expiresAt !== 'string' || !Number.isFinite(Date.parse(raw.expiresAt)) || !Number.isFinite(expiresInMs) || expiresInMs <= 0) {
     throw new BridgeError(503, 'haru_bad_grant', 'Haru runtime returned an expired connect grant', { retryable: false });
   }
+  const connectExpiresInMs = Number.isFinite(Number(raw.connectExpiresInMs))
+    ? Math.max(0, Math.floor(Number(raw.connectExpiresInMs)))
+    : Math.floor(expiresInMs);
+  const connectExpiresAt = typeof raw.connectExpiresAt === 'string' && Number.isFinite(Date.parse(raw.connectExpiresAt))
+    ? raw.connectExpiresAt
+    : raw.expiresAt;
   return {
     webSocketUrl: parsedUrl.toString(),
     protocol: typeof raw.protocol === 'string' && raw.protocol ? raw.protocol : 'laa-haru.v1',
     token: raw.token,
     rotated: raw.rotated === true,
+    kicked: raw.kicked === true,
     expiresAt: raw.expiresAt,
     expiresInMs: Math.floor(expiresInMs),
+    connectExpiresAt,
+    connectExpiresInMs,
     model: typeof raw.model === 'string' && SAFE_MODEL_RE.test(raw.model) ? raw.model : null,
     gpu: typeof raw.gpu === 'string' && SAFE_MODEL_RE.test(raw.gpu) ? raw.gpu : null,
     voiceLang: raw.voiceLang === 'ja' || raw.voiceLang === 'en' ? raw.voiceLang : 'en',
@@ -226,6 +359,8 @@ function validateConnectGrant(raw) {
     audioOutputRate: Number.isSafeInteger(raw.audioOutputRate) ? raw.audioOutputRate : 24000,
     nonConfidentialOnly: true,
     recordingDisabled: true,
+    voiceSlot: selectedVoiceSlot,
+    voiceSlots: sanitizeVoiceSlots(raw.voiceSlots),
   };
 }
 
@@ -235,6 +370,13 @@ export function haruCallRoutes({
   log = null,
 } = {}) {
   const configFile = file || defaultConfigFile();
+  // Single-flight mutex for mutating Haru relay token operations (B5).
+  let mutationChain = Promise.resolve();
+  function serializeMutation(fn) {
+    const run = mutationChain.then(fn, fn);
+    mutationChain = run.then(() => undefined, () => undefined);
+    return run;
+  }
 
   return [
     {
@@ -244,16 +386,19 @@ export function haruCallRoutes({
       scope: 'sessions:read',
       idempotent: false,
       async handler() {
-        const [enabled, status] = await Promise.all([
-          readHaruEnabled(configFile),
-          adapter.status(),
+        const [haruConfig, status] = await Promise.all([
+          readHaruConfig(configFile),
+          adapter.status({ fresh: true }),
         ]);
-        const available = enabled && status?.available === true;
+        const available = haruConfig.enabled && status?.available === true;
         return {
           status: 200,
           data: {
             available,
-            enabled,
+            enabled: haruConfig.enabled,
+            promoted: haruConfig.promoted,
+            relayHostsConfigured: haruConfig.relayHosts.length > 0,
+            relayHosts: haruConfig.relayHosts,
             state: status?.state ?? 'unavailable',
             model: status?.model ?? null,
             gpu: status?.gpu ?? null,
@@ -264,9 +409,38 @@ export function haruCallRoutes({
             expiresAt: status?.expiresAt ?? null,
             expiresInMs: typeof status?.expiresInMs === 'number' ? Math.max(0, Math.floor(status.expiresInMs)) : 0,
             realtimeBridge: status?.realtimeBridge ?? { ready: false, port: DEFAULT_REALTIME_PORT },
+            voiceSlots: sanitizeVoiceSlots(status?.voiceSlots),
             nonConfidentialOnly: true,
             recordingDisabled: true,
-            reason: !enabled ? 'haru_disabled' : (status?.reason ?? (available ? null : 'runtime_unavailable')),
+            reason: !haruConfig.enabled ? 'haru_disabled' : (status?.reason ?? (available ? null : 'runtime_unavailable')),
+          },
+        };
+      },
+    },
+    {
+      method: 'GET',
+      path: '/v1/calls/haru/voices',
+      auth: true,
+      scope: 'sessions:read',
+      idempotent: false,
+      async handler() {
+        let raw = null;
+        try {
+          if (typeof adapter.voiceSlots === 'function') {
+            raw = await adapter.voiceSlots();
+          } else {
+            const st = await adapter.status();
+            raw = { ok: true, defaultMode: 'synthetic', slots: st?.voiceSlots ?? [] };
+          }
+        } catch {
+          raw = { ok: true, defaultMode: 'synthetic', slots: [] };
+        }
+        return {
+          status: 200,
+          data: {
+            defaultMode: 'synthetic',
+            nonConfidentialOnly: true,
+            slots: sanitizeVoiceSlots(raw?.slots),
           },
         };
       },
@@ -281,32 +455,94 @@ export function haruCallRoutes({
       async handler({ rawBody }) {
         const body = parseOptionalObject(rawBody, CONNECT_FIELDS);
         const rotate = body.rotate === undefined ? true : body.rotate;
-        const ttlMinutes = body.ttlMinutes === undefined ? 15 : body.ttlMinutes;
+        const takeover = body.takeover === undefined ? false : body.takeover;
+        const ttlMinutes = body.ttlMinutes === undefined ? 5 : body.ttlMinutes;
+        const voiceSlot = body.voiceSlot === undefined ? null : body.voiceSlot;
         if (typeof rotate !== 'boolean') {
           throw badRequest('payload_invalid', 'rotate must be a boolean');
+        }
+        if (typeof takeover !== 'boolean') {
+          throw badRequest('payload_invalid', 'takeover must be a boolean');
         }
         if (typeof ttlMinutes !== 'number' || !Number.isFinite(ttlMinutes) || ttlMinutes < 1 || ttlMinutes > 30) {
           throw badRequest('payload_invalid', 'ttlMinutes must be a number between 1 and 30');
         }
-        const enabled = await readHaruEnabled(configFile);
-        if (!enabled) {
-          throw new BridgeError(503, 'haru_disabled', 'haru_live is not enabled in staff-call-engine.json', { retryable: false });
+        if (voiceSlot !== null && (typeof voiceSlot !== 'string' || !SAFE_VOICE_SLOT_RE.test(voiceSlot))) {
+          throw badRequest('payload_invalid', 'voiceSlot must be a lowercase staff identifier');
         }
-        let rawGrant;
-        try {
-          rawGrant = await adapter.connectGrant({ rotate, ttlMinutes });
-        } catch (err) {
-          if (err instanceof BridgeError) throw err;
-          log?.({ level: 'warn', event: 'haru_connect_grant_failed' });
-          throw new BridgeError(503, 'haru_unavailable', 'Haru voice runtime is not available', { retryable: true });
-        }
-        const grant = validateConnectGrant(rawGrant);
-        log?.({ level: 'info', event: 'haru_connect_grant_issued', model: grant.model, rotated: grant.rotated });
-        return {
-          status: 200,
-          headers: { 'cache-control': 'no-store' },
-          data: grant,
-        };
+        return serializeMutation(async () => {
+          const haruConfig = await readHaruConfig(configFile);
+          if (!haruConfig.enabled) {
+            throw new BridgeError(503, 'haru_disabled', 'haru_live is not enabled in staff-call-engine.json', { retryable: false });
+          }
+          // Busy guard (B5): never silently rotate out an active call unless takeover === true.
+          if (!takeover) {
+            const liveStatus = await adapter.status({ fresh: true }).catch(() => null);
+            if (liveStatus?.clientConnected === true) {
+              throw new BridgeError(409, 'haru_busy', 'Another Haru voice call is already active', { retryable: false });
+            }
+          }
+          let rawGrant;
+          try {
+            rawGrant = await adapter.connectGrant({ rotate, kick: takeover, ttlMinutes });
+          } catch (err) {
+            if (err instanceof BridgeError) throw err;
+            log?.({ level: 'warn', event: 'haru_connect_grant_failed' });
+            throw new BridgeError(503, 'haru_unavailable', 'Haru voice runtime is not available', { retryable: true });
+          }
+          const grant = validateConnectGrant(rawGrant, {
+            relayHosts: haruConfig.relayHosts,
+            selectedVoiceSlot: voiceSlot,
+          });
+          log?.({
+            level: 'info',
+            event: 'haru_connect_grant_issued',
+            model: grant.model,
+            rotated: grant.rotated,
+            takeover,
+            voiceSlot: grant.voiceSlot,
+          });
+          return {
+            status: 200,
+            headers: { 'cache-control': 'no-store' },
+            data: grant,
+          };
+        });
+      },
+    },
+    {
+      method: 'POST',
+      path: '/v1/calls/haru/disconnect',
+      auth: true,
+      scope: 'sessions:write',
+      idempotent: false,
+      bodyLimit: 1024,
+      async handler({ rawBody }) {
+        parseOptionalObject(rawBody, new Set());
+        return serializeMutation(async () => {
+          let result = { ok: true, active: false, rotated: false, kicked: false, originConnected: false };
+          if (typeof adapter.disconnect === 'function') {
+            try {
+              result = await adapter.disconnect();
+            } catch (err) {
+              if (err instanceof BridgeError) throw err;
+              log?.({ level: 'warn', event: 'haru_disconnect_failed' });
+              throw new BridgeError(503, 'haru_disconnect_failed', 'failed to disconnect Haru client session', { retryable: true });
+            }
+          }
+          log?.({ level: 'info', event: 'haru_client_disconnected', rotated: result?.rotated === true, kicked: result?.kicked === true });
+          return {
+            status: 200,
+            headers: { 'cache-control': 'no-store' },
+            data: {
+              ok: result?.ok !== false,
+              active: result?.active === true,
+              rotated: result?.rotated === true,
+              kicked: result?.kicked === true,
+              originConnected: result?.originConnected === true,
+            },
+          };
+        });
       },
     },
     {
@@ -318,26 +554,28 @@ export function haruCallRoutes({
       bodyLimit: 1024,
       async handler({ rawBody }) {
         parseOptionalObject(rawBody, new Set());
-        let result;
-        try {
-          result = await adapter.stop();
-        } catch (err) {
-          if (err instanceof BridgeError) throw err;
-          log?.({ level: 'warn', event: 'haru_stop_failed' });
-          throw new BridgeError(503, 'haru_stop_failed', 'failed to stop Haru voice runtime', { retryable: true });
-        }
-        const td = result?.teardown && typeof result.teardown === 'object' ? result.teardown : {};
-        log?.({ level: 'info', event: 'haru_runtime_stopped', ok: result?.ok === true });
-        return {
-          status: 200,
-          data: {
-            stopped: result?.ok === true,
-            vmStopped: td.vm_stopped === true,
-            remainingSessions: Array.isArray(td.remaining_haru_sessions) ? td.remaining_haru_sessions.length : null,
-            postStopClientHttp: typeof td.post_stop_client_status_http === 'number' ? td.post_stop_client_status_http : null,
-            clientTokenWiped: td.client_token_wiped === true,
-          },
-        };
+        return serializeMutation(async () => {
+          let result;
+          try {
+            result = await adapter.stop();
+          } catch (err) {
+            if (err instanceof BridgeError) throw err;
+            log?.({ level: 'warn', event: 'haru_stop_failed' });
+            throw new BridgeError(503, 'haru_stop_failed', 'failed to stop Haru voice runtime', { retryable: true });
+          }
+          const td = result?.teardown && typeof result.teardown === 'object' ? result.teardown : {};
+          log?.({ level: 'info', event: 'haru_runtime_stopped', ok: result?.ok === true });
+          return {
+            status: 200,
+            data: {
+              stopped: result?.ok === true,
+              vmStopped: td.vm_stopped === true,
+              remainingSessions: Array.isArray(td.remaining_haru_sessions) ? td.remaining_haru_sessions.length : null,
+              postStopClientHttp: typeof td.post_stop_client_status_http === 'number' ? td.post_stop_client_status_http : null,
+              clientTokenWiped: td.client_token_wiped === true,
+            },
+          };
+        });
       },
     },
   ];
