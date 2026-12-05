@@ -286,7 +286,7 @@ export function businessRoutes({ store, now = () => Date.now(), options = {}, la
   // Monet's inbox and the requirement flow (owner requirement → staff → adviser → sessions → verdict → report).
   if (!lane) {
     monetFlow = createMonetFlow({ dir: store.dir, now, options: { live: liveReports, ...(options.flow ?? {}) }, projects: projectStore, sessionStore,
-      sessions: () => sessionService, decisionStore, decisions, findingStore, reporter: report, tokenHash: monetTokenHash, log: options.log ?? null });
+      sessions: () => sessionService, decisionStore, decisions, findingStore, followupStore, reporter: report, tokenHash: monetTokenHash, log: options.log ?? null });
     if (liveReports && !sessionOptions.service) monetFlow.start(sessionOptions.registerCleanup);
   }
   const searchOptions = options.search ?? {};

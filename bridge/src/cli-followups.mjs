@@ -36,13 +36,14 @@ export const FOLLOWUPS_USAGE = `laa-bridge followups list [--status <csv>] [--al
       --condition <text>    --session <id> (repeatable)    --project <prj_id>
       --requirement <req_id> (repeatable)    --after <iso>
       --target-project <prj_id>    --target-requirement <req_id>    --assign <laa-staff>
-      --linked-session <id>    --linked-model <name>    --linked-effort <level>
+      --linked-session <id>    --linked-request <id>    --linked-model <name>    --linked-effort <level>
       --completion-summary <text>    --artifact <text> (repeatable)
       --source <owner|monet>    --require-approval
   laa-bridge followups update <fup_id> [--file <json|->] [--title <text>] [--summary <text>] [--instruction <text>]
       [--status <waiting|ready|in_progress|triggered|completed_pending_owner|cancelled>] [--condition <text>]
-      [--linked-session <id>] [--linked-model <name>] [--linked-effort <level>] [--require-approval] [--json]
-  laa-bridge followups report-done <fup_id> --summary <text> [--check "<n>=<evidence>" ...] [--artifact <text> ...] [--linked-session <id>] [--json]
+      [--target-project <prj_id>] [--target-requirement <req_id>] [--assign <laa-staff>]
+      [--linked-session <id>] [--linked-request <id>] [--linked-model <name>] [--linked-effort <level>] [--require-approval] [--json]
+  laa-bridge followups report-done <fup_id> --summary <text> [--check "<n>=<evidence>" ...] [--artifact <text> ...] [--linked-session <id>] [--linked-request <id>] [--json]
       (an item created from the owner's words needs one --check per verbatim owner item)
   laa-bridge followups intake pending [--min-age <seconds>] [--since <iso>] [--json]
   laa-bridge followups intake baseline --since <iso> [--json]   (messages before it are not surfaced again)
@@ -280,6 +281,7 @@ export async function followupsCommand(
             trigger,
             target: targetObj,
             ...(flags['linked-session'] ? { linkedSessionId: flags['linked-session'] } : {}),
+            ...(flags['linked-request'] ? { linkedRequestId: flags['linked-request'] } : {}),
             ...(flags['linked-model'] ? { linkedModel: flags['linked-model'] } : {}),
             ...(flags['linked-effort'] ? { linkedEffort: flags['linked-effort'] } : {}),
             ...(flags['completion-summary'] ? { completionSummary: flags['completion-summary'] } : {}),
@@ -303,11 +305,22 @@ export async function followupsCommand(
           if (flags.instruction !== undefined) patch.instruction = flags.instruction;
           if (flags.status !== undefined) patch.status = flags.status;
           if (flags['linked-session'] !== undefined) patch.linkedSessionId = flags['linked-session'];
+          if (flags['linked-request'] !== undefined) patch.linkedRequestId = flags['linked-request'];
           if (flags['linked-model'] !== undefined) patch.linkedModel = flags['linked-model'];
           if (flags['linked-effort'] !== undefined) patch.linkedEffort = flags['linked-effort'];
           if (flags['completion-summary'] !== undefined) patch.completionSummary = flags['completion-summary'];
           if (flags.artifact !== undefined) patch.verifiedArtifacts = flags.artifact;
           if (flags['require-approval']) patch.requiresOwnerApproval = true;
+          if (flags['target-project'] !== undefined || flags['target-requirement'] !== undefined || flags.assign !== undefined) {
+            const existing = store.get(target);
+            if (!existing) throw notFound('follow-up item not found');
+            patch.target = {
+              ...(existing.target ?? {}),
+              ...(flags['target-project'] !== undefined ? { projectId: flags['target-project'] } : {}),
+              ...(flags['target-requirement'] !== undefined ? { requirementId: flags['target-requirement'] } : {}),
+              ...(flags.assign !== undefined ? { assignTo: flags.assign } : {}),
+            };
+          }
           if (flags.condition !== undefined || flags['trigger-type'] !== undefined || flags.session || flags.project || flags.requirement || flags.after) {
             const existing = store.get(target);
             if (!existing) throw notFound('follow-up item not found');
@@ -334,6 +347,7 @@ export async function followupsCommand(
           completionSummary: summary,
           verifiedArtifacts: flags.artifact,
           linkedSessionId: flags['linked-session'],
+          linkedRequestId: flags['linked-request'],
           itemChecks: parseItemChecks(flags.check),
           callerKind: 'monet',
         });
@@ -373,6 +387,7 @@ export async function followupsCommand(
           completionSummary: summary,
           verifiedArtifacts: flags.artifact,
           linkedSessionId: flags['linked-session'],
+          linkedRequestId: flags['linked-request'],
           itemChecks: parseItemChecks(flags.check),
           callerKind: 'monet',
         });

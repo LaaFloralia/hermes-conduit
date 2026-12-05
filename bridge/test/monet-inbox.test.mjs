@@ -271,3 +271,58 @@ test('pipeline scan & claim auto-reconcile stale inbox items and raiseUnverified
   assert.equal(second.exhausted[0].decisionId, null);
   assert.equal(decisionStore.all().filter((d) => d.title === 'Monetが照合できなかった返却').length, 0);
 });
+
+test('pipeline attaches active followupId on session return/scan and claim prioritizes followup returns', async (t) => {
+  const { createAllStaffFollowupStore } = await import('../src/all-staff-followups.mjs');
+  const dir = mkdtempSync(join(tmpdir(), 'monet-inbox-fup-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const now = () => Date.parse('2026-12-05T04:00:00.000Z');
+  const inbox = createMonetInbox({ dir, now });
+  const flows = createFlowStore({ dir, now });
+  const projects = createProjectStore({ file: join(dir, 'projects.json'), now });
+  const decisionStore = createDecisionStore({ dir, now });
+  const followupStore = createAllStaffFollowupStore({ file: join(dir, 'all-staff-followups.json'), now });
+
+  const oldUnlinkedSid = `ses_${'1'.repeat(16)}`;
+  const redoBridgeSid = `ses_${'2'.repeat(16)}`;
+  const redoWorkSid = '01a2433e-8d90-8189-a956-44c4f917ecfd';
+  const sessionRows = [
+    { id: oldUnlinkedSid, name: 'Unlinked old session', phase: 'awaiting_review' },
+    { id: redoBridgeSid, name: 'PR動画刷新', phase: 'awaiting_review', delegate: { sessionId: redoWorkSid } },
+  ];
+  const sessionStore = {
+    all: () => sessionRows,
+    get: (id) => sessionRows.find((r) => r.id === id) ?? null,
+  };
+
+  const fup = followupStore.create({
+    title: 'PR動画刷新',
+    instruction: 'PRを再制作',
+    status: 'in_progress',
+    linkedSessionId: redoWorkSid,
+  });
+
+  // Unlinked older event offered first.
+  const oldEvt = inbox.offer({
+    kind: 'session.returned', key: `${oldUnlinkedSid}:ret:1`, sessionId: oldUnlinkedSid,
+    origin: 'hermes-conduit', packet: { title: 'Unlinked old session' },
+  }).event;
+
+  const pipeline = createFlowPipeline({
+    flows, inbox, requirements: createFlowRequirements({ projects, now }), projects,
+    sessionStore, decisionStore, followupStore,
+    runners: { startSession: async () => ({}), lastReply: async () => '', send: async () => ({}), stop: async () => {}, runStaff: async () => ({}) },
+    config: () => loadFlowConfig({ file: join(dir, 'none.json') }),
+    now,
+  });
+
+  // Followup-linked session returns later, gets followupId automatically, and jumps ahead on claim.
+  const redoEvt = pipeline.onTransition({
+    previous: 'running',
+    current: { id: redoBridgeSid, name: 'PR動画刷新', phase: 'awaiting_review', delegate: { sessionId: redoWorkSid, origin: 'hermes-conduit' }, updatedAt: '2026-12-05T04:00:00.000Z' },
+  });
+  assert.equal(redoEvt.followupId, fup.id);
+
+  const claimed = await pipeline.claim({ limit: 2 });
+  assert.deepEqual(claimed.events.map((e) => e.id), [redoEvt.id, oldEvt.id]);
+});

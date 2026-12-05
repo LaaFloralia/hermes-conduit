@@ -857,3 +857,57 @@ test('all-staff followups pre-indexed session lookup matches direct lookup acros
   assert.deepEqual(withPrebuilt.linkedSessionNames, ['Session 42', 'Session 250']);
   assert.equal(withPrebuilt.linkedSessionName, 'Session 250');
 });
+
+test('all-staff followups preserve linkedSessionIds history and support linkedRequestId + target update via CLI', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'laa-fup-link-'));
+  try {
+    const { followupsCommand } = await import('../src/cli-followups.mjs');
+    const projectStore = createProjectStore({ file: join(dir, 'projects.json') });
+    const proj = { id: 'prj_840cf609a123', name: 'Studio', version: 1, requirements: [] };
+    projectStore.mutate((all) => { all[proj.id] = proj; });
+
+    const runCli = async (argv) => {
+      let stdout = '';
+      let stderr = '';
+      const code = await followupsCommand(argv, {
+        stateDir: dir,
+        out: (t) => { stdout += t; },
+        errOut: (t) => { stderr += t; },
+      });
+      return { code, json: stdout ? JSON.parse(stdout) : null, stderr };
+    };
+
+    const oldSid = '01a241fa-0fe7-8f20-ab8a-07356a6cc74d';
+    const redoSid = '01a2433e-8d90-8189-a956-44c4f917ecfd';
+    const added = await runCli([
+      'add',
+      '--title', 'PR動画最新版',
+      '--instruction', 'PR動画を作成',
+      '--status', 'in_progress',
+      '--linked-session', oldSid,
+      '--json',
+    ]);
+    assert.equal(added.code, 0);
+    const fid = added.json.data.item.id;
+    assert.deepEqual(added.json.data.item.linkedSessionIds, [oldSid]);
+
+    const updated = await runCli([
+      'update', fid,
+      '--linked-session', redoSid,
+      '--linked-request', 'pr-video-redo-stash-filmgrab-20261205',
+      '--linked-model', 'gemini-4-neon',
+      '--linked-effort', 'xhigh',
+      '--target-project', proj.id,
+      '--json',
+    ]);
+    assert.equal(updated.code, 0);
+    const item = updated.json.data.item;
+    assert.equal(item.linkedSessionId, redoSid);
+    assert.deepEqual(item.linkedSessionIds, [oldSid, redoSid]);
+    assert.equal(item.linkedRequestId, 'pr-video-redo-stash-filmgrab-20261205');
+    assert.equal(item.target.projectId, proj.id);
+    assert.equal(item.linkedProjectName, 'Studio');
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});

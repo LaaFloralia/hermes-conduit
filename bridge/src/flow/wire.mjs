@@ -35,7 +35,7 @@ export function createSupervisorWaker({ now = () => Date.now(), minIntervalMs = 
   };
 }
 
-export function createMonetFlow({ dir, now, options = {}, projects, sessionStore, sessions, decisionStore, decisions, findingStore, reporter, tokenHash, log = null }) {
+export function createMonetFlow({ dir, now, options = {}, projects, sessionStore, sessions, decisionStore, decisions, findingStore, followupStore = null, reporter, tokenHash, log = null }) {
   const config = options.config ? () => options.config : flowConfigReader(options.configFile ? { file: options.configFile } : { file: options.live ? undefined : join(dir, 'requirement-flow.json') });
   const inbox = options.inbox ?? createMonetInbox({ dir, now, leaseMs: config().inbox.leaseMs, maxAttempts: config().inbox.maxAttempts });
   const flows = options.store ?? createFlowStore({ dir, now });
@@ -46,7 +46,7 @@ export function createMonetFlow({ dir, now, options = {}, projects, sessionStore
   const onMonetEvent = options.onMonetEvent !== undefined
     ? options.onMonetEvent
     : (options.live === true && process.platform === 'darwin' ? createSupervisorWaker({ now, log }) : null);
-  const pipeline = createFlowPipeline({ flows, inbox, requirements, projects, sessionStore, decisionStore, decisions, findingStore, runners, config, reporter, onMonetEvent, now, log });
+  const pipeline = createFlowPipeline({ flows, inbox, requirements, projects, sessionStore, decisionStore, decisions, findingStore, followupStore, runners, config, reporter, onMonetEvent, now, log });
   return {
     pipeline, inbox, flows, config,
     routes: flowRoutes({ pipeline, flows, inbox, tokenHash }),

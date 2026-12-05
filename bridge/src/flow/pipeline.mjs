@@ -32,7 +32,7 @@ const chars = (value, max) => { const all = [...String(value ?? '')]; return all
 const codeOf = (error) => (error instanceof BridgeError ? error.code : error?.message && /^[a-z0-9_:.-]{1,80}$/i.test(error.message) ? error.message : 'internal_error');
 
 export function createFlowPipeline({ flows, inbox, requirements, projects, sessionStore, decisionStore, decisions = null, findingStore = null,
-  runners, config, reporter = null, onMonetEvent = null, now = () => Date.now(), log = null }) {
+  followupStore = null, runners, config, reporter = null, onMonetEvent = null, now = () => Date.now(), log = null }) {
   const stamp = () => new Date(now()).toISOString();
   const busy = new Set();
   const background = new Set();
@@ -438,18 +438,38 @@ export function createFlowPipeline({ flows, inbox, requirements, projects, sessi
   // the turn before a rework or a repair message) would read as a second return.
   const fresh = (row, since) => !since || (Date.parse(row?.attentionTimestamp ?? row?.sourceUpdatedAt ?? row?.updatedAt ?? '') || 0) > Date.parse(since);
 
+  const ACTIVE_FOLLOWUP_STATES = new Set(['in_progress', 'triggered', 'ready', 'waiting']);
+
+  function findActiveFollowupForSession(sessionId, row = null) {
+    if (!followupStore || typeof followupStore.all !== 'function') return null;
+    const keys = new Set();
+    for (const raw of [sessionId, row?.delegate?.sessionId]) {
+      if (typeof raw === 'string' && raw.trim()) keys.add(raw.trim().toLowerCase());
+    }
+    if (keys.size === 0) return null;
+    const reqKey = typeof row?.requestId === 'string' && row.requestId.trim() ? row.requestId.trim() : null;
+    for (const item of followupStore.all()) {
+      if (!item || !ACTIVE_FOLLOWUP_STATES.has(item.status)) continue;
+      const linkedIds = [item.linkedSessionId, ...(Array.isArray(item.linkedSessionIds) ? item.linkedSessionIds : [])];
+      if (linkedIds.some((id) => typeof id === 'string' && keys.has(id.trim().toLowerCase()))) return item;
+      if (reqKey && typeof item.linkedRequestId === 'string' && item.linkedRequestId.trim() === reqKey) return item;
+    }
+    return null;
+  }
+
   // Decide who consumes a session event and attach what links it to a requirement.
   function offerSession(input, row) {
     const hit = findBySession(input.sessionId);
     const working = hit?.role === 'advisor' ? hit.flow.advisor : hit?.pkg;
     if (working && input.kind === 'session.returned' && !fresh(row, working.resumedAt ?? working.startedAt)) return { event: null, created: false };
+    const matchedFollowup = findActiveFollowupForSession(input.sessionId, row);
     let linked;
     if (hit?.role === 'advisor') linked = { flowId: hit.flow.id, projectId: hit.flow.projectId, handler: 'pipeline', packet: { ...input.packet, role: 'advisor' } };
-    else if (hit) linked = { flowId: hit.flow.id, projectId: hit.flow.projectId, packageId: hit.pkg.id, requirementId: hit.pkg.requirementId, handler: 'monet' };
+    else if (hit) linked = { flowId: hit.flow.id, projectId: hit.flow.projectId, packageId: hit.pkg.id, requirementId: hit.pkg.requirementId, ...(matchedFollowup ? { followupId: matchedFollowup.id } : {}), handler: 'monet' };
     else {
       const requirement = input.projectId ? requirements.forSession(input.projectId, input.sessionId) : null;
-      const verify = requirement || config().inbox.verifyOrigins.includes(input.origin);
-      linked = { requirementId: requirement?.id ?? null, handler: verify ? 'monet' : 'digest' };
+      const verify = Boolean(requirement || matchedFollowup || config().inbox.verifyOrigins.includes(input.origin));
+      linked = { requirementId: requirement?.id ?? null, ...(matchedFollowup ? { followupId: matchedFollowup.id } : {}), handler: verify ? 'monet' : 'digest' };
     }
     const { event, created } = inbox.offer({ ...input, ...linked });
     if (created && hit?.role === 'package') {
@@ -480,7 +500,7 @@ export function createFlowPipeline({ flows, inbox, requirements, projects, sessi
     const openDecisions = new Set(decisionStore.all().filter((row) => row.status === 'open').map((row) => row.id));
     const hasSessions = typeof sessionStore?.all === 'function';
     const sessionsById = hasSessions ? new Map(sessionStore.all().map((row) => [row.id, row])) : null;
-    return inbox.reconcile({
+    const result = inbox.reconcile({
       isDecisionOpen: (id) => Boolean(id && openDecisions.has(id)),
       isSessionLive: sessionsById
         ? (id) => {
@@ -490,6 +510,17 @@ export function createFlowPipeline({ flows, inbox, requirements, projects, sessi
         }
         : null,
     });
+    if (followupStore && typeof followupStore.all === 'function') {
+      for (const event of inbox.list({ state: 'new', handler: 'monet', limit: 200 })) {
+        if (event.followupId || !event.sessionId || !['session.returned', 'session.error'].includes(event.kind)) continue;
+        const row = sessionsById?.get(event.sessionId) ?? null;
+        const matched = findActiveFollowupForSession(event.sessionId, row);
+        if (matched) {
+          try { inbox.annotate(event.id, { followupId: matched.id }); } catch { /* ignore race */ }
+        }
+      }
+    }
+    return result;
   }
 
   // The decision board and the findings list, read from their stores so that a

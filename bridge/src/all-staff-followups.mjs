@@ -81,6 +81,8 @@ const MAX_ARTIFACTS = 16;
 const MAX_ARTIFACT_CHARS = 180;
 const MAX_MODEL_CHARS = 80;
 const MAX_EFFORT_CHARS = 32;
+const MAX_REQUEST_ID_CHARS = 200;
+const MAX_LINKED_SESSION_IDS = 12;
 const MAX_OWNER_ITEMS_PER_FOLLOWUP = 16;
 const MAX_OWNER_ITEM_BYTES = 4096;
 const MAX_EVIDENCE_BYTES = 1024;
@@ -206,6 +208,21 @@ function normalizeOptionalSessionId(raw, field) {
     throw badRequest('payload_invalid', `invalid session id in ${field}: ${clean}`);
   }
   return UUID_PATTERN.test(clean) ? clean.toLowerCase() : clean;
+}
+
+function mergeLinkedSessionIds(existingList, ...ids) {
+  const out = [];
+  const seen = new Set();
+  for (const raw of [...(Array.isArray(existingList) ? existingList : []), ...ids]) {
+    if (typeof raw !== 'string' || !raw.trim()) continue;
+    const clean = UUID_PATTERN.test(raw.trim()) ? raw.trim().toLowerCase() : raw.trim();
+    if (!SESSION_ID_PATTERN.test(clean) && !UUID_PATTERN.test(clean)) continue;
+    if (!seen.has(clean)) {
+      seen.add(clean);
+      out.push(clean);
+    }
+  }
+  return out.slice(-MAX_LINKED_SESSION_IDS);
 }
 
 function normalizeArtifacts(raw) {
@@ -724,6 +741,8 @@ export function decorateFollowup(item, { projectsById = null, sessionsById = nul
     ownerItems: Array.isArray(item.ownerItems) ? item.ownerItems : [],
     ownerItemChecks: Array.isArray(item.ownerItemChecks) ? item.ownerItemChecks : [],
     linkedSessionId: item.linkedSessionId ?? null,
+    linkedSessionIds: mergeLinkedSessionIds(item.linkedSessionIds, item.linkedSessionId),
+    linkedRequestId: item.linkedRequestId ?? null,
     linkedSessionName: linkedSessionRecord?.name ?? null,
     linkedModel: item.linkedModel ?? null,
     linkedEffort: item.linkedEffort ?? null,
@@ -811,6 +830,7 @@ export function createAllStaffFollowupStore({ file, now = () => Date.now() }) {
         'completionSummary',
         'verifiedArtifacts',
         'linkedSessionId',
+        'linkedRequestId',
         'linkedModel',
         'linkedEffort',
         'ownerItems',
@@ -838,6 +858,7 @@ export function createAllStaffFollowupStore({ file, now = () => Date.now() }) {
       const completionSummary = cleanMultiLine(body.completionSummary, 'completionSummary', MAX_COMPLETION_SUMMARY_BYTES, { optional: true });
       const verifiedArtifacts = normalizeArtifacts(body.verifiedArtifacts);
       const linkedSessionId = normalizeOptionalSessionId(body.linkedSessionId, 'linkedSessionId');
+      const linkedRequestId = cleanSingleLine(body.linkedRequestId, 'linkedRequestId', MAX_REQUEST_ID_CHARS, { optional: true });
       const linkedModel = cleanSingleLine(body.linkedModel, 'linkedModel', MAX_MODEL_CHARS, { optional: true });
       const linkedEffort = cleanSingleLine(body.linkedEffort, 'linkedEffort', MAX_EFFORT_CHARS, { optional: true });
       const ownerItems = normalizeOwnerItems(body.ownerItems);
@@ -863,6 +884,8 @@ export function createAllStaffFollowupStore({ file, now = () => Date.now() }) {
         completionSummary,
         verifiedArtifacts,
         linkedSessionId,
+        linkedSessionIds: mergeLinkedSessionIds([], linkedSessionId),
+        linkedRequestId,
         linkedModel,
         linkedEffort,
         ownerItems,
@@ -909,6 +932,7 @@ export function createAllStaffFollowupStore({ file, now = () => Date.now() }) {
         'completionSummary',
         'verifiedArtifacts',
         'linkedSessionId',
+        'linkedRequestId',
         'linkedModel',
         'linkedEffort',
       ];
@@ -939,7 +963,12 @@ export function createAllStaffFollowupStore({ file, now = () => Date.now() }) {
           next.verifiedArtifacts = normalizeArtifacts(body.verifiedArtifacts);
         }
         if (body.linkedSessionId !== undefined) {
+          const prevLinked = next.linkedSessionId ?? null;
           next.linkedSessionId = normalizeOptionalSessionId(body.linkedSessionId, 'linkedSessionId');
+          next.linkedSessionIds = mergeLinkedSessionIds(next.linkedSessionIds, prevLinked, next.linkedSessionId);
+        }
+        if (body.linkedRequestId !== undefined) {
+          next.linkedRequestId = cleanSingleLine(body.linkedRequestId, 'linkedRequestId', MAX_REQUEST_ID_CHARS, { optional: true });
         }
         if (body.linkedModel !== undefined) {
           next.linkedModel = cleanSingleLine(body.linkedModel, 'linkedModel', MAX_MODEL_CHARS, { optional: true });
@@ -1022,6 +1051,7 @@ export function createAllStaffFollowupStore({ file, now = () => Date.now() }) {
       completionSummary,
       verifiedArtifacts = null,
       linkedSessionId = undefined,
+      linkedRequestId = undefined,
       itemChecks = null,
       callerKind = 'monet',
     } = {}) {
@@ -1033,6 +1063,9 @@ export function createAllStaffFollowupStore({ file, now = () => Date.now() }) {
         : null;
       const cleanSession = linkedSessionId !== undefined
         ? normalizeOptionalSessionId(linkedSessionId, 'linkedSessionId')
+        : undefined;
+      const cleanRequest = linkedRequestId !== undefined
+        ? cleanSingleLine(linkedRequestId, 'linkedRequestId', MAX_REQUEST_ID_CHARS, { optional: true })
         : undefined;
       return state.mutate((doc) => {
         doc.items ??= [];
@@ -1048,6 +1081,7 @@ export function createAllStaffFollowupStore({ file, now = () => Date.now() }) {
         const gate = ownerItemsGate(current, cleanChecks);
         if (!gate.ok) throw ownerItemsUnverified(current, gate);
         const iso = new Date(now()).toISOString();
+        const nextLinkedSession = cleanSession !== undefined ? cleanSession : (current.linkedSessionId ?? null);
         const next = {
           ...current,
           status: 'completed_pending_owner',
@@ -1059,7 +1093,9 @@ export function createAllStaffFollowupStore({ file, now = () => Date.now() }) {
             checkedBy: callerKind,
           })),
           verifiedArtifacts: cleanArtifacts ?? (Array.isArray(current.verifiedArtifacts) ? current.verifiedArtifacts : []),
-          linkedSessionId: cleanSession !== undefined ? cleanSession : (current.linkedSessionId ?? null),
+          linkedSessionId: nextLinkedSession,
+          linkedSessionIds: mergeLinkedSessionIds(current.linkedSessionIds, current.linkedSessionId, nextLinkedSession),
+          linkedRequestId: cleanRequest !== undefined ? cleanRequest : (current.linkedRequestId ?? null),
           reportedDoneAt: iso,
           reportedDoneBy: callerKind,
           updatedAt: iso,

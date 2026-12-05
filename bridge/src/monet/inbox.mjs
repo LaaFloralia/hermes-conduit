@@ -30,7 +30,7 @@ const KEEP_MS = 14 * 86400_000;
 
 const idOrNull = (value, pattern) => (typeof value === 'string' && pattern.test(value) ? value : null);
 const claimPriority = (event) => {
-  if (event.kind === 'flow.step' || event.kind === 'decision.answered') return 0;
+  if (event.kind === 'flow.step' || event.kind === 'decision.answered' || event.followupId) return 0;
   if (event.origin === 'hermes-conduit' || event.flowId || event.requirementId) return 1;
   if (event.kind === 'finding.delegated' || (event.origin && event.origin !== 'work')) return 2;
   if (event.kind === 'decision.opened') return 3;
@@ -93,7 +93,7 @@ export function createMonetInbox({ dir, now = () => Date.now(), leaseMs = 600_00
         const event = {
           id: `evt_${randomBytes(6).toString('hex')}`, kind: input.kind, audience: classifyAudience({ kind: input.kind, category: input.category, impact: input.impact }).audience, key: input.key, at: stamp(), handler,
           flowId: idOrNull(input.flowId, /^flw_[0-9a-f]{12}$/), projectId: idOrNull(input.projectId, /^prj_[0-9a-f]{12}$/),
-          requirementId: idOrNull(input.requirementId, /^req_[0-9a-f]{12}$/), packageId: typeof input.packageId === 'string' ? input.packageId.slice(0, 24) : null,
+          requirementId: idOrNull(input.requirementId, /^req_[0-9a-f]{12}$/), followupId: idOrNull(input.followupId, /^fup_[0-9a-f]{12}$/), packageId: typeof input.packageId === 'string' ? input.packageId.slice(0, 24) : null,
           sessionId, decisionId: idOrNull(input.decisionId, /^dec_[0-9a-f]{16}$/),
           findingId: idOrNull(input.findingId, /^fnd_[0-9a-f]{16}$/), origin: typeof input.origin === 'string' ? input.origin.slice(0, 40) : null,
           packet: input.packet && typeof input.packet === 'object' ? structuredClone(input.packet) : {},
@@ -235,7 +235,7 @@ export function createMonetInbox({ dir, now = () => Date.now(), leaseMs = 600_00
     annotate(id, patch) {
       return mutate((doc) => {
         const event = find(doc, id);
-        for (const key of ['flowId', 'projectId', 'requirementId', 'packageId', 'decisionId', 'handler']) if (patch[key] !== undefined) event[key] = patch[key];
+        for (const key of ['flowId', 'projectId', 'requirementId', 'followupId', 'packageId', 'decisionId', 'handler']) if (patch[key] !== undefined) event[key] = patch[key];
         if (patch.packet) event.packet = { ...event.packet, ...structuredClone(patch.packet) };
         return event;
       });

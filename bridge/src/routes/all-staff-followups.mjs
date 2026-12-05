@@ -259,7 +259,7 @@ export function createAllStaffFollowupRoutes({
     const { callerKind } = authorize(req, { scope: 'sessions:write' });
     const id = params[0];
     const body = parseObjectBody(rawBody);
-    const allowed = ['completionSummary', 'verifiedArtifacts', 'linkedSessionId', 'itemChecks'];
+    const allowed = ['completionSummary', 'verifiedArtifacts', 'linkedSessionId', 'linkedRequestId', 'itemChecks'];
     if (Object.keys(body).some((key) => !allowed.includes(key))) {
       throw badRequest('payload_invalid', `expected fields: ${allowed.join(', ')}`);
     }
@@ -268,6 +268,7 @@ export function createAllStaffFollowupRoutes({
       completionSummary: body.completionSummary,
       verifiedArtifacts: body.verifiedArtifacts,
       linkedSessionId: body.linkedSessionId,
+      linkedRequestId: body.linkedRequestId,
       itemChecks: body.itemChecks,
       callerKind,
     });
