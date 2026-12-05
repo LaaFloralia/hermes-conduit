@@ -27,12 +27,14 @@ const STATUS_CACHE_TTL_MS = 10_000;
 const FAST_STATUS_TIMEOUT_MS = 300;
 const STOP_TIMEOUT_MS = 120_000;
 const REALTIME_PROBE_TIMEOUT_MS = 800;
-const CONNECT_FIELDS = new Set(['rotate', 'takeover', 'ttlMinutes', 'voiceSlot']);
+const CONNECT_FIELDS = new Set(['rotate', 'takeover', 'ttlMinutes', 'voiceSlot', 'strict']);
 const HARU_TOKEN_RE = /^[a-f0-9]{32}\.[A-Za-z0-9_-]{43}$/;
 const SAFE_MODEL_RE = /^[a-z0-9._-]{1,64}$/i;
 const SAFE_REGION_RE = /^[a-z0-9_-]{1,16}$/i;
 const SAFE_HOST_RE = /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)+$/i;
 const SAFE_VOICE_SLOT_RE = /^[a-z][a-z0-9_-]{0,23}$/;
+const CU_CAP_REASONS = new Set(['cu_floor', 'daily_cap', 'monthly_cap']);
+const MAX_EXCLUDED_STAFF = 32;
 
 const defaultConfigFile = () => join(homedir(), '.config/laa/staff-call-engine.json');
 const defaultCliPath = () => process.env.LAA_HARU_CLI || join(homedir(), '.local/bin/laa-colab-haru');
@@ -46,6 +48,56 @@ export function normalizeRelayHosts(raw) {
     if (SAFE_HOST_RE.test(host) && !hosts.includes(host)) hosts.push(host);
   }
   return hosts;
+}
+
+export function normalizeStaffSlot(raw) {
+  if (typeof raw !== 'string') return null;
+  const trimmed = raw.trim().toLowerCase();
+  if (!SAFE_VOICE_SLOT_RE.test(trimmed)) return null;
+  const stripped = trimmed.startsWith('laa-') ? trimmed.slice(4) : trimmed;
+  if (!SAFE_VOICE_SLOT_RE.test(stripped)) return null;
+  return stripped;
+}
+
+export function normalizeExcludedStaff(raw) {
+  if (!Array.isArray(raw)) return [];
+  const staff = [];
+  for (const item of raw) {
+    if (staff.length >= MAX_EXCLUDED_STAFF) break;
+    const normalized = normalizeStaffSlot(item);
+    if (!normalized || normalized === 'default') continue;
+    if (!staff.includes(normalized)) staff.push(normalized);
+  }
+  return staff;
+}
+
+function sanitizeCuCapDetails(raw) {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return undefined;
+  const out = {};
+  if (typeof raw.reason === 'string' && CU_CAP_REASONS.has(raw.reason)) out.reason = raw.reason;
+  for (const key of ['todayCu', 'dailyCap', 'monthCu', 'monthlyCap', 'floor', 'remainingAfter']) {
+    if (typeof raw[key] === 'number' && Number.isFinite(raw[key])) out[key] = raw[key];
+  }
+  return Object.keys(out).length > 0 ? out : undefined;
+}
+
+function sanitizeStartPayload(raw, state) {
+  const model = typeof raw?.model === 'string' && SAFE_MODEL_RE.test(raw.model) ? raw.model : null;
+  const gpu = typeof raw?.gpu === 'string' && SAFE_MODEL_RE.test(raw.gpu) ? raw.gpu : null;
+  const voiceLang = raw?.voiceLang === 'ja' || raw?.voiceLang === 'en' ? raw.voiceLang : null;
+  const relayRegion = typeof raw?.relayRegion === 'string' && SAFE_REGION_RE.test(raw.relayRegion) ? raw.relayRegion : null;
+  const startedAtUtc = typeof raw?.startedAtUtc === 'string' && Number.isFinite(Date.parse(raw.startedAtUtc))
+    ? raw.startedAtUtc
+    : null;
+  return {
+    ok: true,
+    state,
+    model,
+    gpu,
+    voiceLang,
+    relayRegion,
+    startedAtUtc,
+  };
 }
 
 function sanitizeVoiceSlots(raw) {
@@ -85,12 +137,20 @@ function parseOptionalObject(rawBody, allowed) {
 }
 
 async function readHaruConfig(configFile) {
+  const defaults = {
+    enabled: false,
+    promoted: false,
+    autoStart: false,
+    excludedStaff: [],
+    requireStaffVoice: true,
+    relayHosts: [],
+  };
   try {
     const info = await stat(configFile);
-    if (!info.isFile() || info.size > MAX_CONFIG_BYTES) return { enabled: false, promoted: false, relayHosts: [] };
+    if (!info.isFile() || info.size > MAX_CONFIG_BYTES) return defaults;
     const parsed = JSON.parse(await readFile(configFile, 'utf8'));
     if (parsed === null || typeof parsed !== 'object' || Array.isArray(parsed)) {
-      return { enabled: false, promoted: false, relayHosts: [] };
+      return defaults;
     }
     const haru = parsed.haru_live !== null && typeof parsed.haru_live === 'object' && !Array.isArray(parsed.haru_live)
       ? parsed.haru_live
@@ -98,10 +158,13 @@ async function readHaruConfig(configFile) {
     return {
       enabled: haru?.enabled === true,
       promoted: haru?.promoted === true,
+      autoStart: haru?.autoStart === true,
+      excludedStaff: normalizeExcludedStaff(haru?.excludedStaff),
+      requireStaffVoice: haru?.requireStaffVoice === false ? false : true,
       relayHosts: normalizeRelayHosts(haru?.relayHosts),
     };
   } catch {
-    return { enabled: false, promoted: false, relayHosts: [] };
+    return defaults;
   }
 }
 
@@ -184,6 +247,8 @@ export function createHaruCliAdapter({
       };
     }
     const st = cli.state && typeof cli.state === 'object' ? cli.state : {};
+    const callUp = cli.callUp && typeof cli.callUp === 'object' ? cli.callUp : null;
+    const callUpStarting = callUp?.state === 'starting';
     const relay = cli.relay && typeof cli.relay === 'object' ? cli.relay : null;
     const stopped = !st.session || st.stopped === true;
     const originConnected = !stopped && cli.relay_http === 200 && relay?.ok === true && relay?.origin_connected === true;
@@ -192,10 +257,13 @@ export function createHaruCliAdapter({
     const expiresInMs = typeof relay?.expires_in_ms === 'number'
       ? Math.max(0, Math.floor(relay.expires_in_ms))
       : (expiresAtMs > 0 ? Math.max(0, expiresAtMs - Date.now()) : 0);
-    const model = typeof st.model === 'string' && SAFE_MODEL_RE.test(st.model) ? st.model : null;
-    const gpu = typeof st.gpu === 'string' && SAFE_MODEL_RE.test(st.gpu) ? st.gpu : null;
-    const voiceLang = st.voice_lang === 'ja' || st.voice_lang === 'en' ? st.voice_lang : null;
-    const rawRegion = relay?.location_hint ?? st.relay_region ?? null;
+    const rawModel = (stopped && callUpStarting ? callUp?.model : null) ?? st.model;
+    const rawGpu = (stopped && callUpStarting ? callUp?.gpu : null) ?? st.gpu;
+    const rawVoiceLang = (stopped && callUpStarting ? callUp?.voice_lang : null) ?? st.voice_lang;
+    const model = typeof rawModel === 'string' && SAFE_MODEL_RE.test(rawModel) ? rawModel : null;
+    const gpu = typeof rawGpu === 'string' && SAFE_MODEL_RE.test(rawGpu) ? rawGpu : null;
+    const voiceLang = rawVoiceLang === 'ja' || rawVoiceLang === 'en' ? rawVoiceLang : null;
+    const rawRegion = (stopped && callUpStarting ? callUp?.relay_region : null) ?? relay?.location_hint ?? st.relay_region ?? null;
     const relayRegion = typeof rawRegion === 'string' && SAFE_REGION_RE.test(rawRegion) ? rawRegion : null;
     let state = 'stopped';
     let reason = 'no_active_session';
@@ -210,6 +278,9 @@ export function createHaruCliAdapter({
         state = 'starting';
         reason = 'origin_not_connected';
       }
+    } else if (callUpStarting) {
+      state = 'starting';
+      reason = 'starting';
     }
     return {
       available: state === 'ready',
@@ -223,7 +294,7 @@ export function createHaruCliAdapter({
       expiresAt,
       expiresInMs,
       realtimeBridge,
-      voiceSlots: sanitizeVoiceSlots(cli.voice_slots),
+      voiceSlots: sanitizeVoiceSlots(cli.voice_slots ?? cli.voiceSlots),
       reason,
     };
   }
@@ -303,6 +374,11 @@ export function createHaruCliAdapter({
       return runCliJson(cliPath, ['voice-slot', 'list', '--json'], STATUS_CLI_TIMEOUT_MS);
     },
 
+    async start() {
+      cachedAt = 0;
+      return runCliJson(cliPath, ['call-up', '--detach', '--json'], CLI_TIMEOUT_MS);
+    },
+
     async stop() {
       cachedAt = 0;
       return runCliJson(cliPath, ['stop', '--json'], STOP_TIMEOUT_MS);
@@ -310,7 +386,7 @@ export function createHaruCliAdapter({
   };
 }
 
-function validateConnectGrant(raw, { relayHosts = [], selectedVoiceSlot = null } = {}) {
+function validateConnectGrant(raw, { relayHosts = [], selectedVoiceSlot = null, strict = true } = {}) {
   if (!raw || typeof raw !== 'object' || raw.ok !== true || raw.originConnected !== true) {
     throw new BridgeError(503, 'haru_unavailable', 'Haru voice runtime is not serving', { retryable: true });
   }
@@ -359,6 +435,7 @@ function validateConnectGrant(raw, { relayHosts = [], selectedVoiceSlot = null }
     audioOutputRate: Number.isSafeInteger(raw.audioOutputRate) ? raw.audioOutputRate : 24000,
     nonConfidentialOnly: true,
     recordingDisabled: true,
+    strict: strict === true,
     voiceSlot: selectedVoiceSlot,
     voiceSlots: sanitizeVoiceSlots(raw.voiceSlots),
   };
@@ -370,8 +447,10 @@ export function haruCallRoutes({
   log = null,
 } = {}) {
   const configFile = file || defaultConfigFile();
-  // Single-flight mutex for mutating Haru relay token operations (B5).
+  // Single-flight mutex for mutating Haru relay token / VM operations (B5).
   let mutationChain = Promise.resolve();
+  let inFlightStart = null;
+  let lastStartBlockedCode = null;
   function serializeMutation(fn) {
     const run = mutationChain.then(fn, fn);
     mutationChain = run.then(() => undefined, () => undefined);
@@ -390,16 +469,28 @@ export function haruCallRoutes({
           readHaruConfig(configFile),
           adapter.status({ fresh: true }),
         ]);
-        const available = haruConfig.enabled && status?.available === true;
+        const rawState = status?.state ?? 'unavailable';
+        if (rawState === 'ready' || rawState === 'starting') {
+          lastStartBlockedCode = null;
+        }
+        const cuCapReached = haruConfig.enabled
+          && (rawState === 'cu_cap' || status?.reason === 'haru_cu_cap'
+            || ((rawState === 'stopped' || rawState === 'expired') && lastStartBlockedCode === 'haru_cu_cap'));
+        const effectiveState = cuCapReached ? 'cu_cap' : rawState;
+        const available = haruConfig.enabled && status?.available === true && effectiveState === 'ready';
         return {
           status: 200,
           data: {
             available,
             enabled: haruConfig.enabled,
             promoted: haruConfig.promoted,
+            autoStart: haruConfig.autoStart,
+            excludedStaff: haruConfig.excludedStaff,
+            requireStaffVoice: haruConfig.requireStaffVoice,
+            cuCapReached,
             relayHostsConfigured: haruConfig.relayHosts.length > 0,
             relayHosts: haruConfig.relayHosts,
-            state: status?.state ?? 'unavailable',
+            state: effectiveState,
             model: status?.model ?? null,
             gpu: status?.gpu ?? null,
             voiceLang: status?.voiceLang ?? null,
@@ -412,7 +503,9 @@ export function haruCallRoutes({
             voiceSlots: sanitizeVoiceSlots(status?.voiceSlots),
             nonConfidentialOnly: true,
             recordingDisabled: true,
-            reason: !haruConfig.enabled ? 'haru_disabled' : (status?.reason ?? (available ? null : 'runtime_unavailable')),
+            reason: !haruConfig.enabled
+              ? 'haru_disabled'
+              : (cuCapReached ? 'haru_cu_cap' : (status?.reason ?? (available ? null : 'runtime_unavailable'))),
           },
         };
       },
@@ -447,6 +540,77 @@ export function haruCallRoutes({
     },
     {
       method: 'POST',
+      path: '/v1/calls/haru/start',
+      auth: true,
+      scope: 'sessions:write',
+      idempotent: false,
+      bodyLimit: 1024,
+      async handler({ rawBody }) {
+        parseOptionalObject(rawBody, new Set());
+        if (inFlightStart) {
+          const joined = await inFlightStart;
+          const joinedState = joined.state === 'ready' ? 'ready' : 'already_starting';
+          return {
+            status: 200,
+            headers: { 'cache-control': 'no-store' },
+            data: { ...joined, state: joinedState },
+          };
+        }
+        const run = serializeMutation(async () => {
+          const haruConfig = await readHaruConfig(configFile);
+          if (!haruConfig.enabled) {
+            throw new BridgeError(503, 'haru_disabled', 'haru_live is not enabled in staff-call-engine.json', { retryable: false });
+          }
+          if (typeof adapter.start !== 'function') {
+            throw new BridgeError(503, 'haru_unavailable', 'Haru voice runtime start is not available', { retryable: false });
+          }
+          let result;
+          try {
+            result = await adapter.start();
+          } catch (err) {
+            if (err instanceof BridgeError) throw err;
+            log?.({ level: 'warn', event: 'haru_start_failed' });
+            throw new BridgeError(503, 'haru_unavailable', 'Haru voice runtime could not be started', { retryable: true });
+          }
+          if (!result || typeof result !== 'object' || result.ok !== true) {
+            const errCode = typeof result?.code === 'string' ? result.code : '';
+            if (errCode === 'cu_cap' || errCode === 'haru_cu_cap') {
+              lastStartBlockedCode = 'haru_cu_cap';
+              const details = sanitizeCuCapDetails(result?.details);
+              log?.({ level: 'warn', event: 'haru_start_cu_cap', reason: details?.reason ?? null });
+              throw new BridgeError(429, 'haru_cu_cap', 'Haru compute unit limit reached', {
+                retryable: false,
+                ...(details ? { details } : {}),
+              });
+            }
+            if (errCode === 'vm_already_active') {
+              throw new BridgeError(409, 'haru_busy', 'Another Haru runtime session is already active', { retryable: false });
+            }
+            log?.({ level: 'warn', event: 'haru_start_failed', code: SAFE_MODEL_RE.test(errCode) ? errCode : null });
+            throw new BridgeError(503, 'haru_unavailable', 'Haru voice runtime could not be started', { retryable: true });
+          }
+          lastStartBlockedCode = null;
+          const rawState = typeof result.state === 'string' ? result.state : 'starting';
+          const state = rawState === 'already_starting' || rawState === 'ready' ? rawState : 'starting';
+          const sanitized = sanitizeStartPayload(result, state);
+          log?.({ level: 'info', event: 'haru_start_requested', state, model: sanitized.model });
+          return sanitized;
+        });
+        inFlightStart = run;
+        try {
+          const data = await run;
+          return {
+            status: data.state === 'starting' ? 202 : 200,
+            headers: { 'cache-control': 'no-store' },
+            data,
+          };
+        } finally {
+          if (inFlightStart === run) inFlightStart = null;
+        }
+      },
+    },
+    {
+      method: 'POST',
       path: '/v1/calls/haru/connect',
       auth: true,
       scope: 'sessions:write',
@@ -457,7 +621,8 @@ export function haruCallRoutes({
         const rotate = body.rotate === undefined ? true : body.rotate;
         const takeover = body.takeover === undefined ? false : body.takeover;
         const ttlMinutes = body.ttlMinutes === undefined ? 5 : body.ttlMinutes;
-        const voiceSlot = body.voiceSlot === undefined ? null : body.voiceSlot;
+        const rawVoiceSlot = body.voiceSlot === undefined ? null : body.voiceSlot;
+        const requestedStrict = body.strict === undefined ? null : body.strict;
         if (typeof rotate !== 'boolean') {
           throw badRequest('payload_invalid', 'rotate must be a boolean');
         }
@@ -467,8 +632,18 @@ export function haruCallRoutes({
         if (typeof ttlMinutes !== 'number' || !Number.isFinite(ttlMinutes) || ttlMinutes < 1 || ttlMinutes > 30) {
           throw badRequest('payload_invalid', 'ttlMinutes must be a number between 1 and 30');
         }
-        if (voiceSlot !== null && (typeof voiceSlot !== 'string' || !SAFE_VOICE_SLOT_RE.test(voiceSlot))) {
-          throw badRequest('payload_invalid', 'voiceSlot must be a lowercase staff identifier');
+        if (requestedStrict !== null && typeof requestedStrict !== 'boolean') {
+          throw badRequest('payload_invalid', 'strict must be a boolean');
+        }
+        let voiceSlot = null;
+        if (rawVoiceSlot !== null) {
+          if (typeof rawVoiceSlot !== 'string' || !SAFE_VOICE_SLOT_RE.test(rawVoiceSlot)) {
+            throw badRequest('payload_invalid', 'voiceSlot must be a lowercase staff identifier');
+          }
+          voiceSlot = normalizeStaffSlot(rawVoiceSlot);
+          if (!voiceSlot) {
+            throw badRequest('payload_invalid', 'voiceSlot must be a lowercase staff identifier');
+          }
         }
         return serializeMutation(async () => {
           const haruConfig = await readHaruConfig(configFile);
@@ -482,6 +657,24 @@ export function haruCallRoutes({
               throw new BridgeError(409, 'haru_busy', 'Another Haru voice call is already active', { retryable: false });
             }
           }
+          const strictMode = haruConfig.requireStaffVoice || requestedStrict === true;
+          const isStaffSlot = voiceSlot !== null && voiceSlot !== 'default';
+          if (isStaffSlot && strictMode) {
+            let slotList = null;
+            if (typeof adapter.voiceSlots === 'function') {
+              try {
+                slotList = await adapter.voiceSlots();
+              } catch {
+                slotList = null;
+              }
+            }
+            const sanitizedSlots = slotList?.ok === false ? [] : sanitizeVoiceSlots(slotList?.slots);
+            const matchedSlot = sanitizedSlots.find((item) => item.staff === voiceSlot);
+            if (!matchedSlot || matchedSlot.mode !== 'custom_slot' || matchedSlot.ready !== true) {
+              log?.({ level: 'warn', event: 'haru_voice_slot_unavailable', voiceSlot });
+              throw new BridgeError(503, 'haru_voice_slot_unavailable', 'Requested staff voice slot is not available as a custom voice', { retryable: false });
+            }
+          }
           let rawGrant;
           try {
             rawGrant = await adapter.connectGrant({ rotate, kick: takeover, ttlMinutes });
@@ -493,6 +686,7 @@ export function haruCallRoutes({
           const grant = validateConnectGrant(rawGrant, {
             relayHosts: haruConfig.relayHosts,
             selectedVoiceSlot: voiceSlot,
+            strict: strictMode,
           });
           log?.({
             level: 'info',
@@ -500,6 +694,7 @@ export function haruCallRoutes({
             model: grant.model,
             rotated: grant.rotated,
             takeover,
+            strict: grant.strict,
             voiceSlot: grant.voiceSlot,
           });
           return {
@@ -563,6 +758,7 @@ export function haruCallRoutes({
             log?.({ level: 'warn', event: 'haru_stop_failed' });
             throw new BridgeError(503, 'haru_stop_failed', 'failed to stop Haru voice runtime', { retryable: true });
           }
+          lastStartBlockedCode = null;
           const td = result?.teardown && typeof result.teardown === 'object' ? result.teardown : {};
           log?.({ level: 'info', event: 'haru_runtime_stopped', ok: result?.ok === true });
           return {

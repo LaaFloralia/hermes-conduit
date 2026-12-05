@@ -35,8 +35,55 @@ struct HaruConnectGrant: Decodable, Equatable, CustomStringConvertible, CustomDe
     let audioOutputRate: Int
     let nonConfidentialOnly: Bool
     let recordingDisabled: Bool
+    let strict: Bool?
     let voiceSlot: String?
     let voiceSlots: [HaruVoiceSlotInfo]?
+
+    init(
+        webSocketUrl: String,
+        protocol: String,
+        token: String,
+        rotated: Bool,
+        kicked: Bool?,
+        expiresAt: String,
+        expiresInMs: Int,
+        connectExpiresAt: String?,
+        connectExpiresInMs: Int?,
+        model: String?,
+        gpu: String?,
+        voiceLang: String,
+        relayRegion: String?,
+        framing: [String],
+        audioInputRate: Int,
+        audioOutputRate: Int,
+        nonConfidentialOnly: Bool,
+        recordingDisabled: Bool,
+        strict: Bool? = true,
+        voiceSlot: String?,
+        voiceSlots: [HaruVoiceSlotInfo]?
+    ) {
+        self.webSocketUrl = webSocketUrl
+        self.protocol = `protocol`
+        self.token = token
+        self.rotated = rotated
+        self.kicked = kicked
+        self.expiresAt = expiresAt
+        self.expiresInMs = expiresInMs
+        self.connectExpiresAt = connectExpiresAt
+        self.connectExpiresInMs = connectExpiresInMs
+        self.model = model
+        self.gpu = gpu
+        self.voiceLang = voiceLang
+        self.relayRegion = relayRegion
+        self.framing = framing
+        self.audioInputRate = audioInputRate
+        self.audioOutputRate = audioOutputRate
+        self.nonConfidentialOnly = nonConfidentialOnly
+        self.recordingDisabled = recordingDisabled
+        self.strict = strict
+        self.voiceSlot = voiceSlot
+        self.voiceSlots = voiceSlots
+    }
 
     var description: String {
         "HaruConnectGrant(model: \(model ?? "nil"), voiceLang: \(voiceLang), expiresInMs: \(expiresInMs), token: <redacted>)"
@@ -97,6 +144,7 @@ struct HaruConnectGrant: Decodable, Equatable, CustomStringConvertible, CustomDe
             connectExpiresInMs: connectExpiresInMs ?? expiresInMs,
             model: model,
             voiceLang: voiceLang,
+            strict: strict ?? true,
             voiceSlot: HaruLiveProtocol.normalizedVoiceSlot(voiceSlot)
         )
     }
@@ -109,6 +157,7 @@ struct ValidatedHaruConnectGrant: Equatable, CustomStringConvertible, CustomDebu
     let connectExpiresInMs: Int
     let model: String?
     let voiceLang: String
+    let strict: Bool
     let voiceSlot: String?
 
     var description: String {
@@ -131,6 +180,10 @@ struct HaruRuntimeStatus: Decodable, Equatable {
     let available: Bool
     let enabled: Bool
     let promoted: Bool?
+    let autoStart: Bool?
+    let excludedStaff: [String]?
+    let requireStaffVoice: Bool?
+    let cuCapReached: Bool?
     let relayHostsConfigured: Bool?
     let relayHosts: [String]?
     let state: String
@@ -146,6 +199,64 @@ struct HaruRuntimeStatus: Decodable, Equatable {
     let nonConfidentialOnly: Bool
     let recordingDisabled: Bool
     let reason: String?
+
+    init(
+        available: Bool,
+        enabled: Bool,
+        promoted: Bool? = nil,
+        autoStart: Bool? = nil,
+        excludedStaff: [String]? = nil,
+        requireStaffVoice: Bool? = nil,
+        cuCapReached: Bool? = nil,
+        relayHostsConfigured: Bool? = nil,
+        relayHosts: [String]? = nil,
+        state: String,
+        model: String? = nil,
+        gpu: String? = nil,
+        voiceLang: String? = nil,
+        originConnected: Bool = false,
+        clientConnected: Bool = false,
+        relayRegion: String? = nil,
+        expiresAt: String? = nil,
+        expiresInMs: Int = 0,
+        voiceSlots: [HaruVoiceSlotInfo]? = nil,
+        nonConfidentialOnly: Bool = true,
+        recordingDisabled: Bool = true,
+        reason: String? = nil
+    ) {
+        self.available = available
+        self.enabled = enabled
+        self.promoted = promoted
+        self.autoStart = autoStart
+        self.excludedStaff = excludedStaff
+        self.requireStaffVoice = requireStaffVoice
+        self.cuCapReached = cuCapReached
+        self.relayHostsConfigured = relayHostsConfigured
+        self.relayHosts = relayHosts
+        self.state = state
+        self.model = model
+        self.gpu = gpu
+        self.voiceLang = voiceLang
+        self.originConnected = originConnected
+        self.clientConnected = clientConnected
+        self.relayRegion = relayRegion
+        self.expiresAt = expiresAt
+        self.expiresInMs = expiresInMs
+        self.voiceSlots = voiceSlots
+        self.nonConfidentialOnly = nonConfidentialOnly
+        self.recordingDisabled = recordingDisabled
+        self.reason = reason
+    }
+}
+
+struct HaruStartResult: Decodable, Equatable {
+    let ok: Bool
+    let state: String
+    let model: String?
+    let gpu: String?
+    let voiceLang: String?
+    let relayRegion: String?
+    let startedAtUtc: String?
 }
 
 struct HaruDisconnectResult: Decodable, Equatable {
@@ -172,15 +283,17 @@ struct HaruVoicesResponse: Decodable, Equatable {
 
 @MainActor
 protocol HaruGrantProviding: AnyObject {
-    func requestConnectGrant(rotate: Bool, takeover: Bool, ttlMinutes: Int, voiceSlot: String?) async throws -> HaruConnectGrant
+    func requestConnectGrant(rotate: Bool, takeover: Bool, ttlMinutes: Int, voiceSlot: String?, strict: Bool) async throws -> HaruConnectGrant
     func disconnectClient() async
+    func requestStart() async throws -> HaruStartResult
 }
 
-/// Authenticated Bridge client for Haru connect grants, status, voices, client-only disconnect, and VM stop.
+/// Authenticated Bridge client for Haru connect grants, status, voices, start, client-only disconnect, and VM stop.
 @MainActor
 final class HaruBridgeGrantClient: HaruGrantProviding {
     static let statusPath = "/v1/calls/haru/status"
     static let voicesPath = "/v1/calls/haru/voices"
+    static let startPath = "/v1/calls/haru/start"
     static let connectPath = "/v1/calls/haru/connect"
     static let disconnectPath = "/v1/calls/haru/disconnect"
     static let stopPath = "/v1/calls/haru/stop"
@@ -196,21 +309,35 @@ final class HaruBridgeGrantClient: HaruGrantProviding {
         let takeover: Bool
         let ttlMinutes: Int
         let voiceSlot: String?
+        let strict: Bool?
     }
 
-    func requestConnectGrant(rotate: Bool, takeover: Bool, ttlMinutes: Int, voiceSlot: String?) async throws -> HaruConnectGrant {
+    func requestConnectGrant(rotate: Bool, takeover: Bool, ttlMinutes: Int, voiceSlot: String?, strict: Bool = true) async throws -> HaruConnectGrant {
         let session = makeSession()
+        let normalizedSlot = HaruLiveProtocol.normalizedVoiceSlot(voiceSlot)
         let body = try JSONEncoder().encode(ConnectBody(
             rotate: rotate,
             takeover: takeover,
             ttlMinutes: ttlMinutes,
-            voiceSlot: HaruLiveProtocol.normalizedVoiceSlot(voiceSlot)
+            voiceSlot: normalizedSlot,
+            strict: normalizedSlot != nil && normalizedSlot != "default" ? strict : nil
         ))
         let response: LAABridgeResponse<HaruConnectGrant> = try await session.request(
             method: "POST",
             path: Self.connectPath,
             jsonBody: body,
             timeout: 15
+        )
+        return response.data
+    }
+
+    func requestStart() async throws -> HaruStartResult {
+        let session = makeSession()
+        let response: LAABridgeResponse<HaruStartResult> = try await session.request(
+            method: "POST",
+            path: Self.startPath,
+            jsonBody: Data("{}".utf8),
+            timeout: 30
         )
         return response.data
     }

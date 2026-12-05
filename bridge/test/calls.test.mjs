@@ -116,3 +116,68 @@ test('a malformed file falls back to the defaults and warns once per read', asyn
   assert.deepEqual(events.filter((entry) => entry.event === 'staff_call_engine_unreadable'),
     [{ level: 'warn', event: 'staff_call_engine_unreadable' }]);
 });
+
+test('haru_live engine config exposes sanitized autoStart, excludedStaff, and requireStaffVoice defaults and overrides', async (t) => {
+  const defaults = resolveCallEngines({ order: ['haru_live', 'local_live'], haru_live: { enabled: true } }, { haruReady: true });
+  assert.equal(defaults.engine, 'haru_live');
+  assert.equal(defaults.engines.haru_live.autoStart, false);
+  assert.deepEqual(defaults.engines.haru_live.excludedStaff, []);
+  assert.equal(defaults.engines.haru_live.requireStaffVoice, true);
+
+  const sanitized = resolveCallEngines({
+    order: ['haru_live', 'local_live'],
+    haru_live: {
+      enabled: true,
+      promoted: true,
+      autoStart: true,
+      excludedStaff: ['laa-cfo', 'ARGUS', 'argus', 'default', '../secret', '', 123],
+      requireStaffVoice: false,
+    },
+  }, { haruReady: false, haruRuntimeState: 'stopped' });
+  assert.equal(sanitized.engine, 'local_live');
+  assert.equal(sanitized.engines.haru_live.promoted, true);
+  assert.equal(sanitized.engines.haru_live.autoStart, true);
+  assert.deepEqual(sanitized.engines.haru_live.excludedStaff, ['cfo', 'argus']);
+  assert.equal(sanitized.engines.haru_live.requireStaffVoice, false);
+  assert.equal(sanitized.engines.haru_live.runtimeState, 'stopped');
+
+  const wrongTypes = resolveCallEngines({
+    haru_live: {
+      enabled: true,
+      autoStart: 'yes',
+      excludedStaff: 'cfo',
+      requireStaffVoice: 'no',
+    },
+  }, { haruReady: false });
+  assert.equal(wrongTypes.engines.haru_live.autoStart, false);
+  assert.deepEqual(wrongTypes.engines.haru_live.excludedStaff, []);
+  assert.equal(wrongTypes.engines.haru_live.requireStaffVoice, true);
+
+  const paths = files(t);
+  writeFileSync(paths.file, JSON.stringify({
+    order: ['haru_live', 'local_live'],
+    haru_live: {
+      enabled: true,
+      promoted: true,
+      autoStart: true,
+      excludedStaff: ['laa-cfo', 'bad/id'],
+      requireStaffVoice: true,
+    },
+  }));
+  const bridge = await startBridge({
+    calls: paths,
+    haruCalls: {
+      adapter: {
+        async fastStatus() { return { available: false, state: 'stopped' }; },
+        async status() { return { available: false, state: 'stopped' }; },
+      },
+    },
+  });
+  t.after(() => bridge.close());
+  const { data } = (await bridge.request(endpoint, { token: await bridge.token() })).body;
+  assert.equal(data.engine, 'local_live');
+  assert.equal(data.engines.haru_live.autoStart, true);
+  assert.deepEqual(data.engines.haru_live.excludedStaff, ['cfo']);
+  assert.equal(data.engines.haru_live.requireStaffVoice, true);
+  assert.equal(data.engines.haru_live.runtimeState, 'stopped');
+});

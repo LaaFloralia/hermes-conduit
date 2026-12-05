@@ -5,10 +5,11 @@ import Foundation
 ///
 /// Wire contract (`hq/harness/colab_haru_remote.py`):
 /// - Client -> VM:
-///   - `0x10` + UTF-8 JSON `{"type":"setup","sample_rate":16000,"voice_slot":"..."}` (optional `voice_slot`)
+///   - `0x10` + UTF-8 JSON `{"type":"setup","sample_rate":16000,"voice_slot":"...","strict":true}` (optional `voice_slot`, `strict`)
 ///   - `0x11` + raw 16 kHz mono signed 16-bit little-endian PCM
 /// - VM -> Client:
 ///   - `0x00` (1 byte): handshake ready
+///   - `0x10` + UTF-8 JSON `setup_ack` (`ok`, `voice_slot`, `mode`, optional `error`, `requested_slot`)
 ///   - `0x12` + raw 24 kHz mono signed 16-bit little-endian PCM
 ///   - `0x02` + UTF-8 text: ignored in v1 (non-recording / non-transcript test lane)
 enum HaruLiveProtocol {
@@ -28,9 +29,17 @@ enum HaruLiveProtocol {
     /// Cap buffered uplink audio at 240 ms (12 * 20 ms) to bound latency on slow links.
     static let maxUplinkBufferBytes = uplinkChunkBytes * 12
 
+    struct SetupAck: Equatable {
+        let ok: Bool
+        let voiceSlot: String?
+        let mode: String
+        let error: String?
+        let requestedSlot: String?
+    }
+
     enum IncomingFrame: Equatable {
         case handshake
-        case setupAck(voiceSlot: String, mode: String)
+        case setupAck(SetupAck)
         case audio(Data)
         case textIgnored
         case unknown(UInt8)
@@ -51,13 +60,20 @@ enum HaruLiveProtocol {
         return value
     }
 
-    static func encodeSetup(sampleRate: Int = Int(inputSampleRate), voiceSlot: String? = nil) -> Data {
+    static func encodeSetup(
+        sampleRate: Int = Int(inputSampleRate),
+        voiceSlot: String? = nil,
+        strict: Bool = true
+    ) -> Data {
         var payload: [String: Any] = [
             "type": "setup",
             "sample_rate": sampleRate,
         ]
         if let slot = normalizedVoiceSlot(voiceSlot) {
             payload["voice_slot"] = slot
+            if strict && slot != "default" {
+                payload["strict"] = true
+            }
         }
         let json = (try? JSONSerialization.data(withJSONObject: payload, options: [.sortedKeys])) ?? Data("{\"sample_rate\":16000,\"type\":\"setup\"}".utf8)
         var frame = Data(capacity: 1 + json.count)
@@ -86,9 +102,18 @@ enum HaruLiveProtocol {
             let payload = Data(frame.dropFirst())
             if let obj = (try? JSONSerialization.jsonObject(with: payload)) as? [String: Any],
                obj["type"] as? String == "setup_ack" {
-                let slot = (obj["voice_slot"] as? String) ?? "default"
-                let mode = (obj["mode"] as? String) ?? "synthetic"
-                return .setupAck(voiceSlot: slot, mode: mode)
+                let error = obj["error"] as? String
+                let ok = (obj["ok"] as? Bool) ?? (error == nil)
+                let slot = obj["voice_slot"] as? String
+                let mode = (obj["mode"] as? String) ?? (ok ? "synthetic" : "error")
+                let requested = obj["requested_slot"] as? String
+                return .setupAck(SetupAck(
+                    ok: ok,
+                    voiceSlot: slot,
+                    mode: mode,
+                    error: error,
+                    requestedSlot: requested
+                ))
             }
             return .unknown(kind)
         case kindText:

@@ -6,14 +6,17 @@ import XCTest
 @MainActor
 private final class FakeHaruGrantProvider: HaruGrantProviding {
     var grants: [Result<HaruConnectGrant, Error>] = []
-    var requests: [(rotate: Bool, takeover: Bool, ttlMinutes: Int, voiceSlot: String?)] = []
+    var startResults: [Result<HaruStartResult, Error>] = []
+    var requests: [(rotate: Bool, takeover: Bool, ttlMinutes: Int, voiceSlot: String?, strict: Bool)] = []
+    var startCount = 0
     var disconnectCount = 0
 
     static func sampleGrant(
         host: String = "relay.example.test",
         token: String = String(repeating: "a", count: 32) + "." + String(repeating: "B", count: 43),
         expiresInMs: Int = 3_600_000,
-        voiceSlot: String? = "monet"
+        voiceSlot: String? = "monet",
+        strict: Bool? = true
     ) -> HaruConnectGrant {
         HaruConnectGrant(
             webSocketUrl: "wss://\(host)/v1/client",
@@ -25,8 +28,8 @@ private final class FakeHaruGrantProvider: HaruGrantProviding {
             expiresInMs: expiresInMs,
             connectExpiresAt: "2027-01-01T00:05:00Z",
             connectExpiresInMs: 300_000,
-            model: "haru-4b",
-            gpu: "L4",
+            model: "haru-122b",
+            gpu: "A100",
             voiceLang: "ja",
             relayRegion: "apac",
             framing: ["opus-binary-v1", "pcm16-binary-v1"],
@@ -34,15 +37,34 @@ private final class FakeHaruGrantProvider: HaruGrantProviding {
             audioOutputRate: 24_000,
             nonConfidentialOnly: true,
             recordingDisabled: true,
+            strict: strict,
             voiceSlot: voiceSlot,
             voiceSlots: nil
         )
     }
 
-    func requestConnectGrant(rotate: Bool, takeover: Bool, ttlMinutes: Int, voiceSlot: String?) async throws -> HaruConnectGrant {
-        requests.append((rotate, takeover, ttlMinutes, voiceSlot))
-        if grants.isEmpty { return Self.sampleGrant(voiceSlot: voiceSlot) }
+    static func sampleStartResult(state: String = "starting") -> HaruStartResult {
+        HaruStartResult(
+            ok: true,
+            state: state,
+            model: "haru-122b",
+            gpu: "A100",
+            voiceLang: "ja",
+            relayRegion: "apac",
+            startedAtUtc: "2026-12-06T00:00:00Z"
+        )
+    }
+
+    func requestConnectGrant(rotate: Bool, takeover: Bool, ttlMinutes: Int, voiceSlot: String?, strict: Bool) async throws -> HaruConnectGrant {
+        requests.append((rotate, takeover, ttlMinutes, voiceSlot, strict))
+        if grants.isEmpty { return Self.sampleGrant(voiceSlot: voiceSlot, strict: strict) }
         return try grants.removeFirst().get()
+    }
+
+    func requestStart() async throws -> HaruStartResult {
+        startCount += 1
+        if startResults.isEmpty { return Self.sampleStartResult() }
+        return try startResults.removeFirst().get()
     }
 
     func disconnectClient() async {
@@ -127,17 +149,28 @@ final class HaruLiveVoiceTests: XCTestCase {
     // MARK: - Protocol & Grant Validation
 
     func testProtocolEncodesSetupWithVoiceSlotAndIgnoresTextFrames() throws {
-        let setup = HaruLiveProtocol.encodeSetup(sampleRate: 16_000, voiceSlot: "laa-monet")
+        let setup = HaruLiveProtocol.encodeSetup(sampleRate: 16_000, voiceSlot: "laa-monet", strict: true)
         XCTAssertEqual(setup.first, HaruLiveProtocol.kindSetup)
         let json = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(setup.dropFirst())) as? [String: Any])
         XCTAssertEqual(json["type"] as? String, "setup")
         XCTAssertEqual(json["sample_rate"] as? Int, 16_000)
         XCTAssertEqual(json["voice_slot"] as? String, "monet")
+        XCTAssertEqual(json["strict"] as? Bool, true)
 
         XCTAssertNil(HaruLiveProtocol.normalizedVoiceSlot("../secret"))
         XCTAssertEqual(HaruLiveProtocol.decode(Data([0x00])), .handshake)
-        let ackPayload = Data([HaruLiveProtocol.kindSetup]) + Data("{\"type\":\"setup_ack\",\"voice_slot\":\"monet\",\"mode\":\"custom_slot\"}".utf8)
-        XCTAssertEqual(HaruLiveProtocol.decode(ackPayload), .setupAck(voiceSlot: "monet", mode: "custom_slot"))
+        let ackPayload = Data([HaruLiveProtocol.kindSetup])
+            + Data("{\"type\":\"setup_ack\",\"ok\":true,\"requested_slot\":\"monet\",\"voice_slot\":\"monet\",\"mode\":\"custom_slot\"}".utf8)
+        XCTAssertEqual(
+            HaruLiveProtocol.decode(ackPayload),
+            .setupAck(.init(ok: true, voiceSlot: "monet", mode: "custom_slot", error: nil, requestedSlot: "monet"))
+        )
+        let errAckPayload = Data([HaruLiveProtocol.kindSetup])
+            + Data("{\"type\":\"setup_ack\",\"ok\":false,\"error\":\"voice_slot_unavailable\",\"requested_slot\":\"cto\",\"voice_slot\":null,\"mode\":\"error\"}".utf8)
+        XCTAssertEqual(
+            HaruLiveProtocol.decode(errAckPayload),
+            .setupAck(.init(ok: false, voiceSlot: nil, mode: "error", error: "voice_slot_unavailable", requestedSlot: "cto"))
+        )
         XCTAssertEqual(HaruLiveProtocol.decode(Data([0x02, 0x68, 0x69])), .textIgnored)
         XCTAssertEqual(HaruLiveProtocol.decode(Data([0x12, 0x01, 0x02, 0x03])), .audio(Data([0x01, 0x02])))
 
@@ -244,11 +277,20 @@ final class HaruLiveVoiceTests: XCTestCase {
         session.onEvent = { events.append($0) }
 
         socket.pushIncoming(Data([HaruLiveProtocol.kindHandshake]))
+        let validAck = Data([HaruLiveProtocol.kindSetup])
+            + Data("{\"type\":\"setup_ack\",\"ok\":true,\"requested_slot\":\"monet\",\"voice_slot\":\"monet\",\"mode\":\"custom_slot\"}".utf8)
+        socket.pushIncoming(validAck)
         session.start()
 
         try await waitUntil { session.isReady }
         XCTAssertEqual(events.first, .setupComplete)
         XCTAssertEqual(socket.sentFrames.first?.first, HaruLiveProtocol.kindSetup)
+        let setupJson = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(socket.sentFrames[0].dropFirst())) as? [String: Any])
+        XCTAssertEqual(setupJson["strict"] as? Bool, true)
+        XCTAssertEqual(setupJson["voice_slot"] as? String, "monet")
+        XCTAssertEqual(provider.requests.first?.strict, true)
+        XCTAssertEqual(session.activeVoiceSlot, "monet")
+        XCTAssertEqual(session.activeVoiceMode, "custom_slot")
 
         // Talos guardrail: non-audio frames are dropped and never sent over WS
         var failedCount = 0
@@ -408,6 +450,349 @@ final class HaruLiveVoiceTests: XCTestCase {
 
         app.endLiveVoiceCall()
         app.clearLAACallHandoff()
+    }
+
+    // MARK: - Strict Staff Voice Slot, Excluded Staff, Auto-Start One-Shot & Promoted Copy
+
+    func testStrictStaffVoiceRejectsBridge503SetupAckErrorAndSlotOrModeMismatch() async throws {
+        // 1) Bridge 503 haru_voice_slot_unavailable triggers .voiceSlotUnavailable without opening a socket
+        let provider503 = FakeHaruGrantProvider()
+        provider503.grants = [.failure(LAABridgeHTTPError(
+            status: 503,
+            code: "haru_voice_slot_unavailable",
+            message: "unavailable",
+            retryable: false,
+            details: nil,
+            requestId: nil,
+            currentETag: nil
+        ))]
+        var socketOpened = false
+        let session503 = HaruLiveSession(
+            grantProvider: provider503,
+            allowedRelayHosts: { ["relay.example.test"] },
+            voiceSlot: "laa-cto",
+            makeSocket: { _, _ in
+                socketOpened = true
+                return FakeHaruSocket()
+            }
+        )
+        var fatal503: HaruFailureKind?
+        session503.onFatalFailure = { fatal503 = $0 }
+        session503.start()
+        try await waitUntil { fatal503 == .voiceSlotUnavailable }
+        XCTAssertFalse(socketOpened)
+        XCTAssertFalse(session503.isReady)
+        XCTAssertEqual(provider503.requests.first?.strict, true)
+
+        // 2) setup_ack error from VM rejects strict staff call
+        let errSocket = FakeHaruSocket()
+        errSocket.pushIncoming(Data([HaruLiveProtocol.kindSetup])
+            + Data("{\"type\":\"setup_ack\",\"ok\":false,\"error\":\"voice_slot_unavailable\",\"requested_slot\":\"cto\",\"voice_slot\":null,\"mode\":\"error\"}".utf8))
+        let errSession = HaruLiveSession(
+            grantProvider: FakeHaruGrantProvider(),
+            allowedRelayHosts: { ["relay.example.test"] },
+            voiceSlot: "laa-cto",
+            makeSocket: { _, _ in errSocket }
+        )
+        var fatalErr: HaruFailureKind?
+        errSession.onFatalFailure = { fatalErr = $0 }
+        errSession.start()
+        try await waitUntil { fatalErr == .voiceSlotUnavailable }
+        XCTAssertFalse(errSession.isReady)
+        XCTAssertTrue(errSocket.closed)
+
+        // 3) setup_ack with wrong slot (default synthetic fallback) rejects strict staff call
+        let wrongSlotSocket = FakeHaruSocket()
+        wrongSlotSocket.pushIncoming(Data([HaruLiveProtocol.kindSetup])
+            + Data("{\"type\":\"setup_ack\",\"ok\":true,\"requested_slot\":\"cto\",\"voice_slot\":\"default\",\"mode\":\"synthetic\"}".utf8))
+        let wrongSlotSession = HaruLiveSession(
+            grantProvider: FakeHaruGrantProvider(),
+            allowedRelayHosts: { ["relay.example.test"] },
+            voiceSlot: "laa-cto",
+            makeSocket: { _, _ in wrongSlotSocket }
+        )
+        var fatalWrongSlot: HaruFailureKind?
+        wrongSlotSession.onFatalFailure = { fatalWrongSlot = $0 }
+        wrongSlotSession.start()
+        try await waitUntil { fatalWrongSlot == .voiceSlotUnavailable }
+        XCTAssertFalse(wrongSlotSession.isReady)
+        XCTAssertNil(wrongSlotSession.activeVoiceSlot)
+
+        // 4) setup_ack with matching slot name but synthetic mode rejects strict staff call
+        let wrongModeSocket = FakeHaruSocket()
+        wrongModeSocket.pushIncoming(Data([HaruLiveProtocol.kindSetup])
+            + Data("{\"type\":\"setup_ack\",\"ok\":true,\"requested_slot\":\"cto\",\"voice_slot\":\"cto\",\"mode\":\"synthetic\"}".utf8))
+        let wrongModeSession = HaruLiveSession(
+            grantProvider: FakeHaruGrantProvider(),
+            allowedRelayHosts: { ["relay.example.test"] },
+            voiceSlot: "laa-cto",
+            makeSocket: { _, _ in wrongModeSocket }
+        )
+        var fatalWrongMode: HaruFailureKind?
+        wrongModeSession.onFatalFailure = { fatalWrongMode = $0 }
+        wrongModeSession.start()
+        try await waitUntil { fatalWrongMode == .voiceSlotUnavailable }
+        XCTAssertFalse(wrongModeSession.isReady)
+
+        // 5) AppState falls back once with dedicated voice-slot banner
+        let suite = "LAAHaruStrictFallbackTests.\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let harness = CarPlayVoiceCoordinatorTests.makeSharedHarness()
+        addTeardownBlock { [d = harness.defaults, s = harness.defaultsSuiteName] in
+            d.removePersistentDomain(forName: s)
+        }
+        let app = harness.appState
+        let optIn = LAAHaruOptInStore(defaults: defaults)
+        optIn.setExplicitChoice(true)
+        app.laaHaruOptInStore = optIn
+        app.isConnected = true
+        app.localLiveClient = LocalLiveClient(
+            request: { _, _, _, _ in ["ok": true, "available": false, "reason": "test offline"] },
+            mintTicket: { throw DashboardTicketBridgeError.notReady },
+            socketRequest: { _, _ in throw DashboardTicketBridgeError.notReady }
+        )
+        let plan = try XCTUnwrap(LAAEmployeeCallPlan.make(profile: "laa-cto", route: .haru(fallback: .localLive), savedVoice: nil))
+        app.laaStaffCallPlan = plan
+        app.laaHaruCallShown = true
+        app.laaHaruCallFailed(.voiceSlotUnavailable)
+        XCTAssertFalse(app.laaHaruCallShown)
+        XCTAssertTrue(app.showLocalLiveSheet)
+        XCTAssertEqual(app.laaStaffCallPlan?.activeVoiceEngine, .localLive)
+        XCTAssertEqual(app.laaHaruFallbackNotice, LAAHaruCopy.voiceSlotUnavailableBanner)
+        app.endLiveVoiceCall()
+        app.clearLAACallHandoff()
+    }
+
+    func testExcludedStaffSkipsHaruAndDoesNotAutoStart() async throws {
+        let suite = "LAAHaruExcludedStaffTests.\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+
+        let harness = CarPlayVoiceCoordinatorTests.makeSharedHarness()
+        addTeardownBlock { [d = harness.defaults, s = harness.defaultsSuiteName] in
+            d.removePersistentDomain(forName: s)
+        }
+        let app = harness.appState
+        let optIn = LAAHaruOptInStore(defaults: defaults)
+        app.laaHaruOptInStore = optIn
+        let provider = FakeHaruGrantProvider()
+        app.laaHaruGrantProvider = provider
+
+        // Live Haru skips excludedStaff ("cfo") while routing non-excluded staff ("monet") to Haru
+        LAAStaffCallEngineStore.shared.read = {
+            LAAStaffCallEngineConfig(
+                order: [.haruLive, .localLive],
+                engines: [
+                    LAAStaffCallEngineName.haruLive.rawValue: .init(
+                        enabled: true,
+                        promoted: true,
+                        autoStart: true,
+                        excludedStaff: ["cfo", "laa-argus"],
+                        requireStaffVoice: true,
+                        relayHosts: ["relay.example.test"]
+                    ),
+                    LAAStaffCallEngineName.localLive.rawValue: .init(enabled: true),
+                ]
+            )
+        }
+        let excludedRoute = await app.laaStaffCallRoute(profile: "laa-cfo", surface: .phone)
+        XCTAssertEqual(excludedRoute, .engine(.localLive))
+        let excludedArgus = await app.laaStaffCallRoute(profile: "laa-argus", surface: .phone)
+        XCTAssertEqual(excludedArgus, .engine(.localLive))
+        let includedRoute = await app.laaStaffCallRoute(profile: "laa-monet", surface: .phone)
+        XCTAssertEqual(includedRoute, .haru(fallback: .localLive))
+
+        // Stopped Haru + autoStart still never triggers start for an excluded staff member
+        LAAStaffCallEngineStore.shared.read = {
+            LAAStaffCallEngineConfig(
+                order: [.haruLive, .localLive],
+                engines: [
+                    LAAStaffCallEngineName.haruLive.rawValue: .init(
+                        enabled: false,
+                        code: "runtime_unavailable",
+                        promoted: true,
+                        autoStart: true,
+                        excludedStaff: ["cfo"],
+                        requireStaffVoice: true,
+                        runtimeState: "stopped"
+                    ),
+                    LAAStaffCallEngineName.localLive.rawValue: .init(enabled: true),
+                ]
+            )
+        }
+        let stoppedExcluded = await app.laaStaffCallRoute(profile: "laa-cfo", surface: .phone)
+        XCTAssertEqual(stoppedExcluded, .engine(.localLive))
+        try await Task.sleep(for: .milliseconds(30))
+        XCTAssertEqual(provider.startCount, 0)
+    }
+
+    func testAutoStartRequestsStartOnceOnFallbackAndRespectsCooldown() async throws {
+        let suite = "LAAHaruAutoStartTests.\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+
+        let harness = CarPlayVoiceCoordinatorTests.makeSharedHarness()
+        addTeardownBlock { [d = harness.defaults, s = harness.defaultsSuiteName] in
+            d.removePersistentDomain(forName: s)
+        }
+        let app = harness.appState
+        let optIn = LAAHaruOptInStore(defaults: defaults)
+        app.laaHaruOptInStore = optIn
+        let provider = FakeHaruGrantProvider()
+        app.laaHaruGrantProvider = provider
+
+        let stoppedAutoStart = LAAStaffCallEngineConfig(
+            order: [.haruLive, .localLive],
+            engines: [
+                LAAStaffCallEngineName.haruLive.rawValue: .init(
+                    enabled: false,
+                    code: "runtime_unavailable",
+                    promoted: true,
+                    autoStart: true,
+                    excludedStaff: [],
+                    requireStaffVoice: true,
+                    runtimeState: "stopped"
+                ),
+                LAAStaffCallEngineName.localLive.rawValue: .init(enabled: true),
+            ]
+        )
+        LAAStaffCallEngineStore.shared.read = { stoppedAutoStart }
+
+        // First call places on fallback engine and requests start once
+        let firstRoute = await app.laaStaffCallRoute(profile: "laa-monet", surface: .phone)
+        XCTAssertEqual(firstRoute, .engine(.localLive))
+        try await waitUntil { provider.startCount == 1 }
+        XCTAssertTrue(optIn.isAutoStartCoolingDown)
+        XCTAssertFalse(optIn.isCoolingDown, "Auto-start cooldown must not block connecting once Haru becomes ready")
+
+        // Second rapid call while still stopped stays on fallback and does NOT send a duplicate start
+        let secondRoute = await app.laaStaffCallRoute(profile: "laa-cto", surface: .phone)
+        XCTAssertEqual(secondRoute, .engine(.localLive))
+        try await Task.sleep(for: .milliseconds(30))
+        XCTAssertEqual(provider.startCount, 1)
+
+        // Once Haru becomes ready, the next call routes to Haru even during autoStart cooldown
+        LAAStaffCallEngineStore.shared.read = {
+            LAAStaffCallEngineConfig(
+                order: [.haruLive, .localLive],
+                engines: [
+                    LAAStaffCallEngineName.haruLive.rawValue: .init(
+                        enabled: true,
+                        promoted: true,
+                        autoStart: true,
+                        excludedStaff: [],
+                        requireStaffVoice: true,
+                        runtimeState: "ready"
+                    ),
+                    LAAStaffCallEngineName.localLive.rawValue: .init(enabled: true),
+                ]
+            )
+        }
+        let readyRoute = await app.laaStaffCallRoute(profile: "laa-monet", surface: .phone)
+        XCTAssertEqual(readyRoute, .haru(fallback: .localLive))
+
+        // Failure cooldown blocks autoStart when stopped again
+        optIn.clearCooldown()
+        optIn.recordFailureCooldown()
+        LAAStaffCallEngineStore.shared.read = { stoppedAutoStart }
+        let cooledRoute = await app.laaStaffCallRoute(profile: "laa-monet", surface: .phone)
+        XCTAssertEqual(cooledRoute, .engine(.localLive))
+        try await Task.sleep(for: .milliseconds(30))
+        XCTAssertEqual(provider.startCount, 1)
+
+        // autoStart == false never requests start
+        optIn.clearCooldown()
+        LAAStaffCallEngineStore.shared.read = {
+            LAAStaffCallEngineConfig(
+                order: [.haruLive, .localLive],
+                engines: [
+                    LAAStaffCallEngineName.haruLive.rawValue: .init(
+                        enabled: false,
+                        code: "runtime_unavailable",
+                        promoted: true,
+                        autoStart: false,
+                        runtimeState: "stopped"
+                    ),
+                    LAAStaffCallEngineName.localLive.rawValue: .init(enabled: true),
+                ]
+            )
+        }
+        let manualRoute = await app.laaStaffCallRoute(profile: "laa-monet", surface: .phone)
+        XCTAssertEqual(manualRoute, .engine(.localLive))
+        try await Task.sleep(for: .milliseconds(30))
+        XCTAssertEqual(provider.startCount, 1)
+    }
+
+    func testPromotedCopyDropsVerificationWordingKeepsNoticeAndSettingsStatesAndCounts() {
+        // Non-promoted keeps verification wording
+        XCTAssertTrue(LAAHaruCopy.settingsTitle(promoted: false).contains("検証用"))
+        XCTAssertTrue(LAAHaruCopy.activeBanner(promoted: false).contains("検証用"))
+        XCTAssertTrue(LAAHaruCopy.noticeTitle(promoted: false).contains("検証用"))
+
+        // Promoted drops verification-only wording while keeping non-confidential / no-recording notice
+        XCTAssertFalse(LAAHaruCopy.settingsTitle(promoted: true).contains("検証用"))
+        XCTAssertFalse(LAAHaruCopy.settingsSubtitle(promoted: true).contains("検証用"))
+        XCTAssertFalse(LAAHaruCopy.activeBanner(promoted: true).contains("検証用"))
+        XCTAssertFalse(LAAHaruCopy.noticeTitle(promoted: true).contains("検証用"))
+        XCTAssertFalse(LAAHaruCopy.noticeBody(promoted: true).contains("検証用"))
+
+        XCTAssertTrue(LAAHaruCopy.settingsSubtitle(promoted: true).contains("機密NG・記録なし"))
+        XCTAssertTrue(LAAHaruCopy.activeBanner(promoted: true).contains("機密NG・記録なし"))
+        XCTAssertTrue(LAAHaruCopy.noticeBody(promoted: true).contains("機密情報"))
+        XCTAssertTrue(LAAHaruCopy.noticeBody(promoted: true).contains("保存されず"))
+        // Brand-copy layer compliance: uses Doc / AI社員, never upstream or internal vault names
+        XCTAssertTrue(LAAHaruCopy.noticeBody(promoted: true).contains("Doc"))
+        XCTAssertFalse(LAAHaruCopy.noticeBody(promoted: true).contains("Brain"))
+        XCTAssertFalse(LAAHaruCopy.noticeBody(promoted: false).contains("Brain"))
+
+        // Voice slot readiness count (e.g. 9/9)
+        let staffIds = ["monet", "argus", "cfo", "cio", "cos", "cso", "cto", "researcher", "design"]
+        let allNine: [HaruVoiceSlotInfo] = [
+            HaruVoiceSlotInfo(staff: "default", mode: "synthetic", ready: true, durationSec: nil, nonConfidentialAck: true, updatedAtUtc: nil)
+        ] + staffIds.map {
+            HaruVoiceSlotInfo(staff: $0, mode: "custom_slot", ready: true, durationSec: 15.0, nonConfidentialAck: true, updatedAtUtc: nil)
+        }
+        XCTAssertEqual(LAAHaruCopy.voiceSlotReadinessSummary(slots: allNine), "9/9")
+        let oneReady: [HaruVoiceSlotInfo] = staffIds.enumerated().map { idx, id in
+            HaruVoiceSlotInfo(staff: id, mode: idx == 0 ? "custom_slot" : "synthetic", ready: true, durationSec: nil, nonConfidentialAck: true, updatedAtUtc: nil)
+        }
+        XCTAssertEqual(LAAHaruCopy.voiceSlotReadinessSummary(slots: oneReady), "1/9")
+        XCTAssertEqual(LAAHaruCopy.voiceSlotReadinessSummary(slots: nil), "0/9")
+
+        // Settings states: starting, ready, stopped, cuCap
+        let stoppedState = LAAHaruSettingsState.resolve(
+            status: HaruRuntimeStatus(available: false, enabled: true, state: "stopped"),
+            loading: false, startingRequest: false, cuCapReached: false
+        )
+        XCTAssertEqual(stoppedState, .stopped)
+        XCTAssertTrue(stoppedState.canStart)
+        XCTAssertFalse(stoppedState.canStop)
+
+        let startingState = LAAHaruSettingsState.resolve(
+            status: HaruRuntimeStatus(available: false, enabled: true, state: "starting"),
+            loading: false, startingRequest: false, cuCapReached: false
+        )
+        XCTAssertEqual(startingState, .starting)
+        XCTAssertFalse(startingState.canStart)
+        XCTAssertTrue(startingState.canStop)
+
+        let readyState = LAAHaruSettingsState.resolve(
+            status: HaruRuntimeStatus(available: true, enabled: true, state: "ready", originConnected: true),
+            loading: false, startingRequest: false, cuCapReached: false
+        )
+        XCTAssertEqual(readyState, .ready)
+        XCTAssertFalse(readyState.canStart)
+        XCTAssertTrue(readyState.canStop)
+
+        let cuCapState = LAAHaruSettingsState.resolve(
+            status: HaruRuntimeStatus(available: false, enabled: true, cuCapReached: true, state: "cu_cap", reason: "haru_cu_cap"),
+            loading: false, startingRequest: false, cuCapReached: false
+        )
+        XCTAssertEqual(cuCapState, .cuCap)
+        XCTAssertEqual(cuCapState.label, LAAHaruCopy.statusCuCap)
+        XCTAssertTrue(cuCapState.canStart)
+        XCTAssertFalse(cuCapState.canStop)
     }
 
     private func waitUntil(timeout: Duration = .seconds(2), _ predicate: @MainActor () -> Bool) async throws {

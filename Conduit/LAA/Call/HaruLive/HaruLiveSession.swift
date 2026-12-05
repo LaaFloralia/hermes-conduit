@@ -7,6 +7,7 @@ private let haruSessionLogger = Logger(subsystem: "com.laa.hortensia", category:
 enum HaruFailureKind: String, Equatable {
     case unavailable = "haru_unavailable"
     case busy = "haru_busy"
+    case voiceSlotUnavailable = "haru_voice_slot_unavailable"
     case badGrant = "haru_bad_grant"
     case handshakeTimeout = "haru_handshake_timeout"
     case authRejected = "haru_auth_rejected"
@@ -48,6 +49,7 @@ final class HaruLiveSession: GeminiLiveSessionControlling {
     private let grantProvider: HaruGrantProviding
     private let allowedRelayHosts: @MainActor () -> [String]
     private let voiceSlot: String?
+    private let requireStaffVoice: Bool
     private let makeSocket: @MainActor (URL, String) -> HaruRelaySocket
     private let handshakeTimeout: Duration
     private let recoveryBudget: Duration
@@ -72,6 +74,7 @@ final class HaruLiveSession: GeminiLiveSessionControlling {
         grantProvider: HaruGrantProviding,
         allowedRelayHosts: @escaping @MainActor () -> [String] = { [] },
         voiceSlot: String? = nil,
+        requireStaffVoice: Bool = true,
         makeSocket: @escaping @MainActor (URL, String) -> HaruRelaySocket = { URLSessionHaruRelaySocket(url: $0, token: $1) },
         handshakeTimeout: Duration = .seconds(5),
         recoveryBudget: Duration = .seconds(6),
@@ -81,11 +84,17 @@ final class HaruLiveSession: GeminiLiveSessionControlling {
         self.grantProvider = grantProvider
         self.allowedRelayHosts = allowedRelayHosts
         self.voiceSlot = HaruLiveProtocol.normalizedVoiceSlot(voiceSlot)
+        self.requireStaffVoice = requireStaffVoice
         self.makeSocket = makeSocket
         self.handshakeTimeout = handshakeTimeout
         self.recoveryBudget = recoveryBudget
         self.uplinkInterval = uplinkInterval
         self.suppressionSafetyTimeout = suppressionSafetyTimeout
+    }
+
+    private var isStaffSlotRequested: Bool {
+        guard let voiceSlot else { return false }
+        return voiceSlot != "default"
     }
 
     func start() {
@@ -179,12 +188,14 @@ final class HaruLiveSession: GeminiLiveSessionControlling {
 
         while !Task.isCancelled, sessionEpoch == epoch {
             let grant: ValidatedHaruConnectGrant
+            let requestStrict = requireStaffVoice && isStaffSlotRequested
             do {
                 let raw = try await grantProvider.requestConnectGrant(
                     rotate: true,
                     takeover: isRecovery,
                     ttlMinutes: 5,
-                    voiceSlot: voiceSlot
+                    voiceSlot: voiceSlot,
+                    strict: requestStrict
                 )
                 guard !Task.isCancelled, sessionEpoch == epoch else {
                     triggerBestEffortDisconnect()
@@ -192,8 +203,27 @@ final class HaruLiveSession: GeminiLiveSessionControlling {
                 }
                 issuedGrant = true
                 grant = try raw.validated(allowedHosts: allowedRelayHosts())
-            } catch let httpError as LAABridgeHTTPError where httpError.status == 409 {
+            } catch let httpError as LAABridgeHTTPError where httpError.code == "haru_voice_slot_unavailable" {
+                fail(.voiceSlotUnavailable, epoch: epoch)
+                return
+            } catch let httpError as LAABridgeHTTPError where httpError.status == 409 || httpError.code == "haru_busy" {
                 fail(.busy, epoch: epoch)
+                return
+            } catch let bridgeError as LAABridgeError {
+                switch bridgeError {
+                case .conflict:
+                    fail(.busy, epoch: epoch)
+                case .other(let status, let code):
+                    if code == "haru_voice_slot_unavailable" {
+                        fail(.voiceSlotUnavailable, epoch: epoch)
+                    } else if status == 409 || code == "haru_busy" {
+                        fail(.busy, epoch: epoch)
+                    } else {
+                        fail(.unavailable, epoch: epoch)
+                    }
+                default:
+                    fail(.unavailable, epoch: epoch)
+                }
                 return
             } catch is HaruGrantValidationError {
                 fail(.badGrant, epoch: epoch)
@@ -207,8 +237,21 @@ final class HaruLiveSession: GeminiLiveSessionControlling {
             socket = candidate
             activeToken = grant.token
 
-            let setupFrame = HaruLiveProtocol.encodeSetup(sampleRate: Int(HaruLiveProtocol.inputSampleRate), voiceSlot: voiceSlot ?? grant.voiceSlot)
-            let handshakeResult = await performHandshake(socket: candidate, setupFrame: setupFrame, epoch: epoch, hardDeadline: deadline)
+            let requestedSlot = voiceSlot ?? grant.voiceSlot
+            let enforceStrictStaffSlot = (requestedSlot != nil && requestedSlot != "default") && (requireStaffVoice || grant.strict)
+            let setupFrame = HaruLiveProtocol.encodeSetup(
+                sampleRate: Int(HaruLiveProtocol.inputSampleRate),
+                voiceSlot: requestedSlot,
+                strict: enforceStrictStaffSlot
+            )
+            let handshakeResult = await performHandshake(
+                socket: candidate,
+                setupFrame: setupFrame,
+                requestedSlot: requestedSlot,
+                strictStaffSlot: enforceStrictStaffSlot,
+                epoch: epoch,
+                hardDeadline: deadline
+            )
 
             guard !Task.isCancelled, sessionEpoch == epoch else {
                 candidate.close()
@@ -260,6 +303,8 @@ final class HaruLiveSession: GeminiLiveSessionControlling {
     private func performHandshake(
         socket: HaruRelaySocket,
         setupFrame: Data,
+        requestedSlot: String?,
+        strictStaffSlot: Bool,
         epoch: UInt64,
         hardDeadline: ContinuousClock.Instant
     ) async -> HandshakeOutcome {
@@ -279,11 +324,29 @@ final class HaruLiveSession: GeminiLiveSessionControlling {
             while !Task.isCancelled, sessionEpoch == epoch {
                 let raw = try await socket.receive()
                 switch HaruLiveProtocol.decode(raw) {
-                case .setupAck(let slot, let mode):
-                    activeVoiceSlot = slot
-                    activeVoiceMode = mode
+                case .setupAck(let ack):
+                    if !ack.ok || ack.error != nil {
+                        socket.close()
+                        return .terminal(.voiceSlotUnavailable)
+                    }
+                    if strictStaffSlot {
+                        let ackedSlot = HaruLiveProtocol.normalizedVoiceSlot(ack.voiceSlot)
+                        guard let expected = requestedSlot,
+                              ackedSlot == expected,
+                              ack.mode == "custom_slot" else {
+                            socket.close()
+                            return .terminal(.voiceSlotUnavailable)
+                        }
+                    }
+                    activeVoiceSlot = ack.voiceSlot ?? "default"
+                    activeVoiceMode = ack.mode
                     return .ready
                 case .handshake:
+                    if strictStaffSlot {
+                        // A strict staff call must wait for setup_ack confirming the exact custom_slot;
+                        // never proceed on a raw handshake byte that could speak in default synthetic voice.
+                        continue
+                    }
                     return .ready
                 case .audio, .textIgnored, .unknown:
                     continue
@@ -354,9 +417,13 @@ final class HaruLiveSession: GeminiLiveSessionControlling {
                         }
                         onEvent?(event)
                     }
-                case .setupAck(let slot, let mode):
-                    activeVoiceSlot = slot
-                    activeVoiceMode = mode
+                case .setupAck(let ack):
+                    if !ack.ok || ack.error != nil {
+                        fail(.voiceSlotUnavailable, epoch: epoch)
+                        return
+                    }
+                    activeVoiceSlot = ack.voiceSlot ?? "default"
+                    activeVoiceMode = ack.mode
                 case .handshake, .textIgnored, .unknown:
                     continue
                 }
