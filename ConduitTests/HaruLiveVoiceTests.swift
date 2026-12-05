@@ -393,7 +393,7 @@ final class HaruLiveVoiceTests: XCTestCase {
         let haruPlan = try XCTUnwrap(LAAEmployeeCallPlan.make(profile: "laa-monet", route: .haru(fallback: .localLive), savedVoice: nil))
         app.laaStaffCallPlan = haruPlan
         app.laaHaruCallShown = true
-        XCTAssertNil(app.voiceCallRecorder, "Haru must never start voice recording")
+        XCTAssertNil(app.voiceCallRecorderSessionIDForTesting, "Haru must never start voice recording")
 
         // Trigger synchronous fallback
         app.laaHaruCallFailed(.unavailable)
