@@ -7,6 +7,7 @@ import { IDEMPOTENCY_RETENTION_MS, PAIRING_TTL_MS } from '../src/config.mjs';
 import { createBridge } from '../src/http.mjs';
 import { laneClient } from '../src/lane/client.mjs';
 import { issuePairing } from '../src/pairing.mjs';
+import { isStandingProfile } from '../src/sessions/auto-router.mjs';
 import { sessionOptionsFrom, sessionOptionsReader } from '../src/sessions/options.mjs';
 import { createSessionService } from '../src/sessions/service.mjs';
 import { createSessionStore } from '../src/sessions/store.mjs';
@@ -500,4 +501,62 @@ test('Pi MiniMax M4 and full Session -> Staff Chat parity preserve billing, mete
   const badDefault = structuredClone(table);
   badDefault.picker.defaultProfile = 'pi-minimax-m4-high';
   assert.equal(sessionOptionsFrom(badDefault).defaultProfile, null, 'Pi MiniMax M4 must never become the automatic default');
+});
+
+test('Antigravity Orchestrator (Neon) is exposed as a distinct manual-only Session option bounded to Antigravity', () => {
+  const table = {
+    models: {
+      'claude-opus-5-5': { label: 'Claude Opus 5.5', modelId: 'claude-opus-5-5' },
+      'gemini-4-neon': { label: 'Gemini 4 Neon', modelId: 'gemini-4-neon' },
+      'gemini-4-hydrogen': { label: 'Gemini 4 Hydrogen', modelId: 'gemini-4-hydrogen' },
+      'gemini-pro-orchestrator-neon': { label: 'Orchestrator（Neon＋Hydrogen）', modelId: 'gemini-pro-orchestrator-neon' },
+    },
+    profiles: {
+      'opus-medium': { model: 'claude-opus-5-5', harness: 'claude', effort: 'medium' },
+      'neon-high': { model: 'gemini-4-neon', harness: 'antigravity', effort: 'high' },
+      'hydrogen-high': { model: 'gemini-4-hydrogen', harness: 'antigravity', effort: 'high' },
+      'neon-orchestrator': { model: 'gemini-pro-orchestrator-neon', harness: 'antigravity', effort: 'high', manual: true },
+      'pi-bad-orchestrator': { model: 'gemini-pro-orchestrator-neon', harness: 'pi', effort: 'high', manual: true },
+    },
+    entrances: [
+      { kind: 'work', status: 'manual', work: { provider: 'antigravity', model: 'gemini-pro-orchestrator-neon', thinking: null } },
+    ],
+    employees: { providers: { claude: 'claude-subscription-directsdk-experimental', antigravity: 'laa-agy', pi: 'laa-pi' } },
+    picker: {
+      defaultProfile: 'opus-medium',
+      harnesses: [
+        group('hermes', 'Hermes', 0),
+        group('antigravity', 'Google AI Ultra（Neon / Hydrogen）', 1),
+        group('claude', 'Claude Max（Opus / Mythos）', 2),
+        group('pi', 'Pi', 3),
+      ],
+      models: [
+        model('claude', 'claude-opus-5-5', ['opus-medium'], 'medium', ['session', 'chat']),
+        model('antigravity', 'gemini-4-neon', ['neon-high'], 'high', ['session', 'chat']),
+        model('antigravity', 'gemini-4-hydrogen', ['hydrogen-high'], 'high', ['session', 'chat']),
+        model('antigravity', 'gemini-pro-orchestrator-neon', ['neon-orchestrator'], 'high', ['session', 'chat']),
+        model('pi', 'gemini-pro-orchestrator-neon', ['pi-bad-orchestrator'], 'high', ['session']),
+      ],
+    },
+  };
+  const opt = sessionOptionsFrom(table, () => ({ available: true }));
+  const agyModels = opt.models.filter((m) => m.harnessId === 'antigravity');
+  assert.deepEqual(agyModels.map((m) => m.model), ['gemini-4-neon', 'gemini-4-hydrogen', 'gemini-pro-orchestrator-neon']);
+  const orch = agyModels[2];
+  assert.equal(orch.label, 'Orchestrator（Neon＋Hydrogen）');
+  assert.equal(orch.provider, 'antigravity');
+  assert.equal(orch.manual, true);
+  assert.equal(orch.metered, undefined);
+  assert.match(orch.billing, /手動専用（内蔵Orchestrator）/);
+  const orchProfile = opt.profiles.find((p) => p.id === 'neon-orchestrator');
+  assert.equal(orchProfile.manual, true);
+  assert.equal(orchProfile.metered, false);
+  // Bounded to Antigravity only: Pi orchestrator entry is dropped and Staff Chat never includes Orchestrator.
+  assert.ok(!opt.models.some((m) => m.model === 'gemini-pro-orchestrator-neon' && m.provider !== 'antigravity'));
+  assert.ok(!opt.chat.models.some((m) => m.chatModel === 'gemini-pro-orchestrator-neon'));
+  // Strictly excluded from automatic default selection and auto-router standing profiles.
+  const badDefault = structuredClone(table);
+  badDefault.picker.defaultProfile = 'neon-orchestrator';
+  assert.equal(sessionOptionsFrom(badDefault).defaultProfile, null);
+  assert.equal(isStandingProfile('neon-orchestrator'), false);
 });

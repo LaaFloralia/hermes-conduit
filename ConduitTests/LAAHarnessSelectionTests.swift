@@ -114,6 +114,7 @@ final class LAAHarnessSelectionTests: XCTestCase {
         XCTAssertEqual(LAAModelCapsule.readableName("swe-2-1-medium"), "SWE-2.1")
         XCTAssertEqual(LAAModelCapsule.readableName("swe-2"), "SWE-2")
         XCTAssertEqual(LAAModelCapsule.readableName("gemini-pro-orchestrator-neon"), "Orchestrator（Neon＋Hydrogen）")
+        XCTAssertEqual(LAAModelDisplay.name("gemini-pro-orchestrator-neon"), "Orchestrator（Neon＋Hydrogen）")
         XCTAssertEqual(LAAModelCapsule.readableName("deepseek-v4.1-flash-abliterated-fast"), "DeepSeek V4.1 Flash Abliterated")
         XCTAssertEqual(LAAModelDisplay.name("swe-2-1-medium"), "SWE-2.1")
         XCTAssertTrue(LAAHarness.metered(workProvider: "claude-api"))
@@ -298,6 +299,11 @@ final class LAAHarnessSelectionTests: XCTestCase {
         XCTAssertEqual(fromPiApi.profile, "opus-medium")
         let fromNeon = LAAWorkModelSelection.initialDefaultProfile(in: options, last: .init(profile: "neon-high", fast: false))
         XCTAssertEqual(fromNeon.profile, "neon-high")
+        // Built-in Orchestrator (Neon) is distinct under Antigravity and strictly manual-only (never restored as default).
+        let antigravityModels = groups[1].models
+        XCTAssertEqual(antigravityModels.map(\.model), ["gemini-4-neon", "gemini-pro-orchestrator-neon"])
+        let fromOrchestrator = LAAWorkModelSelection.initialDefaultProfile(in: options, last: .init(profile: "neon-orchestrator", fast: false))
+        XCTAssertEqual(fromOrchestrator.profile, "opus-medium")
         // Mid-session cross-provider switch offers Medium-effort targets too (Claude Opus Medium, Pi Claude API Medium).
         let opusModel = try XCTUnwrap(groups[0].models.first)
         let piOpusModel = try XCTUnwrap(groups[2].models.last)

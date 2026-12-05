@@ -33,6 +33,7 @@ const MANUAL_OPT_IN_ROUTES = new Set(['pi-opencode-go', 'pi-colab-llm']);
 const UNCENSORED_ROUTES = new Set(['dsh-refuseless', 'pi-refuseless', 'pi-colab-llm']);
 const NON_CONFIDENTIAL_ROUTES = new Set(['dsh', 'pi-opencode-go', 'opencode-go']);
 const NON_DEFAULT_PROVIDERS = new Set([...MANUAL_API_ROUTES, ...MANUAL_OPT_IN_ROUTES, 'pi-local', 'dsh']);
+const ORCHESTRATOR_MODELS = new Set(['gemini-pro-orchestrator-neon']);
 // The model id a Work entrance and the launch body carry for a profile.
 const DSH_ROUTES = { dsh: 'opencode-go', 'dsh-venice': 'venice', 'dsh-refuseless': 'refuseless' };
 const SUBSCRIPTION_PROVIDERS = new Set(['claude', 'pi', 'codex', 'antigravity', 'dsh']);
@@ -42,7 +43,9 @@ function billingLabel(provider, model) {
     case 'pi': return 'ChatGPT 定額 · Pi';
     case 'antigravity': return ['claude-opus-5-5', 'claude-sonnet-5-5', 'gpt-oss-120b'].includes(model)
       ? 'Pro優先 → Ultra · Claude & GPT別枠'
-      : 'Pro優先 → Ultra · 開始時固定';
+      : ORCHESTRATOR_MODELS.has(model)
+        ? 'Pro優先 → Ultra · 手動専用（内蔵Orchestrator）'
+        : 'Pro優先 → Ultra · 開始時固定';
     case 'pi-gemini-api': return 'Gemini API（月上限解除・自動チャージOFF）';
     case 'pi-claude-api': return 'Claude APIクレジット（12-13期限）';
     case 'dsh': return 'OpenCode Go 定額 · DSH Worker';
@@ -137,6 +140,8 @@ function pickerOptions(table, availability) {
       const manualOptIn = MANUAL_OPT_IN_ROUTES.has(provider);
       const uncensored = UNCENSORED_ROUTES.has(provider) || /abliterated|uncensored/i.test(modelId);
       const agy3p = provider === 'antigravity' && !model.startsWith('gemini-');
+      const isOrchestrator = ORCHESTRATOR_MODELS.has(model) || ORCHESTRATOR_MODELS.has(modelId);
+      if (isOrchestrator && provider !== 'antigravity') continue;
       if ((metered || manualOptIn) && !(profile.manual === true && entranceExists(table, profile, ['manual']))) continue;
       if (agy3p && !entranceExists(table, profile, profile.manual === true ? ['manual', 'active'] : ['active'])) continue;
       const billing = billingLabel(provider, model);
@@ -146,14 +151,15 @@ function pickerOptions(table, availability) {
         ...(billing ? { billing } : {}),
         ...(uncensored ? { uncensored: true } : {}),
         ...(nonConfidential ? { nonConfidential: true } : {}),
-        ...(metered ? { manual: true, metered: true } : (provider === 'dsh' || manualOptIn || profile.manual === true) ? { manual: true, metered: false } : {}) },
+        ...(metered ? { manual: true, metered: true } : (provider === 'dsh' || manualOptIn || profile.manual === true || isOrchestrator) ? { manual: true, metered: false } : {}) },
       availability?.(provider) ?? null));
       efforts.add(effort);
     }
     if (!efforts.has(defaultEffort)) continue;
+    const isOrchestratorRow = ORCHESTRATOR_MODELS.has(model) || ORCHESTRATOR_MODELS.has(modelId);
     if (surfaces.includes('session')) {
       for (const choice of choices) profiles.set(choice.id, choice);
-      validDefault ||= choices.some(({ id, effort, provider }) => id === defaultProfile && effort === defaultEffort
+      validDefault ||= !isOrchestratorRow && choices.some(({ id, effort, provider }) => id === defaultProfile && effort === defaultEffort
         && table.profiles[id].manual !== true && !NON_DEFAULT_PROVIDERS.has(provider));
     }
     const first = choices[0];
@@ -176,7 +182,7 @@ function pickerOptions(table, availability) {
     // Owner 2026-12-04: every active Work Session model tagged for Chat is also selectable
     // in Staff Chat on its Hermes provider (legacy dsh-refuseless keeps laa-monet-uncensored;
     // Pi routes map through laa-pi; Devin maps through laa-devin; Antigravity maps through laa-agy).
-    if (!chatHarness || !surfaces.includes('chat')) continue;
+    if (!chatHarness || !surfaces.includes('chat') || isOrchestratorRow) continue;
     const chatProvider = provider === 'dsh-refuseless' ? 'laa-monet-uncensored'
       : table.employees?.providers?.[provider] ?? (provider === 'dsh' ? 'laa-dsh' : null);
     if (typeof chatProvider !== 'string' || !chatProvider) continue;

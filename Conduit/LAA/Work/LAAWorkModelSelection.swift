@@ -116,6 +116,7 @@ extension LAAWorkModelSelection {
     static func isAllowedInitialDefault(_ profile: LAAWorkSessionOptions.Profile) -> Bool {
         if profile.available == false { return false }
         if metered(profile) || profile.manual == true { return false }
+        if profile.model.lowercased().hasPrefix("gemini-pro-orchestrator") { return false }
         let provider = profile.provider.lowercased()
         if ["dsh", "dsh-refuseless", "dsh-venice", "deepseek", "pi-opencode-go", "opencode-go", "pi-colab-llm", "pi-local"].contains(provider) { return false }
         if let harness = profile.harness?.lowercased(),

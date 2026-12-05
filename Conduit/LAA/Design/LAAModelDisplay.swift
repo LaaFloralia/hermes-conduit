@@ -16,6 +16,9 @@ enum LAAModelDisplay {
             model = String(model[model.index(after: colon)...])
         }
         let lower = model.lowercased()
+        if lower == "gemini-pro-orchestrator-neon" {
+            return "Orchestrator（Neon＋Hydrogen）"
+        }
         if lower.hasPrefix("gemini-") {
             let words = model.dropFirst("gemini-".count).split(separator: "-")
                 .filter { !["low", "medium", "high", "xhigh", "max"].contains($0.lowercased()) }
