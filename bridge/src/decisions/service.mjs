@@ -4,6 +4,8 @@ import { classifyAudience } from '../notify/audience.mjs';
 import { BridgeError, badRequest } from '../errors.mjs';
 import { assertOwnerSurface } from '../owner-surface.mjs';
 import { decisionCategory } from './store.mjs';
+import { dirname, join } from 'node:path';
+import { createJsonFile } from '../routes/state-file.mjs';
 
 const RAW_PC_CLI_RE = /\bnode\s+\/Users\/\S+|(?:^|[\s`"'(])(?:bash|sh|zsh|launchctl|npm|pnpm|git|curl)\s+(?:[-./A-Za-z0-9_]+\S*)|(?:^|[\s`"'(])op\s+(?:run|read|item|signin|whoami)\b|op:\/\/[^\s]+|(?:端末|ターミナル)(?:で|から)実行/imu;
 const CHROME_LOGIN_RE = /(?:Chrome|ブラウザ)\s*(?:で|に|から|の)?.{0,24}(?:ログイン|サインイン|再ログイン)|(?:ログイン|サインイン|再ログイン).{0,24}(?:Chrome|ブラウザ)/iu;
@@ -61,9 +63,68 @@ function sinceTime(since) {
   return Date.parse(since);
 }
 
+// The All Staff requests a decision holds up (wp3 `relatedFollowups`, 2026-12-06).
+// Read-only and additive: an unreadable followups file yields [] and never fails
+// the decision read. Linked means the followup names the decision's Bridge
+// session or its Work agent (case-insensitive), or that session's requestId.
+export const RELATED_FOLLOWUP_STATUSES = Object.freeze(['ready', 'in_progress', 'triggered', 'waiting']);
+export const RELATED_FOLLOWUPS_MAX = 3;
+const RELATED_TITLE_MAX = 140;
+const lowerId = (v) => (typeof v === 'string' && v.trim() ? v.trim().toLowerCase() : null);
+function relatedTitle(raw) {
+  if (typeof raw !== 'string') return null;
+  const clean = raw.replace(/[\u0000-\u001f\u007f]/g, ' ').trim().replace(/\s+/g, ' ');
+  return clean ? [...clean].slice(0, RELATED_TITLE_MAX).join('') : null;
+}
+export function indexRelatedFollowups(followups) {
+  const bySession = new Map(), byRequest = new Map();
+  const rank = Object.fromEntries(RELATED_FOLLOWUP_STATUSES.map((s, i) => [s, i]));
+  const add = (map, key, entry) => { if (key) (map.get(key) ?? map.set(key, new Set()).get(key)).add(entry); };
+  for (const f of Array.isArray(followups) ? followups : []) {
+    if (!f || typeof f.id !== 'string' || !Object.hasOwn(rank, f.status)) continue;
+    const title = relatedTitle(f.title);
+    if (!title) continue;
+    const entry = { id: f.id, title, status: f.status, rank: rank[f.status], updatedAt: String(f.updatedAt ?? '') };
+    for (const sid of [f.linkedSessionId, ...(Array.isArray(f.linkedSessionIds) ? f.linkedSessionIds : [])]) add(bySession, lowerId(sid), entry);
+    for (const rid of [f.linkedRequestId, f.target?.requirementId]) if (typeof rid === 'string' && rid.trim()) add(byRequest, rid.trim(), entry);
+  }
+  return { bySession, byRequest };
+}
+export function relatedFollowupsFor(index, { sessionIds = [], requestId = null } = {}) {
+  if (!index) return [];
+  const found = new Set();
+  for (const id of sessionIds) for (const e of index.bySession.get(lowerId(id)) ?? []) found.add(e);
+  if (typeof requestId === 'string' && requestId.trim()) for (const e of index.byRequest.get(requestId.trim()) ?? []) found.add(e);
+  return [...found].sort((a, b) => a.rank - b.rank || b.updatedAt.localeCompare(a.updatedAt) || a.id.localeCompare(b.id))
+    .slice(0, RELATED_FOLLOWUPS_MAX).map(({ id, title, status }) => ({ id, title, status }));
+}
+
 export function createDecisionService({ store, sessionStore = null, sessions = null, daemon = null, notify = notifyOwner,
-  refs = null, observeRefs = null, refreshBadge = null, log = null, now = () => Date.now(), limits = WAIT_LIMITS }) {
+  refs = null, observeRefs = null, refreshBadge = null, log = null, now = () => Date.now(), limits = WAIT_LIMITS,
+  followupsFile = typeof store?.file === 'string' ? join(dirname(store.file), 'all-staff-followups.json') : null }) {
   const sessionRef = (id) => refs?.('session', id) ?? null;
+  const followupsState = followupsFile ? createJsonFile({ file: followupsFile, initial: () => ({ items: [] }) }) : null;
+  // One read of each store per call, indexed in memory (PROJECT-RULES).
+  function relatedContext() {
+    let index = null, sessionsById = new Map(), sessionsByAgent = new Map();
+    try { index = indexRelatedFollowups(followupsState?.readView().items); } catch { index = null; }
+    if (index) {
+      try {
+        for (const r of sessionStore?.all() ?? []) {
+          sessionsById.set(r.id, r);
+          const agent = lowerId(r.delegate?.sessionId);
+          if (agent && !sessionsByAgent.has(agent)) sessionsByAgent.set(agent, r);
+        }
+      } catch { sessionsById = new Map(); sessionsByAgent = new Map(); }
+    }
+    return { index, sessionsById, sessionsByAgent };
+  }
+  function relatedFor(context, { sessionId, paseoAgentId = null, session = undefined }) {
+    if (!context.index) return [];
+    const row = session ?? (sessionId && context.sessionsById.get(sessionId)) ?? context.sessionsByAgent.get(lowerId(paseoAgentId)) ?? null;
+    return relatedFollowupsFor(context.index, { sessionIds: [sessionId, row?.delegate?.sessionId, paseoAgentId], requestId: row?.requestId ?? null });
+  }
+  const withRelated = (item, context, source) => ({ ...item, relatedFollowups: relatedFor(context, source) });
   function view(record) {
     const { requestId, previousAttempt, ...visible } = record;
     return { ...visible, ref: refs?.('decision', record.id) ?? record.ref, sourceRef: sessionRef(record.source.sessionId) };
@@ -167,7 +228,8 @@ export function createDecisionService({ store, sessionStore = null, sessions = n
       })();
       await listSyncing;
     }
-    const items = store.all().filter((r) => onDecisionBoard(r, now())).map((r) => ({ kind: 'board', ...view(r) }));
+    const related = relatedContext();
+    const items = store.all().filter((r) => onDecisionBoard(r, now())).map((r) => withRelated({ kind: 'board', ...view(r) }, related, r.source ?? {}));
     for (const r of (local || sessions) ? sessionStore?.all() ?? [] : []) {
       if (!awaitingNative(r)) continue;
       // Native requests stay in their persisted session records and use the
@@ -176,7 +238,8 @@ export function createDecisionService({ store, sessionStore = null, sessions = n
       const first = detail?.requests?.[0];
       items.push({ kind: 'session', sessionId: r.id, ref: sessionRef(r.id), title: r.name, status: 'open', category: 'unmarked', ownerKind: null,
         summary: first?.questions?.[0]?.question || first?.name || '判断待ち', kinds: r.pending?.kinds ?? [],
-        ...(local ? { requestHash: r.pending?.hash ?? null } : {}), createdAt: r.createdAt, deadline: null });
+        ...(local ? { requestHash: r.pending?.hash ?? null } : {}), createdAt: r.createdAt, deadline: null,
+        relatedFollowups: relatedFor(related, { sessionId: r.id, session: r }) });
     }
     items.sort((a, b) => Number(b.delivery?.state === 'failed') - Number(a.delivery?.state === 'failed')
       || (a.deadline === null ? Infinity : Date.parse(a.deadline)) - (b.deadline === null ? Infinity : Date.parse(b.deadline))
@@ -265,7 +328,10 @@ export function createDecisionService({ store, sessionStore = null, sessions = n
   }
   return {
     view, hasOpen, sync, list, deliverWaiting,
-    get: (id) => view(store.get(id)),
+    get: (id) => {
+      const record = store.get(id);
+      return withRelated(view(record), relatedContext(), record.source ?? {});
+    },
     image: (id, imgId, size) => store.image(id, imgId, size),
     add(body, imageInputs, { author = 'owner' } = {}) {
       // C-5: what an agent files reaches the owner verbatim, so it must read as owner text.

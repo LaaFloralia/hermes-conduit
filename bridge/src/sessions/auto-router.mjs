@@ -5,19 +5,19 @@ import { BridgeError } from '../errors.mjs';
 export const TIERS = Object.freeze(['S', 'M', 'L', 'Hard', 'Critical']);
 export const ROUTE_POLICY = 'bridge-subscriptions-v1';
 const routes = {
-  architecture: ['H1/-/-', 'O1/W1/N2', 'N2/W2/O2', 'N3/W3/O2', 'N3/W3/O2'],
-  implementation: ['H1/-/-', 'O1/W1/-', 'N2/W2/O2', 'N3/W3/O2', 'N3/W3/O2'],
-  design: ['O1/-/-', 'O1/O1/-', 'O2/O1/N2', 'O2/O1/N2', 'O3/O1/N2'],
-  japanese: ['H0/-/-', 'H2/W1/-', 'N2/W2/O1', 'N3/W2/O2', 'N3/W3/O2'],
-  research: ['H1/-/-', 'N1/W1/-', 'N2/W2/O1', 'N3/W3/O2', 'N3/W3/O2'],
-  security: ['S1/-/-', 'O1/W1/N2', 'N2/W2/O2', 'N3/W3/O2', 'N3/W3/O2'],
-  routine: ['C/-/-', 'H1/-/-', 'H2/-/-', 'N2/W2/O2', 'N3/W3/O2'],
+  architecture: ['O1/-/-', 'O1/W1/N2', 'N2/W2/O2', 'N3/W3/A1', 'N3/W3/A1'],
+  implementation: ['O1/-/-', 'O1/W1/-', 'N2/W2/O2', 'N3/W3/A1', 'N3/W3/A1'],
+  design: ['N3/-/-', 'N3/O1/-', 'N3/O1/A1', 'N3/O1/A1', 'N3/O1/A1'],
+  japanese: ['H0/-/-', 'H2/W1/-', 'N2/W2/O1', 'N3/W2/A1', 'N3/W3/A1'],
+  research: ['H1/-/-', 'N1/W1/-', 'N2/W2/O1', 'N3/W3/A1', 'N3/W3/A1'],
+  security: ['S1/-/-', 'O1/W1/N2', 'N2/W2/O2', 'N3/W3/A1', 'N3/W3/A1'],
+  routine: ['C/-/-', 'H1/-/-', 'H2/-/-', 'N2/W2/A1', 'N3/W3/A1'],
 };
 const profiles = { H0: 'hydrogen-low', H1: 'hydrogen-medium', H2: 'hydrogen-high', N1: 'neon-medium',
-  N2: 'neon-high', N3: 'neon-xhigh', O1: 'opus-medium', O2: 'opus-high', O3: 'opus-xhigh', S1: 'sonnet-medium',
-  W1: 'W1', W2: 'W2', W3: 'W3', C: 'code', '-': null };
+  N2: 'neon-high', N3: 'neon-xhigh', O1: 'opus-medium', O2: 'opus-high', S1: 'sonnet-medium',
+  A1: 'mythos-high', W1: 'W1', W2: 'W2', W3: 'W3', C: 'code', '-': null };
 const fallback = { H0: 'sonnet-medium', H1: 'sonnet-medium', H2: 'sonnet-high', N1: 'opus-medium',
-  N2: 'opus-high', N3: 'opus-high', O1: 'neon-medium', O2: 'neon-high', O3: 'neon-xhigh', S1: 'hydrogen-medium' };
+  N2: 'opus-high', N3: 'opus-high', O1: 'neon-medium', O2: 'neon-high', S1: 'hydrogen-medium' };
 const domainSignals = {
   security: /security|threat|credential|permission|セキュリティ|権限|認証|脆弱性/iu,
   design: /visual|design (?:a |the )?(?:logo|layout|ui)|branding|typography|logo|illustration|見た目|デザイン|ロゴ|配色/iu,
@@ -59,9 +59,11 @@ export function planRoute({ tier, domain }, { isChild = false, parentProvider, r
     const nativeClaude = parentProvider === 'claude';
     const nativeGoogle = ['antigravity', 'laa-agy'].includes(parentProvider);
     const visual = domain === 'design';
-    if ((!nativeClaude && !nativeGoogle) || (visual && !nativeClaude) || role === 'advisor') return { hold: 'child_transport_unavailable' };
-    return { profile: visual ? 'opus-medium' : nativeClaude ? (TIERS.indexOf(tier) >= 2 ? 'sonnet-high' : 'sonnet-medium')
-      : (TIERS.indexOf(tier) >= 2 ? 'hydrogen-high' : 'hydrogen-medium'), fallback: null, worker: null, advisor: null };
+    if ((!nativeClaude && !nativeGoogle) || role === 'advisor') return { hold: 'child_transport_unavailable' };
+    if (visual) return { profile: nativeClaude ? 'opus-high' : 'neon-xhigh', fallback: null, worker: null, advisor: null };
+    const hard = TIERS.indexOf(tier) >= 3;
+    if (nativeClaude) return { profile: hard ? 'opus-high' : 'opus-medium', fallback: null, worker: null, advisor: null };
+    return { profile: hard ? 'agy-opus-high' : 'agy-opus-medium', fallback: hard ? 'opus-high' : 'opus-medium', worker: null, advisor: null };
   }
   return { profile: profiles[parent], fallback: domain === 'design' ? null : fallback[parent], worker: profiles[worker], advisor: profiles[advisor] };
 }
@@ -102,8 +104,8 @@ export async function raiseGrade(floor, { decider, timeoutMs = 1500 } = {}) {
   } catch { return floor; } finally { clearTimeout(timer); }
 }
 
-export const isStandingProfile = (id) => /^(?:(?:neon|hydrogen|opus|sonnet)-(?:low|medium|high|xhigh)|mythos-high)$/.test(id);
-const EXHAUSTION = new Set(['agy_gemini_exhausted', 'claude_below_reserve', 'claude_hold_active']);
+export const isStandingProfile = (id) => /^(?:(?:neon|hydrogen|opus|sonnet)-(?:low|medium|high|xhigh)|agy-opus-(?:medium|high)|mythos-high)$/.test(id);
+const EXHAUSTION = new Set(['agy_gemini_exhausted', 'agy_3p_exhausted', 'claude_below_reserve', 'claude_hold_active']);
 const receivedQuotaSignal = (v) => v?.raw?.schema === 'laa.quota-gate.v1' && EXHAUSTION.has(v.reason);
 
 export async function admitRoute(plan, { check, offered, quotaError }) {

@@ -30,19 +30,21 @@
     ]
   },
   "implementation": {
-    "defaultProfile": "neon-xhigh",
+    "defaultProfile": "neon-high",
     "allowedProfiles": [
-      "neon-xhigh",
       "neon-high",
-      "neon-medium",
-      "hydrogen-high",
-      "hydrogen-medium",
-      "opus-high",
+      "neon-xhigh",
       "opus-medium",
+      "opus-high",
+      "mythos-high",
+      "agy-opus-medium",
+      "agy-opus-high",
+      "sonnet-high",
       "sonnet-medium",
-      "sonnet-high"
+      "hydrogen-high",
+      "hydrogen-medium"
     ],
-    "comment": "2026-12-05: default parent standardized to Gemini 4 Neon XHigh (neon-xhigh; neon-orchestrator forbidden) with Claude Mythos 5.2 read-only advisor priority; all launches require quota preflight."
+    "comment": "2026-12-06: default parent Gemini 4 Neon High (neon-high; neon-orchestrator forbidden); hard or optimization-critical work and design/Studio/motion use neon-xhigh; simple/light parents use Opus (agy-opus-medium -> opus-medium via laa-quota-gate, High when needed); Claude Mythos 5.2 High (mythos-high) is the first read-only design adviser and manual-only for non-confidential hard design or important design direction (CVP boundary, no substitute); children default to Opus Medium (agy-opus-medium -> opus-medium -> Hydrogen under Neon parents; opus-medium under Claude parents, Rule G); GPT, Devin, DeepSeek/OpenCode Go, Colab and metered API stay out of automatic routing; all launches require quota preflight."
   },
   "session": {
     "mode": "bypass"
