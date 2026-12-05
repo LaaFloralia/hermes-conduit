@@ -41,11 +41,12 @@ struct LAAButtonMetrics: Equatable {
     /// Background separation ring around the dot, as on `LAANotificationBadge`.
     static var dotRing: CGFloat { LAAStroke.icon * LAAType.platformScale }
 
-    /// The dot's center sits on the visual circle's rim at 45° (top-right),
-    /// which keeps it clear of the centered glyph on both platforms.
+    /// Inset of the dot's center from the visual circle's top and trailing
+    /// edges: on the top-right rim at 45°, pushed out by a quarter of the dot
+    /// so the ring clears glyphs that reach their top-right corner (checklist).
     static var dotCenterInset: CGFloat {
         let radius = chromeIcon.visual / 2
-        return radius - radius * 0.7071
+        return radius - (radius + dotDiameter / 4) * 0.7071
     }
 }
 
