@@ -9,16 +9,26 @@ import { createSessionService } from '../src/sessions/service.mjs';
 import { createSessionStore } from '../src/sessions/store.mjs';
 
 const matrix = {
-  architecture: ['hydrogen-medium', 'opus-medium', 'neon-high', 'neon-xhigh', 'neon-xhigh'],
-  implementation: ['hydrogen-medium', 'opus-medium', 'neon-high', 'neon-xhigh', 'neon-xhigh'],
-  design: ['opus-medium', 'opus-medium', 'opus-high', 'opus-high', 'opus-xhigh'],
+  architecture: ['opus-medium', 'opus-medium', 'neon-high', 'neon-xhigh', 'neon-xhigh'],
+  implementation: ['opus-medium', 'opus-medium', 'neon-high', 'neon-xhigh', 'neon-xhigh'],
+  design: ['neon-xhigh', 'neon-xhigh', 'neon-xhigh', 'neon-xhigh', 'neon-xhigh'],
   japanese: ['hydrogen-low', 'hydrogen-high', 'neon-high', 'neon-xhigh', 'neon-xhigh'],
   research: ['hydrogen-medium', 'neon-medium', 'neon-high', 'neon-xhigh', 'neon-xhigh'],
   security: ['sonnet-medium', 'opus-medium', 'neon-high', 'neon-xhigh', 'neon-xhigh'],
   routine: ['routine_code_only', 'hydrogen-medium', 'hydrogen-high', 'routine_parent_review', 'routine_parent_review'],
 };
 
-test('all 35 standing cells avoid retired providers, preserve visual lanes, and hold run-like complex routines', () => {
+const advisorMatrix = {
+  architecture: [null, 'neon-high', 'opus-high', 'mythos-high', 'mythos-high'],
+  implementation: [null, null, 'opus-high', 'mythos-high', 'mythos-high'],
+  design: [null, null, 'mythos-high', 'mythos-high', 'mythos-high'],
+  japanese: [null, null, 'opus-medium', 'mythos-high', 'mythos-high'],
+  research: [null, null, 'opus-medium', 'mythos-high', 'mythos-high'],
+  security: [null, 'neon-high', 'opus-high', 'mythos-high', 'mythos-high'],
+  routine: [null, null, null, null, null],
+};
+
+test('all 35 standing cells match the 2026-12-06 matrix, preserve visual lanes, and hold run-like complex routines', () => {
   for (const [domain, expected] of Object.entries(matrix)) {
     assert.deepEqual(TIERS.map((tier) => {
       const plan = planRoute({ domain, tier });
@@ -29,10 +39,53 @@ test('all 35 standing cells avoid retired providers, preserve visual lanes, and 
       if (domain === 'design') assert.equal(plan.fallback, null);
       return plan.profile;
     }), expected);
+    assert.deepEqual(TIERS.map((tier) => planRoute({ domain, tier }).advisor), advisorMatrix[domain]);
   }
-  assert.equal(planRoute({ tier: 'M', domain: 'design' }, { isChild: true, parentProvider: 'antigravity' }).hold, 'child_transport_unavailable');
-  assert.equal(planRoute({ tier: 'L', domain: 'implementation' }, { isChild: true, parentProvider: 'claude' }).profile, 'sonnet-high');
+  // Visual children: opus-high under Claude, neon-xhigh under Google, fallback null.
+  for (const tier of TIERS) {
+    assert.deepEqual(planRoute({ tier, domain: 'design' }, { isChild: true, parentProvider: 'claude' }), { profile: 'opus-high', fallback: null, worker: null, advisor: null });
+    for (const parentProvider of ['antigravity', 'laa-agy']) {
+      assert.deepEqual(planRoute({ tier, domain: 'design' }, { isChild: true, parentProvider }), { profile: 'neon-xhigh', fallback: null, worker: null, advisor: null });
+    }
+  }
+  // Non-visual children: Opus Medium (Hard+ -> High) under Claude; agy-opus -> opus fallback under Google.
+  for (const tier of ['S', 'M', 'L']) {
+    assert.deepEqual(planRoute({ tier, domain: 'implementation' }, { isChild: true, parentProvider: 'claude' }), { profile: 'opus-medium', fallback: null, worker: null, advisor: null });
+    assert.deepEqual(planRoute({ tier, domain: 'implementation' }, { isChild: true, parentProvider: 'antigravity' }), { profile: 'agy-opus-medium', fallback: 'opus-medium', worker: null, advisor: null });
+  }
+  for (const tier of ['Hard', 'Critical']) {
+    assert.deepEqual(planRoute({ tier, domain: 'implementation' }, { isChild: true, parentProvider: 'claude' }), { profile: 'opus-high', fallback: null, worker: null, advisor: null });
+    assert.deepEqual(planRoute({ tier, domain: 'implementation' }, { isChild: true, parentProvider: 'laa-agy' }), { profile: 'agy-opus-high', fallback: 'opus-high', worker: null, advisor: null });
+  }
+  assert.equal(planRoute({ tier: 'L', domain: 'implementation' }, { isChild: true, parentProvider: 'claude', role: 'advisor' }).hold, 'child_transport_unavailable');
+  assert.equal(planRoute({ tier: 'L', domain: 'design' }, { isChild: true, parentProvider: 'antigravity', role: 'advisor' }).hold, 'child_transport_unavailable');
   assert.equal(planRoute({ tier: 'L', domain: 'implementation' }, { isChild: true, parentProvider: 'pi-refuseless' }).hold, 'child_transport_unavailable');
+});
+
+test('every domain x tier x (parent, Claude child, Google child) never yields Mythos or manual profiles as profile or fallback', () => {
+  const manualBlocked = new Set(['mythos-high', 'opus-xhigh', 'neon-orchestrator']);
+  const modes = [
+    {},
+    { isChild: true, parentProvider: 'claude' },
+    { isChild: true, parentProvider: 'antigravity' },
+    { isChild: true, parentProvider: 'laa-agy' },
+  ];
+  for (const domain of Object.keys(matrix)) {
+    for (const tier of TIERS) {
+      for (const opts of modes) {
+        const plan = planRoute({ domain, tier }, opts);
+        if (plan.hold) continue;
+        assert.ok(isStandingProfile(plan.profile), `${domain}/${tier} profile=${plan.profile}`);
+        assert.ok(!plan.profile.startsWith('mythos-'), `${domain}/${tier} yielded Mythos profile`);
+        assert.ok(!manualBlocked.has(plan.profile), `${domain}/${tier} yielded manual profile ${plan.profile}`);
+        if (plan.fallback) {
+          assert.ok(isStandingProfile(plan.fallback), `${domain}/${tier} fallback=${plan.fallback}`);
+          assert.ok(!plan.fallback.startsWith('mythos-'), `${domain}/${tier} yielded Mythos fallback`);
+          assert.ok(!manualBlocked.has(plan.fallback), `${domain}/${tier} yielded manual fallback ${plan.fallback}`);
+        }
+      }
+    }
+  }
 });
 
 test('deterministic grading distinguishes risk floor, multi-surface and domain; D1 sends features only and can only raise', async () => {
@@ -77,6 +130,19 @@ test('one cross-subscription fallback checks the alternate independently; refusa
     } }), { code: 'quota_exhausted' });
     assert.deepEqual(checked, ['neon-xhigh']);
   }
+
+  // Google-parent non-visual child takes the Claude-subscription fallback on agy_3p_exhausted.
+  for (const [tier, primary, fb] of [['M', 'agy-opus-medium', 'opus-medium'], ['Hard', 'agy-opus-high', 'opus-high']]) {
+    const childPlan = planRoute({ tier, domain: 'implementation' }, { isChild: true, parentProvider: 'antigravity' });
+    const childSeen = [];
+    const sub = await admitRoute(childPlan, { offered, quotaError: quotaBlockedError, check: async (id) => {
+      childSeen.push(id);
+      return id === primary ? { decision: 'substitute', profile: fb, reason: 'agy_3p_exhausted', raw } : { decision: 'allow' };
+    } });
+    assert.deepEqual(childSeen, [primary, fb]);
+    assert.equal(sub.offered.id, fb);
+    assert.deepEqual(sub.substitution, { requestedProfile: primary, resolvedProfile: fb, reason: 'agy_3p_exhausted', resetsAt: null });
+  }
 });
 
 test('intake honors explicit pins and stored parent identity; automatic retry reuses the original admission', async (t) => {
@@ -101,10 +167,10 @@ test('intake honors explicit pins and stored parent identity; automatic retry re
   });
   const create = (body) => service.createSession({ body: { prompt: 'patch x.mjs', ...body }, deviceId: 'test-owner', owner: true });
   const unpinned = await create({ requestId: 'first' });
-  assert.equal(unpinned.session.profile, 'hydrogen-medium');
+  assert.equal(unpinned.session.profile, 'opus-medium');
   assert.equal(unpinned.session.autoRoute.tier, 'S');
   assert.equal((await create({ requestId: 'first' })).created, false);
-  await assert.rejects(create({ requestId: 'first', profile: 'hydrogen-medium' }), { code: 'request_id_conflict' });
+  await assert.rejects(create({ requestId: 'first', profile: 'opus-medium' }), { code: 'request_id_conflict' });
   const parent = await create({ requestId: 'project-parent', projectId: pin.id });
   assert.equal(parent.session.profile, 'opus-medium');
   assert.equal(parent.session.autoRoute, undefined);

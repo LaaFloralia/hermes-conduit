@@ -89,8 +89,12 @@ test('config: Mythos, Neon, and Opus High advise; implementation allows R3 seats
   assert.equal(pickAdvisor(config, { after: 'mythos-high' }), 'opus-high');
   assert.equal(pickAdvisor(config, { after: 'opus-high' }), 'neon-high');
   assert.equal(pickAdvisor(config, { after: 'neon-high' }), null);
-  assert.equal(config.implementation.defaultProfile, 'neon-xhigh');
-  assert.deepEqual(config.implementation.allowedProfiles, ['neon-xhigh', 'neon-high', 'neon-medium', 'hydrogen-high', 'hydrogen-medium', 'opus-high', 'opus-medium', 'sonnet-medium', 'sonnet-high']);
+  assert.equal(config.implementation.defaultProfile, 'neon-high');
+  assert.deepEqual(config.implementation.allowedProfiles, [
+    'neon-high', 'neon-xhigh', 'opus-medium', 'opus-high', 'mythos-high',
+    'agy-opus-medium', 'agy-opus-high', 'sonnet-high', 'sonnet-medium',
+    'hydrogen-high', 'hydrogen-medium',
+  ]);
   assert.ok(!config.implementation.allowedProfiles.some((p) => /^(?:deepseek|dsh|pi-api|pi-gemini-api|pi-claude-api|gpt|codex|swe)/.test(p)));
   assert.equal(config.verifier.route, 'neon-high');
   assert.equal(config.verifier.fallbackRoute, 'opus-medium');
@@ -121,7 +125,7 @@ test('config: retired/R1/R2 routes and unexplained switches are refused; a broke
     assert.deepEqual(merged.problems, []);
     writeFileSync(file, JSON.stringify({ implementation: { defaultProfile: 'swe-max', allowedProfiles: ['swe-max'] } }));
     const kept = loadFlowConfig({ file, apiOverride: false });
-    assert.equal(kept.implementation.defaultProfile, 'neon-xhigh');
+    assert.equal(kept.implementation.defaultProfile, 'neon-high');
     assert.match(kept.problems[0], /override_ignored/);
     // Switching the adviser to Neon after the contract is one edit.
     writeFileSync(file, JSON.stringify({ advisorProfiles: [{ profile: 'neon-high', enabled: true }, { profile: 'mythos-high', enabled: true }] }));
@@ -191,13 +195,23 @@ test('prompts: the confidential member gets the title only; briefs carry the han
   const big = { ...flow, request: { ...flow.request, details: 'あ'.repeat(2700), ownerText: 'い'.repeat(2700) } };
   const advisor = advisorTask({ flow: big, config });
   assert.ok(Buffer.byteLength(advisor.prompt) <= 16_384);
-  assert.ok(advisor.prompt.includes('laa.design.v1') && advisor.prompt.includes('neon-xhigh, neon-high, neon-medium, hydrogen-high, hydrogen-medium, opus-high, opus-medium, sonnet-medium, sonnet-high'));
+  assert.ok(advisor.prompt.includes('laa.design.v1') && advisor.prompt.includes('neon-high, neon-xhigh, opus-medium, opus-high, mythos-high, agy-opus-medium, agy-opus-high, sonnet-high, sonnet-medium, hydrogen-high, hydrogen-medium'));
+  assert.ok(advisor.prompt.includes('ordinary and large -> neon-high (default), hard or optimization-critical -> neon-xhigh'));
+  assert.ok(advisor.prompt.includes('simple/light -> agy-opus-medium (agy-opus-high when the task needs care; laa-quota-gate substitutes opus-medium / opus-high when Antigravity 3p is closed, Hydrogen only when both are closed)'));
+  assert.ok(advisor.prompt.includes('Japanese drafting -> hydrogen-high'));
+  assert.ok(advisor.prompt.includes('mythos-high only when the design states why the package is non-confidential hard design or important design direction (manual seat, CVP boundary, no substitute)'));
   assert.ok(advisor.prompt.includes('child-only SWE-2.1 (swe-high) + DSH (deepseek-flash-high'));
   assert.ok(!/sol-|astra|\bgpt\b/i.test(advisor.prompt));
-  const brief = packageTask({ pkg: { id: 'wp1', title: 'Bridge｜件数', prompt: 'do it', repo: '/Users/laa/dev/hermes-conduit', owns: ['bridge/src/x.mjs'], after: [], purpose: 'p', completion: 'c', scope: 's', verification: 'node --test' },
+  const brief = packageTask({ pkg: { id: 'wp1', profile: 'neon-high', title: 'Bridge｜件数', prompt: 'do it', repo: '/Users/laa/dev/hermes-conduit', owns: ['bridge/src/x.mjs'], after: [], purpose: 'p', completion: 'c', scope: 's', verification: 'node --test' },
     design: { summary: '要約' }, requirement: { title: '件数を出す', acceptance: [{ id: 'a1', text: '件数が出る', check: '一覧を開く' }] }, decisions: [{ title: '色', answer: '青' }] });
-  for (const needle of ['TASK: Bridge｜件数', 'OWNED FILES', '- bridge/src/x.mjs', 'DONE CONDITION: c', 'a1: 件数が出る — check: 一覧を開く', 'VERIFICATION YOU MUST RUN BEFORE RETURNING: node --test', 'J57 (dec_329268062cd96875)', 'RESULT: done | partial | blocked', '- 色: 青']) {
+  for (const needle of ['TASK: Bridge｜件数', 'OWNED FILES', '- bridge/src/x.mjs', 'DONE CONDITION: c', 'a1: 件数が出る — check: 一覧を開く', 'VERIFICATION YOU MUST RUN BEFORE RETURNING: node --test', 'J57 (dec_329268062cd96875)', 'children default to Opus Medium (agy-opus-medium -> opus-medium -> Hydrogen via laa-quota-gate under Neon parents; opus-medium under Claude parents, Rule G), High only for hard subtasks, Neon XHigh for design', 'Devin Pro manual-only through 12-27 then Free 12-28', 'RESULT: done | partial | blocked', '- 色: 青']) {
     assert.ok(brief.prompt.includes(needle), needle);
+  }
+  assert.ok(!brief.prompt.includes('CVP boundary'));
+  const mythosBrief = packageTask({ pkg: { id: 'wp2', profile: 'mythos-high', title: '設計｜重要デザイン', prompt: 'design direction', repo: '/Users/laa/dev/hermes-conduit', owns: ['docs/x.md'], after: [], purpose: 'p', completion: 'c', scope: 's', verification: 'check' },
+    design: { summary: '要約' }, requirement: { title: '重要デザイン', acceptance: [{ id: 'a1', text: '方向性が決まる', check: '実物を見る' }] }, decisions: [] });
+  for (const needle of ['CVP boundary', 'quota closed = stop and report without switching model', 'pixels come from Studio/Astrantia routes and the real export is inspected']) {
+    assert.ok(mythosBrief.prompt.includes(needle), needle);
   }
   assert.equal(clipBytes('あいうえお', 9), 'あい…');
   assert.equal(Buffer.byteLength(clipBytes('あ'.repeat(100), 30)) <= 30, true);

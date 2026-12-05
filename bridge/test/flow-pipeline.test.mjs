@@ -140,7 +140,7 @@ test('S without risk: staff expand, no adviser, one session, verified, one repor
   assert.equal(current.state, 'verifying');
   assert.equal(h.calls.start.length, 1);
   const [launch] = h.calls.start;
-  const expectedDefault = geminiApiOverrideActive() ? 'pi-api-neon-high' : 'neon-xhigh';
+  const expectedDefault = geminiApiOverrideActive() ? 'pi-api-neon-high' : 'neon-high';
   assert.equal(launch.requestId, `${flow.id}:wp1`);
   assert.equal(launch.profile, expectedDefault);
   assert.equal(launch.requirementId, requirement.id);
@@ -243,7 +243,7 @@ test('M: Mythos advises in a session, the design becomes requirements and briefs
   assert.deepEqual(requirement.acceptance.map((item) => item.id), ['a1', 'a2']);
   assert.equal(requirement.design.advisedBy, 'mythos-high');
   // A non-allowed or Devin profile named by the design falls back to the configured parent.
-  const expectedDefault = geminiApiOverrideActive() ? 'pi-api-neon-high' : 'neon-xhigh';
+  const expectedDefault = geminiApiOverrideActive() ? 'pi-api-neon-high' : 'neon-high';
   assert.deepEqual(current.packages.map((item) => [item.id, item.profile, item.requestedProfile, item.state]), [['wp1', 'opus-medium', 'opus-medium', 'running'], ['wp2', expectedDefault, 'swe-high', 'waiting']]);
   assert.equal(current.state, 'dispatching');
 
@@ -338,7 +338,7 @@ test('an adviser that cannot take a session: the next enabled one is used; Neon 
 test('a quota-blocked package defers until the gate retryAt instead of the generic retry clock', async (t) => {
   const h = harness(t);
   const retryAt = new Date(T0 + 60_000).toISOString();
-  for (const profile of ['pi-api-neon-high', 'neon-xhigh']) h.failStart.set(profile, { code: 'quota_exhausted', retryAt });
+  for (const profile of ['pi-api-neon-high', 'neon-high']) h.failStart.set(profile, { code: 'quota_exhausted', retryAt });
   const { flow } = await h.start();
   await h.settle();
   let current = h.flows.get(flow.id);
@@ -349,7 +349,7 @@ test('a quota-blocked package defers until the gate retryAt instead of the gener
   await h.pipeline.tick();
   assert.equal(h.calls.start.length, starts);
   h.clock.now += 31_000;
-  for (const profile of ['pi-api-neon-high', 'neon-xhigh']) h.failStart.delete(profile);
+  for (const profile of ['pi-api-neon-high', 'neon-high']) h.failStart.delete(profile);
   await h.pipeline.tick();
   await h.pipeline.idle();
   assert.equal(h.calls.start.length, starts + 1);
@@ -842,8 +842,16 @@ test('onMonetEvent fires once for new monet session.returned events and createSu
   assert.ok(spawned[0].args[1].endsWith('/com.laa.supervisor-tick'));
 });
 
-test('a package whose profile cannot take a session falls back once to the implementation default', async (t) => {
-  const h = harness(t, { config: { implementation: { allowedProfiles: ['opus-medium', 'sonnet-high'], defaultProfile: 'sonnet-high' } } });
+test('a package whose profile cannot take a session falls back once to neon-high; mythos packages are never rewritten', async (t) => {
+  const prev = process.env.LAA_GEMINI_API_OVERRIDE;
+  process.env.LAA_GEMINI_API_OVERRIDE = '0';
+  t.after(() => {
+    if (prev === undefined) delete process.env.LAA_GEMINI_API_OVERRIDE;
+    else process.env.LAA_GEMINI_API_OVERRIDE = prev;
+  });
+
+  // 1) Ordinary package rewritten to default (neon-high) once on model_choice_invalid.
+  const h = harness(t, { config: { implementation: { allowedProfiles: ['neon-high', 'opus-medium', 'mythos-high'], defaultProfile: 'neon-high' } } });
   h.failStart.set('opus-medium', 'model_choice_invalid');
   const { flow } = await h.start({ size: 'M' });
   await h.settle(); await h.settle();
@@ -852,9 +860,33 @@ test('a package whose profile cannot take a session falls back once to the imple
   await h.settle(); await h.settle(); await h.settle();
   const current = h.flows.get(flow.id);
   const wp1 = current.packages.find((item) => item.id === 'wp1');
-  assert.equal(wp1.profile, 'sonnet-high');
+  assert.equal(wp1.profile, 'neon-high');
   assert.deepEqual([wp1.profileFallback.from, wp1.profileFallback.code], ['opus-medium', 'model_choice_invalid']);
   assert.equal(wp1.state, 'running');
   assert.notEqual(current.state, 'failed');
-  assert.deepEqual(h.calls.start.filter((call) => call.requestId === `${flow.id}:wp1`).map((call) => call.profile), ['opus-medium', 'sonnet-high']);
+  assert.deepEqual(h.calls.start.filter((call) => call.requestId === `${flow.id}:wp1`).map((call) => call.profile), ['opus-medium', 'neon-high']);
+
+  // 2) Mythos package is never rewritten on model_choice_invalid or profile_unsupported: the flow fails and reports it.
+  for (const code of ['model_choice_invalid', 'profile_unsupported']) {
+    const mh = harness(t, { config: {
+      advisorProfiles: [{ profile: 'opus-high', enabled: true }],
+      implementation: { allowedProfiles: ['neon-high', 'opus-medium', 'mythos-high'], defaultProfile: 'neon-high' },
+    } });
+    mh.failStart.set('mythos-high', code);
+    const { flow: mflow } = await mh.start({ requestId: `r-mythos-${code}`, size: 'M', dryStaff: true });
+    await mh.settle(); await mh.settle();
+    const madviser = mh.flows.get(mflow.id).advisor.sessionId;
+    mh.returns(madviser, designReply({
+      packages: [{ id: 'wp1', requirement: 0, title: '設計｜重要デザイン', profile: 'mythos-high', repo: '/Users/laa/dev/hermes-conduit', owns: ['docs/x.md'], after: [], purpose: 'p1', completion: 'c1', scope: 's1', prompt: 'design direction' }],
+    }));
+    await mh.settle(); await mh.settle(); await mh.settle();
+    const mcurrent = mh.flows.get(mflow.id);
+    const mwp1 = mcurrent.packages.find((item) => item.id === 'wp1');
+    assert.equal(mwp1.profile, 'mythos-high');
+    assert.equal(mwp1.profileFallback, undefined);
+    assert.equal(mcurrent.state, 'failed');
+    assert.deepEqual([mcurrent.failure.step, mcurrent.failure.code], ['dispatch:wp1', code]);
+    assert.deepEqual(mh.calls.start.filter((call) => call.requestId === `${mflow.id}:wp1`).map((call) => call.profile), ['mythos-high']);
+    assert.deepEqual(mh.inbox.list({ kind: 'flow.step' }).map((ev) => [ev.key, ev.packet.code]), [[`${mflow.id}:failed`, code]]);
+  }
 });
