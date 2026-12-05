@@ -84,15 +84,24 @@ enum LAAOwnerConfirmationItem: Identifiable, Equatable {
 /// Deterministic, side-effect-free queue builder over the existing two stores.
 enum LAAOwnerConfirmationQueue {
     /// Followup items that require explicit owner confirmation:
-    /// completed deliverables awaiting sign-off (`completed_pending_owner`)
-    /// or active items blocked on an owner approval lock.
+    /// non-quiet completed deliverables/residuals/confirmations awaiting sign-off
+    /// (`completed_pending_owner`, excluding routine quiet completions that live in
+    /// the Request List only) or active items blocked on an owner approval lock.
     static func pendingFollowups(in items: [LAAAllStaffFollowup]) -> [LAAAllStaffFollowup] {
         items
-            .filter { $0.status == .completedPendingOwner || ($0.status.isActive && $0.isApprovalLocked) }
+            .filter {
+                if $0.status == .completedPendingOwner {
+                    return !$0.isQuietCompletion || $0.effectiveAttentionLevel != "none"
+                }
+                return $0.status.isActive && $0.isApprovalLocked
+            }
             .sorted { lhs, rhs in
                 let lhsDone = lhs.status == .completedPendingOwner
                 let rhsDone = rhs.status == .completedPendingOwner
                 if lhsDone != rhsDone { return lhsDone }
+                if lhsDone && lhs.attentionPriorityRank != rhs.attentionPriorityRank {
+                    return lhs.attentionPriorityRank < rhs.attentionPriorityRank
+                }
                 let a = lhs.reportedDoneAt ?? lhs.updatedAt
                 let b = rhs.reportedDoneAt ?? rhs.updatedAt
                 if a != b { return a > b }

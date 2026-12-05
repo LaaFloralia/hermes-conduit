@@ -108,6 +108,9 @@ final class LAAAllStaffFollowupTests: XCTestCase {
             LAACopy.AllStaffFollowups.buttonLabel,
             LAACopy.AllStaffFollowups.tabActive,
             LAACopy.AllStaffFollowups.tabHistory,
+            LAACopy.AllStaffFollowups.pendingAttentionSection,
+            LAACopy.AllStaffFollowups.pendingQuietSection,
+            LAACopy.AllStaffFollowups.quietCompletedNote,
             LAACopy.AllStaffFollowups.runNow,
             LAACopy.AllStaffFollowups.lockBadge,
             LAACopy.AllStaffFollowups.add,
@@ -340,6 +343,90 @@ final class LAAAllStaffFollowupTests: XCTestCase {
         XCTAssertEqual(r.status, .completedPendingOwner)
         XCTAssertFalse(r.isAwaitingAnswer)
         XCTAssertEqual(r.displayStatusLabel, LAAAllStaffFollowupStatus.completedPendingOwner.japaneseLabel)
+    }
+
+    func testPendingOwnerOrderingAndAttentionPartitionKeepsAttentionAboveQuiet() throws {
+        let json = #"""
+        {
+          "items": [
+            {
+              "id": "fup_quiet0000001",
+              "title": "定型修正（最新）",
+              "instruction": "定型テスト修正",
+              "status": "completed_pending_owner",
+              "updatedAt": "2026-12-05T15:00:00Z",
+              "reportState": "recorded_quiet",
+              "completionDelivery": "quiet",
+              "attentionLevel": "none",
+              "needsOwnerAttention": false
+            },
+            {
+              "id": "fup_deliv0000002",
+              "title": "資料ドラフト提出",
+              "instruction": "資料作成",
+              "status": "completed_pending_owner",
+              "updatedAt": "2026-12-05T12:00:00Z",
+              "reportState": "reported",
+              "completionDelivery": "excerpt",
+              "attentionLevel": "deliverable",
+              "needsOwnerAttention": true
+            },
+            {
+              "id": "fup_resid0000003",
+              "title": "残件あり修正",
+              "instruction": "一部未完了の修正",
+              "status": "completed_pending_owner",
+              "updatedAt": "2026-12-05T11:00:00Z",
+              "reportState": "reported",
+              "completionDelivery": "excerpt",
+              "attentionLevel": "residual",
+              "needsOwnerAttention": true
+            },
+            {
+              "id": "fup_owner0000004",
+              "title": "配色選択の確認",
+              "instruction": "配色A/B確認",
+              "status": "completed_pending_owner",
+              "updatedAt": "2026-12-05T10:00:00Z",
+              "reportState": "reported",
+              "completionDelivery": "excerpt",
+              "attentionLevel": "needs_owner",
+              "needsOwnerAttention": true
+            }
+          ],
+          "counts": {
+            "total": 4,
+            "active": 4,
+            "pendingOwner": 4,
+            "attentionPending": 3,
+            "quietPending": 1
+          }
+        }
+        """#
+        let decoded = try JSONDecoder().decode(LAAAllStaffFollowupAPI.ListResponse.self, from: Data(json.utf8))
+        XCTAssertEqual(decoded.counts?.attentionPending, 3)
+        XCTAssertEqual(decoded.counts?.quietPending, 1)
+
+        let sorted = LAAAllStaffFollowupAPI.sortedPendingOwner(decoded.items)
+        XCTAssertEqual(
+            sorted.map(\.id),
+            ["fup_owner0000004", "fup_resid0000003", "fup_deliv0000002", "fup_quiet0000001"]
+        )
+
+        let partitioned = LAAAllStaffFollowupAPI.partitionPendingOwner(decoded.items)
+        XCTAssertEqual(partitioned.attention.map(\.id), ["fup_owner0000004", "fup_resid0000003", "fup_deliv0000002"])
+        XCTAssertEqual(partitioned.quiet.map(\.id), ["fup_quiet0000001"])
+
+        XCTAssertEqual(sorted[0].displayStatusLabel, "要確認")
+        XCTAssertEqual(sorted[1].displayStatusLabel, "残件あり")
+        XCTAssertEqual(sorted[2].displayStatusLabel, "成果物あり")
+        XCTAssertEqual(sorted[3].displayStatusLabel, "一覧記録済")
+        XCTAssertTrue(sorted[3].isQuietCompletion)
+        XCTAssertFalse(sorted[3].requiresAttentionInList)
+
+        // Unified Owner Confirmation queue excludes routine quiet completions while preserving attention priority.
+        let ownerQueue = LAAOwnerConfirmationQueue.pendingFollowups(in: decoded.items)
+        XCTAssertEqual(ownerQueue.map(\.id), ["fup_owner0000004", "fup_resid0000003", "fup_deliv0000002"])
     }
 }
 #endif

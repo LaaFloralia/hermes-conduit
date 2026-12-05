@@ -27,6 +27,22 @@ export const DEFAULT_DEBT_THRESHOLDS = Object.freeze({
 
 export const MAX_DEBT_ENTRIES = 50;
 
+export const FOLLOWUP_COMPLETION_DELIVERIES = Object.freeze(['quiet', 'excerpt']);
+export const FOLLOWUP_ATTENTION_LEVELS = Object.freeze(['needs_owner', 'residual', 'deliverable', 'none']);
+
+const NEGATED_ATTENTION_CUES_RE = new RegExp(
+  '残件(?:は|も)?(?:なし|ゼロ|0件?|ありません)|'
+  + '問題(?:は|も)?(?:なし|ありません)|'
+  + 'エラー(?:は|も)?(?:なし|ゼロ|0件?)|'
+  + '不整合(?:は|も)?(?:なし|0件?)|'
+  + '失敗(?:は|も)?(?:なし|0件?)|'
+  + '確認(?:は)?不要|社長確認(?:は)?不要|最終確認をお願いします',
+  'gu',
+);
+const NEEDS_OWNER_SUMMARY_RE = /社長(?:確認|判断|承認|選択|操作|決定)|ご(?:確認|判断|選択)ください|承認待ち|判断ボード|要確認|要判断|needs_owner/i;
+const RESIDUAL_SUMMARY_RE = /残件|未完了|一部(?:未|のみ|保留)|注意点|懸念|ブロック|ブロッカー|制約|未反映|未配信|保留|要フォロー|要対応|見送り|失敗|エラー|復旧待ち|\b(?:partial|blocked|residual|caveat)\b/i;
+const DELIVERABLE_LINK_RE = /hortensia:\/\/drive\?|drive\.google\.com\/|docs\.google\.com\//i;
+
 function parseMs(value) {
   if (typeof value === 'number' && Number.isFinite(value)) return value;
   if (typeof value === 'string' && value) {
@@ -41,6 +57,60 @@ export function itemKind(item) {
   return 'request';
 }
 
+export function isQuietCompletion(item) {
+  return item?.completionDelivery === 'quiet' || item?.ownerReply?.kind === 'quiet';
+}
+
+export function deriveAttentionLevel(item) {
+  if (!item || typeof item !== 'object') return 'none';
+  const explicit = FOLLOWUP_ATTENTION_LEVELS.includes(item.attentionLevel) ? item.attentionLevel : null;
+  const summary = typeof item.completionSummary === 'string' ? item.completionSummary : '';
+  const sanitized = summary.replace(NEGATED_ATTENTION_CUES_RE, ' ');
+  const artifactsBlob = Array.isArray(item.verifiedArtifacts) ? item.verifiedArtifacts.join(' ') : '';
+  const quiet = isQuietCompletion(item);
+
+  // (a) Owner confirmation / decision / approval lock
+  if (
+    explicit === 'needs_owner'
+    || item.requiresOwnerApproval === true
+    || item.ownerApprovalBlocked === true
+    || item.work?.verdict === 'needs_owner'
+    || (!quiet && NEEDS_OWNER_SUMMARY_RE.test(sanitized))
+  ) {
+    return 'needs_owner';
+  }
+
+  // (c) Partial results, residuals, caveats, blockers, or active reopen
+  const reopenedAfterReport = Boolean(
+    typeof item.reopenNote === 'string'
+    && item.reopenNote.trim().length > 0
+    && (!item.reportedDoneAt || parseMs(item.reopenedAt) > parseMs(item.reportedDoneAt)),
+  );
+  if (explicit === 'residual' || reopenedAfterReport || RESIDUAL_SUMMARY_RE.test(sanitized)) {
+    return 'residual';
+  }
+
+  // (b) Key deliverable for owner inspection
+  if (
+    explicit === 'deliverable'
+    || (!quiet && (DELIVERABLE_LINK_RE.test(summary) || DELIVERABLE_LINK_RE.test(artifactsBlob)))
+  ) {
+    return 'deliverable';
+  }
+
+  return 'none';
+}
+
+export function attentionRank(item) {
+  const level = deriveAttentionLevel(item);
+  if (level === 'needs_owner') return 0;
+  if (level === 'residual') return 1;
+  if (level === 'deliverable') return 2;
+  if (item?.completionDelivery === 'excerpt') return 3;
+  if (isQuietCompletion(item)) return 5;
+  return 4;
+}
+
 export function computeReplyFloorMs(item) {
   const created = parseMs(item?.createdAt);
   const reopened = parseMs(item?.reopenedAt);
@@ -51,6 +121,7 @@ export function computeReplyFloorMs(item) {
 export function hasValidOwnerReply(item) {
   if (!item?.ownerReply || typeof item.ownerReply !== 'object') return false;
   if (item.ownerReply.kind === 'owner') return true;
+  if (item.ownerReply.kind === 'quiet' && itemKind(item) !== 'request') return false;
   const replyAt = parseMs(item.ownerReply.at);
   if (replyAt <= 0) return false;
   return replyAt >= computeReplyFloorMs(item);
@@ -58,12 +129,19 @@ export function hasValidOwnerReply(item) {
 
 export function deriveReportState(item) {
   if (!item) return 'none';
+  const quiet = isQuietCompletion(item);
   if (item.status === 'completed' || item.status === 'cancelled') {
+    if (quiet) return 'recorded_quiet';
     return hasValidOwnerReply(item) || item.completedBy === 'reply' ? 'reported' : 'none';
   }
   const kind = itemKind(item);
+  if (item.status === 'completed_pending_owner') {
+    if (quiet) return 'recorded_quiet';
+    if (hasValidOwnerReply(item)) return 'reported';
+    if (item.reportedDoneAt && kind === 'request') return 'recorded_quiet';
+  }
   const replied = hasValidOwnerReply(item);
-  if (replied) return 'reported';
+  if (replied) return quiet ? 'recorded_quiet' : 'reported';
   if ((kind === 'question' || kind === 'promise') && (item.status === 'in_progress' || item.status === 'triggered')) {
     return 'awaiting_answer';
   }
@@ -459,6 +537,7 @@ export function detectReportDebt({
         workState: wState,
         eventId: item.work?.eventId ?? null,
         sessionId: item.work?.sessionId ?? item.linkedSessionId ?? null,
+        closureMode: 'list_quiet_or_excerpt',
       });
       return;
     }

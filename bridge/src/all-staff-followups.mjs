@@ -12,12 +12,25 @@ import { REQUIREMENT_ID, isOwnerApprovalBlocked, projectRequirements } from './r
 import { SESSION_ID_PATTERN } from './sessions/store.mjs';
 import { MESSAGE_UID, createHermesReplyResolver, isQuestion, splitOwnerItems } from './all-staff-intake.mjs';
 import {
+  FOLLOWUP_ATTENTION_LEVELS,
+  FOLLOWUP_COMPLETION_DELIVERIES,
+  attentionRank,
   computeReplyFloorMs,
+  deriveAttentionLevel,
   deriveReportState,
   detectReportDebt,
   hasValidOwnerReply,
+  isQuietCompletion,
   itemKind,
 } from './all-staff-report-debt.mjs';
+
+export {
+  FOLLOWUP_ATTENTION_LEVELS,
+  FOLLOWUP_COMPLETION_DELIVERIES,
+  attentionRank,
+  deriveAttentionLevel,
+  isQuietCompletion,
+};
 
 export const FOLLOWUP_SCHEMA = 1;
 export const FOLLOWUP_ID = /^fup_[0-9a-f]{12}$/;
@@ -60,13 +73,18 @@ export function computeFollowupCounts(items, { debt = null } = {}) {
       const rs = deriveReportState(item);
       return rs === 'awaiting_answer' || rs === 'report_due';
     }).length;
+  const pendingItems = list.filter((item) => item.status === 'completed_pending_owner');
+  const quietPending = pendingItems.filter((item) => isQuietCompletion(item) && deriveAttentionLevel(item) === 'none').length;
+  const attentionPending = pendingItems.length - quietPending;
   return {
     total: list.length,
     active: list.filter((item) => ACTIVE_FOLLOWUP_STATUSES.includes(item.status)).length,
     waiting: list.filter((item) => item.status === 'waiting').length,
     ready: list.filter((item) => item.status === 'ready').length,
     inProgress: list.filter((item) => item.status === 'in_progress' || item.status === 'triggered').length,
-    pendingOwner: list.filter((item) => item.status === 'completed_pending_owner').length,
+    pendingOwner: pendingItems.length,
+    attentionPending,
+    quietPending,
     completed: list.filter((item) => item.status === 'completed').length,
     history: list.filter((item) => HISTORY_FOLLOWUP_STATUSES.includes(item.status)).length,
     awaitingAnswer,
@@ -344,6 +362,26 @@ function normalizeAssignTo(raw) {
   const clean = raw.trim().toLowerCase();
   if (!ASSIGN_TO_PATTERN.test(clean)) {
     throw badRequest('payload_invalid', 'target.assignTo must be a valid staff profile (e.g. laa-monet)');
+  }
+  return clean;
+}
+
+function normalizeOptionalAttentionLevel(raw) {
+  if (raw === undefined || raw === null || raw === '') return null;
+  if (typeof raw !== 'string') throw badRequest('payload_invalid', 'attentionLevel must be a string');
+  const clean = raw.trim().toLowerCase();
+  if (!FOLLOWUP_ATTENTION_LEVELS.includes(clean)) {
+    throw badRequest('payload_invalid', `attentionLevel must be one of: ${FOLLOWUP_ATTENTION_LEVELS.join(', ')}`);
+  }
+  return clean;
+}
+
+function normalizeOptionalCompletionDelivery(raw) {
+  if (raw === undefined || raw === null || raw === '') return null;
+  if (typeof raw !== 'string') throw badRequest('payload_invalid', 'completionDelivery must be a string');
+  const clean = raw.trim().toLowerCase();
+  if (!FOLLOWUP_COMPLETION_DELIVERIES.includes(clean)) {
+    throw badRequest('payload_invalid', `completionDelivery must be one of: ${FOLLOWUP_COMPLETION_DELIVERIES.join(', ')}`);
   }
   return clean;
 }
@@ -796,11 +834,17 @@ export function decorateFollowup(item, { projectsById = null, sessionsById = nul
   const linkedSessionRecord = item.linkedSessionId
     ? (sessionIndex.get(item.linkedSessionId) ?? sessionIndex.get(String(item.linkedSessionId).toLowerCase()) ?? null)
     : null;
+  const effectiveAttention = deriveAttentionLevel({ ...item, ownerApprovalBlocked: lock.blocked });
+  const effectiveDelivery = item.completionDelivery ?? (item.ownerReply?.kind === 'quiet' ? 'quiet' : null);
+  const needsOwnerAttention = effectiveAttention !== 'none' || effectiveDelivery === 'excerpt';
 
   return {
     ...item,
     kind: itemKind(item),
     reportState: deriveReportState(item),
+    completionDelivery: effectiveDelivery,
+    attentionLevel: effectiveAttention,
+    needsOwnerAttention,
     ownerReply: item.ownerReply ?? null,
     pendingReport: item.pendingReport ?? null,
     promise: item.promise ?? null,
@@ -858,12 +902,17 @@ export function buildAllStaffHandoffMessage(item, { ownerConfirmed = false, reop
 }
 
 export function compactFollowupProjection(item) {
+  const effectiveAttention = deriveAttentionLevel(item);
+  const effectiveDelivery = item.completionDelivery ?? (item.ownerReply?.kind === 'quiet' ? 'quiet' : null);
   return {
     id: item.id,
     title: item.title,
     status: item.status,
     kind: itemKind(item),
     reportState: deriveReportState(item),
+    completionDelivery: effectiveDelivery,
+    attentionLevel: effectiveAttention,
+    needsOwnerAttention: effectiveAttention !== 'none' || effectiveDelivery === 'excerpt',
     linkedSessionId: item.linkedSessionId ?? null,
     linkedSessionIds: mergeLinkedSessionIds(item.linkedSessionIds, item.linkedSessionId),
     ownerReply: item.ownerReply ?? null,
@@ -893,7 +942,7 @@ export function createAllStaffFollowupStore({
   function ownerReplyMissing(item) {
     return conflict(
       'owner_reply_missing',
-      'an owner-facing reply record is required before marking done (pass --reply-key, --reply-uid, --reply-turn, or bind via followups reply)',
+      'an owner-facing reply record (pass --reply-key, --reply-uid, --reply-turn, or bind via followups reply) or --quiet for routine request completions is required before marking done',
       { details: { followupId: item?.id ?? null, replyFloor: new Date(computeReplyFloorMs(item)).toISOString() } },
     );
   }
@@ -990,6 +1039,7 @@ export function createAllStaffFollowupStore({
         'linkedModel',
         'linkedEffort',
         'ownerItems',
+        'attentionLevel',
       ];
       const unknown = Object.keys(body).filter((key) => !allowed.includes(key));
       if (unknown.length) {
@@ -1022,6 +1072,7 @@ export function createAllStaffFollowupStore({
       const linkedModel = cleanSingleLine(body.linkedModel, 'linkedModel', MAX_MODEL_CHARS, { optional: true });
       const linkedEffort = cleanSingleLine(body.linkedEffort, 'linkedEffort', MAX_EFFORT_CHARS, { optional: true });
       const ownerItems = normalizeOwnerItems(body.ownerItems);
+      const attentionLevel = normalizeOptionalAttentionLevel(body.attentionLevel) ?? 'none';
       const effectiveCaller = callerKind ?? source;
       if (ownerItems.length && status === 'completed_pending_owner') {
         throw ownerItemsUnverified({ id: null, ownerItems }, { missing: ownerItems.map((o, i) => ({ index: i + 1, text: o.text })) });
@@ -1059,6 +1110,8 @@ export function createAllStaffFollowupStore({
         pendingReport: null,
         promise: null,
         work: null,
+        completionDelivery: null,
+        attentionLevel,
         reportedDoneAt: status === 'completed_pending_owner' ? iso : null,
         reportedDoneBy: status === 'completed_pending_owner' ? source : null,
         ownerConfirmedAt: null,
@@ -1104,6 +1157,7 @@ export function createAllStaffFollowupStore({
         'linkedRequestId',
         'linkedModel',
         'linkedEffort',
+        'attentionLevel',
       ];
       const keys = Object.keys(body);
       if (keys.length === 0 || keys.some((key) => !allowed.includes(key))) {
@@ -1144,6 +1198,9 @@ export function createAllStaffFollowupStore({
         }
         if (body.linkedEffort !== undefined) {
           next.linkedEffort = cleanSingleLine(body.linkedEffort, 'linkedEffort', MAX_EFFORT_CHARS, { optional: true });
+        }
+        if (body.attentionLevel !== undefined) {
+          next.attentionLevel = normalizeOptionalAttentionLevel(body.attentionLevel) ?? 'none';
         }
 
         if (body.requiresOwnerApproval !== undefined) {
@@ -1277,9 +1334,24 @@ export function createAllStaffFollowupStore({
       linkedRequestId = undefined,
       itemChecks = null,
       reply = null,
+      quiet = false,
+      completionDelivery = undefined,
+      attentionLevel = undefined,
       callerKind = 'monet',
     } = {}) {
       if (!FOLLOWUP_ID.test(id ?? '')) throw notFound('follow-up item not found');
+      if (typeof quiet !== 'boolean') throw badRequest('payload_invalid', 'quiet must be a boolean');
+      const cleanDelivery = completionDelivery !== undefined
+        ? normalizeOptionalCompletionDelivery(completionDelivery)
+        : null;
+      const cleanAttention = attentionLevel !== undefined
+        ? normalizeOptionalAttentionLevel(attentionLevel)
+        : null;
+      const hasChatReplySpec = Boolean(reply && (reply.noteKey || reply.messageUid || reply.turn === true));
+      const isQuiet = quiet === true || cleanDelivery === 'quiet' || reply?.quiet === true;
+      if (isQuiet && (hasChatReplySpec || cleanDelivery === 'excerpt')) {
+        throw badRequest('payload_invalid', 'quiet completion cannot be combined with an All Staff chat reply or excerpt delivery');
+      }
       const cleanChecks = normalizeItemChecks(itemChecks);
       const cleanSummary = cleanMultiLine(completionSummary, 'completionSummary', MAX_COMPLETION_SUMMARY_BYTES);
       const cleanArtifacts = verifiedArtifacts !== null && verifiedArtifacts !== undefined
@@ -1302,7 +1374,7 @@ export function createAllStaffFollowupStore({
         if (current.status === 'completed' && current.ownerConfirmedAt) {
           throw conflict('followup_closed', 'item is already confirmed complete by the owner');
         }
-        // I2: check ownerItemsGate first.
+        // I2: check ownerItemsGate first — strictly enforced for BOTH quiet and excerpted completions.
         const gate = ownerItemsGate(current, cleanChecks);
         if (!gate.ok) throw ownerItemsUnverified(current, gate);
 
@@ -1327,6 +1399,7 @@ export function createAllStaffFollowupStore({
             linkedSessionId: nextLinkedSession,
             linkedSessionIds: mergedSessions,
             linkedRequestId: cleanRequest !== undefined ? cleanRequest : (current.linkedRequestId ?? null),
+            ...(cleanAttention !== null ? { attentionLevel: cleanAttention } : {}),
             pendingReport: {
               afterRowId: Number.isInteger(reply.afterRowId) ? reply.afterRowId : 0,
               claimedAt: iso,
@@ -1334,6 +1407,7 @@ export function createAllStaffFollowupStore({
               completionSummary: cleanSummary,
               itemChecks: cleanChecks,
               verifiedArtifacts: nextArtifacts,
+              ...(cleanAttention !== null ? { attentionLevel: cleanAttention } : {}),
             },
             updatedAt: iso,
           };
@@ -1341,22 +1415,52 @@ export function createAllStaffFollowupStore({
           return structuredClone(next);
         }
 
-        // I1: return gate requires a valid owner-facing reply record (either supplied now or previously bound).
-        let boundReply = current.ownerReply ?? null;
-        if (reply && (reply.noteKey || reply.messageUid)) {
-          boundReply = resolveAndBuildOwnerReply(current, reply, { callerKind, iso });
-        }
-        const candidate = { ...current, ownerReply: boundReply };
-        if (callerKind !== 'owner' && !hasValidOwnerReply(candidate)) {
-          throw ownerReplyMissing(current);
-        }
-
         const kind = itemKind(current);
         const isQuestionOrPromise = kind === 'question' || kind === 'promise';
+
+        // Path A (Ada & Merlin 2026-12-05): quiet completion is permitted ONLY for `kind: 'request'`
+        // after passing ownerItemsGate above. Questions and report-later promises still require an All Staff chat answer.
+        let boundReply = current.ownerReply ?? null;
+        let resolvedDelivery = cleanDelivery;
+        if (isQuiet) {
+          if (isQuestionOrPromise) {
+            throw conflict(
+              'owner_reply_missing',
+              'questions and report-later promises require an All Staff chat answer and cannot be closed with --quiet',
+              { details: { followupId: current.id, kind } },
+            );
+          }
+          boundReply = {
+            kind: 'quiet',
+            channel: 'followups_list',
+            messageUid: null,
+            noteKey: null,
+            at: iso,
+            recordedAt: iso,
+            recordedBy: callerKind,
+          };
+          resolvedDelivery = 'quiet';
+        } else {
+          // I1: return gate requires a valid owner-facing reply record (either supplied now or previously bound).
+          if (reply && (reply.noteKey || reply.messageUid)) {
+            boundReply = resolveAndBuildOwnerReply(current, reply, { callerKind, iso });
+          }
+          const candidate = { ...current, ownerReply: boundReply };
+          if (callerKind !== 'owner' && !hasValidOwnerReply(candidate)) {
+            throw ownerReplyMissing(current);
+          }
+          resolvedDelivery = cleanDelivery ?? (boundReply?.kind === 'quiet' ? 'quiet' : 'excerpt');
+        }
+
+        const nextAttention = cleanAttention ?? (
+          resolvedDelivery === 'quiet' && current.attentionLevel === 'residual' ? 'none' : (current.attentionLevel ?? 'none')
+        );
         const next = {
           ...current,
           status: isQuestionOrPromise ? 'completed' : 'completed_pending_owner',
           completionSummary: cleanSummary,
+          completionDelivery: resolvedDelivery,
+          attentionLevel: nextAttention,
           ownerItemChecks: storedChecks,
           verifiedArtifacts: nextArtifacts,
           linkedSessionId: nextLinkedSession,
@@ -1496,6 +1600,8 @@ export function createAllStaffFollowupStore({
           completedBy: null,
           ownerReply: null,
           pendingReport: null,
+          completionDelivery: null,
+          attentionLevel: 'residual',
           reopenNote: cleanNote,
           reopenedAt: iso,
           updatedAt: iso,
@@ -1714,6 +1820,8 @@ export function createAllStaffFollowupStore({
                   reportedDoneBy: null,
                   ownerReply: null,
                   pendingReport: null,
+                  completionDelivery: null,
+                  attentionLevel: 'residual',
                   reopenedAt: iso,
                   reopenNote: '社長が同じ依頼を再指摘（未完了に戻しました）',
                 });
@@ -1900,6 +2008,8 @@ export function createAllStaffFollowupStore({
               Object.assign(next, {
                 status: 'completed_pending_owner',
                 completionSummary: p.pendingReport.completionSummary,
+                completionDelivery: 'excerpt',
+                ...(p.pendingReport.attentionLevel ? { attentionLevel: p.pendingReport.attentionLevel } : {}),
                 reportedDoneAt: iso,
                 reportedDoneBy: p.pendingReport.by ?? 'monet',
               });

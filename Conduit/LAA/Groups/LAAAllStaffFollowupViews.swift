@@ -13,6 +13,9 @@ extension LAACopy {
         static let tabInProgress = "進行中"
         static let tabHistory = "完了履歴"
         static let pendingOwnerSection = "完了確認待ち"
+        static let pendingAttentionSection = "要確認・残件あり"
+        static let pendingQuietSection = "通常の完了（一覧のみ）"
+        static let quietCompletedNote = "一覧へ記録済み"
         static let inProgressSection = "対応中"
         static let readySection = "着手待ち"
         static let waitingSection = "待機中（完了後予約）"
@@ -426,7 +429,30 @@ struct LAAAllStaffFollowupSheet: View {
             }
         } else {
             List {
-                if selectedTab == .inProgress, hasMultipleWorkingSubgroups {
+                if selectedTab == .pendingOwner, !store.pendingQuietItems.isEmpty {
+                    if !store.pendingAttentionItems.isEmpty {
+                        Section {
+                            ForEach(store.pendingAttentionItems) { item in
+                                listRow(item)
+                            }
+                        } header: {
+                            sectionHeader(
+                                LAACopy.AllStaffFollowups.pendingAttentionSection,
+                                count: store.pendingAttentionItems.count
+                            )
+                        }
+                    }
+                    Section {
+                        ForEach(store.pendingQuietItems) { item in
+                            listRow(item)
+                        }
+                    } header: {
+                        sectionHeader(
+                            LAACopy.AllStaffFollowups.pendingQuietSection,
+                            count: store.pendingQuietItems.count
+                        )
+                    }
+                } else if selectedTab == .inProgress, hasMultipleWorkingSubgroups {
                     if !store.inProgressItems.isEmpty {
                         Section {
                             ForEach(store.inProgressItems) { item in
@@ -706,7 +732,7 @@ private struct LAAAllStaffFollowupRow: View {
                 Text(verbatim: trailingMeta)
                     .laaTextStyle(.note)
                     .monospacedDigit()
-                    .fontWeight(item.status == .completedPendingOwner ? .semibold : .regular)
+                    .fontWeight(isEmphasizedPending ? .semibold : .regular)
                     .foregroundStyle(statusColor)
             }
 
@@ -771,16 +797,27 @@ private struct LAAAllStaffFollowupRow: View {
             .accessibilityHidden(true)
     }
 
+    private var isEmphasizedPending: Bool {
+        item.status == .completedPendingOwner && (!item.isQuietCompletion || item.effectiveAttentionLevel != "none")
+    }
+
     private var trailingMeta: String {
         if item.status.isHistory, let date = LAAAllStaffFollowupAPI.formattedShortDate(item.historyTimestamp) {
             return "\(item.status.japaneseLabel) · \(date)"
         }
-        return item.status.japaneseLabel
+        return item.displayStatusLabel
     }
 
     private var statusColor: Color {
         switch item.status {
-        case .completedPendingOwner: return LAAColor.link
+        case .completedPendingOwner:
+            switch item.effectiveAttentionLevel {
+            case "needs_owner": return LAAColor.attention
+            case "residual": return LAAColor.caution
+            case "deliverable": return LAAColor.link
+            default:
+                return item.isQuietCompletion ? LAAColor.secondaryText : LAAColor.link
+            }
         case .completed: return LAAColor.positive
         case .ready: return LAAColor.caution
         case .inProgress, .triggered: return LAAColor.link

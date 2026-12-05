@@ -1116,3 +1116,164 @@ test('T9-T17: return gate, reply verification, pendingReport promotion/expiry, r
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test('Ada & Merlin quiet completion: enforces --check, blocks question/promise, orders attention above quiet via HTTP & CLI', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'laa-followups-quiet-'));
+  let clock = Date.parse('2026-12-05T14:00:00Z');
+  const iso = (ms) => new Date(ms).toISOString();
+  const knownReplies = new Map([
+    ['note:laa-owner-note:evt_att_owner', { kind: 'note', messageUid: 'a'.repeat(32), noteKey: 'laa-owner-note:evt_att_owner', at: iso(clock + 10_000) }],
+    ['note:laa-owner-note:evt_att_res', { kind: 'note', messageUid: 'b'.repeat(32), noteKey: 'laa-owner-note:evt_att_res', at: iso(clock + 20_000) }],
+    ['note:laa-owner-note:evt_att_deliv', { kind: 'note', messageUid: 'c'.repeat(32), noteKey: 'laa-owner-note:evt_att_deliv', at: iso(clock + 30_000) }],
+  ]);
+  const replyResolver = ({ noteKey }) => (noteKey ? knownReplies.get(`note:${noteKey}`) ?? null : null);
+  try {
+    const runCli = async (argv) => {
+      let stdout = '';
+      let stderr = '';
+      const code = await followupsCommand(argv, {
+        stateDir: dir,
+        now: () => clock,
+        replyResolver,
+        out: (t) => { stdout += t; },
+        errOut: (t) => { stderr += t; },
+      });
+      return { code, json: stdout ? JSON.parse(stdout) : null, stderr };
+    };
+
+    const store = createAllStaffFollowupStore({
+      file: join(dir, 'all-staff-followups.json'),
+      now: () => clock,
+      replyResolver,
+    });
+
+    // 1. Request with verbatim ownerItems: --quiet MUST still enforce --check
+    const reqWithItems = store.create({
+      title: '定型修正（原文あり）',
+      instruction: 'バグを直す',
+      status: 'in_progress',
+      ownerItems: [{ messageUid: 'd'.repeat(32), itemIndex: 1, text: '定型バグを直してテストを通して' }],
+    }, { defaultSource: 'owner', callerKind: 'monet' });
+
+    const quietNoCheck = await runCli([
+      'report-done', reqWithItems.id,
+      '--quiet',
+      '--summary', 'テスト42件合格・master反映済み。',
+      '--json',
+    ]);
+    assert.equal(quietNoCheck.code, 5);
+    assert.equal(quietNoCheck.json.error, 'owner_items_unverified');
+
+    // Conflicting --quiet + --reply-key rejected with 400 payload_invalid
+    const quietConflict = await runCli([
+      'report-done', reqWithItems.id,
+      '--quiet',
+      '--reply-key', 'laa-owner-note:evt_att_owner',
+      '--summary', '競合テスト',
+      '--check', '1=commit 1234567 and 42/42 tests green',
+      '--json',
+    ]);
+    assert.equal(quietConflict.code, 1);
+    assert.equal(quietConflict.json.error, 'payload_invalid');
+
+    // Valid --quiet + --check succeeds -> completed_pending_owner, completionDelivery='quiet', reportState='recorded_quiet'
+    clock += 60_000;
+    const quietOk = await runCli([
+      'report-done', reqWithItems.id,
+      '--quiet',
+      '--summary', 'テスト42件合格・残件なし。',
+      '--check', '1=commit 1234567 merged to master; 42/42 tests passed',
+      '--json',
+    ]);
+    assert.equal(quietOk.code, 0);
+    assert.equal(quietOk.json.data.item.status, 'completed_pending_owner');
+    assert.equal(quietOk.json.data.item.completionDelivery, 'quiet');
+    assert.equal(quietOk.json.data.item.attentionLevel, 'none');
+    assert.equal(quietOk.json.data.item.needsOwnerAttention, false);
+    assert.equal(quietOk.json.data.item.ownerReply.kind, 'quiet');
+    assert.equal(quietOk.json.data.item.ownerReply.channel, 'followups_list');
+    assert.equal(quietOk.json.data.item.reportState, 'recorded_quiet');
+
+    // 2. question & promise CANNOT be closed with --quiet (criterion (d) requires All Staff chat answer)
+    const qItem = store.create({ title: '社長質問', instruction: '今の状況は？', kind: 'question', status: 'in_progress' }, { defaultSource: 'owner', callerKind: 'monet' });
+    const pItem = store.create({ title: '後ほど報告', instruction: '調べて報告します', kind: 'promise', status: 'in_progress' }, { defaultSource: 'monet', callerKind: 'monet' });
+    const qQuiet = await runCli(['report-done', qItem.id, '--quiet', '--summary', '確認しました', '--json']);
+    assert.equal(qQuiet.code, 5);
+    assert.equal(qQuiet.json.error, 'owner_reply_missing');
+    const pQuiet = await runCli(['report-done', pItem.id, '--quiet', '--summary', '確認しました', '--json']);
+    assert.equal(pQuiet.code, 5);
+    assert.equal(pQuiet.json.error, 'owner_reply_missing');
+
+    // 3. HTTP API ordering: needs_owner > residual > deliverable > quiet even when quiet is newest!
+    const monet = makeMonetToken();
+    const bridge = await startBridge({
+      monet: { tokenHash: monet.hash },
+      followups: {
+        replyResolver: ({ noteKey }) => (noteKey ? { kind: 'note', messageUid: 'e'.repeat(32), noteKey, at: new Date(Date.now() + 60_000).toISOString() } : null),
+      },
+    });
+    try {
+      const ownerToken = await bridge.token(['sessions:read', 'sessions:write']);
+      const mkReq = async (title, attentionLevel, opts = {}) => {
+        const res = await bridge.request('/v1/monet/all-staff/followups', {
+          method: 'POST',
+          token: monet.token,
+          body: { title, instruction: `${title}の作業`, status: 'in_progress', ...(opts.requiresOwnerApproval ? { requiresOwnerApproval: true } : {}) },
+        });
+        assert.equal(res.status, 201);
+        return res.body.data.item;
+      };
+      const itemDeliverable = await mkReq('資料ドラフト', 'deliverable');
+      const itemResidual = await mkReq('残件あり修正', 'residual');
+      const itemNeedsOwner = await mkReq('配色最終判断', 'needs_owner', { requiresOwnerApproval: true });
+      const itemQuietNewest = await mkReq('定型ログ整理（最新）', 'none');
+
+      // Close deliverable, residual, needs_owner with verified chat excerpt via Monet token
+      for (const [it, att, summary] of [
+        [itemDeliverable, 'deliverable', '初稿をDriveへ格納しました hortensia://drive?account=workspace&id=abc&kind=file'],
+        [itemResidual, 'residual', '本体修正済み。残件あり: MacBook同期のみ後日対応。'],
+        [itemNeedsOwner, 'needs_owner', '配色案A/Bの社長確認をお願いします。'],
+      ]) {
+        const r = await bridge.request(`/v1/monet/all-staff/followups/${it.id}/report-done`, {
+          method: 'POST',
+          token: monet.token,
+          body: {
+            completionSummary: summary,
+            attentionLevel: att,
+            reply: { noteKey: `laa-owner-note:${it.id}` },
+          },
+        });
+        assert.equal(r.status, 200);
+        assert.equal(r.body.data.item.completionDelivery, 'excerpt');
+      }
+      // Wait 5ms so quiet item has strictly newer updatedAt
+      await new Promise((r) => setTimeout(r, 10));
+      const quietHttp = await bridge.request(`/v1/monet/all-staff/followups/${itemQuietNewest.id}/report-done`, {
+        method: 'POST',
+        token: monet.token,
+        body: { completionSummary: '定型修正完了・残件なし。', quiet: true },
+      });
+      assert.equal(quietHttp.status, 200);
+      assert.equal(quietHttp.body.data.item.completionDelivery, 'quiet');
+      assert.equal(quietHttp.body.data.item.reportState, 'recorded_quiet');
+
+      const listed = await bridge.request('/v1/monet/all-staff/followups?status=completed_pending_owner', {
+        method: 'GET',
+        token: ownerToken,
+      });
+      assert.equal(listed.status, 200);
+      assert.deepEqual(
+        listed.body.data.items.map((x) => x.id),
+        [itemNeedsOwner.id, itemResidual.id, itemDeliverable.id, itemQuietNewest.id],
+      );
+      assert.equal(listed.body.data.counts.pendingOwner, 4);
+      assert.equal(listed.body.data.counts.attentionPending, 3);
+      assert.equal(listed.body.data.counts.quietPending, 1);
+      assert.equal(listed.body.data.counts.reportDebt, 0);
+    } finally {
+      await bridge.close();
+    }
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
