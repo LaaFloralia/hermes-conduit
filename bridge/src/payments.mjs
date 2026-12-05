@@ -375,6 +375,16 @@ export function createPaymentService({
   return {
     file,
 
+    async ledgerContracts() {
+      const ledger = await loadLedger();
+      return {
+        ratesDate: ledger.ratesDate,
+        contracts: ledger.contracts,
+        error: ledger.error,
+        usdRate: deriveUsdRate(ledger.contracts),
+      };
+    },
+
     async list({ month = null } = {}) {
       const targetMonth = month && MONTH_PATTERN.test(month) ? month : currentJstMonth();
       const doc = state.read();

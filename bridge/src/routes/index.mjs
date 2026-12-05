@@ -34,7 +34,15 @@ import { skillRoutes } from './skills.mjs';
 import { ownerTaskRoutes } from './owner-tasks.mjs';
 import { habitRoutes } from './habits.mjs';
 import { paymentRoutes } from './payments.mjs';
+import { createPaymentService } from '../payments.mjs';
 import { ownerRoutineRoutes } from './owner-routines.mjs';
+import { createOwnerGoalService } from '../owner-goals.mjs';
+import { ownerGoalRoutes } from './owner-goals.mjs';
+import { createToolProposalStore } from '../tool-proposals/store.mjs';
+import { createToolProposalService } from '../tool-proposals/service.mjs';
+import { createToolProposalRoutes } from './tool-proposals.mjs';
+import { createBusinessService } from '../business/service.mjs';
+import { createBusinessRoutes } from './business.mjs';
 import { createOwnerTaskStore } from '../tasks/owner-store.mjs';
 import { createOwnerTaskService } from '../tasks/owner-service.mjs';
 import { brainRoutes } from './brain.mjs';
@@ -367,6 +375,74 @@ export function businessRoutes({ store, now = () => Date.now(), options = {}, la
   sessionOptions.registerCleanup?.(() => searchService.close());
 
   const haruAdapter = lane ? null : (options.haruCalls?.adapter ?? createHaruCliAdapter(options.haruCalls));
+  const paymentService = options.payments?.service ?? createPaymentService({
+    dir: store.dir,
+    now,
+    readLedgerContracts: options.payments?.readLedgerContracts ?? null,
+  });
+  const builtStaffRoutes = staffRoutes({ ...options.staff, log: options.log, lane });
+  const builtUsageRoutes = !lane
+    ? usageRoutes({
+      collectMacBook: sessionOptions.live === true,
+      routineFile: `${store.dir}/usage-routine.json`,
+      ...(options.usage ?? {}),
+      now,
+    })
+    : [];
+
+  let businessService = null;
+  const ownerGoalOptions = options.ownerGoals ?? {};
+  const ownerGoalService = ownerGoalOptions.service ?? createOwnerGoalService({
+    dir: store.dir,
+    now,
+    ...ownerGoalOptions,
+    getRealizedProfit: ownerGoalOptions.getRealizedProfit
+      ?? ((month) => (businessService ? businessService.getRealizedProfitSummary(month) : null)),
+  });
+
+  const toolProposalOptions = options.toolProposals ?? {};
+  const toolProposalStore = toolProposalOptions.store ?? createToolProposalStore({ dir: store.dir, now });
+  const toolProposalService = toolProposalOptions.service ?? createToolProposalService({ store: toolProposalStore });
+
+  const businessOptions = options.business ?? {};
+  businessService = businessOptions.service ?? createBusinessService({
+    dir: store.dir,
+    now,
+    decisions,
+    readLedgerContracts: businessOptions.readLedgerContracts ?? (() => paymentService.ledgerContracts()),
+    readUsageSnapshot: businessOptions.readUsageSnapshot
+      ?? (builtUsageRoutes[0] ? async () => (await builtUsageRoutes[0].handler())?.data ?? null : null),
+    readProfitTarget: businessOptions.readProfitTarget ?? ((month) => ownerGoalService.getProfitTarget(month)),
+    readStaff: businessOptions.readStaff ?? (async () => (await builtStaffRoutes[0].handler())?.data?.staff ?? []),
+    readProjectRunningSessions: businessOptions.readProjectRunningSessions ?? ((projectId) => sessionStore.all()
+      .filter((row) => row.projectId === projectId
+        && !row.daemonDeletedAt
+        && !row.routine
+        && !(row.archivedAt ?? row.daemonArchivedAt)
+        && ['running', 'created'].includes(row.phase))
+      .length),
+    policyPath: businessOptions.policyPath ?? null,
+  });
+
+  if (sessionOptions.live || lane) {
+    const periodically = (fn, interval) => {
+      const tick = () => { try { fn(); } catch { /* Local maintenance retries on the next tick. */ } };
+      tick();
+      const timer = setInterval(tick, interval);
+      timer.unref();
+      sessionOptions.registerCleanup?.(() => clearInterval(timer));
+    };
+    periodically(() => toolProposalService.sweep(), 60_000);
+    periodically(() => businessService.sweep(), 60_000);
+  }
+  if (sessionOptions.live && !lane) {
+    const sampleUltra = () => { businessService.recordUltraSample().catch(() => {}); };
+    sampleUltra();
+    const ultraTimer = setInterval(sampleUltra, 30 * 60_000);
+    ultraTimer.unref();
+    sessionOptions.registerCleanup?.(() => clearInterval(ultraTimer));
+  }
+
   const routes = [
     ...monetRoutes({ reporter: report, proactive, tokenHash: monetTokenHash }),
     ...createAllStaffFollowupRoutes({
@@ -384,6 +460,7 @@ export function businessRoutes({ store, now = () => Date.now(), options = {}, la
     ...messageStampRoutes({ dir: store.dir, now }),
     ...createDecisionRoutes({ service: decisions }),
     ...createFindingRoutes({ service: findings }),
+    ...createToolProposalRoutes({ service: toolProposalService }),
     ...createSearchRoutes({ service: searchService }),
     ...(!lane ? [
       ...taskRoutes({ ...(options.tasks ?? {}), now }),
@@ -391,13 +468,15 @@ export function businessRoutes({ store, now = () => Date.now(), options = {}, la
       ...personalTaskRoutes({ ...(options.tasks ?? {}), store, now }),
     ] : []),
     ...skillRoutes({ ...(options.skills ?? {}), refs }),
-    ...staffRoutes({ ...options.staff, log: options.log, lane }),
+    ...builtStaffRoutes,
     ...callEngineRoutes({ ...options.calls, haruStatus: haruAdapter ? () => haruAdapter.status() : null, log: options.log, lane }),
     ...(!lane ? haruCallRoutes({ file: options.calls?.file, adapter: haruAdapter, log: options.log }) : []),
     ...ownerTaskRoutes({ service: ownerTaskService }),
     ...habitRoutes({ dir: store.dir, now, ...options.habits }),
-    ...paymentRoutes({ dir: store.dir, now, ...options.payments }),
+    ...paymentRoutes({ dir: store.dir, now, ...options.payments, service: paymentService }),
     ...ownerRoutineRoutes({ dir: store.dir, now, ...options.ownerRoutines }),
+    ...ownerGoalRoutes({ service: ownerGoalService }),
+    ...createBusinessRoutes({ service: businessService }),
     ...(!lane ? brainRoutes({
       store,
       now,
@@ -429,8 +508,7 @@ export function businessRoutes({ store, now = () => Date.now(), options = {}, la
     }),
     ...(lane ? laneUsageRoutes(lane, store.dir, now) : []),
     ...(!lane ? [
-      ...usageRoutes({ collectMacBook: sessionOptions.live === true,
-        routineFile: `${store.dir}/usage-routine.json`, ...(options.usage ?? {}), now }),
+      ...builtUsageRoutes,
       ...studioRoutes({ store, now, registerCleanup: sessionOptions.registerCleanup, ...options.studio }),
       ...routineRoutes({ ...(options.routines ?? {}), refs }),
       ...calendarRoutes({ ...calendarOptions, service: calendarService }),
