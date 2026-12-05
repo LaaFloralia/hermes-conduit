@@ -245,6 +245,17 @@ final class LAAMacCatalystTests: XCTestCase {
         XCTAssertEqual(LAAMacSidebar.listTopPadding, LAASpacing.x3)
     }
 
+    func testSidebarMonetCompanionAppearsOnlyOutsideChats() {
+        XCTAssertEqual(LAAMacSidebarCompanion.staff, .monet)
+        XCTAssertEqual(LAAMacSidebarCompanion.profile, "laa-monet")
+        XCTAssertEqual(LAAStaff(profile: LAAMacSidebarCompanion.profile), .monet)
+        XCTAssertFalse(LAAMacSidebarCompanion.shows(for: .chats))
+        for section in LAAMacSection.allCases where section != .chats {
+            XCTAssertTrue(LAAMacSidebarCompanion.shows(for: section),
+                          "Monet sidebar companion should guide non-Chat section \(section.rawValue)")
+        }
+    }
+
     /// BUS-596: `LAASettingsAction` must stay `Equatable`-equal across parent
     /// re-renders when backed by the same box while dispatching the latest
     /// closure, so `EnvironmentValues` updates do not loop on Mac Catalyst.

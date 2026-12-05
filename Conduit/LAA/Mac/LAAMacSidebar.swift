@@ -25,6 +25,21 @@ enum LAAMacSidebarBadge {
     }
 }
 
+/// The Mac sidebar's resting Monet 3D companion: shown on non-Chat sections
+/// (Work, Today, Doc, Astrantia, Usage) so Monet stays present as Hortensia's
+/// guide without ever duplicating Chat's Ambient Panel or employee list.
+enum LAAMacSidebarCompanion {
+    static let staff: LAAStaff = .monet
+    static let profile: String = "laa-\(LAAStaff.monet.rawValue)"
+    static let name: String = LAAStaff.monet.name
+    static let role: String = LAAStaff.monet.role
+    static var mascotSize: CGFloat { LAASpace.s72 * LAAReadingStyle.platformScale }
+
+    static func shows(for section: LAAMacSection) -> Bool {
+        section != .chats
+    }
+}
+
 /// The sidebar footer's Bridge connection state: status shape (`●`, `○`, `▲`)
 /// paired with semantic colour and label, matching `LAAAppSettingsCard` so
 /// status is never conveyed by colour alone.
@@ -85,6 +100,9 @@ struct LAAMacSidebar: View {
             .scrollBounceBehavior(.basedOnSize)
             .onKeyPress(.downArrow) { moveFocus(by: 1) }
             .onKeyPress(.upArrow) { moveFocus(by: -1) }
+            if LAAMacSidebarCompanion.shows(for: section) {
+                monetCompanion
+            }
             footer
         }
         // No background of its own: the split view's floating sidebar is
@@ -194,6 +212,42 @@ struct LAAMacSidebar: View {
         focused = sections[next]
         section = sections[next]
         return .handled
+    }
+
+    private var monetCompanion: some View {
+        VStack(alignment: .leading, spacing: LAASpacing.x1) {
+            StaffMascotView(
+                profile: LAAMacSidebarCompanion.profile,
+                name: LAAMacSidebarCompanion.name,
+                size: LAAMacSidebarCompanion.mascotSize,
+                surface: .work
+            )
+            .onTapGesture { section = .chats }
+            Button {
+                section = .chats
+            } label: {
+                VStack(alignment: .leading, spacing: 0) {
+                    Text(verbatim: LAAMacSidebarCompanion.name)
+                        .laaTextStyle(.secondary)
+                        .fontWeight(.semibold)
+                        .foregroundStyle(LAAColor.text)
+                    Text(verbatim: LAAMacSidebarCompanion.role)
+                        .laaTextStyle(.note)
+                        .foregroundStyle(LAAColor.secondaryText)
+                        .lineLimit(1)
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel(Text(verbatim: "\(LAAMacSidebarCompanion.name), \(LAAMacSidebarCompanion.role)"))
+            .accessibilityHint(Text(verbatim: LAAMacSidebarBadge.tooltip(for: .chats)))
+            .accessibilityIdentifier("laa.mac.sidebar.monet")
+            .help("\(LAAMacSidebarCompanion.name) — \(LAAMacSidebarBadge.tooltip(for: .chats))")
+        }
+        .padding(.horizontal, LAASpacing.x4)
+        .padding(.top, LAASpacing.x2)
+        .padding(.bottom, LAASpacing.x2)
     }
 
     private var footer: some View {
