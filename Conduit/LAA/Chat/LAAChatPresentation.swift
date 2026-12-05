@@ -195,6 +195,39 @@ enum LAAChatVisibility {
     static let reactionsMore = ["🙏", "🎉", "👏", "🔥", "💯", "👀", "🤔", "😮", "😢", "💡", "⭐️", "🙌"]
 }
 
+/// The transcript rows `LAAChatVisibility.shows` keeps, computed once per
+/// scroll-target revision and open group. ChatView's body runs for many
+/// reasons that leave the transcript alone (busy state, composer, step
+/// toggles, toolbar); re-filtering the whole transcript on each of them,
+/// with a cache lookup and a content compare per row, was 28 of 71 main-
+/// thread samples in a 1 s Main Runloop Hang on Mac build 2612051452
+/// (`ChatView.drawnMessageScrollTargets`). The target cache bumps its
+/// revision on every change to a row, so an unchanged revision and group
+/// means an unchanged answer.
+@MainActor
+final class LAAChatVisibleTargetsMemo {
+    private var revision: UInt64?
+    private var group: LAAGroup?
+    private var visible: [ChatMessageScrollTarget] = []
+    private(set) var computations = 0
+
+    func visibleTargets(
+        revision: UInt64,
+        group: LAAGroup?,
+        targets: () -> [ChatMessageScrollTarget]
+    ) -> [ChatMessageScrollTarget] {
+        if self.revision == revision, self.group == group { return visible }
+        let all = targets()
+        visible = all.contains(where: { !LAAChatVisibility.shows($0.message, inGroup: group) })
+            ? all.filter { LAAChatVisibility.shows($0.message, inGroup: group) }
+            : all
+        self.revision = revision
+        self.group = group
+        computations += 1
+        return visible
+    }
+}
+
 /// The working mark of every LAA chat: the orb (24 pt), what the agent is
 /// doing when the caller knows it, and how long the turn has run. A room
 /// passes neither words nor a start time and shows the orb alone.

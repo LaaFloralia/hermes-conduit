@@ -51,6 +51,11 @@ struct ChatView: View {
     @State private var rowDisclosure = ChatRowDisclosure()
     /// A run of steps opened or closed: its rows join or leave the stack.
     @State private var stepToggleRevision: UInt64 = 0
+#if LAA_BUILD
+    /// Not observable on purpose: the visible rows for the current target
+    /// revision and group, reused across body runs that leave them alone.
+    @State private var laaVisibleTargets = LAAChatVisibleTargetsMemo()
+#endif
     /// The transcript scroll view's identity; a new one builds it again
     /// (ChatScrollEngineEvent.rebuildTranscript).
     @State private var transcriptScrollID = 0
@@ -147,8 +152,13 @@ struct ChatView: View {
 #if LAA_BUILD
         // Routine reports stay in the transcript as report cards
         // (the per-chat Routines tab is gone; they also land in 定期実行).
-        let activeGroup = appState.laaActiveGroup
-        let targets = chatMessageScrollTargets.filter { LAAChatVisibility.shows($0.message, inGroup: activeGroup) }
+        // Keyed by the cache's own revision, read with the targets it
+        // versions; touching the published copy keeps this body subscribed.
+        _ = viewportInputs.targetsRevision
+        let targets = laaVisibleTargets.visibleTargets(
+            revision: scrollEngine.targetCache.renderingRevision,
+            group: appState.laaActiveGroup
+        ) { scrollEngine.targets }
 #else
         let targets = chatMessageScrollTargets
 #endif
