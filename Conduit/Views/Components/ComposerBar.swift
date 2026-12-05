@@ -1072,10 +1072,21 @@ struct ComposerBar: View, Equatable {
                                         onStock: stockCurrentDraft, onBlocked: showStockRefusal)
                         .zIndex(1)
                 }
+                if isAllStaffComposerGroup {
+                    LAAAllStaffFollowupButton()
+                        .zIndex(1)
+                }
                 groupStopCompanion
                 trailingSlot(size: ComposerShared.rowControlSize)
             }
         }
+    }
+
+    private var isAllStaffComposerGroup: Bool {
+        if stockGroups.group(forSessionIDs: appState.laaActiveSessionIDs)?.isAllStaff == true {
+            return true
+        }
+        return appState.laaActiveGroup?.isAllStaff == true
     }
 
     private var activeStockGroup: LAAGroup? {

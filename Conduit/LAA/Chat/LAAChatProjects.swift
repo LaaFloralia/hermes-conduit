@@ -13,7 +13,7 @@ struct LAAChatProject: Identifiable, Codable, Equatable, Sendable {
             switch self {
             case .hydrogen: "Gemini 4 Hydrogen"
             case .deepSeek: "DeepSeek V4.1 Flash"
-            default: rawValue
+            default: LAAModelCapsule.readableName(rawValue) ?? rawValue
             }
         }
         var provider: String? {
@@ -48,6 +48,8 @@ struct LAAChatProject: Identifiable, Codable, Equatable, Sendable {
     var name: String
     var context: String
     fileprivate(set) var model: Model
+    fileprivate(set) var selectedProvider: String?
+    fileprivate(set) var selectedEffort: String?
     fileprivate var originalModel: Model?
     fileprivate var alternateConversationID: UUID?
     let kind: Kind
@@ -55,11 +57,35 @@ struct LAAChatProject: Identifiable, Codable, Equatable, Sendable {
     /// Reserved before any network submission; a relaunch can distinguish it
     /// from a completed question and must not silently send it again.
     var pending: Message?
-    /// Pin each built-in Pokémon turn before sending so a default change cannot redirect its replay.
+    /// Pin each turn before sending so a model/effort change cannot redirect its replay.
     fileprivate var pendingModelOverride: Model?
+    fileprivate var pendingProviderOverride: String?
+    fileprivate var pendingEffortOverride: String?
     fileprivate var pendingConversationIDOverride: UUID?
+    var effectiveProvider: String? { selectedProvider ?? model.provider }
+    var effectiveEffort: String { selectedEffort ?? model.effort }
     var pendingModel: Model { pendingModelOverride ?? model }
-    var pendingConversationID: UUID { pendingConversationIDOverride ?? conversationID(for: pendingModel) }
+    var pendingProvider: String? { pendingProviderOverride ?? effectiveProvider }
+    var pendingEffort: String { pendingEffortOverride ?? effectiveEffort }
+    var pendingConversationID: UUID {
+        if let pendingConversationIDOverride { return pendingConversationIDOverride }
+        if let route = try? pendingRoute() { return conversationID(for: route) }
+        return conversationID(for: pendingModel)
+    }
+
+    func activeRoute() throws -> LAAChatProjectRoute {
+        guard let provider = effectiveProvider, !provider.isEmpty else {
+            throw LAAChatProjectFailure(.modelUnavailable)
+        }
+        return LAAChatProjectRoute(model: model.rawValue, provider: provider, effort: effectiveEffort)
+    }
+
+    func pendingRoute() throws -> LAAChatProjectRoute {
+        guard let provider = pendingProvider, !provider.isEmpty else {
+            throw LAAChatProjectFailure(.modelUnavailable)
+        }
+        return LAAChatProjectRoute(model: pendingModel.rawValue, provider: provider, effort: pendingEffort)
+    }
 
     // The gateway pins a hidden conversation UUID to its first route. Keep the
     // local project ID and history, but never attempt to repin the old UUID.
@@ -69,19 +95,38 @@ struct LAAChatProject: Identifiable, Codable, Equatable, Sendable {
         return id
     }
 
-    init(id: UUID = UUID(), name: String, context: String, model: Model, kind: Kind = .general,
+    /// Stable per-route conversation ID: legacy default routes keep their exact
+    /// historical UUIDs, while any custom model/provider/effort combination gets
+    /// a deterministic RFC 9562 v8 UUID so Hermes never rejects a route switch.
+    func conversationID(for route: LAAChatProjectRoute) -> UUID {
+        let routeModel = Model(rawValue: route.model)
+        if routeModel.provider == route.provider && routeModel.effort == route.effort {
+            return conversationID(for: routeModel)
+        }
+        var bytes = Array(SHA256.hash(data: Data("LAA.ChatProject.Route.\(id.uuidString).\(route.provider).\(route.model).\(route.effort)".utf8)).prefix(16))
+        bytes[6] = (bytes[6] & 0x0f) | 0x80
+        bytes[8] = (bytes[8] & 0x3f) | 0x80
+        return UUID(uuid: (bytes[0], bytes[1], bytes[2], bytes[3], bytes[4], bytes[5], bytes[6], bytes[7],
+                           bytes[8], bytes[9], bytes[10], bytes[11], bytes[12], bytes[13], bytes[14], bytes[15]))
+    }
+
+    init(id: UUID = UUID(), name: String, context: String, model: Model,
+         provider: String? = nil, effort: String? = nil, kind: Kind = .general,
          history: [Message] = [], pending: Message? = nil) {
         self.id = id
         self.name = name
         self.context = context
         self.model = model
+        self.selectedProvider = provider
+        self.selectedEffort = effort
         self.kind = kind
         self.history = history
         self.pending = pending
     }
 
     private enum CodingKeys: String, CodingKey {
-        case id, name, context, model, kind, history, pending, pendingModelOverride, pendingConversationIDOverride
+        case id, name, context, model, selectedProvider, selectedEffort, kind, history, pending
+        case pendingModelOverride, pendingProviderOverride, pendingEffortOverride, pendingConversationIDOverride
         case originalModel, alternateConversationID
     }
     init(from decoder: Decoder) throws {
@@ -89,12 +134,16 @@ struct LAAChatProject: Identifiable, Codable, Equatable, Sendable {
         self.init(id: try c.decode(UUID.self, forKey: .id), name: try c.decode(String.self, forKey: .name),
                   context: try c.decodeIfPresent(String.self, forKey: .context) ?? "",
                   model: try c.decode(Model.self, forKey: .model),
+                  provider: try c.decodeIfPresent(String.self, forKey: .selectedProvider),
+                  effort: try c.decodeIfPresent(String.self, forKey: .selectedEffort),
                   kind: try c.decodeIfPresent(Kind.self, forKey: .kind) ?? .general,
                   history: try c.decodeIfPresent([Message].self, forKey: .history) ?? [],
                   pending: try c.decodeIfPresent(Message.self, forKey: .pending))
         originalModel = try c.decodeIfPresent(Model.self, forKey: .originalModel)
         alternateConversationID = try c.decodeIfPresent(UUID.self, forKey: .alternateConversationID)
         pendingModelOverride = try c.decodeIfPresent(Model.self, forKey: .pendingModelOverride)
+        pendingProviderOverride = try c.decodeIfPresent(String.self, forKey: .pendingProviderOverride)
+        pendingEffortOverride = try c.decodeIfPresent(String.self, forKey: .pendingEffortOverride)
         pendingConversationIDOverride = try c.decodeIfPresent(UUID.self, forKey: .pendingConversationIDOverride)
     }
 }
@@ -160,12 +209,19 @@ final class LAAChatProjectStore {
         try change(id) { $0.name = name; $0.context = context }
     }
 
+    func updateContext(_ context: String, in id: UUID) throws {
+        try change(id) { project in
+            guard project.context != context else { return }
+            project.context = context
+        }
+    }
+
     func selectModel(_ model: LAAChatProject.Model, in id: UUID) throws {
         guard model.provider != nil else { throw Failure.unsupportedModel }
         guard !inFlight.contains(id) else { throw Failure.pendingConflict }
         try change(id) { project in
             guard project.pending == nil else { throw Failure.pendingConflict }
-            guard project.model != model else { return }
+            guard project.model != model || project.selectedProvider != nil || project.selectedEffort != nil else { return }
             project.history = project.history.map { message in
                 guard message.role == .assistant, message.model == nil else { return message }
                 return .init(id: message.id, role: message.role, text: message.text, model: project.model)
@@ -175,7 +231,38 @@ final class LAAChatProjectStore {
                 project.alternateConversationID = UUID()
             }
             project.model = model
+            project.selectedProvider = nil
+            project.selectedEffort = nil
         }
+    }
+
+    func selectRoute(model: String, provider: String, effort: String, in id: UUID) throws {
+        let cleanModel = model.trimmingCharacters(in: .whitespacesAndNewlines)
+        let cleanProvider = provider.trimmingCharacters(in: .whitespacesAndNewlines)
+        let cleanEffort = effort.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        guard !cleanModel.isEmpty, !cleanProvider.isEmpty, !cleanEffort.isEmpty else { throw Failure.unsupportedModel }
+        guard !inFlight.contains(id) else { throw Failure.pendingConflict }
+        try change(id) { project in
+            guard project.pending == nil else { throw Failure.pendingConflict }
+            let targetModel = LAAChatProject.Model(rawValue: cleanModel)
+            guard project.model != targetModel || project.effectiveProvider != cleanProvider || project.effectiveEffort != cleanEffort else { return }
+            project.history = project.history.map { message in
+                guard message.role == .assistant, message.model == nil else { return message }
+                return .init(id: message.id, role: message.role, text: message.text, model: project.model)
+            }
+            if project.originalModel == nil {
+                project.originalModel = project.model
+                project.alternateConversationID = UUID()
+            }
+            project.model = targetModel
+            project.selectedProvider = (targetModel.provider == cleanProvider) ? nil : cleanProvider
+            project.selectedEffort = (targetModel.effort == cleanEffort && project.selectedProvider == nil) ? nil : cleanEffort
+        }
+    }
+
+    func selectEffort(_ effort: String, in id: UUID) throws {
+        guard let project = project(id), let provider = project.effectiveProvider else { throw Failure.missingProject }
+        try selectRoute(model: project.model.rawValue, provider: provider, effort: effort, in: id)
     }
 
     func delete(_ id: UUID) throws {
@@ -187,9 +274,11 @@ final class LAAChatProjectStore {
         try change(id) {
             guard $0.pending == nil else { throw Failure.pendingConflict }
             $0.pending = question
-            if id == Self.pokemonID {
+            if id == Self.pokemonID || $0.selectedProvider != nil || $0.selectedEffort != nil {
                 $0.pendingModelOverride = $0.model
-                $0.pendingConversationIDOverride = $0.conversationID(for: $0.model)
+                $0.pendingProviderOverride = $0.selectedProvider
+                $0.pendingEffortOverride = $0.selectedEffort
+                $0.pendingConversationIDOverride = (try? $0.activeRoute()).map($0.conversationID(for:)) ?? $0.conversationID(for: $0.model)
             }
         }
     }
@@ -210,6 +299,8 @@ final class LAAChatProjectStore {
     private static func clearPending(_ project: inout LAAChatProject) {
         project.pending = nil
         project.pendingModelOverride = nil
+        project.pendingProviderOverride = nil
+        project.pendingEffortOverride = nil
         project.pendingConversationIDOverride = nil
     }
 

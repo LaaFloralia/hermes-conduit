@@ -267,5 +267,79 @@ final class LAAAllStaffFollowupTests: XCTestCase {
         )
         XCTAssertFalse(closed.canOwnerClose)
     }
+
+    /// T33: Optional report-debt, awaiting-answer, promise, work, and counts fields decode
+    /// without adding new status enum values so shipped builds stay 100% compatible.
+    func testDecodesReportDebtAndAwaitingAnswerOptionalFields() throws {
+        let json = #"""
+        {
+          "items": [
+            {
+              "id": "fup_aaaa11112222",
+              "kind": "question",
+              "reportState": "awaiting_answer",
+              "title": "今のビルド番号いくつ？",
+              "instruction": "今のビルド番号いくつ？",
+              "status": "in_progress",
+              "ownerReply": null,
+              "pendingReport": null,
+              "promise": null,
+              "work": { "state": "none", "verdict": null, "at": null, "eventId": null, "sessionId": null }
+            },
+            {
+              "id": "fup_bbbb33334444",
+              "kind": "promise",
+              "reportState": "awaiting_answer",
+              "title": "確認して報告します",
+              "instruction": "メモリ使用量を確認して報告します。",
+              "status": "in_progress",
+              "promise": { "replyUid": "000000000000000000000000000000ab", "ownerMessageUid": "000000000000000000000000000000aa", "text": "確認して報告します", "at": "2026-12-05T10:00:00Z" }
+            },
+            {
+              "id": "fup_cccc55556666",
+              "kind": "request",
+              "reportState": "reported",
+              "title": "UI修正完了",
+              "instruction": "All Staff UI修正",
+              "status": "completed_pending_owner",
+              "ownerReply": { "kind": "note", "messageUid": "000000000000000000000000000000cd", "noteKey": "laa-owner-note:evt_1", "at": "2026-12-05T10:05:00Z", "recordedAt": "2026-12-05T10:05:01Z", "recordedBy": "monet" }
+            }
+          ],
+          "counts": {
+            "total": 3,
+            "active": 3,
+            "waiting": 0,
+            "ready": 0,
+            "inProgress": 2,
+            "pendingOwner": 1,
+            "completed": 0,
+            "history": 0,
+            "awaitingAnswer": 2,
+            "reportDebt": 2
+          }
+        }
+        """#
+        let decoded = try JSONDecoder().decode(LAAAllStaffFollowupAPI.ListResponse.self, from: Data(json.utf8))
+        XCTAssertEqual(decoded.items.count, 3)
+        let q = decoded.items[0]
+        XCTAssertEqual(q.status, .inProgress)
+        XCTAssertTrue(q.status.isActive)
+        XCTAssertEqual(q.kind, "question")
+        XCTAssertEqual(q.reportState, "awaiting_answer")
+        XCTAssertTrue(q.isAwaitingAnswer)
+        XCTAssertEqual(q.displayStatusLabel, "回答待ち")
+
+        let p = decoded.items[1]
+        XCTAssertEqual(p.status, .inProgress)
+        XCTAssertTrue(p.status.isActive)
+        XCTAssertEqual(p.kind, "promise")
+        XCTAssertTrue(p.isAwaitingAnswer)
+        XCTAssertEqual(p.displayStatusLabel, "報告待ち")
+
+        let r = decoded.items[2]
+        XCTAssertEqual(r.status, .completedPendingOwner)
+        XCTAssertFalse(r.isAwaitingAnswer)
+        XCTAssertEqual(r.displayStatusLabel, LAAAllStaffFollowupStatus.completedPendingOwner.japaneseLabel)
+    }
 }
 #endif

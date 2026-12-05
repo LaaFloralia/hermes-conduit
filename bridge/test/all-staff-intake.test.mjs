@@ -1,12 +1,20 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { DatabaseSync } from 'node:sqlite';
 import { createAllStaffFollowupStore } from '../src/all-staff-followups.mjs';
 import { followupsCommand } from '../src/cli-followups.mjs';
-import { ownerTextFromRow, splitOwnerItems } from '../src/all-staff-intake.mjs';
+import {
+  detectPromise,
+  isQuestion,
+  ownerTextFromRow,
+  readAllStaffAssistantRows,
+  readAllStaffOwnerMessages,
+  splitOwnerItems,
+} from '../src/all-staff-intake.mjs';
 
 const SESSION = '20261202_100914_8144ae';
 const BASE_S = Date.parse('2026-12-04T13:00:00Z') / 1000;
@@ -26,15 +34,15 @@ function fakeHermes() {
   }));
   const db = new DatabaseSync(join(root, 'profiles', 'laa-monet', 'state.db'));
   db.exec(`CREATE TABLE messages (id INTEGER PRIMARY KEY, session_id TEXT, role TEXT, content TEXT,
-    timestamp REAL, display_kind TEXT, display_metadata TEXT, message_uid TEXT, active INTEGER DEFAULT 1)`);
-  const insert = db.prepare(`INSERT INTO messages (session_id, role, content, timestamp, display_kind, display_metadata, message_uid)
-    VALUES (?, ?, ?, ?, ?, ?, ?)`);
-  const add = ({ role = 'user', content, at, kind = null, meta = null, id = null, session = SESSION }) =>
-    insert.run(session, role, content, BASE_S + at, kind, meta ? JSON.stringify(meta) : null, id);
+    timestamp REAL, display_kind TEXT, display_metadata TEXT, finish_reason TEXT, message_uid TEXT, active INTEGER DEFAULT 1)`);
+  const insert = db.prepare(`INSERT INTO messages (session_id, role, content, timestamp, display_kind, display_metadata, finish_reason, message_uid)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?)`);
+  const add = ({ role = 'user', content, at, kind = null, meta = null, finish = null, id = null, session = SESSION }) =>
+    insert.run(session, role, content, BASE_S + at, kind, meta ? JSON.stringify(meta) : null, finish, id);
   return { root, db, add, close: () => { db.close(); rmSync(root, { recursive: true, force: true }); } };
 }
 
-function cli(stateDir, hermesRoot, nowMs = (BASE_S + 3600) * 1000) {
+function cli(stateDir, hermesRoot, nowMs = (BASE_S + 3600) * 1000, extra = {}) {
   return async (args) => {
     let out = '';
     const code = await followupsCommand([...args, '--json'], {
@@ -43,6 +51,7 @@ function cli(stateDir, hermesRoot, nowMs = (BASE_S + 3600) * 1000) {
       now: () => nowMs,
       out: (chunk) => { out += String(chunk); },
       errOut: () => {},
+      ...extra,
     });
     return { code, json: out.trim() ? JSON.parse(out.trim()) : null };
   };
@@ -147,7 +156,11 @@ test('(b) an owner message left by an interrupted turn and a burst message are s
     assert.equal((await run(['intake', 'baseline', '--since', '2026-12-04T00:00:00+09:00'])).code, 0);
 
     assert.equal((await run(['intake', 'record', uid(10), '--item', '1=new'])).code, 0);
-    assert.equal((await run(['intake', 'record', uid(13), '--none', '質問に回答済み'])).code, 0);
+    // R3: question-looking message cannot be closed with --none; must use answer or ask.
+    const refusedNone = await run(['intake', 'record', uid(13), '--none', '質問に回答済み']);
+    assert.equal(refusedNone.code, 1);
+    assert.equal(refusedNone.json.error, 'question_needs_answer');
+    assert.equal((await run(['intake', 'record', uid(13), '--item', '1=answer'])).code, 0);
     const left = await run(['intake', 'pending']);
     assert.deepEqual(left.json.data.pending.map((m) => m.uid), [uid(12)]);
   } finally {
@@ -161,7 +174,9 @@ test('(c) completion is checked item by item against the verbatim owner words', 
   const stateDir = mkdtempSync(join(tmpdir(), 'laa-intake-state-'));
   try {
     hermes.add({ content: 'Docの初期表示でDaily NoteとBrainとHQだけでなくInboxも表示する', at: 0, id: uid(20) });
+    hermes.add({ role: 'assistant', content: 'Doc改修完了しました', at: 4000, meta: { completion_note: ['laa-owner-note:evt_doc1'] }, finish: 'stop', id: uid(22) });
     hermes.add({ content: 'できてない。確実に伝えた', at: 60, id: uid(21) });
+    hermes.add({ role: 'assistant', content: '再確認して修正完了しました', at: 5000, meta: { completion_note: ['laa-owner-note:evt_doc2'] }, finish: 'stop', id: uid(23) });
     const run = cli(stateDir, hermes.root);
     const first = await run(['intake', 'record', uid(20), '--item', '1=new:Doc初期表示にInbox']);
     const fid = first.json.data.created[0].id;
@@ -174,25 +189,36 @@ test('(c) completion is checked item by item against the verbatim owner words', 
     const viaUpdate = await run(['update', fid, '--status', 'completed_pending_owner']);
     assert.equal(viaUpdate.json.error, 'owner_items_unverified');
 
-    const done = await run(['report-done', fid, '--summary', 'Doc改修完了', '--check', '1=Inbox row shown first in DocRootView (commit abc123, build 2612041)']);
+    // Checks without a verified owner-facing reply are blocked by I1.
+    const noReply = await run(['report-done', fid, '--summary', 'Doc改修完了', '--check', '1=Inbox row shown first in DocRootView (commit abc123, build 2612041)']);
+    assert.equal(noReply.code, 5);
+    assert.equal(noReply.json.error, 'owner_reply_missing');
+
+    const done = await run([
+      'report-done', fid,
+      '--summary', 'Doc改修完了',
+      '--reply-key', 'laa-owner-note:evt_doc1',
+      '--check', '1=Inbox row shown first in DocRootView (commit abc123, build 2612041)',
+    ]);
     assert.equal(done.code, 0, JSON.stringify(done.json));
     assert.equal(done.json.data.item.status, 'completed_pending_owner');
     assert.equal(done.json.data.item.ownerItemChecks[0].text, 'Docの初期表示でDaily NoteとBrainとHQだけでなくInboxも表示する');
 
-    // The owner repeating it ("できてない") links to the same item and reopens the done claim.
+    // The owner repeating it ("できてない") links to the same item and reopens the done claim (and clears ownerReply).
     const repeat = await run(['intake', 'record', uid(21), '--item', `1=link:${fid}`]);
     assert.equal(repeat.code, 0, JSON.stringify(repeat.json));
     const reopened = repeat.json.data.linked[0];
     assert.equal(reopened.status, 'in_progress');
     assert.equal(reopened.ownerItems.length, 2);
     assert.deepEqual(reopened.ownerItemChecks, []);
+    assert.equal(reopened.ownerReply, null);
 
-    const copied = await run(['report-done', fid, '--summary', '完了',
+    const copied = await run(['report-done', fid, '--summary', '完了', '--reply-key', 'laa-owner-note:evt_doc2',
       '--check', '1=same evidence for both items', '--check', '2=same evidence for both items']);
     assert.equal(copied.json.error, 'owner_items_unverified');
-    const unknown = await run(['report-done', fid, '--summary', '完了', '--check', '3=no such item exists']);
+    const unknown = await run(['report-done', fid, '--summary', '完了', '--reply-key', 'laa-owner-note:evt_doc2', '--check', '3=no such item exists']);
     assert.equal(unknown.json.error, 'payload_invalid');
-    const ok = await run(['report-done', fid, '--summary', '完了',
+    const ok = await run(['report-done', fid, '--summary', '完了', '--reply-key', 'laa-owner-note:evt_doc2',
       '--check', '1=Inbox row visible on cold launch (TestFlight 2612042)',
       '--check', '2=re-verified on Mac build 2612042 after the owner report']);
     assert.equal(ok.code, 0, JSON.stringify(ok.json));
@@ -202,19 +228,109 @@ test('(c) completion is checked item by item against the verbatim owner words', 
   }
 });
 
-test('legacy follow-ups without owner items keep the summary-only report-done', () => {
+test('legacy follow-ups without owner items still enforce owner reply on report-done', () => {
   const dir = mkdtempSync(join(tmpdir(), 'laa-intake-legacy-'));
+  const nowMs = Date.parse('2026-12-04T14:00:00Z');
   try {
-    const store = createAllStaffFollowupStore({ file: join(dir, 'all-staff-followups.json') });
-    const item = store.create({ title: '旧形式', instruction: '旧来の依頼' }, { defaultSource: 'monet' });
+    const store = createAllStaffFollowupStore({
+      file: join(dir, 'all-staff-followups.json'),
+      now: () => nowMs,
+      replyResolver: ({ noteKey }) => (noteKey === 'laa-owner-note:legacy'
+        ? { kind: 'note', messageUid: uid(99), noteKey, at: '2026-12-04T14:01:00Z' }
+        : null),
+    });
+    const item = store.create({ title: '旧形式', instruction: '旧来の依頼' }, { defaultSource: 'monet', callerKind: 'monet' });
     assert.deepEqual(item.ownerItems, []);
-    const done = store.reportDone(item.id, { completionSummary: '完了しました' });
+    assert.throws(
+      () => store.reportDone(item.id, { completionSummary: '完了しました', callerKind: 'monet' }),
+      (error) => error.code === 'owner_reply_missing',
+    );
+    const done = store.reportDone(item.id, { completionSummary: '完了しました', reply: { noteKey: 'laa-owner-note:legacy' }, callerKind: 'monet' });
     assert.equal(done.status, 'completed_pending_owner');
     assert.throws(
-      () => store.create({ title: 'x', instruction: 'y', status: 'completed_pending_owner', ownerItems: [{ text: '原文' }] }),
+      () => store.create({ title: 'x', instruction: 'y', status: 'completed_pending_owner', ownerItems: [{ text: '原文' }] }, { callerKind: 'monet' }),
       (error) => error.code === 'owner_items_unverified',
     );
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
+});
+
+test('T1-T7: interleaved question+request, answer resolution/escalation, @staff wait, burst, ask, and R3 question_needs_answer', async () => {
+  const hermes = fakeHermes();
+  const stateDir = mkdtempSync(join(tmpdir(), 'laa-intake-t1-t7-'));
+  try {
+    // T1: interleaved message (request, question, request)
+    hermes.add({ content: '1. Docの初期表示にInboxを足して\n2. 今のビルド番号いくつ？\n3. 設定画面の文字も整えて', at: 0, id: uid(30) });
+    const runAt = (offsetSec) => cli(stateDir, hermes.root, (BASE_S + offsetSec) * 1000);
+
+    const rec1 = await runAt(10)(['intake', 'record', uid(30), '--item', '1=new:Doc Inbox', '--item', '2=answer', '--item', '3=new:設定文字']);
+    assert.equal(rec1.code, 0, JSON.stringify(rec1.json));
+    assert.equal(rec1.json.data.created.length, 2);
+    assert.equal(rec1.json.data.record.answer.state, 'pending');
+
+    // T3: only tool_calls / failed_turn past 10m -> escalates to ONE question item; re-sweep creates none
+    hermes.add({ role: 'assistant', content: 'checking...', at: 30, finish: 'tool_calls', id: uid(31) });
+    hermes.add({ role: 'assistant', content: 'failed', at: 40, kind: 'failed_turn', finish: 'stop', id: uid(32) });
+    const sweepEsc = await runAt(700)(['sweep']);
+    assert.equal(sweepEsc.code, 0, JSON.stringify(sweepEsc.json));
+    assert.deepEqual(sweepEsc.json.data.escalatedAnswers, [uid(30)]);
+    assert.equal(sweepEsc.json.data.createdIds.length, 1);
+    const resweep = await runAt(720)(['sweep']);
+    assert.equal(resweep.json.data.createdIds.length, 0);
+
+    // T2: answer + later settled Monet row => resolved
+    hermes.add({ content: '今のテスト通ってる？', at: 800, id: uid(40) });
+    assert.equal((await runAt(810)(['intake', 'record', uid(40), '--item', '1=answer'])).code, 0);
+    hermes.add({ role: 'assistant', content: 'はい、全件通っています。', at: 830, finish: 'stop', id: uid(41) });
+    const sweepRes = await runAt(850)(['sweep']);
+    assert.deepEqual(sweepRes.json.data.resolvedAnswers, [uid(40)]);
+
+    // T4: native Monet reply @mentions staff => stays pending until staff or chair_wrap row arrives
+    hermes.add({ content: 'デザインどうなってる？', at: 900, id: uid(50) });
+    assert.equal((await runAt(910)(['intake', 'record', uid(50), '--item', '1=answer'])).code, 0);
+    hermes.add({ role: 'assistant', content: '@Iris 確認をお願いします', at: 920, finish: 'stop', id: uid(51) });
+    const sweepWait = await runAt(950)(['sweep']);
+    assert.equal(sweepWait.json.data.resolvedAnswers.includes(uid(50)), false);
+    hermes.add({ role: 'assistant', content: 'Irisです、完了しています。', at: 960, meta: { speaker: 'laa-design' }, finish: 'stop', id: uid(52) });
+    const sweepAfterStaff = await runAt(970)(['sweep']);
+    assert.equal(sweepAfterStaff.json.data.resolvedAnswers.includes(uid(50)), true);
+
+    // T5: burst (owner A question, owner B message, then Monet reply) => A resolved by rowId order
+    hermes.add({ content: '容量まだ余裕ある？', at: 1000, id: uid(60) });
+    hermes.add({ content: 'ついでにログも見て', at: 1005, id: uid(61) });
+    assert.equal((await runAt(1010)(['intake', 'record', uid(60), '--item', '1=answer'])).code, 0);
+    hermes.add({ role: 'assistant', content: '容量は140GiB空きで十分です。', at: 1020, finish: 'stop', id: uid(62) });
+    const sweepBurst = await runAt(1030)(['sweep']);
+    assert.equal(sweepBurst.json.data.resolvedAnswers.includes(uid(60)), true);
+
+    // T6: ask:title creates a question item immediately
+    hermes.add({ content: '来月の請求金額を教えて', at: 1100, id: uid(70) });
+    const askRes = await runAt(1110)(['intake', 'record', uid(70), '--item', '1=ask:来月の請求金額確認']);
+    assert.equal(askRes.code, 0, JSON.stringify(askRes.json));
+    assert.equal(askRes.json.data.created.length, 1);
+    assert.equal(askRes.json.data.created[0].kind, 'question');
+    assert.equal(askRes.json.data.created[0].reportState, 'awaiting_answer');
+    assert.equal(askRes.json.data.created[0].title, '来月の請求金額確認');
+
+    // T7: plain none passes; question-looking none fails with 400 question_needs_answer
+    hermes.add({ content: '了解、ありがとう', at: 1200, id: uid(80) });
+    assert.equal((await runAt(1210)(['intake', 'record', uid(80), '--none', '挨拶のみ'])).code, 0);
+  } finally {
+    hermes.close();
+    rmSync(stateDir, { recursive: true, force: true });
+  }
+});
+
+test('T8: shared question and promise fixture passes all positives and negatives', () => {
+  const here = dirname(fileURLToPath(import.meta.url));
+  const fixture = JSON.parse(readFileSync(join(here, 'fixtures', 'all-staff-question-promise.json'), 'utf8'));
+  assert.ok(fixture.questions.positives.length >= 12);
+  assert.ok(fixture.questions.negatives.length >= 8);
+  assert.ok(fixture.promises.positives.length >= 12);
+  assert.ok(fixture.promises.negatives.length >= 8);
+  for (const s of fixture.questions.positives) assert.equal(isQuestion(s), true, `expected question positive: ${s}`);
+  for (const s of fixture.questions.negatives) assert.equal(isQuestion(s), false, `expected question negative: ${s}`);
+  for (const s of fixture.promises.positives) assert.ok(detectPromise(s), `expected promise positive: ${s}`);
+  for (const s of fixture.promises.negatives) assert.equal(detectPromise(s), null, `expected promise negative: ${s}`);
 });

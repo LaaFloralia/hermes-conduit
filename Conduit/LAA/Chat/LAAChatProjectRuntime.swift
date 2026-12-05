@@ -86,7 +86,7 @@ enum LAAChatProjectPrompt {
             remaining -= bytes
             end -= 2
         }
-        return .init(conversationID: project.conversationID(for: project.model), turnID: question.id,
+        return .init(conversationID: project.conversationID(for: route), turnID: question.id,
                      route: route, system: system, history: history, text: question.text)
     }
 }
@@ -109,7 +109,7 @@ enum LAAChatProjectPrompt {
             }
             log.info("project_turn model=\(project.model.rawValue, privacy: .public) outcome=\(status, privacy: .public) accepted_ms=\(milliseconds(accepted)) first_event_ms=\(milliseconds(firstEvent)) first_text_ms=\(milliseconds(firstText)) first_visible_update_ms=\(milliseconds(firstVisible)) total_ms=\(milliseconds(began.duration(to: .now)))")
         }
-        let route = try LAAChatProjectRoute(project.model)
+        let route = try project.activeRoute()
         let submit = try LAAChatProjectPrompt.assemble(project: project, route: route, question: question, referenceAnswer: referenceAnswer)
         try await runtime.create(.init(conversationID: submit.conversationID, route: route, title: project.name))
         var sawStart = false

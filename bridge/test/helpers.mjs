@@ -13,7 +13,7 @@ import { createStore } from '../src/store.mjs';
 import { createBridge } from '../src/http.mjs';
 import { grantStudio, issuePairing } from '../src/pairing.mjs';
 
-export async function startBridge({ now, testEndpoints = true, drive = null, workspace, tasks = null, sessions = null, decisions = null, brain = null, usage = null, studio = null, ownerTasks = null, habits = null, payments = null, ownerRoutines = null, ownerGoals = null, toolProposals = null, business = null, linearOwnerTasks = null, skills = null, routines = null, staff = null, calls = null, haruCalls = null, calendar = null, instructions = null, voice = null, campaigns = null, rejectedUploadDrainer, log = null, refs = null, monet = null, flow = null, supervisorFile = null } = {}) {
+export async function startBridge({ now, testEndpoints = true, drive = null, workspace, tasks = null, sessions = null, decisions = null, brain = null, usage = null, studio = null, ownerTasks = null, habits = null, payments = null, ownerRoutines = null, ownerGoals = null, toolProposals = null, business = null, linearOwnerTasks = null, skills = null, routines = null, staff = null, calls = null, haruCalls = null, calendar = null, instructions = null, voice = null, campaigns = null, rejectedUploadDrainer, log = null, refs = null, monet = null, flow = null, followups = null, supervisorFile = null } = {}) {
   const clock = now ?? (() => Date.now());
   const dir = mkdtempSync(join(tmpdir(), 'laa-bridge-test-'));
   const stateDir = join(dir, 'state');
@@ -30,6 +30,7 @@ export async function startBridge({ now, testEndpoints = true, drive = null, wor
     ...(decisions ? { decisions } : {}),
     ...(monet ? { monet } : {}),
     ...(flow ? { flow } : {}),
+    ...(followups ? { followups } : {}),
     ...(brain ? { brain } : {}),
     // Tests never run the real Google or MacBook authentication helpers.
     usage: { capacitySource: { read: () => [], close() {} }, ...(usage ?? {}) },

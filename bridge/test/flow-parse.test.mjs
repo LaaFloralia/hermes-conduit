@@ -84,12 +84,12 @@ test('verdict: each kind carries what applying it needs', () => {
 
 test('config: Mythos, Neon, and Opus High advise; implementation allows R3 seats only (no DeepSeek, no pi-gemini-api)', () => {
   const config = loadFlowConfig({ file: '/nonexistent/requirement-flow.json', apiOverride: false });
-  assert.deepEqual(config.advisorProfiles.map((item) => [item.profile, item.enabled]), [['mythos-high', true], ['neon-high', true], ['opus-high', true]]);
+  assert.deepEqual(config.advisorProfiles.map((item) => [item.profile, item.enabled]), [['mythos-high', true], ['opus-high', true], ['neon-high', true]]);
   assert.equal(pickAdvisor(config), 'mythos-high');
-  assert.equal(pickAdvisor(config, { after: 'mythos-high' }), 'neon-high');
-  assert.equal(pickAdvisor(config, { after: 'neon-high' }), 'opus-high');
-  assert.equal(pickAdvisor(config, { after: 'opus-high' }), null);
-  assert.equal(config.implementation.defaultProfile, 'hydrogen-high');
+  assert.equal(pickAdvisor(config, { after: 'mythos-high' }), 'opus-high');
+  assert.equal(pickAdvisor(config, { after: 'opus-high' }), 'neon-high');
+  assert.equal(pickAdvisor(config, { after: 'neon-high' }), null);
+  assert.equal(config.implementation.defaultProfile, 'neon-xhigh');
   assert.deepEqual(config.implementation.allowedProfiles, ['neon-xhigh', 'neon-high', 'neon-medium', 'hydrogen-high', 'hydrogen-medium', 'opus-high', 'opus-medium', 'sonnet-medium', 'sonnet-high']);
   assert.ok(!config.implementation.allowedProfiles.some((p) => /^(?:deepseek|dsh|pi-api|pi-gemini-api|pi-claude-api|gpt|codex|swe)/.test(p)));
   assert.equal(config.verifier.route, 'neon-high');
@@ -121,7 +121,7 @@ test('config: retired/R1/R2 routes and unexplained switches are refused; a broke
     assert.deepEqual(merged.problems, []);
     writeFileSync(file, JSON.stringify({ implementation: { defaultProfile: 'swe-max', allowedProfiles: ['swe-max'] } }));
     const kept = loadFlowConfig({ file, apiOverride: false });
-    assert.equal(kept.implementation.defaultProfile, 'hydrogen-high');
+    assert.equal(kept.implementation.defaultProfile, 'neon-xhigh');
     assert.match(kept.problems[0], /override_ignored/);
     // Switching the adviser to Neon after the contract is one edit.
     writeFileSync(file, JSON.stringify({ advisorProfiles: [{ profile: 'neon-high', enabled: true }, { profile: 'mythos-high', enabled: true }] }));

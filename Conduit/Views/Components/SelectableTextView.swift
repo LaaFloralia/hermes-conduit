@@ -9,8 +9,21 @@ enum LAAMentionIconCache {
     private static let lock = NSLock()
     private static var images: [String: UIImage] = [:]
 
+    /// Inline mention avatar size (~1.25x body font size) so staff icons read
+    /// crisply beside `@Name` without shrinking below legibility.
+    static func iconSide(for pointSize: CGFloat) -> CGFloat {
+        max(16, (pointSize * 1.25).rounded())
+    }
+
+    /// Centers the inline mention avatar vertically against the font's cap height
+    /// for balanced baseline alignment across standard and rich-text paths.
+    static func attachmentBounds(for font: UIFont, side: CGFloat) -> CGRect {
+        let y = ((font.capHeight - side) / 2).rounded()
+        return CGRect(x: 0, y: y, width: side, height: side)
+    }
+
     static func image(profile: String, pointSize: CGFloat) -> UIImage? {
-        let side = max(12, pointSize * 0.9)
+        let side = iconSide(for: pointSize)
         let key = "\(profile)|\(Int(side.rounded()))"
         lock.lock()
         if let cached = images[key] {
@@ -807,16 +820,12 @@ struct SelectableTextView: UIViewRepresentable {
                     let mentionFont = UIFont.systemFont(ofSize: defaultFont.pointSize, weight: .semibold)
                     bridged.addAttribute(.font, value: mentionFont, range: range)
 #endif
-                    // A bot's tag takes the bot's own color.
+                    // A staff mention stands out cleanly with semibold weight and
+                    // foreground tint color only (no boxy square background fill).
                     let tint = onAccent ? nil : GroupRoomMentions.tint(ofLink: link)?.readableColor
                     bridged.addAttribute(
                         .foregroundColor,
                         value: onAccent ? UIColor.white : tint ?? UIColor.conduitAccent,
-                        range: range
-                    )
-                    bridged.addAttribute(
-                        .backgroundColor,
-                        value: tint?.withAlphaComponent(0.14) ?? Self.mentionWash(kind, onAccent: onAccent),
                         range: range
                     )
                     continue
@@ -845,11 +854,11 @@ struct SelectableTextView: UIViewRepresentable {
         // character. Insert from the end so the original run ranges stay
         // valid; the message's stored Markdown and routing text are untouched.
         for item in mentionIcons.sorted(by: { $0.range.location > $1.range.location }) {
+            let side = LAAMentionIconCache.iconSide(for: defaultFont.pointSize)
             guard let image = LAAMentionIconCache.image(profile: item.profile, pointSize: defaultFont.pointSize) else { continue }
-            let side = max(12, defaultFont.pointSize * 0.9)
             let attachment = NSTextAttachment()
             attachment.image = image
-            attachment.bounds = CGRect(x: 0, y: defaultFont.descender, width: side, height: side)
+            attachment.bounds = LAAMentionIconCache.attachmentBounds(for: defaultFont, side: side)
             bridged.insert(NSAttributedString(attachment: attachment), at: NSMaxRange(item.range))
         }
 #endif

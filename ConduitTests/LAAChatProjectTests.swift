@@ -457,5 +457,26 @@ import XCTest
         attachment.lifetime = .keepAlways
         add(attachment)
     }
+
+    func testInstantRouteSelectionInstructionsAndNoStartHereCopy() throws {
+        let store = LAAChatProjectStore(fileURL: nil)
+        let first = try XCTUnwrap(store.projects.first)
+        try store.selectRoute(model: "gemini-4-neon", provider: "laa-agy", effort: "xhigh", in: first.id)
+        let afterRoute = try XCTUnwrap(store.project(first.id))
+        XCTAssertEqual(afterRoute.model.rawValue, "gemini-4-neon")
+        XCTAssertEqual(afterRoute.effectiveProvider, "laa-agy")
+        XCTAssertEqual(afterRoute.effectiveEffort, "xhigh")
+        let neonConv = afterRoute.conversationID(for: try afterRoute.activeRoute())
+        try store.selectEffort("high", in: first.id)
+        let afterEffort = try XCTUnwrap(store.project(first.id))
+        XCTAssertEqual(afterEffort.effectiveEffort, "high")
+        XCTAssertNotEqual(afterEffort.conversationID(for: try afterEffort.activeRoute()), neonConv)
+
+        try store.updateContext("箇条書き3点以内で回答", in: first.id)
+        XCTAssertEqual(store.project(first.id)?.context, "箇条書き3点以内で回答")
+        XCTAssertEqual(LAACopy.ChatProjects.context, "Context")
+        XCTAssertFalse(LAACopy.ChatProjects.context.contains("ここから始める"))
+        XCTAssertFalse(LAACopy.ChatProjects.question.contains("ここから始める"))
+    }
 }
 #endif

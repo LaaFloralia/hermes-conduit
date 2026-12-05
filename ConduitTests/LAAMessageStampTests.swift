@@ -36,10 +36,10 @@ final class LAAMessageStampTests: XCTestCase {
     func testAllStaffReplyShowsOnlyCopyReplyAndStamp() {
         XCTAssertEqual(
             LAAStampSet.replyControls(isAllStaff: true, hasText: true, canReply: true, canStamp: true, canRead: true),
-            ["copy", "reply", "react"])
+            ["copy", "reply", "like"])
         XCTAssertEqual(
             LAAStampSet.replyControls(isAllStaff: false, hasText: true, canReply: true, canStamp: true, canRead: true),
-            ["copy", "reply", "react", "like", "read"])
+            ["copy", "reply", "like", "read"])
         // Offline: no reply, stamps or read aloud in either.
         XCTAssertEqual(
             LAAStampSet.replyControls(isAllStaff: true, hasText: true, canReply: false, canStamp: false, canRead: false),

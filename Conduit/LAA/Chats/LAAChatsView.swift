@@ -216,7 +216,7 @@ struct LAAChatsView: View {
         .laaTabBarClearance(showsGlassTabBar)
         .navigationDestination(item: $selectedProject) { id in
             LAAChatProjectDetail(store: LAAChatProjectStore.shared, id: id, runtime: HermesChatProjectRuntime { [weak appState] in appState?.client },
-                                 showsGlassTabBar: showsGlassTabBar)
+                                 appState: appState, showsGlassTabBar: showsGlassTabBar)
         }
         .sheet(isPresented: $showingProjectCreator, onDismiss: openNewProject) {
             LAAChatProjectEditor(store: LAAChatProjectStore.shared) { id in createdProject = id }

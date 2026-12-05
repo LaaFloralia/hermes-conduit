@@ -1,0 +1,286 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { createAllStaffFollowupStore, indexSessions } from '../src/all-staff-followups.mjs';
+import { DEFAULT_DEBT_THRESHOLDS, detectReportDebt } from '../src/all-staff-report-debt.mjs';
+
+const T0 = Date.parse('2026-12-05T10:00:00Z');
+const MIN = 60_000;
+const HOUR = 60 * MIN;
+const iso = (ms) => new Date(ms).toISOString();
+const uid = (n) => n.toString(16).padStart(32, '0');
+
+function baseItem(overrides = {}) {
+  return {
+    id: 'fup_000000000001',
+    kind: 'request',
+    title: 'テスト項目',
+    instruction: '詳細',
+    status: 'in_progress',
+    createdAt: iso(T0),
+    updatedAt: iso(T0),
+    ownerItems: [],
+    ownerItemChecks: [],
+    ownerReply: null,
+    pendingReport: null,
+    promise: null,
+    work: null,
+    linkedSessionId: null,
+    linkedSessionIds: [],
+    ...overrides,
+  };
+}
+
+test('T18: each debt class triggers at threshold and not 1s before', () => {
+  // 1. unanswered (question, +15m)
+  const qItem = baseItem({ id: 'fup_000000000001', kind: 'question', createdAt: iso(T0), updatedAt: iso(T0) });
+  const beforeQ = detectReportDebt({ items: [qItem], nowMs: T0 + DEFAULT_DEBT_THRESHOLDS.unansweredDueMs - 1000 });
+  assert.equal(beforeQ.debt.entries.length, 1);
+  assert.equal(beforeQ.debt.entries[0].class, 'unanswered');
+  assert.equal(beforeQ.debt.entries[0].due, false);
+  const atQ = detectReportDebt({ items: [qItem], nowMs: T0 + DEFAULT_DEBT_THRESHOLDS.unansweredDueMs });
+  assert.equal(atQ.debt.entries[0].due, true);
+
+  // 2. promise_open (unlinked +3h; linked verified +10m)
+  const pItem = baseItem({
+    id: 'fup_000000000002',
+    kind: 'promise',
+    promise: { replyUid: uid(10), ownerMessageUid: uid(9), text: '確認して報告します', at: iso(T0) },
+  });
+  const beforeP = detectReportDebt({ items: [pItem], nowMs: T0 + DEFAULT_DEBT_THRESHOLDS.promiseNoWorkDueMs - 1000 });
+  assert.equal(beforeP.debt.entries[0].class, 'promise_open');
+  assert.equal(beforeP.debt.entries[0].due, false);
+  const atP = detectReportDebt({ items: [pItem], nowMs: T0 + DEFAULT_DEBT_THRESHOLDS.promiseNoWorkDueMs });
+  assert.equal(atP.debt.entries[0].due, true);
+
+  const pVerified = baseItem({
+    id: 'fup_000000000003',
+    kind: 'promise',
+    linkedSessionId: 'ses_0000000000000001',
+    promise: { replyUid: uid(11), ownerMessageUid: uid(9), text: '確認して報告します', at: iso(T0) },
+  });
+  const pvEvents = [{
+    id: 'evt_000000000001',
+    kind: 'session.returned',
+    state: 'acked',
+    sessionId: 'ses_0000000000000001',
+    ackedAt: iso(T0 + 5 * MIN),
+    verdict: { verdict: 'verified', note: 'OK' },
+  }];
+  const pvSessions = indexSessions(new Map([['ses_0000000000000001', { id: 'ses_0000000000000001', phase: 'awaiting_review' }]]));
+  const beforePV = detectReportDebt({ items: [pVerified], inboxEvents: pvEvents, sessionIndex: pvSessions, nowMs: T0 + 5 * MIN + DEFAULT_DEBT_THRESHOLDS.promiseWithWorkDueMs - 1000 });
+  assert.equal(beforePV.debt.entries[0].due, false);
+  const atPV = detectReportDebt({ items: [pVerified], inboxEvents: pvEvents, sessionIndex: pvSessions, nowMs: T0 + 5 * MIN + DEFAULT_DEBT_THRESHOLDS.promiseWithWorkDueMs });
+  assert.equal(atPV.debt.entries[0].due, true);
+
+  // 3. verified_unreported (request, work verified/archived, !hasReply, +10m)
+  const vuItem = baseItem({
+    id: 'fup_000000000004',
+    kind: 'request',
+    linkedSessionId: 'ses_0000000000000002',
+  });
+  const vuEvents = [{
+    id: 'evt_000000000002',
+    kind: 'session.returned',
+    state: 'acked',
+    sessionId: 'ses_0000000000000002',
+    ackedAt: iso(T0),
+    verdict: { verdict: 'verified', note: 'OK' },
+  }];
+  const vuSessions = indexSessions(new Map([['ses_0000000000000002', { id: 'ses_0000000000000002', phase: 'awaiting_review' }]]));
+  const beforeVU = detectReportDebt({ items: [vuItem], inboxEvents: vuEvents, sessionIndex: vuSessions, nowMs: T0 + DEFAULT_DEBT_THRESHOLDS.verifiedUnreportedDueMs - 1000 });
+  assert.equal(beforeVU.debt.entries[0].class, 'verified_unreported');
+  assert.equal(beforeVU.debt.entries[0].due, false);
+  const atVU = detectReportDebt({ items: [vuItem], inboxEvents: vuEvents, sessionIndex: vuSessions, nowMs: T0 + DEFAULT_DEBT_THRESHOLDS.verifiedUnreportedDueMs });
+  assert.equal(atVU.debt.entries[0].due, true);
+
+  // 4. unclosed (request, hasReply, work verified/archived/none, +10m from recordedAt)
+  const ucItem = baseItem({
+    id: 'fup_000000000005',
+    kind: 'request',
+    linkedSessionId: 'ses_0000000000000003',
+    ownerReply: { kind: 'note', messageUid: uid(20), noteKey: 'laa-owner-note:evt_1', at: iso(T0 + MIN), recordedAt: iso(T0 + 2 * MIN), recordedBy: 'monet' },
+  });
+  const ucEvents = [{
+    id: 'evt_000000000003',
+    kind: 'session.returned',
+    state: 'acked',
+    sessionId: 'ses_0000000000000003',
+    ackedAt: iso(T0),
+    verdict: { verdict: 'verified', note: 'OK' },
+  }];
+  const ucSessions = indexSessions(new Map([['ses_0000000000000003', { id: 'ses_0000000000000003', phase: 'awaiting_review' }]]));
+  const beforeUC = detectReportDebt({ items: [ucItem], inboxEvents: ucEvents, sessionIndex: ucSessions, nowMs: T0 + 2 * MIN + DEFAULT_DEBT_THRESHOLDS.unclosedDueMs - 1000 });
+  assert.equal(beforeUC.debt.entries[0].class, 'unclosed');
+  assert.equal(beforeUC.debt.entries[0].due, false);
+  const atUC = detectReportDebt({ items: [ucItem], inboxEvents: ucEvents, sessionIndex: ucSessions, nowMs: T0 + 2 * MIN + DEFAULT_DEBT_THRESHOLDS.unclosedDueMs });
+  assert.equal(atUC.debt.entries[0].due, true);
+
+  // 5. unlinked_active (no linked session, !hasReply, +2h)
+  const ulItem = baseItem({ id: 'fup_000000000006', kind: 'request', updatedAt: iso(T0) });
+  const beforeUL = detectReportDebt({ items: [ulItem], nowMs: T0 + DEFAULT_DEBT_THRESHOLDS.unlinkedActiveDueMs - 1000 });
+  assert.equal(beforeUL.debt.entries[0].class, 'unlinked_active');
+  assert.equal(beforeUL.debt.entries[0].due, false);
+  const atUL = detectReportDebt({ items: [ulItem], nowMs: T0 + DEFAULT_DEBT_THRESHOLDS.unlinkedActiveDueMs });
+  assert.equal(atUL.debt.entries[0].due, true);
+});
+
+test('T19 & T20: 1:N shared session verified -> all 4 items verified; archived with noted only -> archived + verified_unreported', () => {
+  const sesVerified = 'ses_aaaaaaaaaaaaaaaa';
+  const sesArchived = 'ses_bbbbbbbbbbbbbbbb';
+  const workUuid = '01a2433e-8d90-8189-a956-44c4f917ecfd';
+  const sessionsById = new Map([
+    [sesVerified, { id: sesVerified, phase: 'awaiting_review', delegate: { sessionId: workUuid } }],
+    [sesArchived, { id: sesArchived, phase: 'closed', daemonArchivedAt: iso(T0 + 5 * MIN) }],
+  ]);
+  const sessionIndex = indexSessions(sessionsById);
+
+  const fourItems = [1, 2, 3, 4].map((n) => baseItem({
+    id: `fup_00000000000${n}`,
+    linkedSessionId: n % 2 === 0 ? workUuid : sesVerified,
+    linkedSessionIds: [n % 2 === 0 ? workUuid : sesVerified],
+  }));
+  const inboxEvents = [
+    {
+      id: 'evt_111111111111',
+      kind: 'session.returned',
+      state: 'acked',
+      sessionId: sesVerified,
+      ackedAt: iso(T0 + 10 * MIN),
+      verdict: { verdict: 'verified', note: '照合済み' },
+    },
+    {
+      id: 'evt_222222222222',
+      kind: 'session.returned',
+      state: 'acked',
+      sessionId: sesArchived,
+      ackedAt: iso(T0 + 6 * MIN),
+      verdict: { verdict: 'noted', note: '対象会話はアーカイブ・削除済み' },
+    },
+  ];
+
+  // T19: all 4 followups sharing one verified session become work.state='verified'
+  const res19 = detectReportDebt({ items: fourItems, inboxEvents, sessionIndex, nowMs: T0 + 25 * MIN });
+  assert.equal(res19.work.length, 4);
+  assert.ok(res19.work.every((w) => w.work.state === 'verified' && w.work.eventId === 'evt_111111111111'));
+  assert.equal(res19.debt.entries.length, 4);
+  assert.ok(res19.debt.entries.every((e) => e.class === 'verified_unreported' && e.due === true));
+
+  // T20: shared session archived with 'noted' only -> archived + verified_unreported
+  const archivedItems = [5, 6].map((n) => baseItem({
+    id: `fup_00000000000${n}`,
+    linkedSessionId: sesArchived,
+    linkedSessionIds: [sesArchived],
+  }));
+  const res20 = detectReportDebt({ items: archivedItems, inboxEvents, sessionIndex, nowMs: T0 + 20 * MIN });
+  assert.equal(res20.work.length, 2);
+  assert.ok(res20.work.every((w) => w.work.state === 'archived'));
+  assert.equal(res20.debt.entries.length, 2);
+  assert.ok(res20.debt.entries.every((e) => e.class === 'verified_unreported' && e.due === true));
+});
+
+test('T21: sweep auto-binds active item when laa-owner-note:<evt> exists in assistant rows', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'laa-debt-autobind-'));
+  try {
+    let clock = T0;
+    const store = createAllStaffFollowupStore({ file: join(dir, 'all-staff-followups.json'), now: () => clock });
+    const item = store.create({
+      title: 'テスト自動紐付け',
+      instruction: '作業を報告',
+      status: 'in_progress',
+      linkedSessionId: 'ses_cccccccccccccccc',
+    }, { defaultSource: 'monet', callerKind: 'monet' });
+
+    const inboxEvents = [{
+      id: 'evt_aaaaaaaaaaaa',
+      kind: 'session.returned',
+      state: 'acked',
+      sessionId: 'ses_cccccccccccccccc',
+      ackedAt: iso(T0 + 5 * MIN),
+      verdict: { verdict: 'verified', note: 'OK' },
+    }];
+    const assistantRows = [{
+      uid: uid(50),
+      rowId: 50,
+      at: iso(T0 + 6 * MIN),
+      author: 'note',
+      wrap: false,
+      settled: true,
+      mentionsStaff: false,
+      noteKeys: ['laa-owner-note:evt_aaaaaaaaaaaa'],
+      text: '完了報告',
+    }];
+    clock = T0 + 20 * MIN;
+    const swept = store.sweep({
+      inboxEvents,
+      assistantRows,
+      sessionsById: new Map([['ses_cccccccccccccccc', { id: 'ses_cccccccccccccccc', phase: 'awaiting_review' }]]),
+      nowMs: clock,
+    });
+    assert.deepEqual(swept.boundIds, [item.id]);
+    const updated = store.get(item.id);
+    assert.equal(updated.ownerReply.kind, 'note');
+    assert.equal(updated.ownerReply.noteKey, 'laa-owner-note:evt_aaaaaaaaaaaa');
+    assert.equal(updated.work.state, 'verified');
+    // Since it is still in_progress with ownerReply, it becomes unclosed debt (due after +10m from recordedAt).
+    assert.equal(swept.debt.entries[0].class, 'unclosed');
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('T22 & T23: orphan promise creates 1 item, covered creates 0, idempotent re-sweep writes nothing, debt capped at 50 with total', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'laa-debt-promise-'));
+  try {
+    let clock = T0;
+    const store = createAllStaffFollowupStore({ file: join(dir, 'all-staff-followups.json'), now: () => clock });
+    // Create an active item covering owner message uid(100)
+    const coveredRec = store.recordIntake(
+      { uid: uid(100), rowId: 10, receivedAt: iso(T0), text: 'UIを修正して' },
+      [{ index: 1, action: 'new', title: 'UI修正' }],
+      { callerKind: 'monet', status: 'in_progress' },
+    );
+    assert.equal(coveredRec.created.length, 1);
+
+    const ownerMessages = [
+      { uid: uid(100), rowId: 10, receivedAt: iso(T0), text: 'UIを修正して' },
+      { uid: uid(101), rowId: 20, receivedAt: iso(T0 + 2 * MIN), text: 'サーバーのメモリ使用量も見ておいて' },
+    ];
+    const assistantRows = [
+      // Covered promise (preceded by uid(100) which has an active followup)
+      { uid: uid(200), rowId: 11, at: iso(T0 + MIN), author: 'monet', wrap: false, settled: true, mentionsStaff: false, noteKeys: [], text: '承知しました。修正完了次第ご報告します。' },
+      // Orphan promise (preceded by uid(101) which has NO active followup)
+      { uid: uid(201), rowId: 21, at: iso(T0 + 3 * MIN), author: 'monet', wrap: false, settled: true, mentionsStaff: false, noteKeys: [], text: 'メモリ使用量を確認して報告します。' },
+    ];
+
+    clock = T0 + 10 * MIN;
+    const s1 = store.sweep({ ownerMessages, assistantRows, nowMs: clock });
+    assert.equal(s1.wrote, true);
+    assert.equal(s1.createdIds.length, 1);
+    const createdPromise = store.get(s1.createdIds[0]);
+    assert.equal(createdPromise.kind, 'promise');
+    assert.equal(createdPromise.promise.replyUid, uid(201));
+    assert.equal(createdPromise.promise.ownerMessageUid, uid(101));
+
+    // T23: second sweep with same inputs creates nothing and skips write!
+    const s2 = store.sweep({ ownerMessages, assistantRows, nowMs: clock + 1000 });
+    assert.equal(s2.createdIds.length, 0);
+    assert.equal(s2.wrote, false);
+
+    // Debt entries capped at 50 while total reflects full count
+    const manyItems = Array.from({ length: 65 }, (_, i) => baseItem({
+      id: `fup_${String(i + 1).padStart(12, '0')}`,
+      kind: 'question',
+      createdAt: iso(T0 - (i + 1) * MIN),
+      updatedAt: iso(T0 - (i + 1) * MIN),
+    }));
+    const capped = detectReportDebt({ items: manyItems, nowMs: T0 + 2 * HOUR });
+    assert.equal(capped.debt.total, 65);
+    assert.equal(capped.debt.dueCount, 65);
+    assert.equal(capped.debt.entries.length, 50);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});

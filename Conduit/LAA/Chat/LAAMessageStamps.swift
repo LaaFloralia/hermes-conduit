@@ -64,16 +64,15 @@ enum LAAStampSet {
     /// The single reaction Hermes should keep for the owner: the newest stamp.
     static func hermesMirror(_ next: [String]) -> String? { next.last }
 
-    /// The buttons under a staff reply, in order. All Staff shows Copy, Reply
-    /// and the stamp button only: no good (👍 is in the palette) and no read
-    /// aloud. A 1:1 chat keeps its good and read-aloud buttons.
+    /// The buttons under a staff reply, in order (owner, 2026-12-05):
+    /// Copy, Reply, and Like (👍 tap toggles 👍; long-press opens other reactions).
+    /// All Staff omits read aloud; 1:1 chats keep read aloud.
     static func replyControls(isAllStaff: Bool, hasText: Bool, canReply: Bool,
                               canStamp: Bool, canRead: Bool) -> [String] {
         var ids: [String] = []
         if hasText { ids.append("copy") }
         if hasText, canReply { ids.append("reply") }
-        if canStamp { ids.append("react") }
-        if !isAllStaff, canStamp { ids.append("like") }
+        if canStamp { ids.append("like") }
         if !isAllStaff, hasText, canRead { ids.append("read") }
         return ids
     }

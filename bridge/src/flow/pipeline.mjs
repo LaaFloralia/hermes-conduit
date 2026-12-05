@@ -725,10 +725,10 @@ export function createFlowPipeline({ flows, inbox, requirements, projects, sessi
     return { ...event, packet: built, prompt: verifyPrompt({ event, packet: built }) };
   }
 
-  async function claim({ limit = 3, caller = null } = {}) {
+  async function claim({ limit = 3, ids = null, caller = null } = {}) {
     await settle({ caller });
     reconcileInbox();
-    const { events, exhausted } = inbox.claim({ limit });
+    const { events, exhausted } = inbox.claim({ limit, ids });
     const raised = exhausted.map((event) => ({ id: event.id, decisionId: raiseUnverified(event) }));
     return { events: await Promise.all(events.map(packet)), exhausted: raised };
   }

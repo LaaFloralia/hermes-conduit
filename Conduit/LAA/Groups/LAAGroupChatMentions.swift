@@ -22,7 +22,7 @@ enum LAAGroupChatMentions {
                 displayName: staff.name,
                 target: nil,
                 extra: [:],
-                previousNames: [staff.role]
+                previousNames: [staff.role] + staff.legacyRoleAliases
             )
         }
     }
@@ -102,10 +102,10 @@ enum LAAGroupChatMentions {
 
     private static let roleKeywords: [String] = [
         "トレード", "デスク", "デザイン", "見た目", "秘書", "統括", "アドバイザー",
-        "リサーチ", "調査", "反証", "セキュリティ", "防御", "開発", "インフラ",
-        "会計", "税務", "資金", "市場", "業務", "進捗", "head trader", "trader",
-        "trading", "design", "research", "secretary", "security", "cto", "cfo",
-        "cio", "cos", "cso", "argus", "monet",
+        "リサーチ", "調査", "検証", "反証", "セキュリティ", "防御", "開発", "インフラ",
+        "会計", "税務", "資金", "市場", "情報", "業務", "進行", "進捗", "head trader", "trader",
+        "trade", "trading", "design", "research", "secretary", "security", "dev", "infra",
+        "cto", "cfo", "cio", "cos", "cso", "argus", "monet",
     ]
 
     static func looksLikeRoleLabel(_ raw: String) -> Bool {

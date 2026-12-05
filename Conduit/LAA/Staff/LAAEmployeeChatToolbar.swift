@@ -48,9 +48,6 @@ struct LAAEmployeeChatToolbar: ToolbarContent {
         #if targetEnvironment(macCatalyst)
         // Mac Catalyst collapses a ToolbarItem holding a Button and a Menu into the Menu (2026-11-09).
         if let group = toolbarGroup {
-            if group.isAllStaff {
-                LAAChromeToolbarItem(placement: .topBarTrailing) { LAAAllStaffFollowupButton() }
-            }
             LAAChromeToolbarItem(placement: .topBarTrailing) { LAAGroupCallMenu(group: group, reason: reason) }
         } else if reason == nil, LAAStaff(profile: profile)?.supportsCalls != false {
             LAAChromeToolbarItem(placement: .topBarTrailing) { callButton }
@@ -61,9 +58,6 @@ struct LAAEmployeeChatToolbar: ToolbarContent {
         LAAChromeToolbarItem(placement: .topBarTrailing) {
             HStack(spacing: LAAButtonMetrics.clusterSpacing) {
                 if let group = toolbarGroup {
-                    if group.isAllStaff {
-                        LAAAllStaffFollowupButton().zIndex(1)
-                    }
                     LAAGroupCallMenu(group: group, reason: reason)
                 } else if reason == nil, LAAStaff(profile: profile)?.supportsCalls != false {
                     callButton
@@ -379,12 +373,11 @@ struct LAAConversationControls<Controls: View>: View {
 enum LAAConversationHeaderLayout {
     /// The bar's controls are all this tall, so their centers line up.
     static let controlHeight: CGFloat = 44
-    /// The employee's 3D in the conversation's heading: 56, then 66
-    /// (owner, 2026-11-14: 一回り大きく), then one more size (2026-11-15),
-    /// still clear of Back and the call capsule beside it.
-    static let mascotSize: CGFloat = 78
+    /// The employee's 3D in the conversation's heading: 56, 66, 78, now 90 (~1.15x,
+    /// owner 2026-12-05: 気持ちあと1まわりだけ大きく), still clear of Back and Call.
+    static let mascotSize: CGFloat = 90
     /// At accessibility text sizes, where the name needs the room.
-    static let compactMascotSize: CGFloat = 66
+    static let compactMascotSize: CGFloat = 76
     /// What the call/menu capsule and its margin take on the trailing side.
     /// A name no wider than the screen less this on both sides fits between
     /// equal margins, so the bar keeps it on the screen's center.
@@ -464,7 +457,7 @@ struct LAAEmployeeHeader: View {
     private var mascotSize: CGFloat { compact ? LAAConversationHeaderLayout.compactMascotSize : LAAConversationHeaderLayout.mascotSize }
 
     var body: some View {
-        VStack(spacing: 0) {
+        VStack(spacing: 3) {
             Button { showDetails = true } label: {
                 StaffAvatarView(profile: profile, name: name, fallbackURL: avatarURL, size: mascotSize,
                                 scrolling: showDetails || isObscured, activity: activity,

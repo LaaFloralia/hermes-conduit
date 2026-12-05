@@ -1,0 +1,520 @@
+// Pure, deterministic All Staff report-debt & stale-item detector (zero I/O).
+//
+// Evaluates:
+// - R1: intake `answer` dispositions -> resolved by settled Monet/staff/wrap row, or
+//       escalated into ONE tracked `kind:'question'` item past `answerGraceMs`.
+// - R4: Monet assistant rows matching "report later" promises -> covered by an active
+//       follow-up for that owner message, or auto-created as `kind:'promise'`.
+// - 1:N work state across ALL linked sessions (`linkedSessionId` + `linkedSessionIds`,
+//   including delegate session IDs) against `monet-inbox.json` and `sessions.json`.
+// - Auto-bind of `laa-owner-note:<eventId>` assistant rows to linked active items.
+// - `pendingReport` (--reply-turn) promotion or expiry.
+// - Five debt classes (`unanswered`, `promise_open`, `verified_unreported`, `unclosed`,
+//   `unlinked_active`) sorted due-first, oldest-first, capped at 50 entries (+ total).
+
+import { detectPromise } from './all-staff-intake.mjs';
+
+export const DEFAULT_DEBT_THRESHOLDS = Object.freeze({
+  answerGraceMs: 10 * 60 * 1000,
+  pendingReportExpiryMs: 15 * 60 * 1000,
+  unansweredDueMs: 15 * 60 * 1000,
+  promiseWithWorkDueMs: 10 * 60 * 1000,
+  promiseNoWorkDueMs: 3 * 60 * 60 * 1000,
+  verifiedUnreportedDueMs: 10 * 60 * 1000,
+  unclosedDueMs: 10 * 60 * 1000,
+  unlinkedActiveDueMs: 2 * 60 * 60 * 1000,
+});
+
+export const MAX_DEBT_ENTRIES = 50;
+
+function parseMs(value) {
+  if (typeof value === 'number' && Number.isFinite(value)) return value;
+  if (typeof value === 'string' && value) {
+    const ms = Date.parse(value);
+    if (Number.isFinite(ms)) return ms;
+  }
+  return 0;
+}
+
+export function itemKind(item) {
+  if (item?.kind === 'question' || item?.kind === 'promise' || item?.kind === 'request') return item.kind;
+  return 'request';
+}
+
+export function computeReplyFloorMs(item) {
+  const created = parseMs(item?.createdAt);
+  const reopened = parseMs(item?.reopenedAt);
+  const workAt = item?.work?.state === 'verified' ? parseMs(item?.work?.at) : 0;
+  return Math.max(created, reopened, workAt);
+}
+
+export function hasValidOwnerReply(item) {
+  if (!item?.ownerReply || typeof item.ownerReply !== 'object') return false;
+  if (item.ownerReply.kind === 'owner') return true;
+  const replyAt = parseMs(item.ownerReply.at);
+  if (replyAt <= 0) return false;
+  return replyAt >= computeReplyFloorMs(item);
+}
+
+export function deriveReportState(item) {
+  if (!item) return 'none';
+  if (item.status === 'completed' || item.status === 'cancelled') {
+    return hasValidOwnerReply(item) || item.completedBy === 'reply' ? 'reported' : 'none';
+  }
+  const kind = itemKind(item);
+  const replied = hasValidOwnerReply(item);
+  if (replied) return 'reported';
+  if ((kind === 'question' || kind === 'promise') && (item.status === 'in_progress' || item.status === 'triggered')) {
+    return 'awaiting_answer';
+  }
+  if (item.work?.state === 'verified' || item.work?.state === 'archived') {
+    return 'report_due';
+  }
+  return 'none';
+}
+
+function collectLinkedSessionIds(item) {
+  const ids = new Set();
+  if (typeof item?.linkedSessionId === 'string' && item.linkedSessionId) ids.add(item.linkedSessionId);
+  if (Array.isArray(item?.linkedSessionIds)) {
+    for (const id of item.linkedSessionIds) {
+      if (typeof id === 'string' && id) ids.add(id);
+    }
+  }
+  if (Array.isArray(item?.trigger?.sessionIds)) {
+    for (const id of item.trigger.sessionIds) {
+      if (typeof id === 'string' && id) ids.add(id);
+    }
+  }
+  return [...ids];
+}
+
+function isRunningSession(session) {
+  if (!session) return false;
+  if (session.archivedAt) return false;
+  const phase = String(session.phase ?? '').toLowerCase();
+  const status = String(session.status ?? session.daemonStatus ?? '').toLowerCase();
+  if (['closed', 'completed', 'done', 'archived'].includes(phase) || ['closed', 'completed', 'done'].includes(status)) {
+    return false;
+  }
+  return ['running', 'starting', 'working', 'active', 'awaiting_decision'].includes(phase)
+    || ['running', 'working'].includes(status);
+}
+
+function isArchivedSession(session) {
+  if (!session) return true;
+  const phase = String(session.phase ?? '').toLowerCase();
+  return Boolean(session.archivedAt) || phase === 'closed' || phase === 'completed' || phase === 'archived';
+}
+
+function computeWorkState(item, { sessionIndex, inboxBySession }) {
+  const linked = collectLinkedSessionIds(item);
+  if (linked.length === 0) {
+    return { state: 'none', verdict: null, at: null, eventId: null, sessionId: null };
+  }
+  const expanded = new Set();
+  const sessions = [];
+  for (const id of linked) {
+    expanded.add(id);
+    expanded.add(id.toLowerCase());
+    const found = sessionIndex.get(id) ?? sessionIndex.get(id.toLowerCase()) ?? null;
+    if (found) {
+      sessions.push(found);
+      if (found.id) expanded.add(found.id);
+      if (found.delegate?.sessionId) expanded.add(found.delegate.sessionId);
+    }
+  }
+  const running = sessions.find(isRunningSession);
+  if (running) {
+    return {
+      state: 'running',
+      verdict: null,
+      at: running.updatedAt ?? running.createdAt ?? null,
+      eventId: null,
+      sessionId: running.id ?? linked[0],
+    };
+  }
+  let bestVerified = null;
+  let bestReturned = null;
+  for (const sid of expanded) {
+    const events = inboxBySession.get(sid) ?? [];
+    for (const ev of events) {
+      if (ev.kind !== 'session.returned') continue;
+      const evAt = parseMs(ev.ackedAt ?? ev.at);
+      const verdictKind = ev.verdict?.verdict ?? null;
+      if (ev.state === 'acked' && (verdictKind === 'verified' || verdictKind === 'needs_owner')) {
+        if (!bestVerified || evAt >= parseMs(bestVerified.ackedAt ?? bestVerified.at)) {
+          bestVerified = ev;
+        }
+      } else if (!bestReturned || evAt >= parseMs(bestReturned.ackedAt ?? bestReturned.at)) {
+        bestReturned = ev;
+      }
+    }
+  }
+  if (bestVerified) {
+    return {
+      state: 'verified',
+      verdict: bestVerified.verdict?.verdict ?? 'verified',
+      at: bestVerified.ackedAt ?? bestVerified.at ?? null,
+      eventId: bestVerified.id ?? null,
+      sessionId: bestVerified.sessionId ?? linked[0],
+    };
+  }
+  const allArchived = sessions.length === 0 || sessions.every(isArchivedSession);
+  if (allArchived) {
+    const newestArchive = sessions
+      .map((s) => s.archivedAt ?? s.updatedAt ?? s.createdAt ?? null)
+      .filter(Boolean)
+      .sort()
+      .pop() ?? bestReturned?.ackedAt ?? bestReturned?.at ?? item.updatedAt ?? null;
+    return {
+      state: 'archived',
+      verdict: bestReturned?.verdict?.verdict ?? null,
+      at: newestArchive,
+      eventId: bestReturned?.id ?? null,
+      sessionId: sessions[0]?.id ?? linked[0],
+    };
+  }
+  return {
+    state: 'returned',
+    verdict: bestReturned?.verdict?.verdict ?? null,
+    at: bestReturned?.at ?? sessions[0]?.updatedAt ?? null,
+    eventId: bestReturned?.id ?? null,
+    sessionId: bestReturned?.sessionId ?? sessions[0]?.id ?? linked[0],
+  };
+}
+
+function findResolvingReply(ownerRowId, assistantRows) {
+  const after = assistantRows.filter((row) => row.rowId > ownerRowId && row.settled);
+  const monetRow = after.find((row) => row.author === 'monet');
+  if (!monetRow) return null;
+  if (monetRow.wrap || !monetRow.mentionsStaff) return monetRow;
+  // If Monet's native reply @mentions staff, wait for a later staff or chair_wrap row.
+  const followup = after.find((row) => row.rowId > monetRow.rowId && (row.author === 'staff' || row.wrap));
+  return followup ?? null;
+}
+
+function buildTitleFromText(text, fallback) {
+  const firstLine = String(text ?? '')
+    .split('\n')[0]
+    .replace(/^\s*(?:[・•●○◦▪■□◆◇＊*]|[-‐–—]\s|\d{1,2}[.)．）、]|[①-⑳])\s*/u, '')
+    .trim();
+  return [...(firstLine || fallback)].slice(0, 60).join('');
+}
+
+export function detectReportDebt({
+  items = [],
+  intake = {},
+  promises = {},
+  ownerMessages = [],
+  assistantRows = [],
+  inboxEvents = [],
+  sessionIndex = new Map(),
+  nowMs = Date.now(),
+  thresholds = {},
+} = {}) {
+  const cfg = { ...DEFAULT_DEBT_THRESHOLDS, ...thresholds };
+  const sortedAssistant = [...assistantRows].sort((a, b) => a.rowId - b.rowId);
+  const sortedOwners = [...ownerMessages].sort((a, b) => a.rowId - b.rowId);
+  const ownerByUid = new Map(sortedOwners.map((m) => [m.uid, m]));
+
+  // Index inbox events by sessionId (and lowercase for safe lookup)
+  const inboxBySession = new Map();
+  for (const ev of inboxEvents) {
+    if (!ev?.sessionId) continue;
+    const keys = new Set([ev.sessionId, String(ev.sessionId).toLowerCase()]);
+    for (const k of keys) {
+      if (!inboxBySession.has(k)) inboxBySession.set(k, []);
+      inboxBySession.get(k).push(ev);
+    }
+  }
+
+  // Index owner-note rows by completion note key(s) (e.g. `laa-owner-note:evt_...`)
+  const rowNoteKeys = (row) => {
+    const out = [];
+    if (Array.isArray(row.noteKeys)) {
+      for (const k of row.noteKeys) if (typeof k === 'string' && k) out.push(k);
+    }
+    if (typeof row.noteKey === 'string' && row.noteKey && !out.includes(row.noteKey)) {
+      out.push(row.noteKey);
+    }
+    return out;
+  };
+  const noteRows = sortedAssistant.filter((row) => row.author === 'note' && rowNoteKeys(row).length > 0 && row.settled);
+
+  const answers = [];
+  const create = [];
+  const bind = [];
+  const promote = [];
+  const expirePending = [];
+  const work = [];
+  const promiseMarks = [];
+
+  // 1. R1: evaluate `answer` intake dispositions (resolve or escalate past grace)
+  for (const [uid, record] of Object.entries(intake ?? {})) {
+    if (!record || !Array.isArray(record.dispositions)) continue;
+    const answerDisps = record.dispositions.filter((d) => d?.action === 'answer');
+    if (answerDisps.length === 0) continue;
+    const existingState = record.answer?.state ?? 'pending';
+    if (existingState !== 'pending') continue;
+    const ownerRow = ownerByUid.get(uid);
+    const ownerRowId = Number.isInteger(record.rowId) ? record.rowId : (ownerRow?.rowId ?? null);
+    const receivedMs = parseMs(record.receivedAt ?? ownerRow?.receivedAt ?? record.triagedAt);
+    const resolvedBy = ownerRowId !== null ? findResolvingReply(ownerRowId, sortedAssistant) : null;
+    if (resolvedBy) {
+      answers.push({ messageUid: uid, state: 'resolved', replyUid: resolvedBy.uid, at: resolvedBy.at });
+    } else if (receivedMs > 0 && nowMs - receivedMs >= cfg.answerGraceMs) {
+      const answerIndexes = new Set(answerDisps.map((d) => d.index));
+      const ownerItems = (record.items ?? [])
+        .filter((it) => answerIndexes.has(it.index))
+        .map((it) => ({ messageUid: uid, itemIndex: it.index, text: it.text || '(質問)' }));
+      const primaryText = ownerItems[0]?.text ?? record.text ?? '未回答の質問';
+      answers.push({ messageUid: uid, state: 'escalated', replyUid: null, at: new Date(nowMs).toISOString() });
+      create.push({
+        dedupeKey: `answer:${uid}`,
+        kind: 'question',
+        title: buildTitleFromText(primaryText, '未回答の質問'),
+        instruction: ownerItems.map((it) => it.text).join('\n') || primaryText,
+        intakeMessageUid: uid,
+        ownerItems,
+        createdAt: record.receivedAt ?? ownerRow?.receivedAt ?? new Date(nowMs).toISOString(),
+        conditionText: '質問への回答待ち（自動登録）',
+      });
+    }
+  }
+
+  // Track which owner message UIDs already have an active follow-up covering them
+  const coveredOwnerUids = new Set();
+  for (const item of items) {
+    if (!item || item.status === 'cancelled' || item.status === 'completed') continue;
+    if (item.intakeMessageUid) coveredOwnerUids.add(item.intakeMessageUid);
+    if (Array.isArray(item.ownerItems)) {
+      for (const oi of item.ownerItems) {
+        if (oi?.messageUid) coveredOwnerUids.add(oi.messageUid);
+      }
+    }
+  }
+  for (const c of create) {
+    if (c.intakeMessageUid) coveredOwnerUids.add(c.intakeMessageUid);
+  }
+
+  // 2. R4: scan Monet native/wrap assistant rows for "report later" promises
+  for (const row of sortedAssistant) {
+    if (row.author !== 'monet' || !row.settled || !row.uid) continue;
+    if (promises && promises[row.uid]) continue;
+    const detected = detectPromise(row.text);
+    if (!detected) continue;
+    // Find immediately preceding owner message by rowId
+    let precedingOwner = null;
+    for (let i = sortedOwners.length - 1; i >= 0; i -= 1) {
+      if (sortedOwners[i].rowId < row.rowId) {
+        precedingOwner = sortedOwners[i];
+        break;
+      }
+    }
+    const ownerUid = precedingOwner?.uid ?? null;
+    const covered = Boolean(ownerUid && coveredOwnerUids.has(ownerUid));
+    if (covered) {
+      promiseMarks.push({ replyUid: row.uid, followupId: null, covered: true, at: row.at ?? new Date(nowMs).toISOString() });
+    } else {
+      promiseMarks.push({ replyUid: row.uid, followupId: null, covered: false, at: row.at ?? new Date(nowMs).toISOString() });
+      create.push({
+        dedupeKey: `promise:${row.uid}`,
+        kind: 'promise',
+        title: buildTitleFromText(detected.excerpt, '後ほど報告の約束'),
+        instruction: detected.excerpt,
+        intakeMessageUid: ownerUid,
+        ownerItems: [],
+        promise: {
+          replyUid: row.uid,
+          ownerMessageUid: ownerUid,
+          text: detected.excerpt,
+          at: row.at ?? new Date(nowMs).toISOString(),
+        },
+        createdAt: row.at ?? new Date(nowMs).toISOString(),
+        conditionText: '後ほど報告の約束（自動登録）',
+      });
+    }
+  }
+
+  // 3. Per-item work state, auto-bind (laa-owner-note:<evt>), pendingReport promotion/expiry, and debt classification
+  const debtEntries = [];
+  const effectiveItems = items.map((item) => {
+    if (!item || !['in_progress', 'triggered'].includes(item.status)) return item;
+    const nextWork = computeWorkState(item, { sessionIndex, inboxBySession });
+    const isTrivialNone = item.work == null && nextWork.state === 'none';
+    if (!isTrivialNone && JSON.stringify(item.work ?? null) !== JSON.stringify(nextWork)) {
+      work.push({ followupId: item.id, work: nextWork });
+    }
+    const copy = { ...item, work: isTrivialNone ? (item.work ?? null) : nextWork };
+
+    // Auto-bind via `laa-owner-note:<eventId>` if verified event already has an owner note
+    if (!hasValidOwnerReply(copy) && nextWork.eventId) {
+      const expectedKey = `laa-owner-note:${nextWork.eventId}`;
+      const floorMs = computeReplyFloorMs(copy);
+      const matchedNote = noteRows.find((r) => {
+        const atMs = Number.isFinite(r.atMs) ? r.atMs : parseMs(r.at);
+        return atMs >= floorMs && rowNoteKeys(r).some((k) => k === expectedKey || k.includes(nextWork.eventId));
+      });
+      if (matchedNote) {
+        const reply = {
+          kind: 'note',
+          messageUid: matchedNote.uid,
+          noteKey: expectedKey,
+          at: matchedNote.at,
+          recordedAt: new Date(nowMs).toISOString(),
+          recordedBy: 'sweep',
+        };
+        bind.push({ followupId: copy.id, ownerReply: reply });
+        copy.ownerReply = reply;
+      }
+    }
+
+    // Pending turn reply (`--reply-turn` / `followups reply --turn`) promotion or 15-min expiry
+    if (copy.pendingReport && typeof copy.pendingReport === 'object') {
+      const afterRowId = Number(copy.pendingReport.afterRowId ?? 0);
+      const claimedMs = parseMs(copy.pendingReport.claimedAt);
+      const matchedTurn = sortedAssistant.find((r) => r.rowId > afterRowId && r.author === 'monet' && r.settled);
+      if (matchedTurn) {
+        const reply = {
+          kind: 'turn',
+          messageUid: matchedTurn.uid,
+          noteKey: null,
+          at: matchedTurn.at,
+          recordedAt: new Date(nowMs).toISOString(),
+          recordedBy: copy.pendingReport.by ?? 'monet',
+        };
+        promote.push({ followupId: copy.id, ownerReply: reply, pendingReport: copy.pendingReport });
+        copy.ownerReply = reply;
+        copy.pendingReport = null;
+      } else if (claimedMs > 0 && nowMs - claimedMs >= cfg.pendingReportExpiryMs) {
+        expirePending.push({ followupId: copy.id });
+        copy.pendingReport = null;
+      }
+    }
+
+    return copy;
+  });
+
+  // Evaluate 5 debt classes on active (`in_progress` | `triggered`) items (plus newly auto-created ones)
+  const checkDebtForItem = (item) => {
+    if (!item || !['in_progress', 'triggered'].includes(item.status)) return;
+    const kind = itemKind(item);
+    const replied = hasValidOwnerReply(item);
+    const wState = item.work?.state ?? 'none';
+
+    if (kind === 'question' && !replied && !item.pendingReport && wState !== 'running') {
+      const sinceMs = parseMs(item.createdAt);
+      const dueMs = sinceMs + cfg.unansweredDueMs;
+      debtEntries.push({
+        key: `unanswered:${item.id}`,
+        class: 'unanswered',
+        followupId: item.id,
+        kind,
+        title: item.title,
+        sinceAt: new Date(sinceMs || nowMs).toISOString(),
+        dueAt: new Date(dueMs || nowMs).toISOString(),
+        due: nowMs >= dueMs,
+        hasOwnerItems: Array.isArray(item.ownerItems) && item.ownerItems.length > 0,
+        workState: wState,
+      });
+      return;
+    }
+
+    if (kind === 'promise' && !replied) {
+      const sinceMs = parseMs(item.promise?.at ?? item.createdAt);
+      const workDone = wState === 'verified' || wState === 'archived';
+      const workAtMs = workDone ? parseMs(item.work?.at) : 0;
+      const dueMs = workDone
+        ? Math.max(sinceMs, workAtMs) + cfg.promiseWithWorkDueMs
+        : sinceMs + cfg.promiseNoWorkDueMs;
+      debtEntries.push({
+        key: `promise_open:${item.id}`,
+        class: 'promise_open',
+        followupId: item.id,
+        kind,
+        title: item.title,
+        sinceAt: new Date(sinceMs || nowMs).toISOString(),
+        dueAt: new Date(dueMs || nowMs).toISOString(),
+        due: nowMs >= dueMs,
+        hasOwnerItems: Array.isArray(item.ownerItems) && item.ownerItems.length > 0,
+        workState: wState,
+      });
+      return;
+    }
+
+    if (kind === 'request' && (wState === 'verified' || wState === 'archived') && !replied) {
+      const sinceMs = parseMs(item.work?.at ?? item.updatedAt ?? item.createdAt);
+      const dueMs = sinceMs + cfg.verifiedUnreportedDueMs;
+      debtEntries.push({
+        key: `verified_unreported:${item.id}`,
+        class: 'verified_unreported',
+        followupId: item.id,
+        kind,
+        title: item.title,
+        sinceAt: new Date(sinceMs || nowMs).toISOString(),
+        dueAt: new Date(dueMs || nowMs).toISOString(),
+        due: nowMs >= dueMs,
+        hasOwnerItems: Array.isArray(item.ownerItems) && item.ownerItems.length > 0,
+        workState: wState,
+        eventId: item.work?.eventId ?? null,
+        sessionId: item.work?.sessionId ?? item.linkedSessionId ?? null,
+      });
+      return;
+    }
+
+    if (kind === 'request' && replied && ['verified', 'archived', 'none'].includes(wState)) {
+      const sinceMs = parseMs(item.ownerReply?.recordedAt ?? item.ownerReply?.at ?? item.updatedAt);
+      const dueMs = sinceMs + cfg.unclosedDueMs;
+      debtEntries.push({
+        key: `unclosed:${item.id}`,
+        class: 'unclosed',
+        followupId: item.id,
+        kind,
+        title: item.title,
+        sinceAt: new Date(sinceMs || nowMs).toISOString(),
+        dueAt: new Date(dueMs || nowMs).toISOString(),
+        due: nowMs >= dueMs,
+        hasOwnerItems: Array.isArray(item.ownerItems) && item.ownerItems.length > 0,
+        workState: wState,
+        noteKey: item.ownerReply?.noteKey ?? null,
+      });
+      return;
+    }
+
+    if (kind === 'request' && wState === 'none' && !replied && collectLinkedSessionIds(item).length === 0) {
+      const sinceMs = parseMs(item.updatedAt ?? item.createdAt);
+      const dueMs = sinceMs + cfg.unlinkedActiveDueMs;
+      debtEntries.push({
+        key: `unlinked_active:${item.id}`,
+        class: 'unlinked_active',
+        followupId: item.id,
+        kind,
+        title: item.title,
+        sinceAt: new Date(sinceMs || nowMs).toISOString(),
+        dueAt: new Date(dueMs || nowMs).toISOString(),
+        due: nowMs >= dueMs,
+        hasOwnerItems: Array.isArray(item.ownerItems) && item.ownerItems.length > 0,
+        workState: wState,
+      });
+    }
+  };
+
+  for (const item of effectiveItems) {
+    checkDebtForItem(item);
+  }
+
+  debtEntries.sort((a, b) => {
+    if (a.due !== b.due) return a.due ? -1 : 1;
+    return parseMs(a.sinceAt) - parseMs(b.sinceAt);
+  });
+
+  const debt = {
+    computedAt: new Date(nowMs).toISOString(),
+    total: debtEntries.length,
+    dueCount: debtEntries.filter((e) => e.due).length,
+    entries: debtEntries.slice(0, MAX_DEBT_ENTRIES),
+  };
+
+  return { create, bind, promote, expirePending, answers, work, promiseMarks, debt };
+}

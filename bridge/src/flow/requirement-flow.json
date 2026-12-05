@@ -5,17 +5,17 @@
     {
       "profile": "mythos-high",
       "enabled": true,
-      "note": "Design adviser (Claude Code, Mythos High)."
-    },
-    {
-      "profile": "neon-high",
-      "enabled": true,
-      "note": "Fallback design adviser (Google AI Ultra via Antigravity, Neon High)."
+      "note": "Primary read-only design adviser (Claude Code, Mythos High)."
     },
     {
       "profile": "opus-high",
       "enabled": true,
       "note": "Claude-side fallback design adviser (Opus High)."
+    },
+    {
+      "profile": "neon-high",
+      "enabled": true,
+      "note": "Cross-family fallback design adviser (Google AI Ultra via Antigravity, Neon High)."
     }
   ],
   "advisorWhen": {
@@ -30,7 +30,7 @@
     ]
   },
   "implementation": {
-    "defaultProfile": "hydrogen-high",
+    "defaultProfile": "neon-xhigh",
     "allowedProfiles": [
       "neon-xhigh",
       "neon-high",
@@ -42,7 +42,7 @@
       "sonnet-medium",
       "sonnet-high"
     ],
-    "comment": "Standing Google AI Ultra and direct Claude subscription routes only; all launches require quota preflight."
+    "comment": "2026-12-05: default parent standardized to Gemini 4 Neon XHigh (neon-xhigh; neon-orchestrator forbidden) with Claude Mythos 5.2 read-only advisor priority; all launches require quota preflight."
   },
   "session": {
     "mode": "bypass"

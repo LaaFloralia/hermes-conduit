@@ -162,22 +162,18 @@ struct OwnerVerbatimText: View {
             }
             let tint = usesAccentSurface ? nil : GroupRoomMentions.tint(ofLink: mention.url)?.readableColor
             let fg: UIColor = usesAccentSurface ? .white : (tint ?? UIColor.conduitAccent)
-            let bg: UIColor = usesAccentSurface
-                ? UIColor.white.withAlphaComponent(0.22)
-                : (tint?.withAlphaComponent(0.14) ?? UIColor.conduitAccent.withAlphaComponent(0.12))
             result.addAttribute(.font, value: mentionFont, range: mention.range)
             result.addAttribute(.foregroundColor, value: fg, range: mention.range)
-            result.addAttribute(.backgroundColor, value: bg, range: mention.range)
             if let profile = GroupRoomMentions.profile(ofLink: mention.url) {
                 mentionIcons.append((mention.range, profile))
             }
         }
         for item in mentionIcons.sorted(by: { $0.range.location > $1.range.location }) {
+            let side = LAAMentionIconCache.iconSide(for: font.pointSize)
             guard let image = LAAMentionIconCache.image(profile: item.profile, pointSize: font.pointSize) else { continue }
-            let side = max(12, font.pointSize * 0.9)
             let attachment = NSTextAttachment()
             attachment.image = image
-            attachment.bounds = CGRect(x: 0, y: font.descender, width: side, height: side)
+            attachment.bounds = LAAMentionIconCache.attachmentBounds(for: font, side: side)
             result.insert(NSAttributedString(attachment: attachment), at: NSMaxRange(item.range))
         }
 #endif

@@ -88,7 +88,7 @@ struct LAAMessageActionBar: View {
     private var hasText: Bool { !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
 
     var body: some View {
-        HStack(spacing: 0) {
+        HStack(spacing: 2) {
             if hasText {
                 action(copied ? "checkmark" : "doc.on.doc", label: copied ? "Copied" : "Copy",
                        id: "copy", tint: copied ? LAAColor.link : LAAColor.secondaryText) { copy() }
@@ -99,45 +99,96 @@ struct LAAMessageActionBar: View {
                     action("text.quote", label: "引用", id: "quote", tint: LAAColor.secondaryText, perform: onQuote)
                 }
             }
-            if let onReact {
-                action("smiley", label: "リアクション", id: "react", tint: LAAColor.secondaryText) { picking = true }
+            if let liked, let onLike {
+                likeButton(liked: liked, onLike: onLike, onReact: onReact)
+            } else if let onReact {
+                action("hand.thumbsup", label: "リアクション", id: "react", tint: LAAColor.secondaryText) { picking = true }
                     .popover(isPresented: $picking, arrowEdge: .bottom) {
-                        Group {
-                            if multiStamp {
-                                LAAStampPalette(selected: selectedStamps, identifierPrefix: identifierPrefix,
-                                                onToggle: onReact,
-                                                onAdd: { picking = false; addingStamp = true })
-                            } else {
-                                reactionStrip(onReact)
-                            }
-                        }
-                        .presentationCompactAdaptation(.popover)
+                        reactionPopover(onReact)
                     }
                     .alert(String("スタンプを追加"), isPresented: $addingStamp) {
-                        TextField(String("絵文字"), text: $stamp)
-                        Button(String("Add")) {
-                            let emoji = stamp.trimmingCharacters(in: .whitespacesAndNewlines)
-                            if !emoji.isEmpty { onReact(String(emoji.prefix(1))) }
-                            stamp = ""
-                        }
-                        Button(String("Cancel"), role: .cancel) { stamp = "" }
+                        addStampAlert(onReact)
                     }
-            }
-            if let liked, let onLike {
-                action(liked ? "hand.thumbsup.fill" : "hand.thumbsup", label: "グッド", id: "like",
-                       tint: liked ? LAAColor.link : LAAColor.secondaryText) {
-                    withAnimation(.spring(response: 0.28, dampingFraction: 0.55)) { onLike() }
-                }
-                .accessibilityValue(Text(verbatim: liked ? "On" : "Off"))
-                .accessibilityAddTraits(liked ? .isSelected : [])
-                .scaleEffect(liked ? 1.06 : 1)
-                .sensoryFeedback(.selection, trigger: liked)
             }
             if hasText, let onRead {
                 action("speaker.wave.2", label: "読み上げ", id: "read", tint: LAAColor.secondaryText, perform: onRead)
             }
         }
         .sensoryFeedback(.success, trigger: copied) { _, now in now }
+    }
+
+    /// Unified Like button (owner, 2026-12-05): short tap toggles 👍; long-press
+    /// (and VoiceOver custom action) opens the reaction palette for other stamps.
+    @ViewBuilder
+    private func likeButton(liked: Bool, onLike: @escaping () -> Void, onReact: ((String) -> Void)?) -> some View {
+        let hasOtherReaction = selectedStamps.contains { $0 != LAAStampSet.good }
+        let symbol = liked ? "hand.thumbsup.fill" : "hand.thumbsup"
+        let tint = (liked || hasOtherReaction) ? LAAColor.link : LAAColor.secondaryText
+        let base = Image(systemName: symbol)
+            .font(.system(size: 13, weight: .medium))
+            .foregroundStyle(tint)
+            .contentTransition(.symbolEffect(.replace))
+            .frame(width: 28, height: 30)
+            .padding(.vertical, 7)
+            .contentShape(Rectangle())
+            .padding(.vertical, -7)
+            .scaleEffect(liked ? 1.06 : 1)
+            .sensoryFeedback(.selection, trigger: liked)
+            .accessibilityElement(children: .ignore)
+            .accessibilityAddTraits(.isButton)
+            .accessibilityLabel(Text(verbatim: "グッド"))
+            .accessibilityValue(Text(verbatim: liked ? "On" : "Off"))
+            .accessibilityAddTraits(liked ? .isSelected : [])
+            .accessibilityHint(Text(verbatim: onReact != nil ? "長押しで他のリアクションを表示" : ""))
+            .accessibilityIdentifier(identifierPrefix + ".like")
+            .help(Text(verbatim: onReact != nil ? "グッド（長押しで他のリアクション）" : "グッド"))
+            .onTapGesture {
+                withAnimation(.spring(response: 0.28, dampingFraction: 0.55)) { onLike() }
+            }
+
+        if let onReact {
+            base
+                .onLongPressGesture(minimumDuration: 0.35) {
+                    Haptics.selection()
+                    picking = true
+                }
+                .accessibilityAction(named: Text(verbatim: "他のリアクション")) {
+                    picking = true
+                }
+                .popover(isPresented: $picking, arrowEdge: .bottom) {
+                    reactionPopover(onReact)
+                }
+                .alert(String("スタンプを追加"), isPresented: $addingStamp) {
+                    addStampAlert(onReact)
+                }
+        } else {
+            base
+        }
+    }
+
+    @ViewBuilder
+    private func reactionPopover(_ onReact: @escaping (String) -> Void) -> some View {
+        Group {
+            if multiStamp {
+                LAAStampPalette(selected: selectedStamps, identifierPrefix: identifierPrefix,
+                                onToggle: onReact,
+                                onAdd: { picking = false; addingStamp = true })
+            } else {
+                reactionStrip(onReact)
+            }
+        }
+        .presentationCompactAdaptation(.popover)
+    }
+
+    @ViewBuilder
+    private func addStampAlert(_ onReact: @escaping (String) -> Void) -> some View {
+        TextField(String("絵文字"), text: $stamp)
+        Button(String("Add")) {
+            let emoji = stamp.trimmingCharacters(in: .whitespacesAndNewlines)
+            if !emoji.isEmpty { onReact(String(emoji.prefix(1))) }
+            stamp = ""
+        }
+        Button(String("Cancel"), role: .cancel) { stamp = "" }
     }
 
     /// The six reactions and ＋ for any other emoji, as the long-press strip
@@ -179,11 +230,11 @@ struct LAAMessageActionBar: View {
                 .font(.system(size: 13, weight: .medium))
                 .foregroundStyle(tint)
                 .contentTransition(.symbolEffect(.replace))
-                .frame(width: wideTargets ? 44 : 32, height: 30)
-                // All Staff: a 44 pt square to touch, the row still 30 tall.
-                .padding(.vertical, wideTargets ? 7 : 0)
+                .frame(width: 28, height: 30)
+                // Compact visual pitch (~30pt) with full vertical touch cushion.
+                .padding(.vertical, 7)
                 .contentShape(Rectangle())
-                .padding(.vertical, wideTargets ? -7 : 0)
+                .padding(.vertical, -7)
         }
         .buttonStyle(.plain)
         .accessibilityLabel(Text(verbatim: label))

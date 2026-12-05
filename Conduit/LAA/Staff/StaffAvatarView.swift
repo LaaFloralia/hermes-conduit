@@ -129,10 +129,15 @@ struct LAAStaffThinkingView: View {
         .onAppear { visible = true; syncPlayback() }
         .onDisappear { visible = false; stopAll() }
         .onChange(of: decision) { _, _ in syncPlayback() }
-        .onChange(of: profile) { _, _ in
+        .onChange(of: profile) { _, nextProfile in
             stopAll()
-            assets = StaffAssets()
-            stillImage = nil
+            if let hit = LAAStaffStillCache.cached(profile: nextProfile) {
+                assets = hit.assets
+                stillImage = hit.image
+            } else {
+                assets = StaffAssets()
+                stillImage = nil
+            }
         }
         .onReceive(NotificationCenter.default.publisher(for: .NSProcessInfoPowerStateDidChange)) { _ in
             lowPower = ProcessInfo.processInfo.isLowPowerModeEnabled
@@ -433,6 +438,14 @@ private enum LAAStaffStillCache {
         return cache
     }()
     private static var assetsByProfile: [String: StaffAssets] = [:]
+
+    static func cached(profile: String) -> Loaded? {
+        let key = profile.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        guard let assets = assetsByProfile[key], let image = cache.object(forKey: key as NSString) else {
+            return nil
+        }
+        return Loaded(assets: assets, image: image)
+    }
 
     static func load(profile: String) async -> Loaded {
         let key = profile.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()

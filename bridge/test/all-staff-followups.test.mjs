@@ -7,6 +7,7 @@ import { join } from 'node:path';
 import { startBridge } from './helpers.mjs';
 import {
   createAllStaffFollowupStore,
+  decorateFollowup,
   evaluateFollowupTriggers,
   resolveOwnerApprovalLock,
 } from '../src/all-staff-followups.mjs';
@@ -353,11 +354,19 @@ test('HTTP CRUD, dual auth (owner device + Monet token), persistence across rest
 
 test('CLI `laa-bridge followups` supports add, list, evaluate, lock protection, complete, and delete', async () => {
   const dir = mkdtempSync(join(tmpdir(), 'laa-followups-cli-'));
+  const replyResolver = ({ noteKey, messageUid }) => {
+    if (noteKey === 'laa-owner-note:evt_cli_ok') {
+      return { kind: 'note', messageUid: 'a'.repeat(32), noteKey, at: '2026-12-02T10:05:00Z' };
+    }
+    if (messageUid) return { kind: 'turn', messageUid, noteKey: null, at: '2026-12-02T10:05:00Z' };
+    return null;
+  };
   const runCli = async (args, nowMs = Date.parse('2026-12-02T10:00:00Z')) => {
     let out = '';
     const code = await followupsCommand(args, {
       stateDir: dir,
       now: () => nowMs,
+      replyResolver,
       out: (chunk) => { out += String(chunk); },
       errOut: () => {},
     });
@@ -433,11 +442,23 @@ test('CLI `laa-bridge followups` supports add, list, evaluate, lock protection, 
     assert.equal(trigOk.code, 0);
     assert.equal(trigOk.json.data.item.status, 'triggered');
 
-    const completed = await runCli(['complete', unlockedId, '--summary', 'メール下書きを保存済み', '--artifact', 'mail-draft:123', '--json']);
+    // I1 return gate: completing without an owner-facing reply fails with 409 (exit code 5)
+    const blockedDone = await runCli(['complete', unlockedId, '--summary', 'メール下書きを保存済み', '--json']);
+    assert.equal(blockedDone.code, 5);
+    assert.equal(blockedDone.json.error, 'owner_reply_missing');
+
+    const completed = await runCli([
+      'complete', unlockedId,
+      '--summary', 'メール下書きを保存済み',
+      '--reply-key', 'laa-owner-note:evt_cli_ok',
+      '--artifact', 'mail-draft:123',
+      '--json',
+    ]);
     assert.equal(completed.code, 0);
     assert.equal(completed.json.data.item.status, 'completed_pending_owner');
     assert.equal(completed.json.data.item.completionSummary, 'メール下書きを保存済み');
     assert.deepEqual(completed.json.data.item.verifiedArtifacts, ['mail-draft:123']);
+    assert.equal(completed.json.data.item.ownerReply.kind, 'note');
 
     // Monet CLI cannot self-confirm final completion without --owner-confirmed
     const monetConfirmDenied = await runCli(['confirm', unlockedId, '--json']);
@@ -469,6 +490,11 @@ test('HTTP owner-only final completion lifecycle: report-done -> confirm (owner 
   const bridge = await startBridge({
     now: () => Date.parse('2026-12-02T13:00:00Z'),
     monet: { tokenHash: monet.hash },
+    followups: {
+      replyResolver: ({ noteKey }) => (noteKey === 'laa-owner-note:evt_http_ok'
+        ? { kind: 'note', messageUid: 'b'.repeat(32), noteKey, at: '2026-12-02T13:05:00Z' }
+        : null),
+    },
   });
   try {
     const ownerToken = await bridge.token(['sessions:read', 'sessions:write']);
@@ -498,19 +524,30 @@ test('HTTP owner-only final completion lifecycle: report-done -> confirm (owner 
     assert.equal(patchDenied.status, 403);
     assert.equal(patchDenied.body.error.code, 'owner_confirmation_required');
 
-    // Monet reports work done -> completed_pending_owner
+    // I1: Monet report-done without a verified reply is blocked with 409 owner_reply_missing
+    const reportBlocked = await bridge.request(`/v1/monet/all-staff/followups/${id}/report-done`, {
+      method: 'POST',
+      token: monet.token,
+      body: { completionSummary: '完了報告のみ' },
+    });
+    assert.equal(reportBlocked.status, 409);
+    assert.equal(reportBlocked.body.error.code, 'owner_reply_missing');
+
+    // Monet reports work done with verified reply -> completed_pending_owner
     const reported = await bridge.request(`/v1/monet/all-staff/followups/${id}/report-done`, {
       method: 'POST',
       token: monet.token,
       body: {
         completionSummary: 'Bridge API・Hortensia UI・テストを反映し3端末配信済みです。',
         verifiedArtifacts: ['hermes-conduit@master', 'TestFlight'],
+        reply: { noteKey: 'laa-owner-note:evt_http_ok' },
       },
     });
     assert.equal(reported.status, 200);
     assert.equal(reported.body.data.item.status, 'completed_pending_owner');
     assert.equal(reported.body.data.item.completionSummary, 'Bridge API・Hortensia UI・テストを反映し3端末配信済みです。');
     assert.deepEqual(reported.body.data.item.verifiedArtifacts, ['hermes-conduit@master', 'TestFlight']);
+    assert.equal(reported.body.data.item.ownerReply.kind, 'note');
 
     // Counts reflect pendingOwner = 1
     const listed = await bridge.request('/v1/monet/all-staff/followups', { token: ownerToken });
@@ -732,6 +769,9 @@ test('Owner direct close of active items (in_progress/waiting/ready) and atomic 
   const bridge = await startBridge({
     now: () => Date.parse('2026-12-04T00:00:00Z'),
     monet: { tokenHash: monet.hash },
+    followups: {
+      replyResolver: ({ noteKey }) => (noteKey ? { kind: 'note', messageUid: 'c'.repeat(32), noteKey, at: '2026-12-04T00:01:00Z' } : null),
+    },
   });
   try {
     const ownerToken = await bridge.token(['sessions:read', 'sessions:write']);
@@ -740,10 +780,19 @@ test('Owner direct close of active items (in_progress/waiting/ready) and atomic 
       const res = await bridge.request('/v1/monet/all-staff/followups', {
         method: 'POST',
         token: monet.token,
-        body: { title, instruction: `${title}の指示`, status },
+        body: { title, instruction: `${title}の指示`, status: status === 'completed_pending_owner' ? 'in_progress' : status },
       });
       assert.equal(res.status, 201);
       assert.ok(res.body.data.counts);
+      if (status === 'completed_pending_owner') {
+        const done = await bridge.request(`/v1/monet/all-staff/followups/${res.body.data.item.id}/report-done`, {
+          method: 'POST',
+          token: monet.token,
+          body: { completionSummary: `${title}完了`, reply: { noteKey: `laa-owner-note:${res.body.data.item.id}` } },
+        });
+        assert.equal(done.status, 200);
+        return done.body.data.item;
+      }
       return res.body.data.item;
     };
 
@@ -907,6 +956,162 @@ test('all-staff followups preserve linkedSessionIds history and support linkedRe
     assert.equal(item.linkedRequestId, 'pr-video-redo-stash-filmgrab-20261205');
     assert.equal(item.target.projectId, proj.id);
     assert.equal(item.linkedProjectName, 'Studio');
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('T9-T17: return gate, reply verification, pendingReport promotion/expiry, replyFloor, reopen clear, question/promise close, legacy compat', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'laa-followups-return-gate-'));
+  let clock = Date.parse('2026-12-05T10:00:00Z');
+  const iso = (ms) => new Date(ms).toISOString();
+  const knownReplies = new Map([
+    ['note:laa-owner-note:evt_good', { kind: 'note', messageUid: '1'.repeat(32), noteKey: 'laa-owner-note:evt_good', at: iso(clock + 60_000) }],
+    ['note:laa-owner-note:evt_old', { kind: 'note', messageUid: '2'.repeat(32), noteKey: 'laa-owner-note:evt_old', at: iso(clock - 60_000) }],
+    ['note:laa-owner-note:evt_reopen', { kind: 'note', messageUid: '3'.repeat(32), noteKey: 'laa-owner-note:evt_reopen', at: iso(clock + 120_000) }],
+  ]);
+  const replyResolver = ({ noteKey, messageUid }) => {
+    if (noteKey && knownReplies.has(`note:${noteKey}`)) return knownReplies.get(`note:${noteKey}`);
+    if (messageUid && knownReplies.has(`uid:${messageUid}`)) return knownReplies.get(`uid:${messageUid}`);
+    return null;
+  };
+  try {
+    const store = createAllStaffFollowupStore({
+      file: join(dir, 'all-staff-followups.json'),
+      now: () => clock,
+      replyResolver,
+    });
+
+    // T9: reportDone, update, create to completed_pending_owner without reply => 409 owner_reply_missing
+    assert.throws(
+      () => store.create({ title: '無報告作成', instruction: 'テスト', status: 'completed_pending_owner' }, { defaultSource: 'monet', callerKind: 'monet' }),
+      (e) => e.status === 409 && e.code === 'owner_reply_missing',
+    );
+    const req = store.create({ title: 'テスト依頼', instruction: '作業実行', status: 'in_progress' }, { defaultSource: 'monet', callerKind: 'monet' });
+    assert.throws(
+      () => store.reportDone(req.id, { completionSummary: '完了しました', callerKind: 'monet' }),
+      (e) => e.status === 409 && e.code === 'owner_reply_missing',
+    );
+    assert.throws(
+      () => store.update(req.id, { status: 'completed_pending_owner' }, { callerKind: 'monet' }),
+      (e) => e.status === 409 && e.code === 'owner_reply_missing',
+    );
+
+    // T10: unknown reply key => owner_reply_unverified; verified key => passes with kind='note'
+    assert.throws(
+      () => store.reportDone(req.id, { completionSummary: '完了', reply: { noteKey: 'laa-owner-note:unknown' }, callerKind: 'monet' }),
+      (e) => e.status === 409 && e.code === 'owner_reply_unverified',
+    );
+    // T13: stale reply predating createdAt => owner_reply_stale
+    assert.throws(
+      () => store.reportDone(req.id, { completionSummary: '完了', reply: { noteKey: 'laa-owner-note:evt_old' }, callerKind: 'monet' }),
+      (e) => e.status === 409 && e.code === 'owner_reply_stale',
+    );
+    const done = store.reportDone(req.id, { completionSummary: '完了しました', reply: { noteKey: 'laa-owner-note:evt_good' }, callerKind: 'monet' });
+    assert.equal(done.status, 'completed_pending_owner');
+    assert.equal(done.ownerReply.kind, 'note');
+    assert.equal(done.ownerReply.noteKey, 'laa-owner-note:evt_good');
+
+    // T14: reopen clears ownerReply; older reply is now stale against reopenedAt
+    clock += 90_000;
+    const reopened = store.reopen(req.id, { note: '追加修正', callerKind: 'owner' });
+    assert.equal(reopened.item.ownerReply, null);
+    assert.throws(
+      () => store.reportDone(req.id, { completionSummary: '再完了', reply: { noteKey: 'laa-owner-note:evt_good' }, callerKind: 'monet' }),
+      (e) => e.status === 409 && e.code === 'owner_reply_stale',
+    );
+    const reDone = store.reportDone(req.id, { completionSummary: '再完了', reply: { noteKey: 'laa-owner-note:evt_reopen' }, callerKind: 'monet' });
+    assert.equal(reDone.status, 'completed_pending_owner');
+
+    // T11: ownerItems + reply interaction
+    const withItems = store.create({
+      title: '原文あり依頼',
+      instruction: '項目A',
+      status: 'in_progress',
+      ownerItems: [{ messageUid: 'a'.repeat(32), itemIndex: 1, text: '項目Aを直す' }],
+    }, { defaultSource: 'owner', callerKind: 'monet' });
+    knownReplies.set('note:laa-owner-note:evt_items', { kind: 'note', messageUid: '4'.repeat(32), noteKey: 'laa-owner-note:evt_items', at: iso(clock + 10_000) });
+    assert.throws(
+      () => store.reportDone(withItems.id, { completionSummary: '完了', reply: { noteKey: 'laa-owner-note:evt_items' }, callerKind: 'monet' }),
+      (e) => e.status === 409 && e.code === 'owner_items_unverified',
+    );
+    assert.throws(
+      () => store.reportDone(withItems.id, { completionSummary: '完了', itemChecks: [{ index: 1, evidence: '実物確認済み commit abc' }], callerKind: 'monet' }),
+      (e) => e.status === 409 && e.code === 'owner_reply_missing',
+    );
+    const bothPass = store.reportDone(withItems.id, {
+      completionSummary: '完了',
+      itemChecks: [{ index: 1, evidence: '実物確認済み commit abc' }],
+      reply: { noteKey: 'laa-owner-note:evt_items' },
+      callerKind: 'monet',
+    });
+    assert.equal(bothPass.status, 'completed_pending_owner');
+
+    // T12: --reply-turn stores pendingReport, sweep promotes on later settled Monet row; expires after 15m without one
+    const turnItem = store.create({ title: 'ターン報告', instruction: '同ターンで報告', status: 'in_progress' }, { defaultSource: 'monet', callerKind: 'monet' });
+    const pending = store.reportDone(turnItem.id, {
+      completionSummary: '同ターンで報告完了',
+      reply: { turn: true, afterRowId: 10 },
+      callerKind: 'monet',
+    });
+    assert.equal(pending.status, 'in_progress');
+    assert.equal(pending.pendingReport.afterRowId, 10);
+    const promoted = store.sweep({
+      assistantRows: [{ uid: '5'.repeat(32), rowId: 12, at: iso(clock + 20_000), author: 'monet', wrap: false, settled: true, mentionsStaff: false, noteKeys: [], text: '完了しました' }],
+      nowMs: clock + 30_000,
+    });
+    assert.deepEqual(promoted.promotedIds, [turnItem.id]);
+    assert.equal(store.get(turnItem.id).status, 'completed_pending_owner');
+    assert.equal(store.get(turnItem.id).ownerReply.kind, 'turn');
+
+    const expireItem = store.create({ title: 'ターン失効', instruction: '無返答で失効', status: 'in_progress' }, { defaultSource: 'monet', callerKind: 'monet' });
+    store.recordReply(expireItem.id, { turn: true, afterRowId: 20, callerKind: 'monet' });
+    const expired = store.sweep({ assistantRows: [], nowMs: clock + 16 * 60_000 });
+    assert.deepEqual(expired.expiredPendingIds, [expireItem.id]);
+    assert.equal(store.get(expireItem.id).pendingReport, null);
+
+    // T15: owner confirm succeeds without prior reply and stamps ownerReply.kind='owner'
+    const ownerClose = store.create({ title: '社長直閉じ', instruction: '確認済み', status: 'in_progress' }, { defaultSource: 'monet', callerKind: 'monet' });
+    const confirmed = store.confirm(ownerClose.id, { callerKind: 'owner', confirmedBy: 'iPhone' });
+    assert.equal(confirmed.status, 'completed');
+    assert.equal(confirmed.ownerReply.kind, 'owner');
+
+    // T16: question/promise + recordReply closes directly as completedBy='reply'; request stays active
+    const qItem = store.create({ title: '質問項目', instruction: '今の状態は？', kind: 'question', status: 'in_progress' }, { defaultSource: 'owner', callerKind: 'monet' });
+    const rItem = store.create({ title: '依頼項目', instruction: '作業を進める', kind: 'request', status: 'in_progress' }, { defaultSource: 'owner', callerKind: 'monet' });
+    knownReplies.set('note:laa-owner-note:evt_q', { kind: 'note', messageUid: '6'.repeat(32), noteKey: 'laa-owner-note:evt_q', at: iso(clock + 10_000) });
+    const qReplied = store.recordReply(qItem.id, { noteKey: 'laa-owner-note:evt_q', callerKind: 'monet' });
+    assert.equal(qReplied.status, 'completed');
+    assert.equal(qReplied.completedBy, 'reply');
+    assert.equal(qReplied.ownerConfirmedAt, null);
+    const rReplied = store.recordReply(rItem.id, { noteKey: 'laa-owner-note:evt_q', callerKind: 'monet' });
+    assert.equal(rReplied.status, 'in_progress');
+    assert.equal(rReplied.ownerReply.noteKey, 'laa-owner-note:evt_q');
+
+    // T17: legacy doc without new fields loads cleanly and decorates kind='request'
+    const legacyDir = mkdtempSync(join(tmpdir(), 'laa-followups-legacy-'));
+    try {
+      const legacyStore = createAllStaffFollowupStore({ file: join(legacyDir, 'all-staff-followups.json'), now: () => clock });
+      legacyStore.mutate((doc) => {
+        doc.items.push({
+          id: 'fup_abcdef123456',
+          title: '旧データ',
+          instruction: '旧仕様',
+          source: 'monet',
+          status: 'completed_pending_owner',
+          createdAt: iso(clock - 3600_000),
+          updatedAt: iso(clock - 1800_000),
+          trigger: { type: 'manual' },
+          target: {},
+        });
+      });
+      const loaded = decorateFollowup(legacyStore.get('fup_abcdef123456'));
+      assert.equal(loaded.kind, 'request');
+      assert.equal(legacyStore.counts().pendingOwner, 1);
+      assert.equal(legacyStore.confirm('fup_abcdef123456', { callerKind: 'owner' }).status, 'completed');
+    } finally {
+      rmSync(legacyDir, { recursive: true, force: true });
+    }
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }

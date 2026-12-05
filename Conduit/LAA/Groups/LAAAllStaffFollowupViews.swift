@@ -106,7 +106,6 @@ struct LAAAllStaffFollowupButton: View {
                                  badgeIdentifier: "laa.allStaff.followup.badge", probeIdentifier: "laa.allStaff.followup.button")
         }
         .buttonStyle(LAATactilePressButtonStyle())
-        .laaHiddenBehindSettingsCard()
         .accessibilityLabel(Text(verbatim: LAACopy.AllStaffFollowups.buttonLabel))
         .accessibilityValue(Text(verbatim: LAACopy.AllStaffFollowups.activeBadgeValue(
             active: store.activeCount,

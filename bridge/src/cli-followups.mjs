@@ -16,22 +16,28 @@ import {
   FOLLOWUP_ID,
   FOLLOWUP_STATUSES,
   HISTORY_FOLLOWUP_STATUSES,
+  compactFollowupProjection,
   createAllStaffFollowupStore,
   decorateFollowup,
 } from './all-staff-followups.mjs';
 import {
   MESSAGE_UID,
+  createHermesReplyResolver,
   intakeSinceMs,
+  latestAllStaffRowId,
   pendingIntake,
+  readAllStaffAssistantRows,
   readAllStaffOwnerMessages,
   resolveHermesRoot,
   splitOwnerItems,
 } from './all-staff-intake.mjs';
+import { createMonetInbox } from './monet/inbox.mjs';
 
-export const FOLLOWUPS_USAGE = `laa-bridge followups list [--status <csv>] [--all] [--json]
+export const FOLLOWUPS_USAGE = `laa-bridge followups list [--status <csv>] [--all] [--compact] [--session <id>] [--ids <csv>] [--json]
   laa-bridge followups get <fup_id> [--json]
   laa-bridge followups add [--file <json|->] [--title <text> --instruction <text> ...] [--json]
-      --summary <text>    --status <waiting|ready|in_progress|completed_pending_owner>
+      --summary <text>    --kind <request|question|promise>
+      --status <waiting|ready|in_progress|completed_pending_owner>
       --trigger-type <session_completed|project_requirements_completed|all_pending_except|time|manual>
       --condition <text>    --session <id> (repeatable)    --project <prj_id>
       --requirement <req_id> (repeatable)    --after <iso>
@@ -43,23 +49,38 @@ export const FOLLOWUPS_USAGE = `laa-bridge followups list [--status <csv>] [--al
       [--status <waiting|ready|in_progress|triggered|completed_pending_owner|cancelled>] [--condition <text>]
       [--target-project <prj_id>] [--target-requirement <req_id>] [--assign <laa-staff>]
       [--linked-session <id>] [--linked-request <id>] [--linked-model <name>] [--linked-effort <level>] [--require-approval] [--json]
-  laa-bridge followups report-done <fup_id> --summary <text> [--check "<n>=<evidence>" ...] [--artifact <text> ...] [--linked-session <id>] [--linked-request <id>] [--json]
-      (an item created from the owner's words needs one --check per verbatim owner item)
+  laa-bridge followups reply <fup_id> (--note-key <key> | --reply-uid <uid> | --turn) [--json]
+  laa-bridge followups report-done <fup_id> --summary <text> [--reply-key <key> | --reply-uid <uid> | --reply-turn]
+      [--check "<n>=<evidence>" ...] [--artifact <text> ...] [--linked-session <id>] [--linked-request <id>] [--json]
+      (an item created from the owner's words needs one --check per verbatim owner item AND an owner-facing reply)
+  laa-bridge followups debt [--due] [--json]
+  laa-bridge followups sweep [--json]
   laa-bridge followups intake pending [--min-age <seconds>] [--since <iso>] [--json]
   laa-bridge followups intake baseline --since <iso> [--json]   (messages before it are not surfaced again)
   laa-bridge followups intake show <message_uid> [--json]
-  laa-bridge followups intake record <message_uid> (--item "<n>=new[:<title>]" | --item "<n>=link:<fup_id>" | --item "<n>=none:<reason>") ...
+  laa-bridge followups intake record <message_uid> (--item "<n>=new[:<title>]" | --item "<n>=link:<fup_id>" | --item "<n>=answer" | --item "<n>=ask[:<title>]" | --item "<n>=none:<reason>") ...
       [--none <reason>] [--status <waiting|ready|in_progress>] [--linked-session <id>] [--json]
   laa-bridge followups confirm <fup_id> --owner-confirmed [--json]
   laa-bridge followups reopen <fup_id> [--note <text>] --owner-confirmed [--json]
-  laa-bridge followups complete <fup_id> [--summary <text>] [--artifact <text> ...] [--owner-confirmed] [--json]
+  laa-bridge followups complete <fup_id> [--summary <text>] [--reply-key <key> | --reply-uid <uid> | --reply-turn] [--artifact <text> ...] [--owner-confirmed] [--json]
   laa-bridge followups cancel <fup_id> [--json]
   laa-bridge followups delete <fup_id> [--json]
   laa-bridge followups trigger <fup_id> [--reason <text>] [--json]
   laa-bridge followups evaluate [--completed-session <id> ...] [--awaiting-review] [--json]`;
 
 const MAX_INPUT = 65_536;
-const BOOLEAN_FLAGS = new Set(['json', 'all', 'require-approval', 'help', 'awaiting-review', 'owner-confirmed']);
+const BOOLEAN_FLAGS = new Set([
+  'json',
+  'all',
+  'compact',
+  'due',
+  'turn',
+  'reply-turn',
+  'require-approval',
+  'help',
+  'awaiting-review',
+  'owner-confirmed',
+]);
 const REPEATED_FLAGS = new Set(['session', 'requirement', 'completed-session', 'artifact', 'item', 'check']);
 
 // "--check 2=commit abc on master" -> { index: 2, evidence: 'commit abc on master' }
@@ -71,15 +92,21 @@ export function parseItemChecks(values) {
   });
 }
 
-// "--item 1=new:Title" | "--item 2=link:fup_..." | "--item 3=none:reason"
+// "--item 1=new:Title" | "--item 2=link:fup_..." | "--item 3=answer" | "--item 4=ask[:Title]" | "--item 5=none:reason"
 export function parseIntakeItems(values) {
   return (values ?? []).map((raw) => {
-    const match = /^\s*(\d{1,2})\s*=\s*(new|link|none)(?::([\s\S]*))?$/.exec(String(raw));
-    if (!match) throw badRequest('payload_invalid', `--item expects "<n>=new[:title]", "<n>=link:<fup_id>" or "<n>=none:<reason>": ${String(raw).slice(0, 40)}`);
+    const match = /^\s*(\d{1,2})\s*=\s*(new|link|none|answer|ask)(?::([\s\S]*))?$/.exec(String(raw));
+    if (!match) {
+      throw badRequest(
+        'payload_invalid',
+        `--item expects "<n>=new[:title]", "<n>=link:<fup_id>", "<n>=answer", "<n>=ask[:title]" or "<n>=none:<reason>": ${String(raw).slice(0, 40)}`,
+      );
+    }
     const [, index, action, rest] = match;
     const value = rest?.trim() || undefined;
-    if (action === 'new') return { index: Number(index), action, title: value };
+    if (action === 'new' || action === 'ask') return { index: Number(index), action, title: value };
     if (action === 'link') return { index: Number(index), action, followupId: value };
+    if (action === 'answer') return { index: Number(index), action };
     return { index: Number(index), action, reason: value };
   });
 }
@@ -141,12 +168,32 @@ async function readObject(path, stdin) {
   throw badRequest('payload_invalid', 'expected a JSON object');
 }
 
+function readProjectsContext(stateDir) {
+  const projectStore = createProjectStore({ file: join(stateDir, 'projects.json') });
+  return {
+    projectsById: new Map(projectStore.list().map((p) => [p.id, p])),
+    sessionsById: new Map(),
+  };
+}
+
 function readContext(stateDir) {
   const projectStore = createProjectStore({ file: join(stateDir, 'projects.json') });
   const sessionStore = createSessionStore({ file: join(stateDir, 'sessions.json') });
   return {
     projectsById: new Map(projectStore.list().map((p) => [p.id, p])),
     sessionsById: new Map(sessionStore.all().map((s) => [s.id, s])),
+  };
+}
+
+function buildReplyFlagSpec(flags, latestRowId) {
+  const hasKey = typeof flags['reply-key'] === 'string' && flags['reply-key'].trim().length > 0;
+  const hasUid = typeof flags['reply-uid'] === 'string' && flags['reply-uid'].trim().length > 0;
+  const hasTurn = flags['reply-turn'] === true;
+  if (!hasKey && !hasUid && !hasTurn) return null;
+  if (hasTurn) return { turn: true, afterRowId: latestRowId() };
+  return {
+    noteKey: hasKey ? flags['reply-key'].trim() : null,
+    messageUid: hasUid ? flags['reply-uid'].trim() : null,
   };
 }
 
@@ -200,6 +247,9 @@ export async function followupsCommand(
     now = () => Date.now(),
     stdin = readStdin,
     hermesRoot = resolveHermesRoot(),
+    replyResolver = null,
+    latestRowId = null,
+    sweepInputs = null,
     out = (text) => process.stdout.write(text),
     errOut = (text) => process.stderr.write(text),
   } = {},
@@ -214,8 +264,20 @@ export async function followupsCommand(
       return 0;
     }
 
-    const store = createAllStaffFollowupStore({ file: join(stateDir, 'all-staff-followups.json'), now });
-    const context = readContext(stateDir);
+    const effectiveReplyResolver = replyResolver ?? createHermesReplyResolver({ root: hermesRoot });
+    const effectiveLatestRowId = latestRowId ?? (() => latestAllStaffRowId({ root: hermesRoot }));
+    const store = createAllStaffFollowupStore({
+      file: join(stateDir, 'all-staff-followups.json'),
+      now,
+      replyResolver: effectiveReplyResolver,
+    });
+    // L3 latency optimization: skip parsing the multi-MB sessions.json for reply|debt|intake|list --compact.
+    let cachedContext = null;
+    const getContext = () => {
+      if (!cachedContext) cachedContext = readContext(stateDir);
+      return cachedContext;
+    };
+    const getLightContext = () => readProjectsContext(stateDir);
 
     switch (sub) {
       case 'list': {
@@ -229,21 +291,30 @@ export async function followupsCommand(
             statuses.add(clean);
           }
         }
+        let idSet = null;
+        if (flags.ids) {
+          idSet = new Set();
+          for (const part of String(flags.ids).split(',')) {
+            const clean = part.trim();
+            if (!clean) continue;
+            if (!FOLLOWUP_ID.test(clean)) throw badRequest('payload_invalid', `invalid follow-up id: ${clean}`);
+            idSet.add(clean);
+          }
+        }
+        const sessionFilter = Array.isArray(flags.session) && flags.session.length ? flags.session[0] : null;
         const all = store.all();
-        const counts = {
-          total: all.length,
-          active: all.filter((item) => ACTIVE_FOLLOWUP_STATUSES.includes(item.status)).length,
-          waiting: all.filter((item) => item.status === 'waiting').length,
-          ready: all.filter((item) => item.status === 'ready').length,
-          inProgress: all.filter((item) => item.status === 'in_progress' || item.status === 'triggered').length,
-          pendingOwner: all.filter((item) => item.status === 'completed_pending_owner').length,
-          completed: all.filter((item) => item.status === 'completed').length,
-          history: all.filter((item) => HISTORY_FOLLOWUP_STATUSES.includes(item.status)).length,
-        };
-        const items = (statuses
+        const counts = store.counts();
+        let filtered = statuses
           ? all.filter((item) => statuses.has(item.status))
-          : flags.all ? all : all.filter((item) => ACTIVE_FOLLOWUP_STATUSES.includes(item.status)))
-          .map((item) => decorateFollowup(item, context));
+          : flags.all ? all : all.filter((item) => ACTIVE_FOLLOWUP_STATUSES.includes(item.status));
+        if (idSet) filtered = filtered.filter((item) => idSet.has(item.id));
+        if (sessionFilter) {
+          filtered = filtered.filter((item) => item.linkedSessionId === sessionFilter
+            || (Array.isArray(item.linkedSessionIds) && item.linkedSessionIds.includes(sessionFilter)));
+        }
+        const items = flags.compact
+          ? filtered.map(compactFollowupProjection)
+          : filtered.map((item) => decorateFollowup(item, getContext()));
         return printOk({ items, counts }, json, out);
       }
 
@@ -251,7 +322,7 @@ export async function followupsCommand(
         if (!FOLLOWUP_ID.test(target ?? '')) throw notFound('follow-up item not found');
         const item = store.get(target);
         if (!item) throw notFound('follow-up item not found');
-        return printOk({ item: decorateFollowup(item, context) }, json, out);
+        return printOk({ item: decorateFollowup(item, getContext()) }, json, out);
       }
 
       case 'add': {
@@ -275,6 +346,7 @@ export async function followupsCommand(
           body = {
             title: flags.title,
             ...(flags.summary ? { summary: flags.summary } : {}),
+            ...(flags.kind ? { kind: flags.kind } : {}),
             instruction: flags.instruction,
             source: flags.source ?? 'monet',
             ...(flags.status ? { status: flags.status } : {}),
@@ -289,7 +361,8 @@ export async function followupsCommand(
             ...(flags['require-approval'] ? { requiresOwnerApproval: true } : {}),
           };
         }
-        const created = store.create(body, { defaultSource: 'monet', projectsById: context.projectsById });
+        const context = getContext();
+        const created = store.create(body, { defaultSource: 'monet', callerKind: 'monet', projectsById: context.projectsById });
         return printOk({ item: decorateFollowup(created, context) }, json, out);
       }
 
@@ -335,23 +408,82 @@ export async function followupsCommand(
             };
           }
         }
+        const context = getContext();
         // CLI mutations from Monet/automation cannot clear owner-approval locks or self-confirm final completion.
         const updated = store.update(target, patch, { callerKind: 'monet', projectsById: context.projectsById });
         return printOk({ item: decorateFollowup(updated, context) }, json, out);
       }
 
+      case 'reply': {
+        if (!FOLLOWUP_ID.test(target ?? '')) throw notFound('follow-up item not found');
+        const turn = flags.turn === true;
+        const noteKey = flags['note-key'] ?? flags['reply-key'] ?? null;
+        const messageUid = flags['reply-uid'] ?? null;
+        if (!turn && !noteKey && !messageUid) {
+          throw badRequest('payload_invalid', 'reply requires --note-key <key>, --reply-uid <uid>, or --turn');
+        }
+        const updated = store.recordReply(target, {
+          noteKey,
+          messageUid,
+          turn,
+          afterRowId: turn ? effectiveLatestRowId() : null,
+          callerKind: 'monet',
+        });
+        return printOk({ item: decorateFollowup(updated, { projectsById: new Map(), sessionsById: new Map() }) }, json, out);
+      }
+
       case 'report-done': {
         if (!FOLLOWUP_ID.test(target ?? '')) throw notFound('follow-up item not found');
         const summary = flags.summary ?? flags['completion-summary'];
+        const replySpec = buildReplyFlagSpec(flags, effectiveLatestRowId);
         const updated = store.reportDone(target, {
           completionSummary: summary,
           verifiedArtifacts: flags.artifact,
           linkedSessionId: flags['linked-session'],
           linkedRequestId: flags['linked-request'],
           itemChecks: parseItemChecks(flags.check),
+          reply: replySpec,
           callerKind: 'monet',
         });
-        return printOk({ item: decorateFollowup(updated, context) }, json, out);
+        return printOk({ item: decorateFollowup(updated, getLightContext()) }, json, out);
+      }
+
+      case 'debt': {
+        const result = store.debt({ dueOnly: flags.due === true });
+        if (json) return printOk(result, true, out);
+        if (result.entries.length === 0) {
+          out(flags.due ? 'No due report debt.\n' : 'No report debt.\n');
+          return 0;
+        }
+        for (const entry of result.entries) {
+          out(`[${entry.class}]${entry.due ? ' [DUE]' : ''}  ${entry.followupId}  ${entry.title}  (since ${entry.since})\n`);
+        }
+        return 0;
+      }
+
+      case 'sweep': {
+        const nowMs = now();
+        let inputs;
+        if (typeof sweepInputs === 'function') {
+          inputs = await sweepInputs({ nowMs, stateDir, hermesRoot });
+        } else {
+          const { intakeSince } = store.intakeState();
+          const sinceMs = intakeSinceMs({ intakeSince }, nowMs);
+          const ownerMessages = await readAllStaffOwnerMessages({ root: hermesRoot, sinceMs });
+          const assistantRows = await readAllStaffAssistantRows({ root: hermesRoot, sinceMs });
+          const inbox = createMonetInbox({ dir: stateDir, now });
+          const inboxEvents = inbox.list({ limit: 500 });
+          const context = getContext();
+          inputs = {
+            ownerMessages,
+            assistantRows,
+            inboxEvents,
+            sessionsById: context.sessionsById,
+            nowMs,
+          };
+        }
+        const result = store.sweep(inputs);
+        return printOk(result, json, out);
       }
 
       case 'confirm': {
@@ -360,7 +492,7 @@ export async function followupsCommand(
           callerKind: flags['owner-confirmed'] ? 'owner' : 'monet',
           confirmedBy: 'owner-cli',
         });
-        return printOk({ item: decorateFollowup(updated, context) }, json, out);
+        return printOk({ item: decorateFollowup(updated, getLightContext()) }, json, out);
       }
 
       case 'reopen': {
@@ -371,7 +503,7 @@ export async function followupsCommand(
           callerKind: flags['owner-confirmed'] ? 'owner' : 'monet',
         });
         return printOk({
-          item: decorateFollowup(result.item, context),
+          item: decorateFollowup(result.item, getLightContext()),
           handoffMessage: result.handoffMessage,
         }, json, out);
       }
@@ -380,18 +512,20 @@ export async function followupsCommand(
         if (!FOLLOWUP_ID.test(target ?? '')) throw notFound('follow-up item not found');
         if (flags['owner-confirmed']) {
           const updated = store.confirm(target, { callerKind: 'owner', confirmedBy: 'owner-cli' });
-          return printOk({ item: decorateFollowup(updated, context) }, json, out);
+          return printOk({ item: decorateFollowup(updated, getLightContext()) }, json, out);
         }
         const summary = flags.summary ?? flags['completion-summary'] ?? '対応・実物確認を完了しました。最終確認をお願いします。';
+        const replySpec = buildReplyFlagSpec(flags, effectiveLatestRowId);
         const updated = store.reportDone(target, {
           completionSummary: summary,
           verifiedArtifacts: flags.artifact,
           linkedSessionId: flags['linked-session'],
           linkedRequestId: flags['linked-request'],
           itemChecks: parseItemChecks(flags.check),
+          reply: replySpec,
           callerKind: 'monet',
         });
-        return printOk({ item: decorateFollowup(updated, context) }, json, out);
+        return printOk({ item: decorateFollowup(updated, getLightContext()) }, json, out);
       }
 
       case 'intake': {
@@ -440,16 +574,17 @@ export async function followupsCommand(
           const dispositions = flags.none !== undefined
             ? items.map((item) => ({ index: item.index, action: 'none', reason: flags.none }))
             : parseIntakeItems(flags.item);
+          const lightContext = getLightContext();
           const result = store.recordIntake(message, dispositions, {
             callerKind: 'monet',
             status: flags.status ?? 'ready',
             linkedSessionId: flags['linked-session'],
-            projectsById: context.projectsById,
+            projectsById: lightContext.projectsById,
           });
           return printOk({
             record: result.record,
-            created: result.created.map((item) => decorateFollowup(item, context)),
-            linked: result.linked.map((item) => decorateFollowup(item, context)),
+            created: result.created.map((item) => decorateFollowup(item, lightContext)),
+            linked: result.linked.map((item) => decorateFollowup(item, lightContext)),
           }, json, out);
         }
         throw badRequest('followup_operation_invalid', FOLLOWUPS_USAGE);
@@ -457,8 +592,9 @@ export async function followupsCommand(
 
       case 'cancel': {
         if (!FOLLOWUP_ID.test(target ?? '')) throw notFound('follow-up item not found');
-        const updated = store.update(target, { status: 'cancelled' }, { callerKind: 'monet', projectsById: context.projectsById });
-        return printOk({ item: decorateFollowup(updated, context) }, json, out);
+        const lightContext = getLightContext();
+        const updated = store.update(target, { status: 'cancelled' }, { callerKind: 'monet', projectsById: lightContext.projectsById });
+        return printOk({ item: decorateFollowup(updated, lightContext) }, json, out);
       }
 
       case 'delete': {
@@ -469,21 +605,23 @@ export async function followupsCommand(
 
       case 'trigger': {
         if (!FOLLOWUP_ID.test(target ?? '')) throw notFound('follow-up item not found');
+        const lightContext = getLightContext();
         // CLI trigger runs as Monet caller and strictly enforces server-side owner-approval locks.
         const result = store.trigger(target, {
           callerKind: 'monet',
           ownerConfirmed: false,
           reason: flags.reason ?? null,
-          projectsById: context.projectsById,
+          projectsById: lightContext.projectsById,
         });
         return printOk({
-          item: decorateFollowup(result.item, context),
+          item: decorateFollowup(result.item, lightContext),
           handoffMessage: result.handoffMessage,
           lock: result.lock,
         }, json, out);
       }
 
       case 'evaluate': {
+        const context = getContext();
         const result = store.evaluate({
           nowMs: now(),
           projectsById: context.projectsById,

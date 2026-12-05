@@ -8,11 +8,12 @@ enum LAAChatPerson {
             .trimmingCharacters(in: .whitespacesAndNewlines)
     }
     static func role(profile: String?, name: String = "", existingRole: String? = nil) -> String? {
-        if let existingRole, !existingRole.isEmpty, existingRole != "社長秘書・総合アドバイザー" { return existingRole }
+        if let existingRole, !existingRole.isEmpty,
+           existingRole != "社長秘書・総合アドバイザー", existingRole != "Secretary" { return existingRole }
         let staff = profile.flatMap(LAAStaff.init(profile:))
             ?? LAAStaff.allCases.first { Self.name($0.name).localizedCaseInsensitiveCompare(Self.name(name)) == .orderedSame }
         guard let staff else { return nil }
-        return [.monet, .monetUncensored].contains(staff) ? "Secretary" : staff.role
+        return staff.role
     }
     static func staff(member: GroupMember?, name: String) -> LAAStaff? {
         member?.profile.flatMap(LAAStaff.init(profile:))

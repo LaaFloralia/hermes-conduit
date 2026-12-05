@@ -64,9 +64,14 @@ export function flowRoutes({ pipeline, flows, inbox, tokenHash }) {
     } },
     { method: 'GET', pattern: FLOW, auth: true, scope: 'sessions:read', handler: ({ params }) => ({ status: 200, data: { flow: read(params[0]) } }) },
     monet('/v1/monet/inbox/claim', async ({ caller, body }) => {
-      only(body, ['limit']);
+      only(body, ['limit', 'ids']);
       if (body.limit !== undefined && !Number.isInteger(body.limit)) throw badRequest('payload_invalid', 'limit is an integer');
-      return { status: 200, data: await pipeline.claim({ limit: body.limit ?? 3, caller }) };
+      if (body.ids !== undefined) {
+        if (!Array.isArray(body.ids) || body.ids.length > 20 || body.ids.some((id) => typeof id !== 'string')) {
+          throw badRequest('payload_invalid', 'ids must be an array of up to 20 event IDs');
+        }
+      }
+      return { status: 200, data: await pipeline.claim({ limit: body.limit ?? (body.ids ? body.ids.length : 3), ids: body.ids ?? null, caller }) };
     }),
     monet(null, async ({ caller, body, params }) => ({ status: 200, data: await pipeline.applyVerdict(params[0], body, { caller }) }),
       { pattern: /^\/v1\/monet\/inbox\/(evt_[0-9a-f]{12})\/ack$/, bodyLimit: 32_768 }),

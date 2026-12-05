@@ -107,7 +107,11 @@ export function businessRoutes({ store, now = () => Date.now(), options = {}, la
     followupTimer.unref?.();
   };
   const projectStore = createProjectStore({ file: `${store.dir}/projects.json`, now, onRequirementCompleted: evaluateFollowupsSoon });
-  const followupStore = options.followups?.store ?? createAllStaffFollowupStore({ file: `${store.dir}/all-staff-followups.json`, now });
+  const followupStore = options.followups?.store ?? createAllStaffFollowupStore({
+    file: `${store.dir}/all-staff-followups.json`,
+    now,
+    replyResolver: options.followups?.replyResolver ?? null,
+  });
   const evaluateFollowupsOnTransition = (transition) => {
     try {
       const terminal = transition?.phase === 'closed' || transition?.phase === 'completed' || Boolean(transition?.archivedAt);
@@ -453,6 +457,7 @@ export function businessRoutes({ store, now = () => Date.now(), options = {}, la
       tokenHash: monetTokenHash,
       proactive,
       verifiedSessionIds,
+      ...(options.followups?.latestRowId ? { latestRowId: options.followups.latestRowId } : {}),
       now,
     }),
     ...(monetFlow?.routes ?? []),

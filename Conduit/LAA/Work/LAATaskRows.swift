@@ -22,25 +22,24 @@ struct LAATaskSelectBox: View {
     var body: some View {
         Button(action: action) {
             ZStack {
-                let shape = RoundedRectangle(cornerRadius: size * 0.28, style: .continuous)
+                let shape = Circle()
                 switch state {
                 case .picked:
                     shape.fill(LAAColor.filledButton)
                     Image(systemName: "checkmark")
-                        .font(.system(size: size * 0.55, weight: .bold))
+                        .font(.system(size: size * 0.52, weight: .bold))
                         .foregroundStyle(LAAColor.filledButtonText)
                         .transition(reduceMotion ? .opacity : .scale(scale: 0.4).combined(with: .opacity))
                 case .open:
-                    shape.strokeBorder(priority == 1 ? LAAColor.attention : LAAColor.secondaryText.opacity(0.55),
+                    shape.strokeBorder(priority == 1 ? LAAColor.attention : LAAColor.secondaryText.opacity(0.6),
                                        lineWidth: 1.5)
-                        .background(shape.fill(LAAColor.surface))
                 case .blocked:
                     shape.strokeBorder(LAAColor.secondaryText.opacity(0.45),
                                        style: StrokeStyle(lineWidth: 1.5, dash: [2.5, 2.5]))
                 }
             }
             .frame(width: size, height: size)
-            // The box is small; the target is the full 44 pt.
+            // The circle is crisp and minimal (work-good); the target stays 44 pt.
             .frame(width: 44, height: 44)
             .contentShape(Rectangle())
             .animation(reduceMotion ? nil : .snappy(duration: 0.2), value: state)
@@ -143,12 +142,12 @@ struct LAATaskRow: View, Equatable {
                     .padding(.leading, desktop ? -8 : -12)
                     .accessibilityIdentifier("work.task.select.\(row.id)")
             }
-            VStack(alignment: .leading, spacing: 4) {
+            VStack(alignment: .leading, spacing: 5) {
                 HStack(alignment: .firstTextBaseline, spacing: LAASpacing.x2) {
                     LAATaskNumberLabel(task: row.task)
                     Button(action: open) {
                         Text(verbatim: row.title)
-                            .laaTextStyle(.body).fontWeight(.medium)
+                            .laaTextStyle(.body).fontWeight(.regular)
                             .foregroundStyle(LAAColor.text)
                             .lineLimit(desktop ? 2 : 3)
                             .multilineTextAlignment(.leading)
@@ -162,7 +161,7 @@ struct LAATaskRow: View, Equatable {
                 }
                 if hasMeta { meta.padding(.leading, numberIndent) }
             }
-            .padding(.vertical, desktop ? 9 : 11)
+            .padding(.vertical, desktop ? 10 : 12)
         }
         .padding(.horizontal, desktop ? LAASpacing.x3 : 0)
         .background {
@@ -214,16 +213,29 @@ struct LAATaskRow: View, Equatable {
     }
 }
 
-/// A run's status: plain text in the meta line (no chip), which opens its
-/// session when it has one.
+/// A run's status: minimal geometric indicator + plain text in the meta line
+/// matching LAA `work-good` specimen (no chip or pill background).
 struct LAATaskStatusBadge: View {
     let status: LAATaskRunStatus
     let taskID: String
 
     var body: some View {
-        let label = Text(verbatim: status.label).lineLimit(1)
-            .fontWeight(status.tone == .quiet ? .regular : .semibold)
-            .foregroundStyle(status.color)
+        let label = HStack(spacing: 5) {
+            if status.tone == .attention {
+                Image(systemName: "arrowtriangle.up.fill")
+                    .resizable()
+                    .scaledToFit()
+                    .frame(width: 7, height: 7)
+                    .foregroundStyle(status.color)
+            } else {
+                Circle()
+                    .fill(status.color)
+                    .frame(width: 6, height: 6)
+            }
+            Text(verbatim: status.label).lineLimit(1)
+                .fontWeight(status.tone == .quiet ? .regular : .medium)
+                .foregroundStyle(status.tone == .quiet ? LAAColor.secondaryText : status.color)
+        }
         if let session = status.sessionID {
             // The same handler the deep link uses.
             Button {
@@ -279,38 +291,47 @@ struct LAATaskPriorityMark: View {
     }
 }
 
-/// A section's header: the genre's mark, its name and count, and the fold.
+/// A section's header: tracked editorial label + count with hairline bottom
+/// rule matching LAA `work-good` specimen (no filled header bar or tile).
 struct LAATaskSectionHeader: View {
     let section: LAATaskSection
     let folded: Bool
     let toggle: () -> Void
-    @ScaledMetric(relativeTo: .footnote) private var mark: CGFloat = 22
+    @ScaledMetric(relativeTo: .footnote) private var mark: CGFloat = 18
 
     var body: some View {
         Button(action: toggle) {
-            HStack(spacing: LAASpacing.x2) {
-                if let staff = section.staff {
-                    LAAStaffStill(staff: staff, size: mark)
-                } else if let symbol = section.symbol {
-                    // A plain line icon in the muted ink: no tile behind it.
-                    Image(systemName: symbol)
-                        .font(.system(size: LAAIconSize.inline))
+            VStack(spacing: 0) {
+                HStack(spacing: LAASpacing.x2) {
+                    if let staff = section.staff {
+                        LAAStaffStill(staff: staff, size: mark)
+                    } else if let symbol = section.symbol {
+                        Image(systemName: symbol)
+                            .font(.system(size: 12, weight: .medium))
+                            .foregroundStyle(LAAColor.secondaryText)
+                    }
+                    Text(verbatim: section.title)
+                        .laaTextStyle(.note)
+                        .fontWeight(.medium)
+                        .tracking(0.8)
                         .foregroundStyle(LAAColor.secondaryText)
-                        .frame(width: mark, height: mark)
+                    Text(verbatim: "\(section.rows.count)")
+                        .laaTextStyle(.note).monospacedDigit()
+                        .foregroundStyle(LAAColor.secondaryText.opacity(0.75))
+                    Spacer(minLength: LAASpacing.x2)
+                    Image(systemName: "chevron.down")
+                        .font(.system(size: 12, weight: .medium))
+                        .foregroundStyle(LAAColor.secondaryText.opacity(0.8))
+                        .rotationEffect(.degrees(folded ? -90 : 0))
                 }
-                Text(verbatim: section.title)
-                    .laaTextStyle(.section).foregroundStyle(LAAColor.text)
-                Text(verbatim: "\(section.rows.count)")
-                    .laaTextStyle(.secondary).monospacedDigit()
-                    .foregroundStyle(LAAColor.secondaryText)
-                Spacer(minLength: LAASpacing.x2)
-                Image(systemName: "chevron.down")
-                    .font(.system(size: 12, weight: .semibold))
-                    .foregroundStyle(LAAColor.secondaryText)
-                    .rotationEffect(.degrees(folded ? -90 : 0))
+                .padding(.top, LAASpacing.x4)
+                .padding(.bottom, LAASpacing.x2)
+                .frame(minHeight: LAASpacing.minimumTouchTarget)
+                .contentShape(Rectangle())
+                Rectangle()
+                    .fill(LAAColor.separator)
+                    .frame(height: 0.5)
             }
-            .frame(minHeight: LAASpacing.minimumTouchTarget)
-            .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
         .textCase(nil)

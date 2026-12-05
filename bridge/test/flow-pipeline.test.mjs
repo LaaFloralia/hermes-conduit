@@ -140,9 +140,9 @@ test('S without risk: staff expand, no adviser, one session, verified, one repor
   assert.equal(current.state, 'verifying');
   assert.equal(h.calls.start.length, 1);
   const [launch] = h.calls.start;
-  const expectedHydro = geminiApiOverrideActive() ? 'pi-api-hydrogen-high' : 'hydrogen-high';
+  const expectedDefault = geminiApiOverrideActive() ? 'pi-api-neon-high' : 'neon-xhigh';
   assert.equal(launch.requestId, `${flow.id}:wp1`);
-  assert.equal(launch.profile, expectedHydro);
+  assert.equal(launch.profile, expectedDefault);
   assert.equal(launch.requirementId, requirement.id);
   assert.match(launch.name, /^実装｜/);
   for (const part of ['TASK:', 'OWNED FILES', 'DONE CONDITION:', 'ACCEPTANCE ITEMS', 'VERIFICATION YOU MUST RUN', 'RESULT: done | partial | blocked', 'ctoが確認できる']) assert.ok(launch.task.prompt.includes(part), part);
@@ -243,8 +243,8 @@ test('M: Mythos advises in a session, the design becomes requirements and briefs
   assert.deepEqual(requirement.acceptance.map((item) => item.id), ['a1', 'a2']);
   assert.equal(requirement.design.advisedBy, 'mythos-high');
   // A non-allowed or Devin profile named by the design falls back to the configured parent.
-  const expectedHydro = geminiApiOverrideActive() ? 'pi-api-hydrogen-high' : 'hydrogen-high';
-  assert.deepEqual(current.packages.map((item) => [item.id, item.profile, item.requestedProfile, item.state]), [['wp1', 'opus-medium', 'opus-medium', 'running'], ['wp2', expectedHydro, 'swe-high', 'waiting']]);
+  const expectedDefault = geminiApiOverrideActive() ? 'pi-api-neon-high' : 'neon-xhigh';
+  assert.deepEqual(current.packages.map((item) => [item.id, item.profile, item.requestedProfile, item.state]), [['wp1', 'opus-medium', 'opus-medium', 'running'], ['wp2', expectedDefault, 'swe-high', 'waiting']]);
   assert.equal(current.state, 'dispatching');
 
   // wp2 waits for wp1's verdict.
@@ -338,7 +338,7 @@ test('an adviser that cannot take a session: the next enabled one is used; Neon 
 test('a quota-blocked package defers until the gate retryAt instead of the generic retry clock', async (t) => {
   const h = harness(t);
   const retryAt = new Date(T0 + 60_000).toISOString();
-  for (const profile of ['pi-api-hydrogen-high', 'hydrogen-high']) h.failStart.set(profile, { code: 'quota_exhausted', retryAt });
+  for (const profile of ['pi-api-neon-high', 'neon-xhigh']) h.failStart.set(profile, { code: 'quota_exhausted', retryAt });
   const { flow } = await h.start();
   await h.settle();
   let current = h.flows.get(flow.id);
@@ -349,7 +349,7 @@ test('a quota-blocked package defers until the gate retryAt instead of the gener
   await h.pipeline.tick();
   assert.equal(h.calls.start.length, starts);
   h.clock.now += 31_000;
-  for (const profile of ['pi-api-hydrogen-high', 'hydrogen-high']) h.failStart.delete(profile);
+  for (const profile of ['pi-api-neon-high', 'neon-xhigh']) h.failStart.delete(profile);
   await h.pipeline.tick();
   await h.pipeline.idle();
   assert.equal(h.calls.start.length, starts + 1);

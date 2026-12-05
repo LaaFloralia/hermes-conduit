@@ -10,7 +10,14 @@ import { BridgeError, badRequest, conflict, notFound } from './errors.mjs';
 import { createStateFile } from './store/sqlite-store.mjs';
 import { REQUIREMENT_ID, isOwnerApprovalBlocked, projectRequirements } from './routes/project-requirements.mjs';
 import { SESSION_ID_PATTERN } from './sessions/store.mjs';
-import { MESSAGE_UID, splitOwnerItems } from './all-staff-intake.mjs';
+import { MESSAGE_UID, createHermesReplyResolver, isQuestion, splitOwnerItems } from './all-staff-intake.mjs';
+import {
+  computeReplyFloorMs,
+  deriveReportState,
+  detectReportDebt,
+  hasValidOwnerReply,
+  itemKind,
+} from './all-staff-report-debt.mjs';
 
 export const FOLLOWUP_SCHEMA = 1;
 export const FOLLOWUP_ID = /^fup_[0-9a-f]{12}$/;
@@ -42,9 +49,17 @@ export const CREATE_FOLLOWUP_STATUSES = Object.freeze([
 ]);
 export const HISTORY_FOLLOWUP_STATUSES = Object.freeze(['completed', 'cancelled']);
 export const FOLLOWUP_SOURCES = Object.freeze(['owner', 'monet']);
+export const FOLLOWUP_KINDS = Object.freeze(['request', 'question', 'promise']);
 
-export function computeFollowupCounts(items) {
+export function computeFollowupCounts(items, { debt = null } = {}) {
   const list = Array.isArray(items) ? items : [];
+  const awaitingAnswer = list.filter((item) => deriveReportState(item) === 'awaiting_answer').length;
+  const reportDebt = debt && typeof debt.dueCount === 'number'
+    ? debt.dueCount
+    : list.filter((item) => {
+      const rs = deriveReportState(item);
+      return rs === 'awaiting_answer' || rs === 'report_due';
+    }).length;
   return {
     total: list.length,
     active: list.filter((item) => ACTIVE_FOLLOWUP_STATUSES.includes(item.status)).length,
@@ -54,6 +69,8 @@ export function computeFollowupCounts(items) {
     pendingOwner: list.filter((item) => item.status === 'completed_pending_owner').length,
     completed: list.filter((item) => item.status === 'completed').length,
     history: list.filter((item) => HISTORY_FOLLOWUP_STATUSES.includes(item.status)).length,
+    awaitingAnswer,
+    reportDebt,
   };
 }
 export const FOLLOWUP_TRIGGER_TYPES = Object.freeze([
@@ -89,7 +106,8 @@ const MAX_EVIDENCE_BYTES = 1024;
 const MIN_EVIDENCE_CHARS = 8;
 const MAX_INTAKE_RECORDS = 2000;
 const MAX_INTAKE_TEXT_BYTES = 8192;
-const INTAKE_ACTIONS = Object.freeze(['new', 'link', 'none']);
+const INTAKE_ACTIONS = Object.freeze(['new', 'link', 'none', 'answer', 'ask']);
+const DEBT_STALE_WRITE_MS = 10 * 60 * 1000;
 
 const TERMINAL_SESSION_PHASES = new Set(['closed', 'completed']);
 const TERMINAL_SESSION_STATUSES = new Set(['completed', 'done', 'closed']);
@@ -781,6 +799,12 @@ export function decorateFollowup(item, { projectsById = null, sessionsById = nul
 
   return {
     ...item,
+    kind: itemKind(item),
+    reportState: deriveReportState(item),
+    ownerReply: item.ownerReply ?? null,
+    pendingReport: item.pendingReport ?? null,
+    promise: item.promise ?? null,
+    work: item.work ?? null,
     summary: item.summary ?? null,
     completionSummary: item.completionSummary ?? null,
     verifiedArtifacts: Array.isArray(item.verifiedArtifacts) ? item.verifiedArtifacts : [],
@@ -833,16 +857,85 @@ export function buildAllStaffHandoffMessage(item, { ownerConfirmed = false, reop
   return lines.join('\n');
 }
 
-export function createAllStaffFollowupStore({ file, now = () => Date.now() }) {
+export function compactFollowupProjection(item) {
+  return {
+    id: item.id,
+    title: item.title,
+    status: item.status,
+    kind: itemKind(item),
+    reportState: deriveReportState(item),
+    linkedSessionId: item.linkedSessionId ?? null,
+    linkedSessionIds: mergeLinkedSessionIds(item.linkedSessionIds, item.linkedSessionId),
+    ownerReply: item.ownerReply ?? null,
+    work: item.work ?? null,
+    ownerItems: Array.isArray(item.ownerItems) ? item.ownerItems : [],
+  };
+}
+
+export function createAllStaffFollowupStore({
+  file,
+  now = () => Date.now(),
+  replyResolver = null,
+}) {
   const state = createStateFile({
     file,
     schema: FOLLOWUP_SCHEMA,
     initial: () => ({ items: [] }),
   });
 
+  const resolveReply = typeof replyResolver === 'function' ? replyResolver : createHermesReplyResolver();
+
   function readItems() {
     const doc = state.readView();
     return Array.isArray(doc.items) ? doc.items : [];
+  }
+
+  function ownerReplyMissing(item) {
+    return conflict(
+      'owner_reply_missing',
+      'an owner-facing reply record is required before marking done (pass --reply-key, --reply-uid, --reply-turn, or bind via followups reply)',
+      { details: { followupId: item?.id ?? null, replyFloor: new Date(computeReplyFloorMs(item)).toISOString() } },
+    );
+  }
+
+  function resolveAndBuildOwnerReply(current, replySpec, { callerKind, iso }) {
+    if (!replySpec || typeof replySpec !== 'object') return null;
+    const noteKey = typeof replySpec.noteKey === 'string' && replySpec.noteKey.trim() ? replySpec.noteKey.trim() : null;
+    const messageUid = typeof replySpec.messageUid === 'string' && replySpec.messageUid.trim() ? replySpec.messageUid.trim() : null;
+    if (!noteKey && !messageUid) {
+      throw badRequest('payload_invalid', 'reply requires noteKey, messageUid, or turn=true');
+    }
+    const resolved = resolveReply({ noteKey, messageUid });
+    if (!resolved || !resolved.at) {
+      throw conflict(
+        'owner_reply_unverified',
+        'owner-facing reply could not be verified in All Staff conversation history',
+        { details: { followupId: current.id, noteKey, messageUid } },
+      );
+    }
+    const replyMs = Date.parse(resolved.at);
+    const floorMs = computeReplyFloorMs(current);
+    if (!Number.isFinite(replyMs) || replyMs < floorMs) {
+      throw conflict(
+        'owner_reply_stale',
+        'verified reply predates item creation, reopen, or latest verified work',
+        {
+          details: {
+            followupId: current.id,
+            replyAt: resolved.at,
+            replyFloor: new Date(floorMs).toISOString(),
+          },
+        },
+      );
+    }
+    return {
+      kind: resolved.kind ?? (noteKey ? 'note' : 'turn'),
+      messageUid: resolved.messageUid ?? messageUid ?? null,
+      noteKey: resolved.noteKey ?? noteKey ?? null,
+      at: new Date(replyMs).toISOString(),
+      recordedAt: iso,
+      recordedBy: callerKind,
+    };
   }
 
   return {
@@ -856,11 +949,27 @@ export function createAllStaffFollowupStore({ file, now = () => Date.now() }) {
       if (!statuses || statuses.size === 0) return items;
       return items.filter((item) => statuses.has(item.status));
     },
+    debt({ dueOnly = false } = {}) {
+      const doc = state.readView();
+      const raw = doc.debt && typeof doc.debt === 'object' ? doc.debt : { computedAt: null, total: 0, dueCount: 0, entries: [] };
+      const entries = Array.isArray(raw.entries) ? raw.entries : [];
+      const filtered = dueOnly ? entries.filter((entry) => entry.due) : entries;
+      return structuredClone({
+        computedAt: raw.computedAt ?? null,
+        total: typeof raw.total === 'number' ? raw.total : entries.length,
+        dueCount: typeof raw.dueCount === 'number' ? raw.dueCount : entries.filter((e) => e.due).length,
+        entries: filtered,
+      });
+    },
+    counts() {
+      const doc = state.readView();
+      return computeFollowupCounts(Array.isArray(doc.items) ? doc.items : [], { debt: doc.debt ?? null });
+    },
     get(id) {
       const found = readItems().find((item) => item.id === id);
       return found ? structuredClone(found) : null;
     },
-    create(body, { defaultSource = 'owner', projectsById = null } = {}) {
+    create(body, { defaultSource = 'owner', callerKind = null, projectsById = null } = {}) {
       if (!body || typeof body !== 'object' || Array.isArray(body)) {
         throw badRequest('payload_invalid', 'request body must be an object');
       }
@@ -869,6 +978,7 @@ export function createAllStaffFollowupStore({ file, now = () => Date.now() }) {
         'summary',
         'instruction',
         'source',
+        'kind',
         'trigger',
         'target',
         'status',
@@ -892,6 +1002,10 @@ export function createAllStaffFollowupStore({ file, now = () => Date.now() }) {
       if (!FOLLOWUP_SOURCES.includes(source)) {
         throw badRequest('payload_invalid', 'source must be owner or monet');
       }
+      const kind = body.kind === undefined ? 'request' : body.kind;
+      if (!FOLLOWUP_KINDS.includes(kind)) {
+        throw badRequest('payload_invalid', `kind must be one of: ${FOLLOWUP_KINDS.join(', ')}`);
+      }
       const trigger = normalizeTrigger(body.trigger);
       const target = normalizeTarget(body.target);
       const status = body.status === undefined ? 'waiting' : body.status;
@@ -908,12 +1022,17 @@ export function createAllStaffFollowupStore({ file, now = () => Date.now() }) {
       const linkedModel = cleanSingleLine(body.linkedModel, 'linkedModel', MAX_MODEL_CHARS, { optional: true });
       const linkedEffort = cleanSingleLine(body.linkedEffort, 'linkedEffort', MAX_EFFORT_CHARS, { optional: true });
       const ownerItems = normalizeOwnerItems(body.ownerItems);
+      const effectiveCaller = callerKind ?? source;
       if (ownerItems.length && status === 'completed_pending_owner') {
         throw ownerItemsUnverified({ id: null, ownerItems }, { missing: ownerItems.map((o, i) => ({ index: i + 1, text: o.text })) });
+      }
+      if (status === 'completed_pending_owner' && effectiveCaller !== 'owner') {
+        throw ownerReplyMissing({ id: null, createdAt: new Date(now()).toISOString() });
       }
       const iso = new Date(now()).toISOString();
       const draft = {
         id: newFollowupId(),
+        kind,
         title,
         summary,
         instruction,
@@ -936,6 +1055,10 @@ export function createAllStaffFollowupStore({ file, now = () => Date.now() }) {
         linkedEffort,
         ownerItems,
         ownerItemChecks: [],
+        ownerReply: null,
+        pendingReport: null,
+        promise: null,
+        work: null,
         reportedDoneAt: status === 'completed_pending_owner' ? iso : null,
         reportedDoneBy: status === 'completed_pending_owner' ? source : null,
         ownerConfirmedAt: null,
@@ -1069,6 +1192,7 @@ export function createAllStaffFollowupStore({ file, now = () => Date.now() }) {
           if (body.status === 'completed_pending_owner' && callerKind !== 'owner' && current.status !== 'completed_pending_owner') {
             const gate = ownerItemsGate(current, Array.isArray(current.ownerItemChecks) ? current.ownerItemChecks : []);
             if (!gate.ok) throw ownerItemsUnverified(current, gate);
+            if (!hasValidOwnerReply(current)) throw ownerReplyMissing(current);
           }
           next.status = body.status;
           if (body.status === 'ready' && !next.readyAt) next.readyAt = iso;
@@ -1093,12 +1217,66 @@ export function createAllStaffFollowupStore({ file, now = () => Date.now() }) {
         return structuredClone(next);
       });
     },
+    recordReply(id, {
+      noteKey = null,
+      messageUid = null,
+      turn = false,
+      afterRowId = null,
+      callerKind = 'monet',
+    } = {}) {
+      if (!FOLLOWUP_ID.test(id ?? '')) throw notFound('follow-up item not found');
+      if (!turn && !noteKey && !messageUid) {
+        throw badRequest('payload_invalid', 'recordReply requires noteKey, messageUid, or turn=true');
+      }
+      return state.mutate((doc) => {
+        doc.items ??= [];
+        const index = doc.items.findIndex((item) => item.id === id);
+        if (index === -1) throw notFound('follow-up item not found');
+        const current = doc.items[index];
+        if (current.status === 'cancelled') {
+          throw conflict('followup_closed', 'cannot record reply on a cancelled item');
+        }
+        const iso = new Date(now()).toISOString();
+        if (turn) {
+          const next = {
+            ...current,
+            pendingReport: {
+              afterRowId: Number.isInteger(afterRowId) ? afterRowId : 0,
+              claimedAt: iso,
+              by: callerKind,
+            },
+            updatedAt: iso,
+          };
+          doc.items[index] = next;
+          return structuredClone(next);
+        }
+        const ownerReply = resolveAndBuildOwnerReply(current, { noteKey, messageUid }, { callerKind, iso });
+        const kind = itemKind(current);
+        const closesByReply = (kind === 'question' || kind === 'promise')
+          && ['waiting', 'ready', 'in_progress', 'triggered'].includes(current.status);
+        const next = {
+          ...current,
+          ownerReply,
+          pendingReport: null,
+          ...(closesByReply ? {
+            status: 'completed',
+            completedAt: iso,
+            completedBy: 'reply',
+            ownerConfirmedAt: null,
+          } : {}),
+          updatedAt: iso,
+        };
+        doc.items[index] = next;
+        return structuredClone(next);
+      });
+    },
     reportDone(id, {
       completionSummary,
       verifiedArtifacts = null,
       linkedSessionId = undefined,
       linkedRequestId = undefined,
       itemChecks = null,
+      reply = null,
       callerKind = 'monet',
     } = {}) {
       if (!FOLLOWUP_ID.test(id ?? '')) throw notFound('follow-up item not found');
@@ -1124,26 +1302,71 @@ export function createAllStaffFollowupStore({ file, now = () => Date.now() }) {
         if (current.status === 'completed' && current.ownerConfirmedAt) {
           throw conflict('followup_closed', 'item is already confirmed complete by the owner');
         }
+        // I2: check ownerItemsGate first.
         const gate = ownerItemsGate(current, cleanChecks);
         if (!gate.ok) throw ownerItemsUnverified(current, gate);
+
         const iso = new Date(now()).toISOString();
         const nextLinkedSession = cleanSession !== undefined ? cleanSession : (current.linkedSessionId ?? null);
+        const mergedSessions = mergeLinkedSessionIds(current.linkedSessionIds, current.linkedSessionId, nextLinkedSession);
+        const storedChecks = cleanChecks.map((check) => ({
+          ...check,
+          text: current.ownerItems?.[check.index - 1]?.text ?? null,
+          checkedAt: iso,
+          checkedBy: callerKind,
+        }));
+        const nextArtifacts = cleanArtifacts ?? (Array.isArray(current.verifiedArtifacts) ? current.verifiedArtifacts : []);
+
+        // Deferred turn-bound report (--reply-turn): store pendingReport, keep active until sweep binds settled reply.
+        if (reply && reply.turn === true) {
+          const next = {
+            ...current,
+            completionSummary: cleanSummary,
+            ownerItemChecks: storedChecks,
+            verifiedArtifacts: nextArtifacts,
+            linkedSessionId: nextLinkedSession,
+            linkedSessionIds: mergedSessions,
+            linkedRequestId: cleanRequest !== undefined ? cleanRequest : (current.linkedRequestId ?? null),
+            pendingReport: {
+              afterRowId: Number.isInteger(reply.afterRowId) ? reply.afterRowId : 0,
+              claimedAt: iso,
+              by: callerKind,
+              completionSummary: cleanSummary,
+              itemChecks: cleanChecks,
+              verifiedArtifacts: nextArtifacts,
+            },
+            updatedAt: iso,
+          };
+          doc.items[index] = next;
+          return structuredClone(next);
+        }
+
+        // I1: return gate requires a valid owner-facing reply record (either supplied now or previously bound).
+        let boundReply = current.ownerReply ?? null;
+        if (reply && (reply.noteKey || reply.messageUid)) {
+          boundReply = resolveAndBuildOwnerReply(current, reply, { callerKind, iso });
+        }
+        const candidate = { ...current, ownerReply: boundReply };
+        if (callerKind !== 'owner' && !hasValidOwnerReply(candidate)) {
+          throw ownerReplyMissing(current);
+        }
+
+        const kind = itemKind(current);
+        const isQuestionOrPromise = kind === 'question' || kind === 'promise';
         const next = {
           ...current,
-          status: 'completed_pending_owner',
+          status: isQuestionOrPromise ? 'completed' : 'completed_pending_owner',
           completionSummary: cleanSummary,
-          ownerItemChecks: cleanChecks.map((check) => ({
-            ...check,
-            text: current.ownerItems?.[check.index - 1]?.text ?? null,
-            checkedAt: iso,
-            checkedBy: callerKind,
-          })),
-          verifiedArtifacts: cleanArtifacts ?? (Array.isArray(current.verifiedArtifacts) ? current.verifiedArtifacts : []),
+          ownerItemChecks: storedChecks,
+          verifiedArtifacts: nextArtifacts,
           linkedSessionId: nextLinkedSession,
-          linkedSessionIds: mergeLinkedSessionIds(current.linkedSessionIds, current.linkedSessionId, nextLinkedSession),
+          linkedSessionIds: mergedSessions,
           linkedRequestId: cleanRequest !== undefined ? cleanRequest : (current.linkedRequestId ?? null),
+          ownerReply: boundReply,
+          pendingReport: null,
           reportedDoneAt: iso,
           reportedDoneBy: callerKind,
+          ...(isQuestionOrPromise ? { completedAt: iso, completedBy: 'reply', ownerConfirmedAt: null } : {}),
           updatedAt: iso,
         };
         doc.items[index] = next;
@@ -1168,9 +1391,19 @@ export function createAllStaffFollowupStore({ file, now = () => Date.now() }) {
           throw conflict('followup_closed', 'cannot confirm a cancelled item');
         }
         const iso = new Date(now()).toISOString();
+        const ownerReply = current.ownerReply ?? {
+          kind: 'owner',
+          messageUid: null,
+          noteKey: null,
+          at: iso,
+          recordedAt: iso,
+          recordedBy: confirmedBy ?? 'owner',
+        };
         const next = {
           ...current,
           status: 'completed',
+          ownerReply,
+          pendingReport: null,
           completedAt: current.completedAt ?? iso,
           ownerConfirmedAt: iso,
           ownerConfirmedBy: confirmedBy ?? 'owner',
@@ -1215,9 +1448,19 @@ export function createAllStaffFollowupStore({ file, now = () => Date.now() }) {
           if (!current || current.status === 'cancelled' || current.status === 'completed') continue;
           if (idSet && !idSet.has(current.id)) continue;
           if (targetStatus && current.status !== targetStatus) continue;
+          const ownerReply = current.ownerReply ?? {
+            kind: 'owner',
+            messageUid: null,
+            noteKey: null,
+            at: iso,
+            recordedAt: iso,
+            recordedBy: confirmedBy ?? 'owner',
+          };
           const next = {
             ...current,
             status: 'completed',
+            ownerReply,
+            pendingReport: null,
             completedAt: current.completedAt ?? iso,
             ownerConfirmedAt: iso,
             ownerConfirmedBy: confirmedBy ?? 'owner',
@@ -1250,6 +1493,9 @@ export function createAllStaffFollowupStore({ file, now = () => Date.now() }) {
           ownerConfirmedAt: null,
           ownerConfirmedBy: null,
           completedAt: null,
+          completedBy: null,
+          ownerReply: null,
+          pendingReport: null,
           reopenNote: cleanNote,
           reopenedAt: iso,
           updatedAt: iso,
@@ -1343,25 +1589,35 @@ export function createAllStaffFollowupStore({ file, now = () => Date.now() }) {
         const action = String(raw?.action ?? '');
         if (!INTAKE_ACTIONS.includes(action)) throw badRequest('payload_invalid', `item action must be one of: ${INTAKE_ACTIONS.join(', ')}`);
         const entry = { index, action };
-        if (action === 'new') {
+        if (action === 'new' || action === 'ask') {
           entry.title = cleanSingleLine(raw.title, 'title', MAX_TITLE_CHARS, { optional: true });
         } else if (action === 'link') {
           if (!FOLLOWUP_ID.test(String(raw.followupId ?? ''))) throw badRequest('payload_invalid', `item ${index}: link needs a fup_... ID`);
           entry.followupId = raw.followupId;
+        } else if (action === 'answer') {
+          // Answered in this turn; resolved or escalated by sweep after ANSWER_GRACE.
         } else {
           entry.reason = cleanSingleLine(raw.reason, 'reason', MAX_CONDITION_CHARS);
+          const ownerText = items.find((it) => it.index === index)?.text ?? '';
+          if (isQuestion(ownerText)) {
+            throw badRequest(
+              'question_needs_answer',
+              `item ${index} looks like a question and cannot be closed as none; use answer (if answered in this turn) or ask[:<title>]`,
+              { details: { messageUid: message.uid, itemIndex: index, text: ownerText } },
+            );
+          }
         }
         byIndex.get(index).push(entry);
       }
       const uncovered = items.filter((item) => byIndex.get(item.index).length === 0);
       if (uncovered.length) {
-        throw new BridgeError(400, 'intake_items_uncovered', `every owner item needs new, link or none (${uncovered.length} missing)`, {
+        throw new BridgeError(400, 'intake_items_uncovered', `every owner item needs new, link, answer, ask or none (${uncovered.length} missing)`, {
           details: { messageUid: message.uid, uncovered },
         });
       }
       for (const [index, entries] of byIndex) {
-        if (entries.some((e) => e.action === 'none') && entries.length > 1) {
-          throw badRequest('payload_invalid', `item ${index}: none cannot be combined with new or link`);
+        if (entries.some((e) => e.action === 'none' || e.action === 'answer') && entries.length > 1) {
+          throw badRequest('payload_invalid', `item ${index}: none/answer cannot be combined with new, ask or link`);
         }
       }
       const cleanSession = linkedSessionId !== undefined
@@ -1379,38 +1635,50 @@ export function createAllStaffFollowupStore({ file, now = () => Date.now() }) {
         const created = [];
         const linked = [];
         const recorded = [];
-        const newCount = [...byIndex.values()].flat().filter((e) => e.action === 'new').length;
+        const newCount = [...byIndex.values()].flat().filter((e) => e.action === 'new' || e.action === 'ask').length;
         if (doc.items.length + newCount > MAX_ITEMS) {
           throw conflict('followup_limit_reached', `at most ${MAX_ITEMS} follow-up items may be stored`);
         }
+        let hasAnswerDisposition = false;
         for (const item of items) {
           for (const entry of byIndex.get(item.index)) {
             const ownerItem = { messageUid: message.uid, itemIndex: item.index, text: item.text || '(画像・添付のみ)' };
-            if (entry.action === 'new') {
+            if (entry.action === 'new' || entry.action === 'ask') {
+              const isAsk = entry.action === 'ask';
               const firstLine = ownerItem.text.split('\n')[0].replace(/^\s*(?:[・•●○◦▪■□◆◇＊*]|[-‐–—]\s|\d{1,2}[.)．）、]|[①-⑳])\s*/u, '');
-              const title = entry.title ?? cleanSingleLine([...firstLine].slice(0, 60).join('') || '社長依頼', 'title', MAX_TITLE_CHARS);
+              const title = entry.title ?? cleanSingleLine([...firstLine].slice(0, 60).join('') || (isAsk ? '社長からの質問' : '社長依頼'), 'title', MAX_TITLE_CHARS);
+              const itemStatus = isAsk ? 'in_progress' : status;
               const draft = {
                 id: newFollowupId(),
+                kind: isAsk ? 'question' : 'request',
                 title,
                 summary: null,
                 instruction: ownerItem.text,
                 source: 'owner',
                 createdAt: iso,
                 updatedAt: iso,
-                trigger: normalizeTrigger({ type: 'manual', conditionText: '社長がAll Staffで依頼（原文どおり1項目1件）' }),
+                trigger: normalizeTrigger({
+                  type: 'manual',
+                  conditionText: isAsk ? '質問への回答待ち（要確認）' : '社長がAll Staffで依頼（原文どおり1項目1件）',
+                }),
                 target: normalizeTarget(null),
-                status,
+                status: itemStatus,
                 requiresOwnerApproval: false,
-                readyAt: status === 'ready' ? iso : null,
-                triggeredAt: status === 'in_progress' ? iso : null,
-                triggeredBy: status === 'in_progress' ? callerKind : null,
+                readyAt: itemStatus === 'ready' ? iso : null,
+                triggeredAt: itemStatus === 'in_progress' ? iso : null,
+                triggeredBy: itemStatus === 'in_progress' ? callerKind : null,
                 completionSummary: null,
                 verifiedArtifacts: [],
                 linkedSessionId: cleanSession,
+                linkedSessionIds: mergeLinkedSessionIds([], cleanSession),
                 linkedModel: null,
                 linkedEffort: null,
                 ownerItems: [ownerItem],
                 ownerItemChecks: [],
+                ownerReply: null,
+                pendingReport: null,
+                promise: null,
+                work: null,
                 reportedDoneAt: null,
                 reportedDoneBy: null,
                 ownerConfirmedAt: null,
@@ -1424,7 +1692,7 @@ export function createAllStaffFollowupStore({ file, now = () => Date.now() }) {
               };
               doc.items.push(draft);
               created.push(structuredClone(draft));
-              recorded.push({ index: item.index, action: 'new', followupId: draft.id });
+              recorded.push({ index: item.index, action: entry.action, followupId: draft.id });
             } else if (entry.action === 'link') {
               const at = doc.items.findIndex((row) => row.id === entry.followupId);
               if (at === -1) throw notFound(`follow-up ${entry.followupId} not found`);
@@ -1438,12 +1706,14 @@ export function createAllStaffFollowupStore({ file, now = () => Date.now() }) {
               }
               ownerItems.push(ownerItem);
               const next = { ...current, ownerItems, ownerItemChecks: [], updatedAt: iso };
-              // The owner repeating a request reported as done means it is not done.
+              // The owner repeating a request reported as done means it is not done (I5: clears ownerReply & pendingReport).
               if (current.status === 'completed_pending_owner') {
                 Object.assign(next, {
                   status: 'in_progress',
                   reportedDoneAt: null,
                   reportedDoneBy: null,
+                  ownerReply: null,
+                  pendingReport: null,
                   reopenedAt: iso,
                   reopenNote: '社長が同じ依頼を再指摘（未完了に戻しました）',
                 });
@@ -1451,6 +1721,9 @@ export function createAllStaffFollowupStore({ file, now = () => Date.now() }) {
               doc.items[at] = next;
               linked.push(structuredClone(next));
               recorded.push({ index: item.index, action: 'link', followupId: next.id });
+            } else if (entry.action === 'answer') {
+              hasAnswerDisposition = true;
+              recorded.push({ index: item.index, action: 'answer' });
             } else {
               recorded.push({ index: item.index, action: 'none', reason: entry.reason });
             }
@@ -1465,6 +1738,7 @@ export function createAllStaffFollowupStore({ file, now = () => Date.now() }) {
             : String(message.text ?? ''),
           items,
           dispositions: recorded,
+          ...(hasAnswerDisposition ? { answer: { state: 'pending', replyUid: null, followupId: null } } : {}),
           triagedAt: iso,
           triagedBy: callerKind,
         };
@@ -1540,6 +1814,230 @@ export function createAllStaffFollowupStore({ file, now = () => Date.now() }) {
         }
         if (syncedIds.length === 0) skipWrite();
         return syncedIds;
+      });
+    },
+    sweep({
+      ownerMessages = [],
+      assistantRows = [],
+      inboxEvents = [],
+      sessionsById = null,
+      nowMs = now(),
+      thresholds = {},
+    } = {}) {
+      const iso = new Date(nowMs).toISOString();
+      const sessionIndex = indexSessions(sessionsById);
+      return state.mutate((doc, { skipWrite }) => {
+        doc.items ??= [];
+        if (!doc.intake || typeof doc.intake !== 'object' || Array.isArray(doc.intake)) doc.intake = {};
+        if (!doc.promises || typeof doc.promises !== 'object' || Array.isArray(doc.promises)) doc.promises = {};
+
+        const plan = detectReportDebt({
+          items: doc.items,
+          intake: doc.intake,
+          promises: doc.promises,
+          ownerMessages,
+          assistantRows,
+          inboxEvents,
+          sessionIndex,
+          nowMs,
+          thresholds,
+        });
+
+        let changed = false;
+        const createdIds = [];
+        const skippedAtCap = [];
+        const boundIds = [];
+        const promotedIds = [];
+        const expiredPendingIds = [];
+        const resolvedAnswers = [];
+        const escalatedAnswers = [];
+
+        // 1. Apply work stamps
+        const byId = new Map(doc.items.map((it, idx) => [it.id, idx]));
+        for (const w of plan.work) {
+          const idx = byId.get(w.followupId);
+          if (idx === undefined) continue;
+          doc.items[idx] = { ...doc.items[idx], work: w.work };
+          changed = true;
+        }
+
+        // 2. Apply auto-binds (`laa-owner-note:<evt>`)
+        for (const b of plan.bind) {
+          const idx = byId.get(b.followupId);
+          if (idx === undefined) continue;
+          const current = doc.items[idx];
+          const kind = itemKind(current);
+          const closesByReply = (kind === 'question' || kind === 'promise')
+            && ['waiting', 'ready', 'in_progress', 'triggered'].includes(current.status);
+          doc.items[idx] = {
+            ...current,
+            ownerReply: b.ownerReply,
+            pendingReport: null,
+            ...(closesByReply ? { status: 'completed', completedAt: iso, completedBy: 'reply', ownerConfirmedAt: null } : {}),
+            updatedAt: iso,
+          };
+          boundIds.push(current.id);
+          changed = true;
+        }
+
+        // 3. Apply pendingReport promotions (--reply-turn / followups reply --turn)
+        for (const p of plan.promote) {
+          const idx = byId.get(p.followupId);
+          if (idx === undefined) continue;
+          const current = doc.items[idx];
+          const next = {
+            ...current,
+            ownerReply: p.ownerReply,
+            pendingReport: null,
+            updatedAt: iso,
+          };
+          const kind = itemKind(current);
+          if (kind === 'question' || kind === 'promise') {
+            Object.assign(next, { status: 'completed', completedAt: iso, completedBy: 'reply', ownerConfirmedAt: null });
+          } else if (p.pendingReport?.completionSummary) {
+            const gate = ownerItemsGate(current, Array.isArray(p.pendingReport.itemChecks) ? p.pendingReport.itemChecks : (current.ownerItemChecks ?? []));
+            if (gate.ok && hasValidOwnerReply(next)) {
+              Object.assign(next, {
+                status: 'completed_pending_owner',
+                completionSummary: p.pendingReport.completionSummary,
+                reportedDoneAt: iso,
+                reportedDoneBy: p.pendingReport.by ?? 'monet',
+              });
+            }
+          }
+          doc.items[idx] = next;
+          promotedIds.push(current.id);
+          changed = true;
+        }
+
+        // 4. Expire stale pendingReport claims (>15m without a settled Monet row)
+        for (const ex of plan.expirePending) {
+          const idx = byId.get(ex.followupId);
+          if (idx === undefined) continue;
+          doc.items[idx] = { ...doc.items[idx], pendingReport: null, updatedAt: iso };
+          expiredPendingIds.push(ex.followupId);
+          changed = true;
+        }
+
+        // 5. Apply R1 answer resolutions/escalations and R4 promise marks + creates
+        const escalatedByUid = new Map();
+        const promiseFollowupByReplyUid = new Map();
+        for (const c of plan.create) {
+          if (doc.items.length >= MAX_ITEMS) {
+            skippedAtCap.push(c.dedupeKey);
+            continue;
+          }
+          const fid = newFollowupId();
+          const draft = {
+            id: fid,
+            kind: c.kind,
+            title: cleanSingleLine(c.title, 'title', MAX_TITLE_CHARS),
+            summary: null,
+            instruction: cleanMultiLine(c.instruction, 'instruction', MAX_INSTRUCTION_BYTES),
+            source: 'monet',
+            createdAt: c.createdAt ?? iso,
+            updatedAt: iso,
+            trigger: normalizeTrigger({ type: 'manual', conditionText: c.conditionText }),
+            target: normalizeTarget(null),
+            status: 'in_progress',
+            requiresOwnerApproval: false,
+            readyAt: null,
+            triggeredAt: iso,
+            triggeredBy: 'sweep',
+            completionSummary: null,
+            verifiedArtifacts: [],
+            linkedSessionId: null,
+            linkedSessionIds: [],
+            linkedModel: null,
+            linkedEffort: null,
+            ownerItems: Array.isArray(c.ownerItems) ? c.ownerItems : [],
+            ownerItemChecks: [],
+            ownerReply: null,
+            pendingReport: null,
+            promise: c.promise ?? null,
+            work: null,
+            reportedDoneAt: null,
+            reportedDoneBy: null,
+            ownerConfirmedAt: null,
+            ownerConfirmedBy: null,
+            reopenNote: null,
+            reopenedAt: null,
+            completedAt: null,
+            cancelledAt: null,
+            triggerReason: null,
+            intakeMessageUid: c.intakeMessageUid ?? null,
+          };
+          doc.items.push(draft);
+          byId.set(fid, doc.items.length - 1);
+          createdIds.push(fid);
+          if (c.kind === 'question' && c.intakeMessageUid) escalatedByUid.set(c.intakeMessageUid, fid);
+          if (c.kind === 'promise' && c.promise?.replyUid) promiseFollowupByReplyUid.set(c.promise.replyUid, fid);
+          changed = true;
+        }
+
+        for (const ans of plan.answers) {
+          const rec = doc.intake[ans.messageUid];
+          if (!rec) continue;
+          rec.answer = {
+            state: ans.state,
+            replyUid: ans.replyUid ?? null,
+            followupId: escalatedByUid.get(ans.messageUid) ?? null,
+            at: ans.at ?? iso,
+          };
+          if (ans.state === 'resolved') resolvedAnswers.push(ans.messageUid);
+          else if (ans.state === 'escalated') escalatedAnswers.push(ans.messageUid);
+          changed = true;
+        }
+
+        for (const pm of plan.promiseMarks) {
+          doc.promises[pm.replyUid] = {
+            followupId: promiseFollowupByReplyUid.get(pm.replyUid) ?? null,
+            covered: Boolean(pm.covered),
+            at: pm.at ?? iso,
+          };
+          changed = true;
+        }
+
+        // Recompute final debt snapshot if any items were created/bound/promoted so doc.debt is fresh immediately
+        const finalDebt = changed
+          ? detectReportDebt({
+            items: doc.items,
+            intake: doc.intake,
+            promises: doc.promises,
+            ownerMessages,
+            assistantRows,
+            inboxEvents,
+            sessionIndex,
+            nowMs,
+            thresholds,
+          }).debt
+          : plan.debt;
+
+        const prevDebt = doc.debt ?? null;
+        const prevComputedMs = prevDebt?.computedAt ? Date.parse(prevDebt.computedAt) : 0;
+        const debtEntriesChanged = JSON.stringify(prevDebt?.entries ?? []) !== JSON.stringify(finalDebt.entries)
+          || (prevDebt?.total ?? 0) !== finalDebt.total
+          || (prevDebt?.dueCount ?? 0) !== finalDebt.dueCount;
+        const debtStale = !Number.isFinite(prevComputedMs) || (nowMs - prevComputedMs) >= DEBT_STALE_WRITE_MS;
+
+        if (changed || debtEntriesChanged || debtStale) {
+          doc.debt = finalDebt;
+        } else {
+          skipWrite();
+        }
+
+        return {
+          sweptAt: iso,
+          wrote: changed || debtEntriesChanged || debtStale,
+          createdIds,
+          skippedAtCap,
+          boundIds,
+          promotedIds,
+          expiredPendingIds,
+          resolvedAnswers,
+          escalatedAnswers,
+          debt: structuredClone(doc.debt ?? finalDebt),
+        };
       });
     },
     mutate(fn) {

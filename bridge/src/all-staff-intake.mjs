@@ -28,8 +28,41 @@ const BULLET = /^\s*(?:[・•●○◦▪■□◆◇＊*]|[-‐–—](?=\s)|(
 const OUT_OF_BAND = /^\[OUT-OF-BAND USER MESSAGE[^\]]*\]\s*\n?([\s\S]*?)\n?\[\/OUT-OF-BAND USER MESSAGE\]\s*$/u;
 const SYSTEM_PREFIXES = ['[CONTEXT COMPACTION', '[IMPORTANT:', '[Cron job ', '[SYSTEM', '[LAA intake guard'];
 const NON_OWNER_META = ['completion_note', 'conduit_cron_report', 'laa_rotation_handoff', 'laa_rotation_pointer', 'laa_rotation_previous'];
+const HIDDEN_ASSISTANT_KINDS = new Set(['hidden', 'failed_turn', 'steer', 'internal_notification', 'internal', 'context_compression', 'model_change']);
 // The app's own hand-off of an existing Request List item (buildAllStaffHandoffMessage).
 const HANDOFF_PREFIX = '【依頼一覧から';
+
+// Deterministic question and "report later" promise detectors (zero LLM).
+const QUESTION_RE = /(?:[?？]|ですか|ますか|でしょうか|教えて|どうなっ|どうなり|どうです|かな[。？?]?$|の[?？]$)/u;
+const PROMISE_LATER = '(?:後で|後ほど|のちほど|追って|改めて|あらためて|次第|完了後|完了したら|終わったら|終わり次第|でき次第|出来次第|分かり次第|わかり次第|判明次第|照合後|確認後|確認でき次第|戻り次第|届き次第|揃い次第|まとまり次第|結果が出たら|返ってきたら|戻ったら)';
+const PROMISE_VERB = '(?:報告|ご報告|お知らせ|お伝え|共有|連絡|ご連絡|回答|お答え|お返事|お届け|お渡し|提示|ご案内|お見せ)';
+const PROMISE_P1 = new RegExp(`${PROMISE_LATER}[^。\\n]{0,40}${PROMISE_VERB}(?:いた)?(?:し(?:ます|ましょう)|致します|する|できます|に上がります|差し上げます)`, 'u');
+const PROMISE_P2 = new RegExp(`(?:確認|調査|照合|検証|調べ)(?:して|し|て|のうえ|の上|した上で|したうえで)[^。\\n]{0,24}${PROMISE_VERB}(?:いた)?(?:します|致します)`, 'u');
+const PROMISE_IMPERATIVE_NEG = new RegExp(`${PROMISE_VERB}(?:して)?(?:ください|下さい|お願い)`, 'u');
+const STAFF_MENTION_RE = /(?:^|[\s、。・「(（])@(?:Ada|Iris|Merlin|Euler|Talos|Argus|Fermi|Sherlock|Shannon|Morgan|laa-(?:cto|cfo|cio|cos|cso|argus|researcher|design))\b/i;
+
+export function isQuestion(text) {
+  const clean = typeof text === 'string' ? text.trim() : '';
+  if (!clean) return false;
+  return QUESTION_RE.test(clean);
+}
+
+export function detectPromise(text) {
+  const clean = typeof text === 'string' ? text.trim() : '';
+  if (!clean) return null;
+  for (const rawLine of clean.split('\n')) {
+    const line = rawLine.trim();
+    if (!line) continue;
+    const match = PROMISE_P1.exec(line) ?? PROMISE_P2.exec(line);
+    if (!match) continue;
+    if (PROMISE_IMPERATIVE_NEG.test(match[0])) continue;
+    return {
+      matched: true,
+      excerpt: [...line].slice(0, 200).join(''),
+    };
+  }
+  return null;
+}
 
 export function resolveHermesRoot(env = process.env) {
   return env.LAA_HERMES_ROOT ? resolve(env.LAA_HERMES_ROOT) : join(homedir(), '.hermes');
@@ -197,4 +230,170 @@ export function pendingIntake(messages, intake = {}) {
   return messages
     .filter((message) => !message.handoff && !intake?.[message.uid])
     .map((message) => ({ ...message, items: splitOwnerItems(message.text) }));
+}
+
+function extractNoteKeys(meta) {
+  const keys = [];
+  if (Array.isArray(meta?.completion_note)) {
+    for (const v of meta.completion_note) {
+      if (typeof v === 'string' && v.trim()) keys.push(v.trim());
+    }
+  } else if (typeof meta?.completion_note === 'string' && meta.completion_note.trim()) {
+    keys.push(meta.completion_note.trim());
+  }
+  if (typeof meta?.laa_owner_note === 'string' && meta.laa_owner_note.trim()) {
+    keys.push(meta.laa_owner_note.trim());
+  }
+  return keys;
+}
+
+function classifyAssistantRow(row) {
+  const displayKind = typeof row.kind === 'string' ? row.kind : null;
+  if (displayKind && HIDDEN_ASSISTANT_KINDS.has(displayKind)) return null;
+  const meta = parseMeta(row.meta);
+  const text = decodeContent(row.content).trim();
+  const noteKeys = extractNoteKeys(meta);
+  const noteKey = noteKeys[0] ?? null;
+  const isOwnerNote = Boolean(noteKeys.length > 0 || meta.laa_owner_note);
+  const isWrap = Boolean(meta.laa_chair_wrap);
+  const speaker = typeof meta.speaker === 'string' ? meta.speaker.trim().toLowerCase() : '';
+  const author = isOwnerNote
+    ? 'note'
+    : (speaker && speaker !== 'laa-monet' && speaker !== 'monet' ? 'staff' : 'monet');
+  const finishReason = typeof row.finish_reason === 'string' ? row.finish_reason : '';
+  const settled = isOwnerNote || isWrap || finishReason === 'stop' || (author === 'staff' && Boolean(text));
+  const atMs = Number(row.ts) * 1000;
+  return {
+    uid: typeof row.uid === 'string' ? row.uid : null,
+    rowId: Number(row.id),
+    at: Number.isFinite(atMs) ? new Date(atMs).toISOString() : null,
+    atMs: Number.isFinite(atMs) ? atMs : 0,
+    author,
+    wrap: isWrap,
+    settled,
+    mentionsStaff: author === 'monet' && !isWrap && STAFF_MENTION_RE.test(text),
+    noteKey,
+    noteKeys,
+    text: truncateBytes(text, MAX_MESSAGE_BYTES),
+    displayKind,
+    finishReason,
+  };
+}
+
+// Read All Staff assistant rows since `sinceMs`, oldest first (earliest row per
+// message_uid, matching readAllStaffOwnerMessages so compaction copies are ignored).
+export async function readAllStaffAssistantRows({ root = resolveHermesRoot(), sinceMs, sessionId = null } = {}) {
+  const sid = sessionId ?? allStaffSessionId(root);
+  const dbPath = join(root, 'profiles', 'laa-monet', 'state.db');
+  if (!sid || !existsSync(dbPath)) return [];
+  const db = await openDatabase(dbPath);
+  try {
+    const rows = db.prepare(`
+      SELECT m.id AS id, m.message_uid AS uid, m.content AS content, m.timestamp AS ts,
+             m.display_kind AS kind, m.display_metadata AS meta, m.finish_reason AS finish_reason
+        FROM messages m
+        LEFT JOIN (
+          SELECT message_uid, MIN(id) AS first_id FROM messages
+           WHERE session_id = ? AND role = 'assistant' AND message_uid IS NOT NULL
+           GROUP BY message_uid
+        ) f ON f.message_uid = m.message_uid
+       WHERE m.session_id = ? AND m.role = 'assistant'
+         AND (m.message_uid IS NULL OR m.id = f.first_id)
+         AND m.timestamp >= ?
+       ORDER BY m.id ASC LIMIT ${MAX_SCAN_ROWS}`).all(sid, sid, (sinceMs ?? 0) / 1000);
+    const out = [];
+    for (const row of rows) {
+      const classified = classifyAssistantRow(row);
+      if (classified) out.push(classified);
+    }
+    return out;
+  } finally {
+    db.close();
+  }
+}
+
+function syncDatabaseCtor() {
+  try {
+    const mod = typeof process.getBuiltinModule === 'function' ? process.getBuiltinModule('node:sqlite') : null;
+    return mod?.DatabaseSync ?? null;
+  } catch {
+    return null;
+  }
+}
+
+export function latestAllStaffRowId({ root = resolveHermesRoot(), sessionId = null } = {}) {
+  const sid = sessionId ?? allStaffSessionId(root);
+  const dbPath = join(root, 'profiles', 'laa-monet', 'state.db');
+  const DatabaseSync = syncDatabaseCtor();
+  if (!sid || !existsSync(dbPath) || !DatabaseSync) return 0;
+  const db = new DatabaseSync(dbPath, { readOnly: true });
+  try {
+    const row = db.prepare('SELECT COALESCE(MAX(id), 0) AS max_id FROM messages WHERE session_id = ?').get(sid);
+    return Number(row?.max_id ?? 0);
+  } finally {
+    db.close();
+  }
+}
+
+// Synchronous read-only reply verifier backed by Monet's Hermes SQLite state.db.
+// Matches either `noteKey` (display_metadata.completion_note / laa_owner_note) or
+// `messageUid` (settled assistant row in the All Staff session).
+export function createHermesReplyResolver({ root = resolveHermesRoot(), sessionId = null } = {}) {
+  return function resolveReply({ noteKey = null, messageUid = null } = {}) {
+    const sid = sessionId ?? allStaffSessionId(root);
+    const dbPath = join(root, 'profiles', 'laa-monet', 'state.db');
+    const DatabaseSync = syncDatabaseCtor();
+    if (!sid || !existsSync(dbPath) || !DatabaseSync) return null;
+    const db = new DatabaseSync(dbPath, { readOnly: true });
+    try {
+      if (noteKey) {
+        const cleanKey = String(noteKey).trim();
+        if (!cleanKey) return null;
+        const rows = db.prepare(`
+          SELECT id, message_uid AS uid, content, timestamp AS ts, display_kind AS kind,
+                 display_metadata AS meta, finish_reason
+            FROM messages
+           WHERE session_id = ? AND role = 'assistant'
+             AND display_metadata LIKE ?
+           ORDER BY id ASC LIMIT 20`).all(sid, `%${cleanKey}%`);
+        for (const row of rows) {
+          const classified = classifyAssistantRow(row);
+          if (!classified || !classified.settled) continue;
+          if (classified.noteKeys.some((k) => k === cleanKey || k.includes(cleanKey))) {
+            return {
+              kind: 'note',
+              messageUid: classified.uid,
+              noteKey: cleanKey,
+              rowId: classified.rowId,
+              at: classified.at,
+            };
+          }
+        }
+        return null;
+      }
+      if (messageUid) {
+        const cleanUid = String(messageUid).trim();
+        if (!MESSAGE_UID.test(cleanUid)) return null;
+        const row = db.prepare(`
+          SELECT id, message_uid AS uid, content, timestamp AS ts, display_kind AS kind,
+                 display_metadata AS meta, finish_reason
+            FROM messages
+           WHERE session_id = ? AND role = 'assistant' AND message_uid = ?
+           ORDER BY id ASC LIMIT 1`).get(sid, cleanUid);
+        if (!row) return null;
+        const classified = classifyAssistantRow(row);
+        if (!classified || !classified.settled) return null;
+        return {
+          kind: classified.noteKey ? 'note' : 'turn',
+          messageUid: classified.uid,
+          noteKey: classified.noteKey,
+          rowId: classified.rowId,
+          at: classified.at,
+        };
+      }
+      return null;
+    } finally {
+      db.close();
+    }
+  };
 }

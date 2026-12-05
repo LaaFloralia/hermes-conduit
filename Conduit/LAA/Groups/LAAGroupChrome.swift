@@ -42,41 +42,81 @@ struct LAAGroupHeader: View {
     @State private var showEditor = false
     @State private var dragOffset: CGFloat = 0
 
+    /// All Staff top header cycles strictly among these 4 members (owner, 2026-12-05),
+    /// completely decoupled from the bottom `@mention` addressee selector.
+    static let allStaffShowcaseProfiles: [String] = [
+        LAAGroup.monet,             // Monet
+        LAAGroup.profile(.cio),     // Sherlock
+        LAAGroup.profile(.design),  // Iris
+        LAAGroup.profile(.cto),     // Ada
+    ]
+
+    static func normalizedShowcaseProfile(_ profile: String) -> String {
+        let lower = profile.lowercased()
+        return allStaffShowcaseProfiles.first { $0 == lower } ?? LAAGroup.monet
+    }
+
+    static func nextShowcaseProfile(from current: String, offset: Int) -> String {
+        let list = allStaffShowcaseProfiles
+        let resolved = normalizedShowcaseProfile(current)
+        guard let idx = list.firstIndex(of: resolved), !list.isEmpty else { return LAAGroup.monet }
+        let nextIdx = ((idx + offset) % list.count + list.count) % list.count
+        return list[nextIdx]
+    }
+
+    @AppStorage("laa.allStaff.headerShowcaseProfile") private var storedShowcaseProfile = LAAGroup.monet
+
     private var mascotSize: CGFloat {
         compact ? LAAConversationHeaderLayout.compactMascotSize : LAAConversationHeaderLayout.mascotSize
     }
-    private var sideSize: CGFloat { mascotSize * 0.68 }
-    private var peekOffset: CGFloat { mascotSize * 0.56 }
+    private var sideSize: CGFloat { mascotSize * 0.56 }
+    private var peekOffset: CGFloat { mascotSize * 0.52 }
     private var current: String { groups.addressee(in: group) }
     private var currentStaff: LAAStaff { LAAStaff(profile: current) ?? group.mainStaff }
     private var currentName: String { LAAChatPerson.name(currentStaff.name) }
     private var isLiveSpeaking: Bool { activity == .lively || activeSpeaker != nil }
+    private var showcaseProfile: String { Self.normalizedShowcaseProfile(storedShowcaseProfile) }
     private var displayedProfile: String {
+        if group.isAllStaff {
+            return showcaseProfile
+        }
         if isLiveSpeaking, let activeSpeaker, !activeSpeaker.isEmpty {
             return activeSpeaker
         }
         return current
     }
     private var displayedStaff: LAAStaff { LAAStaff(profile: displayedProfile) ?? currentStaff }
+    private var displayedName: String { LAAChatPerson.name(displayedStaff.name) }
     private var resolvedMotionState: LAAStaffMotionState? {
         guard isLiveSpeaking else { return motionState }
         if let motionState, motionState != .idle { return motionState }
         return .thinking
     }
     private var prevProfile: String? {
+        if group.isAllStaff {
+            return Self.nextShowcaseProfile(from: showcaseProfile, offset: -1)
+        }
         guard group.memberStaff.count >= 3 else { return nil }
         return LAAGroupAddresseeSelection.profile(movingFrom: displayedProfile, offset: -1, in: group)
     }
     private var nextProfile: String? {
-        LAAGroupAddresseeSelection.profile(movingFrom: displayedProfile, offset: 1, in: group)
+        if group.isAllStaff {
+            return Self.nextShowcaseProfile(from: showcaseProfile, offset: 1)
+        }
+        return LAAGroupAddresseeSelection.profile(movingFrom: displayedProfile, offset: 1, in: group)
     }
-    /// The connection or call status when there is one, else `@<Addressee> · <N>人`.
+    /// The connection or call status when there is one; for All Staff shows the
+    /// currently displayed showcase member (decoupled from bottom `@` addressee).
     private var line: String {
-        status.isEmpty ? "@\(currentName) · \(LAACopy.Groups.memberCount(group.members.count))" : status
+        if !status.isEmpty { return status }
+        if group.isAllStaff {
+            return "\(displayedName) · \(LAACopy.Groups.memberCount(group.members.count))"
+        }
+        return "@\(currentName) · \(LAACopy.Groups.memberCount(group.members.count))"
     }
 
     var body: some View {
-        VStack(spacing: 0) {
+        VStack(spacing: 3) {
             carouselStage
 
             Button { showEditor = true } label: { namePill }
@@ -95,7 +135,7 @@ struct LAAGroupHeader: View {
     private var carouselStage: some View {
         ZStack {
             if let prevProfile, let prevStaff = LAAStaff(profile: prevProfile) {
-                Button { selectAddressee(prevProfile) } label: {
+                Button { selectHeaderProfile(prevProfile) } label: {
                     LAAStaffStill(staff: prevStaff, size: sideSize)
                 }
                 .buttonStyle(.plain)
@@ -103,12 +143,12 @@ struct LAAGroupHeader: View {
                 .scaleEffect(0.75)
                 .offset(x: -peekOffset + dragOffset * 0.35)
                 .zIndex(1)
-                .accessibilityLabel(Text(verbatim: "@\(LAAChatPerson.name(prevStaff.name)) に切り替え"))
+                .accessibilityLabel(Text(verbatim: "\(LAAChatPerson.name(prevStaff.name)) に切り替え"))
                 .accessibilityIdentifier("laa.group.header.prev")
             }
 
             if let nextProfile, let nextStaff = LAAStaff(profile: nextProfile) {
-                Button { selectAddressee(nextProfile) } label: {
+                Button { selectHeaderProfile(nextProfile) } label: {
                     LAAStaffStill(staff: nextStaff, size: sideSize)
                 }
                 .buttonStyle(.plain)
@@ -116,11 +156,19 @@ struct LAAGroupHeader: View {
                 .scaleEffect(0.75)
                 .offset(x: peekOffset + dragOffset * 0.35)
                 .zIndex(1)
-                .accessibilityLabel(Text(verbatim: "@\(LAAChatPerson.name(nextStaff.name)) に切り替え"))
+                .accessibilityLabel(Text(verbatim: "\(LAAChatPerson.name(nextStaff.name)) に切り替え"))
                 .accessibilityIdentifier("laa.group.header.next")
             }
 
-            Button { showEditor = true } label: {
+            Button {
+                if group.isAllStaff {
+                    moveHeaderProfile(1)
+                } else {
+                    showEditor = true
+                }
+            } label: {
+                // Single center slot without `.id(displayedProfile)` so switching
+                // among Monet/Sherlock/Iris/Ada reuses the existing player/view.
                 StaffAvatarView(profile: displayedProfile,
                                 name: displayedStaff.name,
                                 fallbackURL: appState.profileAvatarURL(for: displayedProfile) ?? avatarURL,
@@ -129,7 +177,6 @@ struct LAAGroupHeader: View {
                                 activity: activity,
                                 motionState: resolvedMotionState,
                                 surface: .chat)
-                    .id(displayedProfile)
                     .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
@@ -137,7 +184,7 @@ struct LAAGroupHeader: View {
             .zIndex(2)
             .accessibilityHidden(true)
         }
-        .frame(minWidth: mascotSize * 2.0, minHeight: mascotSize)
+        .frame(minWidth: mascotSize * 1.75, minHeight: mascotSize)
         .contentShape(Rectangle())
         .laaSwipeNavigationExcluded()
         .gesture(
@@ -153,21 +200,30 @@ struct LAAGroupHeader: View {
                     withAnimation(.spring(response: 0.28, dampingFraction: 0.82)) {
                         dragOffset = 0
                     }
-                    if width <= -24 { moveAddressee(1) }
-                    else if width >= 24 { moveAddressee(-1) }
+                    if width <= -24 { moveHeaderProfile(1) }
+                    else if width >= 24 { moveHeaderProfile(-1) }
                 }
         )
     }
 
-    private func moveAddressee(_ offset: Int) {
+    private func moveHeaderProfile(_ offset: Int) {
+        if group.isAllStaff {
+            selectHeaderProfile(Self.nextShowcaseProfile(from: showcaseProfile, offset: offset))
+            return
+        }
         guard let next = LAAGroupAddresseeSelection.profile(movingFrom: current, offset: offset, in: group) else { return }
-        selectAddressee(next)
+        selectHeaderProfile(next)
     }
 
-    private func selectAddressee(_ profile: String) {
+    private func selectHeaderProfile(_ profile: String) {
         Haptics.selection()
         withAnimation(.spring(response: 0.28, dampingFraction: 0.82)) {
-            groups.pick(profile, in: group)
+            if group.isAllStaff {
+                // Decoupled: never mutates `groups.addressee(in: group)`.
+                storedShowcaseProfile = Self.normalizedShowcaseProfile(profile)
+            } else {
+                groups.pick(profile, in: group)
+            }
         }
     }
 
@@ -599,36 +655,21 @@ struct LAAGroupAddresseePicker: View {
         .accessibilityIdentifier("composer.group.addressee")
     }
 
+    /// Single-staff pill showing only the currently selected recipient (no
+    /// left/right peeking neighbor faces; owner 2026-12-05).
     private var carousel: some View {
-        HStack(spacing: -3) {
-            sideFace(offset: -1)
-            HStack(spacing: 6) {
-                LAAGroupAvatar(profile: LAAGroup.profile(currentStaff), name: currentStaff.name, size: Metrics.face)
-                Text(verbatim: currentName)
-                    .foregroundStyle(LAAColor.text)
-                    .fontWeight(.semibold)
-                    .lineLimit(1)
-                    .fixedSize()
-            }
-            .laaTextStyle(.secondary)
-            .padding(.horizontal, LAASpacing.x3)
-            .frame(minHeight: Metrics.height)
-            .laaGlassSelection(step: .plain, motion: .live(nil), cornerRadius: Metrics.radius)
-            .zIndex(1)
-            sideFace(offset: 1)
+        HStack(spacing: 6) {
+            LAAGroupAvatar(profile: LAAGroup.profile(currentStaff), name: currentStaff.name, size: Metrics.face)
+            Text(verbatim: currentName)
+                .foregroundStyle(LAAColor.text)
+                .fontWeight(.semibold)
+                .lineLimit(1)
+                .fixedSize()
         }
-    }
-
-    @ViewBuilder private func sideFace(offset: Int) -> some View {
-        if let profile = LAAGroupAddresseeSelection.profile(movingFrom: current, offset: offset, in: group),
-           let member = LAAStaff(profile: profile) {
-            LAAGroupAvatar(profile: profile, name: member.name, size: Metrics.sideFace)
-                .opacity(0.28)
-                .saturation(0.65)
-                .accessibilityHidden(true)
-        } else {
-            Color.clear.frame(width: Metrics.sideFace, height: Metrics.sideFace)
-        }
+        .laaTextStyle(.secondary)
+        .padding(.horizontal, LAASpacing.x3)
+        .frame(minHeight: Metrics.height)
+        .laaGlassSelection(step: .plain, motion: .live(nil), cornerRadius: Metrics.radius)
     }
 
     private func move(_ offset: Int) {

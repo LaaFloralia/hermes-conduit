@@ -16,7 +16,7 @@ export const FLOW_USAGE = `laa-bridge flow start [--file <json>]      start a re
   laa-bridge flow status <flw_id>          one flow with its steps, staff, packages and decisions
   laa-bridge flow list [--state <state>] [--project <prj_id>] [--open]
   laa-bridge flow withdraw <flw_id> [--with-requirements | --detach-requirements]
-  laa-bridge monet inbox [--claim] [--limit <n>]   waiting events; --claim leases them with their evidence
+  laa-bridge monet inbox [--claim] [--limit <n>] [--ids <evt,...>]   waiting events; --claim leases them with their evidence
   laa-bridge monet ack <evt_id> --verdict-file <json|->   apply one verdict
   laa-bridge monet digest                  the short digest for Monet's turn with the owner
   laa-bridge monet replay <ses_id>         offer one session's return again
@@ -117,10 +117,16 @@ export async function monetCommand(positional, flags, { stateDir = resolveStateD
     if (extra !== undefined) throw badRequest('flow_operation_invalid', FLOW_USAGE);
     switch (command) {
       case 'inbox': {
-        only(flags, ['claim', 'limit', 'json']);
-        const limit = flags.limit === undefined ? 3 : Number(flags.limit);
+        only(flags, ['claim', 'limit', 'ids', 'json']);
+        const ids = flags.ids !== undefined
+          ? String(flags.ids).split(',').map((s) => s.trim()).filter(Boolean)
+          : null;
+        if (ids !== null && (ids.length === 0 || ids.length > 20 || ids.some((id) => !EVENT_ID.test(id)))) {
+          throw badRequest('flow_operation_invalid', FLOW_USAGE);
+        }
+        const limit = flags.limit === undefined ? (ids ? ids.length : 3) : Number(flags.limit);
         if (target !== undefined || !Number.isInteger(limit) || limit < 1 || limit > 20) throw badRequest('flow_operation_invalid', FLOW_USAGE);
-        if (flags.claim) return done(await post('/v1/monet/inbox/claim', { limit }));
+        if (flags.claim) return done(await post('/v1/monet/inbox/claim', ids ? { limit, ids } : { limit }));
         const inbox = createMonetInbox({ dir: stateDir });
         const open = inbox.list({ handler: 'monet', limit: 500 }).filter((event) => ['new', 'claimed'].includes(event.state));
         return done({ counts: inbox.counts(), waiting: open.length, events: open.slice(0, flags.limit === undefined ? 20 : limit).map(waiting) });

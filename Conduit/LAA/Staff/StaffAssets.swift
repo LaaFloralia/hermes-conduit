@@ -62,18 +62,35 @@ enum LAAStaff: String, CaseIterable {
         }
     }
 
+    /// Canonical plain-language role label displayed beside the staff name across
+    /// Chat, All Staff, headers, and member lists (single source of truth).
     var role: String {
         switch self {
-        case .monet: return "社長秘書・総合アドバイザー"
-        case .monetUncensored: return "社長秘書・総合アドバイザー"
-        case .argus: return "Head Trader"
-        case .cfo: return "CFO"
-        case .cio: return "CIO"
-        case .cos: return "COS"
-        case .cso: return "CSO"
-        case .cto: return "CTO"
-        case .researcher: return "Researcher"
-        case .design: return "Design Lead"
+        case .monet: return "秘書・統括"
+        case .monetUncensored: return "秘書・統括"
+        case .argus: return "トレード"
+        case .cfo: return "会計・税務"
+        case .cio: return "市場・情報"
+        case .cos: return "業務・進行"
+        case .cso: return "Security"
+        case .cto: return "Dev / Infra"
+        case .researcher: return "調査・検証"
+        case .design: return "Design"
+        }
+    }
+
+    /// Former acronyms/titles preserved for `@mention` resolution and search.
+    var legacyRoleAliases: [String] {
+        switch self {
+        case .monet, .monetUncensored: return ["Secretary", "社長秘書・総合アドバイザー"]
+        case .argus: return ["Head Trader", "Trade"]
+        case .cfo: return ["CFO"]
+        case .cio: return ["CIO"]
+        case .cos: return ["COS"]
+        case .cso: return ["CSO", "セキュリティ"]
+        case .cto: return ["CTO", "開発・インフラ"]
+        case .researcher: return ["Researcher", "Research"]
+        case .design: return ["Design Lead", "デザイン"]
         }
     }
 }

@@ -194,7 +194,7 @@ struct LAAMacChatsSection: View {
             NavigationStack {
                 LAAChatProjectDetail(store: LAAChatProjectStore.shared, id: id,
                                      runtime: HermesChatProjectRuntime { [weak appState] in appState?.client },
-                                     onClose: { closeProject(id) })
+                                     appState: appState, onClose: { closeProject(id) })
                     .id(id)
             }
             .modifier(LAAMacFlatTopEdge())

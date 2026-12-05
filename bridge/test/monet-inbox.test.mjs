@@ -326,3 +326,36 @@ test('pipeline attaches active followupId on session return/scan and claim prior
   const claimed = await pipeline.claim({ limit: 2 });
   assert.deepEqual(claimed.events.map((e) => e.id), [redoEvt.id, oldEvt.id]);
 });
+
+test('T24: claim({ids}) leases exact ids, ignores unknown/acked ids, and HTTP route rejects non-array ids', async (t) => {
+  const h = harness(t);
+  const e1 = h.inbox.offer(returned(1)).event;
+  const e2 = h.inbox.offer(returned(2)).event;
+  const e3 = h.inbox.offer(returned(3)).event;
+  h.inbox.ack(e3.id, { verdict: 'noted', note: '済' });
+
+  const claimed = h.inbox.claim({ ids: [e2.id, e3.id, 'evt_ffffffffffff'] });
+  assert.deepEqual(claimed.events.map((e) => e.id), [e2.id]);
+  assert.equal(h.inbox.get(e1.id).state, 'new');
+  assert.equal(h.inbox.get(e2.id).state, 'claimed');
+
+  const { flowRoutes } = await import('../src/routes/flow.mjs');
+  const { createHash, randomBytes } = await import('node:crypto');
+  const token = randomBytes(32).toString('base64url');
+  const tokenHash = createHash('sha256').update(token).digest('hex');
+  const routes = flowRoutes({
+    pipeline: { claim: async () => ({ events: [], exhausted: [] }) },
+    flows: { list: () => [], get: () => null },
+    inbox: h.inbox,
+    tokenHash,
+  });
+  const claimRoute = routes.find((r) => r.path === '/v1/monet/inbox/claim');
+  await assert.rejects(
+    () => claimRoute.handler({
+      req: { headers: { authorization: `Bearer ${token}` } },
+      rawBody: JSON.stringify({ ids: 'evt_000000000001' }),
+      params: [],
+    }),
+    (err) => err.status === 400 && err.code === 'payload_invalid',
+  );
+});

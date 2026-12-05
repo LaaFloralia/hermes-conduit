@@ -335,6 +335,70 @@ function readJson(file) {
   }
 }
 
+function escapeRegex(value) {
+  return value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+
+function isAsciiWordChar(ch) {
+  return ch !== undefined && /^[A-Za-z0-9_]$/.test(ch);
+}
+
+function boundedPattern(literal) {
+  const lead = isAsciiWordChar(literal[0]) ? '(?<![A-Za-z0-9_])' : '';
+  const trail = isAsciiWordChar(literal[literal.length - 1]) ? '(?![A-Za-z0-9_])' : '';
+  return lead + escapeRegex(literal) + trail;
+}
+
+const voiceCorrectionCache = new Map();
+
+/**
+ * Deterministic single-pass mishearing correction matching SaidDoneCore's
+ * Lexicon.correct(): manual terms' `misheard` entries are replaced longest-first
+ * with ASCII word boundaries (CJK matches anywhere). Never throws if the
+ * dictionary file is missing or unreadable.
+ */
+export function correctWithVoiceDictionary(text, dataDir) {
+  if (typeof text !== 'string' || text === '' || !dataDir) return text;
+  const file = join(dataDir, 'dictionary.json');
+  let stat;
+  try { stat = statSync(file); } catch { return text; }
+  const cached = voiceCorrectionCache.get(file);
+  let compiled = cached && cached.mtimeMs === stat.mtimeMs && cached.size === stat.size ? cached.compiled : null;
+  if (!compiled) {
+    let raw;
+    try { raw = JSON.parse(readFileSync(file, 'utf8')); } catch { return text; }
+    const rows = Array.isArray(raw?.terms) ? raw.terms : (Array.isArray(raw?.entries) ? raw.entries : []);
+    const seen = new Set();
+    const rules = [];
+    for (const row of rows) {
+      const clean = cleanVoiceEntry(row);
+      if (!clean || clean.origin !== 'manual' || !clean.misheard.length) continue;
+      for (const variant of clean.misheard) {
+        const key = variant.toLowerCase();
+        if (seen.has(key)) continue;
+        seen.add(key);
+        rules.push({ from: variant, to: clean.text });
+      }
+    }
+    rules.sort((a, b) => b.from.length - a.from.length);
+    let regex = null;
+    if (rules.length > 0) {
+      try {
+        regex = new RegExp(rules.map((r) => `(${boundedPattern(r.from)})`).join('|'), 'gi');
+      } catch { regex = null; }
+    }
+    compiled = { rules, regex };
+    voiceCorrectionCache.set(file, { mtimeMs: stat.mtimeMs, size: stat.size, compiled });
+  }
+  if (!compiled.regex) return text;
+  return text.replace(compiled.regex, (...args) => {
+    for (let i = 0; i < compiled.rules.length; i += 1) {
+      if (args[i + 1] !== undefined) return compiled.rules[i].to;
+    }
+    return args[0];
+  });
+}
+
 function voiceData(dataDir) {
   const raw = readJson(join(dataDir, 'dictionary.json'));
   if (raw === null) return { entries: [], tombstones: [], version: 0 };
@@ -536,14 +600,16 @@ export function voiceRoutes({
         if (!worker) {
           throw new BridgeError(503, 'voice_not_configured', 'voice polish is not configured on this Mac');
         }
-        const result = await run(worker, payload, { res, timeoutMs });
+        const correctedInput = correctWithVoiceDictionary(payload.text, dataDir);
+        const result = await run(worker, { ...payload, text: correctedInput }, { res, timeoutMs });
         const model = replyModel(result?.model, DEFAULT_POLISH_MODEL);
         if (result?.nothing === true) {
           // A contradictory payload is a protocol fault, not a no-op.
           if (result.text !== undefined && result.text !== '') throw badReply();
           return { status: 200, data: { text: '', nothing: true, model } };
         }
-        const text = typeof result?.text === 'string' ? result.text.trim() : '';
+        const rawText = typeof result?.text === 'string' ? result.text.trim() : '';
+        const text = rawText ? correctWithVoiceDictionary(rawText, dataDir) : '';
         if (text === '' || text.length > maxOutputChars) throw badReply();
         // `degraded` marks text the worker returned untouched because no engine answered.
         return { status: 200, data: result.degraded === true ? { text, model, degraded: true } : { text, model } };
@@ -594,7 +660,8 @@ export function voiceRoutes({
         const result = await run(worker, { kind: 'transcribe', ...payload }, { res, timeoutMs });
         // Silence is a successful result with no text, not a failure: the app
         // decides whether an empty transcript means "say that again".
-        const text = typeof result?.text === 'string' ? result.text.trim() : null;
+        const rawText = typeof result?.text === 'string' ? result.text.trim() : null;
+        const text = rawText === null ? null : (rawText === '' ? '' : correctWithVoiceDictionary(rawText, dataDir));
         if (text === null || text.length > maxOutputChars) throw badReply();
         return { status: 200, data: { text, model: replyModel(result.model, TRANSCRIBE_MODEL) } };
       },

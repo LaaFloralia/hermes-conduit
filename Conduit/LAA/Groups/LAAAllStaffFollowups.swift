@@ -209,6 +209,8 @@ struct LAAAllStaffFollowup: Identifiable, Codable, Equatable, Hashable {
     var completedAt: String?
     var cancelledAt: String?
     var triggerReason: String?
+    var kind: String?
+    var reportState: String?
 
     enum CodingKeys: String, CodingKey {
         case id, title, summary, instruction, source, createdAt, updatedAt, trigger, target, status
@@ -218,6 +220,7 @@ struct LAAAllStaffFollowup: Identifiable, Codable, Equatable, Hashable {
         case completionSummary, verifiedArtifacts, reportedDoneAt, reportedDoneBy
         case ownerConfirmedAt, ownerConfirmedBy, reopenNote, reopenedAt
         case readyAt, triggeredAt, triggeredBy, completedAt, cancelledAt, triggerReason
+        case kind, reportState
     }
 
     init(
@@ -256,7 +259,9 @@ struct LAAAllStaffFollowup: Identifiable, Codable, Equatable, Hashable {
         triggeredBy: String? = nil,
         completedAt: String? = nil,
         cancelledAt: String? = nil,
-        triggerReason: String? = nil
+        triggerReason: String? = nil,
+        kind: String? = nil,
+        reportState: String? = nil
     ) {
         self.id = id
         self.title = title
@@ -294,6 +299,8 @@ struct LAAAllStaffFollowup: Identifiable, Codable, Equatable, Hashable {
         self.completedAt = completedAt
         self.cancelledAt = cancelledAt
         self.triggerReason = triggerReason
+        self.kind = kind
+        self.reportState = reportState
     }
 
     init(from decoder: Decoder) throws {
@@ -334,6 +341,20 @@ struct LAAAllStaffFollowup: Identifiable, Codable, Equatable, Hashable {
         completedAt = try? box.decodeIfPresent(String.self, forKey: .completedAt)
         cancelledAt = try? box.decodeIfPresent(String.self, forKey: .cancelledAt)
         triggerReason = try? box.decodeIfPresent(String.self, forKey: .triggerReason)
+        kind = try? box.decodeIfPresent(String.self, forKey: .kind)
+        reportState = try? box.decodeIfPresent(String.self, forKey: .reportState)
+    }
+
+    var isAwaitingAnswer: Bool {
+        status == .inProgress && (reportState == "awaiting_answer" || kind == "question" || kind == "promise")
+    }
+
+    var displayStatusLabel: String {
+        if reportState == "awaiting_answer" {
+            return kind == "promise" ? "報告待ち" : "回答待ち"
+        }
+        if reportState == "report_due" { return "報告待ち" }
+        return status.japaneseLabel
     }
 
     var isApprovalLocked: Bool { ownerApprovalBlocked || requiresOwnerApproval }

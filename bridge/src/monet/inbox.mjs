@@ -172,18 +172,22 @@ export function createMonetInbox({ dir, now = () => Date.now(), leaseMs = 600_00
     // Lease up to `limit` events to one verification turn. An event whose lease
     // expired is offered again; after `maxAttempts` it fails and is returned in
     // `exhausted` exactly once so the caller can raise one decision-board item.
-    claim({ limit = 3, handler = 'monet' } = {}) {
-      const size = Math.min(Math.max(Number.isInteger(limit) ? limit : 3, 1), 10);
+    claim({ limit = 3, handler = 'monet', ids = null } = {}) {
+      const requestedIds = Array.isArray(ids) ? ids.filter((id) => typeof id === 'string' && EVENT_ID.test(id)) : null;
+      const idOrder = requestedIds ? new Map(requestedIds.map((id, idx) => [id, idx])) : null;
+      const defaultSize = idOrder ? Math.max(idOrder.size, 1) : 3;
+      const size = Math.min(Math.max(Number.isInteger(limit) ? limit : defaultSize, 1), 10);
       return mutate((doc) => {
         const events = [], exhausted = [], candidates = [];
         doc.events.forEach((event, index) => {
+          if (idOrder && !idOrder.has(event.id)) return;
           if (event.handler !== handler || !(event.state === 'new' || (event.state === 'claimed' && !leaseOpen(event)))) return;
           if (event.attempts >= maxAttempts) {
             Object.assign(event, { state: 'failed', error: 'verification_unanswered', claimedAt: null, ackedAt: stamp() });
             exhausted.push(event);
             return;
           }
-          candidates.push({ event, index, priority: claimPriority(event) });
+          candidates.push({ event, index, priority: idOrder ? idOrder.get(event.id) : claimPriority(event) });
         });
         candidates.sort((a, b) => (a.priority - b.priority) || (a.index - b.index));
         for (const { event } of candidates) {

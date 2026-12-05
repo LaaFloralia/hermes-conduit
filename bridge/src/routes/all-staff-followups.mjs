@@ -17,10 +17,12 @@ import {
   ACTIVE_FOLLOWUP_STATUSES,
   FOLLOWUP_ID,
   FOLLOWUP_STATUSES,
+  compactFollowupProjection,
   computeFollowupCounts,
   decorateFollowup,
   indexSessions,
 } from '../all-staff-followups.mjs';
+import { latestAllStaffRowId } from '../all-staff-intake.mjs';
 
 function makeDualAuthorizer({ deviceStore, tokenHash }) {
   const checkMonet = monetAuthorizer(tokenHash);
@@ -92,6 +94,7 @@ export function createAllStaffFollowupRoutes({
   tokenHash = null,
   proactive = null,
   verifiedSessionIds = () => [],
+  latestRowId = () => latestAllStaffRowId(),
   now = () => Date.now(),
 }) {
   const authorize = makeDualAuthorizer({ deviceStore, tokenHash });
@@ -107,7 +110,40 @@ export function createAllStaffFollowupRoutes({
   }
 
   function currentCounts() {
-    return computeFollowupCounts(followups.all());
+    return typeof followups.counts === 'function' ? followups.counts() : computeFollowupCounts(followups.all());
+  }
+
+  function parseReplySpec(raw) {
+    if (raw === undefined || raw === null) return null;
+    if (typeof raw !== 'object' || Array.isArray(raw)) {
+      throw badRequest('payload_invalid', 'reply must be an object');
+    }
+    const allowed = ['noteKey', 'messageUid', 'turn', 'afterRowId'];
+    if (Object.keys(raw).some((key) => !allowed.includes(key))) {
+      throw badRequest('payload_invalid', `reply expected fields: ${allowed.join(', ')}`);
+    }
+    if (raw.turn !== undefined && typeof raw.turn !== 'boolean') {
+      throw badRequest('payload_invalid', 'reply.turn must be a boolean');
+    }
+    if (raw.noteKey !== undefined && raw.noteKey !== null && typeof raw.noteKey !== 'string') {
+      throw badRequest('payload_invalid', 'reply.noteKey must be a string');
+    }
+    if (raw.messageUid !== undefined && raw.messageUid !== null && typeof raw.messageUid !== 'string') {
+      throw badRequest('payload_invalid', 'reply.messageUid must be a string');
+    }
+    if (raw.afterRowId !== undefined && raw.afterRowId !== null && !Number.isInteger(raw.afterRowId)) {
+      throw badRequest('payload_invalid', 'reply.afterRowId must be an integer');
+    }
+    if (raw.turn === true) {
+      return {
+        turn: true,
+        afterRowId: Number.isInteger(raw.afterRowId) ? raw.afterRowId : latestRowId(),
+      };
+    }
+    return {
+      noteKey: raw.noteKey ?? null,
+      messageUid: raw.messageUid ?? null,
+    };
   }
 
   function list({ req }) {
@@ -115,16 +151,46 @@ export function createAllStaffFollowupRoutes({
     const url = new URL(req.url ?? '/v1/monet/all-staff/followups', 'http://127.0.0.1');
     const statuses = parseStatusFilter(url);
     const includeHistory = url.searchParams.get('includeHistory') !== 'false';
-    const context = readContext();
+    const compact = url.searchParams.get('compact') === '1' || url.searchParams.get('compact') === 'true';
+    const sessionFilter = url.searchParams.get('session')?.trim() || null;
+    const idsParam = url.searchParams.get('ids');
+    let idSet = null;
+    if (idsParam) {
+      idSet = new Set();
+      for (const part of idsParam.split(',')) {
+        const clean = part.trim();
+        if (!clean) continue;
+        if (!FOLLOWUP_ID.test(clean)) throw badRequest('payload_invalid', `invalid follow-up id filter: ${clean}`);
+        idSet.add(clean);
+      }
+    }
     const all = followups.all();
-    const counts = computeFollowupCounts(all);
+    const counts = currentCounts();
     let filtered = statuses
       ? all.filter((item) => statuses.has(item.status))
       : includeHistory
         ? all
         : all.filter((item) => ACTIVE_FOLLOWUP_STATUSES.includes(item.status));
-    filtered = sortItems(filtered).map((item) => decorateFollowup(item, context));
-    return { status: 200, data: { items: filtered, counts } };
+    if (idSet) {
+      filtered = filtered.filter((item) => idSet.has(item.id));
+    }
+    if (sessionFilter) {
+      filtered = filtered.filter((item) => item.linkedSessionId === sessionFilter
+        || (Array.isArray(item.linkedSessionIds) && item.linkedSessionIds.includes(sessionFilter)));
+    }
+    const sorted = sortItems(filtered);
+    if (compact) {
+      return { status: 200, data: { items: sorted.map(compactFollowupProjection), counts } };
+    }
+    const context = readContext();
+    return { status: 200, data: { items: sorted.map((item) => decorateFollowup(item, context)), counts } };
+  }
+
+  function debt({ req }) {
+    authorize(req, { scope: 'sessions:read' });
+    const url = new URL(req.url ?? '/v1/monet/all-staff/followups/debt', 'http://127.0.0.1');
+    const dueOnly = url.searchParams.get('due') === '1' || url.searchParams.get('due') === 'true';
+    return { status: 200, data: followups.debt({ dueOnly }) };
   }
 
   function get({ req, params }) {
@@ -140,7 +206,7 @@ export function createAllStaffFollowupRoutes({
     const { callerKind } = authorize(req, { scope: 'sessions:write' });
     const body = parseObjectBody(rawBody);
     const context = readContext();
-    const created = followups.create(body, { defaultSource: callerKind, projectsById: context.projectsById });
+    const created = followups.create(body, { defaultSource: callerKind, callerKind, projectsById: context.projectsById });
     return { status: 201, data: { item: decorateFollowup(created, context), counts: currentCounts() } };
   }
 
@@ -261,14 +327,25 @@ export function createAllStaffFollowupRoutes({
     };
   }
 
+  async function reply({ req, rawBody, params }) {
+    const { callerKind } = authorize(req, { scope: 'sessions:write' });
+    const id = params[0];
+    const body = parseObjectBody(rawBody);
+    const spec = parseReplySpec(body);
+    const context = readContext();
+    const updated = followups.recordReply(id, { ...spec, callerKind });
+    return { status: 200, data: { item: decorateFollowup(updated, context), counts: currentCounts() } };
+  }
+
   async function reportDone({ req, rawBody, params }) {
     const { callerKind } = authorize(req, { scope: 'sessions:write' });
     const id = params[0];
     const body = parseObjectBody(rawBody);
-    const allowed = ['completionSummary', 'verifiedArtifacts', 'linkedSessionId', 'linkedRequestId', 'itemChecks'];
+    const allowed = ['completionSummary', 'verifiedArtifacts', 'linkedSessionId', 'linkedRequestId', 'itemChecks', 'reply'];
     if (Object.keys(body).some((key) => !allowed.includes(key))) {
       throw badRequest('payload_invalid', `expected fields: ${allowed.join(', ')}`);
     }
+    const replySpec = parseReplySpec(body.reply);
     const context = readContext();
     const updated = followups.reportDone(id, {
       completionSummary: body.completionSummary,
@@ -276,6 +353,7 @@ export function createAllStaffFollowupRoutes({
       linkedSessionId: body.linkedSessionId,
       linkedRequestId: body.linkedRequestId,
       itemChecks: body.itemChecks,
+      reply: replySpec,
       callerKind,
     });
     return { status: 200, data: { item: decorateFollowup(updated, context), counts: currentCounts() } };
@@ -343,6 +421,7 @@ export function createAllStaffFollowupRoutes({
 
   return [
     { method: 'GET', path: '/v1/monet/all-staff/followups', auth: false, handler: list },
+    { method: 'GET', path: '/v1/monet/all-staff/followups/debt', auth: false, handler: debt },
     { method: 'POST', path: '/v1/monet/all-staff/followups', auth: false, bodyLimit: 16_384, handler: create },
     { method: 'POST', path: '/v1/monet/all-staff/followups/evaluate', auth: false, bodyLimit: 16_384, handler: evaluate },
     { method: 'POST', path: '/v1/monet/all-staff/followups/confirm-bulk', auth: false, bodyLimit: 8192, handler: confirmBulk },
@@ -350,6 +429,7 @@ export function createAllStaffFollowupRoutes({
     { method: 'PATCH', pattern: /^\/v1\/monet\/all-staff\/followups\/(fup_[0-9a-f]{12})$/, auth: false, bodyLimit: 16_384, handler: update },
     { method: 'DELETE', pattern: /^\/v1\/monet\/all-staff\/followups\/(fup_[0-9a-f]{12})$/, auth: false, handler: remove },
     { method: 'POST', pattern: /^\/v1\/monet\/all-staff\/followups\/(fup_[0-9a-f]{12})\/trigger$/, auth: false, bodyLimit: 4096, handler: trigger },
+    { method: 'POST', pattern: /^\/v1\/monet\/all-staff\/followups\/(fup_[0-9a-f]{12})\/reply$/, auth: false, bodyLimit: 4096, handler: reply },
     { method: 'POST', pattern: /^\/v1\/monet\/all-staff\/followups\/(fup_[0-9a-f]{12})\/report-done$/, auth: false, bodyLimit: 8192, handler: reportDone },
     { method: 'POST', pattern: /^\/v1\/monet\/all-staff\/followups\/(fup_[0-9a-f]{12})\/confirm$/, auth: false, bodyLimit: 4096, handler: confirm },
     { method: 'POST', pattern: /^\/v1\/monet\/all-staff\/followups\/(fup_[0-9a-f]{12})\/reopen$/, auth: false, bodyLimit: 8192, handler: reopen },
