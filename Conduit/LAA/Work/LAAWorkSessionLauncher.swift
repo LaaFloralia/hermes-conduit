@@ -71,8 +71,28 @@ struct LAAWorkSessionLauncher: View {
         self.drafts = drafts; self.onCreated = onCreated
         _projects = State(initialValue: projects)
         _options = State(initialValue: options)
-        _projectID = State(initialValue: LAAWorkSessionProjects.initialID(
-            given: projectID, last: UserDefaults.standard.string(forKey: LAAWorkSessionProjects.lastKey) ?? "", in: projects))
+        let resolvedProjectID = LAAWorkSessionProjects.initialID(
+            given: projectID, last: UserDefaults.standard.string(forKey: LAAWorkSessionProjects.lastKey) ?? "", in: projects)
+        _projectID = State(initialValue: resolvedProjectID)
+        var initialProfile = ""
+        var initialFast = false
+        var initialBypass = true
+        if let options {
+            initialBypass = options.defaultMode != "default"
+            if let projDefault = projects.first(where: { $0.id == resolvedProjectID })?.defaultProfile,
+               options.switchingOptions.profiles.contains(where: { $0.id == projDefault }) {
+                initialProfile = projDefault
+            } else {
+                let rawLast = UserDefaults.standard.string(forKey: LAAWorkModelPreferences.lastKey) ?? ""
+                let last = LAAWorkModelPreferences.decode("[\(rawLast)]").first
+                let initial = LAAWorkModelSelection.initialDefaultProfile(in: options, last: last)
+                initialProfile = initial.profile
+                initialFast = initial.fast
+            }
+        }
+        _profile = State(initialValue: initialProfile)
+        _fast = State(initialValue: initialFast)
+        _bypass = State(initialValue: initialBypass)
     }
 
     private var chosenProject: LAAWorkProject? {
@@ -118,7 +138,6 @@ struct LAAWorkSessionLauncher: View {
             .foregroundStyle(LAAColor.text)
             .tint(LAAColor.link)
             .navigationTitle(Text(verbatim: "New Session"))
-            .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 LAAChromeToolbarItem {
                     LAACloseButton { dismiss() }.accessibilityIdentifier("work.session.launcher.close")
@@ -155,7 +174,6 @@ struct LAAWorkSessionLauncher: View {
             .tint(LAAColor.link)
         }
         .tint(LAAColor.link)
-        .laaSheetSize(.form)
         .task(id: bridge.revision) {
             if let key { revision &+= 1; prompt = drafts.draft(for: key).text }
             if let refreshed = try? await LAAWorkOptionsStore.read(bridge) { options = refreshed }

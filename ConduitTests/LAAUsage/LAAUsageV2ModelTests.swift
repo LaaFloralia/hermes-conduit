@@ -1,5 +1,6 @@
 #if LAA_BUILD
 import Foundation
+import LAAKit
 import XCTest
 @testable import Conduit
 
@@ -162,7 +163,7 @@ final class LAAUsageV2ModelTests: XCTestCase {
 
     func testUsageMarksIdentifyTheProviderNotTheModelsItRuns() {
         let expected = ["claude": "LAAClaudeMark", "google-ai-pro": "LAAAntigravityMark", "claude-api": "LAAClaudeMark",
-                        "google-ai-ultra-others": "LAAAntigravityMark"]
+                        "google-ai-ultra-others": "LAAAntigravityMark", "codex": "LAAOpenAIMark"]
         let appMarks = LAAWidgetUsageBuilder.slots.reduce(into: [String: String]()) { result, slot in
             result[slot.provider] = LAAUsageProviderMark.asset(for: slot.provider)
         }
@@ -437,6 +438,25 @@ final class LAAUsageV2ModelTests: XCTestCase {
                 throw XCTSkip("sources are not readable from this test host")
             }
             for word in Self.banned { XCTAssertFalse(text.contains(word), "\(file) contains \(word)") }
+        }
+    }
+
+    /// Owner 2026-12-05: Medium Usage widget must not render ▲ (`LAAShape.attention`)
+    /// and scales its numeric display down to ~11pt with a smaller % unit while leaving
+    /// main-app `LAAComponentToken.ProviderCard.windowValue` untouched.
+    func testWidgetNumericScaleDecoupledFromAppAndNoWarningTriangle() throws {
+        XCTAssertEqual(LAAComponentToken.ProviderCard.windowValue, 13, "main app card value size stays untouched")
+        #if LAA_WIDGET_TEST
+        XCTAssertEqual(LAAWidgetUsageColumn.widgetReadingBaseSize, 11)
+        XCTAssertLessThan(LAAWidgetUsageColumn.widgetReadingBaseSize, LAAComponentToken.ProviderCard.windowValue)
+        XCTAssertLessThan(LAAWidgetUsageColumn.widgetPercentBaseSize, LAAWidgetUsageColumn.widgetReadingBaseSize)
+        XCTAssertLessThan(LAAWidgetUsageColumn.widgetValueColumnWidth, 36)
+        #endif
+        let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+        let widgetSource = root.appendingPathComponent("ConduitWidgets/LAA/LAAEmployeeWidgetViews.swift")
+        if let text = try? String(contentsOf: widgetSource, encoding: .utf8) {
+            XCTAssertFalse(text.contains("LAAShape.attention"), "widget must not render warning triangle")
+            XCTAssertFalse(text.contains("Text(verbatim: \"▲"), "widget must not render literal ▲")
         }
     }
 }

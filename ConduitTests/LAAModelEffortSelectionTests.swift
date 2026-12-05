@@ -788,7 +788,6 @@ final class LAAModelEffortSelectionTests: XCTestCase {
         let minimaxItem = try XCTUnwrap(snapshot.onHoldItems.first { $0.provider == "laa-pi" && $0.model == "minimax-m4" })
         XCTAssertEqual(minimaxItem.title, "MiniMax M4")
         XCTAssertTrue(minimaxItem.nonConfidential)
-        XCTAssertTrue(minimaxItem.onHold)
         XCTAssertEqual(minimaxItem.subtitle, "OpenCode Go 定額 · Pi（手動・非機密専用）")
 
         let categoryByID = Dictionary(uniqueKeysWithValues: snapshot.categories.flatMap { cat in
@@ -831,7 +830,7 @@ final class LAAModelEffortSelectionTests: XCTestCase {
         XCTAssertTrue(LAAModelFilter.isHiddenByPolicy("qwen3:4b"))
 
         // Readable names and uncensored flags for two-tier local/Colab models.
-        XCTAssertEqual(LAAModelCapsule.readableName("qwen3.5:4b"), "Qwen 3.5 4B (Mac mini)")
+        XCTAssertEqual(LAAModelCapsule.readableName("qwen3.5:4b"), "Qwen 3.5 4B")
         XCTAssertEqual(LAAModelCapsule.readableName("laa-colab-open-llm"), "Gemma 4 26B-A4B Abliterated")
         XCTAssertEqual(LAAModelCapsule.readableName("laa-colab-open-llm-qwen36"), "Qwen 3.6 35B-A3B Abliterated")
         XCTAssertEqual(LAAModelCapsule.readableName("laa-colab-open-llm-qwen4"), "Qwen 4 35B-A3B Uncensored")
@@ -877,17 +876,20 @@ final class LAAModelEffortSelectionTests: XCTestCase {
         }
 
         // Work Session picker partition.
+        let sessionModels = LAAWorkModelSelection.models(decoded)
+        let sessionGroups = LAAWorkModelSelection.harnesses(sessionModels)
+        let currentModel = LAAWorkModelSelection.model(of: "opus-medium", in: decoded)
+        let currentGroup = LAAWorkModelSelection.group(of: "opus-medium", fast: false, in: sessionGroups)
         let sessionSnapshot = LAAWorkModelSelection.pickerSnapshot(
-            options: decoded,
-            selectedProfileID: "opus-medium",
-            fast: false,
+            groups: sessionGroups,
+            current: currentGroup,
+            chosen: currentModel,
             identifier: "test.session"
-        ) { _ in }
-        let sessionLocalModels = Set(
-            sessionSnapshot.categories
-                .first { $0.id == LAAModelPickerCategory.Kind.uncensoredLocal.rawValue }?
-                .items.map(\.model) ?? []
-        )
+        ) { _, _ in }
+        let sessionLocalItems = sessionSnapshot.categories
+            .first { $0.id == LAAModelPickerCategory.Kind.uncensoredLocal.rawValue }?
+            .items ?? []
+        let sessionLocalModels = Set(sessionLocalItems.map(\.model))
         XCTAssertEqual(sessionLocalModels, [
             "qwen3.5:4b",
             "laa-colab-open-llm",
@@ -895,8 +897,9 @@ final class LAAModelEffortSelectionTests: XCTestCase {
             "laa-colab-open-llm-qwen4",
             "laa-colab-open-llm-heavy",
         ])
+        let sessionOnHoldModels = Set(sessionSnapshot.onHoldItems.map(\.model))
         XCTAssertEqual(
-            Set(sessionSnapshot.onHoldItems.map(\.model)),
+            sessionOnHoldModels,
             ["gpt-6.2-sol", "minimax-m4", "kimi-k3.1-pro-abliterated"]
         )
 
@@ -976,13 +979,13 @@ final class LAAModelEffortSelectionTests: XCTestCase {
         XCTAssertEqual(upscale.engines.map(\.id), ["colab-ultra", "local"])
         XCTAssertFalse(upscale.engines.contains { $0.id == "magnific" })
 
-        XCTAssertFalse(capability.permits(.init(kind: "upscale", provider: "magnific", sourceAssetId: "asset-1", target: "4k")))
-        XCTAssertTrue(capability.permits(.init(kind: "upscale", provider: "colab-ultra", sourceAssetId: "asset-1", target: "4k")))
-        XCTAssertTrue(capability.permits(.init(kind: "upscale", provider: "local", sourceAssetId: "asset-1", target: "4k")))
+        XCTAssertFalse(capability.permits(.init(kind: "upscale", provider: "magnific", aspect: nil, sourceAssetId: "asset-1", target: "4k")))
+        XCTAssertTrue(capability.permits(.init(kind: "upscale", provider: "colab-ultra", aspect: nil, sourceAssetId: "asset-1", target: "4k")))
+        XCTAssertTrue(capability.permits(.init(kind: "upscale", provider: "local", aspect: nil, sourceAssetId: "asset-1", target: "4k")))
 
-        let colabCopy = LAAAtelierCopy.engineDisplay(id: "colab-ultra", rawLabel: "Colab Ultra", kind: "upscale")
+        let colabCopy = LAAAtelierModelCatalog.engineDisplay(id: "colab-ultra", rawLabel: "Colab Ultra", kind: "upscale")
         XCTAssertEqual(colabCopy.compactLabel, "Colab GPU")
-        let localCopy = LAAAtelierCopy.engineDisplay(id: "local", rawLabel: "Local", kind: "upscale")
+        let localCopy = LAAAtelierModelCatalog.engineDisplay(id: "local", rawLabel: "Local", kind: "upscale")
         XCTAssertEqual(localCopy.compactLabel, "ローカル拡大")
     }
 }

@@ -40,12 +40,23 @@ final class LAAUsageV2SnapshotTests: XCTestCase {
             let name = "v2-widget-unknown-329x155-\(style == .dark ? "dark" : "light")"
             XCTAssertEqual(try render(unknown, size: Self.compactMedium, style: style, name: name).rows, 5, name)
         }
-        // Low shares: caution and critical bars.
-        var rows = F.rows(fable: F.fable(0.0))
-        let low = entry(try F.decode(rows))
-        for style in [UIUserInterfaceStyle.light, .dark] {
-            try render(low, size: Self.compactMedium, style: style, name: "v2-widget-low-329x155-\(style == .dark ? "dark" : "light")")
+        // Low shares: caution (18%) and critical (6%, 0%) bars across Light, Dark, and Tinted/Monochrome modes.
+        var lowRows = F.rows(fable: F.fable(0.0))
+        if var claudeDetail = lowRows[2]["detail"] as? [String: Any],
+           var windows = claudeDetail["windows"] as? [[String: Any]], windows.count >= 2 {
+            windows[0]["remainingPercent"] = 18.0
+            windows[1]["remainingPercent"] = 6.0
+            claudeDetail["windows"] = windows
+            lowRows[2]["detail"] = claudeDetail
         }
+        let low = entry(try F.decode(lowRows))
+        for (size, tag) in [(Self.proMaxMedium, "364x170"), (Self.compactMedium, "329x155")] {
+            for style in [UIUserInterfaceStyle.light, .dark] {
+                try render(low, size: size, style: style, name: "v2-widget-low-\(tag)-\(style == .dark ? "dark" : "light")")
+            }
+        }
+        try render(low, size: Self.proMaxMedium, style: .light, mode: .accented, name: "v2-widget-low-364x170-tinted")
+        try render(low, size: Self.proMaxMedium, style: .dark, mode: .vibrant, name: "v2-widget-low-364x170-vibrant")
         // No snapshot at all: five empty tracks.
         XCTAssertEqual(try render(entry(nil), size: Self.compactMedium, style: .light, name: "v2-widget-empty-329x155").rows, 5)
     }

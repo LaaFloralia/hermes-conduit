@@ -98,7 +98,7 @@ struct LAAOnHoldDisclosureRow: View {
         VStack(spacing: 0) {
             if showTopDivider {
                 Rectangle()
-                    .fill(LAAColor.line)
+                    .fill(LAAColor.separator)
                     .frame(height: 1)
                     .padding(.bottom, LAASpacing.x2)
             }
