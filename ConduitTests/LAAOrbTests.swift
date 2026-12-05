@@ -292,6 +292,34 @@ final class LAAOrbTests: XCTestCase {
         XCTAssertGreaterThan(darkCoreG / max(0.001, darkCoreB), 0.85, "Dark mode core keeps original cool ice-silver balance")
     }
 
+    /// Regression guard: Hortensia's Thinking orb (`LAAOrbView` / `LAAGlowingParticleBurstPipeline`)
+    /// is strictly decoupled from Hortensia's Live Voice call orb (`LiveVoiceOrb` / `LiquidOrbPipeline`).
+    /// Mutating Thinking orb style or shader tuning must never alter Voice call orb pipeline or state.
+    func testThinkingOrbIsStrictlyDecoupledFromLiveVoiceOrb() throws {
+        let suite = "laa.appearance-test.decouple.\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+
+        let thinkingStore = LAAOrbStyleStore(defaults: defaults)
+        let beforeIdle = LiveVoiceOrb.motion(for: .idle)
+        let beforeListening = LiveVoiceOrb.motion(for: .listening)
+        let beforeSpeaking = LiveVoiceOrb.motion(for: .speaking)
+
+        thinkingStore.select(.classic)
+        XCTAssertEqual(LiveVoiceOrb.motion(for: .idle).amplitude, beforeIdle.amplitude)
+        XCTAssertEqual(LiveVoiceOrb.motion(for: .listening).amplitude, beforeListening.amplitude)
+        XCTAssertEqual(LiveVoiceOrb.motion(for: .speaking).amplitude, beforeSpeaking.amplitude)
+
+        thinkingStore.select(.glowingBurst)
+        if let thinkingPipe = LAAGlowingParticleBurstPipeline.shared,
+           let voicePipe = LiquidOrbPipeline.shared {
+            XCTAssertFalse(
+                thinkingPipe.state === voicePipe.state,
+                "Thinking orb and Live Voice call orb must compile independent Metal render pipelines"
+            )
+        }
+    }
+
     func testTheRimReflectionIsOneClosedLoopOfLight() {
         let stops = LAAGlassRimReflection.stops
         XCTAssertEqual(stops.first?.at, 0)

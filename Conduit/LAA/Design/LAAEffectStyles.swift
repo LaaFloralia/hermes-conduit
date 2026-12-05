@@ -84,63 +84,72 @@ struct LAASelectionStyle: Equatable {
     var crossingSeconds: Double { LAAAppSelectionTokens.secondsPerCrossing * model.speed * step.tokens.speed }
 }
 
-/// Send / Start bottom-left Thinking-orb-style luminous particle burst
-/// (BUS-452; owner 2026-12-05: revert bottom full-width band, restore bottom-left
-/// origin with Thinking-orb-like fine luminous particles, and fire with a crisp
-/// staggered delay AFTER iPhone software keyboard dismissal).
+/// Send / Start bottom-right gradual crystalline permeation effect
+/// (BUS-452; owner 2026-12-05: anchored strictly at the bottom-right Send button
+/// side, keeping the crisp post-keyboard-dismiss staggered timing while replacing
+/// the explosive burst with a gradual, organic seeping/permeating luminous blue
+/// wave modeled on Higgsfield 25–26s).
 ///
-/// Anchored cleanly at the bottom-left of the visible viewport, fanning upward
-/// and rightward into the screen with multi-layered luminous blue particle craft:
-/// - Boiling luminous blue core halo + incandescent core lobes at bottom-left
-///   (kept in place as a color-only opacity pulse under Reduce Motion)
-/// - Twin delicate beaded orb-contour quarter-arcs expanding outward
-/// - Blazing radial comet / teardrop light streaks curving up-and-right
-/// - Dense inner cobalt-azure core particles + outer twinkling stardust pearls
+/// Anchored cleanly at the bottom-right of the visible viewport (Send button
+/// corner), permeating gradually leftward and upward across the composer and
+/// lower-right canvas:
+/// - Soft bottom-right luminous aura + circular glass rim breath at the Send
+///   button (under Reduce Motion, only the stationary bottom-right halo fades
+///   in place with zero motion or scale)
+/// - Twin staggered translucent blue permeation veils whose interiors soften back
+///   toward clean surface behind the advancing wavefront
+/// - Curved lattice of multi-scale translucent blue crystalline squares (soft
+///   frosted blocks, delicate hairline crystal frames, and diffused mist tiles)
+///   that illuminate progressively by radial distance (`徐々に浸透`) rather than
+///   all at once
+/// - Fine leading-edge luminous seepage motes feathering the outer boundary
 /// Single LAA primary-blue hue (#3487F8, ~214°), gone within `maxDuration` (<= 1.0 s).
 struct LAASendEffectStyle {
-    /// Bottom-left origin inset from leading edge (clamped to viewport width).
-    var originLeadingInset: CGFloat = 34
-    /// Bottom-left origin lift above the bottom safe area (or viewport bottom edge).
+    /// Bottom-right origin inset from trailing edge (Send button center).
+    var originTrailingInset: CGFloat = 36
+    /// Bottom-right origin lift above the bottom safe area (or viewport bottom edge).
     var originBottomLift: CGFloat = 24
-    /// Base radius of the bottom-left luminous core halo.
-    var coreHaloRadius: CGFloat = 78
-    /// Base radius of the bright boiling core nucleus.
-    var coreNucleusRadius: CGFloat = 24
-    /// Maximum radial reach of outer particles / comets before viewport scaling.
-    var maxReach: CGFloat = 268
+    /// Base radius of the bottom-right luminous origin halo.
+    var coreHaloRadius: CGFloat = 68
+    /// Base radius of the circular luminous glass ring blooming around the Send button.
+    var originRingRadius: CGFloat = 24
+    /// Base radius of the expanding translucent permeation mist veil.
+    var mistVeilRadius: CGFloat = 230
+    /// Maximum radial permeation reach before viewport scaling.
+    var maxReach: CGFloat = 290
 
-    /// Staggered delay (seconds) AFTER `keyboardDidHide` on iPhone so the burst
-    /// blooms cleanly from bottom-left once the keyboard has vanished and settled.
+    /// Staggered delay (seconds) AFTER `keyboardDidHide` on iPhone so the wave
+    /// permeates cleanly from bottom-right once the keyboard has vanished and settled.
     var postKeyboardDismissDelay: CFTimeInterval = 0.14
     /// Safety fallback delay (seconds) if a software keyboard was open on trigger
     /// and `keyboardDidHide` does not arrive in time.
     var keyboardHideFallbackDelay: CFTimeInterval = 0.42
 
-    /// Counts for radial comet droplets, core/stardust pearls, and organic
-    /// outer contour pearls (normal / Low Power Mode).
-    var cometCount = 20
-    var lowPowerCometCount = 7
-    var pearlCount = 34
-    var lowPowerPearlCount = 12
-    var contourPearlCount = 26
-    var lowPowerContourPearlCount = 9
-    /// Number of inner boiling core lobes flanking the bottom-left nucleus.
-    var coreLobeCount = 2
+    /// Counts for layered permeation mist veils, crystalline mosaic tiles, and
+    /// fine leading-edge seepage motes (normal / Low Power Mode).
+    var mistVeilCount = 2
+    var tileCount = 68
+    var lowPowerTileCount = 22
+    var moteCount = 22
+    var lowPowerMoteCount = 8
 
-    /// Opacity of the bottom-left core ignition halo (light / dark).
-    var haloOpacity = 0.60
+    /// Opacity of the bottom-right origin halo (light / dark).
+    var haloOpacity = 0.62
     var haloOpacityDark = 0.74
-    /// Peak opacity of the incandescent core nucleus (light / dark).
-    var coreOpacity = 0.90
-    var coreOpacityDark = 0.98
-    /// Opacity range for particles near core vs outer drift (light / dark).
-    var particleTint = (near: 0.96, far: 0.62)
-    var particleTintDark = (near: 0.98, far: 0.68)
+    /// Peak opacity of the circular Send-button luminous rim breath (light / dark).
+    var ringOpacity = 0.82
+    var ringOpacityDark = 0.90
+    /// Peak opacity of the atmospheric permeation mist veil (light / dark).
+    var mistOpacity = 0.42
+    var mistOpacityDark = 0.48
+    /// Opacity range for crystalline tiles near origin vs outer permeation edge (light / dark).
+    var tileTint = (near: 0.88, far: 0.64)
+    var tileTintDark = (near: 0.92, far: 0.68)
 
-    /// Luminous highlight lift for bright comet heads & pearl cores (same hue).
-    var rimLift: CGFloat = 0.72
-    /// Deeper cobalt shade factor for crisp Light Mode particle contrast on ivory (same hue).
-    var deepShade: CGFloat = 0.60
+    /// Luminous highlight lift for bright glass rims & crystal highlights (same hue).
+    var rimLift: CGFloat = 0.66
+    /// Rich azure shade factor preserving saturated crystal clarity on ivory (same hue).
+    var deepShade: CGFloat = 0.80
 
     /// The single primary blue (#3487F8); nil falls back to the app's accent.
     var color: LAASelectionStyle.Pair? = .init(dark: Self.clipBlue, light: Self.clipBlue)
@@ -167,175 +176,216 @@ struct LAASendEffectStyle {
         return .init(dark: shade(color.dark), light: shade(color.light))
     }
 
-    /// Timing (seconds from burst ignition — strictly <= `maxDuration` 1.0 s):
-    var ignitionPeak: CFTimeInterval = 0.09
-    var cometStart: CFTimeInterval = 0.00
-    var cometStagger: CFTimeInterval = 0.11
-    var cometTravel: CFTimeInterval = 0.56
-    var pearlStart: CFTimeInterval = 0.01
-    var pearlStagger: CFTimeInterval = 0.16
-    var pearlTravel: CFTimeInterval = 0.66
-    var duration: CFTimeInterval = 0.86
+    /// Timing (seconds from permeation ignition — strictly <= `maxDuration` 1.0 s):
+    /// Gradual ease-in around the Send button, then radial ring-by-ring seepage
+    /// across `seepStart ... seepStart + seepSpread`.
+    var ignitionPeak: CFTimeInterval = 0.16
+    var seepStart: CFTimeInterval = 0.05
+    var seepSpread: CFTimeInterval = 0.46
+    var tileDuration: CFTimeInterval = 0.43
+    var moteStart: CFTimeInterval = 0.08
+    var moteSpread: CFTimeInterval = 0.46
+    var moteDuration: CFTimeInterval = 0.40
+    var duration: CFTimeInterval = 0.96
     /// Hard duration ceiling (Iris, 2026-12-05): never outlives 1.0 second.
     static let maxDuration: CFTimeInterval = 1.0
     var playedDuration: CFTimeInterval { min(duration, Self.maxDuration) }
-    /// LAA's state curve, cubic-bezier(.25,.9,.3,1).
-    var curve: [Float] = [0.25, 0.9, 0.3, 1]
+    /// Smooth unhurried permeation curve (gentle acceleration, silky seepage, soft tail).
+    var curve: [Float] = [0.22, 0.56, 0.30, 1.0]
 
     static let current = LAASendEffectStyle()
 
     func halo(dark: Bool) -> Double { dark ? haloOpacityDark : haloOpacity }
-    func core(dark: Bool) -> Double { dark ? coreOpacityDark : coreOpacity }
-    func tint(dark: Bool) -> (near: Double, far: Double) { dark ? particleTintDark : particleTint }
+    func ring(dark: Bool) -> Double { dark ? ringOpacityDark : ringOpacity }
+    func mist(dark: Bool) -> Double { dark ? mistOpacityDark : mistOpacity }
+    func tint(dark: Bool) -> (near: Double, far: Double) { dark ? tileTintDark : tileTint }
 
-    /// Bottom-left ignition anchor in `viewportSize` coordinates, respecting safe area insets.
+    /// Bottom-right Send-button ignition anchor in `viewportSize` coordinates,
+    /// respecting safe area insets on both iPhone and Mac Catalyst windows.
     func origin(in viewportSize: CGSize, safeAreaInsets: UIEdgeInsets = .zero) -> CGPoint {
-        let x = max(safeAreaInsets.left + 22, min(viewportSize.width * 0.12, safeAreaInsets.left + originLeadingInset))
+        let trailingOffset = max(24, safeAreaInsets.right + originTrailingInset)
+        let x = max(
+            viewportSize.width * 0.80,
+            min(viewportSize.width - safeAreaInsets.right - 22, viewportSize.width - trailingOffset)
+        )
         let bottomMargin = max(safeAreaInsets.bottom, 16) + originBottomLift
         let y = max(safeAreaInsets.top + 80, viewportSize.height - bottomMargin)
         return CGPoint(x: x, y: y)
     }
 
-    /// Effective outward reach scaled cleanly to viewport dimensions.
+    /// Effective outward permeation reach scaled cleanly to viewport dimensions.
     func effectiveReach(in viewportSize: CGSize) -> CGFloat {
         let span = min(viewportSize.width, viewportSize.height)
-        return min(maxReach, max(165, span * 0.64))
+        return min(maxReach, max(190, span * 0.68))
     }
 
-    /// One blazing radial comet / teardrop streak erupting from bottom-left up-and-right.
-    struct Comet: Equatable {
-        /// Launch angle in radians (UIKit coords: -pi/2 = straight up, 0 = straight right).
+    /// Ignition delay for a given normalized radial progress `0...1`: strictly
+    /// monotonically increasing so nearby cells illuminate before outer ones.
+    func tileDelay(for progress: Double) -> CFTimeInterval {
+        let clamped = min(1, max(0, progress))
+        return seepStart + pow(clamped, 1.12) * seepSpread
+    }
+
+    /// Ignition delay for a leading-edge seepage mote at normalized radial progress `0...1`.
+    func moteDelay(for progress: Double) -> CFTimeInterval {
+        let clamped = min(1, max(0, progress))
+        return moteStart + pow(clamped, 1.10) * moteSpread
+    }
+
+    /// One translucent crystalline tile in the Higgsfield-inspired bottom-right
+    /// permeating mosaic wavefront.
+    struct Tile: Equatable {
+        enum Kind: Equatable {
+            case soft
+            case framed
+            case mist
+        }
+
+        /// Seepage angle in UIKit radians (`-pi` = straight left, `-pi/2` = straight up).
         var angle: Double
-        var distance: CGFloat
-        var length: CGFloat
-        var thickness: CGFloat
-        /// Subtle upward/counter-clockwise curve deflection in points at mid-flight.
-        var curveLift: CGFloat
+        /// Relative position from bottom-right origin where the tile begins permeating.
+        var startOffset: CGPoint
+        /// Subtle outward seepage travel while illuminated (always <= 0 in X and Y).
+        var driftOffset: CGPoint
+        /// Square side length in points.
+        var size: CGFloat
+        /// Normalized radial distance (`0...1`) governing progressive arrival delay.
         var progress: Double
+        /// Organic cluster brightness weight (`0.45...1.0`).
+        var weight: Double
+        var kind: Kind
     }
 
-    /// One glittering circular luminous pearl (inner core cluster or outer stardust).
-    struct Pearl: Equatable {
+    /// One delicate luminous micro-mote feathering the curved permeation front.
+    struct Mote: Equatable {
         var angle: Double
-        var distance: CGFloat
-        var diameter: CGFloat
-        var curveLift: CGFloat
-        var isInnerCore: Bool
-        var twinklePhase: Double
+        var startOffset: CGPoint
+        var driftOffset: CGPoint
+        var size: CGFloat
         var progress: Double
+        var shimmerPhase: Double
     }
 
-    /// Deterministic up-and-right fan of Thinking-orb-style radial comet streaks.
-    func comets(reach: CGFloat) -> [Comet] {
-        var seed: UInt64 = 0x0B1B_C03E
+    /// Deterministic curved mosaic of translucent blue squares permeating
+    /// leftward and upward from bottom-right (quantized softly to an 8 pt lattice
+    /// so neighboring crystal squares interlock naturally like Higgsfield 25–26s).
+    func tiles(reach: CGFloat) -> [Tile] {
+        var seed: UInt64 = 0x5EE9_2526
         func next() -> Double {
             seed = seed &* 6364136223846793005 &+ 1442695040888963407
             return Double(seed >> 11) / Double(1 << 53)
         }
-        let count = max(1, cometCount)
-        let minDeg = -86.0 // nearly straight up
-        let maxDeg = -4.0  // nearly straight right
-        var result: [Comet] = []
+        let count = max(1, tileCount)
+        let minDeg = -176.0 // leftward along composer bar
+        let maxDeg = -94.0  // upward along right edge of transcript
+        let gridStep: CGFloat = 10.0
+        var result: [Tile] = []
         result.reserveCapacity(count)
+
+        // Cohesive interlocking wave rings (6 progressive radial shells) so adjacent
+        // translucent blue crystal squares form a unified Higgsfield-like curved ribbon
+        // as the wavefront permeates outward rather than floating apart.
+        let shellCount = 6
         for index in 0..<count {
-            let t = count == 1 ? 0.5 : Double(index) / Double(count - 1)
-            let jitterDeg = (next() - 0.5) * (82.0 / Double(count)) * 0.72
-            let deg = min(maxDeg, max(minDeg, minDeg + t * (maxDeg - minDeg) + jitterDeg))
-            let depth = 0.24 + 0.76 * pow(next(), 0.78)
-            let distance = max(72, reach * CGFloat(0.40 + 0.60 * depth))
-            let length = CGFloat(18 + 26 * (0.35 + 0.65 * next()))
-            let thickness = CGFloat(2.0 + 2.2 * next())
-            let curveLift = CGFloat((next() - 0.35) * 26.0)
-            result.append(Comet(
-                angle: deg * .pi / 180.0,
-                distance: distance,
-                length: length,
-                thickness: thickness,
-                curveLift: curveLift,
-                progress: depth
+            let shellIndex = index * shellCount / count
+            let shellFrac = Double(shellIndex) / Double(max(1, shellCount - 1))
+            let progress = min(1.0, max(0.08, 0.11 + shellFrac * 0.84 + (next() - 0.5) * 0.08))
+
+            // Even angular sweep inside each shell with organic clustering jitter,
+            // biased slightly toward the horizontal composer bar like Higgsfield 25–26s.
+            let inShellCount = max(1, count / shellCount)
+            let localIdx = index % inShellCount
+            let uAngle = (Double(localIdx) + 0.15 + 0.70 * next()) / Double(inShellCount)
+            let biasedU = pow(min(1.0, max(0.0, uAngle)), 1.12)
+            let deg = minDeg + biasedU * (maxDeg - minDeg)
+            let angle = deg * .pi / 180.0
+
+            // Elliptical permeation envelope: wider along the composer bar, curving smoothly upward.
+            let radialX = reach * 1.04 * CGFloat(progress)
+            let radialY = reach * 0.74 * CGFloat(progress)
+            let rawX = CGFloat(cos(angle)) * radialX
+            let rawY = CGFloat(sin(angle)) * radialY
+            let snappedX = min(-4, (rawX / gridStep).rounded() * gridStep)
+            let snappedY = min(-2, (rawY / gridStep).rounded() * gridStep)
+
+            let driftDist = CGFloat(8.0 + 12.0 * (0.35 + 0.65 * progress) * (0.7 + 0.6 * next()))
+            let driftX = min(0, CGFloat(cos(angle)) * driftDist)
+            let driftY = min(0, CGFloat(sin(angle)) * driftDist)
+
+            // Cohesive multi-scale crystal squares: larger interlocking luminous blocks
+            // through the wave ribbon paired with crisp fine crystal frames.
+            let midBelly = sin(progress * .pi)
+            let sizeRoll = next()
+            let baseSize: CGFloat
+            if sizeRoll < 0.24 {
+                baseSize = CGFloat(11.0 + 6.0 * next())
+            } else if sizeRoll < 0.70 {
+                baseSize = CGFloat(17.0 + 10.0 * (0.45 + 0.55 * midBelly) * (0.7 + 0.3 * next()))
+            } else {
+                baseSize = CGFloat(25.0 + 11.0 * (0.45 + 0.55 * midBelly) * (0.7 + 0.3 * next()))
+            }
+
+            let kindRoll = next()
+            let kind: Tile.Kind
+            if kindRoll < 0.52 {
+                kind = .soft
+            } else if kindRoll < 0.84 {
+                kind = .framed
+            } else {
+                kind = .mist
+            }
+
+            // Organic angular clustering wave so the wavefront breathes naturally.
+            let cluster = 0.5 + 0.5 * sin((deg - minDeg) * 0.13 + progress * 3.8)
+            let weight = 0.58 + 0.42 * (0.55 * cluster + 0.45 * next())
+
+            result.append(Tile(
+                angle: angle,
+                startOffset: CGPoint(x: snappedX, y: snappedY),
+                driftOffset: CGPoint(x: driftX, y: driftY),
+                size: baseSize,
+                progress: progress,
+                weight: weight,
+                kind: kind
             ))
         }
         return result.sorted { $0.progress < $1.progress }
     }
 
-    /// One organic clumped outer-contour spark echoing `sphericalParticleContour`.
-    struct ContourPearl: Equatable {
-        var angle: Double
-        var startRadius: CGFloat
-        var endRadius: CGFloat
-        var diameter: CGFloat
-        var clumpWeight: Double
-        var twinklePhase: Double
-        var delayFraction: Double
-    }
-
-    /// Deterministic Thinking-orb-style organic clumped outer particle contour
-    /// fanning up-and-right from bottom-left (zero uniform dashed lines).
-    func contourPearls(reach: CGFloat) -> [ContourPearl] {
-        var seed: UInt64 = 0xC047_00B5
+    /// Deterministic fine luminous motes feathering the advancing permeation edge.
+    func motes(reach: CGFloat) -> [Mote] {
+        var seed: UInt64 = 0xB10E_F207
         func next() -> Double {
             seed = seed &* 6364136223846793005 &+ 1442695040888963407
             return Double(seed >> 11) / Double(1 << 53)
         }
-        let count = max(1, contourPearlCount)
-        let minDeg = -90.0
-        let maxDeg = 2.0
-        var result: [ContourPearl] = []
+        let count = max(1, moteCount)
+        let minDeg = -176.0
+        let maxDeg = -94.0
+        var result: [Mote] = []
         result.reserveCapacity(count)
-        for index in 0..<count {
-            let t = count == 1 ? 0.5 : Double(index) / Double(count - 1)
-            // Organic clumping wave (3 luminous clusters with delicate breathing gaps)
-            let wave = 0.5 + 0.5 * sin(t * .pi * 5.2 + 0.4)
-            let jitterDeg = (next() - 0.5) * (92.0 / Double(count)) * 1.45
-            let deg = min(maxDeg, max(minDeg, minDeg + t * (maxDeg - minDeg) + jitterDeg))
-            let radialJitter = 0.86 + 0.24 * next()
-            let startR = CGFloat(14.0 + 18.0 * next())
-            let endR = reach * CGFloat(0.76 * radialJitter)
-            let diameter = CGFloat(5.5 + 6.5 * pow(next(), 1.2) * (0.65 + 0.55 * wave))
-            result.append(ContourPearl(
-                angle: deg * .pi / 180.0,
-                startRadius: startR,
-                endRadius: endR,
-                diameter: diameter,
-                clumpWeight: 0.48 + 0.52 * wave,
-                twinklePhase: next(),
-                delayFraction: 0.15 + 0.85 * next()
-            ))
-        }
-        return result.sorted { $0.delayFraction < $1.delayFraction }
-    }
 
-    /// Deterministic Thinking-orb-style luminous pearls: ~45% dense inner core
-    /// particles clustered near bottom-left + ~55% outer sparkling stardust.
-    func pearls(reach: CGFloat) -> [Pearl] {
-        var seed: UInt64 = 0x57A8_D057
-        func next() -> Double {
-            seed = seed &* 6364136223846793005 &+ 1442695040888963407
-            return Double(seed >> 11) / Double(1 << 53)
-        }
-        let count = max(1, pearlCount)
-        let innerCount = max(1, Int(Double(count) * 0.46))
-        var result: [Pearl] = []
-        result.reserveCapacity(count)
         for index in 0..<count {
-            let isInner = index < innerCount
-            let minDeg = isInner ? -94.0 : -88.0
-            let maxDeg = isInner ? 6.0 : -2.0
+            let bandT = count == 1 ? 0.5 : Double(index) / Double(count - 1)
+            let progress = min(1.0, max(0.14, 0.16 + bandT * 0.84 + (next() - 0.5) * 0.06))
             let deg = minDeg + next() * (maxDeg - minDeg)
-            let depth = isInner
-                ? (0.06 + 0.36 * pow(next(), 0.90))
-                : (0.40 + 0.60 * pow(next(), 0.80))
-            let distance = max(20, reach * CGFloat(isInner ? (0.12 + 0.34 * next()) : (0.42 + 0.62 * next())))
-            let diameter = CGFloat(isInner ? (6.0 + 7.5 * next()) : (5.0 + 8.0 * pow(next(), 1.25)))
-            let curveLift = CGFloat((next() - 0.32) * (isInner ? 12.0 : 32.0))
-            result.append(Pearl(
-                angle: deg * .pi / 180.0,
-                distance: distance,
-                diameter: diameter,
-                curveLift: curveLift,
-                isInnerCore: isInner,
-                twinklePhase: next(),
-                progress: depth
+            let angle = deg * .pi / 180.0
+            let radialX = reach * 1.10 * CGFloat(progress)
+            let radialY = reach * 0.82 * CGFloat(progress)
+            let startX = min(-6, CGFloat(cos(angle)) * radialX)
+            let startY = min(-4, CGFloat(sin(angle)) * radialY)
+            let driftDist = CGFloat(8.0 + 10.0 * next())
+            let driftX = min(0, CGFloat(cos(angle)) * driftDist)
+            let driftY = min(0, CGFloat(sin(angle)) * driftDist)
+            let size = CGFloat(4.5 + 4.0 * next())
+
+            result.append(Mote(
+                angle: angle,
+                startOffset: CGPoint(x: startX, y: startY),
+                driftOffset: CGPoint(x: driftX, y: driftY),
+                size: size,
+                progress: progress,
+                shimmerPhase: next()
             ))
         }
         return result.sorted { $0.progress < $1.progress }

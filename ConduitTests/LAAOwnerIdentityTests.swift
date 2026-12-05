@@ -83,6 +83,9 @@ final class LAAOwnerIdentityTests: XCTestCase {
         XCTAssertEqual(LAAOwnerIdentity.name, "LAA")
         XCTAssertEqual(LAAOwnerIdentity.role, "Administration")
         XCTAssertEqual(LAAOwnerIdentity.spokenHeader, "LAA、Administration")
+        XCTAssertTrue(LAATranscriptRoleLabel.isAdministration(LAAOwnerIdentity.role))
+        XCTAssertFalse(LAATranscriptRoleLabel.isAdministration("Secretary"))
+        XCTAssertFalse(LAATranscriptRoleLabel.isAdministration("CTO"))
     }
 
     func testRunsShowTheSpeakerOncePerRun() {

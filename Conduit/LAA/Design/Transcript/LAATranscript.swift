@@ -178,16 +178,57 @@ struct LAATranscriptSpeakerLine<Avatar: View>: View {
     }
 }
 
-/// A role in the speaker line: muted `label` text, never a plate (C12).
+/// A role in the speaker line: staff roles stay muted 12 pt text, while the
+/// owner's `Administration` role carries a subtly elevated square-cornered
+/// accent-tinted plate (DESIGN.md: 4 pt corner, `selectionFill` ground,
+/// `accent` text, never loud or garish).
 struct LAATranscriptRoleLabel: View {
     let role: String
     @ScaledMetric(relativeTo: .caption) private var size = LAATranscriptMetrics.speakerRoleSize
+
+    static func isAdministration(_ role: String) -> Bool {
+        role == LAAOwnerIdentity.role
+    }
+
+    var body: some View {
+        if Self.isAdministration(role) {
+            LAAAdministrationRoleLabel(role: role)
+        } else {
+            Text(verbatim: role)
+                .font(.system(size: size, weight: .medium))
+                .foregroundStyle(LAAColor.secondaryText)
+                .fixedSize(horizontal: false, vertical: true)
+                .laaPhotoSupportingText()
+        }
+    }
+}
+
+/// Subtly elevated square-cornered plate for the owner's `Administration` role
+/// across Hortensia transcripts and headers (owner 2026-12-05).
+struct LAAAdministrationRoleLabel: View {
+    let role: String
+    @ScaledMetric(relativeTo: .caption) private var size = LAATranscriptMetrics.speakerRoleSize
+
+    init(role: String = LAAOwnerIdentity.role) {
+        self.role = role
+    }
+
     var body: some View {
         Text(verbatim: role)
-            .font(.system(size: size, weight: .medium))
-            .foregroundStyle(LAAColor.secondaryText)
-            .fixedSize(horizontal: false, vertical: true)
-            .laaPhotoSupportingText()
+            .font(.system(size: size, weight: .semibold))
+            .foregroundStyle(LAAColor.link)
+            .lineLimit(1)
+            .fixedSize(horizontal: true, vertical: true)
+            .padding(.horizontal, LAASpace.s8)
+            .padding(.vertical, LAASpace.s4)
+            .background(
+                RoundedRectangle(cornerRadius: LAARadius.small, style: .continuous)
+                    .fill(LAAColor.selectionFill)
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: LAARadius.small, style: .continuous)
+                    .strokeBorder(LAAColor.separator, lineWidth: LAAStroke.rule)
+            )
     }
 }
 

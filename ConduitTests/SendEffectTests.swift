@@ -10,20 +10,20 @@ final class SendEffectTests: XCTestCase {
         super.tearDown()
     }
 
-    func testOrbBurstIsBoundedAndMotionReductionUsesOnlyColor() {
+    func testPermeationWaveIsBoundedBottomRightAndMotionReductionUsesOnlyColor() {
         let style = LAASendEffectStyle.current
         let view = LAASendEffectView()
         view.frame = CGRect(x: 0, y: 0, width: 390, height: 844)
         for _ in 0..<30 { view.play(color: .systemTeal, rim: .white, reduceMotion: false, lowPower: false) }
-        XCTAssertEqual(view.layer.sublayers?.count, 1, "A second press replaces the burst")
-        // Core halo + core nucleus + boiling lobes + organic contour pearls + comets + stardust pearls.
-        let coreLayers = 2 + style.coreLobeCount
-        let fullTotal = coreLayers + style.contourPearlCount + style.cometCount + style.pearlCount
-        let lowPowerTotal = coreLayers + style.lowPowerContourPearlCount + style.lowPowerCometCount + style.lowPowerPearlCount
+        XCTAssertEqual(view.layer.sublayers?.count, 1, "A second press replaces the active permeation wave")
+        // Origin halo + circular Send-button ring + staggered permeation mist veils + crystalline tiles + leading-edge motes.
+        let baseLayers = 2 + style.mistVeilCount
+        let fullTotal = baseLayers + style.tileCount + style.moteCount
+        let lowPowerTotal = baseLayers + style.lowPowerTileCount + style.lowPowerMoteCount
         XCTAssertEqual(view.burst?.sublayers?.count ?? 0, fullTotal)
         XCTAssertGreaterThan(fullTotal, lowPowerTotal)
-        // Origin is anchored in the bottom-left corner.
-        XCTAssertLessThan(view.lastOrigin.x, view.bounds.width * 0.20)
+        // Origin is strictly anchored in the bottom-right (Send button corner).
+        XCTAssertGreaterThan(view.lastOrigin.x, view.bounds.width * 0.80)
         XCTAssertGreaterThan(view.lastOrigin.y, view.bounds.height * 0.85)
 
         view.play(color: .systemTeal, rim: .white, reduceMotion: false, lowPower: true)
@@ -31,7 +31,7 @@ final class SendEffectTests: XCTestCase {
 
         view.play(color: .systemTeal, rim: .white, reduceMotion: true)
         XCTAssertEqual(view.layer.sublayers?.count, 1)
-        XCTAssertEqual(view.burst?.sublayers?.count, 1, "Reduce Motion keeps only the static bottom-left halo tint")
+        XCTAssertEqual(view.burst?.sublayers?.count, 1, "Reduce Motion keeps only the stationary bottom-right halo tint")
         // Reduce Motion: a colour opacity change in place, nothing moves or scales.
         let tint = try? XCTUnwrap(view.burst?.sublayers?.first)
         XCTAssertEqual(tint?.animationKeys() ?? [], ["lit"])
@@ -45,7 +45,7 @@ final class SendEffectTests: XCTestCase {
         XCTAssertNil(view.burst)
     }
 
-    /// One send plays one burst across both button tap and keyboard Enter.
+    /// One send plays one permeation wave across both button tap and keyboard Enter.
     /// Every real send action (.send, .interrupt, .steer, .queue) triggers it;
     /// stop and unavailable never do.
     func testOneSendPlaysOnceAndCoversAllSendActions() {
@@ -66,9 +66,9 @@ final class SendEffectTests: XCTestCase {
     }
 
     /// When sending without a software keyboard (Mac, hardware keyboard, voice,
-    /// or already-hidden keyboard), the bottom-left burst plays immediately and
-    /// survives source view/sheet teardown.
-    func testCoordinatorIgnitesImmediatelyFromBottomLeftWhenKeyboardHiddenAndSurvivesTeardown() {
+    /// or already-hidden keyboard), the bottom-right permeation plays immediately
+    /// and survives source view/sheet teardown.
+    func testCoordinatorIgnitesImmediatelyFromBottomRightWhenKeyboardHiddenAndSurvivesTeardown() {
         let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 440, height: 956))
         window.isHidden = false
         let coordinator = LAASendEffectCoordinator.shared
@@ -84,16 +84,16 @@ final class SendEffectTests: XCTestCase {
         let bursts = window.layer.sublayers?.filter { $0.name == LAASendEffectView.burstName } ?? []
         XCTAssertEqual(bursts.count, 1)
         XCTAssertEqual(bursts.first?.zPosition ?? 0, 1000)
-        XCTAssertLessThan(coordinator.lastOrigin.x, 60, "Anchored cleanly in bottom-left")
+        XCTAssertGreaterThan(coordinator.lastOrigin.x, 380, "Anchored cleanly in bottom-right (Send button side)")
         XCTAssertGreaterThan(coordinator.lastOrigin.y, 880, "Anchored near bottom edge")
 
         // Source view unmounting (Menu <-> Button swap or New Session sheet dismiss)
-        // must NOT cancel the active window-hosted burst.
+        // must NOT cancel the active window-hosted permeation wave.
         let transientButton = LAASendEffectView()
         transientButton.frame = CGRect(x: 380, y: 560, width: 36, height: 36)
         window.addSubview(transientButton)
         transientButton.removeFromSuperview()
-        XCTAssertNotNil(coordinator.activeBurst, "Window-hosted burst survives composer/sheet teardown")
+        XCTAssertNotNil(coordinator.activeBurst, "Window-hosted permeation survives composer/sheet teardown")
         XCTAssertEqual(window.layer.sublayers?.filter { $0.name == LAASendEffectView.burstName }.count, 1)
 
         coordinator.clearBurst()
@@ -102,9 +102,9 @@ final class SendEffectTests: XCTestCase {
     }
 
     /// On iPhone while the software keyboard is open (or already mid-retraction),
-    /// the burst waits until AFTER `keyboardDidHide` plus a crisp staggered beat
-    /// before blooming from bottom-left so it is never hidden behind the keyboard.
-    func testCoordinatorDelaysBurstUntilAfterKeyboardDismissalWithStaggeredBeat() {
+    /// the permeation waits until AFTER `keyboardDidHide` plus a crisp staggered
+    /// beat before seeping outward from bottom-right so it is never hidden.
+    func testCoordinatorDelaysPermeationUntilAfterKeyboardDismissalWithStaggeredBeat() {
         let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 440, height: 956))
         window.isHidden = false
         let coordinator = LAASendEffectCoordinator.shared
@@ -124,11 +124,11 @@ final class SendEffectTests: XCTestCase {
         XCTAssertTrue(coordinator.hasPendingBurst)
         XCTAssertNil(coordinator.activeBurst, "Staggered delay keeps a crisp beat after keyboardDidHide")
 
-        // 3. After the staggered delay elapses, burst blooms cleanly at bottom-left.
+        // 3. After the staggered delay elapses, permeation seeps cleanly from bottom-right.
         RunLoop.current.run(until: Date(timeIntervalSinceNow: 0.18))
         XCTAssertFalse(coordinator.hasPendingBurst)
-        XCTAssertNotNil(coordinator.activeBurst, "Burst fires cleanly from bottom-left after staggered beat")
-        XCTAssertLessThan(coordinator.lastOrigin.x, 60)
+        XCTAssertNotNil(coordinator.activeBurst, "Permeation fires cleanly from bottom-right after staggered beat")
+        XCTAssertGreaterThan(coordinator.lastOrigin.x, 380)
         XCTAssertGreaterThan(coordinator.lastOrigin.y, 880)
 
         // 4. Mid-retraction trigger (when caller resigned focus right before trigger):
@@ -143,58 +143,71 @@ final class SendEffectTests: XCTestCase {
 
         RunLoop.current.run(until: Date(timeIntervalSinceNow: 0.18))
         XCTAssertFalse(coordinator.hasPendingBurst)
-        XCTAssertNotNil(coordinator.activeBurst, "Safety fallback guarantees burst never drops if keyboardDidHide is missed")
+        XCTAssertNotNil(coordinator.activeBurst, "Safety fallback guarantees permeation never drops if keyboardDidHide is missed")
     }
 
-    /// Style values define the bottom-left Thinking-orb particle geometry
-    /// deterministically and respect the <= 1.0 s duration ceiling and single blue.
-    func testStyleDefinesBottomLeftOrbParticleGeometryAndSingleBlue() {
+    /// Style values define the bottom-right gradual permeating crystal geometry
+    /// deterministically, enforce radial progressive arrival (never all-at-once),
+    /// and respect the <= 1.0 s duration ceiling and single blue hue.
+    func testStyleDefinesBottomRightGradualPermeationGeometryAndSingleBlue() {
         let style = LAASendEffectStyle.current
         XCTAssertLessThanOrEqual(style.duration, LAASendEffectStyle.maxDuration, "Over within one second")
         XCTAssertLessThanOrEqual(style.playedDuration, 1.0)
         XCTAssertGreaterThan(style.postKeyboardDismissDelay, 0.05)
         XCTAssertLessThanOrEqual(style.postKeyboardDismissDelay, 0.30)
         XCTAssertGreaterThan(style.keyboardHideFallbackDelay, style.postKeyboardDismissDelay)
-        XCTAssertLessThanOrEqual(style.cometStart + style.cometStagger + style.cometTravel, style.duration + 0.001)
-        XCTAssertLessThanOrEqual(style.pearlStart + style.pearlStagger + style.pearlTravel, style.duration + 0.001)
-        XCTAssertGreaterThan(style.lowPowerContourPearlCount, 0)
-        XCTAssertLessThan(style.lowPowerContourPearlCount, style.contourPearlCount)
-        XCTAssertGreaterThan(style.lowPowerCometCount, 0)
-        XCTAssertLessThan(style.lowPowerCometCount, style.cometCount)
-        XCTAssertGreaterThan(style.lowPowerPearlCount, 0)
-        XCTAssertLessThan(style.lowPowerPearlCount, style.pearlCount)
+        XCTAssertGreaterThan(style.seepSpread, 0.30, "Gradual seepage spreads arrival over >= 300 ms rather than firing all at once")
+        XCTAssertLessThanOrEqual(style.seepStart + style.seepSpread + style.tileDuration, style.duration + 0.001)
+        XCTAssertLessThanOrEqual(style.moteStart + style.moteSpread + style.moteDuration, style.duration + 0.001)
+        XCTAssertGreaterThan(style.lowPowerTileCount, 0)
+        XCTAssertLessThan(style.lowPowerTileCount, style.tileCount)
+        XCTAssertGreaterThan(style.lowPowerMoteCount, 0)
+        XCTAssertLessThan(style.lowPowerMoteCount, style.moteCount)
 
         let phone = CGSize(width: 440, height: 956)
         let origin = style.origin(in: phone, safeAreaInsets: UIEdgeInsets(top: 59, left: 0, bottom: 34, right: 0))
-        XCTAssertLessThan(origin.x, 60, "Bottom-left leading anchor")
-        XCTAssertGreaterThan(origin.y, phone.height - 90, "Bottom-left vertical anchor")
+        XCTAssertGreaterThan(origin.x, phone.width - 60, "Bottom-right trailing anchor")
+        XCTAssertLessThan(origin.x, phone.width, "Bottom-right anchor stays inside viewport")
+        XCTAssertGreaterThan(origin.y, phone.height - 90, "Bottom-right vertical anchor")
+
+        let mac = CGSize(width: 1280, height: 800)
+        let macOrigin = style.origin(in: mac, safeAreaInsets: .zero)
+        XCTAssertGreaterThan(macOrigin.x, mac.width - 60, "Mac Catalyst bottom-right anchor tracks trailing Send button")
+        XCTAssertGreaterThan(macOrigin.y, mac.height - 60)
 
         let reach = style.effectiveReach(in: phone)
-        XCTAssertGreaterThanOrEqual(reach, 220)
+        XCTAssertGreaterThanOrEqual(reach, 240)
 
-        let contour = style.contourPearls(reach: reach)
-        XCTAssertEqual(contour, style.contourPearls(reach: reach), "Deterministic organic contour layout")
-        XCTAssertEqual(contour.count, style.contourPearlCount)
-        for p in contour {
-            XCTAssertGreaterThan(p.endRadius, p.startRadius)
-            XCTAssertGreaterThan(p.diameter, 4)
+        let tiles = style.tiles(reach: reach)
+        XCTAssertEqual(tiles, style.tiles(reach: reach), "Deterministic crystalline lattice layout")
+        XCTAssertEqual(tiles.count, style.tileCount)
+        XCTAssertTrue(tiles.contains { $0.kind == .soft })
+        XCTAssertTrue(tiles.contains { $0.kind == .framed })
+        XCTAssertTrue(tiles.contains { $0.kind == .mist })
+
+        // Verify strictly leftward & upward permeation from bottom-right + progressive radial delay.
+        var previousProgress = -1.0
+        for t in tiles {
+            XCTAssertGreaterThanOrEqual(t.angle, -.pi)
+            XCTAssertLessThanOrEqual(t.angle, -.pi / 2, "Tiles permeate strictly leftward and upward from bottom-right")
+            XCTAssertLessThan(t.startOffset.x, 0, "Tiles lie leftward of bottom-right origin")
+            XCTAssertLessThan(t.startOffset.y, 0, "Tiles lie upward of bottom-right origin")
+            XCTAssertLessThanOrEqual(t.driftOffset.x, 0)
+            XCTAssertLessThanOrEqual(t.driftOffset.y, 0)
+            XCTAssertGreaterThanOrEqual(t.progress, previousProgress)
+            previousProgress = t.progress
         }
+        let nearDelay = style.tileDelay(for: tiles.first!.progress)
+        let farDelay = style.tileDelay(for: tiles.last!.progress)
+        XCTAssertGreaterThan(farDelay - nearDelay, 0.30, "Outer tiles ignite significantly later than inner tiles (gradual permeation)")
 
-        let comets = style.comets(reach: reach)
-        XCTAssertEqual(comets, style.comets(reach: reach), "Deterministic comet layout")
-        XCTAssertEqual(comets.count, style.cometCount)
-        for c in comets {
-            XCTAssertGreaterThanOrEqual(c.angle, -.pi / 2)
-            XCTAssertLessThanOrEqual(c.angle, 0, "Comets fan cleanly upward and rightward from bottom-left")
-            XCTAssertGreaterThan(c.distance, 60)
-            XCTAssertGreaterThan(c.length, 14)
+        let motes = style.motes(reach: reach)
+        XCTAssertEqual(motes, style.motes(reach: reach), "Deterministic leading-edge mote layout")
+        XCTAssertEqual(motes.count, style.moteCount)
+        for m in motes {
+            XCTAssertLessThan(m.startOffset.x, 0)
+            XCTAssertLessThan(m.startOffset.y, 0)
         }
-
-        let pearls = style.pearls(reach: reach)
-        XCTAssertEqual(pearls, style.pearls(reach: reach), "Deterministic pearl layout")
-        XCTAssertEqual(pearls.count, style.pearlCount)
-        XCTAssertTrue(pearls.contains(where: \.isInnerCore), "Includes dense inner core particle cluster")
-        XCTAssertTrue(pearls.contains(where: { !$0.isInnerCore }), "Includes outer drifting stardust pearls")
 
         let blue = style.color?.ui(dark: false)
         var hue: CGFloat = 0
@@ -202,7 +215,7 @@ final class SendEffectTests: XCTestCase {
         XCTAssertEqual(hue * 360, 214, accuracy: 3, "LAA primary blue #3487F8")
     }
 
-    /// Captures the bottom-left Thinking-orb-style particle burst on a 440 × 956
+    /// Captures the bottom-right gradual crystalline permeation on a 440 × 956
     /// phone screen in light and dark appearances after keyboard dismissal, and
     /// verifies clean one-shot release of all layers upon completion.
     func testBurstFinishesAndCaptureSequence() throws {
@@ -230,7 +243,7 @@ final class SendEffectTests: XCTestCase {
 
             XCTAssertTrue(LAASendEffect.trigger(id: UUID(), reduceMotion: false, style: style, window: window, lowPower: false))
             XCTAssertTrue(coordinator.activeBurst?.superlayer === window.layer, "Drawn on the window above content")
-            for moment in [0.06, 0.16, 0.28, 0.44, 0.62] {
+            for moment in [0.08, 0.22, 0.38, 0.56, 0.74] {
                 window.layer.speed = 0
                 window.layer.timeOffset = coordinator.startedAt + moment
                 CATransaction.flush()
@@ -238,7 +251,7 @@ final class SendEffectTests: XCTestCase {
                     window.drawHierarchy(in: window.bounds, afterScreenUpdates: true)
                 }
                 let attachment = XCTAttachment(image: image)
-                attachment.name = "send-orb-\(dark ? "dark" : "light")-\(Int(moment * 1000))"
+                attachment.name = "send-permeate-\(dark ? "dark" : "light")-\(Int(moment * 1000))"
                 attachment.lifetime = .keepAlways
                 add(attachment)
             }
@@ -251,7 +264,7 @@ final class SendEffectTests: XCTestCase {
         }
     }
 
-    /// Every animation of a burst ends within one second of ignition.
+    /// Every animation of a permeation wave ends within one second of ignition.
     func testEveryLayerEndsWithinOneSecond() {
         var long = LAASendEffectStyle.current
         long.duration = 3
@@ -300,7 +313,7 @@ final class SendEffectTests: XCTestCase {
         XCTAssertFalse(view.receive(next, color: .systemBlue, reduceMotion: true, now: 600.01, lowPower: false))
     }
 
-    /// One blue: every drawn colour in the burst is the primary blue #3487F8
+    /// One blue: every drawn colour in the permeation wave is the primary blue #3487F8
     /// (lifted or shaded strictly along the same hue), never a second hue.
     func testEveryColourIsTheOneBlue() {
         let style = LAASendEffectStyle.current
@@ -317,14 +330,15 @@ final class SendEffectTests: XCTestCase {
                 if let gradient = layer as? CAGradientLayer { colours += (gradient.colors as? [CGColor]) ?? [] }
                 if layer.contents != nil { spriteLayerCount += 1 }
             }
-            XCTAssertGreaterThan(colours.count, 8, "Core halo, nucleus, and boiling lobes carry gradient colours")
-            XCTAssertEqual(spriteLayerCount, style.contourPearlCount + style.cometCount + style.pearlCount,
-                           "Every comet and pearl uses a soft self-luminous sprite")
+            XCTAssertGreaterThan(colours.count, 8, "Origin halo and permeation mist veils carry gradient colours")
+            // Circular origin ring + crystalline tiles + leading-edge motes.
+            XCTAssertEqual(spriteLayerCount, 1 + style.tileCount + style.moteCount,
+                           "Origin ring, crystalline tiles, and seepage motes use pre-rendered luminous sprites")
             for colour in colours {
                 var hue: CGFloat = 0, saturation: CGFloat = 0, alpha: CGFloat = 0
                 UIColor(cgColor: colour).getHue(&hue, saturation: &saturation, brightness: nil, alpha: &alpha)
                 guard alpha > 0.01, saturation > 0.05 else { continue }
-                XCTAssertEqual(hue * 360, 214, accuracy: 4, "dark \(dark): a second hue in the burst")
+                XCTAssertEqual(hue * 360, 214, accuracy: 4, "dark \(dark): a second hue in the permeation wave")
             }
         }
     }

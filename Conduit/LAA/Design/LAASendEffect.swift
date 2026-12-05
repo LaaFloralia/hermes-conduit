@@ -2,19 +2,19 @@
 import SwiftUI
 import UIKit
 
-/// Send / Start one-shot bottom-left Thinking-orb-style luminous particle burst
-/// (BUS-452; owner 2026-12-05).
+/// Send / Start one-shot bottom-right gradual crystalline permeation effect
+/// (BUS-452; owner 2026-12-05, modeled on Higgsfield 25–26s).
 ///
 /// Hosted directly on the active key `UIWindow.layer` via
-/// `LAASendEffectCoordinator` so the burst:
+/// `LAASendEffectCoordinator` so the effect:
 /// 1. NEVER disappears when SwiftUI swaps `Button` <-> `Menu` or dismisses a
 ///    sheet (`LAAWorkSessionLauncher`, `ComposerFullEditor`),
 /// 2. On iPhone when sending with the software keyboard open, dismisses the
 ///    keyboard cleanly and waits until AFTER `keyboardDidHide` plus a crisp
-///    staggered delay (`postKeyboardDismissDelay`) before blooming from the
-///    bottom-left so it is never hidden behind the retracting keyboard,
+///    staggered delay (`postKeyboardDismissDelay`) before permeating outward
+///    from the bottom-right Send button corner,
 /// 3. When no software keyboard is open (Mac, hardware keyboard, voice, or
-///    already-hidden keyboard), ignites immediately from bottom-left,
+///    already-hidden keyboard), ignites immediately from bottom-right,
 /// 4. Plays strictly once per send within `LAASendEffectStyle.maxDuration`
 ///    (<= 1.0 s from ignition), using pure Core Animation layers and a single
 ///    LAA luminous blue hue (#3487F8), falling back to an in-place color-only
@@ -66,9 +66,9 @@ struct LAASendEffect: UIViewRepresentable {
     }
 }
 
-/// Window-level coordinator owning the active bottom-left particle burst and
-/// iPhone software keyboard dismissal timing so the burst blooms cleanly from
-/// bottom-left with a staggered beat after the keyboard finishes hiding.
+/// Window-level coordinator owning the active bottom-right crystalline permeation
+/// effect and iPhone software keyboard dismissal timing so the wave permeates cleanly
+/// from bottom-right with a staggered beat after the keyboard finishes hiding.
 @MainActor
 final class LAASendEffectCoordinator: NSObject, CAAnimationDelegate {
     static let shared = LAASendEffectCoordinator()
@@ -167,7 +167,7 @@ final class LAASendEffectCoordinator: NSObject, CAAnimationDelegate {
     }
 
     /// Whether the trigger should wait for iPhone software keyboard dismissal
-    /// before blooming from bottom-left.
+    /// before permeating outward from bottom-right.
     func needsPostKeyboardDismissDelay(in window: UIWindow, now: CFTimeInterval = CACurrentMediaTime()) -> Bool {
         if let dismissing = keyboardDismissingOverride, dismissing { return true }
         if isKeyboardDismissing {
@@ -383,7 +383,7 @@ final class LAASendEffectView: UIView, CAAnimationDelegate {
     private(set) var burst: CALayer?
     /// When the burst playing now started, in media time.
     private(set) var startedAt: CFTimeInterval = 0
-    /// Bottom-left origin where the last burst ignited.
+    /// Bottom-right origin where the last permeation wave ignited.
     private(set) var lastOrigin: CGPoint = .zero
     private var burstToken: UInt64 = 0
 
@@ -410,7 +410,7 @@ final class LAASendEffectView: UIView, CAAnimationDelegate {
         return true
     }
 
-    /// Draws the bottom-left Thinking-orb-style particle burst on the window's
+    /// Draws the bottom-right gradual crystalline permeation wave on the window's
     /// layer, or on this view's own layer when detached (unit tests).
     func play(color: UIColor, rim: UIColor, reduceMotion: Bool, style: LAASendEffectStyle = .current,
               lowPower: Bool = ProcessInfo.processInfo.isLowPowerModeEnabled) {
@@ -445,8 +445,8 @@ final class LAASendEffectView: UIView, CAAnimationDelegate {
         lastOrigin = built.origin
     }
 
-    /// Builds the complete Core Animation bottom-left Thinking-orb-style
-    /// luminous particle burst hierarchy.
+    /// Builds the complete Core Animation bottom-right gradual crystalline
+    /// permeation hierarchy (modeled on Higgsfield 25–26s).
     static func buildBurstRoot(
         viewportSize: CGSize,
         safeAreaInsets: UIEdgeInsets,
@@ -477,22 +477,22 @@ final class LAASendEffectView: UIView, CAAnimationDelegate {
         root.masksToBounds = true
         root.zPosition = 1000
 
-        // 1. Bottom-left radial luminous core halo (kept in place under Reduce Motion:
-        //    pure opacity color pulse, zero motion/scale).
+        // 1. Bottom-right luminous Send-button origin aura (kept strictly stationary
+        //    under Reduce Motion: color-only opacity fade, zero scale or motion).
         let haloD = style.coreHaloRadius * 2
         let halo = CAGradientLayer()
         halo.type = .radial
         halo.colors = dark
             ? [
-                highlight.withAlphaComponent(0.92).cgColor,
-                accent.withAlphaComponent(0.66).cgColor,
-                accent.withAlphaComponent(0.22).cgColor,
+                highlight.withAlphaComponent(0.76).cgColor,
+                accent.withAlphaComponent(0.56).cgColor,
+                accent.withAlphaComponent(0.18).cgColor,
                 accent.withAlphaComponent(0).cgColor,
             ]
             : [
-                deepBlue.withAlphaComponent(0.84).cgColor,
-                accent.withAlphaComponent(0.56).cgColor,
-                accent.withAlphaComponent(0.18).cgColor,
+                accent.withAlphaComponent(0.68).cgColor,
+                accent.withAlphaComponent(0.42).cgColor,
+                deepBlue.withAlphaComponent(0.14).cgColor,
                 accent.withAlphaComponent(0).cgColor,
             ]
         halo.locations = [0.0, 0.34, 0.68, 1.0]
@@ -505,272 +505,229 @@ final class LAASendEffectView: UIView, CAAnimationDelegate {
 
         let haloPeak = Float(style.halo(dark: dark))
         let lit = CAKeyframeAnimation(keyPath: "opacity")
-        lit.values = [0, haloPeak, haloPeak * 0.55, 0]
-        lit.keyTimes = [0, at(style.ignitionPeak), at(min(total * 0.56, style.ignitionPeak + 0.28)), 1]
+        lit.values = [0, haloPeak * 0.68, haloPeak, haloPeak * 0.38, 0]
+        lit.keyTimes = [0, at(style.ignitionPeak * 0.55), at(style.ignitionPeak), at(min(total * 0.60, style.ignitionPeak + 0.34)), 1]
         lit.duration = total
         lit.beginTime = now
         halo.add(lit, forKey: "lit")
 
         if !reduceMotion {
             let haloBreath = CAKeyframeAnimation(keyPath: "transform.scale")
-            haloBreath.values = [0.45, 1.14, 1.42]
-            haloBreath.keyTimes = [0, 0.34, 1.0]
+            haloBreath.values = [0.46, 1.04, 1.38]
+            haloBreath.keyTimes = [0, 0.36, 1.0]
             haloBreath.duration = total
             haloBreath.timingFunction = curve
             haloBreath.beginTime = now
             halo.add(haloBreath, forKey: "haloBreath")
 
-            // 2. Incandescent Thinking-orb core nucleus + 2 offset boiling lobes
-            let coreD = style.coreNucleusRadius * 2
-            let nucleus = CAGradientLayer()
-            nucleus.type = .radial
-            nucleus.colors = dark
-                ? [
-                    highlight.withAlphaComponent(1.0).cgColor,
-                    highlight.withAlphaComponent(0.82).cgColor,
-                    accent.withAlphaComponent(0.35).cgColor,
-                    accent.withAlphaComponent(0).cgColor,
-                ]
-                : [
-                    highlight.withAlphaComponent(0.95).cgColor,
-                    accent.withAlphaComponent(0.88).cgColor,
-                    deepBlue.withAlphaComponent(0.42).cgColor,
-                    accent.withAlphaComponent(0).cgColor,
-                ]
-            nucleus.locations = [0.0, 0.35, 0.72, 1.0]
-            nucleus.startPoint = CGPoint(x: 0.5, y: 0.5)
-            nucleus.endPoint = CGPoint(x: 1.0, y: 1.0)
-            nucleus.bounds = CGRect(x: 0, y: 0, width: coreD, height: coreD)
-            nucleus.position = origin
-            nucleus.opacity = 0
-            root.addSublayer(nucleus)
+            // 2. Soft luminous circular rim glow around the bottom-right Send button
+            //    (matching Higgsfield 25.1s glass ring wake before mosaic seepage).
+            let ringSprite = makeOriginRingSprite(highlight: highlight, accent: accent, dark: dark)
+            let ringD = style.originRingRadius * 2.8
+            let ring = CALayer()
+            ring.bounds = CGRect(x: 0, y: 0, width: ringD, height: ringD)
+            ring.contents = ringSprite
+            ring.contentsScale = 2
+            ring.position = origin
+            ring.opacity = 0
+            root.addSublayer(ring)
 
-            let coreDur = min(0.56, total)
-            let corePeak = Float(style.core(dark: dark))
-            let coreFade = CAKeyframeAnimation(keyPath: "opacity")
-            coreFade.values = [0, corePeak, corePeak * 0.62, 0]
-            coreFade.keyTimes = [0, 0.16, 0.52, 1.0]
-            coreFade.duration = coreDur
+            let ringDur = min(0.46, max(0.12, total - 0.02))
+            let ringPeak = Float(style.ring(dark: dark))
+            let ringFade = CAKeyframeAnimation(keyPath: "opacity")
+            ringFade.values = [0, ringPeak, ringPeak * 0.55, 0]
+            ringFade.keyTimes = [0, 0.24, 0.62, 1.0]
+            ringFade.duration = ringDur
 
-            let coreScale = CAKeyframeAnimation(keyPath: "transform.scale")
-            coreScale.values = [0.30, 1.24, 0.76]
-            coreScale.keyTimes = [0, 0.28, 1.0]
-            coreScale.duration = coreDur
-            coreScale.timingFunction = curve
+            let ringScale = CAKeyframeAnimation(keyPath: "transform.scale")
+            ringScale.values = [0.74, 1.12, 1.48]
+            ringScale.keyTimes = [0, 0.42, 1.0]
+            ringScale.duration = ringDur
+            ringScale.timingFunction = curve
 
-            let coreGroup = CAAnimationGroup()
-            coreGroup.animations = [coreFade, coreScale]
-            coreGroup.duration = coreDur
-            coreGroup.beginTime = now
-            nucleus.add(coreGroup, forKey: "orbCore")
+            let ringGroup = CAAnimationGroup()
+            ringGroup.animations = [ringFade, ringScale]
+            ringGroup.duration = ringDur
+            ringGroup.beginTime = now + 0.02
+            ringGroup.fillMode = .backwards
+            ring.add(ringGroup, forKey: "originRing")
 
-            // Boiling sub-lobes drifting softly up-and-right out of the bottom-left heart
-            let lobeVectors: [(dx: CGFloat, dy: CGFloat, delay: CFTimeInterval, scale: CGFloat)] = [
-                (18, -28, 0.02, 0.78),
-                (30, -14, 0.05, 0.66),
+            // 3. Twin staggered translucent permeation mist veils seeping gradually
+            //    outward from bottom-right while softening behind the wavefront.
+            let mistPeak = Float(style.mist(dark: dark))
+            let veilSpecs: [(delay: CFTimeInterval, radiusScale: CGFloat, startScale: CGFloat, endScale: CGFloat, hollowCenter: Bool, weight: Float)] = [
+                (0.04, 0.92, 0.22, 1.24, false, 1.00),
+                (0.13, 1.22, 0.26, 1.56, true, 0.88),
             ]
-            for index in 0..<min(style.coreLobeCount, lobeVectors.count) {
-                let spec = lobeVectors[index]
-                let lobeD = coreD * spec.scale
-                let lobe = CAGradientLayer()
-                lobe.type = .radial
-                lobe.colors = [
-                    (dark ? highlight : accent).withAlphaComponent(0.86).cgColor,
-                    accent.withAlphaComponent(0.40).cgColor,
-                    accent.withAlphaComponent(0).cgColor,
-                ]
-                lobe.locations = [0.0, 0.55, 1.0]
-                lobe.startPoint = CGPoint(x: 0.5, y: 0.5)
-                lobe.endPoint = CGPoint(x: 1.0, y: 1.0)
-                lobe.bounds = CGRect(x: 0, y: 0, width: lobeD, height: lobeD)
-                lobe.position = origin
-                lobe.opacity = 0
-                root.addSublayer(lobe)
+            for index in 0..<min(style.mistVeilCount, veilSpecs.count) {
+                let spec = veilSpecs[index]
+                let veilD = min(reach * 2.15, style.mistVeilRadius * 2 * spec.radiusScale)
+                let veil = CAGradientLayer()
+                veil.type = .radial
+                if spec.hollowCenter {
+                    // Outer permeating front: saturated azure crest ahead, gently clearing center behind.
+                    veil.colors = dark
+                        ? [
+                            accent.withAlphaComponent(0.02).cgColor,
+                            accent.withAlphaComponent(0.28).cgColor,
+                            accent.withAlphaComponent(0.42).cgColor,
+                            accent.withAlphaComponent(0.16).cgColor,
+                            accent.withAlphaComponent(0.0).cgColor,
+                        ]
+                        : [
+                            accent.withAlphaComponent(0.02).cgColor,
+                            accent.withAlphaComponent(0.30).cgColor,
+                            accent.withAlphaComponent(0.38).cgColor,
+                            accent.withAlphaComponent(0.14).cgColor,
+                            accent.withAlphaComponent(0.0).cgColor,
+                        ]
+                    veil.locations = [0.0, 0.36, 0.62, 0.84, 1.0]
+                } else {
+                    veil.colors = dark
+                        ? [
+                            accent.withAlphaComponent(0.46).cgColor,
+                            accent.withAlphaComponent(0.28).cgColor,
+                            accent.withAlphaComponent(0.08).cgColor,
+                            accent.withAlphaComponent(0.0).cgColor,
+                        ]
+                        : [
+                            accent.withAlphaComponent(0.42).cgColor,
+                            accent.withAlphaComponent(0.26).cgColor,
+                            accent.withAlphaComponent(0.08).cgColor,
+                            accent.withAlphaComponent(0.0).cgColor,
+                        ]
+                    veil.locations = [0.0, 0.42, 0.74, 1.0]
+                }
+                veil.startPoint = CGPoint(x: 0.5, y: 0.5)
+                veil.endPoint = CGPoint(x: 1.0, y: 1.0)
+                veil.bounds = CGRect(x: 0, y: 0, width: veilD, height: veilD)
+                veil.position = origin
+                veil.opacity = 0
+                root.addSublayer(veil)
 
-                let lobeDur = min(0.54, max(0.08, total - spec.delay))
-                let move = CABasicAnimation(keyPath: "position")
-                move.fromValue = NSValue(cgPoint: origin)
-                move.toValue = NSValue(cgPoint: CGPoint(x: origin.x + spec.dx, y: origin.y + spec.dy))
-                move.duration = lobeDur
-                move.timingFunction = curve
+                let veilDur = max(0.16, total - spec.delay)
+                let scale = CAKeyframeAnimation(keyPath: "transform.scale")
+                scale.values = [spec.startScale, (spec.startScale + spec.endScale) * 0.56, spec.endScale]
+                scale.keyTimes = [0, 0.52, 1.0]
+                scale.duration = veilDur
+                scale.timingFunction = curve
 
+                let peak = mistPeak * spec.weight
                 let fade = CAKeyframeAnimation(keyPath: "opacity")
-                fade.values = [0, corePeak * 0.72, 0]
-                fade.keyTimes = [0, 0.24, 1.0]
-                fade.duration = lobeDur
+                fade.values = [0, peak * 0.75, peak, peak * 0.36, 0]
+                fade.keyTimes = [0, 0.22, 0.46, 0.76, 1.0]
+                fade.duration = veilDur
 
                 let group = CAAnimationGroup()
-                group.animations = [move, fade]
-                group.duration = lobeDur
+                group.animations = [scale, fade]
+                group.duration = veilDur
                 group.beginTime = now + spec.delay
                 group.fillMode = .backwards
-                lobe.add(group, forKey: "orbLobe")
+                veil.add(group, forKey: "permeationMist")
             }
 
-            // 3. Organic clumped Thinking-orb outer contour pearls (zero mechanical dashed lines)
-            let pearlSpriteBright = makePearlSprite(core: highlight, mid: accent, dark: dark)
-            let pearlSpriteDeep = makePearlSprite(core: dark ? highlight : accent, mid: deepBlue, dark: dark)
-            let cometSpriteBright = makeCometSprite(head: highlight, body: accent, dark: dark)
-            let cometSpriteRich = makeCometSprite(head: dark ? highlight : accent, body: deepBlue, dark: dark)
+            // 4. Crystalline translucent blue mosaic tiles illuminating progressively
+            //    from bottom-right leftward and upward (Higgsfield 25–26s signature).
+            let softSpriteBright = makeSoftTileSprite(highlight: highlight, body: accent, dark: dark)
+            let softSpriteDeep = makeSoftTileSprite(highlight: accent, body: deepBlue, dark: dark)
+            let framedSprite = makeFramedCrystalTileSprite(highlight: highlight, edge: dark ? highlight : accent, fill: accent, dark: dark)
+            let mistSprite = makeMistTileSprite(highlight: highlight, body: accent, dark: dark)
 
-            let allContour = style.contourPearls(reach: reach)
-            let contourPearls = lowPower ? Array(allContour.prefix(style.lowPowerContourPearlCount)) : allContour
+            let allTiles = style.tiles(reach: reach)
+            let tiles = lowPower ? Array(allTiles.prefix(style.lowPowerTileCount)) : allTiles
             let tint = style.tint(dark: dark)
-            for (index, spec) in contourPearls.enumerated() {
-                let pearl = CALayer()
-                let d = spec.diameter
-                pearl.bounds = CGRect(x: 0, y: 0, width: d, height: d)
-                pearl.contents = (dark || index % 3 == 0) ? pearlSpriteBright : pearlSpriteDeep
-                pearl.contentsScale = 2
-                let startPoint = CGPoint(
-                    x: origin.x + CGFloat(cos(spec.angle)) * spec.startRadius,
-                    y: origin.y + CGFloat(sin(spec.angle)) * spec.startRadius
-                )
-                let endPoint = CGPoint(
-                    x: origin.x + CGFloat(cos(spec.angle)) * spec.endRadius,
-                    y: origin.y + CGFloat(sin(spec.angle)) * spec.endRadius
-                )
-                pearl.position = startPoint
-                pearl.opacity = 0
-                root.addSublayer(pearl)
 
-                let delay = 0.01 + spec.delayFraction * 0.14
-                let life = max(0.06, total - delay)
-                let travelDur = min(0.62, life)
-
-                let move = CABasicAnimation(keyPath: "position")
-                move.fromValue = NSValue(cgPoint: startPoint)
-                move.toValue = NSValue(cgPoint: endPoint)
-                move.duration = travelDur
-                move.timingFunction = curve
-
-                let scale = CAKeyframeAnimation(keyPath: "transform.scale")
-                scale.values = [0.35, 1.15, 0.78, 0.22]
-                scale.keyTimes = [0, 0.22, 0.68, 1.0]
-                scale.duration = life
-
-                let peak = Float(min(1.0, spec.clumpWeight * tint.near))
-                let dip = peak * Float(0.45 + 0.30 * spec.twinklePhase)
-                let fade = CAKeyframeAnimation(keyPath: "opacity")
-                fade.values = [0, peak, dip, peak * 0.88, 0]
-                fade.keyTimes = [0, 0.16, 0.45, 0.72, 1.0]
-                fade.duration = life
-
-                let group = CAAnimationGroup()
-                group.animations = [move, scale, fade]
-                group.duration = life
-                group.beginTime = now + delay
-                group.fillMode = .backwards
-                pearl.add(group, forKey: "orbContourPearl")
-            }
-
-            // 4. Blazing radial tapered comet / teardrop sprites rising up-and-right from bottom-left
-            let allComets = style.comets(reach: reach)
-            let comets = lowPower ? Array(allComets.prefix(style.lowPowerCometCount)) : allComets
-            for (index, spec) in comets.enumerated() {
-                let comet = CALayer()
-                let spriteW = spec.length * 1.45
-                let spriteH = max(8.0, spec.thickness * 3.4)
-                comet.bounds = CGRect(x: 0, y: 0, width: spriteW, height: spriteH)
-                comet.contents = (dark || index % 2 == 0) ? cometSpriteBright : cometSpriteRich
-                comet.contentsScale = 2
-                comet.position = origin
-                comet.opacity = 0
-                root.addSublayer(comet)
-
-                let delay = style.cometStart + spec.progress * style.cometStagger
-                let life = max(0.06, total - delay)
-                let travelDur = min(style.cometTravel, life)
-
-                let dx = CGFloat(cos(spec.angle)) * spec.distance
-                let dy = CGFloat(sin(spec.angle)) * spec.distance
-                let endPoint = CGPoint(x: origin.x + dx, y: origin.y + dy)
-                let perpX = -CGFloat(sin(spec.angle)) * spec.curveLift
-                let perpY = CGFloat(cos(spec.angle)) * spec.curveLift
-                let controlPoint = CGPoint(x: origin.x + dx * 0.52 + perpX, y: origin.y + dy * 0.52 + perpY)
-                let trajectory = UIBezierPath()
-                trajectory.move(to: origin)
-                trajectory.addQuadCurve(to: endPoint, controlPoint: controlPoint)
-
-                let flight = CAKeyframeAnimation(keyPath: "position")
-                flight.path = trajectory.cgPath
-                flight.rotationMode = .rotateAuto
-                flight.duration = travelDur
-                flight.timingFunction = curve
-
-                let stretch = CAKeyframeAnimation(keyPath: "transform.scale.x")
-                stretch.values = [0.40, 1.26, 0.62]
-                stretch.keyTimes = [0, 0.28, 1.0]
-                stretch.duration = life
-
-                let peak = Float(tint.near + (tint.far - tint.near) * spec.progress)
-                let fade = CAKeyframeAnimation(keyPath: "opacity")
-                fade.values = [0, peak, peak * 0.78, 0]
-                fade.keyTimes = [0, 0.14, NSNumber(value: min(0.92, travelDur / life)), 1.0]
-                fade.duration = life
-
-                let group = CAAnimationGroup()
-                group.animations = [flight, stretch, fade]
-                group.duration = life
-                group.beginTime = now + delay
-                group.fillMode = .backwards
-                comet.add(group, forKey: "orbComet")
-            }
-
-            // 5. Glittering self-luminous stardust pearls (dense inner core + outer constellation)
-            let allPearls = style.pearls(reach: reach)
-            let pearls = lowPower ? Array(allPearls.prefix(style.lowPowerPearlCount)) : allPearls
-            for (index, spec) in pearls.enumerated() {
-                let pearl = CALayer()
-                let d = spec.diameter
-                pearl.bounds = CGRect(x: 0, y: 0, width: d, height: d)
-                if spec.isInnerCore {
-                    pearl.contents = (dark ? (index % 2 == 0) : (index % 3 == 0)) ? pearlSpriteBright : pearlSpriteDeep
-                } else {
-                    pearl.contents = (index % 2 == 0) ? pearlSpriteBright : pearlSpriteDeep
+            for (index, spec) in tiles.enumerated() {
+                let tile = CALayer()
+                let side = spec.size
+                tile.bounds = CGRect(x: 0, y: 0, width: side, height: side)
+                switch spec.kind {
+                case .soft:
+                    tile.contents = (dark || index % 3 != 0) ? softSpriteBright : softSpriteDeep
+                case .framed:
+                    tile.contents = framedSprite
+                case .mist:
+                    tile.contents = mistSprite
                 }
-                pearl.contentsScale = 2
-                pearl.position = origin
-                pearl.opacity = 0
-                root.addSublayer(pearl)
+                tile.contentsScale = 2
+                let startPoint = CGPoint(x: origin.x + spec.startOffset.x, y: origin.y + spec.startOffset.y)
+                let endPoint = CGPoint(x: startPoint.x + spec.driftOffset.x, y: startPoint.y + spec.driftOffset.y)
+                tile.position = startPoint
+                tile.opacity = 0
+                root.addSublayer(tile)
 
-                let delay = style.pearlStart + spec.progress * style.pearlStagger
-                let life = max(0.06, total - delay)
-                let travelDur = min(style.pearlTravel, life)
+                let delay = style.tileDelay(for: spec.progress)
+                let life = max(0.08, min(style.tileDuration, total - delay))
 
-                let dx = CGFloat(cos(spec.angle)) * spec.distance
-                let dy = CGFloat(sin(spec.angle)) * spec.distance
-                let endPoint = CGPoint(x: origin.x + dx, y: origin.y + dy)
-                let perpX = -CGFloat(sin(spec.angle)) * spec.curveLift
-                let perpY = CGFloat(cos(spec.angle)) * spec.curveLift
-                let controlPoint = CGPoint(x: origin.x + dx * 0.48 + perpX, y: origin.y + dy * 0.48 + perpY)
-                let path = UIBezierPath()
-                path.move(to: origin)
-                path.addQuadCurve(to: endPoint, controlPoint: controlPoint)
+                let drift = CABasicAnimation(keyPath: "position")
+                drift.fromValue = NSValue(cgPoint: startPoint)
+                drift.toValue = NSValue(cgPoint: endPoint)
+                drift.duration = life
+                drift.timingFunction = curve
 
-                let move = CAKeyframeAnimation(keyPath: "position")
-                move.path = path.cgPath
-                move.duration = travelDur
-                move.timingFunction = curve
+                let breath = CAKeyframeAnimation(keyPath: "transform.scale")
+                breath.values = [0.74, 1.04, 1.00, 0.88]
+                breath.keyTimes = [0, 0.30, 0.66, 1.0]
+                breath.duration = life
+                breath.timingFunction = curve
 
-                let scale = CAKeyframeAnimation(keyPath: "transform.scale")
-                scale.values = [0.34, 1.18, 0.84, 0.18]
-                scale.keyTimes = [0, 0.22, 0.66, 1.0]
-                scale.duration = life
-
-                let peak = Float(tint.near + (tint.far - tint.near) * spec.progress)
-                let dip = peak * Float(0.42 + 0.30 * spec.twinklePhase)
-                let twinkle = CAKeyframeAnimation(keyPath: "opacity")
-                twinkle.values = [0, peak, dip, peak * 0.92, 0]
-                twinkle.keyTimes = [0, 0.14, 0.44, 0.70, 1.0]
-                twinkle.duration = life
+                let baseTint = tint.near + (tint.far - tint.near) * spec.progress
+                let peak = Float(min(1.0, baseTint * spec.weight))
+                let fade = CAKeyframeAnimation(keyPath: "opacity")
+                fade.values = [0, peak * 0.62, peak, peak * 0.46, 0]
+                fade.keyTimes = [0, 0.22, 0.44, 0.74, 1.0]
+                fade.duration = life
 
                 let group = CAAnimationGroup()
-                group.animations = [move, scale, twinkle]
+                group.animations = [drift, breath, fade]
                 group.duration = life
                 group.beginTime = now + delay
                 group.fillMode = .backwards
-                pearl.add(group, forKey: "orbPearl")
+                tile.add(group, forKey: "permeationTile")
+            }
+
+            // 5. Fine luminous micro-square motes feathering the advancing outer curve.
+            let allMotes = style.motes(reach: reach)
+            let motes = lowPower ? Array(allMotes.prefix(style.lowPowerMoteCount)) : allMotes
+            for (index, spec) in motes.enumerated() {
+                let mote = CALayer()
+                let side = spec.size
+                mote.bounds = CGRect(x: 0, y: 0, width: side, height: side)
+                mote.contents = (index % 2 == 0) ? softSpriteBright : framedSprite
+                mote.contentsScale = 2
+                let startPoint = CGPoint(x: origin.x + spec.startOffset.x, y: origin.y + spec.startOffset.y)
+                let endPoint = CGPoint(x: startPoint.x + spec.driftOffset.x, y: startPoint.y + spec.driftOffset.y)
+                mote.position = startPoint
+                mote.opacity = 0
+                root.addSublayer(mote)
+
+                let delay = style.moteDelay(for: spec.progress)
+                let life = max(0.08, min(style.moteDuration, total - delay))
+
+                let drift = CABasicAnimation(keyPath: "position")
+                drift.fromValue = NSValue(cgPoint: startPoint)
+                drift.toValue = NSValue(cgPoint: endPoint)
+                drift.duration = life
+                drift.timingFunction = curve
+
+                let scale = CAKeyframeAnimation(keyPath: "transform.scale")
+                scale.values = [0.60, 1.12, 0.76]
+                scale.keyTimes = [0, 0.38, 1.0]
+                scale.duration = life
+
+                let baseTint = tint.near + (tint.far - tint.near) * spec.progress
+                let peak = Float(min(0.95, baseTint * (0.72 + 0.28 * spec.shimmerPhase)))
+                let fade = CAKeyframeAnimation(keyPath: "opacity")
+                fade.values = [0, peak * 0.75, peak, 0]
+                fade.keyTimes = [0, 0.24, 0.56, 1.0]
+                fade.duration = life
+
+                let group = CAAnimationGroup()
+                group.animations = [drift, scale, fade]
+                group.duration = life
+                group.beginTime = now + delay
+                group.fillMode = .backwards
+                mote.add(group, forKey: "permeationMote")
             }
         }
 
@@ -785,78 +742,119 @@ final class LAASendEffectView: UIView, CAAnimationDelegate {
         return (root, now, origin)
     }
 
-    /// Renders a soft radial self-luminous stardust pearl sprite (hot core + feathered
-    /// azure halo, zero hard outline) in a single LAA blue hue.
-    private static func makePearlSprite(core: UIColor, mid: UIColor, dark: Bool) -> CGImage? {
-        let size = CGSize(width: 24, height: 24)
+    /// Renders the luminous circular Send-button ring halo (Higgsfield 25.1s wake).
+    private static func makeOriginRingSprite(highlight: UIColor, accent: UIColor, dark: Bool) -> CGImage? {
+        let size = CGSize(width: 72, height: 72)
         let format = UIGraphicsImageRendererFormat()
         format.scale = 2
         format.opaque = false
         return UIGraphicsImageRenderer(size: size, format: format).image { ctx in
             let cg = ctx.cgContext
             let center = CGPoint(x: size.width * 0.5, y: size.height * 0.5)
-            let colors: [CGColor] = dark
-                ? [
-                    core.withAlphaComponent(1.0).cgColor,
-                    core.withAlphaComponent(0.88).cgColor,
-                    mid.withAlphaComponent(0.42).cgColor,
-                    mid.withAlphaComponent(0.0).cgColor,
-                ]
-                : [
-                    core.withAlphaComponent(1.0).cgColor,
-                    mid.withAlphaComponent(0.92).cgColor,
-                    mid.withAlphaComponent(0.32).cgColor,
-                    mid.withAlphaComponent(0.0).cgColor,
-                ]
-            let locations: [CGFloat] = [0.0, 0.28, 0.62, 1.0]
+            let colors: [CGColor] = [
+                accent.withAlphaComponent(0.0).cgColor,
+                accent.withAlphaComponent(dark ? 0.24 : 0.20).cgColor,
+                highlight.withAlphaComponent(dark ? 0.92 : 0.88).cgColor,
+                accent.withAlphaComponent(dark ? 0.54 : 0.48).cgColor,
+                accent.withAlphaComponent(0.0).cgColor,
+            ]
+            let locations: [CGFloat] = [0.22, 0.44, 0.58, 0.74, 1.0]
             if let gradient = CGGradient(colorsSpace: CGColorSpaceCreateDeviceRGB(), colors: colors as CFArray, locations: locations) {
                 cg.drawRadialGradient(gradient, startCenter: center, startRadius: 0, endCenter: center, endRadius: size.width * 0.5, options: [])
             }
         }.cgImage
     }
 
-    /// Renders a sleek tapered luminous comet droplet sprite (bright rounded head at
-    /// trailing X fading into a feathered needle-tapered tail toward X=0) matching the
-    /// Thinking orb's radial teardrops without blunt rectangular edges.
-    private static func makeCometSprite(head: UIColor, body: UIColor, dark: Bool) -> CGImage? {
-        let size = CGSize(width: 64, height: 18)
+    /// Renders a soft frosted luminous blue crystalline square tile (inner diagonal
+    /// glow + gentle outer bloom, strictly single-hue #3487F8).
+    private static func makeSoftTileSprite(highlight: UIColor, body: UIColor, dark: Bool) -> CGImage? {
+        let size = CGSize(width: 32, height: 32)
         let format = UIGraphicsImageRendererFormat()
         format.scale = 2
         format.opaque = false
         return UIGraphicsImageRenderer(size: size, format: format).image { ctx in
             let cg = ctx.cgContext
-            let cy = size.height * 0.5
-            let headCenter = CGPoint(x: size.width - 7, y: cy)
+            let center = CGPoint(x: size.width * 0.5, y: size.height * 0.5)
 
-            // 1. Soft tapered luminous teardrop body clipped smoothly from needle tail to rounded head
-            cg.saveGState()
-            let teardrop = UIBezierPath()
-            teardrop.move(to: CGPoint(x: 2, y: cy))
-            teardrop.addQuadCurve(to: CGPoint(x: headCenter.x, y: cy - 2.2), controlPoint: CGPoint(x: size.width * 0.62, y: cy - 1.6))
-            teardrop.addArc(withCenter: headCenter, radius: 2.2, startAngle: -.pi * 0.5, endAngle: .pi * 0.5, clockwise: true)
-            teardrop.addQuadCurve(to: CGPoint(x: 2, y: cy), controlPoint: CGPoint(x: size.width * 0.62, y: cy + 1.6))
-            teardrop.close()
-            cg.addPath(teardrop.cgPath)
-            cg.clip()
-
-            let tailColors: [CGColor] = [
+            // Soft feathered outer blue glow behind the crystal square
+            let glowColors: [CGColor] = [
+                body.withAlphaComponent(dark ? 0.42 : 0.34).cgColor,
                 body.withAlphaComponent(0.0).cgColor,
-                body.withAlphaComponent(dark ? 0.50 : 0.64).cgColor,
-                head.withAlphaComponent(0.96).cgColor,
             ]
-            if let linear = CGGradient(colorsSpace: CGColorSpaceCreateDeviceRGB(), colors: tailColors as CFArray, locations: [0.0, 0.55, 1.0]) {
-                cg.drawLinearGradient(linear, start: CGPoint(x: 2, y: cy), end: CGPoint(x: size.width - 4, y: cy), options: [])
+            if let radial = CGGradient(colorsSpace: CGColorSpaceCreateDeviceRGB(), colors: glowColors as CFArray, locations: [0.25, 1.0]) {
+                cg.drawRadialGradient(radial, startCenter: center, startRadius: 0, endCenter: center, endRadius: size.width * 0.5, options: [])
+            }
+
+            // Crisp translucent frosted crystal square core (square corners per DESIGN.md & Higgsfield 25-26s)
+            let rect = CGRect(x: 5, y: 5, width: 22, height: 22)
+            let path = UIBezierPath(rect: rect)
+            cg.saveGState()
+            cg.addPath(path.cgPath)
+            cg.clip()
+            let fillColors: [CGColor] = [
+                highlight.withAlphaComponent(dark ? 0.82 : 0.72).cgColor,
+                body.withAlphaComponent(dark ? 0.74 : 0.78).cgColor,
+                body.withAlphaComponent(dark ? 0.38 : 0.46).cgColor,
+            ]
+            if let linear = CGGradient(colorsSpace: CGColorSpaceCreateDeviceRGB(), colors: fillColors as CFArray, locations: [0.0, 0.52, 1.0]) {
+                cg.drawLinearGradient(linear, start: CGPoint(x: rect.maxX, y: rect.maxY), end: CGPoint(x: rect.minX, y: rect.minY), options: [])
+            }
+            cg.restoreGState()
+        }.cgImage
+    }
+
+    /// Renders a translucent glass crystal square with a fine luminous hairline
+    /// border (matching the delicate square-outlined glass tiles in Higgsfield 25.3s).
+    private static func makeFramedCrystalTileSprite(highlight: UIColor, edge: UIColor, fill: UIColor, dark: Bool) -> CGImage? {
+        let size = CGSize(width: 32, height: 32)
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = 2
+        format.opaque = false
+        return UIGraphicsImageRenderer(size: size, format: format).image { ctx in
+            let cg = ctx.cgContext
+            let rect = CGRect(x: 4.5, y: 4.5, width: 23, height: 23)
+            let path = UIBezierPath(rect: rect)
+
+            // Whisper-translucent interior glass wash
+            cg.saveGState()
+            cg.addPath(path.cgPath)
+            cg.clip()
+            let washColors: [CGColor] = [
+                highlight.withAlphaComponent(dark ? 0.28 : 0.24).cgColor,
+                fill.withAlphaComponent(dark ? 0.14 : 0.16).cgColor,
+                fill.withAlphaComponent(0.03).cgColor,
+            ]
+            if let linear = CGGradient(colorsSpace: CGColorSpaceCreateDeviceRGB(), colors: washColors as CFArray, locations: [0.0, 0.55, 1.0]) {
+                cg.drawLinearGradient(linear, start: CGPoint(x: rect.maxX, y: rect.maxY), end: CGPoint(x: rect.minX, y: rect.minY), options: [])
             }
             cg.restoreGState()
 
-            // 2. Radiant luminous glow halo blooming around the leading comet head
-            let haloColors: [CGColor] = [
-                head.withAlphaComponent(1.0).cgColor,
-                body.withAlphaComponent(dark ? 0.55 : 0.45).cgColor,
+            // Crisp delicate 1pt luminous blue perimeter
+            cg.setStrokeColor(edge.withAlphaComponent(dark ? 0.82 : 0.72).cgColor)
+            cg.setLineWidth(1.0)
+            cg.addPath(path.cgPath)
+            cg.strokePath()
+        }.cgImage
+    }
+
+    /// Renders a soft diffused luminous square haze for the permeating leading/trailing edge.
+    private static func makeMistTileSprite(highlight: UIColor, body: UIColor, dark: Bool) -> CGImage? {
+        let size = CGSize(width: 36, height: 36)
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = 2
+        format.opaque = false
+        return UIGraphicsImageRenderer(size: size, format: format).image { ctx in
+            let cg = ctx.cgContext
+            let center = CGPoint(x: size.width * 0.5, y: size.height * 0.5)
+            let colors: [CGColor] = [
+                highlight.withAlphaComponent(dark ? 0.56 : 0.44).cgColor,
+                body.withAlphaComponent(dark ? 0.44 : 0.48).cgColor,
+                body.withAlphaComponent(dark ? 0.16 : 0.18).cgColor,
                 body.withAlphaComponent(0.0).cgColor,
             ]
-            if let radial = CGGradient(colorsSpace: CGColorSpaceCreateDeviceRGB(), colors: haloColors as CFArray, locations: [0.0, 0.45, 1.0]) {
-                cg.drawRadialGradient(radial, startCenter: headCenter, startRadius: 0, endCenter: headCenter, endRadius: 7.5, options: [])
+            let locations: [CGFloat] = [0.0, 0.36, 0.72, 1.0]
+            if let radial = CGGradient(colorsSpace: CGColorSpaceCreateDeviceRGB(), colors: colors as CFArray, locations: locations) {
+                cg.drawRadialGradient(radial, startCenter: center, startRadius: 0, endCenter: center, endRadius: size.width * 0.5, options: [])
             }
         }.cgImage
     }

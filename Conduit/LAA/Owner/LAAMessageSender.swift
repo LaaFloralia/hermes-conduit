@@ -207,7 +207,12 @@ struct LAAOwnerMessageRow<Content: View>: View {
             if !continues {
                 HStack(spacing: 8) {
                     LAAMessageTime(timestamp: timestamp)
-                    LAAOwnerHeader(name: LAAOwnerIdentity.name, badgeFirst: true)
+                    HStack(spacing: LAASpace.s8) {
+                        LAAAdministrationRoleLabel().layoutPriority(1)
+                        LAASenderName(text: LAAOwnerIdentity.name)
+                    }
+                    .accessibilityRepresentation { Text(verbatim: LAAOwnerIdentity.spokenHeader) }
+                    .accessibilityIdentifier("chat.sender.owner")
                     LAAOwnerAvatarView().frame(width: 30, height: 30).accessibilityHidden(true)
                 }
             }
