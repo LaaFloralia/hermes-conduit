@@ -101,11 +101,11 @@ enum LAAAtelierModelCatalog {
                 subtitle: "Colab無料枠CU・GPU｜オープンモデルで自由に映像生成",
                 compactLabel: "Wan 2.2"
             )
-        case ("magnific", _):
+        case ("colab-ultra", "upscale"):
             return Display(
-                title: "Magnific 高精細アップスケール",
-                subtitle: "残クレジット消費｜4K/8Kの質感復元・最終仕上げに最適",
-                compactLabel: "Magnific"
+                title: "Colab Ultra（GPUアップスケール）",
+                subtitle: "Colab無料枠CU・GPU｜質感復元と高精細アップスケール",
+                compactLabel: "Colab GPU"
             )
         case ("local", _):
             return Display(
@@ -176,11 +176,11 @@ enum LAAAtelierModelCatalog {
                 compactLabel: "Lyria 音楽"
             )
         }
-        if engineID.lowercased() == "magnific" || labelKey.contains("magnific") {
+        if engineID.lowercased() == "colab-ultra" && kind == "upscale" {
             return Display(
-                title: "Magnific Precision（質感復元）",
-                subtitle: "細部のディテールを補いながら4K/8Kへ高精細化",
-                compactLabel: "Magnific"
+                title: "Colab GPU 高精細アップスケール",
+                subtitle: "Colab GPUで細部のディテールを補いながら高解像度化",
+                compactLabel: "Colab GPU"
             )
         }
         if engineID.lowercased() == "local" || labelKey.contains("lanczos") {
@@ -208,7 +208,6 @@ enum LAAAtelierModelCatalog {
         switch engine.id.lowercased() {
         case "google-ultra": return "Google AI Ultra（定額プラン）"
         case "colab-ultra": return "Colab Ultra（専用GPU・CU消費）"
-        case "magnific": return "Magnific（高精細アップスケール）"
         case "local": return "ローカル処理（無料・Mac実行）"
         case "studio", "astrantia": return "Astrantia（Mac制作室）"
         default:

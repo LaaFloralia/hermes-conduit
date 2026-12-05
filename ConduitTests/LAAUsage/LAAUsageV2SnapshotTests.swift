@@ -133,6 +133,31 @@ final class LAAUsageV2SnapshotTests: XCTestCase {
         try captureScreen(state: state, style: .light, name: "v2-usage-accessibility", dynamicTypeSize: .accessibility2)
     }
 
+    func testUsageOnHoldCollapsedAndExpandedLightAndDark() async throws {
+        let key = "laa.usage.expandedGroups"
+        let saved = UserDefaults.standard.object(forKey: key)
+        defer { UserDefaults.standard.set(saved, forKey: key) }
+        UserDefaults.standard.set("", forKey: key)
+        let items = try F.items()
+        let state = LAAUsageState(widgetStore: nil)
+        await state.refreshUsage({ items }, now: { self.now })
+        for expanded in [false, true] {
+            for style in [UIUserInterfaceStyle.light, .dark] {
+                let tag = "\(expanded ? "expanded" : "collapsed")-\(style == .dark ? "dark" : "light")"
+                let bridge = LAABridgeSession(statusForTesting: .paired)
+                let screen = NavigationStack {
+                    LAAUsageView(snapshotState: state, onHoldInitiallyExpanded: expanded)
+                }
+                .environmentObject(bridge)
+                .environment(\.locale, Locale(identifier: "ja_JP"))
+                .preferredColorScheme(style == .dark ? .dark : .light)
+                let height: CGFloat = expanded ? 1680 : 1260
+                try draw(screen, size: CGSize(width: 440, height: height), style: style, scale: 2,
+                         name: "v2-usage-onhold-\(tag)", compact: true)
+            }
+        }
+    }
+
     // MARK: Rendering
 
     private final class RowsBox: @unchecked Sendable { var value: Int? }

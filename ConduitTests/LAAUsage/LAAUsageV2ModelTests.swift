@@ -136,14 +136,23 @@ final class LAAUsageV2ModelTests: XCTestCase {
         XCTAssertEqual(widget.remainingPercent, app.first { $0.label == "Mythos" }?.remainingPercent)
     }
 
-    /// Owner, 2026-11-29: every service is a card, no 「Others」 fold;
-    /// DeepSeek API, Venice and Liquid AI are gone; no 「Gemini」 or account
-    /// name; the widget never lets either provider's weekly row go.
+    /// Owner, 2026-11-29 / 2026-12-05: every active service is a card;
+    /// cancelling/held providers (ChatGPT (Pi), OpenCode, Refuseless) fold into
+    /// the bottom collapsed `On Hold` disclosure; retired providers stay gone.
     func testEveryServiceIsACardAndTheRetiredOnesAreGone() {
         XCTAssertEqual(LAAWidgetUsageBuilder.widgetSlots.map(\.provider), ["claude", "google-ai-pro"])
         XCTAssertEqual(LAAWidgetUsageBuilder.cardSlots.map(\.name),
-                       ["Claude Ultra", "AI Ultra", "AI Ultra (Others)", "Muse", "OpenCode", "Magnific", "Claude API", "Refuseless"])
-        XCTAssertFalse(LAAWidgetUsageBuilder.slots.contains { ["liquid", "venice", "deepseek"].contains($0.provider) })
+                       ["Claude Ultra", "AI Ultra", "AI Ultra (Others)", "ChatGPT (Pi)", "Muse", "OpenCode", "Claude API", "Refuseless"])
+        XCTAssertEqual(LAAWidgetUsageBuilder.activeCardSlots.map(\.name),
+                       ["Claude Ultra", "AI Ultra", "AI Ultra (Others)", "Muse", "Claude API"])
+        XCTAssertEqual(LAAWidgetUsageBuilder.onHoldCardSlots.map(\.provider),
+                       ["codex", "opencode-go", "refuseless"])
+        XCTAssertEqual(LAAWidgetUsageBuilder.onHoldCardSlots.map(\.name),
+                       ["ChatGPT (Pi)", "OpenCode", "Refuseless"])
+        XCTAssertEqual(LAAHeldServicesCopy.sectionTitle, "On Hold")
+        XCTAssertFalse(LAAWidgetUsageBuilder.slots.contains { ["liquid", "venice", "deepseek", "magnific"].contains($0.provider) })
+        XCTAssertFalse(WidgetUsageSnapshot.shownProviders.contains("magnific"))
+        XCTAssertNil(LAAUsageGroup(id: "provider.magnific", label: "Magnific", items: []).serviceURL)
         XCTAssertFalse(LAAWidgetUsageBuilder.slots.contains { $0.name.contains("Gemini") || $0.name.contains("(laalabx)") })
         XCTAssertEqual(LAAWidgetUsageBuilder.widgetRows.map(\.label),
                        ["Claude Ultra 5h", "Claude Ultra 7d", "Claude Ultra Mythos", "AI Ultra 5h", "AI Ultra 7d"])
@@ -420,6 +429,7 @@ final class LAAUsageV2ModelTests: XCTestCase {
         let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
         let files = ["Conduit/LAA/Usage/LAAUsageView.swift", "Conduit/LAA/Usage/LAAUsageCards.swift",
                      "Conduit/LAA/Usage/LAAUsageState.swift", "Conduit/LAA/Usage/LAAUsageModels.swift",
+                     "Conduit/LAA/Design/LAAOnHoldSection.swift",
                      "Shared/Widgets/LAAWidgetUsageBuilder.swift", "Shared/Widgets/LAAUsageReading.swift",
                      "ConduitWidgets/LAA/LAAEmployeeWidgetViews.swift"]
         for file in files {

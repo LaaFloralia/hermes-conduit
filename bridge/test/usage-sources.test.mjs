@@ -137,15 +137,11 @@ test('verified and ten-minute-old live readings are unavailable', () => {
   }
 });
 
-test('unit credits keep their own units and details', () => {
+test('removed Magnific feed rows are skipped completely from Usage projection', () => {
   const items = projection([
-    { id: 'magnific', kind: 'unitCredits', source: 'verified', available: true, updatedAt: '2026-10-18T13:55:00Z', remaining: 0, renewsAt: null, monthlyGrantedAmount: 1000 },
+    { id: 'magnific', kind: 'unitCredits', source: 'verified', available: true, updatedAt: '2026-10-18T13:55:00Z', remaining: 179, renewsAt: null, monthlyGrantedAmount: 1000 },
   ]);
-  const credits = byId(items, 'provider.magnific.credits');
-  assert.equal(credits.value, null);
-  assert.equal(credits.unit, 'credits');
-  assert.equal(credits.nullReason, 'not_auto');
-  assert.equal(credits.detail, undefined);
+  assert.equal(items.some(item => item.id.startsWith('provider.magnific.')), false);
 });
 
 test('projection respects provider deadlines and separately ages quota extras', () => {
@@ -510,7 +506,7 @@ test('a confirmed balance carries the day its credit lapses, and is expired past
   assert.equal(byId(after, 'provider.claude-api.balance').expired, true);
 });
 
-test('Refuseless USD and Magnific credits keep their units and priority, without Antigravity, nanoGPT or Venice', () => {
+test('Refuseless USD keeps its unit and priority, without Antigravity, nanoGPT, Venice, or removed Magnific', () => {
   const items = projection([
     { id: 'nanogpt', available: true, source: 'live', updatedAt: '2026-10-29T04:58:00Z',
       windows: [{ label: 'Weekly', remaining: 80, windowMinutes: 10080 }] },
@@ -524,21 +520,18 @@ test('Refuseless USD and Magnific credits keep their units and priority, without
     { id: 'antigravity', available: true, updatedAt: '2026-10-29T04:58:00Z',
       windows: [{ label: 'Weekly', remaining: 90 }] },
   ]);
-  assert.deepEqual([...new Set(items.map(item => item.id.split('.')[1]))].slice(0, 11),
+  assert.deepEqual([...new Set(items.map(item => item.id.split('.')[1]))].slice(0, 10),
     ['opencode-go', 'claude', 'codex', 'google-ai-pro-ultra',
-      'muse-Muse1', 'muse-Muse2', 'muse-Muse3', 'magnific', 'claude-api', 'grok-bot', 'refuseless']);
+      'muse-Muse1', 'muse-Muse2', 'muse-Muse3', 'claude-api', 'grok-bot', 'refuseless']);
   assert.equal(byId(items, 'provider.codex.quota').label, 'ChatGPT (Pi)');
   assert.equal(items.some(item => item.id.startsWith('provider.venice.')), false);
   assert.equal(items.some(item => item.id.startsWith('provider.antigravity.')), false);
   assert.equal(items.some(item => item.id.startsWith('provider.nanogpt.')), false);
+  assert.equal(items.some(item => item.id.startsWith('provider.magnific.')), false);
   const refuseless = byId(items, 'provider.refuseless.balance');
   assert.equal(refuseless.unit, 'usd');
   assert.equal(refuseless.value, 14.5);
   assert.equal(refuseless.detail.components[0].amount, 2);
-  const magnific = byId(items, 'provider.magnific.credits');
-  assert.equal(magnific.unit, 'credits');
-  assert.equal(magnific.value, 2100);
-  assert.equal(magnific.detail.creditUnit, 'AI credits');
 });
 
 test('Google AI Ultra keeps its windows and active mark; Pro Sub2-4 ride along as optional rows in its group', () => {

@@ -541,7 +541,7 @@ final class LAAModelEffortSelectionTests: XCTestCase {
             .limitedTime
         )
 
-        // Pi + ChatGPT OAuth subscription models belong in メイン（定額） for both Work and Chat.
+        // Pi + ChatGPT OAuth subscription models are On Hold (pending cancellation, 2026-12-05) for both Work and Chat.
         let piWorkHarness = try XCTUnwrap(LAAHarness.work("pi"))
         let piChatHarness = LAAHarness.chat(provider: "laa-pi")
         for gptModel in ["gpt-6.2-astra", "gpt-6.2-sol", "gpt-6.1-terra"] {
@@ -552,7 +552,7 @@ final class LAAModelEffortSelectionTests: XCTestCase {
                     provider: "pi",
                     metered: false
                 ),
-                .mainSubscription
+                .onHold
             )
             XCTAssertEqual(
                 LAAModelPickerCategorizer.category(
@@ -561,7 +561,7 @@ final class LAAModelEffortSelectionTests: XCTestCase {
                     provider: "laa-pi",
                     metered: false
                 ),
-                .mainSubscription
+                .onHold
             )
         }
 
@@ -772,19 +772,23 @@ final class LAAModelEffortSelectionTests: XCTestCase {
             currentChoiceID: "laa-agy\u{1F}gemini-4-neon",
             identifier: "composer.runtime"
         ) { _ in }
-        let allItems = snapshot.categories.flatMap(\.items)
+        let activeItems = snapshot.categories.flatMap(\.items)
+        let allItems = activeItems + snapshot.onHoldItems
         XCTAssertEqual(allItems.count, 18)
+        XCTAssertEqual(activeItems.count, 12, "12 active models stay in the primary categories")
+        XCTAssertEqual(snapshot.onHoldItems.count, 6, "OpenCode, Refuseless, and GPT models fold into bottom On Hold")
         // 3. Every staff picker item (especially Staff Neon on laa-agy) displays Hermes icon — matching post-selection capsule
         for item in allItems {
             XCTAssertEqual(item.harness.kind, .hermes, "Staff picker item \(item.id) must display Hermes icon")
         }
-        let neonItem = try XCTUnwrap(allItems.first { $0.provider == "laa-agy" && $0.model == "gemini-4-neon" })
+        let neonItem = try XCTUnwrap(activeItems.first { $0.provider == "laa-agy" && $0.model == "gemini-4-neon" })
         XCTAssertEqual(neonItem.harness.kind, .hermes)
         XCTAssertTrue(neonItem.isCurrent)
 
-        let minimaxItem = try XCTUnwrap(allItems.first { $0.provider == "laa-pi" && $0.model == "minimax-m4" })
+        let minimaxItem = try XCTUnwrap(snapshot.onHoldItems.first { $0.provider == "laa-pi" && $0.model == "minimax-m4" })
         XCTAssertEqual(minimaxItem.title, "MiniMax M4")
         XCTAssertTrue(minimaxItem.nonConfidential)
+        XCTAssertTrue(minimaxItem.onHold)
         XCTAssertEqual(minimaxItem.subtitle, "OpenCode Go 定額 · Pi（手動・非機密専用）")
 
         let categoryByID = Dictionary(uniqueKeysWithValues: snapshot.categories.flatMap { cat in
@@ -792,18 +796,194 @@ final class LAAModelEffortSelectionTests: XCTestCase {
         })
         XCTAssertEqual(categoryByID["hermes|laa-agy\u{1F}gemini-4-neon"], LAAModelPickerCategory.Kind.mainSubscription.rawValue)
         XCTAssertEqual(categoryByID["hermes|laa-agy\u{1F}claude-opus-5-5"], LAAModelPickerCategory.Kind.mainSubscription.rawValue)
-        XCTAssertEqual(categoryByID["hermes|laa-pi\u{1F}gpt-6.2-astra"], LAAModelPickerCategory.Kind.mainSubscription.rawValue)
-        XCTAssertEqual(categoryByID["hermes|laa-pi\u{1F}minimax-m4"], LAAModelPickerCategory.Kind.piAndApi.rawValue)
         XCTAssertEqual(categoryByID["hermes|laa-pi\u{1F}claude-opus-5-5"], LAAModelPickerCategory.Kind.piAndApi.rawValue)
-        XCTAssertEqual(categoryByID["hermes|laa-pi\u{1F}kimi-k3.1-pro-abliterated"], LAAModelPickerCategory.Kind.uncensoredLocal.rawValue)
         XCTAssertEqual(categoryByID["hermes|laa-pi\u{1F}laa-colab-open-llm"], LAAModelPickerCategory.Kind.uncensoredLocal.rawValue)
         XCTAssertEqual(categoryByID["hermes|laa-devin\u{1F}swe-2-1-medium"], LAAModelPickerCategory.Kind.limitedTime.rawValue)
+        let onHoldIDs = Set(snapshot.onHoldItems.map(\.id))
+        XCTAssertTrue(onHoldIDs.contains("hermes|laa-pi\u{1F}gpt-6.2-astra"))
+        XCTAssertTrue(onHoldIDs.contains("hermes|laa-pi\u{1F}gpt-6.2-sol"))
+        XCTAssertTrue(onHoldIDs.contains("hermes|laa-pi\u{1F}gpt-6.1-terra"))
+        XCTAssertTrue(onHoldIDs.contains("hermes|laa-pi\u{1F}deepseek-v4.1-flash"))
+        XCTAssertTrue(onHoldIDs.contains("hermes|laa-pi\u{1F}minimax-m4"))
+        XCTAssertTrue(onHoldIDs.contains("hermes|laa-pi\u{1F}kimi-k3.1-pro-abliterated"))
 
         // Work Session harness icons stay distinct (Antigravity / Claude Code / Pi / Devin)
         XCTAssertEqual(LAAHarness.work("antigravity")?.kind, .antigravity)
         XCTAssertEqual(LAAHarness.work("claude")?.kind, .claudeCode)
         XCTAssertEqual(LAAHarness.work("pi-opencode-go")?.kind, .pi)
         XCTAssertEqual(LAAHarness.work("devin")?.kind, .devin)
+    }
+
+    /// Owner 2026-12-05 (fup_3b3bcffa91e2 & fup_cf68d5359595):
+    /// 1) Centralized On Hold copy constant (`LAAHeldServicesCopy.sectionTitle`).
+    /// 2) Two-tier local/Colab Pi models (`qwen3.5:4b` Mac mini + 4 Colab models) are visible in BOTH
+    ///    Work Session and Staff Chat active categories (never hidden by retired `qwen3:4b` filter or On Hold).
+    /// 3) OpenCode, Refuseless, and GPT models fold into bottom collapsed `onHoldItems` in BOTH Session and Chat,
+    ///    and are excluded from automatic initial default selection.
+    func testOnHoldDisclosurePartitionAndTwoTierPiLocalColabModels() throws {
+        XCTAssertEqual(LAAHeldServicesCopy.sectionTitle, "On Hold")
+
+        // Colon-preserving normalization keeps active `qwen3.5:4b` distinct from retired `qwen3:4b`.
+        XCTAssertEqual(LAAModelFilter.normalizeKey("qwen3.5:4b"), "qwen3-5:4b")
+        XCTAssertEqual(LAAModelFilter.normalizeKey("qwen3:4b"), "qwen3:4b")
+        XCTAssertEqual(LAAChatModelAllowList.key("qwen3.5:4b"), "qwen3-5:4b")
+        XCTAssertFalse(LAAModelFilter.isHiddenByPolicy("qwen3.5:4b"))
+        XCTAssertTrue(LAAModelFilter.isHiddenByPolicy("qwen3:4b"))
+
+        // Readable names and uncensored flags for two-tier local/Colab models.
+        XCTAssertEqual(LAAModelCapsule.readableName("qwen3.5:4b"), "Qwen 3.5 4B (Mac mini)")
+        XCTAssertEqual(LAAModelCapsule.readableName("laa-colab-open-llm"), "Gemma 4 26B-A4B Abliterated")
+        XCTAssertEqual(LAAModelCapsule.readableName("laa-colab-open-llm-qwen36"), "Qwen 3.6 35B-A3B Abliterated")
+        XCTAssertEqual(LAAModelCapsule.readableName("laa-colab-open-llm-qwen4"), "Qwen 4 35B-A3B Uncensored")
+        XCTAssertEqual(LAAModelCapsule.readableName("laa-colab-open-llm-heavy"), "Qwen 3.5 122B-A10B Abliterated")
+        XCTAssertFalse(LAAModelFilter.isUncensored(model: "qwen3.5:4b", provider: "pi-local"))
+        XCTAssertTrue(LAAModelFilter.isUncensored(model: "laa-colab-open-llm-qwen36", provider: "pi-colab-llm"))
+        XCTAssertTrue(LAAModelFilter.isUncensored(model: "laa-colab-open-llm-qwen4", provider: "pi-colab-llm"))
+        XCTAssertTrue(LAAModelFilter.isUncensored(model: "laa-colab-open-llm-heavy", provider: "pi-colab-llm"))
+
+        let json = #"""
+        {"profiles":[
+          {"id":"opus-medium","label":"Claude Opus 5.5","provider":"claude","model":"claude-opus-5-5","effort":"medium","fast":true,"billing":"Claude 定額"},
+          {"id":"pi-local-medium","label":"Qwen 3.5 4B (Mac mini)","provider":"pi-local","model":"qwen3.5:4b","effort":"medium","fast":false,"manual":true,"billing":"Mac mini ローカル · Pi（私的データ可・従量0）"},
+          {"id":"pi-colab-llm-medium","label":"Gemma 4 26B-A4B (Colab L4)","provider":"pi-colab-llm","model":"laa-colab-open-llm","effort":"medium","fast":false,"manual":true,"nonConfidential":true,"billing":"Colab L4 · Pi（公開データ専用・無検閲）"},
+          {"id":"pi-colab-qwen36-medium","label":"Qwen 3.6 35B-A3B (Colab L4)","provider":"pi-colab-llm","model":"laa-colab-open-llm-qwen36","effort":"medium","fast":false,"manual":true,"nonConfidential":true,"billing":"Colab L4 · Pi（公開データ専用・無検閲）"},
+          {"id":"pi-colab-qwen4-medium","label":"Qwen 4 35B-A3B (Colab A100)","provider":"pi-colab-llm","model":"laa-colab-open-llm-qwen4","effort":"medium","fast":false,"manual":true,"nonConfidential":true,"billing":"Colab A100 · Pi（公開データ専用・無検閲）"},
+          {"id":"pi-colab-heavy-medium","label":"Qwen 3.5 122B-A10B (Colab A100)","provider":"pi-colab-llm","model":"laa-colab-open-llm-heavy","effort":"medium","fast":false,"manual":true,"nonConfidential":true,"billing":"Colab A100 · Pi（公開データ専用・無検閲）"},
+          {"id":"pi-sol-high","label":"GPT-6.2 Sol","provider":"pi","model":"gpt-6.2-sol","effort":"high","fast":false,"manual":true,"onHold":true,"billing":"ChatGPT 定額 · Pi"},
+          {"id":"pi-minimax-m4-high","label":"MiniMax M4","provider":"pi-opencode-go","model":"minimax-m4","effort":"high","fast":false,"manual":true,"nonConfidential":true,"onHold":true,"billing":"OpenCode Go 定額 · Pi（手動・非機密専用）"},
+          {"id":"pi-kimi-abliterated-high","label":"Kimi K3.1 Pro Abliterated","provider":"pi-refuseless","model":"kimi-k3.1-pro-abliterated","effort":"high","fast":false,"manual":true,"onHold":true,"billing":"Refuseless 従量 · Pi（Abliterated）"}
+        ],"defaultProfile":"opus-medium","defaultMode":"bypass",
+         "chat":{"models":[
+           {"chatProvider":"claude-subscription-directsdk-experimental","chatModel":"claude-opus-5-5","efforts":["medium","high"],"billing":"Claude 定額"},
+           {"chatProvider":"laa-pi","chatModel":"qwen3.5:4b","efforts":["medium","high"],"billing":"Mac mini ローカル · Pi（私的データ可・従量0）","manual":true},
+           {"chatProvider":"laa-pi","chatModel":"laa-colab-open-llm","efforts":["medium","high"],"billing":"Colab L4 · Pi（公開データ専用・無検閲）","manual":true,"nonConfidential":true,"uncensored":true},
+           {"chatProvider":"laa-pi","chatModel":"laa-colab-open-llm-qwen36","efforts":["medium","high"],"billing":"Colab L4 · Pi（公開データ専用・無検閲）","manual":true,"nonConfidential":true,"uncensored":true},
+           {"chatProvider":"laa-pi","chatModel":"laa-colab-open-llm-qwen4","efforts":["medium","high"],"billing":"Colab A100 · Pi（公開データ専用・無検閲）","manual":true,"nonConfidential":true,"uncensored":true},
+           {"chatProvider":"laa-pi","chatModel":"laa-colab-open-llm-heavy","efforts":["medium","high"],"billing":"Colab A100 · Pi（公開データ専用・無検閲）","manual":true,"nonConfidential":true,"uncensored":true},
+           {"chatProvider":"laa-pi","chatModel":"gpt-6.2-sol","efforts":["high"],"billing":"ChatGPT 定額 · Pi","manual":true,"onHold":true},
+           {"chatProvider":"laa-pi","chatModel":"minimax-m4","efforts":["high"],"billing":"OpenCode Go 定額 · Pi（手動・非機密専用）","manual":true,"nonConfidential":true,"onHold":true},
+           {"chatProvider":"laa-pi","chatModel":"kimi-k3.1-pro-abliterated","efforts":["high"],"billing":"Refuseless 従量 · Pi（Abliterated）","manual":true,"uncensored":true,"onHold":true}
+         ]}}
+        """#
+        let decoded = try JSONDecoder().decode(LAAWorkSessionOptions.self, from: Data(json.utf8))
+
+        // Held and local/Colab manual profiles are never auto-selected as initial default.
+        for forbiddenDefault in ["pi-local-medium", "pi-colab-llm-medium", "pi-sol-high", "pi-minimax-m4-high", "pi-kimi-abliterated-high"] {
+            XCTAssertEqual(
+                LAAWorkModelSelection.initialDefaultProfile(in: decoded, last: .init(profile: forbiddenDefault, fast: false)).profile,
+                "opus-medium",
+                "\(forbiddenDefault) must not become initial default"
+            )
+        }
+
+        // Work Session picker partition.
+        let sessionSnapshot = LAAWorkModelSelection.pickerSnapshot(
+            options: decoded,
+            selectedProfileID: "opus-medium",
+            fast: false,
+            identifier: "test.session"
+        ) { _ in }
+        let sessionLocalModels = Set(
+            sessionSnapshot.categories
+                .first { $0.id == LAAModelPickerCategory.Kind.uncensoredLocal.rawValue }?
+                .items.map(\.model) ?? []
+        )
+        XCTAssertEqual(sessionLocalModels, [
+            "qwen3.5:4b",
+            "laa-colab-open-llm",
+            "laa-colab-open-llm-qwen36",
+            "laa-colab-open-llm-qwen4",
+            "laa-colab-open-llm-heavy",
+        ])
+        XCTAssertEqual(
+            Set(sessionSnapshot.onHoldItems.map(\.model)),
+            ["gpt-6.2-sol", "minimax-m4", "kimi-k3.1-pro-abliterated"]
+        )
+
+        // Staff Chat picker partition.
+        let allow = try XCTUnwrap(LAAChatModelAllowList(options: decoded))
+        func info(_ id: String) -> ModelInfo { ModelInfo(id: id, label: nil, reasoningCapable: true) }
+        let providers = [
+            ProviderInfo(name: "claude-subscription-directsdk-experimental", models: [info("claude-opus-5-5[1m]")]),
+            ProviderInfo(name: "laa-pi", models: [
+                "qwen3.5:4b",
+                "laa-colab-open-llm",
+                "laa-colab-open-llm-qwen36",
+                "laa-colab-open-llm-qwen4",
+                "laa-colab-open-llm-heavy",
+                "gpt-6.2-sol",
+                "minimax-m4",
+                "kimi-k3.1-pro-abliterated",
+            ].map(info)),
+        ]
+        let chatChoices = LAAChatModelCatalog.choices(
+            providers,
+            visibility: ModelVisibility(),
+            runningModel: "claude-opus-5-5[1m]",
+            runningProvider: "claude-subscription-directsdk-experimental",
+            allowed: allow,
+            profile: "laa-monet"
+        )
+        let chatSnapshot = LAAChatModelCatalog.pickerSnapshot(
+            choices: chatChoices,
+            runningHarness: LAAHarness.chat(provider: "claude-subscription-directsdk-experimental"),
+            currentChoiceID: "claude-subscription-directsdk-experimental\u{1F}claude-opus-5-5[1m]",
+            identifier: "test.chat"
+        ) { _ in }
+        let chatLocalModels = Set(
+            chatSnapshot.categories
+                .first { $0.id == LAAModelPickerCategory.Kind.uncensoredLocal.rawValue }?
+                .items.map(\.model) ?? []
+        )
+        XCTAssertEqual(chatLocalModels, [
+            "qwen3.5:4b",
+            "laa-colab-open-llm",
+            "laa-colab-open-llm-qwen36",
+            "laa-colab-open-llm-qwen4",
+            "laa-colab-open-llm-heavy",
+        ])
+        XCTAssertEqual(
+            Set(chatSnapshot.onHoldItems.map(\.model)),
+            ["gpt-6.2-sol", "minimax-m4", "kimi-k3.1-pro-abliterated"]
+        )
+    }
+
+    /// Owner 2026-12-05 (fup_24642ce99de6): Magnific is removed completely from Atelier;
+    /// upscale engines unify to Colab GPU (`colab-ultra`) and Local (`local`), even if
+    /// an older Astrantia snapshot still advertises `magnific`.
+    func testAtelierRemovesMagnificAndUnifiesUpscaleToColabAndLocal() throws {
+        let capability = LAAAtelierCapability(
+            version: 1,
+            projectId: "atelier-202612",
+            providers: [],
+            aspects: ["1:1", "16:9"],
+            stylePacks: [],
+            media: [
+                .init(
+                    kind: "upscale",
+                    label: "Upscale",
+                    lane: "direct",
+                    needsSource: "asset",
+                    engines: [
+                        .init(id: "magnific", label: "Magnific", readiness: "ready", checkedAt: "2026-12-05T00:00:00Z"),
+                        .init(id: "colab-ultra", label: "Colab Ultra", readiness: "ready", checkedAt: "2026-12-05T00:00:00Z"),
+                        .init(id: "local", label: "Local", readiness: "ready", checkedAt: "2026-12-05T00:00:00Z"),
+                    ]
+                )
+            ]
+        )
+        let upscale = try XCTUnwrap(capability.mediaOptions.first { $0.kind == "upscale" })
+        XCTAssertEqual(upscale.engines.map(\.id), ["colab-ultra", "local"])
+        XCTAssertFalse(upscale.engines.contains { $0.id == "magnific" })
+
+        XCTAssertFalse(capability.permits(.init(kind: "upscale", provider: "magnific", sourceAssetId: "asset-1", target: "4k")))
+        XCTAssertTrue(capability.permits(.init(kind: "upscale", provider: "colab-ultra", sourceAssetId: "asset-1", target: "4k")))
+        XCTAssertTrue(capability.permits(.init(kind: "upscale", provider: "local", sourceAssetId: "asset-1", target: "4k")))
+
+        let colabCopy = LAAAtelierCopy.engineDisplay(id: "colab-ultra", rawLabel: "Colab Ultra", kind: "upscale")
+        XCTAssertEqual(colabCopy.compactLabel, "Colab GPU")
+        let localCopy = LAAAtelierCopy.engineDisplay(id: "local", rawLabel: "Local", kind: "upscale")
+        XCTAssertEqual(localCopy.compactLabel, "ローカル拡大")
     }
 }
 #endif

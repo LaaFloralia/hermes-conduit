@@ -29,10 +29,10 @@ const PAID_ROUTES = { 'hermes-claude-api': { prefix: 'anthropic:', suffix: '（A
   'claude-api': { prefix: '', suffix: '（API）' }, 'pi-openai-api': { prefix: '', suffix: '（API）' },
   'pi-gemini-api': { prefix: '', suffix: '（API）' }, 'pi-claude-api': { prefix: '', suffix: '（API）' } };
 const MANUAL_API_ROUTES = new Set(['dsh-refuseless', 'pi-refuseless', 'pi-gemini-api', 'pi-claude-api', 'claude-api', 'pi-openai-api', 'hermes-claude-api', 'hermes-openai-api', 'dsh-venice']);
-const MANUAL_OPT_IN_ROUTES = new Set(['pi-opencode-go', 'pi-colab-llm']);
+const MANUAL_OPT_IN_ROUTES = new Set(['pi-opencode-go', 'pi-colab-llm', 'pi-local']);
 const UNCENSORED_ROUTES = new Set(['dsh-refuseless', 'pi-refuseless', 'pi-colab-llm']);
-const NON_CONFIDENTIAL_ROUTES = new Set(['dsh', 'pi-opencode-go', 'opencode-go']);
-const NON_DEFAULT_PROVIDERS = new Set([...MANUAL_API_ROUTES, ...MANUAL_OPT_IN_ROUTES, 'pi-local', 'dsh']);
+const NON_CONFIDENTIAL_ROUTES = new Set(['dsh', 'pi-opencode-go', 'opencode-go', 'pi-colab-llm']);
+const NON_DEFAULT_PROVIDERS = new Set([...MANUAL_API_ROUTES, ...MANUAL_OPT_IN_ROUTES, 'pi', 'pi-local', 'dsh']);
 const ORCHESTRATOR_MODELS = new Set(['gemini-pro-orchestrator-neon']);
 // The model id a Work entrance and the launch body carry for a profile.
 const DSH_ROUTES = { dsh: 'opencode-go', 'dsh-venice': 'venice', 'dsh-refuseless': 'refuseless' };
@@ -52,8 +52,18 @@ function billingLabel(provider, model) {
     case 'pi-opencode-go': return 'OpenCode Go 定額 · Pi（手動・非機密専用）';
     case 'dsh-refuseless': return 'Refuseless 従量 · DSH Orchestrator';
     case 'pi-refuseless': return 'Refuseless 従量 · Pi（Abliterated）';
-    case 'pi-colab-llm': return 'Colab L4 · Pi（無検閲 / Mildly Routine）';
-    case 'pi-local': return 'Local LLM（撤去済み）';
+    case 'pi-colab-llm':
+      if (model === 'colab-qwen4-35b-a3b' || model === 'laa-colab-open-llm-qwen4') {
+        return 'Colab A100 · Pi（公開データ専用・無検閲）';
+      }
+      if (model === 'colab-qwen3.5-122b-a10b' || model === 'laa-colab-open-llm-heavy') {
+        return 'Colab A100 · Pi（公開データ専用・Heavy MoE）';
+      }
+      if (model === 'colab-qwen3.6-35b-a3b' || model === 'laa-colab-open-llm-qwen36') {
+        return 'Colab L4 · Pi（公開データ専用・中位MoE）';
+      }
+      return 'Colab L4 · Pi（公開データ専用・高速）';
+    case 'pi-local': return 'Mac mini ローカル · Pi（私的データ可・従量0）';
     case 'devin': return model === 'swe-2.1' ? 'Devin Pro（12-08まで無料）' : model === 'swe-2' ? 'Devin Pro（12-08終了）' : 'Devin Pro（従量枠）';
     default: return null;
   }
@@ -102,7 +112,7 @@ function entranceExists(table, profile, statuses = ['manual']) {
   return typeof modelId === 'string' && (table.entrances ?? []).some((entry) => {
     const route = workRoute(entry);
     return statuses.includes(entry.status) && route?.provider === profile.harness && expandModelId(table, route.model) === wire &&
-      (route.thinking === profile.effort || (['dsh-venice', 'dsh-refuseless', 'pi-refuseless', 'pi-opencode-go', 'pi-colab-llm', 'pi-gemini-api', 'pi-claude-api', 'antigravity'].includes(profile.harness) && route.thinking == null));
+      (route.thinking === profile.effort || (['dsh-venice', 'dsh-refuseless', 'pi-refuseless', 'pi-opencode-go', 'pi-colab-llm', 'pi-local', 'pi-gemini-api', 'pi-claude-api', 'antigravity'].includes(profile.harness) && route.thinking == null));
   });
 }
 
@@ -146,11 +156,13 @@ function pickerOptions(table, availability) {
       if (agy3p && !entranceExists(table, profile, profile.manual === true ? ['manual', 'active'] : ['active'])) continue;
       const billing = billingLabel(provider, model);
       const nonConfidential = NON_CONFIDENTIAL_ROUTES.has(provider);
+      const onHold = table.pools?.[profile.pool]?.status === 'on_hold';
       choices.push(withAvailability({ id, label: table.models[model].label ?? modelId, provider,
         model: wire, effort, fast: fastSupported(provider, modelId),
         ...(billing ? { billing } : {}),
         ...(uncensored ? { uncensored: true } : {}),
         ...(nonConfidential ? { nonConfidential: true } : {}),
+        ...(onHold ? { onHold: true } : {}),
         ...(metered ? { manual: true, metered: true } : (provider === 'dsh' || manualOptIn || profile.manual === true || isOrchestrator) ? { manual: true, metered: false } : {}) },
       availability?.(provider) ?? null));
       efforts.add(effort);
@@ -169,6 +181,7 @@ function pickerOptions(table, availability) {
     const anyMetered = choices.some((choice) => choice.metered === true);
     const anyUncensored = choices.some((choice) => choice.uncensored === true);
     const anyNonConfidential = choices.some((choice) => choice.nonConfidential === true);
+    const anyOnHold = choices.some((choice) => choice.onHold === true);
     models.push({ harnessId: effectiveHarnessId, provider: first.provider, model: first.model, label: first.label,
       ...('harness' in first ? { harness: first.harness } : {}),
       ...(first.billing ? { billing: first.billing } : {}),
@@ -176,6 +189,7 @@ function pickerOptions(table, availability) {
       ...('fastHarness' in first ? { fastHarness: first.fastHarness } : {}),
       ...(anyUncensored ? { uncensored: true } : {}),
       ...(anyNonConfidential ? { nonConfidential: true } : {}),
+      ...(anyOnHold ? { onHold: true } : {}),
       ...(anyMetered ? { metered: true, manual: true } : allManual ? { manual: true } : {}),
       efforts: [...efforts], defaultEffort, profiles: choices.map((choice) => choice.id), surfaces });
     const { provider } = first;
@@ -195,6 +209,7 @@ function pickerOptions(table, availability) {
       ...(first.billing ? { billing: first.billing } : {}),
       ...(anyUncensored ? { uncensored: true } : {}),
       ...(anyNonConfidential ? { nonConfidential: true } : {}),
+      ...(anyOnHold ? { onHold: true } : {}),
       ...(anyMetered ? { metered: true, manual: true } : allManual ? { manual: true } : {}) });
   }
   const published = validDefault ? [...profiles.values()] : [];

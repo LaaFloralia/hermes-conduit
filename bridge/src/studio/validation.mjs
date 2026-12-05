@@ -33,7 +33,7 @@ export function validateRequest(value) {
     } else if (kind === 'audio') {
       if (provider !== 'google-ultra' || visualOptions || sourceAssetId !== undefined || target !== undefined) invalid();
     } else if (kind === 'upscale') {
-      if (!['magnific', 'local'].includes(provider) || visualOptions || typeof sourceAssetId !== 'string' ||
+      if (!['colab-ultra', 'local'].includes(provider) || visualOptions || typeof sourceAssetId !== 'string' ||
           !entity.test(sourceAssetId) || !['2k', '4k', '8k'].includes(target)) invalid();
     } else invalid();
     // Wire replay compares the validated bodies structurally. Never inject defaults.

@@ -225,21 +225,21 @@ final class LAAUsageWidgetTests: XCTestCase {
         let items = try [unavailable("fal"), unavailable("venice"), unavailable("jev"), unavailable("google-cloud"),
                          unavailable("google-flow"), unavailable("magnific", label: "Magnific"),
                          unavailable("antigravity"), unavailable("codex"), unavailable("claude")]
-        XCTAssertEqual(LAAUsageGroup.displayGroups(items).map(\.id), ["provider.claude", "provider.magnific",
-            "provider.venice"])
-        XCTAssertEqual(LAAUsageGroup.displayGroups(items).first?.label, "Claude")
+        XCTAssertEqual(LAAUsageGroup.displayGroups(items).map(\.id), ["provider.claude", "provider.codex"])
+        XCTAssertEqual(LAAUsageGroup.displayGroups(items).first?.label, "Claude Ultra")
+        XCTAssertFalse(LAAUsageGroup.displayGroups(items).contains { $0.id == "provider.magnific" })
         let refuseless = try item("refuseless", kind: "balance", label: "Refuseless", value: 30, unit: "usd")
         XCTAssertEqual(LAAUsageGroup.displayGroups([refuseless]).map(\.label), ["Refuseless"])
         XCTAssertEqual(LAAUsageGroup.displayGroups([refuseless]).first?.serviceURL?.host, "refuseless.com")
         XCTAssertFalse(LAAWidgetUsageBuilder.widgetSlots.contains { $0.provider == "refuseless" })
         let liquid = try item("liquid", kind: "usage", label: "Liquid AI", value: 1, unit: "tokens")
-        XCTAssertEqual(LAAUsageGroup.displayGroups([liquid]).map(\.label), ["Liquid AI"])
+        XCTAssertTrue(LAAUsageGroup.displayGroups([liquid]).isEmpty)
         XCTAssertEqual(LAAUsageGroup.displayGroups([try item("opencode-go", label: "OpenCode Go")]).map(\.label), ["OpenCode"])
         let widget = LAAWidgetUsageBuilder.make(items: items, receivedAt: now)
         XCTAssertEqual(widget.meters.map(\.label), ["Claude Ultra 7d", "Claude Ultra 5h", "Claude Ultra Mythos"])
         XCTAssertTrue(widget.meters.allSatisfy { !$0.available })
         XCTAssertEqual(LAAWidgetUsageBuilder.widgetMeters(widget).count, widget.meters.count)
-        let retired = ["jev", "google-cloud", "google-flow", "fal", "antigravity", "codex"]
+        let retired = ["jev", "google-cloud", "google-flow", "fal", "antigravity", "codex", "magnific"]
         XCTAssertFalse(widget.meters.contains { meter in retired.contains { meter.id.contains($0) } })
     }
 

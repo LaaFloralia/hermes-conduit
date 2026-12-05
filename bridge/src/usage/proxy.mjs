@@ -85,7 +85,7 @@ export const USAGE_PROVIDERS = Object.freeze([
   // the harness sends to. usage-meters reads the resident's snapshot (muse_usage.py).
   ...['Muse1', 'Muse2', 'Muse3'].map((account) => ({ id: `muse-${account}`, label: account,
     kind: 'quota', group: MUSE.id, groupName: MUSE.name })),
-  { id: 'magnific', label: 'Magnific', kind: 'unitCredits' },
+  // Magnific removed from Usage on 2026-12-05 (owner fup_24642ce99de6; Colab GPU + local upscaling cover all needs).
   { id: 'claude-api', label: 'Claude API', kind: 'balance' },
   { id: 'claude-api', label: 'Claude API', kind: 'cost', period: 'today' },
   { id: 'claude-api', label: 'Claude API', kind: 'cost', period: 'month' },

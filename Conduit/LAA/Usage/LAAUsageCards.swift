@@ -148,24 +148,20 @@ enum LAAUsageCardModel {
         return LAAUsageAge.text(observed, at: now)
     }
 
-    /// Magnific, Claude API and Refuseless: one amount on the card. A
-    /// balance counts down from its level after the last top-up, credits
-    /// from their grant; Claude API notes its expiry.
+    /// Claude API and Refuseless: one USD balance on the card, counting down
+    /// from its level after the last top-up; Claude API notes its expiry.
     static func amount(provider: String, items: [LAAUsageItem], now: Date) -> LAAUsageCardWindow {
-        let credits = provider == "magnific"
         let item = items.first {
-            $0.id == "provider.\(provider).\(credits ? "credits" : "balance")" && $0.source == "codexbar-usage-proxy"
+            $0.id == "provider.\(provider).balance" && $0.source == "codexbar-usage-proxy"
         }
         let lapsed = item?.isExpired(now: now) == true
         let value = lapsed ? nil : item?.availableValue
-        let unit = credits ? (item?.detail?.creditUnit ?? item?.unit ?? "credits") : "usd"
         let granted = item?.detail?.grantedAmount ?? item?.detail?.monthlyGrantedAmount
-        let fraction = credits ? LAAUsageMeterRule.grantFraction(remaining: value, granted: granted)
-            : LAAUsageMeterRule.balanceFraction(remaining: value, granted: granted)
+        let fraction = LAAUsageMeterRule.balanceFraction(remaining: value, granted: granted)
         let expiry = lapsed ? LAACopy.Usage.lapsed : LAAUsageValueText.expiry(item?.detail?.expiresOnUtc)
-        return LAAUsageCardWindow(id: credits ? "credits" : "balance", label: credits ? "Credits" : "Balance",
+        return LAAUsageCardWindow(id: "balance", label: "Balance",
                                   remainingPercent: nil, resetsAt: nil,
-                                  amount: LAAUsageValueText.text(value, unit: unit), amountFraction: fraction,
+                                  amount: LAAUsageValueText.text(value, unit: "usd"), amountFraction: fraction,
                                   note: expiry)
     }
 

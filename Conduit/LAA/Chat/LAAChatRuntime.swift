@@ -253,6 +253,7 @@ enum LAAChatModelCatalog {
         var billing: String? = nil
         var metered: Bool = false
         var nonConfidential: Bool = false
+        var onHold: Bool? = nil
         var id: String { provider + "\u{1F}" + model }
     }
 
@@ -332,7 +333,8 @@ enum LAAChatModelCatalog {
                         current: model.id == runningModel && running,
                         billing: meta?.billing,
                         metered: meta?.metered ?? LAAHarness.metered(chatProvider: provider.name),
-                        nonConfidential: meta?.nonConfidential ?? defaultNonConfidential
+                        nonConfidential: meta?.nonConfidential ?? defaultNonConfidential,
+                        onHold: meta?.onHold
                     )
                 }
             guard isClaudeSubscription(provider) else { return listed }
@@ -348,7 +350,8 @@ enum LAAChatModelCatalog {
                         current: id == runningModel && running,
                         billing: meta?.billing,
                         metered: meta?.metered ?? false,
-                        nonConfidential: meta?.nonConfidential ?? false
+                        nonConfidential: meta?.nonConfidential ?? false,
+                        onHold: meta?.onHold
                     )
                 }
             return extras + listed
@@ -447,7 +450,8 @@ enum LAAChatModelCatalog {
                         model: choice.model,
                         provider: choice.provider,
                         metered: isMetered,
-                        billing: choice.billing
+                        billing: choice.billing,
+                        onHold: choice.onHold
                     )
                     let item = LAAModelPickerCategory.Item(
                         id: "\(group.harness.id)|\(choice.id)",
@@ -466,11 +470,13 @@ enum LAAChatModelCatalog {
                 }
             }
         }
+        let partitioned = LAAModelPickerCategorizer.partition(categorized)
         return LAAModelPickerSnapshot(
             title: title,
             notices: allNotices,
             topActions: topActions,
-            categories: LAAModelPickerCategorizer.group(categorized)
+            categories: partitioned.categories,
+            onHoldItems: partitioned.onHoldItems
         )
     }
 
@@ -495,6 +501,7 @@ struct LAAChatModelAllowList: Equatable, Codable {
         var manual: Bool = false
         var uncensored: Bool = false
         var nonConfidential: Bool = false
+        var onHold: Bool? = nil
         var efforts: [String]? = nil
     }
 
@@ -555,6 +562,7 @@ struct LAAChatModelAllowList: Equatable, Codable {
                         manual: row.manual == true,
                         uncensored: row.uncensored == true,
                         nonConfidential: row.nonConfidential == true,
+                        onHold: row.onHold,
                         efforts: (row.efforts?.isEmpty == false) ? row.efforts : nil
                     )
                 }
@@ -628,7 +636,9 @@ struct LAAChatModelAllowList: Equatable, Codable {
             raw = last.lowercased()
         }
         if let bracket = raw.firstIndex(of: "[") { raw = String(raw[..<bracket]) }
-        if let colon = raw.lastIndex(of: ":") { raw = String(raw[raw.index(after: colon)...]) }
+        for routePrefix in ["openai-api:", "openai:", "anthropic:", "google:", "gemini:", "custom:"] where raw.hasPrefix(routePrefix) {
+            raw = String(raw.dropFirst(routePrefix.count))
+        }
         if let slash = raw.lastIndex(of: "/") { raw = String(raw[raw.index(after: slash)...]) }
         raw = raw.replacingOccurrences(of: ".", with: "-")
         if raw.count > 9 {

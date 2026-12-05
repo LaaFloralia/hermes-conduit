@@ -278,9 +278,15 @@ struct LAAAtelierCapability: Codable, Equatable {
     var mediaOptions: [Media] {
         guard version == 1 else { return [] }
         if let media {
-            return media.filter {
-                (["image", "video", "audio", "upscale"].contains($0.kind) && $0.lane == "direct") ||
-                ($0.template != nil && $0.lane == "studio")
+            return media.compactMap { item in
+                let allowed = (["image", "video", "audio", "upscale"].contains(item.kind) && item.lane == "direct") ||
+                    (item.template != nil && item.lane == "studio")
+                guard allowed else { return nil }
+                // Magnific retired 2026-12-05 (fup_24642ce99de6): drop even if an older Astrantia snapshot sends it.
+                let engines = item.engines.filter { $0.id.lowercased() != "magnific" }
+                if item.lane == "direct" && engines.isEmpty { return nil }
+                return Media(kind: item.kind, label: item.label, lane: item.lane,
+                             needsSource: item.needsSource, engines: engines)
             }
         }
         return ["image", "video"].compactMap { kind in
@@ -305,7 +311,7 @@ struct LAAAtelierCapability: Codable, Equatable {
         case "audio":
             return engine.id == "google-ultra" && !visualOptions && generate.sourceAssetId == nil && generate.target == nil
         case "upscale":
-            return ["magnific", "local"].contains(engine.id) && !visualOptions &&
+            return ["colab-ultra", "local"].contains(engine.id) && !visualOptions &&
                 (generate.sourceAssetId?.wholeMatch(of: #/[a-zA-Z0-9-]{1,100}/#) != nil) &&
                 ["2k", "4k", "8k"].contains(generate.target ?? "")
         default: return false
