@@ -1423,6 +1423,7 @@ private struct SettingsHome: View {
         VStack(alignment: .leading, spacing: 8) {
             LAASectionHeader("接続")
             LAAMacSettingsCard()
+            LAAHaruCallSettingsRow()
         }
         VStack(alignment: .leading, spacing: 8) {
             LAASectionHeader("プロフィール")

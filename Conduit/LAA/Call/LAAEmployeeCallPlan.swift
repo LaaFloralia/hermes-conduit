@@ -4,23 +4,116 @@ import Foundation
 /// Captured before CallKit starts, so a chat's workspace cannot change the
 /// employee, voice, or engine selected for the call.
 struct LAAEmployeeCallPlan: Equatable {
-    let id: UUID = UUID()
+    enum Route: Equatable {
+        case engine(VoiceCallEngine)
+        case haru(fallback: VoiceCallEngine?)
+    }
+
+    let id: UUID
     let profile: String
     /// The engine's own name for the voice. Nil where the engine has none to
-    /// choose: Local Live speaks in the speech server's voice.
+    /// choose: Local Live speaks in the speech server's voice; Haru uses `voiceSlot`.
     let voice: String?
     let dashboardID: UUID?
-    /// Resolved for this call from the Mac's setting (LAAStaffCallEngine).
+    /// Standard voice engine (or Haru's fallback engine when `route` is `.haru`).
     let engine: VoiceCallEngine
+    /// Active call route (standard engine or Haru with optional one-shot fallback).
+    let route: Route
+    /// Per-staff Haru reference voice slot id (`"monet"`, `"cto"`, …); nil for standard engines.
+    let voiceSlot: String?
+    /// True once this plan has already transitioned from Haru to its fallback engine.
+    let fellBackFromHaru: Bool
+
+    var isHaru: Bool {
+        if case .haru = route { return true }
+        return false
+    }
+
+    /// The standard `VoiceCallEngine` currently executing this plan; nil while Haru runs.
+    var activeVoiceEngine: VoiceCallEngine? {
+        if case .engine(let active) = route { return active }
+        return nil
+    }
+
+    var haruFallbackEngine: VoiceCallEngine? {
+        if case .haru(let fallback) = route { return fallback }
+        return nil
+    }
 
     /// The engines an employee call may run on. GPT-Live is not one: LAA has
     /// no GPT contract (D-42), so no plan can name it.
     static let engines: [VoiceCallEngine] = [.geminiLive, .localLive]
 
+    init(
+        id: UUID = UUID(),
+        profile: String,
+        voice: String?,
+        dashboardID: UUID?,
+        engine: VoiceCallEngine,
+        route: Route? = nil,
+        voiceSlot: String? = nil,
+        fellBackFromHaru: Bool = false
+    ) {
+        self.id = id
+        self.profile = profile
+        self.voice = voice
+        self.dashboardID = dashboardID
+        self.engine = engine
+        self.route = route ?? .engine(engine)
+        self.voiceSlot = voiceSlot
+        self.fellBackFromHaru = fellBackFromHaru
+    }
+
     static func make(profile: String, engine: VoiceCallEngine, savedVoice: String?, dashboardID: UUID? = nil) -> Self? {
         guard let staff = LAAStaff(profile: profile), staff.supportsCalls, engines.contains(engine) else { return nil }
-        return Self(profile: profile, voice: LAAEmployeeCallVoice.resolved(savedVoice, staff: staff, engine: engine),
-                    dashboardID: dashboardID, engine: engine)
+        return Self(
+            profile: profile,
+            voice: LAAEmployeeCallVoice.resolved(savedVoice, staff: staff, engine: engine),
+            dashboardID: dashboardID,
+            engine: engine,
+            route: .engine(engine),
+            voiceSlot: nil,
+            fellBackFromHaru: false
+        )
+    }
+
+    static func make(profile: String, route: Route, savedVoice: String?, dashboardID: UUID? = nil) -> Self? {
+        guard let staff = LAAStaff(profile: profile), staff.supportsCalls else { return nil }
+        switch route {
+        case .engine(let engine):
+            return make(profile: profile, engine: engine, savedVoice: savedVoice, dashboardID: dashboardID)
+        case .haru(let fallback):
+            if let fallback, !engines.contains(fallback) { return nil }
+            let slot = HaruLiveProtocol.normalizedVoiceSlot(staff.rawValue)
+            return Self(
+                profile: profile,
+                voice: nil,
+                dashboardID: dashboardID,
+                engine: fallback ?? .localLive,
+                route: .haru(fallback: fallback),
+                voiceSlot: slot,
+                fellBackFromHaru: false
+            )
+        }
+    }
+
+    /// One-shot transition from Haru to its fallback standard engine, preserving `id`
+    /// so `LAAEmployeeVoiceControl` retains call ownership across the swap (Mythos B13).
+    func fallingBackFromHaru(savedVoice: String?) -> Self? {
+        guard !fellBackFromHaru,
+              case .haru(let fallback?) = route,
+              let staff = LAAStaff(profile: profile),
+              Self.engines.contains(fallback) else { return nil }
+        return Self(
+            id: id,
+            profile: profile,
+            voice: LAAEmployeeCallVoice.resolved(savedVoice, staff: staff, engine: fallback),
+            dashboardID: dashboardID,
+            engine: fallback,
+            route: .engine(fallback),
+            voiceSlot: nil,
+            fellBackFromHaru: true
+        )
     }
 }
 
@@ -168,9 +261,10 @@ extension AppState {
         }
     }
 
-    /// A resumed call stays on the engine its plan was made for.
+    /// A resumed call stays on the engine its plan was made for (Haru never resumes saved calls).
     func laaVoiceResumeEngine(profile: String) -> VoiceCallEngine? {
-        laaStaffCallPlan?.engine ?? configuredLiveVoiceEngine(profile: profile)
+        if laaStaffCallPlan?.isHaru == true { return nil }
+        return laaStaffCallPlan?.activeVoiceEngine ?? configuredLiveVoiceEngine(profile: profile)
     }
 
     /// The host routes an employee call reads (status, token, persona,

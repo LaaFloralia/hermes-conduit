@@ -67,6 +67,10 @@ enum LocalLiveProtocol {
     /// plugin, which asks Conduit) and stops speaking when the user talks.
     /// No instructions or tools: the speech server's model is Hermes.
     static var sessionUpdate: [String: Any] {
+        sessionUpdate(voice: nil)
+    }
+
+    static func sessionUpdate(voice: String?) -> [String: Any] {
         let format: [String: Any] = ["type": "audio/pcm", "rate": Int(sampleRate)]
         let turnDetection: [String: Any] = [
             "type": "server_vad",
@@ -74,7 +78,10 @@ enum LocalLiveProtocol {
             "interrupt_response": true,
         ]
         let input: [String: Any] = ["format": format, "turn_detection": turnDetection]
-        let output: [String: Any] = ["format": format]
+        var output: [String: Any] = ["format": format]
+        if let trimmed = voice?.trimmingCharacters(in: .whitespacesAndNewlines), !trimmed.isEmpty {
+            output["voice"] = trimmed
+        }
         let session: [String: Any] = [
             "type": "realtime",
             "output_modalities": ["audio"],

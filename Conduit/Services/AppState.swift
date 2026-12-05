@@ -3406,6 +3406,9 @@ final class AppState: ObservableObject {
         stopGPTLiveConversation()
         stopGrokLiveConversation()
         stopLocalLiveConversation()
+        #if LAA_BUILD
+        if laaCallHandoff == nil { stopLAAHaruCallForBoundary() }
+        #endif
         showSidebar = false
         if minimisedLiveVoice == .geminiLive { minimisedLiveVoice = nil }
         showGeminiLiveSheet = true
@@ -3488,7 +3491,10 @@ final class AppState: ObservableObject {
         #if LAA_BUILD
         // The employee's plan ends with its own call, not with another
         // engine's teardown at a call's start.
-        if laaStaffCallPlan?.engine == .geminiLive { laaStaffCallPlan = nil }
+        if laaStaffCallPlan?.activeVoiceEngine == .geminiLive {
+            laaStaffCallPlan = nil
+            laaHaruFallbackNotice = nil
+        }
         #endif
         if voiceCallRecorder?.engine == .geminiLive { finishVoiceCallRecording() }
     }
@@ -3644,8 +3650,41 @@ final class AppState: ObservableObject {
 
     /// The employee identity is independent of the chat's workspace profile.
     /// It belongs to one call, including its pending CallKit activation, and
-    /// names the engine the call runs on (Gemini Live or Local Live).
+    /// names the engine/route the call runs on (Haru, Gemini Live, or Local Live).
     @Published var laaStaffCallPlan: LAAEmployeeCallPlan?
+    /// True while a Haru verification voice call owns the employee call screen.
+    @Published var laaHaruCallShown = false
+    /// Non-nil during a synchronous Haru -> standard phone fallback handoff (keeps CallKit alive).
+    @Published var laaCallHandoff: LAACallHandoff?
+    /// Status banner text carried onto the fallback engine after a Haru failover.
+    @Published var laaHaruFallbackNotice: String?
+
+    var laaHaruControllerCreated = false
+    var laaHaruAudioRetained: EchoCancellingLiveVoiceAudio?
+    var laaHaruStartTask: Task<Void, Never>?
+    var laaHaruStartToken: UUID?
+    var laaCallHandoffCancellable: AnyCancellable?
+    var laaCallHandoffTimeoutTask: Task<Void, Never>?
+    /// Test seams for Haru connect grants, WebSocket transport, and opt-in store.
+    var laaHaruGrantProvider: HaruGrantProviding?
+    var laaHaruSocketFactory: (@MainActor (URL, String) -> HaruRelaySocket)?
+    var laaHaruOptInStore: LAAHaruOptInStore = .shared
+
+    lazy var laaHaruController: GeminiLiveConversationController = {
+        laaHaruControllerCreated = true
+        return makeLAAHaruController()
+    }()
+
+    /// Stops all non-Haru voice modes before starting a Haru call.
+    func stopOtherVoiceModesBeforeLAAHaru() {
+        messageReadAloudController.stop()
+        if showVoiceSheet { closeVoiceConversation() }
+        stopQwenLiveConversation()
+        stopGeminiLiveConversation()
+        stopGPTLiveConversation()
+        stopGrokLiveConversation()
+        stopLocalLiveConversation()
+    }
 
     /// The voice the employee's next call speaks with on the engine the Mac
     /// chose last; nil where that engine has none to choose.
@@ -3666,13 +3705,29 @@ final class AppState: ObservableObject {
 
     /// `engine` nil is the one the Mac chose last (a widget launch, the
     /// voice picker); a call's own start asks the Mac first
-    /// (laaStaffCallEngine).
+    /// (laaStaffCallRoute / laaStaffCallEngine).
     func laaEmployeeCallPlan(profile: String, engine: VoiceCallEngine? = nil) -> LAAEmployeeCallPlan? {
         let engine = engine ?? LAAStaffCallEngineStore.shared.engine
         return LAAEmployeeCallPlan.make(
             profile: profile, engine: engine,
             savedVoice: LAAEmployeeCallVoice.saved(in: loadVoiceProfilePreferences(profile: profile), engine: engine),
             dashboardID: activeDashboardID)
+    }
+
+    func laaEmployeeCallPlan(profile: String, route: LAAEmployeeCallPlan.Route) -> LAAEmployeeCallPlan? {
+        let savedVoice: String?
+        switch route {
+        case .engine(let engine):
+            savedVoice = LAAEmployeeCallVoice.saved(in: loadVoiceProfilePreferences(profile: profile), engine: engine)
+        case .haru(let fallback):
+            savedVoice = fallback.flatMap { LAAEmployeeCallVoice.saved(in: loadVoiceProfilePreferences(profile: profile), engine: $0) }
+        }
+        return LAAEmployeeCallPlan.make(
+            profile: profile,
+            route: route,
+            savedVoice: savedVoice,
+            dashboardID: activeDashboardID
+        )
     }
     #endif
 
@@ -4698,6 +4753,10 @@ final class AppState: ObservableObject {
         let controller = GeminiLiveConversationController(
             makeSession: { [weak self] in
                 let session = LocalLiveSession(client: client)
+                #if LAA_BUILD
+                // Dynamic per-staff Local Live voice slot selection on the Mac mini speech proxy.
+                session.voice = { [weak self] in self?.laaStaffCallPlan?.profile }
+                #endif
                 // The greeting setting, said by the speech server itself:
                 // Hermes isn't asked, so "own words" is a short fixed line.
                 session.greeting = { [weak self] in
@@ -4784,6 +4843,9 @@ final class AppState: ObservableObject {
         stopGeminiLiveConversation()
         stopGPTLiveConversation()
         stopGrokLiveConversation()
+        #if LAA_BUILD
+        if laaCallHandoff == nil { stopLAAHaruCallForBoundary() }
+        #endif
         showSidebar = false
         if minimisedLiveVoice == .localLive { minimisedLiveVoice = nil }
         showLocalLiveSheet = true
@@ -4873,7 +4935,10 @@ final class AppState: ObservableObject {
         #if LAA_BUILD
         // The employee's plan ends with its own call, not with another
         // engine's teardown at a call's start.
-        if laaStaffCallPlan?.engine == .localLive { laaStaffCallPlan = nil }
+        if laaStaffCallPlan?.activeVoiceEngine == .localLive {
+            laaStaffCallPlan = nil
+            laaHaruFallbackNotice = nil
+        }
         #endif
         if voiceCallRecorder?.engine == .localLive { finishVoiceCallRecording() }
     }
@@ -9352,11 +9417,19 @@ final class AppState: ObservableObject {
 
     /// A live call is already running; opening another would only surface it.
     /// Queued saves wait for it to end.
-    var isLiveVoiceCallActive: Bool { isQwenLiveActive || isGeminiLiveActive || isGPTLiveActive || isGrokLiveActive || isLocalLiveActive }
+    var isLiveVoiceCallActive: Bool {
+        #if LAA_BUILD
+        if isLAAHaruActive || laaCallHandoff != nil { return true }
+        #endif
+        return isQwenLiveActive || isGeminiLiveActive || isGPTLiveActive || isGrokLiveActive || isLocalLiveActive
+    }
 
     /// Hangs up the live call that's running, shown or minimised, as its
     /// End button does.
     func endLiveVoiceCall() {
+        #if LAA_BUILD
+        if isLAAHaruActive || laaHaruCallShown || laaCallHandoff != nil { closeLAAHaruCall(reason: .userEnded) }
+        #endif
         if isQwenLiveActive || showQwenLiveSheet || minimisedLiveVoice == .qwenLive { closeQwenLiveConversation() }
         if isGeminiLiveActive || showGeminiLiveSheet || minimisedLiveVoice == .geminiLive { closeGeminiLiveConversation() }
         if isGPTLiveActive || showGPTLiveSheet || minimisedLiveVoice == .gptLive { closeGPTLiveConversation() }
@@ -10033,7 +10106,10 @@ final class AppState: ObservableObject {
     /// A voice conversation of any kind holds the microphone, so composer
     /// dictation steps aside.
     var isVoiceInUse: Bool {
-        showVoiceSheet || isLiveVoiceCallActive || voiceConversationController.hasLiveVoiceSession
+        #if LAA_BUILD
+        if laaHaruCallShown || laaCallHandoff != nil { return true }
+        #endif
+        return showVoiceSheet || isLiveVoiceCallActive || voiceConversationController.hasLiveVoiceSession
     }
 
     /// The phone's voice conversation is alive: the one a call placed from
@@ -13210,6 +13286,9 @@ final class AppState: ObservableObject {
         stopGPTLiveConversation()
         stopGrokLiveConversation()
         stopLocalLiveConversation()
+        #if LAA_BUILD
+        stopLAAHaruCallForBoundary()
+        #endif
         retireVoiceBackgroundJobs()
         // Read Aloud teardown flows through the controller's own pinned
         // Option-A semantics: replacing a non-nil gateway performs the single
@@ -14795,6 +14874,9 @@ final class AppState: ObservableObject {
         stopGPTLiveConversation()
         stopGrokLiveConversation()
         stopLocalLiveConversation()
+        #if LAA_BUILD
+        stopLAAHaruCallForBoundary()
+        #endif
         messageReadAloudController.stop()
         // The bridge is invalidated above; a gateway built against it can
         // never open a stream again, so it must not survive the re-login.
@@ -16030,6 +16112,9 @@ final class AppState: ObservableObject {
         stopGPTLiveConversation()
         stopGrokLiveConversation()
         stopLocalLiveConversation()
+        #if LAA_BUILD
+        stopLAAHaruCallForBoundary()
+        #endif
         showVoiceSheet = false
         clearClassicVoiceCards()
         projects = []
@@ -32602,6 +32687,9 @@ final class AppState: ObservableObject {
             stopGPTLiveConversation()
             stopGrokLiveConversation()
             stopLocalLiveConversation()
+            #if LAA_BUILD
+            stopLAAHaruCallForBoundary()
+            #endif
             retireVoiceBackgroundJobs()
             showVoiceSheet = false
             clearClassicVoiceCards()
@@ -32936,6 +33024,9 @@ final class AppState: ObservableObject {
         stopGPTLiveConversation()
         stopGrokLiveConversation()
         stopLocalLiveConversation()
+        #if LAA_BUILD
+        stopLAAHaruCallForBoundary()
+        #endif
         retireVoiceBackgroundJobs()
         showVoiceSheet = false
         clearClassicVoiceCards()
@@ -37974,12 +38065,46 @@ final class AppState: ObservableObject {
         let thread = startsInOpenChat && targetProfile == activeProfile ? liveVoiceThreadForOpenChat() : nil
         var liveEngine = configuredLiveVoiceEngine(profile: targetProfile)
         #if LAA_BUILD
+        var startsLAAHaru = false
         if let plan = laaStaffCallPlan {
             let employeeChat = intent.source == .composer && targetProfile == activeProfile
                 && conversationIdentityProfile == plan.profile
             let employeeWidget = intent.source == .newCall && widgetLease != nil && targetProfile == plan.profile
             guard employeeChat || employeeWidget else { return false }
-            liveEngine = plan.engine
+            if plan.isHaru {
+                startsLAAHaru = true
+                liveEngine = nil
+            } else {
+                liveEngine = plan.engine
+            }
+        }
+        if startsLAAHaru {
+            if targetProfile != activeProfile {
+                if let widgetLease {
+                    _ = await switchProfile(to: targetProfile, reusing: nil, widgetLease: widgetLease)
+                } else {
+                    await switchProfile(to: targetProfile)
+                }
+                guard widgetLease?.isCurrent != false else { return false }
+                guard targetProfile == activeProfile else {
+                    errorMessage = AppLocalization.string("Conduit could not open the requested voice profile.")
+                    return true
+                }
+                guard isConnected else { return false }
+            }
+            // Bypass saved-call resume for Haru (non-recording test lane).
+            if intent.source != .hermesCall, !isLAAHaruActive {
+                let start = await voicePlacedCalls.prepareForVoiceStart()
+                guard voicePlacedCalls.canStartVoice(start), widgetLease?.isCurrent != false,
+                      isConnected, targetProfile == activeProfile else {
+                    voicePlacedCalls.cancelVoiceStart(start)
+                    return false
+                }
+            }
+            guard !Task.isCancelled else { return false }
+            let opened = openLAAHaruCall(initialCaptureAuthorization: initialCaptureAuthorization)
+            if !opened { notePlacedCallVoiceStartFailed() }
+            return opened
         }
         #endif
         // Voice from a saved call's row picks that call up: the same row,
@@ -38175,6 +38300,9 @@ final class AppState: ObservableObject {
         stopGPTLiveConversation()
         stopGrokLiveConversation()
         stopLocalLiveConversation()
+        #if LAA_BUILD
+        stopLAAHaruCallForBoundary()
+        #endif
         if let rawProfile = profile {
             let requestedProfile = rawProfile.trimmingCharacters(in: .whitespacesAndNewlines)
             if !requestedProfile.isEmpty, requestedProfile != activeProfile {
@@ -39353,7 +39481,7 @@ final class AppState: ObservableObject {
         activeRoomSurface = surface
     }
 
-    private func loadVoiceProfilePreferences(profile: String, gateway: String? = nil) -> VoiceProfilePreferences {
+    func loadVoiceProfilePreferences(profile: String, gateway: String? = nil) -> VoiceProfilePreferences {
         guard let data = defaults.data(forKey: voicePreferencesKey(profile: profile, gateway: gateway)),
               let preferences = try? JSONDecoder().decode(VoiceProfilePreferences.self, from: data) else {
             return VoiceProfilePreferences()
@@ -39399,7 +39527,10 @@ final class AppState: ObservableObject {
 
     /// A call or Voice conversation is open: synced preferences wait.
     var holdsSyncedVoicePreferences: Bool {
-        showVoiceSheet || showQwenLiveSheet || showGeminiLiveSheet || showGPTLiveSheet || showGrokLiveSheet || showLocalLiveSheet
+        #if LAA_BUILD
+        if laaHaruCallShown || laaCallHandoff != nil { return true }
+        #endif
+        return showVoiceSheet || showQwenLiveSheet || showGeminiLiveSheet || showGPTLiveSheet || showGrokLiveSheet || showLocalLiveSheet
             || hasActiveVoiceSurface || voiceConversationController.hasLiveVoiceSession
     }
 
