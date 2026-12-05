@@ -1149,3 +1149,63 @@ test('a session in a worktree of either Work engine is a worktree session', () =
   assert.equal(isWorktree({ cwd: '/Users/owner/dev/repo' }), false);
   assert.equal(isWorktree({}), false);
 });
+
+test('sent follow-up messageIds are exposed in recentSentMessageIds for read-only reconciliation', async (t) => {
+  const ctx = await boot(t, { sessions: { outboxPollMs: 0 } });
+  const created = await createSession(ctx);
+  assert.equal(created.status, 201);
+  const id = created.body.data.id;
+  const requestId = created.body.data.requestId;
+  const delegateRequestId = ctx.adapter.calls.find((c) => c.op === 'create').requestId;
+  ctx.adapter.setIdle(delegateRequestId, { text: 'ok' });
+
+  const messageId = 'msg_reconcile_read_only_01';
+  const sent = await ctx.bridge.request(`/v1/sessions/${id}/messages`, {
+    method: 'POST',
+    token: ctx.token,
+    key: 'idem-reconcile-01',
+    body: { message: '確認用フォローアップ', messageId, delivery: 'now' },
+  });
+  assert.equal(sent.status, 202);
+  assert.equal(sent.body.data.queued, false);
+  assert.ok(Array.isArray(sent.body.data.recentSentMessageIds));
+  assert.ok(sent.body.data.recentSentMessageIds.includes(messageId));
+
+  // Subsequent read-only GET /v1/sessions/:id exposes the same messageId so a
+  // client whose POST response dropped in transit confirms without resending.
+  const detail = await ctx.bridge.request(`/v1/sessions/${id}`, { token: ctx.token });
+  assert.equal(detail.status, 200);
+  assert.ok(detail.body.data.recentSentMessageIds.includes(messageId));
+
+  // Querying by requestId also reconciles session creation read-only.
+  const byReq = await ctx.bridge.request(`/v1/sessions?requestId=${encodeURIComponent(requestId)}`, { token: ctx.token });
+  assert.equal(byReq.status, 200);
+  assert.equal(byReq.body.data.items.length, 1);
+  assert.equal(byReq.body.data.items[0].id, id);
+  assert.ok(byReq.body.data.items[0].recentSentMessageIds.includes(messageId));
+});
+
+test('definite 4xx refusal on /messages releases idempotency key immediately', async (t) => {
+  const ctx = await boot(t, { sessions: { outboxPollMs: 0 } });
+  const created = await createSession(ctx);
+  const id = created.body.data.id;
+  // Invalid payload (empty message) is a definite 400 refusal and must not strand the key.
+  const bad = await ctx.bridge.request(`/v1/sessions/${id}/messages`, {
+    method: 'POST',
+    token: ctx.token,
+    key: 'idem-bad-msg-01',
+    body: { message: '   ' },
+  });
+  assert.equal(bad.status, 400);
+  // Reusing the same key with valid content succeeds immediately instead of 409 idempotency_key_conflict/in_flight.
+  const delegateRequestId = ctx.adapter.calls.find((c) => c.op === 'create').requestId;
+  ctx.adapter.setIdle(delegateRequestId, { text: 'ok' });
+  const ok = await ctx.bridge.request(`/v1/sessions/${id}/messages`, {
+    method: 'POST',
+    token: ctx.token,
+    key: 'idem-bad-msg-01',
+    body: { message: '有効な指示', messageId: 'msg_idem-bad-msg-01', delivery: 'now' },
+  });
+  assert.equal(ok.status, 202);
+  assert.ok(ok.body.data.recentSentMessageIds.includes('msg_idem-bad-msg-01'));
+});

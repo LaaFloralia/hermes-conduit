@@ -242,7 +242,11 @@ export function createSessionRoutes({ sessions, sessionOptions, refs = null, dae
       handler: send,
       // A send that never finished (the engine dropped mid-call, a restart) is
       // run again under the same key: the outbox row and the engine's seen
-      // message ids keep it to one delivery.
+      // message ids keep it to one delivery. Definite no-write 4xx refusals
+      // release the key immediately.
+      releaseOnError: (error) => !['send_outcome_unknown', 'message_id_conflict', 'idempotency_key_in_flight',
+        'idempotency_outcome_unknown', 'idempotency_key_conflict'].includes(error?.code)
+        && error?.status >= 400 && error?.status < 500,
       resumeUnresolved: true,
     },
     // Take back a held (queued or failed) follow-up; its text comes back for the draft.

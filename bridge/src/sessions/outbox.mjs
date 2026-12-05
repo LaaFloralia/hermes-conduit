@@ -17,9 +17,10 @@
 export const MAX_QUEUED = 20;
 // Attempts counted only for real send failures, not for "still working".
 export const MAX_ATTEMPTS = 30;
-// Delivered rows are kept briefly so a retried request with the same message id
-// is recognised as already sent instead of being queued a second time.
-export const KEEP_SENT = 3;
+// Delivered rows are kept briefly so a retried request or read-only client
+// reconciliation with the same message id recognises it as already sent instead
+// of queueing or reporting it unconfirmed.
+export const KEEP_SENT = 20;
 
 const IDLE_STATES = new Set(['idle', 'closed', 'error']);
 

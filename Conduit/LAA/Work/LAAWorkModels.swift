@@ -1,5 +1,89 @@
 #if LAA_BUILD
 import Foundation
+import OSLog
+
+private let laaWorkModelLog = Logger(subsystem: "com.laa.hortensia", category: "WorkModels")
+
+private struct LAAWorkSkipJSON: Decodable {
+    init(from decoder: Decoder) throws {
+        if let single = try? decoder.singleValueContainer(), single.decodeNil() { return }
+        if let single = try? decoder.singleValueContainer(), (try? single.decode(Bool.self)) != nil { return }
+        if let single = try? decoder.singleValueContainer(), (try? single.decode(Double.self)) != nil { return }
+        if let single = try? decoder.singleValueContainer(), (try? single.decode(String.self)) != nil { return }
+        if var array = try? decoder.unkeyedContainer() {
+            while !array.isAtEnd { _ = try array.decode(LAAWorkSkipJSON.self) }
+            return
+        }
+        if let dict = try? decoder.container(keyedBy: AnyKey.self) {
+            for key in dict.allKeys { _ = try dict.decode(LAAWorkSkipJSON.self, forKey: key) }
+        }
+    }
+    private struct AnyKey: CodingKey {
+        let stringValue: String
+        var intValue: Int? { nil }
+        init?(stringValue: String) { self.stringValue = stringValue }
+        init?(intValue: Int) { nil }
+    }
+}
+
+private func decodeResilientOptional<Key: CodingKey, Value: Decodable>(
+    _ container: KeyedDecodingContainer<Key>,
+    _ valueType: Value.Type,
+    forKey key: Key,
+    context: String
+) -> Value? {
+    guard container.contains(key) else { return nil }
+    if (try? container.decodeNil(forKey: key)) == true { return nil }
+    do {
+        return try container.decode(valueType, forKey: key)
+    } catch {
+        laaWorkModelLog.warning("Resilient decode fallback: \(context, privacy: .public).\(key.stringValue, privacy: .public) error=\(String(describing: Swift.type(of: error)), privacy: .public)")
+        return nil
+    }
+}
+
+private func decodeResilientString<Key: CodingKey>(
+    _ container: KeyedDecodingContainer<Key>,
+    forKey key: Key,
+    fallback: String,
+    context: String
+) -> String {
+    guard container.contains(key), (try? container.decodeNil(forKey: key)) != true else {
+        laaWorkModelLog.warning("Resilient decode missing core string: \(context, privacy: .public).\(key.stringValue, privacy: .public)")
+        return fallback
+    }
+    do {
+        return try container.decode(String.self, forKey: key)
+    } catch {
+        laaWorkModelLog.warning("Resilient decode core string mismatch: \(context, privacy: .public).\(key.stringValue, privacy: .public) error=\(String(describing: type(of: error)), privacy: .public)")
+        return fallback
+    }
+}
+
+private func decodeLossyStringArray<Key: CodingKey>(
+    _ container: KeyedDecodingContainer<Key>,
+    forKey key: Key,
+    context: String
+) -> [String]? {
+    guard container.contains(key), (try? container.decodeNil(forKey: key)) != true else { return nil }
+    do {
+        var box = try container.nestedUnkeyedContainer(forKey: key)
+        var values: [String] = []
+        while !box.isAtEnd {
+            let before = box.currentIndex
+            if let s = try? box.decode(String.self) {
+                values.append(s)
+            } else {
+                _ = try? box.decode(LAAWorkSkipJSON.self)
+                if box.currentIndex == before { break }
+            }
+        }
+        return values
+    } catch {
+        laaWorkModelLog.warning("Resilient decode string array fallback: \(context, privacy: .public).\(key.stringValue, privacy: .public)")
+        return nil
+    }
+}
 
 struct LAAWorkPage<Item: Decodable>: Decodable {
     let items: [Item]
@@ -399,8 +483,42 @@ struct LAAWorkModel: Codable, Hashable, Sendable {
     let effort: String?
     let sources: [String: String]?
 
+    enum CodingKeys: String, CodingKey {
+        case provider, model, effort, sources
+    }
+
     var display: String {
         [provider, model, effort].map { $0?.isEmpty == false ? $0! : "Unknown" }.joined(separator: " / ")
+    }
+}
+
+extension LAAWorkModel {
+    init(from decoder: Decoder) throws {
+        let box = try decoder.container(keyedBy: CodingKeys.self)
+        provider = decodeResilientOptional(box, String.self, forKey: .provider, context: "LAAWorkModel")
+        model = decodeResilientOptional(box, String.self, forKey: .model, context: "LAAWorkModel")
+        effort = decodeResilientOptional(box, String.self, forKey: .effort, context: "LAAWorkModel")
+        if let direct = try? box.decodeIfPresent([String: String].self, forKey: .sources) {
+            sources = direct
+        } else if box.contains(.sources), (try? box.decodeNil(forKey: .sources)) != true,
+                  let raw = try? box.nestedContainer(keyedBy: DynamicKey.self, forKey: .sources) {
+            var filtered: [String: String] = [:]
+            for key in raw.allKeys {
+                if let value = try? raw.decode(String.self, forKey: key) {
+                    filtered[key.stringValue] = value
+                }
+            }
+            sources = filtered.isEmpty ? nil : filtered
+        } else {
+            sources = nil
+        }
+    }
+
+    private struct DynamicKey: CodingKey {
+        let stringValue: String
+        var intValue: Int? { nil }
+        init?(stringValue: String) { self.stringValue = stringValue }
+        init?(intValue: Int) { nil }
     }
 }
 
@@ -484,6 +602,17 @@ struct LAAWorkSession: Codable, Identifiable, Hashable, @unchecked Sendable {
     var modelChange: ModelChange? = nil
     /// Follow-ups the Bridge holds until the running turn ends.
     var queue: Queue? = nil
+    /// Recently delivered follow-up message IDs for deterministic read-only
+    /// reconciliation after transport drops. Absent from an older Bridge.
+    var recentSentMessageIds: [String]? = nil
+
+    enum CodingKeys: String, CodingKey {
+        case id, name, nameSource, delegateSessionId, requestId, parentId, projectId, workspaceId, cwd, profile
+        case requested, observed, runtimeVerified, phase, pending, resumedFrom, resumedTo, queued
+        case instructionVersion, instructionHash, createdAt, updatedAt, observedAt, events, observation
+        case favorite, archivedAt, mode, fast, worktree, observedFast, harness, account, capabilities
+        case ownerChanged, modelSwitch, ref, modelChange, queue, recentSentMessageIds
+    }
 
     struct ModelChange: Codable, Hashable {
         let from: LAAWorkModel?
@@ -498,6 +627,10 @@ struct LAAWorkSession: Codable, Identifiable, Hashable, @unchecked Sendable {
         /// The held and failed follow-ups themselves; an older Bridge sends
         /// counts only.
         var items: [Item]? = nil
+
+        enum CodingKeys: String, CodingKey {
+            case count, failed, items
+        }
 
         struct Item: Codable, Hashable, Identifiable {
             let id: String
@@ -531,6 +664,101 @@ struct LAAWorkSession: Codable, Identifiable, Hashable, @unchecked Sendable {
             guard let requested = pair.0, let actual = pair.1, !requested.isEmpty, !actual.isEmpty else { return false }
             return requested != actual
         }
+    }
+}
+
+extension LAAWorkSession.ModelSwitch {
+    enum CodingKeys: String, CodingKey { case phase, target }
+    init(from decoder: Decoder) throws {
+        let box = try decoder.container(keyedBy: CodingKeys.self)
+        phase = decodeResilientString(box, forKey: .phase, fallback: "pending", context: "LAAWorkSession.ModelSwitch")
+        target = decodeResilientOptional(box, LAAWorkModel.self, forKey: .target, context: "LAAWorkSession.ModelSwitch")
+            ?? LAAWorkModel(provider: nil, model: nil, effort: nil, sources: nil)
+    }
+}
+
+extension LAAWorkSession.Pending {
+    enum CodingKeys: String, CodingKey { case count, kinds }
+    init(from decoder: Decoder) throws {
+        let box = try decoder.container(keyedBy: CodingKeys.self)
+        count = decodeResilientOptional(box, Int.self, forKey: .count, context: "LAAWorkSession.Pending") ?? 0
+        kinds = decodeLossyStringArray(box, forKey: .kinds, context: "LAAWorkSession.Pending")
+    }
+}
+
+extension LAAWorkSession.Queue {
+    init(from decoder: Decoder) throws {
+        let box = try decoder.container(keyedBy: CodingKeys.self)
+        failed = decodeResilientOptional(box, Int.self, forKey: .failed, context: "LAAWorkSession.Queue")
+        if box.contains(.items), (try? box.decodeNil(forKey: .items)) != true,
+           var list = try? box.nestedUnkeyedContainer(forKey: .items) {
+            var decoded: [Item] = []
+            while !list.isAtEnd {
+                let before = list.currentIndex
+                if let row = try? list.decode(Item.self) {
+                    decoded.append(row)
+                } else {
+                    laaWorkModelLog.warning("Resilient decode skipped malformed queue item")
+                    _ = try? list.decode(LAAWorkSkipJSON.self)
+                    if list.currentIndex == before { break }
+                }
+            }
+            items = decoded
+        } else {
+            items = nil
+        }
+        count = decodeResilientOptional(box, Int.self, forKey: .count, context: "LAAWorkSession.Queue") ?? (items?.count ?? 0)
+    }
+}
+
+extension LAAWorkSession {
+    /// Resilient decoding: only `id` is strictly required. Schema drift or null
+    /// variations on auxiliary Bridge fields degrade cleanly and log a non-PII
+    /// diagnostic rather than discarding an accepted session response.
+    init(from decoder: Decoder) throws {
+        let box = try decoder.container(keyedBy: CodingKeys.self)
+        let decodedID = try box.decode(String.self, forKey: .id)
+        id = decodedID
+        name = decodeResilientString(box, forKey: .name, fallback: decodedID, context: "LAAWorkSession")
+        nameSource = decodeResilientOptional(box, String.self, forKey: .nameSource, context: "LAAWorkSession")
+        delegateSessionId = decodeResilientOptional(box, String.self, forKey: .delegateSessionId, context: "LAAWorkSession")
+        requestId = decodeResilientString(box, forKey: .requestId, fallback: "", context: "LAAWorkSession")
+        parentId = decodeResilientOptional(box, String.self, forKey: .parentId, context: "LAAWorkSession")
+        projectId = decodeResilientOptional(box, String.self, forKey: .projectId, context: "LAAWorkSession")
+        workspaceId = decodeResilientString(box, forKey: .workspaceId, fallback: "", context: "LAAWorkSession")
+        cwd = decodeResilientOptional(box, String.self, forKey: .cwd, context: "LAAWorkSession")
+        profile = decodeResilientString(box, forKey: .profile, fallback: "", context: "LAAWorkSession")
+        requested = decodeResilientOptional(box, LAAWorkModel.self, forKey: .requested, context: "LAAWorkSession")
+        observed = decodeResilientOptional(box, LAAWorkModel.self, forKey: .observed, context: "LAAWorkSession")
+        runtimeVerified = decodeResilientOptional(box, Bool.self, forKey: .runtimeVerified, context: "LAAWorkSession")
+        phase = decodeResilientString(box, forKey: .phase, fallback: "created", context: "LAAWorkSession")
+        pending = decodeResilientOptional(box, Pending.self, forKey: .pending, context: "LAAWorkSession")
+        resumedFrom = decodeResilientOptional(box, String.self, forKey: .resumedFrom, context: "LAAWorkSession")
+        resumedTo = decodeResilientOptional(box, String.self, forKey: .resumedTo, context: "LAAWorkSession")
+        queued = decodeResilientOptional(box, Bool.self, forKey: .queued, context: "LAAWorkSession")
+        instructionVersion = decodeResilientOptional(box, Int.self, forKey: .instructionVersion, context: "LAAWorkSession")
+        instructionHash = decodeResilientOptional(box, String.self, forKey: .instructionHash, context: "LAAWorkSession")
+        createdAt = decodeResilientString(box, forKey: .createdAt, fallback: "", context: "LAAWorkSession")
+        updatedAt = decodeResilientString(box, forKey: .updatedAt, fallback: "", context: "LAAWorkSession")
+        observedAt = decodeResilientOptional(box, String.self, forKey: .observedAt, context: "LAAWorkSession")
+        events = decodeResilientOptional(box, Cursor.self, forKey: .events, context: "LAAWorkSession")
+            ?? Cursor(lastSeq: 0, oldestSeq: 1, cursor: "")
+        observation = decodeResilientOptional(box, Observation.self, forKey: .observation, context: "LAAWorkSession")
+        favorite = decodeResilientOptional(box, Bool.self, forKey: .favorite, context: "LAAWorkSession")
+        archivedAt = decodeResilientOptional(box, String.self, forKey: .archivedAt, context: "LAAWorkSession")
+        mode = decodeResilientOptional(box, String.self, forKey: .mode, context: "LAAWorkSession")
+        fast = decodeResilientOptional(box, Bool.self, forKey: .fast, context: "LAAWorkSession")
+        worktree = decodeResilientOptional(box, Bool.self, forKey: .worktree, context: "LAAWorkSession")
+        observedFast = decodeResilientOptional(box, Bool.self, forKey: .observedFast, context: "LAAWorkSession")
+        harness = decodeResilientOptional(box, String.self, forKey: .harness, context: "LAAWorkSession")
+        account = decodeResilientOptional(box, String.self, forKey: .account, context: "LAAWorkSession")
+        capabilities = decodeResilientOptional(box, Capabilities.self, forKey: .capabilities, context: "LAAWorkSession")
+        ownerChanged = decodeResilientOptional(box, LAAWorkModel.self, forKey: .ownerChanged, context: "LAAWorkSession")
+        modelSwitch = decodeResilientOptional(box, ModelSwitch.self, forKey: .modelSwitch, context: "LAAWorkSession")
+        ref = decodeResilientOptional(box, String.self, forKey: .ref, context: "LAAWorkSession")
+        modelChange = decodeResilientOptional(box, ModelChange.self, forKey: .modelChange, context: "LAAWorkSession")
+        queue = decodeResilientOptional(box, Queue.self, forKey: .queue, context: "LAAWorkSession")
+        recentSentMessageIds = decodeLossyStringArray(box, forKey: .recentSentMessageIds, context: "LAAWorkSession")
     }
 }
 

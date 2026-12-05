@@ -33,6 +33,15 @@ enum LAAWorkHTTP {
         return response.data
     }
 
+    /// Same as `write(...)`, preserving exact decode/timeout/transport diagnostics.
+    @MainActor static func writeDetailed<T: Decodable>(_ bridge: LAABridgeSession, path: String,
+                                                       body: Data, key: LAABridgeIdempotencyKey,
+                                                       method: String = "POST", etag: String? = nil) async throws -> T {
+        let response: LAABridgeResponse<T> = try await bridge.requestDetailed(
+            method: method, path: path, jsonBody: body, idempotencyKey: key, ifMatch: etag, timeout: 90)
+        return response.data
+    }
+
     @MainActor static func projectWrite(bridge: LAABridgeSession, id: String?, body: Data,
                                         key: LAABridgeIdempotencyKey, etag: String?) async throws -> LAAWorkProject {
         if let id {

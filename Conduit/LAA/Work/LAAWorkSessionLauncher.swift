@@ -40,6 +40,7 @@ struct LAAWorkSessionLauncher: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var projects: [LAAWorkProject]
     @ObservedObject var drafts: ComposerDraftStore
+    @ObservedObject private var submissions = LAAWorkSessionSubmissionCoordinator.shared
     let onCreated: (LAAWorkSession) -> Void
 
     @State private var options: LAAWorkSessionOptions?
@@ -105,7 +106,14 @@ struct LAAWorkSessionLauncher: View {
     private var key: ComposerDraftKey? { bridge.deviceID.map { LAAWorkDrafts.key(deviceID: $0, target: "launch-session") } }
     private var pendingRequests: [ComposerDraftStore.Submission] {
         guard let key else { return [] }
-        return drafts.submissions.filter { $0.key == key }
+        return LAAWorkDrafts.unknownPendingAll(drafts, key: key)
+    }
+    private var activeRequests: [ComposerDraftStore.Submission] {
+        guard let key else { return [] }
+        return LAAWorkDrafts.activePendingAll(drafts, key: key)
+    }
+    private var activePhase: LAAWorkSubmissionPhase? {
+        submissions.hasActivePhase(for: activeRequests.map(\.id)) ?? (starting ? .submitting : nil)
     }
     private var canStart: Bool {
         selected != nil && selected?.available != false && chosenProject != nil && !starting && !drafts.persistenceFailed
@@ -119,6 +127,17 @@ struct LAAWorkSessionLauncher: View {
                     Label { Text(verbatim: error) } icon: { Image(systemName: "exclamationmark.triangle.fill") }
                         .laaTextStyle(.secondary)
                         .foregroundStyle(LAAColor.attention)
+                }
+                if let activePhase {
+                    Section {
+                        HStack(spacing: LAASpacing.x2) {
+                            ProgressView().controlSize(.small)
+                            Text(verbatim: activePhase == .reconciling ? "Macの記録を確認しています..." : "セッションを開始しています...")
+                        }
+                        .laaTextStyle(.secondary)
+                        .foregroundStyle(LAAColor.secondaryText)
+                        .accessibilityIdentifier("work.launch.progress")
+                    }
                 }
                 if !pendingRequests.isEmpty {
                     pendingSection
@@ -174,6 +193,7 @@ struct LAAWorkSessionLauncher: View {
             .tint(LAAColor.link)
         }
         .tint(LAAColor.link)
+        .interactiveDismissDisabled(starting)
         .task(id: bridge.revision) {
             if let key { revision &+= 1; prompt = drafts.draft(for: key).text }
             if let refreshed = try? await LAAWorkOptionsStore.read(bridge) { options = refreshed }
@@ -186,6 +206,9 @@ struct LAAWorkSessionLauncher: View {
                 if chosenProject == nil {
                     projectID = LAAWorkSessionProjects.initialID(given: projectID, last: lastProject, in: loaded)
                 }
+            }
+            if let key, !LAAWorkDrafts.unknownPendingAll(drafts, key: key).isEmpty {
+                _ = await submissions.reconcilePersistedLaunches(key: key, drafts: drafts, transport: .live(bridge))
             }
         }
     }
@@ -525,6 +548,7 @@ struct LAAWorkSessionLauncher: View {
 
     private func start() {
         guard canStart, let key, let selected, let project = chosenProject else { return }
+        error = nil
         lastProject = project.id
         let request = Request(requestId: UUID().uuidString.lowercased(), profile: selected.id, prompt: prompt,
                               projectId: project.id,
@@ -542,48 +566,34 @@ struct LAAWorkSessionLauncher: View {
     }
 
     @MainActor private func perform(_ item: ComposerDraftStore.Submission) async {
-        guard LAAWorkDrafts.canRepeat(item) else { error = LAAWorkDrafts.expiredMessage; return }
-        guard let (body, key) = LAAWorkDrafts.request(item) else { error = "開始要求の記録を読み取れません。"; return }
         starting = true
         defer { starting = false }
-        do {
-            let result: LAAWorkSession = try await LAAWorkHTTP.write(bridge, path: "/v1/sessions", body: body, key: key)
-            guard drafts.finishSubmission(item.id, restoring: false) else {
-                error = "開始結果を端末に保存できません。"; return
-            }
-            error = nil
-            onCreated(result)
-        } catch let failure as LAABridgeHTTPError {
-            if LAAWorkHTTP.outcomeUnknown(failure) { drafts.markSubmissionUnknown(item.id) }
-            else if drafts.finishSubmission(item.id, restoring: true), let draftKey = self.key {
-                revision &+= 1; prompt = drafts.draft(for: draftKey).text
-            }
-            error = LAAWorkHTTP.message(failure)
-        } catch let failure as LAABridgeError {
-            drafts.markSubmissionUnknown(item.id); error = failure.japaneseText
-        } catch {
-            drafts.markSubmissionUnknown(item.id); self.error = "開始結果を確認できませんでした。"
-        }
+        let outcome = await submissions.submitCreate(item, drafts: drafts, transport: .live(bridge))
+        applyCreateOutcome(outcome)
     }
 
     @MainActor private func reconcile(_ item: ComposerDraftStore.Submission) async {
-        guard let (body, _) = LAAWorkDrafts.request(item),
-              let request = try? JSONDecoder().decode(Request.self, from: body) else {
-            error = "開始要求の記録を読み取れません。"; return
-        }
-        starting = true; defer { starting = false }
-        do {
-            let path = LAAWorkPresentation.path("/v1/sessions", query: [URLQueryItem(name: "requestId", value: request.requestId)])
-            let page: LAAWorkPage<LAAWorkSession> = try await bridge.read(path)
-            guard page.items.count == 1, page.items[0].requestId == request.requestId else {
-                // Not on the Mac yet: send the same request and key again; the Bridge deduplicates.
-                await perform(item); return
-            }
-            guard drafts.finishSubmission(item.id, restoring: false) else { error = "開始結果を端末に保存できません。"; return }
+        starting = true
+        defer { starting = false }
+        let outcome = await submissions.reconcileCreate(item, drafts: drafts, transport: .live(bridge))
+        applyCreateOutcome(outcome)
+    }
+
+    @MainActor private func applyCreateOutcome(_ outcome: LAAWorkSessionSubmissionCoordinator.CreateOutcome) {
+        switch outcome {
+        case .confirmed(let result, _):
             error = nil
-            onCreated(page.items[0])
-        } catch let failure as LAABridgeError { error = failure.japaneseText }
-        catch { self.error = "開始結果を確認できませんでした。" }
+            onCreated(result)
+        case .rejected(_, let message, let restoredDraft):
+            if restoredDraft, let draftKey = self.key {
+                revision &+= 1; prompt = drafts.draft(for: draftKey).text
+            }
+            error = message
+        case .unconfirmed(_, let message):
+            error = message
+        case .localFailure(let message):
+            error = message
+        }
     }
 }
 #endif
