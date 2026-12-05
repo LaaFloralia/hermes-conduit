@@ -17,8 +17,9 @@ import { BridgeError, badRequest } from '../errors.mjs';
 import { routineRefItem } from '../refs/items.mjs';
 const exec = promisify(execFile);
 
-const STAFF_NAMES = Object.freeze({ monet: 'Monet', cos: 'Merlin', cto: 'Ada', cfo: 'Morgan',
-  cio: 'Sherlock', cso: 'Talos', argus: 'Argus' });
+const STAFF_NAMES = Object.freeze({ monet: 'Monet', cos: 'Euler', cto: 'Ada', cfo: 'Morgan',
+  cio: 'Shannon', cso: 'Talos', argus: 'Argus' });
+const LEGACY_STAFF_NAMES = Object.freeze({ cos: 'Merlin', cio: 'Sherlock' });
 const ROLE_NAMES = Object.freeze({ ...STAFF_NAMES, soap: '薬用石鹸' });
 const DISPLAY_NAMES = Object.freeze({
   'job:hermes-personal-mail': '朝のブリーフ（メール・予定・判断）',
@@ -80,7 +81,7 @@ export function normalizeRoutineName(raw) {
   if (typeof raw !== 'string') return '';
   let text = raw.replace(/\s+/g, ' ').trim();
   // Strip redundant "<Staff/Category>｜" or "<Prefix>：" prefixes repeatedly if chained cleanly.
-  text = text.replace(/^(?:Monet|Merlin|Ada|Morgan|Sherlock|Talos|Argus|現職業務|Studio|キャンペーン・助成金|LAA完成 v2|Pokémon GO)\s*[｜:]\s*/i, '');
+  text = text.replace(/^(?:Monet|Euler|Merlin|Ada|Morgan|Shannon|Sherlock|Talos|Argus|現職業務|Studio|キャンペーン・助成金|LAA完成 v2|Pokémon GO)\s*[｜:]\s*/i, '');
   // Strip trailing parenthesized internal slugs/IDs/schedule notes.
   text = text.replace(/（(?:[A-Za-z0-9._:-]{3,}|毎日[^）]*|全repo[^）]*)）\s*$/u, '');
   text = text.replace(/\(([A-Za-z0-9._:-]{3,})\)\s*$/u, '');
@@ -104,8 +105,9 @@ export function routineMatchNames(job, displayName) {
 }
 const modelSetting = (value) => typeof value === 'string' && /^[a-zA-Z0-9][a-zA-Z0-9._-]{0,119}$/.test(value) ? value : null;
 const deliveryMode = (value) => ['chat', 'local', 'none'].includes(value) ? value : null;
-const routineStaff = (value) => typeof value?.id === 'string' && Object.hasOwn(STAFF_NAMES, value.id) && value.name === STAFF_NAMES[value.id]
-  ? { id: value.id, name: value.name } : null;
+const routineStaff = (value) => typeof value?.id === 'string' && Object.hasOwn(STAFF_NAMES, value.id)
+  && (value.name === STAFF_NAMES[value.id] || value.name === LEGACY_STAFF_NAMES[value.id])
+  ? { id: value.id, name: STAFF_NAMES[value.id] } : null;
 
 function plannedRun(value) {
   const by = modelSetting(value?.by);

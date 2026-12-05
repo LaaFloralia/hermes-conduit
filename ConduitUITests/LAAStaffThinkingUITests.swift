@@ -5,7 +5,7 @@ import XCTest
 /// the same word for the whole wait, a fresh pick for the next one; a chat
 /// that is not an employee's says Thinking (D-01, owner 2026-11-26). The
 /// owner's table and a fixed seed come from the Debug fixture, so the picks
-/// are known: Monet's base, then the alternative 「ひらめけ、私」.
+/// are known: Monet's base, then the alternative 「最適解を照合中…」.
 final class LAAStaffThinkingUITests: XCTestCase {
     private func launch(profile: String, dark: Bool) -> XCUIApplication {
         let app = XCUIApplication()
@@ -40,18 +40,18 @@ final class LAAStaffThinkingUITests: XCTestCase {
             let app = launch(profile: "laa-monet", dark: dark)
             let label = word(app)
             XCTAssertTrue(label.waitForExistence(timeout: 10))
-            XCTAssertEqual(label.label, "むむむ…", "Monet's base word, read without its emoji")
+            XCTAssertEqual(label.label, "解析中…", "Monet's base word, read without its emoji")
             XCTAssertEqual(row(app), label.label, "The typing row says the pill's word")
             capture(app, "monet-wait1-\(theme)")
             sleep(4)
-            XCTAssertEqual(word(app).label, "むむむ…", "The same word later in the same wait")
-            XCTAssertEqual(row(app), "むむむ…")
+            XCTAssertEqual(word(app).label, "解析中…", "The same word later in the same wait")
+            XCTAssertEqual(row(app), "解析中…")
             capture(app, "monet-wait1-later-\(theme)")
             // The reply lands, the chat is idle, then the next wait starts.
             XCTAssertTrue(waitUntil(timeout: 20) { !self.word(app).exists }, "The pill goes when the wait ends")
             XCTAssertTrue(word(app).waitForExistence(timeout: 20), "The next wait shows the pill again")
-            XCTAssertEqual(word(app).label, "ひらめけ、私", "The next wait picks again: an alternative")
-            XCTAssertTrue(waitUntil(timeout: 5) { self.row(app) == "ひらめけ、私" }, "The row follows the next pick")
+            XCTAssertEqual(word(app).label, "最適解を照合中…", "The next wait picks again: an alternative")
+            XCTAssertTrue(waitUntil(timeout: 5) { self.row(app) == "最適解を照合中…" }, "The row follows the next pick")
             capture(app, "monet-wait2-\(theme)")
             app.terminate()
         }

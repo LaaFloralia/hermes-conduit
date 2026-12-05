@@ -18,9 +18,10 @@ const PARENT = 'paseo.parent-agent-id';
 // Soap (Muse), like Dots, is chat-only. Never dispatch private task context to its cloud runtime.
 export const TASK_STAFF = Object.freeze({
   monet: { role: 'Monet', name: 'Monet' }, argus: { role: 'Argus', name: 'Argus' },
-  cfo: { role: 'CFO', name: 'Morgan' }, cio: { role: 'CIO', name: 'Sherlock' },
-  cos: { role: 'COS', name: 'Merlin' }, cso: { role: 'CSO', name: 'Talos' }, cto: { role: 'CTO', name: 'Ada' },
+  cfo: { role: 'CFO', name: 'Morgan' }, cio: { role: 'CIO', name: 'Shannon' },
+  cos: { role: 'COS', name: 'Euler' }, cso: { role: 'CSO', name: 'Talos' }, cto: { role: 'CTO', name: 'Ada' },
 });
+const LEGACY_TASK_STAFF_NAMES = Object.freeze({ cio: 'Sherlock', cos: 'Merlin' });
 const object = (v) => v !== null && typeof v === 'object' && !Array.isArray(v);
 const time = (v) => typeof v === 'string' && Number.isFinite(Date.parse(v));
 const nullableTime = (v) => v === null || time(v);
@@ -30,7 +31,9 @@ const digest = (v) => createHash('sha256').update(v).digest('hex');
 const unavailable = () => new BridgeError(503, 'task_runs_store_unavailable', 'タスクの実行記録を読み書きできません。', { retryable: true });
 const missing = () => new BridgeError(404, 'task_run_not_found', 'タスクの実行記録がありません。');
 const assigneeValid = (a) => object(a) && (a.kind === 'owner' ? Object.keys(a).length === 1
-  : a.kind === 'staff' && Object.hasOwn(TASK_STAFF, a.staff) && a.name === TASK_STAFF[a.staff].name && Object.keys(a).length === 3);
+  : a.kind === 'staff' && Object.hasOwn(TASK_STAFF, a.staff)
+    && (a.name === TASK_STAFF[a.staff].name || a.name === LEGACY_TASK_STAFF_NAMES[a.staff])
+    && Object.keys(a).length === 3);
 const reportValid = (r) => r === null || (object(r) && bounded(r.summary, 600) && time(r.at));
 
 export function taskAssignee(body = {}, options) {

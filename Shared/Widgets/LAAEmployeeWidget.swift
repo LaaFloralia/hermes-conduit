@@ -17,8 +17,8 @@ enum LAAWidgetEmployee: String, CaseIterable {
         case .monetUncensored: "Monet（無検閲）"
         case .argus: "Argus"
         case .cfo: "Morgan"
-        case .cio: "Sherlock"
-        case .cos: "Merlin"
+        case .cio: "Shannon"
+        case .cos: "Euler"
         case .cto: "Ada"
         case .cso: "Talos"
         }

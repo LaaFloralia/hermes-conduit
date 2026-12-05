@@ -29,7 +29,7 @@ const ROSTER = `roles:
     name: Ada
     company: { seat: member, work: [implementation], lens: "実現性" }
   - id: cos
-    name: Merlin
+    name: Euler
     company: { seat: member, work: [simple], lens: "順番" }
   - id: cfo
     name: Morgan

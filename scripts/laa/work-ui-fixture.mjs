@@ -28,9 +28,9 @@ const reset = () => {
     { id: '7a1c3d5e-1111-4a2b-9c3d-000000000014', identifier: 'BUS-TEST4', ref: 'T14', title: '見積りを送る', description: '', dueDate: null, priority: 0, status: 'todo', stateName: 'Todo', updatedAt: '2026-11-03T00:00:00Z', url: null,
       run: fixtureRun('cto', 'Ada', 'queued') },
     { id: '7a1c3d5e-1111-4a2b-9c3d-000000000015', identifier: 'BUS-TEST5', ref: 'T15', title: '名刺の紙を決める', description: '', dueDate: null, priority: 0, status: 'todo', stateName: 'Todo', updatedAt: '2026-11-04T00:00:00Z', url: null,
-      run: fixtureRun('cio', 'Sherlock', 'awaiting_decision', 'ses_8888888888888888', 'S8') },
+      run: fixtureRun('cio', 'Shannon', 'awaiting_decision', 'ses_8888888888888888', 'S8') },
     { id: '7a1c3d5e-1111-4a2b-9c3d-000000000016', identifier: 'BUS-TEST6', ref: 'T16', title: '週報の下書き', description: '', dueDate: null, priority: 0, status: 'todo', stateName: 'Todo', updatedAt: '2026-11-05T00:00:00Z', url: null,
-      run: fixtureRun('cos', 'Merlin', 'stopped') },
+      run: fixtureRun('cos', 'Euler', 'stopped') },
     { id: '7a1c3d5e-1111-4a2b-9c3d-000000000017', identifier: 'BUS-TEST7', ref: 'T17', title: '写真の選定', description: '', dueDate: null, priority: 0, status: 'todo', stateName: 'Todo', updatedAt: '2026-11-06T00:00:00Z', url: null,
       run: fixtureRun('cso', 'Talos', 'failed', null, null, { error: 'unknown_profile' }) },
     { id: '7a1c3d5e-1111-4a2b-9c3d-000000000018', identifier: 'BUS-TEST8', ref: 'T18', title: 'HPの文言', description: '', dueDate: null, priority: 0, status: 'todo', stateName: 'Todo', updatedAt: '2026-11-07T00:00:00Z', url: null,
@@ -445,7 +445,7 @@ const api = createLaneFixtureServer(async (req, res) => {
         return res.end(JSON.stringify({ error: { code: 'insufficient_scope', message: 'sessions:write is required', retryable: false }, requestId: 'fixture' }));
       }
       createdBodies.push(body);
-      const staffNames = { monet: 'Monet', argus: 'Argus', cfo: 'Morgan', cio: 'Sherlock', cos: 'Merlin', cso: 'Talos', cto: 'Ada' };
+      const staffNames = { monet: 'Monet', argus: 'Argus', cfo: 'Morgan', cio: 'Shannon', cos: 'Euler', cso: 'Talos', cto: 'Ada' };
       const assignee = body.assignee ?? { kind: 'owner' };
       const run = {
         creator: 'owner',

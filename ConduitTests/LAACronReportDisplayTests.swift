@@ -647,8 +647,8 @@ final class LAACronReportDisplayTests: XCTestCase {
         XCTAssertEqual(LAASender.author(speaker: "laa-cfo", conversation: "laa-monet", identity: identity).name, name)
         XCTAssertEqual(LAASender.author(speaker: nil, conversation: "laa-monet", identity: identity).profile, "laa-monet")
         // Spoofed/non-allowlisted speaker must never resolve to a staff member or fall back to title prefix.
-        XCTAssertNil(LAASender.reportStaff(speaker: "laa-fake", title: "Sherlock｜相場チェック"))
-        XCTAssertNil(LAASender.reportStaff(speaker: nil, speakerInvalid: true, title: "Sherlock｜相場チェック"))
+        XCTAssertNil(LAASender.reportStaff(speaker: "laa-fake", title: "Shannon｜相場チェック"))
+        XCTAssertNil(LAASender.reportStaff(speaker: nil, speakerInvalid: true, title: "Shannon｜相場チェック"))
         XCTAssertEqual(LAASender.reportTitle("朝の確認", speaker: "laa-fake"), "朝の確認")
     }
 
@@ -657,6 +657,7 @@ final class LAACronReportDisplayTests: XCTestCase {
     func testRoutineDisplayNameStripsRedundantPrefixesAndInternalSlugs() {
         XCTAssertEqual(LAARoutineDisplayName.clean("Monet｜朝のブリーフ（メール）", displayName: "朝のブリーフ"), "朝のブリーフ")
         XCTAssertEqual(LAARoutineDisplayName.clean("現職業務｜業務Slack（T022FD5NWQN）", displayName: nil), "業務Slack")
+        XCTAssertEqual(LAARoutineDisplayName.clean("Shannon｜相場チェック（毎日09:00）", displayName: "  "), "相場チェック")
         XCTAssertEqual(LAARoutineDisplayName.clean("Sherlock｜相場チェック（毎日09:00）", displayName: "  "), "相場チェック")
     }
 }

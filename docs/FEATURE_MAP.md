@@ -938,8 +938,8 @@ store · the session and project API · the owner-task API · Console job observ
   プロジェクトを管理. While a staff member's task is still queued, running or waiting for a
   decision, the visible list re-reads every 15 seconds; another section or the
   background stops it, and an all-owner list is not polled.
-- Creation offers 担当 (社長, or Monet [default], Argus, Morgan, Sherlock,
-  Merlin, Talos and Ada from `LAAStaff`) and, for staff, the model and the
+- Creation offers 担当 (社長, or Monet [default], Argus, Morgan, Shannon,
+  Euler, Talos and Ada from `LAAStaff`) and, for staff, the model and the
   effort as the shared two capsules (`LAAModelEffortPickers`; the model menu
   lists the table's models, the effort menu that model's efforts, and another
   model keeps the effort, else High, else the nearest; owner, 2026-11-12),

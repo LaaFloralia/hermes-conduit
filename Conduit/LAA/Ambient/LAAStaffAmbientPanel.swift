@@ -277,7 +277,7 @@ struct LAAStaffAmbientPanel: View {
 }
 
 #if DEBUG
-/// `-LAA_STAFF_PANEL_FIXTURE`: the panel for Sherlock with fixed routines and
+/// `-LAA_STAFF_PANEL_FIXTURE`: the panel for Shannon with fixed routines and
 /// model, beside the Mac chat fixture, so it can be photographed without a
 /// Bridge or Hermes.
 enum LAAStaffAmbientFixture {
@@ -293,12 +293,12 @@ enum LAAStaffAmbientFixture {
         return [
             LAAStaffRoutineRow(id: "r1", name: "朝の市況メモ", schedule: "毎日 7:30",
                                nextRunAt: iso.string(from: now.addingTimeInterval(3 * 3600)), state: "scheduled",
-                               destination: "Sherlockのチャット"),
+                               destination: "Shannonのチャット"),
             LAAStaffRoutineRow(id: "r2", name: "週次の情報整理", schedule: "毎週 月 9:00",
                                nextRunAt: iso.string(from: now.addingTimeInterval(2 * 86400)), state: "scheduled",
-                               destination: "Sherlockのチャット"),
+                               destination: "Shannonのチャット"),
             LAAStaffRoutineRow(id: "r3", name: "決算カレンダーの確認", schedule: "毎日 18:00", state: "error",
-                               destination: "Sherlockのチャット"),
+                               destination: "Shannonのチャット"),
             LAAStaffRoutineRow(id: "r4", name: "Monetの朝の報告", schedule: "毎日 8:00", state: "scheduled",
                                destination: "Monetのチャット"),
         ]

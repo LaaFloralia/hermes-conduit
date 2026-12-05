@@ -28,8 +28,8 @@ final class RoutineRoomNotificationTests: XCTestCase {
             createdAt: 0, updatedAt: 0, disbandedAt: nil, latestSeq: 900)
         let report = GroupEvent(roomID: room.roomID, seq: 42, eventID: eventID,
             kind: "message.member", actor: GroupActor(kind: "member", id: "laa-cio",
-            profile: "laa-cio", displayName: "Sherlock", connectionID: nil),
-            authorityEpoch: 1, payload: ["text": AnyCodable(jsonObject: "## Daily\n担当: Sherlock · model\n\nSaved report")], createdAt: 0)
+            profile: "laa-cio", displayName: "Shannon", connectionID: nil),
+            authorityEpoch: 1, payload: ["text": AnyCodable(jsonObject: "## Daily\n担当: Shannon · model\n\nSaved report")], createdAt: 0)
         var starts: [Int] = []
         let operations = GroupChatLifecycleOperations(
             capabilities: { _ in GroupCapabilities(protocolVersion: 2, driverReady: true,
