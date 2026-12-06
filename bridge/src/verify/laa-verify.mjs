@@ -18,7 +18,8 @@
 
 import { spawnSync } from 'node:child_process';
 import { createHash, createHmac } from 'node:crypto';
-import { existsSync, readFileSync, statSync } from 'node:fs';
+import { accessSync, constants, existsSync, readFileSync, statSync } from 'node:fs';
+import { homedir } from 'node:os';
 import { isAbsolute, resolve } from 'node:path';
 
 export const EVIDENCE_SCHEMA = 1;
@@ -65,13 +66,97 @@ export function gitState(cwd, run = spawnSync) {
   return { repo: top.status === 0 ? top.stdout.trim() : null, sha: head.stdout.trim(), dirty: status.status === 0 ? status.stdout.trim().length > 0 : null };
 }
 
+const JAPANESE_OUTSIDE_QUOTES_RE = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}ー々〆〇、。「」『』【】（）・：；！？]/u;
+const ENV_ASSIGN_RE = /^[A-Za-z_][A-Za-z0-9_]*=(?:'[^']*'|"(?:\\.|[^"\\])*"|[^\s;|&]*)\s+/;
+const CD_ABS_RE = /^cd\s+(?:'(\/[^']*)'|"(\/[^"]*)"|(\/\S+))\s*&&\s*/;
+
+function stripQuoted(text) {
+  let out = '';
+  let i = 0;
+  while (i < text.length) {
+    const ch = text[i];
+    if (ch === "'") {
+      const end = text.indexOf("'", i + 1);
+      if (end === -1) { out += text.slice(i); break; }
+      i = end + 1;
+      continue;
+    }
+    if (ch === '"') {
+      let j = i + 1;
+      while (j < text.length) {
+        if (text[j] === '\\' && j + 1 < text.length) { j += 2; continue; }
+        if (text[j] === '"') break;
+        j += 1;
+      }
+      if (j >= text.length) { out += text.slice(i); break; }
+      i = j + 1;
+      continue;
+    }
+    out += ch;
+    i += 1;
+  }
+  return out;
+}
+
+// A check string is runnable only when it has no Japanese outside quotes and its
+// first word (after an optional `cd <abs> &&` and env assignments) is either an
+// absolute executable file or resolved by `command -v`. Prose becomes human_visual.
+export function isRunnableCommand(text, { env = process.env, run = spawnSync } = {}) {
+  if (typeof text !== 'string') return false;
+  const trimmed = text.trim();
+  if (!trimmed) return false;
+  if (JAPANESE_OUTSIDE_QUOTES_RE.test(stripQuoted(trimmed))) return false;
+  let rest = trimmed;
+  const extraPaths = [];
+  const consumeEnvs = () => {
+    while (ENV_ASSIGN_RE.test(rest)) {
+      const match = ENV_ASSIGN_RE.exec(rest);
+      const token = match[0].trim();
+      if (token.startsWith('PATH=')) {
+        const val = token.slice(5).replace(/^['"]|['"]$/g, '').replace(/\$PATH\b|\$\{PATH\}/g, '');
+        if (val) extraPaths.push(val);
+      }
+      rest = rest.slice(match[0].length);
+    }
+  };
+  consumeEnvs();
+  const cdMatch = CD_ABS_RE.exec(rest);
+  if (cdMatch) {
+    rest = rest.slice(cdMatch[0].length);
+    consumeEnvs();
+  }
+  const wordMatch = /^(?:'([^']*)'|"((?:\\.|[^"\\])*)"|([^\s;|&<>()]+))/.exec(rest);
+  const firstWord = wordMatch ? (wordMatch[1] ?? wordMatch[2]?.replace(/\\(.)/g, '$1') ?? wordMatch[3] ?? '') : '';
+  if (!firstWord) return false;
+  if (firstWord.startsWith('/')) {
+    try {
+      const st = statSync(firstWord);
+      if (!st.isFile()) return false;
+      accessSync(firstWord, constants.X_OK);
+      return true;
+    } catch {
+      return false;
+    }
+  }
+  const homeBin = `${env?.HOME || homedir()}/.local/bin`;
+  const searchPath = [...extraPaths, env?.PATH, homeBin, '/opt/homebrew/bin', '/usr/local/bin', '/usr/bin', '/bin'].filter(Boolean).join(':');
+  const res = run('/bin/sh', ['-c', 'command -v -- "$1" >/dev/null 2>&1', '_', firstWord], {
+    env: { ...env, PATH: searchPath },
+    encoding: 'utf8',
+    timeout: 5_000,
+  });
+  return res.status === 0;
+}
+
 // Map a stored acceptance item (projects.json today: {id, text, check, status})
-// to a laa-verify check. A free-form `check` is a shell command; no check means
-// a person has to look.
-export function fromAcceptance(item) {
+// to a laa-verify check. Only runnable shell commands become `command`; prose or
+// unresolvable check text becomes `human_visual` (deferred to Monet).
+export function fromAcceptance(item, options = {}) {
   if (!item || typeof item.id !== 'string') throw new TypeError('acceptance item needs an id');
   if (CHECK_TYPES.includes(item.type)) return { ...item };
-  if (typeof item.check === 'string' && item.check.trim()) return { id: item.id, type: 'command', run: item.check, expectExit: 0, text: item.text ?? null };
+  if (typeof item.check === 'string' && item.check.trim() && isRunnableCommand(item.check, options)) {
+    return { id: item.id, type: 'command', run: item.check, expectExit: 0, text: item.text ?? null };
+  }
   return { id: item.id, type: 'human_visual', text: item.text ?? null };
 }
 

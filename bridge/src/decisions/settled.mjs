@@ -39,7 +39,7 @@ export function settledFlowDecisions({ records, flows = [], events = [], require
     if (CLOSED_FLOW.has(flow.state)) return 'flow_closed';
     if (!packageId) return requirementSettled(flow.projectId, requirementId) ? 'requirement_settled' : null;
     const pkg = (flow.packages ?? []).find((item) => item.id === packageId);
-    if (!pkg || pkg.state === 'verified' || pkg.state === 'stopped') return 'package_settled';
+    if (!pkg || pkg.state === 'verified' || pkg.state === 'stopped' || pkg.state === 'waived') return 'package_settled';
     return requirementSettled(flow.projectId, pkg.requirementId) ? 'requirement_settled' : null;
   };
   // A flow's own record is authoritative for the decisions it lists.
