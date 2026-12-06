@@ -1064,7 +1064,7 @@ test('flow decision gate: 【必ず社長：課金】 keeps its high-risk classi
     [publish, '公開', '【必ず社長：公開】'],
     [deletion, '削除', '【必ず社長：削除】'],
   ]) {
-    assert.equal(rec.category, 'delegable', expectedKind);
+    assert.equal(rec.category, 'owner', expectedKind);
     assert.equal(rec.ownerKind, expectedKind);
     assert.equal(rec.highRisk, true, expectedKind);
     assert.ok(rec.impact.startsWith(expectedPrefix), rec.impact);

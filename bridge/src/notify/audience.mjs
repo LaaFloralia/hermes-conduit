@@ -39,13 +39,15 @@ const SESSION_INTERNAL_KINDS = new Set([
 ]);
 
 function resolveDecisionCategory(event) {
+  const escalated = event?.escalation?.by === 'monet' && typeof event.escalation.kind === 'string' && Boolean(event.escalation.kind.trim());
   const hasImpact = typeof event?.impact === 'string';
   const hasCategory = typeof event?.category === 'string';
   if (hasImpact) {
-    const derived = decisionCategory(event.impact).category;
+    const derived = escalated ? 'owner' : decisionCategory(event.impact).category;
     if (hasCategory && event.category !== derived) return 'unmarked';
     return derived;
   }
+  if (escalated) return hasCategory && event.category !== 'owner' ? 'unmarked' : 'owner';
   return hasCategory ? event.category : 'unmarked';
 }
 
