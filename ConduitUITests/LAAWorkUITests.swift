@@ -144,7 +144,7 @@ final class LAAWorkUITests: XCTestCase {
     }
 
     private func openSession(_ app: XCUIApplication, id: String) -> Bool {
-        guard waitUntilReady(app.buttons["work.create"]) else { return false }
+        guard waitUntilReady(app.buttons["work.sessions.new"]) else { return false }
         let row = app.staticTexts["work.session.\(id)"].firstMatch
         guard row.waitForExistence(timeout: 30), reveal(row, in: app) else { return false }
         row.tap()
@@ -152,7 +152,7 @@ final class LAAWorkUITests: XCTestCase {
     }
 
     private func openScratchSession(_ app: XCUIApplication) -> Bool {
-        guard waitUntilReady(app.buttons["work.create"]) else { return false }
+        guard waitUntilReady(app.buttons["work.sessions.new"]) else { return false }
         let row: XCUIElement
         if let id = ProcessInfo.processInfo.environment["LAA_WORK_LIVE_SESSION_ID"], !id.isEmpty {
             row = app.staticTexts["work.session.\(id)"].firstMatch
@@ -165,7 +165,7 @@ final class LAAWorkUITests: XCTestCase {
     }
 
     private func openScratchProject(_ app: XCUIApplication) -> Bool {
-        guard waitUntilReady(app.buttons["work.create"]) else { return false }
+        guard waitUntilReady(app.buttons["work.sessions.new"]) else { return false }
         app.buttons["work.section.projects"].tap()
         let row = app.staticTexts["LAA 14i Project Test 20261029"].firstMatch
         guard row.waitForExistence(timeout: 30), reveal(row, in: app) else { return false }
@@ -287,7 +287,7 @@ final class LAAWorkUITests: XCTestCase {
         let app = launchWork()
         let connect = app.buttons["work.connect"]
         guard connect.waitForExistence(timeout: 15) else {
-            if waitUntilReady(app.buttons["work.create"]) {
+            if waitUntilReady(app.buttons["work.sessions.new"]) {
                 throw XCTSkip("The dedicated simulator is already paired.")
             }
             XCTFail("Neither the unpaired nor the paired Work screen appeared.")
@@ -313,7 +313,7 @@ final class LAAWorkUITests: XCTestCase {
             paste.tap()
         }
         app.buttons["laa.bridge.pair"].tap()
-        guard waitUntilReady(app.buttons["work.create"], timeout: 30) else {
+        guard waitUntilReady(app.buttons["work.sessions.new"], timeout: 30) else {
             let errors = ["接続先はTailscaleのHTTPSアドレスで入力してください。",
                           "Macに届きません。TailscaleとMacの接続を確認してください。",
                           "安全な接続を確認できません。接続先と証明書を確認してください。",
@@ -338,7 +338,7 @@ final class LAAWorkUITests: XCTestCase {
             : "Mac側のサービスを利用できません。"
         XCTAssertTrue(app.staticTexts["取得できませんでした"].waitForExistence(timeout: 30))
         XCTAssertTrue(app.staticTexts[expected].exists)
-        XCTAssertFalse(app.buttons["work.create"].isEnabled)
+        XCTAssertFalse(app.buttons["work.sessions.new"].isEnabled)
     }
 
     func testLiveEmptySessionList() throws {
@@ -363,7 +363,7 @@ final class LAAWorkUITests: XCTestCase {
         }
         let app = try LabUI.active ? pairedLaneWork() : launchWork()
         if LabUI.active { WorkLaneUI.sessions(app) }
-        XCTAssertTrue(waitUntilReady(app.buttons["work.create"], timeout: 30))
+        XCTAssertTrue(waitUntilReady(app.buttons["work.sessions.new"], timeout: 30))
         if ProcessInfo.processInfo.environment["LAA_WORK_LIVE_EMPTY"] == "1" {
             XCTAssertTrue(app.staticTexts["No Sessions"].waitForExistence(timeout: 30))
         }
@@ -395,9 +395,9 @@ final class LAAWorkUITests: XCTestCase {
         if app.buttons["work.connect"].waitForExistence(timeout: 3) {
             throw XCTSkip("Pair the dedicated test simulator with the real Bridge before this flow.")
         }
-        let add = app.buttons["work.create"]
+        let add = app.buttons["work.sessions.new"]
         guard waitUntilReady(add) else { XCTFail("Session data did not finish loading."); return }
-        add.tap(); app.buttons["work.sessions.new"].tap()
+        add.tap()
         XCTAssertTrue(app.navigationBars["New Session"].waitForExistence(timeout: 5))
         XCTAssertTrue(app.buttons["work.launch.composer.textSize"].exists)
         XCTAssertTrue(app.buttons["work.launch.composer.expand"].exists)
@@ -437,9 +437,9 @@ final class LAAWorkUITests: XCTestCase {
             throw XCTSkip("Explicit scratch-session creation is not enabled.")
         }
         let app = launchWork()
-        let add = app.buttons["work.create"]
+        let add = app.buttons["work.sessions.new"]
         guard waitUntilReady(add) else { XCTFail("Session data did not finish loading."); return }
-        add.tap(); app.buttons["work.sessions.new"].tap()
+        add.tap()
         let projectPicker = app.descendants(matching: .any)["work.launch.project"].firstMatch
         guard projectPicker.waitForExistence(timeout: 10) else { XCTFail("Project picker unavailable."); return }
         projectPicker.tap()
@@ -475,7 +475,7 @@ final class LAAWorkUITests: XCTestCase {
             throw XCTSkip("Explicit scratch-Project creation is not enabled.")
         }
         let app = launchWork()
-        guard waitUntilReady(app.buttons["work.create"]) else { XCTFail("Work did not load."); return }
+        guard waitUntilReady(app.buttons["work.sessions.new"]) else { XCTFail("Work did not load."); return }
         app.buttons["work.section.projects"].tap()
         let add = app.buttons["work.projects.new"]
         guard waitUntilReady(add) else { XCTFail("Project creation unavailable."); return }
@@ -723,9 +723,9 @@ final class LAAWorkUITests: XCTestCase {
         }
         let sessions = app.buttons["work.section.sessions"]
         XCTAssertTrue(sessions.waitForExistence(timeout: 10)); sessions.tap()
-        let add = app.buttons["work.create"]
+        let add = app.buttons["work.sessions.new"]
         XCTAssertTrue(waitUntilReady(add), "Paired Sessions did not open")
-        add.tap(); app.buttons["work.sessions.new"].tap()
+        add.tap()
         let expand = app.buttons["work.launch.composer.expand"]
         XCTAssertTrue(expand.waitForExistence(timeout: 10))
         expand.tap()
@@ -745,7 +745,7 @@ final class LAAWorkUITests: XCTestCase {
         XCTAssertTrue(sessions.waitForExistence(timeout: 10)); sessions.tap()
         XCTAssertTrue(waitUntilReady(add), "Paired Sessions did not reopen")
         XCTAssertFalse(app.buttons["work.connect"].exists, "the isolated pairing must survive a process restart")
-        add.tap(); app.buttons["work.sessions.new"].tap()
+        add.tap()
         let restored = app.textViews["work.launch.composer.field"]
         XCTAssertTrue(restored.waitForExistence(timeout: 10))
         XCTAssertTrue((restored.value as? String ?? "").contains("Draft survives relaunch"))
@@ -765,12 +765,12 @@ final class LAAWorkUITests: XCTestCase {
             attachment.lifetime = .keepAlways
             add(attachment)
         }
-        XCTAssertTrue(waitUntilReady(app.buttons["work.create"], timeout: 30))
+        XCTAssertTrue(waitUntilReady(app.buttons["work.sessions.new"], timeout: 30))
         let pinned = app.staticTexts["work.sessions.pinned.heading"]
         XCTAssertTrue(pinned.waitForExistence(timeout: 30))
         XCTAssertEqual(pinned.label, "Pinned")
         shot("sessions")
-        app.buttons["work.create"].tap(); app.buttons["work.sessions.new"].tap()
+        app.buttons["work.sessions.new"].tap()
         XCTAssertTrue(app.navigationBars["New Session"].waitForExistence(timeout: 10))
         XCTAssertTrue(app.buttons["work.launch.favorite"].waitForExistence(timeout: 10))
         if app.buttons["work.launch.favorite"].label == "お気に入りに登録" { app.buttons["work.launch.favorite"].tap() }

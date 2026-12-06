@@ -203,10 +203,12 @@ struct LAAWorkHub: View {
                             LAAChromeIconButton(systemName: "plus", label: AppLocalization.string("New Project"), identifier: "work.projects.new") { createID += 1 }
                                 .disabled(bridge.status != .paired)
                         } else if section == .sessions {
-                            LAAChromeIconMenu(systemName: "plus", label: AppLocalization.string("New"), identifier: "work.create") {
-                                Button("New Session") { createID += 1 }.accessibilityIdentifier("work.sessions.new")
-                            }
-                            .disabled(bridge.status != .paired)
+                            // One tap opens the launcher, like Projects and Tasks. The old
+                            // one-item Menu (left after Routines were removed) cost a second
+                            // tap and its borderless menu label pushed the cluster ~10 pt left
+                            // of the other sub-tabs' (iPhone 2612062134, 2026-12-07).
+                            LAAChromeIconButton(systemName: "plus", label: AppLocalization.string("New Session"), identifier: "work.sessions.new") { createID += 1 }
+                                .disabled(bridge.status != .paired)
                         } else if section == .tasks {
                             LAAChromeIconButton(systemName: "plus", label: AppLocalization.string("New Task"), identifier: "work.linear.add") { createID += 1 }
                                 .disabled(bridge.status != .paired)

@@ -48,14 +48,13 @@ enum WorkLaneUI {
     static func sessions(_ app: XCUIApplication) {
         let segment = app.buttons["work.section.sessions"]
         XCTAssertTrue(segment.waitForExistence(timeout: 12)); segment.tap()
-        let add = app.buttons["work.create"]
+        let add = app.buttons["work.sessions.new"]
         XCTAssertTrue(add.waitForExistence(timeout: 12))
         XCTAssertTrue(add.isEnabled, "Sessions must be paired")
     }
 
     static func composer(_ app: XCUIApplication) {
         sessions(app)
-        app.buttons["work.create"].tap()
         let action = app.buttons["work.sessions.new"]
         XCTAssertTrue(action.waitForExistence(timeout: 12)); action.tap()
         XCTAssertTrue(app.textViews["work.launch.composer.field"].waitForExistence(timeout: 12))

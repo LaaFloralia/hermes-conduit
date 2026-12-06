@@ -270,7 +270,7 @@ final class LAASessionModelDisplayUITests: XCTestCase {
         capture(app, "session-list-\(theme)")
 
         // Every face in the launcher's model menu, DeepSeek's whale included.
-        app.buttons["work.create"].tap(); app.buttons["work.sessions.new"].tap()
+        app.buttons["work.sessions.new"].tap()
         let models = any("work.launch.model", app)
         XCTAssertTrue(models.waitForExistence(timeout: 10))
         models.tap()

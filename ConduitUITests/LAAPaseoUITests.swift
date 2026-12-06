@@ -18,7 +18,6 @@ final class LAAPaseoUITests: XCTestCase {
             wait(for: [done], timeout: 10)
             return try XCTUnwrap(result)
         }
-        app.buttons["work.create"].tap()
         app.buttons["work.sessions.new"].tap()
         let field = app.textViews["work.launch.composer.field"]
         let start = app.buttons["work.launch.composer.send"]
@@ -67,7 +66,6 @@ final class LAAPaseoUITests: XCTestCase {
             let object = try JSONSerialization.jsonObject(with: data) as? [String: Any]
             return try XCTUnwrap(object?["data"] as? [String: Any])
         }
-        app.buttons["work.create"].tap()
         app.buttons["work.sessions.new"].tap()
         let field = app.textViews["work.launch.composer.field"]
         let start = app.buttons["work.launch.composer.send"]
@@ -178,7 +176,7 @@ final class LAAPaseoUITests: XCTestCase {
         XCTAssertTrue(unpin.isHittable)
         capture(app, "partial-swipe", "light")
         XCTAssertFalse(app.descendants(matching: .any)["work.session.detail.title"].waitForExistence(timeout: 2))
-        XCTAssertTrue(app.buttons["work.create"].isHittable, "A partial swipe must not open the session")
+        XCTAssertTrue(app.buttons["work.sessions.new"].isHittable, "A partial swipe must not open the session")
         XCTAssertTrue(waitForFavorite(true), "A partial swipe must not change the pin")
 
         // The gesture must travel past 200 pt, not land exactly on it (4f2eda58).
@@ -188,7 +186,7 @@ final class LAAPaseoUITests: XCTestCase {
         capture(app, "full-swipe", "light")
         XCTAssertFalse(app.descendants(matching: .any)["work.session.detail.title"].waitForExistence(timeout: 2))
         XCTAssertTrue(waitForFavorite(false), "A full swipe must pin or unpin without opening the session")
-        XCTAssertTrue(app.buttons["work.create"].isHittable, "A full swipe must not open the session")
+        XCTAssertTrue(app.buttons["work.sessions.new"].isHittable, "A full swipe must not open the session")
 
         let moved = app.staticTexts["work.session.ses_1111111111111111"].firstMatch
         XCTAssertTrue(moved.waitForExistence(timeout: 10))
@@ -245,7 +243,7 @@ final class LAAPaseoUITests: XCTestCase {
             XCTAssertEqual(XCTWaiter.wait(for: [visible], timeout: 5), .completed, "Tab did not return: \(name)")
         }
         app.buttons["Chat"].tap()
-        XCTAssertFalse(app.buttons["work.create"].isHittable)
+        XCTAssertFalse(app.buttons["work.sessions.new"].isHittable)
     }
 
     func testVerticalScrollDoesNotOpenOrPinSession() throws {
