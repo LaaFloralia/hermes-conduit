@@ -35,7 +35,14 @@ Monetを含む9社員（Monet・Argus・Morgan・Shannon・Euler・Talos・Ada�
 
 声はGemini Liveでは社員ごとの既定音声を使う。Local Liveでは計画が社員profile IDを音声サーバーへ渡し、サーバーが `~/.local/share/laa-voices/staff/<id>/reference.wav` を通話ごとに解決する。アプリに声の設定欄は出さず、参照WAVとその文字起こし `reference.json` はMac側で管理する。社員スロットが無い場合だけ既定の参照音声へ退く。
 
-通話画面はマスコットと4操作の配置を維持する。状態は「接続中…」「話せます」「再接続中…」「切れました」。操作は「消音・スピーカー・チャット・終了」。出力先はVoiceOverで確認でき、消音中は解除操作として読み上げる。失敗の内部メッセージは表に出さない。「聞いています」「考えています」の表示はGPT-Live専用の実装だったため、今は出ない。
+通話画面はマスコット（280pt・枠288pt、`surface: .call`）と4操作の配置を維持する。状態は「接続中…」「話せます」「再接続中…」「切れました」。操作は「消音・スピーカー・チャット・終了」。出力先はVoiceOverで確認でき、消音中は解除操作として読み上げる。失敗の内部メッセージは表に出さず、9種の原因（起動待ち超過・Mac未接続・オフライン・認証・マイク・送信同意・別通話・接続先なし・不明）の固定文言で表示する。「聞いています」「考えています」の表示はGPT-Live専用の実装だったため、今は出ない。
+
+## 起動待ち・自動回復・再接続
+
+- **Local Live 起動待ち**: `local_live` 計画で発信する際、`localLiveClient.status()` が一時的に未準備・接続失敗を返す間は最大35秒（1.5秒間隔）まで「接続中…」と「音声サービスを起動しています…」の表示を保って準備完了を待ち、完了後に発信する。`pluginMissing` や認証拒否など非一時的な原因は待たずに失敗する。Haru 計画は起動待ちで遅延させない。
+- **未予約 `.idle` 猶予と自動再試行**: 発信直後2秒以内または自動再試行中の未予約 `.idle` は即失敗にせず「接続中…」を保つ。表示中の Local Live（Haru からのフォールバック後を含む）が起動予算内に一時原因で失敗した場合は、CallKit の `laaCallHandoff` を維持したまま「再接続中…」で準備完了を待ち、`localLiveController.start()` を1回だけ自動でやり直す。
+- **セッション側の耐性**: LAA ビルドでは `LocalLiveSession.maximumReconnectAttempts` を `6`（再接続バックオフ合計31秒、非LAAは `3`）、`HaruLiveSession` の既定 `handshakeTimeout` を15秒としている。
+- **失敗画面の1タップ再接続**: 再試行可能な原因（マイク・送信同意・接続先なし以外）で失敗した時は、状態と操作ボタンの間に「再接続」ボタン（`laa.call.retry`）を出す。1回押すと同じ社員・同じ会話のまま新しい通話コンテキストで接続中へ戻り、旧試行の終了を無視して再同意なしで再発信する。詳細調査は `docs/laa/findings/2026-12-06-call-disconnect-audit.md`。
 
 ## Apple Watch
 
@@ -74,4 +81,4 @@ Watchの社員通話は `bridgeStartFor`（エンジン名 `staff`、社員profi
 
 ## 確認
 
-`LAAEmployeeCallPlanTests` は、計画と声、エンジン設定の読み取りと保持、Gemini Liveが使えない時のLocal Liveへの切替、社員の範囲と道具、人格の取得、CallKitからLocal Liveまでの開始経路、CarPlay・ウィジェット・同意との競合を確認する。`LAAEmployeeCallContinuityTests` は名乗りと同じチャットの文脈、`HaruLiveVoiceTests` はHaruの厳格スロット拒否（`haru_voice_slot_unavailable`・`setup_ack` エラーおよびスロット／モード不一致）による1回限りのフォールバック、`excludedStaff` 除外、`autoStart` 単一起動とクールダウン、昇格後コピー・設定行状態・9/9スロット数表示を確認する。`LAACallVoiceRouteTests` はLocal Liveの両経路（オープンチャット／バックグラウンド）での `voice_turn: true` 付与、テキスト入力での未付与、通話開始・発話・正常終了・異常切断を通じた `config.set` 非発火とチャットモデル／effort不変、`4000` 拒否時の1回限り再送、`laa_voice_prepare` ゲートとHaru／Gemini／チャット未確定時の非発火、および内容を含まない `LiveCallTrace` マークを確認する。Bridge側は `bridge/test/calls-haru.test.mjs` と `bridge/test/calls.test.mjs` で単一起動・CU上限（429）・厳格スロット拒否（503）・設定サニタイズを確認する。`LAAStaffCallUITests` は通話からチャットへ戻る操作、消音、ライト・ダーク、出力先の画面を確認する。
+`LAAEmployeeCallPlanTests` は、計画と声、エンジン設定の読み取りと保持、Gemini Liveが使えない時のLocal Liveへの切替、社員の範囲と道具、人格の取得、CallKitからLocal Liveまでの開始経路、CarPlay・ウィジェット・同意との競合を確認する。`LAAEmployeeCallRecoveryTests` と `scripts/laa/test-call-recovery.swift` は、9種の失敗原因分類・35秒起動待ち・未予約 `.idle` 猶予・自動インプレース再試行・失敗画面からの1タップ再接続を確認する。`LAAEmployeeCallContinuityTests` は名乗りと同じチャットの文脈、`HaruLiveVoiceTests` はHaruの厳格スロット拒否（`haru_voice_slot_unavailable`・`setup_ack` エラーおよびスロット／モード不一致）による1回限りのフォールバック、`excludedStaff` 除外、`autoStart` 単一起動とクールダウン、既定15秒ハンドシェイク待ち、昇格後コピー・設定行状態・9/9スロット数表示を確認する。`LAACallVoiceRouteTests` はLocal Liveの両経路（オープンチャット／バックグラウンド）での `voice_turn: true` 付与、テキスト入力での未付与、通話開始・発話・正常終了・異常切断を通じた `config.set` 非発火とチャットモデル／effort不変、`4000` 拒否時の1回限り再送、`laa_voice_prepare` ゲートとHaru／Gemini／チャット未確定時の非発火、および内容を含まない `LiveCallTrace` マークを確認する。Bridge側は `bridge/test/calls-haru.test.mjs` と `bridge/test/calls.test.mjs` で単一起動・CU上限（429）・厳格スロット拒否（503）・設定サニタイズを確認する。`LAAStaffCallUITests` は通話からチャットへ戻る操作、消音、ライト・ダーク、出力先、失敗画面からの再接続を確認する。

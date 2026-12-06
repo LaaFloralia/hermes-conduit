@@ -37,7 +37,11 @@ final class LocalLiveSession: GeminiLiveSessionControlling {
 
     /// Retries after a connection attempt fails, for the first connect and
     /// every reconnect alike.
+    #if LAA_BUILD
+    static let maximumReconnectAttempts = 6
+    #else
     static let maximumReconnectAttempts = 3
+    #endif
 
     private(set) var state: State = .idle {
         didSet { if state != oldValue { onStateChange?(state) } }
