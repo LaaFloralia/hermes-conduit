@@ -18,6 +18,11 @@ const profiles = { H0: 'hydrogen-low', H1: 'hydrogen-medium', H2: 'hydrogen-high
   A1: 'mythos-high', W1: 'W1', W2: 'W2', W3: 'W3', C: 'code', '-': null };
 const fallback = { H0: 'sonnet-medium', H1: 'sonnet-medium', H2: 'sonnet-high', N1: 'opus-medium',
   N2: 'opus-high', N3: 'opus-high', O1: 'neon-medium', O2: 'neon-high', S1: 'hydrogen-medium' };
+const AGY_FIRST = { O1: 'agy-opus-medium', O2: 'agy-opus-high' };
+// Standing guard sentences ("Do not ... bypass ... authentication", "…は禁止") name risks
+// the task must avoid; they are not the task's risk and must not raise its tier.
+const GUARD_SENTENCE = /(?:^|(?<=[.。\n]))\s*(?:do not|don't|never|must not)\b[^.。\n]*[.。]?|[^.。\n]*(?:禁止|しないこと|触らない)[^.。\n]*[.。]?/giu;
+const withoutGuards = (value) => value.replace(GUARD_SENTENCE, ' ');
 const domainSignals = {
   security: /security|threat|credential|permission|セキュリティ|権限|認証|脆弱性/iu,
   design: /visual|design (?:a |the )?(?:logo|layout|ui)|branding|typography|logo|illustration|見た目|デザイン|ロゴ|配色/iu,
@@ -36,7 +41,7 @@ const riskSignals = {
 };
 
 export function gradeSession({ prompt, purpose, completion, scope, requirement, files = [] }) {
-  const text = [requirement?.title, requirement?.details, purpose, scope, completion, prompt].filter((x) => typeof x === 'string').join('\n');
+  const text = withoutGuards([requirement?.title, requirement?.details, purpose, scope, completion, prompt].filter((x) => typeof x === 'string').join('\n'));
   const domain = Object.keys(domainSignals).find((key) => domainSignals[key].test(text)) ?? (/[ぁ-んァ-ン一-龯]/u.test(text) ? 'japanese' : 'implementation');
   const paths = new Set(text.match(/[\w.-]+\.(?:swift|mjs|ts|tsx|js|py|json|ya?ml|sql|md)\b/g) ?? []);
   const surfaces = Math.max(1, paths.size + files.length);
@@ -65,6 +70,8 @@ export function planRoute({ tier, domain }, { isChild = false, parentProvider, r
     if (nativeClaude) return { profile: hard ? 'opus-high' : 'opus-medium', fallback: null, worker: null, advisor: null };
     return { profile: hard ? 'agy-opus-high' : 'agy-opus-medium', fallback: hard ? 'opus-high' : 'opus-medium', worker: null, advisor: null };
   }
+  // Opus parents spend Antigravity 3p first; the Claude plan is the quota fallback (owner 2026-12-06).
+  if (AGY_FIRST[parent]) return { profile: AGY_FIRST[parent], fallback: profiles[parent], worker: profiles[worker], advisor: profiles[advisor] };
   return { profile: profiles[parent], fallback: domain === 'design' ? null : fallback[parent], worker: profiles[worker], advisor: profiles[advisor] };
 }
 
@@ -111,6 +118,14 @@ const receivedQuotaSignal = (v) => v?.raw?.schema === 'laa.quota-gate.v1' && EXH
 export async function admitRoute(plan, { check, offered, quotaError }) {
   if (plan.hold) throw new BridgeError(409, plan.hold, 'automatic launch held for parent review');
   const first = offered(plan.profile);
+  // Antigravity 3p Opus is preferred, not required: when this Mac does not offer it,
+  // the Claude-plan fallback is the same model and is admitted through the gate as usual.
+  if (!first && plan.profile.startsWith('agy-opus-') && plan.fallback && offered(plan.fallback)) {
+    const alternate = await check(plan.fallback);
+    if (alternate?.decision !== 'allow') throw quotaError(alternate ?? {});
+    return { offered: offered(plan.fallback), substitution: { requestedProfile: plan.profile, resolvedProfile: plan.fallback,
+      reason: 'agy_3p_not_offered', resetsAt: null } };
+  }
   if (!first) throw quotaError({ reason: 'auto_route_not_offered' });
   const verdict = await check(plan.profile);
   if (verdict?.decision === 'allow') return { offered: first };

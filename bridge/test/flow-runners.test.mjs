@@ -92,7 +92,8 @@ test('staff one-shot, session start with the brief, reply read-back, rework mess
   // The session: created once by the real service, in the project, linked to the requirement, with the brief as its first instruction.
   const creates = adapter.calls.filter((call) => call.op === 'create');
   assert.equal(creates.length, 1);
-  assert.equal(creates[0].profile, geminiApiOverrideActive() ? 'pi-api-neon-high' : 'neon-high');
+  // A small flow skips the adviser and is light by definition: the seat gate starts it on Antigravity 3p Opus.
+  assert.equal(creates[0].profile, geminiApiOverrideActive() ? 'pi-api-neon-high' : 'agy-opus-medium');
   const pkg = current.packages[0];
   const row = sessionStore.get(pkg.sessionId);
   assert.equal(row.projectId, P);

@@ -9,12 +9,12 @@ import { createSessionService } from '../src/sessions/service.mjs';
 import { createSessionStore } from '../src/sessions/store.mjs';
 
 const matrix = {
-  architecture: ['opus-medium', 'opus-medium', 'neon-high', 'neon-xhigh', 'neon-xhigh'],
-  implementation: ['opus-medium', 'opus-medium', 'neon-high', 'neon-xhigh', 'neon-xhigh'],
+  architecture: ['agy-opus-medium', 'agy-opus-medium', 'neon-high', 'neon-xhigh', 'neon-xhigh'],
+  implementation: ['agy-opus-medium', 'agy-opus-medium', 'neon-high', 'neon-xhigh', 'neon-xhigh'],
   design: ['neon-xhigh', 'neon-xhigh', 'neon-xhigh', 'neon-xhigh', 'neon-xhigh'],
   japanese: ['hydrogen-low', 'hydrogen-high', 'neon-high', 'neon-xhigh', 'neon-xhigh'],
   research: ['hydrogen-medium', 'neon-medium', 'neon-high', 'neon-xhigh', 'neon-xhigh'],
-  security: ['sonnet-medium', 'opus-medium', 'neon-high', 'neon-xhigh', 'neon-xhigh'],
+  security: ['sonnet-medium', 'agy-opus-medium', 'neon-high', 'neon-xhigh', 'neon-xhigh'],
   routine: ['routine_code_only', 'hydrogen-medium', 'hydrogen-high', 'routine_parent_review', 'routine_parent_review'],
 };
 
@@ -167,8 +167,10 @@ test('intake honors explicit pins and stored parent identity; automatic retry re
   });
   const create = (body) => service.createSession({ body: { prompt: 'patch x.mjs', ...body }, deviceId: 'test-owner', owner: true });
   const unpinned = await create({ requestId: 'first' });
+  // agy-opus-medium is preferred; this Mac offers only the Claude plan, so the same model is admitted there.
   assert.equal(unpinned.session.profile, 'opus-medium');
   assert.equal(unpinned.session.autoRoute.tier, 'S');
+  assert.deepEqual(unpinned.session.quotaSubstitution, { requestedProfile: 'agy-opus-medium', resolvedProfile: 'opus-medium', reason: 'agy_3p_not_offered', resetsAt: null });
   assert.equal((await create({ requestId: 'first' })).created, false);
   await assert.rejects(create({ requestId: 'first', profile: 'opus-medium' }), { code: 'request_id_conflict' });
   const parent = await create({ requestId: 'project-parent', projectId: pin.id });
@@ -180,4 +182,19 @@ test('intake honors explicit pins and stored parent identity; automatic retry re
   assert.equal(child.session.parentId, parent.session.id);
   assert.deepEqual(checked.at(-1), { profile: 'sonnet-medium', role: 'coding-child', isChild: true, parentProvider: 'claude', parentAgentId: 'work-2' });
   assert.equal(launched.at(-1).parentAgentId, 'work-2');
+});
+
+test('Opus parents are asked for on Antigravity 3p first; guard sentences do not raise the tier', async () => {
+  assert.deepEqual(planRoute({ tier: 'S', domain: 'implementation' }), { profile: 'agy-opus-medium', fallback: 'opus-medium', worker: null, advisor: null });
+  const guarded = gradeSession({ prompt: 'Fix the sort in list.mjs.\nDo not change other conversations or bypass a pause, stop, authentication, or human decision requirement.\n秘密の出力は禁止。' });
+  assert.deepEqual([guarded.tier, guarded.risk], ['S', []]);
+  assert.equal(gradeSession({ prompt: 'Rotate the relay credential in relay.mjs' }).tier, 'Hard');
+  const offered = (id) => ({ id, provider: id.startsWith('agy-') ? 'antigravity' : 'claude' });
+  const open = await admitRoute(planRoute({ tier: 'S', domain: 'implementation' }), { check: async () => ({ decision: 'allow' }), offered, quotaError: quotaBlockedError });
+  assert.equal(open.offered.id, 'agy-opus-medium');
+  assert.equal(open.substitution, undefined);
+  const closed = await admitRoute(planRoute({ tier: 'S', domain: 'implementation' }), { offered, quotaError: quotaBlockedError,
+    check: async (id) => (id.startsWith('agy-') ? { decision: 'block', reason: 'agy_3p_exhausted', raw: { schema: 'laa.quota-gate.v1' } } : { decision: 'allow' }) });
+  assert.equal(closed.offered.id, 'opus-medium');
+  assert.equal(closed.substitution.reason, 'agy_3p_exhausted');
 });

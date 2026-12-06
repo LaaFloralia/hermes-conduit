@@ -256,10 +256,11 @@ test('pipeline integration: multiStageVerify hands back laa-verify stage1 pass, 
   assert.notEqual(projectRequirements(projects.get(P))[0].status, 'completed');
   const [turn1] = (await pipeline.claim({ caller: MONET })).events;
   assert.equal(turn1.packet.verification.state, 'stage1_passed');
-  assert.equal(turn1.packet.multiStageVerify.selection.route, 'opus-medium');
+  // A small flow starts on Antigravity 3p Opus (seat gate), so the cross-family verifier is Neon High.
+  assert.equal(turn1.packet.multiStageVerify.selection.route, 'neon-high');
   assert.ok(turn1.prompt.includes('MULTI-STAGE VERIFICATION'));
   assert.ok(turn1.prompt.includes('元の問い項目1: 出力に件数を含める'));
-  assert.ok(turn1.prompt.includes('opus-medium'));
+  assert.ok(turn1.prompt.includes('neon-high'));
 
   // Attempt verified without Stage 2/3 -> downgraded to rework naming missing stages!
   const missingRes = await pipeline.applyVerdict(turn1.id, {
@@ -275,7 +276,7 @@ test('pipeline integration: multiStageVerify hands back laa-verify stage1 pass, 
   assert.ok(calls.send[0].text.includes('stage3_independent_lineage'));
   assert.notEqual(projectRequirements(projects.get(P))[0].status, 'completed');
 
-  // Second return: Stage 1 passed via laa-verify + Stage 2 & Stage 3 (opus-medium) recorded -> verified accepted!
+  // Second return: Stage 1 passed via laa-verify + Stage 2 & Stage 3 (neon-high, other family than agy-opus) recorded -> verified accepted!
   await fire();
   const [turn2] = (await pipeline.claim({ caller: MONET })).events;
   const okRes = await pipeline.applyVerdict(turn2.id, {
@@ -284,7 +285,7 @@ test('pipeline integration: multiStageVerify hands back laa-verify stage1 pass, 
     acceptance: [{ id: 'a1', status: 'passed', note: '合格' }],
     stages: {
       stage2: { status: 'passed', checkedItems: ['元の問い項目1: 出力に件数を含める', '元の問い項目2: 既存APIを壊さない'], evidence: '実ファイルと実行結果を確認' },
-      stage3: { status: 'passed', verifierRoute: 'opus-medium' },
+      stage3: { status: 'passed', verifierRoute: 'neon-high' },
     },
   }, { caller: MONET });
   assert.equal(okRes.applied, 'verified');
@@ -292,5 +293,5 @@ test('pipeline integration: multiStageVerify hands back laa-verify stage1 pass, 
   assert.equal(projectRequirements(projects.get(P))[0].status, 'completed');
   assert.equal(flows.get(flow.id).packages[0].state, 'verified');
   assert.equal(flows.get(flow.id).packages[0].verificationStages.stage1.source, 'laa-verify');
-  assert.equal(flows.get(flow.id).packages[0].verificationStages.stage3.verifierFamily, 'anthropic');
+  assert.equal(flows.get(flow.id).packages[0].verificationStages.stage3.verifierFamily, 'google');
 });

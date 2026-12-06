@@ -3,6 +3,8 @@
 // hand-off slip (hq/roles/PROTOCOL.md). Models produce the text; this module
 // alone decides whether it is usable, so the pipeline never acts on prose.
 
+import { XHIGH_REASONS } from './routing.mjs';
+
 export const DESIGN_SCHEMA = 'laa.design.v1';
 const SLIP_FIELDS = ['RESULT', 'CHANGED', 'VERIFIED', 'RESIDUAL', 'NEEDS_OWNER', 'MEMORY'];
 const MEETING_FIELDS = ['POSITION', 'EVIDENCE', 'RISK', 'ALTERNATIVE', 'ASK'];
@@ -112,7 +114,8 @@ export function parseDesign(text, { allowedProfiles = null, defaultProfile = nul
       if (!Array.isArray(owns) || owns.length > 30 || !owns.every((entry) => typeof entry === 'string' && entry && bytes(entry) <= 300)) throw new Error(`package_${item.id}_owns_invalid`);
       const after = item.after ?? [];
       if (!Array.isArray(after) || !after.every((entry) => typeof entry === 'string')) throw new Error(`package_${item.id}_after_invalid`);
-      return { id: item.id, requirement, title: str(item.title, 'package_title', 200), profile, requestedProfile: item.profile ?? null, repo, owns, after: [...new Set(after)],
+      return { id: item.id, requirement, title: str(item.title, 'package_title', 200), profile, requestedProfile: item.profile ?? null,
+        ...(XHIGH_REASONS.includes(item.xhighReason) ? { xhighReason: item.xhighReason } : {}), repo, owns, after: [...new Set(after)],
         purpose: str(item.purpose, 'package_purpose', 1500), completion: str(item.completion, 'package_completion', 1500),
         scope: str(item.scope, 'package_scope', 1500), prompt: str(item.prompt, 'package_prompt', 6000),
         verification: str(item.verification, 'package_verification', 1500, { optional: true }) };
