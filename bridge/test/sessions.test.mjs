@@ -1137,10 +1137,31 @@ test('delegation permission refusals preserve the explicit 403 reason', () => {
 });
 
 test('a provider the engine cannot run now is a choice to read again, not a retry', () => {
-  const error = delegationError('provider_unavailable');
-  assert.equal(error.status, 409);
-  assert.equal(error.code, 'model_choice_invalid');
-  assert.equal(error.retryable, false);
+  for (const code of ['provider_unavailable', 'provider_unknown', 'model_unknown', 'thinking_option_unknown']) {
+    const error = delegationError(code);
+    assert.equal(error.status, 409, code);
+    assert.equal(error.code, 'model_choice_invalid', code);
+    assert.equal(error.retryable, false, code);
+  }
+  const parentOnly = delegationError('provider_parent_only');
+  assert.equal(parentOnly.status, 400);
+  assert.equal(parentOnly.code, 'model_choice_invalid');
+  assert.equal(parentOnly.retryable, false);
+
+  for (const code of ['feature_unavailable', 'profile_unknown', 'mode_unknown']) {
+    const error = delegationError(code);
+    assert.equal(error.status, 400, code);
+    assert.equal(error.code, 'profile_unsupported', code);
+    assert.equal(error.retryable, false, code);
+  }
+  const badSig = delegationError('owner_signature_invalid');
+  assert.equal(badSig.status, 400);
+  assert.equal(badSig.code, 'payload_invalid');
+
+  const missingExt = delegationError('pi_extension_required');
+  assert.equal(missingExt.status, 503);
+  assert.equal(missingExt.code, 'delegation_unavailable');
+  assert.equal(missingExt.retryable, true);
 });
 
 test('a session in a worktree of either Work engine is a worktree session', () => {

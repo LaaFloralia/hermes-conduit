@@ -6,6 +6,8 @@
 // state machine and NEVER auto-start a requirement locked for owner approval.
 
 import { randomBytes } from 'node:crypto';
+import { appendFileSync, mkdirSync } from 'node:fs';
+import { dirname, join } from 'node:path';
 import { BridgeError, badRequest, conflict, notFound } from './errors.mjs';
 import { createStateFile } from './store/sqlite-store.mjs';
 import { REQUIREMENT_ID, isOwnerApprovalBlocked, projectRequirements } from './routes/project-requirements.mjs';
@@ -105,7 +107,12 @@ const TRIGGER_TYPE_ALIASES = Object.freeze({
   manual_after_note: 'manual',
 });
 
-const MAX_ITEMS = 300;
+// Hot-store soft ceiling: once exceeded, oldest completed/cancelled history items are
+// losslessly appended to `all-staff-followups-archive.jsonl` before removal from `doc.items`.
+// Active items (waiting/ready/in_progress/triggered/completed_pending_owner) have their own
+// higher ceiling so accumulated history never blocks new owner intakes.
+export const MAX_ITEMS = 500;
+export const MAX_ACTIVE_ITEMS = 1000;
 const MAX_TITLE_CHARS = 140;
 const MAX_SUMMARY_CHARS = 280;
 const MAX_INSTRUCTION_BYTES = 4096;
@@ -925,6 +932,9 @@ export function createAllStaffFollowupStore({
   file,
   now = () => Date.now(),
   replyResolver = null,
+  maxItems = MAX_ITEMS,
+  maxActiveItems = MAX_ACTIVE_ITEMS,
+  archiveFile = null,
 }) {
   const state = createStateFile({
     file,
@@ -932,7 +942,54 @@ export function createAllStaffFollowupStore({
     initial: () => ({ items: [] }),
   });
 
+  const effectiveArchiveFile = archiveFile !== null
+    ? archiveFile
+    : (typeof file === 'string' && file ? join(dirname(file), 'all-staff-followups-archive.jsonl') : null);
   const resolveReply = typeof replyResolver === 'function' ? replyResolver : createHermesReplyResolver();
+
+  function archiveOrderKey(item) {
+    return String(item?.completedAt ?? item?.cancelledAt ?? item?.updatedAt ?? item?.createdAt ?? '');
+  }
+
+  // Keep the hot store bounded by losslessly archiving oldest closed history items
+  // (`completed` / `cancelled`) to a sibling JSONL file when inserting `needed` active items.
+  // Only refuse with 409 `followup_limit_reached` when active items themselves exceed `maxActiveItems`.
+  function ensureCapacity(doc, needed, { throwOnCap = true } = {}) {
+    doc.items ??= [];
+    const activeCount = doc.items.filter((item) => ACTIVE_FOLLOWUP_STATUSES.includes(item?.status)).length;
+    if (activeCount + needed > maxActiveItems) {
+      if (!throwOnCap) return { ok: false, archived: 0 };
+      throw conflict('followup_limit_reached', `at most ${maxActiveItems} active follow-up items may be stored`);
+    }
+    const hotTarget = Math.max(maxItems, activeCount + needed);
+    const excess = (doc.items.length + needed) - hotTarget;
+    if (excess <= 0) return { ok: true, archived: 0 };
+
+    const historyIndices = [];
+    for (let i = 0; i < doc.items.length; i += 1) {
+      if (HISTORY_FOLLOWUP_STATUSES.includes(doc.items[i]?.status)) {
+        historyIndices.push(i);
+      }
+    }
+    historyIndices.sort((a, b) => (
+      archiveOrderKey(doc.items[a]).localeCompare(archiveOrderKey(doc.items[b]))
+      || String(doc.items[a]?.id ?? '').localeCompare(String(doc.items[b]?.id ?? ''))
+    ));
+    const toArchive = historyIndices.slice(0, excess);
+    if (toArchive.length === 0) return { ok: true, archived: 0 };
+
+    const archivedAt = new Date(now()).toISOString();
+    const payload = toArchive
+      .map((idx) => `${JSON.stringify({ archivedAt, item: doc.items[idx] })}\n`)
+      .join('');
+    if (effectiveArchiveFile) {
+      mkdirSync(dirname(effectiveArchiveFile), { recursive: true, mode: 0o700 });
+      appendFileSync(effectiveArchiveFile, payload, { encoding: 'utf8', mode: 0o600 });
+    }
+    const removed = new Set(toArchive);
+    doc.items = doc.items.filter((_, idx) => !removed.has(idx));
+    return { ok: true, archived: toArchive.length };
+  }
 
   function readItems() {
     const doc = state.readView();
@@ -1129,10 +1186,7 @@ export function createAllStaffFollowupStore({
       }
 
       return state.mutate((doc) => {
-        doc.items ??= [];
-        if (doc.items.length >= MAX_ITEMS) {
-          throw conflict('followup_limit_reached', `at most ${MAX_ITEMS} follow-up items may be stored`);
-        }
+        ensureCapacity(doc, 1);
         doc.items.push(draft);
         return structuredClone(draft);
       });
@@ -1742,8 +1796,8 @@ export function createAllStaffFollowupStore({
         const linked = [];
         const recorded = [];
         const newCount = [...byIndex.values()].flat().filter((e) => e.action === 'new' || e.action === 'ask').length;
-        if (doc.items.length + newCount > MAX_ITEMS) {
-          throw conflict('followup_limit_reached', `at most ${MAX_ITEMS} follow-up items may be stored`);
+        if (newCount > 0) {
+          ensureCapacity(doc, newCount);
         }
         let hasAnswerDisposition = false;
         for (const item of items) {
@@ -2037,9 +2091,14 @@ export function createAllStaffFollowupStore({
         const promiseFollowupByReplyUid = new Map();
         const confirmFollowupByReplyUid = new Map();
         for (const c of plan.create) {
-          if (doc.items.length >= MAX_ITEMS) {
+          const cap = ensureCapacity(doc, 1, { throwOnCap: false });
+          if (!cap.ok) {
             skippedAtCap.push(c.dedupeKey);
             continue;
+          }
+          if (cap.archived > 0) {
+            byId.clear();
+            doc.items.forEach((it, idx) => byId.set(it.id, idx));
           }
           const fid = newFollowupId();
           const itemStatus = c.status ?? 'in_progress';
