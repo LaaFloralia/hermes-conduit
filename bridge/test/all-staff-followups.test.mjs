@@ -1277,3 +1277,70 @@ test('Ada & Merlin quiet completion: enforces --check, blocks question/promise, 
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test('closed history items are losslessly archived when hot cap is reached so intakes never fail until active cap', async () => {
+  const { readFileSync } = await import('node:fs');
+  const dir = mkdtempSync(join(tmpdir(), 'laa-fup-archive-'));
+  try {
+    let clockMs = Date.parse('2026-12-07T00:00:00Z');
+    const file = join(dir, 'all-staff-followups.json');
+    const archiveFile = join(dir, 'all-staff-followups-archive.jsonl');
+    const store = createAllStaffFollowupStore({
+      file,
+      archiveFile,
+      now: () => { clockMs += 1000; return clockMs; },
+      maxItems: 4,
+      maxActiveItems: 5,
+    });
+
+    // Create 4 items; close 2 of them (oldest completed, second cancelled) and keep 2 active.
+    const a1 = store.create({ title: 'Closed oldest', instruction: 'old done', status: 'in_progress' });
+    const a2 = store.create({ title: 'Cancelled second', instruction: 'old cancel', status: 'in_progress' });
+    const a3 = store.create({ title: 'Active 1', instruction: 'stay 1', status: 'in_progress' });
+    const a4 = store.create({ title: 'Active 2', instruction: 'stay 2', status: 'in_progress' });
+    store.confirm(a1.id, { callerKind: 'owner' });
+    store.update(a2.id, { status: 'cancelled' }, { callerKind: 'owner' });
+    assert.equal(store.all().length, 4);
+
+    // Recording a new owner intake must archive the oldest closed item rather than throwing 409 followup_limit_reached.
+    const rec = store.recordIntake(
+      { uid: 'd2a67ed77de448eeb26b40dcbce8d533', rowId: 101, receivedAt: '2026-12-07T00:01:00Z', text: '新しい依頼です' },
+      [{ index: 1, action: 'new', title: 'New intake 1' }],
+      { status: 'in_progress' },
+    );
+    assert.equal(rec.created.length, 1);
+    assert.equal(store.all().length, 4);
+    assert.equal(store.get(a1.id), null, 'oldest closed item moved out of hot store');
+    assert.ok(store.get(a2.id), 'newer closed item retained until needed');
+    assert.ok(store.get(a3.id) && store.get(a4.id), 'active items untouched');
+
+    // Adding 2 more active items archives a2 and still succeeds up to maxActiveItems=5 (beyond maxItems=4).
+    const a5 = store.create({ title: 'Active 4', instruction: 'stay 4', status: 'in_progress' });
+    const a6 = store.create({ title: 'Active 5', instruction: 'stay 5', status: 'in_progress' });
+    assert.ok(a5.id && a6.id);
+    assert.equal(store.all().length, 5);
+    assert.equal(store.get(a2.id), null);
+
+    // Archive file contains both closed items losslessly in oldest-first order.
+    const archivedLines = readFileSync(archiveFile, 'utf8').trim().split('\n').map((line) => JSON.parse(line));
+    assert.deepEqual(archivedLines.map((row) => row.item.id), [a1.id, a2.id]);
+    assert.equal(archivedLines[0].item.status, 'completed');
+    assert.equal(archivedLines[1].item.status, 'cancelled');
+
+    // Once active items themselves hit maxActiveItems=5, both create and recordIntake throw 409 followup_limit_reached.
+    assert.throws(
+      () => store.create({ title: 'Active 6', instruction: 'over cap', status: 'in_progress' }),
+      (err) => err?.status === 409 && err?.code === 'followup_limit_reached',
+    );
+    assert.throws(
+      () => store.recordIntake(
+        { uid: 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa', rowId: 102, receivedAt: '2026-12-07T00:02:00Z', text: '上限超過テスト' },
+        [{ index: 1, action: 'new', title: 'Over cap intake' }],
+        { status: 'in_progress' },
+      ),
+      (err) => err?.status === 409 && err?.code === 'followup_limit_reached',
+    );
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});

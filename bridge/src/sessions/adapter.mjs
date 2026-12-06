@@ -67,8 +67,18 @@ const ERROR_MAP = new Map(Object.entries({
   unsupported_mode: [400, 'profile_unsupported'],
   fast_unsupported: [400, 'profile_unsupported'],
   // The engine cannot run this provider now (a Dot whose contract ended, Muse before its
-  // contract); the model list carries the reason, so the app says to read it again.
+  // contract, or a newly added model not yet loaded by the running engine); the model list
+  // carries the reason, so the app should refresh instead of looping on a generic 503.
   provider_unavailable: [409, 'model_choice_invalid'],
+  provider_unknown: [409, 'model_choice_invalid'],
+  model_unknown: [409, 'model_choice_invalid'],
+  thinking_option_unknown: [409, 'model_choice_invalid'],
+  provider_parent_only: [400, 'model_choice_invalid'],
+  feature_unavailable: [400, 'profile_unsupported'],
+  profile_unknown: [400, 'profile_unsupported'],
+  mode_unknown: [400, 'profile_unsupported'],
+  owner_signature_invalid: [400, 'payload_invalid'],
+  pi_extension_required: [503, 'delegation_unavailable', true],
   quota_exhausted: [409, 'quota_exhausted', true],
   quota_blocked: [409, 'quota_exhausted', true],
   plain_prompt_invalid: [400, 'payload_invalid'],
