@@ -252,9 +252,9 @@ final class LAAChatDesignTests: XCTestCase {
                      "@mention must not draw a forced square background box in OwnerVerbatimText")
         XCTAssertNotNil(verbatim.attribute(.foregroundColor, at: adaRange.location, effectiveRange: nil))
 
-        // 3. Top 3D mascot 1.15x scale (~90pt) and decoupled 4-member All Staff showcase
-        XCTAssertEqual(LAAConversationHeaderLayout.mascotSize, 90)
-        XCTAssertEqual(LAAConversationHeaderLayout.compactMascotSize, 76)
+        // 3. Top 3D mascot one step smaller (82pt, owner 2026-12-06) and decoupled 4-member All Staff showcase
+        XCTAssertEqual(LAAConversationHeaderLayout.mascotSize, 82)
+        XCTAssertEqual(LAAConversationHeaderLayout.compactMascotSize, 70)
         XCTAssertEqual(
             LAAGroupHeader.allStaffShowcaseProfiles,
             ["laa-monet", "laa-cio", "laa-design", "laa-cto"]

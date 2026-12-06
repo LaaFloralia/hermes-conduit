@@ -373,11 +373,12 @@ struct LAAConversationControls<Controls: View>: View {
 enum LAAConversationHeaderLayout {
     /// The bar's controls are all this tall, so their centers line up.
     static let controlHeight: CGFloat = 44
-    /// The employee's 3D in the conversation's heading: 56, 66, 78, now 90 (~1.15x,
-    /// owner 2026-12-05: 気持ちあと1まわりだけ大きく), still clear of Back and Call.
-    static let mascotSize: CGFloat = 90
-    /// At accessibility text sizes, where the name needs the room.
-    static let compactMascotSize: CGFloat = 76
+    /// The employee's 3D in the conversation's heading: 56, 66, 78, 90, now 82
+    /// (owner 2026-12-06: 気持ちもう一回りだけ小さく), still clear of Back and Call.
+    static let mascotSize: CGFloat = 82
+    /// At accessibility text sizes, where the name needs the room (76 -> 70,
+    /// the same step as the regular size).
+    static let compactMascotSize: CGFloat = 70
     /// How far the heading rises above the navigation controls' top (owner,
     /// 2026-12-06: 3Dアイコン上部の余白を詰めて上へ). The 3D's art starts
     /// about a quarter of its frame below the frame's top, so on iPhone the
