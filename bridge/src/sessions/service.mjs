@@ -304,16 +304,20 @@ export function createSessionService({
     const isDsh = offered.provider === 'dsh';
     const isRefuseless = offered.provider === 'dsh-refuseless' || offered.provider === 'pi-refuseless';
     const isColabUncensored = offered.provider === 'pi-colab-llm';
+    const isLocalUncensored = offered.provider === 'pi-local' && offered.uncensored === true;
+    if (isRefuseless) {
+      throw badRequest('model_choice_invalid', 'Refuseless is retired; use Mac mini local uncensored models');
+    }
     if (isDsh && (flow || parentId === null)) {
       throw badRequest('model_choice_invalid', 'DSH is only allowed for non-flow subagent child sessions');
     }
-    if ((isRefuseless || isColabUncensored) && (flow || parentId !== null || !owner)) {
-      throw badRequest('model_choice_invalid', 'uncensored routes (refuseless/colab-llm) are blocked for child, flow, and non-owner sessions');
+    if ((isColabUncensored || isLocalUncensored) && (flow || parentId !== null || !owner)) {
+      throw badRequest('model_choice_invalid', 'uncensored routes (local/colab-llm) are blocked for child, flow, and non-owner sessions');
     }
 
     let effectiveProfile = automatic ? offered.id : profile;
     let quotaSubstitution = admission?.substitution ?? null;
-    if (!automatic && !isRefuseless && !isColabUncensored) {
+    if (!automatic && !isColabUncensored && !isLocalUncensored) {
       const verdict = await check(profile);
       if (verdict?.decision !== 'allow') {
         const subOffered = verdict?.decision === 'substitute' && !pinned && !parent && verdict.profile !== profile

@@ -99,7 +99,31 @@ final class LAAEmployeeCallPlanTests: XCTestCase {
             XCTAssertFalse(identity.contains("runs on Gemini"))
         }
         XCTAssertTrue(LAAStaff.monetUncensored.callIdentity.contains("isolated uncensored Monet channel"))
+        XCTAssertTrue(LAAStaff.monetUncensored.callIdentity.contains("local uncensored Work session"))
+        XCTAssertFalse(LAAStaff.monetUncensored.callIdentity.contains("Refuseless"))
         XCTAssertFalse(LAAStaff.monet.callIdentity.contains("isolated uncensored Monet channel"))
+    }
+
+    func testUncensoredMonetAlwaysRoutesStrictlyToLocalLiveNeverHaruOrGemini() async throws {
+        let harness = CarPlayVoiceCoordinatorTests.makeSharedHarness()
+        addTeardownBlock { [defaults = harness.defaults, suite = harness.defaultsSuiteName] in
+            defaults.removePersistentDomain(forName: suite)
+        }
+        let app = harness.appState
+        let allEnabled = LAAStaffCallEngineConfig(
+            order: [.haruLive, .geminiLive, .localLive],
+            engines: [
+                LAAStaffCallEngineName.haruLive.rawValue: .init(enabled: true, promoted: true, excludedStaff: []),
+                LAAStaffCallEngineName.geminiLive.rawValue: .init(enabled: true),
+                LAAStaffCallEngineName.localLive.rawValue: .init(enabled: true),
+            ]
+        )
+        LAAStaffCallEngineStore.shared.read = { allEnabled }
+        XCTAssertTrue(allEnabled.isHaruExcluded(profile: "laa-monet-uncensored"))
+        let route = await app.laaStaffCallRoute(profile: "laa-monet-uncensored", surface: .phone)
+        XCTAssertEqual(route, .engine(.localLive), "Uncensored Monet must stay strictly on Mac mini Local Live (18765)")
+        let stdEngine = await app.laaStaffCallEngine(profile: "laa-monet-uncensored")
+        XCTAssertEqual(stdEngine, .localLive)
     }
 
     func testUncensoredMonetCallStaysIsolatedFromRegularMonetToolsMemoryAndGroups() async throws {

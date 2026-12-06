@@ -19,6 +19,15 @@ enum LAAModelDisplay {
         if lower == "gemini-pro-orchestrator-neon" {
             return "Orchestrator（Neon＋Hydrogen）"
         }
+        if lower == "qwen3.5-abliterated:9b" || lower == "local-qwen3.5-9b-abliterated" {
+            return "Qwen 3.5 9B Abliterated"
+        }
+        if lower == "qwen3.5-abliterated:4b" || lower == "local-qwen3.5-4b-abliterated" {
+            return "Qwen 3.5 4B Abliterated"
+        }
+        if lower == "qwen3.5:4b" || lower == "local-qwen3.5-4b" {
+            return "Qwen 3.5 4B"
+        }
         if lower.hasPrefix("gemini-") {
             let words = model.dropFirst("gemini-".count).split(separator: "-")
                 .filter { !["low", "medium", "high", "xhigh", "max"].contains($0.lowercased()) }

@@ -188,9 +188,10 @@ extension LAAStaff {
     var callIdentity: String {
         let workBoundary: String
         if self == .monetUncensored {
-            workBoundary = "You are the isolated uncensored Monet channel: never claim access to regular Monet's private data, "
-                + "Brain/Doc notes, memory, calendar, health, terminal, files, or web search, and never claim to create or dispatch "
-                + "Work sessions from this call; if asked to run Mac work, guide the president to continue in their Refuseless Work session."
+            workBoundary = "You are the isolated uncensored Monet channel running purely on local Mac mini voice and local uncensored LLM: "
+                + "never claim access to regular Monet's private data, Brain/Doc notes, memory, calendar, health, terminal, files, or web search, "
+                + "never use regular Monet prefixes (解・告・是・否), anime quotes, or stage directions, and never claim to create or dispatch "
+                + "Work sessions from this call; if asked to run Mac work, guide the president to continue in their local uncensored Work session."
         } else {
             workBoundary = "For calendar, tasks, Mac work and current facts, hand the work to the employee's chat with your tools; acknowledging alone "
                 + "does not submit work. Only after the tool confirms receipt say the request was handed over; "

@@ -129,6 +129,7 @@ struct LAAStaffCallEngineConfig: Codable, Equatable {
     }
 
     func isHaruExcluded(profile: String) -> Bool {
+        if LAAStaff(profile: profile) == .monetUncensored { return true }
         guard let slot = HaruLiveProtocol.normalizedVoiceSlot(profile) else { return false }
         return haruExcludedStaff.contains(slot)
     }
@@ -218,6 +219,10 @@ extension AppState {
     }
 
     private func resolveStandardLAAStaffCallEngine(config: LAAStaffCallEngineConfig, profile: String) async -> VoiceCallEngine? {
+        // Isolated uncensored Monet runs strictly on Mac mini Local Live (18765) + local uncensored LLM.
+        if LAAStaff(profile: profile) == .monetUncensored {
+            return config.isEnabled(.localLive) ? .localLive : nil
+        }
         for engine in config.candidates {
             switch engine {
             case .geminiLive:
@@ -246,6 +251,11 @@ extension AppState {
         let elapsedMs = max(0, Int(elapsed.components.seconds * 1_000 + elapsed.components.attoseconds / 1_000_000_000_000_000))
         let fresh = LAAStaffCallEngineStore.shared.lastRefreshSucceeded
         LiveCallTrace.shared.notePending("Engine read done (\(elapsedMs)ms, fresh=\(fresh))")
+        // Isolated uncensored Monet stays strictly on Mac mini Local Live (18765) + local uncensored LLM;
+        // never route to Colab Haru or cloud Gemini Live.
+        if LAAStaff(profile: profile) == .monetUncensored {
+            return config.isEnabled(.localLive) ? .engine(.localLive) : nil
+        }
         let fallback = await resolveStandardLAAStaffCallEngine(config: config, profile: profile)
         let optIn = laaHaruOptInStore
 

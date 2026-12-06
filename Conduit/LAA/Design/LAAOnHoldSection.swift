@@ -42,18 +42,20 @@ enum LAAOnHoldPolicy {
             .replacingOccurrences(of: "custom:", with: "")
         let normalizedModel = model.map(LAAModelFilter.normalizeKey) ?? ""
 
-        // Active Mac mini local & Colab Pi routes are never On Hold.
+        // Active Mac mini local (regular + uncensored) & Colab Pi routes are never On Hold.
         if cleanProvider == "pi-local"
             || cleanProvider == "local"
+            || cleanProvider == "laa-monet-uncensored"
             || cleanProvider == "pi-colab-llm"
             || normalizedModel.hasPrefix("laa-colab-open-llm")
             || normalizedModel.hasPrefix("colab-")
             || normalizedModel.hasPrefix("qwen3-5:")
+            || normalizedModel.hasPrefix("qwen3-5-abliterated")
             || normalizedModel.hasPrefix("local-qwen3-5") {
             return false
         }
 
-        // Held providers: ChatGPT subscription (pi/codex), OpenCode Go, Refuseless.
+        // Held providers: ChatGPT subscription (pi/codex), OpenCode Go, legacy Refuseless.
         if harness?.kind == .dshOrchestrator
             || [
                 "pi",
@@ -65,7 +67,6 @@ enum LAAOnHoldPolicy {
                 "laa-dsh",
                 "pi-refuseless",
                 "dsh-refuseless",
-                "laa-monet-uncensored",
             ].contains(cleanProvider) {
             return true
         }

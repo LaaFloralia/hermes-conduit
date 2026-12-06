@@ -175,13 +175,13 @@ final class LAAHarnessSelectionTests: XCTestCase {
         XCTAssertEqual(LAAHarness.chat(provider: "laa-devin").kind, .hermes)
         XCTAssertEqual(LAAHarness.chat(provider: "laa-dsh").kind, .hermes)
         XCTAssertEqual(LAAHarness.chat(provider: "opencode-go").kind, .hermes)
-        XCTAssertEqual(LAAHarness.chat(provider: "laa-monet-uncensored").kind, .dshOrchestrator)
+        XCTAssertEqual(LAAHarness.chat(provider: "laa-monet-uncensored").kind, .hermes, "Local uncensored Monet runs via Hermes host, not DSH")
         XCTAssertEqual(LAAHarness.chat(provider: "openai-codex").kind, .hermes, "Hermes' own Codex route, not the Codex CLI")
         XCTAssertEqual(LAAHarness.chat(provider: "gpt-api").kind, .hermes)
         XCTAssertTrue(LAAHarness.metered(chatProvider: "gpt-api"))
         XCTAssertTrue(LAAHarness.metered(chatProvider: "custom:claude-api"))
         XCTAssertFalse(LAAHarness.metered(chatProvider: "openai-codex"))
-        XCTAssertTrue(LAAHarness.metered(chatProvider: "laa-monet-uncensored"), "Refuseless is billed per use")
+        XCTAssertFalse(LAAHarness.metered(chatProvider: "laa-monet-uncensored"), "Local Ollama uncensored Monet is not metered")
         // Muse and Dots run their own agents behind Hermes' custom rows: never labelled Hermes.
         XCTAssertEqual(LAAHarness.chat(provider: "custom:laa-muse").kind, .muse)
         XCTAssertEqual(LAAHarness.chat(provider: "custom:laa-dots").kind, .dots)
@@ -287,11 +287,11 @@ final class LAAHarnessSelectionTests: XCTestCase {
             "Claude Code", "Antigravity（AI Ultra / Pro1–3）", "Pi（API）", "DeepSeek", "Devin（手動・12-08終了）"
         ])
         XCTAssertEqual(groups.map(\.harness.kind), [.claudeCode, .antigravity, .pi, .dsh, .devin])
-        // DeepSeek keeps both rows distinct with accurate money labels.
+        // Retired Refuseless DeepSeek Abliterated is hidden by policy; only active OpenCode Go DeepSeek remains.
         let deepSeek = groups[3].models
-        XCTAssertEqual(deepSeek.map(\.label), ["DeepSeek V4.1 Flash", "DeepSeek V4.1 Flash Abliterated"])
-        XCTAssertEqual(deepSeek.map(\.billing), ["OpenCode Go 定額 · DSH Worker", "Refuseless 従量 · DSH Orchestrator"])
-        XCTAssertEqual(deepSeek.map(LAAWorkModelSelection.metered), [false, true])
+        XCTAssertEqual(deepSeek.map(\.label), ["DeepSeek V4.1 Flash"])
+        XCTAssertEqual(deepSeek.map(\.billing), ["OpenCode Go 定額 · DSH Worker"])
+        XCTAssertEqual(deepSeek.map(LAAWorkModelSelection.metered), [false])
         // New Session default never restores DeepSeek or an API seat.
         let fromDeepSeek = LAAWorkModelSelection.initialDefaultProfile(in: options, last: .init(profile: "deepseek-flash-high", fast: false))
         XCTAssertEqual(fromDeepSeek.profile, "opus-medium")
