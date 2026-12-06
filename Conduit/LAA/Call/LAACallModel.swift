@@ -46,6 +46,8 @@ struct LAAEmployeeCallSnapshot: Equatable {
     var activity: LAAEmployeeCallActivity = .ready
     /// A server may not apply the requested voice; do not hide that fact.
     var voiceNote: String? = nil
+    /// Classified failure cause when `phase` is `.failed`.
+    var failure: LAACallFailureCause? = nil
 }
 
 /// The adapter follows the existing voice and CallKit path; it must report
@@ -81,6 +83,9 @@ final class LAAEmployeeCallCoordinator: ObservableObject {
     @Published var consentRequest: LAAEmployeeCallConsent?
     private var pendingContext: LAAEmployeeCallContext?
     private var consentAccepted = false
+    private var retryTask: Task<Void, Never>?
+    var retryWaitTimeout: TimeInterval = 3
+    var retryPollInterval: Duration = .milliseconds(50)
     let control: LAAEmployeeCallControlling
 
     init(control: LAAEmployeeCallControlling) {
@@ -211,8 +216,72 @@ final class LAAEmployeeCallCoordinator: ObservableObject {
     func showCall() { if snapshot != nil { isShowingCall = true } }
     func toggleMute() { if let snapshot { control.setMuted(!snapshot.muted) } }
     func toggleSpeaker() { if let snapshot { control.setSpeaker(!snapshot.speaker) } }
+
+    /// One-tap retry from a retryable failure: keeps the same employee and conversation,
+    /// publishes `.connecting` with a fresh context first so the old `.ended` is ignored,
+    /// tears down the previous attempt, waits up to 3 s for availability, and starts directly
+    /// without prompting for consent a second time.
+    func retry() {
+        guard let current = snapshot,
+              case .failed = current.phase,
+              current.failure?.retryable == true,
+              consentRequest == nil,
+              pendingContext == nil else { return }
+        let next = LAAEmployeeCallContext(
+            profile: current.context.profile,
+            name: current.context.name,
+            conversationID: current.context.conversationID
+        )
+        retryTask?.cancel()
+        retryTask = nil
+        snapshot = LAAEmployeeCallSnapshot(context: next, phase: .connecting)
+        isShowingCall = true
+        control.end()
+        if control.unavailableReason == nil {
+            control.start(next)
+            return
+        }
+        let timeout = retryWaitTimeout
+        let poll = retryPollInterval
+        retryTask = Task { @MainActor [weak self] in
+            let start = ContinuousClock.now
+            let limit = Duration.seconds(timeout)
+            while !Task.isCancelled {
+                guard let self, self.snapshot?.context.id == next.id else { return }
+                if self.control.unavailableReason == nil {
+                    self.retryTask = nil
+                    self.control.start(next)
+                    return
+                }
+                if !(start.duration(to: .now) < limit) {
+                    self.retryTask = nil
+                    let cause: LAACallFailureCause = .busy
+                    self.snapshot = LAAEmployeeCallSnapshot(
+                        context: next,
+                        phase: .failed(cause.message),
+                        failure: cause
+                    )
+                    return
+                }
+                do {
+                    try await Task.sleep(for: poll)
+                } catch {
+                    return
+                }
+            }
+        }
+    }
+
     func end() {
         guard let snapshot else { return }
+        if let retryTask {
+            retryTask.cancel()
+            self.retryTask = nil
+            control.end()
+            self.snapshot = nil
+            isShowingCall = false
+            return
+        }
         if case .ending = snapshot.phase { return }
         if case .failed = snapshot.phase {
             control.end()

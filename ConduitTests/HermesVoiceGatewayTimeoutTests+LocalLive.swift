@@ -542,6 +542,31 @@ extension HermesVoiceGatewayTimeoutTests {
         guard case .failed(let message) = session.state else { return XCTFail("\(session.state)") }
         XCTAssertTrue(message.contains("Only 'realtime' session type is supported"), message)
     }
+
+    func testLocalLiveSessionUsesExpectedMaximumReconnectAttempts() async throws {
+        #if LAA_BUILD
+        XCTAssertEqual(LocalLiveSession.maximumReconnectAttempts, 6)
+        #else
+        XCTAssertEqual(LocalLiveSession.maximumReconnectAttempts, 3)
+        #endif
+        @MainActor final class FailingLocalLiveConnection: LocalLiveConnecting {
+            private(set) var requests = 0
+            func socketRequest() async throws -> URLRequest {
+                requests += 1
+                throw URLError(.cannotConnectToHost)
+            }
+        }
+        let client = FailingLocalLiveConnection()
+        let session = LocalLiveSession(
+            client: client,
+            openSocket: { FakeGeminiLiveSocket(url: $0.url!) },
+            keepaliveInterval: .seconds(3_600),
+            reconnectDelay: { _ in }
+        )
+        session.start()
+        await localLiveSettle(until: { if case .failed = session.state { return true }; return false })
+        XCTAssertEqual(client.requests, 1 + LocalLiveSession.maximumReconnectAttempts)
+    }
 }
 
 // MARK: - Turns
