@@ -148,9 +148,8 @@ extension AppState {
     /// Opens the artifact's chat (unless it's the open one) and scrolls to
     /// the message it came from.
     func showArtifactInChat(_ item: ArtifactItem, chatIsOpen: Bool) {
-        // Another profile's chat doesn't open during a call (it says so),
-        // so nothing waits to scroll.
-        let refused = !chatIsOpen && item.otherProfile != nil && !item.isBotChat && isVoiceCallInProgress
+        // Another profile's chat doesn't open during a call that profile switch would end.
+        let refused = !chatIsOpen && item.otherProfile != nil && !item.isBotChat && isVoiceCallBlockingProfileSwitch
         if !refused {
             pendingArtifactReveal = ArtifactReveal(messageID: item.messageID, opening: chatIsOpen ? nil : item.sessionID)
         }

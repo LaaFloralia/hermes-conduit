@@ -475,6 +475,9 @@ final class LiveTurnActivities {
         for activity in Activity<HermesTurnAttributes>.activities where !tracked.contains(activity.id) {
             Task { await activity.end(nil, dismissalPolicy: .immediate) }
         }
+        #if LAA_BUILD && os(iOS) && !targetEnvironment(macCatalyst)
+        LAAStaffCallActivityController.shared.endAll()
+        #endif
     }
 
     /// Every id the chat behind a card linking to `id` answers to, so a

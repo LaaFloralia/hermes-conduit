@@ -61,11 +61,13 @@ struct LAAAppShell: View {
             .environmentObject(employeeCalls)
             .environmentObject(usageState)
             .modifier(LAADecisionBadgeSync(bridge: bridge, active: scenePhase == .active))
-            // A shortcut or widget may start a call outside a chat. Keep a
-            // return control visible there too when the call is minimised.
+            // A shortcut or widget may start a call outside a chat, and a user
+            // may browse other chats/workspaces while a call stays active. Keep
+            // a single return bar visible whenever the call's own chat is not on screen.
             .safeAreaInset(edge: .top, spacing: 0) {
                 if let context = employeeCalls.snapshot?.context,
-                   !conversationVisible || context.profile != appState.conversationIdentityProfile
+                   !conversationVisible || appState.laaOpeningEmployeeChat != nil
+                    || context.profile != appState.conversationIdentityProfile
                     || context.conversationID != appState.activeSessionId {
                     LAAInCallBar(calls: employeeCalls, profile: context.profile, conversationID: context.conversationID)
                 }
@@ -91,6 +93,7 @@ struct LAAAppShell: View {
             }
             .onChange(of: scenePhase) { _, phase in
                 if phase == .background { LAAUsageBackground.schedule() }
+                if phase == .active { LAAStaffCallActivityController.shared.reconcile(snapshot: employeeCalls.snapshot) }
             }
             .onChange(of: appState.laaWidgetUsagePending, initial: true) { _, pending in
                 guard pending else { return }
@@ -209,7 +212,7 @@ struct LAAAppShell: View {
             }
             .onChange(of: appState.showSidebar) { _, covered in
                 if !covered, !conversationVisible {
-                    if requiresLogin || appState.isVoiceCallScreenPresented {
+                    if requiresLogin || callCoveringTabs {
                         appState.showSidebar = true
                     } else {
                         openConversation()
@@ -228,7 +231,7 @@ struct LAAAppShell: View {
                     guard !chatsPath.contains(.conversation), appState.activeRoomSurface != nil else { return }
                     if appState.groupRoomEpoch == epoch {
                         appState.closeGroupRoom()
-                    } else if !appState.isVoiceCallScreenPresented {
+                    } else if !callCoveringTabs {
                         openConversation()
                     }
                 }
@@ -236,7 +239,7 @@ struct LAAAppShell: View {
             .onChange(of: appState.activeRoomSurface?.room.roomID) { old, new in
                 if old != nil, new == nil {
                     closeConversation()
-                } else if new != nil, !conversationVisible, !appState.isVoiceCallScreenPresented {
+                } else if new != nil, !conversationVisible, !callCoveringTabs {
                     openConversation()
                 }
             }

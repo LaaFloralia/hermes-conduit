@@ -802,11 +802,16 @@ extension AppState {
             return
         }
         #endif
-        if isLiveVoiceCallActive || minimisedLiveVoice != nil || hasScheduledLiveVoiceStart {
+        if isLiveVoiceCallActive || minimisedLiveVoice != nil || hasScheduledLiveVoiceStart
+            || showQwenLiveSheet || showGeminiLiveSheet || showGPTLiveSheet
+            || showGrokLiveSheet || showLocalLiveSheet {
             endLiveVoiceCall()
         } else if showVoiceSheet || voiceConversationController.hasLiveVoiceSession {
             closeVoiceConversation()
         }
+        #if LAA_BUILD
+        LAAStaffCallActivityController.shared.reconcile(hasActiveCall: isVoiceCallInProgress)
+        #endif
     }
 
     /// What the call trace says of voice: which surfaces are up and running.
@@ -928,9 +933,21 @@ extension AppState {
             // after the call was not muted by leaving it.
             isNativeHermesCallMuted = false
         }
-        guard isPlacedPhoneCallActive != active else { return }
+        guard isPlacedPhoneCallActive != active else {
+            #if LAA_BUILD
+            if !active, !isVoiceCallInProgress {
+                LAAStaffCallActivityController.shared.reconcile(hasActiveCall: false)
+            }
+            #endif
+            return
+        }
         isPlacedPhoneCallActive = active
         reassertVoiceSurfaceGate()
+        #if LAA_BUILD
+        if !active, !isVoiceCallInProgress {
+            LAAStaffCallActivityController.shared.reconcile(hasActiveCall: false)
+        }
+        #endif
     }
 
     /// The user hung up on the system's call screen, or CallKit reset it:

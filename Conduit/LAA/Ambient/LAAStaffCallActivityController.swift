@@ -2,6 +2,7 @@
 import Foundation
 #if os(iOS) && !targetEnvironment(macCatalyst)
 import ActivityKit
+import UIKit
 import UserNotifications
 #endif
 
@@ -37,47 +38,119 @@ enum LAAStaffCallActivityState {
         guard let shown else { return true }
         return next.phase != shown.phase || next.connectedAt != shown.connectedAt
     }
+
+    /// Which existing ActivityKit call cards should be dismissed immediately:
+    /// every card when no call is active (or Live Activities are disabled),
+    /// otherwise any stray/duplicate card other than `trackedID`.
+    static func activitiesToEnd(activeIDs: [String], trackedID: String?, hasActiveCall: Bool, enabled: Bool = true) -> [String] {
+        guard enabled, hasActiveCall else { return activeIDs }
+        guard let trackedID else { return activeIDs }
+        return activeIDs.filter { $0 != trackedID }
+    }
 }
 
 /// Starts, updates and ends the call's Live Activity from the coordinator's
 /// snapshot (`LAAEmployeeCallCoordinator.snapshot`). One call, one activity;
 /// speaking and listening flip often, so updates are coalesced to one a
-/// second. Nothing on the Mac, where ActivityKit is unavailable.
+/// second. All termination paths serialize behind any pending update, end
+/// every remaining `LAAStaffCallAttributes` activity with `.immediate`
+/// dismissal inside a background task, and reconcile stale/orphaned cards on
+/// launch, foreground and termination. Nothing on the Mac, where ActivityKit
+/// is unavailable.
 @MainActor
 final class LAAStaffCallActivityController {
     static let shared = LAAStaffCallActivityController()
 
     #if os(iOS) && !targetEnvironment(macCatalyst)
+    private static let staleWindow: TimeInterval = 5 * 60
+    private static let heartbeatInterval: Duration = .seconds(120)
+
     private var activity: Activity<LAAStaffCallAttributes>?
     private var callID: UUID?
     private var shown: LAAStaffCallAttributes.ContentState?
     private var pending: LAAStaffCallAttributes.ContentState?
     private var flush: Task<Void, Never>?
+    private var heartbeat: Task<Void, Never>?
+    private var generation: UInt64 = 0
+    private var lifecycleInstalled = false
+    private var lifecycleObservers: [NSObjectProtocol] = []
     #endif
+
+    /// Observes app foreground and termination so orphaned call Live Activities
+    /// (for example after a crash, jetsam, or background hangup) never remain
+    /// stuck in the Dynamic Island.
+    func installLifecycleObservers() {
+        #if os(iOS) && !targetEnvironment(macCatalyst)
+        guard !lifecycleInstalled, !Self.inUnitTests else { return }
+        lifecycleInstalled = true
+        let center = NotificationCenter.default
+        let activeObserver = center.addObserver(forName: UIApplication.didBecomeActiveNotification, object: nil, queue: .main) { _ in
+            Task { @MainActor in
+                let active = AppStateRuntimeRegistry.shared.existing?.isVoiceCallInProgress ?? false
+                LAAStaffCallActivityController.shared.reconcile(hasActiveCall: active)
+            }
+        }
+        let terminateObserver = center.addObserver(forName: UIApplication.willTerminateNotification, object: nil, queue: .main) { _ in
+            Task { @MainActor in
+                LAAStaffCallActivityController.shared.endAll()
+            }
+        }
+        lifecycleObservers = [activeObserver, terminateObserver]
+        #endif
+    }
 
     func follow(_ snapshot: LAAEmployeeCallSnapshot?) {
         #if os(iOS) && !targetEnvironment(macCatalyst)
-        guard LiveTurnActivities.isEnabled, !Self.inUnitTests else { return }
-        guard let snapshot else { endCurrent(); return }
-        if callID != snapshot.context.id {
-            endCurrent()
-            start(snapshot)
+        guard !Self.inUnitTests else { return }
+        guard LiveTurnActivities.isEnabled else { endAll(); return }
+        guard let snapshot else { endAll(); return }
+        let next = LAAStaffCallActivityState.content(of: snapshot)
+        if next.callPhase == .ended { endAll(); return }
+        if callID != snapshot.context.id || activity == nil {
+            start(snapshot, initialState: next)
             return
         }
-        let next = LAAStaffCallActivityState.content(of: snapshot)
-        if next.callPhase == .ended { endCurrent(); return }
         guard LAAStaffCallActivityState.differs(next, from: pending ?? shown) else { return }
         pending = next
-        guard flush == nil else { return }
-        flush = Task { @MainActor [weak self] in
-            try? await Task.sleep(for: .seconds(1))
-            guard let self else { return }
-            self.flush = nil
-            guard let state = self.pending, let activity = self.activity else { return }
-            self.pending = nil
-            self.shown = state
-            await activity.update(ActivityContent(state: state, staleDate: nil))
+        scheduleFlushIfNeeded()
+        #endif
+    }
+
+    /// Reconciles ActivityKit's active call cards against actual call state:
+    /// dismisses all cards when no call is active (or Live Activities are off),
+    /// and removes any stray duplicate cards when a call is active.
+    func reconcile(hasActiveCall: Bool) {
+        #if os(iOS) && !targetEnvironment(macCatalyst)
+        guard !Self.inUnitTests else { return }
+        guard LiveTurnActivities.isEnabled, hasActiveCall else {
+            endAll()
+            return
         }
+        let trackedID = activity?.id
+        let existing = Activity<LAAStaffCallAttributes>.activities.filter { $0.activityState != .dismissed }
+        let staleIDs = Set(LAAStaffCallActivityState.activitiesToEnd(
+            activeIDs: existing.map(\.id), trackedID: trackedID, hasActiveCall: true, enabled: true
+        ))
+        guard !staleIDs.isEmpty else { return }
+        let targets = existing.filter { staleIDs.contains($0.id) }
+        dismiss(targets, trackedID: nil, trackedConnectedAt: nil, after: nil)
+        #endif
+    }
+
+    func reconcile(snapshot: LAAEmployeeCallSnapshot?) {
+        if let snapshot, LAAStaffCallActivityState.phase(of: snapshot) != .ended {
+            reconcile(hasActiveCall: true)
+        } else {
+            reconcile(hasActiveCall: false)
+        }
+    }
+
+    /// Ends the tracked call Live Activity and every remaining
+    /// `LAAStaffCallAttributes` activity with immediate dismissal.
+    func endAll() {
+        #if os(iOS) && !targetEnvironment(macCatalyst)
+        guard !Self.inUnitTests else { return }
+        endCurrent(keepingID: nil)
         #endif
     }
 
@@ -92,30 +165,136 @@ final class LAAStaffCallActivityController {
         #endif
     }()
 
-    private func start(_ snapshot: LAAEmployeeCallSnapshot) {
-        let state = LAAStaffCallActivityState.content(of: snapshot)
-        guard state.callPhase != .ended, ActivityAuthorizationInfo().areActivitiesEnabled else { return }
+    private func start(_ snapshot: LAAEmployeeCallSnapshot, initialState state: LAAStaffCallAttributes.ContentState) {
+        generation &+= 1
+        let gen = generation
+        let previousFlush = flush
+        previousFlush?.cancel()
+        flush = nil
+        heartbeat?.cancel()
+        heartbeat = nil
+        pending = nil
+        let previousActivity = activity
+        let previousShown = shown
+        activity = nil
+        callID = nil
+        shown = nil
+
+        guard state.callPhase != .ended, ActivityAuthorizationInfo().areActivitiesEnabled else {
+            dismissAll(including: previousActivity, trackedConnectedAt: previousShown?.connectedDate, keepingID: nil, after: previousFlush)
+            return
+        }
         do {
-            activity = try Activity.request(attributes: LAAStaffCallActivityState.attributes(of: snapshot.context),
-                                            content: ActivityContent(state: state, staleDate: nil), pushType: nil)
+            let created = try Activity.request(
+                attributes: LAAStaffCallActivityState.attributes(of: snapshot.context),
+                content: ActivityContent(state: state, staleDate: Date().addingTimeInterval(Self.staleWindow)),
+                pushType: nil
+            )
+            activity = created
             callID = snapshot.context.id
             shown = state
+            startHeartbeat(generation: gen)
+            dismissAll(including: previousActivity, trackedConnectedAt: previousShown?.connectedDate, keepingID: created.id, after: previousFlush)
         } catch {
-            activity = nil
-            callID = nil
+            dismissAll(including: previousActivity, trackedConnectedAt: previousShown?.connectedDate, keepingID: nil, after: previousFlush)
         }
     }
 
-    private func endCurrent() {
-        flush?.cancel()
+    private func scheduleFlushIfNeeded() {
+        guard flush == nil else { return }
+        let gen = generation
+        flush = Task { @MainActor [weak self] in
+            defer {
+                if let self, self.generation == gen { self.flush = nil }
+            }
+            do { try await Task.sleep(for: .seconds(1)) } catch { return }
+            guard !Task.isCancelled, let self, self.generation == gen,
+                  let state = self.pending, let activity = self.activity else { return }
+            self.pending = nil
+            self.shown = state
+            await activity.update(ActivityContent(state: state, staleDate: Date().addingTimeInterval(Self.staleWindow)))
+        }
+    }
+
+    private func startHeartbeat(generation gen: UInt64) {
+        heartbeat?.cancel()
+        heartbeat = Task { @MainActor [weak self] in
+            while !Task.isCancelled {
+                do { try await Task.sleep(for: Self.heartbeatInterval) } catch { return }
+                guard !Task.isCancelled, let self, self.generation == gen,
+                      let activity = self.activity, let state = self.shown,
+                      !state.callPhase.isFinished else { return }
+                await activity.update(ActivityContent(state: state, staleDate: Date().addingTimeInterval(Self.staleWindow)))
+            }
+        }
+    }
+
+    private func endCurrent(keepingID: String?) {
+        generation &+= 1
+        let previousFlush = flush
+        previousFlush?.cancel()
         flush = nil
+        heartbeat?.cancel()
+        heartbeat = nil
         pending = nil
-        guard let activity else { callID = nil; shown = nil; return }
-        let final = LAAStaffCallAttributes.ContentState(phase: .ended, connectedAt: shown?.connectedDate, endedAt: Date())
-        self.activity = nil
+        let tracked = activity
+        let lastShown = shown
+        activity = nil
         callID = nil
         shown = nil
-        Task { await activity.end(ActivityContent(state: final, staleDate: nil), dismissalPolicy: .immediate) }
+        dismissAll(including: tracked, trackedConnectedAt: lastShown?.connectedDate, keepingID: keepingID, after: previousFlush)
+    }
+
+    private func dismissAll(
+        including tracked: Activity<LAAStaffCallAttributes>?,
+        trackedConnectedAt: Date?,
+        keepingID: String?,
+        after previousFlush: Task<Void, Never>?
+    ) {
+        var targetsByID: [String: Activity<LAAStaffCallAttributes>] = [:]
+        if let tracked, tracked.id != keepingID, tracked.activityState != .dismissed {
+            targetsByID[tracked.id] = tracked
+        }
+        for existing in Activity<LAAStaffCallAttributes>.activities {
+            guard existing.id != keepingID, existing.activityState != .dismissed else { continue }
+            targetsByID[existing.id] = existing
+        }
+        let targets = Array(targetsByID.values)
+        guard !targets.isEmpty else { return }
+        dismiss(targets, trackedID: tracked?.id, trackedConnectedAt: trackedConnectedAt, after: previousFlush)
+    }
+
+    private func dismiss(
+        _ targets: [Activity<LAAStaffCallAttributes>],
+        trackedID: String?,
+        trackedConnectedAt: Date?,
+        after previousFlush: Task<Void, Never>?
+    ) {
+        let endBackgroundTask = beginEndBackgroundTask()
+        Task { @MainActor in
+            defer { endBackgroundTask() }
+            if let previousFlush { await previousFlush.value }
+            let now = Date()
+            for target in targets {
+                let connected = target.id == trackedID ? trackedConnectedAt : target.content.state.connectedDate
+                let final = LAAStaffCallAttributes.ContentState(phase: .ended, connectedAt: connected, endedAt: now)
+                await target.end(ActivityContent(state: final, staleDate: nil), dismissalPolicy: .immediate)
+            }
+        }
+    }
+
+    private func beginEndBackgroundTask() -> @MainActor () -> Void {
+        var taskID: UIBackgroundTaskIdentifier = .invalid
+        let finish: @MainActor () -> Void = {
+            guard taskID != .invalid else { return }
+            let id = taskID
+            taskID = .invalid
+            UIApplication.shared.endBackgroundTask(id)
+        }
+        taskID = UIApplication.shared.beginBackgroundTask(withName: "LAAStaffCallActivityEnd") {
+            Task { @MainActor in finish() }
+        }
+        return finish
     }
     #endif
 }

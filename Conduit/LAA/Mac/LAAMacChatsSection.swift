@@ -6,6 +6,7 @@ import SwiftUI
 /// never pushes a screen, so Back and the tab bar stay out of the way.
 struct LAAMacChatsSection: View {
     @EnvironmentObject private var appState: AppState
+    @EnvironmentObject private var employeeCalls: LAAEmployeeCallCoordinator
     @Binding var conversationShown: Bool
     /// The conversation column holds keyboard focus when it opens, so Escape
     /// returns to the list before a click has landed anywhere in it.
@@ -145,7 +146,11 @@ struct LAAMacChatsSection: View {
                 guard !conversationShown, appState.activeRoomSurface != nil else { return }
                 if appState.groupRoomEpoch == epoch {
                     appState.closeGroupRoom()
-                } else if !appState.isVoiceCallScreenPresented {
+                } else if !LAATabBarVisibility.isCovered(
+                    legacyCallPresented: appState.isVoiceCallScreenPresented,
+                    employeeCallActive: employeeCalls.snapshot != nil,
+                    employeeCallPresented: employeeCalls.isShowingCall
+                ) {
                     conversationShown = true
                 }
             }
