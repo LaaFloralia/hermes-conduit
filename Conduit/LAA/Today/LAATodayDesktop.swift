@@ -26,7 +26,8 @@ struct LAATodayDesktopView: View {
     @FocusState private var listFocused: Bool
 
     private var selectedEvent: LAACalendarEvent? {
-        calendar.events.first { $0.id == selectedEventID }
+        guard let selectedEventID else { return nil }
+        return calendar.events.first { $0.id == selectedEventID || $0.googleID == selectedEventID }
     }
 
     private var days: [Date] {
@@ -45,7 +46,11 @@ struct LAATodayDesktopView: View {
         Group {
             switch section {
             case .schedule:
-                scheduleSplit
+                if calendar.mode == .day {
+                    scheduleDaySplit
+                } else {
+                    scheduleSplit
+                }
             case .payments:
                 VStack(alignment: .leading, spacing: 0) {
                     desktopTopHeader
@@ -60,7 +65,6 @@ struct LAATodayDesktopView: View {
             case .routine:
                 VStack(alignment: .leading, spacing: 0) {
                     desktopTopHeader
-                    Rectangle().fill(LAAColor.separator).frame(height: LAAStroke.rule)
                     LAATodayRoutineView(
                         store: routine,
                         createID: routineCreateID,
@@ -85,9 +89,172 @@ struct LAATodayDesktopView: View {
         .accessibilityIdentifier("laa.today.desktop")
     }
 
+    /// Computes primary timeline column width on Mac so 3 columns (>= 150 Mac pt each) fit cleanly
+    /// at 1280px beside the right detail column, while shrinking gracefully on 900px windows.
+    static func timelineColumnWidth(available: CGFloat) -> CGFloat {
+        let scale = LAAType.platformScale
+        let minDetail: CGFloat = 280 * scale
+        let idealTimeline: CGFloat = 648 * scale
+        let desired = min(idealTimeline, max(420 * scale, (available * 0.62).rounded(.down)))
+        return min(desired, max(340 * scale, available - minDetail))
+    }
+
+    private var scheduleDaySplit: some View {
+        let scale = LAAType.platformScale
+        return GeometryReader { proxy in
+            let primaryWidth = Self.timelineColumnWidth(available: proxy.size.width)
+            HStack(spacing: 0) {
+                VStack(alignment: .leading, spacing: LAASpace.s12) {
+                    VStack(alignment: .leading, spacing: LAASpace.s12) {
+                        LAAScreenHeader(title: LAACopy.tabTitle(.today), identifier: "laa.today.title")
+                        LAATodaySectionSelector(selection: $section)
+                        compactDayHeaderBar(scale: scale)
+                        if let message = calendar.errorMessage {
+                            LAAInlineFailure(reason: message) { Task { await calendar.refresh(bridge: bridge) } }
+                                .accessibilityIdentifier("laa.today.error")
+                        }
+                        if calendar.skippedCount > 0 {
+                            Text(verbatim: "読み取れない予定を\(calendar.skippedCount)件除外しました。")
+                                .laaTextStyle(.secondary).foregroundStyle(LAAColor.attention)
+                        }
+                    }
+                    .padding(.horizontal, LAASpacing.horizontal)
+                    .padding(.top, LAASpace.s12)
+
+                    if calendar.isLoading && !calendar.loaded {
+                        LAALoadingDots()
+                            .padding(.horizontal, LAASpacing.horizontal)
+                    }
+
+                    if bridge.status != .paired && !calendar.loaded {
+                        unpairedInlinePrompt
+                            .padding(.horizontal, LAASpacing.horizontal)
+                        Spacer(minLength: 0)
+                    } else {
+                        LAATodayDayTimelineView(
+                            day: calendar.selectedDate,
+                            events: calendar.events,
+                            calendars: calendar.calendars,
+                            selectedEventID: selectedEvent?.id,
+                            onSelect: { selectedEventID = $0.id }
+                        )
+                        .padding(.horizontal, LAASpacing.horizontal)
+                    }
+                }
+                .frame(width: primaryWidth)
+                .frame(maxHeight: .infinity, alignment: .topLeading)
+                .background(LAAColor.background)
+                .accessibilityIdentifier("laa.today.desktop.list")
+                .focusable()
+                .focused($listFocused)
+                .onAppear { listFocused = true }
+                .onKeyPress(.upArrow) { move(-1); return .handled }
+                .onKeyPress(.downArrow) { move(1); return .handled }
+                .onKeyPress(.escape) { selectedEventID = nil; return .handled }
+                .laaMacSectionCommands(LAAMacSectionCommands(
+                    newTitle: LAACopy.Today.addEvent,
+                    newShortcut: "n",
+                    newModifiers: [.command, .shift],
+                    canCreate: calendar.calendars.contains(where: \.writable),
+                    create: { showNewEvent = true },
+                    canReload: true,
+                    reload: { Task { await calendar.refresh(bridge: bridge) } }
+                ))
+
+                Rectangle()
+                    .fill(LAAColor.separator)
+                    .frame(width: LAAStroke.rule)
+                    .accessibilityHidden(true)
+
+                Group {
+                    if let selectedEvent {
+                        LAACalendarDetail(event: selectedEvent, calendars: calendar.calendars, changed: {
+                            Task { await calendar.refresh(bridge: bridge) }
+                        }, onClose: { selectedEventID = nil })
+                    } else {
+                        LAAMacEmptyDetail(symbol: "calendar", title: LAACopy.macNoEventTitle)
+                            .background(LAAColor.background)
+                    }
+                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+            }
+        }
+        .onChange(of: calendar.events.map(\.id), initial: true) { _, ids in
+            guard calendar.loaded, let selectedEventID else { return }
+            let matches = ids.contains(selectedEventID) || calendar.events.contains { $0.googleID == selectedEventID }
+            if !matches { self.selectedEventID = nil }
+        }
+    }
+
+    private func compactDayHeaderBar(scale: CGFloat) -> some View {
+        let isViewingToday = calendar.isViewingToday()
+        return HStack(alignment: .center, spacing: LAASpace.s8 * scale) {
+            HStack(alignment: .firstTextBaseline, spacing: LAASpace.s8 * scale) {
+                Text(verbatim: LAATodayTimelineMetrics.compactDateTitle(calendar.selectedDate))
+                    .laaTextStyle(.body)
+                    .fontWeight(.semibold)
+                    .monospacedDigit()
+                    .foregroundStyle(LAAColor.text)
+                    .accessibilityIdentifier("laa.today.calendar.largeDate")
+                Text(verbatim: LAATodayTimelineMetrics.compactWeekdayTitle(calendar.selectedDate))
+                    .laaTextStyle(.secondary)
+                    .foregroundStyle(LAAColor.secondaryText)
+            }
+
+            if !isViewingToday {
+                Button {
+                    calendar.jumpToToday()
+                    selectedEventID = nil
+                } label: {
+                    Text(verbatim: LAACopy.Today.todayBadge)
+                        .laaTextStyle(.note)
+                        .fontWeight(.semibold)
+                        .foregroundStyle(LAAColor.link)
+                        .padding(.horizontal, LAASpace.s8)
+                        .frame(minHeight: LAAControl.Mac.hitArea * scale)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityIdentifier("laa.today.header.jumpToday")
+            }
+
+            HStack(spacing: 0) {
+                LAAChromeIconButton(icon: .back, label: "Previous", identifier: "laa.today.calendar.previous",
+                                    tint: LAAColor.secondaryText, onGlass: false) {
+                    moveDay(-1)
+                }
+                LAAChromeIconButton(systemName: "chevron.right", label: "Next", identifier: "laa.today.calendar.next",
+                                    tint: LAAColor.secondaryText, onGlass: false) {
+                    moveDay(1)
+                }
+            }
+            .fixedSize()
+
+            Spacer(minLength: LAASpace.s8)
+
+            LAATodayCalendarModeDock(
+                calendar: calendar,
+                onSelectMode: { mode in calendar.selectMode(mode) },
+                onToggleAgenda: { calendar.toggleAgendaList() },
+                onJumpToday: {
+                    calendar.jumpToToday()
+                    selectedEventID = nil
+                }
+            )
+        }
+        .frame(minHeight: 32 * scale)
+    }
+
+    private func moveDay(_ delta: Int) {
+        if let next = Calendar.current.date(byAdding: .day, value: delta, to: calendar.selectedDate) {
+            calendar.selectedDate = next
+            selectedEventID = nil
+        }
+    }
+
     private var desktopTopHeader: some View {
         VStack(alignment: .leading, spacing: LAASpace.s12) {
-            LAAScreenHeader(title: "Today", identifier: "laa.today.title")
+            LAAScreenHeader(title: LAACopy.tabTitle(.today), identifier: "laa.today.title")
             LAATodaySectionSelector(selection: $section)
         }
         .padding(.horizontal, LAASpacing.horizontal)
@@ -144,7 +311,7 @@ struct LAATodayDesktopView: View {
 
     private var controls: some View {
         VStack(alignment: .leading, spacing: LAASpace.s12) {
-            LAAScreenHeader(title: "Today", identifier: "laa.today.title")
+            LAAScreenHeader(title: LAACopy.tabTitle(.today), identifier: "laa.today.title")
             LAATodaySectionSelector(selection: $section)
 
             LAATodayCalendarHeaderCard(

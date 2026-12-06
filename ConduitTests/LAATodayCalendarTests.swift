@@ -186,8 +186,30 @@ final class LAATodayCalendarTests: XCTestCase {
         XCTAssertNotEqual(placedA.column, placedB.column)
         XCTAssertEqual(placedC.columnCount, 1)
         XCTAssertEqual(placedC.column, 0)
-        // 15-minute meeting expands to minimum visual duration for legibility.
-        XCTAssertGreaterThanOrEqual(placedC.durationMinutes, LAATodayTimelineLayout.minimumVisualMinutes)
+        // 15-minute meeting stretches locally to keep at least 44pt height.
+        XCTAssertGreaterThanOrEqual(placedC.height, LAATodayOverlapPacking.defaultMinBlockHeight)
+    }
+
+    func testTimelineLayoutCapsColumnsAndWrapsDenseClusters() throws {
+        var cal = Calendar(identifier: .gregorian)
+        cal.timeZone = TimeZone(identifier: "Asia/Tokyo")!
+        let day = try XCTUnwrap(cal.date(from: DateComponents(year: 2026, month: 12, day: 7)))
+        let events = (0..<5).map { idx in
+            LAACalendarEvent(
+                id: "dense-\(idx)",
+                title: "重なり予定 \(idx)",
+                start: day.addingTimeInterval(10 * 3600),
+                end: day.addingTimeInterval(11 * 3600),
+                allDay: false,
+                location: nil
+            )
+        }
+        let plan = LAATodayTimelineLayout.plan(events: events, for: day, calendar: cal, maxColumns: 2, canvasWidth: 344)
+        XCTAssertEqual(plan.timed.count, 5)
+        XCTAssertTrue(plan.timed.allSatisfy { $0.isWrapped && $0.columnCount <= 2 && $0.height >= 44 })
+        for placed in plan.timed {
+            XCTAssertGreaterThanOrEqual(placed.horizontalFrame(canvasWidth: 344).width, 150)
+        }
     }
 
     func testTimelineNowIndicatorAndDefaultScrollHour() throws {

@@ -75,8 +75,32 @@ final class LAATodayRoutineTests: XCTestCase {
         XCTAssertEqual(p2.columnCount, 2)
         XCTAssertNotEqual(p1.column, p2.column)
         XCTAssertEqual(p3.columnCount, 1)
-        XCTAssertEqual(p3.timeRangeLabel, "20:30 – 22:00")
+        XCTAssertEqual(p3.timeRangeLabel, "20:30–22:00")
+        XCTAssertEqual(p1.categorySlot, .s1)
+        XCTAssertEqual(p3.categorySlot, .s5)
         XCTAssertEqual(LAAOwnerRoutineTag.defaultTags.map(\.name), ["平日", "休日", "祝日"])
+    }
+
+    func testRoutineTimelineWrapsDenseSameStartClusterWithoutHiding() {
+        let items = (0..<5).map { idx in
+            LAAOwnerRoutineItem(
+                id: "dense-\(idx)",
+                period: "起床後",
+                time: "06:30",
+                name: "朝のルーティン \(idx)",
+                action: "実行",
+                firstStep: nil,
+                goalId: nil,
+                status: "adopted",
+                durationMinutes: 10 + idx
+            )
+        }
+        let plan = LAATodayRoutineEngine.timelinePlan(items: items, maxColumns: 2, canvasWidth: 344)
+        XCTAssertEqual(plan.timed.count, 5)
+        XCTAssertTrue(plan.timed.allSatisfy { $0.isWrapped && $0.columnCount <= 2 && $0.height >= 44 })
+        for block in plan.timed {
+            XCTAssertGreaterThanOrEqual(block.horizontalFrame(canvasWidth: 344).width, 150)
+        }
     }
 }
 #endif
