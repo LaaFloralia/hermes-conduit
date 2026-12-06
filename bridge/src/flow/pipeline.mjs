@@ -405,6 +405,46 @@ export function createFlowPipeline({ flows, inbox, requirements, projects, sessi
 
   // --- decisions ----------------------------------------------------------------
 
+  const REWORK_LIMIT_TITLE = '手直しが収束しません';
+  const IDENTICAL_RETRY_TITLE = '同一条件の失敗で再送を停止';
+  const STOP_WORK_OPTION = 'この作業を止めて要件を見直す';
+
+  function markDecisionDelivered(record) {
+    if (record?.delivery?.state === 'stored' && record.delivery.messageId) {
+      try { decisionStore.settle?.(record.id, record.delivery.messageId, 'delivered', null, { fromStored: true }); } catch { /* Best-effort status sync. */ }
+    }
+  }
+
+  function closeIfStoppedFlow(flowId, { by = 'bridge' } = {}) {
+    const current = flows.get(flowId);
+    if (!current || CLOSED_STATES.includes(current.state)) return false;
+    const stoppedPkg = current.packages.find((item) => item.state === 'stopped');
+    if (!stoppedPkg) return false;
+    const busyCount = current.packages.filter((item) => PACKAGE_BUSY.includes(item.state)).length;
+    const verified = new Set(current.packages.filter((item) => item.state === 'verified').map((item) => item.id));
+    const hasRunnable = current.packages.some((item) => item.state === 'waiting' && item.after.every((id) => verified.has(id)));
+    if (busyCount > 0 || hasRunnable) return false;
+    const moved = flows.advance(flowId, ['awaiting_decision', ...ACTIVE], 'failed', {
+      resume: null, retryAt: null,
+      failure: { step: `package:${stoppedPkg.id}`, code: 'decision_stopped', count: 1, at: stamp() },
+    }, { by, note: chars(`作業停止により終了（${stoppedPkg.id}）`, 80) });
+    if (moved.moved) {
+      inbox.offer({ kind: 'flow.step', key: `${flowId}:failed`, handler: 'monet', flowId, projectId: current.projectId,
+        requirementId: current.requirementIds[0] ?? null, origin: 'laa-bridge',
+        packet: { title: current.request.title, step: `package:${stoppedPkg.id}`, code: 'decision_stopped', state: 'failed' } });
+    }
+    return moved.moved;
+  }
+
+  function openVerdictDecision(flow, packageId, title) {
+    const current = flows.get(flow.id) ?? flow;
+    for (const item of current.decisions) {
+      if (item.purpose !== 'verdict' || item.packageId !== packageId || item.title !== title || !item.id || decided(item)) continue;
+      try { if (decisionStore.get(item.id).status === 'open') return { id: item.id, title: item.title }; } catch { /* Pruned: raise a new one. */ }
+    }
+    return null;
+  }
+
   function answerText(record) {
     const a = record.answer;
     const who = a.answeredBy === 'monet' ? `Monetが回答しました。理由: ${a.reason}` : record.overturned ? '社長がMonetの回答を変更しました。こちらを優先してください。' : '社長が判断ボードで選びました。';
@@ -438,7 +478,29 @@ export function createFlowPipeline({ flows, inbox, requirements, projects, sessi
     }
     if (record.status !== 'answered' || !record.answer) return 'open';
     const mark = `${record.id}:${record.delivery?.attempts ?? 0}`;
-    if (entry.applied === mark) return 'replayed';
+    if (entry.applied === mark) {
+      markDecisionDelivered(record);
+      return 'replayed';
+    }
+    const stopWork = entry.purpose === 'verdict' && record.answer.label === STOP_WORK_OPTION;
+    if (stopWork) {
+      const pkg = flow.packages.find((item) => item.id === entry.packageId);
+      if (pkg?.sessionId) {
+        try { await runners.stop(pkg.sessionId); } catch { /* Already stopped or gone. */ }
+      }
+      flows.update(flow.id, (draft) => {
+        const item = draft.decisions.find((row) => row.id === record.id);
+        delete item.blockedBy;
+        Object.assign(item, { answer: record.answer.label, answeredBy: record.answer.answeredBy ?? 'owner', applied: mark });
+        const row = draft.packages.find((p) => p.id === item.packageId);
+        if (row && row.state !== 'verified') {
+          Object.assign(row, { state: 'stopped', stoppedAt: stamp(), note: chars(record.answer.reason ?? record.answer.label, 200) });
+        }
+      });
+      markDecisionDelivered(record);
+      if (!closeIfStoppedFlow(flow.id, { by: record.answer.answeredBy ?? 'monet' })) resumeIfDecided(flow.id);
+      return 'stopped';
+    }
     if (entry.purpose === 'verdict') {
       const pkg = flow.packages.find((item) => item.id === entry.packageId);
       if (pkg?.sessionId) await runners.send({ sessionId: pkg.sessionId, messageId: `${mark}:flow`, text: answerText(record) });
@@ -450,6 +512,7 @@ export function createFlowPipeline({ flows, inbox, requirements, projects, sessi
       Object.assign(item, { answer: record.answer.label, answeredBy: record.answer.answeredBy ?? 'owner', applied: mark });
       if (item.purpose === 'verdict') { const pkg = draft.packages.find((row) => row.id === item.packageId); if (pkg && pkg.state === 'blocked') Object.assign(pkg, { state: 'running', resumedAt: stamp() }); }
     });
+    markDecisionDelivered(record);
     resumeIfDecided(flow.id);
     return 'applied';
   }
@@ -539,6 +602,7 @@ export function createFlowPipeline({ flows, inbox, requirements, projects, sessi
     }
     const after = flows.get(flow.id);
     if (!ACTIVE.includes(after.state)) return;
+    if (closeIfStoppedFlow(flow.id)) return;
     const next = after.packages.some((item) => item.state === 'waiting') ? 'dispatching' : 'verifying';
     if (next !== after.state) flows.advance(flow.id, after.state, next, {});
   }
@@ -613,6 +677,7 @@ export function createFlowPipeline({ flows, inbox, requirements, projects, sessi
   // Decide who consumes a session event and attach what links it to a requirement.
   function offerSession(input, row) {
     const hit = findBySession(input.sessionId);
+    if (hit?.role === 'package' && hit.pkg.state === 'stopped') return { event: null, created: false };
     const working = hit?.role === 'advisor' ? hit.flow.advisor : hit?.pkg;
     if (working && input.kind === 'session.returned' && !fresh(row, working.resumedAt ?? working.startedAt)) return { event: null, created: false };
     const matchedFollowup = findActiveFollowupForSession(input.sessionId, row);
@@ -683,6 +748,11 @@ export function createFlowPipeline({ flows, inbox, requirements, projects, sessi
     const flow = event.flowId ? flows.get(event.flowId) : null;
     const pkg = flow && event.packageId ? flow.packages.find((item) => item.id === event.packageId) ?? null : null;
     report('verify_gate_done', { inboxEventId: id, verdict: evidence.verdict, contentHash: evidence.contentHash });
+    if (pkg?.state === 'stopped') {
+      inbox.annotate(id, { handler: 'monet', packet: { verification: { ...summary, state: 'stopped' } } });
+      inbox.ack(id, { verdict: 'noted', note: '対象作業はすでに停止済みのため照合を終了' }, { by: CODE_VERIFIER });
+      return;
+    }
     if (!requirement || !session) { handBack(id, { ...summary, state: 'unapplied', reason: requirement ? 'session_missing' : 'requirement_missing' }); return; }
     const cfg = config();
     const guards = activeGuards(cfg);
@@ -721,11 +791,12 @@ export function createFlowPipeline({ flows, inbox, requirements, projects, sessi
           propose: retryCheck.block,
         }, cfg);
         if (retryCheck.block && flow && pkg) {
-          const decision = raiseDecision({
+          const pending = openVerdictDecision(flow, pkg.id, IDENTICAL_RETRY_TITLE);
+          const decision = pending ?? raiseDecision({
             requestId: `${id}:identical-retry`,
-            title: '同一条件の失敗で再送を停止',
+            title: IDENTICAL_RETRY_TITLE,
             summary: `「${chars(pkg.title, 60)}」は前提条件が変わらないまま同じ検証失敗（${chars(retryCheck.signature, 60)}）が反復したため自動再送を止めました。`,
-            options: ['前提や方針を変えて手直しする', 'この作業を止めて要件を見直す'],
+            options: ['前提や方針を変えて手直しする', STOP_WORK_OPTION],
             recommended: 0,
             impact: '【任せられる】同一の失敗条件での再送を抑止しました',
             sessionId: session.id,
@@ -735,7 +806,7 @@ export function createFlowPipeline({ flows, inbox, requirements, projects, sessi
           flows.update(flow.id, (draft) => {
             if (!draft.decisions.some((item) => item.id === decision.id)) {
               draft.decisions.push({ key: `verdict:${id}`, purpose: 'verdict', packageId: pkg.id, id: decision.id, title: decision.title,
-                options: ['前提や方針を変えて手直しする', 'この作業を止めて要件を見直す'], recommended: 0, answer: null });
+                options: ['前提や方針を変えて手直しする', STOP_WORK_OPTION], recommended: 0, answer: null });
             }
             const row = draft.packages.find((item) => item.id === pkg.id);
             if (row && row.state !== 'verified') row.state = 'blocked';
@@ -908,15 +979,20 @@ export function createFlowPipeline({ flows, inbox, requirements, projects, sessi
     if (!event || record.status !== 'answered' || (record.category === 'owner' && record.answer?.answeredBy === 'monet')
       || (record.deadline && Date.parse(record.answer?.answeredAt) >= Date.parse(record.deadline))) return 'stale';
     if (event.packet?.unverified) {
-      if (record.answer.label !== RECHECK) return 'closed';
+      if (record.answer.label !== RECHECK) {
+        markDecisionDelivered(record);
+        return 'closed';
+      }
       inbox.annotate(event.id, { packet: { rearmed: true } });
       inbox.rearm(event.id);
+      markDecisionDelivered(record);
       return 'rearmed';
     }
     const sessionId = event.packet?.forwardTo ?? null;
     if (!sessionId || !sessionStore.get(sessionId)) return 'no_session';
     await runners.send({ sessionId, messageId: `${record.id}:answer:${record.delivery.attempts}:flow`, text: answerText(record) });
     if (event.requirementId && event.projectId) requirements.update(event.projectId, event.requirementId, { status: 'in_progress' });
+    markDecisionDelivered(record);
     return 'forwarded';
   }
 
@@ -961,16 +1037,6 @@ export function createFlowPipeline({ flows, inbox, requirements, projects, sessi
     if (event.handler !== 'monet') throw conflict('monet_event_not_claimable', 'this event is not verified by Monet');
   }
 
-  const REWORK_LIMIT_TITLE = '手直しが収束しません';
-  function openReworkLimit(flow, packageId) {
-    const current = flows.get(flow.id) ?? flow;
-    for (const item of current.decisions) {
-      if (item.purpose !== 'verdict' || item.packageId !== packageId || item.title !== REWORK_LIMIT_TITLE || !item.id || decided(item)) continue;
-      try { if (decisionStore.get(item.id).status === 'open') return { id: item.id }; } catch { /* Pruned: raise a new one. */ }
-    }
-    return null;
-  }
-
   async function applyVerdict(eventId, raw, { caller = null } = {}) {
     const event = inbox.get(eventId);
     requireVerdictTarget(event);
@@ -994,8 +1060,8 @@ export function createFlowPipeline({ flows, inbox, requirements, projects, sessi
     const guards = activeGuards(cfg);
     const result = { applied: verdict.verdict };
     let effective = verdict.verdict;
-    // A second event for a return that is already verified (one turn seen twice) changes nothing.
-    if (isSession && pkg?.state === 'verified') { effective = 'noted'; result.applied = 'superseded'; }
+    // A second event for a return that is already verified or stopped changes nothing.
+    if (isSession && (pkg?.state === 'verified' || pkg?.state === 'stopped')) { effective = 'noted'; result.applied = 'superseded'; }
 
     // Multi-stage verification guard: accept verified ONLY when all 3 stages are recorded.
     if (isSession && effective === 'verified' && guards.multiStageVerify.enabled) {
@@ -1051,9 +1117,9 @@ export function createFlowPipeline({ flows, inbox, requirements, projects, sessi
       if (retryCheck.block && pkg) {
         effective = 'needs_owner';
         verdict.decision = {
-          title: '同一条件の失敗で再送を停止',
+          title: IDENTICAL_RETRY_TITLE,
           summary: `「${chars(pkg.title, 60)}」は前提条件が変わらないまま同じ失敗（${chars(retryCheck.signature, 60)}）が反復したため自動再送を止めました。`,
-          options: ['前提や方針を変えて手直しする', 'この作業を止めて要件を見直す'],
+          options: ['前提や方針を変えて手直しする', STOP_WORK_OPTION],
           recommended: 0,
           impact: '【任せられる】同一の失敗条件での再送を抑止しました',
         };
@@ -1071,7 +1137,7 @@ export function createFlowPipeline({ flows, inbox, requirements, projects, sessi
     if (effective === 'rework' && pkg && pkg.rework >= guards.limits.maxRework) {
       effective = 'needs_owner';
       verdict.decision = { title: REWORK_LIMIT_TITLE, summary: `「${chars(pkg.title, 60)}」は手直しを${pkg.rework}回行っても照合を通りませんでした。${verdict.note ?? ''}`,
-        options: ['直す範囲を絞ってもう一度手直しする', 'この作業を止めて要件を見直す'], recommended: 1, impact: '【任せられる】手直しの上限に達しました' };
+        options: ['直す範囲を絞ってもう一度手直しする', STOP_WORK_OPTION], recommended: 1, impact: '【任せられる】手直しの上限に達しました' };
       result.escalated = 'rework_limit';
     }
 
@@ -1094,9 +1160,11 @@ export function createFlowPipeline({ flows, inbox, requirements, projects, sessi
       if (pkg) flows.setPackage(flow.id, pkg.id, (draft) => Object.assign(draft, { state: 'running', rework: draft.rework + 1, returnedAt: null, resumedAt: iso }));
     } else if (effective === 'needs_owner') {
       const d = verdict.decision;
-      // One rework-limit item per package: a further return of the same package
-      // while it is open joins it instead of raising a second identical item.
-      const pending = result.escalated === 'rework_limit' && flow && pkg ? openReworkLimit(flow, pkg.id) : null;
+      // One rework-limit / identical-retry item per package: a further return of
+      // the same package while it is open joins it instead of raising a duplicate.
+      const pending = (result.escalated === 'rework_limit' || result.escalated === 'identical_retry') && flow && pkg
+        ? openVerdictDecision(flow, pkg.id, d.title)
+        : null;
       const decision = pending ?? raiseDecision({ requestId: `${event.id}:decision`, title: d.title, summary: d.summary, options: d.options, recommended: d.recommended, impact: d.impact,
         sessionId: session?.id ?? null, name: session?.name ?? (flow ? `要件フロー｜${chars(flow.request.title, 40)}` : null) });
       if (pending) result.joined = pending.id;
