@@ -15,12 +15,31 @@ const RETENTION = 30 * 86400_000;
 const BACKOFF = [60_000, 300_000, 900_000, 3600_000];
 const PHASES = ['owner', 'queued', 'started', 'failed', 'reported', 'completed'];
 const PARENT = 'paseo.parent-agent-id';
-// Soap (Muse), like Dots, is chat-only. Never dispatch private task context to its cloud runtime.
+// Soap (薬用石鹸) is restored as a dispatch contractor (派遣社員, 2026-12-07):
+// public/workpiece tasks only; private/secret payloads are rejected fail-closed before Linear/session writes.
 export const TASK_STAFF = Object.freeze({
   monet: { role: 'Monet', name: 'Monet' }, argus: { role: 'Argus', name: 'Argus' },
   cfo: { role: 'CFO', name: 'Morgan' }, cio: { role: 'CIO', name: 'Shannon' },
   cos: { role: 'COS', name: 'Euler' }, cso: { role: 'CSO', name: 'Talos' }, cto: { role: 'CTO', name: 'Ada' },
+  soap: { role: 'Soap', name: '薬用石鹸', contractor: true, publicOnly: true },
 });
+const SOAP_PRIVATE_PATTERNS = [
+  /op:\/\//i,
+  /-----BEGIN [A-Z ]*PRIVATE KEY/i,
+  /\b(?:sk-|ghp_|lin_api_)[A-Za-z0-9_-]{12,}/i,
+  /\bBearer\s+[A-Za-z0-9._-]{16,}/i,
+  /(?:~|\/Users\/laa)\/\.ssh\b/i,
+  /\b1Password\b/i,
+  /\/hq\/(?:owner|roles\/CFO)\b/i,
+  /\bBrain\/(?:Private|Journal|Inbox|Sources)\b/i,
+  /(?:口座番号|パスワード|パスキー|APIキー|シークレット|秘密鍵)/u,
+];
+export function assertPublicSoapTask(payload = {}) {
+  const combined = `${typeof payload.title === 'string' ? payload.title : ''}\n${typeof payload.description === 'string' ? payload.description : ''}`;
+  if (SOAP_PRIVATE_PATTERNS.some((pattern) => pattern.test(combined))) {
+    throw badRequest('task_soap_public_only', '薬用石鹸（Muse）には公開素材・一般制作タスクのみ割り当てられます。秘密・非公開情報を含むタスクは正社員へ割り当ててください。');
+  }
+}
 const LEGACY_TASK_STAFF_NAMES = Object.freeze({ cio: 'Sherlock', cos: 'Merlin' });
 const object = (v) => v !== null && typeof v === 'object' && !Array.isArray(v);
 const time = (v) => typeof v === 'string' && Number.isFinite(Date.parse(v));
@@ -49,6 +68,7 @@ export function taskAssignee(body = {}, options) {
   if (typeof body.profile !== 'string' || !options?.profiles?.some((p) => p.id === body.profile)) {
     throw badRequest('task_profile_invalid', 'choose a profile from session-options');
   }
+  if (TASK_STAFF[a.staff].publicOnly) assertPublicSoapTask(body);
   return { assignee: { kind: 'staff', staff: a.staff, name: TASK_STAFF[a.staff].name }, profile: body.profile };
 }
 
@@ -169,6 +189,7 @@ export function taskSessionRequest(task, run, label, taskRef) {
     returnTo: 'LAAアプリのタスク一覧（laa-bridge tasks report）',
     prompt: ['LAAの作業。cwdは /Users/laa。最初に /Users/laa/AGENTS.md と関係する PROJECT-RULES.md を読む。社長がLAAアプリで作成したタスクを、Monetが社長の代理として引き受けた。/Users/laa/hq/roles/Monet/SOUL.md の「社長のタスクを引き受けた時」に従い、社長に頼らず完了まで進める。',
       ...(run.assignee.staff === 'monet' ? [] : [`担当は ${who.name}（${who.role}）。/Users/laa/hq/roles/${who.role}/SOUL.md と /Users/laa/hq/roles/PROTOCOL.md を読み、その社員として動く。`]),
+      ...(who.publicOnly ? ['【派遣社員・薬用石鹸（Muse 1）制約】公開情報・制作物・一般作業のみを扱う。秘密・1Password・認証・口座・私的メモ・Brain非公開領域は一切Museへ送らず、必要なら即中断してMonetへ返す。Muse 1（laa-muse）は1件ずつ直列実行し、送信未確認（send_uncertain）時は自動再送しない。動画・BGM・画像・音声制作は /Users/laa/hq/tools/MEDIA-PIPELINE-3PILLAR.md の3本柱（Muse 1 + Google AI Ultra + Local）に従い、成果物と版はStudioで管理する。'] : []),
       `モデル: ${label}（この設定を保つ。分担は hq/guide/models.md）`,
       `タスク番号: ${taskRef ?? '未割当'}（${task.identifier}）\n課題ID: ${run.taskId}\n社長がLAAアプリで作成した時の本文（後からLinearで変わっても、この控えが正）\n題名: ${task.title}\n説明:\n${task.description || '（説明なし）'}\n期限: ${task.dueDate ?? '未設定'}\n優先度: ${task.priority}`].join('\n\n'),
   };
@@ -282,6 +303,7 @@ export function createTaskDispatchService({ store, tasks, sessions = null, sessi
   // The owner's own create request is the only brief a bypass-mode session
   // receives: an issue edit made in Linear before the pickup never reaches it.
   function accept({ task, deviceId, assignee, profile }) {
+    if (assignee?.kind === 'staff' && TASK_STAFF[assignee.staff]?.publicOnly) assertPublicSoapTask(task);
     const r = store.record({ task, deviceId, assignee, profile });
     if (r.assignee.kind === 'staff') proposals?.suppressStaffTask(r.taskId);
     const p = r.assignee.kind === 'staff' && sessionOptions().profiles.find((v) => v.id === r.profile);

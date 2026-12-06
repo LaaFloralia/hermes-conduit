@@ -81,5 +81,11 @@ final class LAAChatFastTests: XCTestCase {
         XCTAssertNil(LAAChatFastControl.capability([other, row], model: "gpt-6-astra", provider: "laa-dsh"))
         XCTAssertNil(LAAChatFastControl.capability([other, row], model: nil, provider: "openai-codex"))
     }
+
+    func testSoapUsesFixedMuseRuntime() {
+        XCTAssertEqual(LAAChatFixedRuntime.of(profile: "laa-soap"), .muse)
+        XCTAssertNil(LAAChatFixedRuntime.of(profile: "laa-monet"))
+        XCTAssertNil(LAAChatFixedRuntime.of(profile: "laa-monet-dots"))
+    }
 }
 #endif

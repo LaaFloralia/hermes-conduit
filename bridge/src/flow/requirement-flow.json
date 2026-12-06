@@ -3,19 +3,29 @@
   "comment": "Requirement flow routing. The Bridge ships this file as its defaults; hq/harness/requirement-flow.json (or LAA_BRIDGE_FLOW_CONFIG) overrides key by key. Changing the adviser or an implementation model is an edit here, not a code change. An entry with enabled:false is never used and must carry the reason.",
   "advisorProfiles": [
     {
-      "profile": "mythos-high",
+      "profile": "neon-xhigh",
       "enabled": true,
-      "note": "Primary read-only design adviser (Claude Code, Mythos High)."
+      "note": "Primary read-only design adviser (Google AI Ultra via Antigravity, Gemini 4 Neon XHigh; 2026-12-06 owner directive)."
+    },
+    {
+      "profile": "opus-max",
+      "enabled": true,
+      "note": "Claude-side heavy fallback design adviser (Claude subscription Opus 5.5 Max via laa-quota-gate)."
     },
     {
       "profile": "opus-high",
       "enabled": true,
-      "note": "Claude-side fallback design adviser (Opus High)."
+      "note": "Claude-side fallback design adviser (Opus 5.5 High)."
     },
     {
       "profile": "neon-high",
       "enabled": true,
       "note": "Cross-family fallback design adviser (Google AI Ultra via Antigravity, Neon High)."
+    },
+    {
+      "profile": "mythos-high",
+      "enabled": false,
+      "reason": "manual_only_hard_adviser: 2026-12-06 owner directive forbids auto-spawning Mythos on every M/L flow; use strictly for explicit manual hard-adviser calls (CVP boundary, immediate auto-archive)."
     }
   ],
   "advisorWhen": {
@@ -36,7 +46,7 @@
       "neon-xhigh",
       "opus-medium",
       "opus-high",
-      "mythos-high",
+      "opus-max",
       "agy-opus-medium",
       "agy-opus-high",
       "sonnet-high",
@@ -44,7 +54,7 @@
       "hydrogen-high",
       "hydrogen-medium"
     ],
-    "comment": "2026-12-06: default parent Gemini 4 Neon High (neon-high; neon-orchestrator forbidden); hard or optimization-critical work and design/Studio/motion use neon-xhigh; simple/light parents use Opus (agy-opus-medium -> opus-medium via laa-quota-gate, High when needed); Claude Mythos 5.2 High (mythos-high) is the first read-only design adviser and manual-only for non-confidential hard design or important design direction (CVP boundary, no substitute); children default to Opus Medium (agy-opus-medium -> opus-medium -> Hydrogen under Neon parents; opus-medium under Claude parents, Rule G); GPT, Devin, DeepSeek/OpenCode Go, Colab and metered API stay out of automatic routing; all launches require quota preflight."
+    "comment": "2026-12-06 revised (owner 20:31 JST): default parent Gemini 4 Neon High (neon-high; neon-orchestrator forbidden); heavy/design/architecture/adviser seats use neon-xhigh and opus-max (via laa-quota-gate); simple/light parents use Opus (agy-opus-medium -> opus-medium via laa-quota-gate, High when needed); Claude Mythos 5.2 High (mythos-high) is strictly manual-only lightweight hard-adviser (never auto-spawned on M/L flows, CVP boundary, no substitute, auto-archived immediately after reply); children default to Opus Medium (agy-opus-medium -> opus-medium -> Hydrogen under Neon parents; opus-medium under Claude parents, Rule G); GPT, Devin, DeepSeek/OpenCode Go, Colab and metered API stay out of automatic routing; all launches require quota preflight."
   },
   "session": {
     "mode": "bypass"
@@ -58,7 +68,7 @@
     "toolsets": null,
     "rosterFile": "/Users/laa/hq/roles/roster.yaml"
   },
-  "maxRunningPackages": 3,
+  "maxRunningPackages": 5,
   "maxRework": 2,
   "tickMs": 15000,
   "retryMs": 30000,
@@ -87,7 +97,7 @@
       "enabled": false
     },
     "limits": {
-      "maxRunningPackages": 3,
+      "maxRunningPackages": 5,
       "maxRework": 2,
       "maxWaitMinutes": 60,
       "scope": "owned-files-only",

@@ -38,6 +38,11 @@ const ROSTER = `roles:
 `;
 const SLIP = 'RESULT: done\nCHANGED: bridge/src/x.mjs — abc1234\nVERIFIED: node --test — 3 pass\nRESIDUAL: none\nNEEDS_OWNER: none';
 const designReply = (over = {}) => `設計しました。\n\`\`\`json\n${JSON.stringify({ schema: 'laa.design.v1', summary: '件数を一覧に出す',
+  staffSynthesis: [
+    { role: 'cfo', decision: 'adopted', rationale: '費用影響なしを確認して採用' },
+    { role: 'cto', decision: 'adopted', rationale: 'BridgeとUIの責務分離を採用' },
+    { role: 'cos', decision: 'modified', rationale: '既存依頼との重複を除き依存順を確定' },
+  ],
   requirements: [{ title: '件数を出す', details: '一覧の見出しに件数', acceptance: [{ id: 'a1', text: '見出しに件数が出る', check: '一覧を開く' }, { id: 'a2', text: 'テストが通る', check: 'node --test' }] }],
   packages: [
     { id: 'wp1', requirement: 0, title: 'Bridge｜件数を返す', profile: 'opus-medium', repo: '/Users/laa/dev/hermes-conduit', owns: ['bridge/src/x.mjs'], after: [], purpose: 'p1', completion: 'c1', scope: 's1', prompt: 'do wp1' },
@@ -63,7 +68,7 @@ function harness(t, { config: over = {}, staff = null, reporterFails = false } =
   const inbox = createMonetInbox({ dir, now, leaseMs: config().inbox.leaseMs, maxAttempts: config().inbox.maxAttempts });
   const flows = createFlowStore({ dir, now });
   const requirements = createFlowRequirements({ projects, now });
-  const calls = { staff: [], start: [], send: [], stop: [], reports: [] };
+  const calls = { staff: [], start: [], send: [], stop: [], archive: [], reports: [] };
   const replies = new Map();
   const failStart = new Map();
   const runners = {
@@ -89,6 +94,11 @@ function harness(t, { config: over = {}, staff = null, reporterFails = false } =
     async lastReply(id) { return replies.get(id) ?? ''; },
     async send(input) { calls.send.push(input); return { queued: false }; },
     async stop(id) { calls.stop.push(id); },
+    async archive(id) {
+      calls.archive.push(id);
+      const row = rows.get(id);
+      if (row) row.archivedAt = iso();
+    },
   };
   const reporter = createCompletionReporter({ resolveCaller: (c) => (c === MONET ? MONET : null), readProject: (id) => projects.get(id),
     readOpenDecisions: () => decisionStore.all(), readSessions: () => sessionStore.all(), now,
@@ -213,7 +223,7 @@ test('the same request starts one flow; a different title under its requestId is
   await assert.rejects(h.pipeline.start({ projectId: 'prj_bbbbbbbbbbbb', requestId: 'r2', title: '要件' }), (error) => error.status === 404);
 });
 
-test('M: Mythos advises in a session, the design becomes requirements and briefs, packages run in order', async (t) => {
+test('M: Neon XHigh advises in a session, auto-archives on design, packages run in order and auto-archive on verify', async (t) => {
   const h = harness(t);
   const { flow } = await h.start({ size: 'M', risk: ['money'] });
   await h.settle();
@@ -226,24 +236,28 @@ test('M: Mythos advises in a session, the design becomes requirements and briefs
   current = h.flows.get(flow.id);
   assert.equal(current.advisor.state, 'running');
   const advise = h.calls.start.at(-1);
-  assert.equal(advise.profile, 'mythos-high');
+  const expectedAdvisor = geminiApiOverrideActive() ? 'pi-api-neon-high' : 'neon-xhigh';
+  assert.equal(advise.profile, expectedAdvisor);
   assert.equal(advise.requestId, `${flow.id}:advise`);
   assert.match(advise.name, /^設計｜/);
   assert.ok(advise.task.prompt.includes('STAFF CONTRIBUTIONS') && advise.task.prompt.includes('ctoのリスク') && advise.task.prompt.includes('laa.design.v1'));
 
-  // The adviser's return is consumed by the pipeline, not by a Monet turn.
-  const event = h.returns(current.advisor.sessionId, designReply());
+  // The adviser's return is consumed by the pipeline, not by a Monet turn, and auto-archived.
+  const advisorSid = current.advisor.sessionId;
+  const event = h.returns(advisorSid, designReply());
   assert.equal(event.handler, 'pipeline');
   await h.settle();
   current = h.flows.get(flow.id);
   assert.equal(current.advisor.state, 'done');
+  assert.ok(h.calls.archive.includes(advisorSid), 'completed advisor session must be auto-archived');
   assert.equal(h.inbox.get(event.id).state, 'acked');
   assert.deepEqual((await h.pipeline.claim({ caller: MONET })).events, []);
   const [requirement] = h.requirementsOf();
   assert.equal(requirement.title, 'Work一覧に件数を出す');
   assert.equal(requirement.details, '一覧の見出しに件数');
   assert.deepEqual(requirement.acceptance.map((item) => item.id), ['a1', 'a2']);
-  assert.equal(requirement.design.advisedBy, 'mythos-high');
+  assert.equal(requirement.design.advisedBy, expectedAdvisor);
+  assert.equal(requirement.design.staffSynthesis.length, 3);
   // A non-allowed or Devin profile named by the design falls back to the configured parent.
   const expectedDefault = geminiApiOverrideActive() ? 'pi-api-neon-high' : 'neon-high';
   // The adviser's opus-medium is asked for on Antigravity 3p first (the gate substitutes the Claude plan when 3p is closed).
@@ -713,18 +727,20 @@ test('one turn seen twice (a late or stale row) is not a second return', async (
   assert.equal(h.inbox.list({ kind: 'session.returned', limit: 500 }).length, before);
   assert.equal(h.flows.get(flow.id).packages[0].state, 'running');
 
-  // The real second return, reported twice under two keys (e.g., arriving while the first is claimed): the second verdict changes nothing.
+  // The real second return, reported twice under two keys (e.g., arriving while the first is claimed):
+  // when verified, the package session is auto-archived and the duplicate event is reconciled closed
+  // without wasting a second Monet turn (or returns `superseded` if still live/pinned).
   h.returns(sessionId, SLIP);
   const claimedFirst = (await h.pipeline.claim({ limit: 5, caller: MONET })).events;
   assert.equal(claimedFirst.length, 1);
-  assert.notEqual(late(sessionId, 1), null);
+  const dup = late(sessionId, 1);
+  assert.notEqual(dup, null);
   const first = await h.pipeline.applyVerdict(claimedFirst[0].id, verified(['a1']), { caller: MONET });
   assert.equal(first.requirement, 'completed');
+  assert.ok(h.calls.archive.includes(sessionId), 'verified package session must be auto-archived');
   const claimedSecond = (await h.pipeline.claim({ limit: 5, caller: MONET })).events;
-  assert.equal(claimedSecond.length, 1);
-  const second = await h.pipeline.applyVerdict(claimedSecond[0].id, verified(['a1']), { caller: MONET });
-  assert.equal(second.applied, 'superseded');
-  assert.equal(h.inbox.get(claimedSecond[0].id).state, 'acked');
+  assert.equal(claimedSecond.length, 0);
+  assert.equal(h.inbox.get(dup.id).state, 'acked');
   assert.equal(h.calls.reports.length, 1);
   assert.equal(h.flows.get(flow.id).state, 'reported');
 });
@@ -1266,4 +1282,63 @@ test('multi-package flow keeps sibling packages running after one package stops,
   assert.equal(cur.packages.find((p) => p.id === 'wp2').state, 'verified');
   assert.equal(cur.state, 'failed');
   assert.equal(cur.failure?.code, 'decision_stopped');
+});
+
+test('advisor reconciliation: fast finish (same-ms timestamp) is harvested and auto-archived; capacity-queued idle advisor is not falsely failed', async (t) => {
+  const h = harness(t);
+  const { flow } = await h.start({ size: 'M', dryStaff: true });
+  await h.settle(); await h.settle();
+  const advisorSid = h.flows.get(flow.id).advisor.sessionId;
+  // Simulate capacity-queued unstarted session: awaiting_review with attentionReason=null and empty reply.
+  Object.assign(h.rows.get(advisorSid), { phase: 'awaiting_review', attentionReason: null, attentionTimestamp: new Date(h.clock.now + 100).toISOString() });
+  h.replies.set(advisorSid, '');
+  await h.settle();
+  assert.equal(h.flows.get(flow.id).state, 'advising', 'unstarted capacity-queued session must stay advising');
+  assert.equal(h.flows.get(flow.id).advisor.repairs, 0, 'unstarted capacity-queued session must not trigger repair');
+
+  // Now simulate fast finish whose attentionTimestamp is slightly before startedAt (observe skew) with attentionReason=finished.
+  Object.assign(h.rows.get(advisorSid), { phase: 'awaiting_review', attentionReason: 'finished', attentionTimestamp: new Date(h.clock.now - 200).toISOString() });
+  h.replies.set(advisorSid, designReply());
+  await h.settle();
+  assert.equal(h.flows.get(flow.id).advisor.state, 'done');
+  assert.ok(h.calls.archive.includes(advisorSid), 'reconciled advisor must be auto-archived');
+});
+
+test('parallel dispatch: up to 5 independent ready packages launch in a single tick', async (t) => {
+  const h = harness(t);
+  const { flow } = await h.start({ size: 'M', dryStaff: true });
+  await h.settle(); await h.settle();
+  const advisorSid = h.flows.get(flow.id).advisor.sessionId;
+  const pkgs = [1, 2, 3, 4, 5, 6].map((n) => ({
+    id: `wp${n}`, requirement: 0, title: `Bridge｜並列作業${n}`, profile: 'neon-high',
+    repo: '/Users/laa/dev/hermes-conduit', owns: [`bridge/src/p${n}.mjs`], after: [],
+    purpose: `p${n}`, completion: `c${n}`, scope: `s${n}`, prompt: `do wp${n}`,
+  }));
+  h.returns(advisorSid, designReply({ packages: pkgs }));
+  await h.settle();
+  const current = h.flows.get(flow.id);
+  assert.equal(current.packages.filter((p) => p.state === 'running').length, 5);
+  assert.equal(current.packages.filter((p) => p.state === 'waiting').length, 1);
+});
+
+test('staffSynthesis gate: advisor omitting staffSynthesis when staff contributed triggers repair', async (t) => {
+  const h = harness(t);
+  const { flow } = await h.start({ size: 'M' });
+  await h.settle(); await h.settle();
+  const advisorSid = h.flows.get(flow.id).advisor.sessionId;
+  h.returns(advisorSid, designReply({ staffSynthesis: undefined }));
+  await h.settle();
+  assert.equal(h.flows.get(flow.id).state, 'advising');
+  assert.equal(h.flows.get(flow.id).advisor.repairs, 1);
+  assert.equal(h.flows.get(flow.id).advisor.reason, 'staff_synthesis_required');
+  assert.equal(h.calls.send.length, 1);
+  h.returns(advisorSid, designReply({
+    staffSynthesis: [
+      { role: 'cto', decision: 'adopted', rationale: 'Bridge分離を採用' },
+      { role: 'cos', decision: 'rejected', rationale: '別件重複のため除外' },
+    ],
+  }));
+  await h.settle();
+  assert.equal(h.flows.get(flow.id).advisor.state, 'done');
+  assert.equal(h.flows.get(flow.id).design.staffSynthesis.length, 2);
 });

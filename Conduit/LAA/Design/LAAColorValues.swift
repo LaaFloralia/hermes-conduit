@@ -24,6 +24,9 @@ enum LAAColorValues {
     /// DeepSeek's issued whale color, shared by the model mark and Usage.
     static let deepSeekBrand = color(0x4D6BFE)
 
+    /// Owner-selected Soap contractor backdrop glow tint (fallback before mascot image loads).
+    static let soapGlow = color(0xDCCAAA)
+
     /// Provider mark ink and disc values (invariant across light/dark).
     static let modelGptDisc = color(0x212426)
     static let modelSol = color(0xFABA45)

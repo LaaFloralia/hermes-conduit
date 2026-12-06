@@ -83,5 +83,9 @@ export function createRunners({ config, sessions, attach = null, oneshot = runHe
     async stop(sessionId) {
       return sessions.stopSession(sessionId);
     },
+    async archive(sessionId) {
+      if (typeof sessions.updateSession !== 'function') return null;
+      return sessions.updateSession({ id: sessionId, body: { archived: true }, owner: false });
+    },
   };
 }

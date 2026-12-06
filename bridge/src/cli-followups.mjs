@@ -462,7 +462,7 @@ export async function followupsCommand(
           return 0;
         }
         for (const entry of result.entries) {
-          out(`[${entry.class}]${entry.due ? ' [DUE]' : ''}  ${entry.followupId}  ${entry.title}  (since ${entry.since})\n`);
+          out(`[${entry.class}]${entry.due ? ' [DUE]' : ''}  ${entry.followupId}  ${entry.title}  (since ${entry.sinceAt ?? entry.since ?? '-'})\n`);
         }
         return 0;
       }

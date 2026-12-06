@@ -4,6 +4,7 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createAllStaffFollowupStore, indexSessions } from '../src/all-staff-followups.mjs';
+import { detectOwnerConfirmation } from '../src/all-staff-intake.mjs';
 import {
   DEFAULT_DEBT_THRESHOLDS,
   attentionRank,
@@ -360,6 +361,63 @@ test('T24: quiet report-done with --check closes verified_unreported debt with z
       attentionRank(baseItem({ completionDelivery: 'quiet' })),
     ];
     assert.deepEqual(ranks, [0, 1, 2, 3, 4, 5]);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('detectOwnerConfirmation distinguishes real confirmation asks from negated cues and polite closers', () => {
+  assert.ok(detectOwnerConfirmation('以下の3案のうち、案Aで進めてよろしいでしょうか？'));
+  assert.ok(detectOwnerConfirmation('サプリの4枠案を整理しました。この内容で登録してよいですか？'));
+  assert.ok(detectOwnerConfirmation('公開前にご確認・ご承認をお願いします。'));
+  assert.ok(detectOwnerConfirmation('社長のご判断待ちとして保留しています。'));
+  assert.equal(detectOwnerConfirmation('社長の確認は不要です。そのまま進めます。'), null);
+  assert.equal(detectOwnerConfirmation('完了しました。他に気になる点はありますか？'), null);
+  assert.equal(detectOwnerConfirmation('```\n進めてよろしいでしょうか？\n```\n完了しました。'), null);
+  assert.equal(detectOwnerConfirmation('> 進めてよろしいでしょうか？\n対応済みです。'), null);
+});
+
+test('sweep auto-registers unanswered confirmation-ended Monet turns into 社長確認一覧 and clears on owner reply', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'laa-confirm-'));
+  try {
+    let clock = T0;
+    const store = createAllStaffFollowupStore({ file: join(dir, 'followups.json'), now: () => clock });
+    const ownerMsg1 = { uid: uid(201), rowId: 100, receivedAt: iso(T0), text: 'Dan Koeの3案を提案して' };
+    const monetAsk = {
+      uid: uid(202),
+      rowId: 101,
+      at: iso(T0 + MIN),
+      atMs: T0 + MIN,
+      author: 'monet',
+      settled: true,
+      mentionsStaff: false,
+      text: '3案をまとめました。案1（朝の要約配信）で進めてよろしいでしょうか？',
+    };
+    const res1 = store.sweep({ ownerMessages: [ownerMsg1], assistantRows: [monetAsk], nowMs: T0 + 2 * MIN });
+    assert.equal(res1.createdIds.length, 1);
+    const created = store.list().find((it) => it.id === res1.createdIds[0]);
+    assert.equal(created.status, 'waiting');
+    assert.equal(created.requiresOwnerApproval, true);
+    assert.equal(created.attentionLevel, 'needs_owner');
+    assert.equal(created.confirmation.replyUid, monetAsk.uid);
+    assert.equal(res1.debt.total, 0, 'waiting confirmation item must not create spurious report debt');
+
+    // Second sweep without owner reply is idempotent (no duplicates).
+    const res2 = store.sweep({ ownerMessages: [ownerMsg1], assistantRows: [monetAsk], nowMs: T0 + 5 * MIN });
+    assert.equal(res2.createdIds.length, 0);
+
+    // Owner answers in All Staff -> auto-clears the confirmation lock cleanly.
+    const ownerReply = { uid: uid(203), rowId: 105, receivedAt: iso(T0 + 10 * MIN), text: '案1で進めて' };
+    const res3 = store.sweep({
+      ownerMessages: [ownerMsg1, ownerReply],
+      assistantRows: [monetAsk],
+      nowMs: T0 + 11 * MIN,
+    });
+    assert.deepEqual(res3.clearedConfirmations, [created.id]);
+    const after = store.list().find((it) => it.id === created.id);
+    assert.equal(after.requiresOwnerApproval, false);
+    assert.equal(after.status, 'completed');
+    assert.equal(after.completedBy, 'owner_reply');
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }

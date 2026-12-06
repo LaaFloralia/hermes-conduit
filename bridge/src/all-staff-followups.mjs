@@ -1938,11 +1938,13 @@ export function createAllStaffFollowupStore({
         doc.items ??= [];
         if (!doc.intake || typeof doc.intake !== 'object' || Array.isArray(doc.intake)) doc.intake = {};
         if (!doc.promises || typeof doc.promises !== 'object' || Array.isArray(doc.promises)) doc.promises = {};
+        if (!doc.confirmations || typeof doc.confirmations !== 'object' || Array.isArray(doc.confirmations)) doc.confirmations = {};
 
         const plan = detectReportDebt({
           items: doc.items,
           intake: doc.intake,
           promises: doc.promises,
+          confirmations: doc.confirmations,
           ownerMessages,
           assistantRows,
           inboxEvents,
@@ -1959,6 +1961,7 @@ export function createAllStaffFollowupStore({
         const expiredPendingIds = [];
         const resolvedAnswers = [];
         const escalatedAnswers = [];
+        const clearedConfirmations = [];
 
         // 1. Apply work stamps
         const byId = new Map(doc.items.map((it, idx) => [it.id, idx]));
@@ -2029,15 +2032,17 @@ export function createAllStaffFollowupStore({
           changed = true;
         }
 
-        // 5. Apply R1 answer resolutions/escalations and R4 promise marks + creates
+        // 5. Apply R1 answer resolutions/escalations, R4 promise marks, and confirmation-ended registrations
         const escalatedByUid = new Map();
         const promiseFollowupByReplyUid = new Map();
+        const confirmFollowupByReplyUid = new Map();
         for (const c of plan.create) {
           if (doc.items.length >= MAX_ITEMS) {
             skippedAtCap.push(c.dedupeKey);
             continue;
           }
           const fid = newFollowupId();
+          const itemStatus = c.status ?? 'in_progress';
           const draft = {
             id: fid,
             kind: c.kind,
@@ -2049,11 +2054,12 @@ export function createAllStaffFollowupStore({
             updatedAt: iso,
             trigger: normalizeTrigger({ type: 'manual', conditionText: c.conditionText }),
             target: normalizeTarget(null),
-            status: 'in_progress',
-            requiresOwnerApproval: false,
-            readyAt: null,
-            triggeredAt: iso,
-            triggeredBy: 'sweep',
+            status: itemStatus,
+            requiresOwnerApproval: Boolean(c.requiresOwnerApproval),
+            ...(c.attentionLevel ? { attentionLevel: c.attentionLevel } : {}),
+            readyAt: itemStatus === 'ready' ? iso : null,
+            triggeredAt: itemStatus === 'in_progress' ? iso : null,
+            triggeredBy: itemStatus === 'in_progress' ? 'sweep' : null,
             completionSummary: null,
             verifiedArtifacts: [],
             linkedSessionId: null,
@@ -2065,6 +2071,7 @@ export function createAllStaffFollowupStore({
             ownerReply: null,
             pendingReport: null,
             promise: c.promise ?? null,
+            ...(c.confirmation ? { confirmation: c.confirmation } : {}),
             work: null,
             reportedDoneAt: null,
             reportedDoneBy: null,
@@ -2082,6 +2089,32 @@ export function createAllStaffFollowupStore({
           createdIds.push(fid);
           if (c.kind === 'question' && c.intakeMessageUid) escalatedByUid.set(c.intakeMessageUid, fid);
           if (c.kind === 'promise' && c.promise?.replyUid) promiseFollowupByReplyUid.set(c.promise.replyUid, fid);
+          if (c.confirmation?.replyUid) confirmFollowupByReplyUid.set(c.confirmation.replyUid, fid);
+          changed = true;
+        }
+
+        for (const cl of plan.clearConfirmations ?? []) {
+          const idx = byId.get(cl.followupId);
+          if (idx === undefined) continue;
+          const current = doc.items[idx];
+          if (current.status === 'completed' || current.status === 'cancelled') continue;
+          doc.items[idx] = {
+            ...current,
+            requiresOwnerApproval: false,
+            status: 'completed',
+            completedAt: iso,
+            completedBy: 'owner_reply',
+            ownerReply: {
+              kind: 'owner',
+              messageUid: cl.answeredByUid ?? null,
+              noteKey: null,
+              at: cl.at ?? iso,
+              recordedAt: iso,
+              recordedBy: 'sweep',
+            },
+            updatedAt: iso,
+          };
+          clearedConfirmations.push(current.id);
           changed = true;
         }
 
@@ -2108,12 +2141,23 @@ export function createAllStaffFollowupStore({
           changed = true;
         }
 
+        for (const cm of plan.confirmationMarks ?? []) {
+          doc.confirmations[cm.replyUid] = {
+            followupId: confirmFollowupByReplyUid.get(cm.replyUid) ?? cm.followupId ?? null,
+            answered: Boolean(cm.answered),
+            covered: Boolean(cm.covered),
+            at: cm.at ?? iso,
+          };
+          changed = true;
+        }
+
         // Recompute final debt snapshot if any items were created/bound/promoted so doc.debt is fresh immediately
         const finalDebt = changed
           ? detectReportDebt({
             items: doc.items,
             intake: doc.intake,
             promises: doc.promises,
+            confirmations: doc.confirmations,
             ownerMessages,
             assistantRows,
             inboxEvents,
@@ -2146,6 +2190,7 @@ export function createAllStaffFollowupStore({
           expiredPendingIds,
           resolvedAnswers,
           escalatedAnswers,
+          clearedConfirmations,
           debt: structuredClone(doc.debt ?? finalDebt),
         };
       });

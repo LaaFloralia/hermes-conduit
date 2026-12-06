@@ -41,6 +41,42 @@ const PROMISE_P2 = new RegExp(`(?:確認|調査|照合|検証|調べ)(?:して|�
 const PROMISE_IMPERATIVE_NEG = new RegExp(`${PROMISE_VERB}(?:して)?(?:ください|下さい|お願い)`, 'u');
 const STAFF_MENTION_RE = /(?:^|[\s、。・「(（])@(?:Ada|Iris|Merlin|Euler|Talos|Argus|Fermi|Sherlock|Shannon|Morgan|laa-(?:cto|cfo|cio|cos|cso|argus|researcher|design))\b/i;
 
+// Deterministic owner-confirmation detector (zero LLM): matches Monet All Staff replies
+// that end waiting for the owner's confirmation, approval, or option choice, while
+// ignoring negated phrases ("確認不要") and generic polite closers ("他に気になる点はありますか").
+const CONFIRM_NEG_RE = /(?:社長(?:の)?(?:確認|承認|操作|判断)|(?:確認|承認|操作|返信|ご対応|判断))(?:は|も)?不要|お待ちいただく必要はありません/u;
+const CONFIRM_POLITE_CLOSER_RE = /(?:他に|ほかに|その他|何か)(?:気になる点|ご不明点|ご質問|ご要望|お手伝い|確認したいこと|ありますか)/u;
+const CONFIRM_P1 = /(?:進めて|実行して|対応して|反映して|公開して|送信して|登録して|着手して|変更して|作成して|削除して|切り替えて|適用して|確定して|採用して|保留して|進めても|実行しても|変更しても|これで|以上で|この方針で|この内容で|下記で|上記で)(?:よろしい|よい|いい|大丈夫|問題ない|差し支えない|かまわない)(?:でしょうか|ですか)[？?]?/u;
+const CONFIRM_P2 = /(?:ご確認|ご承認|ご判断|ご選択|ご指示|お選び|ご決定|ご意向)(?:を)?(?:いただけますか|いただけますでしょうか|ください|下さい|お願いします|願います)/u;
+const CONFIRM_P3 = /(?:どちら|どれ|どの案|どの方式|AとB|案[1-9A-Za-z]|[1-9１-９]〜[2-9２-９]).{0,28}(?:がよろしい|がよい|にしますか|になさいますか|をお選び|でしょうか|ですか)[？?]?/u;
+const CONFIRM_P4 = /(?:よろしいでしょうか|承認いただけますか|確認いただけますか|許可いただけますか|ご承諾いただけますか|進めてよいですか|進めてよろしいですか|これでよいですか|これでよろしいですか)[？?]?$/u;
+const CONFIRM_P5 = /(?:社長(?:の)?(?:ご確認|ご承認|ご判断|承認|確認|決定)待ち|承認待ちとして(?:保留|待機)|確認待ちとして(?:保留|待機))/u;
+
+export function detectOwnerConfirmation(text) {
+  const clean = typeof text === 'string' ? text.trim() : '';
+  if (!clean) return null;
+  let inCodeFence = false;
+  const lines = clean.split('\n');
+  let matchedLine = null;
+  for (const rawLine of lines) {
+    const line = rawLine.trim();
+    if (line.startsWith('```')) {
+      inCodeFence = !inCodeFence;
+      continue;
+    }
+    if (inCodeFence || !line || line.startsWith('>')) continue;
+    if (CONFIRM_NEG_RE.test(line) || CONFIRM_POLITE_CLOSER_RE.test(line)) continue;
+    if (CONFIRM_P1.test(line) || CONFIRM_P2.test(line) || CONFIRM_P3.test(line) || CONFIRM_P4.test(line) || CONFIRM_P5.test(line)) {
+      matchedLine = line;
+    }
+  }
+  if (!matchedLine) return null;
+  return {
+    matched: true,
+    excerpt: [...matchedLine].slice(0, 200).join(''),
+  };
+}
+
 export function isQuestion(text) {
   const clean = typeof text === 'string' ? text.trim() : '';
   if (!clean) return false;

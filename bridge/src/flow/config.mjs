@@ -23,7 +23,7 @@ const OVERRIDE_ALLOWED_API = new Set(['pi-api-neon-high', 'pi-api-hydrogen-high'
 export const SIZES = ['S', 'M', 'L'];
 export const RISKS = ['money', 'auth', 'delete', 'external_send', 'architecture', 'trade'];
 export const SHIPPED_LIMITS = Object.freeze({
-  maxRunningPackages: 3,
+  maxRunningPackages: 5,
   maxRework: 2,
   maxWaitMinutes: 60,
   scope: 'owned-files-only',
