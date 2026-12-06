@@ -21,22 +21,29 @@ function repo() {
   return { dir, head: git('rev-parse', 'HEAD').stdout.trim() };
 }
 
-test('command checks pass on the expected exit code and keep an output excerpt; git SHA and artifact hashes are recorded', () => {
+test('command checks pass on the expected exit code, record run (clipped to 600 chars) and output excerpt; git SHA and artifact hashes are recorded', () => {
   const { dir, head } = repo();
   try {
+    const longCmd = `echo ${'x'.repeat(700)}`;
     const evidence = runChecks([
       { id: 'c1', type: 'command', run: 'echo hello; exit 0', artifacts: ['report.json'] },
       { id: 'c2', type: 'command', run: 'echo boom >&2; exit 3', expectExit: 3 },
+      { id: 'c3', type: 'command', run: longCmd },
     ], { cwd: dir, requirementId: 'req_1', sessionId: 'ses_1' });
     assert.equal(evidence.verdict, 'passed');
     assert.equal(evidence.verifiedBy, 'code:laa-verify');
     assert.equal(evidence.git.sha, head);
     assert.equal(evidence.git.dirty, false);
     assert.equal(evidence.checks[0].exitCode, 0);
+    assert.equal(evidence.checks[0].run, 'echo hello; exit 0');
     assert.match(evidence.checks[0].output, /hello/);
     assert.equal(evidence.checks[0].artifacts[0].sha256, sha256(readFileSync(join(dir, 'report.json'))));
+    assert.equal(evidence.checks[1].run, 'echo boom >&2; exit 3');
     assert.match(evidence.checks[1].output, /boom/);
+    assert.equal([...evidence.checks[2].run].length, 600);
+    assert.ok(evidence.checks[2].run.endsWith('…'));
     assert.match(evidence.contentHash, /^[0-9a-f]{64}$/);
+    assert.equal(verifySeal(evidence).hashOk, true);
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });
 

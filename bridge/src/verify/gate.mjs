@@ -10,17 +10,27 @@
 // <stateDir>/evidence/<sessionId>/<contentHash>.json. Switch: one word in
 // <stateDir>/verify-gate.mode (`on` | `off`, default on).
 
-import { spawn } from 'node:child_process';
-import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { spawn, spawnSync } from 'node:child_process';
+import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
-import { dirname, isAbsolute, join } from 'node:path';
+import { basename, dirname, isAbsolute, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { fromAcceptance, MECHANICAL, verifySeal } from './laa-verify.mjs';
+import {
+  CHECK_TYPES,
+  extractFirstCommandWord,
+  fromAcceptance,
+  isExecutableRegularFile,
+  MECHANICAL,
+  SHELL_BUILTINS,
+  verifySeal,
+} from './laa-verify.mjs';
 
 export const CODE_VERIFIER = 'code:laa-verify';
 export const GATE_HANDLER = 'verify';
 const CLI = join(dirname(fileURLToPath(import.meta.url)), '..', '..', 'bin', 'laa-verify');
 const DEFAULT_TIMEOUT_MS = 30 * 60_000;
+const PROBE_TIMEOUT_MS = 5_000;
+const SHELL_BUILTIN_SET = new Set(SHELL_BUILTINS);
 // Consecutive code reworks on one requirement before Monet decides instead.
 export const MAX_CODE_REWORK = 2;
 const OUTPUT_CHARS = 1200;
@@ -30,8 +40,16 @@ const ENV_ALLOW = ['PATH', 'HOME', 'USER', 'LOGNAME', 'SHELL', 'LANG', 'LC_ALL',
 export function minimalEnv(source = process.env) {
   const out = {};
   for (const key of ENV_ALLOW) if (typeof source[key] === 'string') out[key] = source[key];
-  const homeBin = `${out.HOME || homedir()}/.local/bin`;
-  const parts = [homeBin, ...(out.PATH ? out.PATH.split(':') : []), '/opt/homebrew/bin', '/usr/local/bin', '/usr/bin', '/bin'].filter(Boolean);
+  const parts = [
+    ...(out.HOME ? [`${out.HOME.replace(/\/+$/, '')}/.local/bin`] : []),
+    ...(out.PATH ? out.PATH.split(':') : []),
+    '/opt/homebrew/bin',
+    '/usr/local/bin',
+    '/usr/bin',
+    '/bin',
+    '/usr/sbin',
+    '/sbin',
+  ].filter(Boolean);
   out.PATH = [...new Set(parts)].join(':');
   out.LAA_VERIFY_GATE = '1';
   return out;
@@ -40,20 +58,91 @@ export function minimalEnv(source = process.env) {
 const SECRET_RE = /(?:\b(?:sk|pk|rk|ghp|gho|ghs|github_pat|xox[abpr]|AKIA|AIza|ya29|op)[-_][A-Za-z0-9_\-]{12,}|\bBearer\s+[A-Za-z0-9._\-]{12,})/g;
 export const redact = (text) => String(text ?? '').replace(SECRET_RE, '[redacted]');
 
+function isExistingDir(path) {
+  if (typeof path !== 'string' || !isAbsolute(path)) return false;
+  try { return statSync(path).isDirectory(); } catch { return false; }
+}
+
+function isExactCaseEntry(target) {
+  const name = basename(target);
+  if (!name || name === '.' || name === '..') return true;
+  try { return readdirSync(dirname(target)).includes(name); } catch { return true; }
+}
+
+// Environment probes for legacy string command candidates:
+// (a) `/bin/sh -n -c <run>` must exit 0, else human (shell_syntax);
+// (b) first command word after leading `!` and VAR=value assignments must be a
+//     shell keyword/builtin, an executable regular file (when containing '/'),
+//     or resolve via `command -v` in the gate env, else human (first_word_not_executable).
+// If a probe itself cannot run, keep the check as a command.
+export function probeCommandCheck(run, { cwd = homedir(), env = minimalEnv(), probe = spawnSync } = {}) {
+  const runProbe = (cmd, args, probeEnv) => {
+    try {
+      return probe(cmd, args, { cwd, env: probeEnv, encoding: 'utf8', timeout: PROBE_TIMEOUT_MS });
+    } catch {
+      return null;
+    }
+  };
+  const syntax = runProbe('/bin/sh', ['-n', '-c', run], env);
+  if (!syntax || syntax.error || syntax.status === null || syntax.status === undefined) {
+    return { ok: true, reason: null };
+  }
+  if (syntax.status !== 0) return { ok: false, reason: 'shell_syntax' };
+
+  const { word, extraPaths } = extractFirstCommandWord(run);
+  if (!word) return { ok: false, reason: 'first_word_not_executable' };
+  if (SHELL_BUILTIN_SET.has(word)) return { ok: true, reason: null };
+  if (word.includes('/')) {
+    return isExecutableRegularFile(word, { cwd, env })
+      ? { ok: true, reason: null }
+      : { ok: false, reason: 'first_word_not_executable' };
+  }
+
+  const probeEnv = extraPaths.length
+    ? { ...env, PATH: [...extraPaths, env?.PATH].filter(Boolean).join(':') }
+    : env;
+  const lookup = runProbe('/bin/sh', ['-c', 'command -v -- "$1"', '_', word], probeEnv);
+  if (!lookup || lookup.error || lookup.status === null || lookup.status === undefined) {
+    return { ok: true, reason: null };
+  }
+  if (lookup.status !== 0) return { ok: false, reason: 'first_word_not_executable' };
+  const resolved = String(lookup.stdout ?? '').trim();
+  if (resolved.startsWith('/') && !isExactCaseEntry(resolved)) {
+    return { ok: false, reason: 'first_word_not_executable' };
+  }
+  return { ok: true, reason: null };
+}
+
 // The checks laa-verify can run for a requirement: typed mechanical items, or a
-// legacy free-form `check` that is a runnable shell command (prose becomes human_visual).
-export function gateChecks(requirement, { home = homedir(), env = minimalEnv(), repo = null, cwd = null } = {}) {
+// legacy free-form `check` that passes lexical and environment probes (prose
+// and non-executable strings become human_visual with deferReason).
+export function gateChecks(requirement, options = {}) {
+  const { home = homedir(), cwd = null, repo = null, env = minimalEnv(), probe = spawnSync } = options ?? {};
   if (!requirement || ['completed'].includes(requirement.status) || requirement.withdrawnAt) return [];
   const items = Array.isArray(requirement.acceptance) ? requirement.acceptance : [];
   const defaultCwd = isAbsolute(requirement.verifyCwd ?? '') ? requirement.verifyCwd
-    : isAbsolute(cwd ?? '') ? cwd
-    : (isAbsolute(repo ?? '') && existsSync(repo)) ? repo
+    : isExistingDir(cwd) ? cwd
+    : isExistingDir(repo) ? repo
     : home;
   const checks = [];
   for (const item of items) {
+    const isTyped = Boolean(item && CHECK_TYPES.includes(item.type));
     let check;
-    try { check = fromAcceptance(item, { env }); } catch { continue; }
+    try { check = fromAcceptance(item); } catch { continue; }
     if (!isAbsolute(check.cwd ?? '')) check.cwd = defaultCwd;
+    if (!isTyped && check.type === 'command') {
+      const probed = probeCommandCheck(check.run, { cwd: check.cwd, env, probe });
+      if (!probed.ok) {
+        check = {
+          id: check.id,
+          type: 'human_visual',
+          text: check.text ?? null,
+          check: check.run,
+          deferReason: probed.reason,
+          cwd: check.cwd,
+        };
+      }
+    }
     checks.push(check);
   }
   return checks.some((check) => MECHANICAL.includes(check.type)) ? checks : [];
@@ -70,7 +159,14 @@ export function reworkText(evidence) {
   const failed = evidence.checks.filter((r) => MECHANICAL.includes(r.type) && r.status !== 'passed');
   const lines = [
     'laa-verify (Bridge) ran the acceptance checks of this requirement after your return. These mechanical checks did not pass:',
-    ...failed.map((r) => `- ${r.id} [${r.type}] ${r.status}${r.exitCode !== undefined && r.exitCode !== null ? ` exit=${r.exitCode}` : ''}${r.reason ? ` (${r.reason})` : ''}${r.text ? ` — ${clip(r.text, 200)}` : ''}\n${r.output ? clip(r.output, OUTPUT_CHARS).split('\n').map((l) => `    ${l}`).join('\n') : ''}`),
+    ...failed.map((r) => {
+      const harnessNote = (r.exitCode === 126 || r.exitCode === 127)
+        ? ' — the harness could not run this command (not found / not executable)'
+        : '';
+      const header = `- ${r.id} [${r.type}] ${r.status}${r.exitCode !== undefined && r.exitCode !== null ? ` exit=${r.exitCode}` : ''}${r.reason ? ` (${r.reason})` : ''}${harnessNote}${r.text ? ` — ${clip(r.text, 200)}` : ''}`;
+      const body = r.output ? `\n${clip(r.output, OUTPUT_CHARS).split('\n').map((l) => `    ${l}`).join('\n')}` : '';
+      return `${header}${body}`;
+    }),
     `Evidence: ${evidence.contentHash}. Fix the cause, re-run the same checks yourself, then return a new Handoff Slip.`,
   ];
   return lines.join('\n');

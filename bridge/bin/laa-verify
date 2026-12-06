@@ -10,7 +10,8 @@
 
 import { readFileSync, writeFileSync } from 'node:fs';
 import { resolve } from 'node:path';
-import { fromAcceptance, loadSpec, runChecks, verifySeal } from '../src/verify/laa-verify.mjs';
+import { CHECK_TYPES, fromAcceptance, loadSpec, runChecks, verifySeal } from '../src/verify/laa-verify.mjs';
+import { minimalEnv, probeCommandCheck } from '../src/verify/gate.mjs';
 
 const [command, ...rest] = process.argv.slice(2);
 const flag = (name) => { const i = rest.indexOf(`--${name}`); return i >= 0 ? rest[i + 1] : null; };
@@ -44,7 +45,20 @@ try {
     }
     if (!found) throw new Error(`requirement ${flag('id')} not found`);
     if (!Array.isArray(found.requirement.acceptance) || !found.requirement.acceptance.length) throw new Error(`requirement ${flag('id')} has no acceptance items`);
-    emit(runChecks(found.requirement.acceptance.map(fromAcceptance), { cwd: resolve(flag('cwd') ?? process.cwd()), requirementId: found.requirement.id,
+    const targetCwd = resolve(flag('cwd') ?? found.requirement.verifyCwd ?? process.cwd());
+    const env = minimalEnv(process.env);
+    const checks = found.requirement.acceptance.map((item) => {
+      const isTyped = Boolean(item && CHECK_TYPES.includes(item.type));
+      const check = fromAcceptance(item);
+      if (!isTyped && check.type === 'command') {
+        const probed = probeCommandCheck(check.run, { cwd: targetCwd, env });
+        if (!probed.ok) {
+          return { id: check.id, type: 'human_visual', text: check.text ?? null, check: check.run, deferReason: probed.reason };
+        }
+      }
+      return check;
+    });
+    emit(runChecks(checks, { cwd: targetCwd, env, requirementId: found.requirement.id,
       projectId: found.project.id, hmacKey: key, stopOnFailure: has('stop-on-failure') }));
   } else if (command === 'check-seal') {
     const path = rest[0];
