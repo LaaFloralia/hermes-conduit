@@ -5,6 +5,9 @@ import AVKit
 import Combine
 
 struct LAAEmployeeCallView: View {
+    static let mascotSize: CGFloat = 280
+    static let mascotFrameSize: CGFloat = 288
+
     @ObservedObject var calls: LAAEmployeeCallCoordinator
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var routeLabel = LAAAudioRouteLabel.current()
@@ -27,7 +30,7 @@ struct LAAEmployeeCallView: View {
                                     .laaTextStyle(.secondary)
                                     .foregroundStyle(LAAColor.secondaryText)
                                     .accessibilityIdentifier("laa.call.status")
-                                if let note = snapshot.voiceNote, !note.isEmpty {
+                                if let note = visibleVoiceNote(for: snapshot) {
                                     Text(verbatim: note)
                                         .laaTextStyle(.secondary)
                                         .foregroundStyle(LAAColor.secondaryText)
@@ -36,6 +39,14 @@ struct LAAEmployeeCallView: View {
                                 }
                             }
                             .padding(.top, LAASpacing.x2)
+                            if case .failed = snapshot.phase, snapshot.failure?.retryable == true {
+                                Button(action: calls.retry) {
+                                    Text(verbatim: "再接続")
+                                }
+                                .laaButton(.primary)
+                                .accessibilityIdentifier("laa.call.retry")
+                                .padding(.top, LAASpacing.x6)
+                            }
                             Spacer(minLength: LAASpacing.x8)
                             controls(snapshot)
                                 .padding(.bottom, LAASpacing.x8 + LAASpacing.x4)
@@ -69,9 +80,15 @@ struct LAAEmployeeCallView: View {
     }
 
     private func avatar(_ snapshot: LAAEmployeeCallSnapshot) -> some View {
-        StaffMascotView(profile: snapshot.context.profile, name: snapshot.context.name, size: 330,
-                        activity: snapshot.speaking ? .lively : .resting, level: Self.level(snapshot.audioLevel))
-            .frame(width: 340, height: 340)
+        StaffMascotView(profile: snapshot.context.profile, name: snapshot.context.name, size: Self.mascotSize,
+                        activity: snapshot.speaking ? .lively : .resting, surface: .call, level: Self.level(snapshot.audioLevel))
+            .frame(width: Self.mascotFrameSize, height: Self.mascotFrameSize)
+    }
+
+    private func visibleVoiceNote(for snapshot: LAAEmployeeCallSnapshot) -> String? {
+        if case .failed = snapshot.phase { return nil }
+        guard let note = snapshot.voiceNote, !note.isEmpty else { return nil }
+        return note
     }
 
     static func level(_ value: Float?) -> Float {
@@ -83,7 +100,7 @@ struct LAAEmployeeCallView: View {
         VStack(spacing: 4) {
             Text(verbatim: Self.statusText(snapshot))
             if case .failed(let message) = snapshot.phase {
-                Text(verbatim: message)
+                Text(verbatim: snapshot.failure?.message ?? message)
                     .laaTextStyle(.note)
                     .multilineTextAlignment(.center)
             }

@@ -53,7 +53,7 @@ final class HaruLiveSession: GeminiLiveSessionControlling {
     private let voiceSlot: String?
     private let requireStaffVoice: Bool
     private let makeSocket: @MainActor (URL, String) -> HaruRelaySocket
-    private let handshakeTimeout: Duration
+    let handshakeTimeout: Duration
     private let recoveryBudget: Duration
     private let uplinkInterval: Duration
     private let suppressionSafetyTimeout: Duration

@@ -798,6 +798,25 @@ final class HaruLiveVoiceTests: XCTestCase {
         XCTAssertFalse(cuCapState.canStop)
     }
 
+    func testHaruSessionDefaultsHandshakeTimeoutTo15SecondsAndFailsOnHandshakeTimeout() async throws {
+        let defaultSession = HaruLiveSession(grantProvider: FakeHaruGrantProvider())
+        XCTAssertEqual(defaultSession.handshakeTimeout, .seconds(15))
+
+        let stalledSocket = FakeHaruSocket()
+        let shortSession = HaruLiveSession(
+            grantProvider: FakeHaruGrantProvider(),
+            allowedRelayHosts: { ["relay.example.test"] },
+            voiceSlot: "laa-monet",
+            makeSocket: { _, _ in stalledSocket },
+            handshakeTimeout: .milliseconds(120)
+        )
+        var fatal: HaruFailureKind?
+        shortSession.onFatalFailure = { fatal = $0 }
+        shortSession.start()
+        try await waitUntil { fatal == .handshakeTimeout }
+        XCTAssertTrue(stalledSocket.closed)
+    }
+
     private func waitUntil(timeout: Duration = .seconds(2), _ predicate: @MainActor () -> Bool) async throws {
         let deadline = ContinuousClock.now + timeout
         while ContinuousClock.now < deadline {

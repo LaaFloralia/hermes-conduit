@@ -9,10 +9,20 @@ private final class LAAFixtureCallControl: LAAEmployeeCallControlling {
     var onUpdate: ((LAAEmployeeCallSnapshot) -> Void)?
     var selectedVoice: String?
     private var snapshot: LAAEmployeeCallSnapshot?
+    private var startAttempts = 0
 
     func start(_ context: LAAEmployeeCallContext) {
+        startAttempts += 1
         guard LAAEmployeeCallPlan.make(profile: context.profile, engine: .geminiLive, savedVoice: selectedVoice) != nil else {
-            onUpdate?(LAAEmployeeCallSnapshot(context: context, phase: .failed("社員が見つかりません")))
+            let cause: LAACallFailureCause = .noEngine
+            onUpdate?(LAAEmployeeCallSnapshot(context: context, phase: .failed(cause.message), failure: cause))
+            return
+        }
+        if ProcessInfo.processInfo.arguments.contains("-laa-call-failed-once"), startAttempts == 1 {
+            let cause: LAACallFailureCause = .serviceStarting
+            let failed = LAAEmployeeCallSnapshot(context: context, phase: .failed(cause.message), failure: cause)
+            snapshot = failed
+            onUpdate?(failed)
             return
         }
         let value = LAAEmployeeCallSnapshot(context: context, phase: .connected, connectedAt: Date(),

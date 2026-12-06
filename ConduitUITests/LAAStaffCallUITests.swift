@@ -219,6 +219,21 @@ final class LAAStaffCallUITests: XCTestCase {
         attachScreenshot(name: "staff-call-system-route")
     }
 
+    func testFailedCallShowsRetryButtonAndReconnects() {
+        let app = launch("-laa-call-failed-once")
+        let call = app.buttons["laa.employee.call"]
+        XCTAssertTrue(call.waitForExistence(timeout: 10))
+        call.tap()
+        let retry = app.buttons["laa.call.retry"]
+        XCTAssertTrue(retry.waitForExistence(timeout: 10))
+        XCTAssertTrue(app.staticTexts["音声サービスの起動が間に合いませんでした"].exists)
+        retry.tap()
+        XCTAssertTrue(app.buttons["laa.call.chat"].waitForExistence(timeout: 10))
+        XCTAssertTrue(app.buttons["laa.call.chat"].isEnabled)
+        XCTAssertFalse(retry.exists)
+        app.buttons["laa.call.end"].tap()
+    }
+
     private func attachScreenshot(name: String) {
         let attachment = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
         attachment.name = name
