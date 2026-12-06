@@ -8,6 +8,9 @@ import SwiftUI
 ///
 ///   -LAA_WORK_PROJECT_FIXTURE <state>
 ///
+/// The list's rows cover every meter state: 3 of 8, 0 of 5, 9 of 9 (complete),
+/// 0 of 0 and no reading (rule only), and 131 of 134 under a long name.
+///
 /// States: `list` (the phone's project list), `detail` (requirements in
 /// every state), `empty` (a project without requirements), `loading`,
 /// `error`, `offline` (the copy kept on the device), `legacy` (a Bridge
@@ -60,11 +63,10 @@ struct LAAWorkProjectFixtureView: View {
     private var phoneList: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: LAASpace.s8) {
+                // As in `LAAWorkProjectsSection`: each row's meter is its rule.
                 VStack(spacing: 0) {
-                    Rectangle().fill(LAAColor.separator).frame(height: LAAStroke.rule).accessibilityHidden(true)
                     ForEach(Self.projects) { project in
                         LAAWorkProjectRow(project: project, activity: Self.activity(project.id))
-                        Rectangle().fill(LAAColor.separator).frame(height: LAAStroke.rule).accessibilityHidden(true)
                     }
                 }
             }
@@ -124,23 +126,14 @@ struct LAAWorkProjectFixtureView: View {
     private var desktopListDetail: some View {
         LAAMacListDetail {
             ScrollView {
+                // As in `LAAWorkDesktopProjectsView`: no separators, the
+                // selection fill meets the row's edges.
                 LazyVStack(spacing: 0) {
-                    ForEach(Array(Self.projects.enumerated()), id: \.element.id) { index, row in
+                    ForEach(Self.projects) { row in
                         let isSelected = row.id == project.id
-                        let nextSelected = (index + 1 < Self.projects.count) && Self.projects[index + 1].id == project.id
-                        if index == 0 && !isSelected {
-                            Rectangle().fill(LAAColor.separator).frame(height: LAAStroke.rule)
-                                .padding(.horizontal, LAASpace.s16)
-                                .accessibilityHidden(true)
-                        }
-                        LAAWorkProjectRow(project: row, activity: Self.activity(row.id))
-                            .background(isSelected ? LAAColor.selectionFill : .clear,
-                                        in: RoundedRectangle(cornerRadius: LAARadius.selection))
-                        if !isSelected && !nextSelected {
-                            Rectangle().fill(LAAColor.separator).frame(height: LAAStroke.rule)
-                                .padding(.horizontal, LAASpace.s16)
-                                .accessibilityHidden(true)
-                        }
+                        LAAWorkProjectRow(project: row, activity: Self.activity(row.id), selected: isSelected)
+                            .padding(.horizontal, LAASpace.s8)
+                            .background { LAAListRowChrome(selected: isSelected, hovered: false) }
                     }
                 }
                 .padding(.vertical, LAASpace.s8)
@@ -220,6 +213,7 @@ struct LAAWorkProjectFixtureView: View {
         .init(id: "req_000000000005", title: "TestFlightへ出してiPhoneで確かめる", status: .notStarted, order: 4),
         .init(id: "req_000000000006", title: "旧データのSessionを既定のプロジェクトへ入れる", source: "ai", status: .completed, order: 5),
         .init(id: "req_000000000007", title: "Monetの道具からプロジェクトを作れるようにする", status: .completed, order: 6),
+        .init(id: "req_000000000008", title: "Macへ導入して導入版を照合する", source: "ai", status: .notStarted, order: 7),
     ]
 
     static let compactSessions: [LAAWorkProjectSession] = [
@@ -260,21 +254,29 @@ struct LAAWorkProjectFixtureView: View {
                        requirements: requirements, sessions: compactSessions,
                        sessionCounts: .init(active: 5, archived: 1, running: 2, awaitingDecision: 1, waiting: 1)),
         LAAWorkProject(id: "prj_00000000000b", name: "法人化", ref: "P5", updatedAt: "2026-11-22T09:00:00Z",
-                       requirementSummary: .init(completed: 1, total: 4),
+                       requirementSummary: .init(completed: 0, total: 5),
                        progressNote: "会社形態の比較表を作成中。"),
         LAAWorkProject(id: "prj_00000000000c", name: "週報", ref: "P7", etag: "\"fixture-3\"", updatedAt: "2026-11-21T03:00:00Z",
-                       requirementSummary: .init(completed: 2, total: 2),
+                       requirementSummary: .init(completed: 9, total: 9),
                        progressNote: "今週分は提出済み。",
                        requirements: [
                            .init(id: "req_000000000011", title: "今週の週報を下書きする", status: .completed,
                                  sessionIds: ["ses_00000000000000d1"], order: 0),
                            .init(id: "req_000000000012", title: "提出前に数字を確かめる", source: "ai", status: .completed, order: 1),
-                       ],
+                       ] + (3...9).map { index in
+                           LAAWorkRequirement(id: String(format: "req_0000000000%02d", 10 + index), title: "週報の項目 \(index)",
+                                 status: .completed, order: index - 1)
+                       },
                        sessions: [.init(id: "ses_00000000000000d1", name: "LAAアプリ｜週報の下書き", status: "waiting",
                                         model: "claude-opus-5-5", updatedAt: "2026-11-21T03:00:00Z", parentId: nil, archivedAt: nil)]),
         LAAWorkProject(id: "prj_00000000000d", name: "PR動画", ref: "P9", etag: "\"fixture-4\"", updatedAt: "2026-11-19T03:00:00Z",
                        requirementSummary: .init(completed: 0, total: 0), requirements: [], sessions: []),
         LAAWorkProject(id: "prj_000000000000", name: "未分類", ref: "P1", updatedAt: "2026-11-18T03:00:00Z"),
+        // A long name beside large counts: the name truncates, the figures stay whole.
+        LAAWorkProject(id: "prj_00000000000e",
+                       name: "全面リニューアル｜判断カード・時系列の一日表示・目標の時間軸・プロジェクトのメーターをまとめて統合して配信する",
+                       ref: "P12", updatedAt: "2026-11-17T03:00:00Z",
+                       requirementSummary: .init(completed: 131, total: 134)),
     ]
 
     /// The default project as the Bridge shows it to an owner with a long
