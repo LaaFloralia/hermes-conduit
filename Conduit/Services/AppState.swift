@@ -3261,43 +3261,55 @@ final class AppState: ObservableObject {
                 let memory = qwen ? self?.qwenLiveMemoryContext : self?.geminiLiveMemoryContext
                 #if LAA_BUILD
                 let staffPlan = qwen ? nil : preparedStaffPlan
+                let isolatedUncensored = staffPlan?.isIsolatedUncensoredCall == true
+                let effectiveSearch = isolatedUncensored ? .none : search
+                let effectiveMemory = isolatedUncensored ? nil : memory
+                let effectiveHostTools = isolatedUncensored ? [] : (self?.voiceBackgroundJobSupervisor.hostTools ?? [])
                 let sessionTokens = staffPlan.map { plan in
                     tokens.captured(profile: plan.profile, isCurrent: { [weak self] in
                         self?.laaStaffCallPlan == plan && self?.activeDashboardID == plan.dashboardID
                     })
                 } ?? tokens
                 let staffIdentity = staffPlan.flatMap { LAAStaff(profile: $0.profile)?.callIdentity } ?? ""
-                let staffScope = staffPlan.map { VoiceHostToolScope(dashboardID: $0.dashboardID, profile: $0.profile) }
+                let staffScope = isolatedUncensored ? nil : staffPlan.map { VoiceHostToolScope(dashboardID: $0.dashboardID, profile: $0.profile) }
                 let staffVoice = staffPlan?.voice
+                let ownLiveThread = isolatedUncensored
+                    ? (self?.voiceBackgroundJobSupervisor.liveThread?.profile == staffPlan?.profile)
+                    : (self?.voiceBackgroundJobSupervisor.liveThread != nil)
                 #else
+                let isolatedUncensored = false
+                let effectiveSearch = search
+                let effectiveMemory = memory
+                let effectiveHostTools = self?.voiceBackgroundJobSupervisor.hostTools ?? []
                 let sessionTokens = tokens
                 let staffIdentity = ""
                 let staffScope: VoiceHostToolScope? = nil
                 let staffVoice: String? = nil
+                let ownLiveThread = self?.voiceBackgroundJobSupervisor.liveThread != nil
                 #endif
                 return GeminiLiveSession(
                     tokens: sessionTokens,
                     systemInstruction: staffIdentity + GeminiLiveConversationController.instructions(
-                        search: search,
-                        memory: memory,
+                        search: effectiveSearch,
+                        memory: effectiveMemory,
                         personality: qwen ? self?.qwenLivePersonality : self?.geminiLivePersonality,
                         answerLength: self?.liveVoiceStyle.answerLength ?? .standard
                     ) + (self?.liveVoiceResumeContext?.instructionBlock ?? "")
-                        + (self?.liveHermesCallInstructions(delegation: false) ?? "")
-                        + (self.map { $0.liveVoiceThreadInstructions(delegation: false) + $0.phoneVoiceSettingHint(for: mode, scope: staffScope) } ?? "")
-                        + VoiceHostTool.functionToolsFirst(self?.voiceBackgroundJobSupervisor.hostTools ?? [])
+                        + (isolatedUncensored ? "" : (self?.liveHermesCallInstructions(delegation: false) ?? ""))
+                        + (self.map { $0.liveVoiceThreadInstructions(delegation: false) + (isolatedUncensored ? "" : $0.phoneVoiceSettingHint(for: mode, scope: staffScope)) } ?? "")
+                        + VoiceHostTool.functionToolsFirst(effectiveHostTools)
                         + LiveVoiceStyle.askFirstInstructions(on: self?.voiceBackgroundJobSupervisor.asksBeforeSending == true)
                         + (self?.liveVoiceStyle.instructions ?? ""),
                     functions: GeminiLiveToolBridge.declarations(
-                        webSearch: search == .hermes,
-                        memoryRecall: memory?.canRecall == true,
-                        thread: self?.voiceBackgroundJobSupervisor.liveThread != nil,
-                        callback: self?.supportsHermesCalls == true,
-                        waitsOn: self?.liveHermesCall?.kind,
-                        chats: true,
-                        jobApprovals: true
-                    ) + VoiceHostTool.declarations(self?.voiceBackgroundJobSupervisor.hostTools ?? []),
-                    googleSearch: search == .google,
+                        webSearch: !isolatedUncensored && effectiveSearch == .hermes,
+                        memoryRecall: !isolatedUncensored && effectiveMemory?.canRecall == true,
+                        thread: ownLiveThread,
+                        callback: !isolatedUncensored && self?.supportsHermesCalls == true,
+                        waitsOn: isolatedUncensored ? nil : self?.liveHermesCall?.kind,
+                        chats: !isolatedUncensored,
+                        jobApprovals: !isolatedUncensored
+                    ) + VoiceHostTool.declarations(effectiveHostTools),
+                    googleSearch: !isolatedUncensored && effectiveSearch == .google,
                     voice: staffVoice ?? (qwen ? self?.qwenLiveVoice : self?.geminiLiveVoice)
                 )
             },
@@ -3379,6 +3391,16 @@ final class AppState: ObservableObject {
         let host = tokens.captured(profile: plan.profile, isCurrent: isCurrent)
         let status = try await host.availability()
         guard status.isAvailable else { return status }
+        if plan.isIsolatedUncensoredCall {
+            let persona = try await laaEmployeeSpokenPersona(host, plan: plan)
+            guard isCurrent() else { throw CancellationError() }
+            geminiLiveSearchSource = .none
+            geminiLiveMemoryContext = nil
+            geminiLivePersonality = persona
+            voiceBackgroundJobSupervisor.hostTools = []
+            voiceBackgroundJobSupervisor.hostToolsMode = nil
+            return status
+        }
         let mode = geminiLiveSearchMode
         let hermesSearch = mode == .automatic ? await host.webSearchAvailable() : false
         let wantsMemory = loadVoiceProfilePreferences(profile: plan.profile).geminiLiveMemory ?? false
@@ -3391,6 +3413,10 @@ final class AppState: ObservableObject {
         await prepareVoiceHostTools(for: .geminiLive, scope: laaStaffCallToolScope, isCurrent: isCurrent)
         guard isCurrent() else { throw CancellationError() }
         return status
+    }
+
+    func laaStaffGeminiAvailabilityForTesting(plan: LAAEmployeeCallPlan) async throws -> GeminiLiveAvailability {
+        try await laaStaffGeminiAvailability(plan: plan, tokens: geminiLiveTokenClient)
     }
     #endif
 

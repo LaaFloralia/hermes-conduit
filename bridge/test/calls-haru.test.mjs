@@ -313,6 +313,7 @@ test('haru connect enforces strict custom_slot verification for staff voiceSlot 
     slotsOverride: [
       { staff: 'default', mode: 'synthetic', ready: true },
       { staff: 'monet', mode: 'synthetic', ready: true },
+      { staff: 'monet-uncensored', mode: 'custom_slot', ready: true, durationSec: 24.5 },
       { staff: 'cto', mode: 'custom_slot', ready: true, durationSec: 12.4 },
       { staff: 'cfo', mode: 'custom_slot', ready: false, durationSec: 12.0 },
     ],
@@ -351,6 +352,15 @@ test('haru connect enforces strict custom_slot verification for staff voiceSlot 
   assert.equal(ok.headers.get('cache-control'), 'no-store');
   assert.equal(ok.body.data.voiceSlot, 'cto');
   assert.equal(ok.body.data.strict, true);
+
+  // Hyphenated uncensored Monet custom_slot succeeds cleanly in strict mode
+  const uncensoredOk = await bridge.request('/v1/calls/haru/connect', {
+    method: 'POST', token, body: { voiceSlot: 'laa-monet-uncensored' },
+  });
+  assert.equal(uncensoredOk.status, 200);
+  assert.equal(uncensoredOk.headers.get('cache-control'), 'no-store');
+  assert.equal(uncensoredOk.body.data.voiceSlot, 'monet-uncensored');
+  assert.equal(uncensoredOk.body.data.strict, true);
 
   // voiceSlots failure fails closed with 503 haru_voice_slot_unavailable
   const failingSlots = fakeAdapter({
