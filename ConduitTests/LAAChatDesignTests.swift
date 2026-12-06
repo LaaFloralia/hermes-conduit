@@ -570,31 +570,8 @@ final class LAAChatDesignTests: XCTestCase {
             try capture(name: "tasks-\(suffix)", style: style) {
                 ScrollView {
                     VStack(alignment: .leading, spacing: LAASpacing.x4) {
-                        VStack(alignment: .leading, spacing: LAASpacing.x2) {
-                            HStack(alignment: .firstTextBaseline, spacing: LAASpacing.x3) {
-                                VStack(alignment: .leading, spacing: 2) {
-                                    Text(verbatim: "TASKS")
-                                        .laaTextStyle(.note)
-                                        .fontWeight(.medium)
-                                        .tracking(1.1)
-                                        .foregroundStyle(LAAColor.secondaryText)
-                                    Text(verbatim: "タスク")
-                                        .font(LAAType.title("タスク"))
-                                        .foregroundStyle(LAAColor.text)
-                                }
-                                Spacer(minLength: LAASpacing.x2)
-                                HStack(alignment: .firstTextBaseline, spacing: 2) {
-                                    Text(verbatim: "\(rows.count)")
-                                        .font(LAAType.title("\(rows.count)"))
-                                        .monospacedDigit()
-                                        .foregroundStyle(LAAColor.link)
-                                    Text(verbatim: "件")
-                                        .laaTextStyle(.secondary)
-                                        .foregroundStyle(LAAColor.secondaryText)
-                                }
-                            }
-                            Rectangle().fill(LAAColor.separator).frame(height: 0.5)
-                        }
+                        // No TASKS/タスク/件数 header: removed from Work › Tasks (2026-12-06).
+                        Rectangle().fill(LAAColor.separator).frame(height: 0.5)
                         .padding(.horizontal, LAASpacing.x4)
                         .padding(.top, LAASpacing.x3)
 

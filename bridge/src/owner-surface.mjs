@@ -1,6 +1,6 @@
 import { BridgeError } from './errors.mjs';
 
-const LABELS = new Set(['LAA', 'LaaFloralia', 'Hortensia', 'Monet', 'Work', 'Session', 'Chat', 'Today', 'Doc', 'Brain', 'Studio', 'Voice', 'Journal', 'Usage', 'Linear', 'GitHub', 'TestFlight', 'OK']);
+const LABELS = new Set(['LAA', 'LaaFloralia', 'Hortensia', 'Campanula', 'Triteleia', 'Alstroemeria', 'Astrantia', 'Gazania', 'Magnolia', 'Monet', 'Work', 'Session', 'Chat', 'Today', 'Plan', 'Doc', 'Brain', 'Studio', 'Voice', 'Journal', 'Usage', 'Linear', 'GitHub', 'TestFlight', 'OK']);
 
 export function isOwnerSurface(value) {
   if (typeof value !== 'string') return false;

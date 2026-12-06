@@ -9,7 +9,7 @@ final class LAAShellNavigationUITests: XCTestCase {
         let app = XCUIApplication()
         app.launchArguments += ["-laa-tab", "work", "-LAA_UI_TEST_ISOLATED_BRIDGE"]
         app.launchInLab()
-        for name in ["Chat", "Today", "Doc", "Astrantia", "Work"] {
+        for name in ["Chat", "Plan", "Doc", "Astrantia", "Work"] {
             XCTAssertTrue(app.laaTab(name).waitForExistence(timeout: 30), "Missing tab \(name)")
         }
         XCTAssertTrue(app.buttons["work.section.tasks"].waitForExistence(timeout: 10))

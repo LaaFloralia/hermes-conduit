@@ -17,6 +17,14 @@ enum LAATodayGoalHorizon: String, CaseIterable, Identifiable, Sendable {
         case .long: LAACopy.Today.horizonLong
         }
     }
+
+    var timelineBand: LAATodayGoalsTimelineBand {
+        switch self {
+        case .short: .short
+        case .mid: .mid
+        case .long: .long
+        }
+    }
 }
 
 enum LAATodayGoalStatus: String, CaseIterable, Identifiable, Sendable {
@@ -33,6 +41,15 @@ enum LAATodayGoalStatus: String, CaseIterable, Identifiable, Sendable {
         case .adopted: LAACopy.Today.adopted
         case .paused: LAACopy.Today.paused
         case .completed: LAACopy.Today.completed
+        }
+    }
+
+    var timelineStatus: LAATodayGoalsTimelineStatus {
+        switch self {
+        case .draft: .draft
+        case .adopted: .adopted
+        case .paused: .paused
+        case .completed: .completed
         }
     }
 }
@@ -159,6 +176,25 @@ struct LAATodayGoal: Identifiable, Decodable, Equatable, Sendable {
         guard let progress, progress.total > 0 else { return nil }
         return "\(progress.done)/\(progress.total)"
     }
+
+    var timelineInput: LAATodayGoalsTimelineGoalInput {
+        LAATodayGoalsTimelineGoalInput(
+            id: id,
+            title: title,
+            targetDate: targetDate,
+            status: (status ?? .adopted).timelineStatus,
+            horizon: horizon?.timelineBand,
+            explicitHorizon: horizonSource == "explicit",
+            milestones: milestones.map {
+                LAATodayGoalsTimelineMilestoneInput(
+                    id: $0.id,
+                    title: $0.title,
+                    targetDate: $0.targetDate,
+                    done: $0.done
+                )
+            }
+        )
+    }
 }
 
 struct LAATodayProfitTarget: Decodable, Equatable, Sendable {
@@ -264,6 +300,31 @@ enum LAATodayGoalsCopy {
     static let noTargetSet = "未設定"
     static let provisionalHint = "暫定値（未確定エントリを含む）"
     static let profitTargetHelp = "今月の事業粗利目標（円）を設定します。空欄にすると解除されます。"
+
+    // Short UI words for the Goals chronological timeline (SPEC.md section E)
+    static let overdueHeading = "Overdue"
+    static let anytimeHeading = "Anytime"
+    static let nextLabel = "Next"
+    static let expandLabel = "Expand"
+    static let collapseLabel = "Collapse"
+    static let jumpLabel = "Jump"
+
+    static func bandTitle(_ band: LAATodayGoalsTimelineBand) -> String {
+        switch band {
+        case .short: LAACopy.Today.horizonShort
+        case .mid: LAACopy.Today.horizonMid
+        case .long: LAACopy.Today.horizonLong
+        }
+    }
+
+    static func statusAccessibilityLabel(_ status: LAATodayGoalsTimelineStatus) -> String {
+        switch status {
+        case .adopted: LAACopy.Today.adopted
+        case .draft: LAACopy.Today.draft
+        case .paused: LAACopy.Today.paused
+        case .completed: LAACopy.Today.completed
+        }
+    }
 
     static func formatYen(_ amount: Int) -> String {
         let formatter = NumberFormatter()

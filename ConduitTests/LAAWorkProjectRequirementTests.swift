@@ -220,6 +220,25 @@ final class LAAWorkProjectRequirementTests: XCTestCase {
                        ["in_progress", "awaiting_decision", "not_started", "completed"])
     }
 
+    /// The row's percent (SPEC § B): only a finished project reads 100, and a
+    /// started one never reads 0. No requirements read no percent at all.
+    func testRowPercentAndSpokenProgress() {
+        typealias Copy = LAACopy.WorkProject
+        XCTAssertNil(Copy.percent(0, of: 0))
+        XCTAssertEqual(Copy.percent(0, of: 5), 0)
+        XCTAssertEqual(Copy.percent(3, of: 8), 38)
+        XCTAssertEqual(Copy.percent(7, of: 12), 58)
+        XCTAssertEqual(Copy.percent(131, of: 134), 98)
+        XCTAssertEqual(Copy.percent(199, of: 200), 99)
+        XCTAssertEqual(Copy.percent(1, of: 300), 1)
+        XCTAssertEqual(Copy.percent(9, of: 9), 100)
+        XCTAssertEqual(Copy.percent(10, of: 9), 100)
+        XCTAssertEqual(Copy.rowProgressLabel(3, of: 8), "要件 8件中 3件完了、38%")
+        XCTAssertEqual(Copy.rowProgressLabel(0, of: 0), Copy.noRequirementsShort)
+        let rows = LAAWorkProjectFixtureView.projects.map { $0.progress.map { "\($0.completed)/\($0.total)" } ?? "-" }
+        XCTAssertEqual(rows, ["3/8", "0/5", "9/9", "0/0", "-", "131/134"], "the fixture covers every meter state")
+    }
+
     func testSnapshotRoundTripsAndComparesContentOnly() throws {
         let source = LAAWorkProjectFixtureView.projects[0]
         let first = LAAWorkProjectSnapshot(source, at: Date(timeIntervalSince1970: 1))

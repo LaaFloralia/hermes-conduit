@@ -101,6 +101,9 @@ export function relatedFollowupsFor(index, { sessionIds = [], requestId = null }
 
 export function createDecisionService({ store, sessionStore = null, sessions = null, daemon = null, notify = notifyOwner,
   refs = null, observeRefs = null, refreshBadge = null, log = null, now = () => Date.now(), limits = WAIT_LIMITS,
+  // (records) → Map(id → cause) of open flow-raised items whose work has settled
+  // (settled.mjs); the requirement flow supplies it. Null: nothing is withdrawn.
+  settledDecisions = null,
   followupsFile = typeof store?.file === 'string' ? join(dirname(store.file), 'all-staff-followups.json') : null }) {
   const sessionRef = (id) => refs?.('session', id) ?? null;
   const followupsState = followupsFile ? createJsonFile({ file: followupsFile, initial: () => ({ items: [] }) }) : null;
@@ -133,7 +136,7 @@ export function createDecisionService({ store, sessionStore = null, sessions = n
     (r.source.sessionId === session.id || (r.source.paseoAgentId && r.source.paseoAgentId === session.delegate?.sessionId)));
   const notificationRetry = new Map();
   let syncing, syncRetryAt = -Infinity;
-  const report = (event) => { try { log?.({ level: 'error', event }); } catch {} };
+  const report = (event, fields = {}, level = 'error') => { try { log?.({ level, event, ...fields }); } catch {} };
   async function sync() {
     if (syncing) return syncing;
     if (now() < syncRetryAt) return;
@@ -202,7 +205,20 @@ export function createDecisionService({ store, sessionStore = null, sessions = n
         return deleted.get(source.sessionId) === source.paseoAgentId;
       } catch { return false; }
     };
-    for (const r of store.expireAndReadOpen()) {
+    const records = store.expireAndReadOpen();
+    let settled = new Set();
+    if (settledDecisions) {
+      try {
+        const due = settledDecisions(records);
+        if (due?.size) {
+          settled = new Set(store.withdrawSettled([...due.keys()]));
+          for (const id of settled) report('decision_flow_settled', { id, cause: due.get(id) }, 'info');
+          if (settled.size) sessions?.invalidateSync?.();
+        }
+      } catch { report('decision_flow_settled_retry'); }
+    }
+    for (const r of records) {
+      if (settled.has(r.id)) continue;
       if (r.status === 'open') {
         if (await askerGone(r.source, confirmedDeleted)) store.withdraw(r.id, 'source_gone', { ifOpen: true });
       } else if (r.status === 'answered' && r.delivery?.state === 'failed') {

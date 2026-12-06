@@ -148,5 +148,48 @@ final class LAAToolProposalBoardTests: XCTestCase {
         XCTAssertEqual(LAAWorkHub.boardReads(section: .decisions, page: .proposals).proposals, true)
         XCTAssertEqual(LAAWorkHub.boardReads(section: .projects, page: .proposals).proposals, false)
     }
+
+    @MainActor func testProposalCardMappingAndRefDecoding() throws {
+        let json = """
+        {
+          "id": "tpr_0000000000000008",
+          "ref": "T08",
+          "status": "open",
+          "title": "画面撮影の差分比較",
+          "targetApp": "hortensia",
+          "targetAppLabel": "Hortensia",
+          "tool": { "name": "DiffSnap" },
+          "pricingType": "paid",
+          "cost": { "amount": 1200, "currency": "JPY", "period": "month" },
+          "expectedOutcome": "見比べ時間を短縮できます。",
+          "rationale": "根拠",
+          "requiresOwnerPurchaseApproval": true,
+          "deferUntil": "2026-12-20"
+        }
+        """
+        let paid = try JSONDecoder().decode(LAAToolProposal.self, from: Data(json.utf8))
+        XCTAssertEqual(paid.ref, "T08")
+        XCTAssertEqual(LAAToolProposalCopy.cardCostText(paid), "月額 ¥1,200")
+        XCTAssertEqual(LAAToolProposalBoardView.cardMarkShape(paid), .solidSquare)
+        XCTAssertEqual(LAAToolProposalBoardView.cardTitleWeight(paid), .strong)
+        let now = try XCTUnwrap(ISO8601DateFormatter().date(from: "2026-12-06T00:00:00Z"))
+        XCTAssertEqual(LAAToolProposalBoardView.cardTrailingStatus(paid, now: now), .init(kind: .plain, text: "12/20まで"))
+
+        let deferred = LAAToolProposal(
+            id: "tpr_0000000000000007", status: .deferred, title: "保留中",
+            tool: .init(name: "FreeCLI", vendor: nil, url: nil), pricingType: .free
+        )
+        XCTAssertEqual(LAAToolProposalCopy.cardCostText(deferred), "無料")
+        XCTAssertEqual(LAAToolProposalBoardView.cardMarkShape(deferred), .hollowSquare)
+        XCTAssertEqual(LAAToolProposalBoardView.cardTitleWeight(deferred), .medium)
+
+        let adopted = LAAToolProposal(
+            id: "tpr_0000000000000006", status: .adopted, title: "採用済み",
+            tool: .init(name: "Adopted", vendor: nil, url: nil), pricingType: .free
+        )
+        XCTAssertEqual(LAAToolProposalBoardView.cardMarkShape(adopted), .solidCircle)
+        XCTAssertEqual(LAAToolProposalBoardView.cardTitleWeight(adopted), .regular)
+        XCTAssertEqual(LAAToolProposalBoardView.cardTrailingStatus(adopted, now: now), .init(kind: .settled, text: "Adopted"))
+    }
 }
 #endif

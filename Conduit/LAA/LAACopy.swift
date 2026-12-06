@@ -9,7 +9,7 @@ enum LAACopy {
     static func tabTitle(_ tab: LAATab) -> String {
         switch tab {
         case .chats: return "Chat"
-        case .today: return "Today"
+        case .today: return "Plan"
         case .studio: return "Astrantia"
         case .work: return "Work"
         case .brain: return "Doc"

@@ -32,10 +32,10 @@ final class LAAMacShellAppearanceUITests: XCTestCase {
         let brightness = (mainBefore >> 16 & 255) + (mainBefore >> 8 & 255) + (mainBefore & 255)
         XCTAssertEqual(brightness < 384, dark, "The actual canvas follows the requested system appearance")
         #if !targetEnvironment(macCatalyst)
-        for label in ["Chat", "Work", "Today", "Doc", "Astrantia"] {
+        for label in ["Chat", "Work", "Plan", "Doc", "Astrantia"] {
             let tab = app.laaTab(label)
             XCTAssertTrue(tab.waitForExistence(timeout: 5), label)
-            XCTAssertEqual(tab.isSelected, label == "Today")
+            XCTAssertEqual(tab.isSelected, label == "Plan")
         }
         let work = app.laaTab("Work")
         XCTAssertTrue(String(describing: work.value ?? "").contains("5"), "The Work badge survives the custom glyph")

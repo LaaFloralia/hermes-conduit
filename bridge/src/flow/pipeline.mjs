@@ -29,6 +29,7 @@ import { routePackageProfile } from './routing.mjs';
 import { pickStaff, readRoster } from './staffing.mjs';
 import { CLOSED_STATES } from './store.mjs';
 import { evaluateVerificationStages, extractOriginalItems, missingStagesFollowup, missingStagesNote, selectVerifierRoute } from './verify-stages.mjs';
+import { FLOW_SETTLED, settledFlowDecisions } from '../decisions/settled.mjs';
 
 // A temporary Gemini API override maps every allowed profile to pi-api-*; the seat gate stands aside then.
 const apiOverrideRoutes = (cfg) => (cfg.implementation?.allowedProfiles ?? []).some((id) => id.startsWith('pi-api-'));
@@ -414,6 +415,17 @@ export function createFlowPipeline({ flows, inbox, requirements, projects, sessi
   async function consumeDecision(flow, record) {
     const entry = flow.decisions.find((item) => item.id === record.id);
     if (!entry) return 'stale';
+    // Withdrawn because its package, requirement or flow settled: it no longer
+    // gates anything, so the flow goes on without sending an answer anywhere.
+    if (record.status === 'withdrawn' && record.withdrawReason === FLOW_SETTLED) {
+      if (!entry.settled) flows.update(flow.id, (draft) => {
+        const item = draft.decisions.find((row) => row.id === record.id);
+        delete item.blockedBy;
+        item.settled = FLOW_SETTLED;
+      });
+      resumeIfDecided(flow.id);
+      return 'settled';
+    }
     const blocker = record.status === 'withdrawn' ? (record.withdrawReason === 'expired' ? 'expired' : 'withdrawn')
       : record.status === 'open' && record.deadline && Date.parse(record.deadline) <= now() ? 'expired'
       : record.deadline && record.answer?.answeredAt && Date.parse(record.answer.answeredAt) >= Date.parse(record.deadline) ? 'expired'
@@ -438,20 +450,26 @@ export function createFlowPipeline({ flows, inbox, requirements, projects, sessi
       Object.assign(item, { answer: record.answer.label, answeredBy: record.answer.answeredBy ?? 'owner', applied: mark });
       if (item.purpose === 'verdict') { const pkg = draft.packages.find((row) => row.id === item.packageId); if (pkg && pkg.state === 'blocked') Object.assign(pkg, { state: 'running', resumedAt: stamp() }); }
     });
-    const current = flows.get(flow.id);
-    if (current.state === 'awaiting_decision' && current.decisions.every((item) => !item.id || item.answer !== null)) {
-      flows.advance(flow.id, 'awaiting_decision', current.resume ?? 'verifying', { resume: null, ...ok });
-    }
+    resumeIfDecided(flow.id);
     return 'applied';
   }
 
-  function stepAwaitingDecision(flow) {
+  const decided = (item) => !item.id || item.answer !== null || Boolean(item.settled);
+  function resumeIfDecided(flowId) {
+    const current = flows.get(flowId);
+    if (current?.state === 'awaiting_decision' && current.decisions.every(decided)) {
+      flows.advance(flowId, 'awaiting_decision', current.resume ?? 'verifying', { resume: null, ...ok });
+    }
+  }
+
+  async function stepAwaitingDecision(flow) {
     // The scan normally delivers answers as events; this read covers a missed one.
-    return Promise.all(flow.decisions.filter((item) => item.id && item.answer === null).map(async (item) => {
+    await Promise.all(flow.decisions.filter((item) => !decided(item)).map(async (item) => {
       let record = null;
       try { record = decisionStore.get(item.id); } catch { /* Pruned or unreadable: a later tick retries. */ }
       if (record) await consumeDecision(flows.get(flow.id), record);
     }));
+    resumeIfDecided(flow.id);
   }
 
   // --- dispatch and verification ---------------------------------------------------
@@ -943,6 +961,16 @@ export function createFlowPipeline({ flows, inbox, requirements, projects, sessi
     if (event.handler !== 'monet') throw conflict('monet_event_not_claimable', 'this event is not verified by Monet');
   }
 
+  const REWORK_LIMIT_TITLE = '手直しが収束しません';
+  function openReworkLimit(flow, packageId) {
+    const current = flows.get(flow.id) ?? flow;
+    for (const item of current.decisions) {
+      if (item.purpose !== 'verdict' || item.packageId !== packageId || item.title !== REWORK_LIMIT_TITLE || !item.id || decided(item)) continue;
+      try { if (decisionStore.get(item.id).status === 'open') return { id: item.id }; } catch { /* Pruned: raise a new one. */ }
+    }
+    return null;
+  }
+
   async function applyVerdict(eventId, raw, { caller = null } = {}) {
     const event = inbox.get(eventId);
     requireVerdictTarget(event);
@@ -1042,7 +1070,7 @@ export function createFlowPipeline({ flows, inbox, requirements, projects, sessi
     // A package that has used its rework allowance is not sent back again: it becomes a board item.
     if (effective === 'rework' && pkg && pkg.rework >= guards.limits.maxRework) {
       effective = 'needs_owner';
-      verdict.decision = { title: '手直しが収束しません', summary: `「${chars(pkg.title, 60)}」は手直しを${pkg.rework}回行っても照合を通りませんでした。${verdict.note ?? ''}`,
+      verdict.decision = { title: REWORK_LIMIT_TITLE, summary: `「${chars(pkg.title, 60)}」は手直しを${pkg.rework}回行っても照合を通りませんでした。${verdict.note ?? ''}`,
         options: ['直す範囲を絞ってもう一度手直しする', 'この作業を止めて要件を見直す'], recommended: 1, impact: '【任せられる】手直しの上限に達しました' };
       result.escalated = 'rework_limit';
     }
@@ -1066,8 +1094,12 @@ export function createFlowPipeline({ flows, inbox, requirements, projects, sessi
       if (pkg) flows.setPackage(flow.id, pkg.id, (draft) => Object.assign(draft, { state: 'running', rework: draft.rework + 1, returnedAt: null, resumedAt: iso }));
     } else if (effective === 'needs_owner') {
       const d = verdict.decision;
-      const decision = raiseDecision({ requestId: `${event.id}:decision`, title: d.title, summary: d.summary, options: d.options, recommended: d.recommended, impact: d.impact,
+      // One rework-limit item per package: a further return of the same package
+      // while it is open joins it instead of raising a second identical item.
+      const pending = result.escalated === 'rework_limit' && flow && pkg ? openReworkLimit(flow, pkg.id) : null;
+      const decision = pending ?? raiseDecision({ requestId: `${event.id}:decision`, title: d.title, summary: d.summary, options: d.options, recommended: d.recommended, impact: d.impact,
         sessionId: session?.id ?? null, name: session?.name ?? (flow ? `要件フロー｜${chars(flow.request.title, 40)}` : null) });
+      if (pending) result.joined = pending.id;
       result.decisionId = decision.id;
       if (requirement && requirement.status !== 'completed') requirements.update(projectId, requirement.id, { status: 'awaiting_decision' }, 'monet');
       if (flow && pkg) {
@@ -1163,10 +1195,29 @@ export function createFlowPipeline({ flows, inbox, requirements, projects, sessi
     return { flow: flows.get(flowId), withdrawn: true, stopped, ...disposed };
   }
 
+  // Open board items this flow machinery raised whose flow, package or
+  // requirement has settled (decisions/settled.mjs). Each store is read once.
+  function settledDecisions(records) {
+    const projectRows = new Map();
+    const requirement = (projectId, id) => {
+      if (!projectRows.has(projectId)) projectRows.set(projectId, projects.get(projectId)?.requirements ?? null);
+      return projectRows.get(projectId)?.find((item) => item.id === id) ?? null;
+    };
+    return settledFlowDecisions({ records, flows: flows.list(), events: inbox.list({ limit: 500 }), requirement });
+  }
+  // The board's reconcile pass does this on every read; the tick covers a board nobody reads.
+  function withdrawSettled() {
+    const due = settledDecisions(decisionStore.all());
+    const withdrawn = due.size ? decisionStore.withdrawSettled([...due.keys()]) : [];
+    for (const id of withdrawn) report('decision_flow_settled', { id, cause: due.get(id) });
+    return withdrawn;
+  }
+
   let ticking = null;
   function tick() {
     ticking ??= (async () => {
       try { scan(); } catch (error) { report('monet_inbox_scan_failed', { code: codeOf(error) }); }
+      try { withdrawSettled(); } catch (error) { report('decision_flow_settled_failed', { code: codeOf(error) }); }
       await consume();
       for (const flow of flows.list({ open: true })) await run(flow.id);
     })().finally(() => { ticking = null; });
@@ -1176,11 +1227,12 @@ export function createFlowPipeline({ flows, inbox, requirements, projects, sessi
   const summary = (flow) => ({ id: flow.id, state: flow.state, projectId: flow.projectId, requestId: flow.requestId, title: flow.request.title, size: flow.size,
     requirementIds: flow.requirementIds, staff: flow.staff.map((row) => ({ role: row.role, state: row.state })), advisor: flow.advisor ? { profile: flow.advisor.profile, state: flow.advisor.state, sessionId: flow.advisor.sessionId } : null,
     packages: flow.packages.map((item) => ({ id: item.id, title: item.title, profile: item.profile, state: item.state, sessionId: item.sessionId, rework: item.rework })),
-    decisions: flow.decisions.map((item) => ({ id: item.id, purpose: item.purpose, title: item.title, answer: item.answer, ...(item.blockedBy ? { blockedBy: item.blockedBy } : {}) })),
+    decisions: flow.decisions.map((item) => ({ id: item.id, purpose: item.purpose, title: item.title, answer: item.answer, ...(item.blockedBy ? { blockedBy: item.blockedBy } : {}),
+      ...(item.settled ? { settled: item.settled } : {}) })),
     failure: flow.failure, report: flow.report, createdAt: flow.createdAt, updatedAt: flow.updatedAt, reportedAt: flow.reportedAt });
 
   return {
-    start, tick, run, onTransition, scan, consume, claim, applyVerdict, settle, withdraw, summary,
+    start, tick, run, onTransition, scan, consume, claim, applyVerdict, settle, withdraw, summary, settledDecisions, withdrawSettled,
     failureIndex: resolvedFailureIndex,
     // A synthetic return for one session, to exercise the verification path on a real conversation.
     replay(sessionId) {

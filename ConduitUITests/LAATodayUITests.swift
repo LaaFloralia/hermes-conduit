@@ -48,7 +48,7 @@ final class LAATodayUITests: XCTestCase {
         defer { app.terminate() }
 
         XCTAssertTrue(app.staticTexts["laa.today.title"].waitForExistence(timeout: 30))
-        for name in ["Chat", "Work", "Today", "Doc", "Astrantia"] {
+        for name in ["Chat", "Work", "Plan", "Doc", "Astrantia"] {
             XCTAssertTrue(app.buttons[name].exists, "Missing tab \(name)")
         }
 

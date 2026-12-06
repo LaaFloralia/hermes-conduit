@@ -154,6 +154,22 @@ extension LAACopy {
         }
         static func done(_ completed: Int, of total: Int) -> String { "Done \(completed) / \(total)" }
         static func progressLabel(_ completed: Int, of total: Int) -> String { "要件 \(total)件中 \(completed)件完了" }
+        /// The list row's spoken progress: the count, then the percent it shows.
+        static func rowProgressLabel(_ completed: Int, of total: Int) -> String {
+            guard let value = percent(completed, of: total) else { return noRequirementsShort }
+            return "\(progressLabel(completed, of: total))、\(value)%"
+        }
+
+        /// The whole percent a project row shows. Nil without requirements.
+        /// Only a finished project reads 100, and one finished requirement
+        /// never reads 0: 199 of 200 is 99 %, 1 of 300 is 1 %.
+        static func percent(_ completed: Int, of total: Int) -> Int? {
+            guard total > 0 else { return nil }
+            guard completed < total else { return 100 }
+            guard completed > 0 else { return 0 }
+            let value = Int((Double(completed) / Double(total) * 100).rounded())
+            return min(99, max(1, value))
+        }
 
         static func status(_ status: LAAWorkRequirementStatus) -> String {
             switch status {
