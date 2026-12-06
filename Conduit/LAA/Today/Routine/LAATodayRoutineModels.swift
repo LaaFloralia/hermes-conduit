@@ -206,23 +206,41 @@ struct LAATodayRoutinePlacedBlock: Identifiable, Equatable, Sendable {
     let item: LAAOwnerRoutineItem
     /// Minutes from 00:00 (`0..<1440`).
     let startMinutes: Double
+    /// Logical end minutes from 00:00 (`startMinutes...1440`).
+    let endMinutes: Double
     /// Actual logical duration in minutes (used for time range label).
     let actualDurationMinutes: Int
-    /// Visual duration in minutes (clamped to `LAATodayTimelineLayout.minimumVisualMinutes` for card legibility).
+    /// Visual duration in minutes (matches logical duration; visual stretching lives in the time scale).
     let visualDurationMinutes: Double
     let column: Int
     let columnCount: Int
+    let row: Int
+    let rowCount: Int
+    let isWrapped: Bool
+    let y: Double
+    let height: Double
+    let categorySlot: LAARoutineCategorySlot
 
+    /// Compact tabular time range per SPEC.md (`08:30–11:00`, en dash, no spaces).
     var timeRangeLabel: String {
         let start = Int(startMinutes.rounded())
         let end = min(24 * 60, start + actualDurationMinutes)
-        return "\(LAATodayRoutineEngine.formatMinutes(start)) – \(LAATodayRoutineEngine.formatMinutes(end))"
+        return "\(LAATodayRoutineEngine.formatMinutes(start))–\(LAATodayRoutineEngine.formatMinutes(end))"
+    }
+
+    func horizontalFrame(canvasWidth: Double, columnGap: Double = LAATodayOverlapPacking.defaultColumnGap) -> (x: Double, width: Double) {
+        let cols = max(1, columnCount)
+        let width = max(0, (canvasWidth - columnGap * Double(cols - 1)) / Double(cols))
+        let x = Double(column) * (width + columnGap)
+        return (x, width)
     }
 }
 
 struct LAATodayRoutineTimelinePlan: Equatable, Sendable {
     let flexible: [LAAOwnerRoutineItem]
     let timed: [LAATodayRoutinePlacedBlock]
+    let scale: LAATodayTimelineScale
+    let effectiveColumns: Int
 }
 
 enum LAATodayRoutineEngine {
@@ -329,8 +347,20 @@ enum LAATodayRoutineEngine {
         return max(0, min(LAATodayTimelineLayout.minutesPerDay, now.timeIntervalSince(start) / 60.0))
     }
 
-    /// Plans a tag's fixed routines onto the exact same 24-hour overlap-packed timeline geometry as Schedule `D`.
-    static func timelinePlan(items: [LAAOwnerRoutineItem]) -> LAATodayRoutineTimelinePlan {
+    /// Plans a tag's fixed routines onto the shared SPEC.md section D overlap-packed timeline geometry.
+    static func timelinePlan(
+        items: [LAAOwnerRoutineItem],
+        maxColumns: Int = 2,
+        canvasWidth: Double? = nil,
+        minBlockHeight: Double = LAATodayOverlapPacking.defaultMinBlockHeight,
+        minBlockWidth: Double = LAATodayOverlapPacking.defaultMinBlockWidth,
+        basePointsPerHour: Double = LAATodayOverlapPacking.defaultBasePointsPerHour,
+        columnGap: Double = LAATodayOverlapPacking.defaultColumnGap,
+        rowGap: Double = LAATodayOverlapPacking.defaultRowGap,
+        blockVerticalInset: Double = LAATodayOverlapPacking.defaultBlockVerticalInset,
+        topInset: Double = LAATodayOverlapPacking.defaultTopInset,
+        bottomInset: Double = LAATodayOverlapPacking.defaultBottomInset
+    ) -> LAATodayRoutineTimelinePlan {
         var flexible: [LAAOwnerRoutineItem] = []
         var parsedTimed: [(item: LAAOwnerRoutineItem, startMin: Int)] = []
 
@@ -347,21 +377,13 @@ enum LAATodayRoutineEngine {
             return lhs.item.id < rhs.item.id
         }
 
-        guard !parsedTimed.isEmpty else {
-            return LAATodayRoutineTimelinePlan(flexible: flexible, timed: [])
-        }
+        let dayMax = LAATodayOverlapPacking.minutesPerDay
 
-        struct RawBlock {
-            let item: LAAOwnerRoutineItem
-            let startMin: Double
-            let actualDuration: Int
-            let endMin: Double
-        }
+        var metaByID: [String: (item: LAAOwnerRoutineItem, actualDuration: Int)] = [:]
+        var overlapItems: [LAATodayOverlapItem] = []
+        overlapItems.reserveCapacity(parsedTimed.count)
 
-        let minVisual = LAATodayTimelineLayout.minimumVisualMinutes
-        let dayMax = LAATodayTimelineLayout.minutesPerDay
-
-        let rawBlocks: [RawBlock] = parsedTimed.enumerated().map { idx, entry in
+        for (idx, entry) in parsedTimed.enumerated() {
             let nextStart = idx + 1 < parsedTimed.count ? parsedTimed[idx + 1].startMin : nil
             let inferredDuration: Int
             if let explicit = entry.item.durationMinutes, explicit >= 5 {
@@ -372,55 +394,57 @@ enum LAATodayRoutineEngine {
             } else {
                 inferredDuration = defaultBlockDurationMinutes
             }
-            let startDouble = max(0, min(dayMax - minVisual, Double(entry.startMin)))
-            let visualDuration = min(dayMax - startDouble, max(minVisual, Double(inferredDuration)))
-            return RawBlock(
-                item: entry.item,
-                startMin: startDouble,
-                actualDuration: inferredDuration,
-                endMin: startDouble + visualDuration
+            let startDouble = max(0, min(dayMax, Double(entry.startMin)))
+            let endDouble = min(dayMax, startDouble + Double(inferredDuration))
+            metaByID[entry.item.id] = (entry.item, inferredDuration)
+            overlapItems.append(LAATodayOverlapItem(
+                id: entry.item.id,
+                startMinutes: startDouble,
+                endMinutes: endDouble,
+                sortKey: entry.item.name
+            ))
+        }
+
+        let packed = LAATodayOverlapPacking.pack(
+            items: overlapItems,
+            maxColumns: maxColumns,
+            canvasWidth: canvasWidth,
+            minBlockHeight: minBlockHeight,
+            minBlockWidth: minBlockWidth,
+            basePointsPerHour: basePointsPerHour,
+            columnGap: columnGap,
+            rowGap: rowGap,
+            blockVerticalInset: blockVerticalInset,
+            topInset: topInset,
+            bottomInset: bottomInset
+        )
+
+        let placed: [LAATodayRoutinePlacedBlock] = packed.blocks.compactMap { block in
+            guard let meta = metaByID[block.id] else { return nil }
+            return LAATodayRoutinePlacedBlock(
+                id: block.id,
+                item: meta.item,
+                startMinutes: block.startMinutes,
+                endMinutes: block.endMinutes,
+                actualDurationMinutes: meta.actualDuration,
+                visualDurationMinutes: block.endMinutes - block.startMinutes,
+                column: block.column,
+                columnCount: block.columnCount,
+                row: block.row,
+                rowCount: block.rowCount,
+                isWrapped: block.isWrapped,
+                y: block.y,
+                height: block.height,
+                categorySlot: LAARoutineCategorySlot.slot(for: meta.item.period)
             )
         }
 
-        var placed: [LAATodayRoutinePlacedBlock] = []
-        var clusterStart = 0
-        while clusterStart < rawBlocks.count {
-            var clusterEnd = clusterStart + 1
-            var maxEnd = rawBlocks[clusterStart].endMin
-            while clusterEnd < rawBlocks.count && rawBlocks[clusterEnd].startMin < maxEnd {
-                maxEnd = max(maxEnd, rawBlocks[clusterEnd].endMin)
-                clusterEnd += 1
-            }
-
-            let slice = rawBlocks[clusterStart..<clusterEnd]
-            var columnEnds: [Double] = []
-            var assigned: [(RawBlock, Int)] = []
-            for block in slice {
-                if let reusable = columnEnds.firstIndex(where: { !(block.startMin < $0) }) {
-                    columnEnds[reusable] = block.endMin
-                    assigned.append((block, reusable))
-                } else {
-                    assigned.append((block, columnEnds.count))
-                    columnEnds.append(block.endMin)
-                }
-            }
-
-            let totalColumns = max(1, columnEnds.count)
-            for (block, col) in assigned {
-                placed.append(LAATodayRoutinePlacedBlock(
-                    id: block.item.id,
-                    item: block.item,
-                    startMinutes: block.startMin,
-                    actualDurationMinutes: block.actualDuration,
-                    visualDurationMinutes: block.endMin - block.startMin,
-                    column: col,
-                    columnCount: totalColumns
-                ))
-            }
-            clusterStart = clusterEnd
-        }
-
-        return LAATodayRoutineTimelinePlan(flexible: flexible, timed: placed)
+        return LAATodayRoutineTimelinePlan(
+            flexible: flexible,
+            timed: placed,
+            scale: packed.scale,
+            effectiveColumns: packed.effectiveColumns
+        )
     }
 
     /// Frames the `Now` indicator immediately in the Routine timeline viewport (matching Schedule `D`).
