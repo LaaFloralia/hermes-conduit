@@ -31,7 +31,12 @@ struct LAADecisionBoardView: View {
     /// A picture viewer is open over the detail: Esc is the viewer's.
     @State private var viewerOpen = false
     /// 回答済み is closed until the owner opens it, on the phone and the Mac.
-    @State private var settledExpanded = LAADecisionSettled.expandedByDefault
+    @State private var settledExpanded: Bool = {
+        #if DEBUG
+        if ProcessInfo.processInfo.arguments.contains("-laa-decisions-expand-settled") { return true }
+        #endif
+        return LAADecisionSettled.expandedByDefault
+    }()
     #if DEBUG
     /// Snapshots draw the list without a network read.
     var loadsOnAppear = true
@@ -124,16 +129,16 @@ struct LAADecisionBoardView: View {
             ?? answered.first { $0.id == selectedID }
     }
 
-    /// Ruled rows on the paper under English section labels, like Tasks and
-    /// Sessions: no card per section (work-good, 2026-11-28).
+    /// Card rows on the paper under English eyebrow headers (`SPEC.md` §A, `decision-card`).
     private var phoneList: some View {
         List {
             if case .failed(let text) = board.phase {
                 Section {
                     loadNotice(text)
-                    .listRowInsets(EdgeInsets(top: 0, leading: LAASpacing.horizontal, bottom: 0, trailing: LAASpacing.horizontal))
-                    .listRowBackground(Color.clear)
-                    .listRowSeparator(.hidden)
+                        .listRowInsets(EdgeInsets(top: LAASpace.s8, leading: LAADecisionCardMetrics.phoneMargin,
+                                                  bottom: LAASpace.s8, trailing: LAADecisionCardMetrics.phoneMargin))
+                        .listRowBackground(Color.clear)
+                        .listRowSeparator(.hidden)
                 }
             }
             if openItems.isEmpty && inFlightItems.isEmpty {
@@ -141,7 +146,8 @@ struct LAADecisionBoardView: View {
                     Text(verbatim: LAADecisionCopy.empty)
                         .laaTextStyle(.body).foregroundStyle(LAAColor.secondaryText)
                         .frame(maxWidth: .infinity, minHeight: LAASpacing.minimumRowHeight, alignment: .leading)
-                        .listRowInsets(EdgeInsets(top: 0, leading: LAASpacing.horizontal, bottom: 0, trailing: LAASpacing.horizontal))
+                        .listRowInsets(EdgeInsets(top: 0, leading: LAADecisionCardMetrics.phoneMargin,
+                                                  bottom: LAASpace.s12, trailing: LAADecisionCardMetrics.phoneMargin))
                         .listRowBackground(Color.clear)
                         .listRowSeparator(.hidden)
                         .accessibilityIdentifier("work.decisions.empty")
@@ -151,7 +157,7 @@ struct LAADecisionBoardView: View {
                 Section {
                     ForEach(openItems + inFlightItems) { item in phoneRow(item) }
                 } header: {
-                    phoneHeader(LAADecisionCopy.openSection, count: openItems.count)
+                    phoneHeader(LAADecisionCopy.openSection, count: openItems.count + inFlightItems.count)
                 }
             }
             if !settledItems.isEmpty {
@@ -161,43 +167,35 @@ struct LAADecisionBoardView: View {
                     }
                 } header: {
                     settledHeader
-                        .padding(.horizontal, LAASpacing.horizontal)
+                        .padding(.horizontal, LAADecisionCardMetrics.phoneMargin)
+                        .padding(.top, (!openItems.isEmpty || !inFlightItems.isEmpty) ? LAASpace.s8 : LAASpace.s4)
                         .listRowInsets(EdgeInsets())
                         .background(LAAColor.background)
                 }
             }
         }
         .listStyle(.plain).textCase(nil)
+        .listSectionSpacing(0)
         .scrollIndicators(.hidden)
-        .environment(\.defaultMinListRowHeight, LAASpacing.minimumRowHeight)
+        .environment(\.defaultMinListRowHeight, 1)
         .scrollContentBackground(.hidden)
     }
 
-    /// A flagged row gives its leading inset to the plum rule, so the rule sits
-    /// in the margin and every title starts on the same line, at every text size.
     private func phoneRow(_ item: LAADecision) -> some View {
-        let gutter = Self.needsAttention(item) ? LAADecisionRow.ruleGutter : 0
-        return row(item)
-            .listRowInsets(EdgeInsets(top: 0, leading: LAASpacing.horizontal - gutter, bottom: 0, trailing: LAASpacing.horizontal))
+        row(item)
+            .listRowInsets(EdgeInsets(top: 0, leading: LAADecisionCardMetrics.phoneMargin,
+                                      bottom: LAADecisionCardMetrics.cardGap, trailing: LAADecisionCardMetrics.phoneMargin))
             .listRowBackground(Color.clear)
-            .listRowSeparatorTint(LAAColor.separator)
-            .alignmentGuide(.listRowSeparatorLeading) { dimensions in dimensions[.leading] + gutter }
+            .listRowSeparator(.hidden)
     }
 
-    /// `Open 4`, as Tasks writes its section headers: the name, then the count.
     private func phoneHeader(_ title: String, count: Int) -> some View {
-        HStack(spacing: LAASpacing.x2) {
-            Text(verbatim: title).laaTextStyle(.section).foregroundStyle(LAAColor.text)
-            Text(verbatim: "\(count)").laaTextStyle(.secondary).monospacedDigit()
-                .foregroundStyle(LAAColor.secondaryText)
-            Spacer(minLength: 0)
-        }
-        .frame(minHeight: LAASpacing.minimumTouchTarget)
-        .padding(.horizontal, LAASpacing.horizontal)
-        .listRowInsets(EdgeInsets())
-        .background(LAAColor.background)
-        .accessibilityElement(children: .combine)
-        .accessibilityAddTraits(.isHeader)
+        LAADecisionSectionHeader(title: title, count: count)
+            .padding(.horizontal, LAADecisionCardMetrics.phoneMargin)
+            .padding(.top, LAASpace.s8)
+            .padding(.bottom, LAADecisionCardMetrics.headerToCard)
+            .listRowInsets(EdgeInsets())
+            .background(LAAColor.background)
     }
 
     private func loadNotice(_ text: String) -> some View {
@@ -224,54 +222,51 @@ struct LAADecisionBoardView: View {
     }
 
     private var desktopBoard: some View {
-        LAAMacListDetail {
-            VStack(spacing: 0) {
-                HStack(spacing: LAASpacing.x2) {
-                    if board.loading && board.items.isEmpty { LAALoadingDots() }
-                    Spacer(minLength: 0)
-                    LAAChromeIconButton(systemName: "arrow.clockwise", label: "再読み込み", identifier: "work.decisions.reload") {
-                        Task { await board.load(bridge) }
-                    }
-                    .disabled(board.loading)
-                }
-                .padding(.horizontal, LAASpacing.x3)
-                .padding(.vertical, LAASpacing.x2)
-                Rectangle().fill(LAAColor.separator).frame(height: 1)
-                ScrollViewReader { proxy in
-                    ScrollView {
-                        LazyVStack(alignment: .leading, spacing: 0) {
-                            if case .failed(let text) = board.phase {
-                                loadNotice(text).padding(LAASpace.s12)
-                            }
-                            if openItems.isEmpty && inFlightItems.isEmpty {
+        let scale = LAADecisionCardMetrics.scale
+        return LAADecisionListDetail {
+            ScrollViewReader { proxy in
+                ScrollView {
+                    LazyVStack(alignment: .leading, spacing: LAADecisionCardMetrics.cardGap) {
+                        if case .failed(let text) = board.phase {
+                            loadNotice(text)
+                        }
+                        if openItems.isEmpty && inFlightItems.isEmpty {
+                            HStack(spacing: LAASpace.s8 * scale) {
                                 Text(verbatim: LAADecisionCopy.empty)
                                     .laaTextStyle(.secondary).foregroundStyle(LAAColor.secondaryText)
-                                    .padding(.horizontal, LAASpacing.x2 + LAASpacing.x3)
-                                    .padding(.vertical, LAASpacing.x3)
                                     .accessibilityIdentifier("work.decisions.empty")
-                            } else {
-                                sectionTitle(LAADecisionCopy.openSection, count: openItems.isEmpty ? nil : openItems.count)
-                                ForEach(openItems + inFlightItems) { item in
+                                Spacer(minLength: 0)
+                                desktopReloadButton
+                            }
+                            .padding(.vertical, LAASpace.s8 * scale)
+                        } else {
+                            HStack(alignment: .center, spacing: LAASpace.s8 * scale) {
+                                LAADecisionSectionHeader(title: LAADecisionCopy.openSection,
+                                                         count: openItems.count + inFlightItems.count)
+                                desktopReloadButton
+                            }
+                            ForEach(openItems + inFlightItems) { item in
+                                row(item, selected: selectedID == item.id).id(item.id)
+                            }
+                        }
+                        if !settledItems.isEmpty {
+                            settledHeader
+                                .padding(.top, (!openItems.isEmpty || !inFlightItems.isEmpty) ? LAASpace.s16 * scale : 0)
+                            if settledExpanded {
+                                ForEach(settledItems) { item in
                                     row(item, selected: selectedID == item.id).id(item.id)
                                 }
                             }
-                            if !settledItems.isEmpty {
-                                settledHeader
-                                    .padding(.horizontal, LAASpacing.x2 + LAASpacing.x3)
-                                    .padding(.top, LAASpacing.x3)
-                                if settledExpanded {
-                                    ForEach(settledItems) { item in
-                                        row(item, selected: selectedID == item.id).id(item.id)
-                                    }
-                                }
-                            }
                         }
-                        .padding(.vertical, LAASpacing.x2)
                     }
-                    .onChange(of: selectedID) { _, id in
-                        guard let id else { return }
-                        withAnimation(reduceMotion ? nil : .snappy(duration: 0.2)) { proxy.scrollTo(id) }
-                    }
+                    .padding(.leading, LAADecisionCardMetrics.macListLeading)
+                    .padding(.trailing, LAADecisionCardMetrics.macListTrailing)
+                    .padding(.top, LAASpace.s16 * scale)
+                    .padding(.bottom, LAASpace.s32 * scale)
+                }
+                .onChange(of: selectedID) { _, id in
+                    guard let id else { return }
+                    withAnimation(reduceMotion ? nil : .snappy(duration: 0.2)) { proxy.scrollTo(id) }
                 }
             }
             .background(LAAColor.background)
@@ -307,50 +302,22 @@ struct LAADecisionBoardView: View {
         .accessibilityIdentifier("work.decisions.desktop")
     }
 
-    /// `Open 2`. The Mac label starts where a row's title does.
-    private func sectionText(_ title: String, count: Int? = nil) -> Text {
-        Text(verbatim: count.map { "\(title) \($0)" } ?? title)
-    }
-
-    private func sectionTitle(_ title: String, count: Int? = nil) -> some View {
-        sectionText(title, count: count)
-            .laaTextStyle(.section).fontWeight(.semibold)
-            .foregroundStyle(LAAColor.secondaryText)
-            .padding(.horizontal, LAASpacing.x2 + LAASpacing.x3)
-            .padding(.top, LAASpacing.x3)
-            .padding(.bottom, LAASpacing.x1)
-            .accessibilityAddTraits(.isHeader)
-    }
-
-    /// `回答済み 3` with a chevron that turns when open; the whole line toggles.
-    private var settledHeader: some View {
-        Button { setSettled(!settledExpanded) } label: {
-            HStack(spacing: LAASpacing.x2) {
-                // The phone's header as batch3 writes it (name in ink, count muted);
-                // the Mac's as its other section label.
-                Text(verbatim: LAADecisionSettled.title)
-                    .laaTextStyle(.section).fontWeight(laaDesktop ? .semibold : .regular)
-                    .foregroundStyle(laaDesktop ? LAAColor.secondaryText : LAAColor.text)
-                Text(verbatim: "\(settledItems.count)")
-                    .laaTextStyle(laaDesktop ? .section : .secondary).monospacedDigit()
-                    .foregroundStyle(LAAColor.secondaryText)
-                Spacer(minLength: LAASpacing.x2)
-                Image(systemName: "chevron.down")
-                    .laaTextStyle(.note).fontWeight(.semibold)
-                    .foregroundStyle(LAAColor.secondaryText)
-                    .rotationEffect(.degrees(settledExpanded ? 0 : -90))
-                    .accessibilityHidden(true)
-            }
-            .frame(minHeight: LAASpacing.minimumTouchTarget)
-            .contentShape(Rectangle())
+    private var desktopReloadButton: some View {
+        LAAChromeIconButton(systemName: "arrow.clockwise", label: "再読み込み", identifier: "work.decisions.reload") {
+            Task { await board.load(bridge) }
         }
-        .buttonStyle(.plain)
-        .textCase(nil)
-        .accessibilityLabel(Text(verbatim: "\(LAADecisionSettled.title)、\(settledItems.count)件"))
-        .accessibilityValue(Text(verbatim: settledExpanded ? "Expanded" : "Collapsed"))
-        .accessibilityHint(Text(verbatim: settledExpanded ? "Collapse" : "Expand"))
-        .accessibilityAddTraits(.isHeader)
-        .accessibilityIdentifier("work.decisions.settled")
+        .disabled(board.loading)
+    }
+
+    private var settledHeader: some View {
+        LAADecisionFoldHeader(
+            title: LAADecisionSettled.title,
+            count: settledItems.count,
+            expanded: settledExpanded,
+            identifier: "work.decisions.settled"
+        ) {
+            setSettled(!settledExpanded)
+        }
     }
 
     private func setSettled(_ open: Bool) {
@@ -358,24 +325,35 @@ struct LAADecisionBoardView: View {
     }
 
     private func row(_ item: LAADecision, selected: Bool = false) -> some View {
-        VStack(alignment: .leading, spacing: LAASpacing.x2) {
-            LAADecisionRow(item: item, meta: metaLine(item), reason: settledReason(item), selected: selected,
-                           desktop: laaDesktop, open: { show(item) })
-                .contextMenu { rowMenu(item) }
-                .accessibilityElement(children: .ignore)
-                .accessibilityLabel(Text(verbatim: LAADecisionCopy.accessibilityLabel(item)))
-                .accessibilityAddTraits(.isButton)
-                // An answered row is its own element: the open row's id goes
-                // with the answer it no longer waits for.
-                .accessibilityIdentifier(item.answer == nil ? "work.decision.\(item.id)"
-                                                            : "work.decision.answered.\(item.id)")
-            if item.deliveryFailed {
-                undelivered(item)
-                    // Under the title, not under the phone's rule gutter.
-                    .padding(.leading, !laaDesktop && Self.needsAttention(item) ? LAADecisionRow.ruleGutter : 0)
-            }
-        }
-        .padding(.horizontal, laaDesktop ? LAASpacing.x2 : 0)
+        let chosenImage = item.answeredOptionImage
+        let identifier = item.answer == nil ? "work.decision.\(item.id)" : "work.decision.answered.\(item.id)"
+        return LAADecisionCard(
+            shape: item.isMonetQueue ? .hollowSquare : .solidSquare,
+            category: item.isMonetQueue ? "Monet" : "Owner",
+            ref: item.kind == .board ? item.ref : nil,
+            trailingStatus: Self.cardTrailingStatus(item),
+            title: item.title,
+            titleWeight: Self.cardTitleWeight(item),
+            summary: LAADecisionCardMetrics.compactPreview(item.summary),
+            keyLine: Self.cardKeyLine(item),
+            source: item.sourceLine,
+            showsImageGlyph: !item.images.isEmpty && chosenImage == nil,
+            note: cardNote(item),
+            needsAttention: Self.needsAttention(item),
+            selected: selected,
+            desktop: laaDesktop,
+            open: { show(item) },
+            accessibilityLabel: LAADecisionCopy.accessibilityLabel(item),
+            accessibilityIdentifier: identifier,
+            hasThumbnail: chosenImage != nil,
+            thumbnail: {
+                if let chosenImage {
+                    LAADecisionImageView(decisionID: item.id, image: chosenImage, size: .thumb)
+                        .accessibilityIdentifier("work.decision.row.chosenImage")
+                }
+            },
+            contextMenu: { rowMenu(item) }
+        )
     }
 
     @ViewBuilder private func rowMenu(_ item: LAADecision) -> some View {
@@ -385,14 +363,6 @@ struct LAADecisionBoardView: View {
         }
     }
 
-    /// Source and deadline, or how the answer went back; no summary of what
-    /// the screen already says.
-    private func metaLine(_ item: LAADecision) -> AttributedString {
-        if item.isSettled, let answer = item.answer { return Self.settledLine(item, answer: answer) }
-        if let answer = item.answer { return Self.answeredLine(item, answer: answer) }
-        return Self.meta(item) ?? AttributedString()
-    }
-
     /// Monet's one-line reason under its settled answer.
     private func settledReason(_ item: LAADecision) -> String? {
         guard item.isSettled, item.answeredByMonet, let reason = item.answer?.reason?
@@ -400,34 +370,71 @@ struct LAADecisionBoardView: View {
         return reason
     }
 
-    private func undelivered(_ item: LAADecision) -> some View {
-        HStack(spacing: LAASpacing.x3) {
-            VStack(alignment: .leading, spacing: 2) {
-                Text(verbatim: LAADecisionCopy.notDelivered).fontWeight(.semibold).foregroundStyle(LAAColor.attention)
-                Text(verbatim: retryFailure[item.id] ?? LAADecisionCopy.deliveryError(item.delivery?.error))
-                    .foregroundStyle(LAAColor.secondaryText)
-                    .lineLimit(2)
-            }
-            .laaTextStyle(.secondary)
-            Spacer(minLength: 0)
-            Button { Task { await retry(item) } } label: {
-                Group {
-                    if retrying == item.id { Text(verbatim: "Sending…") }
-                    else {
-                        Label { Text(verbatim: "Resend") } icon: { Image(systemName: "arrow.clockwise") }
-                            .laaTextStyle(.secondary).fontWeight(.semibold).foregroundStyle(LAAColor.link)
-                    }
+    private func cardNote(_ item: LAADecision) -> LAADecisionCardNote? {
+        if item.deliveryFailed {
+            let reason = retryFailure[item.id] ?? LAADecisionCopy.deliveryError(item.delivery?.error)
+            let isSending = retrying == item.id
+            return .init(
+                warning: LAADecisionCopy.notDelivered,
+                text: reason,
+                action: .init(
+                    label: isSending ? "Sending…" : "Resend",
+                    icon: isSending ? nil : .sync,
+                    disabled: retrying != nil,
+                    identifier: "work.decision.retry.\(item.id)"
+                ) {
+                    Task { await retry(item) }
                 }
-                .padding(.horizontal, LAASpacing.x3)
-                .frame(minHeight: LAASpacing.minimumTouchTarget)
-                .contentShape(Rectangle())
-            }
-            .buttonStyle(LAADecisionPressStyle())
-            .disabled(retrying != nil)
-            .accessibilityIdentifier("work.decision.retry.\(item.id)")
+            )
         }
-        .padding(.leading, laaDesktop ? LAASpacing.x3 : 0)
-        .padding(.bottom, LAASpacing.x1)
+        if item.answer != nil, !item.isSettled, item.delivery?.state == "pending" {
+            return .init(
+                warning: nil,
+                text: item.deliveryWaiting ? LAADecisionCopy.waiting : LAADecisionCopy.pendingDetail,
+                action: nil
+            )
+        }
+        if let reason = settledReason(item) {
+            return .init(warning: nil, text: reason, action: nil)
+        }
+        return nil
+    }
+
+    static func cardTitleWeight(_ item: LAADecision) -> LAADecisionCardTitleWeight {
+        if item.isSettled { return .regular }
+        if item.isMonetQueue && item.answer == nil { return .medium }
+        return .strong
+    }
+
+    static func cardTrailingStatus(_ item: LAADecision, now: Date = Date()) -> LAADecisionCardTrailingStatus? {
+        if item.isSettled, let answer = item.answer {
+            let word = item.delivery?.state == "stored" ? LAADecisionCopy.recorded : LAADecisionCopy.replied
+            let text = Self.clock(answer.answeredAt).map { "\(word) \($0)" } ?? word
+            return .init(kind: .settled, text: text)
+        }
+        if item.deliveryFailed { return nil }
+        if item.answer != nil && item.delivery?.state == "pending" {
+            return .init(kind: .waiting, text: "Waiting")
+        }
+        if let deadline = LAADecisionDeadline.describe(item.deadline, now: now) {
+            let urgent = deadline.urgent && !item.isMonetQueue
+            return .init(kind: urgent ? .urgent : .plain, text: deadline.text)
+        }
+        return nil
+    }
+
+    static func cardKeyLine(_ item: LAADecision) -> LAADecisionCardKeyLine? {
+        if item.isSettled, let answer = item.answer {
+            let key = LAADecisionSettled.mark(item) ?? "回答"
+            return .init(checked: true, key: key, value: answer.label)
+        }
+        if let answer = item.answer {
+            return .init(checked: false, key: "回答", value: answer.label)
+        }
+        if let recommended = item.recommended {
+            return .init(checked: false, key: LAADecisionCopy.recommended, value: recommended.label)
+        }
+        return nil
     }
 
     private func message(title: String, detail: String? = nil, identifier: String, retry: Bool = false) -> some View {
@@ -678,109 +685,6 @@ extension LAADecision {
     var answeredOptionImage: Image? {
         guard isSettled, let index = answer?.optionIndex else { return nil }
         return image(forOption: index)
-    }
-}
-
-/// One board row: title, one quiet line and an optional chevron on the phone.
-/// No symbol tile; a plum rule and ▲ are all a row needs to say 要確認.
-private struct LAADecisionRow: View {
-    let item: LAADecision
-    let meta: AttributedString
-    /// Monet's reason under a settled answer.
-    var reason: String? = nil
-    let selected: Bool
-    let desktop: Bool
-    let open: () -> Void
-    @State private var hovering = false
-
-    private var attention: Bool { LAADecisionBoardView.needsAttention(item) }
-
-    /// An answered row's chosen option's picture (D-47 B9); nil otherwise.
-    private var chosenImage: LAADecision.Image? { item.answeredOptionImage }
-    static let chosenThumb: CGFloat = 44
-
-    /// The plum rule's width and the gap after it. On the phone the row's
-    /// list inset gives this much back, so titles stay aligned with the rows
-    /// that carry no rule.
-    static let ruleWidth: CGFloat = 2
-    static let ruleGutter: CGFloat = ruleWidth + LAASpacing.x2
-
-    var body: some View {
-        Button(action: open) {
-            HStack(alignment: .top, spacing: 0) {
-                // A column of its own, never laid over the text: the earlier
-                // overlay drew over the subtitle's first glyphs and under the ▲.
-                if attention && !desktop {
-                    rule.padding(.trailing, LAASpacing.x2)
-                }
-                VStack(alignment: .leading, spacing: LAASpacing.x1) {
-                    HStack(alignment: .firstTextBaseline, spacing: LAASpacing.x2) {
-                        if attention {
-                            Text(verbatim: "▲")
-                                .laaTextStyle(.secondary).foregroundStyle(LAAColor.attention)
-                                .accessibilityHidden(true)
-                        }
-                        if item.kind == .board { LAAWorkRefLabel(ref: item.ref) }
-                        Text(verbatim: item.title)
-                            // A settled answer recedes: the title in the regular weight.
-                            .laaTextStyle(.body).fontWeight(item.isSettled ? .regular : .semibold)
-                            .foregroundStyle(selected ? LAAColor.link : LAAColor.text)
-                            .lineLimit(2)
-                            .multilineTextAlignment(.leading)
-                        if !item.images.isEmpty && chosenImage == nil {
-                            Image(systemName: "photo")
-                                .laaTextStyle(.secondary)
-                                .foregroundStyle(LAAColor.secondaryText)
-                                .accessibilityHidden(true)
-                                .accessibilityIdentifier("work.decision.row.photo")
-                        }
-                    }
-                    if !meta.characters.isEmpty {
-                        Text(meta).laaTextStyle(.secondary).lineLimit(1)
-                    }
-                    if let reason {
-                        Text(verbatim: reason).laaTextStyle(.secondary)
-                            .foregroundStyle(LAAColor.secondaryText).lineLimit(1)
-                    }
-                }
-                .padding(.vertical, desktop ? LAASpacing.x3 : LAASpacing.x2)
-                Spacer(minLength: 0)
-                if let chosenImage {
-                    // The chosen option's picture, small: what was decided, at a glance.
-                    LAADecisionImageView(decisionID: item.id, image: chosenImage, size: .thumb)
-                        .frame(width: Self.chosenThumb, height: Self.chosenThumb)
-                        .clipped()
-                        .padding(.vertical, desktop ? LAASpacing.x3 : LAASpacing.x2)
-                        .padding(.leading, LAASpacing.x3)
-                        .accessibilityHidden(true)
-                        .accessibilityIdentifier("work.decision.row.chosenImage")
-                }
-            }
-            .fixedSize(horizontal: false, vertical: true)
-            .padding(.horizontal, desktop ? LAASpacing.x3 : 0)
-            .frame(maxWidth: .infinity, minHeight: LAASpacing.minimumRowHeight, alignment: .leading)
-            .contentShape(Rectangle())
-            .background(background, in: RoundedRectangle(cornerRadius: LAASpacing.x2))
-            // On the Mac the rule sits in the row's own padding (x3), clear of the text.
-            .overlay(alignment: .leading) {
-                if attention && desktop { rule }
-            }
-            .clipShape(RoundedRectangle(cornerRadius: LAASpacing.x2))
-        }
-        .buttonStyle(LAADecisionPressStyle())
-        .onHover { hovering = $0 }
-        .accessibilityAddTraits(selected ? .isSelected : [])
-    }
-
-    private var rule: some View {
-        Rectangle().fill(LAAColor.attention).frame(width: Self.ruleWidth)
-            .frame(maxHeight: .infinity)
-            .accessibilityHidden(true)
-    }
-
-    private var background: Color {
-        if selected { return LAAColor.selectionFill }
-        return hovering && desktop ? LAAColor.subtleSurface.opacity(0.7) : .clear
     }
 }
 #endif

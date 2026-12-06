@@ -107,7 +107,8 @@ struct LAAToolProposalBoardView: View {
     }
 
     private var filterBar: some View {
-        HStack(spacing: LAASpace.s12) {
+        let scale = LAADecisionCardMetrics.scale
+        return HStack(spacing: LAASpace.s12 * scale) {
             Menu {
                 ForEach(LAAToolProposalFilter.allCases) { option in
                     Button {
@@ -120,7 +121,7 @@ struct LAAToolProposalBoardView: View {
                     }
                 }
             } label: {
-                HStack(spacing: LAASpace.s4) {
+                HStack(spacing: LAASpace.s4 * scale) {
                     Text(verbatim: filter.title)
                         .laaTextStyle(.secondary)
                         .fontWeight(.semibold)
@@ -135,6 +136,14 @@ struct LAAToolProposalBoardView: View {
 
             Spacer(minLength: 0)
 
+            if !filteredItems.isEmpty {
+                Text(verbatim: "\(filteredItems.count)")
+                    .laaTextStyle(.note)
+                    .fontWeight(.regular)
+                    .monospacedDigit()
+                    .foregroundStyle(LAAColor.secondaryText)
+            }
+
             if laaDesktop {
                 LAAChromeIconButton(systemName: "arrow.clockwise", label: "再読み込み", identifier: "work.proposals.reload") {
                     Task { await board.load(bridge) }
@@ -142,55 +151,75 @@ struct LAAToolProposalBoardView: View {
                 .disabled(board.loading)
             }
         }
-        .padding(.horizontal, laaDesktop ? LAASpacing.x3 : LAASpacing.horizontal)
+        .padding(.leading, laaDesktop ? LAADecisionCardMetrics.macListLeading : LAADecisionCardMetrics.phoneMargin)
+        .padding(.trailing, laaDesktop ? LAADecisionCardMetrics.macListTrailing : LAADecisionCardMetrics.phoneMargin)
+        .padding(.top, laaDesktop ? LAASpace.s8 * scale : 0)
+        .padding(.bottom, laaDesktop ? LAASpace.s4 * scale : 0)
     }
 
     private var phoneBoard: some View {
         VStack(alignment: .leading, spacing: 0) {
             filterBar
-            Rectangle().fill(LAAColor.separator).frame(height: LAAStroke.rule)
             if filteredItems.isEmpty && board.failure == nil && !board.loading {
                 message(title: LAAToolProposalCopy.noProposals, identifier: "work.proposals.empty")
             } else {
                 List {
                     if noticeText != nil {
-                        notice
-                            .padding(.vertical, LAASpace.s8)
-                            .listRowBackground(Color.clear)
-                            .listRowSeparator(.hidden)
+                        Section {
+                            notice
+                                .padding(.vertical, LAASpace.s8)
+                                .listRowInsets(EdgeInsets(top: 0, leading: LAADecisionCardMetrics.phoneMargin,
+                                                          bottom: LAASpace.s8, trailing: LAADecisionCardMetrics.phoneMargin))
+                                .listRowBackground(Color.clear)
+                                .listRowSeparator(.hidden)
+                        }
                     }
-                    ForEach(filteredItems) { item in
-                        proposalRow(item, selected: false)
-                            .listRowInsets(EdgeInsets(top: 0, leading: LAASpacing.horizontal, bottom: 0, trailing: LAASpacing.horizontal))
-                            .listRowBackground(Color.clear)
-                            .listRowSeparatorTint(LAAColor.separator)
+                    Section {
+                        ForEach(filteredItems) { item in
+                            proposalRow(item, selected: false)
+                                .listRowInsets(EdgeInsets(top: 0, leading: LAADecisionCardMetrics.phoneMargin,
+                                                          bottom: LAADecisionCardMetrics.cardGap, trailing: LAADecisionCardMetrics.phoneMargin))
+                                .listRowBackground(Color.clear)
+                                .listRowSeparator(.hidden)
+                        }
                     }
                 }
                 .listStyle(.plain)
+                .textCase(nil)
+                .listSectionSpacing(0)
                 .scrollIndicators(.hidden)
+                .environment(\.defaultMinListRowHeight, 1)
                 .scrollContentBackground(.hidden)
             }
         }
     }
 
     private var desktopBoard: some View {
-        LAAMacListDetail {
+        let scale = LAADecisionCardMetrics.scale
+        return LAADecisionListDetail {
             VStack(spacing: 0) {
                 filterBar
-                Rectangle().fill(LAAColor.separator).frame(height: LAAStroke.rule)
                 if filteredItems.isEmpty && board.failure == nil && !board.loading {
                     message(title: LAAToolProposalCopy.noProposals, identifier: "work.proposals.empty")
                 } else {
-                    ScrollView {
-                        LazyVStack(alignment: .leading, spacing: 0) {
-                            if noticeText != nil {
-                                notice.padding(LAASpacing.x3)
+                    ScrollViewReader { proxy in
+                        ScrollView {
+                            LazyVStack(alignment: .leading, spacing: LAADecisionCardMetrics.cardGap) {
+                                if noticeText != nil {
+                                    notice
+                                }
+                                ForEach(filteredItems) { item in
+                                    proposalRow(item, selected: selectedDesktopID == item.id).id(item.id)
+                                }
                             }
-                            ForEach(filteredItems) { item in
-                                proposalRow(item, selected: selectedDesktopID == item.id)
-                                    .padding(.horizontal, LAASpacing.x2)
-                                Rectangle().fill(LAAColor.separator).frame(height: LAAStroke.rule)
-                            }
+                            .padding(.leading, LAADecisionCardMetrics.macListLeading)
+                            .padding(.trailing, LAADecisionCardMetrics.macListTrailing)
+                            .padding(.top, LAASpace.s8 * scale)
+                            .padding(.bottom, LAASpace.s32 * scale)
+                        }
+                        .onChange(of: selectedDesktopID) { _, id in
+                            guard let id else { return }
+                            withAnimation(reduceMotion ? nil : .snappy(duration: 0.2)) { proxy.scrollTo(id) }
                         }
                     }
                 }
@@ -202,6 +231,7 @@ struct LAAToolProposalBoardView: View {
             .onAppear { listFocused = true }
             .onKeyPress(.upArrow) { move(-1); return .handled }
             .onKeyPress(.downArrow) { move(1); return .handled }
+            .onKeyPress(.return) { if selectedDesktopID == nil { selectedDesktopID = rowIDs.first }; return .handled }
             .onKeyPress(.escape) { selectedDesktopID = nil; return .handled }
             .accessibilityIdentifier("work.proposals.list")
         } detail: {
@@ -216,49 +246,75 @@ struct LAAToolProposalBoardView: View {
     }
 
     private func proposalRow(_ item: LAAToolProposal, selected: Bool) -> some View {
-        Button {
-            if laaDesktop { selectedDesktopID = item.id }
-            else { selectedPhone = item }
-        } label: {
-            HStack(alignment: .top, spacing: LAASpace.s12) {
-                Text(verbatim: item.statusSymbol)
-                    .laaTextStyle(.body)
-                    .foregroundStyle(item.isOpen ? LAAColor.link : LAAColor.secondaryText)
-                    .accessibilityHidden(true)
-
-                VStack(alignment: .leading, spacing: LAASpace.s4) {
-                    Text(verbatim: item.title)
-                        .laaTextStyle(.body)
-                        .fontWeight(item.isOpen ? .semibold : .regular)
-                        .foregroundStyle(selected ? LAAColor.link : LAAColor.text)
-                        .lineLimit(2)
-                        .multilineTextAlignment(.leading)
-
-                    Text(verbatim: LAAToolProposalCopy.subtitle(item))
-                        .laaTextStyle(.secondary)
-                        .foregroundStyle(LAAColor.secondaryText)
-                        .lineLimit(1)
-                }
-
-                Spacer(minLength: LAASpace.s8)
-
-                if item.pricingType != .free, let costText = LAAToolProposalCopy.formatCost(item.cost) {
-                    Text(verbatim: costText)
-                        .laaTextStyle(.secondary)
-                        .monospacedDigit()
-                        .foregroundStyle(LAAColor.text)
-                        .lineLimit(1)
+        let isSettled = item.status == .adopted || item.status == .done
+        return LAADecisionCard(
+            shape: Self.cardMarkShape(item),
+            category: LAAToolProposalCopy.pricingBadge(item.pricingType),
+            ref: item.ref,
+            trailingStatus: Self.cardTrailingStatus(item),
+            title: item.title,
+            titleWeight: Self.cardTitleWeight(item),
+            summary: LAADecisionCardMetrics.compactPreview(
+                item.expectedOutcome.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                    ? item.rationale : item.expectedOutcome
+            ),
+            keyLine: LAADecisionCardKeyLine(
+                checked: isSettled,
+                key: "費用",
+                value: LAAToolProposalCopy.cardCostText(item)
+            ),
+            source: item.targetAppLabel,
+            showsImageGlyph: false,
+            note: LAAToolProposalCopy.purchaseStateLabel(item).map {
+                LAADecisionCardNote(warning: nil, text: $0, action: nil)
+            },
+            needsAttention: false,
+            selected: selected,
+            desktop: laaDesktop,
+            open: {
+                if laaDesktop { selectedDesktopID = item.id }
+                else { selectedPhone = item }
+            },
+            accessibilityLabel: LAAToolProposalCopy.accessibilityLabel(item),
+            accessibilityIdentifier: "work.proposal.\(item.id)",
+            contextMenu: {
+                Button {
+                    if laaDesktop { selectedDesktopID = item.id }
+                    else { selectedPhone = item }
+                } label: {
+                    Text(verbatim: "Open")
                 }
             }
-            .padding(.vertical, LAASpace.s12)
-            .padding(.horizontal, laaDesktop ? LAASpace.s8 : 0)
-            .frame(maxWidth: .infinity, minHeight: LAASpacing.minimumRowHeight, alignment: .leading)
-            .background(selected ? LAAColor.selectionFill : Color.clear)
-            .contentShape(Rectangle())
+        )
+    }
+
+    static func cardMarkShape(_ item: LAAToolProposal) -> LAADecisionCardMarkShape {
+        switch item.status {
+        case .adopted, .done: .solidCircle
+        case .deferred: .hollowSquare
+        default: .solidSquare
         }
-        .buttonStyle(.plain)
-        .accessibilityAddTraits(selected ? .isSelected : [])
-        .accessibilityIdentifier("work.proposal.\(item.id)")
+    }
+
+    static func cardTitleWeight(_ item: LAAToolProposal) -> LAADecisionCardTitleWeight {
+        switch item.status {
+        case .adopted, .done: .regular
+        case .deferred: .medium
+        default: .strong
+        }
+    }
+
+    static func cardTrailingStatus(_ item: LAAToolProposal, now: Date = Date()) -> LAADecisionCardTrailingStatus? {
+        if item.status == .adopted {
+            return .init(kind: .settled, text: LAAToolProposalCopy.filterAdopted)
+        }
+        if item.status == .done {
+            return .init(kind: .settled, text: "Done")
+        }
+        if let deadline = LAADecisionCardMetrics.deadlineText(isoDate: item.deferUntil, now: now) {
+            return .init(kind: .plain, text: deadline)
+        }
+        return nil
     }
 
     private func message(title: String, detail: String? = nil, identifier: String, retry: Bool = false) -> some View {

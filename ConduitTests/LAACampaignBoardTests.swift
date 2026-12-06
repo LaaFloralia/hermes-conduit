@@ -154,6 +154,31 @@ final class LAACampaignBoardTests: XCTestCase {
         XCTAssertTrue(LAAWorkHub.boardReads(section: .sessions, page: .findings) == (findings: false, campaigns: false, proposals: false))
     }
 
+    func testCampaignCardMappingAndDeadlineUrgency() throws {
+        let now = try Self.now()
+        XCTAssertEqual(LAACampaignCopy.englishCategory(.prize), "Prize")
+        XCTAssertEqual(LAACampaignCopy.englishCategory(.signup), "Signup")
+        XCTAssertEqual(LAACampaignCopy.englishCategory(.grant), "Grant")
+        XCTAssertEqual(LAACampaignCopy.englishCategory(.unlock), "Unlock")
+        XCTAssertEqual(LAACampaignCopy.englishCategory(.perk), "Perk")
+        XCTAssertEqual(LAACampaignCopy.englishCategory(.deal), "Deal")
+
+        let rows = try items()
+        // Row 1 deadline is 2026-11-15 (same day as now) -> urgent.
+        let todayDeadline = try XCTUnwrap(LAACampaignCopy.cardDeadline(rows[1], now: now))
+        XCTAssertEqual(todayDeadline.text, "今日まで")
+        XCTAssertTrue(todayDeadline.urgent)
+        XCTAssertEqual(LAACampaignBoardView.cardTrailingStatus(rows[1], now: now), .init(kind: .urgent, text: "今日まで"))
+        // Row 1 has nil reason and non-empty conditions -> summary falls back to conditions.
+        XCTAssertEqual(LAACampaignBoardView.cardSummary(rows[1]), "フォロー＋リポスト。23:59まで")
+        XCTAssertEqual(LAACampaignBoardView.cardKeyLine(rows[1]), .init(checked: false, key: "特典", value: "なか卯お食事券1,000円分（30名）"))
+        // Row 5 deadline is 通年 -> plain undated text.
+        XCTAssertEqual(LAACampaignBoardView.cardTrailingStatus(rows[5], now: now), .init(kind: .plain, text: "通年"))
+        // Row 4 is approved -> settled status with check on key line.
+        XCTAssertEqual(LAACampaignBoardView.cardTrailingStatus(rows[4], now: now)?.kind, .settled)
+        XCTAssertEqual(LAACampaignBoardView.cardKeyLine(rows[4])?.checked, true)
+    }
+
     func testCampaignListLightAndDark() throws {
         for style in [UIUserInterfaceStyle.light, .dark] {
             let suffix = style == .dark ? "dark" : "light"

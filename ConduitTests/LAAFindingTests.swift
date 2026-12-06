@@ -152,5 +152,28 @@ final class LAAFindingTests: XCTestCase {
         XCTAssertFalse(LAAFindingBoardView.macReloadEnabled(paired: false, loading: false))
         XCTAssertFalse(LAAFindingBoardView.macReloadEnabled(paired: false, loading: true))
     }
+
+    func testFindingCardMappingCoversOpenDelegatedAndDone() throws {
+        let open = try finding(full)
+        XCTAssertEqual(LAAFindingBoardView.cardMarkShape(open), .solidSquare)
+        XCTAssertEqual(LAAFindingBoardView.cardCategory(open), "Open")
+        XCTAssertEqual(LAAFindingBoardView.cardTitleWeight(open), .strong)
+        XCTAssertEqual(LAAFindingBoardView.cardKeyLine(open), .init(checked: false, key: "対応案", value: "p=noneで追加し集計先を設定"))
+        XCTAssertNil(LAAFindingBoardView.cardNote(open))
+
+        let delegated = open.with(status: .delegated)
+        XCTAssertEqual(LAAFindingBoardView.cardMarkShape(delegated), .hollowSquare)
+        XCTAssertEqual(LAAFindingBoardView.cardCategory(delegated), "Delegated")
+        XCTAssertEqual(LAAFindingBoardView.cardTitleWeight(delegated), .medium)
+        XCTAssertEqual(LAAFindingBoardView.cardNote(delegated)?.text, LAAFindingCopy.delegated)
+
+        let done = LAAFinding(id: "fnd_0123456789abcdee", ref: "F9", title: "完了した気づき",
+                              plan: "設定を追加", status: .done, result: "設定を反映済み")
+        XCTAssertEqual(LAAFindingBoardView.cardMarkShape(done), .solidCircle)
+        XCTAssertEqual(LAAFindingBoardView.cardCategory(done), "Done")
+        XCTAssertEqual(LAAFindingBoardView.cardTitleWeight(done), .regular)
+        XCTAssertEqual(LAAFindingBoardView.cardKeyLine(done), .init(checked: true, key: "対応案", value: "設定を追加"))
+        XCTAssertEqual(LAAFindingBoardView.cardNote(done)?.text, "設定を反映済み")
+    }
 }
 #endif
