@@ -252,16 +252,39 @@ final class LAAChatDesignTests: XCTestCase {
                      "@mention must not draw a forced square background box in OwnerVerbatimText")
         XCTAssertNotNil(verbatim.attribute(.foregroundColor, at: adaRange.location, effectiveRange: nil))
 
-        // 3. Top 3D mascot 1.15x scale (~90pt) and decoupled 4-member All Staff showcase
+        // 3. Top 3D mascot 1.15x scale (~90pt), shared name-pill overlap, and
+        // decoupled 4-member All Staff showcase defaulting to Shannon (laa-cio)
         XCTAssertEqual(LAAConversationHeaderLayout.mascotSize, 90)
         XCTAssertEqual(LAAConversationHeaderLayout.compactMascotSize, 76)
+        XCTAssertEqual(LAAConversationHeaderLayout.nameOverlap(compact: false), 16)
+        XCTAssertEqual(LAAConversationHeaderLayout.nameOverlap(compact: true), 13)
         XCTAssertEqual(
             LAAGroupHeader.allStaffShowcaseProfiles,
             ["laa-monet", "laa-cio", "laa-design", "laa-cto"]
         )
+        XCTAssertEqual(LAAGroupHeader.defaultAllStaffShowcaseProfile, "laa-cio")
+        XCTAssertEqual(LAAGroupHeader.legacyAllStaffShowcaseStorageKey, "laa.allStaff.headerShowcaseProfile")
+        XCTAssertEqual(LAAGroupHeader.allStaffShowcaseStorageKey, "laa.allStaff.headerShowcaseProfile.v2")
         XCTAssertEqual(LAAGroupHeader.nextShowcaseProfile(from: "laa-monet", offset: 1), "laa-cio")
+        XCTAssertEqual(LAAGroupHeader.nextShowcaseProfile(from: "laa-cio", offset: 1), "laa-design")
+        XCTAssertEqual(LAAGroupHeader.nextShowcaseProfile(from: "laa-cio", offset: -1), "laa-monet")
         XCTAssertEqual(LAAGroupHeader.nextShowcaseProfile(from: "laa-cto", offset: 1), "laa-monet")
-        XCTAssertEqual(LAAGroupHeader.normalizedShowcaseProfile("laa-argus"), "laa-monet")
+        XCTAssertEqual(LAAGroupHeader.normalizedShowcaseProfile("laa-argus"), "laa-cio")
+        XCTAssertEqual(LAAGroupHeader.normalizedShowcaseProfile("  LAA-DESIGN "), "laa-design")
+
+        // Existing devices with stale "laa-monet" under the legacy key land on Shannon (laa-cio)
+        // while All Staff chair & default addressee routing remain Monet (laa-monet).
+        let legacyShowcaseDefaults = makeScratchDefaults("AllStaffLegacyShowcase")
+        legacyShowcaseDefaults.set(LAAGroup.monet, forKey: LAAGroupHeader.legacyAllStaffShowcaseStorageKey)
+        XCTAssertEqual(LAAGroupHeader.resolvedShowcaseProfile(in: legacyShowcaseDefaults), "laa-cio")
+        legacyShowcaseDefaults.set("laa-cto", forKey: LAAGroupHeader.allStaffShowcaseStorageKey)
+        XCTAssertEqual(LAAGroupHeader.resolvedShowcaseProfile(in: legacyShowcaseDefaults), "laa-cto")
+        legacyShowcaseDefaults.set("laa-argus", forKey: LAAGroupHeader.allStaffShowcaseStorageKey)
+        XCTAssertEqual(LAAGroupHeader.resolvedShowcaseProfile(in: legacyShowcaseDefaults), "laa-cio")
+        LAAGroupsStore.shared.resetAddressee(mentionGroup)
+        XCTAssertEqual(mentionGroup.main, LAAGroup.monet)
+        XCTAssertEqual(mentionGroup.defaultAddressee, LAAGroup.monet)
+        XCTAssertEqual(LAAGroupsStore.shared.addressee(in: mentionGroup), LAAGroup.monet)
 
         // 4. Unified Owner Confirmation queue (Decision Board owner items + approval-locked Followups, no new ledger).
         // Completion confirmation lives in the Request List only (owner, 2026-12-06).
@@ -432,6 +455,7 @@ final class LAAChatDesignTests: XCTestCase {
                     LAAChromeIconSurface(systemName: "chevron.left", tint: LAAColor.text)
                     Spacer(minLength: 4)
                     LAAGroupHeader(group: allStaff, status: "All Staff · 待機中", compact: false)
+                        .defaultAppStorage(defaults)
                     Spacer(minLength: 4)
                     LAAChromeIconSurface(systemName: "phone.fill", tint: LAAColor.link)
                 }

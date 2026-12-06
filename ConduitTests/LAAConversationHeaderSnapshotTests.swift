@@ -49,18 +49,73 @@ final class LAAConversationHeaderSnapshotTests: XCTestCase {
         #endif
     }
 
+    /// fup_373b92b7bb74 (owner, 2026-12-06): the name pill gently overlaps the
+    /// 3D mascot's lower edge via a shared `LAAConversationHeaderLayout`
+    /// constant, stays strictly below the 44pt Back/Call control row in both
+    /// regular and compact modes, and never reaches the mascot's face.
+    func testNameOverlapStaysBelowNavigationControlsAndBoundsMascot() {
+        let regular = LAAConversationHeaderLayout.nameOverlap(compact: false)
+        let compact = LAAConversationHeaderLayout.nameOverlap(compact: true)
+        XCTAssertGreaterThan(regular, 0)
+        XCTAssertGreaterThan(compact, 0)
+        XCTAssertLessThan(compact, regular)
+        XCTAssertLessThanOrEqual(regular, LAAConversationHeaderLayout.mascotSize * 0.25)
+        XCTAssertLessThanOrEqual(compact, LAAConversationHeaderLayout.compactMascotSize * 0.25)
+
+        let lift = LAAConversationHeaderLayout.topLift
+        let regularPillTop = LAAConversationHeaderLayout.mascotSize - lift - regular
+        let compactPillTop = LAAConversationHeaderLayout.compactMascotSize - lift - compact
+        XCTAssertGreaterThan(regularPillTop, LAAConversationHeaderLayout.controlHeight,
+                             "Regular name pill must stay below the Back/Call toolbar row")
+        XCTAssertGreaterThan(compactPillTop, LAAConversationHeaderLayout.controlHeight,
+                             "Compact name pill must stay below the Back/Call toolbar row")
+    }
+
+    /// fup_373b92b7bb74 (owner, 2026-12-06): All Staff top 3D showcase defaults
+    /// to Shannon (`laa-cio`) even on existing devices with stale `laa-monet`
+    /// stored under the legacy key, preserves the closed 4-member allowlist,
+    /// and never changes All Staff's Monet chair/addressee routing.
+    func testAllStaffDefaultShowcaseMigratesLegacyMonetToShannonWithoutChangingChair() {
+        let defaults = makeScratchDefaults("AllStaffShannonMigration")
+        defaults.set(LAAGroup.monet, forKey: LAAGroupHeader.legacyAllStaffShowcaseStorageKey)
+
+        XCTAssertEqual(LAAGroupHeader.allStaffShowcaseProfiles, ["laa-monet", "laa-cio", "laa-design", "laa-cto"])
+        XCTAssertEqual(LAAGroupHeader.defaultAllStaffShowcaseProfile, "laa-cio")
+        XCTAssertEqual(LAAGroupHeader.resolvedShowcaseProfile(in: defaults), "laa-cio")
+        XCTAssertEqual(LAAGroupHeader.normalizedShowcaseProfile("laa-argus"), "laa-cio")
+        XCTAssertEqual(LAAGroupHeader.normalizedShowcaseProfile(""), "laa-cio")
+
+        defaults.set("laa-design", forKey: LAAGroupHeader.allStaffShowcaseStorageKey)
+        XCTAssertEqual(LAAGroupHeader.resolvedShowcaseProfile(in: defaults), "laa-design")
+        defaults.set("laa-cfo", forKey: LAAGroupHeader.allStaffShowcaseStorageKey)
+        XCTAssertEqual(LAAGroupHeader.resolvedShowcaseProfile(in: defaults), "laa-cio")
+
+        let allStaff = LAAGroup(id: LAAGroup.allStaffID, kind: .allStaff, name: "All Staff",
+                                members: LAAGroup.eligible.map(LAAGroup.profile), main: LAAGroup.monet,
+                                context: "", sessionID: "ses-shannon-migration-check")
+        LAAGroupsStore.shared.resetAddressee(allStaff)
+        XCTAssertEqual(allStaff.main, LAAGroup.monet)
+        XCTAssertEqual(allStaff.defaultAddressee, LAAGroup.monet)
+        XCTAssertEqual(LAAGroupsStore.shared.addressee(in: allStaff), LAAGroup.monet)
+    }
+
     /// The All Staff heading as Chat lays it out on iPhone: a bar over the
     /// content, pulled up over the Back and Call row by `topOverlap`, idle
     /// (one-line pill) and on a call (status kept), at 375 and 440 pt,
-    /// default and accessibility text, light and dark. Each image is attached
-    /// and, with LAA_WRITE_SHOTS_DIR, written as after-*.png.
+    /// default and accessibility text, light and dark. Pre-seeds the legacy
+    /// `laa.allStaff.headerShowcaseProfile = "laa-monet"` key to verify
+    /// existing-device migration renders Shannon (`laa-cio`) by default.
     func testAllStaffHeadingRaisedAndOneLineLightAndDark() throws {
         let defaults = makeScratchDefaults("HeaderLiftSnapshots")
+        defaults.set(LAAGroup.monet, forKey: LAAGroupHeader.legacyAllStaffShowcaseStorageKey)
         let appState = AppState(defaults: defaults, loadSavedConnection: false, clearSessionPresentationCache: {},
                                 sessionPresentationCache: SessionPresentationCache(defaults: defaults))
         let allStaff = LAAGroup(id: LAAGroup.allStaffID, kind: .allStaff, name: "All Staff",
                                 members: LAAGroup.eligible.map(LAAGroup.profile), main: LAAGroup.monet,
                                 context: "", sessionID: "ses-header-lift-snapshot")
+        let customGroup = LAAGroup(id: "grp-dev-snapshot", kind: .custom, name: "開発チーム",
+                                   members: ["laa-cto", "laa-monet", "laa-design"], main: "laa-cto",
+                                   context: "", sessionID: "ses-custom-group-snapshot")
         let shotsDir = ProcessInfo.processInfo.environment["LAA_WRITE_SHOTS_DIR"].map { URL(fileURLWithPath: $0, isDirectory: true) }
         for width: CGFloat in [375, 440] {
             for size in [DynamicTypeSize.large, .accessibility3] {
@@ -87,6 +142,7 @@ final class LAAConversationHeaderSnapshotTests: XCTestCase {
                                         .padding(.top, -LAAConversationHeaderLayout.topOverlap)
                                 }
                         }
+                        .defaultAppStorage(defaults)
                         .environmentObject(appState)
                         .environment(\.dynamicTypeSize, size)
                         .preferredColorScheme(dark ? .dark : .light)
@@ -94,6 +150,81 @@ final class LAAConversationHeaderSnapshotTests: XCTestCase {
                     }
                 }
             }
+        }
+        // Additional visual checks: All Staff Thinking state, custom group, and 1:1 Employee chat (Light & Dark at 440pt).
+        for dark in [false, true] {
+            let mode = dark ? "dark" : "light"
+            let thinkingScreen = NavigationStack {
+                LAAColor.background.ignoresSafeArea()
+                    .navigationBarTitleDisplayMode(.inline)
+                    .toolbar {
+                        ToolbarItem(placement: .topBarLeading) {
+                            Button {} label: { Image(systemName: "chevron.left").frame(width: 44, height: 44) }
+                        }
+                        ToolbarItem(placement: .topBarTrailing) {
+                            LAAConversationControls { LAAEmployeeCallButton(reason: nil) {} }
+                        }
+                    }
+                    .safeAreaInset(edge: .top, spacing: 0) {
+                        LAAGroupHeader(group: allStaff, status: "", activity: .lively, motionState: .thinking,
+                                       isObscured: true, compact: false)
+                            .frame(maxWidth: LAAConversationHeaderLayout.nameWidth(screenWidth: 440))
+                            .frame(maxWidth: .infinity)
+                            .padding(.top, -LAAConversationHeaderLayout.topOverlap)
+                    }
+            }
+            .defaultAppStorage(defaults)
+            .environmentObject(appState)
+            .preferredColorScheme(dark ? .dark : .light)
+            try render(thinkingScreen, width: 440, height: 320, dark: dark,
+                       name: "after-allstaff-thinking-440-\(mode)", shotsDir: shotsDir)
+
+            let customScreen = NavigationStack {
+                LAAColor.background.ignoresSafeArea()
+                    .navigationBarTitleDisplayMode(.inline)
+                    .toolbar {
+                        ToolbarItem(placement: .topBarLeading) {
+                            Button {} label: { Image(systemName: "chevron.left").frame(width: 44, height: 44) }
+                        }
+                        ToolbarItem(placement: .topBarTrailing) {
+                            LAAConversationControls { LAAEmployeeCallButton(reason: nil) {} }
+                        }
+                    }
+                    .safeAreaInset(edge: .top, spacing: 0) {
+                        LAAGroupHeader(group: customGroup, status: "", isObscured: true, compact: false)
+                            .frame(maxWidth: LAAConversationHeaderLayout.nameWidth(screenWidth: 440))
+                            .frame(maxWidth: .infinity)
+                            .padding(.top, -LAAConversationHeaderLayout.topOverlap)
+                    }
+            }
+            .defaultAppStorage(defaults)
+            .environmentObject(appState)
+            .preferredColorScheme(dark ? .dark : .light)
+            try render(customScreen, width: 440, height: 320, dark: dark,
+                       name: "after-custom-group-440-\(mode)", shotsDir: shotsDir)
+
+            let directScreen = NavigationStack {
+                LAAColor.background.ignoresSafeArea()
+                    .navigationBarTitleDisplayMode(.inline)
+                    .toolbar {
+                        ToolbarItem(placement: .topBarLeading) {
+                            Button {} label: { Image(systemName: "chevron.left").frame(width: 44, height: 44) }
+                        }
+                        ToolbarItem(placement: .topBarTrailing) {
+                            LAAConversationControls { LAAEmployeeCallButton(reason: nil) {} }
+                        }
+                    }
+                    .safeAreaInset(edge: .top, spacing: 0) {
+                        LAAEmployeeHeader(profile: "laa-monet", name: "Monet", status: "", isObscured: true, compact: false)
+                            .frame(maxWidth: LAAConversationHeaderLayout.nameWidth(screenWidth: 440))
+                            .frame(maxWidth: .infinity)
+                            .padding(.top, -LAAConversationHeaderLayout.topOverlap)
+                    }
+            }
+            .environmentObject(appState)
+            .preferredColorScheme(dark ? .dark : .light)
+            try render(directScreen, width: 440, height: 320, dark: dark,
+                       name: "after-employee-monet-440-\(mode)", shotsDir: shotsDir)
         }
     }
 
