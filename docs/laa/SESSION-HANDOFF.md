@@ -2,7 +2,7 @@
 
 最初に読む入口。社長の呼び名は「AIアプリ」「LAAアプリ」。ここには現行の進め方と状態だけを置き、経緯はgit logとLinearに任せる。古くなった記述は書き足さずに置き換える。
 
-最終更新: 2026-12-06（製品 `1ca1839074f3`、iPhone TestFlight `2612061559`・Mac `2612061714`［両Mac配置一致］の配信版を記載。UI全面刷新［判断カード4面・Projects進捗メーター＆Campanula改名・Planタブ改名＆時系列刷新・Goalsタイムライン＆G1-G3修正・Tasks見出し帯削除・flow_settled自動取下げ］＋Haru接続タイムアウト15秒化・マスコット待機輪郭統一を同梱）
+最終更新: 2026-12-06（製品・gate `ad83bbb023ec`［base `d1842ee46655` / merge base `407c8e21cbc3` / 撤去 `ca040449`］、iPhone TestFlight `2612062134`・Mac `2612062220`［Mac mini配置一致］の配信版を記載。Chat側Project機能・ポケモンサイズ表を撤去［端末内 `ChatProjects.json`・Work要件Project・上流project chatsは保全］、シミュレータ規則をオンデマンド `laa-sim` へ更新。gate log: `~/.local/state/laa-app-gate/hortensia/runs/20261206-202452-789118-ad83bbb0-pre`・`20261206-225138-822585-ad83bbb0-post`）
 
 ## 位置づけ
 
