@@ -107,13 +107,22 @@ export function createDecisionService({ store, sessionStore = null, sessions = n
   followupsFile = typeof store?.file === 'string' ? join(dirname(store.file), 'all-staff-followups.json') : null }) {
   const sessionRef = (id) => refs?.('session', id) ?? null;
   const followupsState = followupsFile ? createJsonFile({ file: followupsFile, initial: () => ({ items: [] }) }) : null;
+  let cachedFollowups = { view: null, index: null };
   // One read of each store per call, indexed in memory (PROJECT-RULES).
-  function relatedContext() {
+  function relatedContext(allSessions = null) {
     let index = null, sessionsById = new Map(), sessionsByAgent = new Map();
-    try { index = indexRelatedFollowups(followupsState?.readView().items); } catch { index = null; }
+    try {
+      const view = followupsState?.readView() ?? null;
+      if (view) {
+        if (view !== cachedFollowups.view) {
+          cachedFollowups = { view, index: indexRelatedFollowups(view.items) };
+        }
+        index = cachedFollowups.index;
+      }
+    } catch { index = null; }
     if (index) {
       try {
-        for (const r of sessionStore?.all() ?? []) {
+        for (const r of allSessions ?? sessionStore?.all() ?? []) {
           sessionsById.set(r.id, r);
           const agent = lowerId(r.delegate?.sessionId);
           if (agent && !sessionsByAgent.has(agent)) sessionsByAgent.set(agent, r);
@@ -217,12 +226,29 @@ export function createDecisionService({ store, sessionStore = null, sessions = n
         }
       } catch { report('decision_flow_settled_retry'); }
     }
+    const goneChecks = new Map();
+    const checkKey = (source) => `${source?.sessionId ?? ''}\0${source?.paseoAgentId ?? ''}`;
+    for (const r of records) {
+      if (settled.has(r.id)) continue;
+      const needsCheck = r.status === 'open'
+        || (r.status === 'answered' && r.delivery?.state === 'failed' && !GONE.includes(r.delivery.error));
+      if (needsCheck && r.source?.paseoAgentId && daemon) {
+        const key = checkKey(r.source);
+        if (!goneChecks.has(key)) goneChecks.set(key, askerGone(r.source, confirmedDeleted));
+      }
+    }
+    const goneResults = new Map();
+    if (goneChecks.size) {
+      const entries = [...goneChecks.entries()];
+      const resolved = await Promise.all(entries.map(([, p]) => p));
+      entries.forEach(([key], idx) => goneResults.set(key, resolved[idx]));
+    }
     for (const r of records) {
       if (settled.has(r.id)) continue;
       if (r.status === 'open') {
-        if (await askerGone(r.source, confirmedDeleted)) store.withdraw(r.id, 'source_gone', { ifOpen: true });
+        if (goneResults.get(checkKey(r.source))) store.withdraw(r.id, 'source_gone', { ifOpen: true });
       } else if (r.status === 'answered' && r.delivery?.state === 'failed') {
-        const reason = GONE.includes(r.delivery.error) ? r.delivery.error : await askerGone(r.source, confirmedDeleted);
+        const reason = GONE.includes(r.delivery.error) ? r.delivery.error : goneResults.get(checkKey(r.source));
         if (reason) store.retire(r.id, reason, r.delivery.messageId);
       }
     }
@@ -236,7 +262,7 @@ export function createDecisionService({ store, sessionStore = null, sessions = n
     if (!local && now() - listSyncedAt >= LIST_FRESH_MS) {
       listSyncing ??= (async () => {
         try {
-          await sessions?.syncDaemon();
+          await sessions?.syncDaemon({ syncDecisions: false });
           await reconcile();
           await sync();
           listSyncedAt = now();
@@ -244,13 +270,18 @@ export function createDecisionService({ store, sessionStore = null, sessions = n
       })();
       await listSyncing;
     }
-    const related = relatedContext();
+    const allSessions = (local || sessions) ? (sessionStore?.all() ?? []) : null;
+    const related = relatedContext(allSessions);
     const items = store.all().filter((r) => onDecisionBoard(r, now())).map((r) => withRelated({ kind: 'board', ...view(r) }, related, r.source ?? {}));
-    for (const r of (local || sessions) ? sessionStore?.all() ?? [] : []) {
-      if (!awaitingNative(r)) continue;
+    const nativeSessions = allSessions ? allSessions.filter(awaitingNative) : [];
+    const nativeDetails = !local && nativeSessions.length
+      ? await Promise.all(nativeSessions.map((r) => sessions.decision(r.id)))
+      : [];
+    for (let i = 0; i < nativeSessions.length; i += 1) {
+      const r = nativeSessions[i];
       // Native requests stay in their persisted session records and use the
       // existing typed ticket/reply path. The local CLI reads the synced mirror.
-      const detail = !local && await sessions.decision(r.id);
+      const detail = !local && nativeDetails[i];
       const first = detail?.requests?.[0];
       items.push({ kind: 'session', sessionId: r.id, ref: sessionRef(r.id), title: r.name, status: 'open', category: 'unmarked', ownerKind: null,
         summary: first?.questions?.[0]?.question || first?.name || '判断待ち', kinds: r.pending?.kinds ?? [],

@@ -505,17 +505,19 @@ export function createSessionService({
   function invalidateSync() {
     lastSyncAt = -Infinity;
   }
-  async function syncDaemon({ force = false } = {}) {
-    await decisions?.sync();
+  async function syncDaemon({ force = false, syncDecisions = true } = {}) {
+    if (syncDecisions) await decisions?.sync();
     if (!daemon) return;
     if (!force && now() - lastSyncAt < syncFreshMs) return;
     if (syncInFlight) return syncInFlight;
     syncInFlight = (async () => {
       await switcher.recover();
-      const agents = await daemon.list();
       // Paseo's pin belongs to the workspace. A failed read leaves every
       // local choice as it is rather than reading as "all unpinned".
-      const workspaces = await daemon.workspacePins().catch(() => null);
+      const [agents, workspaces] = await Promise.all([
+        daemon.list(),
+        daemon.workspacePins().catch(() => null),
+      ]);
       const pins = workspaces && new Map(workspaces.map((row) => [row.id, row.pinnedAt != null]));
       const workspaceTitles = new Map((workspaces ?? []).map((row) => [row.id, row.title]));
       const parents = new Map();
@@ -571,7 +573,7 @@ export function createSessionService({
             const sameHead = lastSpan && obs && lastSpan.provider === (obs.provider ?? null) && lastSpan.model === obs.model;
             const lastToMs = lastSpan ? Date.parse(lastSpan.to) : -Infinity;
             const updatedMs = Date.parse(a.updatedAt ?? '');
-            const shouldFold = !sameHead || state.phase === 'running'
+            const shouldFold = !sameHead || previous?.phase !== state.phase
               || (Number.isFinite(updatedMs) && updatedMs > lastToMs)
               || (now() - lastToMs >= 60_000);
             return shouldFold ? foldModelLog(prevLog, obs, new Date(now()).toISOString()) : prevLog;

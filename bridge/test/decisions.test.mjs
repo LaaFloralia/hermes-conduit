@@ -1044,3 +1044,37 @@ test('settled flow withdraws its open decisions: the rules, the badge and the bo
   const broken = createDecisionService({ store: f.store, now: f.now, daemon: f.daemon, notify: null, settledDecisions: () => { throw new Error('flows unreadable'); } });
   assert.equal((await broken.list()).items.filter((item) => item.status === 'open').length, 3);
 });
+
+test('list passes syncDecisions=false to syncDaemon and checks distinct askers concurrently', async (t) => {
+  const f = fixture(t);
+  f.service.add(request({ requestId: 'p1', title: '項目1', source: { paseoAgentId: 'agent-a' } }));
+  f.service.add(request({ requestId: 'p2', title: '項目2', source: { paseoAgentId: 'agent-b' } }));
+  f.service.add(request({ requestId: 'p3', title: '項目3', source: { paseoAgentId: 'agent-a' } }));
+  let active = 0, maxConcurrent = 0, calls = 0;
+  const syncDaemonArgs = [];
+  const slowDaemon = {
+    async status(agentId) {
+      calls += 1;
+      active += 1;
+      maxConcurrent = Math.max(maxConcurrent, active);
+      await new Promise((r) => setTimeout(r, 30));
+      active -= 1;
+      return { id: agentId, archivedAt: null };
+    },
+  };
+  const service = createDecisionService({
+    store: f.store,
+    now: f.now,
+    daemon: slowDaemon,
+    notify: null,
+    sessions: {
+      async syncDaemon(opts) { syncDaemonArgs.push(opts); },
+      async decision() { return null; },
+    },
+  });
+  const { items } = await service.list();
+  assert.equal(items.length, 3);
+  assert.deepEqual(syncDaemonArgs, [{ syncDecisions: false }]);
+  assert.equal(calls, 2, 'deduplicates askerGone by source agent');
+  assert.equal(maxConcurrent, 2, 'runs distinct askerGone checks concurrently');
+});

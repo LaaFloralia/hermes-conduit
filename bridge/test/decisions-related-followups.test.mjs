@@ -157,6 +157,6 @@ test('reads the sessions store once per list call regardless of decision count',
   const { items } = await ctx.service.list({ local: true });
   assert.equal(items.length, 8);
   for (const item of items) assert.equal(item.relatedFollowups.length, 1);
-  // One read for the related index and one for the native-request loop that list already had.
-  assert.equal(ctx.sessionReads(), 2);
+  // Single read shared between the related index and the native-request loop.
+  assert.equal(ctx.sessionReads(), 1);
 });
