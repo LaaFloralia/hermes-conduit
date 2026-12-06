@@ -2,18 +2,44 @@
 import XCTest
 @testable import Conduit
 
-/// VQ-01/VQ-10 pure state-machine coverage: clip choice, exact playback rate,
-/// bounded crossfades, accessibility/low-power freezing, and emoji-free words.
+/// Always-thinking motion state-machine coverage: all eight states resolve to
+/// the thinking clip at rate 1.0 when allowed, still when disallowed, large
+/// thinking clip preference, art metrics bounds, and emoji-free words.
 @MainActor
 final class LAAStaffMotionMachineTests: XCTestCase {
     private let idleURL = URL(fileURLWithPath: "/tmp/monet-idle-512.mov")
     private let thinkingURL = URL(fileURLWithPath: "/tmp/monet-thinking-512.mov")
+    private let thinkingLargeURL = URL(fileURLWithPath: "/tmp/monet-thinking-768.mov")
     private let researchURL = URL(fileURLWithPath: "/tmp/monet-research-512.mov")
     private let callIdleURL = URL(fileURLWithPath: "/tmp/monet-idle-768.mov")
     private let avatarURL = URL(fileURLWithPath: "/tmp/monet-avatar-512.png")
 
     private var assets: StaffAssets {
-        StaffAssets(avatar: avatarURL, hero: nil, loop: idleURL, thinkingLoop: thinkingURL, researchLoop: researchURL, callIdleLoop: callIdleURL, turn: nil, defaultMark: nil)
+        StaffAssets(
+            avatar: avatarURL,
+            hero: nil,
+            loop: idleURL,
+            thinkingLoop: thinkingURL,
+            thinkingLargeLoop: nil,
+            researchLoop: researchURL,
+            callIdleLoop: callIdleURL,
+            turn: nil,
+            defaultMark: nil
+        )
+    }
+
+    private var assetsWithLargeThinking: StaffAssets {
+        StaffAssets(
+            avatar: avatarURL,
+            hero: nil,
+            loop: idleURL,
+            thinkingLoop: thinkingURL,
+            thinkingLargeLoop: thinkingLargeURL,
+            researchLoop: researchURL,
+            callIdleLoop: callIdleURL,
+            turn: nil,
+            defaultMark: nil
+        )
     }
 
     private func resolve(
@@ -42,28 +68,17 @@ final class LAAStaffMotionMachineTests: XCTestCase {
         )
     }
 
-    func testAllEightStatesUseTheExactPlaybackRates() {
-        let expectations: [(LAAStaffMotionState, Float, LAAStaffClipKind, Bool)] = [
-            (.idle, 1.0, .idle, true),
-            (.thinking, 1.0, .thinking, true),
-            (.researching, 1.0, .research, true),
-            (.tool, 1.12, .research, true),
-            (.speaking, 1.4, .idle, true),
-            (.listening, 0.85, .idle, true),
-            (.done, 1.0, .still, false),
-            (.error, 0.0, .still, false),
-        ]
+    func testAllEightStatesResolveToThinkingAtRateOneWhenAllowed() {
         XCTAssertEqual(LAAStaffMotionState.allCases.count, 8)
-        for (state, rate, clip, plays) in expectations {
+        let baseline = resolve(.idle)
+        for state in LAAStaffMotionState.allCases {
             let decision = resolve(state)
-            XCTAssertEqual(decision.playbackRate, rate, state.rawValue)
-            XCTAssertEqual(decision.clip, clip, state.rawValue)
-            XCTAssertEqual(decision.shouldPlayVideo, plays, state.rawValue)
-            if plays {
-                XCTAssertFalse(decision.freezesFrameOne, state.rawValue)
-            } else {
-                XCTAssertTrue(decision.freezesFrameOne, state.rawValue)
-            }
+            XCTAssertEqual(decision, baseline, "state change must not alter clip or rate: \(state.rawValue)")
+            XCTAssertEqual(decision.clip, .thinking, state.rawValue)
+            XCTAssertEqual(decision.url(in: assets), thinkingURL, state.rawValue)
+            XCTAssertEqual(decision.playbackRate, 1.0, state.rawValue)
+            XCTAssertTrue(decision.shouldPlayVideo, state.rawValue)
+            XCTAssertFalse(decision.freezesFrameOne, state.rawValue)
         }
     }
 
@@ -78,80 +93,67 @@ final class LAAStaffMotionMachineTests: XCTestCase {
         XCTAssertEqual(resolve(.idle, requestedCrossfade: 0.8).crossfadeDuration, 0.20)
     }
 
-    func testReduceMotionLowPowerCompactAndErrorFreezeOnFrameOneStill() {
-        let cases: [(String, LAAStaffMotionDecision)] = [
-            ("reduceMotion", resolve(.idle, reduceMotion: true)),
-            ("lowPower", resolve(.thinking, lowPower: true)),
-            ("compact", resolve(.tool, surface: .compact)),
-            ("error", resolve(.error)),
-        ]
-        for (name, decision) in cases {
-            XCTAssertFalse(decision.shouldPlayVideo, name)
-            XCTAssertTrue(decision.freezesFrameOne, name)
-            XCTAssertEqual(decision.clip, .still, name)
-            XCTAssertNil(decision.url(in: assets), name)
+    func testReduceMotionLowPowerAndCompactFreezeOnStillAcrossAllStates() {
+        for state in LAAStaffMotionState.allCases {
+            let cases: [(String, LAAStaffMotionDecision)] = [
+                ("reduceMotion", resolve(state, reduceMotion: true)),
+                ("lowPower", resolve(state, lowPower: true)),
+                ("compact", resolve(state, surface: .compact)),
+            ]
+            for (name, decision) in cases {
+                XCTAssertFalse(decision.shouldPlayVideo, "\(name)/\(state.rawValue)")
+                XCTAssertTrue(decision.freezesFrameOne, "\(name)/\(state.rawValue)")
+                XCTAssertEqual(decision.clip, .still, "\(name)/\(state.rawValue)")
+                XCTAssertEqual(decision.playbackRate, 0.0, "\(name)/\(state.rawValue)")
+                XCTAssertNil(decision.url(in: assets), "\(name)/\(state.rawValue)")
+            }
+            XCTAssertEqual(cases[0].1.crossfadeDuration, 0.0)
+            XCTAssertEqual(cases[1].1.crossfadeDuration, 0.0)
         }
-        XCTAssertEqual(cases[0].1.crossfadeDuration, 0.0)
-        XCTAssertEqual(cases[1].1.crossfadeDuration, 0.0)
     }
 
     func testOffscreenInactiveAndScrollingPlaybackAlsoFreezeWithoutVideo() {
-        for (name, decision) in [
-            ("invisible", resolve(.idle, visible: false)),
-            ("inactive", resolve(.idle, active: false)),
-            ("scrolling", resolve(.speaking, scrolling: true)),
-        ] {
-            XCTAssertFalse(decision.shouldPlayVideo, name)
-            XCTAssertTrue(decision.freezesFrameOne, name)
-            XCTAssertEqual(decision.clip, .still, name)
+        for state in LAAStaffMotionState.allCases {
+            for (name, decision) in [
+                ("invisible", resolve(state, visible: false)),
+                ("inactive", resolve(state, active: false)),
+                ("scrolling", resolve(state, scrolling: true)),
+            ] {
+                XCTAssertFalse(decision.shouldPlayVideo, "\(name)/\(state.rawValue)")
+                XCTAssertTrue(decision.freezesFrameOne, "\(name)/\(state.rawValue)")
+                XCTAssertEqual(decision.clip, .still, "\(name)/\(state.rawValue)")
+                XCTAssertEqual(decision.playbackRate, 0.0, "\(name)/\(state.rawValue)")
+            }
         }
     }
 
-    func testCallSurfaceAndLargeSizesPreferThe768CallIdleLoop() {
-        let smallChat = resolve(.idle, surface: .chat, size: 40)
-        XCTAssertEqual(smallChat.clip, .idle)
-        XCTAssertEqual(smallChat.url(in: assets), idleURL)
-
-        let largeChat = resolve(.idle, surface: .chat, size: 160)
-        XCTAssertEqual(largeChat.clip, .callIdle)
-        XCTAssertEqual(largeChat.url(in: assets), callIdleURL)
-
-        let call = resolve(.listening, surface: .call, size: 40)
-        XCTAssertEqual(call.clip, .callIdle)
-        XCTAssertEqual(call.url(in: assets), callIdleURL)
-        XCTAssertEqual(call.playbackRate, 0.85)
-    }
-
-
-    func testResearchLoopResolvesAndResearchingFallsBackToThinking() {
+    func testCallSurfaceAndLargeSizesPreferThinkingLargeLoopWhenAvailable() {
         let resolver = StaffAssetResolver(root: URL(fileURLWithPath: "/tmp/staff-root"), exists: { _ in true })
         let resolved = resolver.resolve(profile: "laa-monet")
+        XCTAssertEqual(resolved.thinkingLoop?.lastPathComponent, "monet-thinking-512.mov")
+        XCTAssertEqual(resolved.thinkingLargeLoop?.lastPathComponent, "monet-thinking-768.mov")
         XCTAssertEqual(resolved.researchLoop?.lastPathComponent, "monet-research-512.mov")
 
-        let researching = resolve(.researching)
-        XCTAssertEqual(researching.clip, .research)
-        XCTAssertEqual(researching.url(in: assets), researchURL)
-        XCTAssertEqual(researching.playbackRate, 1.0)
-        XCTAssertTrue(researching.shouldPlayVideo)
-        XCTAssertFalse(researching.freezesFrameOne)
+        let smallChat = resolve(.idle, surface: .chat, size: 82, assets: assetsWithLargeThinking)
+        XCTAssertEqual(smallChat.clip, .thinking)
+        XCTAssertEqual(smallChat.url(in: assetsWithLargeThinking), thinkingURL)
+        XCTAssertEqual(smallChat.playbackRate, 1.0)
 
-        let noResearch = StaffAssets(avatar: avatarURL, loop: idleURL, thinkingLoop: thinkingURL, callIdleLoop: callIdleURL)
-        let fallback = resolve(.researching, assets: noResearch)
-        XCTAssertEqual(fallback.clip, .thinking)
-        XCTAssertEqual(fallback.url(in: noResearch), thinkingURL)
-    }
+        let largeChat = resolve(.thinking, surface: .chat, size: 160, assets: assetsWithLargeThinking)
+        XCTAssertEqual(largeChat.clip, .thinkingLarge)
+        XCTAssertEqual(largeChat.url(in: assetsWithLargeThinking), thinkingLargeURL)
+        XCTAssertEqual(largeChat.playbackRate, 1.0)
 
-    func testToolUsesResearchLoopAt112PercentAndFallsBackToThinking() {
-        let tool = resolve(.tool)
-        XCTAssertEqual(tool.clip, .research)
-        XCTAssertEqual(tool.url(in: assets), researchURL)
-        XCTAssertEqual(tool.playbackRate, 1.12)
+        let call = resolve(.listening, surface: .call, size: 40, assets: assetsWithLargeThinking)
+        XCTAssertEqual(call.clip, .thinkingLarge)
+        XCTAssertEqual(call.url(in: assetsWithLargeThinking), thinkingLargeURL)
+        XCTAssertEqual(call.playbackRate, 1.0)
 
-        let noResearch = StaffAssets(avatar: avatarURL, loop: idleURL, thinkingLoop: thinkingURL, callIdleLoop: callIdleURL)
-        let fallback = resolve(.tool, assets: noResearch)
-        XCTAssertEqual(fallback.clip, .thinking)
-        XCTAssertEqual(fallback.url(in: noResearch), thinkingURL)
-        XCTAssertEqual(fallback.playbackRate, 1.12)
+        // When no 768 thinking loop exists yet, call and large sizes still play the 512 thinking loop at 1.0.
+        let callFallback = resolve(.speaking, surface: .call, size: 280, assets: assets)
+        XCTAssertEqual(callFallback.clip, .thinking)
+        XCTAssertEqual(callFallback.url(in: assets), thinkingURL)
+        XCTAssertEqual(callFallback.playbackRate, 1.0)
     }
 
     func testChatToolClassificationSeparatesResearchFromExecution() {
@@ -174,20 +176,43 @@ final class LAAStaffMotionMachineTests: XCTestCase {
         XCTAssertEqual(LAAChatWorking.motionState(isBusy: true, toolRunning: true, failed: true, runningToolName: "search_web"), .error)
     }
 
-    func testMissingLargeLoopFallsBackToThe512LoopAndMissingThinkingFallsBackToIdle() {
-        let noLarge = StaffAssets(avatar: avatarURL, loop: idleURL, thinkingLoop: thinkingURL, callIdleLoop: nil)
-        let large = resolve(.idle, surface: .call, size: 270, assets: noLarge)
-        XCTAssertEqual(large.clip, .idle)
-        XCTAssertEqual(large.url(in: noLarge), idleURL)
+    func testMissingThinkingClipsFallBackToIdleAndEmptyStaysStill() {
+        let noThinking = StaffAssets(avatar: avatarURL, loop: idleURL, thinkingLoop: nil, thinkingLargeLoop: nil, callIdleLoop: callIdleURL)
+        let small = resolve(.thinking, surface: .chat, size: 40, assets: noThinking)
+        XCTAssertEqual(small.clip, .idle)
+        XCTAssertEqual(small.url(in: noThinking), idleURL)
+        XCTAssertEqual(small.playbackRate, 1.0)
 
-        let noThinking = StaffAssets(avatar: avatarURL, loop: idleURL, thinkingLoop: nil, callIdleLoop: callIdleURL)
-        let thinking = resolve(.thinking, surface: .chat, size: 40, assets: noThinking)
-        XCTAssertEqual(thinking.clip, .idle)
-        XCTAssertEqual(thinking.url(in: noThinking), idleURL)
+        let call = resolve(.idle, surface: .call, size: 280, assets: noThinking)
+        XCTAssertEqual(call.clip, .callIdle)
+        XCTAssertEqual(call.url(in: noThinking), callIdleURL)
+        XCTAssertEqual(call.playbackRate, 1.0)
 
         let empty = resolve(.idle, assets: StaffAssets())
         XCTAssertEqual(empty.clip, .still)
         XCTAssertFalse(empty.shouldPlayVideo)
+        XCTAssertEqual(empty.playbackRate, 0.0)
+    }
+
+    func testArtMetricsTableCoversAllStaffAndNoThinkingClipUsesScaleOne() {
+        for staff in LAAStaff.allCases {
+            guard let metrics = LAAStaffArtMetrics.metrics(for: staff.rawValue) else {
+                XCTFail("missing art metrics for \(staff.rawValue)")
+                continue
+            }
+            XCTAssertGreaterThanOrEqual(metrics.scale, LAAStaffArtMetrics.minScale)
+            XCTAssertLessThanOrEqual(metrics.scale, LAAStaffArtMetrics.maxScale)
+            let heightError = abs(metrics.compensatedHeight - metrics.still.height) / metrics.still.height
+            let bottomError = abs(metrics.compensatedBottom - metrics.still.bottom)
+            XCTAssertLessThanOrEqual(heightError, 0.03, staff.rawValue)
+            XCTAssertLessThanOrEqual(bottomError, 0.015, staff.rawValue)
+            XCTAssertEqual(
+                LAAStaffArtMetrics.compensation(for: staff.rawValue, isThinkingClip: false),
+                .identity,
+                staff.rawValue
+            )
+        }
+        XCTAssertEqual(LAAStaffArtMetrics.compensation(forProfile: "laa-unknown", isThinkingClip: true), .identity)
     }
 
     #if DEBUG
