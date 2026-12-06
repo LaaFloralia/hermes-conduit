@@ -3407,9 +3407,13 @@ final class AppState: ObservableObject {
         stopGrokLiveConversation()
         stopLocalLiveConversation()
         #if LAA_BUILD
-        if laaCallHandoff == nil { stopLAAHaruCallForBoundary() }
-        #endif
+        if laaCallHandoff == nil {
+            stopLAAHaruCallForBoundary()
+            showSidebar = false
+        }
+        #else
         showSidebar = false
+        #endif
         if minimisedLiveVoice == .geminiLive { minimisedLiveVoice = nil }
         showGeminiLiveSheet = true
         if !geminiLiveController.isActive {
@@ -3497,6 +3501,9 @@ final class AppState: ObservableObject {
         }
         #endif
         if voiceCallRecorder?.engine == .geminiLive { finishVoiceCallRecording() }
+        #if LAA_BUILD
+        LAAStaffCallActivityController.shared.reconcile(hasActiveCall: isVoiceCallInProgress)
+        #endif
     }
 
     /// Personal text (the host's memory and persona) isn't kept around
@@ -3617,6 +3624,9 @@ final class AppState: ObservableObject {
         voiceBackgroundJobSupervisor.detachLiveThread()
         dropQwenLiveHostContext()
         if voiceCallRecorder?.engine == .qwenLive { finishVoiceCallRecording() }
+        #if LAA_BUILD
+        LAAStaffCallActivityController.shared.reconcile(hasActiveCall: isVoiceCallInProgress)
+        #endif
     }
 
     /// Personal text (the host's memory and persona) isn't kept around
@@ -4201,6 +4211,9 @@ final class AppState: ObservableObject {
         voiceBackgroundJobSupervisor.detachLiveThread()
         dropGPTLiveHostContext()
         if voiceCallRecorder?.engine == .gptLive { finishVoiceCallRecording() }
+        #if LAA_BUILD
+        LAAStaffCallActivityController.shared.reconcile(hasActiveCall: isVoiceCallInProgress)
+        #endif
     }
 
     /// Personal text (the host's memory and persona) isn't kept around
@@ -4527,6 +4540,9 @@ final class AppState: ObservableObject {
         dropGrokLiveHostContext()
         voiceBackgroundJobSupervisor.liveCallReadsReplies = false
         if voiceCallRecorder?.engine == .grokLive { finishVoiceCallRecording() }
+        #if LAA_BUILD
+        LAAStaffCallActivityController.shared.reconcile(hasActiveCall: isVoiceCallInProgress)
+        #endif
     }
 
     /// Personal text (the host's memory and persona) isn't kept around
@@ -4714,11 +4730,11 @@ final class AppState: ObservableObject {
             let client = try await self.clientForVoiceRequest()
             if let thread = self.voiceBackgroundJobSupervisor.liveThread {
                 let runtimeID = try await self.liveVoiceThreadRuntime(thread)
-                return LocalLiveTurnRunner.Chat(runtimeID: runtimeID, profile: thread.profile)
+                return LocalLiveTurnRunner.Chat(runtimeID: runtimeID, profile: self.effectiveVoiceThreadProfile(thread))
             }
             if let own = self.localLiveOwnChat {
                 let runtimeID = try await self.liveVoiceThreadRuntime(own)
-                return LocalLiveTurnRunner.Chat(runtimeID: runtimeID, profile: own.profile)
+                return LocalLiveTurnRunner.Chat(runtimeID: runtimeID, profile: self.effectiveVoiceThreadProfile(own))
             }
             // A call from Home or Siri has no chat: its first turn makes one,
             // and the rest of the call goes on there.
@@ -4932,9 +4948,13 @@ final class AppState: ObservableObject {
         stopGPTLiveConversation()
         stopGrokLiveConversation()
         #if LAA_BUILD
-        if laaCallHandoff == nil { stopLAAHaruCallForBoundary() }
-        #endif
+        if laaCallHandoff == nil {
+            stopLAAHaruCallForBoundary()
+            showSidebar = false
+        }
+        #else
         showSidebar = false
+        #endif
         if minimisedLiveVoice == .localLive { minimisedLiveVoice = nil }
         showLocalLiveSheet = true
         if !localLiveController.isActive {
@@ -5035,6 +5055,9 @@ final class AppState: ObservableObject {
         }
         #endif
         if voiceCallRecorder?.engine == .localLive { finishVoiceCallRecording() }
+        #if LAA_BUILD
+        LAAStaffCallActivityController.shared.reconcile(hasActiveCall: isVoiceCallInProgress)
+        #endif
     }
 
     /// Boundary teardown (disconnect, server/profile change, sign-out, or
@@ -5112,6 +5135,17 @@ final class AppState: ObservableObject {
                 }
                 // Same model/provider as a composer-created chat, and the
                 // same refusal when Hermes lands it in another profile.
+                #if LAA_BUILD
+                if let staffProfile = self.laaStaffCallPlan?.profile,
+                   !staffProfile.isEmpty,
+                   !self.profilesMatch(staffProfile, self.activeProfile) {
+                    let created = try await client.createSession(inProfile: staffProfile)
+                    if let returnedProfile = created.profile, !self.profilesMatch(returnedProfile, staffProfile) {
+                        throw HermesError.invalidResponse
+                    }
+                    return (created.sessionId, created.storedSessionId)
+                }
+                #endif
                 let profile = self.activeProfile
                 // Voice jobs can run on their own (faster) model and
                 // reasoning level, chosen in Voice settings.
@@ -6601,8 +6635,8 @@ final class AppState: ObservableObject {
         // the switch to its profile, then the chat.
         let owner = rowProfile(session)
         if owner != activeProfile {
-            // A switch ends a call: say so here, where the tap was.
-            guard !isVoiceCallInProgress else {
+            // A switch ends a call that cannot survive profile changes: say so here, where the tap was.
+            guard !isVoiceCallBlockingProfileSwitch else {
                 showSessionMutationNotice(AppLocalization.string("End the call to open a chat in another profile."))
                 return
             }
@@ -6817,7 +6851,7 @@ final class AppState: ObservableObject {
     /// its way shows its call screen.
     func widgetLaunchPendingLinkChanged(_ link: WidgetLaunchLink?) {
         #if LAA_BUILD
-        if let link, link.action == .employeeChat, !isVoiceCallInProgress,
+        if let link, link.action == .employeeChat, !voiceCallBlocksWidgetLink(link),
            let workspace = link.workspace {
             if laaEmployeeChatPreview.workspace != workspace { laaReleaseEmployeeOpeningSend() }
             laaEmployeeTransportLoss = nil
@@ -6842,7 +6876,7 @@ final class AppState: ObservableObject {
         } else {
             endWaitingCall(owner: .widget)
         }
-        let pending = link?.action == .newChat && !isVoiceCallInProgress ? link?.workspace : nil
+        let pending = link?.action == .newChat && link.map { !voiceCallBlocksWidgetLink($0) } == true ? link?.workspace : nil
         guard pending != pendingNewChat else { return }
         pendingNewChat = pending
         // The new chat is the one on screen now, not a chat picked in the
@@ -9159,7 +9193,7 @@ final class AppState: ObservableObject {
             openLinkedBotChat(owner)
             return
         }
-        guard !isVoiceCallInProgress else {
+        guard !isVoiceCallBlockingProfileSwitch else {
             showCallRefusal(AppLocalization.string("End the call to open a chat in another profile."))
             return
         }
@@ -9529,6 +9563,9 @@ final class AppState: ObservableObject {
         if isGPTLiveActive || showGPTLiveSheet || minimisedLiveVoice == .gptLive { closeGPTLiveConversation() }
         if isGrokLiveActive || showGrokLiveSheet || minimisedLiveVoice == .grokLive { closeGrokLiveConversation() }
         if isLocalLiveActive || showLocalLiveSheet || minimisedLiveVoice == .localLive { closeLocalLiveConversation() }
+        #if LAA_BUILD
+        LAAStaffCallActivityController.shared.reconcile(hasActiveCall: isVoiceCallInProgress)
+        #endif
     }
 
     // MARK: Finding chats from a call
@@ -9539,7 +9576,11 @@ final class AppState: ObservableObject {
     /// of the chats Conduit lists.
     func searchChatsForVoice(_ query: String) async throws -> [VoiceChatMatch] {
         guard isConnected, let dashboardTicketBridge else { throw HermesError.notConnected }
+        #if LAA_BUILD
+        let profile = laaStaffCallProfile
+        #else
         let profile = activeProfile
+        #endif
         do {
             let response = try await dashboardTicketBridge.requestJSON(path: VoiceChatFinder.path(query: query, profile: profile))
             return VoiceChatFinder.matches(from: response)
@@ -9553,7 +9594,12 @@ final class AppState: ObservableObject {
     /// once and the summary kept on the host.
     func readChatForVoice(_ sessionID: String) async throws -> VoiceResumeContext {
         guard isConnected, dashboardTicketBridge != nil else { throw HermesError.notConnected }
-        guard let context = await voiceResumeContext(sessionID: sessionID, profile: activeProfile) else {
+        #if LAA_BUILD
+        let profile = laaStaffCallProfile
+        #else
+        let profile = activeProfile
+        #endif
+        guard let context = await voiceResumeContext(sessionID: sessionID, profile: profile) else {
             // Said to the model, not shown: not localized.
             throw VoiceAudioError.unavailable("Conduit couldn't read that chat.")
         }
@@ -9783,9 +9829,26 @@ final class AppState: ObservableObject {
         return VoiceThreadTarget(runtimeSessionID: sessionID, storedSessionID: stored, title: activeSessionTitle, profile: bot)
     }
 
+    /// Effective profile for a call's attached thread: its explicit bot
+    /// profile, else the running employee call's captured profile so switching
+    /// profiles to browse other chats keeps the call targeting its own thread.
+    func effectiveVoiceThreadProfile(_ thread: VoiceThreadTarget) -> String? {
+        if let profile = thread.profile, !profile.isEmpty { return profile }
+        #if LAA_BUILD
+        if let staffProfile = laaStaffCallPlan?.profile, !staffProfile.isEmpty {
+            return staffProfile
+        }
+        #endif
+        return nil
+    }
+
     /// Whether `thread` is the chat on screen now.
     func isOpenChat(_ thread: VoiceThreadTarget) -> Bool {
         guard let sessionID = activeSessionId else { return false }
+        if let threadProfile = effectiveVoiceThreadProfile(thread),
+           !Self.profilesMatch(threadProfile, conversationIdentityProfile) {
+            return false
+        }
         // Reopened, the chat runs under a new runtime id; its durable id
         // still names it.
         let ids = knownSessionIDs(for: sessionID).union(chatOwnSessionIDs(for: sessionID))
@@ -9794,8 +9857,9 @@ final class AppState: ObservableObject {
 
     private func liveVoiceThreadIsBusy(_ thread: VoiceThreadTarget) async -> Bool {
         if isOpenChat(thread) { return isBusy }
+        let targetProfile = effectiveVoiceThreadProfile(thread)
         guard let client = try? await clientForVoiceRequest(),
-              let rows = try? await client.activeSessions(inProfile: thread.profile) else { return false }
+              let rows = try? await client.activeSessions(inProfile: targetProfile) else { return false }
         return rows.contains { row in
             (thread.owns(sessionID: row.runtimeSessionId) || thread.owns(sessionID: row.storedSessionId)) && row.isRunning
         }
@@ -9806,11 +9870,12 @@ final class AppState: ObservableObject {
     func liveVoiceThreadRuntime(_ thread: VoiceThreadTarget) async throws -> String {
         let client = try await clientForVoiceRequest()
         if isOpenChat(thread), let sessionID = activeSessionId { return sessionID }
-        let rows = (try? await client.activeSessions(inProfile: thread.profile)) ?? []
+        let targetProfile = effectiveVoiceThreadProfile(thread)
+        let rows = (try? await client.activeSessions(inProfile: targetProfile)) ?? []
         if let live = rows.first(where: { thread.owns(sessionID: $0.runtimeSessionId) || thread.owns(sessionID: $0.storedSessionId) }) {
             return live.runtimeSessionId
         }
-        return try await client.openSession(thread.storedSessionID ?? thread.runtimeSessionID, profile: thread.profile).sessionId
+        return try await client.openSession(thread.storedSessionID ?? thread.runtimeSessionID, profile: targetProfile).sessionId
     }
 
     /// The chat resumed again by its stored id, for a runtime Hermes no
@@ -9828,12 +9893,13 @@ final class AppState: ObservableObject {
         // The chat's own resume already moved it off the dead runtime: its
         // runtime is the live one, and a second resume would only mint another.
         if isOpenChat(thread), let current = activeSessionId, current != deadRuntimeID { return current }
-        let resumed = try await openChatResumeSession(storedID, using: client, compact: true, profile: thread.profile)
+        let targetProfile = effectiveVoiceThreadProfile(thread)
+        let resumed = try await openChatResumeSession(storedID, using: client, compact: true, profile: targetProfile)
         let recoveredID = resumed.sessionId
         guard !recoveredID.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
             throw HermesError.invalidResponse
         }
-        let profile = thread.profile ?? activeProfile
+        let profile = targetProfile ?? activeProfile
         // The identity check the compression recovery runs: the resume must
         // answer for this conversation, never move the chat to another one.
         let selected = ConversationIdentity(
@@ -9916,7 +9982,8 @@ final class AppState: ObservableObject {
         // Re-read right before the send: a turn running there (typed on
         // another device) is waited for. A failed read fails the send rather
         // than risk steering it.
-        let rows = try await client.activeSessions(inProfile: thread.profile)
+        let targetProfile = effectiveVoiceThreadProfile(thread)
+        let rows = try await client.activeSessions(inProfile: targetProfile)
         if rows.contains(where: { row in
             (row.runtimeSessionId == target || thread.owns(sessionID: row.runtimeSessionId)
                 || thread.owns(sessionID: row.storedSessionId)) && row.isRunning
@@ -9926,7 +9993,7 @@ final class AppState: ObservableObject {
         await surfaceReport?.value
         let outcome = try await sendCallPromptTakingOver(
             runtimeID: target, otherSessionIDs: [thread.runtimeSessionID, thread.storedSessionID].compactMap { $0 },
-            profile: thread.profile,
+            profile: targetProfile,
             stillWanted: stillWanted
         ) {
             try await client.sendPrompt(target, text: text)
@@ -10024,10 +10091,14 @@ final class AppState: ObservableObject {
         }
         guard let bridge = dashboardTicketBridge else { return nil }
         // One profile for every read: a reply from another profile's history
-        // is never read out. A Bot Chat's history is in the bot's profile.
+        // is never read out. A Bot Chat or active staff call keeps its own
+        // profile even while the user browses another workspace.
+        let owner = currentDashboardRuntimeOwner()
         let workspace = activeProfile
-        guard let turn = await latestSavedThreadReply(thread, bridge: bridge, profile: thread.profile ?? workspace),
-              workspace == activeProfile else { return nil }
+        let explicitProfile = effectiveVoiceThreadProfile(thread)
+        guard let turn = await latestSavedThreadReply(thread, bridge: bridge, profile: explicitProfile ?? workspace),
+              let owner, ownsDashboardRuntime(owner),
+              explicitProfile != nil || workspace == activeProfile else { return nil }
         return (turn.reply, false, turn.prompt)
     }
 
@@ -10249,10 +10320,48 @@ final class AppState: ObservableObject {
     }
 
     /// A call runs somewhere: on this screen or minimised, in CarPlay, on
-    /// the Watch, or a call from Hermes. A profile switch would end it.
+    /// the Watch, or a call from Hermes.
     var isVoiceCallInProgress: Bool {
         isVoiceInUse || minimisedLiveVoice != nil || isCarPlayVoiceSurfaceActive
             || isWatchVoiceCallActive || isNativeHermesCallActive
+    }
+
+    /// Whether the active voice call owns its own transport and profile scope
+    /// (Haru Live, Local Live, Gemini Live, Qwen Live, Grok Live, GPT Live)
+    /// so browsing chats in another profile/workspace on the same dashboard
+    /// keeps the call running uninterrupted.
+    var hasProfileSwitchSurvivingVoiceCall: Bool {
+        guard !showVoiceSheet,
+              !voiceConversationController.hasLiveVoiceSession,
+              !isCarPlayVoiceSurfaceActive,
+              !isWatchVoiceCallActive,
+              !isNativeHermesCallActive else { return false }
+        #if LAA_BUILD
+        if laaHaruCallShown || isLAAHaruActive || laaCallHandoff != nil { return true }
+        #endif
+        return isLiveVoiceCallActive || minimisedLiveVoice != nil
+            || showGeminiLiveSheet || showQwenLiveSheet || showGPTLiveSheet
+            || showGrokLiveSheet || showLocalLiveSheet
+    }
+
+    /// A voice call is running that switching profiles on the active dashboard
+    /// would tear down (classic voice, native Hermes call, CarPlay, or Watch).
+    var isVoiceCallBlockingProfileSwitch: Bool {
+        isVoiceCallInProgress && !hasProfileSwitchSurvivingVoiceCall
+    }
+
+    /// Whether an active call blocks opening `link`. Starting a second call
+    /// (`.talk`) or switching to another dashboard is still refused; browsing
+    /// chats across profiles on the same dashboard is allowed during live calls.
+    func voiceCallBlocksWidgetLink(_ link: WidgetLaunchLink) -> Bool {
+        guard isVoiceCallInProgress else { return false }
+        if link.action == .talk { return true }
+        guard let workspace = link.workspace else { return false }
+        if workspace.dashboardID != activeDashboardID { return true }
+        if isVoiceCallBlockingProfileSwitch {
+            return !(link.action == .open && workspace.profile == activeProfile)
+        }
+        return false
     }
 
     /// The saved call voice started in a chat continues: the open chat's,
@@ -25429,7 +25538,7 @@ final class AppState: ObservableObject {
                 // (it's read again above), so nothing is adopted until then.
                 // During a call that retry waits for the call to end, as the
                 // switch would: retried now, it could run out of time first.
-                if let profileCallRefusal, isVoiceCallInProgress {
+                if let profileCallRefusal, isVoiceCallBlockingProfileSwitch {
                     traceStage = "call in progress (bot roster)"
                     showCallRefusal(profileCallRefusal)
                     return callOutcome
@@ -25458,7 +25567,7 @@ final class AppState: ObservableObject {
                 // A lookup that failed proves nothing either way: it is
                 // asked again on a retry, and nothing is adopted until then.
                 // During a call, the retry waits for the call to end.
-                if let profileCallRefusal, isVoiceCallInProgress {
+                if let profileCallRefusal, isVoiceCallBlockingProfileSwitch {
                     traceStage = "call in progress (bot chat lookup)"
                     showCallRefusal(profileCallRefusal)
                     return callOutcome
@@ -25513,8 +25622,8 @@ final class AppState: ObservableObject {
         if let targetProfile, targetProfile != activeProfile {
             // A call can have started (one from Hermes needs no tap) while
             // the checks above waited on the gateway; a notification or a
-            // chat link never ends it with the switch.
-            if let profileCallRefusal, isVoiceCallInProgress {
+            // chat link never ends a call that profile switch would tear down.
+            if let profileCallRefusal, isVoiceCallBlockingProfileSwitch {
                 traceStage = "call in progress"
                 showCallRefusal(profileCallRefusal)
                 return callOutcome
@@ -25527,7 +25636,7 @@ final class AppState: ObservableObject {
             ) else {
                 // A call that started during the switch refuses it the
                 // same way, and says so; anything else may pass on a retry.
-                guard sparesCalls, isVoiceCallInProgress else { return .retry }
+                guard sparesCalls, isVoiceCallBlockingProfileSwitch else { return .retry }
                 traceStage = "call in progress (profile switch)"
                 return callOutcome
             }
@@ -25847,10 +25956,11 @@ final class AppState: ObservableObject {
     let laaEmployeeChatPreview = LAAEmployeeChatPreview()
 
     func laaIsEmployeeChatWaiting(for workspace: WidgetWorkspaceID) -> Bool {
-        guard isSceneActive, networkPathUsable, !isVoiceCallInProgress,
+        guard isSceneActive, networkPathUsable,
               laaOpeningEmployeeChat == workspace.profile, laaEmployeeChatPreview.workspace == workspace,
               laaEmployeeChatPreview.failure == nil,
               let pending = widgetLaunchCoordinator.pendingLink, pending.action == .employeeChat,
+              !voiceCallBlocksWidgetLink(pending),
               pending.workspace == workspace else { return false }
         return !(showLogin && widgetAwaitingInteractiveAuthenticationDashboardID == workspace.dashboardID)
     }
@@ -32656,8 +32766,8 @@ final class AppState: ObservableObject {
             }
             guard !isProfileSwitching, target != activeProfile, connection == savedConnection else { return false }
             // A call that rang in meanwhile says so, whether or not the
-            // ticket came: the call alone stops the switch.
-            guard !isVoiceCallInProgress else {
+            // ticket came: a call that cannot survive profile switch stops it.
+            guard !isVoiceCallBlockingProfileSwitch else {
                 showCallRefusal(callRefusal)
                 return false
             }
@@ -32764,32 +32874,33 @@ final class AppState: ObservableObject {
             connection = freshConnection
             client = nextClient
             clearPendingDecisionRestorationGuard()
-            // A profile switch ends any live or suspended Voice conversation
-            // from the outgoing profile. Persist the outgoing mute and tear
-            // down BEFORE the identity flip: the sheet's deferred onDismiss
-            // re-enters closeVoiceConversation after the switch, and its
-            // hasLiveVoiceSession guard makes that a no-op so the outgoing
-            // mute can never be persisted under the target profile.
-            if showVoiceSheet {
-                var preferences = loadVoiceProfilePreferences(profile: activeProfile)
-                preferences.outputMuted = voiceConversationController.isOutputMuted
-                saveVoiceProfilePreferences(preferences, profile: activeProfile)
+            // A live/Haru voice call owns its own transport and profile scope,
+            // so browsing another profile on the same dashboard preserves it.
+            // Classic voice and other modes tied to the active profile still
+            // tear down BEFORE the identity flip.
+            let preserveLiveVoiceCall = hasProfileSwitchSurvivingVoiceCall
+            if !preserveLiveVoiceCall {
+                if showVoiceSheet {
+                    var preferences = loadVoiceProfilePreferences(profile: activeProfile)
+                    preferences.outputMuted = voiceConversationController.isOutputMuted
+                    saveVoiceProfilePreferences(preferences, profile: activeProfile)
+                }
+                voiceConversationController.stop()
+                stopQwenLiveConversation()
+                stopGeminiLiveConversation()
+                stopGPTLiveConversation()
+                stopGrokLiveConversation()
+                stopLocalLiveConversation()
+                #if LAA_BUILD
+                stopLAAHaruCallForBoundary()
+                #endif
+                retireVoiceBackgroundJobs()
+                showVoiceSheet = false
+                clearClassicVoiceCards()
+                suspendedVoiceConversation = nil
+                voiceSheetShouldAutoListen = false
+                voiceControllerSessionProfile = nil
             }
-            voiceConversationController.stop()
-            stopQwenLiveConversation()
-        stopGeminiLiveConversation()
-            stopGPTLiveConversation()
-            stopGrokLiveConversation()
-            stopLocalLiveConversation()
-            #if LAA_BUILD
-            stopLAAHaruCallForBoundary()
-            #endif
-            retireVoiceBackgroundJobs()
-            showVoiceSheet = false
-            clearClassicVoiceCards()
-            suspendedVoiceConversation = nil
-            voiceSheetShouldAutoListen = false
-            voiceControllerSessionProfile = nil
             // The outgoing profile's list as it shows now, for switching back.
             recordSavedChatList()
             // Fence any residual deferred cache write scheduled under the
@@ -39391,6 +39502,9 @@ final class AppState: ObservableObject {
         // stale-true until the next lifecycle event (a CarPlay-presented
         // conversation keeps it open by the same rule).
         reassertVoiceSurfaceGate()
+        #if LAA_BUILD
+        LAAStaffCallActivityController.shared.reconcile(hasActiveCall: isVoiceCallInProgress)
+        #endif
     }
 
     /// The chat a Classic voice call started fresh, archived on the host
@@ -40935,9 +41049,9 @@ extension AppState {
     }
 
     /// A message hit in another profile's chat that All hasn't listed: its
-    /// link's way, refused with a notice during a call.
+    /// link's way, refused with a notice only during a call that profile switch would end.
     func openOtherProfileChat(_ id: String, inProfile profile: String) {
-        guard !isVoiceCallInProgress else {
+        guard !isVoiceCallBlockingProfileSwitch else {
             showSessionMutationNotice(AppLocalization.string("End the call to open a chat in another profile."))
             return
         }
@@ -40945,13 +41059,13 @@ extension AppState {
     }
 
     /// New Chat from All's menu: here, or in `profile` after a switch to
-    /// it. A switch ends a call, so none while one is up.
+    /// it. Refused only during a call that profile switch would end.
     func startNewChat(inProfile profile: String) {
         guard profile != activeProfile else {
             startNewChat()
             return
         }
-        guard !isVoiceCallInProgress else {
+        guard !isVoiceCallBlockingProfileSwitch else {
             showSessionMutationNotice(AppLocalization.string("End the call to open a chat in another profile."))
             return
         }

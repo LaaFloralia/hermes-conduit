@@ -705,5 +705,76 @@ final class LAAEmployeeCallPlanTests: XCTestCase {
         XCTAssertEqual(app.laaStaffCallPlan, widgetPlan)
         app.laaStaffCallPlan = nil
     }
+
+    func testActiveLiveCallAllowsBrowsingOtherProfileChatsOnSameDashboard() throws {
+        let harness = CarPlayVoiceCoordinatorTests.makeSharedHarness()
+        addTeardownBlock { [defaults = harness.defaults, suite = harness.defaultsSuiteName] in
+            defaults.removePersistentDomain(forName: suite)
+        }
+        let app = harness.appState
+        let dashboardID = try XCTUnwrap(app.activeDashboardID)
+        let otherDashboardID = UUID()
+        app.setActiveProfileForTesting("laa-researcher")
+        app.laaStaffCallPlan = try XCTUnwrap(app.laaEmployeeCallPlan(profile: "laa-researcher"))
+        app.showLocalLiveSheet = true
+        defer {
+            app.showLocalLiveSheet = false
+            app.laaStaffCallPlan = nil
+        }
+
+        XCTAssertTrue(app.isVoiceCallInProgress)
+        XCTAssertTrue(app.hasProfileSwitchSurvivingVoiceCall)
+        XCTAssertFalse(app.isVoiceCallBlockingProfileSwitch)
+
+        let otherProfileChat = try XCTUnwrap(WidgetLaunchLink(
+            action: .employeeChat,
+            workspace: WidgetWorkspaceID(dashboardID: dashboardID, profile: "laa-cfo"),
+            reference: nil
+        ))
+        XCTAssertFalse(app.voiceCallBlocksWidgetLink(otherProfileChat),
+                       "same-dashboard employee chat navigation stays open during a live call")
+
+        let secondCall = try XCTUnwrap(WidgetLaunchLink(
+            action: .talk,
+            workspace: WidgetWorkspaceID(dashboardID: dashboardID, profile: "laa-cfo"),
+            reference: nil
+        ))
+        XCTAssertTrue(app.voiceCallBlocksWidgetLink(secondCall),
+                      "starting a second concurrent call must still be blocked")
+
+        let otherDashboardChat = try XCTUnwrap(WidgetLaunchLink(
+            action: .employeeChat,
+            workspace: WidgetWorkspaceID(dashboardID: otherDashboardID, profile: "laa-cfo"),
+            reference: nil
+        ))
+        XCTAssertTrue(app.voiceCallBlocksWidgetLink(otherDashboardChat),
+                      "switching to another Hermes dashboard must still be blocked during a call")
+    }
+
+    func testEffectiveVoiceThreadProfilePreservesStaffCallProfileAcrossProfileSwitch() throws {
+        let harness = CarPlayVoiceCoordinatorTests.makeSharedHarness()
+        addTeardownBlock { [defaults = harness.defaults, suite = harness.defaultsSuiteName] in
+            defaults.removePersistentDomain(forName: suite)
+        }
+        let app = harness.appState
+        app.setActiveProfileForTesting("laa-researcher")
+        app.activeSessionId = "fermi-session"
+        app.laaStaffCallPlan = try XCTUnwrap(app.laaEmployeeCallPlan(profile: "laa-researcher"))
+        defer { app.laaStaffCallPlan = nil }
+
+        let thread = VoiceThreadTarget(
+            runtimeSessionID: "fermi-session",
+            storedSessionID: "fermi-stored",
+            title: "Fermi",
+            profile: nil
+        )
+        XCTAssertEqual(app.effectiveVoiceThreadProfile(thread), "laa-researcher")
+        XCTAssertTrue(app.isOpenChat(thread))
+
+        app.setActiveProfileForTesting("laa-cfo")
+        XCTAssertEqual(app.effectiveVoiceThreadProfile(thread), "laa-researcher")
+        XCTAssertFalse(app.isOpenChat(thread),
+                       "another employee's workspace must not match the call's open chat")
+    }
 }
 #endif

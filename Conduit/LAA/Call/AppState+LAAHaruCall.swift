@@ -159,6 +159,7 @@ extension AppState {
             if laaStaffCallPlan?.isHaru == true {
                 laaStaffCallPlan = nil
             }
+            LAAStaffCallActivityController.shared.reconcile(hasActiveCall: isVoiceCallInProgress)
         }
     }
 

@@ -70,7 +70,8 @@ struct LAAMacShell: View {
             .modifier(LAADecisionBadgeSync(bridge: bridge, active: scenePhase != .background))
             .safeAreaInset(edge: .top, spacing: 0) {
                 if let context = employeeCalls.snapshot?.context,
-                   !conversationVisible || context.profile != appState.conversationIdentityProfile
+                   !conversationVisible || appState.laaOpeningEmployeeChat != nil
+                    || context.profile != appState.conversationIdentityProfile
                     || context.conversationID != appState.activeSessionId {
                     LAAInCallBar(calls: employeeCalls, profile: context.profile, conversationID: context.conversationID)
                 }

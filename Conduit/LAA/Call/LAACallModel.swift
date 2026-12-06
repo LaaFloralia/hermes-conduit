@@ -88,6 +88,13 @@ final class LAAEmployeeCallCoordinator: ObservableObject {
         control.onUpdate = { [weak self] update in self?.receive(update) }
     }
 
+    deinit {
+        Task { @MainActor in
+            let active = AppStateRuntimeRegistry.shared.existing?.isVoiceCallInProgress ?? false
+            LAAStaffCallActivityController.shared.reconcile(hasActiveCall: active)
+        }
+    }
+
     var unavailableReason: String? { control.unavailableReason }
 
     func bindVoiceControl(_ appState: AppState) {

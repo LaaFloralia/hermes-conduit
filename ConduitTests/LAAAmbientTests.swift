@@ -167,6 +167,29 @@ final class LAAAmbientTests: XCTestCase {
         XCTAssertFalse(LAAStaffCallActivityState.differs(.init(phase: .listening, connectedAt: Date(timeIntervalSince1970: 10), endedAt: Date()), from: a))
     }
 
+    func testCallActivityReconciliationEndsStaleAndDuplicateActivities() {
+        XCTAssertEqual(
+            LAAStaffCallActivityState.activitiesToEnd(activeIDs: ["a1", "a2"], trackedID: "a1", hasActiveCall: false),
+            ["a1", "a2"],
+            "all call activities end when no call is active"
+        )
+        XCTAssertEqual(
+            LAAStaffCallActivityState.activitiesToEnd(activeIDs: ["a1", "a2"], trackedID: "a1", hasActiveCall: true),
+            ["a2"],
+            "only stray duplicates end while a tracked call is active"
+        )
+        XCTAssertEqual(
+            LAAStaffCallActivityState.activitiesToEnd(activeIDs: ["a1"], trackedID: nil, hasActiveCall: true),
+            ["a1"],
+            "untracked leftover cards end even when another call state is active"
+        )
+        XCTAssertEqual(
+            LAAStaffCallActivityState.activitiesToEnd(activeIDs: ["a1"], trackedID: "a1", hasActiveCall: true, enabled: false),
+            ["a1"],
+            "disabling Live Activities ends the active call card too"
+        )
+    }
+
     func testWidgetStillForProfilesAndTurnLinks() {
         XCTAssertEqual(LAAWidgetStaffArt.imageName(profile: "laa-monet"), "LAAStaffAvatar-monet")
         XCTAssertEqual(LAAWidgetStaffArt.imageName(profile: "laa-monet-dots"), "LAAStaffAvatar-monet")

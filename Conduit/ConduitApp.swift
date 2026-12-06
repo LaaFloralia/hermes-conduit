@@ -176,6 +176,12 @@ final class ConduitAppDelegate: NSObject, UIApplicationDelegate, UNUserNotificat
             // Lock Screen progress of a turn sent before a relaunch (#605):
             // the chat's stream can still update and end it.
             LiveTurnActivities.shared.adoptExisting()
+            #if LAA_BUILD && !targetEnvironment(macCatalyst)
+            // Any call Live Activity still present at cold launch belongs to a
+            // previous process whose call has already ended: dismiss immediately.
+            LAAStaffCallActivityController.shared.installLifecycleObservers()
+            LAAStaffCallActivityController.shared.reconcile(hasActiveCall: false)
+            #endif
             #endif
             // Hermes dictations whose words never came, from this run's
             // predecessor too: offered in the composer for Retry.
