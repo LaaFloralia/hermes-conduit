@@ -68,6 +68,7 @@ extension View {
 ///   Mode — 外観: System / Light / Dark, the most frequent appearance change.
 ///   Theme — 外観の組: the five theme sets as their two colour dots.
 ///   Notifications — 通知: whether this iPhone receives them; on/off.
+///   Lofi — 作業用BGM: one-tap random Lofi radio playback, next station, and stop.
 /// Left in Settings: model defaults (each Chat picks its model in the composer), Chat, Voice, calls,
 /// skills, predictive input, data and licences.
 struct LAAAppSettingsCard: View {
@@ -75,6 +76,7 @@ struct LAAAppSettingsCard: View {
     /// The Mac sidebar already shows the connection line above the entry; the card does not repeat it.
     var showsMac = true
     var showsSettingsEntry = true
+    @ObservedObject var bgm: LAABGMPlayer = .shared
     @EnvironmentObject private var appState: AppState
     @EnvironmentObject private var bridge: LAABridgeSession
     @ObservedObject private var notifications = PushNotificationService.shared
@@ -114,6 +116,8 @@ struct LAAAppSettingsCard: View {
             .disabled(notifications.isWorking)
         }
         .accessibilityIdentifier("laa.tabbar.notifications")
+        LAASettingsCardDivider()
+        LAABGMRow(player: bgm)
         if showsSettingsEntry {
             LAASettingsCardDivider()
             LAASettingsCardEntry(action: openSettings)

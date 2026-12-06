@@ -26,6 +26,10 @@ enum VoiceAudioIntent: Equatable {
     case conversationPlayback
     /// Output-only speech outside a Voice Conversation (Read Aloud, TTS test).
     case standalonePlayback
+    /// Background work music (LAA Lofi BGM). Ranks below all voice and speech
+    /// intents and just above wakeListening, yielding immediately whenever any
+    /// higher-priority owner or native call appears.
+    case backgroundMusic
     /// Foreground wake phrase listening (#174). The lowest-priority owner:
     /// any other intent takes the session over, and AppState disarms the
     /// wake listener as soon as another owner appears.
@@ -235,6 +239,14 @@ final class VoiceAudioSessionCoordinator: ObservableObject {
     /// speaker the call screen can turn off. Published for the call
     /// screens, which leave the Speaker button to CallKit then.
     @Published private(set) var isInNativeCall = false
+    /// Non-published mirror set before `isInNativeCall` so synchronous `@Published`
+    /// `willSet` observers releasing a lease never deactivate CallKit's session.
+    private var nativeCallActive = false
+
+    /// True while any owner ranked above `backgroundMusic` (conversation
+    /// capture or playback, standalone speech playback, dictation, recording,
+    /// or a native CallKit call) holds the session.
+    @Published private(set) var hasVoiceOrSpeechOwner = false
 
     /// "Place calls as phone calls" (VoicePhoneCalls): a conversation the
     /// user starts plays like a phone call, on the earpiece, rather than
@@ -263,6 +275,9 @@ final class VoiceAudioSessionCoordinator: ObservableObject {
         case conversation
         /// Output-only `.playback` with media coexistence: standalone speech.
         case standalonePlayback
+        /// Output-only `.playback` reusing the standalone playback
+        /// configuration: background work music, ranked just above wakeListening.
+        case backgroundMusic
         /// `.playAndRecord` + `.default`, mixing with other apps' audio:
         /// foreground wake phrase listening.
         case wakeListening
@@ -287,6 +302,11 @@ final class VoiceAudioSessionCoordinator: ObservableObject {
     /// running for a turn, and dictation started under wake listening never
     /// heard anything (#333).
     var onWakeListenerMustYield: (@MainActor () -> Void)?
+
+    /// Single consumer: LAA Lofi BGM player. Called synchronously before a
+    /// higher-priority owner or native call changes the audio session so
+    /// background music can pause playback and release its lease immediately.
+    var onBackgroundMusicMustYield: (@MainActor () -> Void)?
 
     /// True while anything other than the wake listener holds the session.
     var hasOwnersOtherThanWakeListening: Bool {
@@ -337,6 +357,9 @@ final class VoiceAudioSessionCoordinator: ObservableObject {
         if intent != .wakeListening, leases.values.contains(.wakeListening) {
             onWakeListenerMustYield?()
         }
+        if Self.outranksBackgroundMusic(intent), leases.values.contains(.backgroundMusic) {
+            onBackgroundMusicMustYield?()
+        }
         let lease = VoiceAudioLease(id: UUID())
         let displaced = intent == .conversationCapture ? Array(takeoverHandlers.values) : []
         leases[lease.id] = intent
@@ -344,6 +367,7 @@ final class VoiceAudioSessionCoordinator: ObservableObject {
             try applyDominantPolicy()
         } catch {
             leases.removeValue(forKey: lease.id)
+            refreshHasVoiceOrSpeechOwner()
             audioSessionLogger.error(
                 "audio intent acquisition failed for \(Self.describe(intent), privacy: .public): \(LogRedaction.describing(error), privacy: .public)"
             )
@@ -357,6 +381,7 @@ final class VoiceAudioSessionCoordinator: ObservableObject {
             compensatingReapplyForRemainingOwners()
             throw error
         }
+        refreshHasVoiceOrSpeechOwner()
         audioSessionLogger.debug(
             "audio intent acquired: \(Self.describe(intent), privacy: .public) (owners: \(self.leases.count))"
         )
@@ -375,6 +400,7 @@ final class VoiceAudioSessionCoordinator: ObservableObject {
     func release(_ lease: VoiceAudioLease) {
         guard let intent = leases.removeValue(forKey: lease.id) else { return }
         takeoverHandlers.removeValue(forKey: lease.id)
+        refreshHasVoiceOrSpeechOwner()
         notifyOwnersChanged()
         do {
             try applyDominantPolicy()
@@ -460,12 +486,17 @@ final class VoiceAudioSessionCoordinator: ObservableObject {
     /// session CallKit activated, and a conversation already holding the
     /// session moves onto the call's policy here.
     func configureForNativeCall(onlyWhenActivated: Bool = false) {
+        nativeCallActive = true
         isInNativeCall = true
         isNativeCallAudioActive = false
         placedCallRequiresActivation = onlyWhenActivated
         // Raised first: a conversation already holding the session must
         // move onto the call's policy even if this category change fails.
         needsReapply = true
+        if leases.values.contains(.backgroundMusic) {
+            onBackgroundMusicMustYield?()
+        }
+        refreshHasVoiceOrSpeechOwner()
         let configuration = VoiceAudioSessionConfiguration.nativeCall
         do {
             try session.setCategory(configuration.category, mode: configuration.mode, options: configuration.options)
@@ -500,10 +531,12 @@ final class VoiceAudioSessionCoordinator: ObservableObject {
     /// default, the earpiece when the user's calls are phone-style.
     func nativeCallEnded() {
         guard isInNativeCall else { return }
+        nativeCallActive = false
         isInNativeCall = false
         isNativeCallAudioActive = false
         placedCallRequiresActivation = false
         needsReapply = true
+        refreshHasVoiceOrSpeechOwner()
         guard !leases.isEmpty else { return }
         do {
             try applyDominantPolicy()
@@ -552,10 +585,29 @@ final class VoiceAudioSessionCoordinator: ObservableObject {
         if leases.values.contains(.standalonePlayback) {
             return .standalonePlayback
         }
+        if leases.values.contains(.backgroundMusic) {
+            return .backgroundMusic
+        }
         if leases.values.contains(.wakeListening) {
             return .wakeListening
         }
         return nil
+    }
+
+    private static func outranksBackgroundMusic(_ intent: VoiceAudioIntent) -> Bool {
+        switch intent {
+        case .conversationCapture, .conversationPlayback, .standalonePlayback:
+            return true
+        case .backgroundMusic, .wakeListening:
+            return false
+        }
+    }
+
+    private func refreshHasVoiceOrSpeechOwner() {
+        let active = isInNativeCall || leases.values.contains(where: Self.outranksBackgroundMusic)
+        if hasVoiceOrSpeechOwner != active {
+            hasVoiceOrSpeechOwner = active
+        }
     }
 
     private func notifyOwnersChanged() {
@@ -631,18 +683,18 @@ final class VoiceAudioSessionCoordinator: ObservableObject {
                     }
                 }
                 appliedPolicy = .conversation
-            case .standalonePlayback:
-                // Chosen when standalone speech takes the session: alongside
-                // other media it mixes and ducks as before; with nothing else
-                // playing it owns the session, which is what makes Read Aloud
-                // the Now Playing app (lock screen, Control Center, AirPods
-                // play/pause, #373).
+            case .standalonePlayback, .backgroundMusic:
+                // Chosen when standalone speech or background music takes the
+                // session: alongside other media it mixes and ducks as before;
+                // with nothing else playing it owns the session, which is what
+                // makes Read Aloud or Lofi BGM the Now Playing app (lock screen,
+                // Control Center, AirPods play/pause, #373).
                 let configuration = session.isOtherAudioPlaying
                     ? VoiceAudioSessionConfiguration.standalonePlayback
                     : VoiceAudioSessionConfiguration.standaloneNowPlaying
                 try session.setCategory(configuration.category, mode: configuration.mode, options: configuration.options)
                 try session.setActive(true, options: [])
-                appliedPolicy = .standalonePlayback
+                appliedPolicy = target
             case .wakeListening:
 #if LAA_BUILD
                 // Also covers a route-change recovery with an existing lease.
@@ -658,7 +710,7 @@ final class VoiceAudioSessionCoordinator: ObservableObject {
                 // nothing while Hermes thinks or between listens; a
                 // deactivation there dropped the Speaker button's override,
                 // and the call came back on the earpiece every turn.
-                if !isInNativeCall {
+                if !isInNativeCall && !nativeCallActive {
                     try session.setActive(false, options: .notifyOthersOnDeactivation)
                 }
                 appliedPolicy = nil
@@ -684,6 +736,7 @@ final class VoiceAudioSessionCoordinator: ObservableObject {
         case .conversationCapture: return "conversationCapture"
         case .conversationPlayback: return "conversationPlayback"
         case .standalonePlayback: return "standalonePlayback"
+        case .backgroundMusic: return "backgroundMusic"
         case .wakeListening: return "wakeListening"
         }
     }
@@ -692,6 +745,7 @@ final class VoiceAudioSessionCoordinator: ObservableObject {
         switch policy {
         case .conversation: return "conversation"
         case .standalonePlayback: return "standalone"
+        case .backgroundMusic: return "backgroundMusic"
         case .wakeListening: return "wakeListening"
         case nil: return "inactive"
         }
