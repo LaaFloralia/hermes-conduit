@@ -39730,7 +39730,7 @@ final class AppState: ObservableObject {
         loadVoiceProfilePreferences(profile: activeProfile)
     }
 
-    private func saveVoiceProfilePreferences(_ preferences: VoiceProfilePreferences, profile: String) {
+    func saveVoiceProfilePreferences(_ preferences: VoiceProfilePreferences, profile: String) {
         guard let data = try? JSONEncoder().encode(preferences) else { return }
         defaults.set(data, forKey: voicePreferencesKey(profile: profile))
     }

@@ -42,6 +42,39 @@ struct LAAGroupHeader: View {
     @State private var showEditor = false
     @State private var dragOffset: CGFloat = 0
 
+    struct HeaderTitle: Equatable {
+        let primary: String
+        let role: String?
+    }
+
+    /// Resolves the top header pill's primary text and optional role label.
+    /// In All Staff, shows the currently selected/displayed staff member's name
+    /// beside their canonical `LAAStaff.role` instead of fixed "All Staff".
+    /// Custom and scheduled (routines) groups keep their group name unchanged.
+    static func headerTitle(isAllStaff: Bool, groupName: String, staff: LAAStaff, profile: String? = nil) -> HeaderTitle {
+        if isAllStaff {
+            let resolvedProfile = profile ?? LAAGroup.profile(staff)
+            let role = LAAChatPerson.role(profile: resolvedProfile, name: staff.name) ?? staff.role
+            return HeaderTitle(primary: LAAChatPerson.name(staff.name), role: role)
+        }
+        return HeaderTitle(primary: groupName, role: nil)
+    }
+
+    static func accessibilitySummary(isAllStaff: Bool, groupName: String, staff: LAAStaff,
+                                     statusLine: String?, profile: String? = nil) -> (label: String, value: String) {
+        let title = headerTitle(isAllStaff: isAllStaff, groupName: groupName, staff: staff, profile: profile)
+        if let role = title.role, !role.isEmpty {
+            return (
+                label: LAACopy.Groups.headerLabel("\(title.primary)（\(role)）"),
+                value: statusLine ?? "\(title.primary) · \(role)"
+            )
+        }
+        return (
+            label: LAACopy.Groups.headerLabel(groupName),
+            value: statusLine ?? LAAChatPerson.name(staff.name)
+        )
+    }
+
     /// All Staff top header cycles strictly among these 4 members (owner, 2026-12-05),
     /// completely decoupled from the bottom `@mention` addressee selector.
     static let allStaffShowcaseProfiles: [String] = [
@@ -141,6 +174,16 @@ struct LAAGroupHeader: View {
                       memberCount: group.members.count)
     }
 
+    private var resolvedTitle: HeaderTitle {
+        Self.headerTitle(isAllStaff: group.isAllStaff, groupName: group.name,
+                         staff: displayedStaff, profile: displayedProfile)
+    }
+
+    private var accessibilityText: (label: String, value: String) {
+        Self.accessibilitySummary(isAllStaff: group.isAllStaff, groupName: group.name,
+                                  staff: displayedStaff, statusLine: line, profile: displayedProfile)
+    }
+
     var body: some View {
         VStack(spacing: -nameOverlap) {
             carouselStage
@@ -149,8 +192,8 @@ struct LAAGroupHeader: View {
             Button { showEditor = true } label: { namePill }
                 .buttonStyle(.plain)
                 .zIndex(1)
-                .accessibilityLabel(Text(verbatim: LAACopy.Groups.headerLabel(group.name)))
-                .accessibilityValue(Text(verbatim: line ?? displayedName))
+                .accessibilityLabel(Text(verbatim: accessibilityText.label))
+                .accessibilityValue(Text(verbatim: accessibilityText.value))
                 .accessibilityIdentifier("laa.group.header")
         }
         .fixedSize(horizontal: false, vertical: true)
@@ -257,13 +300,32 @@ struct LAAGroupHeader: View {
 
     private var namePill: some View {
         VStack(spacing: 3) {
-            Text(verbatim: group.name).laaTextStyle(.body)
-                .lineLimit(1).minimumScaleFactor(0.8)
+            if let role = resolvedTitle.role, !role.isEmpty {
+                HStack(alignment: .firstTextBaseline, spacing: 6) {
+                    Text(verbatim: resolvedTitle.primary)
+                        .laaTextStyle(.body)
+                        .foregroundStyle(LAAColor.text)
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.8)
+                        .layoutPriority(1)
+                    Text(verbatim: role)
+                        .laaTextStyle(.note)
+                        .foregroundStyle(LAAColor.secondaryText)
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.75)
+                        .truncationMode(.tail)
+                }
+            } else {
+                Text(verbatim: resolvedTitle.primary)
+                    .laaTextStyle(.body)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.8)
+            }
             if let line {
                 Text(verbatim: line).laaTextStyle(.note).foregroundStyle(LAAColor.secondaryText).lineLimit(1)
             }
         }
-        .fixedSize(horizontal: true, vertical: true)
+        .fixedSize(horizontal: false, vertical: true)
         .modifier(LAAEmployeeHeaderGlass(clear: clearGlass))
         .contentShape(RoundedRectangle(cornerRadius: clearGlass ? LAARadius.card : LAARadius.control, style: .continuous))
     }

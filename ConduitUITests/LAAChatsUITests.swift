@@ -122,6 +122,34 @@ final class LAAChatsUITests: XCTestCase {
         add(attachment)
     }
 
+    func testAllStaffHeaderDisplaysSelectedStaffNameAndRoleAndUpdatesOnSwitch() {
+        let app = XCUIApplication()
+        app.launchArguments = ["-LAA_UI_TEST_BACKGROUND", "-LAA_V2_CHAT_FIXTURE", "simple", "-LAA_CAPTURE_SURFACE", "chat",
+                               "-LAA_CAPTURE_KIND", "paper", "-LAA_FIXTURE_PUSH_CHAT", "-LAA_FIXTURE_CALLABLE",
+                               "-LAA_FIXTURE_ALL_STAFF_CHROME", "-laa.allStaff.headerShowcaseProfile.v2", "laa-cio"]
+        app.launchInLab()
+
+        let header = app.buttons["laa.group.header"]
+        XCTAssertTrue(header.waitForExistence(timeout: 25))
+        XCTAssertTrue(header.label.contains("Shannon"), "Expected Shannon in header label, got: \(header.label)")
+        XCTAssertTrue(header.label.contains("市場・情報"), "Expected role in header label, got: \(header.label)")
+        XCTAssertFalse(header.label.contains("All Staff"), "Header must not show fixed All Staff: \(header.label)")
+
+        let call = app.descendants(matching: .any).matching(identifier: "laa.group.call").firstMatch
+        XCTAssertTrue(call.waitForExistence(timeout: 10))
+        XCTAssertLessThanOrEqual(header.frame.intersection(call.frame).width, 1)
+
+        let next = app.buttons["laa.group.header.next"]
+        XCTAssertTrue(next.waitForExistence(timeout: 10))
+        next.tap()
+
+        let updated = app.buttons["laa.group.header"]
+        let irisPredicate = NSPredicate(format: "label CONTAINS %@ AND label CONTAINS %@", "Iris", "Design")
+        let expectation = XCTNSPredicateExpectation(predicate: irisPredicate, object: updated)
+        XCTAssertEqual(XCTWaiter.wait(for: [expectation], timeout: 5), .completed,
+                       "Expected header to update to Iris (Design) after switch, got: \(updated.label)")
+    }
+
     private func assertCircle(_ app: XCUIApplication, id: String, file: StaticString = #filePath, line: UInt = #line) {
         let measure = app.staticTexts["fixture.chrome.circle." + id]
         XCTAssertTrue(measure.waitForExistence(timeout: 10), file: file, line: line)
