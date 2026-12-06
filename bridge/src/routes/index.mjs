@@ -457,6 +457,7 @@ export function businessRoutes({ store, now = () => Date.now(), options = {}, la
     ...createAllStaffFollowupRoutes({
       followups: followupStore,
       deviceStore: store,
+      onDeviceAuth: options.onDeviceAuth ?? null,
       projectStore,
       sessionStore,
       tokenHash: monetTokenHash,

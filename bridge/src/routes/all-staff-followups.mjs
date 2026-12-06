@@ -25,7 +25,7 @@ import {
 } from '../all-staff-followups.mjs';
 import { latestAllStaffRowId } from '../all-staff-intake.mjs';
 
-function makeDualAuthorizer({ deviceStore, tokenHash }) {
+function makeDualAuthorizer({ deviceStore, tokenHash, onDeviceAuth = null }) {
   const checkMonet = monetAuthorizer(tokenHash);
   return (req, { scope }) => {
     const authHeader = req.headers.authorization;
@@ -47,6 +47,9 @@ function makeDualAuthorizer({ deviceStore, tokenHash }) {
     if (auth.reason === 'missing') throw new BridgeError(401, 'unauthenticated', 'Bearer token is required');
     if (auth.reason === 'invalid_token') throw new BridgeError(401, 'invalid_token', 'token is not recognised');
     if (auth.reason === 'token_revoked') throw new BridgeError(401, 'token_revoked', 'device has been revoked');
+    // These routes authenticate outside the main pipeline; record the device's
+    // last use here too so a token used only on them is not shown as idle (BUS-567 F2).
+    onDeviceAuth?.(auth.device);
     if (scope && !hasScope(auth.device, scope)) {
       throw new BridgeError(403, 'insufficient_scope', `device is missing scope ${scope}`);
     }
@@ -92,6 +95,7 @@ function sortItems(items) {
 export function createAllStaffFollowupRoutes({
   followups,
   deviceStore = null,
+  onDeviceAuth = null,
   projectStore = null,
   sessionStore = null,
   tokenHash = null,
@@ -100,7 +104,7 @@ export function createAllStaffFollowupRoutes({
   latestRowId = () => latestAllStaffRowId(),
   now = () => Date.now(),
 }) {
-  const authorize = makeDualAuthorizer({ deviceStore, tokenHash });
+  const authorize = makeDualAuthorizer({ deviceStore, tokenHash, onDeviceAuth });
 
   function readContext() {
     const projectsById = new Map((projectStore?.list?.() ?? []).map((project) => [project.id, project]));

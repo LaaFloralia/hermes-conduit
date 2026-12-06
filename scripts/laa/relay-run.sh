@@ -6,8 +6,9 @@
 # The APNs key never lives on disk outside this process: 1Password hands it
 # over as APNS_KEY, this script writes it to a 0600 file in a private
 # directory under ~/.config/laa/tmp-secrets — the relay needs a file — and the
-# directory is removed when the relay exits (and any left by a killed run is
-# removed at the next start).
+# directory is removed as soon as the relay answers /healthz (it has read the
+# key by then), or when the relay exits; any left by a killed run is removed at
+# the next start.
 #
 # Environment:
 #   LAA_RELAY_TEMPLATE    the 1Password template (default
@@ -83,5 +84,19 @@ cleanup() {
   rm -rf "$secrets"
 }
 trap cleanup EXIT INT TERM
+
+# The relay reads the key file once, in main() before it listens (apns.mjs
+# constructor), and never again. As soon as /healthz answers, the copy has done
+# its job: remove it so the key is not left on disk while the relay runs
+# (BUS-567 F3). A relay that never answers keeps the copy until the trap above.
+case "$HOST" in 0.0.0.0|::|'[::]') probe_host=127.0.0.1 ;; *:*) probe_host="[$HOST]" ;; *) probe_host="$HOST" ;; esac
+for _ in $(seq 1 60); do
+  kill -0 "$node_pid" 2>/dev/null || break
+  if curl -fsS --max-time 2 -o /dev/null "http://$probe_host:$PORT/healthz" 2>/dev/null; then
+    rm -rf "$secrets"
+    break
+  fi
+  sleep 1
+done
 
 wait "$node_pid"

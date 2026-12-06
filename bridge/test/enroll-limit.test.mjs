@@ -42,3 +42,18 @@ test('a device records its last use once, not on every request within the hour',
   await api.request('/v1/me', { token });
   assert.equal(await lastUsed(), '2026-11-28T09:01:00.000Z');
 });
+
+test('a token used only on the follow-up routes (own authorizer) still records last use', async (t) => {
+  const clock = Date.parse('2026-12-07T01:00:00Z');
+  const api = await startBridge({ now: () => clock });
+  t.after(() => api.close());
+  const enrolled = await api.enroll((await api.pair()).code);
+  const id = enrolled.body.data.deviceId, token = enrolled.body.data.token;
+  assert.equal(api.store.read().devices[id].lastUsedAt, undefined);
+  const listed = await api.request('/v1/monet/all-staff/followups', { token });
+  assert.notEqual(listed.status, 401);
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(api.store.read().devices[id].lastUsedAt, '2026-12-07T01:00:00.000Z');
+  // A rejected token records nothing.
+  assert.equal((await api.request('/v1/monet/all-staff/followups', { token: 'not-a-token' })).status, 401);
+});

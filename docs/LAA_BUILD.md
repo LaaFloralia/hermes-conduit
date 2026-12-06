@@ -156,8 +156,9 @@ scripts/laa/relay-install.sh uninstall  # the rollback
 - launchd job `com.laa.hortensia-relay` runs `scripts/laa/relay-run.sh`,
   which asks 1Password for the APNs key (`~/.config/laa/hortensia-relay.env.tpl`,
   item "APNs Auth Key (LAA)", key `8P6ANW8JG8`), writes it to a 0600 file under
-  `~/.config/laa/tmp-secrets` for the relay's lifetime only, and removes it
-  when the relay exits.
+  `~/.config/laa/tmp-secrets` only until the relay answers `/healthz` (it reads
+  the key once at start), and removes it then or when the relay exits; copies a
+  killed run left behind are removed at the next start.
 - It listens on `127.0.0.1:9120`, and `tailscale serve --https=9443` publishes
   it on the tailnet at the private `LAA_RELAY_PUBLIC_URL` supplied at install
   and stored in the LaunchAgent. Give the release environment the same URL.

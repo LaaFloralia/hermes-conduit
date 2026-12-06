@@ -356,7 +356,7 @@ export function createBridge({
     { method: 'GET', path: '/v1/me', auth: true, handler: me },
     { method: 'POST', path: '/v1/_test/echo', auth: true, scope: 'sessions:write', idempotent: true, testOnly: true, handler: testEcho },
     ...(lane ? [] : driveRoutes({ adapter: driveAdapter, now, log })),
-    ...businessRoutes({ store, now, lane, options: { ...routeOptions, log, driveAdapter,
+    ...businessRoutes({ store, now, lane, options: { ...routeOptions, log, driveAdapter, onDeviceAuth: noteDeviceUse,
       sessions: { ...routeOptions.sessions, registerCleanup: (fn) => cleanup.push(fn) },
       calendar: { ...routeOptions.calendar, registerCleanup: (fn) => cleanup.push(fn) },
       usage: { ...routeOptions.usage, registerCleanup: (fn) => cleanup.push(fn) },
