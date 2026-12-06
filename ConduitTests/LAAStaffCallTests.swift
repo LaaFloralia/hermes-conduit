@@ -62,7 +62,7 @@ final class LAAStaffCallTests: XCTestCase {
 
     func testStaffProfilesAndUnknownProfile() {
         let expected: [String: String] = ["monet": "Monet", "argus": "Argus", "cfo": "Morgan",
-                                          "cio": "Shannon", "cos": "Euler",
+                                          "cio": "Shannon", "cos": "Merlin",
                                           "cso": "Talos", "cto": "Ada", "researcher": "Fermi",
                                           "design": "Iris", "soap": "薬用石鹸",
                                           "monet-uncensored": "Monet（無検閲）"]

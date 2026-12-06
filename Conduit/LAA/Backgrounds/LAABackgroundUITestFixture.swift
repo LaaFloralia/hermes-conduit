@@ -17,7 +17,7 @@ final class LAABackgroundFixture: ObservableObject {
             GroupMember(memberID: "laa-cto", profile: "laa-cto", handle: "ada", displayName: "Ada", target: nil, extra: [:]),
         ]
         if chaired {
-            members.append(GroupMember(memberID: "laa-cos", profile: "laa-cos", handle: "euler", displayName: "Euler", target: nil, extra: [:]))
+            members.append(GroupMember(memberID: "laa-cos", profile: "laa-cos", handle: "merlin", displayName: "Merlin", target: nil, extra: [:]))
         }
         let room = GroupRoom(roomID: "fixture-room", name: LAALabCaptureFixture.expanded("企画チーム"), members: members,
                              authorityGatewayID: "fixture", authorityEpoch: 1, revision: 1,

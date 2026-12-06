@@ -123,6 +123,7 @@ final class LAAGroupsTests: XCTestCase {
         XCTAssertEqual(LAASender.reportStaff(speaker: "laa-cto", title: "Conduitプラグイン更新の判定"), .cto)
         XCTAssertEqual(LAASender.reportStaff(speaker: nil, title: "Shannon｜相場チェック"), .cio)
         XCTAssertEqual(LAASender.reportStaff(speaker: nil, title: "Sherlock｜相場チェック"), .cio)
+        XCTAssertEqual(LAASender.reportStaff(speaker: nil, title: "Merlin｜進行整理"), .cos)
         XCTAssertEqual(LAASender.reportStaff(speaker: nil, title: "Euler｜進行整理"), .cos)
         XCTAssertNil(LAASender.reportStaff(speaker: nil, title: "一般チェック"))
 

@@ -17,7 +17,7 @@ enum LAAGroupChatMentions {
             let profile = LAAGroup.profile(staff)
             var previous: [String] = [staff.role] + staff.legacyRoleAliases
             if staff == .cio { previous.append("Sherlock") }
-            if staff == .cos { previous.append("Merlin") }
+            if staff == .cos { previous.append("Euler") }
             return GroupMember(
                 memberID: profile,
                 profile: profile,

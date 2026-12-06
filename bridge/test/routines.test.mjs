@@ -129,19 +129,19 @@ test('new routine fields are bounded and malformed data cannot leak through', ()
 });
 
 test('destinations only use explicitly configured chat roles and preserve unknown receivers', () => {
-  assert.equal(routineDestination({ notificationMode: 'chat', receiverRole: 'COS', ownerRole: 'Monet' }), 'Eulerのチャット');
+  assert.equal(routineDestination({ notificationMode: 'chat', receiverRole: 'COS', ownerRole: 'Monet' }), 'Merlinのチャット');
   assert.equal(routineDestination({ notificationMode: 'chat', ownerRole: 'monet', deliver: 'local' }), 'Monetのチャット');
   assert.equal(routineDestination({ notificationMode: 'email', ownerRole: 'monet' }), null);
   assert.equal(routineDestination({ notificationMode: 'chat', receiverRole: 'unknown', ownerRole: 'monet' }), null);
   assert.equal(routineDestination({ notificationMode: 'chat', ownerRole: 'constructor' }), null);
   assert.equal(routineDestination({ notificationMode: 'chat', receiverRole: 'cos', triggerKind: 'scheduled' }), '定期実行');
-  assert.equal(routineDestination({ delivery: 'chat', receiverRole: 'cos', triggerKind: 'scheduled' }), 'Eulerのチャット');
+  assert.equal(routineDestination({ delivery: 'chat', receiverRole: 'cos', triggerKind: 'scheduled' }), 'Merlinのチャット');
   assert.equal(routineDestination({ delivery: 'chat', ownerRole: 'cos' }), null);
-  // Legacy Console staff display names normalize cleanly to canonical Euler/Shannon without dropping the row.
-  assert.equal(routineDestination({ delivery: 'chat', staff: { id: 'cos', name: 'Merlin' }, triggerKind: 'scheduled' }), 'Eulerのチャット');
+  // Legacy Console staff display names normalize cleanly to canonical Merlin/Shannon without dropping the row.
+  assert.equal(routineDestination({ delivery: 'chat', staff: { id: 'cos', name: 'Euler' }, triggerKind: 'scheduled' }), 'Merlinのチャット');
   assert.equal(routineDestination({ delivery: 'chat', staff: { id: 'cio', name: 'Sherlock' }, triggerKind: 'scheduled' }), 'Shannonのチャット');
   for (const delivery of ['local', 'none']) {
-    assert.equal(routineDestination({ delivery, staff: { id: 'cos', name: 'Euler' }, notificationMode: 'chat' }), null);
+    assert.equal(routineDestination({ delivery, staff: { id: 'cos', name: 'Merlin' }, notificationMode: 'chat' }), null);
   }
 });
 
@@ -324,7 +324,7 @@ test('routines project clean Japanese displayName, bounded matchNames, and prese
   const { routineDisplayName, routineMatchNames } = await import('../src/routes/routines.mjs');
   const jobs = [
     { id: 'job:hermes-personal-mail', name: 'Monet｜朝のブリーフ（メール・予定・判断ボード・社長タスク）', staff: { id: 'monet', name: 'Monet' }, delivery: 'chat', triggerKind: 'scheduled', reading: { enabled: true } },
-    { id: 'job:current-work-slack', name: '現職業務｜業務Slack（T022FD5NWQN）のメンション確認', staff: { id: 'cos', name: 'Euler' }, delivery: 'chat', triggerKind: 'scheduled', reading: { enabled: true } },
+    { id: 'job:current-work-slack', name: '現職業務｜業務Slack（T022FD5NWQN）のメンション確認', staff: { id: 'cos', name: 'Merlin' }, delivery: 'chat', triggerKind: 'scheduled', reading: { enabled: true } },
     { id: 'job:custom-unmapped', name: 'Shannon｜週次チェック（custom-slug-1）', staff: { id: 'cio', name: 'Shannon' }, delivery: 'chat', triggerKind: 'scheduled', reading: { enabled: true } },
   ];
   assert.equal(routineDisplayName(jobs[0]), '朝のブリーフ（メール・予定・判断）');

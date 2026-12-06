@@ -17,9 +17,9 @@ import { BridgeError, badRequest } from '../errors.mjs';
 import { routineRefItem } from '../refs/items.mjs';
 const exec = promisify(execFile);
 
-const STAFF_NAMES = Object.freeze({ monet: 'Monet', cos: 'Euler', cto: 'Ada', cfo: 'Morgan',
+const STAFF_NAMES = Object.freeze({ monet: 'Monet', cos: 'Merlin', cto: 'Ada', cfo: 'Morgan',
   cio: 'Shannon', cso: 'Talos', argus: 'Argus' });
-const LEGACY_STAFF_NAMES = Object.freeze({ cos: 'Merlin', cio: 'Sherlock' });
+const LEGACY_STAFF_NAMES = Object.freeze({ cos: 'Euler', cio: 'Sherlock' });
 const ROLE_NAMES = Object.freeze({ ...STAFF_NAMES, soap: '薬用石鹸' });
 const DISPLAY_NAMES = Object.freeze({
   'job:hermes-personal-mail': '朝のブリーフ（メール・予定・判断）',
