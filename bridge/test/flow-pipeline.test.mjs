@@ -91,7 +91,7 @@ function harness(t, { config: over = {}, staff = null, reporterFails = false } =
     async stop(id) { calls.stop.push(id); },
   };
   const reporter = createCompletionReporter({ resolveCaller: (c) => (c === MONET ? MONET : null), readProject: (id) => projects.get(id),
-    readOpenDecisions: () => decisionStore.all(), readSessions: () => sessionStore.all(),
+    readOpenDecisions: () => decisionStore.all(), readSessions: () => sessionStore.all(), now,
     notify: async (event) => { if (reporterFails) return { delivered: false, reason: 'delivery_unavailable' };
       if (calls.reports.some((sent) => sent.dedupeKey === event.dedupeKey)) return { delivered: false, reason: 'duplicate' };
       calls.reports.push(event); return { delivered: true }; } });

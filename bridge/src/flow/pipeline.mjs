@@ -9,6 +9,7 @@
 // without doing its work twice. A step that fails twice in a row with the same
 // error stops the flow and tells Monet once; nothing loops.
 
+import { dirname } from 'node:path';
 import { BridgeError, badRequest, conflict, notFound } from '../errors.mjs';
 import { monetReviewHighRiskKind, ownerOnlyKind, parseOwnerImpact } from '../decisions/store.mjs';
 import { isOwnerSurface } from '../owner-surface.mjs';
@@ -18,13 +19,15 @@ import { decisionEvents, findingEvents, sessionEvent } from '../monet/events.mjs
 import { monetDigest } from '../monet/inbox.mjs';
 import { packetFor } from '../monet/evidence.mjs';
 import { CODE_VERIFIER, GATE_HANDLER, gateChecks, MAX_CODE_REWORK, reworkText, verificationSummary } from '../verify/gate.mjs';
-import { acceptancePatch } from '../verify/laa-verify.mjs';
-import { needsAdvisor, pickAdvisor, RISKS, SIZES } from './config.mjs';
-import { parseDesign, parseVerdict } from './parse.mjs';
-import { advisorRepair, advisorTask, clipBytes, packageTask, staffPrompt, synthesizeDesign, verifyPrompt } from './prompts.mjs';
+import { acceptancePatch, MECHANICAL } from '../verify/laa-verify.mjs';
+import { clampFlowLimits, needsAdvisor, pickAdvisor, RISKS, SHIPPED_LIMITS, SIZES } from './config.mjs';
+import { createFailureIndex, proposeImprovement } from './failure-index.mjs';
+import { parseDesign, parseSlip, parseVerdict } from './parse.mjs';
+import { advisorRepair, advisorTask, clipBytes, packageTask, reworkPrompt, staffPrompt, synthesizeDesign, verifyPrompt } from './prompts.mjs';
 import { mergeAcceptance } from './requirements.mjs';
 import { pickStaff, readRoster } from './staffing.mjs';
 import { CLOSED_STATES } from './store.mjs';
+import { evaluateVerificationStages, extractOriginalItems, missingStagesFollowup, missingStagesNote, selectVerifierRoute } from './verify-stages.mjs';
 
 const ROOT = '/Users/laa';
 const ACTIVE = ['dispatching', 'verifying'];
@@ -35,12 +38,59 @@ const chars = (value, max) => { const all = [...String(value ?? '')]; return all
 const codeOf = (error) => (error instanceof BridgeError ? error.code : error?.message && /^[a-z0-9_:.-]{1,80}$/i.test(error.message) ? error.message : 'internal_error');
 
 export function createFlowPipeline({ flows, inbox, requirements, projects, sessionStore, decisionStore, decisions = null, findingStore = null,
-  followupStore = null, runners, config, reporter = null, onMonetEvent = null, verifyGate = null, now = () => Date.now(), log = null }) {
+  followupStore = null, runners, config, reporter = null, onMonetEvent = null, verifyGate = null, failureIndex = null, now = () => Date.now(), log = null }) {
   const stamp = () => new Date(now()).toISOString();
   const busy = new Set();
   const background = new Set();
   const report = (event, fields = {}) => { try { log?.({ level: 'info', event, ...fields }); } catch { /* Logging never fails a step. */ } };
   const track = (promise) => { const p = promise.catch(() => {}).finally(() => background.delete(p)); background.add(p); return p; };
+  const resolvedFailureIndex = failureIndex ?? (flows?.file ? createFailureIndex({ dir: dirname(flows.file), now }) : null);
+
+  function activeGuards(cfg = config()) {
+    const rawLim = cfg?.guards?.limits ?? {};
+    const limits = clampFlowLimits({
+      maxRunningPackages: Math.min(cfg?.maxRunningPackages ?? SHIPPED_LIMITS.maxRunningPackages, rawLim.maxRunningPackages ?? SHIPPED_LIMITS.maxRunningPackages),
+      maxRework: Math.min(cfg?.maxRework ?? SHIPPED_LIMITS.maxRework, rawLim.maxRework ?? SHIPPED_LIMITS.maxRework),
+      maxWaitMinutes: rawLim.maxWaitMinutes ?? SHIPPED_LIMITS.maxWaitMinutes,
+    });
+    const rawFi = cfg?.guards?.failureIndex ?? {};
+    const shippedFi = SHIPPED_LIMITS.failureIndex;
+    return {
+      failureIndex: {
+        enabled: rawFi.enabled === true,
+        maxEntries: Number.isInteger(rawFi.maxEntries) && rawFi.maxEntries >= 1 ? Math.min(rawFi.maxEntries, shippedFi.maxEntries) : shippedFi.maxEntries,
+        maxAgeDays: Number.isInteger(rawFi.maxAgeDays) && rawFi.maxAgeDays >= 1 ? Math.min(rawFi.maxAgeDays, shippedFi.maxAgeDays) : shippedFi.maxAgeDays,
+        maxPerPrompt: Number.isInteger(rawFi.maxPerPrompt) && rawFi.maxPerPrompt >= 0 ? Math.min(rawFi.maxPerPrompt, shippedFi.maxPerPrompt) : shippedFi.maxPerPrompt,
+      },
+      multiStageVerify: {
+        enabled: cfg?.guards?.multiStageVerify?.enabled === true,
+      },
+      limits,
+    };
+  }
+
+  const ownerTextsOf = (flow, requirement) => [
+    flow?.request?.title,
+    flow?.request?.details,
+    flow?.request?.ownerText,
+    requirement?.title,
+    requirement?.details,
+  ].filter((value) => typeof value === 'string' && value.trim());
+
+  function recordFailureAndPropose(input, cfg = config()) {
+    const guards = activeGuards(cfg);
+    if (!guards.failureIndex.enabled || !resolvedFailureIndex) return null;
+    try {
+      const recorded = resolvedFailureIndex.record({ ...input, limits: guards.failureIndex });
+      if ((input.propose === true || recorded.entry.count >= 2) && findingStore) {
+        try { proposeImprovement({ entry: recorded.entry, findingStore }); } catch { /* Proposal never blocks flow state. */ }
+      }
+      return recorded;
+    } catch (error) {
+      report('failure_index_record_failed', { code: codeOf(error) });
+      return null;
+    }
+  }
 
   // --- failure rule ----------------------------------------------------------
 
@@ -57,6 +107,33 @@ export function createFlowPipeline({ flows, inbox, requirements, projects, sessi
       if (final || draft.failure.count >= 2 || NO_RETRY.includes(code)) stopped = true;
     });
     report('flow_step_failed', { flowId, step, code });
+    if (step.startsWith('dispatch:')) {
+      const packageId = step.slice('dispatch:'.length);
+      const pkg = flow.packages.find((item) => item.id === packageId) ?? null;
+      recordFailureAndPropose({
+        flowId,
+        packageId,
+        repo: pkg?.repo ?? flow.request?.repo ?? null,
+        kind: 'package_failed',
+        signature: `dispatch:${code}`,
+        preconditions: { step, profile: pkg?.effectiveProfile ?? pkg?.profile ?? 'unknown', code },
+        refutation: `Package ${packageId} starts cleanly or profile/quota precondition changes.`,
+        evidence: `flow:${flowId}:${step}`,
+        ownerTexts: ownerTextsOf(flow, null),
+      });
+    } else if (stopped) {
+      recordFailureAndPropose({
+        flowId,
+        packageId: null,
+        repo: flow.request?.repo ?? null,
+        kind: 'package_failed',
+        signature: `flow_failed:${step}:${code}`,
+        preconditions: { step, state: flow.state, code },
+        refutation: `Step ${step} completes without ${code}.`,
+        evidence: `flow:${flowId}:${step}`,
+        ownerTexts: ownerTextsOf(flow, null),
+      });
+    }
     if (!stopped) return flow;
     const closed = flows.advance(flowId, flow.state, 'failed', { retryAt: null }, { note: `${step}: ${code}` }).flow;
     inbox.offer({ kind: 'flow.step', key: `${flowId}:failed`, handler: 'monet', flowId, projectId: closed.projectId,
@@ -377,20 +454,25 @@ export function createFlowPipeline({ flows, inbox, requirements, projects, sessi
 
   async function stepActive(flow) {
     const cfg = config();
+    const guards = activeGuards(cfg);
     for (const pkg of flow.packages) if (pkg.state === 'running') reconcileSession(flow, pkg.sessionId);
     const current = flows.get(flow.id);
     const verified = new Set(current.packages.filter((item) => item.state === 'verified').map((item) => item.id));
     const running = current.packages.filter((item) => PACKAGE_BUSY.includes(item.state)).length;
     const ready = current.packages.find((item) => item.state === 'waiting' && item.after.every((id) => verified.has(id)));
-    if (ready && running < cfg.maxRunningPackages) {
+    if (ready && running < guards.limits.maxRunningPackages) {
       try {
         const reqRow = requirements.get(current.projectId, ready.requirementId);
         assertOwnerApprovalUnlocked(reqRow);
         // The brief is fixed before the first attempt, so a retry sends the same request.
         let task = ready.task;
         if (!task) {
+          const knownFailures = guards.failureIndex.enabled && resolvedFailureIndex
+            ? resolvedFailureIndex.match({ repo: ready.repo ?? current.request?.repo ?? null, packageId: ready.id, flowId: current.id,
+              limit: guards.failureIndex.maxPerPrompt, limits: guards.failureIndex })
+            : [];
           task = packageTask({ pkg: ready, design: current.design, requirement: reqRow,
-            decisions: current.decisions.filter((item) => item.purpose === 'design') });
+            decisions: current.decisions.filter((item) => item.purpose === 'design'), knownFailures });
           flows.setPackage(flow.id, ready.id, (draft) => { draft.task = task; });
         }
         const { sessionId, session } = await runners.startSession({ requestId: `${flow.id}:${ready.id}`, projectId: current.projectId, requirementId: ready.requirementId,
@@ -562,18 +644,87 @@ export function createFlowPipeline({ flows, inbox, requirements, projects, sessi
     const pkg = flow && event.packageId ? flow.packages.find((item) => item.id === event.packageId) ?? null : null;
     report('verify_gate_done', { inboxEventId: id, verdict: evidence.verdict, contentHash: evidence.contentHash });
     if (!requirement || !session) { handBack(id, { ...summary, state: 'unapplied', reason: requirement ? 'session_missing' : 'requirement_missing' }); return; }
+    const cfg = config();
+    const guards = activeGuards(cfg);
     const patch = acceptancePatch(requirement.acceptance ?? [], evidence);
     if (evidence.verdict === 'rework') {
-      const limited = (pkg && pkg.rework >= config().maxRework) || codeReworkStreak(event) >= MAX_CODE_REWORK;
       requirements.update(projectId, requirement.id, { acceptance: patch.acceptance }, 'bridge');
+      let reworkMessage = reworkText(evidence);
+      if (guards.failureIndex.enabled && resolvedFailureIndex) {
+        const failedIds = summary.failed.concat(summary.errors).sort();
+        const sigParts = (evidence.checks ?? [])
+          .filter((r) => MECHANICAL.includes(r.type) && r.status !== 'passed')
+          .map((r) => `${r.id}:${r.type}:${r.status}:exit=${r.exitCode ?? ''}:${r.reason ?? ''}`)
+          .sort();
+        const signature = `laa-verify:${sigParts.join('|') || failedIds.join(',') || 'failed'}`;
+        const lastText = await runners.lastReply?.(session.id).catch(() => '') ?? '';
+        const changed = parseSlip(lastText).slip.CHANGED || '';
+        const preconditions = {
+          profile: pkg?.effectiveProfile ?? pkg?.profile ?? session.profile ?? 'unknown',
+          failedChecks: failedIds.join(',') || 'unknown',
+          exits: sigParts.join(',') || 'failed',
+          ...(changed ? { changed } : {}),
+        };
+        const refutation = `laa-verify checks (${failedIds.join(', ') || 'mechanical'}) pass with new sealed evidence hash.`;
+        const ownerTexts = ownerTextsOf(flow, requirement);
+        const retryCheck = resolvedFailureIndex.checkRetry({ packageId: pkg?.id ?? null, signature, preconditions, ownerTexts, limits: guards.failureIndex });
+        recordFailureAndPropose({
+          flowId: flow?.id ?? null,
+          packageId: pkg?.id ?? null,
+          repo: pkg?.repo ?? flow?.request?.repo ?? null,
+          kind: 'verify_gate',
+          signature,
+          preconditions,
+          refutation,
+          evidence: `verify:${evidence.contentHash}`,
+          ownerTexts,
+          propose: retryCheck.block,
+        }, cfg);
+        if (retryCheck.block && flow && pkg) {
+          const decision = raiseDecision({
+            requestId: `${id}:identical-retry`,
+            title: '同一条件の失敗で再送を停止',
+            summary: `「${chars(pkg.title, 60)}」は前提条件が変わらないまま同じ検証失敗（${chars(retryCheck.signature, 60)}）が反復したため自動再送を止めました。`,
+            options: ['前提や方針を変えて手直しする', 'この作業を止めて要件を見直す'],
+            recommended: 0,
+            impact: '【任せられる】同一の失敗条件での再送を抑止しました',
+            sessionId: session.id,
+            name: session.name ?? `要件フロー｜${chars(flow.request.title, 40)}`,
+          });
+          if (requirement.status !== 'completed') requirements.update(projectId, requirement.id, { status: 'awaiting_decision' }, 'bridge');
+          flows.update(flow.id, (draft) => {
+            if (!draft.decisions.some((item) => item.id === decision.id)) {
+              draft.decisions.push({ key: `verdict:${id}`, purpose: 'verdict', packageId: pkg.id, id: decision.id, title: decision.title,
+                options: ['前提や方針を変えて手直しする', 'この作業を止めて要件を見直す'], recommended: 0, answer: null });
+            }
+            const row = draft.packages.find((item) => item.id === pkg.id);
+            if (row && row.state !== 'verified') row.state = 'blocked';
+          });
+          flows.advance(flow.id, ACTIVE, 'awaiting_decision', { resume: 'verifying' }, { by: CODE_VERIFIER, note: chars(decision.title, 80) });
+          inbox.annotate(id, { handler: 'monet', decisionId: decision.id, packet: { verification: { ...summary, state: 'identical_retry' } } });
+          inbox.ack(id, { verdict: 'needs_owner', note: chars(`同一条件の検証失敗（${failedIds.join(', ')}）のため判断ボードへ切替`, 200), decisionId: decision.id }, { by: CODE_VERIFIER });
+          scan();
+          await consume();
+          return;
+        }
+        const knownFailures = resolvedFailureIndex.match({ repo: pkg?.repo ?? flow?.request?.repo ?? null, packageId: pkg?.id ?? null, flowId: flow?.id ?? null,
+          limit: guards.failureIndex.maxPerPrompt, limits: guards.failureIndex });
+        reworkMessage = reworkPrompt({ followup: reworkMessage, knownFailures });
+      }
+      const limited = (pkg && pkg.rework >= guards.limits.maxRework) || codeReworkStreak(event) >= Math.min(MAX_CODE_REWORK, guards.limits.maxRework);
       if (limited) { handBack(id, { ...summary, state: 'rework_limit' }); return; }
-      await runners.send({ sessionId: session.id, messageId: `${id}:laa-verify-rework`, text: reworkText(evidence) });
+      await runners.send({ sessionId: session.id, messageId: `${id}:laa-verify-rework`, text: reworkMessage });
       if (pkg) flows.setPackage(flow.id, pkg.id, (draft) => Object.assign(draft, { state: 'running', rework: draft.rework + 1, returnedAt: null, resumedAt: stamp() }));
       inbox.annotate(id, { handler: 'monet', packet: { verification: summary } });
       inbox.ack(id, { verdict: 'rework', note: chars(`機械検証で不合格（${summary.failed.concat(summary.errors).join(', ')}）`, 200) }, { by: CODE_VERIFIER });
       return;
     }
     if (evidence.verdict === 'passed') {
+      if (guards.multiStageVerify.enabled && flow && pkg) {
+        requirements.update(projectId, requirement.id, { acceptance: patch.acceptance }, 'bridge');
+        handBack(id, { ...summary, state: 'stage1_passed' });
+        return;
+      }
       const others = flow && pkg ? flow.packages.filter((item) => item.requirementId === pkg.requirementId && item.id !== pkg.id && item.state !== 'verified') : [];
       const body = others.length ? { acceptance: patch.acceptance } : { acceptance: patch.acceptance, status: 'completed', verifiedBy: CODE_VERIFIER, note: patch.note };
       requirements.update(projectId, requirement.id, body, 'bridge');
@@ -591,9 +742,10 @@ export function createFlowPipeline({ flows, inbox, requirements, projects, sessi
 
   // A gate run lost to a restart: give the event back to Monet after the timeout.
   function reclaimStaleGates(maxAgeMs = 45 * 60_000) {
+    const boundedMs = Math.min(maxAgeMs, activeGuards().limits.maxWaitMinutes * 60_000);
     for (const event of inbox.list({ state: 'new', handler: GATE_HANDLER, limit: 200 })) {
       const started = Date.parse(event.packet?.verification?.startedAt ?? event.at);
-      if (now() - started > maxAgeMs) handBack(event.id, { state: 'interrupted', by: CODE_VERIFIER });
+      if (now() - started > boundedMs) handBack(event.id, { state: 'interrupted', by: CODE_VERIFIER });
     }
   }
 
@@ -741,7 +893,20 @@ export function createFlowPipeline({ flows, inbox, requirements, projects, sessi
       try { lastMessage = await runners.lastReply(session.id); } catch (error) { unavailable = codeOf(error); }
     }
     const built = packetFor({ event, session, requirement, pkg, lastMessage, unavailable });
-    return { ...event, packet: built, prompt: verifyPrompt({ event, packet: built }) };
+    const cfg = config();
+    const guards = activeGuards(cfg);
+    let multiStage = null;
+    if (guards.multiStageVerify.enabled && event.kind.startsWith('session.')) {
+      const implementingProfile = pkg?.effectiveProfile ?? pkg?.profile ?? session?.profile ?? null;
+      multiStage = {
+        enabled: true,
+        selection: selectVerifierRoute({ implementingProfile, verifierConfig: cfg.verifier }),
+        originalItems: extractOriginalItems({ flow, requirement, event }),
+        gate: event.packet?.verification ?? null,
+      };
+      built.multiStageVerify = multiStage;
+    }
+    return { ...event, packet: built, prompt: verifyPrompt({ event, packet: built, multiStage }) };
   }
 
   async function claim({ limit = 3, ids = null, caller = null } = {}) {
@@ -775,13 +940,85 @@ export function createFlowPipeline({ flows, inbox, requirements, projects, sessi
       try { return mergeAcceptance(requirement?.acceptance ?? [], verdict.acceptance, iso); }
       catch (error) { throw new BridgeError(422, 'verdict_acceptance_unknown', `unknown acceptance ids: ${(error.ids ?? []).join(', ')}`); }
     };
+    const cfg = config();
+    const guards = activeGuards(cfg);
     const result = { applied: verdict.verdict };
     let effective = verdict.verdict;
     // A second event for a return that is already verified (one turn seen twice) changes nothing.
     if (isSession && pkg?.state === 'verified') { effective = 'noted'; result.applied = 'superseded'; }
 
+    // Multi-stage verification guard: accept verified ONLY when all 3 stages are recorded.
+    if (isSession && effective === 'verified' && guards.multiStageVerify.enabled) {
+      const stageEval = evaluateVerificationStages({ verdict, event, flow, pkg, requirement, session, verifierConfig: cfg.verifier });
+      if (!stageEval.ok) {
+        effective = 'rework';
+        verdict.followup = missingStagesFollowup(stageEval);
+        verdict.note = missingStagesNote(stageEval);
+        result.applied = 'rework';
+        result.downgraded = 'missing_verification_stages';
+        result.missingStages = stageEval.missing;
+        result.stageReasons = stageEval.reasons;
+      } else {
+        result.stages = stageEval.stages;
+        result.verifierSelection = stageEval.selection;
+      }
+    }
+
+    // Failure index guard: record rework, block only identical retries (same package, same signature, unchanged preconditions),
+    // and enrich rework prompts with at most 3 matching known failure entries.
+    if (isSession && effective === 'rework' && guards.failureIndex.enabled && resolvedFailureIndex) {
+      const lastText = session ? (await runners.lastReply?.(session.id).catch(() => '') ?? '') : '';
+      const changed = parseSlip(lastText).slip.CHANGED || '';
+      const failedIds = verdict.acceptance.filter((item) => item.status === 'failed').map((item) => item.id).sort();
+      const signature = result.downgraded
+        ? `verify_stages_missing:${(result.missingStages ?? []).join(',')}`
+        : `rework:${failedIds.length ? `${failedIds.join(',')}:` : ''}${verdict.followup}`;
+      const preconditions = {
+        profile: pkg?.effectiveProfile ?? pkg?.profile ?? session?.profile ?? 'unknown',
+        ...(failedIds.length ? { failedAcceptance: failedIds.join(',') } : {}),
+        ...(result.missingStages?.length ? { missingStages: result.missingStages.join(',') } : {}),
+        ...(changed ? { changed } : {}),
+      };
+      const refutation = result.missingStages?.length
+        ? `All 3 verification stages (${result.missingStages.join(', ')}) are recorded with observed evidence.`
+        : (failedIds.length
+          ? `Acceptance items (${failedIds.join(', ')}) pass against observed output.`
+          : 'Changed artifact/test output resolves the rework cause.');
+      const ownerTexts = ownerTextsOf(flow, requirement);
+      const retryCheck = resolvedFailureIndex.checkRetry({ packageId: pkg?.id ?? null, signature, preconditions, ownerTexts, limits: guards.failureIndex });
+      recordFailureAndPropose({
+        flowId: flow?.id ?? null,
+        packageId: pkg?.id ?? null,
+        repo: pkg?.repo ?? flow?.request?.repo ?? null,
+        kind: 'rework',
+        signature,
+        preconditions,
+        refutation,
+        evidence: `event:${event.id}${session ? `:session:${session.id}` : ''}`,
+        ownerTexts,
+        propose: retryCheck.block,
+      }, cfg);
+      if (retryCheck.block && pkg) {
+        effective = 'needs_owner';
+        verdict.decision = {
+          title: '同一条件の失敗で再送を停止',
+          summary: `「${chars(pkg.title, 60)}」は前提条件が変わらないまま同じ失敗（${chars(retryCheck.signature, 60)}）が反復したため自動再送を止めました。`,
+          options: ['前提や方針を変えて手直しする', 'この作業を止めて要件を見直す'],
+          recommended: 0,
+          impact: '【任せられる】同一の失敗条件での再送を抑止しました',
+        };
+        result.applied = 'needs_owner';
+        result.escalated = 'identical_retry';
+        result.blockedSignature = retryCheck.signature;
+      } else {
+        const knownFailures = resolvedFailureIndex.match({ repo: pkg?.repo ?? flow?.request?.repo ?? null, packageId: pkg?.id ?? null, flowId: flow?.id ?? null,
+          limit: guards.failureIndex.maxPerPrompt, limits: guards.failureIndex });
+        verdict.followup = reworkPrompt({ followup: verdict.followup, knownFailures });
+      }
+    }
+
     // A package that has used its rework allowance is not sent back again: it becomes a board item.
-    if (effective === 'rework' && pkg && pkg.rework >= config().maxRework) {
+    if (effective === 'rework' && pkg && pkg.rework >= guards.limits.maxRework) {
       effective = 'needs_owner';
       verdict.decision = { title: '手直しが収束しません', summary: `「${chars(pkg.title, 60)}」は手直しを${pkg.rework}回行っても照合を通りませんでした。${verdict.note ?? ''}`,
         options: ['直す範囲を絞ってもう一度手直しする', 'この作業を止めて要件を見直す'], recommended: 1, impact: '【任せられる】手直しの上限に達しました' };
@@ -798,7 +1035,8 @@ export function createFlowPipeline({ flows, inbox, requirements, projects, sessi
         if (Object.keys(body).length) requirements.update(projectId, requirement.id, body, 'monet');
         result.requirement = complete ? 'completed' : 'in_progress';
       }
-      if (pkg) flows.setPackage(flow.id, pkg.id, (draft) => Object.assign(draft, { state: 'verified', verifiedAt: iso, note: verdict.note }));
+      if (pkg) flows.setPackage(flow.id, pkg.id, (draft) => Object.assign(draft, { state: 'verified', verifiedAt: iso, note: verdict.note,
+        ...(result.stages ? { verificationStages: result.stages } : {}) }));
     } else if (isSession && effective === 'rework') {
       if (!session) throw conflict('session_missing', 'the session of this event no longer exists');
       await runners.send({ sessionId: session.id, messageId: `${event.id}:rework`, text: verdict.followup });
@@ -921,6 +1159,7 @@ export function createFlowPipeline({ flows, inbox, requirements, projects, sessi
 
   return {
     start, tick, run, onTransition, scan, consume, claim, applyVerdict, settle, withdraw, summary,
+    failureIndex: resolvedFailureIndex,
     // A synthetic return for one session, to exercise the verification path on a real conversation.
     replay(sessionId) {
       const row = sessionStore.get(sessionId);

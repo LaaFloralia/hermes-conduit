@@ -6,6 +6,8 @@
 // digest recognises it as the same request.
 
 import { DESIGN_SCHEMA } from './parse.mjs';
+import { formatKnownFailures } from './failure-index.mjs';
+import { formatMultiStageGuidance } from './verify-stages.mjs';
 
 const clip = (value, chars) => { const all = [...String(value ?? '')]; return all.length > chars ? `${all.slice(0, chars - 1).join('')}…` : all.join(''); };
 const block = (value) => String(value ?? '').trim() || '(none)';
@@ -114,9 +116,10 @@ export function advisorRepair(error) {
 
 // The brief of one implementation session: task, inputs, owned files, done
 // condition, verification and return format (hq/tools/PERSONAL-AGENT.md fields).
-export function packageTask({ pkg, design, requirement, decisions = [] }) {
+export function packageTask({ pkg, design, requirement, decisions = [], knownFailures = [] }) {
   const acceptance = (requirement?.acceptance ?? []).map((item) => `- ${item.id}: ${item.text}${item.check ? ` — check: ${item.check}` : ''}`).join('\n');
   const answered = decisions.filter((item) => item.answer).map((item) => `- ${item.title}: ${item.answer}`).join('\n');
+  const knownBlock = formatKnownFailures(knownFailures);
   const prompt = [
     `TASK: ${pkg.title}`,
     block(pkg.prompt),
@@ -127,6 +130,7 @@ export function packageTask({ pkg, design, requirement, decisions = [] }) {
     pkg.repo ? `- Repository: ${pkg.repo} (use this absolute path; the working directory is /Users/laa)` : null,
     pkg.after?.length ? `- Depends on packages already verified: ${pkg.after.join(', ')}` : null,
     answered ? `- Decisions already made:\n${answered}` : null,
+    knownBlock ? `\n${knownBlock}` : null,
     '',
     'OWNED FILES (edit nothing else; if another file must change, make the smallest edit and say so in CHANGED)',
     ...(pkg.owns?.length ? pkg.owns.map((path) => `- ${path}`) : ['- (none named: stay inside the task\'s target)']),
@@ -175,8 +179,15 @@ export function synthesizeDesign({ flow, config }) {
   };
 }
 
+export function reworkPrompt({ followup, knownFailures = [] }) {
+  const base = String(followup ?? '').trim();
+  const knownBlock = formatKnownFailures(knownFailures);
+  if (!knownBlock) return base;
+  return base ? `${base}\n\n${knownBlock}` : knownBlock;
+}
+
 // The bounded contract of one verification turn: evidence in, verdict JSON out.
-export function verifyPrompt({ event, packet }) {
+export function verifyPrompt({ event, packet, multiStage = null }) {
   const acceptance = (packet.acceptance ?? []).map((item) => `- ${item.id} [${item.status}]: ${item.text}${item.check ? ` — check: ${item.check}` : ''}`).join('\n');
   const subject = event.kind.startsWith('session.') ? [
     `SESSION: ${packet.session?.id ?? event.sessionId} "${clip(packet.title, 120)}" phase=${packet.session?.phase ?? packet.phase ?? '?'} origin=${event.origin ?? '?'}`,
@@ -190,11 +201,13 @@ export function verifyPrompt({ event, packet }) {
     `SUBJECT: ${clip(packet.title, 200)}`,
     `FACTS: ${JSON.stringify(Object.fromEntries(Object.entries(packet).filter(([key]) => !['title'].includes(key)))).slice(0, 2500)}`,
   ];
+  const stageBlock = multiStage?.enabled ? formatMultiStageGuidance(multiStage) : null;
   return [
     `You are Monet verifying one inbox event (${event.id}, ${event.kind}). Decide from evidence, not from the session's claim.`,
     'Budget: at most 6 tool calls. Allowed: run an acceptance check, read one changed file or diff, read this session\'s conversation. Forbidden: laa-orchestrate mark, service control, anything outside this event\'s session or requirement, placing or changing orders.',
     '',
     ...subject.filter((line) => line !== null),
+    ...(stageBlock ? ['', stageBlock] : []),
     '',
     'Answer by running exactly one command with a JSON file:',
     `  laa-bridge monet ack ${event.id} --verdict-file <path>`,

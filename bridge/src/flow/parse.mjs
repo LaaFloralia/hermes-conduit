@@ -155,7 +155,7 @@ const VERDICTS = new Set(['verified', 'rework', 'needs_owner', 'not_mine', 'note
 // Monet's verdict on one inbox event. Thrown codes are short and safe to show.
 export function parseVerdict(raw) {
   if (!raw || typeof raw !== 'object' || Array.isArray(raw) || !VERDICTS.has(raw.verdict)) throw new Error('verdict_invalid');
-  if (Object.keys(raw).some((key) => !['verdict', 'acceptance', 'note', 'followup', 'decision', 'report'].includes(key))) throw new Error('verdict_field_unknown');
+  if (Object.keys(raw).some((key) => !['verdict', 'acceptance', 'note', 'followup', 'decision', 'report', 'stages'].includes(key))) throw new Error('verdict_field_unknown');
   const note = raw.note == null ? null : String(raw.note);
   if (note !== null && (!note.trim() || [...note].length > 200 || /[\r\n\u2028\u2029\0]/u.test(note))) throw new Error('verdict_note_invalid');
   const acceptance = (raw.acceptance ?? []).map((item) => {
@@ -179,7 +179,44 @@ export function parseVerdict(raw) {
       recommended: Number.isInteger(d.recommended) && d.recommended >= 0 && d.recommended < options.length ? d.recommended : 0,
       impact: str(d.impact, 'decision_impact', 600) };
   }
+  let stages = null;
+  if (raw.stages !== undefined && raw.stages !== null) {
+    if (typeof raw.stages !== 'object' || Array.isArray(raw.stages)) throw new Error('verdict_stages_invalid');
+    if (Object.keys(raw.stages).some((key) => !['stage1', 'stage2', 'stage3'].includes(key))) throw new Error('verdict_stages_invalid');
+    const parseStage = (s, name) => {
+      if (s === undefined || s === null) return null;
+      if (typeof s !== 'object' || Array.isArray(s)) throw new Error(`verdict_${name}_invalid`);
+      if (s.status !== undefined && !['passed', 'failed', 'skipped'].includes(s.status)) throw new Error(`verdict_${name}_invalid`);
+      const out = { status: s.status ?? null };
+      for (const field of ['evidence', 'command', 'verifierRoute', 'implementingProfile', 'basis', 'note']) {
+        if (s[field] !== undefined && s[field] !== null) out[field] = str(s[field], `verdict_${name}_${field}`, 600);
+      }
+      if (s.deterministicCheck !== undefined) {
+        if (typeof s.deterministicCheck !== 'boolean') throw new Error(`verdict_${name}_invalid`);
+        out.deterministicCheck = s.deterministicCheck;
+      }
+      if (s.checkedItems !== undefined) {
+        if (!Array.isArray(s.checkedItems) || s.checkedItems.length > 24) throw new Error(`verdict_${name}_invalid`);
+        out.checkedItems = s.checkedItems.map((item) => {
+          if (typeof item === 'string') return str(item, `verdict_${name}_item`, 300);
+          if (item && typeof item === 'object' && !Array.isArray(item)) {
+            const label = str(item.item ?? item.text ?? item.id ?? '', `verdict_${name}_item`, 300);
+            const st = item.status === undefined ? 'passed' : item.status;
+            if (!['passed', 'failed', 'unmet'].includes(st)) throw new Error(`verdict_${name}_invalid`);
+            return { item: label, status: st };
+          }
+          throw new Error(`verdict_${name}_invalid`);
+        });
+      }
+      return out;
+    };
+    stages = {
+      stage1: parseStage(raw.stages.stage1, 'stage1'),
+      stage2: parseStage(raw.stages.stage2, 'stage2'),
+      stage3: parseStage(raw.stages.stage3, 'stage3'),
+    };
+  }
   // Three short lines for the single report to the owner; optional, used on the last verdict.
   const report = raw.report == null ? null : Object.fromEntries(['result', 'verification', 'residual'].map((key) => [key, clip(String(raw.report?.[key] ?? '').replace(/\s+/gu, ' ').trim(), 200)]));
-  return { verdict: raw.verdict, acceptance, note, followup, decision, report };
+  return { verdict: raw.verdict, acceptance, note, followup, decision, report, ...(stages ? { stages } : {}) };
 }

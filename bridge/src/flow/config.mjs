@@ -18,10 +18,41 @@ const PROFILE = /^[a-z0-9][a-z0-9._-]{0,62}$/;
 // During an owner-approved temporary Gemini API override, pi-api-neon-high and pi-api-hydrogen-high are permitted.
 const RETIRED = /^(?:astra|sol|luna|terra|gpt|codex|swe|devin|pi-(?:astra|sol|terra|openai|opencode-go|api|gemini-api|claude-api)|deepseek|dsh)|abliterated|uncensored|refuseless|colab|kimi|gemma/i;
 const CONFIG_KEYS = new Set(['schema', 'comment', 'advisorProfiles', 'advisorWhen', 'implementation', 'session', 'staff',
-  'maxRunningPackages', 'maxRework', 'tickMs', 'retryMs', 'inbox', 'verifier', 'problems', 'source']);
+  'maxRunningPackages', 'maxRework', 'tickMs', 'retryMs', 'inbox', 'verifier', 'guards', 'problems', 'source']);
 const OVERRIDE_ALLOWED_API = new Set(['pi-api-neon-high', 'pi-api-hydrogen-high']);
 export const SIZES = ['S', 'M', 'L'];
 export const RISKS = ['money', 'auth', 'delete', 'external_send', 'architecture', 'trade'];
+export const SHIPPED_LIMITS = Object.freeze({
+  maxRunningPackages: 3,
+  maxRework: 2,
+  maxWaitMinutes: 60,
+  scope: 'owned-files-only',
+  permissions: 'unchanged',
+  failureIndex: Object.freeze({
+    maxEntries: 200,
+    maxAgeDays: 30,
+    maxPerPrompt: 3,
+  }),
+});
+
+// Clamps any runtime or model-supplied limits so parallelism, rework count,
+// wait time, file scope and permissions can never rise above shipped values.
+export function clampFlowLimits(input = {}) {
+  const src = isObject(input) ? input : {};
+  const bounded = (value, ceiling, min = 1) => {
+    if (typeof value !== 'number' || !Number.isFinite(value)) return ceiling;
+    const floored = Math.floor(value);
+    if (floored < min) return min;
+    return Math.min(floored, ceiling);
+  };
+  return {
+    maxRunningPackages: bounded(src.maxRunningPackages, SHIPPED_LIMITS.maxRunningPackages, 1),
+    maxRework: bounded(src.maxRework, SHIPPED_LIMITS.maxRework, 0),
+    maxWaitMinutes: bounded(src.maxWaitMinutes, SHIPPED_LIMITS.maxWaitMinutes, 1),
+    scope: SHIPPED_LIMITS.scope,
+    permissions: SHIPPED_LIMITS.permissions,
+  };
+}
 
 export function resolveFlowConfigFile(env = process.env) {
   return env.LAA_BRIDGE_FLOW_CONFIG || join(homedir(), 'hq', 'harness', 'requirement-flow.json');
@@ -66,6 +97,10 @@ export function validateFlowConfig(raw, { apiOverride = geminiApiOverrideActive(
   const when = raw.advisorWhen ?? {};
   if (!SIZES.includes(when.minSize) || !Array.isArray(when.risk) || !when.risk.every((risk) => RISKS.includes(risk))) throw new Error('advisorWhen_invalid');
   const int = (value, field, min, max) => { if (!Number.isInteger(value) || value < min || value > max) throw new Error(`${field}_invalid`); return value; };
+  const clampInt = (value, field, min, ceiling) => {
+    if (!Number.isInteger(value) || value < min) throw new Error(`${field}_invalid`);
+    return Math.min(value, ceiling);
+  };
   const staff = raw.staff ?? {};
   const inbox = raw.inbox ?? {};
   const verifier = isObject(raw.verifier) ? { ...raw.verifier } : {};
@@ -75,6 +110,53 @@ export function validateFlowConfig(raw, { apiOverride = geminiApiOverrideActive(
       verifier[field] = mapGeminiApiProfile(verifier[field], { includeAgy3p: true });
     }
   }
+  if (raw.guards !== undefined && !isObject(raw.guards)) throw new Error('guards_invalid');
+  const rawGuards = raw.guards ?? {};
+  if (Object.keys(rawGuards).some((key) => !['failureIndex', 'multiStageVerify', 'limits', 'comment'].includes(key))) {
+    throw new Error('unknown_guards_key');
+  }
+  if (rawGuards.failureIndex !== undefined && !isObject(rawGuards.failureIndex)) throw new Error('guards_failureIndex_invalid');
+  const rawFi = rawGuards.failureIndex ?? {};
+  if (Object.keys(rawFi).some((key) => !['enabled', 'maxEntries', 'maxAgeDays', 'maxPerPrompt'].includes(key))) {
+    throw new Error('unknown_guards_failureIndex_key');
+  }
+  if (rawFi.enabled !== undefined && typeof rawFi.enabled !== 'boolean') throw new Error('guards_failureIndex_enabled_invalid');
+  if (rawGuards.multiStageVerify !== undefined && !isObject(rawGuards.multiStageVerify)) throw new Error('guards_multiStageVerify_invalid');
+  const rawMsv = rawGuards.multiStageVerify ?? {};
+  if (Object.keys(rawMsv).some((key) => !['enabled'].includes(key))) throw new Error('unknown_guards_multiStageVerify_key');
+  if (rawMsv.enabled !== undefined && typeof rawMsv.enabled !== 'boolean') throw new Error('guards_multiStageVerify_enabled_invalid');
+  if (rawGuards.limits !== undefined && !isObject(rawGuards.limits)) throw new Error('guards_limits_invalid');
+  const rawLim = rawGuards.limits ?? {};
+  if (Object.keys(rawLim).some((key) => !['maxRunningPackages', 'maxRework', 'maxWaitMinutes', 'scope', 'permissions'].includes(key))) {
+    throw new Error('unknown_guards_limits_key');
+  }
+  if (rawLim.scope !== undefined && typeof rawLim.scope !== 'string') throw new Error('guards_limits_scope_invalid');
+  if (rawLim.permissions !== undefined && typeof rawLim.permissions !== 'string') throw new Error('guards_limits_permissions_invalid');
+  const topMaxRunning = clampInt(raw.maxRunningPackages ?? SHIPPED_LIMITS.maxRunningPackages, 'maxRunningPackages', 1, SHIPPED_LIMITS.maxRunningPackages);
+  const limMaxRunning = clampInt(rawLim.maxRunningPackages ?? SHIPPED_LIMITS.maxRunningPackages, 'guards_limits_maxRunningPackages', 1, SHIPPED_LIMITS.maxRunningPackages);
+  const maxRunningPackages = Math.min(topMaxRunning, limMaxRunning);
+  const topMaxRework = clampInt(raw.maxRework ?? SHIPPED_LIMITS.maxRework, 'maxRework', 0, SHIPPED_LIMITS.maxRework);
+  const limMaxRework = clampInt(rawLim.maxRework ?? SHIPPED_LIMITS.maxRework, 'guards_limits_maxRework', 0, SHIPPED_LIMITS.maxRework);
+  const maxRework = Math.min(topMaxRework, limMaxRework);
+  const maxWaitMinutes = clampInt(rawLim.maxWaitMinutes ?? SHIPPED_LIMITS.maxWaitMinutes, 'guards_limits_maxWaitMinutes', 1, SHIPPED_LIMITS.maxWaitMinutes);
+  const guards = {
+    failureIndex: {
+      enabled: rawFi.enabled === true,
+      maxEntries: clampInt(rawFi.maxEntries ?? SHIPPED_LIMITS.failureIndex.maxEntries, 'guards_failureIndex_maxEntries', 1, SHIPPED_LIMITS.failureIndex.maxEntries),
+      maxAgeDays: clampInt(rawFi.maxAgeDays ?? SHIPPED_LIMITS.failureIndex.maxAgeDays, 'guards_failureIndex_maxAgeDays', 1, SHIPPED_LIMITS.failureIndex.maxAgeDays),
+      maxPerPrompt: clampInt(rawFi.maxPerPrompt ?? SHIPPED_LIMITS.failureIndex.maxPerPrompt, 'guards_failureIndex_maxPerPrompt', 0, SHIPPED_LIMITS.failureIndex.maxPerPrompt),
+    },
+    multiStageVerify: {
+      enabled: rawMsv.enabled === true,
+    },
+    limits: {
+      maxRunningPackages,
+      maxRework,
+      maxWaitMinutes,
+      scope: SHIPPED_LIMITS.scope,
+      permissions: SHIPPED_LIMITS.permissions,
+    },
+  };
   return {
     advisorProfiles,
     advisorWhen: { minSize: when.minSize, risk: [...when.risk] },
@@ -88,8 +170,8 @@ export function validateFlowConfig(raw, { apiOverride = geminiApiOverrideActive(
       toolsets: typeof staff.toolsets === 'string' && staff.toolsets ? staff.toolsets : null,
       rosterFile: typeof staff.rosterFile === 'string' && staff.rosterFile.startsWith('/') ? staff.rosterFile : join(homedir(), 'hq', 'roles', 'roster.yaml'),
     },
-    maxRunningPackages: int(raw.maxRunningPackages ?? 3, 'maxRunningPackages', 1, 8),
-    maxRework: int(raw.maxRework ?? 2, 'maxRework', 0, 5),
+    maxRunningPackages,
+    maxRework,
     tickMs: int(raw.tickMs ?? 15_000, 'tickMs', 1000, 600_000),
     retryMs: int(raw.retryMs ?? 30_000, 'retryMs', 0, 3_600_000),
     inbox: {
@@ -99,6 +181,7 @@ export function validateFlowConfig(raw, { apiOverride = geminiApiOverrideActive(
       offerOpenDecisions: inbox.offerOpenDecisions !== false,
     },
     verifier,
+    guards,
   };
 }
 

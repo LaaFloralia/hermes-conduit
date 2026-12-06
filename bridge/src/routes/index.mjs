@@ -304,6 +304,11 @@ export function businessRoutes({ store, now = () => Date.now(), options = {}, la
     notify: monetNotify,
     readProject: async (id) => { await sessionService.syncDaemon(); return projectStore.get(id); },
     readOpenDecisions: () => decisionStore.all(), readSessions: () => sessionStore.all(), resolveCaller: resolveMonetTrigger,
+    deliveryFile: `${store.dir}/monet-report-delivery.json`,
+    now,
+    nightBehavior: reportOptions.reportNightBehavior ?? reportOptions.proactiveNightBehavior,
+    deliveryLimits: reportOptions.reportDeliveryLimits,
+    log: options.log ?? null,
   });
   const proactive = reportOptions.proactive ?? createProactiveNotifier({
     notify: monetNotify,

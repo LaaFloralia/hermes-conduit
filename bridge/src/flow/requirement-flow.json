@@ -75,5 +75,23 @@
     "profile": "laa-monet",
     "route": "neon-high",
     "fallbackRoute": "opus-medium"
+  },
+  "guards": {
+    "failureIndex": {
+      "enabled": false,
+      "maxEntries": 200,
+      "maxAgeDays": 30,
+      "maxPerPrompt": 3
+    },
+    "multiStageVerify": {
+      "enabled": false
+    },
+    "limits": {
+      "maxRunningPackages": 3,
+      "maxRework": 2,
+      "maxWaitMinutes": 60,
+      "scope": "owned-files-only",
+      "permissions": "unchanged"
+    }
   }
 }

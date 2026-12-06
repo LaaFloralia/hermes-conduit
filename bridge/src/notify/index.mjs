@@ -77,7 +77,7 @@ export function createOwnerNotifier({ deliver = deliverWithPlugin, file = join(r
     inflight.set(key, pending);
     return pending;
   }
-  const notify = async ({ kind, title, body, deepLink, dedupeKey, meta, author, level: requestedLevel } = {}) => {
+  const notify = async ({ kind, title, body, deepLink, dedupeKey, meta, author, level: requestedLevel, deliverAfter } = {}) => {
     if (typeof kind !== 'string' || typeof title !== 'string' || typeof body !== 'string'
       || typeof deepLink !== 'string'
       || !/^(?:laa:\/\/(work|today|brain|assets|drive|chat)(\/|\?|$)|hortensia:\/\/drive(\/|\?|$))/.test(deepLink)
@@ -106,6 +106,7 @@ export function createOwnerNotifier({ deliver = deliverWithPlugin, file = join(r
     if (sessionId === null) return { delivered: false, reason: 'invalid_notification' };
     const event = { type: 'response.ready', event_id: `laa-bridge:${key}`, profile: 'laa-monet',
       session_id: sessionId, title: title.slice(0, 120), body: body.slice(0, 500) };
+    const deferUntil = Number.isFinite(deliverAfter) && deliverAfter > now() ? deliverAfter : null;
     const claim = state.mutate((s) => {
       if (kind === REPORT) {
         if (Object.hasOwn(s.reports ?? {}, key) || s.pending?.[key] || Object.hasOwn(s.delivered, key)) return { reason: 'duplicate' };
@@ -114,9 +115,15 @@ export function createOwnerNotifier({ deliver = deliverWithPlugin, file = join(r
           return { reason: 'report_ledger_full' };
         }
       }
-      return { row: (s.pending ??= {})[key] ??= { event, kind, ...(meta?.category ? { category: meta.category } : {}), queuedAt: now() } };
+      return {
+        row: (s.pending ??= {})[key] ??= {
+          event, kind, ...(meta?.category ? { category: meta.category } : {}), queuedAt: now(),
+          ...(deferUntil ? { deliverAfter: deferUntil } : {}),
+        },
+      };
     });
     if (!claim.row) return { delivered: false, reason: claim.reason };
+    if (deferUntil !== null) return { delivered: false, queued: true, deferred: true, reason: 'night_quiet', deliverAfter: deferUntil };
     const result = await deliverPending(key, claim.row.event);
     return result.delivered ? result : { ...result, queued: true };
   };
@@ -140,12 +147,17 @@ export function createOwnerNotifier({ deliver = deliverWithPlugin, file = join(r
         });
         continue;
       }
+      if (Number.isFinite(item.deliverAfter) && now() < item.deliverAfter) continue;
       await deliverPending(key, item.event);
     }
   };
+  notify.supportsDeferred = true;
+  notify.now = now;
+  notify.file = state.file;
   return notify;
 }
 let notifier;
 export async function notifyOwner(payload) { notifier ??= createOwnerNotifier(); return notifier(payload); }
+notifyOwner.supportsDeferred = true;
 
 export async function flushOwnerNotifications(mayDeliver) { notifier ??= createOwnerNotifier(); await notifier.flush(mayDeliver); }
