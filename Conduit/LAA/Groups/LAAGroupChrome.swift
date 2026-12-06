@@ -46,28 +46,49 @@ struct LAAGroupHeader: View {
     /// completely decoupled from the bottom `@mention` addressee selector.
     static let allStaffShowcaseProfiles: [String] = [
         LAAGroup.monet,             // Monet
-        LAAGroup.profile(.cio),     // Sherlock
+        LAAGroup.profile(.cio),     // Shannon
         LAAGroup.profile(.design),  // Iris
         LAAGroup.profile(.cto),     // Ada
     ]
 
+    /// Default All Staff top 3D showcase character (owner, 2026-12-06: fup_373b92b7bb74).
+    /// Presentation-only; All Staff chairing and message addressee routing stay
+    /// on Monet (`LAAGroup.main` / `LAAGroupsStore.addressee(in:)`).
+    static let defaultAllStaffShowcaseProfile: String = LAAGroup.profile(.cio)
+
+    /// Legacy `@AppStorage` key that defaulted to Monet prior to 2026-12-06.
+    static let legacyAllStaffShowcaseStorageKey = "laa.allStaff.headerShowcaseProfile"
+
+    /// Versioned `@AppStorage` key (v2) so existing devices with `"laa-monet"`
+    /// persisted under the legacy key land cleanly on Shannon (`laa-cio`).
+    static let allStaffShowcaseStorageKey = "laa.allStaff.headerShowcaseProfile.v2"
+
     static func normalizedShowcaseProfile(_ profile: String) -> String {
-        let lower = profile.lowercased()
-        return allStaffShowcaseProfiles.first { $0 == lower } ?? LAAGroup.monet
+        let lower = profile.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        return allStaffShowcaseProfiles.first { $0 == lower } ?? defaultAllStaffShowcaseProfile
+    }
+
+    static func resolvedShowcaseProfile(in defaults: UserDefaults) -> String {
+        let raw = defaults.string(forKey: allStaffShowcaseStorageKey) ?? defaultAllStaffShowcaseProfile
+        return normalizedShowcaseProfile(raw)
     }
 
     static func nextShowcaseProfile(from current: String, offset: Int) -> String {
         let list = allStaffShowcaseProfiles
         let resolved = normalizedShowcaseProfile(current)
-        guard let idx = list.firstIndex(of: resolved), !list.isEmpty else { return LAAGroup.monet }
+        guard let idx = list.firstIndex(of: resolved), !list.isEmpty else { return defaultAllStaffShowcaseProfile }
         let nextIdx = ((idx + offset) % list.count + list.count) % list.count
         return list[nextIdx]
     }
 
-    @AppStorage("laa.allStaff.headerShowcaseProfile") private var storedShowcaseProfile = LAAGroup.monet
+    @AppStorage(LAAGroupHeader.allStaffShowcaseStorageKey)
+    private var storedShowcaseProfile = LAAGroupHeader.defaultAllStaffShowcaseProfile
 
     private var mascotSize: CGFloat {
         compact ? LAAConversationHeaderLayout.compactMascotSize : LAAConversationHeaderLayout.mascotSize
+    }
+    private var nameOverlap: CGFloat {
+        LAAConversationHeaderLayout.nameOverlap(compact: compact)
     }
     private var sideSize: CGFloat { mascotSize * 0.56 }
     private var peekOffset: CGFloat { mascotSize * 0.52 }
@@ -121,11 +142,13 @@ struct LAAGroupHeader: View {
     }
 
     var body: some View {
-        VStack(spacing: 3) {
+        VStack(spacing: -nameOverlap) {
             carouselStage
+                .zIndex(0)
 
             Button { showEditor = true } label: { namePill }
                 .buttonStyle(.plain)
+                .zIndex(1)
                 .accessibilityLabel(Text(verbatim: LAACopy.Groups.headerLabel(group.name)))
                 .accessibilityValue(Text(verbatim: line ?? displayedName))
                 .accessibilityIdentifier("laa.group.header")
@@ -173,7 +196,7 @@ struct LAAGroupHeader: View {
                 }
             } label: {
                 // Single center slot without `.id(displayedProfile)` so switching
-                // among Monet/Sherlock/Iris/Ada reuses the existing player/view.
+                // among Monet/Shannon/Iris/Ada reuses the existing player/view.
                 StaffAvatarView(profile: displayedProfile,
                                 name: displayedStaff.name,
                                 fallbackURL: appState.profileAvatarURL(for: displayedProfile) ?? avatarURL,
@@ -242,7 +265,7 @@ struct LAAGroupHeader: View {
         }
         .fixedSize(horizontal: true, vertical: true)
         .modifier(LAAEmployeeHeaderGlass(clear: clearGlass))
-        .contentShape(Rectangle())
+        .contentShape(RoundedRectangle(cornerRadius: clearGlass ? LAARadius.card : LAARadius.control, style: .continuous))
     }
 }
 

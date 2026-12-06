@@ -378,6 +378,18 @@ enum LAAConversationHeaderLayout {
     static let mascotSize: CGFloat = 90
     /// At accessibility text sizes, where the name needs the room.
     static let compactMascotSize: CGFloat = 76
+    /// Vertical pull-up that tucks the name pill slightly onto the 3D mascot's
+    /// lower edge (owner, 2026-12-06: fup_373b92b7bb74). Shared by
+    /// `LAAGroupHeader` and `LAAEmployeeHeader` so All Staff, custom groups and
+    /// 1:1 chats keep the same subtle overlap in both idle and Thinking states
+    /// while staying strictly below the navigation control row.
+    static let nameOverlap: CGFloat = 16
+    /// Proportional pull-up for `compactMascotSize` (accessibility Dynamic Type).
+    static let compactNameOverlap: CGFloat = 13
+
+    static func nameOverlap(compact: Bool) -> CGFloat {
+        compact ? compactNameOverlap : nameOverlap
+    }
     /// How far the heading rises above the navigation controls' top (owner,
     /// 2026-12-06: 3Dアイコン上部の余白を詰めて上へ). The 3D's art starts
     /// about a quarter of its frame below the frame's top, so on iPhone the
@@ -464,12 +476,13 @@ struct LAAEmployeeHeader: View {
     @Environment(\.laaClearGlassControls) private var clearGlass
     @State private var showDetails = false
     /// The mascot sits on the bar's own row, a little taller than the
-    /// controls beside it, with the name tight under it, so the heading
-    /// takes the bar and one line (owner, 2026-11-13).
+    /// controls beside it, with the name pill gently overlapping its lower
+    /// edge (owner, 2026-12-06: fup_373b92b7bb74).
     private var mascotSize: CGFloat { compact ? LAAConversationHeaderLayout.compactMascotSize : LAAConversationHeaderLayout.mascotSize }
+    private var nameOverlap: CGFloat { LAAConversationHeaderLayout.nameOverlap(compact: compact) }
 
     var body: some View {
-        VStack(spacing: 3) {
+        VStack(spacing: -nameOverlap) {
             Button { showDetails = true } label: {
                 StaffAvatarView(profile: profile, name: name, fallbackURL: avatarURL, size: mascotSize,
                                 scrolling: showDetails || isObscured, activity: activity,
@@ -477,9 +490,11 @@ struct LAAEmployeeHeader: View {
                     .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
+            .zIndex(0)
             .accessibilityHidden(true)
 
             namePillButton
+                .zIndex(1)
         }
         .fixedSize(horizontal: false, vertical: true)
             // The mascot opens the employee's introduction, as it did before
@@ -514,7 +529,7 @@ struct LAAEmployeeHeader: View {
         }
         .fixedSize(horizontal: true, vertical: true)
         .modifier(LAAEmployeeHeaderGlass(clear: clearGlass))
-        .contentShape(Rectangle())
+        .contentShape(RoundedRectangle(cornerRadius: clearGlass ? LAARadius.card : LAARadius.control, style: .continuous))
     }
 
 }
