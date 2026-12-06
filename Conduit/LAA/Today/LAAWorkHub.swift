@@ -335,7 +335,10 @@ struct LAAWorkHub: View {
             return arguments[index + 1]
         }
         if let raw = value("-laa-work-section") {
-            if raw == DecisionSection.campaigns.rawValue {
+            if raw == DecisionSection.findings.rawValue {
+                section = .decisions
+                decisionSection = .findings
+            } else if raw == DecisionSection.campaigns.rawValue {
                 section = .decisions
                 decisionSection = .campaigns
             } else if raw == DecisionSection.proposals.rawValue {

@@ -595,6 +595,9 @@ struct LAAWorkDesktopProjectsView: View {
     @State private var reloadID = 0
     @State private var showArchived = false
     @State private var archivePrompt: LAAWorkArchivePrompt?
+    /// The meters' ends rest at 0 until the list first shows rows, then slide
+    /// to their values once ("メーターが着く"); scrolling and re-reads do not replay it.
+    @State private var metersArrived = false
     @FocusState private var searchFocused: Bool
     @FocusState private var listFocused: Bool
 
@@ -621,17 +624,16 @@ struct LAAWorkDesktopProjectsView: View {
                 ScrollViewReader { scrollProxy in
                     ScrollView {
                         LazyVStack(spacing: 0) {
-                            ForEach(Array(visible.enumerated()), id: \.element.id) { index, project in
+                            // Each row's bottom rule is its meter's track (SPEC § B), so
+                            // the list draws no separators; the selection and hover fill
+                            // (inset 8 by the chrome) meets the row's own edges.
+                            ForEach(visible) { project in
                                 let isSelected = selectedID == project.id
-                                let nextSelected = (index + 1 < visible.count) && visible[index + 1].id == selectedID
-                                if index == 0 && !isSelected {
-                                    Rectangle().fill(LAAColor.separator).frame(height: LAAStroke.rule)
-                                        .padding(.horizontal, LAASpace.s16)
-                                        .accessibilityHidden(true)
-                                }
                                 Button { selectedID = project.id } label: {
                                     LAAWorkProjectRow(project: project,
-                                                      activity: project.isArchived ? .idle : LAAWorkProjectActivity.of(project.id, sessions: sessions))
+                                                      activity: project.isArchived ? .idle : LAAWorkProjectActivity.of(project.id, sessions: sessions),
+                                                      selected: isSelected, arrived: metersArrived)
+                                        .padding(.horizontal, LAASpace.s8)
                                         .modifier(LAAWorkDesktopRowBackground(selected: isSelected))
                                 }
                                 .buttonStyle(.plain)
@@ -646,11 +648,6 @@ struct LAAWorkDesktopProjectsView: View {
                                 .accessibilityAddTraits(isSelected ? .isSelected : [])
                                 .accessibilityIdentifier("work.project.\(project.id)")
                                 .id(project.id)
-                                if !isSelected && !nextSelected {
-                                    Rectangle().fill(LAAColor.separator).frame(height: LAAStroke.rule)
-                                        .padding(.horizontal, LAASpace.s16)
-                                        .accessibilityHidden(true)
-                                }
                             }
                             if visible.isEmpty && (hasLoaded || !loading) && failure == nil {
                                 Text(verbatim: showArchived ? LAACopy.macNoArchivedProjects : LAACopy.macNoProjects)
@@ -677,6 +674,11 @@ struct LAAWorkDesktopProjectsView: View {
                             .accessibilityIdentifier("work.projects.archiveToggle")
                         }
                         .padding(.vertical, LAASpace.s8)
+                        .onChange(of: visible.isEmpty, initial: true) { _, empty in
+                            guard !empty, !metersArrived else { return }
+                            Task { @MainActor in metersArrived = true }
+                        }
+                        .onDisappear { metersArrived = false }
                     }
                     .onChange(of: scrollTargetID) { _, id in
                         guard let id else { return }

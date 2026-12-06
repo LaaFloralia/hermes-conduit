@@ -89,54 +89,69 @@ struct LAAFindingBoardView: View {
     private var phoneList: some View {
         List {
             if noticeText != nil {
-                notice
-                    .padding(.vertical, LAASpace.s8)
-                    .listRowBackground(Color.clear)
-                    .listRowSeparator(.hidden)
+                Section {
+                    notice
+                        .padding(.vertical, LAASpace.s8)
+                        .listRowInsets(EdgeInsets(top: 0, leading: LAADecisionCardMetrics.phoneMargin,
+                                                  bottom: LAASpace.s8, trailing: LAADecisionCardMetrics.phoneMargin))
+                        .listRowBackground(Color.clear)
+                        .listRowSeparator(.hidden)
+                }
             }
-            ForEach(board.items) { item in
-                row(item)
-                    .listRowInsets(EdgeInsets(top: 0, leading: LAASpacing.horizontal, bottom: 0, trailing: LAASpacing.horizontal))
-                    .listRowBackground(Color.clear)
-                    .listRowSeparatorTint(LAAColor.separator)
+            Section {
+                ForEach(board.items) { item in
+                    row(item)
+                        .listRowInsets(EdgeInsets(top: 0, leading: LAADecisionCardMetrics.phoneMargin,
+                                                  bottom: LAADecisionCardMetrics.cardGap, trailing: LAADecisionCardMetrics.phoneMargin))
+                        .listRowBackground(Color.clear)
+                        .listRowSeparator(.hidden)
+                }
+            } header: {
+                LAADecisionSectionHeader(title: "Findings", count: board.items.count)
+                    .padding(.horizontal, LAADecisionCardMetrics.phoneMargin)
+                    .padding(.top, LAASpace.s8)
+                    .padding(.bottom, LAADecisionCardMetrics.headerToCard)
+                    .listRowInsets(EdgeInsets())
+                    .background(LAAColor.background)
             }
         }
         .listStyle(.plain)
+        .textCase(nil)
+        .listSectionSpacing(0)
         .scrollIndicators(.hidden)
+        .environment(\.defaultMinListRowHeight, 1)
         .scrollContentBackground(.hidden)
     }
 
     private var desktopBoard: some View {
-        LAAMacListDetail {
-            VStack(spacing: 0) {
-                HStack(spacing: LAASpacing.x2) {
-                    if board.loading && board.items.isEmpty { LAALoadingDots() }
-                    Spacer(minLength: 0)
-                    LAAChromeIconButton(systemName: "arrow.clockwise", label: "再読み込み", identifier: "work.findings.reload") {
-                        Task { await board.load(bridge) }
-                    }
-                    .macTooltip("Reload (⌘R)")
-                    .disabled(board.loading)
-                }
-                .padding(.horizontal, LAASpacing.x3)
-                .padding(.vertical, LAASpacing.x2)
-                Rectangle().fill(LAAColor.separator).frame(height: 1)
-                ScrollViewReader { proxy in
-                    ScrollView {
-                        LazyVStack(alignment: .leading, spacing: 0) {
-                            if noticeText != nil {
-                                notice.padding(LAASpacing.x3)
-                            }
-                            ForEach(board.items) { item in
-                                row(item, selected: selectedID == item.id).id(item.id)
-                            }
+        let scale = LAADecisionCardMetrics.scale
+        return LAADecisionListDetail {
+            ScrollViewReader { proxy in
+                ScrollView {
+                    LazyVStack(alignment: .leading, spacing: LAADecisionCardMetrics.cardGap) {
+                        if noticeText != nil {
+                            notice
                         }
-                        .padding(.vertical, LAASpacing.x2)
+                        HStack(alignment: .center, spacing: LAASpace.s8 * scale) {
+                            LAADecisionSectionHeader(title: "Findings", count: board.items.count)
+                            LAAChromeIconButton(systemName: "arrow.clockwise", label: "再読み込み", identifier: "work.findings.reload") {
+                                Task { await board.load(bridge) }
+                            }
+                            .macTooltip("Reload (⌘R)")
+                            .disabled(board.loading)
+                        }
+                        ForEach(board.items) { item in
+                            row(item, selected: selectedID == item.id).id(item.id)
+                        }
                     }
-                    .onChange(of: selectedID) { _, id in
-                        guard let id else { return }
-                        withAnimation(reduceMotion ? nil : .snappy(duration: 0.2)) { proxy.scrollTo(id) }
-                    }
+                    .padding(.leading, LAADecisionCardMetrics.macListLeading)
+                    .padding(.trailing, LAADecisionCardMetrics.macListTrailing)
+                    .padding(.top, LAASpace.s16 * scale)
+                    .padding(.bottom, LAASpace.s32 * scale)
+                }
+                .onChange(of: selectedID) { _, id in
+                    guard let id else { return }
+                    withAnimation(reduceMotion ? nil : .snappy(duration: 0.2)) { proxy.scrollTo(id) }
                 }
             }
             .background(LAAColor.background)
@@ -162,8 +177,25 @@ struct LAAFindingBoardView: View {
     }
 
     private func row(_ item: LAAFinding, selected: Bool = false) -> some View {
-        LAAFindingRow(item: item, selected: selected, desktop: laaDesktop) { show(item) }
-            .contextMenu {
+        LAADecisionCard(
+            shape: Self.cardMarkShape(item),
+            category: Self.cardCategory(item),
+            ref: item.ref,
+            trailingStatus: LAAFindingCopy.effort(item.effort).map { .init(kind: .plain, text: $0) },
+            title: item.title,
+            titleWeight: Self.cardTitleWeight(item),
+            summary: LAADecisionCardMetrics.compactPreview(item.found),
+            keyLine: Self.cardKeyLine(item),
+            source: item.sourceLine,
+            showsImageGlyph: !item.images.isEmpty,
+            note: Self.cardNote(item),
+            needsAttention: false,
+            selected: selected,
+            desktop: laaDesktop,
+            open: { show(item) },
+            accessibilityLabel: LAAFindingCopy.accessibilityLabel(item),
+            accessibilityIdentifier: "work.finding.\(item.id)",
+            contextMenu: {
                 Button { show(item) } label: { Text(verbatim: "Open") }
                 if item.isOpen {
                     Button { Task { if await board.delegate(item, bridge: bridge) { delegated += 1 } } } label: {
@@ -174,11 +206,56 @@ struct LAAFindingBoardView: View {
                     }
                 }
             }
-            .accessibilityElement(children: .ignore)
-            .accessibilityLabel(Text(verbatim: LAAFindingCopy.accessibilityLabel(item)))
-            .accessibilityAddTraits(.isButton)
-            .accessibilityIdentifier("work.finding.\(item.id)")
-            .padding(.horizontal, laaDesktop ? LAASpacing.x2 : 0)
+        )
+    }
+
+    static func cardMarkShape(_ item: LAAFinding) -> LAADecisionCardMarkShape {
+        switch item.status {
+        case .open: .solidSquare
+        case .delegated: .hollowSquare
+        case .done: .solidCircle
+        default: .hollowSquare
+        }
+    }
+
+    static func cardCategory(_ item: LAAFinding) -> String {
+        switch item.status {
+        case .open: "Open"
+        case .delegated: "Delegated"
+        case .done: LAAFindingCopy.done
+        default: "Open"
+        }
+    }
+
+    static func cardTitleWeight(_ item: LAAFinding) -> LAADecisionCardTitleWeight {
+        switch item.status {
+        case .open: .strong
+        case .delegated: .medium
+        default: .regular
+        }
+    }
+
+    static func cardKeyLine(_ item: LAAFinding) -> LAADecisionCardKeyLine? {
+        let plan = item.plan.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !plan.isEmpty {
+            return .init(checked: item.status == .done, key: "対応案", value: plan)
+        }
+        if item.status == .done, let result = item.result?.trimmingCharacters(in: .whitespacesAndNewlines), !result.isEmpty {
+            return .init(checked: true, key: "結果", value: result)
+        }
+        return nil
+    }
+
+    static func cardNote(_ item: LAAFinding) -> LAADecisionCardNote? {
+        if item.status == .delegated {
+            return .init(warning: nil, text: LAAFindingCopy.delegated, action: nil)
+        }
+        if item.status == .done,
+           !item.plan.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+           let result = item.result?.trimmingCharacters(in: .whitespacesAndNewlines), !result.isEmpty {
+            return .init(warning: nil, text: result, action: nil)
+        }
+        return nil
     }
 
     private func message(title: String, detail: String? = nil, identifier: String, retry: Bool = false) -> some View {
@@ -219,58 +296,6 @@ struct LAAFindingBoardView: View {
             return
         }
         selectedID = ids[min(max(current + delta, 0), ids.count - 1)]
-    }
-}
-
-/// One finding row: the title, then one quiet line.
-private struct LAAFindingRow: View {
-    let item: LAAFinding
-    let selected: Bool
-    let desktop: Bool
-    let open: () -> Void
-    @State private var hovering = false
-
-    var body: some View {
-        Button(action: open) {
-            VStack(alignment: .leading, spacing: LAASpacing.x1) {
-                HStack(alignment: .firstTextBaseline, spacing: LAASpacing.x2) {
-                    if item.isOpen {
-                        Circle()
-                            .fill(LAAColor.link)
-                            .frame(width: 6, height: 6)
-                            .alignmentGuide(.firstTextBaseline) { $0[VerticalAlignment.center] + 3 }
-                            .accessibilityHidden(true)
-                    }
-                    Text(verbatim: item.title)
-                        .laaTextStyle(.body).fontWeight(item.isOpen ? .semibold : .regular)
-                        .foregroundStyle(selected ? LAAColor.link : (item.isOpen ? LAAColor.text : LAAColor.secondaryText))
-                        .lineLimit(2)
-                        .multilineTextAlignment(.leading)
-                    if !item.images.isEmpty {
-                        Image(systemName: "photo")
-                            .laaTextStyle(.secondary)
-                            .foregroundStyle(LAAColor.secondaryText)
-                            .accessibilityHidden(true)
-                    }
-                }
-                if let meta = LAAFindingCopy.meta(item) {
-                    Text(verbatim: meta).laaTextStyle(.secondary).foregroundStyle(LAAColor.secondaryText).lineLimit(1)
-                }
-            }
-            .padding(.horizontal, desktop ? LAASpacing.x3 : 0)
-            .padding(.vertical, desktop ? LAASpacing.x3 : LAASpacing.x2)
-            .frame(maxWidth: .infinity, minHeight: LAASpacing.minimumRowHeight, alignment: .leading)
-            .contentShape(Rectangle())
-            .background(background, in: RoundedRectangle(cornerRadius: LAASpacing.x2))
-        }
-        .buttonStyle(LAADecisionPressStyle())
-        .onHover { hovering = $0 }
-        .accessibilityAddTraits(selected ? .isSelected : [])
-    }
-
-    private var background: Color {
-        if selected { return LAAColor.selectionFill }
-        return hovering && desktop ? LAAColor.subtleSurface.opacity(0.7) : .clear
     }
 }
 #endif

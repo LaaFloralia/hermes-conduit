@@ -126,6 +126,98 @@ final class LAATodayGoalsTests: XCTestCase {
         XCTAssertEqual(patchObj["status"] as? String, "completed")
     }
 
+    func testTimelineLayoutMapsGoalsAndMilestonesChronologically() {
+        let goals = [
+            LAATodayGoal(
+                id: "g-overdue",
+                title: "期限超過の目標",
+                successCriteria: "条件",
+                targetDate: "2026-11-30",
+                status: .adopted,
+                horizon: .short,
+                horizonSource: "derived",
+                overdue: true,
+                progress: .init(done: 1, total: 2),
+                milestones: [
+                    .init(id: "m-1", title: "完了済み節目", targetDate: "2026-11-20", done: true, overdue: false),
+                    .init(id: "m-2", title: "超過節目", targetDate: "2026-11-30", done: false, overdue: true),
+                ]
+            ),
+            LAATodayGoal(
+                id: "g-short",
+                title: "今月の目標",
+                successCriteria: "条件",
+                targetDate: "2026-12-20",
+                status: .adopted,
+                horizon: .long,
+                horizonSource: "explicit",
+                overdue: false,
+                progress: .init(done: 1, total: 2),
+                milestones: [
+                    .init(id: "m-3", title: "前半", targetDate: "2026-12-10", done: true, overdue: false),
+                    .init(id: "m-4", title: "後半", targetDate: "2026-12-18", done: false, overdue: false),
+                ]
+            ),
+            LAATodayGoal(
+                id: "g-mid",
+                title: "半年先の目標",
+                successCriteria: "条件",
+                targetDate: "2027-06-30",
+                status: .adopted,
+                horizon: .mid,
+                horizonSource: "derived"
+            ),
+            LAATodayGoal(
+                id: "g-long",
+                title: "3年先の目標",
+                successCriteria: "条件",
+                targetDate: "2029-12-01",
+                status: .draft,
+                horizon: .long,
+                horizonSource: "derived"
+            ),
+            LAATodayGoal(
+                id: "g-anytime",
+                title: "期限未設定の目標",
+                successCriteria: "条件",
+                targetDate: nil,
+                status: .adopted,
+                horizon: .long,
+                horizonSource: "derived"
+            ),
+            LAATodayGoal(
+                id: "g-done",
+                title: "達成済みの目標",
+                successCriteria: "条件",
+                targetDate: "2026-11-01",
+                status: .completed,
+                horizon: .short,
+                horizonSource: "derived"
+            ),
+        ]
+
+        let result = LAATodayGoalsTimelineLayout.layout(
+            today: "2026-12-07",
+            goals: goals.map(\.timelineInput),
+            metrics: .phone
+        )
+
+        XCTAssertEqual(result.overdue.map(\.id), ["g-overdue"])
+        XCTAssertEqual(result.overdue.first?.nextMilestone?.isOverdue, true)
+        XCTAssertEqual(result.anytime.map(\.id), ["g-anytime"])
+        XCTAssertEqual(result.done.map(\.id), ["g-done"])
+        XCTAssertEqual(result.orderedGoalIDs, ["g-overdue", "g-short", "g-mid", "g-long", "g-anytime", "g-done"])
+
+        let shortGoal = result.bands.first { $0.band == .short }?.rows.compactMap { item -> LAATodayGoalsTimelineLayout.GoalRow? in
+            if case .goal(let row) = item { return row }
+            return nil
+        }.first
+        XCTAssertEqual(shortGoal?.id, "g-short")
+        XCTAssertEqual(shortGoal?.explicitHorizonTag, .long)
+        XCTAssertEqual(shortGoal?.milestoneNodes.count, 2)
+        XCTAssertEqual(shortGoal?.nextMilestone?.id, "m-4")
+    }
+
     @MainActor func testGoalsAndProposalsSnapshotsAtOwnerSize() throws {
         let day = LAATodayCalendar(eventsForTesting: [])
         let goalsStore = LAATodayGoalsStore()

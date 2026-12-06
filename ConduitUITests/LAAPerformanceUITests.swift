@@ -64,7 +64,7 @@ final class LAAPerformanceUITests: XCTestCase {
             switch self {
             case .chat: return "Chat"
             case .work: return "Work"
-            case .today: return "Today"
+            case .today: return "Plan"
             case .doc: return "Doc"
             case .usage: return nil // Work pushes Usage; it isn't a tab.
             }

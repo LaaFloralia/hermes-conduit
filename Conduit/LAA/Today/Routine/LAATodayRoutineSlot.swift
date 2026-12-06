@@ -22,8 +22,16 @@ import SwiftUI
 
     var canCreate: Bool { true }
 
-    init(todayProvider: @escaping () -> Date = { Date() }) {
+    init(todayProvider: @escaping () -> Date = { LAATodayClock.now() }) {
         self.todayProvider = todayProvider
+        #if DEBUG
+        let args = ProcessInfo.processInfo.arguments
+        if let idx = args.firstIndex(of: "-laa-today-routine-filter"),
+           args.indices.contains(idx + 1),
+           let parsed = LAATodayRoutineFilter(rawValue: args[idx + 1]) {
+            filter = parsed
+        }
+        #endif
     }
 
     var todayISO: String {
@@ -285,8 +293,9 @@ struct LAATodayRoutineView: View {
 
     @EnvironmentObject private var bridge: LAABridgeSession
     @Environment(\.laaDesktop) private var desktop
-    @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.laaPalette) private var palette
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @ScaledMetric(relativeTo: .footnote) private var scaledMinBlockHeight: CGFloat = 44
     @Namespace private var tagHighlight
 
     @State private var showCreateSheet = false
@@ -295,24 +304,52 @@ struct LAATodayRoutineView: View {
     @State private var desktopSelectedID: String?
     @State private var showNewTagSheet = false
     @State private var renamingTag: LAAOwnerRoutineTag?
+    @State private var measuredWidth: CGFloat = 0
 
-    private var hourHeight: CGFloat { desktop ? 68 : 64 }
-    private var gutterWidth: CGFloat { desktop ? 56 : 52 }
+    private var effectiveSelectedID: String? {
+        guard desktop else { return nil }
+        if let desktopSelectedID, store.visibleItems.contains(where: { $0.id == desktopSelectedID }) {
+            return desktopSelectedID
+        }
+        return store.visibleItems.first?.id
+    }
 
     var body: some View {
         Group {
             if desktop {
-                LAAMacListDetail(listWidth: 520) {
-                    routineTimelinePane
-                        .padding(.horizontal, LAASpacing.horizontal)
-                        .padding(.top, LAASpace.s12)
-                        .background(LAAColor.background)
-                } detail: {
-                    desktopDetailPane
+                GeometryReader { proxy in
+                    let primaryWidth = LAATodayDesktopView.timelineColumnWidth(available: proxy.size.width)
+                    HStack(spacing: 0) {
+                        routineTimelinePane
+                            .padding(.horizontal, LAASpacing.horizontal)
+                            .padding(.top, LAASpace.s4)
+                            .frame(width: primaryWidth)
+                            .frame(maxHeight: .infinity, alignment: .topLeading)
+                            .background(LAAColor.background)
+
+                        Rectangle()
+                            .fill(LAAColor.separator)
+                            .frame(width: LAAStroke.rule)
+                            .accessibilityHidden(true)
+
+                        desktopDetailPane
+                            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+                            .background(LAAColor.background)
+                    }
                 }
             } else {
                 routineTimelinePane
             }
+        }
+        .onAppear {
+            #if DEBUG
+            if desktopSelectedID == nil {
+                let args = ProcessInfo.processInfo.arguments
+                if let idx = args.firstIndex(of: "-laa-today-selected"), args.indices.contains(idx + 1) {
+                    desktopSelectedID = args[idx + 1]
+                }
+            }
+            #endif
         }
         .onChange(of: createID) { _, value in
             guard value > 0 else { return }
@@ -393,7 +430,22 @@ struct LAATodayRoutineView: View {
     // MARK: - Tag Header + Schedule-'D' Vertical Timeline Pane
 
     private var routineTimelinePane: some View {
-        let plan = store.timelinePlan
+        let metrics = LAATodayTimelineMetrics(desktop: desktop, scaledMinBlockHeight: scaledMinBlockHeight)
+        let canvasW = metrics.canvasWidth(for: measuredWidth)
+        let plan = LAATodayRoutineEngine.timelinePlan(
+            items: store.visibleItems,
+            maxColumns: metrics.maxColumns,
+            canvasWidth: Double(canvasW),
+            minBlockHeight: Double(metrics.minBlockHeight),
+            minBlockWidth: Double(metrics.minBlockWidth),
+            basePointsPerHour: Double(metrics.basePointsPerHour),
+            columnGap: Double(metrics.columnGap),
+            rowGap: Double(metrics.rowGap),
+            blockVerticalInset: Double(metrics.blockVerticalInset),
+            topInset: Double(metrics.topInset),
+            bottomInset: Double(metrics.bottomInset)
+        )
+
         return VStack(alignment: .leading, spacing: LAASpace.s8) {
             if bridge.status != .paired {
                 pairingBanner
@@ -408,10 +460,6 @@ struct LAATodayRoutineView: View {
 
             tagHeaderCard
 
-            if !plan.flexible.isEmpty {
-                flexibleStrip(plan.flexible)
-            }
-
             ScrollViewReader { proxy in
                 ScrollView(.vertical) {
                     VStack(alignment: .leading, spacing: 0) {
@@ -421,20 +469,32 @@ struct LAATodayRoutineView: View {
                         } else if plan.flexible.isEmpty && plan.timed.isEmpty {
                             emptyBanner
                         }
-                        timelineGrid(plan: plan)
+                        timelineGrid(plan: plan, metrics: metrics, canvasWidth: canvasW)
+                        if !plan.flexible.isEmpty {
+                            flexibleStrip(plan.flexible, metrics: metrics)
+                        }
                     }
-                    .padding(.vertical, LAASpace.s8)
+                    .padding(.bottom, LAASpace.s16)
                 }
                 .scrollIndicators(desktop ? .automatic : .hidden)
                 .onAppear {
-                    let target = LAATodayRoutineEngine.defaultScrollHour(items: store.visibleItems)
+                    let target = LAATodayRoutineEngine.defaultScrollHour(items: store.visibleItems, now: LAATodayClock.now())
                     proxy.scrollTo("routine-hour-\(target)", anchor: .top)
                 }
+                .onChange(of: plan.timed.isEmpty) { wasEmpty, isEmpty in
+                    if wasEmpty && !isEmpty {
+                        let target = LAATodayRoutineEngine.defaultScrollHour(items: store.visibleItems, now: LAATodayClock.now())
+                        proxy.scrollTo("routine-hour-\(target)", anchor: .top)
+                    }
+                }
                 .onChange(of: store.activeTagID) { _, _ in
-                    let target = LAATodayRoutineEngine.defaultScrollHour(items: store.visibleItems)
+                    let target = LAATodayRoutineEngine.defaultScrollHour(items: store.visibleItems, now: LAATodayClock.now())
                     proxy.scrollTo("routine-hour-\(target)", anchor: .top)
                 }
             }
+        }
+        .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width in
+            if abs(measuredWidth - width) > 0.5 { measuredWidth = width }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
     }
@@ -457,21 +517,33 @@ struct LAATodayRoutineView: View {
 
     private var tagHeaderCard: some View {
         let prog = store.progress
+        let today = LAATodayClock.now()
+        let scale: CGFloat = desktop ? LAAType.platformScale : 1
         return VStack(alignment: .leading, spacing: LAASpace.s8) {
-            HStack(alignment: .firstTextBaseline, spacing: LAASpace.s8) {
-                Text(verbatim: LAACopy.Today.routineTags.uppercased())
-                    .font(.system(size: LAAType.canvas.label, weight: .semibold))
-                    .tracking(LAAType.canvas.label * 0.11)
-                    .foregroundStyle(LAAColor.secondaryText)
+            HStack(alignment: .center, spacing: LAASpace.s8 * scale) {
+                HStack(alignment: .firstTextBaseline, spacing: LAASpace.s8 * scale) {
+                    Text(verbatim: LAATodayTimelineMetrics.compactDateTitle(today))
+                        .laaTextStyle(.body)
+                        .fontWeight(.semibold)
+                        .monospacedDigit()
+                        .foregroundStyle(LAAColor.text)
+                    Text(verbatim: LAATodayTimelineMetrics.compactWeekdayTitle(today))
+                        .laaTextStyle(.secondary)
+                        .foregroundStyle(LAAColor.secondaryText)
+                }
 
                 Spacer(minLength: LAASpace.s8)
 
+                Text(verbatim: store.activeTag?.name ?? store.scheduleLabel)
+                    .laaTextStyle(.secondary)
+                    .foregroundStyle(LAAColor.secondaryText)
+                    .lineLimit(1)
+
                 if prog.total > 0 {
-                    Text(verbatim: "\(prog.done) / \(prog.total)")
-                        .laaTextStyle(.note)
-                        .fontWeight(.semibold)
+                    Text(verbatim: "\(prog.done)/\(prog.total)")
+                        .laaTextStyle(.secondary)
                         .monospacedDigit()
-                        .foregroundStyle(LAAColor.link)
+                        .foregroundStyle(LAAColor.secondaryText)
                         .accessibilityIdentifier("laa.today.routine.progress")
                 }
 
@@ -503,17 +575,17 @@ struct LAATodayRoutineView: View {
                         }
                     }
                 } label: {
-                    Image(systemName: "ellipsis")
-                        .font(.system(size: LAAIconSize.inline, weight: .medium))
+                    LAAIconImage(.more, size: LAAIconSize.inline * scale)
                         .foregroundStyle(LAAColor.secondaryText)
-                        .frame(minWidth: desktop ? LAAControl.Mac.hitArea : 36,
-                               minHeight: desktop ? LAAControl.Mac.hitArea : 32)
+                        .frame(minWidth: desktop ? LAAControl.Mac.hitArea * scale : LAAControl.IPhone.hitArea,
+                               minHeight: desktop ? LAAControl.Mac.hitArea * scale : 32)
                         .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
                 .accessibilityLabel(Text(verbatim: LAACopy.Today.editTag))
                 .accessibilityIdentifier("laa.today.routine.tagMenu")
             }
+            .frame(minHeight: 32 * scale)
 
             ScrollView(.horizontal, showsIndicators: false) {
                 HStack(spacing: LAASpace.s8) {
@@ -524,21 +596,19 @@ struct LAATodayRoutineView: View {
                         showNewTagSheet = true
                     } label: {
                         HStack(spacing: LAASpace.s4) {
-                            Image(systemName: "plus")
-                                .font(.system(size: 12, weight: .semibold))
+                            LAAIconImage(.new, size: 12 * scale)
                             Text(verbatim: LAACopy.Today.addTag)
                                 .laaTextStyle(.note)
                                 .fontWeight(.medium)
                         }
                         .foregroundStyle(LAAColor.secondaryText)
                         .padding(.horizontal, LAASpace.s12)
-                        .frame(height: desktop ? 28 : 32)
-                        .background(LAAColor.subtleSurface, in: RoundedRectangle(cornerRadius: LAARadius.medium, style: .continuous))
+                        .frame(height: desktop ? 26 * scale : 28)
                         .overlay {
-                            RoundedRectangle(cornerRadius: LAARadius.medium, style: .continuous)
+                            RoundedRectangle(cornerRadius: LAARadius.selection, style: .continuous)
                                 .strokeBorder(LAAColor.separator, lineWidth: LAAStroke.rule)
                         }
-                        .frame(minHeight: desktop ? LAAControl.Mac.hitArea : LAAControl.IPhone.hitArea)
+                        .frame(minHeight: desktop ? LAAControl.Mac.hitArea * scale : LAAControl.IPhone.hitArea)
                         .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
@@ -546,14 +616,13 @@ struct LAATodayRoutineView: View {
                 }
             }
         }
-        .padding(.bottom, LAASpace.s4)
-        .overlay(alignment: .bottom) { Rectangle().fill(LAAColor.separator).frame(height: LAAStroke.rule) }
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("laa.today.routine.tagBar")
     }
 
     private func tagChip(_ tag: LAAOwnerRoutineTag) -> some View {
         let selected = store.activeTagID == tag.id
+        let scale: CGFloat = desktop ? LAAType.platformScale : 1
         return Button {
             if reduceMotion {
                 store.selectTag(tag.id, bridge: bridge)
@@ -566,27 +635,24 @@ struct LAATodayRoutineView: View {
         } label: {
             Text(verbatim: tag.name)
                 .laaTextStyle(.secondary)
-                .fontWeight(selected ? .semibold : .medium)
-                .foregroundStyle(selected ? LAAColor.filledButtonText : LAAColor.text)
+                .fontWeight(selected ? .semibold : .regular)
+                .foregroundStyle(selected ? LAAColor.link : LAAColor.secondaryText)
                 .padding(.horizontal, LAASpace.s12)
-                .frame(height: desktop ? 28 : 32)
+                .frame(height: desktop ? 26 * scale : 28)
                 .background {
                     if selected {
-                        RoundedRectangle(cornerRadius: LAARadius.medium, style: .continuous)
-                            .fill(LAAColor.filledButton)
+                        RoundedRectangle(cornerRadius: LAARadius.selection, style: .continuous)
+                            .fill(LAAColor.selectionFill)
                             .matchedGeometryEffect(id: "routine.tag.selected", in: tagHighlight)
-                    } else {
-                        RoundedRectangle(cornerRadius: LAARadius.medium, style: .continuous)
-                            .fill(LAAColor.subtleSurface)
                     }
                 }
                 .overlay {
                     if !selected {
-                        RoundedRectangle(cornerRadius: LAARadius.medium, style: .continuous)
+                        RoundedRectangle(cornerRadius: LAARadius.selection, style: .continuous)
                             .strokeBorder(LAAColor.separator, lineWidth: LAAStroke.rule)
                     }
                 }
-                .frame(minHeight: desktop ? LAAControl.Mac.hitArea : LAAControl.IPhone.hitArea)
+                .frame(minHeight: desktop ? LAAControl.Mac.hitArea * scale : LAAControl.IPhone.hitArea)
                 .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
@@ -608,196 +674,241 @@ struct LAATodayRoutineView: View {
         .accessibilityIdentifier("laa.today.routine.tag.\(tag.id)")
     }
 
-    // MARK: - Anytime (Flexible / Untimed) Strip — mirrors Schedule 'D' All Day Strip
+    // MARK: - Anytime (Untimed) Strip — SPEC.md section C (after the end of the time axis)
 
-    private func flexibleStrip(_ items: [LAAOwnerRoutineItem]) -> some View {
-        ScrollView(.horizontal, showsIndicators: false) {
-            HStack(spacing: LAASpace.s8) {
-                Text(verbatim: LAACopy.Today.flexible)
-                    .laaTextStyle(.note)
-                    .foregroundStyle(LAAColor.secondaryText)
-                ForEach(items) { item in
-                    let checked = store.checkedIDs.contains(item.id)
-                    let tint = routineCardTint(checked: checked, status: item.parsedStatus)
-                    let border = routineCardBorder(checked: checked, selected: desktop && desktopSelectedID == item.id)
-                    Button {
-                        if desktop { desktopSelectedID = item.id } else { inspectedItem = item }
-                    } label: {
-                        HStack(spacing: LAASpace.s4) {
-                            RoundedRectangle(cornerRadius: LAARadius.small)
-                                .fill(checked ? LAAColor.secondaryText : LAAColor.link)
-                                .frame(width: 3, height: 14)
-                                .accessibilityHidden(true)
-                            Text(verbatim: item.name)
-                                .laaTextStyle(.secondary)
-                                .fontWeight(.medium)
-                                .foregroundStyle(checked ? LAAColor.secondaryText : LAAColor.text)
-                                .strikethrough(checked, color: LAAColor.secondaryText)
-                                .lineLimit(1)
-                        }
-                        .padding(.horizontal, LAASpace.s12)
-                        .padding(.vertical, LAASpace.s8)
-                        .background {
-                            ZStack {
-                                RoundedRectangle(cornerRadius: LAARadius.selection, style: .continuous).fill(LAAColor.surface)
-                                RoundedRectangle(cornerRadius: LAARadius.selection, style: .continuous).fill(tint)
-                                RoundedRectangle(cornerRadius: LAARadius.selection, style: .continuous)
-                                    .strokeBorder(border, lineWidth: LAAStroke.rule)
-                            }
-                        }
-                    }
-                    .buttonStyle(LAATactilePressButtonStyle())
-                    .accessibilityIdentifier("laa.today.routine.item.\(item.id)")
+    private func flexibleStrip(_ items: [LAAOwnerRoutineItem], metrics: LAATodayTimelineMetrics) -> some View {
+        let scale = metrics.platformScale
+        return VStack(alignment: .leading, spacing: 0) {
+            Text(verbatim: LAACopy.Today.flexible.uppercased())
+                .laaTextStyle(.note)
+                .fontWeight(.medium)
+                .tracking(LAAType.canvas.label * 0.11 * scale)
+                .foregroundStyle(LAAColor.secondaryText)
+                .padding(.bottom, LAASpace.s8 * scale)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .overlay(alignment: .bottom) {
+                    Rectangle().fill(LAAColor.separator).frame(height: LAAStroke.rule)
                 }
+
+            ForEach(items) { item in
+                anytimeRow(item, metrics: metrics)
             }
-            .padding(.vertical, LAASpace.s4)
         }
+        .padding(.top, LAASpace.s12 * scale)
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("laa.today.routine.flexible")
     }
 
-    // MARK: - Exact Schedule 'D' 24-Hour Vertical Timeline Grid + Live 'Now' Line
-
-    private func timelineGrid(plan: LAATodayRoutineTimelinePlan) -> some View {
-        let totalHeight = hourHeight * 24
-        return ZStack(alignment: .topLeading) {
-            VStack(spacing: 0) {
-                ForEach(0..<24, id: \.self) { hour in
-                    LAATodayTimelineHourRow(hour: hour, gutterWidth: gutterWidth)
-                        .frame(height: hourHeight, alignment: .top)
-                        .id("routine-hour-\(hour)")
-                }
-            }
-
-            GeometryReader { proxy in
-                let canvasWidth = max(0, proxy.size.width - gutterWidth - LAASpace.s8)
-                ForEach(plan.timed) { placed in
-                    let topY = CGFloat(placed.startMinutes / 60.0) * hourHeight
-                    let height = max(36, CGFloat(placed.visualDurationMinutes / 60.0) * hourHeight - 2)
-                    let colGap: CGFloat = LAASpace.s4
-                    let colWidth = max(44, (canvasWidth - colGap * CGFloat(max(0, placed.columnCount - 1)))
-                                       / CGFloat(max(1, placed.columnCount)))
-                    let xOffset = gutterWidth + LAASpace.s8 + CGFloat(placed.column) * (colWidth + colGap)
-                    timelineRoutineCard(placed, height: height)
-                        .frame(width: colWidth, height: height, alignment: .topLeading)
-                        .offset(x: xOffset, y: topY)
-                }
-            }
-            .frame(height: totalHeight)
-
-            // Live "Now" indicator (always shown on Routine fixed daily timeline)
-            TimelineView(.periodic(from: .now, by: 60)) { context in
-                let minutes = LAATodayRoutineEngine.nowMinutes(now: context.date)
-                LAATodayTimelineNowIndicator(y: CGFloat(minutes / 60.0) * hourHeight, gutterWidth: gutterWidth)
-            }
-        }
-        .frame(height: totalHeight)
-        .accessibilityIdentifier("laa.today.routine.timeline")
-    }
-
-    private func timelineRoutineCard(_ placed: LAATodayRoutinePlacedBlock, height: CGFloat) -> some View {
-        let item = placed.item
+    private func anytimeRow(_ item: LAAOwnerRoutineItem, metrics: LAATodayTimelineMetrics) -> some View {
+        let scale = metrics.platformScale
         let checked = store.checkedIDs.contains(item.id)
-        let isSelected = desktop && desktopSelectedID == item.id
-        let tint = routineCardTint(checked: checked, status: item.parsedStatus)
-        let border = routineCardBorder(checked: checked, selected: isSelected)
-        let compact = height < 54
+        let status = item.parsedStatus
+        let isSelected = desktop && effectiveSelectedID == item.id
+        let blockPalette = LAATodayCalendarPalette.routinePalette(for: item.period, palette: palette)
+        let showsCheck = status != .draft && status != .paused
+        let barColor: Color = status == .paused ? LAAColor.separator : blockPalette.bar
+        let isGoalLinked = !(item.goalId?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ?? true)
+        let mutedTitle = checked || status == .paused
 
-        return Button {
-            if desktop {
-                desktopSelectedID = item.id
-            } else {
-                inspectedItem = item
-            }
-        } label: {
-            VStack(alignment: .leading, spacing: compact ? 2 : LAASpace.s4) {
-                HStack(alignment: .center, spacing: LAASpace.s8) {
-                    Image(systemName: checked ? "checkmark.circle.fill" : "circle")
-                        .font(.system(size: LAAIconSize.inline, weight: .semibold))
-                        .foregroundStyle(checked ? LAAColor.positive : LAAColor.link)
+        return HStack(spacing: LAASpace.s12 * scale) {
+            Button {
+                if desktop { desktopSelectedID = item.id } else { inspectedItem = item }
+            } label: {
+                HStack(alignment: .center, spacing: LAASpace.s8 * scale) {
+                    if status == .draft {
+                        Canvas { context, size in
+                            var path = Path()
+                            let x = metrics.leftBarWidth / 2
+                            path.move(to: CGPoint(x: x, y: 0))
+                            path.addLine(to: CGPoint(x: x, y: size.height))
+                            context.stroke(path, with: .color(barColor),
+                                           style: StrokeStyle(lineWidth: metrics.leftBarWidth, dash: [4 * scale, 3 * scale]))
+                        }
+                        .frame(width: metrics.leftBarWidth, height: 20 * scale)
                         .accessibilityHidden(true)
-
-                    Text(verbatim: item.name)
-                        .laaTextStyle(compact ? .secondary : .body)
-                        .fontWeight(.semibold)
-                        .foregroundStyle(checked ? LAAColor.secondaryText : LAAColor.text)
-                        .strikethrough(checked, color: LAAColor.secondaryText)
-                        .lineLimit(compact ? 1 : 2)
-                        .multilineTextAlignment(.leading)
-
-                    Spacer(minLength: LAASpace.s4)
-
-                    if compact {
-                        Text(verbatim: placed.timeRangeLabel)
-                            .laaTextStyle(.note)
-                            .monospacedDigit()
-                            .foregroundStyle(LAAColor.secondaryText)
-                            .lineLimit(1)
-                    }
-                }
-
-                if !compact {
-                    HStack(spacing: LAASpace.s4) {
-                        Image(systemName: "clock")
-                            .font(.system(size: LAAType.canvas.label, weight: .regular))
-                            .foregroundStyle(LAAColor.secondaryText)
+                    } else {
+                        Rectangle()
+                            .fill(barColor)
+                            .frame(width: metrics.leftBarWidth, height: 20 * scale)
                             .accessibilityHidden(true)
-                        Text(verbatim: placed.timeRangeLabel)
+                    }
+
+                    HStack(alignment: .firstTextBaseline, spacing: LAASpace.s8 * scale) {
+                        Text(verbatim: item.name)
+                            .laaTextStyle(.secondary)
+                            .fontWeight(mutedTitle ? .regular : .medium)
+                            .foregroundStyle(isSelected ? LAAColor.link : (mutedTitle ? LAAColor.secondaryText : LAAColor.text))
+                            .lineLimit(1)
+                        Text(verbatim: item.period)
                             .laaTextStyle(.note)
-                            .monospacedDigit()
+                            .fontWeight(.regular)
                             .foregroundStyle(LAAColor.secondaryText)
                             .lineLimit(1)
-                        if item.parsedStatus != .adopted {
-                            Text(verbatim: "· \(item.parsedStatus.title)")
+                        if status == .paused {
+                            LAAIconImage(.pause, size: LAAIconSize.inline * scale)
+                                .foregroundStyle(LAAColor.secondaryText)
+                                .accessibilityHidden(true)
+                        }
+                        if isGoalLinked {
+                            LAAIconImage(.link, size: LAAIconSize.inline * scale)
+                                .foregroundStyle(LAAColor.secondaryText)
+                                .accessibilityLabel(Text(verbatim: "Goal"))
+                        }
+                        if status == .draft || status == .paused {
+                            Text(verbatim: status.title)
                                 .laaTextStyle(.note)
+                                .fontWeight(.regular)
                                 .foregroundStyle(LAAColor.secondaryText)
                                 .lineLimit(1)
                         }
                     }
+                    Spacer(minLength: 0)
                 }
-
-                if height >= 84, let step = item.firstStep, !step.isEmpty {
-                    Text(verbatim: step)
-                        .laaTextStyle(.note)
-                        .foregroundStyle(LAAColor.secondaryText)
-                        .lineLimit(1)
-                }
-
-                Spacer(minLength: 0)
+                .frame(minHeight: 44 * scale, alignment: .leading)
+                .contentShape(Rectangle())
             }
-            .padding(.horizontal, LAASpace.s12)
-            .padding(.vertical, compact ? LAASpace.s4 : LAASpace.s8)
-            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-            .background {
-                ZStack {
-                    RoundedRectangle(cornerRadius: LAARadius.card, style: .continuous).fill(LAAColor.surface)
-                    RoundedRectangle(cornerRadius: LAARadius.card, style: .continuous).fill(tint)
-                    RoundedRectangle(cornerRadius: LAARadius.card, style: .continuous)
-                        .strokeBorder(border, lineWidth: isSelected ? 2 : LAAStroke.rule)
+            .buttonStyle(.plain)
+            .accessibilityAddTraits(isSelected ? .isSelected : [])
+            .accessibilityIdentifier("laa.today.routine.item.\(item.id)")
+
+            if showsCheck {
+                LAATodayRoutineCheckCircle(
+                    isDone: checked,
+                    desktop: desktop,
+                    label: item.name,
+                    identifier: "laa.today.routine.check.\(item.id)"
+                ) {
+                    Task { await store.toggleCheck(id: item.id, bridge: bridge) }
                 }
             }
-            .contentShape(RoundedRectangle(cornerRadius: LAARadius.card, style: .continuous))
         }
-        .buttonStyle(LAATactilePressButtonStyle())
-        .accessibilityAddTraits(isSelected ? .isSelected : [])
-        .accessibilityLabel(Text(verbatim: "\(item.name) · \(placed.timeRangeLabel)"))
-        .accessibilityIdentifier("laa.today.routine.item.\(item.id)")
+        .padding(.vertical, 0)
+        .background {
+            if isSelected {
+                RoundedRectangle(cornerRadius: LAARadius.small, style: .continuous)
+                    .fill(LAAColor.selectionFill)
+            }
+        }
+        .overlay(alignment: .bottom) {
+            Rectangle().fill(LAAColor.separator).frame(height: LAAStroke.rule)
+        }
     }
 
-    private func routineCardTint(checked: Bool, status: LAAOwnerRoutineStatus) -> Color {
-        if checked {
-            return LAAColor.positive.opacity(colorScheme == .dark ? 0.14 : 0.08)
+    // MARK: - SPEC.md D 24-Hour Vertical Timeline Grid + Live 'Now' Line
+
+    private func timelineGrid(plan: LAATodayRoutineTimelinePlan, metrics: LAATodayTimelineMetrics, canvasWidth: CGFloat) -> some View {
+        TimelineView(.periodic(from: .now, by: 60)) { context in
+            let nowDate = LAATodayClock.now(fallback: context.date)
+            let nowMins = LAATodayRoutineEngine.nowMinutes(now: nowDate)
+
+            ZStack(alignment: .topLeading) {
+                LAATodayTimelineScrollAnchors(scale: plan.scale, prefix: "routine-hour-")
+
+                LAATodayTimelineAxisLayer(
+                    scale: plan.scale,
+                    metrics: metrics,
+                    canvasWidth: canvasWidth,
+                    nowMinutes: nowMins
+                )
+
+                ForEach(plan.timed) { placed in
+                    let hFrame = placed.horizontalFrame(canvasWidth: Double(canvasWidth), columnGap: Double(metrics.columnGap))
+                    let blockWidth = CGFloat(hFrame.width)
+                    let blockHeight = CGFloat(placed.height)
+                    timelineRoutineBlock(
+                        placed,
+                        blockWidth: blockWidth,
+                        blockHeight: blockHeight,
+                        nowMinutes: nowMins,
+                        metrics: metrics
+                    )
+                    .offset(x: metrics.canvasOriginX + CGFloat(hFrame.x), y: CGFloat(placed.y))
+                }
+
+                LAATodayTimelineNowOverlay(
+                    scale: plan.scale,
+                    metrics: metrics,
+                    nowMinutes: nowMins
+                )
+            }
+            .frame(width: metrics.canvasOriginX + canvasWidth, height: CGFloat(plan.scale.totalHeight), alignment: .topLeading)
+            .accessibilityIdentifier("laa.today.routine.timeline")
         }
-        if status == .draft || status == .paused {
-            return LAAColor.subtleSurface.opacity(colorScheme == .dark ? 0.55 : 0.7)
-        }
-        return LAAColor.link.opacity(colorScheme == .dark ? 0.22 : 0.12)
     }
 
-    private func routineCardBorder(checked: Bool, selected: Bool) -> Color {
-        if selected { return LAAColor.link }
-        if checked { return LAAColor.positive.opacity(colorScheme == .dark ? 0.45 : 0.35) }
-        return LAAColor.link.opacity(colorScheme == .dark ? 0.48 : 0.32)
+    private func timelineRoutineBlock(
+        _ placed: LAATodayRoutinePlacedBlock,
+        blockWidth: CGFloat,
+        blockHeight: CGFloat,
+        nowMinutes: Double,
+        metrics: LAATodayTimelineMetrics
+    ) -> some View {
+        let item = placed.item
+        let checked = store.checkedIDs.contains(item.id)
+        let status = item.parsedStatus
+        let isSelected = desktop && effectiveSelectedID == item.id
+        let showsCheck = status != .draft && status != .paused
+        let isGoalLinked = !(item.goalId?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ?? true)
+        let blockPalette = LAATodayCalendarPalette.routinePalette(for: item.period, palette: palette)
+        let blockState = routineBlockState(placed: placed, status: status, checked: checked, nowMinutes: nowMinutes)
+        let hitSize = (desktop ? LAAControl.Mac.hitArea : LAAControl.IPhone.hitArea) * metrics.platformScale
+        let centerX = blockWidth - metrics.checkTrailingInset - metrics.checkCircleSize / 2
+        let centerY = min(blockHeight / 2, metrics.checkTopInset + metrics.checkCircleSize / 2)
+
+        return ZStack(alignment: .topLeading) {
+            LAATodayTimelineBlockView(
+                title: item.name,
+                categoryName: item.period,
+                timeRange: placed.timeRangeLabel,
+                blockPalette: blockPalette,
+                state: blockState,
+                isSelected: isSelected,
+                isGoalLinked: isGoalLinked,
+                hasCheckSlot: showsCheck,
+                blockWidth: blockWidth,
+                blockHeight: blockHeight,
+                metrics: metrics,
+                accessibilityIdentifier: "laa.today.routine.item.\(item.id)",
+                onSelect: {
+                    if desktop {
+                        desktopSelectedID = item.id
+                    } else {
+                        inspectedItem = item
+                    }
+                }
+            )
+
+            if showsCheck {
+                LAATodayRoutineCheckCircle(
+                    isDone: checked,
+                    desktop: desktop,
+                    label: item.name,
+                    identifier: "laa.today.routine.check.\(item.id)"
+                ) {
+                    Task { await store.toggleCheck(id: item.id, bridge: bridge) }
+                }
+                .offset(x: centerX - hitSize / 2, y: centerY - hitSize / 2)
+            }
+        }
+        .frame(width: blockWidth, height: blockHeight, alignment: .topLeading)
+    }
+
+    private func routineBlockState(
+        placed: LAATodayRoutinePlacedBlock,
+        status: LAAOwnerRoutineStatus,
+        checked: Bool,
+        nowMinutes: Double
+    ) -> LAATodayTimelineBlockState {
+        switch status {
+        case .draft: return .draft
+        case .paused: return .paused
+        case .adopted:
+            if checked { return .done }
+            if !(nowMinutes < placed.startMinutes) && nowMinutes < placed.endMinutes {
+                return .current
+            }
+            return .normal
+        }
     }
 
     private var emptyBanner: some View {
@@ -824,7 +935,7 @@ struct LAATodayRoutineView: View {
 
     @ViewBuilder
     private var desktopDetailPane: some View {
-        let current = store.items.first { $0.id == desktopSelectedID } ?? store.visibleItems.first
+        let current = store.items.first { $0.id == effectiveSelectedID } ?? store.visibleItems.first
         if let item = current {
             LAATodayRoutineDetailContent(
                 item: item,
@@ -908,26 +1019,60 @@ private struct LAATodayRoutineDetailContent: View {
     let onToggleCheck: () -> Void
     let onEdit: () -> Void
     let onDelete: () -> Void
+    @Environment(\.laaPalette) private var palette
     @State private var confirmDelete = false
 
+    private var formattedTimeRange: String {
+        guard let parsed = LAATodayRoutineEngine.parseTime(item.time) else {
+            return LAACopy.Today.flexible
+        }
+        let start = parsed.hour * 60 + parsed.minute
+        let duration = item.durationMinutes ?? LAATodayRoutineEngine.defaultBlockDurationMinutes
+        let end = min(24 * 60, start + max(5, duration))
+        return "\(LAATodayRoutineEngine.formatMinutes(start))–\(LAATodayRoutineEngine.formatMinutes(end))"
+    }
+
     var body: some View {
-        VStack(alignment: .leading, spacing: LAASpace.s16) {
-            VStack(alignment: .leading, spacing: LAASpace.s4) {
-                let timeLabel = item.time ?? LAACopy.Today.flexible
-                let durSuffix = item.durationMinutes.map { " · \($0)m" } ?? ""
-                Text(verbatim: "\(tagName) · \(timeLabel)\(durSuffix)")
+        let blockPalette = LAATodayCalendarPalette.routinePalette(for: item.period, palette: palette)
+        return VStack(alignment: .leading, spacing: LAASpace.s16) {
+            VStack(alignment: .leading, spacing: LAASpace.s8) {
+                Text(verbatim: LAACopy.Today.sectionRoutine.uppercased())
                     .laaTextStyle(.note)
-                    .monospacedDigit()
-                    .foregroundStyle(LAAColor.link)
+                    .fontWeight(.medium)
+                    .tracking(LAAType.canvas.label * 0.11)
+                    .foregroundStyle(LAAColor.secondaryText)
                 Text(verbatim: item.name)
                     .laaTextStyle(.heading)
                     .foregroundStyle(LAAColor.text)
             }
 
             VStack(alignment: .leading, spacing: LAASpace.s12) {
+                detailBlock(title: "Time", body: formattedTimeRange, monospaced: true)
+
+                VStack(alignment: .leading, spacing: LAASpace.s4) {
+                    Text(verbatim: LAACopy.Today.block)
+                        .laaTextStyle(.note)
+                        .foregroundStyle(LAAColor.secondaryText)
+                    HStack(spacing: LAASpace.s8) {
+                        Rectangle()
+                            .fill(item.parsedStatus == .paused ? LAAColor.separator : blockPalette.bar)
+                            .frame(width: 3, height: 14)
+                            .accessibilityHidden(true)
+                        Text(verbatim: item.period)
+                            .laaTextStyle(.body)
+                            .foregroundStyle(LAAColor.text)
+                    }
+                }
+                .padding(.bottom, LAASpace.s12)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .overlay(alignment: .bottom) { Rectangle().fill(LAAColor.separator).frame(height: LAAStroke.rule) }
+
                 detailBlock(title: LAACopy.Today.action, body: item.action)
                 if let firstStep = item.firstStep, !firstStep.isEmpty {
                     detailBlock(title: LAACopy.Today.firstStep, body: firstStep)
+                }
+                if let goalId = item.goalId, !goalId.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                    detailBlock(title: "Goal", body: goalId)
                 }
                 HStack {
                     Text(verbatim: LAACopy.Today.status)
@@ -979,13 +1124,14 @@ private struct LAATodayRoutineDetailContent: View {
         }
     }
 
-    private func detailBlock(title: String, body: String) -> some View {
+    private func detailBlock(title: String, body: String, monospaced: Bool = false) -> some View {
         VStack(alignment: .leading, spacing: LAASpace.s4) {
             Text(verbatim: title)
                 .laaTextStyle(.note)
                 .foregroundStyle(LAAColor.secondaryText)
             Text(verbatim: body)
                 .laaTextStyle(.body)
+                .monospacedDigit()
                 .foregroundStyle(LAAColor.text)
                 .fixedSize(horizontal: false, vertical: true)
         }

@@ -42,20 +42,25 @@ final class LAAWorkProjectSnapshotTests: XCTestCase {
         }
     }
 
-    /// Option A (Editorial Ruled Minimal): every project row shares one spacious
-    /// single-tier height whether it has requirements, a progress note, or neither.
-    func testRowWithoutRequirementsKeepsItsLines() {
-        let empty = LAAWorkProjectFixtureView.projects[4]
-        let full = LAAWorkProjectFixtureView.projects[1]
-        let completed = LAAWorkProjectFixtureView.projects[2]
+    /// SPEC § B: every row keeps the 60 pt minimum; rows with figures share one
+    /// height whether in progress, at 0 or complete, and a long name stays one line.
+    func testProjectRowsShareTheirHeight() {
+        let rows = LAAWorkProjectFixtureView.projects
         func height(_ project: LAAWorkProject) -> CGFloat {
-            UIHostingController(rootView: LAAWorkProjectRow(project: project).frame(width: 400))
-                .sizeThatFits(in: CGSize(width: 400, height: 400)).height
+            UIHostingController(rootView: LAAWorkProjectRow(project: project).frame(width: 392))
+                .sizeThatFits(in: CGSize(width: 392, height: 400)).height
         }
         let expectedMin = LAAType.canvas.rowTwoLine * LAAType.platformScale
-        XCTAssertGreaterThanOrEqual(height(empty), expectedMin)
-        XCTAssertEqual(height(empty), height(full), accuracy: 1, "progressNote stays in detail so every project row has uniform height")
-        XCTAssertEqual(height(empty), height(completed), accuracy: 1, "completed project row shares the same spacious single-tier height")
+        let inProgress = height(rows[0]), notStarted = height(rows[1]), complete = height(rows[2])
+        let zero = height(rows[3]), unread = height(rows[4]), long = height(rows[5])
+        for value in [inProgress, notStarted, complete, zero, unread, long] {
+            XCTAssertGreaterThanOrEqual(value, expectedMin - 0.5)
+        }
+        XCTAssertEqual(notStarted, inProgress, accuracy: 1, "0 of N keeps the figures' line")
+        XCTAssertEqual(complete, inProgress, accuracy: 1, "a complete row adds no line for its check")
+        XCTAssertEqual(long, inProgress, accuracy: 1, "a long name truncates on one line")
+        XCTAssertEqual(unread, zero, accuracy: 1, "no reading and zero requirements draw the same rule-only row")
+        XCTAssertLessThanOrEqual(zero, inProgress + 0.5)
     }
 
     /// A requirement is one line in the list however long its title, and

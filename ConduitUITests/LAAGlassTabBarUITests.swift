@@ -3,8 +3,8 @@ import XCTest
 
 final class LAAGlassTabBarUITests: XCTestCase {
     private let destinations = [("Chat", "laa.chats.heading"), ("Work", "work.section.projects"),
-                                ("Today", "laa.today.title"), ("Doc", "laa.brain.title"),
-                                ("Studio", "laa.assets.title")]
+                                ("Plan", "laa.today.title"), ("Doc", "laa.brain.title"),
+                                ("Astrantia", "laa.assets.title")]
 
     override func setUpWithError() throws { continueAfterFailure = false }
 
