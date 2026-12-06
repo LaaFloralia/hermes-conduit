@@ -2,7 +2,7 @@
 
 最初に読む入口。社長の呼び名は「AIアプリ」「LAAアプリ」。ここには現行の進め方と状態だけを置き、経緯はgit logとLinearに任せる。古くなった記述は書き足さずに置き換える。
 
-最終更新: 2026-12-06（通話予熱 `laa.voice.prepare` ゲート・非汚染回帰試験 `LAACallVoiceRouteTests`・Haru/Local Live `LiveCallTrace` 開始区間計測を追加。直前配信版は製品 `d1842ee46655`、iPhone TestFlight `2612061311`・Mac `2612061408`）
+最終更新: 2026-12-06（通話予熱 `laa.voice.prepare` ゲート・非汚染回帰試験 `LAACallVoiceRouteTests`・Haru/Local Live `LiveCallTrace` 開始区間計測を追加。直前配信版は製品 `1ca1839074f3`、iPhone TestFlight `2612061559`・Mac `2612061714`［UI全面刷新＋Haru接続タイムアウト15秒化・マスコット待機輪郭統一］）
 
 ## 位置づけ
 
