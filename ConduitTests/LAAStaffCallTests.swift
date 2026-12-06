@@ -64,14 +64,15 @@ final class LAAStaffCallTests: XCTestCase {
         let expected: [String: String] = ["monet": "Monet", "argus": "Argus", "cfo": "Morgan",
                                           "cio": "Shannon", "cos": "Euler",
                                           "cso": "Talos", "cto": "Ada", "researcher": "Fermi",
-                                          "design": "Iris", "monet-uncensored": "Monet（無検閲）"]
+                                          "design": "Iris", "soap": "薬用石鹸",
+                                          "monet-uncensored": "Monet（無検閲）"]
         for (id, name) in expected {
             XCTAssertEqual(LAAStaff(profile: "laa-\(id)")?.name, name)
         }
         XCTAssertNil(LAAStaff(profile: "default"))
         XCTAssertNil(LAAStaff(profile: "laa-other"))
-        // Retired, and the contractors who left Chat on 2026-11-26.
-        for retired in ["laa-ciel", "laa-ciel-uncensored", "laa-cmo", "laa-monet-dots", "laa-soap", "laa-duet"] {
+        // Retired profiles stay hidden; Soap was restored as dispatch contractor (2026-12-07).
+        for retired in ["laa-ciel", "laa-ciel-uncensored", "laa-cmo", "laa-monet-dots", "laa-duet"] {
             XCTAssertNil(LAAStaff(profile: retired))
         }
     }
@@ -88,15 +89,22 @@ final class LAAStaffCallTests: XCTestCase {
         }
     }
 
-    /// The contractors' profiles stay on the host but no link reaches them.
+    /// Retired Dots stays completely hidden; restored contractor Soap supports chat/task
+    /// links but never in-app calls or employee widgets.
     func testContractorProfilesHaveNoChatOrCallLink() {
-        for profile in ["laa-monet-dots", "laa-soap"] {
-            let workspace = WidgetWorkspaceID(dashboardID: UUID(), profile: profile)
-            XCTAssertNil(WidgetLaunchLink(action: .employeeChat, workspace: workspace, reference: nil), profile)
-            XCTAssertNil(LAAWidgetEmployee.forProfile(profile), profile)
-            XCTAssertNil(LAAEmployeeCallPlan.make(profile: profile, engine: .localLive, savedVoice: nil), profile)
-            XCTAssertTrue(LAAStaff.isHidden(profile: profile), profile)
-        }
+        let dots = WidgetWorkspaceID(dashboardID: UUID(), profile: "laa-monet-dots")
+        XCTAssertNil(WidgetLaunchLink(action: .employeeChat, workspace: dots, reference: nil))
+        XCTAssertNil(LAAWidgetEmployee.forProfile("laa-monet-dots"))
+        XCTAssertNil(LAAEmployeeCallPlan.make(profile: "laa-monet-dots", engine: .localLive, savedVoice: nil))
+        XCTAssertTrue(LAAStaff.isHidden(profile: "laa-monet-dots"))
+
+        let soap = WidgetWorkspaceID(dashboardID: UUID(), profile: "laa-soap")
+        XCTAssertNotNil(WidgetLaunchLink(action: .employeeChat, workspace: soap, reference: nil))
+        XCTAssertNil(LAAWidgetEmployee.forProfile("laa-soap"))
+        XCTAssertFalse(LAAStaff.soap.supportsCalls)
+        XCTAssertNil(LAAEmployeeCallPlan.make(profile: "laa-soap", engine: .localLive, savedVoice: nil))
+        XCTAssertNil(LAAEmployeeCallPlan.make(profile: "laa-soap", engine: .geminiLive, savedVoice: nil))
+        XCTAssertFalse(LAAStaff.isHidden(profile: "laa-soap"))
     }
 
     func testEveryStaffProfileSupportsEmployeeChatAndURLRoundTrip() throws {

@@ -304,3 +304,29 @@ test('tasks report CLI persists into the same file and validates required flags'
   const anonymous = call('T1', '名乗らない報告', '');
   assert.notEqual(anonymous.status, 0); assert.equal(f.store.get(ID).report.summary, '検証済み');
 });
+
+test('soap contractor task dispatch enforces public-only inputs and embeds Muse 3-pillar rules', async (t) => {
+  const f = fixture(t);
+  const soapAssignee = { kind: 'staff', staff: 'soap', name: '薬用石鹸' };
+  f.tasksById.set(ID, {
+    id: ID, identifier: 'BUS-901', title: 'Hortensia PR素材生成',
+    description: '公開プロンプトで5秒実写クリップをMuse 1で生成する', priority: 2,
+    dueDate: '2026-12-08', status: 'todo', updatedAt: f.stamp(), archivedAt: null,
+  });
+  f.record(soapAssignee);
+  await f.service.pickup(ID);
+  const body = f.bodies[0];
+  assert.match(body.prompt, /薬用石鹸（Soap）/);
+  assert.match(body.prompt, /\/roles\/Soap\/SOUL\.md/);
+  assert.match(body.prompt, /MEDIA-PIPELINE-3PILLAR\.md/);
+  assert.match(body.prompt, /send_uncertain/);
+
+  for (const secretBody of [
+    { title: 'API確認', description: 'op://Private/token を確認', assignee: { kind: 'staff', staff: 'soap' }, profile: 'opus-medium' },
+    { title: '1Password整理', description: '公開手順', assignee: { kind: 'staff', staff: 'soap' }, profile: 'opus-medium' },
+    { title: 'メモ確認', description: 'Brain/Private/memo.md を要約', assignee: { kind: 'staff', staff: 'soap' }, profile: 'opus-medium' },
+    { title: '口座確認', description: '口座番号を調べる', assignee: { kind: 'staff', staff: 'soap' }, profile: 'opus-medium' },
+  ]) {
+    assert.throws(() => taskAssignee(secretBody, options), { status: 400, code: 'task_soap_public_only' });
+  }
+});

@@ -78,7 +78,7 @@ iOS 26以降は標準 `TabView`・`toolbar` のシステム表現を優先する
 
 ## Chats：相手を選ぶ一覧
 
-画面上部に `Chats`、検索、新規作成。縦スクロールの順は `Monet`、`Employees`、`Groups`（2026-11-23 社長。`Contractors`（派遣社員）は2026-11-26に社長が外した）。Monetは最初に1行で固定し（無検閲Monetはその下のvariant）、Employeesは既存の社員データ、Groupsは参加中のグループを、折りたたまずに全件表示する。区分は `LAAStaff.placement` がプロフィールIDで持つ（Hermesの `/api/profiles` は区分を返さない）。MuseとMonet（Dots）のプロフィールは行も検索結果も出さず、会話はMacのHermesに残す（Recentは2026-11-02に社長の指示で削除。会話の一覧はWorkのSessions）。`+` は既存の作成フローへ進む。未実装の作成操作を成功したように見せない。
+画面上部に `Chats`、検索、新規作成。縦スクロールの順は `Groups`（All Staff・定期実行・自作グループ）の次に単一スタッフ一覧（`Monet`、正社員、派遣社員 `薬用石鹸`、`Monet（無検閲）`）。区分は `LAAStaff.placement`（`.monet` / `.employee` / `.contractor`）がプロフィールIDで持つ（Hermesの `/api/profiles` は区分を返さない）。2026-12-07に派遣社員 `薬用石鹸（laa-soap）` をChat一覧とWorkタスク割当（公開素材・一般制作専用）へ復旧した（グループ会議・通話・Watch・Widgetは対象外）。廃止済み `Monet（Dots）` は引き続き非表示で会話のみMacのHermesに残す（Recentは2026-11-02に社長の指示で削除。会話の一覧はWorkのSessions）。`+` は既存の作成フローへ進む。未実装の作成操作を成功したように見せない。
 
 社員行は40〜44ptの静止アバター、表示名、役割を並べる。グループ行は参加社員の顔を同じ大きさの枠に重ねて示す（2人は斜め、3人以上は3つの塊、4人以上は3つ目を人数）。実際に取得できない状態や未読数は作らない。検索は相手名・役割・グループ名・メンバーを対象にし、結果なし、読み込み中、接続失敗を区別する。
 
@@ -210,7 +210,7 @@ campaign-hunt が自分で決められなかった物を、Workの区分 `Campai
 
 アイコンは社長が選んだB「のぞくモネ」（2026-11-26）。`Conduit/Resources/AppIcon-LAA.icon` は4層SVG（`01-body`〜`04-ribbon`）、iOS 26未満は `Conduit/Resources/Assets.xcassets/AppIcon-LAA.appiconset` と `Conduit/Resources/AlternateIcons` を使う。3D版への差替え（2026-11-30、社長未承認）は社長の指示で戻した。図柄の変更は社長が選んでから行う。LAA用署名overlayで `ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon-LAA` を指定し、上流のアイコン設定は維持する。既存の `ictool`・`actool` 検証は実機表示の確認を意味しない。
 
-社員像は2026-11-29拡張後の10体を使う（2026-11-15採用の薬用石鹸は、2026-11-26にMuseがChatから外れたため画面では使わない。Ada `cto-turn.heic` は2026-11-29社長判断J1で既存の羊毛フェルト360度回転を維持）。原本・検証結果は [assets/staff/README.md](assets/staff/README.md)。周りに円・縁・白い下地を付けない（社長の指摘 2026-11-06）。チャット上部のマスコットは54ptで、名前のガラスの外に置く。
+社員像は2026-11-29拡張後の10体＋2026-12-07に派遣社員として復旧した薬用石鹸（2026-11-15採用）の計11体を使う（Ada `cto-turn.heic` は2026-11-29社長判断J1で既存の羊毛フェルト360度回転を維持）。原本・検証結果は [assets/staff/README.md](assets/staff/README.md)。周りに円・縁・白い下地を付けない（社長の指摘 2026-11-06）。チャット上部のマスコットは54ptで、名前のガラスの外に置く。
 
 | ファイル | 用途 |
 |---|---|

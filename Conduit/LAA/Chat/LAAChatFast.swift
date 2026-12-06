@@ -57,6 +57,31 @@ enum LAAChatFastControl {
     }
 }
 
+/// A chat whose model, effort and speed are fixed to a dedicated runtime (Muse 1
+/// for contractor 薬用石鹸, restored 2026-12-07). Other employees cannot switch to it.
+struct LAAChatFixedRuntime: Equatable {
+    let model: String
+    let provider: String
+    let name: String
+    let effort: String
+    let speed: ModelSpeed
+    let reason: String
+
+    static let muse = LAAChatFixedRuntime(
+        model: "muse", provider: "custom:laa-muse", name: "Muse", effort: "",
+        speed: .normal, reason: "薬用石鹸はMuseで動きます。モデルは選べません。"
+    )
+
+    static func of(profile: String) -> LAAChatFixedRuntime? {
+        switch LAAStaff(profile: profile) {
+        case .soap: return muse
+        default: return nil
+        }
+    }
+
+    var fast: LAAChatFastControl.Display { .init(speed: speed, choices: [], lock: reason) }
+}
+
 /// The Fast capsule's face, shared by Work's session row and Chat's composer:
 /// the bolt and its word on the same 36 pt glass as the model and effort.
 struct LAAFastCapsuleLabel: View {

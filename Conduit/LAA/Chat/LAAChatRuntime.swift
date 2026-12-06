@@ -859,6 +859,7 @@ struct LAAChatModelPickers: View {
     @State private var writingEffort = false
     @State private var writingSpeed = false
     @State private var capability: ModelSpeedCapability?
+    @State private var fixed: LAAChatFixedRuntime?
     @State private var pending: Pending?
 
     private struct Pending: Identifiable {
@@ -903,9 +904,10 @@ struct LAAChatModelPickers: View {
                                        current: currentChoice, writing: writingEffort)
     }
 
-    /// The Fast capsule: what Hermes reported for this chat.
+    /// The Fast capsule: nil for Muse's fixed runtime, else what Hermes reported for this chat.
     private var fast: LAAChatFastControl.Display? {
-        LAAChatFastControl.display(
+        if let fixed { return fixed.model == "muse" ? nil : fixed.fast }
+        return LAAChatFastControl.display(
             speed: shown.speed, capability: capability, sessionID: activeSessionID, connected: connected,
             writable: appState.laaChatModelOperations?.setSpeed != nil, writing: writingSpeed)
     }
@@ -914,20 +916,31 @@ struct LAAChatModelPickers: View {
         // Model, effort and Fast wrap as whole capsules when the names are
         // long (LAAWrapRow); none is ever cut.
         LAAWrapRow {
-            LAAModelEffortPickers(
-                harness: .hermes,
-                model: display.model, provider: display.provider, effort: display.effort, current: display.current,
-                changingModel: switching, changingEffort: writingEffort, effortFixed: effortChoices.count == 1,
-                identifier: "composer.runtime",
-                modelHint: modelLock ?? "この社員のモデルを変更（全グループに反映）",
-                effortHint: effortLock ?? "この社員の推論の強さを変更（全グループに反映）",
-                placeholder: display.placeholder,
-                menuKey: [String(describing: harnessGroups.map { ($0.harness.id, $0.choices) }), currentChoice?.id ?? "",
-                          modelLock ?? "", effortLock ?? "", display.reason ?? "", "\(connected)\(phase == .failed)",
-                          shown.effort ?? "", effortChoices.joined(separator: ",")].joined(separator: "\u{1E}"),
-                sheetBuilder: .init { modelPickerSnapshot }
-            ) {
-                effortMenu
+            if let fixed, fixed.model == "muse" {
+                Menu { LAAMenuReason(text: fixed.reason) } label: {
+                    LAAModelCapsule(model: fixed.model, provider: fixed.provider, name: fixed.name)
+                }
+                .menuStyle(.button)
+                .buttonStyle(.plain)
+                .accessibilityLabel(Text(verbatim: "モデル"))
+                .accessibilityHint(Text(verbatim: fixed.reason))
+                .accessibilityIdentifier("composer.runtime.model")
+            } else {
+                LAAModelEffortPickers(
+                    harness: .hermes,
+                    model: display.model, provider: display.provider, effort: display.effort, current: display.current,
+                    changingModel: switching, changingEffort: writingEffort, effortFixed: effortChoices.count == 1,
+                    identifier: "composer.runtime",
+                    modelHint: modelLock ?? "この社員のモデルを変更（全グループに反映）",
+                    effortHint: effortLock ?? "この社員の推論の強さを変更（全グループに反映）",
+                    placeholder: display.placeholder,
+                    menuKey: [String(describing: harnessGroups.map { ($0.harness.id, $0.choices) }), currentChoice?.id ?? "",
+                              modelLock ?? "", effortLock ?? "", display.reason ?? "", "\(connected)\(phase == .failed)",
+                              shown.effort ?? "", effortChoices.joined(separator: ",")].joined(separator: "\u{1E}"),
+                    sheetBuilder: .init { modelPickerSnapshot }
+                ) {
+                    effortMenu
+                }
             }
             if let fast {
                 LAAChatFastCapsule(display: fast, changing: writingSpeed, identifier: "composer.runtime.fast") { changeSpeed($0) }
@@ -935,8 +948,9 @@ struct LAAChatModelPickers: View {
         }
         .onReceive(appState.$laaChatRuntime.removeDuplicates()) { runtime = $0; readLastConfirmed() }
         .onReceive(appState.$activeSessionId.removeDuplicates()) { activeSessionID = $0; readLastConfirmed() }
+        .onReceive(appState.$activeProfile.removeDuplicates()) { fixed = LAAChatFixedRuntime.of(profile: $0) }
         .onReceive(appState.$client.map { $0 != nil }.removeDuplicates()) { connected = $0 || appState.laaChatModelOperations != nil }
-        .task(id: "\(activeSessionID ?? "")|\(connected)|\(shown.model ?? "")|\(shown.provider ?? "")") { await load() }
+        .task(id: "\(activeSessionID ?? "")|\(connected)|\(shown.model ?? "")|\(shown.provider ?? "")|\(fixed != nil)") { await load() }
         .alert(Text(verbatim: "モデルを切り替えますか？"), isPresented: Binding(get: { pending != nil }, set: { if !$0 { pending = nil } }),
                presenting: pending) { item in
             Button { switchModel(item.choice, confirmed: true) } label: { Text(verbatim: "切り替える") }
@@ -1013,7 +1027,7 @@ struct LAAChatModelPickers: View {
     }
 
     @MainActor private func load() async {
-        guard let sessionID = activeSessionID else {
+        guard fixed == nil, let sessionID = activeSessionID else {
             phase = .idle; capability = nil; return
         }
         guard let operations = appState.laaChatModelOperations else {
@@ -1098,7 +1112,7 @@ struct LAAChatModelPickers: View {
     /// Writes the speed for this chat; the capsule changes when Hermes has
     /// accepted it, and a refusal leaves it as it was and says why.
     private func changeSpeed(_ speed: ModelSpeed) {
-        guard !writingSpeed, speed != shown.speed, let sessionID = appState.activeSessionId,
+        guard fixed == nil, !writingSpeed, speed != shown.speed, let sessionID = appState.activeSessionId,
               let setSpeed = appState.laaChatModelOperations?.setSpeed else { return }
         writingSpeed = true
         Task { @MainActor in
