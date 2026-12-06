@@ -337,6 +337,53 @@ enum LAACampaignCopy {
     /// The ledger's name for the row's category, or the app's own.
     static func category(_ item: LAACampaign) -> String { item.categoryLabel ?? category(item.category) }
 
+    /// Short English category label for `LAADecisionCard` (`SPEC.md` §A).
+    static func englishCategory(_ category: LAACampaign.Category) -> String {
+        switch category {
+        case .prize: return "Prize"
+        case .signup: return "Signup"
+        case .grant: return "Grant"
+        case .unlock: return "Unlock"
+        case .perk: return "Perk"
+        case .deal: return "Deal"
+        default:
+            let trimmed = category.rawValue.trimmingCharacters(in: .whitespacesAndNewlines)
+            return trimmed.isEmpty ? "Other" : trimmed.capitalized
+        }
+    }
+
+    /// Card deadline text and urgency (`▲` within 3 days or passed) using `<` only.
+    static func cardDeadline(_ item: LAACampaign, now: Date = Date()) -> (text: String, urgent: Bool)? {
+        guard let raw = item.deadline?.trimmingCharacters(in: .whitespacesAndNewlines), !raw.isEmpty else { return nil }
+        guard let target = LAACampaignSchedule.day(raw, now: now) else { return (raw, false) }
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = TimeZone(identifier: "Asia/Tokyo") ?? .current
+        let today = calendar.startOfDay(for: now)
+        if target < today { return ("期限を過ぎています", true) }
+        let days = calendar.dateComponents([.day], from: today, to: target).day ?? 0
+        if days == 0 { return ("今日まで", true) }
+        if days < 4 { return ("あと\(days)日", true) }
+        if days < 7 { return ("あと\(days)日", false) }
+        return (LAADateText.string(target, .monthDay) + "まで", false)
+    }
+
+    static func accessibilityLabel(_ item: LAACampaign, failure: String? = nil, now: Date = Date()) -> String {
+        var parts = ["応募", category(item), item.title]
+        if let benefit = item.benefit?.trimmingCharacters(in: .whitespacesAndNewlines), !benefit.isEmpty {
+            parts.append("特典 \(benefit)")
+        }
+        if !item.waiting && !item.listed {
+            parts.append(decision(item))
+        } else if let dl = cardDeadline(item, now: now) {
+            parts.append(dl.text)
+        }
+        if let source = item.organizer ?? item.service {
+            parts.append(source)
+        }
+        if let failure, !failure.isEmpty { parts.append(failure) }
+        return parts.joined(separator: "、")
+    }
+
     /// `追加 11月15日`: when the row was first listed.
     static func added(_ item: LAACampaign) -> String? {
         guard let date = LAAWorkFreshness.date(item.addedAt ?? item.at) else { return nil }
@@ -504,9 +551,11 @@ struct LAACampaignBoardView: View {
     @State private var categoryRaw = ""
     @State private var appliedOnly = false
     @State private var query = ""
-    @State private var expandedSummaries = Set<String>()
+    @State private var selectedPhone: LAACampaign?
+    @State private var selectedDesktopID: String?
     @State private var browser: LAADecisionBrowserPage?
     @FocusState private var searching: Bool
+    @FocusState private var listFocused: Bool
     @AppStorage("laa.work.campaigns.order") private var orderRaw = LAACampaignSchedule.Order.category.rawValue
     #if DEBUG
     var loadsOnAppear = true
@@ -514,6 +563,33 @@ struct LAACampaignBoardView: View {
 
     static func macCommandAvailability(paired: Bool, loading: Bool, hasItems: Bool) -> (search: Bool, reload: Bool) {
         (search: hasItems, reload: paired && !loading)
+    }
+
+    private var visibleRows: [LAACampaign] {
+        board.visible(category: selectedCategory, appliedOnly: appliedOnly, query: query)
+    }
+
+    private var activeGroups: [LAACampaignSchedule.Group] {
+        LAACampaignSchedule.groups(visibleRows.filter { $0.waiting || $0.listed }, order: order)
+    }
+
+    private var decidedRows: [LAACampaign] {
+        visibleRows.filter { !$0.waiting && !$0.listed && !$0.applied }
+            .sorted { ($0.decidedAt ?? "") > ($1.decidedAt ?? "") }
+    }
+
+    private var appliedRows: [LAACampaign] {
+        visibleRows.filter(\.applied).sorted { ($0.at ?? "") > ($1.at ?? "") }
+    }
+
+    private var orderedVisibleIDs: [String] {
+        activeGroups.flatMap { $0.items.map(\.id) } + decidedRows.map(\.id) + appliedRows.map(\.id)
+    }
+
+    private var selectedDesktopItem: LAACampaign? {
+        guard let selectedDesktopID else { return nil }
+        return board.current.first { $0.id == selectedDesktopID }
+            ?? board.items.first { $0.id == selectedDesktopID }
     }
 
     var body: some View {
@@ -527,6 +603,19 @@ struct LAACampaignBoardView: View {
                 guard loadsOnAppear else { return }
                 #endif
                 await board.refreshIfStale(bridge)
+            }
+            .onChange(of: orderedVisibleIDs, initial: true) { _, ids in selectFirstIfNeeded(ids) }
+            .laaPhoneDetail(desktop: laaDesktop, item: $selectedPhone) { item in
+                NavigationStack {
+                    LAACampaignDetailView(
+                        item: board.items.first { $0.id == item.id } ?? item,
+                        board: board
+                    ) {
+                        selectedPhone = nil
+                    }
+                }
+                .environmentObject(bridge)
+                .laaSheetSize(.page)
             }
             .laaMacSectionCommands(LAAMacSectionCommands(
                 canCreate: false,
@@ -549,59 +638,190 @@ struct LAACampaignBoardView: View {
         default:
             if board.items.isEmpty && !board.loading {
                 message(LAACampaignCopy.empty, identifier: "work.campaigns.empty")
+            } else if laaDesktop {
+                desktopBoard
             } else {
-                list
+                phoneBoard
             }
         }
     }
 
-    private var list: some View {
-        ScrollView {
-            LazyVStack(alignment: .leading, spacing: 0) {
+    private var phoneBoard: some View {
+        let rows = visibleRows
+        let groups = activeGroups
+        let decided = decidedRows
+        let applied = appliedRows
+        return VStack(alignment: .leading, spacing: 0) {
+            controls
+                .padding(.horizontal, LAADecisionCardMetrics.phoneMargin)
+                .padding(.bottom, LAASpace.s8)
+            List {
                 if case .failed(let text) = board.phase {
-                    HStack(spacing: LAASpacing.x3) {
-                        Text(verbatim: text).laaTextStyle(.secondary).foregroundStyle(LAAColor.attention)
-                        Spacer(minLength: 0)
-                        Button { Task { await board.load(bridge) } } label: { Text(verbatim: "Retry") }
+                    Section {
+                        loadFailureRow(text)
+                            .listRowInsets(EdgeInsets(top: LAASpace.s8, leading: LAADecisionCardMetrics.phoneMargin,
+                                                      bottom: LAASpace.s8, trailing: LAADecisionCardMetrics.phoneMargin))
+                            .listRowBackground(Color.clear)
+                            .listRowSeparator(.hidden)
                     }
-                    .padding(.bottom, LAASpacing.x3)
                 }
-                controls.padding(.bottom, LAASpacing.x4)
-                let rows = board.visible(category: selectedCategory, appliedOnly: appliedOnly, query: query)
                 if rows.isEmpty {
-                    Text(verbatim: LAACampaignCopy.empty)
-                        .laaTextStyle(.secondary).foregroundStyle(LAAColor.secondaryText)
-                        .padding(.vertical, LAASpacing.x4)
-                        .accessibilityIdentifier("work.campaigns.no-results")
+                    Section {
+                        Text(verbatim: LAACampaignCopy.empty)
+                            .laaTextStyle(.secondary).foregroundStyle(LAAColor.secondaryText)
+                            .padding(.vertical, LAASpace.s16)
+                            .listRowInsets(EdgeInsets(top: 0, leading: LAADecisionCardMetrics.phoneMargin,
+                                                      bottom: 0, trailing: LAADecisionCardMetrics.phoneMargin))
+                            .listRowBackground(Color.clear)
+                            .listRowSeparator(.hidden)
+                            .accessibilityIdentifier("work.campaigns.no-results")
+                    }
                 }
-                let groups = LAACampaignSchedule.groups(rows.filter { $0.waiting || $0.listed }, order: order)
                 ForEach(groups) { group in
-                    sectionTitle(group.title, urgent: group.urgent)
-                        .padding(.top, group.id == groups.first?.id ? 0 : LAASpacing.x6)
-                        .accessibilityIdentifier("work.campaigns.group.\(group.id)")
-                    // Grouped by category, the heading already names it.
-                    ForEach(group.items) { row($0, showsCategory: order != .category) }
+                    Section {
+                        ForEach(group.items) { item in phoneCardRow(item) }
+                    } header: {
+                        LAADecisionSectionHeader(title: group.title, count: group.items.count, urgent: group.urgent)
+                            .padding(.horizontal, LAADecisionCardMetrics.phoneMargin)
+                            .padding(.top, group.id == groups.first?.id ? LAASpace.s8 : LAASpace.s16 + LAASpace.s4)
+                            .padding(.bottom, LAADecisionCardMetrics.headerToCard)
+                            .listRowInsets(EdgeInsets())
+                            .background(LAAColor.background)
+                            .accessibilityIdentifier("work.campaigns.group.\(group.id)")
+                    }
                 }
-                let decided = rows.filter { !$0.waiting && !$0.listed && !$0.applied }
-                    .sorted { ($0.decidedAt ?? "") > ($1.decidedAt ?? "") }
                 if !decided.isEmpty {
-                    sectionTitle(LAACampaignCopy.decided).padding(.top, LAASpacing.x6)
-                    ForEach(decided) { row($0) }
+                    Section {
+                        ForEach(decided) { item in phoneCardRow(item) }
+                    } header: {
+                        LAADecisionSectionHeader(title: LAACampaignCopy.decided, count: decided.count)
+                            .padding(.horizontal, LAADecisionCardMetrics.phoneMargin)
+                            .padding(.top, groups.isEmpty ? LAASpace.s8 : LAASpace.s16 + LAASpace.s4)
+                            .padding(.bottom, LAADecisionCardMetrics.headerToCard)
+                            .listRowInsets(EdgeInsets())
+                            .background(LAAColor.background)
+                    }
                 }
-                let applied = rows.filter(\.applied).sorted { ($0.at ?? "") > ($1.at ?? "") }
                 if !applied.isEmpty {
-                    sectionTitle(LAACampaignCopy.applied).padding(.top, appliedOnly ? 0 : LAASpacing.x6)
-                    ForEach(applied) { row($0) }
+                    Section {
+                        ForEach(applied) { item in phoneCardRow(item) }
+                    } header: {
+                        LAADecisionSectionHeader(title: LAACampaignCopy.applied, count: applied.count)
+                            .padding(.horizontal, LAADecisionCardMetrics.phoneMargin)
+                            .padding(.top, appliedOnly || (groups.isEmpty && decided.isEmpty) ? LAASpace.s8 : LAASpace.s16 + LAASpace.s4)
+                            .padding(.bottom, LAADecisionCardMetrics.headerToCard)
+                            .listRowInsets(EdgeInsets())
+                            .background(LAAColor.background)
+                    }
                 }
             }
-            .padding(.horizontal, LAASpacing.horizontal)
-            .padding(.top, LAASpacing.x2)
-            .padding(.bottom, LAASpacing.x8)
-            .laaPageWidth()
+            .listStyle(.plain)
+            .textCase(nil)
+            .listSectionSpacing(0)
+            .scrollIndicators(.hidden)
+            .environment(\.defaultMinListRowHeight, 1)
+            .scrollContentBackground(.hidden)
+            .refreshable { await board.load(bridge) }
             .animation(reduceMotion ? nil : .snappy(duration: 0.3), value: board.items)
         }
-        .scrollIndicators(laaDesktop ? .automatic : .hidden)
-        .refreshable { await board.load(bridge) }
+    }
+
+    private func phoneCardRow(_ item: LAACampaign) -> some View {
+        cardRow(item, selected: false)
+            .listRowInsets(EdgeInsets(top: 0, leading: LAADecisionCardMetrics.phoneMargin,
+                                      bottom: LAADecisionCardMetrics.cardGap, trailing: LAADecisionCardMetrics.phoneMargin))
+            .listRowBackground(Color.clear)
+            .listRowSeparator(.hidden)
+    }
+
+    private var desktopBoard: some View {
+        let scale = LAADecisionCardMetrics.scale
+        let rows = visibleRows
+        let groups = activeGroups
+        let decided = decidedRows
+        let applied = appliedRows
+        return LAADecisionListDetail {
+            VStack(spacing: 0) {
+                controls
+                    .padding(.leading, LAADecisionCardMetrics.macListLeading)
+                    .padding(.trailing, LAADecisionCardMetrics.macListTrailing)
+                    .padding(.top, LAASpace.s8 * scale)
+                    .padding(.bottom, LAASpace.s8 * scale)
+                ScrollViewReader { proxy in
+                    ScrollView {
+                        LazyVStack(alignment: .leading, spacing: LAADecisionCardMetrics.cardGap) {
+                            if case .failed(let text) = board.phase {
+                                loadFailureRow(text)
+                            }
+                            if rows.isEmpty {
+                                Text(verbatim: LAACampaignCopy.empty)
+                                    .laaTextStyle(.secondary).foregroundStyle(LAAColor.secondaryText)
+                                    .padding(.vertical, LAASpace.s16 * scale)
+                                    .accessibilityIdentifier("work.campaigns.no-results")
+                            }
+                            ForEach(groups) { group in
+                                LAADecisionSectionHeader(title: group.title, count: group.items.count, urgent: group.urgent)
+                                    .padding(.top, group.id == groups.first?.id ? 0 : LAASpace.s16 * scale)
+                                    .accessibilityIdentifier("work.campaigns.group.\(group.id)")
+                                ForEach(group.items) { item in
+                                    cardRow(item, selected: selectedDesktopID == item.id).id(item.id)
+                                }
+                            }
+                            if !decided.isEmpty {
+                                LAADecisionSectionHeader(title: LAACampaignCopy.decided, count: decided.count)
+                                    .padding(.top, groups.isEmpty ? 0 : LAASpace.s16 * scale)
+                                ForEach(decided) { item in
+                                    cardRow(item, selected: selectedDesktopID == item.id).id(item.id)
+                                }
+                            }
+                            if !applied.isEmpty {
+                                LAADecisionSectionHeader(title: LAACampaignCopy.applied, count: applied.count)
+                                    .padding(.top, appliedOnly || (groups.isEmpty && decided.isEmpty) ? 0 : LAASpace.s16 * scale)
+                                ForEach(applied) { item in
+                                    cardRow(item, selected: selectedDesktopID == item.id).id(item.id)
+                                }
+                            }
+                        }
+                        .padding(.leading, LAADecisionCardMetrics.macListLeading)
+                        .padding(.trailing, LAADecisionCardMetrics.macListTrailing)
+                        .padding(.top, LAASpace.s12 * scale)
+                        .padding(.bottom, LAASpace.s32 * scale)
+                        .animation(reduceMotion ? nil : .snappy(duration: 0.3), value: board.items)
+                    }
+                    .onChange(of: selectedDesktopID) { _, id in
+                        guard let id else { return }
+                        withAnimation(reduceMotion ? nil : .snappy(duration: 0.2)) { proxy.scrollTo(id) }
+                    }
+                }
+            }
+            .background(LAAColor.background)
+            .focusable()
+            .focusEffectDisabled()
+            .focused($listFocused)
+            .onAppear { listFocused = true }
+            .onKeyPress(.upArrow) { move(-1); return .handled }
+            .onKeyPress(.downArrow) { move(1); return .handled }
+            .onKeyPress(.return) { if selectedDesktopID == nil { selectedDesktopID = orderedVisibleIDs.first }; return .handled }
+            .onKeyPress(.escape) { selectedDesktopID = nil; return .handled }
+            .accessibilityIdentifier("work.campaigns.list")
+        } detail: {
+            if let item = selectedDesktopItem {
+                LAACampaignDetailView(item: item, board: board) {}
+                    .id(item.id + ":" + item.status)
+            } else {
+                LAAMacEmptyDetail(symbol: "megaphone", title: "応募を選んでください。")
+            }
+        }
+        .accessibilityIdentifier("work.campaigns.desktop")
+    }
+
+    private func loadFailureRow(_ text: String) -> some View {
+        HStack(spacing: LAASpacing.x3) {
+            Text(verbatim: text).laaTextStyle(.secondary).foregroundStyle(LAAColor.attention)
+            Spacer(minLength: 0)
+            Button { Task { await board.load(bridge) } } label: { Text(verbatim: "Retry") }
+                .buttonStyle(.plain).foregroundStyle(LAAColor.link)
+        }
     }
 
     private var order: LAACampaignSchedule.Order { LAACampaignSchedule.Order(rawValue: orderRaw) ?? .category }
@@ -665,169 +885,132 @@ struct LAACampaignBoardView: View {
             .contentShape(Rectangle())
     }
 
-    private func sectionTitle(_ title: String, urgent: Bool = false) -> some View {
-        Text(verbatim: title)
-            .laaTextStyle(.section).fontWeight(.semibold).monospacedDigit()
-            .foregroundStyle(urgent ? LAAColor.attention : LAAColor.secondaryText)
-            .padding(.bottom, LAASpacing.x1)
-            .accessibilityAddTraits(.isHeader)
+    private func cardRow(_ item: LAACampaign, selected: Bool) -> some View {
+        let isSettled = !item.waiting && !item.listed
+        let failure = board.failures[item.id]
+        let deadline = isSettled ? nil : LAACampaignCopy.cardDeadline(item)
+        let urgent = failure != nil || (item.waiting && deadline?.urgent == true)
+        return LAADecisionCard(
+            shape: isSettled ? .solidCircle : .solidSquare,
+            category: LAACampaignCopy.englishCategory(item.category),
+            ref: nil,
+            trailingStatus: Self.cardTrailingStatus(item, deadline: deadline),
+            title: item.title,
+            titleWeight: isSettled ? .regular : .strong,
+            summary: Self.cardSummary(item),
+            keyLine: Self.cardKeyLine(item),
+            source: Self.cardSource(item),
+            showsImageGlyph: false,
+            note: Self.cardNote(item, failure: failure),
+            needsAttention: urgent,
+            selected: selected,
+            desktop: laaDesktop,
+            open: { show(item) },
+            accessibilityLabel: LAACampaignCopy.accessibilityLabel(item, failure: failure),
+            accessibilityIdentifier: "work.campaign.\(item.id)",
+            contextMenu: { rowMenu(item) }
+        )
     }
 
-    private func row(_ item: LAACampaign, showsCategory: Bool = true) -> some View {
-        let important = item.isImportant()
-        let isExpanded = expandedSummaries.contains(item.id)
-        return VStack(alignment: .leading, spacing: LAASpacing.x2) {
-            if important {
-                HStack(spacing: LAASpace.s4) {
-                    Text(verbatim: "▲")
-                        .laaTextStyle(.note)
-                        .foregroundStyle(LAAColor.attention)
-                        .accessibilityHidden(true)
-                    Text(verbatim: item.category == .grant || item.kind == .grant ? "IMPORTANT · GRANT" : "IMPORTANT")
-                        .font(.system(size: LAAType.canvas.label, weight: .semibold))
-                        .tracking(LAAType.canvas.label * 0.11)
-                        .foregroundStyle(LAAColor.attention)
-                }
-                .accessibilityIdentifier("work.campaign.important.\(item.id)")
+    @ViewBuilder private func rowMenu(_ item: LAACampaign) -> some View {
+        Button { show(item) } label: { Text(verbatim: "Open") }
+        Button { openLink(item) } label: { Text(verbatim: "Open Link") }
+        if item.waiting {
+            Button { Task { await board.decide(item, approve: true, bridge: bridge) } } label: {
+                Text(verbatim: LAACampaignCopy.approve(item.act))
             }
-            HStack(alignment: .firstTextBaseline, spacing: LAASpacing.x2) {
-                Text(verbatim: item.title)
-                    .laaTextStyle(.body).fontWeight(.semibold)
-                    .foregroundStyle(item.waiting || item.listed ? LAAColor.text : LAAColor.secondaryText)
-                    .lineLimit(2)
-                    .fixedSize(horizontal: false, vertical: true)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                // One menu per waiting row, not a pair of buttons under each.
-                if item.waiting { choices(item) }
-            }
-            let meta = LAACampaignCopy.meta(item, category: showsCategory)
-            if !meta.isEmpty {
-                Text(verbatim: meta)
-                    .laaTextStyle(.secondary)
-                    .foregroundStyle(LAAColor.secondaryText)
-                    .lineLimit(2)
-            }
-            if (item.waiting || item.listed), let body = LAACampaignCopy.body(item) {
-                let formatted = LAACampaignCopy.formattedSummary(body)
-                VStack(alignment: .leading, spacing: LAASpace.s4) {
-                    Text(verbatim: isExpanded ? formatted.full : formatted.preview)
-                        .laaTextStyle(.secondary)
-                        .foregroundStyle(LAAColor.text)
-                        .lineLimit(isExpanded ? nil : 3)
-                        .fixedSize(horizontal: false, vertical: true)
-                    if formatted.truncated {
-                        Button {
-                            if isExpanded { expandedSummaries.remove(item.id) } else { expandedSummaries.insert(item.id) }
-                        } label: {
-                            Text(verbatim: isExpanded ? "Collapse" : "Expand")
-                                .laaTextStyle(.note)
-                                .fontWeight(.semibold)
-                                .foregroundStyle(LAAColor.link)
-                        }
-                        .buttonStyle(.plain)
-                        .accessibilityIdentifier("work.campaign.expand.\(item.id)")
-                    }
-                }
-            }
-            if item.waiting, let next = item.nextStep {
-                let formattedNext = LAACampaignCopy.formattedSummary(next, maxChars: 100)
-                Text(verbatim: "必要な準備: " + (isExpanded ? formattedNext.full : formattedNext.preview))
-                    .laaTextStyle(.secondary)
-                    .foregroundStyle(LAAColor.secondaryText)
-                    .lineLimit(isExpanded ? nil : 2)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-            Button {
-                if let url = URL(string: item.url) {
-                    #if targetEnvironment(macCatalyst)
-                    openURL(url)
-                    #else
-                    if let scheme = url.scheme?.lowercased(), scheme == "https" || scheme == "http" {
-                        browser = LAADecisionBrowserPage(url: url)
-                    } else {
-                        openURL(url)
-                    }
-                    #endif
-                }
-            } label: {
-                Label { Text(verbatim: LAACampaignCopy.open) } icon: { Image(systemName: "arrow.up.right.square") }
-                    .laaTextStyle(.secondary).foregroundStyle(LAAColor.link)
-                    .frame(minHeight: LAASpacing.minimumTouchTarget)
-                    .contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
-            .help(item.url)
-            .accessibilityHint(Text(verbatim: URL(string: item.url)?.host() ?? item.url))
-            .accessibilityIdentifier("work.campaign.open.\(item.id)")
-            if !item.waiting && !item.listed { decided(item) }
-            if let failure = board.failures[item.id] {
-                Text(verbatim: failure).laaTextStyle(.secondary).foregroundStyle(LAAColor.attention)
-                    .accessibilityIdentifier("work.campaign.failure.\(item.id)")
-            }
-        }
-        .padding(.vertical, LAASpacing.x4)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .overlay(alignment: .bottom) { Rectangle().fill(LAAColor.separator).frame(height: 1) }
-        .accessibilityElement(children: .contain)
-        .accessibilityIdentifier("work.campaign.\(item.id)")
-    }
-
-    @ViewBuilder private func choices(_ item: LAACampaign) -> some View {
-        if board.sending == item.id {
-            LAALoadingDots()
-        } else {
-            Menu {
-                choiceButton(item, approve: true)
-                choiceButton(item, approve: false)
-            } label: {
-                Image(systemName: "ellipsis")
-                    .foregroundStyle(LAAColor.link)
-                    .frame(width: LAASpacing.minimumTouchTarget, height: LAASpacing.minimumTouchTarget)
-                    .contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
             .disabled(board.sending != nil)
-            .accessibilityLabel(Text(verbatim: "Decide"))
-            .accessibilityIdentifier("work.campaign.decide.\(item.id)")
+            Button { Task { await board.decide(item, approve: false, bridge: bridge) } } label: {
+                Text(verbatim: LAACampaignCopy.decline)
+            }
+            .disabled(board.sending != nil)
+        } else if item.changeable {
+            Button { Task { await board.decide(item, approve: !item.approved, bridge: bridge) } } label: {
+                Text(verbatim: item.approved ? "見送りに変える" : LAACampaignCopy.reopen(item.act))
+            }
+            .disabled(board.sending != nil)
         }
     }
 
-    private func decided(_ item: LAACampaign) -> some View {
-        VStack(alignment: .leading, spacing: LAASpacing.x1) {
-            HStack(spacing: LAASpacing.x3) {
-                Label { Text(verbatim: LAACampaignCopy.decision(item)) } icon: {
-                    Image(systemName: item.approved || item.applied ? "checkmark.circle" : "minus.circle")
-                }
-                .laaTextStyle(.secondary).fontWeight(.semibold)
-                .foregroundStyle(item.approved ? LAAColor.link : LAAColor.secondaryText)
-                .accessibilityIdentifier("work.campaign.status.\(item.id)")
-                Spacer(minLength: 0)
-                // The run reads the choice at its next pass; until then it can change.
-                if item.changeable {
-                    Button { Task { await board.decide(item, approve: !item.approved, bridge: bridge) } } label: {
-                        Text(verbatim: item.approved ? "見送りに変える" : LAACampaignCopy.reopen(item.act))
-                            .laaTextStyle(.secondary).foregroundStyle(LAAColor.link)
-                            .frame(minHeight: LAASpacing.minimumTouchTarget)
-                            .contentShape(Rectangle())
-                    }
-                    .buttonStyle(.plain)
-                    .disabled(board.sending != nil)
-                    .accessibilityIdentifier("work.campaign.change.\(item.id)")
-                }
-            }
-            if item.approved {
-                Text(verbatim: LAACampaignCopy.approvedNote(item.act)).laaTextStyle(.secondary).foregroundStyle(LAAColor.secondaryText)
-            }
+    private func show(_ item: LAACampaign) {
+        if laaDesktop { selectedDesktopID = item.id }
+        else { selectedPhone = item }
+    }
+
+    private func openLink(_ item: LAACampaign) {
+        guard let url = URL(string: item.url) else { return }
+        #if targetEnvironment(macCatalyst)
+        openURL(url)
+        #else
+        if let scheme = url.scheme?.lowercased(), scheme == "https" || scheme == "http" {
+            browser = LAADecisionBrowserPage(url: url)
+        } else {
+            openURL(url)
+        }
+        #endif
+    }
+
+    private func selectFirstIfNeeded(_ ids: [String]) {
+        guard laaDesktop else { return }
+        if let selectedDesktopID, ids.contains(selectedDesktopID) { return }
+        withAnimation(reduceMotion ? nil : .easeOut(duration: 0.2)) {
+            selectedDesktopID = ids.first
         }
     }
 
-    private func choiceButton(_ item: LAACampaign, approve: Bool) -> some View {
-        Button { Task { await board.decide(item, approve: approve, bridge: bridge) } } label: {
-            Label { Text(verbatim: approve ? LAACampaignCopy.approve(item.act) : LAACampaignCopy.decline) }
-            icon: { Image(systemName: approve ? "checkmark.circle" : "minus.circle") }
+    private func move(_ delta: Int) {
+        let ids = orderedVisibleIDs
+        guard !ids.isEmpty else { return }
+        guard let current = selectedDesktopID.flatMap(ids.firstIndex(of:)) else {
+            selectedDesktopID = delta > 0 ? ids.first : ids.last
+            return
         }
-        .disabled(board.sending != nil)
-        .accessibilityIdentifier("work.campaign.\(approve ? "approve" : "decline").\(item.id)")
+        selectedDesktopID = ids[min(max(current + delta, 0), ids.count - 1)]
+    }
+
+    static func cardTrailingStatus(_ item: LAACampaign, deadline: (text: String, urgent: Bool)? = nil,
+                                   now: Date = Date()) -> LAADecisionCardTrailingStatus? {
+        if !item.waiting && !item.listed {
+            return .init(kind: .settled, text: LAACampaignCopy.decision(item))
+        }
+        guard let dl = deadline ?? LAACampaignCopy.cardDeadline(item, now: now) else { return nil }
+        return .init(kind: (item.waiting && dl.urgent) ? .urgent : .plain, text: dl.text)
+    }
+
+    static func cardSummary(_ item: LAACampaign) -> String? {
+        if let reason = LAADecisionCardMetrics.compactPreview(item.reason) { return reason }
+        return LAADecisionCardMetrics.compactPreview(item.conditions)
+    }
+
+    static func cardKeyLine(_ item: LAACampaign) -> LAADecisionCardKeyLine? {
+        let isSettled = !item.waiting && !item.listed
+        if let benefit = item.benefit?.trimmingCharacters(in: .whitespacesAndNewlines), !benefit.isEmpty {
+            return .init(checked: isSettled, key: "特典", value: benefit)
+        }
+        if isSettled {
+            return .init(checked: true, key: "回答", value: LAACampaignCopy.decision(item))
+        }
+        return nil
+    }
+
+    static func cardSource(_ item: LAACampaign) -> String? {
+        if let organizer = item.organizer?.trimmingCharacters(in: .whitespacesAndNewlines), !organizer.isEmpty {
+            return organizer
+        }
+        if let service = item.service?.trimmingCharacters(in: .whitespacesAndNewlines), !service.isEmpty {
+            return service
+        }
+        return item.kind == .x ? "X" : nil
+    }
+
+    static func cardNote(_ item: LAACampaign, failure: String?) -> LAADecisionCardNote? {
+        if let failure, !failure.isEmpty {
+            return .init(warning: "届いていません", text: failure, action: nil)
+        }
+        if item.approved {
+            return .init(warning: nil, text: LAACampaignCopy.approvedNote(item.act), action: nil)
+        }
+        return nil
     }
 
     private func message(_ title: String, detail: String? = nil, identifier: String, retry: Bool = false) -> some View {
@@ -843,6 +1026,274 @@ struct LAACampaignBoardView: View {
         .padding(LAASpacing.x8)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .accessibilityIdentifier(identifier)
+    }
+}
+
+/// Detail view for one campaign entry: shown in the right pane on Mac and a sheet on iPhone.
+private struct LAACampaignDetailView: View {
+    @EnvironmentObject private var bridge: LAABridgeSession
+    @Environment(\.openURL) private var openURL
+    @Environment(\.laaDesktop) private var laaDesktop
+    @ObservedObject var board: LAACampaignBoard
+    let onFinished: () -> Void
+
+    @State private var item: LAACampaign
+    @State private var browser: LAADecisionBrowserPage?
+
+    init(item: LAACampaign, board: LAACampaignBoard, onFinished: @escaping () -> Void) {
+        _item = State(initialValue: item)
+        self.board = board
+        self.onFinished = onFinished
+    }
+
+    private var sending: Bool { board.sending == item.id }
+
+    var body: some View {
+        Group {
+            if laaDesktop {
+                scrollBody.laaReadableWidth(LAADesktopMetrics.documentWidth)
+            } else {
+                scrollBody.safeAreaInset(edge: .bottom) {
+                    if item.waiting { phoneActionBar }
+                }
+            }
+        }
+        .background { if !laaDesktop { LAAColor.background.ignoresSafeArea() } }
+        .foregroundStyle(LAAColor.text)
+        .tint(LAAColor.link)
+        .navigationBarTitleDisplayMode(.inline)
+        .toolbar {
+            if !laaDesktop {
+                LAAChromeToolbarItem(placement: .cancellationAction) {
+                    LAACloseButton { onFinished() }
+                        .accessibilityIdentifier("work.campaign.close")
+                }
+            }
+        }
+        .laaDecisionLinks($browser)
+        .onChange(of: board.items) { _, items in
+            if let fresh = items.first(where: { $0.id == item.id }), fresh != item {
+                item = fresh
+            }
+        }
+    }
+
+    private var scrollBody: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: LAASpace.s24) {
+                header
+                if let failure = board.failures[item.id] {
+                    Text(verbatim: failure)
+                        .laaTextStyle(.secondary)
+                        .foregroundStyle(LAAColor.attention)
+                        .accessibilityIdentifier("work.campaign.failure.\(item.id)")
+                }
+                if !item.waiting && !item.listed {
+                    decidedBlock
+                }
+                detailsSection
+                openLinkButton
+                if laaDesktop, item.waiting {
+                    desktopActionBar
+                }
+            }
+            .padding(.horizontal, laaDesktop ? LAASpacing.x8 : LAASpacing.horizontal)
+            .padding(.top, laaDesktop ? LAASpacing.x6 : LAASpacing.x2)
+            .padding(.bottom, LAASpacing.x8)
+        }
+    }
+
+    private var header: some View {
+        VStack(alignment: .leading, spacing: LAASpace.s8) {
+            HStack(spacing: LAASpace.s8) {
+                Text(verbatim: LAACampaignCopy.englishCategory(item.category))
+                    .laaTextStyle(.note)
+                    .fontWeight(.medium)
+                    .textCase(.uppercase)
+                    .tracking(LAAType.sectionSize * 0.11)
+                    .foregroundStyle(LAAColor.secondaryText)
+                if let genre = item.genre, !genre.isEmpty {
+                    Text(verbatim: "· \(genre)")
+                        .laaTextStyle(.note)
+                        .foregroundStyle(LAAColor.secondaryText)
+                }
+            }
+            Text(verbatim: item.title)
+                .laaTextStyle(.heading)
+                .fontWeight(.semibold)
+                .foregroundStyle(LAAColor.text)
+                .fixedSize(horizontal: false, vertical: true)
+                .accessibilityAddTraits(.isHeader)
+            let metaLine = [
+                item.organizer,
+                item.service == item.organizer ? nil : item.service,
+                item.deadline.map { "締切 \($0)" },
+                LAACampaignCopy.added(item),
+                item.gbizid == true ? "GビズID要" : nil,
+            ].compactMap { $0 }.joined(separator: " · ")
+            if !metaLine.isEmpty {
+                Text(verbatim: metaLine)
+                    .laaTextStyle(.secondary)
+                    .foregroundStyle(LAAColor.secondaryText)
+            }
+        }
+    }
+
+    private var detailsSection: some View {
+        VStack(alignment: .leading, spacing: LAASpace.s16) {
+            if let benefit = item.benefit, !benefit.isEmpty {
+                detailRow(label: "特典", value: benefit)
+            }
+            if let reason = item.reason, !reason.isEmpty {
+                detailRow(label: "理由", value: reason)
+            }
+            if let conditions = item.conditions, !conditions.isEmpty {
+                detailRow(label: "条件", value: conditions)
+            }
+            if let next = item.nextStep, !next.isEmpty {
+                detailRow(label: "必要な準備", value: next)
+            }
+        }
+    }
+
+    private func detailRow(label: String, value: String) -> some View {
+        VStack(alignment: .leading, spacing: LAASpace.s4) {
+            Rectangle().fill(LAAColor.separator).frame(height: LAAStroke.rule).accessibilityHidden(true)
+            Text(verbatim: label)
+                .laaTextStyle(.note)
+                .foregroundStyle(LAAColor.secondaryText)
+                .padding(.top, LAASpace.s8)
+            Text(verbatim: value)
+                .laaTextStyle(.body)
+                .foregroundStyle(LAAColor.text)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+    }
+
+    private var openLinkButton: some View {
+        Button {
+            if let url = URL(string: item.url) {
+                #if targetEnvironment(macCatalyst)
+                openURL(url)
+                #else
+                if let scheme = url.scheme?.lowercased(), scheme == "https" || scheme == "http" {
+                    browser = LAADecisionBrowserPage(url: url)
+                } else {
+                    openURL(url)
+                }
+                #endif
+            }
+        } label: {
+            HStack(spacing: LAASpace.s8) {
+                Text(verbatim: LAACampaignCopy.open)
+                    .laaTextStyle(.secondary)
+                    .fontWeight(.medium)
+                    .underline()
+                LAAIconImage(.externalLink, size: LAAIconSize.inline * LAADecisionCardMetrics.scale)
+            }
+            .foregroundStyle(LAAColor.link)
+            .frame(minHeight: LAASpacing.minimumTouchTarget)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .help(item.url)
+        .accessibilityHint(Text(verbatim: URL(string: item.url)?.host() ?? item.url))
+        .accessibilityIdentifier("work.campaign.open.\(item.id)")
+    }
+
+    private var decidedBlock: some View {
+        VStack(alignment: .leading, spacing: LAASpace.s8) {
+            HStack(spacing: LAASpace.s12) {
+                HStack(spacing: LAASpace.s8) {
+                    if item.approved || item.applied {
+                        LAAIconImage(.check, size: LAAIconSize.inline * LAADecisionCardMetrics.scale)
+                            .foregroundStyle(item.approved ? LAAColor.link : LAAColor.secondaryText)
+                    }
+                    Text(verbatim: LAACampaignCopy.decision(item))
+                        .laaTextStyle(.secondary)
+                        .fontWeight(.semibold)
+                        .foregroundStyle(item.approved ? LAAColor.link : LAAColor.secondaryText)
+                }
+                .accessibilityIdentifier("work.campaign.status.\(item.id)")
+                Spacer(minLength: 0)
+                if item.changeable {
+                    Button { Task { await board.decide(item, approve: !item.approved, bridge: bridge) } } label: {
+                        Text(verbatim: item.approved ? "見送りに変える" : LAACampaignCopy.reopen(item.act))
+                            .laaTextStyle(.secondary)
+                            .foregroundStyle(LAAColor.link)
+                            .frame(minHeight: LAASpacing.minimumTouchTarget)
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .disabled(board.sending != nil)
+                    .accessibilityIdentifier("work.campaign.change.\(item.id)")
+                }
+            }
+            if item.approved {
+                Text(verbatim: LAACampaignCopy.approvedNote(item.act))
+                    .laaTextStyle(.secondary)
+                    .foregroundStyle(LAAColor.secondaryText)
+            }
+        }
+    }
+
+    private var desktopActionBar: some View {
+        HStack(spacing: LAASpace.s16) {
+            approveButton
+            declineButton
+            Spacer(minLength: 0)
+        }
+        .padding(.top, LAASpace.s8)
+    }
+
+    private var phoneActionBar: some View {
+        VStack(spacing: 0) {
+            Rectangle().fill(LAAColor.separator).frame(height: LAAStroke.rule)
+            HStack(spacing: LAASpace.s16) {
+                declineButton
+                Spacer(minLength: 0)
+                approveButton
+            }
+            .padding(.horizontal, LAASpacing.horizontal)
+            .padding(.vertical, LAASpace.s12)
+            .background(LAAColor.background)
+        }
+    }
+
+    private var approveButton: some View {
+        let scale = LAADecisionCardMetrics.scale
+        return Button { Task { await board.decide(item, approve: true, bridge: bridge) } } label: {
+            Group {
+                if sending {
+                    LAALoadingDots()
+                } else {
+                    Text(verbatim: LAACampaignCopy.approve(item.act))
+                        .laaTextStyle(.body)
+                        .fontWeight(.semibold)
+                }
+            }
+            .foregroundStyle(LAAColor.filledButtonText)
+            .padding(.horizontal, (laaDesktop ? LAAControl.Mac.primary.paddingH : LAAControl.IPhone.primary.paddingH) * scale)
+            .frame(minHeight: (laaDesktop ? LAAControl.Mac.primary.height : LAAControl.IPhone.primary.height) * scale)
+            .background(LAAColor.filledButton, in: RoundedRectangle(cornerRadius: LAARadius.button * scale, style: .continuous))
+        }
+        .buttonStyle(LAADecisionPressStyle())
+        .disabled(board.sending != nil)
+        .accessibilityIdentifier("work.campaign.approve.\(item.id)")
+    }
+
+    private var declineButton: some View {
+        Button { Task { await board.decide(item, approve: false, bridge: bridge) } } label: {
+            Text(verbatim: LAACampaignCopy.decline)
+                .laaTextStyle(.secondary)
+                .fontWeight(.medium)
+                .foregroundStyle(LAAColor.secondaryText)
+                .frame(minHeight: LAASpacing.minimumTouchTarget)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .disabled(board.sending != nil)
+        .accessibilityIdentifier("work.campaign.decline.\(item.id)")
     }
 }
 #endif

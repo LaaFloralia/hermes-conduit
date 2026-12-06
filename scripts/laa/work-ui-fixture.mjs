@@ -286,7 +286,7 @@ let imageRequests = [];
 // A production-sized question: about 600 characters of explanation and two
 // choices, so the free answer is measured where the owner reads it.
 const longSummary = '新しいHPと名刺、写真の選び直しが同時に進んでいます。'.repeat(24) + '公開日と告知の順番を決めると、ここから先の作業を止めずに進められます。';
-let decisionMode = 'off';
+let decisionMode = process.env.WORK_FIXTURE_DECISIONS || 'off';
 let failNextDelivery = false;
 let loseNextDecisionResponse = false;
 // /decisions/note-limit-600 answers as a Bridge from before 2026-11-23 did:
@@ -294,10 +294,294 @@ let loseNextDecisionResponse = false;
 let noteLimit = null;
 let decisionPosts = 0;
 let decisions = [];
+let showcaseDecisions = [];
+let findings = [];
+let campaigns = [];
+let toolProposals = [];
 const iso = (offsetHours) => new Date(Date.now() + offsetHours * 3600 * 1000).toISOString();
+const resetBoards = () => {
+  findings = [
+    {
+      id: 'fnd_0000000000000f14', ref: 'F14', status: 'open',
+      title: '予定の重なりで題が読めない',
+      found: '同じ時刻に3件以上あると、幅が44まで縮み、題が1文字も出ません。',
+      evidence: '440pt幅で5件重複した時の撮影で確認。',
+      plan: '列を2つまでにして段を足す',
+      effort: 'medium',
+      source: { sessionId: 'ses_9999999999999999', name: '画面の設計' }, sourceRef: 'S9',
+      images: [{ id: MEDIA_IMAGES[0].id, width: MEDIA_IMAGES[0].width, height: MEDIA_IMAGES[0].height }],
+      result: null, pickup: null, stale: false,
+      createdAt: iso(-1), updatedAt: iso(-1), delegatedAt: null, doneAt: null,
+    },
+    {
+      id: 'fnd_0000000000000f15', ref: 'F15', status: 'open',
+      title: '起動時の設定読み込みが重複している',
+      found: '初回表示のたびに同じ設定ファイルを2回読み込んでいます。',
+      evidence: '起動ログに連続した読み込みが記録されています。',
+      plan: '読み込み結果を1回分だけ保持する',
+      effort: 'small',
+      source: { sessionId: 'ses_5555555555555555', name: '配信の統合' }, sourceRef: 'S12',
+      images: [], result: null, pickup: null, stale: false,
+      createdAt: iso(-3), updatedAt: iso(-3), delegatedAt: null, doneAt: null,
+    },
+    {
+      id: 'fnd_0000000000000f12', ref: 'F12', status: 'delegated',
+      title: '一覧の余白が画面ごとに揺れている',
+      found: '判断系と他の画面で左右の余白が揃っていません。',
+      evidence: 'Mac撮影の左右端の計測で確認。',
+      plan: '共通の余白定数へ寄せる',
+      effort: 'large',
+      source: { sessionId: 'ses_4444444444444444', name: '余白の調整' }, sourceRef: 'S4',
+      images: [], result: null, pickup: null, stale: false,
+      createdAt: iso(-8), updatedAt: iso(-2), delegatedAt: iso(-2), doneAt: null,
+    },
+    {
+      id: 'fnd_0000000000000f10', ref: 'F10', status: 'done',
+      title: 'カード一覧の古い区切り線を整理する',
+      found: 'カードの下に旧レイアウトの区切り線が残っていました。',
+      evidence: 'iPhone一覧の検証で検出。',
+      plan: 'カード一覧では行区切りを非表示にする',
+      effort: 'small',
+      source: { sessionId: 'ses_3333333333333333', name: '検証' }, sourceRef: 'S3',
+      images: [], result: '全4画面で不要な区切り線を外しました', pickup: null, stale: false,
+      createdAt: iso(-20), updatedAt: iso(-5), delegatedAt: iso(-12), doneAt: iso(-5),
+    },
+  ];
+  campaigns = [
+    {
+      key: 'camp_grant_01', eligible: true, kind: 'grant', action: 'draft', category: 'grant',
+      categoryLabel: '助成金・補助金', genre: '設備', service: null, addedAt: iso(-10),
+      status: 'needs_owner', title: '小規模事業者向けの設備導入補助',
+      organizer: '地域の商工団体', benefit: '費用の2分の1（上限50万円）',
+      deadline: fixtureDay(2),
+      reason: '対象は従業員5人以下の法人です。申請には事前の登録が要ります。',
+      conditions: '事業計画書と見積書の提出が必要', nextStep: 'GビズIDの確認と見積書の準備',
+      gbizid: true, url: 'https://example.invalid/grant-01', at: iso(-10), decidedAt: null,
+    },
+    {
+      key: 'camp_prize_02', eligible: true, kind: 'site', action: 'agent_apply', category: 'prize',
+      categoryLabel: '懸賞', genre: '文具', service: null, addedAt: iso(-18),
+      status: 'candidate', title: '春の万年筆・ノートセット抽選',
+      organizer: '文具工房', benefit: '万年筆とノート一式（20名）',
+      deadline: fixtureDay(5),
+      reason: '規約への同意と送付先の確認を待っています。',
+      conditions: '1世帯1回まで', nextStep: null,
+      gbizid: false, url: 'https://example.invalid/prize-02', at: iso(-18), decidedAt: null,
+    },
+    {
+      key: 'camp_perk_03', eligible: true, kind: 'site', action: 'proceed', category: 'perk',
+      categoryLabel: '利用者特典', genre: '開発', service: '開発支援プログラム', addedAt: iso(-30),
+      status: 'candidate', title: '開発者向けクラウド利用枠特典',
+      organizer: '開発支援プログラム', benefit: '月次クレジット ¥3,000分',
+      deadline: '通年',
+      reason: null, conditions: '法人ドメインでの登録が必要です。', nextStep: null,
+      gbizid: false, url: 'https://example.invalid/perk-03', at: iso(-30), decidedAt: null,
+    },
+    {
+      key: 'camp_deal_04', eligible: true, kind: 'deal', action: 'browse', category: 'deal',
+      categoryLabel: 'セール', genre: '制作', service: null, addedAt: iso(-6),
+      status: 'listed', title: '制作素材ライブラリの季節セール',
+      organizer: '素材ストア', benefit: '年額プラン 30% OFF',
+      deadline: fixtureDay(10),
+      reason: '制作素材のライセンス更新に合わせて利用できます。',
+      conditions: null, nextStep: null,
+      gbizid: false, url: 'https://example.invalid/deal-04', at: iso(-6), decidedAt: null,
+    },
+    {
+      key: 'camp_done_05', eligible: true, kind: 'site', action: 'agent_apply', category: 'prize',
+      categoryLabel: '懸賞', genre: '食品', service: null, addedAt: iso(-48),
+      status: 'approved', title: '季節の珈琲豆プレゼント',
+      organizer: '珈琲焙煎所', benefit: '焙煎豆 200g',
+      deadline: fixtureDay(12),
+      reason: '次回の定期実行で応募予定です。', conditions: null, nextStep: null,
+      gbizid: false, url: 'https://example.invalid/done-05', at: iso(-48), decidedAt: iso(-3),
+    },
+  ];
+  toolProposals = [
+    {
+      id: 'tpr_0000000000000008', ref: 'T08', status: 'open',
+      title: '画面撮影の差分を自動で比べる道具',
+      targetApp: 'hortensia', targetAppLabel: 'Hortensia',
+      tool: { name: 'DiffSnap', vendor: 'Example Tools', url: 'https://example.com/diffsnap' },
+      pricingType: 'paid',
+      cost: { amount: 1200, currency: 'JPY', period: 'month', taxIncluded: true, note: 'チーム1席' },
+      expectedOutcome: '配信前の見比べを1回10分から2分に縮められます。',
+      rationale: 'ライトとダークの差分を自動で検出し、見落としを減らせます。',
+      evidence: '見本24枚の比較試験で検出漏れ0件。',
+      effort: 'small', requiresOwnerPurchaseApproval: true, purchase: null,
+      deferUntil: fixtureDay(14), createdAt: iso(-1),
+    },
+    {
+      id: 'tpr_0000000000000009', ref: 'T09', status: 'open',
+      title: 'アイコンの線幅を一括検証するCLI',
+      targetApp: 'laakit', targetAppLabel: 'LAAKit',
+      tool: { name: 'GlyphLint', vendor: 'OSS', url: 'https://example.com/glyphlint' },
+      pricingType: 'free', cost: null,
+      expectedOutcome: 'PhosphorとSF Symbolsの混在を検査段階で自動で防げます。',
+      rationale: '手作業の確認を省き、デザイン基準の逸脱を即座に検出できます。',
+      evidence: 'MITライセンス、ローカル実行のみ。',
+      effort: 'small', requiresOwnerPurchaseApproval: false, purchase: null,
+      deferUntil: null, createdAt: iso(-4),
+    },
+    {
+      id: 'tpr_0000000000000010', ref: 'T10', status: 'open',
+      title: '文字起こしの高精度バッチ変換',
+      targetApp: 'campanula', targetAppLabel: 'Campanula',
+      tool: { name: 'SpeechBatch', vendor: 'AudioLab', url: 'https://example.com/speechbatch' },
+      pricingType: 'usage',
+      cost: { amount: 180, currency: 'JPY', period: 'usage', taxIncluded: true, note: '1時間あたり' },
+      expectedOutcome: '長時間の音声メモを低い従量単価で整理できます。',
+      rationale: '会議録の整理にかかる手直し時間を削減します。',
+      evidence: 'サンプル音声3件で誤変換率が半分以下。',
+      effort: 'medium', requiresOwnerPurchaseApproval: true, purchase: null,
+      deferUntil: fixtureDay(6), createdAt: iso(-8),
+    },
+    {
+      id: 'tpr_0000000000000011', ref: 'T11', status: 'open',
+      title: 'デザイン見本の比較ビューア',
+      targetApp: 'studio', targetAppLabel: 'Studio',
+      tool: { name: 'SpecimenView', vendor: 'Craft Inc', url: 'https://example.com/specimenview' },
+      pricingType: 'freemium',
+      cost: { amount: 15, currency: 'USD', period: 'month', taxIncluded: false, note: 'Pro機能利用時' },
+      expectedOutcome: 'ライトとダークの見本を並べて確認できます。',
+      rationale: '無料枠で主要機能を試し、必要時のみ拡張できます。',
+      evidence: null,
+      effort: 'small', requiresOwnerPurchaseApproval: true, purchase: null,
+      deferUntil: null, createdAt: iso(-12),
+    },
+    {
+      id: 'tpr_0000000000000007', ref: 'T07', status: 'deferred',
+      title: '定期実行の通知テンプレート管理',
+      targetApp: 'business', targetAppLabel: 'Magnolia',
+      tool: { name: 'NoticeDesk', vendor: 'Ops Co', url: 'https://example.com/noticedesk' },
+      pricingType: 'paid',
+      cost: { amount: 980, currency: 'JPY', period: 'month', taxIncluded: true, note: null },
+      expectedOutcome: '定期通知の文面を一覧で更新できます。',
+      rationale: '現行の通知設計が落ち着いてから再検討します。',
+      evidence: null,
+      effort: 'medium', requiresOwnerPurchaseApproval: true, purchase: null,
+      deferUntil: fixtureDay(10), createdAt: iso(-30),
+    },
+    {
+      id: 'tpr_0000000000000006', ref: 'T06', status: 'adopted',
+      title: 'ローカルPNG圧縮ツール',
+      targetApp: 'hortensia', targetAppLabel: 'Hortensia',
+      tool: { name: 'QuietPNG', vendor: 'LocalSoft', url: 'https://example.com/quietpng' },
+      pricingType: 'paid',
+      cost: { amount: 2400, currency: 'JPY', period: 'once', taxIncluded: true, note: '買い切り' },
+      expectedOutcome: '撮影証跡の容量を半分以下に抑えます。',
+      rationale: 'Drive容量の節約に効きます。',
+      evidence: null,
+      effort: 'small', requiresOwnerPurchaseApproval: true,
+      purchase: { state: 'approved', approvedAt: iso(-24), approvedCost: { amount: 2400, currency: 'JPY', period: 'once', taxIncluded: true } },
+      deferUntil: null, createdAt: iso(-48),
+    },
+  ];
+};
 const resetDecisions = () => {
-  decisionMode = 'off'; failNextDelivery = false; loseNextDecisionResponse = false; noteLimit = null; decisionPosts = 0;
+  decisionMode = process.env.WORK_FIXTURE_DECISIONS || 'off';
+  failNextDelivery = false; loseNextDecisionResponse = false; noteLimit = null; decisionPosts = 0;
   imageRequests = [];
+  resetBoards();
+  showcaseDecisions = [
+    {
+      id: 'dec_0000000000000b31', ref: 'J31', status: 'open', category: 'owner',
+      title: '配信前の最終確認をどの端末で行うか',
+      summary: 'TestFlight版の確認を今日中に終える必要があります。iPhoneだけで足りるか、Macの導入版も同時に見るかを決めてください。',
+      options: [
+        { label: 'iPhoneとMacを同時に確認', detail: '両端末の差分を1回で確認します。', recommended: true },
+        { label: 'iPhoneのみ先に確認', detail: 'Macは翌日の定期確認へ回します。', recommended: false },
+      ],
+      allowOther: true, impact: '配信手順と完了報告の順序が決まります。', deadline: iso(3.2),
+      source: { paseoAgentId: 'agent-fixture-31', sessionId: null, name: '配信の統合' }, sourceRef: 'S12',
+      createdAt: iso(-1), updatedAt: iso(-1), answer: null, delivery: null, images: [],
+    },
+    {
+      id: 'dec_0000000000000b29', ref: 'J29', status: 'open', category: 'owner',
+      title: '判断カードの推奨表示を1行にまとめるか',
+      summary: '推奨の選択肢を題の下に1行で示す案と、開いてから見せる案があります。一覧で読める量が変わります。',
+      options: [
+        { label: '一覧に1行で示す', detail: '開かずに推奨が読める', recommended: true },
+        { label: '開いてから見せる', detail: '一覧は題と期限だけ', recommended: false },
+      ],
+      allowOther: true, impact: '判断系4面の一覧構成が揃います。', deadline: iso(170),
+      source: { paseoAgentId: 'agent-fixture-29', sessionId: null, name: '画面の設計' }, sourceRef: 'S9',
+      createdAt: iso(-2), updatedAt: iso(-2), answer: null, delivery: null,
+      images: MEDIA_IMAGES.slice(0, 2).map(({ id, width, height }) => ({ id, width, height })),
+    },
+    {
+      id: 'dec_0000000000000b30', ref: 'J30', status: 'open', category: 'delegable',
+      title: '見本の撮影を明暗どちらから始めるか',
+      summary: '作業順だけの判断です。結果は変わりません。',
+      options: [
+        { label: 'ライトから撮影', detail: '見本の順と同じです。', recommended: true },
+        { label: 'ダークから撮影', detail: '逆順で撮ります。', recommended: false },
+      ],
+      allowOther: true, impact: null, deadline: iso(125),
+      source: { paseoAgentId: 'agent-fixture-30', sessionId: null, name: '画面の設計' }, sourceRef: 'S9',
+      createdAt: iso(-3), updatedAt: iso(-3), answer: null, delivery: null, images: [],
+    },
+    {
+      id: 'dec_0000000000000b27', ref: 'J27', status: 'answered', category: 'owner',
+      title: '旧名の表記をいつ切り替えるか',
+      summary: '配信と同時に切り替えるか、次の版まで待つかの判断です。',
+      options: [
+        { label: '配信と同時に切り替える', detail: null, recommended: true },
+        { label: '次の版まで待つ', detail: null, recommended: false },
+      ],
+      allowOther: true, impact: null, deadline: null,
+      source: { paseoAgentId: 'agent-fixture-27', sessionId: null, name: '改名' }, sourceRef: 'S7',
+      createdAt: iso(-6), updatedAt: iso(-1),
+      answer: { optionIndex: 0, label: '配信と同時に切り替える', note: null, answeredAt: iso(-1), answeredBy: 'owner', deviceId: 'work-fixture' },
+      delivery: { state: 'failed', attempts: 1, messageId: 'dec_0000000000000b27:answer:1', deliveredAt: null, error: 'session_busy' },
+      images: [],
+    },
+    {
+      id: 'dec_0000000000000b26', ref: 'J26', status: 'answered', category: 'owner',
+      title: '週次レビューの時刻を月曜の朝に移すか',
+      summary: '日曜の夜から月曜の朝へ移す提案です。',
+      options: [
+        { label: '月曜 08:30 に移す', detail: null, recommended: true },
+        { label: '日曜のままにする', detail: null, recommended: false },
+      ],
+      allowOther: true, impact: null, deadline: null,
+      source: { paseoAgentId: 'agent-fixture-26', sessionId: null, name: '予定の整理' }, sourceRef: 'S5',
+      createdAt: iso(-8), updatedAt: iso(-1),
+      answer: { optionIndex: 0, label: '月曜 08:30 に移す', note: null, answeredAt: iso(-1), answeredBy: 'owner', deviceId: 'work-fixture' },
+      delivery: { state: 'pending', attempts: 1, messageId: 'dec_0000000000000b26:answer:1', deliveredAt: null, error: null, waiting: true },
+      images: [],
+    },
+    {
+      id: 'dec_0000000000000b22', ref: 'J22', status: 'answered', category: 'owner',
+      title: '一覧の間隔を12にそろえるか',
+      summary: 'カードの間を12、節の間を32にそろえました。',
+      options: [
+        { label: '16のままにする', detail: null, recommended: false },
+        { label: '12にそろえる', detail: null, recommended: true },
+      ],
+      allowOther: true, impact: null, deadline: null,
+      source: { paseoAgentId: 'agent-fixture-22', sessionId: null, name: '余白の調整' }, sourceRef: 'S4',
+      createdAt: iso(-10), updatedAt: iso(-1),
+      answer: { optionIndex: 1, label: '12にそろえる', note: null, answeredAt: iso(-1), answeredBy: 'owner', deviceId: 'work-fixture' },
+      delivery: { state: 'delivered', attempts: 1, messageId: 'dec_0000000000000b22:answer:1', deliveredAt: iso(-1), error: null },
+      images: MEDIA_IMAGES.filter((i) => i.option === 0 || i.option === 1).map(({ id, width, height, option }) => ({ id, width, height, option })),
+    },
+    {
+      id: 'dec_0000000000000b21', ref: 'J21', status: 'answered', category: 'delegable',
+      title: '検証ログの保存先をどこにするか',
+      summary: '保存先だけの判断のため、Monetが回答しました。',
+      options: [
+        { label: '作業フォルダに保存', detail: null, recommended: true },
+        { label: '一時フォルダに保存', detail: null, recommended: false },
+      ],
+      allowOther: true, impact: null, deadline: null,
+      source: { paseoAgentId: 'agent-fixture-21', sessionId: null, name: '検証' }, sourceRef: 'S3',
+      createdAt: iso(-12), updatedAt: iso(-2),
+      answer: { optionIndex: 0, label: '作業フォルダに保存', note: null, answeredAt: iso(-2), answeredBy: 'monet', reason: '容量と後片付けの規則に合うため', deviceId: 'work-fixture' },
+      delivery: { state: 'delivered', attempts: 1, messageId: 'dec_0000000000000b21:answer:1', deliveredAt: iso(-2), error: null },
+      images: [],
+    },
+  ];
   decisions = [
     { id: DECISION_IDS.hp, ref: 'J1', status: 'open', title: 'HPの公開日を決める',
       summary: '新しいHPは公開できる状態です。告知の準備に合わせて公開日を1つ選んでください。選んだ日に合わせて告知文と予約投稿を整えます。',
@@ -365,6 +649,17 @@ const resetDecisions = () => {
 resetDecisions();
 const boardItems = () => {
   if (decisionMode === 'off' || decisionMode === 'empty' || decisionMode === 'unsupported') return [];
+  if (decisionMode === 'showcase') {
+    return showcaseDecisions.map((d) => ({ kind: 'board', ...d }));
+  }
+  if (decisionMode === 'showcase-settled') {
+    const ids = new Set(['dec_0000000000000b29', 'dec_0000000000000b30', 'dec_0000000000000b22', 'dec_0000000000000b21']);
+    return showcaseDecisions.filter((d) => ids.has(d.id)).map((d) => ({ kind: 'board', ...d }));
+  }
+  if (decisionMode === 'showcase-delivery') {
+    const ids = new Set(['dec_0000000000000b31', 'dec_0000000000000b27', 'dec_0000000000000b26', 'dec_0000000000000b22']);
+    return showcaseDecisions.filter((d) => ids.has(d.id)).map((d) => ({ kind: 'board', ...d }));
+  }
   let items = decisions.filter((d) => d.status === 'open' || d.delivery?.state === 'failed').map((d) => ({ kind: 'board', ...d }));
   // J6 (answered, with the chosen option's picture) belongs to
   // /decisions/answered-images only: J1 open, J6 under Answered.
@@ -470,12 +765,15 @@ const api = createLaneFixtureServer(async (req, res) => {
     if (decisionMode === 'unsupported') { res.writeHead(404, { 'Content-Type': 'application/json' }); return res.end(JSON.stringify({ error: { code: 'not_found', message: 'Not found', retryable: false }, requestId: 'fixture' })); }
     return send(res, 200, { items: boardItems(), fetchedAt: new Date().toISOString() });
   }
-  const imageMatch = path.match(/^\/v1\/decisions\/(dec_[0-9a-f]{16})\/images\/(img_[0-9a-f]{12})$/);
+  const imageMatch = path.match(/^\/v1\/(?:decisions\/(dec_[0-9a-f]{16})|findings\/(fnd_[0-9a-f]{16}))\/images\/(img_[0-9a-f]{12})$/);
   if (imageMatch && req.method === 'GET') {
     const size = url.searchParams.get('size') === 'thumb' ? 'thumb' : 'full';
-    imageRequests.push({ id: imageMatch[2], size });
-    const decision = decisions.find((d) => d.id === imageMatch[1]);
-    const image = decision?.images?.find((i) => i.id === imageMatch[2]) && MEDIA_IMAGES.find((i) => i.id === imageMatch[2]);
+    const imageId = imageMatch[3];
+    imageRequests.push({ id: imageId, size });
+    const record = imageMatch[1]
+      ? [...decisions, ...showcaseDecisions].find((d) => d.id === imageMatch[1])
+      : findings.find((f) => f.id === imageMatch[2]);
+    const image = record?.images?.find((i) => i.id === imageId) && MEDIA_IMAGES.find((i) => i.id === imageId);
     const refuse = (status, code) => { res.writeHead(status, { 'Content-Type': 'application/json' }); return res.end(JSON.stringify({ error: { code, message: code, retryable: false }, requestId: 'fixture' })); };
     if (!image) return refuse(404, 'decision_image_not_found');
     if (image.expired) return refuse(410, 'decision_image_expired');
@@ -486,7 +784,7 @@ const api = createLaneFixtureServer(async (req, res) => {
   }
   const decisionMatch = path.match(/^\/v1\/decisions\/(dec_[0-9a-f]{16})(?:\/(answer|retry))?$/);
   if (decisionMatch) {
-    const decision = decisions.find((d) => d.id === decisionMatch[1]);
+    const decision = [...decisions, ...showcaseDecisions].find((d) => d.id === decisionMatch[1]);
     if (!decision || decisionMode === 'unsupported') { res.writeHead(404); return res.end(); }
     const { requestId, ...visible } = decision;
     if (!decisionMatch[2] && req.method === 'GET') return send(res, 200, { ...visible });
@@ -513,6 +811,67 @@ const api = createLaneFixtureServer(async (req, res) => {
     if (loseNextDecisionResponse) { loseNextDecisionResponse = false; res.destroy(); return; }
     const { requestId: _, ...result } = decision;
     return send(res, 200, { decision: result });
+  }
+  if (path === '/v1/findings' && req.method === 'GET') {
+    const counts = {
+      open: findings.filter((f) => f.status === 'open').length,
+      delegated: findings.filter((f) => f.status === 'delegated').length,
+      done: findings.filter((f) => f.status === 'done').length,
+    };
+    return send(res, 200, { items: findings, counts });
+  }
+  const findingAction = path.match(/^\/v1\/findings\/(fnd_[0-9a-f]{16})\/(delegate|dismiss)$/);
+  if (findingAction && req.method === 'POST') {
+    req.resume();
+    const item = findings.find((f) => f.id === findingAction[1]);
+    if (!item) { res.writeHead(404); return res.end(); }
+    item.status = findingAction[2] === 'delegate' ? 'delegated' : 'dismissed';
+    item.updatedAt = new Date().toISOString();
+    if (item.status === 'delegated') item.delegatedAt = item.updatedAt;
+    return send(res, 200, { finding: item });
+  }
+  if (path === '/v1/campaigns' && req.method === 'GET') {
+    return send(res, 200, { count: campaigns.length, items: campaigns });
+  }
+  const campaignDecide = path.match(/^\/v1\/campaigns\/([^/]+)\/decide$/);
+  if (campaignDecide && req.method === 'POST') {
+    let raw = ''; for await (const chunk of req) raw += chunk;
+    const body = raw ? JSON.parse(raw) : {};
+    const item = campaigns.find((c) => c.key === campaignDecide[1]);
+    if (!item) { res.writeHead(404); return res.end(); }
+    item.status = body.choice === 'approve' ? 'approved' : 'declined';
+    item.decidedAt = new Date().toISOString();
+    return send(res, 200, { key: item.key, kind: item.kind, status: item.status, decidedAt: item.decidedAt });
+  }
+  if (path === '/v1/tool-proposals' && req.method === 'GET') {
+    const counts = {
+      open: toolProposals.filter((p) => p.status === 'open').length,
+      deferred: toolProposals.filter((p) => p.status === 'deferred').length,
+      adopted: toolProposals.filter((p) => p.status === 'adopted').length,
+      done: toolProposals.filter((p) => p.status === 'done').length,
+    };
+    return send(res, 200, { items: toolProposals, counts });
+  }
+  const proposalAction = path.match(/^\/v1\/tool-proposals\/(tpr_[0-9a-f]{16})\/(adopt|defer|dismiss)$/);
+  if (proposalAction && req.method === 'POST') {
+    let raw = ''; for await (const chunk of req) raw += chunk;
+    const body = raw ? JSON.parse(raw) : {};
+    const item = toolProposals.find((p) => p.id === proposalAction[1]);
+    if (!item) { res.writeHead(404); return res.end(); }
+    if (proposalAction[2] === 'adopt') {
+      item.status = 'adopted';
+      if (item.pricingType !== 'free') {
+        item.purchase = body.purchaseApproved
+          ? { state: 'approved', approvedAt: new Date().toISOString(), approvedCost: body.approvedCost ?? item.cost }
+          : { state: 'not_approved', approvedAt: null, approvedCost: null };
+      }
+    } else if (proposalAction[2] === 'defer') {
+      item.status = 'deferred';
+      item.deferUntil = body.until ?? null;
+    } else {
+      item.status = 'dismissed';
+    }
+    return send(res, 200, { proposal: item });
   }
   if (path === '/v1/routines') return send(res, 200, { items: [{ id: 'daily', ref: 'R1', name: '朝の確認', schedule: '毎日 07:30', destination: 'Monetの定期実行チャット', triggerKind: 'scheduled', state: 'scheduled', lastRunAt: '2026-11-01T22:30:00Z', nextRunAt: null, businessStatus: 'completed', notificationStatus: 'sent', result: '業務終了' }, { id: 'service', ref: 'R2', name: '常駐の確認用', triggerKind: 'service', schedule: '常駐', state: 'running' },
     // The day tree: one routine in each part of the day, an error and a run in progress.
@@ -712,7 +1071,7 @@ const control = createLaneFixtureServer(async (req, res) => {
     imagesServed = 0;
     resetDecisions();
   }
-  const decisionControl = req.url.match(/^\/decisions\/(normal|empty|unsupported|off|long|single|images|answered-images)$/);
+  const decisionControl = req.url.match(/^\/decisions\/(normal|empty|unsupported|off|long|single|images|answered-images|showcase|showcase-settled|showcase-delivery)$/);
   if (decisionControl) decisionMode = decisionControl[1];
   if (req.url === '/decisions/fail-next') failNextDelivery = true;
   if (req.url === '/decisions/note-limit-600') noteLimit = 600;

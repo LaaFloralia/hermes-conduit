@@ -69,6 +69,8 @@ struct LAAToolProposal: Identifiable, Decodable, Equatable, Sendable {
     }
 
     let id: String
+    /// Short proposal reference (e.g. `T08`), omitted when the Bridge does not send one.
+    let ref: String?
     /// Nil for an unknown status from a newer Bridge; hidden from lists.
     let status: Status?
     let title: String
@@ -103,9 +105,11 @@ struct LAAToolProposal: Identifiable, Decodable, Equatable, Sendable {
         requiresOwnerPurchaseApproval: Bool = false,
         purchase: Purchase? = nil,
         deferUntil: String? = nil,
-        createdAt: String? = nil
+        createdAt: String? = nil,
+        ref: String? = nil
     ) {
         self.id = id
+        self.ref = ref
         self.status = status
         self.title = title
         self.targetApp = targetApp
@@ -126,6 +130,7 @@ struct LAAToolProposal: Identifiable, Decodable, Equatable, Sendable {
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         id = try c.decode(String.self, forKey: .id)
+        ref = try? c.decodeIfPresent(String.self, forKey: .ref)
         status = (try? c.decodeIfPresent(String.self, forKey: .status)).flatMap { $0.flatMap(Status.init(rawValue:)) }
         title = try c.decode(String.self, forKey: .title)
         targetApp = (try? c.decodeIfPresent(String.self, forKey: .targetApp)) ?? "company"
@@ -145,7 +150,7 @@ struct LAAToolProposal: Identifiable, Decodable, Equatable, Sendable {
     }
 
     private enum CodingKeys: String, CodingKey {
-        case id, status, title, targetApp, targetAppLabel, tool, pricingType, cost
+        case id, ref, status, title, targetApp, targetAppLabel, tool, pricingType, cost
         case expectedOutcome, rationale, evidence, effort, requiresOwnerPurchaseApproval
         case purchase, deferUntil, createdAt
     }
@@ -367,6 +372,39 @@ enum LAAToolProposalCopy {
             parts.append(until)
         }
         return parts.joined(separator: " · ")
+    }
+
+    /// Card cost string matching SPEC.md §A (`無料`, `月額 ¥1,200`, `年額 ¥12,000`, `¥5,000（買い切り）`, `従量`).
+    static func cardCostText(_ item: LAAToolProposal) -> String {
+        if item.pricingType == .free { return "無料" }
+        guard let cost = item.cost else { return "金額未確定" }
+        let formatter = NumberFormatter()
+        formatter.numberStyle = .decimal
+        formatter.locale = Locale(identifier: "ja_JP")
+        formatter.maximumFractionDigits = cost.currency.uppercased() == "JPY" ? 0 : 2
+        let num = formatter.string(from: NSNumber(value: cost.amount)) ?? "\(cost.amount)"
+        let symbol = cost.currency.uppercased() == "JPY" ? "¥" : (cost.currency.uppercased() == "USD" ? "$" : "\(cost.currency.uppercased()) ")
+        switch cost.period {
+        case "month": return "月額 \(symbol)\(num)"
+        case "year": return "年額 \(symbol)\(num)"
+        case "once": return "\(symbol)\(num)（買い切り）"
+        case "usage": return "\(symbol)\(num)（従量）"
+        default: return "\(symbol)\(num)"
+        }
+    }
+
+    static func accessibilityLabel(_ item: LAAToolProposal, now: Date = Date()) -> String {
+        var parts = ["提案"]
+        if let ref = LAAWorkRef.display(item.ref) { parts.append(ref) }
+        parts.append(pricingBadge(item.pricingType))
+        parts.append(item.title)
+        parts.append("費用 \(cardCostText(item))")
+        if let deadline = LAADecisionCardMetrics.deadlineText(isoDate: item.deferUntil, now: now) {
+            parts.append(deadline)
+        }
+        parts.append(item.targetAppLabel)
+        if let purchase = purchaseStateLabel(item) { parts.append(purchase) }
+        return parts.joined(separator: "、")
     }
 
     static func actionError(_ error: Error) -> String {
