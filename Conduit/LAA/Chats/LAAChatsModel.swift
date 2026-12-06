@@ -111,7 +111,7 @@ enum LAAChatsPreview {
 }
 
 /// The Chat list's sections, in order: the groups, then one staff list
-/// (Monet, the roster staff, the uncensored Monet last), then Projects.
+/// (Monet, the roster staff, the uncensored Monet last).
 enum LAAChatsPlacement {
     static func monet(_ people: [LAAChatsPerson]) -> LAAChatsPerson? {
         people.first { $0.staff == .monet }
@@ -159,13 +159,12 @@ enum LAAChatsLoadState: Equatable {
 }
 
 /// Row identifiers shared by the Mac Chat list's selection, hover and keyboard
-/// focus tracking so every section (Monet, variants, employees, projects,
-/// groups) speaks the same keys.
+/// focus tracking so every section (Monet, variants, employees, groups) speaks
+/// the same keys.
 enum LAAChatsRowID {
     static func person(_ profile: String) -> String { "person.\(profile)" }
     static func group(_ groupID: String) -> String { "group.\(groupID)" }
     static func room(_ roomID: String) -> String { "room.\(roomID)" }
-    static func project(_ id: UUID) -> String { "project.\(id.uuidString)" }
 }
 
 /// The Mac's list column: which row stays highlighted, and the keyboard
@@ -175,16 +174,14 @@ struct LAAChatsListSelection: Equatable {
     var roomID: String? = nil
     /// The LAA group whose conversation is open (it is one of Monet's).
     var groupID: String? = nil
-    var projectID: UUID? = nil
     var focusSearch = 0
     var reload = 0
     var newChat = 0
 
-    var isEmpty: Bool { profile == nil && roomID == nil && groupID == nil && projectID == nil }
+    var isEmpty: Bool { profile == nil && roomID == nil && groupID == nil }
 
     /// Whether `rowID` identifies the currently open detail.
     func matches(rowID: String) -> Bool {
-        if let projectID { return rowID == LAAChatsRowID.project(projectID) }
         if rowID.hasPrefix("person.") {
             return roomID == nil && groupID == nil && profile == String(rowID.dropFirst("person.".count))
         }

@@ -5,13 +5,12 @@ import UIKit
 
 /// The Chat tab (owner, 2026-11-29): the groups on top (All Staff, 定期実行,
 /// the owner's own), then one staff list (Monet, the roster staff, the
-/// uncensored Monet last), then Projects, which load when scrolled to.
+/// uncensored Monet last).
 struct LAAChatsContent: View {
     let snapshot: LAAChatsSnapshot
     var settingsAvailable: Bool
     /// The Mac's split list: the highlighted row and the menu bar's requests.
     var selection: LAAChatsListSelection? = nil
-    var restoreProjectFocus: UUID? = nil
     var openPerson: (LAAChatsPerson) -> Void
     var callPerson: ((LAAChatsPerson) -> Void)? = nil
     /// Legacy hosted rooms are no longer listed; kept for older callers.
@@ -23,14 +22,6 @@ struct LAAChatsContent: View {
     var retry: () -> Void
     var searchChanged: () -> Void
     var publishesMacCommands = true
-    var projects: [LAAChatProject] = []
-    var projectsUnavailable = false
-    var openProject: ((UUID) -> Void)? = nil
-    var newProject: (() -> Void)? = nil
-    /// False until the Projects section first scrolls into view and its
-    /// store is read; the section shows loading dots meanwhile.
-    var projectsLoaded = true
-    var projectsAppeared: (() -> Void)? = nil
 
     @Environment(\.laaDesktop) private var laaDesktop
     @Environment(\.laaBehindSettingsCard) private var behindSettingsCard
@@ -48,32 +39,23 @@ struct LAAChatsContent: View {
     private var staff: [LAAChatsPerson] {
         LAAChatsPlacement.staff(snapshot.people).filter { LAAChatsSearch.person($0, matches: query) }
     }
-    private var matchingProjects: [LAAChatProject] {
-        projects.filter { !searching || $0.name.localizedStandardContains(query) }
-    }
     private var hasResults: Bool {
-        !groups.isEmpty || !staff.isEmpty || !matchingProjects.isEmpty
+        !groups.isEmpty || !staff.isEmpty
     }
 
     private let columnInset = LAASpace.s16 + LAASpace.s4
     private var trailingInset: CGFloat { columnInset + (laaDesktop ? LAASpace.s8 : 0) }
-    private let projectsAnchor = "laa.chatProject.section"
 
     var body: some View {
         ScrollViewReader { proxy in
-            scrollContent { proxy.scrollTo(projectsAnchor, anchor: .top) }
+            scrollContent
                 .onChange(of: focusedRow) { _, id in
                     if let id { proxy.scrollTo(id) }
-                }
-                .onChange(of: restoreProjectFocus) { _, id in
-                    guard let id else { return }
-                    let row = LAAChatsRowID.project(id)
-                    focusedRow = rowIDs.contains(row) ? row : rowIDs.first
                 }
         }
     }
 
-    private func scrollContent(jumpToProjects: @escaping () -> Void) -> some View {
+    private var scrollContent: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: LAASpace.s32) {
                 // The Mac's window bar belongs to the whole window, so the
@@ -81,15 +63,6 @@ struct LAAChatsContent: View {
                 HStack(spacing: LAASpace.s8) {
                     LAATabHeading(title: LAACopy.chatsTitle, identifier: "laa.chats.heading")
                     Spacer(minLength: 0)
-                    if openProject != nil && !searching {
-                        Button(action: jumpToProjects) {
-                            Text(verbatim: LAACopy.ChatProjects.title)
-                                .laaTextStyle(.secondary)
-                                .laaControlHitTarget()
-                        }
-                        .buttonStyle(.plain)
-                        .foregroundStyle(LAAColor.link)
-                    }
                     if laaDesktop { newChatButton }
                 }
                 .padding(.trailing, trailingInset - columnInset)
@@ -106,14 +79,6 @@ struct LAAChatsContent: View {
                 } else {
                     if !searching || !groups.isEmpty { groupSection }
                     if !searching || !staff.isEmpty { staffSection }
-                    if openProject != nil, !searching || !matchingProjects.isEmpty || !projectsLoaded {
-                        // Lazy, so the projects file is read only when the
-                        // section is scrolled to, not when Chat opens.
-                        LazyVStack(alignment: .leading, spacing: 0) {
-                            projectSection.onAppear { projectsAppeared?() }
-                        }
-                        .id(projectsAnchor)
-                    }
                     if searching { searchIncomplete }
                 }
             }
@@ -133,7 +98,6 @@ struct LAAChatsContent: View {
         }
         .scrollDismissesKeyboard(.interactively)
         .onChange(of: query) { _, _ in
-            if searching { projectsAppeared?() }
             searchChanged()
         }
         // The arrow keys walk the rows the list actually shows; Return opens
@@ -161,7 +125,6 @@ struct LAAChatsContent: View {
     private var rowIDs: [String] {
         var ids: [String] = groups.map { LAAChatsRowID.group($0.id) }
         ids += staff.filter(\.available).map { LAAChatsRowID.person($0.profile) }
-        ids += matchingProjects.map { LAAChatsRowID.project($0.id) }
         return ids
     }
 
@@ -169,7 +132,7 @@ struct LAAChatsContent: View {
         selection?.matches(rowID: id) ?? false
     }
 
-    /// The group, person or project a row id names, in the rows shown now.
+    /// The group or person a row id names, in the rows shown now.
     private func rowTarget(_ id: String) -> LAAChatsRowTarget? {
         if id.hasPrefix("group.") {
             let groupID = String(id.dropFirst("group.".count))
@@ -178,9 +141,6 @@ struct LAAChatsContent: View {
         if id.hasPrefix("person.") {
             let profile = String(id.dropFirst("person.".count))
             return staff.first { $0.profile == profile }.map(LAAChatsRowTarget.person)
-        }
-        if id.hasPrefix("project."), let projectID = UUID(uuidString: String(id.dropFirst("project.".count))) {
-            return matchingProjects.contains { $0.id == projectID } ? .project(projectID) : nil
         }
         return nil
     }
@@ -192,7 +152,6 @@ struct LAAChatsContent: View {
         switch target {
         case .group(let group): openGroup(group)
         case .person(let person): openPerson(person)
-        case .project(let id): openProject?(id)
         }
         return .handled
     }
@@ -376,47 +335,6 @@ struct LAAChatsContent: View {
             .accessibilityHint(Text(verbatim: snapshot.canCreateGroup ? "" : LAACopy.chatsNewUnavailable))
     }
 
-    // MARK: Projects
-
-    private var projectSection: some View {
-        VStack(alignment: .leading, spacing: LAASpacing.x1) {
-            HStack {
-                sectionHeader(LAACopy.ChatProjects.title)
-                Spacer(minLength: 0)
-                if !searching, let newProject, projectsLoaded, !projectsUnavailable {
-                    LAAChromeIconButton(systemName: "plus", label: LAACopy.ChatProjects.new,
-                                        identifier: "laa.chatProject.new", action: newProject)
-                }
-            }
-            if !projectsLoaded { LAALoadingDots() }
-            else if projectsUnavailable { note(LAACopy.ChatProjects.storageReadError) }
-            else if matchingProjects.isEmpty { note(LAACopy.ChatProjects.empty) }
-            ForEach(matchingProjects) { project in
-                let id = LAAChatsRowID.project(project.id)
-                Button { openProject?(project.id) } label: {
-                    VStack(alignment: .leading, spacing: LAASpacing.x1) {
-                        Text(verbatim: project.name).laaTextStyle(.rowTitle).foregroundStyle(LAAColor.text)
-                        Text(verbatim: project.model.name).laaTextStyle(.secondary).foregroundStyle(LAAColor.secondaryText)
-                    }
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .padding(.vertical, LAASpace.s8)
-                    .padding(.leading, columnInset).padding(.trailing, trailingInset)
-                    .laaControlHitTarget()
-                }
-                .buttonStyle(.plain)
-                .background { rowChrome(id) }
-                .onHover(perform: hover(id))
-                .focused($focusedRow, equals: id)
-                .padding(.horizontal, -columnInset)
-                .id(id)
-                .accessibilityAddTraits(isSelected(id) ? .isSelected : [])
-                .accessibilityIdentifier("laa.chatProject.row.\(project.id.uuidString)")
-                Divider()
-            }
-        }
-        .accessibilityIdentifier("laa.chatProject.section")
-    }
-
     // MARK: Shared pieces
 
     private func sectionHeader(_ title: String) -> some View {
@@ -546,7 +464,6 @@ enum LAAChatsAvatarCache {
 private enum LAAChatsRowTarget {
     case group(LAAGroup)
     case person(LAAChatsPerson)
-    case project(UUID)
 }
 
 /// A name and its role on one line. The role shows whole or not at all: a

@@ -10,9 +10,6 @@ struct LAAMacChatsSection: View {
     /// The conversation column holds keyboard focus when it opens, so Escape
     /// returns to the list before a click has landed anywhere in it.
     @FocusState private var conversationFocused: Bool
-    @FocusState private var projectFocused: Bool
-    @State private var projectID: UUID?
-    @State private var restoreProjectFocus: UUID?
 
     private var requiresLogin: Bool { LAAMacLogin.isRequired(appState) }
 
@@ -23,9 +20,6 @@ struct LAAMacChatsSection: View {
     /// The highlighted row: a group by the conversation open (it is one of
     /// Monet's), a room by its id, a person by the profile whose 1:1 is open.
     private var selection: LAAChatsListSelection {
-        if let projectID, appState.laaOpeningEmployeeChat == nil {
-            return LAAChatsListSelection(projectID: projectID)
-        }
         let openChat = conversationShown && appState.activeRoomSurface == nil
         let group = openChat && appState.laaOpeningEmployeeChat == nil ? appState.laaActiveGroup : nil
         return LAAChatsListSelection(
@@ -108,8 +102,7 @@ struct LAAMacChatsSection: View {
 
     private var split: some View {
         LAAMacListDetail(listWidth: LAADesktopMetrics.listIdealWidth) {
-            LAAChatsView(appState: appState, selection: selection, onOpenProject: openProject,
-                         onOpenConversation: { projectID = nil }, restoreProjectFocus: restoreProjectFocus)
+            LAAChatsView(appState: appState, selection: selection)
                 // The list polls only while it is the shown tab, exactly as
                 // the phone's Chats tab does.
                 .environment(\.v2Shell, V2ShellContext(values: .init(isTabActive: true, isRootCovered: false)))
@@ -119,16 +112,11 @@ struct LAAMacChatsSection: View {
         }
         .onChange(of: appState.activeSessionId) { _, id in
             guard id != nil else { return }
-            projectID = nil
             conversationShown = true
         }
         .onChange(of: appState.activeRoomSurface?.room.roomID) { _, id in
             guard id != nil else { return }
-            projectID = nil
             conversationShown = true
-        }
-        .onChange(of: appState.laaOpeningEmployeeChat) { _, opening in
-            if opening != nil { projectID = nil }
         }
         // A tapped employee answers at once in the detail column; the chat
         // underneath stays covered (not counted as seen) until the switch
@@ -164,19 +152,6 @@ struct LAAMacChatsSection: View {
         }
     }
 
-    private func openProject(_ id: UUID) {
-        restoreProjectFocus = nil
-        projectID = id
-        conversationShown = false
-        appState.showSidebar = true
-    }
-
-    private func closeProject(_ id: UUID) {
-        guard projectID == id else { return }
-        projectID = nil
-        restoreProjectFocus = id
-    }
-
     @ViewBuilder
     private var detail: some View {
         if let opening = appState.laaOpeningEmployeeChat {
@@ -189,24 +164,7 @@ struct LAAMacChatsSection: View {
 
     @ViewBuilder
     private var conversationDetail: some View {
-        switch LAAMacChatDetail.resolve(shown: conversationShown, hasConversation: hasConversation, projectID: projectID) {
-        case .project(let id):
-            NavigationStack {
-                LAAChatProjectDetail(store: LAAChatProjectStore.shared, id: id,
-                                     runtime: HermesChatProjectRuntime { [weak appState] in appState?.client },
-                                     appState: appState, onClose: { closeProject(id) })
-                    .id(id)
-            }
-            .modifier(LAAMacFlatTopEdge())
-            .environment(\.horizontalSizeClass, .compact)
-            .focusable()
-            .focusEffectDisabled()
-            .focused($projectFocused)
-            .task(id: id) { projectFocused = true }
-            .onKeyPress(.escape) {
-                closeProject(id)
-                return .handled
-            }
+        switch LAAMacChatDetail.resolve(shown: conversationShown, hasConversation: hasConversation) {
         case .conversation:
             V2ConversationScreen()
                 // Beside the list: no Back, and its close button returns the
@@ -249,12 +207,10 @@ struct LAAMacChatsSection: View {
 /// phone's pushed screen follows, stated once so it can be tested.
 enum LAAMacChatDetail: Equatable {
     case conversation
-    case project(UUID)
     case empty
 
-    static func resolve(shown: Bool, hasConversation: Bool, projectID: UUID? = nil) -> LAAMacChatDetail {
-        if let projectID { return .project(projectID) }
-        return shown && hasConversation ? .conversation : .empty
+    static func resolve(shown: Bool, hasConversation: Bool) -> LAAMacChatDetail {
+        shown && hasConversation ? .conversation : .empty
     }
 }
 
