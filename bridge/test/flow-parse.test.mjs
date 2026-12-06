@@ -196,8 +196,10 @@ test('prompts: the confidential member gets the title only; briefs carry the han
   const advisor = advisorTask({ flow: big, config });
   assert.ok(Buffer.byteLength(advisor.prompt) <= 16_384);
   assert.ok(advisor.prompt.includes('laa.design.v1') && advisor.prompt.includes('neon-high, neon-xhigh, opus-medium, opus-high, mythos-high, agy-opus-medium, agy-opus-high, sonnet-high, sonnet-medium, hydrogen-high, hydrogen-medium'));
-  assert.ok(advisor.prompt.includes('ordinary and large -> neon-high (default), hard or optimization-critical -> neon-xhigh'));
-  assert.ok(advisor.prompt.includes('simple/light -> agy-opus-medium (agy-opus-high when the task needs care; laa-quota-gate substitutes opus-medium / opus-high when Antigravity 3p is closed, Hydrogen only when both are closed)'));
+  assert.ok(advisor.prompt.includes('UI implementation from an existing spec, verification, ops and large multi-part work -> neon-high (default)'));
+  assert.ok(advisor.prompt.includes('neon-xhigh ONLY for visual design/Studio/image/motion, genuinely hard optimization or architecture, or when the owner asked for XHigh in words'));
+  assert.ok(advisor.prompt.includes('"xhighReason" to one of visual-design, hard-optimization, owner-explicit'));
+  assert.ok(advisor.prompt.includes('simple/light (docs, ledger, records, settings, renames, small well-specified fixes) -> agy-opus-medium, agy-opus-high when the task needs care (always the agy-opus-* id, never opus-*'));
   assert.ok(advisor.prompt.includes('Japanese drafting -> hydrogen-high'));
   assert.ok(advisor.prompt.includes('mythos-high only when the design states why the package is non-confidential hard design or important design direction (manual seat, CVP boundary, no substitute)'));
   assert.ok(advisor.prompt.includes('child-only SWE-2.1 (swe-high) + DSH (deepseek-flash-high'));

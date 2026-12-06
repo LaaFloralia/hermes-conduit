@@ -25,9 +25,13 @@ import { createFailureIndex, proposeImprovement } from './failure-index.mjs';
 import { parseDesign, parseSlip, parseVerdict } from './parse.mjs';
 import { advisorRepair, advisorTask, clipBytes, packageTask, reworkPrompt, staffPrompt, synthesizeDesign, verifyPrompt } from './prompts.mjs';
 import { mergeAcceptance } from './requirements.mjs';
+import { routePackageProfile } from './routing.mjs';
 import { pickStaff, readRoster } from './staffing.mjs';
 import { CLOSED_STATES } from './store.mjs';
 import { evaluateVerificationStages, extractOriginalItems, missingStagesFollowup, missingStagesNote, selectVerifierRoute } from './verify-stages.mjs';
+
+// A temporary Gemini API override maps every allowed profile to pi-api-*; the seat gate stands aside then.
+const apiOverrideRoutes = (cfg) => (cfg.implementation?.allowedProfiles ?? []).some((id) => id.startsWith('pi-api-'));
 
 const ROOT = '/Users/laa';
 const ACTIVE = ['dispatching', 'verifying'];
@@ -333,11 +337,20 @@ export function createFlowPipeline({ flows, inbox, requirements, projects, sessi
       ids.push((found ?? requirements.add(flow.projectId, { title: item.title, details: item.details, source: 'ai', requestId: flow.requestId, flowId: flow.id,
         acceptance: open(item.acceptance), design: meta, reason: '設計で要件を分けました' })).id);
     });
-    const packages = design.packages.map((item) => ({
-      id: item.id, requirementId: ids[item.requirement], title: item.title, profile: item.profile, requestedProfile: item.requestedProfile ?? null,
-      repo: item.repo, owns: item.owns, after: item.after, purpose: item.purpose, completion: item.completion, scope: item.scope,
-      verification: item.verification ?? '', prompt: item.prompt, task: null, sessionId: null, state: 'waiting', rework: 0, startedAt: null,
-    }));
+    const cfg = config();
+    const synthesized = advisor.state !== 'done';
+    const packages = design.packages.map((item) => {
+      // The seat gate (routing.mjs) settles the adviser's profile before anything is stored.
+      const seat = routePackageProfile(item, { request: flow.request, allowedProfiles: cfg.implementation.allowedProfiles,
+        apiOverride: apiOverrideRoutes(cfg), synthesized });
+      return {
+        id: item.id, requirementId: ids[item.requirement], title: item.title, profile: seat.profile, requestedProfile: item.requestedProfile ?? null,
+        ...(seat.rule ? { profileRouting: { from: seat.from, to: seat.profile, rule: seat.rule, at: stamp() } } : {}),
+        ...(item.xhighReason ? { xhighReason: item.xhighReason } : {}),
+        repo: item.repo, owns: item.owns, after: item.after, purpose: item.purpose, completion: item.completion, scope: item.scope,
+        verification: item.verification ?? '', prompt: item.prompt, task: null, sessionId: null, state: 'waiting', rework: 0, startedAt: null,
+      };
+    });
     const pending = design.ownerDecisions.map((item, index) => ({ key: `design:${index}`, purpose: 'design', packageId: null, id: null, title: item.title,
       summary: item.summary || item.title, options: item.options, recommended: item.recommended, impact: item.impact, answer: null }));
     flows.advance(flow.id, from, 'designed', { advisor, requirementIds: ids, packages, decisions: [...(flow.decisions ?? []), ...pending],
@@ -464,6 +477,15 @@ export function createFlowPipeline({ flows, inbox, requirements, projects, sessi
       try {
         const reqRow = requirements.get(current.projectId, ready.requirementId);
         assertOwnerApprovalUnlocked(reqRow);
+        // Queued packages designed before the seat gate existed get the same rule at dispatch.
+        const seat = routePackageProfile(ready, { request: current.request, allowedProfiles: cfg.implementation.allowedProfiles,
+          apiOverride: apiOverrideRoutes(cfg), synthesized: current.design?.source === 'synthesized' });
+        if (seat.rule) {
+          flows.setPackage(flow.id, ready.id, (draft) => Object.assign(draft, { profile: seat.profile,
+            profileRouting: { from: seat.from, to: seat.profile, rule: seat.rule, at: stamp() } }));
+          report('flow_package_profile_routed', { flowId: flow.id, packageId: ready.id, from: seat.from, to: seat.profile, rule: seat.rule });
+          ready.profile = seat.profile;
+        }
         // The brief is fixed before the first attempt, so a retry sends the same request.
         let task = ready.task;
         if (!task) {
