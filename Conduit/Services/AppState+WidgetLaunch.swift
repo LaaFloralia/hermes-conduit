@@ -56,12 +56,19 @@ extension AppState {
             return .failed(AppLocalization.string("WidgetLaunch.WorkspaceUnavailable"))
         }
         if isVoiceCallInProgress {
-            guard link.action == .open,
-                  workspace.dashboardID == activeDashboardID,
-                  workspace.profile == activeProfile else {
+            if link.action == .talk {
+                return .failed(AppLocalization.string("End the call before starting another voice conversation."))
+            }
+            if workspace.dashboardID != activeDashboardID {
                 return .failed(AppLocalization.string("End the call to open a chat in another workspace."))
             }
-            return .handled
+            if isVoiceCallBlockingProfileSwitch {
+                guard link.action == .open,
+                      workspace.profile == activeProfile else {
+                    return .failed(AppLocalization.string("End the call to open a chat in another workspace."))
+                }
+                return .handled
+            }
         }
 
         // A profile's client and identity can be between owners while the

@@ -252,6 +252,7 @@ private extension LAAEmployeeVoiceHost {
                     result.append(app.geminiLiveController.objectWillChange.sink { _ in changed() })
                 }
                 if app.showQwenLiveSheet { result.append(app.qwenLiveController.objectWillChange.sink { _ in changed() }) }
+                if app.showGPTLiveSheet { result.append(app.gptLiveController.objectWillChange.sink { _ in changed() }) }
                 if app.showGrokLiveSheet { result.append(app.grokLiveController.objectWillChange.sink { _ in changed() }) }
                 if app.showLocalLiveSheet || app.laaHaruCallShown || app.laaCallHandoff != nil {
                     result.append(app.localLiveController.objectWillChange.sink { _ in changed() })
