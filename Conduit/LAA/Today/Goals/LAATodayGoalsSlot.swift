@@ -361,7 +361,7 @@ struct LAATodayGoalsView: View {
     }
 
     private var gutterWidth: CGFloat {
-        let base: CGFloat = desktop ? 96 : 80
+        let base: CGFloat = desktop ? (92 * scale).rounded() : 80
         return dynamicTypeSize.isAccessibilitySize ? base * 1.15 : base
     }
 
@@ -414,7 +414,7 @@ struct LAATodayGoalsView: View {
 
         Group {
             if desktop {
-                LAAMacListDetail(listWidth: 520) {
+                LAAMacListDetail(listWidth: (520 * scale).rounded(), maxShare: 0.52) {
                     listShell(currentTimeline)
                         .padding(.horizontal, LAASpace.s16)
                         .padding(.top, LAASpace.s12)
@@ -962,7 +962,6 @@ struct LAATodayGoalsView: View {
                     .monospacedDigit()
                     .foregroundStyle(LAAColor.secondaryText)
                     .lineLimit(1)
-                    .minimumScaleFactor(0.7)
                     .padding(.leading, LAASpace.s8)
                 Spacer(minLength: 2)
                 Rectangle()
@@ -1085,7 +1084,8 @@ struct LAATodayGoalsView: View {
                     }
                 }
                 .padding(.vertical, LAASpace.s12)
-                .padding(.horizontal, desktop ? LAASpace.s8 : 0)
+                .padding(.leading, desktop ? LAASpace.s8 : 0)
+                .padding(.trailing, desktop ? LAASpace.s12 : 0)
                 .frame(maxWidth: .infinity, minHeight: LAASpacing.minimumRowHeight, alignment: .leading)
                 .background {
                     if isSelected {
@@ -1433,7 +1433,7 @@ private struct LAATodayGoalDetailView: View {
             VStack(alignment: .leading, spacing: LAASpace.s24) {
                 VStack(alignment: .leading, spacing: LAASpace.s8) {
                     if let eyebrow = detailEyebrow {
-                        Text(verbatim: eyebrow)
+                        Text(verbatim: liveGoal.overdue ? "▲ \(eyebrow)" : eyebrow)
                             .laaTextStyle(.note)
                             .fontWeight(.medium)
                             .textCase(.uppercase)
@@ -1660,17 +1660,19 @@ private struct LAATodayGoalDetailView: View {
                         }
                     }
                 }
+                let circleSize: CGFloat = desktop ? (18 * LAAType.platformScale).rounded() : 18
+                let checkSize: CGFloat = desktop ? (12 * LAAType.platformScale).rounded() : 12
                 ZStack {
                     if ms.done {
                         Circle()
                             .fill(LAAColor.link)
-                            .frame(width: 18, height: 18)
-                        LAAIconImage(.check, size: 12)
+                            .frame(width: circleSize, height: circleSize)
+                        LAAIconImage(.check, size: checkSize)
                             .foregroundStyle(LAAColor.filledButtonText)
                     } else {
                         Circle()
                             .strokeBorder(ms.overdue ? LAAColor.caution : LAAColor.secondaryText, lineWidth: 1.5)
-                            .frame(width: 18, height: 18)
+                            .frame(width: circleSize, height: circleSize)
                     }
                 }
                 .accessibilityHidden(true)
