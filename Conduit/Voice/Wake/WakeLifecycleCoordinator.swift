@@ -57,9 +57,15 @@ enum WakeRoutePolicy {
 
     @MainActor
     static func currentRouteIsCarPlay() -> Bool {
+        #if targetEnvironment(macCatalyst)
+        // Mac Catalyst has no CarPlay route; avoid synchronous AVAudioSession /
+        // AudioToolbox AggregateDevice initialization on the main thread at launch (BUS-557).
+        return false
+        #else
         isCarPlay(outputs: AVAudioSession.sharedInstance().currentRoute.outputs.map {
             VoiceAudioRoutePort(type: $0.portType, name: $0.portName)
         })
+        #endif
     }
 
     /// Whether another app is playing audio right now (music, a podcast).
