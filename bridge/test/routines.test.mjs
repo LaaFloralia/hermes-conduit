@@ -301,13 +301,23 @@ test('execution evidence crosses Console to LAA without private output', () => {
   }
 });
 
-test('Soap is a readable chat destination without an automatic task assignee', async () => {
+test('Soap is a readable chat destination and public-only contractor task assignee', async () => {
   const { routineDestination } = await import('../src/routes/routines.mjs');
   const { TASK_STAFF, taskAssignee } = await import('../src/tasks/dispatch.mjs');
   assert.equal(routineDestination({ notificationMode: 'chat', receiverRole: 'soap' }), '薬用石鹸のチャット');
-  assert.equal(Object.hasOwn(TASK_STAFF, 'soap'), false);
-  assert.throws(() => taskAssignee({ assignee: { kind: 'staff', staff: 'soap' }, profile: 'laa-soap' },
-    { profiles: [{ id: 'laa-soap' }] }), { code: 'task_assignee_invalid' });
+  assert.equal(Object.hasOwn(TASK_STAFF, 'soap'), true);
+  assert.equal(TASK_STAFF.soap.contractor, true);
+  assert.equal(TASK_STAFF.soap.publicOnly, true);
+  assert.deepEqual(
+    taskAssignee({ title: 'Hortensia PR素材生成', description: '公開プロンプトから5秒クリップ作成', assignee: { kind: 'staff', staff: 'soap' }, profile: 'neon-xhigh' },
+      { profiles: [{ id: 'neon-xhigh' }] }),
+    { assignee: { kind: 'staff', staff: 'soap', name: '薬用石鹸' }, profile: 'neon-xhigh' },
+  );
+  assert.throws(
+    () => taskAssignee({ title: '秘密鍵確認', description: 'op://Private/item を参照', assignee: { kind: 'staff', staff: 'soap' }, profile: 'neon-xhigh' },
+      { profiles: [{ id: 'neon-xhigh' }] }),
+    { status: 400, code: 'task_soap_public_only' },
+  );
 });
 
 test('routines project clean Japanese displayName, bounded matchNames, and preserve id/name/refs', async (t) => {

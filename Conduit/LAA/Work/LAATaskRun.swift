@@ -28,9 +28,9 @@ struct LAATaskRun: Codable, Equatable {
 }
 
 /// The staff the owner can hand a task to, in the owner's own order. The
-/// Bridge stores the `LAAStaff` raw value ("monet", "cfo", …).
+/// Bridge stores the `LAAStaff` raw value ("monet", "cfo", …, "soap").
 enum LAATaskStaff {
-    static let assignable: [LAAStaff] = [.monet, .argus, .cfo, .cio, .cos, .cso, .cto]
+    static let assignable: [LAAStaff] = [.monet, .argus, .cfo, .cio, .cos, .cso, .cto, .soap]
 
     static func name(_ raw: String?) -> String? {
         guard let raw, !raw.isEmpty else { return nil }
@@ -207,8 +207,12 @@ enum LAALinearTaskCreate {
     }
 
     /// 「Monetが取得して、完了まで進めます。」 for an AI assignee, nil for 社長.
+    /// Dispatch contractor Soap adds an explicit public-material notice.
     static func footer(staff: String?) -> String? {
         guard let name = LAATaskStaff.name(staff) else { return nil }
+        if staff == LAAStaff.soap.rawValue {
+            return "\(name)（派遣・Muse 1）が取得して進めます。公開素材・一般制作専用のため秘密情報は入れないでください。"
+        }
         return "\(name)が取得して、完了まで進めます。"
     }
 
@@ -216,6 +220,7 @@ enum LAALinearTaskCreate {
     /// handing one to a staff member is refused (Bridge 403
     /// `insufficient_scope`). The owner keeps the form and its text.
     static let insufficientScopeMessage = "この端末からはAI社員に任せられません。担当を自分にするか、iPhoneから作成してください。"
+    static let soapPublicOnlyMessage = "薬用石鹸（Muse）には公開素材・一般制作タスクのみ割り当てられます。秘密・非公開情報を含むタスクは正社員へ割り当ててください。"
 
     static func hasStaffAssignee(_ body: Data?) -> Bool {
         guard let body, let fields = try? JSONSerialization.jsonObject(with: body) as? [String: Any],
@@ -226,6 +231,9 @@ enum LAALinearTaskCreate {
     /// The create form's own words for a confirmed refusal, or nil for any
     /// other failure (which keeps the list's existing message).
     static func refusalMessage(status: Int, code: String?, body: Data?) -> String? {
+        if status == 400, code == "task_soap_public_only", hasStaffAssignee(body) {
+            return soapPublicOnlyMessage
+        }
         guard status == 403, code == "insufficient_scope", hasStaffAssignee(body) else { return nil }
         return insufficientScopeMessage
     }
