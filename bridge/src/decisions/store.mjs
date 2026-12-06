@@ -8,12 +8,21 @@ import { FLOW_SETTLED } from './settled.mjs';
 
 const RETENTION = 30 * 86400_000;
 const WAIT_FIELDS = ['waiting', 'waitingSince', 'holds'];
+const POLICY_PATH = '/Users/laa/hq/harness/decision-policy.json';
+const DEFAULT_OWNER_BOARD_GUARD_KINDS = Object.freeze(['money', 'publish', 'deletion', 'legal']);
+const ORIGIN_PURPOSES = new Set(['design', 'verdict', 'unverified']);
+const GONE_ERRORS = new Set(['agent_archived', 'not_found']);
 export function text(value, field, max, { optional = false } = {}) {
   if (value == null && optional) return null;
   if (typeof value !== 'string') throw badRequest('decision_invalid', `${field} must be text`);
   const clean = value.replace(/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/gu, '').trim();
   if ((!clean && !optional) || [...clean].length > max) throw badRequest('decision_invalid', `${field} exceeds its limit or is empty`);
   return clean || null;
+}
+function oneLineText(value, field, max) {
+  if (typeof value !== 'string') throw badRequest('decision_invalid', `${field} must be text`);
+  if (/[\r\n\p{Zl}\p{Zp}]/u.test(value)) throw badRequest('decision_invalid', `${field} must be one line`);
+  return text(value, field, max);
 }
 export function multilineText(value, field, max, { optional = false } = {}) {
   if (value == null && optional) return null;
@@ -31,33 +40,45 @@ export function multilineText(value, field, max, { optional = false } = {}) {
 }
 export const requestKey = (value) => text(value, 'requestId', 200);
 
-// On policy failure, explicit owner marks stay with the owner. No downgrade
-// rules are needed in the isolated fallback.
-function loadPolicy() {
+// Single canonical classification table (fail-closed): on policy failure, every
+// 【必ず社長：…】 stays with the owner and no downgrade rules apply.
+export function loadDecisionPolicy(policyPath = POLICY_PATH) {
   try {
-    const data = JSON.parse(readFileSync('/Users/laa/hq/harness/decision-policy.json', 'utf8'));
+    const data = JSON.parse(readFileSync(policyPath, 'utf8'));
     if (data.schema !== 'laa.decision-policy.v1') throw new Error('schema');
-    const compile = (group, required) => {
+    const compileEntries = (group, required) => {
+      if (!group || typeof group !== 'object' || Array.isArray(group)) throw new Error('group');
       if (!required.every((key) => Object.hasOwn(group, key))) throw new Error('missing kinds');
-      return Object.entries(group).map(([id, { patterns }]) => {
+      return Object.entries(group).map(([id, spec]) => {
+        const patterns = spec?.patterns;
         if (!Array.isArray(patterns) || !patterns.length || patterns.some((p) => typeof p !== 'string' || !p)) throw new Error('patterns');
-        return new RegExp(`^(?:${id})$|${patterns.map((p) => `(?:${p})`).join('|')}`, 'iu');
+        return { id, pattern: new RegExp(`^(?:${id})$|${patterns.map((p) => `(?:${p})`).join('|')}`, 'iu') };
       });
     };
+    const ownerEntries = compileEntries(data.ownerOnlyKinds, ['physical', 'auth', 'trade', 'productionAdoption']);
+    const reviewEntries = compileEntries(data.monetReviewHighRiskKinds, ['money', 'publish', 'deletion', 'legal', 'scope']);
+    const delegableEntries = compileEntries(data.delegableKinds, ['design']);
+    const reviewById = new Map(reviewEntries.map((entry) => [entry.id, entry.pattern]));
+    const rawGuards = data.ownerBoardGuardKinds;
+    const validGuards = Array.isArray(rawGuards) && rawGuards.length > 0
+      && rawGuards.every((id) => typeof id === 'string' && reviewById.has(id));
+    const guardIds = validGuards ? rawGuards : DEFAULT_OWNER_BOARD_GUARD_KINDS;
     return {
-      owner: compile(data.ownerOnlyKinds, ['physical', 'auth', 'trade', 'productionAdoption']),
-      review: compile(data.monetReviewHighRiskKinds, ['money', 'publish', 'deletion', 'legal', 'scope']),
-      delegable: compile(data.delegableKinds, ['design']),
+      owner: ownerEntries.map((entry) => entry.pattern),
+      guard: guardIds.map((id) => reviewById.get(id)),
+      review: reviewEntries.map((entry) => entry.pattern),
+      delegable: delegableEntries.map((entry) => entry.pattern),
     };
   } catch {
     return {
-      owner: [/物理|本人|実口座|売買|発注|取引|最終見た目|最終採用|採用承認|physical|auth|passkey|biometric|identity|trade|real.?account|final.?(?:look|visual|adoption)|adoption.?approv/iu],
+      owner: [/.+/u],
+      guard: [],
       review: [],
       delegable: [],
     };
   }
 }
-const POLICY = loadPolicy();
+const POLICY = loadDecisionPolicy();
 const OWNER_IMPACT_RE = /^【必ず社長：([^【】\p{Cc}\p{Cf}\p{Zl}\p{Zp}]+)】([\s\S]*)$/u;
 const normalizeKind = (kind) => String(kind).normalize('NFKC').replace(/[\s・、,／/\p{Cf}]/gu, '');
 const matchesKind = (group, kind) => group.some((pattern) => pattern.test(normalizeKind(kind)));
@@ -69,21 +90,44 @@ export function parseOwnerImpact(impact) {
   const kind = match?.[1].trim() || '';
   return kind ? { kind, rest: match[2] } : null;
 }
-export function decisionCategory(impact) {
+export function decisionCategory(impact, policy = POLICY) {
   const parsed = parseOwnerImpact(impact);
   if (parsed) {
     const { kind } = parsed;
-    if (ownerOnlyKind(kind)) return { category: 'owner', ownerKind: kind };
-    if (monetReviewHighRiskKind(kind)) return { category: 'delegable', ownerKind: kind, highRisk: true };
-    return { category: matchesKind(POLICY.delegable, kind) ? 'delegable' : 'owner', ownerKind: kind };
+    const highRisk = matchesKind(policy.review, kind);
+    if (matchesKind(policy.owner, kind) || matchesKind(policy.guard, kind)) {
+      return { category: 'owner', ownerKind: kind, ...(highRisk ? { highRisk: true } : {}) };
+    }
+    if (highRisk) return { category: 'delegable', ownerKind: kind, highRisk: true };
+    return { category: matchesKind(policy.delegable, kind) ? 'delegable' : 'owner', ownerKind: kind };
   }
   return { category: typeof impact === 'string' && impact.startsWith('【任せられる】') ? 'delegable' : 'unmarked', ownerKind: null };
 }
 
 const withCategory = (r) => {
   delete r.highRisk;
-  return Object.assign(r, decisionCategory(r.impact));
+  const derived = decisionCategory(r.impact);
+  if (r.escalation) {
+    const highRisk = Boolean(derived.highRisk || monetReviewHighRiskKind(r.escalation.kind));
+    return Object.assign(r, derived, { category: 'owner', ownerKind: r.escalation.kind, ...(highRisk ? { highRisk: true } : {}) });
+  }
+  return Object.assign(r, derived);
 };
+
+function normalizeOrigin(origin) {
+  if (origin == null) return null;
+  if (typeof origin !== 'object' || Array.isArray(origin)) throw badRequest('decision_invalid', 'origin must be an object');
+  if (Object.keys(origin).some((k) => !['kind', 'purpose', 'flowId', 'packageId'].includes(k))) {
+    throw badRequest('decision_invalid', 'origin has unknown fields');
+  }
+  if (origin.kind !== 'flow') throw badRequest('decision_invalid', 'origin.kind must be flow');
+  if (typeof origin.purpose !== 'string' || !ORIGIN_PURPOSES.has(origin.purpose)) {
+    throw badRequest('decision_invalid', 'origin.purpose must be design, verdict or unverified');
+  }
+  const flowId = origin.flowId == null ? null : text(origin.flowId, 'origin.flowId', 80);
+  const packageId = origin.packageId == null ? null : text(origin.packageId, 'origin.packageId', 80);
+  return { kind: 'flow', purpose: origin.purpose, flowId, packageId };
+}
 // Monet's reason: one line, or two for a design choice (D-47: 「理由を2行で残す」).
 function proxyReason(value) {
   if (typeof value !== 'string') throw badRequest('decision_invalid', 'reason must be text');
@@ -139,6 +183,15 @@ export function createDecisionStore({ dir, now = () => Date.now() }) {
   const images = createDecisionImages(dir);
   const stamp = () => new Date(now()).toISOString();
   const validTime = (v) => typeof v === 'string' && Number.isFinite(Date.parse(v));
+  function validEscalation(e) {
+    if (!e || typeof e !== 'object' || Array.isArray(e)) return false;
+    const keys = Object.keys(e);
+    if (keys.length !== 4 || !keys.every((k) => ['kind', 'reason', 'at', 'by'].includes(k))) return false;
+    return text(e.kind, 'kind', 80) === e.kind
+      && oneLineText(e.reason, 'reason', 200) === e.reason
+      && validTime(e.at)
+      && e.by === 'monet';
+  }
   function validRecord(r) {
     try {
       if (!r || !DECISION_ID.test(r.id) || !['open', 'answered', 'withdrawn'].includes(r.status)
@@ -146,8 +199,13 @@ export function createDecisionStore({ dir, now = () => Date.now() }) {
       const normalized = input(r);
       if (Object.entries(normalized).some(([k, v]) => JSON.stringify(r[k]) !== JSON.stringify(v))) return false;
       if (r.images !== undefined && !validDecisionImages(r.images, r.options.length)) return false;
-      const { ownerKind } = decisionCategory(r.impact);
-      if ((r.category !== undefined || r.ownerKind !== undefined) && r.ownerKind !== ownerKind) return false;
+      if (r.escalation !== undefined && !validEscalation(r.escalation)) return false;
+      if (r.origin !== undefined) {
+        const normOrigin = normalizeOrigin(r.origin);
+        if (!normOrigin || JSON.stringify(r.origin) !== JSON.stringify(normOrigin)) return false;
+      }
+      const expectedOwnerKind = r.escalation ? r.escalation.kind : decisionCategory(r.impact).ownerKind;
+      if ((r.category !== undefined || r.ownerKind !== undefined) && r.ownerKind !== expectedOwnerKind) return false;
       // The stored category is re-derived on every read (withCategory). A value written under an older
       // owner-only list (e.g. 売買 filed as delegable before 45c34720c) is stale, not corruption: rejecting it
       // made the whole board answer decisions_store_unavailable (2026-11-28, dec_18266697192f64e8).
@@ -167,7 +225,8 @@ export function createDecisionStore({ dir, now = () => Date.now() }) {
         // `waiting` holds an accepted answer for a busy conversation; only a pending delivery may carry it.
         || (d.waiting !== undefined && (d.state !== 'pending' || d.waiting !== true))
         || (d.waitingSince !== undefined && (d.state !== 'pending' || !validTime(d.waitingSince)))
-        || (d.holds !== undefined && (d.state !== 'pending' || !Number.isSafeInteger(d.holds) || d.holds < 1))) return false;
+        || (d.holds !== undefined && (d.state !== 'pending' || !Number.isSafeInteger(d.holds) || d.holds < 1))
+        || (d.exhausted !== undefined && (d.state !== 'failed' || d.exhausted !== true))) return false;
       return validAnswer(r, a);
     } catch { return false; }
   }
@@ -211,7 +270,7 @@ export function createDecisionStore({ dir, now = () => Date.now() }) {
   function reserve(s, id, deviceId, body, retry, monetReason = null) {
     if (body.quick !== undefined && typeof body.quick !== 'boolean') throw badRequest('decision_invalid', 'quick must be boolean');
     const r = find(s, id);
-    if (monetReason && r.category === 'owner') throw conflict('decision_owner_only', 'この判断は社長だけが回答できます。');
+    if (monetReason && (r.category === 'owner' || r.escalation)) throw conflict('decision_owner_only', 'この判断は社長だけが回答できます。');
     const key = monetReason ? JSON.stringify(['monet', r.id, 'proxy']) : JSON.stringify([deviceId, requestKey(body.requestId)]);
     const note = retry ? null : answerNote(body.note);
     const optionIndex = body.optionIndex ?? null;
@@ -262,10 +321,11 @@ export function createDecisionStore({ dir, now = () => Date.now() }) {
       if (!DECISION_ID.test(id) || !IMAGE_ID.test(imgId)) throw imageNotFound();
       return access(() => images.read(read().records.find((r) => r.id === id), imgId, size, now()));
     },
-    add(body, imageInputs = []) {
+    add(body, imageInputs = [], { origin = null } = {}) {
       if (decisionCategory(body?.impact).category === 'unmarked') throw new BridgeError(428, 'decision_category_required',
-        '影響の先頭に【必ず社長：種類】または【任せられる】を付けてください。社長だけが答えるのは本人の物理操作・本人認証・実口座の売買開始・最終見た目/採用承認で、デザイン案を含むほかはMonetが回答します。');
+        '影響の先頭に【必ず社長：種類】または【任せられる】を付けてください。社長だけが答えるのは本人の物理操作・本人認証・実口座の売買開始・最終見た目/採用承認と課金・契約・公開・削除・申告等で、デザイン案・範囲拡大を含むほかはMonetが回答します。');
       const value = withCategory(input(body));
+      const cleanOrigin = normalizeOrigin(origin);
       const staged = access(() => images.stage(imageInputs, optionOrder(body.options)));
       try {
         return mutate((s) => {
@@ -276,7 +336,9 @@ export function createDecisionStore({ dir, now = () => Date.now() }) {
           const superseded = value.source.paseoAgentId ? s.records.filter((r) => r.status === 'open'
             && r.source.paseoAgentId === value.source.paseoAgentId && r.title === value.title) : [];
           for (const r of superseded) { r.status = 'withdrawn'; r.updatedAt = stamp(); }
-          const r = { id: `dec_${randomBytes(8).toString('hex')}`, ref: null, status: 'open', ...value, createdAt: stamp(), updatedAt: stamp(), answer: null, delivery: null };
+          const r = { id: `dec_${randomBytes(8).toString('hex')}`, ref: null, status: 'open', ...value,
+            ...(cleanOrigin ? { origin: cleanOrigin } : {}),
+            createdAt: stamp(), updatedAt: stamp(), answer: null, delivery: null };
           if (staged) {
             // Publish before the JSON write under the same lock. If that write
             // fails or is interrupted, sync can reclaim the unreferenced dir.
@@ -287,6 +349,21 @@ export function createDecisionStore({ dir, now = () => Date.now() }) {
           return { decision: r, replayed: false, ...(superseded.length ? { superseded: superseded.map((x) => x.id) } : {}) };
         });
       } finally { if (staged) access(staged.cleanup); }
+    },
+    // Tighten-only escalation by Monet onto an open board record: idempotent,
+    // never removed, and causes category/ownerKind to derive as owner.
+    escalate(id, { kind, reason } = {}) {
+      const cleanKind = text(kind, 'kind', 80);
+      const cleanReason = oneLineText(reason, 'reason', 200);
+      return mutate((s) => {
+        const r = find(s, id);
+        if (r.status !== 'open') throw conflict('decision_closed', 'only open decisions can be escalated');
+        if (r.escalation) return { decision: r, replayed: true };
+        r.escalation = { kind: cleanKind, reason: cleanReason, at: stamp(), by: 'monet' };
+        withCategory(r);
+        r.updatedAt = stamp();
+        return { decision: r, replayed: false };
+      });
     },
     withdraw(id, reason, { ifOpen = false } = {}) {
       text(reason, 'reason', 200); // A reason is required; no extra conversation text is retained.
@@ -308,20 +385,25 @@ export function createDecisionStore({ dir, now = () => Date.now() }) {
       text(reason, 'reason', 80);
       return mutate((s) => { const r = find(s, id); const d = r.delivery;
         if (r.status !== 'answered' || d?.state !== 'failed' || (messageId && d.messageId !== messageId)) return r;
+        delete d.exhausted;
         Object.assign(d, { state: 'gone', error: reason, deliveredAt: null }); r.updatedAt = stamp(); return r; });
     },
     reserve: (id, deviceId, body, retry = false) => mutate((s) => reserve(s, id, text(deviceId, 'deviceId', 200), body, retry)),
     reserveMonet: (id, body, reason) => mutate((s) => reserve(s, id, 'monet', body, false, proxyReason(reason))),
     // `queued`: the conversation accepted the answer into its queue behind a running turn.
     // `fromStored`: flow-owned delivery (source.paseoAgentId === null) confirmed after consumeDecision / consumeRaised.
-    settle(id, messageId, state, error = null, { queued = false, fromStored = false } = {}) {
+    settle(id, messageId, state, error = null, { queued = false, fromStored = false, exhausted = false } = {}) {
       return mutate((s) => { const r = find(s, id);
         if (r.previousAttempt?.messageId === messageId) delete r.previousAttempt;
         const allowed = fromStored ? (r.delivery?.state === 'pending' || r.delivery?.state === 'stored') : r.delivery?.state === 'pending';
         if (r.delivery?.messageId !== messageId || !allowed) return r;
         delete r.previousAttempt;
         for (const key of WAIT_FIELDS) delete r.delivery[key];
-        Object.assign(r.delivery, { state, error, deliveredAt: state === 'delivered' ? stamp() : null, ...(state === 'delivered' && queued ? { queued: true } : {}) }); r.updatedAt = stamp(); return r; });
+        delete r.delivery.exhausted;
+        Object.assign(r.delivery, { state, error, deliveredAt: state === 'delivered' ? stamp() : null,
+          ...(state === 'delivered' && queued ? { queued: true } : {}),
+          ...(state === 'failed' && exhausted ? { exhausted: true } : {}) });
+        r.updatedAt = stamp(); return r; });
     },
     // The conversation is busy: keep the accepted answer and let the Bridge
     // deliver it, with the same message id, once that turn ends.
@@ -342,7 +424,37 @@ export function createDecisionStore({ dir, now = () => Date.now() }) {
     // Answers an earlier Bridge filed as failed because the conversation was busy.
     requeueBusy() {
       return mutate((s) => s.records.filter((r) => r.status === 'answered' && r.delivery?.state === 'failed' && r.delivery.error === 'session_busy' && r.source.paseoAgentId)
-        .map((r) => { Object.assign(r.delivery, { state: 'pending', error: null, deliveredAt: null, waiting: true, waitingSince: stamp(), holds: 1 }); r.updatedAt = stamp(); return r; }));
+        .map((r) => { delete r.delivery.exhausted; Object.assign(r.delivery, { state: 'pending', error: null, deliveredAt: null, waiting: true, waitingSince: stamp(), holds: 1 }); r.updatedAt = stamp(); return r; }));
+    },
+    // Failed deliveries of Monet answers are hidden from the owner's board, so the
+    // Bridge requeues non-gone failures through the bounded waiting path.
+    requeueMonetFailed({ maxMs = 86_400_000, maxHolds = 50 } = {}) {
+      const current = now();
+      return mutate((s) => s.records.filter((r) => r.status === 'answered'
+        && r.answer?.answeredBy === 'monet'
+        && r.delivery?.state === 'failed'
+        && !GONE_ERRORS.has(r.delivery.error)
+        && r.delivery.error !== 'delivery_wait_expired'
+        && !r.delivery.exhausted
+        && Boolean(r.source.paseoAgentId)
+        && r.delivery.attempts < maxHolds
+        && current - Date.parse(r.answer.answeredAt) <= maxMs)
+        .map((r) => {
+          const attempts = r.delivery.attempts + 1;
+          delete r.delivery.exhausted;
+          Object.assign(r.delivery, {
+            state: 'pending',
+            attempts,
+            messageId: `${r.id}:answer:${attempts}`,
+            error: null,
+            deliveredAt: null,
+            waiting: true,
+            waitingSince: r.answer.answeredAt,
+            holds: attempts,
+          });
+          r.updatedAt = stamp();
+          return r;
+        }));
     },
     notificationDone(id, key) { return access(() => Boolean(checked(file.read()).notifications[id]?.includes(key))); },
     markNotification(id, key) { mutate((s) => { const keys = s.notifications[id] ??= []; if (!keys.includes(key)) keys.push(key); }); },

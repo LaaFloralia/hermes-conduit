@@ -304,16 +304,20 @@ export function createSessionService({
     const isDsh = offered.provider === 'dsh';
     const isRefuseless = offered.provider === 'dsh-refuseless' || offered.provider === 'pi-refuseless';
     const isColabUncensored = offered.provider === 'pi-colab-llm';
+    const isLocalUncensored = offered.provider === 'pi-local' && offered.uncensored === true;
+    if (isRefuseless) {
+      throw badRequest('model_choice_invalid', 'Refuseless is retired; use Mac mini local uncensored models');
+    }
     if (isDsh && (flow || parentId === null)) {
       throw badRequest('model_choice_invalid', 'DSH is only allowed for non-flow subagent child sessions');
     }
-    if ((isRefuseless || isColabUncensored) && (flow || parentId !== null || !owner)) {
-      throw badRequest('model_choice_invalid', 'uncensored routes (refuseless/colab-llm) are blocked for child, flow, and non-owner sessions');
+    if ((isColabUncensored || isLocalUncensored) && (flow || parentId !== null || !owner)) {
+      throw badRequest('model_choice_invalid', 'uncensored routes (local/colab-llm) are blocked for child, flow, and non-owner sessions');
     }
 
     let effectiveProfile = automatic ? offered.id : profile;
     let quotaSubstitution = admission?.substitution ?? null;
-    if (!automatic && !isRefuseless && !isColabUncensored) {
+    if (!automatic && !isColabUncensored && !isLocalUncensored) {
       const verdict = await check(profile);
       if (verdict?.decision !== 'allow') {
         const subOffered = verdict?.decision === 'substitute' && !pinned && !parent && verdict.profile !== profile
@@ -583,6 +587,8 @@ export function createSessionService({
           observedFast: fastValue(state.features), fastAvailable: fastAvailable(state.features),
           harness: state.harness ?? previous?.harness ?? null,
           account: state.account ?? previous?.account ?? null,
+          waiting: state.waiting ?? null,
+          queued: state.queued ?? 0,
           daemonStatus: a.status, // A pin promotes a row; an unpinned workspace says nothing, so a
           // favourite the owner set here survives a Paseo that has no pin yet.
           favorite: pins?.get(workspaceId) === true ? true : undefined, archivedAt: null, daemonArchivedAt: a.archivedAt ?? null,
@@ -1685,6 +1691,8 @@ export function createSessionService({
         record.modelLog = foldModelLog(record.modelLog, status.modelCheck.observed, new Date(now()).toISOString());
       }
       if (status.daemonStatus) record.daemonStatus = status.daemonStatus;
+      if (Object.hasOwn(status, 'waiting')) record.waiting = status.waiting ?? null;
+      if (Object.hasOwn(status, 'queued')) record.queued = Number.isInteger(status.queued) && status.queued > 0 ? status.queued : 0;
       if (typeof status.harness === 'string') record.harness = status.harness;
       if (typeof status.account === 'string' && status.account) record.account = status.account;
       if (typeof status.permissionLevel === 'number') record.permissionLevel = status.permissionLevel;
@@ -2172,10 +2180,13 @@ function mapPhase(status) {
     case 'stopped': return 'stopped';
     case 'stop_unconfirmed': return 'stop_unconfirmed';
     case 'awaiting_decision': return 'awaiting_decision';
-    case 'awaiting_review': return 'awaiting_review';
     case 'error': return 'error';
     case 'closed': return 'closed';
-    default: return status.daemonStatus === 'idle' ? 'awaiting_review' : 'running';
+    case 'awaiting_review':
+      return (status.waiting || (status.daemonStatus === 'idle' && Number(status.queued) > 0)) ? 'running' : 'awaiting_review';
+    default:
+      if (status.waiting || (status.daemonStatus === 'idle' && Number(status.queued) > 0)) return 'running';
+      return status.daemonStatus === 'idle' ? 'awaiting_review' : 'running';
   }
 }
 

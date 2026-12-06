@@ -17,9 +17,10 @@ export const DECISIONS_USAGE = `laa-bridge decide — 判断ボード
              --impact <t> [--recommended <1-based index>] [--deadline <ISO>]
              [--image <absolute path>] (repeat up to 6 times)
              [--no-other] [--agent <paseo id>] [--name <title>] --request-id <id> [--json]
-             --impact starts with 【必ず社長：本人の操作】 or 【必ず社長：本人認証】 (the owner
-             answers: own physical operation, own authentication) or 【任せられる】
-             (Monet answers everything else, design and name choices included).
+             --impact starts with 【必ず社長：<kind>】 (owner-only: physical operation,
+             owner authentication, real-account trading, final adoption, or guard kinds
+             billing/contract/publish/deletion/legal and unknown kinds) or 【任せられる】
+             (Monet answers delegable kinds, design/name choices, and scope alone).
              --summary, option <detail>, and --impact preserve line breaks (\\n; 3+ newlines collapse to \\n\\n).
              For owner-required items, NEVER include PC CLI commands (node /Users/..., bash/sh/launchctl/npm/git/curl,
              端末で実行, op://) or unverified Chrome login prompts without a physical blocker
@@ -28,8 +29,9 @@ export const DECISIONS_USAGE = `laa-bridge decide — 判断ボード
   decide status <id|ref> [--json]
   decide images <id|ref> --out <absolute dir> [--json]   (writes the item's images, read-only on the board)
   decide withdraw <id|ref> --reason <t> [--json]
+  decide escalate <id|ref> --kind <text> --reason <one line> [--json]
   decide answer <id|ref> (--option <1-based>|--note <text>) --by monet --reason <one or two lines> [--json]
-  decide list [--monet-log [--since <ISO>]] [--json]
+  decide list [--audience owner|all] [--monet-log [--since <ISO>]] [--json]
   decide stats [--since <ISO>] [--json]
 `;
 
@@ -42,9 +44,9 @@ export async function decisionsCommand(argv, flags, io = {}) {
     const [sub, given] = argv;
     if (!sub || sub === 'help') { write(DECISIONS_USAGE); return 0; }
     const allowed = { add: 'title summary option recommended impact deadline no-other agent name request-id image json', status: 'json', images: 'out json',
-      withdraw: 'reason json', answer: 'option note by reason json', list: 'monet-log since json', stats: 'since json' };
+      withdraw: 'reason json', escalate: 'kind reason json', answer: 'option note by reason json', list: 'audience monet-log since json', stats: 'since json' };
     if (!Object.hasOwn(allowed, sub)) usage('unknown decide subcommand');
-    if (argv.length !== (['status', 'images', 'withdraw', 'answer'].includes(sub) ? 2 : 1)) usage('invalid positional arguments');
+    if (argv.length !== (['status', 'images', 'withdraw', 'escalate', 'answer'].includes(sub) ? 2 : 1)) usage('invalid positional arguments');
     for (const flag of Object.keys(flags)) if (!allowed[sub].split(' ').includes(flag)) usage(`unknown flag --${flag}`);
     const requireFlag = (key) => { if (typeof flags[key] !== 'string' || !flags[key]) usage(`--${key} is required`); return flags[key]; };
     const dir = resolveStateDir();
@@ -101,6 +103,7 @@ export async function decisionsCommand(argv, flags, io = {}) {
       });
       result = { decision: { id: decision.id, title: decision.title }, images };
     } else if (sub === 'withdraw') result = { decision: service.withdraw(id, requireFlag('reason')) };
+    else if (sub === 'escalate') result = service.escalate(id, { kind: requireFlag('kind'), reason: requireFlag('reason') });
     else if (sub === 'answer') {
       if (requireFlag('by') !== 'monet') usage('--by must be monet');
       if ((flags.option === undefined) === (flags.note === undefined)) usage('choose one of --option or --note');
@@ -108,13 +111,19 @@ export async function decisionsCommand(argv, flags, io = {}) {
       const body = flags.option ? { optionIndex: Number(flags.option[0]) - 1 } : { note: requireFlag('note') };
       result = await service.answerAsMonet({ id, body, reason: requireFlag('reason') });
     } else if (sub === 'stats') result = service.stats(flags.since);
-    else if (flags['monet-log']) result = { items: service.monetLog(flags.since) };
-    else {
+    else if (flags['monet-log']) {
+      if (flags.audience !== undefined) usage('list --audience cannot be combined with --monet-log');
+      result = { items: service.monetLog(flags.since) };
+    } else {
       if (flags.since !== undefined) usage('list --since requires --monet-log');
-      result = { items: (await service.list({ local: true })).items };
+      const audience = flags.audience ?? 'all';
+      if (audience !== 'owner' && audience !== 'all') usage('--audience must be owner or all');
+      const listed = await service.list({ local: true, audience });
+      result = { items: listed.items, audience: listed.audience, monetQueue: listed.monetQueue };
     }
     if (flags.json) write(`${JSON.stringify({ ok: true, ...result })}\n`);
     else if (sub === 'add') write(`判断ボードへ登録しました（${result.decision.ref ? `${result.decision.ref} · ` : ''}${result.decision.id}）。${result.decision.category === 'owner' ? '社長' : 'Monet'}の回答はこの会話に届きます。${result.superseded?.length ? '同じ件名の前の判断を置き換えました。' : ''}ここで手番を終えてください。\n`);
+    else if (sub === 'escalate') write(`${result.decision.ref ? `${result.decision.ref} · ` : ''}${result.decision.id}  escalated  owner (${result.decision.ownerKind})${result.replayed ? '  (already escalated)' : ''}\n`);
     else if (sub === 'stats') for (const [key, count] of Object.entries(result)) write(`${key}: ${count}\n`);
     else if (flags['monet-log']) for (const r of result.items) write(`${r.time}  ${r.subject}  ${r.chosenOption}  ${r.reason}\n`);
     else if (sub === 'images') for (const r of result.images) write(`${r.option ? `option ${r.option}` : 'general'}  ${r.path}\n`);

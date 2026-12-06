@@ -763,8 +763,9 @@ final class LAAModelEffortSelectionTests: XCTestCase {
             allowed: allow,
             profile: "laa-monet"
         )
-        XCTAssertEqual(choices.count, 18, "all 18 active Work Session models appear in Staff Chat with zero duplicate leaks")
+        XCTAssertEqual(choices.count, 17, "all 17 active non-retired models appear in Staff Chat (retired Refuseless Kimi hidden)")
         XCTAssertFalse(choices.contains { ["openai-codex", "claude-api", "laa-dsh"].contains($0.provider) })
+        XCTAssertFalse(choices.contains { $0.model == "kimi-k3.1-pro-abliterated" })
 
         let snapshot = LAAChatModelCatalog.pickerSnapshot(
             choices: choices,
@@ -774,9 +775,9 @@ final class LAAModelEffortSelectionTests: XCTestCase {
         ) { _ in }
         let activeItems = snapshot.categories.flatMap(\.items)
         let allItems = activeItems + snapshot.onHoldItems
-        XCTAssertEqual(allItems.count, 18)
+        XCTAssertEqual(allItems.count, 17)
         XCTAssertEqual(activeItems.count, 12, "12 active models stay in the primary categories")
-        XCTAssertEqual(snapshot.onHoldItems.count, 6, "OpenCode, Refuseless, and GPT models fold into bottom On Hold")
+        XCTAssertEqual(snapshot.onHoldItems.count, 5, "OpenCode and GPT models fold into bottom On Hold (Refuseless retired)")
         // 3. Every staff picker item (especially Staff Neon on laa-agy) displays Hermes icon — matching post-selection capsule
         for item in allItems {
             XCTAssertEqual(item.harness.kind, .hermes, "Staff picker item \(item.id) must display Hermes icon")
@@ -804,7 +805,7 @@ final class LAAModelEffortSelectionTests: XCTestCase {
         XCTAssertTrue(onHoldIDs.contains("hermes|laa-pi\u{1F}gpt-6.1-terra"))
         XCTAssertTrue(onHoldIDs.contains("hermes|laa-pi\u{1F}deepseek-v4.1-flash"))
         XCTAssertTrue(onHoldIDs.contains("hermes|laa-pi\u{1F}minimax-m4"))
-        XCTAssertTrue(onHoldIDs.contains("hermes|laa-pi\u{1F}kimi-k3.1-pro-abliterated"))
+        XCTAssertFalse(onHoldIDs.contains("hermes|laa-pi\u{1F}kimi-k3.1-pro-abliterated"))
 
         // Work Session harness icons stay distinct (Antigravity / Claude Code / Pi / Devin)
         XCTAssertEqual(LAAHarness.work("antigravity")?.kind, .antigravity)
@@ -900,8 +901,14 @@ final class LAAModelEffortSelectionTests: XCTestCase {
         let sessionOnHoldModels = Set(sessionSnapshot.onHoldItems.map(\.model))
         XCTAssertEqual(
             sessionOnHoldModels,
-            ["gpt-6.2-sol", "minimax-m4", "kimi-k3.1-pro-abliterated"]
+            ["gpt-6.2-sol", "minimax-m4"]
         )
+        XCTAssertTrue(LAAModelFilter.isHiddenByPolicy("kimi-k3.1-pro-abliterated"))
+        XCTAssertTrue(LAAModelFilter.isHiddenByPolicy("deepseek-v4.1-flash-abliterated-fast"))
+        XCTAssertFalse(LAAModelFilter.isHiddenByPolicy("qwen3.5-abliterated:9b"))
+        XCTAssertFalse(LAAModelFilter.isHiddenByPolicy("qwen3.5-abliterated:4b"))
+        XCTAssertEqual(LAAModelCapsule.readableName("qwen3.5-abliterated:9b"), "Qwen 3.5 9B Abliterated")
+        XCTAssertEqual(LAAModelCapsule.readableName("qwen3.5-abliterated:4b"), "Qwen 3.5 4B Abliterated")
 
         // Staff Chat picker partition.
         let allow = try XCTUnwrap(LAAChatModelAllowList(options: decoded))
@@ -947,8 +954,44 @@ final class LAAModelEffortSelectionTests: XCTestCase {
         ])
         XCTAssertEqual(
             Set(chatSnapshot.onHoldItems.map(\.model)),
-            ["gpt-6.2-sol", "minimax-m4", "kimi-k3.1-pro-abliterated"]
+            ["gpt-6.2-sol", "minimax-m4"]
         )
+
+        // Monet(無検閲) shows local uncensored models in active uncensoredLocal category (not On Hold, not metered).
+        let monetUncJson = #"""
+        {"profiles":[
+          {"id":"opus-medium","label":"Claude Opus 5.5","provider":"claude","model":"claude-opus-5-5","effort":"medium","fast":true,"billing":"Claude 定額"}
+        ],"defaultProfile":"opus-medium","defaultMode":"bypass",
+         "chat":{"models":[
+           {"chatProvider":"laa-monet-uncensored","chatModel":"qwen3.5-abliterated:9b","efforts":["medium","high"],"billing":"Mac mini ローカル · 無検閲（従量0）","manual":true,"uncensored":true},
+           {"chatProvider":"laa-monet-uncensored","chatModel":"qwen3.5-abliterated:4b","efforts":["medium","high"],"billing":"Mac mini ローカル · 無検閲（従量0）","manual":true,"uncensored":true}
+         ]}}
+        """#
+        let monetUncDecoded = try JSONDecoder().decode(LAAWorkSessionOptions.self, from: Data(monetUncJson.utf8))
+        let monetUncAllow = try XCTUnwrap(LAAChatModelAllowList(options: monetUncDecoded))
+        let monetUncProviders = [
+            ProviderInfo(name: "laa-monet-uncensored", models: ["qwen3.5-abliterated:9b", "qwen3.5-abliterated:4b"].map(info)),
+        ]
+        let monetUncChoices = LAAChatModelCatalog.choices(
+            monetUncProviders,
+            visibility: ModelVisibility(),
+            runningModel: "qwen3.5-abliterated:9b",
+            runningProvider: "laa-monet-uncensored",
+            allowed: monetUncAllow,
+            profile: "laa-monet-uncensored"
+        )
+        XCTAssertEqual(monetUncChoices.map(\.model), ["qwen3.5-abliterated:9b", "qwen3.5-abliterated:4b"])
+        XCTAssertEqual(monetUncChoices.map(\.label), ["Qwen 3.5 9B Abliterated", "Qwen 3.5 4B Abliterated"])
+        XCTAssertTrue(monetUncChoices.allSatisfy { !$0.metered })
+        let monetUncSnapshot = LAAChatModelCatalog.pickerSnapshot(
+            choices: monetUncChoices,
+            runningHarness: LAAHarness.chat(provider: "laa-monet-uncensored"),
+            currentChoiceID: "laa-monet-uncensored\u{1F}qwen3.5-abliterated:9b",
+            identifier: "test.monetUnc"
+        ) { _ in }
+        XCTAssertTrue(monetUncSnapshot.onHoldItems.isEmpty, "Local uncensored Monet models must never fold into On Hold")
+        let monetUncLocal = monetUncSnapshot.categories.first { $0.id == LAAModelPickerCategory.Kind.uncensoredLocal.rawValue }?.items ?? []
+        XCTAssertEqual(Set(monetUncLocal.map(\.model)), ["qwen3.5-abliterated:9b", "qwen3.5-abliterated:4b"])
     }
 
     /// Owner 2026-12-05 (fup_24642ce99de6): Magnific is removed completely from Atelier;

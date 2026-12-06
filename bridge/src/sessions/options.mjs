@@ -28,14 +28,15 @@ const PAID_ROUTES = { 'hermes-claude-api': { prefix: 'anthropic:', suffix: '（A
   'hermes-openai-api': { prefix: 'openai-api:', suffix: '（API）' }, 'dsh-venice': { prefix: '', suffix: '（Venice）' },
   'claude-api': { prefix: '', suffix: '（API）' }, 'pi-openai-api': { prefix: '', suffix: '（API）' },
   'pi-gemini-api': { prefix: '', suffix: '（API）' }, 'pi-claude-api': { prefix: '', suffix: '（API）' } };
-const MANUAL_API_ROUTES = new Set(['dsh-refuseless', 'pi-refuseless', 'pi-gemini-api', 'pi-claude-api', 'claude-api', 'pi-openai-api', 'hermes-claude-api', 'hermes-openai-api', 'dsh-venice']);
+const RETIRED_PROVIDERS = new Set(['dsh-refuseless', 'pi-refuseless']);
+const MANUAL_API_ROUTES = new Set(['pi-gemini-api', 'pi-claude-api', 'claude-api', 'pi-openai-api', 'hermes-claude-api', 'hermes-openai-api', 'dsh-venice']);
 const MANUAL_OPT_IN_ROUTES = new Set(['pi-opencode-go', 'pi-colab-llm', 'pi-local']);
-const UNCENSORED_ROUTES = new Set(['dsh-refuseless', 'pi-refuseless', 'pi-colab-llm']);
+const UNCENSORED_ROUTES = new Set(['pi-colab-llm']);
 const NON_CONFIDENTIAL_ROUTES = new Set(['dsh', 'pi-opencode-go', 'opencode-go', 'pi-colab-llm']);
-const NON_DEFAULT_PROVIDERS = new Set([...MANUAL_API_ROUTES, ...MANUAL_OPT_IN_ROUTES, 'pi', 'pi-local', 'dsh']);
+const NON_DEFAULT_PROVIDERS = new Set([...RETIRED_PROVIDERS, ...MANUAL_API_ROUTES, ...MANUAL_OPT_IN_ROUTES, 'pi', 'pi-local', 'dsh']);
 const ORCHESTRATOR_MODELS = new Set(['gemini-pro-orchestrator-neon']);
 // The model id a Work entrance and the launch body carry for a profile.
-const DSH_ROUTES = { dsh: 'opencode-go', 'dsh-venice': 'venice', 'dsh-refuseless': 'refuseless' };
+const DSH_ROUTES = { dsh: 'opencode-go', 'dsh-venice': 'venice' };
 const SUBSCRIPTION_PROVIDERS = new Set(['claude', 'pi', 'codex', 'antigravity', 'dsh']);
 function billingLabel(provider, model) {
   switch (provider) {
@@ -50,8 +51,6 @@ function billingLabel(provider, model) {
     case 'pi-claude-api': return 'Claude APIクレジット（12-13期限）';
     case 'dsh': return 'OpenCode Go 定額 · DSH Worker';
     case 'pi-opencode-go': return 'OpenCode Go 定額 · Pi（手動・非機密専用）';
-    case 'dsh-refuseless': return 'Refuseless 従量 · DSH Orchestrator';
-    case 'pi-refuseless': return 'Refuseless 従量 · Pi（Abliterated）';
     case 'pi-colab-llm':
       if (model === 'colab-qwen4-35b-a3b' || model === 'laa-colab-open-llm-qwen4') {
         return 'Colab A100 · Pi（公開データ専用・無検閲）';
@@ -63,7 +62,10 @@ function billingLabel(provider, model) {
         return 'Colab L4 · Pi（公開データ専用・中位MoE）';
       }
       return 'Colab L4 · Pi（公開データ専用・高速）';
-    case 'pi-local': return 'Mac mini ローカル · Pi（私的データ可・従量0）';
+    case 'pi-local':
+      return /abliterated|uncensored/i.test(model ?? '')
+        ? 'Mac mini ローカル · 無検閲（従量0）'
+        : 'Mac mini ローカル · Pi（私的データ可・従量0）';
     case 'devin': return model === 'swe-2.1' ? 'Devin Pro（12-08まで無料）' : model === 'swe-2' ? 'Devin Pro（12-08終了）' : 'Devin Pro（従量枠）';
     default: return null;
   }
@@ -142,6 +144,7 @@ function pickerOptions(table, availability) {
       const profile = table.profiles?.[id];
       if (profile?.model !== model || Object.hasOwn(table.aliases ?? {}, id) || typeof profile.effort !== 'string') continue;
       const { harness: provider, effort } = profile;
+      if (RETIRED_PROVIDERS.has(provider) || table.pools?.[profile.pool]?.status === 'retired') continue;
       const first = choices[0];
       if (typeof provider !== 'string' || (first && first.provider !== provider) || efforts.has(effort)) continue;
       const wire = wireModel(provider, modelId);
@@ -193,24 +196,28 @@ function pickerOptions(table, availability) {
       ...(anyMetered ? { metered: true, manual: true } : allManual ? { manual: true } : {}),
       efforts: [...efforts], defaultEffort, profiles: choices.map((choice) => choice.id), surfaces });
     const { provider } = first;
-    // Owner 2026-12-04: every active Work Session model tagged for Chat is also selectable
-    // in Staff Chat on its Hermes provider (legacy dsh-refuseless keeps laa-monet-uncensored;
-    // Pi routes map through laa-pi; Devin maps through laa-devin; Antigravity maps through laa-agy).
+    // Owner 2026-12-04 & 2026-12-07: every active Work Session model tagged for Chat is also
+    // selectable in Staff Chat on its Hermes provider (Pi routes map through laa-pi; local
+    // uncensored Ollama models ALSO emit a laa-monet-uncensored row so Monet(無検閲) can pick
+    // among all local uncensored models without touching Refuseless).
     if (!chatHarness || !surfaces.includes('chat') || isOrchestratorRow) continue;
-    const chatProvider = provider === 'dsh-refuseless' ? 'laa-monet-uncensored'
-      : table.employees?.providers?.[provider] ?? (provider === 'dsh' ? 'laa-dsh' : null);
-    if (typeof chatProvider !== 'string' || !chatProvider) continue;
-    // DSH's two Session groups share one Hermes route. Chat availability comes
-    // from Hermes, not the Work provider state used by the Session catalog.
-    const key = JSON.stringify([chatProvider, modelId]);
-    if (!chatModels.has(key)) chatModels.set(key, { harnessId: chatHarness.id,
-      provider, model: first.model, chatProvider, chatModel: modelId, label: table.models[model].label ?? modelId,
-      efforts: [...efforts], defaultEffort,
-      ...(first.billing ? { billing: first.billing } : {}),
-      ...(anyUncensored ? { uncensored: true } : {}),
-      ...(anyNonConfidential ? { nonConfidential: true } : {}),
-      ...(anyOnHold ? { onHold: true } : {}),
-      ...(anyMetered ? { metered: true, manual: true } : allManual ? { manual: true } : {}) });
+    const chatProviders = [];
+    const mappedProvider = table.employees?.providers?.[provider] ?? (provider === 'dsh' ? 'laa-dsh' : null);
+    if (typeof mappedProvider === 'string' && mappedProvider) chatProviders.push(mappedProvider);
+    if (provider === 'pi-local' && anyUncensored && !chatProviders.includes('laa-monet-uncensored')) {
+      chatProviders.push('laa-monet-uncensored');
+    }
+    for (const chatProvider of chatProviders) {
+      const key = JSON.stringify([chatProvider, modelId]);
+      if (!chatModels.has(key)) chatModels.set(key, { harnessId: chatHarness.id,
+        provider, model: first.model, chatProvider, chatModel: modelId, label: table.models[model].label ?? modelId,
+        efforts: [...efforts], defaultEffort,
+        ...(first.billing ? { billing: first.billing } : {}),
+        ...(anyUncensored ? { uncensored: true } : {}),
+        ...(anyNonConfidential ? { nonConfidential: true } : {}),
+        ...(anyOnHold ? { onHold: true } : {}),
+        ...(anyMetered ? { metered: true, manual: true } : allManual ? { manual: true } : {}) });
+    }
   }
   const published = validDefault ? [...profiles.values()] : [];
   const usedHarnesses = new Set(models.flatMap((row) => [row.harnessId, row.fastHarness]));

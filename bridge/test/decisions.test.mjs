@@ -200,9 +200,9 @@ test('Monet delivery, idempotent replay, owner HTTP overturn, and answer-time st
   assert.equal((await post('another')).body.error.code, 'decision_closed');
   assert.equal((await byMonet()).decision.overturned, true);
   assert.equal(f.sent.length, 2);
-  assert.deepEqual(f.service.stats(), { answeredByMonet: 1, overturnedByOwner: 1, ownerOnlyOpen: 1, monetOpen: 0, ownerAnswered: 1 });
+  assert.deepEqual(f.service.stats(), { answeredByMonet: 1, overturnedByOwner: 1, ownerOnlyOpen: 1, monetOpen: 0, ownerAnswered: 1, monetOpenOldestAt: null, monetOpenStale: 0, monetDeliveryFailed: 0, escalated: 0 });
   const since = new Date(f.now()).toISOString();
-  assert.deepEqual(f.service.stats(since), { answeredByMonet: 0, overturnedByOwner: 1, ownerOnlyOpen: 1, monetOpen: 0, ownerAnswered: 1 });
+  assert.deepEqual(f.service.stats(since), { answeredByMonet: 0, overturnedByOwner: 1, ownerOnlyOpen: 1, monetOpen: 0, ownerAnswered: 1, monetOpenOldestAt: null, monetOpenStale: 0, monetDeliveryFailed: 0, escalated: 0 });
   assert.deepEqual(f.service.monetLog(), [{ subject: r.title, chosenOption: '来週', reason: '確認時間を確保', time: proxy.decision.answer.answeredAt }]);
   assert.deepEqual(f.service.monetLog(since), []);
   assert.throws(() => f.service.stats('2026-02-30T00:00:00Z'), code('decision_invalid'));
@@ -490,7 +490,9 @@ test('HTTP integration: CLI file + native questions, existing reply tickets, fai
   assert.equal(added.status, 0, added.stderr);
   const r = JSON.parse(added.stdout).decision;
   assert.equal(r.source.name, '公開の会話');
-  const board = await h.request('/v1/decisions', { token });
+  const ownerBoard = await h.request('/v1/decisions', { token });
+  assert.equal(ownerBoard.status, 200); assert.equal(ownerBoard.body.data.audience, 'owner'); assert.equal(ownerBoard.body.data.items.length, 1);
+  const board = await h.request('/v1/decisions?audience=all', { token });
   assert.equal(board.status, 200); assert.equal(board.body.data.items.length, 2);
   assert.equal(board.body.data.items.find((i) => i.kind === 'session').summary, 'どちらにしますか');
   assert.equal(notifications.filter((n) => n.kind === 'decision.new').length, 1);
@@ -549,7 +551,7 @@ test('real CLI: category enforcement, option/note proxy, replay, stats and repor
     assert.equal(JSON.parse(answer(ref, '--option', '2').stdout).replayed, true);
     assert.equal(JSON.parse(answer(note.id, '--note', '自由回答').stdout).decision.answer.label, '自由回答');
     assert.deepEqual(JSON.parse(runCli(f.dir, ['stats', '--json']).stdout),
-      { ok: true, answeredByMonet: 2, overturnedByOwner: 0, ownerOnlyOpen: 1, monetOpen: 0, ownerAnswered: 0 });
+      { ok: true, answeredByMonet: 2, overturnedByOwner: 0, ownerOnlyOpen: 1, monetOpen: 0, ownerAnswered: 0, monetOpenOldestAt: null, monetOpenStale: 0, monetDeliveryFailed: 0, escalated: 0 });
     const log = JSON.parse(runCli(f.dir, ['list', '--monet-log', '--since', '2000-01-01T00:00:00Z', '--json']).stdout);
     assert.deepEqual(log.items.map((row) => row.chosenOption).sort(), ['案B', '自由回答']);
     assert(log.items.every((row) => row.subject === '題' && row.reason === '判断根拠' && Date.parse(row.time) > 0));
@@ -874,38 +876,44 @@ test('D-47: only the owner\'s own physical operation and authentication stay own
   for (const kind of ['停止', 'ブランドの好み', 'ブランド', '好み', '見た目', 'デザイン案', '名前', 'ロゴ', 'Brand', 'brand preference', 'BRAND', 'ｂｒａｎｄ', 'design']) {
     assert.deepEqual(decisionCategory(`【必ず社長：${kind}】`), { category: 'delegable', ownerKind: kind }, kind);
   }
-  for (const kind of ['お金', '削除', '公開範囲', '社外への公開', '契約', '税務申告', '範囲拡大']) {
-    assert.deepEqual(decisionCategory(`【必ず社長：${kind}】`), { category: 'delegable', ownerKind: kind, highRisk: true }, kind);
+  for (const kind of ['お金', '削除', '公開範囲', '社外への公開', '契約', '税務申告']) {
+    assert.deepEqual(decisionCategory(`【必ず社長：${kind}】`), { category: 'owner', ownerKind: kind, highRisk: true }, kind);
   }
+  assert.deepEqual(decisionCategory('【必ず社長：範囲拡大】'), { category: 'delegable', ownerKind: '範囲拡大', highRisk: true });
   for (const kind of ['本人の判断', '選択', 'look', 'aesthetic', 'new kind']) {
     assert.deepEqual(decisionCategory(`【必ず社長：${kind}】`), { category: 'owner', ownerKind: kind }, kind);
   }
   const money = f.service.add(request({ requestId: 'money', impact: '【必ず社長：お金】$1' })).decision;
+  const scope = f.service.add(request({ requestId: 'scope', impact: '【必ず社長：範囲拡大】別件含む' })).decision;
   const brand = f.service.add(request({ requestId: 'brand', impact: '【必ず社長：ブランドの好み】' })).decision;
   const physical = f.service.add(request({ requestId: 'physical', impact: '【必ず社長：本人の操作】' })).decision;
   const auth = f.service.add(request({ requestId: 'auth', impact: '【必ず社長：本人認証】' })).decision;
-  assert.equal(money.category, 'delegable'); assert.equal(brand.category, 'delegable'); assert.equal(brand.ownerKind, 'ブランドの好み');
+  assert.equal(money.category, 'owner'); assert.equal(money.highRisk, true);
+  assert.equal(scope.category, 'delegable'); assert.equal(scope.highRisk, true);
+  assert.equal(brand.category, 'delegable'); assert.equal(brand.ownerKind, 'ブランドの好み');
   await f.service.list();
-  assert.deepEqual(f.notifications.map((n) => n.meta.id).sort(), [physical.id, auth.id].sort());
-  assert.equal((await f.service.answerAsMonet({ id: money.id, body: { optionIndex: 0 }, reason: '社長指示04:25・追加購入なし' })).decision.answer.answeredBy, 'monet');
+  assert.deepEqual(f.notifications.map((n) => n.meta.id).sort(), [money.id, physical.id, auth.id].sort());
+  await assert.rejects(f.service.answerAsMonet({ id: money.id, body: { optionIndex: 0 }, reason: '社長指示04:25・追加購入なし' }), { code: 'decision_owner_only', status: 409 });
+  assert.equal((await f.service.answerAsMonet({ id: scope.id, body: { optionIndex: 0 }, reason: '範囲拡大は要件内で調整' })).decision.answer.answeredBy, 'monet');
   const design = (await f.service.answerAsMonet({ id: brand.id, body: { optionIndex: 1 }, reason: '紙色と細い罫の基準に合う。\n案Aは色数が多く本文が埋もれる。' })).decision;
   assert.equal(design.answer.answeredBy, 'monet'); assert.equal(design.answer.reason, '紙色と細い罫の基準に合う。\n案Aは色数が多く本文が埋もれる。');
-  for (const reason of ['a\nb\nc', 'a\rb', 'x'.repeat(201), '\n']) await assert.rejects(f.service.answerAsMonet({ id: money.id, body: { optionIndex: 0 }, reason }), { code: 'decision_invalid' }, JSON.stringify(reason));
-  for (const id of [physical.id, auth.id]) await assert.rejects(f.service.answerAsMonet({ id, body: { optionIndex: 0 }, reason: '推奨' }), { code: 'decision_owner_only', status: 409 });
-  assert.equal(f.service.stats().answeredByMonet, 2); assert.equal(f.service.stats().ownerOnlyOpen, 2);
-  // Records written before D-47 stored 【必ず社長：ブランドの好み】 (and before 11-28 every kind) as owner:
-  // they still read, the same file is valid for the new Bridge, and Monet may answer them.
+  for (const reason of ['a\nb\nc', 'a\rb', 'x'.repeat(201), '\n']) await assert.rejects(f.service.answerAsMonet({ id: scope.id, body: { optionIndex: 0 }, reason }), { code: 'decision_invalid' }, JSON.stringify(reason));
+  for (const id of [money.id, physical.id, auth.id]) await assert.rejects(f.service.answerAsMonet({ id, body: { optionIndex: 0 }, reason: '推奨' }), { code: 'decision_owner_only', status: 409 });
+  assert.equal(f.service.stats().answeredByMonet, 2); assert.equal(f.service.stats().ownerOnlyOpen, 3);
+  // Records written before D-47 stored 【必ず社長：ブランドの好み】 as owner, and guard kinds
+  // like 【必ず社長：お金】 stored as delegable before the unified table: both still read and
+  // re-derive their current category on read.
   const disk = JSON.parse(readFileSync(f.store.file, 'utf8'));
   const base = disk.records.find((r) => r.id === physical.id);
-  const legacy = [{ ...base, id: 'dec_00000000000000aa', requestId: 'legacy-money', title: '古い支払い', impact: '【必ず社長：お金】', category: 'owner', ownerKind: 'お金' },
-    { ...base, id: 'dec_00000000000000ab', requestId: 'legacy-brand', title: '古いロゴ', impact: '【必ず社長：ブランドの好み】', category: 'owner', ownerKind: 'ブランドの好み' }];
-  disk.records.push(...legacy);
+  const legacyMoney = { ...base, id: 'dec_00000000000000aa', requestId: 'legacy-money', title: '古い支払い', impact: '【必ず社長：お金】', category: 'delegable', ownerKind: 'お金' };
+  const legacyBrand = { ...base, id: 'dec_00000000000000ab', requestId: 'legacy-brand', title: '古いロゴ', impact: '【必ず社長：ブランドの好み】', category: 'owner', ownerKind: 'ブランドの好み' };
+  disk.records.push(legacyMoney, legacyBrand);
   writeFileSync(f.store.file, JSON.stringify(disk));
-  for (const r of legacy) {
-    assert.equal(f.store.get(r.id).category, 'delegable');
-    assert.equal((await f.service.answerAsMonet({ id: r.id, body: { optionIndex: 1 }, reason: '推奨案' })).decision.answer.answeredBy, 'monet');
-    assert.equal(JSON.parse(readFileSync(f.store.file, 'utf8')).records.find((x) => x.id === r.id).category, 'delegable');
-  }
+  assert.equal(f.store.get(legacyMoney.id).category, 'owner');
+  await assert.rejects(f.service.answerAsMonet({ id: legacyMoney.id, body: { optionIndex: 1 }, reason: '推奨案' }), { code: 'decision_owner_only', status: 409 });
+  assert.equal(f.store.get(legacyBrand.id).category, 'delegable');
+  assert.equal((await f.service.answerAsMonet({ id: legacyBrand.id, body: { optionIndex: 1 }, reason: '推奨案' })).decision.answer.answeredBy, 'monet');
+  assert.equal(JSON.parse(readFileSync(f.store.file, 'utf8')).records.find((x) => x.id === legacyBrand.id).category, 'delegable');
   // The owner overturning Monet's design choice: the board row keeps both answers for the
   // supervisor's memory candidate (orchestrate overturned_decision_candidates).
   await f.service.answer({ id: brand.id, deviceId: 'phone', body: { optionIndex: 0, requestId: 'overturn' } });

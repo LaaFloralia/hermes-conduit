@@ -293,6 +293,7 @@ enum LAAChatModelCatalog {
         "laa-devin": "Devin",
         "opencode-go": "OpenCode Go",
         "claude-api": "Claude API",
+        "laa-monet-uncensored": "ローカル（無検閲）",
     ]
 
     /// The menu heading for a provider: LAA's name for those routes,

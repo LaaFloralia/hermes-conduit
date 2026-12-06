@@ -73,12 +73,14 @@ enum LAAHaruCopy {
     static let statusUnavailable = "未接続"
     static let voiceSlotDefaultSummary = "合成音声（既定）"
 
+    static let defaultExpectedStaffSlotCount = LAAStaff.allCases.filter(\.supportsCalls).count
+
     static func voiceSlotReadinessSummary(slots: [HaruVoiceSlotInfo]?) -> String {
         guard let slots, !slots.isEmpty else {
-            return "0/9"
+            return "0/\(defaultExpectedStaffSlotCount)"
         }
         let staffSlots = slots.filter { $0.staff != "default" }
-        let total = staffSlots.isEmpty ? 9 : staffSlots.count
+        let total = staffSlots.isEmpty ? defaultExpectedStaffSlotCount : staffSlots.count
         let readyCount = staffSlots.filter { $0.isCustom && $0.ready }.count
         return "\(readyCount)/\(total)"
     }

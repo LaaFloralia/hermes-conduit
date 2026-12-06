@@ -262,24 +262,24 @@ test('pipeline integration: multiStageVerify hands back laa-verify stage1 pass, 
   assert.ok(turn1.prompt.includes('元の問い項目1: 出力に件数を含める'));
   assert.ok(turn1.prompt.includes('neon-high'));
 
-  // Attempt verified without Stage 2/3 -> downgraded to rework naming missing stages!
-  const missingRes = await pipeline.applyVerdict(turn1.id, {
-    verdict: 'verified',
-    note: '確認済み',
-    acceptance: [{ id: 'a1', status: 'passed' }],
-  }, { caller: MONET });
-  assert.equal(missingRes.applied, 'rework');
-  assert.equal(missingRes.downgraded, 'missing_verification_stages');
-  assert.deepEqual(missingRes.missingStages, ['stage2_original_question_match', 'stage3_independent_lineage']);
-  assert.equal(calls.send.length, 1);
-  assert.ok(calls.send[0].text.includes('stage2_original_question_match'));
-  assert.ok(calls.send[0].text.includes('stage3_independent_lineage'));
+  // Attempt verified without Stage 2/3 -> rejected back to Monet (422 verification_stages_missing)
+  // WITHOUT sending a bogus rework to the worker session or incrementing pkg.rework!
+  await assert.rejects(
+    () => pipeline.applyVerdict(turn1.id, {
+      verdict: 'verified',
+      note: '確認済み',
+      acceptance: [{ id: 'a1', status: 'passed' }],
+    }, { caller: MONET }),
+    (err) => err?.status === 422 && err?.code === 'verification_stages_missing'
+      && err.message.includes('stage2_original_question_match')
+      && err.message.includes('stage3_independent_lineage'),
+  );
+  assert.equal(calls.send.length, 0, 'missing verification stages must NOT send rework to the worker');
+  assert.equal(flows.get(flow.id).packages[0].rework, 0, 'missing verification stages must NOT increment worker rework');
   assert.notEqual(projectRequirements(projects.get(P))[0].status, 'completed');
 
-  // Second return: Stage 1 passed via laa-verify + Stage 2 & Stage 3 (neon-high, other family than agy-opus) recorded -> verified accepted!
-  await fire();
-  const [turn2] = (await pipeline.claim({ caller: MONET })).events;
-  const okRes = await pipeline.applyVerdict(turn2.id, {
+  // Monet resubmits the same claimed event with Stage 2 & Stage 3 recorded -> verified accepted!
+  const okRes = await pipeline.applyVerdict(turn1.id, {
     verdict: 'verified',
     note: '3段の検証を完了',
     acceptance: [{ id: 'a1', status: 'passed', note: '合格' }],

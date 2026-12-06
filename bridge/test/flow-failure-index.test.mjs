@@ -184,11 +184,17 @@ test('failure index: checkRetry blocks ONLY identical retry (same package + same
   assert.ok(block.includes('how to refute:'));
   assert.equal(block.split('\n- known failure:').length - 1, 3);
 
-  // Proposal writes only to existing findings store (idempotent, never edits code/config).
+  // Proposal writes only systemic env/flow failures to findings store (idempotent, never edits code/config),
+  // while ordinary rework entries stay in failure-index without spamming Findings cards.
   const findingStore = createFindingStore({ dir, now: () => clock });
-  const prop1 = proposeImprovement({ entry: matched[0], findingStore });
-  const prop2 = proposeImprovement({ entry: matched[0], findingStore });
+  assert.equal(proposeImprovement({ entry: matched[0], findingStore }), null);
+  assert.equal(findingStore.all().length, 0);
+  const envEntry = { ...matched[0], kind: 'verify_gate', signature: 'laa-verify:a1:command:failed:exit=127:' };
+  const envEntry2 = { ...matched[0], id: 'fai_2', packageId: 'wp2', kind: 'verify_gate', signature: 'laa-verify:d4:command:failed:exit=126:|d5:command:failed:exit=1:' };
+  const prop1 = proposeImprovement({ entry: envEntry, findingStore });
+  const prop2 = proposeImprovement({ entry: envEntry2, findingStore });
   assert.equal(prop1.id, prop2.id);
+  assert.equal(prop1.requestId, 'flow-failure-proposal:verify-env');
   assert.equal(findingStore.all().length, 1);
   assert.ok(prop1.plan.includes('自動改変は行いません'));
 });
@@ -365,7 +371,7 @@ test('pipeline integration: failureIndex injects known failures on dispatch/rewo
   assert.ok(rw2.decisionId);
   assert.equal(decisionStore.get(rw2.decisionId).category, 'delegable');
   assert.equal(flows.get(flow.id).state, 'awaiting_decision');
-  assert.equal(findingStore.all().length, 1, 'proposal written to findings store');
+  assert.equal(findingStore.all().length, 0, 'ordinary rework must not spam findings store');
   assert.ok(!readFileSync(pipeline.failureIndex.file, 'utf8').includes('社長の元メモ'));
 
   // Answer decision to resume package, then return with CHANGED precondition -> retry IS allowed!

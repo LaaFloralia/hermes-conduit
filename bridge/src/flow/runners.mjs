@@ -42,6 +42,8 @@ function readModels() {
   try { return JSON.parse(readFileSync('/Users/laa/hq/harness/models.json', 'utf8')); } catch { return null; }
 }
 
+const CAPACITY_NOTICE_RE = /^\s*\[Notice\]\s*Waiting for Mac mini capacity\b/i;
+
 export function createRunners({ config, sessions, attach = null, oneshot = runHermesOneshot, models = readModels }) {
   return {
     // One staff member's contribution. Never throws: an unusable reply is an
@@ -71,11 +73,23 @@ export function createRunners({ config, sessions, attach = null, oneshot = runHe
       return { sessionId: session.id, session, created };
     },
     async lastReply(sessionId) {
-      const page = await sessions.conversation(sessionId, { limit: 8 });
+      const page = await sessions.conversation(sessionId, { limit: 50 });
       for (let i = page.items.length - 1; i >= 0; i -= 1) {
-        if (page.items[i].role === 'assistant' && page.items[i].text?.trim()) return page.items[i].text;
+        const text = page.items[i]?.text;
+        if (page.items[i]?.role === 'assistant' && typeof text === 'string' && text.trim() && !CAPACITY_NOTICE_RE.test(text.trim())) {
+          return text;
+        }
       }
       return '';
+    },
+    async observeStatus(sessionId) {
+      if (typeof sessions.observe !== 'function') return null;
+      try {
+        const res = await sessions.observe(sessionId, { force: true });
+        return res?.available ? res.status : null;
+      } catch {
+        return null;
+      }
     },
     async send({ sessionId, messageId, text }) {
       return sessions.sendMessage({ id: sessionId, body: { message: text, messageId, delivery: 'now' } });

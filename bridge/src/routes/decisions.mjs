@@ -1,10 +1,21 @@
+import { badRequest } from '../errors.mjs';
 import { imageNotFound } from '../decisions/images.mjs';
-import { conditionalJson } from './etag.mjs';
+import { conditionalJson, etagForJson } from './etag.mjs';
 import { parseObjectBody } from './state-file.mjs';
 
 export function createDecisionRoutes({ service }) {
   return [
-    { method: 'GET', path: '/v1/decisions', auth: true, scope: 'sessions:read', handler: async ({ req }) => conditionalJson(req, await service.list()) },
+    { method: 'GET', path: '/v1/decisions', auth: true, scope: 'sessions:read', handler: async ({ req }) => {
+      const queryIndex = req.url.indexOf('?');
+      const params = queryIndex === -1 ? new URLSearchParams() : new URLSearchParams(req.url.slice(queryIndex + 1));
+      const audienceParams = params.getAll('audience');
+      if (audienceParams.length > 1) throw badRequest('decision_invalid', 'audience must be owner or all');
+      const audience = audienceParams.length === 0 ? 'owner' : audienceParams[0];
+      if (audience !== 'owner' && audience !== 'all') throw badRequest('decision_invalid', 'audience must be owner or all');
+      const data = await service.list({ audience });
+      const { fetchedAt: _fetchedAt, ...stable } = data;
+      return conditionalJson(req, data, { etag: etagForJson({ audience, ...stable }) });
+    } },
     { method: 'GET', pattern: /^\/v1\/decisions\/(dec_[0-9a-f]{16})$/, auth: true, scope: 'sessions:read', handler: ({ params }) => ({ status: 200, data: service.get(params[0]) }) },
     { method: 'GET', pattern: /^\/v1\/decisions\/(dec_[0-9a-f]{16})\/images\/(img_[0-9a-f]{12})$/, auth: true, scope: 'sessions:read',
       handler: ({ req, params: [id, imgId] }) => {

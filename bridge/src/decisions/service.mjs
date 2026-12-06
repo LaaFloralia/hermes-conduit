@@ -34,10 +34,14 @@ const SYNC_RETRY_MS = 5_000, MAX_NOTIFICATION_RETRY_MS = 5 * 60_000;
 // checked every 15 s for ten minutes, then every minute, for at most a day or
 // 50 refused sends; Paseo may be unreachable for five minutes of that.
 export const WAIT_LIMITS = Object.freeze({ fastMs: 15_000, fastForMs: 600_000, slowMs: 60_000, maxMs: 86_400_000, maxHolds: 50, unavailableMs: 300_000 });
+export const MONET_OPEN_STALE_MS = 30 * 60_000;
 export const isWaiting = (r) => r.status === 'answered' && r.delivery?.state === 'pending' && r.delivery.waitingSince !== undefined;
 // Answered items stay listed for a day (the app's 「回答済み」, 2026-11-28 owner):
 // Monet's answers so the owner can overturn them, the owner's own for reference.
 export const ANSWERED_SHOWN_MS = 86_400_000;
+export const isRecentSettledAnswer = (r, time = Date.now()) => r.status === 'answered'
+  && (r.delivery?.state === 'delivered' || r.delivery?.state === 'stored')
+  && time - Date.parse(r.answer?.answeredAt) < ANSWERED_SHOWN_MS;
 export const onDecisionBoard = (r, time = Date.now()) => r.status === 'open' || (r.status === 'answered' && r.delivery?.state === 'failed') || isWaiting(r)
   || (r.status === 'answered' && r.delivery?.state !== 'gone' && time - Date.parse(r.answer?.answeredAt) < ANSWERED_SHOWN_MS);
 import { ownerBadgeCount } from './badge.mjs';
@@ -139,7 +143,7 @@ export function createDecisionService({ store, sessionStore = null, sessions = n
   const withRelated = (item, context, source) => ({ ...item, relatedFollowups: relatedFor(context, source) });
   function view(record) {
     const { requestId, previousAttempt, ...visible } = record;
-    return { ...visible, ref: refs?.('decision', record.id) ?? record.ref, sourceRef: sessionRef(record.source.sessionId) };
+    return { ...visible, audience: record.category === 'owner' ? 'owner' : 'monet', ref: refs?.('decision', record.id) ?? record.ref, sourceRef: sessionRef(record.source.sessionId) };
   }
   const hasOpen = (session) => store.all().some((r) => r.status === 'open' &&
     (r.source.sessionId === session.id || (r.source.paseoAgentId && r.source.paseoAgentId === session.delegate?.sessionId)));
@@ -263,7 +267,8 @@ export function createDecisionService({ store, sessionStore = null, sessions = n
   const LIST_FRESH_MS = 5_000;
   let listSyncedAt = -Infinity;
   let listSyncing = null;
-  async function list({ local = false } = {}) {
+  async function list({ local = false, audience = 'all' } = {}) {
+    if (audience !== 'owner' && audience !== 'all') throw badRequest('decision_invalid', 'audience must be owner or all');
     if (!local && now() - listSyncedAt >= LIST_FRESH_MS) {
       listSyncing ??= (async () => {
         try {
@@ -275,28 +280,49 @@ export function createDecisionService({ store, sessionStore = null, sessions = n
       })();
       await listSyncing;
     }
+    const currentTime = now();
+    const allRecords = store.all();
+    let monetOpen = 0;
+    let oldestOpenAt = null;
+    let oldestOpenMs = Infinity;
+    let failedDeliveries = 0;
+    for (const r of allRecords) {
+      if (r.status === 'open' && r.category !== 'owner') {
+        monetOpen += 1;
+        const createdMs = Date.parse(r.createdAt);
+        if (createdMs < oldestOpenMs) { oldestOpenMs = createdMs; oldestOpenAt = r.createdAt; }
+      } else if (r.status === 'answered' && r.answer?.answeredBy === 'monet' && r.delivery?.state === 'failed') {
+        failedDeliveries += 1;
+      }
+    }
+    const monetQueue = { open: monetOpen, oldestOpenAt, failedDeliveries };
     const allSessions = (local || sessions) ? (sessionStore?.all() ?? []) : null;
     const related = relatedContext(allSessions);
-    const items = store.all().filter((r) => onDecisionBoard(r, now())).map((r) => withRelated({ kind: 'board', ...view(r) }, related, r.source ?? {}));
-    const nativeSessions = allSessions ? allSessions.filter(awaitingNative) : [];
-    const nativeDetails = !local && nativeSessions.length
-      ? await Promise.all(nativeSessions.map((r) => sessions.decision(r.id)))
-      : [];
-    for (let i = 0; i < nativeSessions.length; i += 1) {
-      const r = nativeSessions[i];
-      // Native requests stay in their persisted session records and use the
-      // existing typed ticket/reply path. The local CLI reads the synced mirror.
-      const detail = !local && nativeDetails[i];
-      const first = detail?.requests?.[0];
-      items.push({ kind: 'session', sessionId: r.id, ref: sessionRef(r.id), title: r.name, status: 'open', category: 'unmarked', ownerKind: null,
-        summary: first?.questions?.[0]?.question || first?.name || '判断待ち', kinds: r.pending?.kinds ?? [],
-        ...(local ? { requestHash: r.pending?.hash ?? null } : {}), createdAt: r.createdAt, deadline: null,
-        relatedFollowups: relatedFor(related, { sessionId: r.id, session: r }) });
+    const includeBoard = (r) => (audience === 'all' || r.category === 'owner'
+      ? onDecisionBoard(r, currentTime)
+      : isRecentSettledAnswer(r, currentTime));
+    const items = allRecords.filter(includeBoard).map((r) => withRelated({ kind: 'board', ...view(r) }, related, r.source ?? {}));
+    if (audience === 'all') {
+      const nativeSessions = allSessions ? allSessions.filter(awaitingNative) : [];
+      const nativeDetails = !local && nativeSessions.length
+        ? await Promise.all(nativeSessions.map((r) => sessions.decision(r.id)))
+        : [];
+      for (let i = 0; i < nativeSessions.length; i += 1) {
+        const r = nativeSessions[i];
+        // Native requests stay in their persisted session records and use the
+        // existing typed ticket/reply path. The local CLI reads the synced mirror.
+        const detail = !local && nativeDetails[i];
+        const first = detail?.requests?.[0];
+        items.push({ kind: 'session', sessionId: r.id, ref: sessionRef(r.id), title: r.name, status: 'open', category: 'unmarked', ownerKind: null, audience: 'monet',
+          summary: first?.questions?.[0]?.question || first?.name || '判断待ち', kinds: r.pending?.kinds ?? [],
+          ...(local ? { requestHash: r.pending?.hash ?? null } : {}), createdAt: r.createdAt, deadline: null,
+          relatedFollowups: relatedFor(related, { sessionId: r.id, session: r }) });
+      }
     }
     items.sort((a, b) => Number(b.delivery?.state === 'failed') - Number(a.delivery?.state === 'failed')
       || (a.deadline === null ? Infinity : Date.parse(a.deadline)) - (b.deadline === null ? Infinity : Date.parse(b.deadline))
       || Date.parse(b.createdAt) - Date.parse(a.createdAt));
-    return { items, fetchedAt: new Date(now()).toISOString() };
+    return { items, audience, monetQueue, fetchedAt: new Date(currentTime).toISOString() };
   }
   const KNOWN = ['agent_archived', 'pending_decision_requires_reply', 'session_busy', 'paseo_unavailable', 'delivery_unconfirmed', 'not_found'];
   const failure = (e) => (KNOWN.includes(e?.code ?? e?.message) ? (e.code ?? e.message) : 'paseo_unavailable');
@@ -341,13 +367,14 @@ export function createDecisionService({ store, sessionStore = null, sessions = n
     if (delivering) return delivering;
     delivering = (async () => {
       store.requeueBusy();
+      store.requeueMonetFailed?.({ maxMs: limits.maxMs, maxHolds: limits.maxHolds });
       const waiting = store.all().filter((r) => isWaiting(r) && r.delivery.waiting);
       for (const key of nextCheck.keys()) if (!waiting.some((r) => r.delivery.messageId === key)) { nextCheck.delete(key); unavailableSince.delete(key); }
       let settled = false;
       for (const r of waiting) {
         const key = r.delivery.messageId, waited = now() - Date.parse(r.delivery.waitingSince);
-        const fail = (error) => { const claimed = store.release(r.id, key); if (claimed) { store.settle(r.id, key, 'failed', error); if (GONE.includes(error)) store.retire(r.id, error, key); settled = true; } };
-        if (waited > limits.maxMs) { fail('delivery_wait_expired'); continue; }
+        const fail = (error, opts = {}) => { const claimed = store.release(r.id, key); if (claimed) { store.settle(r.id, key, 'failed', error, opts); if (GONE.includes(error)) store.retire(r.id, error, key); settled = true; } };
+        if (waited > limits.maxMs) { fail('delivery_wait_expired', { exhausted: true }); continue; }
         if (now() < (nextCheck.get(key) ?? 0)) continue;
         nextCheck.set(key, now() + (waited < limits.fastForMs ? limits.fastMs : limits.slowMs));
         let status;
@@ -360,7 +387,7 @@ export function createDecisionService({ store, sessionStore = null, sessions = n
           if (error === 'paseo_unavailable') {
             // A restarting Paseo is not a lost conversation; a stopped one is.
             if (!unavailableSince.has(key)) unavailableSince.set(key, now());
-            if (now() - unavailableSince.get(key) >= limits.unavailableMs) fail(error);
+            if (now() - unavailableSince.get(key) >= limits.unavailableMs) fail(error, { exhausted: true });
           } else fail(error);
           continue;
         }
@@ -420,18 +447,52 @@ export function createDecisionService({ store, sessionStore = null, sessions = n
       sessions?.invalidateSync?.();
       return result;
     },
+    escalate(id, { kind, reason } = {}) {
+      const result = store.escalate(id, { kind, reason });
+      if (!result.replayed) {
+        sessions?.invalidateSync?.();
+        void refreshBadge?.();
+        if (immediateSync && notify) void sync().catch(() => {});
+      }
+      return { decision: view(result.decision), replayed: result.replayed };
+    },
     stats(since) {
       const cutoff = sinceTime(since);
+      const currentTime = now();
       const within = (answer) => answer && Date.parse(answer.answeredAt) >= cutoff;
-      const counts = { answeredByMonet: 0, overturnedByOwner: 0, ownerOnlyOpen: 0, monetOpen: 0, ownerAnswered: 0 };
+      const counts = {
+        answeredByMonet: 0,
+        overturnedByOwner: 0,
+        ownerOnlyOpen: 0,
+        monetOpen: 0,
+        ownerAnswered: 0,
+        monetOpenOldestAt: null,
+        monetOpenStale: 0,
+        monetDeliveryFailed: 0,
+        escalated: 0,
+      };
+      let oldestMonetMs = Infinity;
       for (const r of store.all()) {
         if (within(proxyAnswer(r))) counts.answeredByMonet++;
         if (r.answer?.answeredBy !== 'monet' && within(r.answer)) {
           counts.ownerAnswered++;
           if (r.overturned) counts.overturnedByOwner++;
         }
-        if (r.category === 'owner' && r.status === 'open') counts.ownerOnlyOpen++;
-        else if (r.status === 'open' && r.category === 'delegable') counts.monetOpen++;
+        if (r.escalation && Date.parse(r.escalation.at) >= cutoff) counts.escalated++;
+        if (r.status === 'open') {
+          if (r.category === 'owner') counts.ownerOnlyOpen++;
+          else {
+            counts.monetOpen++;
+            const createdMs = Date.parse(r.createdAt);
+            if (createdMs < oldestMonetMs) {
+              oldestMonetMs = createdMs;
+              counts.monetOpenOldestAt = r.createdAt;
+            }
+            if (currentTime - createdMs > MONET_OPEN_STALE_MS) counts.monetOpenStale++;
+          }
+        } else if (r.status === 'answered' && r.answer?.answeredBy === 'monet' && r.delivery?.state === 'failed') {
+          counts.monetDeliveryFailed++;
+        }
       }
       return counts;
     },

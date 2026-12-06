@@ -152,16 +152,15 @@ struct LAAHarness: Hashable, Identifiable {
 
     static func chat(provider name: String, aliases: [String] = []) -> LAAHarness {
         let names = ([name] + aliases).map { $0.lowercased().replacingOccurrences(of: "custom:", with: "") }
-        if names.contains("laa-monet-uncensored") { return LAAHarness(kind: .dshOrchestrator, raw: name) }
         if names.contains("laa-muse") { return LAAHarness(kind: .muse, raw: name) }
         if names.contains("laa-dots") { return LAAHarness(kind: .dots, raw: name) }
         return LAAHarness(kind: .hermes, raw: name)
     }
 
-    /// Hermes' rows billed per use: LAA's two API routes (2026-11-23) and
-    /// Refuseless behind Monet (uncensored) (2026-11-25).
+    /// Hermes' rows billed per use: LAA's two API routes (2026-11-23).
+    /// Monet (uncensored) moved to Mac mini local Ollama on 2026-12-07 (¥0 metered).
     static func metered(chatProvider name: String) -> Bool {
-        ["gpt-api", "claude-api", "laa-monet-uncensored"].contains(name.lowercased().replacingOccurrences(of: "custom:", with: ""))
+        ["gpt-api", "claude-api"].contains(name.lowercased().replacingOccurrences(of: "custom:", with: ""))
     }
 
     /// Distinct harnesses in first-seen order.

@@ -93,10 +93,9 @@ test('employee Chat requires a Chat-tagged subscription route, independent of Wo
   assert.equal(chat.models.find(({ model }) => model === sol).label, sol);
   assert.ok(!Object.hasOwn(chat.models.find(({ model }) => model === sol), 'available'));
   assert.ok(!chat.models.some(({ provider }) => provider === 'claude-api'));
-  // D-33 追記7: the uncensored DeepSeek is offered in Chat on Hermes' uncensored route, marked metered.
-  const uncensoredChat = chat.models.find(({ provider }) => provider === 'dsh-refuseless');
-  assert.deepEqual([uncensoredChat.chatProvider, uncensoredChat.chatModel, uncensoredChat.metered, uncensoredChat.manual],
-    ['laa-monet-uncensored', uncensored, true, true]);
+  // 2026-12-07: Refuseless is retired and never exposed in Chat or Session even if present in a legacy fixture.
+  assert.ok(!chat.models.some(({ provider }) => provider === 'dsh-refuseless' || provider === 'pi-refuseless'));
+  assert.ok(!models.some(({ provider }) => provider === 'dsh-refuseless' || provider === 'pi-refuseless'));
   table.picker.models.find((row) => row.model === sol).surfaces = ['session'];
   assert.ok(!sessionOptionsFrom(table).chat.models.some(({ model }) => model === sol));
 });
@@ -140,7 +139,7 @@ test('Bridge HTTP lane returns only HQ options in both response variants', async
   assert.deepEqual(await read(''), options);
   assert.equal(options.defaultProfile, 'opus-medium');
   assert.equal(options.defaultMode, 'bypass');
-  const ids = [opus, sol, go, refused, ...(stage ? ['claude-mythos-5-2', 'gpt-6.2-astra', 'gpt-6.1-terra', 'gemini-4-neon', 'gemini-4-hydrogen'] : [])].sort();
+  const ids = [opus, sol, go, ...(stage ? ['claude-mythos-5-2', 'gpt-6.2-astra', 'gpt-6.1-terra', 'gemini-4-neon', 'gemini-4-hydrogen'] : [])].sort();
   for (const field of ['models', 'profiles', 'efforts']) assert.deepEqual([...new Set(options[field].map((row) => row.model))].sort(), ids, field);
   for (const field of ['profiles', 'switchProfiles', 'efforts', 'models']) {
     for (const id of [opus, sol]) {
@@ -155,11 +154,9 @@ test('Bridge HTTP lane returns only HQ options in both response variants', async
     [harnessId, provider, efforts, defaultEffort, manual]), goGroups.map((id) => [id, 'dsh', ['high', 'max'], 'high', true]));
   assert.deepEqual(options.profiles.filter(({ model }) => model === go).map(({ id }) => id), ['deepseek-flash-high', 'deepseek-flash-max']);
   assert.deepEqual(options.efforts.filter(({ model }) => model === go), [{ provider: 'dsh', model: go, efforts: ['high', 'max'], defaultEffort: 'high' }]);
-  const manual = options.models.find(({ model }) => model === refused);
-  assert.deepEqual([manual.provider, manual.harnessId, manual.surfaces, manual.manual, manual.metered, manual.defaultEffort],
-    ['dsh-refuseless', 'dsh-refuseless', ['session'], true, true, 'high']);
+  assert.ok(!options.models.some(({ model }) => model === refused), 'retired Refuseless is never exposed');
   assert.deepEqual(options.chat.harnesses, [{ id: 'hermes', name: 'Hermes', order: 0, kind: 'hermes' }]);
-  assert.deepEqual(options.chat.models.map(({ model }) => model).sort(), ids.filter((id) => id !== refused));
+  assert.deepEqual(options.chat.models.map(({ model }) => model).sort(), ids);
   for (const row of options.chat.models) {
     assert.equal(row.harnessId, 'hermes');
     assert.equal(row.chatProvider, hermesProviders[row.provider]);
@@ -371,15 +368,12 @@ test('unified 5-group picker exposes billing labels, both DeepSeek seats, Pi API
   assert.deepEqual(options.harnesses.map((h) => h.id), ['claude', 'antigravity', 'pi', 'deepseek', 'devin']);
   assert.ok(options.models.every((m) => typeof m.billing === 'string' && m.billing.length > 0));
   const dsRows = options.models.filter((m) => m.harnessId === 'deepseek');
-  assert.equal(dsRows.length, 2);
+  assert.equal(dsRows.length, 1);
   assert.equal(dsRows[0].label, 'DeepSeek V4.1 Flash');
   assert.equal(dsRows[0].metered, undefined);
   assert.equal(dsRows[0].manual, true);
   assert.match(dsRows[0].billing, /OpenCode Go 定額/);
-  assert.equal(dsRows[1].label, 'DeepSeek V4.1 Flash Abliterated');
-  assert.equal(dsRows[1].metered, true);
-  assert.equal(dsRows[1].manual, true);
-  assert.match(dsRows[1].billing, /Refuseless 従量/);
+  assert.ok(!options.models.some((m) => m.provider === 'dsh-refuseless'), 'retired Refuseless excluded');
   const piRows = options.models.filter((m) => m.harnessId === 'pi');
   assert.deepEqual(piRows.map((m) => `${m.provider}:${m.model}`), [
     'pi-gemini-api:gemini-4-neon',
@@ -476,8 +470,8 @@ test('Pi MiniMax M4 and full Session -> Staff Chat parity preserve billing, mete
     },
   };
   const opt = sessionOptionsFrom(table, () => ({ available: true }));
-  assert.equal(opt.models.length, 10);
-  assert.equal(opt.chat.models.length, 10, 'every active Session model must be published in Staff Chat');
+  assert.equal(opt.models.length, 9);
+  assert.equal(opt.chat.models.length, 9, 'every active non-retired Session model must be published in Staff Chat');
   assert.ok(opt.chat.models.every((row) => row.harnessId === 'hermes'));
 
   const sessionMm = opt.models.find((m) => m.provider === 'pi-opencode-go' && m.model === 'minimax-m4');
@@ -487,9 +481,7 @@ test('Pi MiniMax M4 and full Session -> Staff Chat parity preserve billing, mete
   assert.deepEqual([chatMm.chatProvider, chatMm.efforts, chatMm.manual, chatMm.metered, chatMm.nonConfidential],
     ['laa-pi', ['high', 'xhigh', 'max'], true, undefined, true]);
 
-  const chatKimi = opt.chat.models.find((m) => m.provider === 'pi-refuseless');
-  assert.deepEqual([chatKimi.chatProvider, chatKimi.chatModel, chatKimi.metered, chatKimi.uncensored, chatKimi.manual],
-    ['laa-pi', 'kimi-k3.1-pro-abliterated', true, true, true]);
+  assert.equal(opt.chat.models.find((m) => m.provider === 'pi-refuseless'), undefined, 'retired Refuseless is excluded');
   const chatColab = opt.chat.models.find((m) => m.provider === 'pi-colab-llm');
   assert.deepEqual([chatColab.chatProvider, chatColab.chatModel, chatColab.uncensored, chatColab.manual],
     ['laa-pi', 'laa-colab-open-llm', true, true]);

@@ -1,6 +1,6 @@
 # 社員への電話
 
-Monetを含む9社員（Monet・Argus・Morgan・Shannon・Euler・Talos・Ada・Fermi・Iris）の電話は、LAAの通話画面から始める。通話のエンジンはMacの設定（`~/.config/laa/staff-call-engine.json`）で決まり、切り替えにアプリの配信は要らない。GPT-Liveは使わない（D-42。LAA版では選べず、起動もできない）。Monet · Dotsは2026-11-26にアプリから外れた。アプリ内通話の既定は通常Monet。
+Monetを含む9社員（Monet・Argus・Morgan・Shannon・Euler・Talos・Ada・Fermi・Iris）に加え、専用窓口のMonet（無検閲・`laa-monet-uncensored`）もそれぞれの個別チャット通話画面から発信できる（計10音声スロット。Monet（無検閲）はAll Staff等のグループ通話には入らず、通常Monetの私的データ・記憶・端末道具・Web検索・他チャットとは厳格に分離する）。通話のエンジンはMacの設定（`~/.config/laa/staff-call-engine.json`）で決まり、切り替えにアプリの配信は要らない。GPT-Liveは使わない（D-42。LAA版では選べず、起動もできない）。Monet · Dotsは2026-11-26にアプリから外れた。アプリ内通話の既定は通常Monet。
 
 ## エンジン
 

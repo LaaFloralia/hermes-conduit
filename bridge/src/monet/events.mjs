@@ -26,8 +26,11 @@ export function sessionEvent({ previous = null, current, child = false, labels =
   if (!current || current.archivedAt || current.daemonArchivedAt || current.daemonDeletedAt || current.routine) return null;
   if (child || current.parentId) return null;
   const phase = current.phase;
+  const capacityQueued = Boolean(current.waiting) || (Number(current.queued) > 0 && phase !== 'error');
+  if (capacityQueued && phase !== 'error') return null;
+  const unstartedReconcile = reconciled && current.attentionReason === null && previous !== 'running';
   const kind = phase === 'error' ? 'session.error'
-    : phase === 'awaiting_review' && (reconciled || previous === 'running' || current.attentionReason === 'finished') ? 'session.returned' : null;
+    : phase === 'awaiting_review' && !unstartedReconcile && (reconciled || previous === 'running' || current.attentionReason === 'finished') ? 'session.returned' : null;
   if (!kind || (kind === 'session.returned' && hasOpenDecision)) return null;
   return {
     kind, audience: classifyAudience({ kind }).audience, key: `${current.id}:${kind}:${stampOf(current)}`, sessionId: current.id, projectId: current.projectId ?? null,

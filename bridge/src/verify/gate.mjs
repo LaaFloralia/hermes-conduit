@@ -11,7 +11,7 @@
 // <stateDir>/verify-gate.mode (`on` | `off`, default on).
 
 import { spawn } from 'node:child_process';
-import { mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { dirname, isAbsolute, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -30,7 +30,9 @@ const ENV_ALLOW = ['PATH', 'HOME', 'USER', 'LOGNAME', 'SHELL', 'LANG', 'LC_ALL',
 export function minimalEnv(source = process.env) {
   const out = {};
   for (const key of ENV_ALLOW) if (typeof source[key] === 'string') out[key] = source[key];
-  out.PATH = [out.PATH, '/opt/homebrew/bin', '/usr/local/bin', '/usr/bin', '/bin'].filter(Boolean).join(':');
+  const homeBin = `${out.HOME || homedir()}/.local/bin`;
+  const parts = [homeBin, ...(out.PATH ? out.PATH.split(':') : []), '/opt/homebrew/bin', '/usr/local/bin', '/usr/bin', '/bin'].filter(Boolean);
+  out.PATH = [...new Set(parts)].join(':');
   out.LAA_VERIFY_GATE = '1';
   return out;
 }
@@ -40,14 +42,18 @@ export const redact = (text) => String(text ?? '').replace(SECRET_RE, '[redacted
 
 // The checks laa-verify can run for a requirement: typed mechanical items, or a
 // legacy free-form `check` that is a runnable shell command (prose becomes human_visual).
-export function gateChecks(requirement, { home = homedir(), env = minimalEnv() } = {}) {
+export function gateChecks(requirement, { home = homedir(), env = minimalEnv(), repo = null, cwd = null } = {}) {
   if (!requirement || ['completed'].includes(requirement.status) || requirement.withdrawnAt) return [];
   const items = Array.isArray(requirement.acceptance) ? requirement.acceptance : [];
+  const defaultCwd = isAbsolute(requirement.verifyCwd ?? '') ? requirement.verifyCwd
+    : isAbsolute(cwd ?? '') ? cwd
+    : (isAbsolute(repo ?? '') && existsSync(repo)) ? repo
+    : home;
   const checks = [];
   for (const item of items) {
     let check;
     try { check = fromAcceptance(item, { env }); } catch { continue; }
-    if (!isAbsolute(check.cwd ?? '')) check.cwd = isAbsolute(requirement.verifyCwd ?? '') ? requirement.verifyCwd : home;
+    if (!isAbsolute(check.cwd ?? '')) check.cwd = defaultCwd;
     checks.push(check);
   }
   return checks.some((check) => MECHANICAL.includes(check.type)) ? checks : [];

@@ -446,6 +446,12 @@ struct LAAModelCapsule: View {
         if lower == "qwen3.5:9b" || lower == "local-qwen3.5-9b" {
             return "Qwen 3.5 9B"
         }
+        if lower == "qwen3.5-abliterated:9b" || lower == "local-qwen3.5-9b-abliterated" {
+            return "Qwen 3.5 9B Abliterated"
+        }
+        if lower == "qwen3.5-abliterated:4b" || lower == "local-qwen3.5-4b-abliterated" {
+            return "Qwen 3.5 4B Abliterated"
+        }
         if let parsed = parseKimiWireID(raw) {
             return parsed
         }
@@ -727,7 +733,10 @@ enum LAAModelFilter {
         if key == "qwen3:4b" || (key == "4b" && modelID.lowercased().contains("qwen3:4b")) || key == "local-qwen-4b" {
             return true
         }
-        if key.contains("kimi") && !key.contains("abliterated") {
+        // 2026-12-07: Refuseless retired after API key deletion; hide all Refuseless cloud models.
+        if key.contains("kimi")
+            || key == "deepseek-v4-1-flash-abliterated"
+            || key == "deepseek-v4-1-flash-abliterated-fast" {
             return true
         }
         if key == "swe-2" || (key.hasPrefix("swe-2-") && !key.hasPrefix("swe-2-1")) {
@@ -900,9 +909,11 @@ enum LAAModelPickerCategorizer {
         if cleanProvider == "pi-colab-llm"
             || cleanProvider == "pi-local"
             || cleanProvider == "local"
+            || cleanProvider == "laa-monet-uncensored"
             || rawModel.hasPrefix("laa-colab-open-llm")
             || rawModel.hasPrefix("colab-")
             || rawModel.hasPrefix("qwen3.5:")
+            || rawModel.hasPrefix("qwen3.5-abliterated")
             || rawModel.contains("uncensored")
             || rawModel.contains("abliterated")
             || rawModel.hasPrefix("local-")
