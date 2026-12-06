@@ -133,11 +133,25 @@ export function formatKnownFailures(entries = [], { max = SHIPPED_LIMITS.failure
   return lines.join('\n');
 }
 
+// Consolidates repetitive systemic failure classes into one proposal key per class
+// instead of creating a new Finding for every per-package check-ID permutation.
+export function failureProposalKey(entry) {
+  const sig = String(entry?.signature ?? '').toLowerCase();
+  if (sig.startsWith('laa-verify:')) return 'class:laa-verify';
+  if (sig.startsWith('verify_stages_missing:')) return 'class:verify-stages';
+  if (sig.startsWith('flow_failed:advise:')) return 'class:flow-advise';
+  if (sig.startsWith('flow_failed:')) return 'class:flow-failed';
+  if (sig.startsWith('dispatch:')) return 'class:dispatch';
+  return entry?.signatureKey || sha16(sig);
+}
+
 // Writes an improvement idea only as a proposal to the existing findings store.
 // Never modifies prompts, config, code or limits.
 export function proposeImprovement({ entry, findingStore } = {}) {
   if (!entry || !findingStore || typeof findingStore.add !== 'function') return null;
-  const pkgLabel = entry.packageId ? `（${entry.packageId}）` : '';
+  const proposalKey = failureProposalKey(entry);
+  const classBucketed = proposalKey.startsWith('class:');
+  const pkgLabel = !classBucketed && entry.packageId ? `（${entry.packageId}）` : '';
   const preText = Array.isArray(entry.preconditions) && entry.preconditions.length
     ? entry.preconditions.join(', ')
     : '記録なし';
@@ -146,7 +160,7 @@ export function proposeImprovement({ entry, findingStore } = {}) {
   const evidence = clip(`failure-index:${entry.id} (${entry.evidence || 'pointer-none'})`, 1200);
   const plan = clip(`手順・受入条件・反証条件（${entry.refutation}）を見直し、次回設計の参考案として検討します（自動改変は行いません）。`, 1200);
   return findingStore.add({
-    requestId: `flow-failure-proposal:${entry.signatureKey}`,
+    requestId: `flow-failure-proposal:${proposalKey}`,
     title,
     found,
     evidence,

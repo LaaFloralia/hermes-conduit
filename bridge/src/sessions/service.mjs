@@ -583,6 +583,8 @@ export function createSessionService({
           observedFast: fastValue(state.features), fastAvailable: fastAvailable(state.features),
           harness: state.harness ?? previous?.harness ?? null,
           account: state.account ?? previous?.account ?? null,
+          waiting: state.waiting ?? null,
+          queued: state.queued ?? 0,
           daemonStatus: a.status, // A pin promotes a row; an unpinned workspace says nothing, so a
           // favourite the owner set here survives a Paseo that has no pin yet.
           favorite: pins?.get(workspaceId) === true ? true : undefined, archivedAt: null, daemonArchivedAt: a.archivedAt ?? null,
@@ -1685,6 +1687,8 @@ export function createSessionService({
         record.modelLog = foldModelLog(record.modelLog, status.modelCheck.observed, new Date(now()).toISOString());
       }
       if (status.daemonStatus) record.daemonStatus = status.daemonStatus;
+      if (Object.hasOwn(status, 'waiting')) record.waiting = status.waiting ?? null;
+      if (Object.hasOwn(status, 'queued')) record.queued = Number.isInteger(status.queued) && status.queued > 0 ? status.queued : 0;
       if (typeof status.harness === 'string') record.harness = status.harness;
       if (typeof status.account === 'string' && status.account) record.account = status.account;
       if (typeof status.permissionLevel === 'number') record.permissionLevel = status.permissionLevel;
@@ -2172,10 +2176,13 @@ function mapPhase(status) {
     case 'stopped': return 'stopped';
     case 'stop_unconfirmed': return 'stop_unconfirmed';
     case 'awaiting_decision': return 'awaiting_decision';
-    case 'awaiting_review': return 'awaiting_review';
     case 'error': return 'error';
     case 'closed': return 'closed';
-    default: return status.daemonStatus === 'idle' ? 'awaiting_review' : 'running';
+    case 'awaiting_review':
+      return (status.waiting || (status.daemonStatus === 'idle' && Number(status.queued) > 0)) ? 'running' : 'awaiting_review';
+    default:
+      if (status.waiting || (status.daemonStatus === 'idle' && Number(status.queued) > 0)) return 'running';
+      return status.daemonStatus === 'idle' ? 'awaiting_review' : 'running';
   }
 }
 

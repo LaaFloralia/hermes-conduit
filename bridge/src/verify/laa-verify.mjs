@@ -67,6 +67,7 @@ export function gitState(cwd, run = spawnSync) {
 }
 
 const JAPANESE_OUTSIDE_QUOTES_RE = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}ー々〆〇、。「」『』【】（）・：；！？]/u;
+const PLACEHOLDER_TOKEN_RE = /<[A-Za-z][A-Za-z0-9_.-]{0,32}>/;
 const ENV_ASSIGN_RE = /^[A-Za-z_][A-Za-z0-9_]*=(?:'[^']*'|"(?:\\.|[^"\\])*"|[^\s;|&]*)\s+/;
 const CD_ABS_RE = /^cd\s+(?:'(\/[^']*)'|"(\/[^"]*)"|(\/\S+))\s*&&\s*/;
 
@@ -105,7 +106,9 @@ export function isRunnableCommand(text, { env = process.env, run = spawnSync } =
   if (typeof text !== 'string') return false;
   const trimmed = text.trim();
   if (!trimmed) return false;
-  if (JAPANESE_OUTSIDE_QUOTES_RE.test(stripQuoted(trimmed))) return false;
+  const unquoted = stripQuoted(trimmed);
+  if (JAPANESE_OUTSIDE_QUOTES_RE.test(unquoted)) return false;
+  if (PLACEHOLDER_TOKEN_RE.test(unquoted)) return false;
   let rest = trimmed;
   const extraPaths = [];
   const consumeEnvs = () => {
@@ -128,6 +131,8 @@ export function isRunnableCommand(text, { env = process.env, run = spawnSync } =
   const wordMatch = /^(?:'([^']*)'|"((?:\\.|[^"\\])*)"|([^\s;|&<>()]+))/.exec(rest);
   const firstWord = wordMatch ? (wordMatch[1] ?? wordMatch[2]?.replace(/\\(.)/g, '$1') ?? wordMatch[3] ?? '') : '';
   if (!firstWord) return false;
+  const syntax = run('/bin/sh', ['-n', '-c', trimmed], { env, encoding: 'utf8', timeout: 5_000 });
+  if (syntax.status !== 0) return false;
   if (firstWord.startsWith('/')) {
     try {
       const st = statSync(firstWord);
@@ -138,8 +143,9 @@ export function isRunnableCommand(text, { env = process.env, run = spawnSync } =
       return false;
     }
   }
+  if (firstWord.includes('/')) return false;
   const homeBin = `${env?.HOME || homedir()}/.local/bin`;
-  const searchPath = [...extraPaths, env?.PATH, homeBin, '/opt/homebrew/bin', '/usr/local/bin', '/usr/bin', '/bin'].filter(Boolean).join(':');
+  const searchPath = [...extraPaths, homeBin, env?.PATH, '/opt/homebrew/bin', '/usr/local/bin', '/usr/bin', '/bin'].filter(Boolean).join(':');
   const res = run('/bin/sh', ['-c', 'command -v -- "$1" >/dev/null 2>&1', '_', firstWord], {
     env: { ...env, PATH: searchPath },
     encoding: 'utf8',

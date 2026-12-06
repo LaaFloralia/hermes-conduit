@@ -511,11 +511,25 @@ function fallbackPermissionLevel(a) {
   return null;
 }
 
+function normalizeWaiting(w) {
+  if (!w || typeof w !== 'object') return null;
+  return {
+    reason: typeof w.reason === 'string' && w.reason ? w.reason : null,
+    detail: typeof w.detail === 'string' && w.detail ? w.detail : null,
+    since: typeof w.since === 'string' && w.since ? w.since : null,
+    position: Number.isInteger(w.position) ? w.position : null,
+  };
+}
+
 export function snapshot(a, now) {
   const pending = a.pendingPermissions ?? [];
   const effort = a.effectiveThinkingOptionId ?? a.thinkingOptionId ?? null;
   const observed = { provider: a.provider, model: runningModel(a), effort };
+  const waiting = normalizeWaiting(a.waiting);
+  const queued = Number.isInteger(a.queued) && a.queued > 0 ? a.queued : 0;
+  const capacityQueued = Boolean(waiting) || (a.status === 'idle' && !a.activeTurn && queued > 0);
   return { title: a.title, daemonStatus: a.status, activeTurn: Boolean(a.activeTurn), archivedAt: a.archivedAt ?? null, engine: a.engine ?? null,
+    waiting, queued,
     // The harness the session actually runs on (LAA Work's `harness`: a provider whose new sessions
     // were moved, codex -> pi, names the one it was created on). Null from a daemon that does not say.
     harness: typeof a.harness === 'string' ? a.harness
@@ -525,7 +539,11 @@ export function snapshot(a, now) {
       : typeof a.runtimeInfo?.account === 'string' && a.runtimeInfo.account
         ? a.runtimeInfo.account
         : null,
-    phase: pending.length ? 'awaiting_decision' : a.status === 'idle' && !a.activeTurn ? 'awaiting_review' : a.status,
+    phase: pending.length ? 'awaiting_decision'
+      : a.status === 'error' ? 'error'
+      : capacityQueued ? 'running'
+      : a.status === 'idle' && !a.activeTurn ? 'awaiting_review'
+      : a.status,
     pending,
     // Prefer the engine's provider-neutral permission level (0 read-only, 1 asks, 2 acts freely);
     // the fallback reads older engine snapshots without depending on a Bridge-created mode.

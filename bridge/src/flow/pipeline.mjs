@@ -41,6 +41,10 @@ const PACKAGE_BUSY = ['running', 'returned', 'blocked'];
 const PACKAGE_DONE = ['verified', 'waived'];
 const PACKAGE_SETTLED = ['verified', 'waived', 'stopped'];
 const NO_RETRY = ['model_choice_invalid', 'profile_unsupported', 'payload_invalid', 'project_default_unavailable', 'owner_approval_required'];
+const CAPACITY_NOTICE_RE = /^\s*\[Notice\]\s*Waiting for Mac mini capacity\b/i;
+const MAX_EMPTY_RETRIES = 2;
+const isEmptyOrCapacityOnly = (text) => typeof text !== 'string' || !text.trim() || CAPACITY_NOTICE_RE.test(text.trim());
+const isSessionCapacityWaiting = (row) => Boolean(row && (row.waiting || (Number(row.queued) > 0 && row.phase !== 'error')));
 const chars = (value, max) => { const all = [...String(value ?? '')]; return all.length > max ? `${all.slice(0, max - 1).join('')}…` : all.join(''); };
 const codeOf = (error) => (error instanceof BridgeError ? error.code : error?.message && /^[a-z0-9_:.-]{1,80}$/i.test(error.message) ? error.message : 'internal_error');
 
@@ -295,7 +299,7 @@ export function createFlowPipeline({ flows, inbox, requirements, projects, sessi
         flows.advance(flow.id, 'advising', 'advising', { advisor: { ...advisor, profile, sessionId, state: 'running', startedAt: beganAt, requireStaffSynthesis: true }, ...ok });
       } catch (error) {
         const code = codeOf(error);
-        if (code === 'request_id_conflict' && (advisor.launchNonce ?? 0) < 3) {
+        if (code === 'request_id_conflict' && (advisor.launchNonce ?? 0) < 5) {
           flows.advance(flow.id, 'advising', 'advising', { advisor: { ...advisor, profile, launchNonce: (advisor.launchNonce ?? 0) + 1, reason: `${profile}:request_id_conflict_retry` } });
           return;
         }
@@ -699,7 +703,7 @@ export function createFlowPipeline({ flows, inbox, requirements, projects, sessi
   // that changed the phase first) is offered from its stored row, under the same key.
   function reconcileSession(flow, sessionId, role = 'package') {
     const row = sessionId ? sessionStore.get(sessionId) : null;
-    if (!row) return null;
+    if (!row || isSessionCapacityWaiting(row)) return null;
     const input = sessionEvent({ current: row, reconciled: true, hasOpenDecision: false });
     if (!input) return null;
     const offered = offerSession({ ...input, packet: { ...input.packet, reconciled: true } }, row);
@@ -742,7 +746,8 @@ export function createFlowPipeline({ flows, inbox, requirements, projects, sessi
           flows.setPackage(flow.id, ready.id, (draft) => { draft.task = task; });
         }
         const beganAt = stamp();
-        const { sessionId, session } = await runners.startSession({ requestId: `${flow.id}:${ready.id}`, projectId: current.projectId, requirementId: ready.requirementId,
+        const nonce = ready.launchNonce ? `:r${ready.launchNonce}` : '';
+        const { sessionId, session } = await runners.startSession({ requestId: `${flow.id}:${ready.id}${nonce}`, projectId: current.projectId, requirementId: ready.requirementId,
           profile: ready.profile, name: sessionName('実装', chars(ready.title, 28)), task });
         flows.setPackage(flow.id, ready.id, (draft, whole) => { Object.assign(draft, { sessionId, state: 'running', startedAt: beganAt,
           ...(session?.profile && session.profile !== ready.profile ? { effectiveProfile: session.profile } : {}),
@@ -753,6 +758,11 @@ export function createFlowPipeline({ flows, inbox, requirements, projects, sessi
         // the configured implementation default before the failure rule applies. Mythos packages
         // are manual/no-substitute seats and must never be rewritten to another profile.
         const code = codeOf(error);
+        if (code === 'request_id_conflict' && (ready.launchNonce ?? 0) < 3) {
+          flows.setPackage(flow.id, ready.id, (draft) => Object.assign(draft, { launchNonce: (draft.launchNonce ?? 0) + 1 }));
+          report('flow_package_request_id_conflict_retry', { flowId: flow.id, packageId: ready.id, launchNonce: (ready.launchNonce ?? 0) + 1 });
+          return;
+        }
         const fallback = cfg.implementation?.defaultProfile;
         const isMythos = typeof ready.profile === 'string' && ready.profile.startsWith('mythos-');
         if (!isMythos && ['model_choice_invalid', 'profile_unsupported'].includes(code) && fallback && fallback !== ready.profile && !ready.profileFallback) {
@@ -858,6 +868,7 @@ export function createFlowPipeline({ flows, inbox, requirements, projects, sessi
 
   // Decide who consumes a session event and attach what links it to a requirement.
   function offerSession(input, row) {
+    if (input.kind === 'session.returned' && isSessionCapacityWaiting(row)) return { event: null, created: false };
     const hit = findBySession(input.sessionId) ?? findClosedStoppedBySession(input.sessionId);
     const working = hit?.role === 'advisor' ? hit.flow.advisor : hit?.pkg;
     if (working && input.kind === 'session.returned' && !fresh(row, working)) return { event: null, created: false };
@@ -914,10 +925,14 @@ export function createFlowPipeline({ flows, inbox, requirements, projects, sessi
 
   function startGate(event, row) {
     if (!verifyGate || !verifyGate.enabled()) return false;
+    if (isSessionCapacityWaiting(row)) return false;
     const projectId = event.projectId ?? row?.projectId ?? null;
     if (!event.requirementId || !projectId) return false;
     const requirement = requirements.get(projectId, event.requirementId);
-    const checks = gateChecks(requirement);
+    const flow = event.flowId ? flows.get(event.flowId) : null;
+    const pkg = flow && event.packageId ? flow.packages.find((item) => item.id === event.packageId) ?? null : null;
+    const repo = pkg?.repo ?? flow?.request?.repo ?? null;
+    const checks = gateChecks(requirement, { repo });
     if (!checks.length) return false;
     inbox.annotate(event.id, { handler: GATE_HANDLER, projectId, packet: { verification: { state: 'running', by: CODE_VERIFIER, startedAt: stamp(), checks: checks.length } } });
     report('verify_gate_started', { inboxEventId: event.id, requirementId: requirement.id, checks: checks.length });
@@ -1239,7 +1254,36 @@ export function createFlowPipeline({ flows, inbox, requirements, projects, sessi
     reconcileInbox();
     const { events, exhausted } = inbox.claim({ limit, ids });
     const raised = exhausted.map((event) => ({ id: event.id, decisionId: raiseUnverified(event) }));
-    return { events: await Promise.all(events.map(packet)), exhausted: raised };
+    const ready = [];
+    for (const event of events) {
+      if (event.kind === 'session.returned' && event.sessionId) {
+        const stored = sessionStore.get(event.sessionId);
+        let live = stored;
+        let waiting = isSessionCapacityWaiting(stored);
+        if (!waiting && typeof runners.lastReply === 'function') {
+          const probe = await runners.lastReply(event.sessionId).catch(() => null);
+          if (probe !== null && isEmptyOrCapacityOnly(probe) && typeof runners.observeStatus === 'function') {
+            const observed = await runners.observeStatus(event.sessionId).catch(() => null);
+            if (observed) {
+              live = { ...(stored ?? {}), ...observed };
+              waiting = isSessionCapacityWaiting(live) || live.phase === 'running';
+            }
+          }
+        }
+        if (waiting) {
+          inbox.ack(event.id, { verdict: 'noted', note: '容量待ち・未実行のため照合を保留' }, { by: 'bridge' });
+          if (event.flowId && event.packageId) {
+            flows.setPackage(event.flowId, event.packageId, (draft) => {
+              if (draft.state === 'returned') Object.assign(draft, { state: 'running', returnedAt: null });
+            });
+          }
+          report('session_return_deferred_capacity_waiting', { eventId: event.id, sessionId: event.sessionId });
+          continue;
+        }
+      }
+      ready.push(await packet(event));
+    }
+    return { events: ready, exhausted: raised };
   }
 
   function requireVerdictTarget(event) {
@@ -1273,26 +1317,70 @@ export function createFlowPipeline({ flows, inbox, requirements, projects, sessi
     if (isSession && PACKAGE_SETTLED.includes(pkg?.state)) { effective = 'noted'; result.applied = 'superseded'; }
 
     // Multi-stage verification guard: accept verified ONLY when all 3 stages are recorded.
+    // Missing stages are a verifier omission, NEVER a worker implementation failure:
+    // reject the verdict with 422 so Monet supplies the missing stages without sending
+    // a bogus rework to the worker, incrementing pkg.rework, or filing failure Findings.
     if (isSession && effective === 'verified' && guards.multiStageVerify.enabled) {
       const stageEval = evaluateVerificationStages({ verdict, event, flow, pkg, requirement, session, verifierConfig: cfg.verifier });
       if (!stageEval.ok) {
-        effective = 'rework';
-        verdict.followup = missingStagesFollowup(stageEval);
-        verdict.note = missingStagesNote(stageEval);
-        result.applied = 'rework';
-        result.downgraded = 'missing_verification_stages';
-        result.missingStages = stageEval.missing;
-        result.stageReasons = stageEval.reasons;
-      } else {
-        result.stages = stageEval.stages;
-        result.verifierSelection = stageEval.selection;
+        throw new BridgeError(422, 'verify_stages_missing', missingStagesFollowup(stageEval));
+      }
+      result.stages = stageEval.stages;
+      result.verifierSelection = stageEval.selection;
+    }
+
+    // Empty-return / capacity-waiting guard: a session still queued for Mac mini capacity
+    // or exiting with 0-char empty output (no slip, no assistant reply) must NEVER increment
+    // pkg.rework, pollute failure-index, or raise '手直しが収束しません' on the Decision Board.
+    let cachedLastText = null;
+    if (isSession && effective === 'rework' && session) {
+      cachedLastText = await runners.lastReply?.(session.id).catch(() => '') ?? '';
+      if (isEmptyOrCapacityOnly(cachedLastText)) {
+        const observed = typeof runners.observeStatus === 'function'
+          ? await runners.observeStatus(session.id).catch(() => null)
+          : null;
+        const liveSession = observed ? { ...session, ...observed } : session;
+        if (isSessionCapacityWaiting(liveSession) || liveSession.phase === 'running') {
+          if (pkg && pkg.state === 'returned') {
+            flows.setPackage(flow.id, pkg.id, (draft) => Object.assign(draft, { state: 'running', returnedAt: null }));
+          }
+          const acked = inbox.ack(eventId, { verdict: 'noted', note: '容量待ち・実行中のため手直し再送を抑止' }, { by: 'bridge' });
+          report('rework_suppressed_capacity_waiting', { eventId, sessionId: session.id, flowId: flow?.id ?? null, packageId: pkg?.id ?? null });
+          return { event: acked.event, replayed: false, applied: 'waiting_capacity', suppressed: 'capacity_waiting' };
+        }
+        const prevEmptyRetries = pkg?.emptyRetries ?? 0;
+        if (!pkg || prevEmptyRetries < MAX_EMPTY_RETRIES) {
+          const beganAt = stamp();
+          await runners.send({
+            sessionId: session.id,
+            messageId: `${event.id}:empty-retry:${prevEmptyRetries + 1}`,
+            text: verdict.followup || 'Your previous turn produced no visible assistant reply or Handoff Slip. Continue the assigned task, verify real artifacts, and return a complete Handoff Slip (RESULT, REQUEST, CHANGED, VERIFIED, RESIDUAL, NEEDS_OWNER).',
+          });
+          if (pkg) {
+            flows.setPackage(flow.id, pkg.id, (draft) => Object.assign(draft, {
+              state: 'running',
+              emptyRetries: (draft.emptyRetries ?? 0) + 1,
+              returnedAt: null,
+              resumedAt: beganAt,
+            }));
+          }
+          const acked = inbox.ack(eventId, { verdict: 'noted', note: `空返却のため手直し回数を消費せず再実行（${prevEmptyRetries + 1}/${MAX_EMPTY_RETRIES}）` }, { by: 'bridge' });
+          report('rework_converted_to_empty_retry', { eventId, sessionId: session.id, emptyRetries: prevEmptyRetries + 1 });
+          return { event: acked.event, replayed: false, applied: 'empty_retry', emptyRetries: prevEmptyRetries + 1 };
+        }
+        // After MAX_EMPTY_RETRIES consecutive empty outputs with no assistant reply at all,
+        // stop cleanly without filing a spurious '手直しが収束しません' Decision Board card.
+        stopPackage(flow.id, pkg.id, { stopReason: 'empty_output_exhausted', note: '空返却が連続したため自動停止（判断ボード起票なし）' });
+        const acked = inbox.ack(eventId, { verdict: 'noted', note: '空返却が連続したため作業包を自動停止' }, { by: 'bridge' });
+        report('package_stopped_empty_output_exhausted', { eventId, sessionId: session.id, flowId: flow.id, packageId: pkg.id });
+        return { event: acked.event, replayed: false, applied: 'stopped', stopReason: 'empty_output_exhausted' };
       }
     }
 
     // Failure index guard: record rework, block only identical retries (same package, same signature, unchanged preconditions),
     // and enrich rework prompts with at most 3 matching known failure entries.
     if (isSession && effective === 'rework' && guards.failureIndex.enabled && resolvedFailureIndex) {
-      const lastText = session ? (await runners.lastReply?.(session.id).catch(() => '') ?? '') : '';
+      const lastText = cachedLastText !== null ? cachedLastText : (session ? (await runners.lastReply?.(session.id).catch(() => '') ?? '') : '');
       const changed = parseSlip(lastText).slip.CHANGED || '';
       const failedIds = verdict.acceptance.filter((item) => item.status === 'failed').map((item) => item.id).sort();
       const signature = result.downgraded
