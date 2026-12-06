@@ -3,6 +3,7 @@ import Foundation
 
 @MainActor
 protocol HaruRelaySocket: AnyObject {
+    var onOpen: (@MainActor () -> Void)? { get set }
     func send(_ data: Data) async throws
     func receive() async throws -> Data
     func close()
@@ -10,6 +11,10 @@ protocol HaruRelaySocket: AnyObject {
 }
 
 extension HaruRelaySocket {
+    var onOpen: (@MainActor () -> Void)? {
+        get { nil }
+        set {}
+    }
     func serverClose(within timeout: Duration) async -> GeminiLiveServerClose? { nil }
 }
 
@@ -17,6 +22,7 @@ private final class HaruRelaySocketDelegate: NSObject, URLSessionWebSocketDelega
     private let lock = NSLock()
     private var recordedClose: GeminiLiveServerClose?
     private var refusedRedirectStatus: Int?
+    var onDidOpen: (@Sendable () -> Void)?
 
     var serverClose: GeminiLiveServerClose? {
         lock.lock()
@@ -47,6 +53,14 @@ private final class HaruRelaySocketDelegate: NSObject, URLSessionWebSocketDelega
     func urlSession(
         _ session: URLSession,
         webSocketTask: URLSessionWebSocketTask,
+        didOpenWithProtocol protocol: String?
+    ) {
+        onDidOpen?()
+    }
+
+    func urlSession(
+        _ session: URLSession,
+        webSocketTask: URLSessionWebSocketTask,
         didCloseWith closeCode: URLSessionWebSocketTask.CloseCode,
         reason: Data?
     ) {
@@ -70,10 +84,12 @@ private final class HaruRelaySocketDelegate: NSObject, URLSessionWebSocketDelega
 /// Sends `Authorization: Bearer <token>` in headers only; disables caches, cookies, credentials, and redirects.
 @MainActor
 final class URLSessionHaruRelaySocket: HaruRelaySocket {
+    var onOpen: (@MainActor () -> Void)?
     private let delegate = HaruRelaySocketDelegate()
     private let session: URLSession
     private let task: URLSessionWebSocketTask
     private var closed = false
+    private var didNotifyOpen = false
 
     init(url: URL, token: String) {
         let config = URLSessionConfiguration.ephemeral
@@ -91,6 +107,13 @@ final class URLSessionHaruRelaySocket: HaruRelaySocket {
         request.setValue("laa-hortensia-haru/1.0", forHTTPHeaderField: "User-Agent")
         task = session.webSocketTask(with: request)
         task.maximumMessageSize = 4 * 1024 * 1024
+        delegate.onDidOpen = { [weak self] in
+            Task { @MainActor [weak self] in
+                guard let self, !self.closed, !self.didNotifyOpen else { return }
+                self.didNotifyOpen = true
+                self.onOpen?()
+            }
+        }
         task.resume()
     }
 

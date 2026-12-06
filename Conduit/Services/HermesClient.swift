@@ -1175,6 +1175,9 @@ final class HermesClient: ObservableObject {
     /// barge-in) stops without holding the group's queued stock. Only the
     /// owner's Stop holds it (2026-12-04).
     private(set) var laaStockInterruptKeep = false
+    /// Advertised on `gateway.ready` by a gateway that serves `laa.voice.prepare`
+    /// to prewarm a Local Live voice-turn session before the first utterance.
+    private(set) var laaHasVoicePrepare = false
     var onLAAGroupStock: ((String, LAAGroupStockSnapshot) -> Void)?
     /// `laa.group.speaker`: who answers next in a group conversation (runtime
     /// session id, optional speaker profile, optional closed source_kind,
@@ -1188,6 +1191,31 @@ final class HermesClient: ObservableObject {
 
     func laaGroupsRPC(_ method: String, params: [String: Any] = [:]) async throws -> AnyCodable {
         try await rpc(method, params: params, timeout: 12, scoped: false)
+    }
+
+    /// Outcome of `laa.voice.prepare`, which prewarms the voice-turn ACP session
+    /// ahead of the caller's first spoken turn without mutating chat state.
+    struct LAAVoicePrepareOutcome: Equatable {
+        let prepared: Bool
+        let reason: String?
+    }
+
+    /// Best-effort prewarm for a Local Live staff call's voice turn.
+    /// Returns nil when the gateway did not advertise `laa_voice_prepare`.
+    func prepareVoiceSession(_ sessionId: String, profile: String? = nil) async throws -> LAAVoicePrepareOutcome? {
+        guard laaHasVoicePrepare else { return nil }
+        let trimmed = sessionId.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return nil }
+        var params: [String: Any] = ["session_id": trimmed]
+        if let profile = profile?.trimmingCharacters(in: .whitespacesAndNewlines), !profile.isEmpty {
+            params["profile"] = profile
+        }
+        let result = try await rpc("laa.voice.prepare", params: params, timeout: 35)
+        let obj = result.objectValue ?? [:]
+        return LAAVoicePrepareOutcome(
+            prepared: obj["prepared"]?.boolValue == true,
+            reason: obj["reason"]?.stringValue
+        )
     }
 
     func laaGroupsMemberOptions(profile: String) async throws -> LAAGroupMemberOptionsResult {
@@ -1392,6 +1420,7 @@ final class HermesClient: ObservableObject {
         laaHasClientTurnID = false
         laaHasGroupStock = false
         laaStockInterruptKeep = false
+        laaHasVoicePrepare = false
         laaReplay = LAAChatEventReplay()
         laaReplayFlight = nil
         #endif
@@ -1810,6 +1839,7 @@ final class HermesClient: ObservableObject {
             laaHasGroups = payload?["laa_groups"]?.boolValue == true
             laaHasGroupStock = payload?["laa_group_stock"]?.boolValue == true
             laaStockInterruptKeep = payload?["laa_stock_interrupt_keep"]?.boolValue == true
+            laaHasVoicePrepare = payload?["laa_voice_prepare"]?.boolValue == true
             if laaHasGroups || laaHasGroupStock { onLAAGroupsReady?() }
         }
         guard laaReplay.admit(eventObject) else { return }
@@ -2134,6 +2164,7 @@ final class HermesClient: ObservableObject {
         #if LAA_BUILD
         laaHasGroupStock = false
         laaStockInterruptKeep = false
+        laaHasVoicePrepare = false
         #endif
         closedIntentionally = true
         stopKeepalive()

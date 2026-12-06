@@ -2,7 +2,7 @@
 
 最初に読む入口。社長の呼び名は「AIアプリ」「LAAアプリ」。ここには現行の進め方と状態だけを置き、経緯はgit logとLinearに任せる。古くなった記述は書き足さずに置き換える。
 
-最終更新: 2026-12-06（製品・gate `43772a2203cc`、iPhone TestFlight `2612060325`・Mac `2612060347` の配信版を記載。全9社員のLocal Live音声スロットを適用）
+最終更新: 2026-12-06（通話予熱 `laa.voice.prepare` ゲート・非汚染回帰試験 `LAACallVoiceRouteTests`・Haru/Local Live `LiveCallTrace` 開始区間計測を追加。前配信版は製品・gate `43772a2203cc`、iPhone TestFlight `2612060325`・Mac `2612060347`）
 
 ## 位置づけ
 

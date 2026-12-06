@@ -30,6 +30,8 @@ final class HaruLiveSession: GeminiLiveSessionControlling {
     var onConnectionReplaced: (@MainActor () -> Void)?
     /// Fired synchronously right before transitioning to `.failed` so AppState can trigger one-shot fallback.
     var onFatalFailure: (@MainActor (HaruFailureKind) -> Void)?
+    /// Metadata-only call-start trace marks (grant, socket open, setup_ack, first audio); never carries audio or text content.
+    var onTrace: (@MainActor (String) -> Void)?
 
     private(set) var state: GeminiLiveSession.State = .idle {
         didSet { if state != oldValue { onStateChange?(state) } }
@@ -60,6 +62,7 @@ final class HaruLiveSession: GeminiLiveSessionControlling {
     private var activeToken: String?
     private var issuedGrant = false
     private var hasAttemptedMidCallRecovery = false
+    private var hasLoggedFirstAudio = false
     private var burstGate = HaruSpeechBurstGate()
     private var uplinkBuffer = Data()
 
@@ -102,6 +105,7 @@ final class HaruLiveSession: GeminiLiveSessionControlling {
         sessionEpoch &+= 1
         let epoch = sessionEpoch
         hasAttemptedMidCallRecovery = false
+        hasLoggedFirstAudio = false
         issuedGrant = false
         burstGate.reset()
         wipeUplinkBuffer()
@@ -203,6 +207,7 @@ final class HaruLiveSession: GeminiLiveSessionControlling {
                 }
                 issuedGrant = true
                 grant = try raw.validated(allowedHosts: allowedRelayHosts())
+                onTrace?("Haru grant received")
             } catch let httpError as LAABridgeHTTPError where httpError.code == "haru_voice_slot_unavailable" {
                 fail(.voiceSlotUnavailable, epoch: epoch)
                 return
@@ -236,6 +241,13 @@ final class HaruLiveSession: GeminiLiveSessionControlling {
             let candidate = makeSocket(grant.url, grant.token)
             socket = candidate
             activeToken = grant.token
+            var loggedSocketOpen = false
+            let noteSocketOpen: @MainActor () -> Void = { [weak self] in
+                guard !loggedSocketOpen else { return }
+                loggedSocketOpen = true
+                self?.onTrace?("Haru socket open")
+            }
+            candidate.onOpen = noteSocketOpen
 
             let requestedSlot = voiceSlot ?? grant.voiceSlot
             let enforceStrictStaffSlot = (requestedSlot != nil && requestedSlot != "default") && (requireStaffVoice || grant.strict)
@@ -250,7 +262,8 @@ final class HaruLiveSession: GeminiLiveSessionControlling {
                 requestedSlot: requestedSlot,
                 strictStaffSlot: enforceStrictStaffSlot,
                 epoch: epoch,
-                hardDeadline: deadline
+                hardDeadline: deadline,
+                onSocketOpen: noteSocketOpen
             )
 
             guard !Task.isCancelled, sessionEpoch == epoch else {
@@ -306,7 +319,8 @@ final class HaruLiveSession: GeminiLiveSessionControlling {
         requestedSlot: String?,
         strictStaffSlot: Bool,
         epoch: UInt64,
-        hardDeadline: ContinuousClock.Instant
+        hardDeadline: ContinuousClock.Instant,
+        onSocketOpen: @MainActor () -> Void
     ) async -> HandshakeOutcome {
         let timeoutTask = Task { [handshakeTimeout] in
             let remaining = ContinuousClock.now.duration(to: hardDeadline)
@@ -321,6 +335,7 @@ final class HaruLiveSession: GeminiLiveSessionControlling {
 
         do {
             try await socket.send(setupFrame)
+            onSocketOpen()
             while !Task.isCancelled, sessionEpoch == epoch {
                 let raw = try await socket.receive()
                 switch HaruLiveProtocol.decode(raw) {
@@ -340,6 +355,7 @@ final class HaruLiveSession: GeminiLiveSessionControlling {
                     }
                     activeVoiceSlot = ack.voiceSlot ?? "default"
                     activeVoiceMode = ack.mode
+                    onTrace?("Haru setup_ack")
                     return .ready
                 case .handshake:
                     if strictStaffSlot {
@@ -409,6 +425,10 @@ final class HaruLiveSession: GeminiLiveSessionControlling {
                 guard !Task.isCancelled, sessionEpoch == epoch else { return }
                 switch HaruLiveProtocol.decode(raw) {
                 case .audio(let pcm24k):
+                    if !hasLoggedFirstAudio {
+                        hasLoggedFirstAudio = true
+                        onTrace?("Haru first audio")
+                    }
                     let events = burstGate.ingest(pcm24k)
                     for event in events {
                         if event == .turnComplete {

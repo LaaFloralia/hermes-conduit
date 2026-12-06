@@ -3665,6 +3665,8 @@ final class AppState: ObservableObject {
     var laaHaruStartToken: UUID?
     var laaCallHandoffCancellable: AnyCancellable?
     var laaCallHandoffTimeoutTask: Task<Void, Never>?
+    var laaLocalLivePrewarmTask: Task<Void, Never>?
+    private var laaLastPrewarmedPlanID: UUID?
     /// Test seams for Haru connect grants, WebSocket transport, and opt-in store.
     var laaHaruGrantProvider: HaruGrantProviding?
     var laaHaruSocketFactory: (@MainActor (URL, String) -> HaruRelaySocket)?
@@ -3730,6 +3732,62 @@ final class AppState: ObservableObject {
             savedVoice: savedVoice,
             dashboardID: activeDashboardID
         )
+    }
+
+    /// Best-effort fire-and-forget prewarm (`laa.voice.prepare`) for a Local Live
+    /// staff call whose chat is already attached (`voiceBackgroundJobSupervisor.liveThread`).
+    /// Never delays call start or the greeting; skipped for Haru Live, Gemini Live,
+    /// calls without an attached chat, or gateways without `laa_voice_prepare`.
+    @discardableResult
+    func scheduleLAALocalLivePrewarmIfNeeded() -> Task<Void, Never>? {
+        guard let plan = laaStaffCallPlan,
+              plan.activeVoiceEngine == .localLive,
+              laaLastPrewarmedPlanID != plan.id,
+              let thread = voiceBackgroundJobSupervisor.liveThread,
+              client?.laaHasVoicePrepare == true else {
+            return nil
+        }
+        laaLastPrewarmedPlanID = plan.id
+        laaLocalLivePrewarmTask?.cancel()
+        let planID = plan.id
+        let task = Task { @MainActor [weak self] in
+            guard let self, !Task.isCancelled else { return }
+            guard self.laaStaffCallPlan?.id == planID,
+                  self.laaStaffCallPlan?.activeVoiceEngine == .localLive else { return }
+            guard let client = try? await self.clientForVoiceRequest(),
+                  client.laaHasVoicePrepare else { return }
+            do {
+                let runtimeID = try await self.liveVoiceThreadRuntime(thread)
+                guard !Task.isCancelled,
+                      self.laaStaffCallPlan?.id == planID,
+                      self.laaStaffCallPlan?.activeVoiceEngine == .localLive else { return }
+                if let outcome = try await client.prepareVoiceSession(runtimeID, profile: thread.profile) {
+                    if outcome.prepared {
+                        LiveCallTrace.shared.note("Voice prewarm: prepared")
+                    } else {
+                        let slug = Self.laaSanitizedTraceToken(outcome.reason) ?? "skipped"
+                        LiveCallTrace.shared.note("Voice prewarm: skipped (\(slug))")
+                    }
+                }
+            } catch {
+                guard !Task.isCancelled else { return }
+                LiveCallTrace.shared.note("Voice prewarm: failed")
+            }
+        }
+        laaLocalLivePrewarmTask = task
+        return task
+    }
+
+    private static func laaSanitizedTraceToken(_ raw: String?) -> String? {
+        guard let raw else { return nil }
+        let allowed = raw.unicodeScalars.filter {
+            ($0.value >= 0x30 && $0.value <= 0x39)
+                || ($0.value >= 0x41 && $0.value <= 0x5A)
+                || ($0.value >= 0x61 && $0.value <= 0x7A)
+                || $0 == "_" || $0 == "-"
+        }
+        let token = String(String.UnicodeScalarView(allowed.prefix(40)))
+        return token.isEmpty ? nil : token
     }
     #endif
 
@@ -4752,9 +4810,24 @@ final class AppState: ObservableObject {
         let turns = localLiveTurns
         let hostContext = geminiLiveTokenClient
         let audio = makeLiveVoiceAudio(outputSampleRate: LocalLiveProtocol.sampleRate)
+        let tracedOutput = LAALocalLiveTracingOutput(
+            wrapping: audio.output,
+            onFirstAudio: { LiveCallTrace.shared.note("Local Live first audio") },
+            onFirstReplyAudio: { LiveCallTrace.shared.note("Local Live first reply audio") }
+        )
         let controller = GeminiLiveConversationController(
             makeSession: { [weak self] in
-                let session = LocalLiveSession(client: client)
+                tracedOutput.resetForCall()
+                var loggedFirstTranscript = false
+                var loggedFirstReplyDelta = false
+                let session = LocalLiveSession(
+                    client: client,
+                    openSocket: { request in
+                        LAALocalLiveTracingSocket(wrapping: URLSessionGeminiLiveSocket(request: request)) {
+                            LiveCallTrace.shared.note("Local Live socket open")
+                        }
+                    }
+                )
                 #if LAA_BUILD
                 // Dynamic per-staff Local Live voice slot selection on the Mac mini speech proxy.
                 session.voice = { [weak self] in self?.laaStaffCallPlan?.profile }
@@ -4769,13 +4842,26 @@ final class AppState: ObservableObject {
                 // The turns follow the newest session: a turn opened on an
                 // older one can't be answered on this socket.
                 turns.dropTurn()
-                session.onTurn = { turnID, text in turns.start(turnID: turnID, text: text) }
+                session.onTurn = { turnID, text in
+                    if !loggedFirstTranscript {
+                        loggedFirstTranscript = true
+                        LiveCallTrace.shared.note("Local Live first transcript")
+                    }
+                    turns.start(turnID: turnID, text: text)
+                }
                 session.onTurnCancel = { turnID in turns.cancel(turnID: turnID) }
                 // Live > Local: the host's fast model answers, and its
                 // tool calls run here as Grok Live's do.
                 session.agentSetup = { [weak self] in self?.localLiveAgentSetup() }
                 session.onTurnsDropped = { turns.dropTurn() }
-                turns.onDelta = { [weak session] turnID, text in session?.sendTurnDelta(turnID, text: text) }
+                turns.onDelta = { [weak session] turnID, text in
+                    if !loggedFirstReplyDelta {
+                        loggedFirstReplyDelta = true
+                        LiveCallTrace.shared.note("Local Live first reply delta")
+                        tracedOutput.armFirstReplyAudio()
+                    }
+                    session?.sendTurnDelta(turnID, text: text)
+                }
                 turns.onDone = { [weak session] turnID in session?.sendTurnDone(turnID) }
                 turns.onVisual = { [weak self] markdown in
                     self?.voiceBackgroundJobSupervisor.showOnScreen(
@@ -4808,7 +4894,7 @@ final class AppState: ObservableObject {
             // follows as a text update.
             tools: GeminiLiveToolBridge(supervisor: self.voiceBackgroundJobSupervisor, webSearch: hostContext, memory: hostContext, holdsJobCalls: false),
             input: audio.input,
-            output: audio.output,
+            output: tracedOutput,
             // The same "End conversation" phrases as the other voice modes.
             endConversationPhrases: { [weak self] in
                 guard let self else { return [] }
@@ -4869,6 +4955,9 @@ final class AppState: ObservableObject {
                 guard takeScheduledLiveVoiceStart(.localLive, id: scheduled) else { return }
                 // Not if it was called off on its waiting screen meanwhile.
                 guard !waited || waitedCallStarts(.localLive) else { return }
+                #if LAA_BUILD
+                _ = scheduleLAALocalLivePrewarmIfNeeded()
+                #endif
                 await localLiveController.start()
             }
         }
@@ -4935,9 +5024,12 @@ final class AppState: ObservableObject {
         if minimisedLiveVoice == .localLive { minimisedLiveVoice = nil }
         voiceBackgroundJobSupervisor.detachLiveThread()
         #if LAA_BUILD
+        laaLocalLivePrewarmTask?.cancel()
+        laaLocalLivePrewarmTask = nil
         // The employee's plan ends with its own call, not with another
         // engine's teardown at a call's start.
         if laaStaffCallPlan?.activeVoiceEngine == .localLive {
+            laaLastPrewarmedPlanID = nil
             laaStaffCallPlan = nil
             laaHaruFallbackNotice = nil
         }

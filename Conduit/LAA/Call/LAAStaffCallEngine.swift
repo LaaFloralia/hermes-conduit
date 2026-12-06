@@ -239,7 +239,13 @@ extension AppState {
     /// When Haru is eligible but stopped and `autoStart` is true, places this call on the
     /// fallback engine and fires a single-shot start request (respecting cooldown).
     func laaStaffCallRoute(profile: String, surface: LAAStaffCallSurface = .phone) async -> LAAEmployeeCallPlan.Route? {
+        let readStart = ContinuousClock.now
+        LiveCallTrace.shared.beginPending()
         let config = await LAAStaffCallEngineStore.shared.refresh()
+        let elapsed = readStart.duration(to: .now)
+        let elapsedMs = max(0, Int(elapsed.components.seconds * 1_000 + elapsed.components.attoseconds / 1_000_000_000_000_000))
+        let fresh = LAAStaffCallEngineStore.shared.lastRefreshSucceeded
+        LiveCallTrace.shared.notePending("Engine read done (\(elapsedMs)ms, fresh=\(fresh))")
         let fallback = await resolveStandardLAAStaffCallEngine(config: config, profile: profile)
         let optIn = laaHaruOptInStore
 

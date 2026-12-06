@@ -41,6 +41,37 @@ Monetを含む9社員（Monet・Argus・Morgan・Shannon・Euler・Talos・Ada�
 
 Watchの社員通話は `bridgeStartFor`（エンジン名 `staff`、社員profile）をiPhoneへ送る。iPhoneがMacの設定からエンジンを決め、Gemini Liveの接続情報かLocal Liveの接続情報を返す。Watchは返ってきた種類で通話する。iPhoneとWatchは同じ版に揃える：古いWatchが `gpt_live` を指定した開始は拒否される。
 
+## 通話LLMの選択と予熱（Prewarm）
+
+通話に使うLLMはエンジンごとに分かれる。アプリの配信なしでMac側の設定から切り替えられる。
+
+| エンジン | 通話時の処理モデル | 切替スイッチ（Mac側） | 会話モデルの扱い |
+|---|---|---|---|
+| Haru Live（`haru_live`） | Colab上のHaru-122B音声モデル専用（Hermesターン・道具・会話履歴・SOULを一切送らない） | `~/.config/laa/staff-call-engine.json` | チャットへ一切触れない |
+| Local Live（`local_live`） | 発話ターンへ `voice_turn: true`（`surface: "voice-live"`）を付けて社員チャットへ送り、Hermesが `auxiliary.voice_chat`（例: `laa-agy/gemini-4-hydrogen`）で処理した直後にチャットの元モデルへ復帰する | `/Users/laa/hq/harness/models.json` の `employees.voice`（`hydrogen-low`／`hydrogen-medium`／`inherit`）。`config.set` や `setModel` をアプリから送らない | 通話前後・異常終了後もチャットのモデル・effortは不変 |
+| Gemini Live（`gemini_live`） | `gemini-3.8-live`（音声直接接続） | `~/.config/laa/staff-call-engine.json` | チャットモデルを変更しない |
+
+- 旧ゲートウェイが `prompt.submit` の `voice_turn` を `4000` で拒否した時は、1回だけキーを外して再送し（再度のリトライはしない）、同一クライアントの以降の発話では省略する。
+- **音声セッション予熱（`laa.voice.prepare`）**: ゲートウェイが `gateway.ready` で `laa_voice_prepare: true` を通知している場合のみ、Local Liveの社員通話開始時に接続済みチャット（`VoiceBackgroundJobSupervisor.liveThread` をランタイムIDへ解決）に対して1回だけ非同期・fire-and-forgetで `laa.voice.prepare`（`{session_id}`）を呼ぶ。通話開始や挨拶を待たせず、結果は無視して `LiveCallTrace` に状態トークンだけを残す。Haru Live・Gemini Live・チャット未確定の通話（ウィジェット等）・フラグ未通知のゲートウェイでは一切呼ばない。
+
+## 接続待ちの計測（LiveCallTrace）と採用／見送り判断
+
+`LiveCallTrace` には発言内容・返信本文・トークンを一切含めず、通話開始の区切りだけを記録する（Gateway Diagnosticsの接続タイムラインへ同梱）。
+
+- **Haru Live**: `Engine read done (<ms>, fresh=<bool>)` → `Starting call` → `Haru grant received` → `Haru socket open` → `Haru setup_ack` → `Haru first audio`
+- **Local Live**: `Engine read done (<ms>, fresh=<bool>)` → `Starting call` → `Voice prewarm: prepared|skipped(<reason>)|failed` → `Local Live socket open` → `Local Live first transcript` → `Local Live first reply delta` → `Local Live first audio`（挨拶再生後の初回返信音声は `Local Live first reply audio`）
+
+通話開始経路の直列待ちおよび既存定数の検討結果（wp2ベースライン `hq/logs/2026-12-06-call-voice-baseline.md`・wp4実測 `hq/logs/2026-12-06-call-voice-prewarm.md` に基づく）:
+
+| 候補 | 判定 | 根拠 |
+|---|---|---|
+| Local Live通話開始と `laa.voice.prepare` の並行実行 | **採用** | wp2で初回コールド待ち（`ge_40k` e2e p50 3.571s / p90 9.076s）を確認、wp4実測で `setup_s` 1.840s→0.000s・`first_delta_s` -1.199s・キャッシュ95.5%を実証。接続・挨拶と並行化しクリティカルパスから除外 |
+| `GET /v1/calls/engine`（上限2s、p50 59ms / p90 323ms）とCallKit開始の並行化 | **見送り（直列維持）** | 接続前に `LAAEmployeeCallPlan` を固定する原則と、全エンジンOFF時にCallKit発信しない仕様（`testACallWithNoEngineSwitchedOnSaysSoAndPlacesNoCall`）を守るため直列を維持 |
+| `GET /v1/calls/engine` と `geminiLiveTokenClient.availability()` の並行化 | **見送り（直列維持）** | 本番で `gemini_live` は無効であり、ベースライン上この区間の待ちは0ms |
+| CallKit待機中の `localLiveClient.status()` 先行取得 | **保留（トレース取得後に再判断）** | wp2時点でクライアント側 `LiveCallTrace` の実測が0件（unknown）のため、推測での変更を避け今回追加したトレースで実測してから判断する |
+| `HaruLiveSession.handshakeTimeout`（5s） | **変更なし** | wp2の2026-12-05コールド検証では9スロット `prepareMs` p50 7.02sの記録があるが、タイムアウト延長は接続時間を短縮せず障害時の予備エンジン切替を遅らせるため、今回の `LiveCallTrace` でウォーム時の `setup_ack` 実測を取ってから再評価する |
+| `HaruLiveSession.recoveryBudget`（6s）・`uplinkInterval`（20ms）・`HaruSpeechBurstGate` 定数 | **変更なし** | ベースライン・トレース上で短縮根拠がなく、全二重安定性とバージイン品質の退行リスクを避けるため現行値を維持 |
+
 ## 確認
 
-`LAAEmployeeCallPlanTests` は、計画と声、エンジン設定の読み取りと保持、Gemini Liveが使えない時のLocal Liveへの切替、社員の範囲と道具、人格の取得、CallKitからLocal Liveまでの開始経路、CarPlay・ウィジェット・同意との競合を確認する。`LAAEmployeeCallContinuityTests` は名乗りと同じチャットの文脈、`HaruLiveVoiceTests` はHaruの厳格スロット拒否（`haru_voice_slot_unavailable`・`setup_ack` エラーおよびスロット／モード不一致）による1回限りのフォールバック、`excludedStaff` 除外、`autoStart` 単一起動とクールダウン、昇格後コピー・設定行状態・9/9スロット数表示を確認する。Bridge側は `bridge/test/calls-haru.test.mjs` と `bridge/test/calls.test.mjs` で単一起動・CU上限（429）・厳格スロット拒否（503）・設定サニタイズを確認する。`LAAStaffCallUITests` は通話からチャットへ戻る操作、消音、ライト・ダーク、出力先の画面を確認する。
+`LAAEmployeeCallPlanTests` は、計画と声、エンジン設定の読み取りと保持、Gemini Liveが使えない時のLocal Liveへの切替、社員の範囲と道具、人格の取得、CallKitからLocal Liveまでの開始経路、CarPlay・ウィジェット・同意との競合を確認する。`LAAEmployeeCallContinuityTests` は名乗りと同じチャットの文脈、`HaruLiveVoiceTests` はHaruの厳格スロット拒否（`haru_voice_slot_unavailable`・`setup_ack` エラーおよびスロット／モード不一致）による1回限りのフォールバック、`excludedStaff` 除外、`autoStart` 単一起動とクールダウン、昇格後コピー・設定行状態・9/9スロット数表示を確認する。`LAACallVoiceRouteTests` はLocal Liveの両経路（オープンチャット／バックグラウンド）での `voice_turn: true` 付与、テキスト入力での未付与、通話開始・発話・正常終了・異常切断を通じた `config.set` 非発火とチャットモデル／effort不変、`4000` 拒否時の1回限り再送、`laa_voice_prepare` ゲートとHaru／Gemini／チャット未確定時の非発火、および内容を含まない `LiveCallTrace` マークを確認する。Bridge側は `bridge/test/calls-haru.test.mjs` と `bridge/test/calls.test.mjs` で単一起動・CU上限（429）・厳格スロット拒否（503）・設定サニタイズを確認する。`LAAStaffCallUITests` は通話からチャットへ戻る操作、消音、ライト・ダーク、出力先の画面を確認する。

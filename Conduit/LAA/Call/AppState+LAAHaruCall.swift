@@ -83,6 +83,7 @@ extension AppState {
                 session.onFatalFailure = { [weak self] kind in
                     self?.laaHaruCallFailed(kind)
                 }
+                session.onTrace = { LiveCallTrace.shared.note($0) }
                 return session
             },
             availability: { .available(model: "haru") },

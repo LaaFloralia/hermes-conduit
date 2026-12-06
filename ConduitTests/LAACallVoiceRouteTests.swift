@@ -1,0 +1,605 @@
+#if LAA_BUILD
+import Foundation
+import XCTest
+@testable import Conduit
+
+/// Regression tests pinning LAA call voice routing, non-contamination, prewarm gating,
+/// and call-start trace marks without touching any production Bridge or Hermes host.
+@MainActor
+final class LAACallVoiceRouteTests: XCTestCase {
+    private let epoch = "voice-route-epoch"
+
+    // MARK: - Voice Turn Marking & Non-Contamination
+
+    func testLocalLiveBothPathsSendVoiceTurnWhileTypedTurnDoesNot() async throws {
+        let suite = "LAACallVoiceRouteTests.bothPaths.\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+
+        let (client, socket) = try await connect(profile: "laa-monet", capabilities: ["laa_voice_prepare": true])
+        defer { client.disconnect() }
+
+        let app = makeAppState(defaults: defaults, client: client, profile: "laa-monet", sessionID: "sess-open")
+        app.laaApplyChatModelReport(sessionID: "sess-open", model: "gemini-4-neon", provider: "laa-agy", effort: "high")
+        app.laaStaffCallPlan = LAAEmployeeCallPlan.make(profile: "laa-monet", engine: .localLive, savedVoice: nil)
+
+        let beforeShown = app.laaChatRuntime.shown(for: ["sess-open"])
+        XCTAssertEqual(beforeShown.model, "gemini-4-neon")
+        XCTAssertEqual(beforeShown.effort, "high")
+
+        // 1) Open-chat composer path (`chat.runtimeID == app.activeSessionId`)
+        app.voiceBackgroundJobSupervisor.attachLiveThread(
+            VoiceThreadTarget(runtimeSessionID: "sess-open", storedSessionID: "stored-open", title: "Monet", profile: nil)
+        )
+        app.localLiveTurns.start(turnID: "turn-open", text: "今日の予定を教えて")
+        let openSubmit = try await waitForRequest("prompt.submit", socket, occurrence: 1)
+        let openParams = try XCTUnwrap(openSubmit["params"] as? [String: Any])
+        XCTAssertEqual(openParams["session_id"] as? String, "sess-open")
+        XCTAssertEqual(openParams["surface"] as? String, AppState.spokenPromptSurface)
+        XCTAssertEqual(openParams["voice_turn"] as? Bool, true)
+        try socket.reply(openSubmit, ["status": "streaming"])
+        let openComplete = StreamEvent.messageComplete(sessionId: "sess-open", messageId: "m1", content: "了解です。", reasoning: nil)
+        app.handleStreamEvent(openComplete)
+        app.localLiveTurns.observe(openComplete)
+
+        // 2) Background path (`chat.runtimeID != app.activeSessionId`)
+        app.voiceBackgroundJobSupervisor.attachLiveThread(
+            VoiceThreadTarget(runtimeSessionID: "sess-bg", storedSessionID: "stored-bg", title: "Monet BG", profile: nil)
+        )
+        let responder = Task { @MainActor in
+            var answered = Set<Int>()
+            while !Task.isCancelled {
+                for req in socket.requests {
+                    guard let id = req["id"] as? Int, !answered.contains(id),
+                          let method = req["method"] as? String else { continue }
+                    switch method {
+                    case "session.active_list":
+                        answered.insert(id)
+                        try? socket.reply(req, [
+                            "sessions": [[
+                                "session_id": "sess-bg",
+                                "stored_session_id": "stored-bg",
+                                "running": false
+                            ]]
+                        ])
+                    case "prompt.submit":
+                        if let params = req["params"] as? [String: Any],
+                           params["session_id"] as? String == "sess-bg" {
+                            answered.insert(id)
+                            try? socket.reply(req, ["status": "streaming"])
+                        }
+                    default:
+                        continue
+                    }
+                }
+                try? await Task.sleep(for: .milliseconds(5))
+            }
+        }
+        defer { responder.cancel() }
+
+        app.localLiveTurns.start(turnID: "turn-bg", text: "別の話を確認して")
+        let bgSubmit = try await waitForRequest("prompt.submit", socket, occurrence: 2)
+        let bgParams = try XCTUnwrap(bgSubmit["params"] as? [String: Any])
+        XCTAssertEqual(bgParams["session_id"] as? String, "sess-bg")
+        XCTAssertEqual(bgParams["surface"] as? String, AppState.spokenPromptSurface)
+        XCTAssertEqual(bgParams["voice_turn"] as? Bool, true)
+        app.localLiveTurns.observe(.messageComplete(sessionId: "sess-bg", messageId: "m2", content: "確認しました。", reasoning: nil))
+
+        // 3) Typed turn must NOT carry `voice_turn` or `surface: voice-live`
+        let typedTask = Task { await app.submitComposer(text: "通常のテキスト入力です") }
+        let typedSubmit = try await waitForRequest("prompt.submit", socket, occurrence: 3)
+        let typedParams = try XCTUnwrap(typedSubmit["params"] as? [String: Any])
+        XCTAssertEqual(typedParams["session_id"] as? String, "sess-open")
+        XCTAssertNil(typedParams["voice_turn"])
+        XCTAssertNil(typedParams["surface"])
+        try socket.reply(typedSubmit, ["status": "streaming"])
+        _ = await typedTask.value
+        app.handleStreamEvent(.messageComplete(sessionId: "sess-open", messageId: "m3", content: "承知しました。", reasoning: nil))
+
+        // Non-contamination invariants
+        assertNoModelMutationRPCs(in: socket)
+        let afterShown = app.laaChatRuntime.shown(for: ["sess-open"])
+        XCTAssertEqual(app.runtime.model, "gemini-4-neon")
+        XCTAssertEqual(app.runtime.provider, "laa-agy")
+        XCTAssertEqual(app.runtime.reasoningEffort, "high")
+        XCTAssertEqual(afterShown.model, beforeShown.model)
+        XCTAssertEqual(afterShown.effort, beforeShown.effort)
+    }
+
+    func testCallLifecycleNormalEndAndAbnormalDropNeverMutateChatModelOrIssueConfigSet() async throws {
+        let suite = "LAACallVoiceRouteTests.lifecycle.\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+
+        let (client, socket) = try await connect(profile: "laa-cto", capabilities: ["laa_voice_prepare": true])
+        defer { client.disconnect() }
+
+        let app = makeAppState(defaults: defaults, client: client, profile: "laa-cto", sessionID: "sess-cto")
+        app.localLiveClient = offlineLocalLiveClient()
+        app.laaApplyChatModelReport(sessionID: "sess-cto", model: "claude-opus-5-5", provider: "claude-code", effort: "medium")
+
+        let beforeShown = app.laaChatRuntime.shown(for: ["sess-cto"])
+        let thread = VoiceThreadTarget(runtimeSessionID: "sess-cto", storedSessionID: "stored-cto", title: "CTO", profile: nil)
+
+        // Cycle 1: Call start (with prewarm) -> spoken turn -> normal end
+        let plan1 = try XCTUnwrap(LAAEmployeeCallPlan.make(profile: "laa-cto", engine: .localLive, savedVoice: nil))
+        app.laaStaffCallPlan = plan1
+        app.voiceBackgroundJobSupervisor.attachLiveThread(thread)
+        let prewarm1 = app.scheduleLAALocalLivePrewarmIfNeeded()
+        XCTAssertNotNil(prewarm1)
+        let prepareReq1 = try await waitForRequest("laa.voice.prepare", socket, occurrence: 1)
+        let prepareParams1 = try XCTUnwrap(prepareReq1["params"] as? [String: Any])
+        XCTAssertEqual(prepareParams1["session_id"] as? String, "sess-cto")
+        try socket.reply(prepareReq1, ["prepared": true])
+        await prewarm1?.value
+
+        // Calling again for the same call plan must be a no-op (once per call)
+        XCTAssertNil(app.scheduleLAALocalLivePrewarmIfNeeded())
+
+        app.localLiveTurns.start(turnID: "t1", text: "状況を教えて")
+        let submit1 = try await waitForRequest("prompt.submit", socket, occurrence: 1)
+        XCTAssertEqual((submit1["params"] as? [String: Any])?["voice_turn"] as? Bool, true)
+        try socket.reply(submit1, ["status": "streaming"])
+        let complete1 = StreamEvent.messageComplete(sessionId: "sess-cto", messageId: "m1", content: "問題ありません。", reasoning: nil)
+        app.handleStreamEvent(complete1)
+        app.localLiveTurns.observe(complete1)
+
+        // Normal end
+        app.closeLocalLiveConversation()
+        XCTAssertNil(app.laaStaffCallPlan)
+        assertNoModelMutationRPCs(in: socket)
+        XCTAssertEqual(app.runtime.model, "claude-opus-5-5")
+        XCTAssertEqual(app.runtime.provider, "claude-code")
+        XCTAssertEqual(app.runtime.reasoningEffort, "medium")
+        XCTAssertEqual(app.laaChatRuntime.shown(for: ["sess-cto"]).model, beforeShown.model)
+        XCTAssertEqual(app.laaChatRuntime.shown(for: ["sess-cto"]).effort, beforeShown.effort)
+
+        // Cycle 2: Call start -> spoken turn -> abnormal drop mid-reply
+        let plan2 = try XCTUnwrap(LAAEmployeeCallPlan.make(profile: "laa-cto", engine: .localLive, savedVoice: nil))
+        app.laaStaffCallPlan = plan2
+        app.voiceBackgroundJobSupervisor.attachLiveThread(thread)
+        app.localLiveTurns.start(turnID: "t2", text: "ビルドはどうなってる")
+        let submit2 = try await waitForRequest("prompt.submit", socket, occurrence: 2)
+        XCTAssertEqual((submit2["params"] as? [String: Any])?["voice_turn"] as? Bool, true)
+        try socket.reply(submit2, ["status": "streaming"])
+
+        // Abnormal drop before messageComplete arrives
+        app.localLiveTurns.dropTurn()
+        socket.drop()
+        app.closeLocalLiveConversation()
+
+        assertNoModelMutationRPCs(in: socket)
+        XCTAssertEqual(app.runtime.model, "claude-opus-5-5")
+        XCTAssertEqual(app.runtime.provider, "claude-code")
+        XCTAssertEqual(app.runtime.reasoningEffort, "medium")
+        XCTAssertEqual(app.laaChatRuntime.shown(for: ["sess-cto"]).model, beforeShown.model)
+        XCTAssertEqual(app.laaChatRuntime.shown(for: ["sess-cto"]).effort, beforeShown.effort)
+    }
+
+    func testVoiceTurn4000RefusalResendsOnceWithoutKeyAndDoesNotRetryAgain() async throws {
+        // Case A: 4000 on first voice turn -> resends once without voice_turn -> succeeds;
+        // subsequent voice turns omit voice_turn directly without retry.
+        do {
+            let (client, socket) = try await connect(profile: "laa-monet")
+            defer { client.disconnect() }
+
+            let send1 = Task {
+                try await client.sendPrompt("sess-1", text: "もしもし", surface: AppState.spokenPromptSurface, voiceTurn: true)
+            }
+            let first = try await waitForRequest("prompt.submit", socket, occurrence: 1)
+            let firstParams = try XCTUnwrap(first["params"] as? [String: Any])
+            XCTAssertEqual(firstParams["voice_turn"] as? Bool, true)
+            XCTAssertEqual(firstParams["surface"] as? String, AppState.spokenPromptSurface)
+
+            try socket.deliver([
+                "jsonrpc": "2.0",
+                "id": try XCTUnwrap(first["id"]),
+                "error": [
+                    "code": 4000,
+                    "message": "invalid params for prompt.submit: voice_turn: Extra inputs are not permitted"
+                ]
+            ])
+
+            let resend = try await waitForRequest("prompt.submit", socket, occurrence: 2)
+            let resendParams = try XCTUnwrap(resend["params"] as? [String: Any])
+            XCTAssertNil(resendParams["voice_turn"])
+            XCTAssertEqual(resendParams["surface"] as? String, AppState.spokenPromptSurface)
+            try socket.reply(resend, ["status": "streaming"])
+            let outcome = try await send1.value
+            XCTAssertEqual(outcome, .accepted)
+
+            let send2 = Task {
+                try await client.sendPrompt("sess-1", text: "次のお願い", surface: AppState.spokenPromptSurface, voiceTurn: true)
+            }
+            let third = try await waitForRequest("prompt.submit", socket, occurrence: 3)
+            XCTAssertNil((third["params"] as? [String: Any])?["voice_turn"])
+            try socket.reply(third, ["status": "streaming"])
+            _ = try await send2.value
+            XCTAssertEqual(socket.methods.filter { $0 == "prompt.submit" }.count, 3)
+            assertNoModelMutationRPCs(in: socket)
+        }
+
+        // Case B: If the single resend ALSO fails with 4000, it must NOT retry a third time.
+        do {
+            let (client, socket) = try await connect(profile: "laa-monet")
+            defer { client.disconnect() }
+
+            let send = Task {
+                try await client.sendPrompt("sess-2", text: "テスト", surface: AppState.spokenPromptSurface, voiceTurn: true)
+            }
+            let first = try await waitForRequest("prompt.submit", socket, occurrence: 1)
+            XCTAssertEqual((first["params"] as? [String: Any])?["voice_turn"] as? Bool, true)
+            try socket.deliver([
+                "jsonrpc": "2.0",
+                "id": try XCTUnwrap(first["id"]),
+                "error": [
+                    "code": 4000,
+                    "message": "invalid params for prompt.submit: voice_turn: Extra inputs are not permitted"
+                ]
+            ])
+
+            let second = try await waitForRequest("prompt.submit", socket, occurrence: 2)
+            XCTAssertNil((second["params"] as? [String: Any])?["voice_turn"])
+            try socket.deliver([
+                "jsonrpc": "2.0",
+                "id": try XCTUnwrap(second["id"]),
+                "error": [
+                    "code": 4000,
+                    "message": "invalid params for prompt.submit: voice_turn: Extra inputs are not permitted"
+                ]
+            ])
+
+            do {
+                _ = try await send.value
+                XCTFail("Expected second 4000 refusal to throw instead of retrying again")
+            } catch let rpcError as RpcError {
+                XCTAssertEqual(rpcError.code, 4000)
+            }
+            try await Task.sleep(for: .milliseconds(30))
+            XCTAssertEqual(socket.methods.filter { $0 == "prompt.submit" }.count, 2)
+            assertNoModelMutationRPCs(in: socket)
+        }
+    }
+
+    // MARK: - Prewarm Flag Gating & Engine Exclusions
+
+    func testVoicePrepareFlagGatingAndExclusions() async throws {
+        let suite = "LAACallVoiceRouteTests.prewarm.\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+
+        // 1) Flag absent -> never calls laa.voice.prepare
+        let (noFlagClient, noFlagSocket) = try await connect(profile: "laa-monet", capabilities: [:])
+        XCTAssertFalse(noFlagClient.laaHasVoicePrepare)
+        let appNoFlag = makeAppState(defaults: defaults, client: noFlagClient, profile: "laa-monet", sessionID: "sess-1")
+        appNoFlag.laaStaffCallPlan = LAAEmployeeCallPlan.make(profile: "laa-monet", engine: .localLive, savedVoice: nil)
+        appNoFlag.voiceBackgroundJobSupervisor.attachLiveThread(
+            VoiceThreadTarget(runtimeSessionID: "sess-1", storedSessionID: "stored-1", title: "Monet", profile: nil)
+        )
+        XCTAssertNil(appNoFlag.scheduleLAALocalLivePrewarmIfNeeded())
+        let directNil = try await noFlagClient.prepareVoiceSession("sess-1")
+        XCTAssertNil(directNil)
+        XCTAssertFalse(noFlagSocket.methods.contains("laa.voice.prepare"))
+        noFlagClient.disconnect()
+
+        // 2) Flag present -> excluded for Haru Live, Gemini Live, and Local Live without attached chat
+        let (client, socket) = try await connect(profile: "laa-monet", capabilities: ["laa_voice_prepare": true])
+        XCTAssertTrue(client.laaHasVoicePrepare)
+        let app = makeAppState(defaults: defaults, client: client, profile: "laa-monet", sessionID: "sess-2")
+        let thread = VoiceThreadTarget(runtimeSessionID: "sess-2", storedSessionID: "stored-2", title: "Monet", profile: nil)
+
+        // No chat attached yet
+        app.laaStaffCallPlan = LAAEmployeeCallPlan.make(profile: "laa-monet", engine: .localLive, savedVoice: nil)
+        app.voiceBackgroundJobSupervisor.detachLiveThread()
+        XCTAssertNil(app.scheduleLAALocalLivePrewarmIfNeeded())
+
+        // Haru Live (even with attached chat)
+        app.voiceBackgroundJobSupervisor.attachLiveThread(thread)
+        app.laaStaffCallPlan = LAAEmployeeCallPlan.make(profile: "laa-monet", route: .haru(fallback: .localLive), savedVoice: nil)
+        XCTAssertNil(app.scheduleLAALocalLivePrewarmIfNeeded())
+
+        // Gemini Live (even with attached chat)
+        app.laaStaffCallPlan = LAAEmployeeCallPlan.make(profile: "laa-monet", engine: .geminiLive, savedVoice: nil)
+        XCTAssertNil(app.scheduleLAALocalLivePrewarmIfNeeded())
+
+        try await Task.sleep(for: .milliseconds(30))
+        XCTAssertFalse(socket.methods.contains("laa.voice.prepare"))
+
+        // Local Live with attached chat -> sends once, records sanitized trace mark, ignores skip outcome
+        LiveCallTrace.shared.begin("Local Live")
+        app.laaStaffCallPlan = LAAEmployeeCallPlan.make(profile: "laa-monet", engine: .localLive, savedVoice: nil)
+        let task = app.scheduleLAALocalLivePrewarmIfNeeded()
+        XCTAssertNotNil(task)
+        let req = try await waitForRequest("laa.voice.prepare", socket, occurrence: 1)
+        try socket.reply(req, ["prepared": false, "reason": "already_live"])
+        await task?.value
+        XCTAssertTrue(LiveCallTrace.shared.steps.contains { $0.contains("Voice prewarm: skipped (already_live)") })
+
+        client.disconnect()
+        XCTAssertFalse(client.laaHasVoicePrepare)
+    }
+
+    // MARK: - Call-Start Trace Marks (No Content)
+
+    func testCallStartTraceMarksForHaruAndLocalLiveContainNoContent() async throws {
+        // 1) Pending engine-read mark stays hidden before begin, then attaches cleanly on begin
+        let trace = LiveCallTrace()
+        let t0 = Date(timeIntervalSince1970: 2_000)
+        trace.beginPending(at: t0)
+        trace.notePending("Engine read done (48ms, fresh=true)", at: t0 + 0.05)
+        XCTAssertNil(trace.report, "Pre-connect pending marks must not publish a report before a call begins")
+        trace.begin("Haru Live", at: t0 + 0.2)
+        XCTAssertEqual(trace.steps.count, 2)
+        XCTAssertTrue(trace.steps[0].contains("Engine read done (48ms, fresh=true)"))
+        XCTAssertTrue(trace.steps[1].contains("Starting call"))
+
+        // 2) HaruLiveSession emits grant received -> socket open -> setup_ack -> first audio
+        let provider = RouteTestHaruGrantProvider()
+        let haruSocket = RouteTestHaruSocket()
+        let session = HaruLiveSession(
+            grantProvider: provider,
+            allowedRelayHosts: { ["relay.example.test"] },
+            voiceSlot: "laa-monet",
+            makeSocket: { _, _ in haruSocket },
+            uplinkInterval: .milliseconds(10)
+        )
+        var haruMarks: [String] = []
+        session.onTrace = { haruMarks.append($0) }
+        haruSocket.pushIncoming(Data([HaruLiveProtocol.kindSetup])
+            + Data("{\"type\":\"setup_ack\",\"ok\":true,\"requested_slot\":\"monet\",\"voice_slot\":\"monet\",\"mode\":\"custom_slot\"}".utf8))
+        haruSocket.pushIncoming(Data([HaruLiveProtocol.kindPCMOut]) + Data(repeating: 0x05, count: 960))
+        session.start()
+        try await wait { haruMarks.contains("Haru first audio") }
+        XCTAssertEqual(haruMarks, [
+            "Haru grant received",
+            "Haru socket open",
+            "Haru setup_ack",
+            "Haru first audio"
+        ])
+        XCTAssertFalse(haruMarks.joined(separator: "\n").contains(RouteTestHaruGrantProvider.tokenSecret))
+        session.stop()
+
+        // 3) Local Live tracing wrappers emit socket open + first audio + first reply audio without content
+        var localMarks: [String] = []
+        let innerSocket = RouteTestGeminiSocket()
+        let tracedSocket = LAALocalLiveTracingSocket(wrapping: innerSocket) {
+            localMarks.append("Local Live socket open")
+        }
+        try await tracedSocket.send("{\"type\":\"session.update\"}")
+        try await tracedSocket.send("{\"type\":\"ping\"}")
+        XCTAssertEqual(localMarks, ["Local Live socket open"])
+
+        let innerOutput = RouteTestAudioOutput()
+        let tracedOutput = LAALocalLiveTracingOutput(
+            wrapping: innerOutput,
+            onFirstAudio: { localMarks.append("Local Live first audio") },
+            onFirstReplyAudio: { localMarks.append("Local Live first reply audio") }
+        )
+        try tracedOutput.play(Data(repeating: 0x01, count: 64), sampleRate: 24_000)
+        try tracedOutput.play(Data(repeating: 0x02, count: 64), sampleRate: 24_000)
+        tracedOutput.armFirstReplyAudio()
+        try tracedOutput.play(Data(repeating: 0x03, count: 64), sampleRate: 24_000)
+        try tracedOutput.play(Data(repeating: 0x04, count: 64), sampleRate: 24_000)
+        XCTAssertEqual(localMarks, [
+            "Local Live socket open",
+            "Local Live first audio",
+            "Local Live first reply audio"
+        ])
+    }
+
+    // MARK: - Helpers
+
+    private func assertNoModelMutationRPCs(in socket: RecordingRPCSocket, file: StaticString = #filePath, line: UInt = #line) {
+        let forbidden = socket.methods.filter { method in
+            method == "config.set" || method.contains("set_model") || method.contains("model.set")
+        }
+        XCTAssertTrue(forbidden.isEmpty, "Unexpected model/config mutation RPCs during call: \(forbidden)", file: file, line: line)
+    }
+
+    private func makeAppState(defaults: UserDefaults, client: HermesClient, profile: String, sessionID: String) -> AppState {
+        let app = AppState(
+            defaults: defaults,
+            loadSavedConnection: false,
+            sessionPresentationCache: SessionPresentationCache(defaults: defaults)
+        )
+        app.setActiveProfileForTesting(profile)
+        app.client = client
+        app.connection = client.connection
+        app.isConnected = true
+        app.activeSessionId = sessionID
+        return app
+    }
+
+    private func offlineLocalLiveClient() -> LocalLiveClient {
+        LocalLiveClient(
+            request: { _, _, _, _ in ["ok": true, "available": false, "reason": "test offline"] },
+            mintTicket: { throw DashboardTicketBridgeError.notReady },
+            socketRequest: { _, _ in throw DashboardTicketBridgeError.notReady }
+        )
+    }
+
+    private func connect(profile: String? = nil, capabilities: [String: Any] = [:]) async throws -> (HermesClient, RecordingRPCSocket) {
+        let transport = RecordingRPCTransport()
+        let client = HermesClient(
+            connection: .init(baseUrl: "https://voice-route.invalid", ticket: "fixture"),
+            profile: profile,
+            transportFactory: { transport },
+            monitorsPath: false
+        )
+        let connected = Task { try await client.connect() }
+        try await wait { transport.open != nil }
+        transport.open?(transport.socket)
+        try await connected.value
+        var payload = capabilities
+        payload["replay_epoch"] = epoch
+        try transport.socket.event(["type": "gateway.ready", "payload": payload])
+        let handshake = try await waitForRequest("client.capabilities", transport.socket)
+        try transport.socket.reply(handshake, [:])
+        return (client, transport.socket)
+    }
+
+    private func waitForRequest(_ method: String, _ socket: RecordingRPCSocket, occurrence: Int = 1) async throws -> [String: Any] {
+        try await wait { socket.requests.filter { $0["method"] as? String == method }.count >= occurrence }
+        return socket.requests.filter { $0["method"] as? String == method }[occurrence - 1]
+    }
+
+    private func wait(_ condition: () -> Bool) async throws {
+        for _ in 0..<500 {
+            if condition() { return }
+            try await Task.sleep(for: .milliseconds(2))
+        }
+        struct FixtureTimeout: Error {}
+        XCTFail("Fixture did not reach expected state")
+        throw FixtureTimeout()
+    }
+}
+
+private final class RecordingRPCTransport: HermesWebSocketTransport {
+    let socket = RecordingRPCSocket()
+    var open: ((any HermesWebSocket) -> Void)?
+    func makeSocket(
+        request: URLRequest,
+        onOpen: @escaping (any HermesWebSocket) -> Void,
+        onCloseBeforeOpen: @escaping (any HermesWebSocket) -> Void
+    ) -> any HermesWebSocket {
+        open = onOpen
+        return socket
+    }
+    func invalidate() {}
+}
+
+private final class RecordingRPCSocket: HermesWebSocket, @unchecked Sendable {
+    private struct Disconnected: Error {}
+    private let lock = NSLock()
+    private var _requests: [[String: Any]] = []
+    private let stream = AsyncThrowingStream<URLSessionWebSocketTask.Message, Error>.makeStream()
+    private lazy var iterator = stream.stream.makeAsyncIterator()
+
+    var requests: [[String: Any]] { lock.withLock { _requests } }
+    var methods: [String] { requests.compactMap { $0["method"] as? String } }
+    var closeCode: URLSessionWebSocketTask.CloseCode { .invalid }
+
+    func resume() {}
+    func cancel(with closeCode: URLSessionWebSocketTask.CloseCode, reason: Data?) { drop() }
+
+    func send(_ message: URLSessionWebSocketTask.Message, completionHandler: @escaping @Sendable (Error?) -> Void) {
+        do {
+            if case .string(let text) = message,
+               let object = try JSONSerialization.jsonObject(with: Data(text.utf8)) as? [String: Any] {
+                lock.withLock { _requests.append(object) }
+            }
+            completionHandler(nil)
+        } catch {
+            completionHandler(error)
+        }
+    }
+
+    func receive() async throws -> URLSessionWebSocketTask.Message {
+        guard let message = try await iterator.next() else { throw Disconnected() }
+        return message
+    }
+
+    func drop() { stream.continuation.finish(throwing: Disconnected()) }
+
+    func deliver(_ payload: [String: Any]) throws {
+        let bytes = try JSONSerialization.data(withJSONObject: payload)
+        stream.continuation.yield(.string(String(decoding: bytes, as: UTF8.self)))
+    }
+
+    func event(_ body: [String: Any]) throws {
+        try deliver(["jsonrpc": "2.0", "method": "event", "params": body])
+    }
+
+    func reply(_ request: [String: Any], _ result: [String: Any]) throws {
+        try deliver(["jsonrpc": "2.0", "id": try XCTUnwrap(request["id"]), "result": result])
+    }
+}
+
+@MainActor
+private final class RouteTestHaruGrantProvider: HaruGrantProviding {
+    static let tokenSecret = String(repeating: "R", count: 43)
+
+    func requestConnectGrant(rotate: Bool, takeover: Bool, ttlMinutes: Int, voiceSlot: String?, strict: Bool) async throws -> HaruConnectGrant {
+        HaruConnectGrant(
+            webSocketUrl: "wss://relay.example.test/v1/client",
+            protocol: "laa-haru.v1",
+            token: String(repeating: "a", count: 32) + "." + Self.tokenSecret,
+            rotated: true,
+            kicked: false,
+            expiresAt: "2099-01-01T00:00:00Z",
+            expiresInMs: 3_600_000,
+            connectExpiresAt: "2099-01-01T00:05:00Z",
+            connectExpiresInMs: 300_000,
+            model: "haru-122b",
+            gpu: "A100",
+            voiceLang: "ja",
+            relayRegion: "hnd",
+            framing: ["setup", "pcm_in", "pcm_out"],
+            audioInputRate: 16_000,
+            audioOutputRate: 24_000,
+            nonConfidentialOnly: true,
+            recordingDisabled: true,
+            strict: strict,
+            voiceSlot: voiceSlot,
+            voiceSlots: nil
+        )
+    }
+
+    func disconnectClient() async {}
+
+    func requestStart() async throws -> HaruStartResult {
+        HaruStartResult(ok: true, state: "starting", model: "haru-122b", gpu: "A100", voiceLang: "ja", relayRegion: "hnd", startedAtUtc: nil)
+    }
+}
+
+@MainActor
+private final class RouteTestHaruSocket: HaruRelaySocket {
+    var onOpen: (@MainActor () -> Void)?
+    private var incoming: [Data] = []
+    private var waiting: CheckedContinuation<Data, Error>?
+    private var closed = false
+
+    func pushIncoming(_ data: Data) {
+        if let waiting {
+            self.waiting = nil
+            waiting.resume(returning: data)
+        } else {
+            incoming.append(data)
+        }
+    }
+
+    func send(_ data: Data) async throws {
+        if closed { throw CancellationError() }
+        onOpen?()
+    }
+
+    func receive() async throws -> Data {
+        if !incoming.isEmpty { return incoming.removeFirst() }
+        if closed { throw CancellationError() }
+        return try await withCheckedThrowingContinuation { waiting = $0 }
+    }
+
+    func close() {
+        closed = true
+        let w = waiting
+        waiting = nil
+        w?.resume(throwing: CancellationError())
+    }
+}
+
+@MainActor
+private final class RouteTestGeminiSocket: GeminiLiveSocket {
+    func send(_ text: String) async throws {}
+    func receive() async throws -> Data { throw CancellationError() }
+    func close() {}
+}
+
+@MainActor
+private final class RouteTestAudioOutput: GeminiLiveAudioOutput {
+    var isPlaying: Bool { false }
+    func play(_ pcm: Data, sampleRate: Double) throws {}
+    func interrupt() {}
+    func stop() {}
+    func setMuted(_ muted: Bool) {}
+}
+#endif
