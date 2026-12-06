@@ -41,6 +41,38 @@ struct LAAGroupHeader: View {
     @Environment(\.laaClearGlassControls) private var clearGlass
     @State private var showEditor = false
     @State private var dragOffset: CGFloat = 0
+    @State private var selectedDisplayProfile: String? = nil
+
+    struct HeaderTitle: Equatable {
+        let primary: String
+        let role: String?
+    }
+
+    /// Resolves the top header pill's primary text and optional role label.
+    /// In All Staff, shows the currently selected/displayed staff member's name
+    /// beside their canonical `LAAStaff.role` instead of fixed "All Staff".
+    /// Custom groups keep their group name unchanged.
+    static func headerTitle(isAllStaff: Bool, groupName: String, staff: LAAStaff) -> HeaderTitle {
+        if isAllStaff {
+            return HeaderTitle(primary: LAAChatPerson.name(staff.name), role: staff.role)
+        }
+        return HeaderTitle(primary: groupName, role: nil)
+    }
+
+    static func accessibilitySummary(isAllStaff: Bool, groupName: String, staff: LAAStaff,
+                                     statusLine: String?) -> (label: String, value: String) {
+        let title = headerTitle(isAllStaff: isAllStaff, groupName: groupName, staff: staff)
+        if let role = title.role, !role.isEmpty {
+            return (
+                label: LAACopy.Groups.headerLabel("\(title.primary)（\(role)）"),
+                value: statusLine ?? "\(title.primary) · \(role)"
+            )
+        }
+        return (
+            label: LAACopy.Groups.headerLabel(groupName),
+            value: statusLine ?? LAAChatPerson.name(staff.name)
+        )
+    }
 
     /// All Staff top header cycles strictly among these 4 members (owner, 2026-12-05),
     /// completely decoupled from the bottom `@mention` addressee selector.
@@ -99,6 +131,9 @@ struct LAAGroupHeader: View {
     private var showcaseProfile: String { Self.normalizedShowcaseProfile(storedShowcaseProfile) }
     private var displayedProfile: String {
         if group.isAllStaff {
+            if let selectedDisplayProfile, LAAStaff(profile: selectedDisplayProfile) != nil {
+                return selectedDisplayProfile
+            }
             return showcaseProfile
         }
         if isLiveSpeaking, let activeSpeaker, !activeSpeaker.isEmpty {
@@ -141,6 +176,15 @@ struct LAAGroupHeader: View {
                       memberCount: group.members.count)
     }
 
+    private var resolvedTitle: HeaderTitle {
+        Self.headerTitle(isAllStaff: group.isAllStaff, groupName: group.name, staff: displayedStaff)
+    }
+
+    private var accessibilityText: (label: String, value: String) {
+        Self.accessibilitySummary(isAllStaff: group.isAllStaff, groupName: group.name,
+                                  staff: displayedStaff, statusLine: line)
+    }
+
     var body: some View {
         VStack(spacing: -nameOverlap) {
             carouselStage
@@ -149,11 +193,22 @@ struct LAAGroupHeader: View {
             Button { showEditor = true } label: { namePill }
                 .buttonStyle(.plain)
                 .zIndex(1)
-                .accessibilityLabel(Text(verbatim: LAACopy.Groups.headerLabel(group.name)))
-                .accessibilityValue(Text(verbatim: line ?? displayedName))
+                .accessibilityLabel(Text(verbatim: accessibilityText.label))
+                .accessibilityValue(Text(verbatim: accessibilityText.value))
                 .accessibilityIdentifier("laa.group.header")
         }
         .fixedSize(horizontal: false, vertical: true)
+        .onChange(of: current) { _, newProfile in
+            guard group.isAllStaff else { return }
+            let normalized = newProfile.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+            guard LAAStaff(profile: normalized) != nil else { return }
+            withAnimation(.spring(response: 0.28, dampingFraction: 0.82)) {
+                selectedDisplayProfile = normalized
+                if Self.allStaffShowcaseProfiles.contains(normalized) {
+                    storedShowcaseProfile = Self.normalizedShowcaseProfile(normalized)
+                }
+            }
+        }
         .sheet(isPresented: $showEditor) {
             LAAGroupEditor(group: group, information: information, onClose: { showEditor = false })
                 .environmentObject(appState)
@@ -248,6 +303,7 @@ struct LAAGroupHeader: View {
         withAnimation(.spring(response: 0.28, dampingFraction: 0.82)) {
             if group.isAllStaff {
                 // Decoupled: never mutates `groups.addressee(in: group)`.
+                selectedDisplayProfile = nil
                 storedShowcaseProfile = Self.normalizedShowcaseProfile(profile)
             } else {
                 groups.pick(profile, in: group)
@@ -257,13 +313,30 @@ struct LAAGroupHeader: View {
 
     private var namePill: some View {
         VStack(spacing: 3) {
-            Text(verbatim: group.name).laaTextStyle(.body)
-                .lineLimit(1).minimumScaleFactor(0.8)
+            if let role = resolvedTitle.role, !role.isEmpty {
+                HStack(alignment: .firstTextBaseline, spacing: 6) {
+                    Text(verbatim: resolvedTitle.primary)
+                        .laaTextStyle(.body)
+                        .foregroundStyle(LAAColor.text)
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.8)
+                        .layoutPriority(1)
+                    Text(verbatim: role)
+                        .laaTextStyle(.note)
+                        .foregroundStyle(LAAColor.secondaryText)
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.75)
+                        .truncationMode(.tail)
+                }
+            } else {
+                Text(verbatim: resolvedTitle.primary).laaTextStyle(.body)
+                    .lineLimit(1).minimumScaleFactor(0.8)
+            }
             if let line {
                 Text(verbatim: line).laaTextStyle(.note).foregroundStyle(LAAColor.secondaryText).lineLimit(1)
             }
         }
-        .fixedSize(horizontal: true, vertical: true)
+        .fixedSize(horizontal: false, vertical: true)
         .modifier(LAAEmployeeHeaderGlass(clear: clearGlass))
         .contentShape(RoundedRectangle(cornerRadius: clearGlass ? LAARadius.card : LAARadius.control, style: .continuous))
     }
