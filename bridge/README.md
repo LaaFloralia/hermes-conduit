@@ -573,6 +573,7 @@ echo '{"projectId":"prj_…","requestId":"r-1","title":"一覧に件数を出す
 laa-bridge flow status flw_…            # 手順・社員・依頼書・判断（読取）
 laa-bridge flow list --open             # 進行中の一覧（読取）
 laa-bridge flow withdraw flw_… [--with-requirements]
+laa-bridge flow package flw_… wp1 --reopen|--waive --note-file <file|->   # 停止中packageの再開・免除（Monet専用）
 laa-bridge monet inbox                  # 照合待ちの件数と一覧（読取）
 laa-bridge monet inbox --claim --limit 3   # 証拠つきで取り出す
 laa-bridge monet ack evt_… --verdict-file verdict.json   # 判定（verified / rework / needs_owner / noted / not_mine）
@@ -582,14 +583,20 @@ laa-bridge monet replay ses_…           # 指定Sessionの戻りをもう一�
 
 設定は `src/flow/requirement-flow.json`（`~/hq/harness/requirement-flow.json` か `LAA_BRIDGE_FLOW_CONFIG` で項目ごとに上書き）。助言役は `advisorProfiles` の順で、`neon-high` は契約待ちのため無効。社員の検討は `hermes -p laa-<役割> -z` の1回の呼出しで、`dryStaff: true` なら省く。
 
-機械照合（Harness 1-3、`src/verify/gate.mjs`）：要件に紐づくSessionが戻った時、その受入項目に実行できる確認（`check` のコマンド、または `type` が command・file_exists・ast_grep・app_gate の項目）があれば、Monetを起こす前に `bin/laa-verify` を子プロセスで実行する。全項目合格なら要件を `verifiedBy: code:laa-verify` で完了し、機械項目の不合格はSessionへ直接手直しを送る（同じ要件で2回続いた後はMonetへ回す）。人が見る項目が残る時と実行できなかった時は、証跡を `packet.verification` に付けてMonetへ渡す。証跡は `<state>/evidence/<session>/<contentHash>.json`。止める時は `<state>/verify-gate.mode` に `off` と書く（既定 on）。`code:laa-verify` を記録できるのはBridgeのコードだけで、要求本文からは指定できない。
+機械照合（Harness 1-3、`src/verify/gate.mjs`）：要件に紐づくSessionが戻った時、その受入項目に実行できる確認（引用符外に日本語を含まず、任意の `cd <絶対パス> &&` と環境変数指定の直後の先頭語が `command -v` または実行可能な絶対パスで解決できる `check`、または `type` が command・file_exists・ast_grep・app_gate の項目。文章の `check` は `human_visual` としてMonetへ送る）があれば、Monetを起こす前に `bin/laa-verify` を子プロセスで実行する。全項目合格なら要件を `verifiedBy: code:laa-verify` で完了し、機械項目の不合格はSessionへ直接手直しを送る（同じ要件で2回続いた後はMonetへ回す。ただし同じ要件に未完了の兄弟package［verified・waived・stopped以外］がある時は自動手直し・手直し加算をせず `state: sibling_scope` でMonetへ返し、package自身の完了条件で判定させる）。人が見る項目が残る時と実行できなかった時は、証跡を `packet.verification` に付けてMonetへ渡す。証跡は `<state>/evidence/<session>/<contentHash>.json`。止める時は `<state>/verify-gate.mode` に `off` と書く（既定 on）。`code:laa-verify` を記録できるのはBridgeのコードだけで、要求本文からは指定できない。
 
-終わった仕事の判断（`src/decisions/settled.mjs`）：要件フローが出した判断（フローの `decisions[]` で未回答のもの、または受信箱の戻りが `decisionId` で出したもの）は、聞いた会話を持たず期限も無いため、回答かフローの取下げでしか閉じなかった（J27）。判断ボードの照合（`list()` の reconcile、5秒に1回）とフローの巡回（tick）で、フローが終了（reported・failed・withdrawn、または記録から消えた）、手直し対象の作業包が照合済みか無い、紐づく要件が完了か取下げ、のどれかなら `withdrawReason: flow_settled` で取り下げる。通知は出さず、一覧・未回答・社長の件数から消える。残すのは、進行中のフローの設計判断、照合前の作業包を止めている手直し判断、フローも受信箱の戻りも紐づかない判断、回答済みの判断。取下げで止まっていたフローは回答を送らずに先へ進む。手直し上限の判断（「手直しが収束しません」）は作業包ごとに1件で、開いている間に同じ作業包の戻りが上限に達しても既存の判断へ合流する（`joined`）。
+作業包の停止・起票上限・再開と免除（`src/flow/pipeline.mjs`・`src/routes/flow.mjs`）：
+- 作業包（package）の状態は `waiting` / `running` / `returned` / `blocked` / `verified` / `stopped` / `waived`。`running`・`returned`・`blocked` のみが稼働中（busy）。
+- 判断ボードの手直し・再送停止の判断（`purpose: "verdict"`）は選択肢と対応する `actions: ["rework", "stop"]` を持つ（旧レコードは既存文言で判定、自由回答は `rework` 扱い）。`rework` 回答は手直し枠を1回だけ追加（`reworkGrants`、上限判定はすべて `maxRework + reworkGrants`）して会話へ送る。`stop` 回答は会話へ何も送らず作業包を `stopped`（`stoppedAt`・`stopReason`）へ移し、要件を `in_progress` へ戻し、Monet受信箱へ `kind: flow.step`（`key: <flowId>:<pkgId>:stopped`、`state: package_stopped`）を1件だけ入れる。停止後の遅れた返却は `noted` で閉じ、機械照合・手直し・起票を行わない。稼働中の作業包が無く、待機中の全作業包が停止済みに依存する時は、既存の失敗経路で `code: package_stopped` としてフローを閉じる。
+- 起票上限：`maxVerdictDecisions`（既定 2、`src/flow/config.mjs` で上限2にクランプ）。1つの作業包で上限を超えた追加エスカレーション、または一度 `stop` 回答を受けた後の再エスカレーションは、判断ボードへ起票せず `stopReason: decision_budget_exhausted` で作業包を停止する。毎tickの整合処理は、進行中フローで最新の適用済みverdict回答が `stop` かつそれ以降の `reopenedAt` を持たない `running`/`blocked`/`returned` 作業包を冪等に `stopped` へ揃える。
+- 再開と免除（Monet専用、`POST /v1/flows/{id}/packages/{pkg}/resolve`・`laa-bridge flow package <flw> <pkg> --reopen|--waive --note-file <file|->`）：本文は `{ action: "reopen" | "waive", note }`（日本語必須）。`reopen` は `stopped` を `running` へ戻し、`reopenedAt` を記録し、手直し枠を1回足して安定した `messageId`（`<flowId>:<pkgId>:reopen:<n>`）で指示を会話へ送る。`waive` は `stopped` を `waived` へ移し、後続の `after` 依存とフロー完了報告の条件を満たし、報告の `residual` に免除理由を記載する（要件自身の完了条件は変えない）。
+
+終わった仕事の判断（`src/decisions/settled.mjs`）：要件フローが出した判断（フローの `decisions[]` で未回答のもの、または受信箱の戻りが `decisionId` で出したもの）は、聞いた会話を持たず期限も無いため、回答かフローの取下げでしか閉じなかった（J27）。判断ボードの照合（`list()` の reconcile、5秒に1回）とフローの巡回（tick）で、フローが終了（reported・failed・withdrawn、または記録から消えた）、手直し対象の作業包が照合済み・停止済み・免除済み・不在、紐づく要件が完了か取下げ、のどれかなら `withdrawReason: flow_settled` で取り下げる。通知は出さず、一覧・未回答・社長の件数から消える。残すのは、進行中のフローの設計判断、照合前の作業包を止めている手直し判断、フローも受信箱の戻りも紐づかない判断、回答済みの判断。取下げで止まっていたフローは回答を送らずに先へ進む。手直し上限の判断（「手直しが収束しません」）は作業包ごとに1件で、開いている間に同じ作業包の戻りが上限に達しても既存の判断へ合流する（`joined`）。
 
 bridge.db（Harness 1-2、`src/store/`）：JSONを正本のまま `bridge.db`（SQLite WAL）へ写す。切替は `<state>/bridge-db.mode` の `off`・`dual`・`shadow`（既定 off）と `launchctl kickstart -k gui/$(id -u)/com.laa.bridge`。
 
 ```sh
-node --test test/flow-parse.test.mjs test/monet-inbox.test.mjs test/flow-pipeline.test.mjs test/flow-runners.test.mjs test/cli-flow.test.mjs test/requirement-acceptance.test.mjs
+node --test test/flow-parse.test.mjs test/monet-inbox.test.mjs test/flow-pipeline.test.mjs test/flow-verdict-stop.test.mjs test/flow-runners.test.mjs test/cli-flow.test.mjs test/requirement-acceptance.test.mjs
 ```
 
 ## Brain（`/v1/brain`）

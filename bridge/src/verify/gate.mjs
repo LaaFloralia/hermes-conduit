@@ -39,14 +39,14 @@ const SECRET_RE = /(?:\b(?:sk|pk|rk|ghp|gho|ghs|github_pat|xox[abpr]|AKIA|AIza|y
 export const redact = (text) => String(text ?? '').replace(SECRET_RE, '[redacted]');
 
 // The checks laa-verify can run for a requirement: typed mechanical items, or a
-// legacy free-form `check` (a shell command Monet would otherwise run by hand).
-export function gateChecks(requirement, { home = homedir() } = {}) {
+// legacy free-form `check` that is a runnable shell command (prose becomes human_visual).
+export function gateChecks(requirement, { home = homedir(), env = minimalEnv() } = {}) {
   if (!requirement || ['completed'].includes(requirement.status) || requirement.withdrawnAt) return [];
   const items = Array.isArray(requirement.acceptance) ? requirement.acceptance : [];
   const checks = [];
   for (const item of items) {
     let check;
-    try { check = fromAcceptance(item); } catch { continue; }
+    try { check = fromAcceptance(item, { env }); } catch { continue; }
     if (!isAbsolute(check.cwd ?? '')) check.cwd = isAbsolute(requirement.verifyCwd ?? '') ? requirement.verifyCwd : home;
     checks.push(check);
   }

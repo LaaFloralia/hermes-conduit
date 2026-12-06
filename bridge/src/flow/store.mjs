@@ -9,6 +9,8 @@ import { createStateFile } from '../store/sqlite-store.mjs';
 import { BridgeError, conflict, notFound } from '../errors.mjs';
 
 export const FLOW_ID = /^flw_[0-9a-f]{12}$/;
+export const PACKAGE_ID = /^[A-Za-z0-9_-]{1,24}$/;
+export const PACKAGE_STATES = ['waiting', 'running', 'returned', 'blocked', 'verified', 'stopped', 'waived'];
 export const FLOW_STATES = ['intake', 'expanding', 'advising', 'designed', 'dispatching', 'verifying', 'awaiting_decision', 'reported', 'failed', 'withdrawn'];
 export const CLOSED_STATES = ['reported', 'failed', 'withdrawn'];
 const KEEP_CLOSED_MS = 30 * 86400_000;
