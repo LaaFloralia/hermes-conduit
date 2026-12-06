@@ -106,6 +106,7 @@ export function isRunnableCommand(text, { env = process.env, run = spawnSync } =
   if (typeof text !== 'string') return false;
   const trimmed = text.trim();
   if (!trimmed) return false;
+  if (/^LOOK:/i.test(trimmed)) return false;
   const unquoted = stripQuoted(trimmed);
   if (JAPANESE_OUTSIDE_QUOTES_RE.test(unquoted)) return false;
   if (PLACEHOLDER_TOKEN_RE.test(unquoted)) return false;

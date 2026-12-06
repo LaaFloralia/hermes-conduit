@@ -968,7 +968,32 @@ export function createFlowPipeline({ flows, inbox, requirements, projects, sessi
         ),
       );
       if (hasOpenSiblings) {
-        handBack(id, { ...summary, state: 'sibling_scope' });
+        handBack(id, { ...summary, state: 'sibling_scope', advisory: true });
+        return;
+      }
+      const failedMechanical = (evidence.checks ?? []).filter((r) => MECHANICAL.includes(r.type) && r.status !== 'passed');
+      const isUnrunnableCheck = (r) => r.exitCode === 127 || r.exitCode === 126 || String(r.reason ?? '').startsWith('spawn:');
+      if (failedMechanical.length > 0 && failedMechanical.every(isUnrunnableCheck)) {
+        if (guards.failureIndex.enabled && resolvedFailureIndex) {
+          const failedIds = summary.failed.concat(summary.errors).sort();
+          const sigParts = failedMechanical
+            .map((r) => `${r.id}:${r.type}:${r.status}:exit=${r.exitCode ?? ''}:${r.reason ?? ''}`)
+            .sort();
+          const signature = `laa-verify:${sigParts.join('|') || failedIds.join(',') || 'failed'}`;
+          recordFailureAndPropose({
+            flowId: flow?.id ?? null,
+            packageId: pkg?.id ?? null,
+            repo: pkg?.repo ?? flow?.request?.repo ?? null,
+            kind: 'verify_gate',
+            signature,
+            preconditions: { profile: pkg?.effectiveProfile ?? pkg?.profile ?? session.profile ?? 'unknown', exits: sigParts.join(',') },
+            refutation: 'Verification runner PATH/executable resolves and check runs with a valid exit status.',
+            evidence: `verify:${evidence.contentHash}`,
+            ownerTexts: ownerTextsOf(flow, requirement),
+            propose: true,
+          }, cfg);
+        }
+        handBack(id, { ...summary, state: 'check_unrunnable', advisory: true });
         return;
       }
       requirements.update(projectId, requirement.id, { acceptance: patch.acceptance }, 'bridge');
@@ -1323,7 +1348,7 @@ export function createFlowPipeline({ flows, inbox, requirements, projects, sessi
     if (isSession && effective === 'verified' && guards.multiStageVerify.enabled) {
       const stageEval = evaluateVerificationStages({ verdict, event, flow, pkg, requirement, session, verifierConfig: cfg.verifier });
       if (!stageEval.ok) {
-        throw new BridgeError(422, 'verify_stages_missing', missingStagesFollowup(stageEval));
+        throw new BridgeError(422, 'verification_stages_missing', missingStagesFollowup(stageEval));
       }
       result.stages = stageEval.stages;
       result.verifierSelection = stageEval.selection;
@@ -1383,20 +1408,15 @@ export function createFlowPipeline({ flows, inbox, requirements, projects, sessi
       const lastText = cachedLastText !== null ? cachedLastText : (session ? (await runners.lastReply?.(session.id).catch(() => '') ?? '') : '');
       const changed = parseSlip(lastText).slip.CHANGED || '';
       const failedIds = verdict.acceptance.filter((item) => item.status === 'failed').map((item) => item.id).sort();
-      const signature = result.downgraded
-        ? `verify_stages_missing:${(result.missingStages ?? []).join(',')}`
-        : `rework:${failedIds.length ? `${failedIds.join(',')}:` : ''}${verdict.followup}`;
+      const signature = `rework:${failedIds.length ? `${failedIds.join(',')}:` : ''}${verdict.followup}`;
       const preconditions = {
         profile: pkg?.effectiveProfile ?? pkg?.profile ?? session?.profile ?? 'unknown',
         ...(failedIds.length ? { failedAcceptance: failedIds.join(',') } : {}),
-        ...(result.missingStages?.length ? { missingStages: result.missingStages.join(',') } : {}),
         ...(changed ? { changed } : {}),
       };
-      const refutation = result.missingStages?.length
-        ? `All 3 verification stages (${result.missingStages.join(', ')}) are recorded with observed evidence.`
-        : (failedIds.length
-          ? `Acceptance items (${failedIds.join(', ')}) pass against observed output.`
-          : 'Changed artifact/test output resolves the rework cause.');
+      const refutation = failedIds.length
+        ? `Acceptance items (${failedIds.join(', ')}) pass against observed output.`
+        : 'Changed artifact/test output resolves the rework cause.';
       const ownerTexts = ownerTextsOf(flow, requirement);
       const retryCheck = resolvedFailureIndex.checkRetry({ packageId: pkg?.id ?? null, signature, preconditions, ownerTexts, limits: guards.failureIndex });
       recordFailureAndPropose({

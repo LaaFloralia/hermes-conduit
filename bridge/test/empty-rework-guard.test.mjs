@@ -10,7 +10,7 @@ import { loadFlowConfig } from '../src/flow/config.mjs';
 import { createFlowPipeline } from '../src/flow/pipeline.mjs';
 import { createFlowRequirements } from '../src/flow/requirements.mjs';
 import { createFlowStore } from '../src/flow/store.mjs';
-import { failureProposalKey, proposeImprovement } from '../src/flow/failure-index.mjs';
+import { failureProposalKey, proposalKeyOf, proposeImprovement } from '../src/flow/failure-index.mjs';
 import { createProjectStore } from '../src/routes/projects.mjs';
 import { createDecisionStore } from '../src/decisions/store.mjs';
 import { createFindingStore } from '../src/findings/store.mjs';
@@ -190,14 +190,92 @@ test('verify gate & failure index: PATH includes ~/.local/bin, repo cwd honored,
   assert.equal(isRunnableCommand('bridge/src/flow/requirement-flow.json'), false);
   assert.equal(isRunnableCommand('true'), true);
 
-  // Class-based consolidation: distinct laa-verify failure signatures produce ONE Finding.
+  // Class-based consolidation: exit=127/126 verify_gate failures consolidate to ONE Finding;
+  // ordinary exit=1 / rework failures return null and do not create noisy Findings.
   const findingStore = createFindingStore({ dir, now: () => T0 });
-  const e1 = { id: 'fai_1', packageId: 'wp1', signature: 'laa-verify:a1:command:failed:exit=127:', signatureKey: '1111111111111111', count: 3, preconditions: ['profile=neon-high'], refutation: 'pass' };
-  const e2 = { id: 'fai_2', packageId: 'wp2', signature: 'laa-verify:b1:command:failed:exit=2:', signatureKey: '2222222222222222', count: 4, preconditions: ['profile=opus-high'], refutation: 'pass' };
-  assert.equal(failureProposalKey(e1), 'class:laa-verify');
-  assert.equal(failureProposalKey(e2), 'class:laa-verify');
+  const e1 = { id: 'fai_1', packageId: 'wp1', kind: 'verify_gate', signature: 'laa-verify:a1:command:failed:exit=127:', signatureKey: '1111111111111111', count: 3, preconditions: ['profile=neon-high'], refutation: 'pass' };
+  const e2 = { id: 'fai_2', packageId: 'wp2', kind: 'verify_gate', signature: 'laa-verify:d4:command:failed:exit=126:|d5:command:failed:exit=1:', signatureKey: '2222222222222222', count: 4, preconditions: ['profile=opus-high'], refutation: 'pass' };
+  const e3 = { id: 'fai_3', packageId: 'wp2', kind: 'verify_gate', signature: 'laa-verify:a1:command:failed:exit=1:', signatureKey: '3333333333333333', count: 2, preconditions: ['profile=opus-high'], refutation: 'pass' };
+  const e4 = { id: 'fai_4', packageId: 'wp2', kind: 'rework', signature: 'rework:a5:x', signatureKey: '4444444444444444', count: 2, preconditions: ['profile=opus-high'], refutation: 'pass' };
+  assert.equal(proposalKeyOf(e1), 'flow-failure-proposal:verify-env');
+  assert.equal(proposalKeyOf(e2), 'flow-failure-proposal:verify-env');
+  assert.equal(failureProposalKey(e1), 'flow-failure-proposal:verify-env');
+  assert.equal(proposalKeyOf(e3), null);
+  assert.equal(proposalKeyOf(e4), null);
   const f1 = proposeImprovement({ entry: e1, findingStore });
   const f2 = proposeImprovement({ entry: e2, findingStore });
   assert.equal(f1.id, f2.id);
+  assert.equal(proposeImprovement({ entry: e3, findingStore }), null);
+  assert.equal(proposeImprovement({ entry: e4, findingStore }), null);
   assert.equal(findingStore.all().length, 1);
+});
+
+test('verify gate: unrunnable exit=127 check hands back to Monet as check_unrunnable without auto-reworking worker', async (t) => {
+  const dir = dirFor(t);
+  let clock = T0;
+  const now = () => clock;
+  const iso = () => new Date(clock).toISOString();
+  writeFileSync(join(dir, 'roster.yaml'), ROSTER);
+  writeFileSync(join(dir, 'override.json'), JSON.stringify({
+    retryMs: 0,
+    staff: { rosterFile: join(dir, 'roster.yaml') },
+    guards: { failureIndex: { enabled: true } },
+  }));
+  const config = () => loadFlowConfig({ file: join(dir, 'override.json'), apiOverride: false });
+  const projects = createProjectStore({ file: join(dir, 'projects.json'), now });
+  projects.mutate((all) => {
+    all[P] = { id: P, name: '案件U', nameSource: 'owner', version: 1, createdAt: iso(), updatedAt: iso(), requirements: [] };
+  });
+  const rows = new Map();
+  const sessionStore = { get: (id) => (rows.has(id) ? structuredClone(rows.get(id)) : null), all: () => [...rows.values()].map((r) => structuredClone(r)) };
+  const decisionStore = createDecisionStore({ dir, now });
+  const findingStore = createFindingStore({ dir, now });
+  const inbox = createMonetInbox({ dir, now });
+  const flows = createFlowStore({ dir, now });
+  const requirements = createFlowRequirements({ projects, now });
+  const calls = { send: [], wake: [] };
+  const runners = {
+    async runStaff() { return { state: 'done', ms: 1, position: 'go', evidence: '', risk: '', alternative: 'none', ask: 'none', scope: '', acceptance: ['確認'] }; },
+    async startSession(input) {
+      const id = `ses_${createHash('sha256').update(input.requestId).digest('hex').slice(0, 16)}`;
+      rows.set(id, { id, name: input.name, phase: 'running', projectId: input.projectId, profile: input.profile, delegate: { origin: 'laa-bridge', sessionId: `agent-${id}` }, attentionTimestamp: null });
+      return { sessionId: id, created: true };
+    },
+    async lastReply() { return 'RESULT: done\nCHANGED: a.mjs\nVERIFIED: ok\nRESIDUAL: none\nNEEDS_OWNER: none'; },
+    async send(input) { calls.send.push(input); return { queued: false }; },
+    async stop() {},
+  };
+  const verifyGate = {
+    enabled: () => true,
+    run: async ({ checks }) => ({
+      evidence: {
+        verdict: 'rework',
+        contentHash: 'deadbeef12345678',
+        finishedAt: iso(),
+        summary: { passed: [], failed: [checks[0].id], errors: [], deferred: [] },
+        checks: [{ id: checks[0].id, type: 'command', status: 'failed', exitCode: 127, output: 'sh: missing-cli: command not found' }],
+      },
+      path: join(dir, 'ev.json'),
+    }),
+  };
+  const pipeline = createFlowPipeline({
+    flows, inbox, requirements, projects, sessionStore, decisionStore, findingStore, runners, config, verifyGate,
+    onMonetEvent: (e) => calls.wake.push(e), now,
+  });
+  const { flow } = await pipeline.start({ projectId: P, requestId: 'r-unrunnable-1', title: '実行不能チェックの保護', size: 'S', dryStaff: true });
+  await pipeline.idle(); await pipeline.tick(); await pipeline.idle(); await pipeline.tick(); await pipeline.idle();
+  const reqId = flows.get(flow.id).requirementIds[0];
+  requirements.update(P, reqId, { acceptance: [{ id: 'a1', text: 'CLI実行', check: 'true', status: 'open' }] }, 'bridge');
+  const sid = flows.get(flow.id).packages[0].sessionId;
+  clock += 1000;
+  Object.assign(rows.get(sid), { phase: 'awaiting_review', attentionTimestamp: iso(), attentionReason: 'finished' });
+  const ev = pipeline.onTransition({ previous: 'running', current: structuredClone(rows.get(sid)) });
+  await pipeline.idle();
+  const after = inbox.get(ev.id);
+  assert.equal(after.handler, 'monet');
+  assert.equal(after.packet.verification.state, 'check_unrunnable');
+  assert.equal(after.packet.verification.advisory, true);
+  assert.equal(calls.send.length, 0, 'unrunnable check must NOT auto-rework worker');
+  assert.equal(findingStore.all().length, 1);
+  assert.equal(findingStore.all()[0].requestId, 'flow-failure-proposal:verify-env');
 });

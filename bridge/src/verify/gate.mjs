@@ -42,10 +42,11 @@ export const redact = (text) => String(text ?? '').replace(SECRET_RE, '[redacted
 
 // The checks laa-verify can run for a requirement: typed mechanical items, or a
 // legacy free-form `check` that is a runnable shell command (prose becomes human_visual).
-export function gateChecks(requirement, { home = homedir(), env = minimalEnv(), repo = null } = {}) {
+export function gateChecks(requirement, { home = homedir(), env = minimalEnv(), repo = null, cwd = null } = {}) {
   if (!requirement || ['completed'].includes(requirement.status) || requirement.withdrawnAt) return [];
   const items = Array.isArray(requirement.acceptance) ? requirement.acceptance : [];
   const defaultCwd = isAbsolute(requirement.verifyCwd ?? '') ? requirement.verifyCwd
+    : isAbsolute(cwd ?? '') ? cwd
     : (isAbsolute(repo ?? '') && existsSync(repo)) ? repo
     : home;
   const checks = [];

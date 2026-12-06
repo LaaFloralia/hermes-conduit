@@ -262,7 +262,7 @@ test('pipeline integration: multiStageVerify hands back laa-verify stage1 pass, 
   assert.ok(turn1.prompt.includes('元の問い項目1: 出力に件数を含める'));
   assert.ok(turn1.prompt.includes('neon-high'));
 
-  // Attempt verified without Stage 2/3 -> rejected back to Monet (422 verify_stages_missing)
+  // Attempt verified without Stage 2/3 -> rejected back to Monet (422 verification_stages_missing)
   // WITHOUT sending a bogus rework to the worker session or incrementing pkg.rework!
   await assert.rejects(
     () => pipeline.applyVerdict(turn1.id, {
@@ -270,7 +270,7 @@ test('pipeline integration: multiStageVerify hands back laa-verify stage1 pass, 
       note: '確認済み',
       acceptance: [{ id: 'a1', status: 'passed' }],
     }, { caller: MONET }),
-    (err) => err?.status === 422 && err?.code === 'verify_stages_missing'
+    (err) => err?.status === 422 && err?.code === 'verification_stages_missing'
       && err.message.includes('stage2_original_question_match')
       && err.message.includes('stage3_independent_lineage'),
   );

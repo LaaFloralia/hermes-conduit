@@ -133,34 +133,47 @@ export function formatKnownFailures(entries = [], { max = SHIPPED_LIMITS.failure
   return lines.join('\n');
 }
 
-// Consolidates repetitive systemic failure classes into one proposal key per class
-// instead of creating a new Finding for every per-package check-ID permutation.
-export function failureProposalKey(entry) {
+// Consolidates only systemic infrastructure/environment failure classes into one
+// proposal key per class instead of creating noisy Findings for ordinary reworks
+// or per-package check-ID permutations. Returns null when a failure should stay
+// in flow-failure-index.json without creating a Findings card.
+export function proposalKeyOf(entry) {
   const sig = String(entry?.signature ?? '').toLowerCase();
-  if (sig.startsWith('laa-verify:')) return 'class:laa-verify';
-  if (sig.startsWith('verify_stages_missing:')) return 'class:verify-stages';
-  if (sig.startsWith('flow_failed:advise:')) return 'class:flow-advise';
-  if (sig.startsWith('flow_failed:')) return 'class:flow-failed';
-  if (sig.startsWith('dispatch:')) return 'class:dispatch';
-  return entry?.signatureKey || sha16(sig);
+  const kind = String(entry?.kind ?? '').toLowerCase();
+  if (kind === 'verify_gate' || sig.startsWith('laa-verify:')) {
+    if (/(?:exit=127|exit=126|spawn:|enoent|command not found)/i.test(sig)) {
+      return 'flow-failure-proposal:verify-env';
+    }
+    return null;
+  }
+  if (kind === 'rework' || sig.startsWith('rework:')) return null;
+  if (sig.startsWith('flow_failed:advise:')) return 'flow-failure-proposal:flow-advise';
+  if (sig.startsWith('flow_failed:')) return 'flow-failure-proposal:flow-failed';
+  if (sig.startsWith('dispatch:')) return 'flow-failure-proposal:dispatch';
+  return null;
+}
+
+export function failureProposalKey(entry) {
+  return proposalKeyOf(entry);
 }
 
 // Writes an improvement idea only as a proposal to the existing findings store.
 // Never modifies prompts, config, code or limits.
 export function proposeImprovement({ entry, findingStore } = {}) {
   if (!entry || !findingStore || typeof findingStore.add !== 'function') return null;
-  const proposalKey = failureProposalKey(entry);
-  const classBucketed = proposalKey.startsWith('class:');
-  const pkgLabel = !classBucketed && entry.packageId ? `（${entry.packageId}）` : '';
+  const requestId = proposalKeyOf(entry);
+  if (!requestId) return null;
   const preText = Array.isArray(entry.preconditions) && entry.preconditions.length
     ? entry.preconditions.join(', ')
     : '記録なし';
-  const title = clip(`失敗再発の改善提案${pkgLabel}`, 40);
+  const title = requestId === 'flow-failure-proposal:verify-env'
+    ? '失敗再発の改善提案（検証環境）'
+    : clip('失敗再発の改善提案', 40);
   const found = clip(`同一の失敗署名「${entry.signature}」が${entry.count ?? 1}回発生しました。前提条件: ${preText}`, 600);
   const evidence = clip(`failure-index:${entry.id} (${entry.evidence || 'pointer-none'})`, 1200);
   const plan = clip(`手順・受入条件・反証条件（${entry.refutation}）を見直し、次回設計の参考案として検討します（自動改変は行いません）。`, 1200);
   return findingStore.add({
-    requestId: `flow-failure-proposal:${proposalKey}`,
+    requestId,
     title,
     found,
     evidence,
