@@ -18,15 +18,27 @@
 
 import { spawnSync } from 'node:child_process';
 import { createHash, createHmac } from 'node:crypto';
-import { accessSync, constants, existsSync, readFileSync, statSync } from 'node:fs';
+import { accessSync, constants, existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
 import { homedir } from 'node:os';
-import { isAbsolute, resolve } from 'node:path';
+import { basename, dirname, isAbsolute, join, resolve } from 'node:path';
 
 export const EVIDENCE_SCHEMA = 1;
 export const CHECK_TYPES = Object.freeze(['command', 'file_exists', 'ast_grep', 'app_gate', 'human_visual']);
 export const MECHANICAL = Object.freeze(['command', 'file_exists', 'ast_grep', 'app_gate']);
+export const SHELL_BUILTINS = Object.freeze([
+  'cd', 'for', 'if', 'while', 'until', 'case', 'test', '[', '{', '(',
+  'export', 'set', 'unset', 'echo', 'printf', 'true', 'false',
+  '.', 'source', 'eval', 'exec', 'command', 'time',
+]);
+const SHELL_BUILTIN_SET = new Set(SHELL_BUILTINS);
 const EXCERPT_CHARS = 2000;
+const RUN_CLIP_CHARS = 600;
 const DEFAULT_TIMEOUT_MS = 10 * 60_000;
+
+const clipRun = (text) => {
+  const chars = [...String(text ?? '')];
+  return chars.length > RUN_CLIP_CHARS ? `${chars.slice(0, RUN_CLIP_CHARS - 1).join('')}…` : chars.join('');
+};
 
 export const sha256 = (data) => createHash('sha256').update(data).digest('hex');
 
@@ -66,9 +78,10 @@ export function gitState(cwd, run = spawnSync) {
   return { repo: top.status === 0 ? top.stdout.trim() : null, sha: head.stdout.trim(), dirty: status.status === 0 ? status.stdout.trim().length > 0 : null };
 }
 
-const JAPANESE_OUTSIDE_QUOTES_RE = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}ー々〆〇、。「」『』【】（）・：；！？]/u;
+const MARKED_HUMAN_RE = /^(?:LOOK:|目視[:：])/i;
+// CJK/kana/full-width characters (U+3000-30FF, U+3400-9FFF, U+FF00-FFEF) and arrows (→, ⇒).
+const PROSE_OUTSIDE_QUOTES_RE = /[\u3000-\u30FF\u3400-\u9FFF\uFF00-\uFFEF\u2192\u21D2]/;
 const PLACEHOLDER_TOKEN_RE = /<[A-Za-z][A-Za-z0-9_.-]{0,32}>/;
-const ENV_ASSIGN_RE = /^[A-Za-z_][A-Za-z0-9_]*=(?:'[^']*'|"(?:\\.|[^"\\])*"|[^\s;|&]*)\s+/;
 const CD_ABS_RE = /^cd\s+(?:'(\/[^']*)'|"(\/[^"]*)"|(\/\S+))\s*&&\s*/;
 
 function stripQuoted(text) {
@@ -99,72 +112,176 @@ function stripQuoted(text) {
   return out;
 }
 
-// A check string is runnable only when it has no Japanese outside quotes and its
-// first word (after an optional `cd <abs> &&` and env assignments) is either an
-// absolute executable file or resolved by `command -v`. Prose becomes human_visual.
-export function isRunnableCommand(text, { env = process.env, run = spawnSync } = {}) {
-  if (typeof text !== 'string') return false;
+// Pure lexical classifier for a legacy string `check` (no I/O or shell probing).
+export function classifyAcceptanceCheck(text) {
+  if (typeof text !== 'string' || !text.trim()) return { kind: 'human', reason: 'empty' };
   const trimmed = text.trim();
-  if (!trimmed) return false;
-  if (/^LOOK:/i.test(trimmed)) return false;
+  if (MARKED_HUMAN_RE.test(trimmed)) return { kind: 'human', reason: 'marked_human' };
   const unquoted = stripQuoted(trimmed);
-  if (JAPANESE_OUTSIDE_QUOTES_RE.test(unquoted)) return false;
-  if (PLACEHOLDER_TOKEN_RE.test(unquoted)) return false;
-  let rest = trimmed;
+  if (PROSE_OUTSIDE_QUOTES_RE.test(unquoted)) return { kind: 'human', reason: 'prose_outside_quotes' };
+  if (PLACEHOLDER_TOKEN_RE.test(unquoted)) return { kind: 'human', reason: 'placeholder_token' };
+  return { kind: 'command', reason: null };
+}
+
+// Extract the first command word after leading `!` and `VAR=value` assignments,
+// plus any inline `PATH=...` overrides encountered while scanning assignments.
+export function extractFirstCommandWord(text, { unwrapLeadingCd = false } = {}) {
+  let s = String(text ?? '').trim();
   const extraPaths = [];
-  const consumeEnvs = () => {
-    while (ENV_ASSIGN_RE.test(rest)) {
-      const match = ENV_ASSIGN_RE.exec(rest);
-      const token = match[0].trim();
-      if (token.startsWith('PATH=')) {
-        const val = token.slice(5).replace(/^['"]|['"]$/g, '').replace(/\$PATH\b|\$\{PATH\}/g, '');
-        if (val) extraPaths.push(val);
+  const consumePrefixes = () => {
+    while (s.length > 0) {
+      if (/^!\s+/.test(s)) {
+        s = s.replace(/^!\s+/, '');
+        continue;
       }
-      rest = rest.slice(match[0].length);
+      const assignMatch = /^([A-Za-z_][A-Za-z0-9_]*)=/.exec(s);
+      if (assignMatch) {
+        const varName = assignMatch[1];
+        let i = assignMatch[0].length;
+        let parenDepth = 0;
+        while (i < s.length) {
+          const ch = s[i];
+          if (ch === '\\' && i + 1 < s.length) { i += 2; continue; }
+          if (ch === "'") {
+            const end = s.indexOf("'", i + 1);
+            if (end === -1) { i = s.length; break; }
+            i = end + 1;
+            continue;
+          }
+          if (ch === '"') {
+            i += 1;
+            while (i < s.length) {
+              if (s[i] === '\\' && i + 1 < s.length) { i += 2; continue; }
+              if (s[i] === '"') { i += 1; break; }
+              i += 1;
+            }
+            continue;
+          }
+          if (ch === '$' && s[i + 1] === '(') { parenDepth += 1; i += 2; continue; }
+          if (ch === '(' && parenDepth > 0) { parenDepth += 1; i += 1; continue; }
+          if (ch === ')' && parenDepth > 0) { parenDepth -= 1; i += 1; continue; }
+          if (parenDepth === 0 && /[\s;|&]/.test(ch)) break;
+          i += 1;
+        }
+        const rawVal = s.slice(assignMatch[0].length, i);
+        const after = s.slice(i);
+        const recordPath = () => {
+          if (varName === 'PATH') {
+            const val = rawVal.replace(/^['"]|['"]$/g, '').replace(/\$PATH\b|\$\{PATH\}/g, '');
+            if (val) extraPaths.push(val);
+          }
+        };
+        if (/^\s+/.test(after)) {
+          recordPath();
+          s = after.replace(/^\s+/, '');
+          continue;
+        }
+        if (/^;\s*/.test(after)) {
+          recordPath();
+          s = after.replace(/^;\s*/, '');
+          continue;
+        }
+        if (/^&&\s*/.test(after)) {
+          recordPath();
+          s = after.replace(/^&&\s*/, '');
+          continue;
+        }
+        if (after === '') return { word: 'true', extraPaths };
+        break;
+      }
+      break;
     }
+    return null;
   };
-  consumeEnvs();
-  const cdMatch = CD_ABS_RE.exec(rest);
-  if (cdMatch) {
-    rest = rest.slice(cdMatch[0].length);
-    consumeEnvs();
-  }
-  const wordMatch = /^(?:'([^']*)'|"((?:\\.|[^"\\])*)"|([^\s;|&<>()]+))/.exec(rest);
-  const firstWord = wordMatch ? (wordMatch[1] ?? wordMatch[2]?.replace(/\\(.)/g, '$1') ?? wordMatch[3] ?? '') : '';
-  if (!firstWord) return false;
-  const syntax = run('/bin/sh', ['-n', '-c', trimmed], { env, encoding: 'utf8', timeout: 5_000 });
-  if (syntax.status !== 0) return false;
-  if (firstWord.startsWith('/')) {
-    try {
-      const st = statSync(firstWord);
-      if (!st.isFile()) return false;
-      accessSync(firstWord, constants.X_OK);
-      return true;
-    } catch {
-      return false;
+  const early = consumePrefixes();
+  if (early) return early;
+  if (unwrapLeadingCd) {
+    const cdMatch = CD_ABS_RE.exec(s);
+    if (cdMatch) {
+      s = s.slice(cdMatch[0].length);
+      const afterCd = consumePrefixes();
+      if (afterCd) return afterCd;
     }
   }
-  if (firstWord.includes('/')) return false;
+  if (!s) return { word: '', extraPaths };
+  if (s[0] === '(') return { word: '(', extraPaths };
+  if (s[0] === '{' && (s.length === 1 || /[\s;]/.test(s[1]))) return { word: '{', extraPaths };
+  const wordMatch = /^(?:'([^']*)'|"((?:\\.|[^"\\])*)"|([^\s;|&<>()]+))/.exec(s);
+  const word = wordMatch ? (wordMatch[1] ?? wordMatch[2]?.replace(/\\(.)/g, '$1') ?? wordMatch[3] ?? '') : '';
+  return { word, extraPaths };
+}
+
+function isExactCaseEntry(target) {
+  const name = basename(target);
+  if (!name || name === '.' || name === '..') return true;
+  try {
+    return readdirSync(dirname(target)).includes(name);
+  } catch {
+    return true;
+  }
+}
+
+export function isExecutableRegularFile(word, { cwd = process.cwd(), env = process.env } = {}) {
+  const home = env?.HOME || homedir();
+  const expanded = word.startsWith('~/') ? join(home, word.slice(2)) : word;
+  const target = isAbsolute(expanded) ? expanded : resolve(cwd, expanded);
+  try {
+    const st = statSync(target);
+    if (!st.isFile()) return false;
+    accessSync(target, constants.X_OK);
+    return isExactCaseEntry(target);
+  } catch {
+    return false;
+  }
+}
+
+// A check string is runnable only when it passes lexical classification, shell
+// syntax check, and first-word resolution (after optional `cd <abs> &&` and env
+// assignments). Prose becomes human_visual.
+export function isRunnableCommand(text, { env = process.env, cwd = process.cwd(), run = spawnSync } = {}) {
+  if (classifyAcceptanceCheck(text).kind !== 'command') return false;
+  const trimmed = text.trim();
+  const { word: firstWord, extraPaths } = extractFirstCommandWord(trimmed, { unwrapLeadingCd: true });
+  if (!firstWord) return false;
+  const syntax = run('/bin/sh', ['-n', '-c', trimmed], { cwd, env, encoding: 'utf8', timeout: 5_000 });
+  if (syntax.status !== 0) return false;
+  if (SHELL_BUILTIN_SET.has(firstWord)) return true;
+  if (firstWord.includes('/')) return isExecutableRegularFile(firstWord, { cwd, env });
   const homeBin = `${env?.HOME || homedir()}/.local/bin`;
-  const searchPath = [...extraPaths, homeBin, env?.PATH, '/opt/homebrew/bin', '/usr/local/bin', '/usr/bin', '/bin'].filter(Boolean).join(':');
-  const res = run('/bin/sh', ['-c', 'command -v -- "$1" >/dev/null 2>&1', '_', firstWord], {
+  const searchPath = [...extraPaths, homeBin, env?.PATH, '/opt/homebrew/bin', '/usr/local/bin', '/usr/bin', '/bin', '/usr/sbin', '/sbin'].filter(Boolean).join(':');
+  const res = run('/bin/sh', ['-c', 'command -v -- "$1"', '_', firstWord], {
+    cwd,
     env: { ...env, PATH: searchPath },
     encoding: 'utf8',
     timeout: 5_000,
   });
-  return res.status === 0;
+  if (res.status !== 0) return false;
+  const resolved = String(res.stdout ?? '').trim();
+  if (resolved.startsWith('/')) return isExactCaseEntry(resolved);
+  return true;
 }
 
 // Map a stored acceptance item (projects.json today: {id, text, check, status})
-// to a laa-verify check. Only runnable shell commands become `command`; prose or
-// unresolvable check text becomes `human_visual` (deferred to Monet).
-export function fromAcceptance(item, options = {}) {
+// to a laa-verify check. Typed items pass through unchanged; legacy strings use
+// the pure classifier (`classifyAcceptanceCheck`), while environment probes run
+// in `gateChecks`.
+export function fromAcceptance(item) {
   if (!item || typeof item.id !== 'string') throw new TypeError('acceptance item needs an id');
   if (CHECK_TYPES.includes(item.type)) return { ...item };
-  if (typeof item.check === 'string' && item.check.trim() && isRunnableCommand(item.check, options)) {
-    return { id: item.id, type: 'command', run: item.check, expectExit: 0, text: item.text ?? null };
+  if (typeof item.check !== 'string' || !item.check.trim()) {
+    return { id: item.id, type: 'human_visual', text: item.text ?? null };
   }
-  return { id: item.id, type: 'human_visual', text: item.text ?? null };
+  const classified = classifyAcceptanceCheck(item.check);
+  if (classified.kind === 'human') {
+    return {
+      id: item.id,
+      type: 'human_visual',
+      text: item.text ?? null,
+      check: item.check,
+      deferReason: classified.reason,
+    };
+  }
+  return { id: item.id, type: 'command', run: item.check, expectExit: 0, text: item.text ?? null };
 }
 
 function validate(check) {
@@ -195,12 +312,29 @@ function artifactsOf(check, cwd) {
 
 function runCheck(check, { cwd, env, run, bins, timeoutMs }) {
   validate(check);
-  const base = { id: check.id, type: check.type, text: check.text ?? null };
+  const base = {
+    id: check.id,
+    type: check.type,
+    text: check.text ?? null,
+    ...(check.type === 'command' ? { run: clipRun(check.run) } : {}),
+  };
   const checkCwd = check.cwd ? resolve(cwd, check.cwd) : cwd;
   const timeout = Number.isInteger(check.timeoutMs) ? check.timeoutMs : timeoutMs;
   const started = Date.now();
 
-  if (check.type === 'human_visual') return { ...base, status: 'deferred', reason: 'needs a person (Monet / Iris)', artifacts: artifactsOf(check, checkCwd) };
+  if (check.type === 'human_visual') {
+    const reason = check.deferReason
+      ? `deferred (${check.deferReason}): needs a person (Monet / Iris)`
+      : 'needs a person (Monet / Iris)';
+    return {
+      ...base,
+      status: 'deferred',
+      reason,
+      ...(check.deferReason ? { deferReason: check.deferReason } : {}),
+      ...(typeof check.check === 'string' && check.check.trim() ? { check: clipRun(check.check) } : {}),
+      artifacts: artifactsOf(check, checkCwd),
+    };
+  }
 
   if (check.type === 'file_exists') {
     const path = isAbsolute(check.path) ? check.path : resolve(checkCwd, check.path);
@@ -277,7 +411,14 @@ export function runChecks(checks, {
   const results = [];
   for (const check of checks) {
     if (stopOnFailure && results.some((r) => MECHANICAL.includes(r.type) && r.status !== 'passed') && MECHANICAL.includes(check.type)) {
-      results.push({ id: check.id, type: check.type, text: check.text ?? null, status: 'skipped', reason: 'an earlier mechanical check failed' });
+      results.push({
+        id: check.id,
+        type: check.type,
+        text: check.text ?? null,
+        ...(check.type === 'command' ? { run: clipRun(check.run) } : {}),
+        status: 'skipped',
+        reason: 'an earlier mechanical check failed',
+      });
       continue;
     }
     results.push(runCheck(check, { cwd, env, run, bins: resolvedBins, timeoutMs }));
@@ -344,7 +485,7 @@ export function acceptancePatch(acceptance, evidence, iso = evidence.finishedAt)
 export function loadSpec(path) {
   if (!existsSync(path)) throw new Error(`spec not found: ${path}`);
   const raw = JSON.parse(readFileSync(path, 'utf8'));
-  const checks = Array.isArray(raw) ? raw : Array.isArray(raw.checks) ? raw.checks : Array.isArray(raw.acceptance) ? raw.acceptance.map(fromAcceptance) : null;
+  const checks = Array.isArray(raw) ? raw : Array.isArray(raw.checks) ? raw.checks : Array.isArray(raw.acceptance) ? raw.acceptance.map((item) => fromAcceptance(item)) : null;
   if (!checks) throw new Error('spec must be an array of checks or {checks:[…]} or {acceptance:[…]}');
   return { checks: checks.map((c) => (CHECK_TYPES.includes(c.type) ? c : fromAcceptance(c))), meta: Array.isArray(raw) ? {} : raw };
 }

@@ -178,9 +178,37 @@ test('only Bridge code may record code:laa-verify as the verifier', () => {
   assert.equal(projectRequirements(ok)[0].verifiedBy, CODE_VERIFIER);
 });
 
-test('gateChecks: legacy commands run from home, completed requirements are skipped', () => {
+test('gateChecks: cwd precedence (verifyCwd > existing options.cwd > home), typed items untouched, completed skipped', (t) => {
+  const dir = mkdtempSync(join(tmpdir(), 'verify-gate-cwd-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const filePath = join(dir, 'not-a-dir.txt');
+  writeFileSync(filePath, 'x');
+
   const checks = gateChecks({ status: 'in_progress', acceptance: [{ id: 'a1', check: 'true' }, { id: 'a2', text: 'look' }] }, { home: '/tmp' });
   assert.deepEqual(checks.map((c) => [c.id, c.type, c.cwd]), [['a1', 'command', '/tmp'], ['a2', 'human_visual', '/tmp']]);
+
+  // options.cwd (existing directory) beats home; requirement.verifyCwd beats options.cwd.
+  const withCwd = gateChecks({ status: 'in_progress', acceptance: [{ id: 'a1', check: 'true' }] }, { home: '/tmp', cwd: dir });
+  assert.equal(withCwd[0].cwd, dir);
+  const withVerifyCwd = gateChecks({ status: 'in_progress', verifyCwd: '/var/tmp', acceptance: [{ id: 'a1', check: 'true' }] }, { home: '/tmp', cwd: dir });
+  assert.equal(withVerifyCwd[0].cwd, '/var/tmp');
+
+  // Non-existent or non-directory options.cwd falls back to home.
+  const missingCwd = gateChecks({ status: 'in_progress', acceptance: [{ id: 'a1', check: 'true' }] }, { home: '/tmp', cwd: join(dir, 'missing') });
+  assert.equal(missingCwd[0].cwd, '/tmp');
+  const fileCwd = gateChecks({ status: 'in_progress', acceptance: [{ id: 'a1', check: 'true' }] }, { home: '/tmp', cwd: filePath });
+  assert.equal(fileCwd[0].cwd, '/tmp');
+
+  // Typed items pass through unchanged (not reclassified even if command is synthetic).
+  const typed = gateChecks({
+    status: 'in_progress',
+    acceptance: [{ id: 't1', type: 'command', run: 'nonexistent_typed_bin_xyz', expectExit: 127 }],
+  }, { home: '/tmp', cwd: dir });
+  assert.equal(typed.length, 1);
+  assert.equal(typed[0].type, 'command');
+  assert.equal(typed[0].run, 'nonexistent_typed_bin_xyz');
+  assert.equal(typed[0].cwd, dir);
+
   assert.deepEqual(gateChecks({ status: 'completed', acceptance: [{ id: 'a1', check: 'true' }] }), []);
   assert.deepEqual(gateChecks({ status: 'in_progress', acceptance: [{ id: 'a2', text: 'look' }] }), []);
   assert.deepEqual(gateChecks({ status: 'in_progress', withdrawnAt: '2026-12-01', acceptance: [{ id: 'a1', check: 'true' }] }), []);
@@ -208,11 +236,45 @@ test('the real CLI runner writes sealed evidence under the state dir', async (t)
   assert.match(reworkText(evidence), /a2 \[command\] failed exit=4/);
 });
 
-test('checks run without credentials and rework text is redacted', async (t) => {
+test('checks run without credentials, PATH order includes HOME/.local/bin, and rework text marks 126/127 and redacts secrets', async (t) => {
   const { minimalEnv, redact } = await import('../src/verify/gate.mjs');
-  const env = minimalEnv({ PATH: '/usr/bin', HOME: '/Users/x', LAA_BRIDGE_MONET_TOKEN: 'secret', OP_SERVICE_ACCOUNT_TOKEN: 'ops_x', ANTHROPIC_API_KEY: 'k' });
+  const env = minimalEnv({ PATH: '/custom/bin:/usr/bin:/bin', HOME: '/Users/x', LAA_BRIDGE_MONET_TOKEN: 'secret', OP_SERVICE_ACCOUNT_TOKEN: 'ops_x', ANTHROPIC_API_KEY: 'k' });
   assert.deepEqual(Object.keys(env).sort(), ['HOME', 'LAA_VERIFY_GATE', 'PATH']);
+  assert.deepEqual(env.PATH.split(':'), [
+    '/Users/x/.local/bin',
+    '/custom/bin',
+    '/usr/bin',
+    '/bin',
+    '/opt/homebrew/bin',
+    '/usr/local/bin',
+    '/usr/sbin',
+    '/sbin',
+  ]);
+  // Without HOME set, no bogus ~/.local/bin is prepended.
+  const noHomeEnv = minimalEnv({ PATH: '/usr/bin:/bin' });
+  assert.deepEqual(noHomeEnv.PATH.split(':'), [
+    '/usr/bin',
+    '/bin',
+    '/opt/homebrew/bin',
+    '/usr/local/bin',
+    '/usr/sbin',
+    '/sbin',
+  ]);
   assert.equal(redact('token sk-abcdefghijklmnop1234 and Bearer abcdefghijklmnopqrstu ok'), 'token [redacted] and [redacted] ok');
+
+  // reworkText marks exit 126 and 127 lines as harness-unrunnable.
+  const msg = reworkText({
+    contentHash: 'abc123',
+    checks: [
+      { id: 'a1', type: 'command', status: 'failed', exitCode: 127, text: 'missing cli', output: 'not found' },
+      { id: 'a2', type: 'command', status: 'failed', exitCode: 126, text: 'not exec', output: 'Permission denied' },
+      { id: 'a3', type: 'command', status: 'failed', exitCode: 1, text: 'normal fail', output: 'mismatch' },
+    ],
+  });
+  assert.match(msg, /a1 \[command\] failed exit=127 — the harness could not run this command \(not found \/ not executable\)/);
+  assert.match(msg, /a2 \[command\] failed exit=126 — the harness could not run this command \(not found \/ not executable\)/);
+  assert.doesNotMatch(msg, /a3 \[command\] failed exit=1 — the harness could not run/);
+
   const dir = mkdtempSync(join(tmpdir(), 'verify-gate-env-'));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   process.env.LAA_FAKE_SECRET_FOR_TEST = 'leak';
