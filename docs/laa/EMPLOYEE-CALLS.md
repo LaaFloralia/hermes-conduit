@@ -69,7 +69,7 @@ Watchの社員通話は `bridgeStartFor`（エンジン名 `staff`、社員profi
 | `GET /v1/calls/engine`（上限2s、p50 59ms / p90 323ms）とCallKit開始の並行化 | **見送り（直列維持）** | 接続前に `LAAEmployeeCallPlan` を固定する原則と、全エンジンOFF時にCallKit発信しない仕様（`testACallWithNoEngineSwitchedOnSaysSoAndPlacesNoCall`）を守るため直列を維持 |
 | `GET /v1/calls/engine` と `geminiLiveTokenClient.availability()` の並行化 | **見送り（直列維持）** | 本番で `gemini_live` は無効であり、ベースライン上この区間の待ちは0ms |
 | CallKit待機中の `localLiveClient.status()` 先行取得 | **保留（トレース取得後に再判断）** | wp2時点でクライアント側 `LiveCallTrace` の実測が0件（unknown）のため、推測での変更を避け今回追加したトレースで実測してから判断する |
-| `HaruLiveSession.handshakeTimeout`（5s） | **変更なし** | wp2の2026-12-05コールド検証では9スロット `prepareMs` p50 7.02sの記録があるが、タイムアウト延長は接続時間を短縮せず障害時の予備エンジン切替を遅らせるため、今回の `LiveCallTrace` でウォーム時の `setup_ack` 実測を取ってから再評価する |
+| `HaruLiveSession.handshakeTimeout`（現行15s） | **変更なし** | wp2の2026-12-05コールド検証で9スロット `prepareMs` p50 7.02sを記録後、`master` 側で15sへ引き上げ済み。本件では定数を変えず、`LiveCallTrace` でウォーム時の `setup_ack` 実測を取ってから再評価する |
 | `HaruLiveSession.recoveryBudget`（6s）・`uplinkInterval`（20ms）・`HaruSpeechBurstGate` 定数 | **変更なし** | ベースライン・トレース上で短縮根拠がなく、全二重安定性とバージイン品質の退行リスクを避けるため現行値を維持 |
 
 ## 確認
