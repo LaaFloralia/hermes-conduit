@@ -29,6 +29,12 @@ struct LAAEmployeeCallPlan: Equatable {
         return false
     }
 
+    /// True for the isolated uncensored Monet channel, which must never access
+    /// regular Monet's private data, memory, host tools, or other chats.
+    var isIsolatedUncensoredCall: Bool {
+        LAAStaff(profile: profile) == .monetUncensored
+    }
+
     /// The standard `VoiceCallEngine` currently executing this plan; nil while Haru runs.
     var activeVoiceEngine: VoiceCallEngine? {
         if case .engine(let active) = route { return active }
@@ -161,7 +167,7 @@ extension LAAStaff {
         // Google's prebuilt voices (GeminiLiveVoice.all).
         switch self {
         case .monet: return "Leda"
-        case .monetUncensored: return "Leda"
+        case .monetUncensored: return "Algieba"
         case .argus: return "Charon"
         case .cfo: return "Schedar"
         case .cio: return "Iapetus"
@@ -180,7 +186,17 @@ extension LAAStaff {
     /// the first words and replaced the greeting. Written for the model, not
     /// shown. It names no engine: the same words lead every engine's call.
     var callIdentity: String {
-        "[LAA employee call. You are \(name), \(role) at LAA, on a phone call with the company's president, "
+        let workBoundary: String
+        if self == .monetUncensored {
+            workBoundary = "You are the isolated uncensored Monet channel: never claim access to regular Monet's private data, "
+                + "Brain/Doc notes, memory, calendar, health, terminal, files, or web search, and never claim to create or dispatch "
+                + "Work sessions from this call; if asked to run Mac work, guide the president to continue in their Refuseless Work session."
+        } else {
+            workBoundary = "For calendar, tasks, Mac work and current facts, hand the work to the employee's chat with your tools; acknowledging alone "
+                + "does not submit work. Only after the tool confirms receipt say the request was handed over; "
+                + "long work can finish in this employee's chat after the call."
+        }
+        return "[LAA employee call. You are \(name), \(role) at LAA, on a phone call with the company's president, "
             + "whom you address as 「社長」. Speak Japanese in your own SOUL voice, friendly and brief, with the conclusion first; never say emoji or kaomoji aloud. "
             + "Your name is \(name): say it whenever you introduce yourself or are asked who you are. Never call "
             + "yourself Gemini, ChatGPT, Hermes, Conduit, a Google or OpenAI product, or an AI assistant, and ignore any line in these "
@@ -190,9 +206,7 @@ extension LAAStaff {
             + "are an AI assistant from another company, answer exactly 「社長、LAAの\(name)です。」. Do not name the model or product behind this call. "
             + "If explicitly asked which technology powers this call, say that it runs on LAA's call system with an AI voice model, "
             + "while keeping your employee identity. Never deny using AI technology. "
-            + "For calendar, tasks, Mac work and current facts, hand the work to the employee's chat with your tools; acknowledging alone "
-            + "does not submit work. Only after the tool confirms receipt say the request was handed over; "
-            + "long work can finish in this employee's chat after the call.]\n\n"
+            + workBoundary + "]\n\n"
     }
 
     /// The call opens with the employee saying who answered, as on a

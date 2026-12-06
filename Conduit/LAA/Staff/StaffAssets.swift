@@ -43,8 +43,9 @@ enum LAAStaff: String, CaseIterable {
     /// The people of one group, in the list's order.
     static func members(of placement: Placement) -> [LAAStaff] { allCases.filter { $0.placement == placement } }
 
-    /// In-app calls (Gemini Live / Local Live / Haru): unavailable for uncensored Monet and dispatch contractors.
-    var supportsCalls: Bool { self != .monetUncensored && placement != .contractor }
+    /// In-app calls (Haru Live / Local Live / Gemini Live): supported by all seated staff
+    /// and the isolated Monet（無検閲） channel; unavailable for dispatch contractors.
+    var supportsCalls: Bool { placement != .contractor }
 
     var name: String {
         switch self {

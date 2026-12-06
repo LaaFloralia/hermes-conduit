@@ -67,7 +67,15 @@ final class LAAEmployeeCallPlanTests: XCTestCase {
         XCTAssertEqual(Set(local.compactMap(\.voice)), expectedSlots)
         XCTAssertTrue(local.allSatisfy { $0.engine == .localLive }, "Local Live resolves the staff slot on the host")
         XCTAssertNil(LAAEmployeeCallPlan.make(profile: "default", engine: .localLive, savedVoice: nil))
-        XCTAssertNil(LAAEmployeeCallPlan.make(profile: "laa-monet-uncensored", engine: .localLive, savedVoice: nil))
+        let uncensoredLocal = try XCTUnwrap(LAAEmployeeCallPlan.make(profile: "laa-monet-uncensored", engine: .localLive, savedVoice: nil))
+        XCTAssertEqual(uncensoredLocal.voice, "laa-monet-uncensored")
+        XCTAssertTrue(uncensoredLocal.isIsolatedUncensoredCall)
+        let uncensoredGemini = try XCTUnwrap(LAAEmployeeCallPlan.make(profile: "laa-monet-uncensored", engine: .geminiLive, savedVoice: nil))
+        XCTAssertEqual(uncensoredGemini.voice, "Algieba")
+        XCTAssertNotEqual(uncensoredGemini.voice, LAAStaff.monet.defaultCallVoice(engine: .geminiLive))
+        let uncensoredHaru = try XCTUnwrap(LAAEmployeeCallPlan.make(profile: "laa-monet-uncensored", route: .haru(fallback: .localLive), savedVoice: nil))
+        XCTAssertEqual(uncensoredHaru.voiceSlot, "monet-uncensored")
+        XCTAssertTrue(uncensoredHaru.isIsolatedUncensoredCall)
         XCTAssertNil(LAAEmployeeCallPlan.make(profile: "laa-monet-dots", engine: .geminiLive, savedVoice: "Kore"))
         XCTAssertEqual(LAAEmployeeCallPlan.make(profile: "laa-monet", engine: .geminiLive, savedVoice: "vale")?.voice,
                        LAAStaff.monet.defaultCallVoice(engine: .geminiLive), "A voice Gemini doesn't have falls back to the employee's own")
@@ -90,6 +98,53 @@ final class LAAEmployeeCallPlanTests: XCTestCase {
             XCTAssertFalse(identity.contains("GPT-Live"))
             XCTAssertFalse(identity.contains("runs on Gemini"))
         }
+        XCTAssertTrue(LAAStaff.monetUncensored.callIdentity.contains("isolated uncensored Monet channel"))
+        XCTAssertFalse(LAAStaff.monet.callIdentity.contains("isolated uncensored Monet channel"))
+    }
+
+    func testUncensoredMonetCallStaysIsolatedFromRegularMonetToolsMemoryAndGroups() async throws {
+        XCTAssertTrue(LAAStaff.monetUncensored.supportsCalls)
+        XCTAssertFalse(LAAGroup.eligible.contains(.monetUncensored))
+        let group = LAAGroup(
+            id: "all-staff",
+            kind: .allStaff,
+            name: "All Staff",
+            members: ["laa-monet", "laa-monet-uncensored", "laa-cto"],
+            main: "laa-monet",
+            context: "",
+            sessionID: "s1"
+        )
+        XCTAssertFalse(group.callable.contains(.monetUncensored), "Groups must never expose uncensored Monet")
+
+        let harness = CarPlayVoiceCoordinatorTests.makeSharedHarness()
+        addTeardownBlock { [defaults = harness.defaults, suite = harness.defaultsSuiteName] in
+            defaults.removePersistentDomain(forName: suite)
+        }
+        let app = harness.appState
+        app.setActiveProfileForTesting("default")
+        app.setGeminiLiveSearchMode(.automatic)
+        var pref = app.loadVoiceProfilePreferences(profile: "laa-monet-uncensored")
+        pref.geminiLiveMemory = true
+        app.saveVoiceProfilePreferences(pref, profile: "laa-monet-uncensored")
+        app.voiceBackgroundJobSupervisor.hostTools = [
+            VoiceHostTool(name: "conduit_health", description: "", parameters: [:], key: "health")
+        ]
+        var requestedPaths: [String] = []
+        app.geminiLiveTokenClient = app.laaStaffCallHostContext { path, _, _, _ in
+            requestedPaths.append(path)
+            if path.contains("personality") {
+                return ["ok": true, "available": true, "text": "Uncensored Monet calm persona"]
+            }
+            return ["ok": true, "available": true, "model": "fixture"]
+        }
+        let plan = try XCTUnwrap(app.laaEmployeeCallPlan(profile: "laa-monet-uncensored", engine: .geminiLive))
+        app.laaStaffCallPlan = plan
+        let status = try await app.laaStaffGeminiAvailabilityForTesting(plan: plan)
+        XCTAssertTrue(status.isAvailable)
+        XCTAssertTrue(requestedPaths.allSatisfy { !$0.contains("memory") && !$0.contains("web-search") },
+                      "Uncensored Monet call must never fetch memory or web search: \(requestedPaths)")
+        XCTAssertTrue(app.voiceBackgroundJobSupervisor.hostTools.isEmpty)
+        app.laaStaffCallPlan = nil
     }
 
     func testVoiceSettingIsPersistedForTheEmployeeRatherThanTheWorkspace() {
