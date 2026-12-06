@@ -224,8 +224,17 @@ test('C3 origin: accepted in-process on store.add only; ignored/rejected from se
   ).decision;
   assert.deepEqual(unverified.origin, { kind: 'flow', purpose: 'unverified', flowId: 'flw_0123456789ab', packageId: 'wp2' });
 
+  // Standalone unverified/verdict session events may carry null flowId/packageId (pipeline.mjs).
+  const standalone = f.store.add(
+    request({ requestId: 'orig-null-flow', impact: '【任せられる】単独確認' }),
+    [],
+    { origin: { kind: 'flow', purpose: 'unverified', flowId: null, packageId: null } },
+  ).decision;
+  assert.deepEqual(standalone.origin, { kind: 'flow', purpose: 'unverified', flowId: null, packageId: null });
+
   // Reload validates origin.
   assert.deepEqual(createDecisionStore({ dir: f.dir, now: f.now }).get(verdict.id).origin, verdict.origin);
+  assert.deepEqual(createDecisionStore({ dir: f.dir, now: f.now }).get(standalone.id).origin, standalone.origin);
 
   // Invalid origins rejected.
   for (const bad of [

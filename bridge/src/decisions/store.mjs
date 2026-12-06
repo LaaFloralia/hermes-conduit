@@ -124,7 +124,7 @@ function normalizeOrigin(origin) {
   if (typeof origin.purpose !== 'string' || !ORIGIN_PURPOSES.has(origin.purpose)) {
     throw badRequest('decision_invalid', 'origin.purpose must be design, verdict or unverified');
   }
-  const flowId = text(origin.flowId, 'origin.flowId', 80);
+  const flowId = origin.flowId == null ? null : text(origin.flowId, 'origin.flowId', 80);
   const packageId = origin.packageId == null ? null : text(origin.packageId, 'origin.packageId', 80);
   return { kind: 'flow', purpose: origin.purpose, flowId, packageId };
 }
