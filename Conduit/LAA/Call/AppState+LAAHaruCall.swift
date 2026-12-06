@@ -72,10 +72,12 @@ extension AppState {
                 let provider = self?.laaHaruGrantProvider ?? HaruBridgeGrantClient()
                 let socketFactory = self?.laaHaruSocketFactory ?? { URLSessionHaruRelaySocket(url: $0, token: $1) }
                 let voiceSlot = self?.laaStaffCallPlan?.voiceSlot
+                let requireStaffVoice = LAAStaffCallEngineStore.shared.config.haruRequireStaffVoice
                 let session = HaruLiveSession(
                     grantProvider: provider,
                     allowedRelayHosts: { LAAStaffCallEngineStore.shared.config.haruRelayHosts },
                     voiceSlot: voiceSlot,
+                    requireStaffVoice: requireStaffVoice,
                     makeSocket: socketFactory
                 )
                 session.onFatalFailure = { [weak self] kind in
@@ -193,7 +195,14 @@ extension AppState {
         let callStart = voicePlacedCalls.currentVoiceStart
         let handoff = LAACallHandoff(id: UUID(), planID: plan.id, callStart: callStart)
         laaCallHandoff = handoff
-        laaHaruFallbackNotice = (kind == .busy) ? LAAHaruCopy.busyBanner : LAAHaruCopy.fallbackBanner
+        switch kind {
+        case .busy:
+            laaHaruFallbackNotice = LAAHaruCopy.busyBanner
+        case .voiceSlotUnavailable:
+            laaHaruFallbackNotice = LAAHaruCopy.voiceSlotUnavailableBanner
+        case .unavailable, .badGrant, .handshakeTimeout, .authRejected, .connectionLost, .sessionExpired:
+            laaHaruFallbackNotice = LAAHaruCopy.fallbackBanner
+        }
         haruCallLogger.notice("Haru failed (\(String(describing: kind), privacy: .public)); falling back to \(fallbackPlan.engine.rawValue, privacy: .public)")
 
         closeLAAHaruCall(reason: .fallback)
@@ -250,6 +259,40 @@ extension AppState {
             try? await Task.sleep(for: .seconds(10))
             guard let self, !Task.isCancelled, self.laaCallHandoff?.id == handoff.id else { return }
             self.clearLAACallHandoff()
+        }
+    }
+
+    /// One-shot background start request when Haru is eligible, stopped, and `autoStart` is enabled.
+    /// Records auto-start cooldown synchronously before spawning so rapid calls never double-start.
+    @discardableResult
+    func requestLAAHaruAutoStartIfNeeded(
+        cooldown: Duration = LAAHaruOptInStore.defaultAutoStartCooldown
+    ) -> Task<Void, Never>? {
+        guard !laaHaruOptInStore.isAutoStartCoolingDown else { return nil }
+        laaHaruOptInStore.recordAutoStartCooldown(duration: cooldown)
+        let provider = laaHaruGrantProvider ?? HaruBridgeGrantClient()
+        let optIn = laaHaruOptInStore
+        return Task { @MainActor in
+            do {
+                let result = try await provider.requestStart()
+                haruCallLogger.notice("Haru auto-start requested (state: \(result.state, privacy: .public))")
+            } catch let httpError as LAABridgeHTTPError where httpError.status == 429 || httpError.code == "haru_cu_cap" {
+                optIn.recordFailureCooldown()
+                haruCallLogger.notice("Haru auto-start blocked by CU cap")
+            } catch let bridgeError as LAABridgeError {
+                switch bridgeError {
+                case .rateLimited:
+                    optIn.recordFailureCooldown()
+                    haruCallLogger.notice("Haru auto-start blocked by CU cap")
+                case .other(let status, let code) where status == 429 || code == "haru_cu_cap":
+                    optIn.recordFailureCooldown()
+                    haruCallLogger.notice("Haru auto-start blocked by CU cap")
+                default:
+                    haruCallLogger.notice("Haru auto-start failed")
+                }
+            } catch {
+                haruCallLogger.notice("Haru auto-start failed")
+            }
         }
     }
 

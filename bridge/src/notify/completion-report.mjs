@@ -1,6 +1,8 @@
 // C-3 → C-2: only a verified owner request and an authenticated Monet trigger
 // can enqueue a completion report. The default resolver refuses all callers.
+import { dirname, join } from 'node:path';
 import { isRecordedVerifier, projectRequirements, REQUEST_ID_PATTERN, validVerificationNote } from '../routes/project-requirements.mjs';
+import { createReportDelivery } from './report-delivery.mjs';
 
 export const REPORT_KIND = 'monet.report';
 const PROJECT_ID = /^prj_[0-9a-f]{12}$/;
@@ -53,9 +55,37 @@ export const refuseAllCallers = () => null;
 
 // Seam. `resolveCaller(caller)` must return { kind:'monet' } only for an already-authenticated Monet caller.
 // Children / Work sessions / devices / anything else are refused before any store is read.
-export function createCompletionReporter({ notify, readProject, readOpenDecisions = () => [], readSessions = () => [], resolveCaller = refuseAllCallers }) {
+export function createCompletionReporter({
+  notify,
+  readProject,
+  readOpenDecisions = () => [],
+  readSessions = () => [],
+  resolveCaller = refuseAllCallers,
+  delivery = null,
+  deliveryFile = null,
+  now = null,
+  nightBehavior,
+  deliveryLimits = {},
+  resend = null,
+  log = null,
+}) {
   if (typeof notify !== 'function' || typeof readProject !== 'function') throw new TypeError('notify and readProject are required');
-  return async function trigger({ caller, projectId, requestId } = {}) {
+  const resolvedNow = typeof now === 'function' ? now : (typeof notify.now === 'function' ? notify.now : () => Date.now());
+  const resolvedFile = deliveryFile ?? (typeof notify.file === 'string' && notify.file ? join(dirname(notify.file), 'monet-report-delivery.json') : null);
+  const send = async (payload) => await notify(payload);
+  send.supportsDeferred = notify.supportsDeferred === true;
+  send.now = resolvedNow;
+  send.file = notify.file ?? null;
+  const deliver = delivery ?? createReportDelivery({
+    notify: send,
+    file: resolvedFile,
+    now: resolvedNow,
+    ...(nightBehavior !== undefined ? { nightBehavior } : {}),
+    limits: deliveryLimits,
+    resend,
+    log,
+  });
+  async function trigger({ caller, projectId, requestId } = {}) {
     let identity = null;
     try { identity = await resolveCaller(caller); } catch { identity = null; }
     if (!identity || identity.kind !== 'monet' || identity.parentId) return { sent: false, reason: 'caller_unauthorized' };
@@ -63,7 +93,8 @@ export function createCompletionReporter({ notify, readProject, readOpenDecision
     const project = await readProject(projectId);
     const verdict = evaluateCompletion({ project, requestId, openDecisions: await readOpenDecisions(), sessions: await readSessions() });
     if (!verdict.ready) return { sent: false, reason: verdict.reason, ...(verdict.unverified ? { unverified: verdict.unverified } : {}) };
-    const result = await notify(verdict.notification);
-    return { sent: result.delivered === true, reason: result.reason ?? null, queued: result.queued === true, dedupeKey: verdict.notification.dedupeKey };
-  };
+    return deliver(verdict.notification);
+  }
+  trigger.delivery = deliver;
+  return trigger;
 }

@@ -1,17 +1,18 @@
 # 社員への電話
 
-Monetを含む7社員の電話は、LAAの通話画面から始める。通話のエンジンはMacの設定で決まり、アプリは選択肢を持たない。切り替えにアプリの配信は要らない。GPT-Liveは使わない（D-42。LAA版では選べず、起動もできない）。Monet · Dotsは2026-11-26にアプリから外れた。アプリ内通話の既定は通常Monet。
+Monetを含む9社員（Monet・Argus・Morgan・Shannon・Euler・Talos・Ada・Fermi・Iris）の電話は、LAAの通話画面から始める。通話のエンジンはMacの設定（`~/.config/laa/staff-call-engine.json`）で決まり、切り替えにアプリの配信は要らない。GPT-Liveは使わない（D-42。LAA版では選べず、起動もできない）。Monet · Dotsは2026-11-26にアプリから外れた。アプリ内通話の既定は通常Monet。
 
 ## エンジン
 
 | エンジン | 状態 | 動き |
 |---|---|---|
-| Local Live（`local_live`） | 稼働（予備） | Macの音声サーバーが聞き取りと読み上げを行い、各発話はその社員のHermesチャットで処理する。社員のモデル・人格・道具をそのまま使う。外部の音声モデルへ送らないので同意は求めない |
-| Gemini Live（`gemini_live`） | 稼働（優先、`gemini-3.8-live`） | Gemini Live APIへWebSocketで接続する。キーはHermesホストに置き、ホストが接続ごとに使い切りのトークンを発行する（`CONDUIT_GEMINI_LIVE_API_VERSION=v1beta`）。アプリにキーを入れない |
-| Haru Live（`haru_live`） | 検証用（オプトイン／検証後に昇格） | Mac Bridge（`POST /v1/calls/haru/connect`）から短命の認証付きWSS接続許可を受け、一時Colab GPU上のHaruへ16kHz/24kHz PCM16で全二重通話する。機密情報・会話履歴・Brain・SOUL・道具は一切送らず、録音・履歴保存もしない。通話終了時にトークン失効とバッファ消去を実行し、接続失敗・切断時は既存の通話（Local Live / Gemini Live）へ自動で切り替える。社員ごとの参照音声スロットに対応（既定は合成音声、非機密WAVのみ取込可） |
+| Haru Live（`haru_live`） | 主軸（昇格後。`promoted: true` かつ `order` 先頭） | Mac Bridge（`POST /v1/calls/haru/connect`）から短命の認証付きWSS接続許可を受け、一時Colab GPU上のHaru-122Bへ16kHz/24kHz PCM16で全二重通話する。機密情報・会話履歴・Doc・SOUL・道具は一切送らず、録音・履歴保存もしない（通話中は「機密NG・記録なし」を表示）。`requireStaffVoice`（既定 `true`）と `strict: true` により、社員別の参照音声スロットが `custom_slot` として確認できない場合（Bridgeの `503 haru_voice_slot_unavailable` またはVMの `setup_ack` エラー／スロット・モード不一致）は既定の合成声で続けず、1回だけ標準エンジンへ切り替える。VM停止中に `autoStart: true` の場合はその通話を予備エンジンで開始しつつ、裏で単一実行の `POST /v1/calls/haru/start`（1日30 CU・月300 CUの上限および残高1,000 CU下限ガード付き）を1回だけ送り、準備ができた次の通話からHaruを使う。設定画面から手動起動・停止・スロット準備数（例: 9/9）を確認でき、機密の相談や対象外社員（`excludedStaff`）は通常の通話へ切り替えられる |
+| Local Live（`local_live`） | 稼働（オフライン・機密対応の予備、Qwen3-TTSはポート `18766`） | Macの音声サーバー（リアルタイム橋渡し `18765`／Qwen3-TTS `18766`）が聞き取りと読み上げを行い、各発話はその社員のHermesチャットで処理する。社員のモデル・人格・道具をそのまま使い、外部の音声モデルへ送らないので機密の話題とオフライン時の予備を担う |
+| Gemini Live（`gemini_live`） | 予備（設定で有効時、`gemini-3.8-live`） | Gemini Live APIへWebSocketで接続する。キーはHermesホストに置き、ホストが接続ごとに使い切りのトークンを発行する（`CONDUIT_GEMINI_LIVE_API_VERSION=v1beta`）。アプリにキーを入れない |
 
-アプリは通話の直前にBridgeの `GET /v1/calls/engine` を読み、`order` の順に、ONで接続できる最初のエンジンを使う（`LAAStaffCallEngine.swift`）。Bridgeに届かない時は最後に受け取った答えを使い、一度も受け取っていなければLocal Live。待ち時間は2秒まで。
+アプリは通話の直前にBridgeの `GET /v1/calls/engine` を読み、`order` の順に、ONで接続できる最初のエンジンを使う（`LAAStaffCallEngine.swift`）。Bridgeに届かない時は最後に受け取った答えを使い、一度も受け取っていなければLocal Live（Haruは古いキャッシュからは接続しない）。待ち時間は2秒まで。
 
+- Haru Liveは `excludedStaff` に含まれる社員では常にスキップし、自動起動も送らない。昇格（`promoted: true`）後は設定と通話バナーから「検証用」の文言を外し、機密NG・記録なしの注意は維持する。
 - Gemini LiveがONでも、Hermesホストの状態確認が「使えない」と返す間、または社長がGemini Liveへの送信をまだ許可していない間は、その通話をLocal Liveで始める。同意は次の通話の前に尋ねる。
 - どのエンジンもONでなければ通話を始めず「通話の接続先がありません」と表示する。別のエンジンへは切り替えない。
 
@@ -42,4 +43,4 @@ Watchの社員通話は `bridgeStartFor`（エンジン名 `staff`、社員profi
 
 ## 確認
 
-`LAAEmployeeCallPlanTests` は、計画と声、エンジン設定の読み取りと保持、Gemini Liveが使えない時のLocal Liveへの切替、社員の範囲と道具、人格の取得、CallKitからLocal Liveまでの開始経路、CarPlay・ウィジェット・同意との競合を確認する。`LAAEmployeeCallContinuityTests` は名乗りと同じチャットの文脈、`LAAStaffCallUITests` は通話からチャットへ戻る操作、消音、ライト・ダーク、出力先の画面を確認する。Gemini Liveの実通話は、契約とキーが揃うまで確認できていない。
+`LAAEmployeeCallPlanTests` は、計画と声、エンジン設定の読み取りと保持、Gemini Liveが使えない時のLocal Liveへの切替、社員の範囲と道具、人格の取得、CallKitからLocal Liveまでの開始経路、CarPlay・ウィジェット・同意との競合を確認する。`LAAEmployeeCallContinuityTests` は名乗りと同じチャットの文脈、`HaruLiveVoiceTests` はHaruの厳格スロット拒否（`haru_voice_slot_unavailable`・`setup_ack` エラーおよびスロット／モード不一致）による1回限りのフォールバック、`excludedStaff` 除外、`autoStart` 単一起動とクールダウン、昇格後コピー・設定行状態・9/9スロット数表示を確認する。Bridge側は `bridge/test/calls-haru.test.mjs` と `bridge/test/calls.test.mjs` で単一起動・CU上限（429）・厳格スロット拒否（503）・設定サニタイズを確認する。`LAAStaffCallUITests` は通話からチャットへ戻る操作、消音、ライト・ダーク、出力先の画面を確認する。

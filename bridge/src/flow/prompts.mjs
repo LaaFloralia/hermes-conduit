@@ -6,6 +6,8 @@
 // digest recognises it as the same request.
 
 import { DESIGN_SCHEMA } from './parse.mjs';
+import { formatKnownFailures } from './failure-index.mjs';
+import { formatMultiStageGuidance } from './verify-stages.mjs';
 
 const clip = (value, chars) => { const all = [...String(value ?? '')]; return all.length > chars ? `${all.slice(0, chars - 1).join('')}…` : all.join(''); };
 const block = (value) => String(value ?? '').trim() || '(none)';
@@ -68,7 +70,7 @@ const designExample = (profiles) => JSON.stringify({
   packages: [{ id: 'wp1', requirement: 0, title: '対象｜作業', profile: profiles.join(' | '), repo: '/Users/laa/dev/<repo> or null', owns: ['path/**'], after: [],
     purpose: 'why this package exists', completion: 'the done condition', scope: 'inputs, what may and may not be touched',
     verification: 'the checks the session must run before returning', prompt: 'the full task for the implementation session' }],
-  risks: ['…'], ownerDecisions: [{ title: '日本語', summary: '日本語', options: ['案A', '案B'], recommended: 0, impact: '【任せられる】… or 【必ず社長：本人の操作】…' }],
+  risks: ['…'], ownerDecisions: [{ title: '日本語', summary: '日本語', options: ['案A', '案B'], recommended: 0, impact: '【必ず社長：本人の物理操作】…' }],
 }, null, 1);
 
 export function advisorTask({ flow, config }) {
@@ -90,7 +92,7 @@ export function advisorTask({ flow, config }) {
     `- Split the work into 1–8 packages that can each be given to one implementation session. Each package names the files it owns; two packages never own the same file. Use "after" for real dependencies only.`,
     `- "profile" is one of: ${profiles.join(', ')}. Default ${config.implementation.defaultProfile}. Parent package profiles stay strictly non-DSH (under temporary Gemini API override use pi-api-neon-high / pi-api-hydrogen-high; otherwise ordinary and large -> neon-high (default), hard or optimization-critical -> neon-xhigh, design/Studio/motion -> neon-xhigh, simple/light -> agy-opus-medium (agy-opus-high when the task needs care; laa-quota-gate substitutes opus-medium / opus-high when Antigravity 3p is closed, Hydrogen only when both are closed), Japanese drafting -> hydrogen-high, mythos-high only when the design states why the package is non-confidential hard design or important design direction (manual seat, CVP boundary, no substitute)). Implementation parents may spawn child-only SWE-2.1 (swe-high) + DSH (deepseek-flash-high, LAA_DSH_TOOLS_PROFILE=worker, non-private tasks only; never dsh-refuseless, never DSH parents or flow packages, never retired seats).`,
     '- Every requirement carries 1–12 acceptance items a verifier can check without asking anyone: an observable result plus the command or the thing to look at.',
-    '- Put a choice only the owner or Monet can make in ownerDecisions (2–6 options, one recommended). Do not ask for confirmation of ordinary engineering choices.',
+    '- ownerDecisions (2–6 options, one recommended) is ONLY for the four owner-only kinds — marked 【必ず社長：本人の物理操作】, 【必ず社長：本人認証】, 【必ず社長：実口座の売買開始】 or 【必ず社長：最終採用】 — or for a new billing/contract/external publish/irreversible deletion action marked with its kind (e.g. 【必ず社長：課金】, 【必ず社長：契約】, 【必ず社長：公開】, 【必ず社長：削除】). Every other choice (design, technical or audio-source selection, parameters, verification start, implementation approach) you must decide yourself from the staff contributions and best practice and record under risks or in the package prompt; do not raise it in ownerDecisions.',
     '- Trading: never design order placement, modification or live-account switches. Secrets: never put one in a prompt.',
     '',
     `End your reply with exactly one fenced json block of schema ${DESIGN_SCHEMA}, shaped like this:`,
@@ -114,9 +116,10 @@ export function advisorRepair(error) {
 
 // The brief of one implementation session: task, inputs, owned files, done
 // condition, verification and return format (hq/tools/PERSONAL-AGENT.md fields).
-export function packageTask({ pkg, design, requirement, decisions = [] }) {
+export function packageTask({ pkg, design, requirement, decisions = [], knownFailures = [] }) {
   const acceptance = (requirement?.acceptance ?? []).map((item) => `- ${item.id}: ${item.text}${item.check ? ` — check: ${item.check}` : ''}`).join('\n');
   const answered = decisions.filter((item) => item.answer).map((item) => `- ${item.title}: ${item.answer}`).join('\n');
+  const knownBlock = formatKnownFailures(knownFailures);
   const prompt = [
     `TASK: ${pkg.title}`,
     block(pkg.prompt),
@@ -127,6 +130,7 @@ export function packageTask({ pkg, design, requirement, decisions = [] }) {
     pkg.repo ? `- Repository: ${pkg.repo} (use this absolute path; the working directory is /Users/laa)` : null,
     pkg.after?.length ? `- Depends on packages already verified: ${pkg.after.join(', ')}` : null,
     answered ? `- Decisions already made:\n${answered}` : null,
+    knownBlock ? `\n${knownBlock}` : null,
     '',
     'OWNED FILES (edit nothing else; if another file must change, make the smallest edit and say so in CHANGED)',
     ...(pkg.owns?.length ? pkg.owns.map((path) => `- ${path}`) : ['- (none named: stay inside the task\'s target)']),
@@ -175,8 +179,15 @@ export function synthesizeDesign({ flow, config }) {
   };
 }
 
+export function reworkPrompt({ followup, knownFailures = [] }) {
+  const base = String(followup ?? '').trim();
+  const knownBlock = formatKnownFailures(knownFailures);
+  if (!knownBlock) return base;
+  return base ? `${base}\n\n${knownBlock}` : knownBlock;
+}
+
 // The bounded contract of one verification turn: evidence in, verdict JSON out.
-export function verifyPrompt({ event, packet }) {
+export function verifyPrompt({ event, packet, multiStage = null }) {
   const acceptance = (packet.acceptance ?? []).map((item) => `- ${item.id} [${item.status}]: ${item.text}${item.check ? ` — check: ${item.check}` : ''}`).join('\n');
   const subject = event.kind.startsWith('session.') ? [
     `SESSION: ${packet.session?.id ?? event.sessionId} "${clip(packet.title, 120)}" phase=${packet.session?.phase ?? packet.phase ?? '?'} origin=${event.origin ?? '?'}`,
@@ -190,11 +201,13 @@ export function verifyPrompt({ event, packet }) {
     `SUBJECT: ${clip(packet.title, 200)}`,
     `FACTS: ${JSON.stringify(Object.fromEntries(Object.entries(packet).filter(([key]) => !['title'].includes(key)))).slice(0, 2500)}`,
   ];
+  const stageBlock = multiStage?.enabled ? formatMultiStageGuidance(multiStage) : null;
   return [
     `You are Monet verifying one inbox event (${event.id}, ${event.kind}). Decide from evidence, not from the session's claim.`,
     'Budget: at most 6 tool calls. Allowed: run an acceptance check, read one changed file or diff, read this session\'s conversation. Forbidden: laa-orchestrate mark, service control, anything outside this event\'s session or requirement, placing or changing orders.',
     '',
     ...subject.filter((line) => line !== null),
+    ...(stageBlock ? ['', stageBlock] : []),
     '',
     'Answer by running exactly one command with a JSON file:',
     `  laa-bridge monet ack ${event.id} --verdict-file <path>`,
@@ -203,11 +216,11 @@ export function verifyPrompt({ event, packet }) {
     ' "acceptance": [{"id": "a1", "status": "passed | failed", "note": "一行・200字以内"}],',
     ' "note": "一行・200字以内・日本語（要件の確認メモになる）",',
     ' "followup": "rework の時だけ: セッションへ送る具体的な直し（English可）",',
-    ' "decision": {"title": "…", "summary": "…", "options": ["…", "…"], "recommended": 0, "impact": "【任せられる】… or 【必ず社長：種類】…"},',
+    ' "decision": {"title": "…", "summary": "…", "options": ["…", "…"], "recommended": 0, "impact": "【必ず社長：本人の物理操作】… / 【必ず社長：本人認証】… / 【必ず社長：実口座の売買開始】… / 【必ず社長：最終採用】… / 【必ず社長：課金】…"},',
     ' "report": {"result": "…", "verification": "…", "residual": "…"}}',
     '- verified: every acceptance item is listed as passed and you checked CHANGED/VERIFIED against the real thing. "note" is required.',
-    '- rework: something concrete is wrong or unchecked; "followup" is required. After the rework limit the Bridge raises a decision instead.',
-    '- needs_owner: a choice that is not yours; "decision" is required.',
+    '- rework: something concrete is wrong or unchecked; "followup" is required. After the rework limit the Bridge raises a 【任せられる】 decision instead.',
+    '- needs_owner: ONLY for the four owner-only kinds — marked 【必ず社長：本人の物理操作】, 【必ず社長：本人認証】, 【必ず社長：実口座の売買開始】 or 【必ず社長：最終採用】 — or for a new billing/contract/external publish/irreversible deletion action marked with its kind; "decision" is required. For every other choice (design, technical or audio-source selection, parameters, verification start, implementation approach), decide yourself and choose verified or rework instead of raising a board item.',
     '- not_mine / noted: nothing to verify (not a requirement of yours, or information only).',
   ].join('\n');
 }

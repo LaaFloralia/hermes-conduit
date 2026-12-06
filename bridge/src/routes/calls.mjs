@@ -17,9 +17,10 @@ import { readFile, stat } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { lanePath } from '../lane/guard.mjs';
-import { normalizeRelayHosts } from './calls-haru.mjs';
+import { normalizeExcludedStaff, normalizeRelayHosts } from './calls-haru.mjs';
 
 export const CALL_ENGINES = Object.freeze(['gemini_live', 'local_live', 'haru_live']);
+const SAFE_HARU_RUNTIME_STATES = new Set(['ready', 'starting', 'stopped', 'expired', 'cu_cap', 'unavailable']);
 // Gemini first once it is switched on; Local Live is what answers until then.
 // `haru_live` is strictly opt-in and only appears when configured in the engine file.
 export const DEFAULT_CALL_ENGINE_ORDER = Object.freeze(['gemini_live', 'local_live']);
@@ -56,7 +57,7 @@ const defaultHermesEnvFile = () => join(homedir(), '.config/laa/hermes-personal.
 
 // A malformed or partial file changes only what it states clearly: an unknown
 // engine name is dropped, a missing one keeps its place in the default order.
-export function resolveCallEngines(config, { keyReference = false, haruReady = false } = {}) {
+export function resolveCallEngines(config, { keyReference = false, haruReady = false, haruRuntimeState = null } = {}) {
   const stated = config !== null && typeof config === 'object' && !Array.isArray(config) ? config : {};
   const listed = Array.isArray(stated.order)
     ? stated.order.filter((name, index, all) => CALL_ENGINES.includes(name) && all.indexOf(name) === index)
@@ -83,10 +84,19 @@ export function resolveCallEngines(config, { keyReference = false, haruReady = f
       ? stated.haru_live
       : {};
     const promoted = haruBlock.promoted === true;
+    const autoStart = haruBlock.autoStart === true;
+    const excludedStaff = normalizeExcludedStaff(haruBlock.excludedStaff);
+    const requireStaffVoice = haruBlock.requireStaffVoice === false ? false : true;
     const relayHosts = normalizeRelayHosts(haruBlock.relayHosts);
     const haruMeta = {
       promoted,
+      autoStart,
+      excludedStaff,
+      requireStaffVoice,
       ...(relayHosts.length > 0 ? { relayHosts } : {}),
+      ...(typeof haruRuntimeState === 'string' && SAFE_HARU_RUNTIME_STATES.has(haruRuntimeState)
+        ? { runtimeState: haruRuntimeState }
+        : {}),
     };
     if (flag('haru_live') !== true) engines.haru_live = { enabled: false, ...haruMeta, ...SWITCHED_OFF };
     else if (!haruReady) engines.haru_live = { enabled: false, ...haruMeta, ...HARU_RUNTIME_UNAVAILABLE };
@@ -128,14 +138,17 @@ export function callEngineRoutes({
       keyReference = KEY_REFERENCE.test(await readBounded(path, MAX_TEMPLATE_BYTES));
     } catch { /* No template reads as no key reference. */ }
     let haruReady = false;
+    let haruRuntimeState = null;
     if (!lane && haruStatus && config?.haru_live?.enabled === true) {
       try {
-        haruReady = (await haruStatus())?.available === true;
+        const st = await haruStatus();
+        haruReady = st?.available === true;
+        if (typeof st?.state === 'string') haruRuntimeState = st.state;
       } catch {
         haruReady = false;
       }
     }
-    return { ...resolveCallEngines(config, { keyReference, haruReady }), source };
+    return { ...resolveCallEngines(config, { keyReference, haruReady, haruRuntimeState }), source };
   }
   return [{
     method: 'GET', path: '/v1/calls/engine', auth: true, scope: 'sessions:read',

@@ -41,17 +41,30 @@ struct LAAStaffCallEngineConfig: Codable, Equatable {
         var reasonJa: String?
         /// For `haru_live`: true only after live end-to-end verification promotes Haru to default.
         var promoted: Bool?
+        /// For `haru_live`: true to auto-start Haru VM in the background when stopped at call start.
+        var autoStart: Bool?
+        /// For `haru_live`: staff IDs (`"cfo"`, `"argus"`, ...) excluded from Haru routing.
+        var excludedStaff: [String]?
+        /// For `haru_live`: true (default) to forbid silent fallback to default synthetic voice.
+        var requireStaffVoice: Bool?
         /// For `haru_live`: pinned relay hostnames allowlisted by the Mac.
         var relayHosts: [String]?
+        /// For `haru_live`: sanitized runtime state reported by Bridge (`"ready"`, `"starting"`, `"stopped"`, ...).
+        var runtimeState: String?
 
         init(enabled: Bool, code: String? = nil, reason: String? = nil, reasonJa: String? = nil,
-             promoted: Bool? = nil, relayHosts: [String]? = nil) {
+             promoted: Bool? = nil, autoStart: Bool? = nil, excludedStaff: [String]? = nil,
+             requireStaffVoice: Bool? = nil, relayHosts: [String]? = nil, runtimeState: String? = nil) {
             self.enabled = enabled
             self.code = code
             self.reason = reason
             self.reasonJa = reasonJa
             self.promoted = promoted
+            self.autoStart = autoStart
+            self.excludedStaff = excludedStaff
+            self.requireStaffVoice = requireStaffVoice
             self.relayHosts = relayHosts
+            self.runtimeState = runtimeState
         }
 
         init(from decoder: Decoder) throws {
@@ -62,7 +75,11 @@ struct LAAStaffCallEngineConfig: Codable, Equatable {
             reason = (try? container.decodeIfPresent(String.self, forKey: .reason)) ?? nil
             reasonJa = (try? container.decodeIfPresent(String.self, forKey: .reasonJa)) ?? nil
             promoted = (try? container.decodeIfPresent(Bool.self, forKey: .promoted)) ?? nil
+            autoStart = (try? container.decodeIfPresent(Bool.self, forKey: .autoStart)) ?? nil
+            excludedStaff = (try? container.decodeIfPresent([String].self, forKey: .excludedStaff)) ?? nil
+            requireStaffVoice = (try? container.decodeIfPresent(Bool.self, forKey: .requireStaffVoice)) ?? nil
             relayHosts = (try? container.decodeIfPresent([String].self, forKey: .relayHosts)) ?? nil
+            runtimeState = (try? container.decodeIfPresent(String.self, forKey: .runtimeState)) ?? nil
         }
     }
 
@@ -103,7 +120,18 @@ struct LAAStaffCallEngineConfig: Codable, Equatable {
 
     var haruSwitch: Switch? { engines[LAAStaffCallEngineName.haruLive.rawValue] }
     var haruPromoted: Bool { haruSwitch?.promoted == true }
+    var haruAutoStart: Bool { haruSwitch?.autoStart == true }
+    var haruRequireStaffVoice: Bool { haruSwitch?.requireStaffVoice ?? true }
     var haruRelayHosts: [String] { haruSwitch?.relayHosts ?? [] }
+    var haruRuntimeState: String? { haruSwitch?.runtimeState }
+    var haruExcludedStaff: Set<String> {
+        Set((haruSwitch?.excludedStaff ?? []).compactMap(HaruLiveProtocol.normalizedVoiceSlot))
+    }
+
+    func isHaruExcluded(profile: String) -> Bool {
+        guard let slot = HaruLiveProtocol.normalizedVoiceSlot(profile) else { return false }
+        return haruExcludedStaff.contains(slot)
+    }
 
     /// Why an engine is off, in the owner's words; nil while it is on.
     func offReason(_ name: LAAStaffCallEngineName) -> String? {
@@ -206,17 +234,19 @@ extension AppState {
     }
 
     /// Resolves the phone/watch call route: tries Haru on iPhone/Mac only when the Mac
-    /// answered fresh with `haru_live.enabled == true`, the device opted in (or Mac promoted
-    /// Haru ahead of the fallback engine), and Haru is not in failure cooldown.
+    /// answered fresh, the staff member is not in `excludedStaff`, the device opted in
+    /// (or Mac promoted Haru ahead of the fallback engine), and Haru is not in failure cooldown.
+    /// When Haru is eligible but stopped and `autoStart` is true, places this call on the
+    /// fallback engine and fires a single-shot start request (respecting cooldown).
     func laaStaffCallRoute(profile: String, surface: LAAStaffCallSurface = .phone) async -> LAAEmployeeCallPlan.Route? {
         let config = await LAAStaffCallEngineStore.shared.refresh()
         let fallback = await resolveStandardLAAStaffCallEngine(config: config, profile: profile)
         let optIn = laaHaruOptInStore
 
-        let haruEligible: Bool = {
+        let haruPolicyEligible: Bool = {
             guard surface == .phone,
                   LAAStaffCallEngineStore.shared.lastRefreshSucceeded,
-                  config.isEnabled(.haruLive),
+                  !config.isHaruExcluded(profile: profile),
                   !optIn.isCoolingDown else { return false }
             if let explicit = optIn.explicitChoice {
                 return explicit
@@ -232,9 +262,17 @@ extension AppState {
             return true
         }()
 
-        if haruEligible {
+        if haruPolicyEligible && config.isEnabled(.haruLive) {
             return .haru(fallback: fallback)
         }
+
+        let haruStoppedButEnabled = config.haruSwitch?.code == "runtime_unavailable"
+            && config.haruRuntimeState != "starting"
+            && config.haruRuntimeState != "cu_cap"
+        if haruPolicyEligible, fallback != nil, haruStoppedButEnabled, config.haruAutoStart {
+            _ = requestLAAHaruAutoStartIfNeeded()
+        }
+
         return fallback.map { .engine($0) }
     }
 }

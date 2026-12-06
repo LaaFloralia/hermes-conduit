@@ -6,7 +6,7 @@ import { join } from 'node:path';
 import { parseDesign, parseMeetingReply, parseSlip, parseVerdict } from '../src/flow/parse.mjs';
 import { loadFlowConfig, needsAdvisor, pickAdvisor, validateFlowConfig } from '../src/flow/config.mjs';
 import { parseRoster, pickStaff } from '../src/flow/staffing.mjs';
-import { advisorTask, clipBytes, packageTask, staffPrompt } from '../src/flow/prompts.mjs';
+import { advisorTask, clipBytes, packageTask, staffPrompt, verifyPrompt } from '../src/flow/prompts.mjs';
 
 const fenced = (value) => `設計です。\n\n\`\`\`json\n${JSON.stringify(value, null, 1)}\n\`\`\`\n`;
 const design = (over = {}) => ({ schema: 'laa.design.v1', summary: '一覧に件数を出す',
@@ -202,6 +202,33 @@ test('prompts: the confidential member gets the title only; briefs carry the han
   assert.ok(advisor.prompt.includes('mythos-high only when the design states why the package is non-confidential hard design or important design direction (manual seat, CVP boundary, no substitute)'));
   assert.ok(advisor.prompt.includes('child-only SWE-2.1 (swe-high) + DSH (deepseek-flash-high'));
   assert.ok(!/sol-|astra|\bgpt\b/i.test(advisor.prompt));
+  for (const needle of [
+    '【必ず社長：本人の物理操作】',
+    '【必ず社長：本人認証】',
+    '【必ず社長：実口座の売買開始】',
+    '【必ず社長：最終採用】',
+    'new billing/contract/external publish/irreversible deletion action',
+    'design, technical or audio-source selection, parameters, verification start, implementation approach',
+    'record under risks or in the package prompt',
+  ]) {
+    assert.ok(advisor.prompt.includes(needle), `advisor prompt missing: ${needle}`);
+  }
+  assert.ok(advisor.prompt.endsWith('```'), 'advisor prompt should not clip closing fence');
+  const verifier = verifyPrompt({
+    event: { id: 'evt_1', kind: 'session.returned', sessionId: 'ses_1', origin: 'laa-bridge' },
+    packet: { title: '実装｜テスト', session: { id: 'ses_1', phase: 'awaiting_review' }, slipPresent: true, claimedResult: 'done', slip: { RESULT: 'done' }, lastMessage: 'done', lastMessageChars: 4 },
+  });
+  for (const needle of [
+    '【必ず社長：本人の物理操作】',
+    '【必ず社長：本人認証】',
+    '【必ず社長：実口座の売買開始】',
+    '【必ず社長：最終採用】',
+    'new billing/contract/external publish/irreversible deletion action',
+    'choose verified or rework',
+    'raises a 【任せられる】 decision instead',
+  ]) {
+    assert.ok(verifier.includes(needle), `verify prompt missing: ${needle}`);
+  }
   const brief = packageTask({ pkg: { id: 'wp1', profile: 'neon-high', title: 'Bridge｜件数', prompt: 'do it', repo: '/Users/laa/dev/hermes-conduit', owns: ['bridge/src/x.mjs'], after: [], purpose: 'p', completion: 'c', scope: 's', verification: 'node --test' },
     design: { summary: '要約' }, requirement: { title: '件数を出す', acceptance: [{ id: 'a1', text: '件数が出る', check: '一覧を開く' }] }, decisions: [{ title: '色', answer: '青' }] });
   for (const needle of ['TASK: Bridge｜件数', 'OWNED FILES', '- bridge/src/x.mjs', 'DONE CONDITION: c', 'a1: 件数が出る — check: 一覧を開く', 'VERIFICATION YOU MUST RUN BEFORE RETURNING: node --test', 'J57 (dec_329268062cd96875)', 'children default to Opus Medium (agy-opus-medium -> opus-medium -> Hydrogen via laa-quota-gate under Neon parents; opus-medium under Claude parents, Rule G), High only for hard subtasks, Neon XHigh for design', 'Devin Pro manual-only through 12-27 then Free 12-28', 'RESULT: done | partial | blocked', '- 色: 青']) {

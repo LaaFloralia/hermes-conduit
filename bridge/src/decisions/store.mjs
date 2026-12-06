@@ -44,23 +44,36 @@ function loadPolicy() {
       });
     };
     return {
-      owner: compile(data.ownerOnlyKinds, ['physical', 'auth', 'trade']),
+      owner: compile(data.ownerOnlyKinds, ['physical', 'auth', 'trade', 'productionAdoption']),
       review: compile(data.monetReviewHighRiskKinds, ['money', 'publish', 'deletion', 'legal', 'scope']),
       delegable: compile(data.delegableKinds, ['design']),
     };
   } catch {
-    return { owner: [/物理|本人|実口座|売買|発注|取引|physical|auth|passkey|biometric|identity|trade|real.?account/iu], review: [], delegable: [] };
+    return {
+      owner: [/物理|本人|実口座|売買|発注|取引|最終見た目|最終採用|採用承認|physical|auth|passkey|biometric|identity|trade|real.?account|final.?(?:look|visual|adoption)|adoption.?approv/iu],
+      review: [],
+      delegable: [],
+    };
   }
 }
 const POLICY = loadPolicy();
+const OWNER_IMPACT_RE = /^【必ず社長：([^【】\p{Cc}\p{Cf}\p{Zl}\p{Zp}]+)】([\s\S]*)$/u;
 const normalizeKind = (kind) => String(kind).normalize('NFKC').replace(/[\s・、,／/\p{Cf}]/gu, '');
 const matchesKind = (group, kind) => group.some((pattern) => pattern.test(normalizeKind(kind)));
 export const ownerOnlyKind = (kind) => matchesKind(POLICY.owner, kind);
+export const monetReviewHighRiskKind = (kind) => matchesKind(POLICY.review, kind);
+export function parseOwnerImpact(impact) {
+  if (typeof impact !== 'string') return null;
+  const match = OWNER_IMPACT_RE.exec(impact);
+  const kind = match?.[1].trim() || '';
+  return kind ? { kind, rest: match[2] } : null;
+}
 export function decisionCategory(impact) {
-  const kind = typeof impact === 'string' && /^【必ず社長：([^【】\p{Cc}\p{Cf}\p{Zl}\p{Zp}]+)】/u.exec(impact)?.[1].trim();
-  if (kind) {
+  const parsed = parseOwnerImpact(impact);
+  if (parsed) {
+    const { kind } = parsed;
     if (ownerOnlyKind(kind)) return { category: 'owner', ownerKind: kind };
-    if (matchesKind(POLICY.review, kind)) return { category: 'delegable', ownerKind: kind, highRisk: true };
+    if (monetReviewHighRiskKind(kind)) return { category: 'delegable', ownerKind: kind, highRisk: true };
     return { category: matchesKind(POLICY.delegable, kind) ? 'delegable' : 'owner', ownerKind: kind };
   }
   return { category: typeof impact === 'string' && impact.startsWith('【任せられる】') ? 'delegable' : 'unmarked', ownerKind: null };
@@ -250,7 +263,7 @@ export function createDecisionStore({ dir, now = () => Date.now() }) {
     },
     add(body, imageInputs = []) {
       if (decisionCategory(body?.impact).category === 'unmarked') throw new BridgeError(428, 'decision_category_required',
-        '影響の先頭に【必ず社長：種類】または【任せられる】を付けてください。社長だけが答えるのは本人の物理操作・本人認証で、デザイン案を含むほかはMonetが回答します。');
+        '影響の先頭に【必ず社長：種類】または【任せられる】を付けてください。社長だけが答えるのは本人の物理操作・本人認証・実口座の売買開始・最終見た目/採用承認で、デザイン案を含むほかはMonetが回答します。');
       const value = withCategory(input(body));
       const staged = access(() => images.stage(imageInputs, optionOrder(body.options)));
       try {

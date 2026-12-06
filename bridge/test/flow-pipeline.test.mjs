@@ -91,7 +91,7 @@ function harness(t, { config: over = {}, staff = null, reporterFails = false } =
     async stop(id) { calls.stop.push(id); },
   };
   const reporter = createCompletionReporter({ resolveCaller: (c) => (c === MONET ? MONET : null), readProject: (id) => projects.get(id),
-    readOpenDecisions: () => decisionStore.all(), readSessions: () => sessionStore.all(),
+    readOpenDecisions: () => decisionStore.all(), readSessions: () => sessionStore.all(), now,
     notify: async (event) => { if (reporterFails) return { delivered: false, reason: 'delivery_unavailable' };
       if (calls.reports.some((sent) => sent.dedupeKey === event.dedupeKey)) return { delivered: false, reason: 'duplicate' };
       calls.reports.push(event); return { delivered: true }; } });
@@ -889,4 +889,181 @@ test('a package whose profile cannot take a session falls back once to neon-high
     assert.deepEqual(mh.calls.start.filter((call) => call.requestId === `${mflow.id}:wp1`).map((call) => call.profile), ['mythos-high']);
     assert.deepEqual(mh.inbox.list({ kind: 'flow.step' }).map((ev) => [ev.key, ev.packet.code]), [[`${mflow.id}:failed`, code]]);
   }
+});
+
+test('flow decision gate: risk flag + unmarked design decision, verifier unmarked needs_owner, and 【必ず社長：設計】/unknown kind file as category=delegable', async (t) => {
+  const h = harness(t);
+  // 1) Flow with risk flags + unmarked design decision, 【必ず社長：設計】, and unknown 【必ず社長：判断】/【必ず社長：音声ソース】 -> all category=delegable.
+  const { flow } = await h.start({ requestId: 'gate-delegable', size: 'M', risk: ['money', 'auth'], dryStaff: true });
+  await h.settle(); await h.settle();
+  const adviser = h.flows.get(flow.id).advisor.sessionId;
+  h.returns(adviser, designReply({
+    ownerDecisions: [
+      { title: '未区分の設計選択', summary: 'リスク旗つきでも社長宛てにしない', options: ['案A', '案B'], recommended: 0 },
+      { title: '平文の影響説明', summary: '接頭辞なしの技術選択', options: ['方式A', '方式B'], recommended: 0, impact: '技術方式の選択' },
+      { title: '設計区分の選択', summary: '設計は委譲可能', options: ['案1', '案2'], recommended: 0, impact: '【必ず社長：設計】APIの形を選ぶ' },
+      { title: '未知区分の選択', summary: '未知区分もフローでは委譲', options: ['音源A', '音源B'], recommended: 0, impact: '【必ず社長：音声ソース】BGM候補の選定' },
+    ],
+  }));
+  await h.settle(); await h.settle();
+  const designed = h.flows.get(flow.id);
+  assert.equal(designed.state, 'awaiting_decision');
+  assert.equal(designed.decisions.length, 4);
+  const records = designed.decisions.map((item) => h.decisionStore.get(item.id));
+  for (const r of records) {
+    assert.equal(r.category, 'delegable', `${r.title}: expected delegable, got ${r.category} (${r.impact})`);
+    assert.equal(r.ownerKind, null, `${r.title}: expected ownerKind null`);
+    assert.ok(r.impact.startsWith('【任せられる】'), `${r.title}: impact=${r.impact}`);
+    assert.equal(r.status, 'open');
+  }
+  assert.equal(records[0].impact, '【任せられる】要件フローでの選択');
+  assert.equal(records[1].impact, '【任せられる】技術方式の選択');
+  assert.equal(records[2].impact, '【任せられる】設計：APIの形を選ぶ');
+  assert.equal(records[3].impact, '【任せられる】音声ソース：BGM候補の選定');
+
+  // Direct non-flow caller (decide add) still keeps the fail-safe unknownOwnerKindDefaultsTo=owner rule.
+  const directUnknown = h.decisionStore.add({
+    title: '直接登録の未知区分',
+    summary: '他経路の安全側既定は維持',
+    options: [{ label: '案A', recommended: true }, { label: '案B', recommended: false }],
+    impact: '【必ず社長：判断】直接登録',
+    requestId: 'direct-unknown-kind',
+    source: { paseoAgentId: null },
+  }).decision;
+  assert.equal(directUnknown.category, 'owner');
+  assert.equal(directUnknown.ownerKind, '判断');
+
+  // 2) Verifier needs_owner with unmarked impact, 【必ず社長：設計】, and unknown 【必ず社長：判断】 -> all category=delegable.
+  const vh = harness(t);
+  const { flow: vflow } = await vh.start({ requestId: 'gate-verifier-delegable', dryStaff: true });
+  await vh.settle(); await vh.settle();
+  const sessionId = vh.flows.get(vflow.id).packages[0].sessionId;
+  for (const [idx, spec] of [
+    ['照合の区分なし', '確認方式の選択', '【任せられる】確認方式の選択'],
+    ['照合の設計区分', '【必ず社長：設計】画面配置', '【任せられる】設計：画面配置'],
+    ['照合の未知区分', '【必ず社長：判断】進め方', '【任せられる】判断：進め方'],
+    ['照合の本文なし未知区分', '【必ず社長：判断】', '【任せられる】判断'],
+  ].entries()) {
+    const [title, impact, expectedImpact] = spec;
+    vh.returns(sessionId, SLIP);
+    const [turn] = (await vh.pipeline.claim({ caller: MONET })).events;
+    const out = await vh.pipeline.applyVerdict(turn.id, {
+      verdict: 'needs_owner',
+      note: `${title}を確認`,
+      decision: { title, options: ['第一案', '第二案'], recommended: 0, impact },
+    }, { caller: MONET });
+    const rec = vh.decisionStore.get(out.decisionId);
+    assert.equal(rec.category, 'delegable', `${title} (${idx})`);
+    assert.equal(rec.ownerKind, null, `${title} (${idx})`);
+    assert.equal(rec.impact, expectedImpact, `${title} (${idx})`);
+    assert.equal(rec.status, 'open');
+    await vh.decisions.answerAsMonet({ id: rec.id, body: { optionIndex: 0 }, reason: 'Monetが判断して継続' });
+    await vh.settle();
+    const openEvs = (await vh.pipeline.claim({ caller: MONET })).events;
+    for (const ev of openEvs) await vh.pipeline.applyVerdict(ev.id, { verdict: 'noted', note: '処理済み' }, { caller: MONET });
+    await vh.settle();
+  }
+});
+
+test('flow decision gate: four owner-only kinds (【必ず社長：本人の物理操作】【必ず社長：本人認証】【必ず社長：実口座の売買開始】【必ず社長：最終採用】) stay category=owner and refuse Monet with decision_owner_only', async (t) => {
+  const h = harness(t);
+  const { flow } = await h.start({ requestId: 'gate-owner-four', size: 'M', risk: ['auth', 'trade'], dryStaff: true });
+  await h.settle(); await h.settle();
+  const adviser = h.flows.get(flow.id).advisor.sessionId;
+  const cases = [
+    ['物理操作の確認', '【必ず社長：本人の物理操作】端末の物理ボタン押下', '本人の物理操作'],
+    ['本人認証の確認', '【必ず社長：本人認証】パスキー承認が必要', '本人認証'],
+    ['実口座売買の開始', '【必ず社長：実口座の売買開始】本番口座への切替', '実口座の売買開始'],
+    ['最終採用の確認', '【必ず社長：最終採用】本番PR動画の最終見た目承認', '最終採用'],
+  ];
+  h.returns(adviser, designReply({
+    ownerDecisions: cases.map(([title, impact]) => ({ title, summary: `${title}の根拠`, options: ['実施する', '見送る'], recommended: 0, impact })),
+  }));
+  await h.settle(); await h.settle();
+  const current = h.flows.get(flow.id);
+  assert.equal(current.state, 'awaiting_decision');
+  assert.equal(current.decisions.length, cases.length);
+  for (let i = 0; i < cases.length; i += 1) {
+    const [, expectedImpact, expectedKind] = cases[i];
+    const rec = h.decisionStore.get(current.decisions[i].id);
+    assert.equal(rec.category, 'owner', expectedKind);
+    assert.equal(rec.ownerKind, expectedKind);
+    assert.equal(rec.impact, expectedImpact);
+    assert.equal(rec.status, 'open');
+    await assert.rejects(
+      h.decisions.answerAsMonet({ id: rec.id, body: { optionIndex: 0 }, reason: '代理回答不可の確認' }),
+      { code: 'decision_owner_only', status: 409 },
+    );
+    assert.equal(h.decisionStore.get(rec.id).status, 'open');
+  }
+
+  // Verifier needs_owner path also preserves all 4 owner-only kinds and rejects Monet proxy answers.
+  const vh = harness(t);
+  const { flow: vflow } = await vh.start({ requestId: 'gate-verifier-owner', dryStaff: true });
+  await vh.settle(); await vh.settle();
+  const sessionId = vh.flows.get(vflow.id).packages[0].sessionId;
+  for (const [title, impact, expectedKind] of cases.slice(1)) {
+    vh.returns(sessionId, SLIP);
+    const [turn] = (await vh.pipeline.claim({ caller: MONET })).events;
+    const out = await vh.pipeline.applyVerdict(turn.id, {
+      verdict: 'needs_owner',
+      note: `${title}が必要`,
+      decision: { title, options: ['承認する', '見送る'], recommended: 0, impact },
+    }, { caller: MONET });
+    const rec = vh.decisionStore.get(out.decisionId);
+    assert.equal(rec.category, 'owner', expectedKind);
+    assert.equal(rec.ownerKind, expectedKind);
+    assert.equal(rec.impact, impact);
+    await assert.rejects(
+      vh.decisions.answerAsMonet({ id: rec.id, body: { optionIndex: 0 }, reason: '代理回答不可' }),
+      { code: 'decision_owner_only', status: 409 },
+    );
+    await vh.decisions.answer({ id: rec.id, deviceId: 'dev_owner', body: { requestId: `owner-${expectedKind}`, optionIndex: 0 } });
+    await vh.settle();
+  }
+});
+
+test('flow decision gate: 【必ず社長：課金】 keeps its high-risk classification; owner-answered record refuses Monet with decision_closed', async (t) => {
+  const h = harness(t);
+  const { flow } = await h.start({ requestId: 'gate-high-risk', size: 'M', risk: ['money'], dryStaff: true });
+  await h.settle(); await h.settle();
+  const adviser = h.flows.get(flow.id).advisor.sessionId;
+  h.returns(adviser, designReply({
+    ownerDecisions: [
+      { title: '新規課金の確認', summary: '月額プラン契約の要否', options: ['契約しない', '契約する'], recommended: 0, impact: '【必ず社長：課金】月額$20の新規契約' },
+      { title: '社外公開の確認', summary: '公開タイミング', options: ['保留', '公開'], recommended: 0, impact: '【必ず社長：公開】社外向け告知' },
+      { title: '既存データの削除', summary: '不可逆削除の要否', options: ['残す', '削除する'], recommended: 0, impact: '【必ず社長：削除】古い記録の完全削除' },
+      { title: '社長回答済み保護', summary: '社長が回答した記録をMonetが上書きできない確認', options: ['案A', '案B'], recommended: 0, impact: '【任せられる】キャラ正本の選択' },
+    ],
+  }));
+  await h.settle(); await h.settle();
+  const current = h.flows.get(flow.id);
+  const [billing, publish, deletion, ownerAnswered] = current.decisions.map((item) => h.decisionStore.get(item.id));
+  for (const [rec, expectedKind, expectedPrefix] of [
+    [billing, '課金', '【必ず社長：課金】'],
+    [publish, '公開', '【必ず社長：公開】'],
+    [deletion, '削除', '【必ず社長：削除】'],
+  ]) {
+    assert.equal(rec.category, 'delegable', expectedKind);
+    assert.equal(rec.ownerKind, expectedKind);
+    assert.equal(rec.highRisk, true, expectedKind);
+    assert.ok(rec.impact.startsWith(expectedPrefix), rec.impact);
+  }
+
+  // A record already answered by the owner cannot be answered again by Monet (decision_closed).
+  assert.equal(ownerAnswered.category, 'delegable');
+  await h.decisions.answer({
+    id: ownerAnswered.id,
+    deviceId: 'dev_owner',
+    body: { requestId: 'owner-fixed-1', optionIndex: null, note: 'べつせっしょんで決めるのでまって' },
+  });
+  await assert.rejects(
+    h.decisions.answerAsMonet({ id: ownerAnswered.id, body: { optionIndex: 0 }, reason: '上書き不可の確認' }),
+    { code: 'decision_closed', status: 409 },
+  );
+  const after = h.decisionStore.get(ownerAnswered.id);
+  assert.equal(after.status, 'answered');
+  assert.equal(after.answer.answeredBy, 'owner');
+  assert.equal(after.answer.label, 'べつせっしょんで決めるのでまって');
+  assert.equal(after.overturned, undefined);
 });

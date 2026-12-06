@@ -1,9 +1,12 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { startBridge } from './helpers.mjs';
+import { createHaruCliAdapter } from '../src/routes/calls-haru.mjs';
+import { businessRoutes } from '../src/routes/index.mjs';
+import { createStore } from '../src/store.mjs';
 
 const VALID_TOKEN = `${'a'.repeat(32)}.${'B'.repeat(43)}`;
 
@@ -13,16 +16,24 @@ function callFiles(t) {
   return { file: join(dir, 'staff-call-engine.json'), hermesEnvFile: join(dir, 'hermes-personal.env.tpl') };
 }
 
-function fakeAdapter({ available = true, clientConnected = false, grantOverride = null } = {}) {
+function fakeAdapter({
+  available = true,
+  state = null,
+  clientConnected = false,
+  grantOverride = null,
+  slotsOverride = null,
+  startHandler = null,
+} = {}) {
   const calls = [];
   return {
     calls,
     adapter: {
       async status() {
         calls.push('status');
+        const resolvedState = state ?? (available ? 'ready' : 'stopped');
         return {
           available,
-          state: available ? 'ready' : 'stopped',
+          state: resolvedState,
           model: available ? 'haru-122b' : null,
           gpu: available ? 'A100' : null,
           voiceLang: available ? 'ja' : null,
@@ -32,7 +43,11 @@ function fakeAdapter({ available = true, clientConnected = false, grantOverride 
           expiresAt: available ? new Date(Date.now() + 900_000).toISOString() : null,
           expiresInMs: available ? 900_000 : 0,
           realtimeBridge: { ready: available, port: 18767 },
-          voiceSlots: [{ staff: 'monet', mode: 'synthetic', ready: true, durationSec: null, nonConfidentialAck: true, updatedAtUtc: null }],
+          voiceSlots: slotsOverride ?? [
+            { staff: 'default', mode: 'synthetic', ready: true, durationSec: null, nonConfidentialAck: true, updatedAtUtc: null },
+            { staff: 'monet', mode: 'synthetic', ready: true, durationSec: null, nonConfidentialAck: true, updatedAtUtc: null },
+            { staff: 'cto', mode: 'custom_slot', ready: true, durationSec: 4.2, nonConfidentialAck: true, updatedAtUtc: '2026-12-05T12:00:00Z' },
+          ],
           reason: available ? null : 'no_active_session',
         };
       },
@@ -60,7 +75,10 @@ function fakeAdapter({ available = true, clientConnected = false, grantOverride 
           audioOutputRate: 24000,
           nonConfidentialOnly: true,
           recordingDisabled: true,
-          voiceSlots: [{ staff: 'monet', mode: 'synthetic', ready: true }],
+          voiceSlots: slotsOverride ?? [
+            { staff: 'monet', mode: 'synthetic', ready: true },
+            { staff: 'cto', mode: 'custom_slot', ready: true },
+          ],
         };
       },
       async disconnect() {
@@ -69,13 +87,29 @@ function fakeAdapter({ available = true, clientConnected = false, grantOverride 
       },
       async voiceSlots() {
         calls.push('voiceSlots');
+        if (typeof slotsOverride === 'function') return slotsOverride();
         return {
           ok: true,
           defaultMode: 'synthetic',
-          slots: [
+          slots: slotsOverride ?? [
+            { staff: 'default', mode: 'synthetic', ready: true, durationSec: null, nonConfidentialAck: true, updatedAtUtc: null },
             { staff: 'monet', mode: 'synthetic', ready: true, durationSec: null, nonConfidentialAck: true, updatedAtUtc: null },
             { staff: 'cto', mode: 'custom_slot', ready: true, durationSec: 4.2, nonConfidentialAck: true, updatedAtUtc: '2026-12-05T12:00:00Z' },
           ],
+        };
+      },
+      async start() {
+        calls.push('start');
+        if (startHandler) return startHandler();
+        return {
+          ok: true,
+          state: 'starting',
+          detached: true,
+          model: 'haru-122b',
+          gpu: 'A100',
+          voiceLang: 'ja',
+          relayRegion: 'apac',
+          startedAtUtc: '2026-12-06T00:00:00Z',
         };
       },
       async stop() {
@@ -106,6 +140,8 @@ test('haru call routes enforce auth and scopes', async (t) => {
 
   assert.equal((await bridge.request('/v1/calls/haru/connect', { method: 'POST' })).status, 401);
   assert.equal((await bridge.request('/v1/calls/haru/connect', { method: 'POST', token: await bridge.token(['sessions:read']) })).status, 403);
+  assert.equal((await bridge.request('/v1/calls/haru/start', { method: 'POST' })).status, 401);
+  assert.equal((await bridge.request('/v1/calls/haru/start', { method: 'POST', token: await bridge.token(['sessions:read']) })).status, 403);
   assert.equal((await bridge.request('/v1/calls/haru/stop', { method: 'POST', token: await bridge.token(['sessions:read']) })).status, 403);
 });
 
@@ -220,13 +256,21 @@ test('haru connect enforces busy guard (409), host pinning, voice slots, and cli
   assert.equal(busyRes.body.error.code, 'haru_busy');
   assert.equal(busy.calls.some((c) => Array.isArray(c) && c[0] === 'connectGrant'), false);
 
-  // Explicit takeover=true passes kick=true and returns pinned grant with selected voiceSlot
+  // Explicit takeover=true passes kick=true and returns pinned grant with selected custom voiceSlot + strict:true
   const takeRes = await bridge.request('/v1/calls/haru/connect', {
-    method: 'POST', token: writeToken, body: { takeover: true, voiceSlot: 'monet' },
+    method: 'POST', token: writeToken, body: { takeover: true, voiceSlot: 'cto' },
   });
   assert.equal(takeRes.status, 200);
   assert.equal(takeRes.body.data.kicked, true);
-  assert.equal(takeRes.body.data.voiceSlot, 'monet');
+  assert.equal(takeRes.body.data.voiceSlot, 'cto');
+  assert.equal(takeRes.body.data.strict, true);
+
+  // Synthetic-only staff slot fails closed with 503 haru_voice_slot_unavailable (never silent synthetic voice)
+  const synthSlotRes = await bridge.request('/v1/calls/haru/connect', {
+    method: 'POST', token: writeToken, body: { takeover: true, voiceSlot: 'monet' },
+  });
+  assert.equal(synthSlotRes.status, 503);
+  assert.equal(synthSlotRes.body.error.code, 'haru_voice_slot_unavailable');
 
   // Invalid voiceSlot rejected with 400
   const badSlot = await bridge.request('/v1/calls/haru/connect', {
@@ -238,7 +282,7 @@ test('haru connect enforces busy guard (409), host pinning, voice slots, and cli
   const voicesRes = await bridge.request('/v1/calls/haru/voices', { token: readToken });
   assert.equal(voicesRes.status, 200);
   assert.equal(voicesRes.body.data.defaultMode, 'synthetic');
-  assert.equal(voicesRes.body.data.slots.length, 2);
+  assert.equal(voicesRes.body.data.slots.length, 3);
 
   // Client-only disconnect rotates/kicks without stopping VM and requires sessions:write
   assert.equal((await bridge.request('/v1/calls/haru/disconnect', { method: 'POST', token: readToken })).status, 403);
@@ -256,4 +300,230 @@ test('haru connect enforces busy guard (409), host pinning, voice slots, and cli
   });
   assert.equal(unpinnedRes.status, 503);
   assert.equal(unpinnedRes.body.error.code, 'haru_bad_grant');
+});
+
+test('haru connect enforces strict custom_slot verification for staff voiceSlot and returns strict true', async (t) => {
+  const paths = callFiles(t);
+  writeFileSync(paths.file, JSON.stringify({
+    order: ['haru_live', 'local_live'],
+    haru_live: { enabled: true },
+  }));
+  const fake = fakeAdapter({
+    available: true,
+    slotsOverride: [
+      { staff: 'default', mode: 'synthetic', ready: true },
+      { staff: 'monet', mode: 'synthetic', ready: true },
+      { staff: 'cto', mode: 'custom_slot', ready: true, durationSec: 12.4 },
+      { staff: 'cfo', mode: 'custom_slot', ready: false, durationSec: 12.0 },
+    ],
+  });
+  const bridge = await startBridge({ calls: paths, haruCalls: { adapter: fake.adapter } });
+  t.after(() => bridge.close());
+  const token = await bridge.token(['sessions:read', 'sessions:write']);
+
+  // Missing staff slot -> 503 haru_voice_slot_unavailable, no grant requested
+  const missing = await bridge.request('/v1/calls/haru/connect', {
+    method: 'POST', token, body: { voiceSlot: 'argus' },
+  });
+  assert.equal(missing.status, 503);
+  assert.equal(missing.body.error.code, 'haru_voice_slot_unavailable');
+
+  // Synthetic-only staff slot -> 503 haru_voice_slot_unavailable
+  const synthetic = await bridge.request('/v1/calls/haru/connect', {
+    method: 'POST', token, body: { voiceSlot: 'monet' },
+  });
+  assert.equal(synthetic.status, 503);
+  assert.equal(synthetic.body.error.code, 'haru_voice_slot_unavailable');
+
+  // Unready custom_slot -> 503 haru_voice_slot_unavailable
+  const unready = await bridge.request('/v1/calls/haru/connect', {
+    method: 'POST', token, body: { voiceSlot: 'cfo' },
+  });
+  assert.equal(unready.status, 503);
+  assert.equal(unready.body.error.code, 'haru_voice_slot_unavailable');
+  assert.equal(fake.calls.some((c) => Array.isArray(c) && c[0] === 'connectGrant'), false);
+
+  // Ready custom_slot (including laa- prefix normalization) -> 200 with strict: true
+  const ok = await bridge.request('/v1/calls/haru/connect', {
+    method: 'POST', token, body: { voiceSlot: 'laa-cto', strict: true },
+  });
+  assert.equal(ok.status, 200);
+  assert.equal(ok.headers.get('cache-control'), 'no-store');
+  assert.equal(ok.body.data.voiceSlot, 'cto');
+  assert.equal(ok.body.data.strict, true);
+
+  // voiceSlots failure fails closed with 503 haru_voice_slot_unavailable
+  const failingSlots = fakeAdapter({
+    available: true,
+    slotsOverride: () => { throw new Error('cli failed'); },
+  });
+  const bridge2 = await startBridge({ calls: paths, haruCalls: { adapter: failingSlots.adapter } });
+  t.after(() => bridge2.close());
+  const token2 = await bridge2.token(['sessions:write']);
+  const failRes = await bridge2.request('/v1/calls/haru/connect', {
+    method: 'POST', token: token2, body: { voiceSlot: 'cto' },
+  });
+  assert.equal(failRes.status, 503);
+  assert.equal(failRes.body.error.code, 'haru_voice_slot_unavailable');
+});
+
+test('haru start enforces single-flight, disabled, CU cap, no-store, lane exclusion, and redacts sign-in material', async (t) => {
+  const paths = callFiles(t);
+  const events = [];
+
+  // 1) Disabled in config -> 503 haru_disabled without invoking adapter.start
+  const disabledFake = fakeAdapter({ available: false });
+  const disabledBridge = await startBridge({ calls: paths, haruCalls: { adapter: disabledFake.adapter }, log: (e) => events.push(e) });
+  t.after(() => disabledBridge.close());
+  const disabledTok = await disabledBridge.token(['sessions:write']);
+  const disabledRes = await disabledBridge.request('/v1/calls/haru/start', { method: 'POST', token: disabledTok });
+  assert.equal(disabledRes.status, 503);
+  assert.equal(disabledRes.headers.get('cache-control'), 'no-store');
+  assert.equal(disabledRes.body.error.code, 'haru_disabled');
+  assert.equal(disabledFake.calls.includes('start'), false);
+
+  // 2) Concurrent single-flight -> 202 starting + 200 already_starting with a single adapter.start call
+  writeFileSync(paths.file, JSON.stringify({ haru_live: { enabled: true } }));
+  let releaseStart;
+  let markStartEntered;
+  const startEntered = new Promise((resolve) => { markStartEntered = resolve; });
+  const startGate = new Promise((resolve) => { releaseStart = resolve; });
+  let startCount = 0;
+  const sfFake = fakeAdapter({
+    available: false,
+    startHandler: async () => {
+      startCount += 1;
+      if (startCount === 1) {
+        markStartEntered();
+        await startGate;
+        return {
+          ok: true,
+          state: 'starting',
+          model: 'haru-122b',
+          gpu: 'A100',
+          voiceLang: 'ja',
+          relayRegion: 'apac',
+          startedAtUtc: '2026-12-06T00:00:00Z',
+          signInUrl: 'https://accounts.example.invalid/oauth?code=SECRET_SIGNIN',
+          cookie: 'SID=SECRET_COOKIE',
+          token: 'Bearer SECRET_BEARER',
+        };
+      }
+      return {
+        ok: true,
+        state: 'already_starting',
+        model: 'haru-122b',
+        gpu: 'A100',
+        voiceLang: 'ja',
+        relayRegion: 'apac',
+        startedAtUtc: '2026-12-06T00:00:00Z',
+      };
+    },
+  });
+  const sfBridge = await startBridge({ calls: paths, haruCalls: { adapter: sfFake.adapter }, log: (e) => events.push(e) });
+  t.after(() => sfBridge.close());
+  const sfTok = await sfBridge.token(['sessions:read', 'sessions:write']);
+
+  const firstPromise = sfBridge.request('/v1/calls/haru/start', { method: 'POST', token: sfTok });
+  await startEntered;
+  const secondPromise = sfBridge.request('/v1/calls/haru/start', { method: 'POST', token: sfTok });
+  await new Promise((r) => setTimeout(r, 40));
+  releaseStart();
+  const [firstRes, secondRes] = await Promise.all([firstPromise, secondPromise]);
+
+  assert.equal(startCount, 1);
+  assert.equal(firstRes.status, 202);
+  assert.equal(firstRes.headers.get('cache-control'), 'no-store');
+  assert.equal(firstRes.body.data.state, 'starting');
+  assert.equal(secondRes.status, 200);
+  assert.equal(secondRes.headers.get('cache-control'), 'no-store');
+  assert.equal(secondRes.body.data.state, 'already_starting');
+  // No sign-in material leaks in response or logs
+  assert.doesNotMatch(JSON.stringify([firstRes.body, secondRes.body, events]), /SECRET_SIGNIN|SECRET_COOKIE|SECRET_BEARER|signInUrl|cookie/);
+
+  // Sequential call when runtime reports already_starting -> 200 already_starting
+  const seqRes = await sfBridge.request('/v1/calls/haru/start', { method: 'POST', token: sfTok });
+  assert.equal(seqRes.status, 200);
+  assert.equal(seqRes.body.data.state, 'already_starting');
+  assert.equal(startCount, 2);
+
+  // Unknown body field rejected with 400
+  const badBody = await sfBridge.request('/v1/calls/haru/start', { method: 'POST', token: sfTok, body: { extra: 1 } });
+  assert.equal(badBody.status, 400);
+
+  // 3) CU cap -> 429 haru_cu_cap, sanitized details, and status reflects cu_cap state
+  const cuFake = fakeAdapter({
+    available: false,
+    startHandler: async () => ({
+      ok: false,
+      code: 'cu_cap',
+      error: 'Haru daily CU cap exceeded; Bearer SECRET_TOKEN_DO_NOT_LEAK',
+      details: { reason: 'daily_cap', todayCu: 30.0, dailyCap: 30.0, monthCu: 45.0, monthlyCap: 300.0, rawSecret: 'SECRET_DETAIL' },
+    }),
+  });
+  const cuBridge = await startBridge({ calls: paths, haruCalls: { adapter: cuFake.adapter } });
+  t.after(() => cuBridge.close());
+  const cuTok = await cuBridge.token(['sessions:read', 'sessions:write']);
+  const cuRes = await cuBridge.request('/v1/calls/haru/start', { method: 'POST', token: cuTok });
+  assert.equal(cuRes.status, 429);
+  assert.equal(cuRes.headers.get('cache-control'), 'no-store');
+  assert.equal(cuRes.body.error.code, 'haru_cu_cap');
+  assert.deepEqual(cuRes.body.error.details, { reason: 'daily_cap', todayCu: 30, dailyCap: 30, monthCu: 45, monthlyCap: 300 });
+  assert.doesNotMatch(JSON.stringify(cuRes.body), /SECRET_TOKEN_DO_NOT_LEAK|SECRET_DETAIL/);
+
+  const cuStatus = await cuBridge.request('/v1/calls/haru/status', { token: cuTok });
+  assert.equal(cuStatus.status, 200);
+  assert.equal(cuStatus.body.data.state, 'cu_cap');
+  assert.equal(cuStatus.body.data.cuCapReached, true);
+  assert.equal(cuStatus.body.data.reason, 'haru_cu_cap');
+
+  // 4) Lab lane excludes all Haru routes including /v1/calls/haru/start
+  const laneDir = mkdtempSync(join(tmpdir(), 'laa-haru-lane-'));
+  t.after(() => rmSync(laneDir, { recursive: true, force: true }));
+  const laneStore = createStore({ dir: laneDir });
+  const laneRoutes = businessRoutes({ store: laneStore, lane: { id: 'lane-test', root: laneDir } });
+  assert.equal(laneRoutes.some((r) => r.path === '/v1/calls/haru/start'), false);
+  assert.equal(laneRoutes.some((r) => typeof r.path === 'string' && r.path.startsWith('/v1/calls/haru/')), false);
+});
+
+test('createHaruCliAdapter invokes call-up --detach --json and surfaces callUp starting state', async (t) => {
+  const dir = mkdtempSync(join(tmpdir(), 'laa-haru-cli-fake-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const fakeCli = join(dir, 'laa-colab-haru');
+  writeFileSync(fakeCli, `#!/bin/sh
+cmd="$1"
+shift
+if [ "$cmd" = "call-up" ]; then
+  if [ "$1" = "--detach" ] && [ "$2" = "--json" ]; then
+    echo '{"ok":true,"state":"starting","detached":true,"model":"haru-122b","gpu":"A100","voiceLang":"ja","relayRegion":"apac","startedAtUtc":"2026-12-06T00:00:00Z"}'
+    exit 0
+  fi
+  echo '{"ok":false,"code":"bad_args"}'
+  exit 2
+fi
+if [ "$cmd" = "status" ]; then
+  echo '{"ok":true,"state":{"stopped":true},"callUp":{"state":"starting","model":"haru-122b","gpu":"A100","voice_lang":"ja","relay_region":"apac"},"voiceSlots":[{"staff":"cto","mode":"custom_slot","ready":true}]}'
+  exit 0
+fi
+if [ "$cmd" = "voice-slot" ]; then
+  echo '{"ok":true,"defaultMode":"synthetic","slots":[{"staff":"cto","mode":"custom_slot","ready":true}]}'
+  exit 0
+fi
+exit 2
+`);
+  chmodSync(fakeCli, 0o755);
+
+  const adapter = createHaruCliAdapter({ cliPath: fakeCli, realtimePort: 1 });
+  const startRes = await adapter.start();
+  assert.equal(startRes.ok, true);
+  assert.equal(startRes.state, 'starting');
+  assert.equal(startRes.model, 'haru-122b');
+
+  const statusRes = await adapter.status({ fresh: true });
+  assert.equal(statusRes.available, false);
+  assert.equal(statusRes.state, 'starting');
+  assert.equal(statusRes.model, 'haru-122b');
+  assert.equal(statusRes.voiceSlots.length, 1);
+  assert.equal(statusRes.voiceSlots[0].staff, 'cto');
+  assert.equal(statusRes.voiceSlots[0].mode, 'custom_slot');
 });
