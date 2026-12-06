@@ -100,7 +100,7 @@ export function relatedFollowupsFor(index, { sessionIds = [], requestId = null }
 }
 
 export function createDecisionService({ store, sessionStore = null, sessions = null, daemon = null, notify = notifyOwner,
-  refs = null, observeRefs = null, refreshBadge = null, log = null, now = () => Date.now(), limits = WAIT_LIMITS,
+  refs = null, observeRefs = null, refreshBadge = null, onOwnerDecision = null, immediateSync = false, log = null, now = () => Date.now(), limits = WAIT_LIMITS,
   // (records) → Map(id → cause) of open flow-raised items whose work has settled
   // (settled.mjs); the requirement flow supplies it. Null: nothing is withdrawn.
   settledDecisions = null,
@@ -176,6 +176,11 @@ export function createDecisionService({ store, sessionStore = null, sessions = n
             || (result?.delivered === false && !result.queued && !['duplicate', 'muted', 'blocked_by_policy'].includes(result.reason))) throw new Error('notification_not_accepted');
           store.markNotification(r.id, key);
           notificationRetry.delete(dedupeKey);
+          if (!failed && typeof onOwnerDecision === 'function') {
+            Promise.resolve(onOwnerDecision({ decision: view(r), ref })).catch(() => {
+              report('decision_all_staff_notice_error', { id: r.id });
+            });
+          }
         } catch {
           const delay = Math.min(previous ? previous.delay * 2 : SYNC_RETRY_MS, MAX_NOTIFICATION_RETRY_MS);
           notificationRetry.set(dedupeKey, { delay, at: now() + delay });
@@ -404,6 +409,10 @@ export function createDecisionService({ store, sessionStore = null, sessions = n
       const session = agent && sessionStore?.all().find((r) => r.delegate?.sessionId === agent);
       const added = store.add({ ...body, source: { paseoAgentId: agent, sessionId: session?.id ?? (agent ? daemonSessionID(agent) : null), name: body.source?.name ?? session?.name ?? null } }, imageInputs);
       sessions?.invalidateSync?.();
+      if (added.decision.category === 'owner') {
+        void refreshBadge?.();
+        if (immediateSync && notify) void sync().catch(() => {});
+      }
       return added;
     },
     withdraw: (id, reason) => {

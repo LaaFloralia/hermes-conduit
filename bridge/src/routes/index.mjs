@@ -167,7 +167,9 @@ export function businessRoutes({ store, now = () => Date.now(), options = {}, la
     ? createDecisionBadgePublisher({ store: decisionStore, now }) : null;
   const decisions = decisionsOptions.service ?? createDecisionService({
     refs: (kind, key) => refs.refFor(kind, key), observeRefs: () => refs.observeSource('decision'), log: options.log,
-    refreshBadge: badgePublisher?.refresh, settledDecisions: (records) => monetFlow?.pipeline.settledDecisions(records) ?? null,
+    refreshBadge: badgePublisher?.refresh,
+    immediateSync: decisionsOptions.immediateSync ?? (!sessionOptions.service && sessionOptions.live === true),
+    settledDecisions: (records) => monetFlow?.pipeline.settledDecisions(records) ?? null,
     ...decisionsOptions, store: decisionStore, sessionStore,
     sessions: { syncDaemon: () => sessionService.syncDaemon(), invalidateSync: () => sessionService.invalidateSync(), decision: (id) => sessionService.decision(id) }, daemon, now,
   });
@@ -228,7 +230,7 @@ export function businessRoutes({ store, now = () => Date.now(), options = {}, la
     timer.unref();
     sessionOptions.registerCleanup?.(() => clearInterval(timer));
     sessionService.syncDaemon().catch(() => {});
-    const decisionSync = setInterval(() => { decisions.sync().catch(() => {}); }, 10_000);
+    const decisionSync = setInterval(() => { decisions.sync().catch(() => {}); }, 5_000);
     decisionSync.unref();
     sessionOptions.registerCleanup?.(() => clearInterval(decisionSync));
     decisions.sync().catch(() => {});

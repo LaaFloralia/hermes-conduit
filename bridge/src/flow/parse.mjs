@@ -11,6 +11,8 @@ const MEETING_FIELDS = ['POSITION', 'EVIDENCE', 'RISK', 'ALTERNATIVE', 'ASK'];
 const MAX_PACKAGES = 8;
 const MAX_REQUIREMENTS = 6;
 const MAX_ACCEPTANCE = 12;
+const MAX_STAFF_SYNTHESIS = 8;
+const STAFF_DECISIONS = new Set(['adopted', 'modified', 'rejected']);
 const PACKAGE_ID = /^[a-z][a-z0-9_-]{0,23}$/;
 
 const bytes = (value) => Buffer.byteLength(value);
@@ -84,7 +86,7 @@ const str = (value, field, maxBytes, { optional = false } = {}) => {
 
 // The adviser's `laa.design.v1` block. Returns { ok, design } or { ok:false, error }
 // with a short machine code the pipeline can send back once for a repair.
-export function parseDesign(text, { allowedProfiles = null, defaultProfile = null, root = '/Users/laa' } = {}) {
+export function parseDesign(text, { allowedProfiles = null, defaultProfile = null, root = '/Users/laa', staffRoles = null, requireStaffSynthesis = false } = {}) {
   const raw = lastFencedJson(text, DESIGN_SCHEMA);
   if (!raw || raw.schema !== DESIGN_SCHEMA) return { ok: false, error: 'design_block_missing' };
   try {
@@ -117,7 +119,7 @@ export function parseDesign(text, { allowedProfiles = null, defaultProfile = nul
       return { id: item.id, requirement, title: str(item.title, 'package_title', 200), profile, requestedProfile: item.profile ?? null,
         ...(XHIGH_REASONS.includes(item.xhighReason) ? { xhighReason: item.xhighReason } : {}), repo, owns, after: [...new Set(after)],
         purpose: str(item.purpose, 'package_purpose', 1500), completion: str(item.completion, 'package_completion', 1500),
-        scope: str(item.scope, 'package_scope', 1500), prompt: str(item.prompt, 'package_prompt', 6000),
+        scope: str(item.scope, 'package_scope', 1500), prompt: str(item.prompt, 'package_prompt', 12000),
         verification: str(item.verification, 'package_verification', 1500, { optional: true }) };
     });
     const ids = new Set(packages.map((item) => item.id));
@@ -133,7 +135,25 @@ export function parseDesign(text, { allowedProfiles = null, defaultProfile = nul
         impact: str(item.impact, 'decision_impact', 600, { optional: true }) };
     });
     const risks = (Array.isArray(raw.risks) ? raw.risks : []).filter((item) => typeof item === 'string' && item.trim()).slice(0, 8).map((item) => clip(item.trim(), 300));
-    return { ok: true, design: { schema: DESIGN_SCHEMA, summary: clip(str(raw.summary, 'summary', 2400), 600), requirements, packages, risks, ownerDecisions } };
+    let staffSynthesis = [];
+    if (raw.staffSynthesis !== undefined) {
+      if (!Array.isArray(raw.staffSynthesis) || raw.staffSynthesis.length > MAX_STAFF_SYNTHESIS) throw new Error('staff_synthesis_invalid');
+      staffSynthesis = raw.staffSynthesis.map((entry) => {
+        if (!entry || typeof entry !== 'object' || Array.isArray(entry)) throw new Error('staff_synthesis_entry_invalid');
+        const role = str(entry.role, 'staff_synthesis_role', 40).toLowerCase();
+        const decision = typeof entry.decision === 'string' ? entry.decision.trim().toLowerCase() : '';
+        if (!STAFF_DECISIONS.has(decision)) throw new Error('staff_synthesis_decision_invalid');
+        const rationale = str(entry.rationale, 'staff_synthesis_rationale', 400);
+        return { role, decision, rationale };
+      });
+    }
+    if (requireStaffSynthesis && Array.isArray(staffRoles) && staffRoles.length > 0) {
+      if (!staffSynthesis.length) throw new Error('staff_synthesis_required');
+      const covered = new Set(staffSynthesis.map((entry) => entry.role));
+      const missing = staffRoles.map((r) => String(r).toLowerCase()).filter((r) => !covered.has(r));
+      if (missing.length) throw new Error(`staff_synthesis_missing_roles:${missing.join(',')}`);
+    }
+    return { ok: true, design: { schema: DESIGN_SCHEMA, summary: clip(str(raw.summary, 'summary', 2400), 600), requirements, packages, risks, ownerDecisions, staffSynthesis } };
   } catch (error) {
     return { ok: false, error: String(error.message).slice(0, 80) };
   }

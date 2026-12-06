@@ -66,6 +66,7 @@ function staffDigest(flow) {
 
 const designExample = (profiles) => JSON.stringify({
   schema: DESIGN_SCHEMA, summary: '≤600 chars, Japanese',
+  staffSynthesis: [{ role: 'cto', decision: 'adopted | modified | rejected', rationale: 'trade-off rationale & scope dedupe' }],
   requirements: [{ title: 'the owner\'s words for requirement 0; a new Japanese title for any added one', details: 'what will be true when done (Japanese)',
     acceptance: [{ id: 'a1', text: 'observable result (Japanese, ≤300 bytes)', check: 'command to run or what to look at (≤600 bytes)' }] }],
   packages: [{ id: 'wp1', requirement: 0, title: '対象｜作業', profile: profiles.join(' | '), xhighReason: `only with neon-xhigh: ${XHIGH_REASONS.join(' | ')}`, repo: '/Users/laa/dev/<repo> or null', owns: ['path/**'], after: [],
@@ -81,17 +82,18 @@ export function advisorTask({ flow, config }) {
     'You are the design adviser for one owner requirement. Produce the design that implementation sessions will be dispatched from. Read what you need (repositories, project rules, existing code) before deciding; do not implement, do not dispatch, do not edit files.',
     '',
     `REQUIREMENT TITLE (the owner's words, keep them as requirement 0's title): ${clip(request.title, 600)}`,
-    `DETAILS: ${block(clipBytes(request.details, 5000))}`,
-    request.ownerText && request.ownerText !== request.details ? `OWNER TEXT (verbatim): ${clipBytes(request.ownerText, 2500)}` : null,
+    `DETAILS: ${block(clipBytes(request.details, 4500))}`,
+    request.ownerText && request.ownerText !== request.details ? `OWNER TEXT (verbatim): ${clipBytes(request.ownerText, 2000)}` : null,
     `SIZE: ${size}   RISK FLAGS: ${risk.length ? risk.join(', ') : 'none'}`,
     request.repo ? `TARGET: ${request.repo}` : null,
     '',
-    'STAFF CONTRIBUTIONS (scope, risks, acceptance candidates — weigh them, you are not bound by them):',
-    clipBytes(staffDigest(flow), 3500),
+    'STAFF CONTRIBUTIONS (critically evaluate — NEVER rubber-stamp or concatenate staff opinions verbatim; deduplicate overlapping scope and record Adopted / Modified / Rejected with concrete trade-off rationale per returned role in "staffSynthesis"):',
+    clipBytes(staffDigest(flow), 3200),
     '',
     'RULES',
     `- Split the work into 1–8 packages that can each be given to one implementation session. Each package names the files it owns; two packages never own the same file. Use "after" for real dependencies only.`,
-    `- "profile" is one of: ${profiles.join(', ')}. Default ${config.implementation.defaultProfile}. Parent package profiles stay strictly non-DSH (under temporary Gemini API override use pi-api-neon-high / pi-api-hydrogen-high; otherwise ordinary coding, wiring, UI implementation from an existing spec, verification, ops and large multi-part work -> neon-high (default); neon-xhigh ONLY for visual design/Studio/image/motion, genuinely hard optimization or architecture, or when the owner asked for XHigh in words, and such a package must set "xhighReason" to one of ${XHIGH_REASONS.join(', ')} and name it in its title or purpose (the Bridge seat gate moves an unjustified neon-xhigh to neon-high); simple/light (docs, ledger, records, settings, renames, small well-specified fixes) -> agy-opus-medium, agy-opus-high when the task needs care (always the agy-opus-* id, never opus-*: laa-quota-gate substitutes opus-medium / opus-high only when Antigravity 3p is closed, Hydrogen only when both are closed), Japanese drafting -> hydrogen-high, mythos-high only when the design states why the package is non-confidential hard design or important design direction (manual seat, CVP boundary, no substitute)). Implementation parents may spawn child-only SWE-2.1 (swe-high) + DSH (deepseek-flash-high, LAA_DSH_TOOLS_PROFILE=worker, non-private tasks only; never dsh-refuseless, never DSH parents or flow packages, never retired seats).`,
+    `- Staff opinion gate: when staff contributions are present, critically weigh each role's position/scope/risk/acceptance, drop duplicates or unrequested scope creep, and emit one "staffSynthesis" entry per returned role (decision: adopted | modified | rejected, rationale: concrete trade-off). Never concatenate staff bullets raw.`,
+    `- "profile" is one of: ${profiles.join(', ')}. Default ${config.implementation.defaultProfile}. Parent package profiles stay strictly non-DSH (under temporary Gemini API override use pi-api-neon-high / pi-api-hydrogen-high; otherwise ordinary coding, wiring, UI implementation from an existing spec, verification, ops and large multi-part work -> neon-high (default); neon-xhigh ONLY for visual design/Studio/image/motion, genuinely hard optimization or architecture, or when the owner asked for XHigh in words, and such a package must set "xhighReason" to one of ${XHIGH_REASONS.join(', ')} and name it in its title or purpose (the Bridge seat gate moves an unjustified neon-xhigh to neon-high); heavy Claude-side architecture/implementation -> opus-max (via laa-quota-gate); simple/light (docs, ledger, records, settings, renames, small well-specified fixes) -> agy-opus-medium, agy-opus-high when the task needs care (always the agy-opus-* id, never opus-*: laa-quota-gate substitutes opus-medium / opus-high only when Antigravity 3p is closed, Hydrogen only when both are closed), Japanese drafting -> hydrogen-high, mythos-high only when the design states why the package is non-confidential hard design or important design direction (manual seat, CVP boundary, no substitute)). Implementation parents may spawn child-only SWE-2.1 (swe-high) + DSH (deepseek-flash-high, LAA_DSH_TOOLS_PROFILE=worker, non-private tasks only; never dsh-refuseless, never DSH parents or flow packages, never retired seats).`,
     '- Every requirement carries 1–12 acceptance items a verifier can check without asking anyone: an observable result plus the command or the thing to look at.',
     '- ownerDecisions (2–6 options, one recommended) is ONLY for the four owner-only kinds — marked 【必ず社長：本人の物理操作】, 【必ず社長：本人認証】, 【必ず社長：実口座の売買開始】 or 【必ず社長：最終採用】 — or for a new billing/contract/external publish/irreversible deletion action marked with its kind (e.g. 【必ず社長：課金】, 【必ず社長：契約】, 【必ず社長：公開】, 【必ず社長：削除】). Every other choice (design, technical or audio-source selection, parameters, verification start, implementation approach) you must decide yourself from the staff contributions and best practice and record under risks or in the package prompt; do not raise it in ownerDecisions.',
     '- Trading: never design order placement, modification or live-account switches. Secrets: never put one in a prompt.',
@@ -161,12 +163,83 @@ export function packageTask({ pkg, design, requirement, decisions = [], knownFai
   };
 }
 
+const VAGUE_ACCEPTANCE_RE = /^(?:問題なく動作する|適切に対応する|良い感じに仕上げる|正常に動く|うまく動く|ちゃんと動く|確認済み|完了している)[。.]?$/u;
+const normBullet = (value) => String(value ?? '').normalize('NFKC').replace(/[\s「」『』・、。,:：()（）\[\]—\-]/gu, '').toLowerCase();
+
 // The design used when no adviser is consulted (size S without a risk flag):
-// the request itself plus the acceptance bullets the staff proposed.
+// critically filters, deduplicates, and records explicit staffSynthesis instead of
+// concatenating every staff bullet verbatim.
 export function synthesizeDesign({ flow, config }) {
-  const bullets = [...new Set((flow.staff ?? []).flatMap((row) => row.acceptance ?? []))].slice(0, 12);
-  const acceptance = (bullets.length ? bullets : ['依頼した結果が実物で確認できる']).map((text, index) => ({ id: `a${index + 1}`, text, check: null }));
-  const notes = (flow.staff ?? []).filter((row) => row.state === 'done').map((row) => `- ${row.role}: ${[row.scope, row.risk].filter(Boolean).join(' / ')}`).join('\n');
+  const doneStaff = (flow.staff ?? []).filter((row) => row.state === 'done');
+  const seenBullets = new Set();
+  const keptBullets = [];
+  const staffSynthesis = [];
+  const riskNotes = [];
+  const seenRisks = new Set();
+  const synthesizedNotes = [];
+
+  for (const row of doneStaff) {
+    const rawBullets = Array.isArray(row.acceptance) ? row.acceptance : [];
+    let keptForRole = 0;
+    let droppedDup = 0;
+    let droppedVague = 0;
+    for (const raw of rawBullets) {
+      const text = String(raw ?? '').trim();
+      if (!text) continue;
+      if (VAGUE_ACCEPTANCE_RE.test(text) || [...text].length < 4) {
+        droppedVague += 1;
+        continue;
+      }
+      const norm = normBullet(text);
+      const isDup = [...seenBullets].some((prev) => prev === norm || (norm.length >= 10 && prev.length >= 10 && (prev.includes(norm) || norm.includes(prev))));
+      if (isDup) {
+        droppedDup += 1;
+        continue;
+      }
+      if (keptBullets.length < 12) {
+        seenBullets.add(norm);
+        keptBullets.push(text);
+        keptForRole += 1;
+      } else {
+        droppedDup += 1;
+      }
+    }
+    const riskText = String(row.risk ?? '').trim();
+    if (riskText && !/^(none|なし)$/i.test(riskText)) {
+      const normRisk = normBullet(riskText);
+      if (!seenRisks.has(normRisk) && riskNotes.length < 8) {
+        seenRisks.add(normRisk);
+        riskNotes.push(clip(`${row.role}: ${riskText}`, 300));
+      }
+    }
+    const pos = String(row.position ?? '').trim();
+    const isStop = /^stop\b/i.test(pos);
+    let decision = 'adopted';
+    const reasons = [];
+    if (isStop && keptForRole === 0) {
+      decision = 'rejected';
+      reasons.push(`stop concern logged to risks (${clip(pos, 120)})`);
+    } else if (keptForRole === 0 && rawBullets.length > 0) {
+      decision = 'rejected';
+      if (droppedDup) reasons.push(`${droppedDup} duplicate acceptance item(s) dropped`);
+      if (droppedVague) reasons.push(`${droppedVague} vague/non-observable item(s) dropped`);
+    } else if (droppedDup > 0 || droppedVague > 0) {
+      decision = 'modified';
+      reasons.push(`kept ${keptForRole} checkable item(s)`);
+      if (droppedDup) reasons.push(`deduplicated ${droppedDup}`);
+      if (droppedVague) reasons.push(`filtered ${droppedVague} vague`);
+    } else {
+      reasons.push(keptForRole > 0 ? `adopted ${keptForRole} concrete acceptance item(s)` : 'adopted scope/risk input without expanding scope');
+    }
+    staffSynthesis.push({ role: row.role, decision, rationale: clip(reasons.join('; '), 300) });
+    if (decision !== 'rejected') {
+      const detail = [row.scope, row.risk].filter((v) => v && !/^(none|なし)$/i.test(String(v).trim())).join(' / ');
+      if (detail) synthesizedNotes.push(`- ${row.role} [${decision}]: ${clip(detail, 260)}`);
+    }
+  }
+
+  const acceptance = (keptBullets.length ? keptBullets : ['依頼した結果が実物で確認できる']).map((text, index) => ({ id: `a${index + 1}`, text, check: null }));
+  const notes = synthesizedNotes.join('\n');
   const { request } = flow;
   return {
     schema: DESIGN_SCHEMA, summary: clip(request.title, 600),
@@ -175,8 +248,8 @@ export function synthesizeDesign({ flow, config }) {
       repo: request.repo ?? null, owns: [], after: [],
       purpose: clip(request.title, 600), completion: 'Every acceptance item listed in the brief is met and checked.',
       scope: 'Only what the requirement names. Stop and report in NEEDS_OWNER if it needs money, a contract, deletion, publishing or the owner\'s own operation.',
-      verification: '', prompt: clipBytes([request.details || request.title, notes ? `\nStaff notes:\n${notes}` : ''].join(''), 6000) }],
-    risks: [], ownerDecisions: [],
+      verification: '', prompt: clipBytes([request.details || request.title, notes ? `\nFiltered staff synthesis:\n${notes}` : ''].join(''), 6000) }],
+    risks: riskNotes, ownerDecisions: [], staffSynthesis,
   };
 }
 

@@ -6,7 +6,7 @@ import { join } from 'node:path';
 import { parseDesign, parseMeetingReply, parseSlip, parseVerdict } from '../src/flow/parse.mjs';
 import { loadFlowConfig, needsAdvisor, pickAdvisor, validateFlowConfig } from '../src/flow/config.mjs';
 import { parseRoster, pickStaff } from '../src/flow/staffing.mjs';
-import { advisorTask, clipBytes, packageTask, staffPrompt, verifyPrompt } from '../src/flow/prompts.mjs';
+import { advisorTask, clipBytes, packageTask, staffPrompt, synthesizeDesign, verifyPrompt } from '../src/flow/prompts.mjs';
 
 const fenced = (value) => `設計です。\n\n\`\`\`json\n${JSON.stringify(value, null, 1)}\n\`\`\`\n`;
 const design = (over = {}) => ({ schema: 'laa.design.v1', summary: '一覧に件数を出す',
@@ -82,16 +82,19 @@ test('verdict: each kind carries what applying it needs', () => {
   assert.deepEqual(parseVerdict({ verdict: 'noted', report: { result: '完了  です', verification: 'x' } }).report, { result: '完了 です', verification: 'x', residual: '' });
 });
 
-test('config: Mythos, Neon, and Opus High advise; implementation allows R3 seats only (no DeepSeek, no pi-gemini-api)', () => {
+test('config: Neon XHigh, Opus Max/High, and Neon High advise (Mythos manual-only disabled); implementation allows R3 seats only', () => {
   const config = loadFlowConfig({ file: '/nonexistent/requirement-flow.json', apiOverride: false });
-  assert.deepEqual(config.advisorProfiles.map((item) => [item.profile, item.enabled]), [['mythos-high', true], ['opus-high', true], ['neon-high', true]]);
-  assert.equal(pickAdvisor(config), 'mythos-high');
-  assert.equal(pickAdvisor(config, { after: 'mythos-high' }), 'opus-high');
+  assert.deepEqual(config.advisorProfiles.map((item) => [item.profile, item.enabled]), [
+    ['neon-xhigh', true], ['opus-max', true], ['opus-high', true], ['neon-high', true], ['mythos-high', false],
+  ]);
+  assert.equal(pickAdvisor(config), 'neon-xhigh');
+  assert.equal(pickAdvisor(config, { after: 'neon-xhigh' }), 'opus-max');
+  assert.equal(pickAdvisor(config, { after: 'opus-max' }), 'opus-high');
   assert.equal(pickAdvisor(config, { after: 'opus-high' }), 'neon-high');
   assert.equal(pickAdvisor(config, { after: 'neon-high' }), null);
   assert.equal(config.implementation.defaultProfile, 'neon-high');
   assert.deepEqual(config.implementation.allowedProfiles, [
-    'neon-high', 'neon-xhigh', 'opus-medium', 'opus-high', 'mythos-high',
+    'neon-high', 'neon-xhigh', 'opus-medium', 'opus-high', 'opus-max',
     'agy-opus-medium', 'agy-opus-high', 'sonnet-high', 'sonnet-medium',
     'hydrogen-high', 'hydrogen-medium',
   ]);
@@ -195,7 +198,8 @@ test('prompts: the confidential member gets the title only; briefs carry the han
   const big = { ...flow, request: { ...flow.request, details: 'あ'.repeat(2700), ownerText: 'い'.repeat(2700) } };
   const advisor = advisorTask({ flow: big, config });
   assert.ok(Buffer.byteLength(advisor.prompt) <= 16_384);
-  assert.ok(advisor.prompt.includes('laa.design.v1') && advisor.prompt.includes('neon-high, neon-xhigh, opus-medium, opus-high, mythos-high, agy-opus-medium, agy-opus-high, sonnet-high, sonnet-medium, hydrogen-high, hydrogen-medium'));
+  assert.ok(advisor.prompt.includes('laa.design.v1') && advisor.prompt.includes('neon-high, neon-xhigh, opus-medium, opus-high, opus-max, agy-opus-medium, agy-opus-high, sonnet-high, sonnet-medium, hydrogen-high, hydrogen-medium'));
+  assert.ok(advisor.prompt.includes('staffSynthesis') && advisor.prompt.includes('NEVER rubber-stamp or concatenate staff opinions verbatim'));
   assert.ok(advisor.prompt.includes('UI implementation from an existing spec, verification, ops and large multi-part work -> neon-high (default)'));
   assert.ok(advisor.prompt.includes('neon-xhigh ONLY for visual design/Studio/image/motion, genuinely hard optimization or architecture, or when the owner asked for XHigh in words'));
   assert.ok(advisor.prompt.includes('"xhighReason" to one of visual-design, hard-optimization, owner-explicit'));
@@ -244,4 +248,44 @@ test('prompts: the confidential member gets the title only; briefs carry the han
   }
   assert.equal(clipBytes('あいうえお', 9), 'あい…');
   assert.equal(Buffer.byteLength(clipBytes('あ'.repeat(100), 30)) <= 30, true);
+});
+
+test('staffSynthesis: parseDesign validates synthesis and long prompts (up to 12KB); synthesizeDesign deduplicates and filters vague bullets', () => {
+  const longPrompt = '詳細な実装手順。'.repeat(400); // ~9600 bytes UTF-8 (>6000, <=12000)
+  const okLong = parseDesign(fenced(design({
+    packages: [{ ...design().packages[0], prompt: longPrompt }],
+    staffSynthesis: [
+      { role: 'cto', decision: 'adopted', rationale: 'Bridge境界が現行設計と一致するため採用' },
+      { role: 'cos', decision: 'rejected', rationale: '既存依頼と重複するためスコープから除外' },
+    ],
+  })), { ...profiles, staffRoles: ['cto', 'cos'], requireStaffSynthesis: true });
+  assert.equal(okLong.ok, true);
+  assert.equal(okLong.design.staffSynthesis.length, 2);
+
+  const missingSynth = parseDesign(fenced(design()), { ...profiles, staffRoles: ['cto'], requireStaffSynthesis: true });
+  assert.equal(missingSynth.ok, false);
+  assert.equal(missingSynth.error, 'staff_synthesis_required');
+
+  const missingRole = parseDesign(fenced(design({
+    staffSynthesis: [{ role: 'cto', decision: 'adopted', rationale: '採用' }],
+  })), { ...profiles, staffRoles: ['cto', 'cso'], requireStaffSynthesis: true });
+  assert.equal(missingRole.ok, false);
+  assert.equal(missingRole.error, 'staff_synthesis_missing_roles:cso');
+
+  const cfg = loadFlowConfig({ file: '/nonexistent', apiOverride: false });
+  const synth = synthesizeDesign({
+    config: cfg,
+    flow: {
+      request: { title: '通知の重複を抑止する', details: '同じ通知を二度送らない', repo: null },
+      staff: [
+        { role: 'cto', state: 'done', position: 'go', scope: 'notify層のみ', risk: '再送遅延', acceptance: ['同一キーの通知が1回のみ送信される', '問題なく動作する'] },
+        { role: 'cos', state: 'done', position: 'go', scope: '重複整理', risk: '再送遅延', acceptance: ['同一キーの通知が1回のみ送信される'] },
+      ],
+    },
+  });
+  assert.deepEqual(synth.requirements[0].acceptance.map((a) => a.text), ['同一キーの通知が1回のみ送信される']);
+  assert.equal(synth.staffSynthesis.length, 2);
+  assert.equal(synth.staffSynthesis[0].decision, 'modified');
+  assert.equal(synth.staffSynthesis[1].decision, 'rejected');
+  assert.equal(synth.risks.length, 1);
 });

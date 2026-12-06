@@ -254,6 +254,21 @@ export function createFlowPipeline({ flows, inbox, requirements, projects, sessi
 
   // --- adviser ----------------------------------------------------------------
 
+  async function archiveSessionSafe(sessionId, reason) {
+    if (!sessionId || typeof runners.archive !== 'function') return false;
+    const row = sessionStore.get(sessionId);
+    if (!row || row.archivedAt || row.daemonArchivedAt || row.daemonDeletedAt || row.favorite === true) return false;
+    if (['running', 'starting', 'working'].includes(row.phase)) return false;
+    try {
+      await runners.archive(sessionId);
+      report('flow_session_auto_archived', { sessionId, reason });
+      return true;
+    } catch (error) {
+      report('flow_session_auto_archive_failed', { sessionId, reason, code: codeOf(error) });
+      return false;
+    }
+  }
+
   function sessionName(prefix, title) {
     const base = /｜/.test(title) && isOwnerSurface(title) ? title : `${prefix}｜${title}`;
     return clipBytes(base.replace(/\s+/gu, ' ').trim(), 96);
@@ -262,21 +277,41 @@ export function createFlowPipeline({ flows, inbox, requirements, projects, sessi
   async function stepAdvising(flow) {
     const advisor = flow.advisor;
     if (advisor.state === 'pending') {
+      const profile = advisor.profile || pickAdvisor(config());
+      const nonce = advisor.launchNonce ? `:r${advisor.launchNonce}` : '';
       try {
         for (const rid of flow.requirementIds ?? []) assertOwnerApprovalUnlocked(requirements.get(flow.projectId, rid));
-        const { sessionId } = await runners.startSession({ requestId: `${flow.id}:advise${advisor.attempt ? `:${advisor.attempt}` : ''}`, projectId: flow.projectId, launchRole: 'advisor',
-          profile: advisor.profile, name: sessionName('設計', chars(flow.request.title, 24)), task: advisorTask({ flow, config: config() }) });
-        flows.advance(flow.id, 'advising', 'advising', { advisor: { ...advisor, sessionId, state: 'running', startedAt: stamp() }, ...ok });
+        const beganAt = stamp();
+        const { sessionId } = await runners.startSession({ requestId: `${flow.id}:advise${advisor.attempt ? `:${advisor.attempt}` : ''}${nonce}`, projectId: flow.projectId, launchRole: 'advisor',
+          profile, name: sessionName('設計', chars(flow.request.title, 24)), task: advisorTask({ flow, config: config() }) });
+        flows.advance(flow.id, 'advising', 'advising', { advisor: { ...advisor, profile, sessionId, state: 'running', startedAt: beganAt, requireStaffSynthesis: true }, ...ok });
       } catch (error) {
         const code = codeOf(error);
-        const next = code !== 'owner_approval_required' && NO_RETRY.includes(code) ? pickAdvisor(config(), { after: advisor.profile }) : null;
+        if (code === 'request_id_conflict' && (advisor.launchNonce ?? 0) < 3) {
+          flows.advance(flow.id, 'advising', 'advising', { advisor: { ...advisor, profile, launchNonce: (advisor.launchNonce ?? 0) + 1, reason: `${profile}:request_id_conflict_retry` } });
+          return;
+        }
+        const next = code !== 'owner_approval_required' && NO_RETRY.includes(code) ? pickAdvisor(config(), { after: profile }) : null;
         // This adviser cannot take a session now: the next enabled one is the configured fallback.
-        if (next) flows.advance(flow.id, 'advising', 'advising', { advisor: { ...advisor, profile: next, attempt: advisor.attempt + 1, reason: `${advisor.profile}:${code}` } });
+        if (next) flows.advance(flow.id, 'advising', 'advising', { advisor: { ...advisor, profile: next, attempt: advisor.attempt + 1, reason: `${profile}:${code}` } });
         else fail(flow.id, 'advise', error, { final: code === 'owner_approval_required' });
       }
       return;
     }
-    if (advisor.state === 'running') reconcileSession(flow, advisor.sessionId);
+    if (advisor.state === 'running') {
+      const row = advisor.sessionId ? sessionStore.get(advisor.sessionId) : null;
+      if (!row || row.archivedAt || row.daemonArchivedAt || row.daemonDeletedAt) {
+        await consumeAdvisor(flow, { sessionId: advisor.sessionId, kind: 'session.returned', packet: { reconciled: true, archivedOrMissing: true } });
+        return;
+      }
+      const offered = reconcileSession(flow, advisor.sessionId, 'advisor');
+      // If the advisor already finished idle (e.g. a prior inbox event with this same
+      // attentionTimestamp was acked as waiting_capacity or an interrupted repair),
+      // harvest it directly instead of leaving the flow wedged forever.
+      if (!offered?.created && row.attentionReason === 'finished' && ['awaiting_review', 'stopped'].includes(row.phase) && fresh(row, advisor)) {
+        await consumeAdvisor(flow, { sessionId: advisor.sessionId, kind: 'session.returned', packet: { reconciled: true } });
+      }
+    }
   }
 
   // A design must read as owner text where it reaches the owner.
@@ -290,30 +325,51 @@ export function createFlowPipeline({ flows, inbox, requirements, projects, sessi
     const advisor = flow.advisor;
     if (flow.state !== 'advising' || advisor?.sessionId !== event.sessionId) return 'stale';
     const cfg = config();
+    const row = advisor.sessionId ? sessionStore.get(advisor.sessionId) : null;
+    const staffRoles = (flow.staff ?? []).filter((item) => item.state === 'done').map((item) => item.role);
     let parsed;
     if (event.kind === 'session.error') parsed = { ok: false, error: 'advisor_session_error', fatal: true };
     else {
-      const text = await runners.lastReply(advisor.sessionId);
-      parsed = parseDesign(text, { allowedProfiles: cfg.implementation.allowedProfiles, defaultProfile: cfg.implementation.defaultProfile, root: ROOT });
-      if (parsed.ok) { const problem = ownerTextProblem(parsed.design); if (problem) parsed = { ok: false, error: problem }; }
+      const text = await runners.lastReply(advisor.sessionId).catch(() => '');
+      // An unstarted session waiting in laa-work's capacity queue shows phase=awaiting_review
+      // with attentionReason=null and empty reply; never misclassify it as a finished/empty turn.
+      if (event.packet?.reconciled === true && !event.packet?.archivedOrMissing && !text.trim() && !row?.attentionReason) {
+        return 'waiting_capacity';
+      }
+      if (event.packet?.archivedOrMissing && !text.trim()) {
+        parsed = { ok: false, error: 'advisor_session_gone', fatal: true };
+      } else {
+        parsed = parseDesign(text, {
+          allowedProfiles: cfg.implementation.allowedProfiles,
+          defaultProfile: cfg.implementation.defaultProfile,
+          root: ROOT,
+          staffRoles,
+          requireStaffSynthesis: advisor.requireStaffSynthesis === true && staffRoles.length > 0,
+        });
+        if (parsed.ok) { const problem = ownerTextProblem(parsed.design); if (problem) parsed = { ok: false, error: problem }; }
+      }
     }
     if (parsed.ok) {
       applyDesign(flow, parsed.design, { from: 'advising', advisor: { ...advisor, state: 'done' } });
+      await archiveSessionSafe(advisor.sessionId, 'advisor_done');
       return 'designed';
     }
     if (!parsed.fatal && advisor.repairs < 1) {
       // One repair: tell the adviser what was unusable and wait for its next return.
+      const beganAt = stamp();
       await runners.send({ sessionId: advisor.sessionId, messageId: `${flow.id}:advise:repair`, text: advisorRepair(parsed.error) });
-      flows.advance(flow.id, 'advising', 'advising', { advisor: { ...advisor, repairs: advisor.repairs + 1, reason: parsed.error, resumedAt: stamp() } });
+      flows.advance(flow.id, 'advising', 'advising', { advisor: { ...advisor, repairs: advisor.repairs + 1, reason: parsed.error, resumedAt: beganAt } });
       return 'repair';
     }
     const next = parsed.fatal ? pickAdvisor(cfg, { after: advisor.profile }) : null;
     if (next) {
+      await archiveSessionSafe(advisor.sessionId, 'advisor_replaced');
       flows.advance(flow.id, 'advising', 'advising', { advisor: { profile: next, sessionId: null, state: 'pending', attempt: advisor.attempt + 1, repairs: 0, reason: `${advisor.profile}:${parsed.error}` } });
       return 'next_advisor';
     }
     // The repair was already this step's second chance.
     flows.update(flow.id, (draft) => { draft.advisor = { ...advisor, state: 'failed', reason: chars(parsed.error, 200) }; });
+    await archiveSessionSafe(advisor.sessionId, 'advisor_failed');
     fail(flow.id, 'design', new Error(parsed.error.replace(/[^a-z0-9_:.-]/gi, '_').slice(0, 80)), { final: true });
     return 'failed';
   }
@@ -322,7 +378,8 @@ export function createFlowPipeline({ flows, inbox, requirements, projects, sessi
 
   function applyDesign(flow, design, { from, advisor }) {
     const staffRoles = flow.staff.filter((row) => row.state === 'done').map((row) => row.role);
-    const meta = { flowId: flow.id, summary: design.summary, advisedBy: advisor.state === 'done' ? advisor.profile : null, staff: staffRoles };
+    const staffSynthesis = Array.isArray(design.staffSynthesis) ? design.staffSynthesis : [];
+    const meta = { flowId: flow.id, summary: design.summary, advisedBy: advisor.state === 'done' ? advisor.profile : null, staff: staffRoles, ...(staffSynthesis.length ? { staffSynthesis } : {}) };
     const open = (items) => items.map((item) => ({ id: item.id, text: item.text, check: item.check ?? null, status: 'open' }));
     const existing = requirements.list(flow.projectId).filter((item) => item.flowId === flow.id);
     const ids = [];
@@ -355,7 +412,7 @@ export function createFlowPipeline({ flows, inbox, requirements, projects, sessi
     const pending = design.ownerDecisions.map((item, index) => ({ key: `design:${index}`, purpose: 'design', packageId: null, id: null, title: item.title,
       summary: item.summary || item.title, options: item.options, recommended: item.recommended, impact: item.impact, answer: null }));
     flows.advance(flow.id, from, 'designed', { advisor, requirementIds: ids, packages, decisions: [...(flow.decisions ?? []), ...pending],
-      design: { schema: design.schema, summary: design.summary, risks: design.risks, source: advisor.state === 'done' ? 'advisor' : 'synthesized' }, ...ok },
+      design: { schema: design.schema, summary: design.summary, risks: design.risks, staffSynthesis, source: advisor.state === 'done' ? 'advisor' : 'synthesized' }, ...ok },
     { note: `${ids.length} requirement(s), ${packages.length} package(s)` });
   }
 
@@ -539,22 +596,27 @@ export function createFlowPipeline({ flows, inbox, requirements, projects, sessi
 
   // A session whose return the transition hook missed (a restart, an observation
   // that changed the phase first) is offered from its stored row, under the same key.
-  function reconcileSession(flow, sessionId) {
+  function reconcileSession(flow, sessionId, role = 'package') {
     const row = sessionId ? sessionStore.get(sessionId) : null;
-    if (!row) return;
+    if (!row) return null;
     const input = sessionEvent({ current: row, reconciled: true, hasOpenDecision: false });
-    if (input) offerSession(input, row);
+    if (!input) return null;
+    const offered = offerSession({ ...input, packet: { ...input.packet, reconciled: true } }, row);
+    if (offered.created && offered.event?.handler === 'pipeline') track(consume());
+    return offered;
   }
 
   async function stepActive(flow) {
     const cfg = config();
     const guards = activeGuards(cfg);
-    for (const pkg of flow.packages) if (pkg.state === 'running') reconcileSession(flow, pkg.sessionId);
-    const current = flows.get(flow.id);
-    const verified = new Set(current.packages.filter((item) => item.state === 'verified').map((item) => item.id));
-    const running = current.packages.filter((item) => PACKAGE_BUSY.includes(item.state)).length;
-    const ready = current.packages.find((item) => item.state === 'waiting' && item.after.every((id) => verified.has(id)));
-    if (ready && running < guards.limits.maxRunningPackages) {
+    for (const pkg of flow.packages) if (pkg.state === 'running') reconcileSession(flow, pkg.sessionId, 'package');
+    while (true) {
+      const current = flows.get(flow.id);
+      if (!current || !ACTIVE.includes(current.state)) break;
+      const verified = new Set(current.packages.filter((item) => item.state === 'verified').map((item) => item.id));
+      const running = current.packages.filter((item) => PACKAGE_BUSY.includes(item.state)).length;
+      const ready = current.packages.find((item) => item.state === 'waiting' && item.after.every((id) => verified.has(id)));
+      if (!ready || running >= guards.limits.maxRunningPackages) break;
       try {
         const reqRow = requirements.get(current.projectId, ready.requirementId);
         assertOwnerApprovalUnlocked(reqRow);
@@ -578,9 +640,10 @@ export function createFlowPipeline({ flows, inbox, requirements, projects, sessi
             decisions: current.decisions.filter((item) => item.purpose === 'design'), knownFailures });
           flows.setPackage(flow.id, ready.id, (draft) => { draft.task = task; });
         }
+        const beganAt = stamp();
         const { sessionId, session } = await runners.startSession({ requestId: `${flow.id}:${ready.id}`, projectId: current.projectId, requirementId: ready.requirementId,
           profile: ready.profile, name: sessionName('実装', chars(ready.title, 28)), task });
-        flows.setPackage(flow.id, ready.id, (draft, whole) => { Object.assign(draft, { sessionId, state: 'running', startedAt: stamp(),
+        flows.setPackage(flow.id, ready.id, (draft, whole) => { Object.assign(draft, { sessionId, state: 'running', startedAt: beganAt,
           ...(session?.profile && session.profile !== ready.profile ? { effectiveProfile: session.profile } : {}),
           ...(session?.quotaSubstitution ? { quotaSubstitution: session.quotaSubstitution } : {}) }); Object.assign(whole, ok); });
       } catch (error) {
@@ -653,7 +716,16 @@ export function createFlowPipeline({ flows, inbox, requirements, projects, sessi
   // A flow's session has returned only if the row changed after the flow last set
   // it to work. Without this, a row the sync has not refreshed yet (still showing
   // the turn before a rework or a repair message) would read as a second return.
-  const fresh = (row, since) => !since || (Date.parse(row?.attentionTimestamp ?? row?.sourceUpdatedAt ?? row?.updatedAt ?? '') || 0) > Date.parse(since);
+  // On the very first turn (no resumedAt yet), allow up to 1s observe skew when
+  // attentionReason === 'finished' so a fast return is never blinded by stamp order.
+  const fresh = (row, working) => {
+    const since = working?.resumedAt ?? working?.startedAt;
+    if (!since) return true;
+    const ts = Date.parse(row?.attentionTimestamp ?? row?.sourceUpdatedAt ?? row?.updatedAt ?? '') || 0;
+    const sinceMs = Date.parse(since);
+    if (!working?.resumedAt && row?.attentionReason === 'finished') return ts >= sinceMs - 1000;
+    return ts > sinceMs;
+  };
 
   const ACTIVE_FOLLOWUP_STATES = new Set(['in_progress', 'triggered', 'ready', 'waiting']);
 
@@ -679,7 +751,7 @@ export function createFlowPipeline({ flows, inbox, requirements, projects, sessi
     const hit = findBySession(input.sessionId);
     if (hit?.role === 'package' && hit.pkg.state === 'stopped') return { event: null, created: false };
     const working = hit?.role === 'advisor' ? hit.flow.advisor : hit?.pkg;
-    if (working && input.kind === 'session.returned' && !fresh(row, working.resumedAt ?? working.startedAt)) return { event: null, created: false };
+    if (working && input.kind === 'session.returned' && !fresh(row, working)) return { event: null, created: false };
     const matchedFollowup = findActiveFollowupForSession(input.sessionId, row);
     let linked;
     if (hit?.role === 'advisor') linked = { flowId: hit.flow.id, projectId: hit.flow.projectId, handler: 'pipeline', packet: { ...input.packet, role: 'advisor' } };
@@ -824,8 +896,9 @@ export function createFlowPipeline({ flows, inbox, requirements, projects, sessi
       }
       const limited = (pkg && pkg.rework >= guards.limits.maxRework) || codeReworkStreak(event) >= Math.min(MAX_CODE_REWORK, guards.limits.maxRework);
       if (limited) { handBack(id, { ...summary, state: 'rework_limit' }); return; }
+      const beganAt = stamp();
       await runners.send({ sessionId: session.id, messageId: `${id}:laa-verify-rework`, text: reworkMessage });
-      if (pkg) flows.setPackage(flow.id, pkg.id, (draft) => Object.assign(draft, { state: 'running', rework: draft.rework + 1, returnedAt: null, resumedAt: stamp() }));
+      if (pkg) flows.setPackage(flow.id, pkg.id, (draft) => Object.assign(draft, { state: 'running', rework: draft.rework + 1, returnedAt: null, resumedAt: beganAt }));
       inbox.annotate(id, { handler: 'monet', packet: { verification: summary } });
       inbox.ack(id, { verdict: 'rework', note: chars(`機械検証で不合格（${summary.failed.concat(summary.errors).join(', ')}）`, 200) }, { by: CODE_VERIFIER });
       return;
@@ -840,6 +913,7 @@ export function createFlowPipeline({ flows, inbox, requirements, projects, sessi
       const body = others.length ? { acceptance: patch.acceptance } : { acceptance: patch.acceptance, status: 'completed', verifiedBy: CODE_VERIFIER, note: patch.note };
       requirements.update(projectId, requirement.id, body, 'bridge');
       if (pkg) flows.setPackage(flow.id, pkg.id, (draft) => Object.assign(draft, { state: 'verified', verifiedAt: stamp(), note: patch.note }));
+      await archiveSessionSafe(session.id, 'package_verified');
       inbox.annotate(id, { handler: 'monet', packet: { verification: summary } });
       inbox.ack(id, { verdict: 'verified', note: chars(`機械検証で全項目合格（${evidence.contentHash.slice(0, 12)}）`, 200) }, { by: CODE_VERIFIER });
       if (flow) await run(flow.id);
@@ -1153,11 +1227,13 @@ export function createFlowPipeline({ flows, inbox, requirements, projects, sessi
       }
       if (pkg) flows.setPackage(flow.id, pkg.id, (draft) => Object.assign(draft, { state: 'verified', verifiedAt: iso, note: verdict.note,
         ...(result.stages ? { verificationStages: result.stages } : {}) }));
+      if (session?.id) await archiveSessionSafe(session.id, 'package_verified');
     } else if (isSession && effective === 'rework') {
       if (!session) throw conflict('session_missing', 'the session of this event no longer exists');
+      const beganAt = stamp();
       await runners.send({ sessionId: session.id, messageId: `${event.id}:rework`, text: verdict.followup });
       if (requirement?.acceptance && verdict.acceptance.length) requirements.update(projectId, requirement.id, { acceptance: merged() }, 'monet');
-      if (pkg) flows.setPackage(flow.id, pkg.id, (draft) => Object.assign(draft, { state: 'running', rework: draft.rework + 1, returnedAt: null, resumedAt: iso }));
+      if (pkg) flows.setPackage(flow.id, pkg.id, (draft) => Object.assign(draft, { state: 'running', rework: draft.rework + 1, returnedAt: null, resumedAt: beganAt }));
     } else if (effective === 'needs_owner') {
       const d = verdict.decision;
       // One rework-limit / identical-retry item per package: a further return of
@@ -1257,7 +1333,10 @@ export function createFlowPipeline({ flows, inbox, requirements, projects, sessi
     const moved = flows.advance(flowId, flow.state, 'withdrawn', { retryAt: null }, { by }).flow;
     const stopped = [];
     const sessionsToStop = [moved.advisor?.state === 'running' ? moved.advisor.sessionId : null, ...moved.packages.filter((item) => PACKAGE_BUSY.includes(item.state)).map((item) => item.sessionId)].filter(Boolean);
-    for (const id of sessionsToStop) { try { await runners.stop(id); stopped.push(id); } catch { /* A session that already ended needs no stop. */ } }
+    for (const id of sessionsToStop) {
+      try { await runners.stop(id); stopped.push(id); } catch { /* A session that already ended needs no stop. */ }
+      await archiveSessionSafe(id, 'flow_withdrawn');
+    }
     for (const item of moved.decisions) if (item.id && item.answer === null) { try { decisionStore.withdraw(item.id, 'flow_withdrawn', { ifOpen: true }); } catch { /* Already closed. */ } }
     const disposed = disposeRequirements(moved);
     return { flow: flows.get(flowId), withdrawn: true, stopped, ...disposed };

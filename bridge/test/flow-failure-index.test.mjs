@@ -196,12 +196,12 @@ test('failure index: checkRetry blocks ONLY identical retry (same package + same
 test('config guards (d3): shipped defaults are disabled with fixed limits; overrides exceeding limits are clamped to shipped values', (t) => {
   const dir = dirFor(t);
   const shipped = loadFlowConfig({ file: '/nonexistent/requirement-flow.json', apiOverride: false });
-  assert.equal(shipped.maxRunningPackages, 3);
+  assert.equal(shipped.maxRunningPackages, 5);
   assert.equal(shipped.maxRework, 2);
   assert.deepEqual(shipped.guards, {
     failureIndex: { enabled: false, maxEntries: 200, maxAgeDays: 30, maxPerPrompt: 3 },
     multiStageVerify: { enabled: false },
-    limits: { maxRunningPackages: 3, maxRework: 2, maxWaitMinutes: 60, scope: 'owned-files-only', permissions: 'unchanged' },
+    limits: { maxRunningPackages: 5, maxRework: 2, maxWaitMinutes: 60, scope: 'owned-files-only', permissions: 'unchanged' },
   });
 
   // Attempt to raise every limit above shipped values -> all clamped, enabled toggles honored.
@@ -217,7 +217,7 @@ test('config guards (d3): shipped defaults are disabled with fixed limits; overr
   }));
   const clamped = loadFlowConfig({ file, apiOverride: false });
   assert.deepEqual(clamped.problems, []);
-  assert.equal(clamped.maxRunningPackages, 3);
+  assert.equal(clamped.maxRunningPackages, 5);
   assert.equal(clamped.maxRework, 2);
   assert.equal(clamped.guards.failureIndex.enabled, true);
   assert.equal(clamped.guards.failureIndex.maxEntries, SHIPPED_LIMITS.failureIndex.maxEntries);
@@ -225,7 +225,7 @@ test('config guards (d3): shipped defaults are disabled with fixed limits; overr
   assert.equal(clamped.guards.failureIndex.maxPerPrompt, SHIPPED_LIMITS.failureIndex.maxPerPrompt);
   assert.equal(clamped.guards.multiStageVerify.enabled, true);
   assert.deepEqual(clamped.guards.limits, {
-    maxRunningPackages: 3,
+    maxRunningPackages: 5,
     maxRework: 2,
     maxWaitMinutes: 60,
     scope: 'owned-files-only',
@@ -244,7 +244,7 @@ test('config guards (d3): shipped defaults are disabled with fixed limits; overr
 
   // Runtime/model clamping helper never raises limits.
   assert.deepEqual(clampFlowLimits({ maxRunningPackages: 40, maxRework: 99, maxWaitMinutes: 500, scope: 'all', permissions: 'root' }), {
-    maxRunningPackages: 3,
+    maxRunningPackages: 5,
     maxRework: 2,
     maxWaitMinutes: 60,
     scope: 'owned-files-only',

@@ -1078,3 +1078,21 @@ test('list passes syncDecisions=false to syncDaemon and checks distinct askers c
   assert.equal(calls, 2, 'deduplicates askerGone by source agent');
   assert.equal(maxConcurrent, 2, 'runs distinct askerGone checks concurrently');
 });
+
+test('immediateSync and onOwnerDecision trigger push + All Staff notice for new owner decisions only', async (t) => {
+  const notices = [];
+  const f = fixture(t, {
+    immediateSync: true,
+    onOwnerDecision: async ({ decision }) => { notices.push(decision.id); },
+  });
+  const delegable = f.service.add(request({ requestId: 'imm-del', impact: '【任せられる】運用判断' })).decision;
+  assert.equal(delegable.category, 'delegable');
+  await new Promise((r) => setTimeout(r, 20));
+  assert.equal(f.notifications.length, 0);
+  assert.equal(notices.length, 0);
+
+  const owner = f.service.add(request({ requestId: 'imm-own', impact: '【必ず社長：本人認証】確認' })).decision;
+  await new Promise((r) => setTimeout(r, 20));
+  assert.deepEqual(f.notifications.map((n) => n.meta.id), [owner.id]);
+  assert.deepEqual(notices, [owner.id]);
+});

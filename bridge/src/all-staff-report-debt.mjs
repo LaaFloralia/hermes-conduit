@@ -12,7 +12,7 @@
 // - Five debt classes (`unanswered`, `promise_open`, `verified_unreported`, `unclosed`,
 //   `unlinked_active`) sorted due-first, oldest-first, capped at 50 entries (+ total).
 
-import { detectPromise } from './all-staff-intake.mjs';
+import { detectOwnerConfirmation, detectPromise } from './all-staff-intake.mjs';
 
 export const DEFAULT_DEBT_THRESHOLDS = Object.freeze({
   answerGraceMs: 10 * 60 * 1000,
@@ -284,6 +284,7 @@ export function detectReportDebt({
   items = [],
   intake = {},
   promises = {},
+  confirmations = {},
   ownerMessages = [],
   assistantRows = [],
   inboxEvents = [],
@@ -327,6 +328,8 @@ export function detectReportDebt({
   const expirePending = [];
   const work = [];
   const promiseMarks = [];
+  const confirmationMarks = [];
+  const clearConfirmations = [];
 
   // 1. R1: evaluate `answer` intake dispositions (resolve or escalate past grace)
   for (const [uid, record] of Object.entries(intake ?? {})) {
@@ -412,6 +415,111 @@ export function detectReportDebt({
         createdAt: row.at ?? new Date(nowMs).toISOString(),
         conditionText: '後ほど報告の約束（自動登録）',
       });
+    }
+  }
+
+  // 2b. Owner-confirmation gate: Monet All Staff turns ending with an unanswered
+  // confirmation/approval/choice question are auto-registered into 社長確認一覧
+  // (`requiresOwnerApproval: true`, `status: 'waiting'`) and auto-cleared once a
+  // subsequent owner message answers them.
+  const approvalLockedOwnerUids = new Set();
+  const approvalLockedReplyUids = new Set();
+  const autoConfirmByReplyUid = new Map();
+  for (const item of items) {
+    if (!item || !['waiting', 'ready', 'in_progress', 'triggered'].includes(item.status)) continue;
+    if (item.requiresOwnerApproval === true || item.ownerApprovalBlocked === true) {
+      if (item.intakeMessageUid) approvalLockedOwnerUids.add(item.intakeMessageUid);
+      if (item.confirmation?.replyUid) {
+        approvalLockedReplyUids.add(item.confirmation.replyUid);
+        autoConfirmByReplyUid.set(item.confirmation.replyUid, item);
+      }
+      if (Array.isArray(item.ownerItems)) {
+        for (const oi of item.ownerItems) {
+          if (oi?.messageUid) approvalLockedOwnerUids.add(oi.messageUid);
+        }
+      }
+    }
+  }
+  for (const row of sortedAssistant) {
+    if (row.author !== 'monet' || !row.settled || !row.uid || row.mentionsStaff) continue;
+    const answeringOwner = sortedOwners.find((m) => m.rowId > row.rowId) ?? null;
+    const existingAuto = autoConfirmByReplyUid.get(row.uid) ?? null;
+    if (existingAuto && answeringOwner) {
+      clearConfirmations.push({
+        followupId: existingAuto.id,
+        replyUid: row.uid,
+        answeredByUid: answeringOwner.uid,
+        at: answeringOwner.receivedAt ?? new Date(nowMs).toISOString(),
+      });
+      confirmationMarks.push({
+        replyUid: row.uid,
+        followupId: existingAuto.id,
+        answered: true,
+        covered: true,
+        at: answeringOwner.receivedAt ?? row.at ?? new Date(nowMs).toISOString(),
+      });
+      continue;
+    }
+    const existingMark = confirmations?.[row.uid] ?? null;
+    if (existingMark && (existingMark.answered || existingMark.covered || existingMark.followupId)) continue;
+    const detected = detectOwnerConfirmation(row.text);
+    if (!detected) continue;
+    if (answeringOwner) {
+      confirmationMarks.push({
+        replyUid: row.uid,
+        followupId: null,
+        answered: true,
+        covered: true,
+        at: answeringOwner.receivedAt ?? row.at ?? new Date(nowMs).toISOString(),
+      });
+      continue;
+    }
+    let precedingOwner = null;
+    for (let i = sortedOwners.length - 1; i >= 0; i -= 1) {
+      if (sortedOwners[i].rowId < row.rowId) {
+        precedingOwner = sortedOwners[i];
+        break;
+      }
+    }
+    const ownerUid = precedingOwner?.uid ?? null;
+    const covered = approvalLockedReplyUids.has(row.uid) || Boolean(ownerUid && approvalLockedOwnerUids.has(ownerUid));
+    if (covered) {
+      confirmationMarks.push({
+        replyUid: row.uid,
+        followupId: null,
+        answered: false,
+        covered: true,
+        at: row.at ?? new Date(nowMs).toISOString(),
+      });
+    } else {
+      confirmationMarks.push({
+        replyUid: row.uid,
+        followupId: null,
+        answered: false,
+        covered: false,
+        at: row.at ?? new Date(nowMs).toISOString(),
+      });
+      create.push({
+        dedupeKey: `confirm:${row.uid}`,
+        kind: 'request',
+        status: 'waiting',
+        requiresOwnerApproval: true,
+        attentionLevel: 'needs_owner',
+        title: buildTitleFromText(precedingOwner?.text || detected.excerpt, '社長確認待ち'),
+        instruction: detected.excerpt,
+        intakeMessageUid: ownerUid,
+        ownerItems: [],
+        confirmation: {
+          replyUid: row.uid,
+          ownerMessageUid: ownerUid,
+          text: detected.excerpt,
+          at: row.at ?? new Date(nowMs).toISOString(),
+        },
+        createdAt: row.at ?? new Date(nowMs).toISOString(),
+        conditionText: 'All Staffで確認待ちとして終了した案件（自動登録）',
+      });
+      approvalLockedReplyUids.add(row.uid);
+      if (ownerUid) approvalLockedOwnerUids.add(ownerUid);
     }
   }
 
@@ -595,5 +703,5 @@ export function detectReportDebt({
     entries: debtEntries.slice(0, MAX_DEBT_ENTRIES),
   };
 
-  return { create, bind, promote, expirePending, answers, work, promiseMarks, debt };
+  return { create, bind, promote, expirePending, answers, work, promiseMarks, confirmationMarks, clearConfirmations, debt };
 }

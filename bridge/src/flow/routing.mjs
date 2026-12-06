@@ -25,12 +25,24 @@ const LIGHT = /文書|ドキュメント|記録|台帳|一覧|棚卸|整理|文�
 const HEAVY = /実装|移行|統合|配信|実機|基盤|ランタイム|リファクタ|ガード|パイプライン|自動|監査|検証|アプリ|UI|画面|ゲーム|ビルド|音声|通話|\b(?:runtime|refactor|build|implement\w*)\b/iu;
 
 const AGY_FIRST = Object.freeze({ 'opus-medium': 'agy-opus-medium', 'opus-high': 'agy-opus-high' });
+const OWNER_OPUS_MAX = /opus[\s-]*max|オパス[\s・]*マックス/iu;
 
 const text = (...parts) => parts.filter((part) => typeof part === 'string' && part).join('\n');
 
 export function ownerAskedXhigh(request = {}) {
   // The owner's own words only: the design brief and policy text quote profile ids.
   return OWNER_XHIGH.test(text(request.ownerText, request.title));
+}
+
+export function ownerAskedOpusMax(request = {}) {
+  return OWNER_OPUS_MAX.test(text(request.ownerText, request.title));
+}
+
+function opusMaxJustified(pkg, request) {
+  if (ownerAskedOpusMax(request)) return 'owner-explicit';
+  const own = text(pkg.title, pkg.purpose);
+  if (HARD.test(own) || HEAVY.test(own)) return 'heavy-seat';
+  return null;
 }
 
 function xhighJustified(pkg, request) {
@@ -59,6 +71,10 @@ export function routePackageProfile(pkg, { request = {}, allowedProfiles = null,
   const allowed = (id) => !Array.isArray(allowedProfiles) || allowedProfiles.includes(id);
   const move = (profile, rule) => (allowed(profile) && profile !== from ? { profile, rule, from } : keep);
   if (AGY_FIRST[from]) return move(AGY_FIRST[from], 'agy_3p_first');
+  if (from === 'opus-max') {
+    const reason = opusMaxJustified(pkg, request);
+    return reason ? { ...keep, reason } : move('agy-opus-high', 'opus_max_unjustified');
+  }
   if (from === 'neon-xhigh') {
     const reason = xhighJustified(pkg, request);
     return reason ? { ...keep, reason } : move('neon-high', 'xhigh_unjustified');

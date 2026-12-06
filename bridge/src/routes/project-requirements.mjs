@@ -174,8 +174,8 @@ export function parseAcceptance(raw) {
 
 function parseDesign(raw) {
   if (raw === null) return null;
-  if (!raw || typeof raw !== 'object' || Array.isArray(raw) || Object.keys(raw).some((key) => !['flowId', 'summary', 'advisedBy', 'staff'].includes(key))) {
-    throw badRequest('payload_invalid', 'design holds flowId, summary, advisedBy and staff');
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw) || Object.keys(raw).some((key) => !['flowId', 'summary', 'advisedBy', 'staff', 'staffSynthesis'].includes(key))) {
+    throw badRequest('payload_invalid', 'design holds flowId, summary, advisedBy, staff and optional staffSynthesis');
   }
   if (raw.flowId != null && !FLOW_ID.test(raw.flowId)) throw badRequest('payload_invalid', 'invalid design flowId');
   if (raw.summary != null && (typeof raw.summary !== 'string' || [...raw.summary].length > 600 || raw.summary.includes('\0'))) {
@@ -186,7 +186,22 @@ function parseDesign(raw) {
   if (!Array.isArray(staff) || staff.length > 8 || !staff.every((id) => typeof id === 'string' && /^[a-z0-9_-]{1,24}$/.test(id))) {
     throw badRequest('payload_invalid', 'design staff lists up to 8 role ids');
   }
-  return { flowId: raw.flowId ?? null, summary: raw.summary ?? null, advisedBy: raw.advisedBy ?? null, staff };
+  let staffSynthesis;
+  if (raw.staffSynthesis !== undefined) {
+    if (!Array.isArray(raw.staffSynthesis) || raw.staffSynthesis.length > 8) {
+      throw badRequest('payload_invalid', 'design staffSynthesis lists up to 8 entries');
+    }
+    staffSynthesis = raw.staffSynthesis.map((entry) => {
+      if (!entry || typeof entry !== 'object' || Array.isArray(entry)) throw badRequest('payload_invalid', 'invalid design staffSynthesis entry');
+      if (typeof entry.role !== 'string' || !/^[a-z0-9_-]{1,24}$/.test(entry.role)) throw badRequest('payload_invalid', 'invalid design staffSynthesis role');
+      if (!['adopted', 'modified', 'rejected'].includes(entry.decision)) throw badRequest('payload_invalid', 'invalid design staffSynthesis decision');
+      if (typeof entry.rationale !== 'string' || !entry.rationale.trim() || [...entry.rationale].length > 400 || entry.rationale.includes('\0')) {
+        throw badRequest('payload_invalid', 'invalid design staffSynthesis rationale');
+      }
+      return { role: entry.role, decision: entry.decision, rationale: entry.rationale.trim() };
+    });
+  }
+  return { flowId: raw.flowId ?? null, summary: raw.summary ?? null, advisedBy: raw.advisedBy ?? null, staff, ...(staffSynthesis !== undefined ? { staffSynthesis } : {}) };
 }
 
 // The flow's own fields. `author` is decided by the calling code, never read from a request body.

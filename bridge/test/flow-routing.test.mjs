@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { isLightPackage, ownerAskedXhigh, routePackageProfile } from '../src/flow/routing.mjs';
 import { parseDesign } from '../src/flow/parse.mjs';
 
-const ALLOWED = ['neon-high', 'neon-xhigh', 'opus-medium', 'opus-high', 'mythos-high', 'agy-opus-medium', 'agy-opus-high', 'sonnet-high', 'sonnet-medium', 'hydrogen-high', 'hydrogen-medium'];
+const ALLOWED = ['neon-high', 'neon-xhigh', 'opus-medium', 'opus-high', 'opus-max', 'mythos-high', 'agy-opus-medium', 'agy-opus-high', 'sonnet-high', 'sonnet-medium', 'hydrogen-high', 'hydrogen-medium'];
 const route = (pkg, extra = {}) => routePackageProfile(pkg, { allowedProfiles: ALLOWED, request: { title: '要件' }, ...extra });
 
 // Titles and adviser picks taken from flows designed on 2026-12-05/06 (flw_12b06abcec8d, flw_8473727babf4,
@@ -74,4 +74,10 @@ test('parseDesign keeps a valid xhighReason and drops an unknown one', () => {
     packages: [{ id: 'wp1', requirement: 0, title: 'HP｜デザイン刷新', profile: 'neon-xhigh', xhighReason: reason, purpose: 'p', completion: 'c', scope: 's', prompt: 'do' }] }), '```'].join('\n');
   assert.equal(parseDesign(block('visual-design'), { allowedProfiles: ALLOWED, defaultProfile: 'neon-high' }).design.packages[0].xhighReason, 'visual-design');
   assert.equal(parseDesign(block('because'), { allowedProfiles: ALLOWED, defaultProfile: 'neon-high' }).design.packages[0].xhighReason, undefined);
+});
+
+test('seat gate: opus-max stays on heavy/hard/owner-explicit packages and downgrades light packages to agy-opus-high', () => {
+  assert.equal(route({ title: 'Bridge｜並行制御アーキテクチャ再設計', profile: 'opus-max' }).profile, 'opus-max');
+  assert.equal(route({ title: 'HQ文書｜文言整理', profile: 'opus-max' }).profile, 'agy-opus-high');
+  assert.equal(route({ title: 'HQ文書｜文言整理', profile: 'opus-max' }, { request: { title: '文書整理', ownerText: 'Opus Maxでやって' } }).profile, 'opus-max');
 });
