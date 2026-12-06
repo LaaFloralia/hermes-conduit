@@ -385,11 +385,568 @@ struct LAATodayCalendarModeDock: View {
     }
 }
 
-// MARK: - CollectUI Day Timeline (`D`)
+// MARK: - Day Timeline (`D`) — SPEC.md sections C & D
 
-/// 24-hour vertical timeline matching CollectUI `frame_01` & `frame_14`:
-/// dashed hour/half-hour hairlines, `now` pill + live line, all-day banner,
-/// and overlap-packed tinted event cards.
+/// Shared geometry metrics for Schedule D and Routine D on iPhone and Mac Catalyst.
+struct LAATodayTimelineMetrics {
+    let desktop: Bool
+    let platformScale: CGFloat
+    let maxColumns: Int
+    let gutterWidth: CGFloat
+    let gutterGap: CGFloat
+    let columnGap: CGFloat
+    let rowGap: CGFloat
+    let blockVerticalInset: CGFloat
+    let topInset: CGFloat
+    let bottomInset: CGFloat
+    let basePointsPerHour: CGFloat
+    let minBlockWidth: CGFloat
+    let minBlockHeight: CGFloat
+    let wordMinWidth: CGFloat
+    let twoLineMinHeight: CGFloat
+    let nowHideDistance: CGFloat
+    let leftBarWidth: CGFloat
+    let railWidth: CGFloat
+    let railLeftOffset: CGFloat
+    let nowDotSize: CGFloat
+    let nowStubWidth: CGFloat
+    let checkCircleSize: CGFloat
+    let checkTrailingInset: CGFloat
+    let checkTopInset: CGFloat
+    let checkReservedWidth: CGFloat
+
+    init(desktop: Bool, scaledMinBlockHeight: CGFloat) {
+        let scale: CGFloat = desktop ? LAAType.platformScale : 1
+        self.desktop = desktop
+        self.platformScale = scale
+        self.maxColumns = desktop ? 3 : 2
+        self.gutterWidth = (desktop ? 48 : 40) * scale
+        self.gutterGap = LAASpace.s8 * scale
+        self.columnGap = LAASpace.s4 * scale
+        self.rowGap = LAASpace.s4 * scale
+        self.blockVerticalInset = 1 * scale
+        self.topInset = LAASpace.s12 * scale
+        self.bottomInset = LAASpace.s12 * scale
+        self.basePointsPerHour = 64 * scale
+        self.minBlockWidth = 150 * scale
+        self.minBlockHeight = max(CGFloat(LAATodayOverlapPacking.defaultMinBlockHeight), scaledMinBlockHeight) * scale
+        self.wordMinWidth = 220 * scale
+        self.twoLineMinHeight = 62 * scale
+        self.nowHideDistance = 12 * scale
+        self.leftBarWidth = 3 * scale
+        self.railWidth = 4 * scale
+        self.railLeftOffset = 6 * scale
+        self.nowDotSize = LAAComponentToken.Meter.dot * scale
+        self.nowStubWidth = 8 * scale
+        self.checkCircleSize = 18 * scale
+        self.checkTrailingInset = LAASpace.s8 * scale
+        self.checkTopInset = LAASpace.s12 * scale
+        self.checkReservedWidth = 34 * scale
+    }
+
+    var canvasOriginX: CGFloat { gutterWidth + gutterGap }
+
+    func canvasWidth(for containerWidth: CGFloat) -> CGFloat {
+        let fallback: CGFloat = desktop ? 600 * platformScale : 392
+        let width = containerWidth > 0 ? containerWidth : fallback
+        return max(minBlockWidth, width - canvasOriginX)
+    }
+
+    static func compactDateTitle(_ date: Date) -> String {
+        compactDateFormatter.string(from: date)
+    }
+
+    static func compactWeekdayTitle(_ date: Date) -> String {
+        compactWeekdayFormatter.string(from: date)
+    }
+
+    private static let compactDateFormatter: DateFormatter = {
+        let f = DateFormatter()
+        f.locale = Locale(identifier: "en_US_POSIX")
+        f.calendar = Calendar(identifier: .gregorian)
+        f.dateFormat = "MM/dd"
+        return f
+    }()
+
+    private static let compactWeekdayFormatter: DateFormatter = {
+        let f = DateFormatter()
+        f.locale = Locale(identifier: "en_US_POSIX")
+        f.calendar = Calendar(identifier: .gregorian)
+        f.dateFormat = "EEE"
+        return f
+    }()
+}
+
+/// Visual state of a timeline block (SPEC.md section C).
+enum LAATodayTimelineBlockState: Equatable {
+    case normal
+    case current
+    case done
+    case past
+    case draft
+    case paused
+}
+
+/// Flow layout wrapping All Day events across multiple rows without horizontal scrolling (SPEC.md section C).
+struct LAATodayFlowWrapLayout: Layout {
+    var horizontalSpacing: CGFloat = LAASpace.s16
+    var verticalSpacing: CGFloat = LAASpace.s8
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        let maxWidth = proposal.width ?? .infinity
+        var x: CGFloat = 0
+        var y: CGFloat = 0
+        var rowHeight: CGFloat = 0
+        var maxRowWidth: CGFloat = 0
+
+        for subview in subviews {
+            let size = subview.sizeThatFits(.unspecified)
+            if x > 0 && x + horizontalSpacing + size.width > maxWidth {
+                y += rowHeight + verticalSpacing
+                x = 0
+                rowHeight = 0
+            }
+            if x > 0 { x += horizontalSpacing }
+            x += size.width
+            rowHeight = max(rowHeight, size.height)
+            maxRowWidth = max(maxRowWidth, x)
+        }
+        return CGSize(width: maxWidth.isFinite ? maxWidth : maxRowWidth, height: y + rowHeight)
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        var x = bounds.minX
+        var y = bounds.minY
+        var rowHeight: CGFloat = 0
+
+        for subview in subviews {
+            let size = subview.sizeThatFits(.unspecified)
+            if x > bounds.minX && x + horizontalSpacing + size.width > bounds.maxX {
+                y += rowHeight + verticalSpacing
+                x = bounds.minX
+                rowHeight = 0
+            }
+            if x > bounds.minX { x += horizontalSpacing }
+            subview.place(at: CGPoint(x: x, y: y), proposal: ProposedViewSize(size))
+            x += size.width
+            rowHeight = max(rowHeight, size.height)
+        }
+    }
+}
+
+/// Lays out a block's meta row per SPEC.md section C:
+/// category/calendar name first (never dropped, truncates only past 50% of the row),
+/// then 4pt gap + tabular time range (truncates first), then optional state word when block >= 220pt.
+struct LAATimelineMetaRowLayout: Layout {
+    var spacing: CGFloat = LAASpace.s4
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        let maxWidth = proposal.width ?? .infinity
+        let sizes = measure(maxWidth: maxWidth, subviews: subviews)
+        let totalWidth = sizes.reduce(0) { $0 + $1.width } + spacing * CGFloat(max(0, sizes.count - 1))
+        let height = sizes.map(\.height).max() ?? 0
+        return CGSize(width: maxWidth.isFinite ? min(maxWidth, totalWidth) : totalWidth, height: height)
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        let sizes = measure(maxWidth: bounds.width, subviews: subviews)
+        var x = bounds.minX
+        for (index, subview) in subviews.enumerated() {
+            let size = sizes[index]
+            let y = bounds.minY + (bounds.height - size.height) / 2
+            subview.place(at: CGPoint(x: x, y: y), proposal: ProposedViewSize(width: size.width, height: size.height))
+            x += size.width + spacing
+        }
+    }
+
+    private func measure(maxWidth: CGFloat, subviews: Subviews) -> [CGSize] {
+        guard !subviews.isEmpty else { return [] }
+        if !maxWidth.isFinite {
+            return subviews.map { $0.sizeThatFits(.unspecified) }
+        }
+        let gapTotal = spacing * CGFloat(max(0, subviews.count - 1))
+        let available = max(0, maxWidth - gapTotal)
+        var result = Array(repeating: CGSize.zero, count: subviews.count)
+
+        // Subview 0 is the category/calendar name: keep natural width up to 50% of the row.
+        let nameIdeal = subviews[0].sizeThatFits(.unspecified)
+        let nameCap = subviews.count > 1 ? max(0, available * 0.5) : available
+        let nameWidth = min(nameIdeal.width, nameCap)
+        result[0] = subviews[0].sizeThatFits(ProposedViewSize(width: nameWidth, height: nil))
+
+        var remaining = max(0, available - result[0].width)
+        if subviews.count >= 3 {
+            // Optional trailing state word (Draft / Paused): measure before time so it fits cleanly when enabled.
+            let wordIdeal = subviews[2].sizeThatFits(.unspecified)
+            let wordWidth = min(wordIdeal.width, max(0, remaining * 0.35))
+            result[2] = subviews[2].sizeThatFits(ProposedViewSize(width: wordWidth, height: nil))
+            remaining = max(0, remaining - result[2].width)
+        }
+        if subviews.count >= 2 {
+            // Time range receives the remaining width and truncates first if tight.
+            let timeIdeal = subviews[1].sizeThatFits(.unspecified)
+            let timeWidth = min(timeIdeal.width, remaining)
+            result[1] = subviews[1].sizeThatFits(ProposedViewSize(width: timeWidth, height: nil))
+        }
+        return result
+    }
+}
+
+/// Invisible hour-height anchors matching `scale` so `ScrollViewReader.scrollTo` lands on the true stretched Y.
+struct LAATodayTimelineScrollAnchors: View {
+    let scale: LAATodayTimelineScale
+    let prefix: String
+
+    var body: some View {
+        VStack(spacing: 0) {
+            Color.clear.frame(height: max(0, CGFloat(scale.topInset)))
+            ForEach(0..<24, id: \.self) { hour in
+                let y0 = scale.y(for: Double(hour * 60))
+                let y1 = scale.y(for: Double((hour + 1) * 60))
+                Color.clear
+                    .frame(height: max(0, CGFloat(y1 - y0)))
+                    .id("\(prefix)\(hour)")
+            }
+            Color.clear.frame(height: max(0, CGFloat(scale.bottomInset)))
+        }
+        .allowsHitTesting(false)
+        .accessibilityHidden(true)
+    }
+}
+
+/// Draws hour rules, gutter labels, wrapped edge labels, stretched-segment rails, and the under-block Now line.
+struct LAATodayTimelineAxisLayer: View {
+    let scale: LAATodayTimelineScale
+    let metrics: LAATodayTimelineMetrics
+    let canvasWidth: CGFloat
+    let nowMinutes: Double?
+
+    var body: some View {
+        let ticks = scale.gutterTickMinutes()
+        let nowY = nowMinutes.map { CGFloat(scale.y(for: $0)) }
+        let nowInWrapped = nowMinutes.map { scale.isInsideWrappedSegment($0) } ?? false
+
+        ZStack(alignment: .topLeading) {
+            // Solid 1pt hour rules & stretched-segment brackets (`[`).
+            Canvas { context, size in
+                let x0 = metrics.canvasOriginX
+                let rightX = x0 + canvasWidth
+
+                for tick in ticks where Int(tick.rounded()) % 60 == 0 {
+                    let y = CGFloat(scale.y(for: tick))
+                    var line = Path()
+                    line.move(to: CGPoint(x: x0, y: y))
+                    line.addLine(to: CGPoint(x: rightX, y: y))
+                    context.stroke(line, with: .color(LAAColor.separator), lineWidth: LAAStroke.rule)
+                }
+
+                // Open-right bracket in the 8pt gap next to stretched or wrapped spans.
+                let railX = x0 - metrics.railLeftOffset
+                let railRight = railX + metrics.railWidth
+                let capInset = metrics.blockVerticalInset
+                for rail in scale.rails {
+                    let y0 = CGFloat(rail.yStart) + capInset
+                    let y1 = CGFloat(rail.yEnd) - capInset
+                    guard y1 > y0 else { continue }
+                    var bracket = Path()
+                    bracket.move(to: CGPoint(x: railRight, y: y0))
+                    bracket.addLine(to: CGPoint(x: railX, y: y0))
+                    bracket.addLine(to: CGPoint(x: railX, y: y1))
+                    bracket.addLine(to: CGPoint(x: railRight, y: y1))
+                    context.stroke(bracket, with: .color(LAAColor.secondaryText), lineWidth: LAAStroke.rule)
+                }
+
+                // Now line sits UNDER the blocks so it never strikes through a title.
+                if let nowY {
+                    let lineEndX = nowInWrapped ? (x0 + metrics.nowStubWidth) : rightX
+                    var nowPath = Path()
+                    nowPath.move(to: CGPoint(x: x0, y: nowY))
+                    nowPath.addLine(to: CGPoint(x: lineEndX, y: nowY))
+                    context.stroke(nowPath, with: .color(LAAColor.link), lineWidth: LAAStroke.ruleStrong)
+                }
+            }
+            .frame(width: metrics.canvasOriginX + canvasWidth, height: CGFloat(scale.totalHeight))
+            .allowsHitTesting(false)
+            .accessibilityHidden(true)
+
+            // Gutter time labels (hidden within 12pt of the Now label).
+            ForEach(ticks, id: \.self) { tick in
+                let y = CGFloat(scale.y(for: tick))
+                let hiddenByNow = nowY.map { abs(y - $0) < metrics.nowHideDistance } ?? false
+                if !hiddenByNow {
+                    let isEdge = scale.isWrappedEdge(tick)
+                    Text(verbatim: LAATodayOverlapPacking.formatClock(tick))
+                        .laaTextStyle(.note)
+                        .fontWeight(isEdge ? .medium : .regular)
+                        .monospacedDigit()
+                        .foregroundStyle(isEdge ? LAAColor.text : LAAColor.secondaryText)
+                        .frame(width: metrics.gutterWidth, alignment: .trailing)
+                        .position(x: metrics.gutterWidth / 2, y: y)
+                        .allowsHitTesting(false)
+                }
+            }
+        }
+        .frame(width: metrics.canvasOriginX + canvasWidth, height: CGFloat(scale.totalHeight), alignment: .topLeading)
+    }
+}
+
+/// Draws the ⌀6 Now dot on the canvas left edge and the tabular Now time in the gutter above blocks.
+struct LAATodayTimelineNowOverlay: View {
+    let scale: LAATodayTimelineScale
+    let metrics: LAATodayTimelineMetrics
+    let nowMinutes: Double?
+
+    var body: some View {
+        if let nowMinutes {
+            let nowY = CGFloat(scale.y(for: nowMinutes))
+            ZStack(alignment: .topLeading) {
+                Circle()
+                    .fill(LAAColor.link)
+                    .frame(width: metrics.nowDotSize, height: metrics.nowDotSize)
+                    .position(x: metrics.canvasOriginX, y: nowY)
+                Text(verbatim: LAATodayOverlapPacking.formatClock(nowMinutes))
+                    .laaTextStyle(.note)
+                    .fontWeight(.semibold)
+                    .monospacedDigit()
+                    .foregroundStyle(LAAColor.link)
+                    .padding(.leading, LAASpace.s4)
+                    .background(LAAColor.background)
+                    .frame(width: metrics.gutterWidth, alignment: .trailing)
+                    .position(x: metrics.gutterWidth / 2, y: nowY)
+            }
+            .frame(height: CGFloat(scale.totalHeight), alignment: .topLeading)
+            .allowsHitTesting(false)
+            .accessibilityHidden(true)
+        }
+    }
+}
+
+/// Canon ⌀18 completion circle for Routine blocks and Anytime rows (SPEC.md section C).
+struct LAATodayRoutineCheckCircle: View {
+    let isDone: Bool
+    let desktop: Bool
+    let label: String
+    let identifier: String
+    let action: () -> Void
+
+    private var scale: CGFloat { desktop ? LAAType.platformScale : 1 }
+    private var circleSize: CGFloat { 18 * scale }
+    private var hitSize: CGFloat { (desktop ? LAAControl.Mac.hitArea : LAAControl.IPhone.hitArea) * scale }
+
+    var body: some View {
+        Button(action: action) {
+            ZStack {
+                if isDone {
+                    Circle()
+                        .fill(LAAColor.link)
+                        .frame(width: circleSize, height: circleSize)
+                    LAAIconImage(.check, size: 12 * scale)
+                        .foregroundStyle(LAAColor.ownBubbleText)
+                } else {
+                    Circle()
+                        .strokeBorder(LAAColor.secondaryText, lineWidth: LAAStroke.icon * scale)
+                        .frame(width: circleSize, height: circleSize)
+                }
+            }
+            .frame(width: hitSize, height: hitSize)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(Text(verbatim: label))
+        .accessibilityValue(Text(verbatim: isDone ? LAACopy.Today.done : "Open"))
+        .accessibilityAddTraits(isDone ? .isSelected : [])
+        .accessibilityIdentifier(identifier)
+    }
+}
+
+/// Shared timeline block chrome for Schedule D and Routine D (SPEC.md section C, `timeline-category`).
+/// Opaque fill over `surface`, 1pt outline (2pt `accent` when selected on Mac), 3pt left bar,
+/// radius 4, text always in `text` / `textMuted`, non-colour category name + state cues.
+struct LAATodayTimelineBlockView: View {
+    let title: String
+    let categoryName: String?
+    let timeRange: String
+    let blockPalette: LAATimelineBlockPalette
+    let state: LAATodayTimelineBlockState
+    let isSelected: Bool
+    let isGoalLinked: Bool
+    let hasCheckSlot: Bool
+    let blockWidth: CGFloat
+    let blockHeight: CGFloat
+    let metrics: LAATodayTimelineMetrics
+    let accessibilityIdentifier: String
+    let onSelect: () -> Void
+
+    private var fillColor: Color {
+        switch state {
+        case .normal, .current: blockPalette.tint
+        case .done, .past: blockPalette.recededTint
+        case .draft, .paused: LAAColor.surface
+        }
+    }
+
+    private var outlineColor: Color {
+        if isSelected { return LAAColor.link }
+        switch state {
+        case .current: return blockPalette.bar
+        case .paused: return LAAColor.separator
+        case .normal, .done, .past, .draft: return blockPalette.border
+        }
+    }
+
+    private var barColor: Color {
+        switch state {
+        case .paused: return LAAColor.separator
+        case .past: return blockPalette.bar.opacity(0.45)
+        case .normal, .current, .done, .draft: return blockPalette.bar
+        }
+    }
+
+    private var titleWeight: Font.Weight {
+        switch state {
+        case .current: .semibold
+        case .done, .past, .paused: .regular
+        case .normal, .draft: .medium
+        }
+    }
+
+    private var titleColor: Color {
+        switch state {
+        case .done, .past, .paused: LAAColor.secondaryText
+        case .normal, .current, .draft: LAAColor.text
+        }
+    }
+
+    private var stateWord: String? {
+        guard blockWidth >= metrics.wordMinWidth else { return nil }
+        switch state {
+        case .draft: return LAACopy.Today.draft
+        case .paused: return LAACopy.Today.paused
+        case .normal, .current, .done, .past: return nil
+        }
+    }
+
+    private var hasInlineGlyphs: Bool {
+        state == .paused || isGoalLinked
+    }
+
+    private var accessibilityText: String {
+        var parts = [title]
+        if let categoryName, !categoryName.isEmpty { parts.append(categoryName) }
+        parts.append(timeRange)
+        switch state {
+        case .done: parts.append(LAACopy.Today.done)
+        case .draft: parts.append(LAACopy.Today.draft)
+        case .paused: parts.append(LAACopy.Today.paused)
+        case .current: parts.append(LAACopy.Today.nowLabel)
+        case .normal, .past: break
+        }
+        if isGoalLinked { parts.append("Goal") }
+        return parts.joined(separator: " · ")
+    }
+
+    var body: some View {
+        let scale = metrics.platformScale
+        let topPad = LAASpace.s4 * scale
+        let leadingPad = 11 * scale
+        let trailingPad = hasCheckSlot ? metrics.checkReservedWidth : (LAASpace.s8 * scale)
+        let shape = RoundedRectangle(cornerRadius: LAARadius.small, style: .continuous)
+        let isDashed = !isSelected && state == .draft
+
+        Button(action: onSelect) {
+            VStack(alignment: .leading, spacing: 2 * scale) {
+                HStack(alignment: .center, spacing: LAASpace.s4 * scale) {
+                    Text(verbatim: title)
+                        .laaTextStyle(.secondary)
+                        .fontWeight(titleWeight)
+                        .foregroundStyle(titleColor)
+                        .lineLimit(hasInlineGlyphs ? 1 : (blockHeight >= metrics.twoLineMinHeight ? 2 : 1))
+                        .multilineTextAlignment(.leading)
+
+                    if state == .paused {
+                        LAAIconImage(.pause, size: LAAIconSize.inline * scale)
+                            .foregroundStyle(LAAColor.secondaryText)
+                            .accessibilityHidden(true)
+                    }
+                    if isGoalLinked {
+                        LAAIconImage(.link, size: LAAIconSize.inline * scale)
+                            .foregroundStyle(LAAColor.secondaryText)
+                            .accessibilityLabel(Text(verbatim: "Goal"))
+                    }
+                    Spacer(minLength: 0)
+                }
+
+                LAATimelineMetaRowLayout(spacing: LAASpace.s4 * scale) {
+                    if let categoryName, !categoryName.isEmpty {
+                        Text(verbatim: categoryName)
+                            .laaTextStyle(.note)
+                            .fontWeight(.regular)
+                            .foregroundStyle(LAAColor.secondaryText)
+                            .lineLimit(1)
+                    }
+                    Text(verbatim: timeRange)
+                        .laaTextStyle(.note)
+                        .fontWeight(.regular)
+                        .monospacedDigit()
+                        .foregroundStyle(LAAColor.secondaryText)
+                        .lineLimit(1)
+                    if let word = stateWord {
+                        Text(verbatim: word)
+                            .laaTextStyle(.note)
+                            .fontWeight(.regular)
+                            .foregroundStyle(LAAColor.secondaryText)
+                            .lineLimit(1)
+                    }
+                }
+                Spacer(minLength: 0)
+            }
+            .padding(.top, topPad)
+            .padding(.bottom, topPad)
+            .padding(.leading, leadingPad)
+            .padding(.trailing, trailingPad)
+            .frame(width: blockWidth, height: blockHeight, alignment: .topLeading)
+            .background {
+                ZStack(alignment: .leading) {
+                    shape.fill(LAAColor.surface)
+                    shape.fill(fillColor)
+                    if isDashed {
+                        Canvas { context, size in
+                            var path = Path()
+                            let x = metrics.leftBarWidth / 2
+                            path.move(to: CGPoint(x: x, y: 0))
+                            path.addLine(to: CGPoint(x: x, y: size.height))
+                            context.stroke(path, with: .color(barColor),
+                                           style: StrokeStyle(lineWidth: metrics.leftBarWidth, dash: [4 * scale, 3 * scale]))
+                        }
+                        .frame(width: metrics.leftBarWidth)
+                    } else {
+                        Rectangle()
+                            .fill(barColor)
+                            .frame(width: metrics.leftBarWidth)
+                    }
+                }
+                .clipShape(shape)
+            }
+            .overlay {
+                if isDashed {
+                    shape.strokeBorder(outlineColor, style: StrokeStyle(lineWidth: LAAStroke.rule, dash: [3 * scale, 2 * scale]))
+                } else {
+                    shape.strokeBorder(outlineColor, lineWidth: isSelected ? LAAStroke.ruleStrong : LAAStroke.rule)
+                }
+            }
+            .contentShape(shape)
+        }
+        .buttonStyle(LAATactilePressButtonStyle())
+        .accessibilityAddTraits(isSelected ? .isSelected : [])
+        .accessibilityLabel(Text(verbatim: accessibilityText))
+        .accessibilityIdentifier(accessibilityIdentifier)
+    }
+}
+
+/// 24-hour Schedule Day timeline (`D`) matching SPEC.md sections C & D:
+/// harmonised calendar colours with 3pt left bar and calendar name, past/current/selected states,
+/// capped overlap columns (`2` iPhone / `3` Mac) with wrapping and local time-axis stretch,
+/// stretched-segment rails, under-block Now indicator, and non-scrolling wrapped All Day strip.
 struct LAATodayDayTimelineView: View {
     let day: Date
     let events: [LAACalendarEvent]
@@ -397,17 +954,32 @@ struct LAATodayDayTimelineView: View {
     let selectedEventID: String?
     let onSelect: (LAACalendarEvent) -> Void
 
-    @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.laaPalette) private var palette
     @Environment(\.laaDesktop) private var desktop
-
-    private var hourHeight: CGFloat { desktop ? 68 : 64 }
-    private var gutterWidth: CGFloat { desktop ? 56 : 52 }
+    @ScaledMetric(relativeTo: .footnote) private var scaledMinBlockHeight: CGFloat = 44
+    @State private var measuredWidth: CGFloat = 0
 
     var body: some View {
-        let plan = LAATodayTimelineLayout.plan(events: events, for: day)
-        VStack(alignment: .leading, spacing: LAASpace.s8) {
+        let metrics = LAATodayTimelineMetrics(desktop: desktop, scaledMinBlockHeight: scaledMinBlockHeight)
+        let canvasW = metrics.canvasWidth(for: measuredWidth)
+        let plan = LAATodayTimelineLayout.plan(
+            events: events,
+            for: day,
+            maxColumns: metrics.maxColumns,
+            canvasWidth: Double(canvasW),
+            minBlockHeight: Double(metrics.minBlockHeight),
+            minBlockWidth: Double(metrics.minBlockWidth),
+            basePointsPerHour: Double(metrics.basePointsPerHour),
+            columnGap: Double(metrics.columnGap),
+            rowGap: Double(metrics.rowGap),
+            blockVerticalInset: Double(metrics.blockVerticalInset),
+            topInset: Double(metrics.topInset),
+            bottomInset: Double(metrics.bottomInset)
+        )
+
+        VStack(alignment: .leading, spacing: 0) {
             if !plan.allDay.isEmpty {
-                allDayStrip(plan.allDay)
+                allDayStrip(plan.allDay, metrics: metrics)
             }
             ScrollViewReader { proxy in
                 ScrollView(.vertical) {
@@ -420,201 +992,156 @@ struct LAATodayDayTimelineView: View {
                                 Spacer(minLength: 0)
                             }
                             .padding(.horizontal, LAASpace.s4)
-                            .padding(.bottom, LAASpace.s8)
+                            .padding(.vertical, LAASpace.s8)
                         }
-                        timelineGrid(plan: plan)
+                        timelineGrid(plan: plan, metrics: metrics, canvasWidth: canvasW)
                     }
-                    .padding(.vertical, LAASpace.s8)
                 }
                 .scrollIndicators(desktop ? .automatic : .hidden)
                 .onAppear {
-                    let target = LAATodayTimelineLayout.defaultScrollHour(events: events, now: Date(), on: day)
+                    let referenceNow = LAATodayClock.now()
+                    let target = LAATodayTimelineLayout.defaultScrollHour(events: events, now: referenceNow, on: day)
                     proxy.scrollTo("hour-\(target)", anchor: .top)
                 }
+                .onChange(of: plan.timed.isEmpty) { wasEmpty, isEmpty in
+                    if wasEmpty && !isEmpty {
+                        let referenceNow = LAATodayClock.now()
+                        let target = LAATodayTimelineLayout.defaultScrollHour(events: events, now: referenceNow, on: day)
+                        proxy.scrollTo("hour-\(target)", anchor: .top)
+                    }
+                }
                 .onChange(of: Calendar.current.startOfDay(for: day)) { _, newDay in
-                    let target = LAATodayTimelineLayout.defaultScrollHour(events: events, now: Date(), on: newDay)
+                    let referenceNow = LAATodayClock.now()
+                    let target = LAATodayTimelineLayout.defaultScrollHour(events: events, now: referenceNow, on: newDay)
                     proxy.scrollTo("hour-\(target)", anchor: .top)
                 }
             }
+        }
+        .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width in
+            if abs(measuredWidth - width) > 0.5 { measuredWidth = width }
         }
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("laa.today.timeline")
     }
 
-    private func allDayStrip(_ items: [LAACalendarEvent]) -> some View {
-        ScrollView(.horizontal, showsIndicators: false) {
-            HStack(spacing: LAASpace.s8) {
-                Text(verbatim: LAACopy.Today.allDay)
-                    .laaTextStyle(.note)
-                    .foregroundStyle(LAAColor.secondaryText)
+    private func allDayStrip(_ items: [LAACalendarEvent], metrics: LAATodayTimelineMetrics) -> some View {
+        let scale = metrics.platformScale
+        return HStack(alignment: .top, spacing: metrics.gutterGap) {
+            Text(verbatim: LAACopy.Today.allDay)
+                .laaTextStyle(.note)
+                .fontWeight(.regular)
+                .foregroundStyle(LAAColor.secondaryText)
+                .frame(width: metrics.gutterWidth, alignment: .trailing)
+                .padding(.top, LAASpace.s8 * scale)
+
+            LAATodayFlowWrapLayout(horizontalSpacing: LAASpace.s16 * scale, verticalSpacing: LAASpace.s8 * scale) {
                 ForEach(items) { event in
-                    let accent = LAATodayCalendarPalette.accent(for: event, in: calendars)
-                    let tint = LAATodayCalendarPalette.cardTint(for: event, in: calendars, colorScheme: colorScheme)
-                    let border = LAATodayCalendarPalette.cardBorder(for: event, in: calendars, colorScheme: colorScheme)
+                    let blockPalette = LAATodayCalendarPalette.blockPalette(for: event, in: calendars, palette: palette)
+                    let isSelected = selectedEventID == event.id
                     Button { onSelect(event) } label: {
-                        HStack(spacing: LAASpace.s4) {
-                            RoundedRectangle(cornerRadius: LAARadius.small)
-                                .fill(accent)
-                                .frame(width: 3, height: 14)
+                        HStack(spacing: LAASpace.s8 * scale) {
+                            Rectangle()
+                                .fill(blockPalette.bar)
+                                .frame(width: metrics.leftBarWidth, height: 16 * scale)
                                 .accessibilityHidden(true)
                             Text(verbatim: event.title)
                                 .laaTextStyle(.secondary)
-                                .fontWeight(.medium)
-                                .foregroundStyle(LAAColor.text)
+                                .fontWeight(isSelected ? .semibold : .regular)
+                                .foregroundStyle(isSelected ? LAAColor.link : LAAColor.text)
                                 .lineLimit(1)
                         }
-                        .padding(.horizontal, LAASpace.s12)
-                        .padding(.vertical, LAASpace.s8)
-                        .background {
-                            ZStack {
-                                RoundedRectangle(cornerRadius: LAARadius.selection, style: .continuous).fill(LAAColor.surface)
-                                RoundedRectangle(cornerRadius: LAARadius.selection, style: .continuous).fill(tint)
-                                RoundedRectangle(cornerRadius: LAARadius.selection, style: .continuous)
-                                    .strokeBorder(border, lineWidth: LAAStroke.rule)
-                            }
-                        }
+                        .frame(minHeight: 36 * scale, alignment: .leading)
+                        .contentShape(Rectangle())
                     }
-                    .buttonStyle(LAATactilePressButtonStyle())
+                    .buttonStyle(.plain)
+                    .accessibilityAddTraits(isSelected ? .isSelected : [])
                     .accessibilityIdentifier("laa.calendar.event.\(event.googleID ?? event.id)")
                 }
             }
-            .padding(.vertical, LAASpace.s4)
+            .frame(maxWidth: .infinity, alignment: .leading)
+        }
+        .frame(minHeight: 36 * scale, alignment: .center)
+        .overlay(alignment: .bottom) {
+            Rectangle()
+                .fill(LAAColor.separator)
+                .frame(height: LAAStroke.rule)
         }
     }
 
-    private func timelineGrid(plan: LAATodayTimelineLayout.DayPlan) -> some View {
-        let totalHeight = hourHeight * 24
-        return ZStack(alignment: .topLeading) {
-            // Hour rows & dashed hairlines
-            VStack(spacing: 0) {
-                ForEach(0..<24, id: \.self) { hour in
-                    hourRow(hour)
-                        .frame(height: hourHeight, alignment: .top)
-                        .id("hour-\(hour)")
-                }
-            }
+    private func timelineGrid(plan: LAATodayTimelineLayout.DayPlan, metrics: LAATodayTimelineMetrics, canvasWidth: CGFloat) -> some View {
+        TimelineView(.periodic(from: .now, by: 60)) { context in
+            let nowDate = LAATodayClock.now(fallback: context.date)
+            let nowMins = LAATodayTimelineLayout.nowMinutes(now: nowDate, on: day)
 
-            // Positioned event cards
-            GeometryReader { proxy in
-                let canvasWidth = max(0, proxy.size.width - gutterWidth - LAASpace.s8)
+            ZStack(alignment: .topLeading) {
+                LAATodayTimelineScrollAnchors(scale: plan.scale, prefix: "hour-")
+
+                LAATodayTimelineAxisLayer(
+                    scale: plan.scale,
+                    metrics: metrics,
+                    canvasWidth: canvasWidth,
+                    nowMinutes: nowMins
+                )
+
                 ForEach(plan.timed) { placed in
-                    let topY = CGFloat(placed.startMinutes / 60.0) * hourHeight
-                    let height = max(36, CGFloat(placed.durationMinutes / 60.0) * hourHeight - 2)
-                    let colGap: CGFloat = LAASpace.s4
-                    let colWidth = max(44, (canvasWidth - colGap * CGFloat(max(0, placed.columnCount - 1)))
-                                       / CGFloat(max(1, placed.columnCount)))
-                    let xOffset = gutterWidth + LAASpace.s8 + CGFloat(placed.column) * (colWidth + colGap)
-                    timelineEventCard(placed.event, height: height)
-                        .frame(width: colWidth, height: height, alignment: .topLeading)
-                        .offset(x: xOffset, y: topY)
-                }
-            }
-            .frame(height: totalHeight)
+                    let hFrame = placed.horizontalFrame(canvasWidth: Double(canvasWidth), columnGap: Double(metrics.columnGap))
+                    let blockWidth = CGFloat(hFrame.width)
+                    let blockHeight = CGFloat(placed.height)
+                    let blockPalette = LAATodayCalendarPalette.blockPalette(for: placed.event, in: calendars, palette: palette)
+                    let blockState = scheduleState(for: placed, nowMinutes: nowMins)
+                    let isSelected = selectedEventID == placed.event.id
+                    let calName = LAATodayCalendarPalette.calendarName(for: placed.event, in: calendars)
 
-            // Current time "now" indicator
-            TimelineView(.periodic(from: .now, by: 60)) { context in
-                if let minutes = LAATodayTimelineLayout.nowMinutes(now: context.date, on: day) {
-                    nowIndicator(y: CGFloat(minutes / 60.0) * hourHeight)
+                    LAATodayTimelineBlockView(
+                        title: placed.event.title,
+                        categoryName: calName,
+                        timeRange: placed.timeRangeLabel,
+                        blockPalette: blockPalette,
+                        state: blockState,
+                        isSelected: isSelected,
+                        isGoalLinked: false,
+                        hasCheckSlot: false,
+                        blockWidth: blockWidth,
+                        blockHeight: blockHeight,
+                        metrics: metrics,
+                        accessibilityIdentifier: "laa.calendar.event.\(placed.event.googleID ?? placed.event.id)",
+                        onSelect: { onSelect(placed.event) }
+                    )
+                    .offset(x: metrics.canvasOriginX + CGFloat(hFrame.x), y: CGFloat(placed.y))
                 }
-            }
-        }
-        .frame(height: totalHeight)
-    }
 
-    private func hourRow(_ hour: Int) -> some View {
-        let label = String(format: "%02d:00", hour)
-        return VStack(spacing: 0) {
-            HStack(alignment: .center, spacing: LAASpace.s8) {
-                Text(verbatim: label)
-                    .laaTextStyle(.note)
-                    .monospacedDigit()
-                    .foregroundStyle(LAAColor.secondaryText)
-                    .frame(width: gutterWidth, alignment: .trailing)
-                LAADashedRule(color: LAAColor.separator, dash: [3, 3])
+                LAATodayTimelineNowOverlay(
+                    scale: plan.scale,
+                    metrics: metrics,
+                    nowMinutes: nowMins
+                )
             }
-            Spacer(minLength: 0)
-            HStack(alignment: .center, spacing: LAASpace.s8) {
-                Color.clear.frame(width: gutterWidth, height: 1)
-                LAADashedRule(color: LAAColor.separator.opacity(0.45), dash: [2, 4])
-            }
-            Spacer(minLength: 0)
+            .frame(width: metrics.canvasOriginX + canvasWidth, height: CGFloat(plan.scale.totalHeight), alignment: .topLeading)
         }
     }
 
-    private func nowIndicator(y: CGFloat) -> some View {
-        LAATodayTimelineNowIndicator(y: y, gutterWidth: gutterWidth)
-    }
-
-    private func timelineEventCard(_ event: LAACalendarEvent, height: CGFloat) -> some View {
-        let accent = LAATodayCalendarPalette.accent(for: event, in: calendars)
-        let tint = LAATodayCalendarPalette.cardTint(for: event, in: calendars, colorScheme: colorScheme)
-        let border = LAATodayCalendarPalette.cardBorder(for: event, in: calendars, colorScheme: colorScheme)
-        let isSelected = selectedEventID == event.id
-        let timeRange = "\(LAADateText.string(event.start, .time)) – \(LAADateText.string(event.end, .time))"
-        let compact = height < 54
-        return Button { onSelect(event) } label: {
-            VStack(alignment: .leading, spacing: compact ? 2 : LAASpace.s4) {
-                HStack(alignment: .center, spacing: LAASpace.s8) {
-                    LAAIconImage(.calendar, size: LAAIconSize.inline)
-                        .foregroundStyle(accent)
-                        .accessibilityHidden(true)
-                    Text(verbatim: event.title)
-                        .laaTextStyle(compact ? .secondary : .body)
-                        .fontWeight(.semibold)
-                        .foregroundStyle(LAAColor.text)
-                        .lineLimit(compact ? 1 : 2)
-                        .multilineTextAlignment(.leading)
-                    Spacer(minLength: LAASpace.s4)
-                    if compact {
-                        Text(verbatim: timeRange)
-                            .laaTextStyle(.note)
-                            .monospacedDigit()
-                            .foregroundStyle(LAAColor.secondaryText)
-                            .lineLimit(1)
-                    }
-                }
-                if !compact {
-                    HStack(spacing: LAASpace.s4) {
-                        Image(systemName: "clock")
-                            .font(.system(size: LAAType.canvas.label, weight: .regular))
-                            .foregroundStyle(LAAColor.secondaryText)
-                            .accessibilityHidden(true)
-                        Text(verbatim: timeRange)
-                            .laaTextStyle(.note)
-                            .monospacedDigit()
-                            .foregroundStyle(LAAColor.secondaryText)
-                            .lineLimit(1)
-                    }
-                }
-                if height >= 84, let location = event.location, !location.isEmpty {
-                    Text(verbatim: location)
-                        .laaTextStyle(.note)
-                        .foregroundStyle(LAAColor.secondaryText)
-                        .lineLimit(1)
-                }
-                Spacer(minLength: 0)
-            }
-            .padding(.horizontal, LAASpace.s12)
-            .padding(.vertical, compact ? LAASpace.s4 : LAASpace.s8)
-            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-            .background {
-                ZStack {
-                    RoundedRectangle(cornerRadius: LAARadius.card, style: .continuous).fill(LAAColor.surface)
-                    RoundedRectangle(cornerRadius: LAARadius.card, style: .continuous).fill(tint)
-                    RoundedRectangle(cornerRadius: LAARadius.card, style: .continuous)
-                        .strokeBorder(isSelected ? LAAColor.link : border, lineWidth: isSelected ? 2 : LAAStroke.rule)
-                }
-            }
-            .contentShape(RoundedRectangle(cornerRadius: LAARadius.card, style: .continuous))
+    private func scheduleState(for placed: LAATodayTimelineLayout.PlacedEvent, nowMinutes: Double?) -> LAATodayTimelineBlockState {
+        let cal = Calendar.current
+        let dayStart = cal.startOfDay(for: day)
+        let todayStart = cal.startOfDay(for: LAATodayClock.now())
+        if dayStart < todayStart {
+            return .past
         }
-        .buttonStyle(LAATactilePressButtonStyle())
-        .accessibilityAddTraits(isSelected ? .isSelected : [])
-        .accessibilityLabel(Text(verbatim: "\(event.title) · \(timeRange)"))
-        .accessibilityIdentifier("laa.calendar.event.\(event.googleID ?? event.id)")
+        if todayStart < dayStart {
+            return .normal
+        }
+        guard let nowMinutes else { return .normal }
+        if !(nowMinutes < placed.endMinutes) {
+            return .past
+        }
+        if !(nowMinutes < placed.startMinutes) {
+            return .current
+        }
+        return .normal
     }
 }
 
-/// Shared 24-hour dashed hairline rule used by both Schedule `D` and Routine timelines.
+/// Shared 24-hour dashed hairline rule kept for compatibility with non-Day components.
 struct LAADashedRule: View {
     let color: Color
     let dash: [CGFloat]
@@ -632,56 +1159,45 @@ struct LAADashedRule: View {
     }
 }
 
-/// Shared hour row (`HH:00` + hour dashed hairline + half-hour dashed hairline) for Schedule `D` and Routine.
+/// Shared hour row kept for compatibility.
 struct LAATodayTimelineHourRow: View {
     let hour: Int
     let gutterWidth: CGFloat
 
     var body: some View {
         let label = String(format: "%02d:00", hour)
-        VStack(spacing: 0) {
-            HStack(alignment: .center, spacing: LAASpace.s8) {
-                Text(verbatim: label)
-                    .laaTextStyle(.note)
-                    .monospacedDigit()
-                    .foregroundStyle(LAAColor.secondaryText)
-                    .frame(width: gutterWidth, alignment: .trailing)
-                LAADashedRule(color: LAAColor.separator, dash: [3, 3])
-            }
-            Spacer(minLength: 0)
-            HStack(alignment: .center, spacing: LAASpace.s8) {
-                Color.clear.frame(width: gutterWidth, height: 1)
-                LAADashedRule(color: LAAColor.separator.opacity(0.45), dash: [2, 4])
-            }
-            Spacer(minLength: 0)
+        HStack(alignment: .center, spacing: LAASpace.s8) {
+            Text(verbatim: label)
+                .laaTextStyle(.note)
+                .monospacedDigit()
+                .foregroundStyle(LAAColor.secondaryText)
+                .frame(width: gutterWidth, alignment: .trailing)
+            Rectangle()
+                .fill(LAAColor.separator)
+                .frame(height: LAAStroke.rule)
         }
     }
 }
 
-/// Shared live `Now` pill + horizontal accent rule for Schedule `D` and Routine timelines.
+/// Shared live `Now` indicator kept for compatibility.
 struct LAATodayTimelineNowIndicator: View {
     let y: CGFloat
     let gutterWidth: CGFloat
 
     var body: some View {
         HStack(spacing: LAASpace.s8) {
-            Text(verbatim: LAACopy.Today.nowLabel)
+            Text(verbatim: LAATodayOverlapPacking.formatClock(LAATodayRoutineEngine.nowMinutes(now: LAATodayClock.now())))
                 .laaTextStyle(.note)
                 .fontWeight(.semibold)
+                .monospacedDigit()
                 .foregroundStyle(LAAColor.link)
-                .padding(.horizontal, LAASpace.s8)
-                .padding(.vertical, 2)
-                .background(LAAColor.selectionFill, in: RoundedRectangle(cornerRadius: LAARadius.medium, style: .continuous))
-                .overlay {
-                    RoundedRectangle(cornerRadius: LAARadius.medium, style: .continuous)
-                        .strokeBorder(LAAColor.link.opacity(0.35), lineWidth: LAAStroke.rule)
-                }
+                .background(LAAColor.background)
                 .frame(width: gutterWidth, alignment: .trailing)
             Rectangle()
                 .fill(LAAColor.link)
-                .frame(height: 1.5)
+                .frame(height: LAAStroke.ruleStrong)
         }
-        .offset(y: max(0, y - 10))
+        .offset(y: max(0, y - 8))
         .allowsHitTesting(false)
         .accessibilityHidden(true)
     }

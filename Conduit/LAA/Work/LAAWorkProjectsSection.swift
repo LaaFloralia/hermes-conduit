@@ -44,6 +44,9 @@ struct LAAWorkProjectsSection: View {
     @State private var archivePrompt: LAAWorkArchivePrompt?
     @State private var opened: LAAWorkProject?
     @State private var openRow: String?
+    /// The meters' ends rest at 0 until the list first shows rows, then slide
+    /// to their values once ("メーターが着く"); re-reads and scrolling do not replay it.
+    @State private var metersArrived = false
 
     var body: some View {
         container
@@ -112,8 +115,9 @@ struct LAAWorkProjectsSection: View {
                     .laaTextStyle(.secondary).foregroundStyle(LAAColor.secondaryText)
             }
             if !visibleProjects.isEmpty {
+                // Each row's bottom rule is its meter's track (SPEC § B), so
+                // the list draws no separators of its own.
                 VStack(spacing: 0) {
-                    Rectangle().fill(LAAColor.separator).frame(height: LAAStroke.rule).accessibilityHidden(true)
                     ForEach(visibleProjects) { project in
                         LAAWorkSwipeRow(id: project.id, openID: $openRow,
                                         leading: .init(title: project.isArchived ? LAACopy.WorkTab.unarchive : LAACopy.WorkTab.archive,
@@ -123,7 +127,8 @@ struct LAAWorkProjectsSection: View {
                                         rowBackground: LAAColor.background,
                                         onOpen: { opened = project }) {
                             LAAWorkProjectRow(project: project,
-                                              activity: project.isArchived ? .idle : LAAWorkProjectActivity.of(project.id, sessions: sessions))
+                                              activity: project.isArchived ? .idle : LAAWorkProjectActivity.of(project.id, sessions: sessions),
+                                              arrived: metersArrived)
                         }
                         .contextMenu {
                             Button { toggleArchive(project) } label: {
@@ -131,9 +136,10 @@ struct LAAWorkProjectsSection: View {
                             }
                         }
                         .accessibilityIdentifier("work.project.\(project.id)")
-                        Rectangle().fill(LAAColor.separator).frame(height: LAAStroke.rule).accessibilityHidden(true)
                     }
                 }
+                .onAppear { arriveMeters() }
+                .onDisappear { metersArrived = false }
             }
             Button {
                 showArchived.toggle()
@@ -151,6 +157,11 @@ struct LAAWorkProjectsSection: View {
             .buttonStyle(.plain)
             .accessibilityIdentifier("work.projects.archiveToggle")
         }
+    }
+
+    private func arriveMeters() {
+        guard !metersArrived else { return }
+        Task { @MainActor in metersArrived = true }
     }
 
     private var visibleProjects: [LAAWorkProject] {

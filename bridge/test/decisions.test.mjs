@@ -7,6 +7,7 @@ import { fileURLToPath } from 'node:url';
 import { spawn, spawnSync } from 'node:child_process';
 import { createDecisionStore, decisionCategory } from '../src/decisions/store.mjs';
 import { createDecisionService } from '../src/decisions/service.mjs';
+import { settledFlowDecisions } from '../src/decisions/settled.mjs';
 import { createDecisionBadgePublisher, ownerBadgeCount } from '../src/decisions/badge.mjs';
 import { createSessionStore } from '../src/sessions/store.mjs';
 import { createSessionService } from '../src/sessions/service.mjs';
@@ -983,4 +984,63 @@ test('multilineText preserves line breaks in summary, option detail, and impact,
     summary: 'Chrome でログインしてください（SMS認証コードの入力が必要なため）。',
   }), [], { author: 'agent' }).decision;
   assert.equal(allowedPhysical.category, 'owner');
+});
+
+test('settled flow withdraws its open decisions: the rules, the badge and the board pass', async (t) => {
+  const f = fixture(t);
+  // Flow-raised items have no asking conversation; synthetic ids only.
+  const flowItem = (requestId) => f.store.add(request({ requestId, source: { paseoAgentId: null, sessionId: null, name: null } })).decision.id;
+  const ids = Object.fromEntries(['liveVerdict', 'liveDesign', 'closedFlow', 'verifiedPkg', 'missingPkg', 'completedReq', 'withdrawnReq', 'eventReq', 'eventGoneFlow', 'answered']
+    .map((key) => [key, flowItem(`flow-${key}`)]));
+  const own = f.service.add(request({ requestId: 'own-1' })).decision.id;
+  f.store.reserve(ids.answered, 'device-1', { optionIndex: 0, requestId: 'answer-1' });
+  const verdict = (id, packageId) => ({ key: `verdict:${id}`, purpose: 'verdict', packageId, id, answer: null });
+  const design = (id) => ({ key: 'design:0', purpose: 'design', packageId: null, id, answer: null });
+  const pkg = (id, state, requirementId = 'req_open') => ({ id, state, requirementId });
+  const flows = [
+    { id: 'flw_live', state: 'awaiting_decision', projectId: 'prj_x', packages: [pkg('wp1', 'blocked')], decisions: [verdict(ids.liveVerdict, 'wp1')] },
+    { id: 'flw_design', state: 'awaiting_decision', projectId: 'prj_x', packages: [pkg('wp1', 'waiting', 'req_done')], decisions: [design(ids.liveDesign)] },
+    { id: 'flw_failed', state: 'failed', projectId: 'prj_x', packages: [], decisions: [design(ids.closedFlow), { ...verdict(ids.answered, 'wp9') }] },
+    { id: 'flw_mixed', state: 'dispatching', projectId: 'prj_x',
+      packages: [pkg('wp1', 'verified'), pkg('wp3', 'blocked', 'req_done'), pkg('wp4', 'blocked', 'req_gone')],
+      decisions: [verdict(ids.verifiedPkg, 'wp1'), verdict(ids.missingPkg, 'wp2'), verdict(ids.completedReq, 'wp3'), verdict(ids.withdrawnReq, 'wp4')] },
+  ];
+  const events = [
+    { kind: 'session.returned', decisionId: ids.eventReq, projectId: 'prj_x', requirementId: 'req_done' },
+    { kind: 'session.returned', decisionId: ids.eventGoneFlow, flowId: 'flw_pruned', packageId: 'wp1' },
+    // Board echoes never link an item to a flow.
+    { kind: 'decision.opened', decisionId: own, flowId: 'flw_failed' },
+  ];
+  const requirementRows = { req_open: { status: 'in_progress' }, req_done: { status: 'completed' }, req_gone: { status: 'in_progress', withdrawnAt: '2026-11-08T00:00:00Z' } };
+  const requirement = (projectId, id) => (projectId === 'prj_x' ? requirementRows[id] ?? null : null);
+  const settled = (records) => settledFlowDecisions({ records, flows, events, requirement });
+
+  assert.deepEqual(Object.fromEntries(settled(f.store.all())), {
+    [ids.closedFlow]: 'flow_closed', [ids.verifiedPkg]: 'package_settled', [ids.missingPkg]: 'package_settled',
+    [ids.completedReq]: 'requirement_settled', [ids.withdrawnReq]: 'requirement_settled', [ids.eventReq]: 'requirement_settled', [ids.eventGoneFlow]: 'flow_closed' });
+  // A requirement the caller cannot read settles nothing.
+  assert.equal(settledFlowDecisions({ records: f.store.all(), flows: flows.slice(3, 4), events: [], requirement: () => { throw new Error('unreadable'); } }).size, 2);
+
+  assert.equal(ownerBadgeCount(f.store.all()), 10);
+  const board = createDecisionService({ store: f.store, now: f.now, daemon: f.daemon,
+    notify: async (e) => { f.notifications.push(e); return { delivered: true }; }, settledDecisions: settled });
+  const { items } = await board.list();
+  const gone = [ids.closedFlow, ids.verifiedPkg, ids.missingPkg, ids.completedReq, ids.withdrawnReq, ids.eventReq, ids.eventGoneFlow];
+  for (const id of gone) {
+    const r = f.store.get(id);
+    assert.deepEqual([r.status, r.withdrawReason], ['withdrawn', 'flow_settled']);
+    assert.ok(!items.some((item) => item.id === id));
+    assert.ok(!f.notifications.some((n) => n.meta?.id === id));
+  }
+  assert.deepEqual(items.filter((item) => item.status === 'open').map((item) => item.id).sort(), [ids.liveVerdict, ids.liveDesign, own].sort());
+  assert.equal(f.store.get(ids.answered).status, 'answered');
+  assert.ok(items.some((item) => item.id === ids.answered));
+  assert.equal(ownerBadgeCount(f.store.all()), 3);
+  // Idempotent: a second pass finds nothing, and an unreadable flow store leaves the board as it was.
+  assert.equal(settled(f.store.all()).size, 0);
+  // The store only ever withdraws what is still open.
+  assert.deepEqual(f.store.withdrawSettled([ids.answered, ids.closedFlow]), []);
+  assert.equal(f.store.get(ids.answered).status, 'answered');
+  const broken = createDecisionService({ store: f.store, now: f.now, daemon: f.daemon, notify: null, settledDecisions: () => { throw new Error('flows unreadable'); } });
+  assert.equal((await broken.list()).items.filter((item) => item.status === 'open').length, 3);
 });

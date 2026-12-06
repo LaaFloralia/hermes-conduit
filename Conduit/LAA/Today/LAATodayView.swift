@@ -22,6 +22,7 @@ struct LAATodayView: View {
     @State private var goalsCreateID = 0
     @State private var selectedEvent: LAACalendarEvent?
     @State private var selectedEventID: String?
+    @State private var phoneContainerWidth: CGFloat = 440
     private let initialEventID: String?
     private let initialCalendarID: String?
     @State private var deepLinkError: String?
@@ -40,6 +41,10 @@ struct LAATodayView: View {
         self.automaticallyRefresh = !useFixture
         _section = State(initialValue: LAATodaySection.launched ?? .schedule)
         _calendar = StateObject(wrappedValue: useFixture ? LAATodayCalendar.debugFixture() : LAATodayCalendar())
+        let args = ProcessInfo.processInfo.arguments
+        if let selIdx = args.firstIndex(of: "-laa-today-selected"), args.indices.contains(selIdx + 1) {
+            _selectedEventID = State(initialValue: args[selIdx + 1])
+        }
         #else
         self.automaticallyRefresh = true
         _section = State(initialValue: .schedule)
@@ -105,6 +110,9 @@ struct LAATodayView: View {
         }
         .refreshable { await refresh() }
         .task(id: "\(section.rawValue):\(bridge.revision):\(calendar.mode.rawValue):\(Calendar.current.startOfDay(for: calendar.selectedDate).timeIntervalSince1970):\(calendar.selectedCalendarIDs.sorted().joined())") {
+            #if DEBUG
+            await debugLaunch()
+            #endif
             await refresh()
         }
         .onChange(of: calendar.mode) { _, mode in
@@ -205,11 +213,16 @@ struct LAATodayView: View {
 
     // MARK: - iPhone Layout
 
+    /// SPEC.md section D: 24pt margin on 440pt iPhone, 16pt margin on screens narrower than 430pt (390pt).
+    private var phoneHorizontalMargin: CGFloat {
+        phoneContainerWidth >= 430 ? LAASpace.s24 : LAASpace.s16
+    }
+
     private var phoneBody: some View {
         VStack(alignment: .leading, spacing: LAASpace.s12) {
-            // Top bar heading + 3-tab internal switcher (予定 / 支払い / ルーティン)
+            // Top bar heading + 4-tab internal switcher (Schedule / Payments / Routine / Goals)
             VStack(alignment: .leading, spacing: LAASpace.s12) {
-                LAATabHeading(title: "Today", identifier: "laa.today.title")
+                LAATabHeading(title: LAACopy.tabTitle(.today), identifier: "laa.today.title")
                 LAAGlassCluster(spacing: LAASpace.s12) {
                     VStack(alignment: .leading, spacing: LAASpace.s12) {
                         LAATodaySectionSelector(selection: $section)
@@ -224,7 +237,7 @@ struct LAATodayView: View {
                     }
                 }
             }
-            .padding(.horizontal, LAASpacing.horizontal)
+            .padding(.horizontal, phoneHorizontalMargin)
             .padding(.top, LAASpace.s4)
 
             // Active internal tab body flows cleanly underneath the top glass surface
@@ -247,7 +260,7 @@ struct LAATodayView: View {
                         onCreateConsumed: { routineCreateID = 0 },
                         onConnect: { showPairing = true }
                     )
-                    .padding(.horizontal, LAASpacing.horizontal)
+                    .padding(.horizontal, phoneHorizontalMargin)
                 case .goals:
                     LAATodayGoalsView(
                         store: goals,
@@ -259,6 +272,9 @@ struct LAATodayView: View {
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+        }
+        .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width in
+            if abs(phoneContainerWidth - width) > 0.5 { phoneContainerWidth = width }
         }
         // Apply tab-bar clearance inside NavigationStack (mirroring LAAStudioHome) and stack
         // the floating CollectUI mode dock directly above it, so the dock never collides with
@@ -363,7 +379,7 @@ struct LAATodayView: View {
                     )
                 }
             }
-            .padding(.horizontal, LAASpacing.horizontal)
+            .padding(.horizontal, calendar.mode == .day ? phoneHorizontalMargin : LAASpacing.horizontal)
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
         }
     }
@@ -423,5 +439,22 @@ struct LAATodayView: View {
     private func movePeriod(_ direction: Int) {
         calendar.selectedDate = calendar.mode.step(calendar.selectedDate, by: direction)
     }
+
+    #if DEBUG
+    /// Window shots without typing (`scripts/laa/mac-screens.sh --fixture today`):
+    /// pairs with the local fixture when `-LAA_UI_TEST_ISOLATED_BRIDGE` and `-LAA_UI_TEST_PAIR_CODE`
+    /// are passed. Never touches the real Keychain pairing.
+    @MainActor private func debugLaunch() async {
+        let arguments = ProcessInfo.processInfo.arguments
+        func value(_ flag: String) -> String? {
+            guard let index = arguments.firstIndex(of: flag), arguments.indices.contains(index + 1) else { return nil }
+            return arguments[index + 1]
+        }
+        guard arguments.contains("-LAA_UI_TEST_ISOLATED_BRIDGE"),
+              let code = value("-LAA_UI_TEST_PAIR_CODE"),
+              bridge.status != .paired else { return }
+        try? await bridge.pair(address: LAABridgeEndpoint.defaultAddress, code: code, name: "Today UI fixture")
+    }
+    #endif
 }
 #endif

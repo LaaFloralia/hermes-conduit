@@ -41,8 +41,12 @@ enum LAADesktopMetrics {
     /// The list column for `available` points: its own `width` once the
     /// window has room, a smaller share of a narrow one (never under the
     /// minimum), so the detail beside it keeps a readable width.
-    static func listWidth(_ width: CGFloat, available: CGFloat) -> CGFloat {
-        min(width, max(listMinWidth, (available * listShare).rounded(.down)))
+    static func listWidth(
+        _ width: CGFloat,
+        available: CGFloat,
+        maxShare: CGFloat = listShare
+    ) -> CGFloat {
+        min(width, max(listMinWidth, (available * maxShare).rounded(.down)))
     }
 }
 
@@ -50,6 +54,7 @@ enum LAADesktopMetrics {
 /// its width as the window grows; the detail takes the rest.
 struct LAAMacListDetail<List: View, Detail: View>: View {
     var listWidth: CGFloat = LAADesktopMetrics.listIdealWidth
+    var maxShare: CGFloat = LAADesktopMetrics.listShare
     @ViewBuilder var list: () -> List
     @ViewBuilder var detail: () -> Detail
 
@@ -59,7 +64,7 @@ struct LAAMacListDetail<List: View, Detail: View>: View {
         GeometryReader { proxy in
             HStack(spacing: 0) {
                 list()
-                    .frame(width: LAADesktopMetrics.listWidth(listWidth, available: proxy.size.width))
+                    .frame(width: LAADesktopMetrics.listWidth(listWidth, available: proxy.size.width, maxShare: maxShare))
                     .frame(maxHeight: .infinity)
                     .background(LAAColor.background)
                 Rectangle()

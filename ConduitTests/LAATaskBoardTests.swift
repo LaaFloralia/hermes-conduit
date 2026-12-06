@@ -34,6 +34,9 @@ final class LAATaskBoardTests: XCTestCase {
             ("LAAアプリ：キーボードの予測変換をSimeji水準へ", .app),
             ("Work：エンジン切替後のスマホのWorkタブを実機で確認する", .app),
             ("UI：ClaudeでLiquid Glassを基調に改善する", .app),
+            // The voice app's new name and its old one, so older tasks still read as app work.
+            ("Campanula 音声辞書の同期確認", .app),
+            ("LAA Voiceの読み上げ速度を確かめる", .app),
             ("AI社員の指示書：プロ水準の確認を終える（会話試験・Studioの実制作1件）", .ai),
             ("TalosのMythos接続経路を確認する", .ai),
             ("Claudeのログイン中端末とClaude PlatformのAPIキーを棚卸しする", .security),

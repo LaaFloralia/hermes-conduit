@@ -493,7 +493,8 @@ final class LAADecisionTests: XCTestCase {
         let over = LAADecisionCopy.noteCount(String(repeating: "あ", count: 8010))
         XCTAssertEqual(over?.text, "10字多すぎます（8000字まで）")
         XCTAssertEqual(over?.over, true)
-        XCTAssertEqual(LAADecisionCopy.noteLength("👍🏽"), 2, "counted as the Bridge counts: code points")
+        let multiScalar = String(String.UnicodeScalarView([Unicode.Scalar(0x1F44D)!, Unicode.Scalar(0x1F3FD)!]))
+        XCTAssertEqual(LAADecisionCopy.noteLength(multiScalar), 2, "counted as the Bridge counts: code points")
     }
 
     /// The typed answer survives a refused send: the board keeps it, the
@@ -525,6 +526,49 @@ final class LAADecisionTests: XCTestCase {
         XCTAssertFalse(LAADecisionBoardView.macReloadEnabled(paired: true, loading: true))
         XCTAssertFalse(LAADecisionBoardView.macReloadEnabled(paired: false, loading: false))
         XCTAssertFalse(LAADecisionBoardView.macReloadEnabled(paired: false, loading: true))
+    }
+
+    func testDecisionCardStatesAndFormatting() throws {
+        let now = try XCTUnwrap(LAAWorkFreshness.date("2026-12-06T00:00:00Z"))
+        let urgentOwner = LAADecision(
+            id: "dec_u1", ref: "J31", title: "最終確認の端末", summary: "確認が\n必要です。",
+            options: [.init(label: "同時確認", recommended: true)],
+            deadline: "2026-12-06T03:00:00Z", category: "owner"
+        )
+        XCTAssertEqual(LAADecisionBoardView.cardTitleWeight(urgentOwner), .strong)
+        XCTAssertEqual(LAADecisionBoardView.cardTrailingStatus(urgentOwner, now: now), .init(kind: .urgent, text: "あと3時間"))
+        XCTAssertEqual(LAADecisionBoardView.cardKeyLine(urgentOwner), .init(checked: false, key: "推奨", value: "同時確認"))
+        XCTAssertEqual(LAADecisionCardMetrics.compactPreview(urgentOwner.summary), "確認が 必要です。")
+
+        // Monet-delegable items never show urgent ▲ even with a close deadline.
+        let urgentMonet = LAADecision(
+            id: "dec_m1", ref: "J30", title: "撮影順", summary: "",
+            options: [.init(label: "ライトから", recommended: true)],
+            deadline: "2026-12-06T03:00:00Z", category: "delegable"
+        )
+        XCTAssertEqual(LAADecisionBoardView.cardTitleWeight(urgentMonet), .medium)
+        XCTAssertEqual(LAADecisionBoardView.cardTrailingStatus(urgentMonet, now: now), .init(kind: .plain, text: "あと3時間"))
+        XCTAssertFalse(LAADecisionBoardView.needsAttention(urgentMonet))
+
+        // Failed delivery omits deadline on row 1 right and shows answer in key line.
+        let failed = answeredItem("dec_f1", at: "2026-12-06T00:00:00Z", delivery: "failed")
+        XCTAssertNil(LAADecisionBoardView.cardTrailingStatus(failed, now: now))
+        XCTAssertEqual(LAADecisionBoardView.cardKeyLine(failed), .init(checked: false, key: "回答", value: "案dec_f1"))
+
+        // Waiting in-flight shows ○ Waiting on row 1 right.
+        let waiting = answeredItem("dec_w1", at: "2026-12-06T00:00:00Z", delivery: "pending", waiting: true)
+        XCTAssertEqual(LAADecisionBoardView.cardTrailingStatus(waiting, now: now), .init(kind: .waiting, text: "Waiting"))
+        XCTAssertEqual(LAADecisionBoardView.cardKeyLine(waiting), .init(checked: false, key: "回答", value: "案dec_w1"))
+
+        // Settled owner, Monet, stored, and overturned states.
+        let monetSettled = answeredItem("dec_ms", at: "2026-12-06T00:00:00Z", by: "monet", reason: "規則に合う", category: "delegable")
+        XCTAssertEqual(LAADecisionBoardView.cardTitleWeight(monetSettled), .regular)
+        XCTAssertEqual(LAADecisionBoardView.cardTrailingStatus(monetSettled, now: now)?.kind, .settled)
+        XCTAssertEqual(LAADecisionBoardView.cardKeyLine(monetSettled), .init(checked: true, key: "Monetの回答", value: "案dec_ms"))
+
+        let stored = answeredItem("dec_st", at: "2026-12-06T00:00:00Z", by: "owner", delivery: "stored")
+        XCTAssertTrue(LAADecisionBoardView.cardTrailingStatus(stored, now: now)?.text.hasPrefix("記録済み") == true)
+        XCTAssertEqual(LAADecisionBoardView.cardKeyLine(stored), .init(checked: true, key: "回答", value: "案dec_st"))
     }
 }
 #endif
