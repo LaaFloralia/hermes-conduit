@@ -83,6 +83,17 @@ enum LAAAllStaffFollowupStatus: String, CaseIterable, Codable, Hashable {
 
     var isHistory: Bool { self == .completed || self == .cancelled }
 
+    /// Active and not yet reported done: the work itself is still open.
+    /// Equals `isActive` minus `completedPendingOwner`.
+    var isOpenWork: Bool {
+        switch self {
+        case .waiting, .ready, .inProgress, .triggered:
+            return true
+        case .completedPendingOwner, .completed, .cancelled, .unknown:
+            return false
+        }
+    }
+
     var japaneseLabel: String {
         switch self {
         case .completedPendingOwner: return "確認待ち"
@@ -527,6 +538,29 @@ struct LAAAllStaffFollowupCounts: Codable, Equatable {
     }
 
     static let empty = Self()
+}
+
+/// Presence of the right-top dot on the three All Staff composer buttons
+/// (`依頼一覧` / `社長確認` / `送信予約`). Each is a yes/no: the buttons show
+/// no count (owner, 2026-12-06); spoken counts stay on accessibilityValue.
+enum LAAAllStaffComposerBadges {
+    /// Something is stopped waiting for the owner: an unanswered owner decision
+    /// or an approval-locked active request.
+    static func ownerConfirmDot(decisions: [LAADecision], followups: [LAAAllStaffFollowup]) -> Bool {
+        !LAAOwnerConfirmationQueue.items(decisions: decisions, followups: followups).isEmpty
+    }
+
+    /// At least one completion report the owner has not confirmed yet.
+    /// In-progress requests alone never show the dot.
+    static func followupDot(items: [LAAAllStaffFollowup]) -> Bool {
+        LAAAllStaffFollowupAPI.pendingOwnerCount(in: items) > 0
+    }
+
+    /// At least one stocked message still queued to send. Sent items leave the
+    /// snapshot; an item already dispatching is on its way and shows none.
+    static func stockDot(items: [LAAGroupStockItem]) -> Bool {
+        items.contains { $0.state == .queued }
+    }
 }
 
 enum LAAAllStaffFollowupAPI {

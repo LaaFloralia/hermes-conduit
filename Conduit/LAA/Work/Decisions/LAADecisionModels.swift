@@ -74,6 +74,15 @@ struct LAADecision: Codable, Identifiable, Equatable {
             id.range(of: #"^img_[0-9a-f]{12}$"#, options: .regularExpression) != nil
         }
     }
+    /// A followup stopped on this decision (Bridge `relatedFollowups`, read-only).
+    struct RelatedFollowup: Codable, Equatable, Hashable {
+        let id: String
+        let title: String
+        let status: String?
+        init(id: String, title: String, status: String? = nil) {
+            self.id = id; self.title = title; self.status = status
+        }
+    }
     enum Kind: String, Codable { case board, session }
 
     let kind: Kind
@@ -100,17 +109,21 @@ struct LAADecision: Codable, Identifiable, Equatable {
     let overturned: Bool
     /// Monet's earlier answer, kept by the Bridge beside an overturn.
     let monetAnswer: Answer?
+    /// Requests stopped until this is answered; empty on an older Bridge.
+    let relatedFollowups: [RelatedFollowup]
 
     init(kind: Kind = .board, id: String, ref: String? = nil, status: String = "open", title: String, summary: String,
          options: [Option] = [], allowOther: Bool = true, impact: String? = nil, deadline: String? = nil,
          source: Source? = nil, sourceRef: String? = nil, createdAt: String? = nil,
          answer: Answer? = nil, delivery: Delivery? = nil, sessionId: String? = nil, category: String? = nil,
-         images: [Image] = [], overturned: Bool = false, monetAnswer: Answer? = nil) {
+         images: [Image] = [], overturned: Bool = false, monetAnswer: Answer? = nil,
+         relatedFollowups: [RelatedFollowup] = []) {
         self.kind = kind; self.id = id; self.ref = ref; self.status = status; self.title = title; self.summary = summary
         self.options = options; self.allowOther = allowOther; self.impact = impact; self.deadline = deadline
         self.source = source; self.sourceRef = sourceRef; self.createdAt = createdAt
         self.answer = answer; self.delivery = delivery; self.sessionId = sessionId; self.category = category
         self.images = images; self.overturned = overturned; self.monetAnswer = monetAnswer
+        self.relatedFollowups = relatedFollowups
     }
 
     init(from decoder: Decoder) throws {
@@ -146,6 +159,8 @@ struct LAADecision: Codable, Identifiable, Equatable {
         delivery = try c.decodeIfPresent(Delivery.self, forKey: .delivery)
         overturned = (try? c.decodeIfPresent(Bool.self, forKey: .overturned)) ?? false
         monetAnswer = try? c.decodeIfPresent(Answer.self, forKey: .monetAnswer)
+        relatedFollowups = ((try? c.decodeIfPresent([RelatedFollowup].self, forKey: .relatedFollowups)) ?? [])
+            .filter { !$0.id.isEmpty }
         // An image's option index follows its option through the reorder
         // above; an index the record does not have makes it a general picture.
         let moved = Dictionary(uniqueKeysWithValues: order.enumerated().map { ($0.element, $0.offset) })
@@ -156,7 +171,7 @@ struct LAADecision: Codable, Identifiable, Equatable {
     }
     private enum CodingKeys: String, CodingKey {
         case kind, id, ref, status, title, summary, options, allowOther, impact, deadline, source, sourceRef
-        case createdAt, category, answer, delivery, sessionId, images, overturned, monetAnswer
+        case createdAt, category, answer, delivery, sessionId, images, overturned, monetAnswer, relatedFollowups
     }
 
     /// General pictures, then each option's picture in option order: the

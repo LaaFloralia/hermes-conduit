@@ -263,7 +263,8 @@ final class LAAChatDesignTests: XCTestCase {
         XCTAssertEqual(LAAGroupHeader.nextShowcaseProfile(from: "laa-cto", offset: 1), "laa-monet")
         XCTAssertEqual(LAAGroupHeader.normalizedShowcaseProfile("laa-argus"), "laa-monet")
 
-        // 4. Unified Owner Confirmation queue (Decision Board owner items + Followups owner-review items, no new ledger)
+        // 4. Unified Owner Confirmation queue (Decision Board owner items + approval-locked Followups, no new ledger).
+        // Completion confirmation lives in the Request List only (owner, 2026-12-06).
         let ownerDecision = LAADecision(
             id: "dec_1111222233334444",
             title: "実口座テスト開始の最終承認",
@@ -308,18 +309,30 @@ final class LAAChatDesignTests: XCTestCase {
         )
         XCTAssertEqual(unified.map(\.id), [
             "decision:dec_1111222233334444",
-            "followup:fup_owner000001",
             "followup:fup_locked00003",
         ])
         XCTAssertEqual(
             LAAOwnerConfirmationQueue.nextID(after: "decision:dec_1111222233334444", in: unified),
-            "followup:fup_owner000001"
+            "followup:fup_locked00003"
         )
         XCTAssertEqual(
             LAAOwnerConfirmationQueue.nextID(after: "followup:fup_locked00003", in: unified),
-            "followup:fup_owner000001"
+            "decision:dec_1111222233334444"
         )
         XCTAssertNil(LAAOwnerConfirmationQueue.nextID(after: "decision:dec_1111222233334444", in: [.decision(ownerDecision)]))
+
+        // 5. All Staff composer: the three buttons show a presence dot, never a count.
+        let allFollowups = [pendingOwnerFollowup, activeProgressFollowup, lockedFollowup]
+        XCTAssertTrue(LAAAllStaffComposerBadges.ownerConfirmDot(decisions: [ownerDecision, monetDelegable], followups: allFollowups))
+        XCTAssertFalse(LAAAllStaffComposerBadges.ownerConfirmDot(decisions: [monetDelegable], followups: [pendingOwnerFollowup, activeProgressFollowup]))
+        XCTAssertTrue(LAAAllStaffComposerBadges.followupDot(items: allFollowups))
+        XCTAssertFalse(LAAAllStaffComposerBadges.followupDot(items: [activeProgressFollowup, lockedFollowup]))
+        XCTAssertEqual(LAACopy.OwnerConfirmation.buttonHint, "社長の判断・承認待ちで止まっている依頼を確認します")
+        XCTAssertEqual(LAACopy.OwnerConfirmation.emptyNote, "社長の判断待ちで止まっている依頼はありません。完了の確認は依頼一覧で行います。")
+        XCTAssertEqual(LAACopy.OwnerConfirmation.badgeValue(2), "社長確認待ち2件")
+        XCTAssertFalse(LAAChromeIconSurface(systemName: "checklist").badgeDot, "Other chrome buttons stay numeric by default")
+        XCTAssertGreaterThan(LAAButtonMetrics.dotDiameter, 0)
+        XCTAssertLessThan(LAAButtonMetrics.dotDiameter, LAAButtonMetrics.chromeIcon.visual / 3)
     }
 
     @MainActor
@@ -381,7 +394,11 @@ final class LAAChatDesignTests: XCTestCase {
                 .init(label: "軽微調整後に配信", detail: "追加の確認項目を添えて差し戻す", recommended: false),
             ],
             impact: "【必ず社長：最終確認】",
-            category: "owner"
+            category: "owner",
+            relatedFollowups: [
+                .init(id: "fup_snap0000001", title: "All Staff最終最適化のTestFlight配信", status: "ready"),
+                .init(id: "fup_snap0000002", title: "Mac mini導入版の照合", status: "waiting"),
+            ]
         )
         decisionBoard.setForTesting([sampleOwnerDecision])
         let allStaff = LAAGroup(

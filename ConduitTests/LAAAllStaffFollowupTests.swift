@@ -424,9 +424,23 @@ final class LAAAllStaffFollowupTests: XCTestCase {
         XCTAssertTrue(sorted[3].isQuietCompletion)
         XCTAssertFalse(sorted[3].requiresAttentionInList)
 
-        // Unified Owner Confirmation queue excludes routine quiet completions while preserving attention priority.
-        let ownerQueue = LAAOwnerConfirmationQueue.pendingFollowups(in: decoded.items)
-        XCTAssertEqual(ownerQueue.map(\.id), ["fup_owner0000004", "fup_resid0000003", "fup_deliv0000002"])
+        // Completion reports are confirmed in the Request List only: none enters 社長確認,
+        // whatever its attention, and each one keeps the Request List dot on.
+        XCTAssertTrue(LAAOwnerConfirmationQueue.pendingFollowups(in: decoded.items).isEmpty)
+        XCTAssertTrue(LAAAllStaffComposerBadges.followupDot(items: decoded.items))
+        XCTAssertTrue(LAAAllStaffComposerBadges.followupDot(items: [sorted[3]]))
+    }
+
+    func testRequestListDotIgnoresInProgressWork() {
+        let inProgress = LAAAllStaffFollowup(id: "fup_prog0000001", title: "進行中", instruction: "作業", status: .inProgress)
+        let waiting = LAAAllStaffFollowup(id: "fup_wait0000002", title: "待機", instruction: "作業", status: .waiting)
+        XCTAssertFalse(LAAAllStaffComposerBadges.followupDot(items: []))
+        XCTAssertFalse(LAAAllStaffComposerBadges.followupDot(items: [inProgress, waiting]))
+        XCTAssertEqual(
+            LAACopy.AllStaffFollowups.activeBadgeValue(active: 2, pendingOwner: 0),
+            "2件進行中",
+            "VoiceOver still reads the in-progress count while no dot is shown"
+        )
     }
 }
 #endif
