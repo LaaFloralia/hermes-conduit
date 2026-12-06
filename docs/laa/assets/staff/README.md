@@ -11,20 +11,22 @@
 - `<id>-turn.heic`：360度、60コマ、768²、アルファ付き（`cto-turn.heic` は既存ニードルフェルト3Dを維持。Blender試作はJ1判断で不採用）。
 - `<id>-avatar-512.png` / `<id>-hero-1024.png`：既存の静止画。
 
+2026-12-06、Chatで考え中に社員がひとまわり小さくなる不具合を直した。原因は素材側で、`thinking` と `research` のループが待機ループより小さく（体の高さ0.40〜0.54に対し待機0.57〜0.79）、低い位置に描かれていたため。画面の枠・余白は待機と同じ。`scripts/laa/staff_3d/reframe_motion.swift` で1コマ目の体の外接枠を `idle-512` の1コマ目へ合わせて拡大・移動し（内接円の外0 pxは維持）、`encode_motion.py` で両端I-frame・asset-barの全項目通過まで再符号化した。`thinking` は8体が誤差1 px以内、Euler 19 px・Fermi 10 px（512²基準）。`research` はIris 0 px・Shannon 5 px・Euler 7 px。残る7体（Monet・Monet（無検閲）・Argus・Morgan・Talos・Ada・Fermi）の `research` は道具が横に広く、円内に収める制約のため体が待機の7〜8割のまま。
+
 2026-11-29の全10体・40本のループ（`research` 10・`thinking` 10・`idle-768` 10・`idle-512` 10）と `researcher`/`design` の回転・静止画は asset-bar を通過済み。円の外へのはみ出し0、角アルファ0、継ぎ目PSNRは40dBの下限を上回る。Monet（無検閲）も同じ基準で確認済み。
 
 | id | 名前 | 像 | research 512 | thinking 512 | idle 768 | idle 512 | avatar | hero | 状態 |
 |---|---|---|---:|---:|---:|---:|---:|---:|---|
-| monet-uncensored | Monet（無検閲） | 紫の花 | 427 KB | 240 KB | 360 KB | 213 KB | 189 KB | 883 KB | 採用済み |
-| argus | Argus | 孔雀 | 261 KB | 191 KB | 487 KB | 299 KB | 181 KB | 838 KB | 採用済み |
-| cfo | Morgan | サフラン色の丸屋根 | 243 KB | 151 KB | 362 KB | 210 KB | 182 KB | 848 KB | 採用済み |
-| cio | Shannon | テラコッタの卵 | 317 KB | 209 KB | 610 KB | 336 KB | 206 KB | 911 KB | 採用済み |
-| monet | Monet | 藤色の花 | 329 KB | 326 KB | 635 KB | 377 KB | 182 KB | 829 KB | 採用済み（2026-12-02口除去済み） |
-| cos | Euler | すもも色の帽子と巻き髭 | 288 KB | 202 KB | 362 KB | 222 KB | 160 KB | 684 KB | 採用済み |
-| cso | Talos | 錫色の盾 | 217 KB | 175 KB | 609 KB | 280 KB | 195 KB | 892 KB | 採用済み |
-| cto | Ada | 青緑のクッション | 362 KB | 297 KB | 519 KB | 303 KB | 209 KB | 1022 KB | 採用済み |
-| researcher | Fermi | 濃紺アーカイブ洋書 | 259 KB | 196 KB | 848 KB | 390 KB | 244 KB | 929 KB | 採用済み |
-| design | Iris | 梅渋色アンフォラ壺＋木製ピン | 369 KB | 246 KB | 465 KB | 253 KB | 252 KB | 883 KB | 採用済み |
+| monet-uncensored | Monet（無検閲） | 紫の花 | 306 KB | 420 KB | 360 KB | 213 KB | 189 KB | 883 KB | 採用済み |
+| argus | Argus | 孔雀 | 261 KB | 336 KB | 487 KB | 299 KB | 181 KB | 838 KB | 採用済み |
+| cfo | Morgan | サフラン色の丸屋根 | 243 KB | 298 KB | 362 KB | 210 KB | 182 KB | 848 KB | 採用済み |
+| cio | Shannon | テラコッタの卵 | 365 KB | 399 KB | 610 KB | 336 KB | 206 KB | 911 KB | 採用済み |
+| monet | Monet | 藤色の花 | 342 KB | 332 KB | 635 KB | 377 KB | 182 KB | 829 KB | 採用済み（2026-12-02口除去済み） |
+| cos | Euler | すもも色の帽子と巻き髭 | 319 KB | 328 KB | 362 KB | 222 KB | 160 KB | 684 KB | 採用済み |
+| cso | Talos | 錫色の盾 | 262 KB | 294 KB | 609 KB | 280 KB | 195 KB | 892 KB | 採用済み |
+| cto | Ada | 青緑のクッション | 386 KB | 431 KB | 519 KB | 303 KB | 209 KB | 1022 KB | 採用済み |
+| researcher | Fermi | 濃紺アーカイブ洋書 | 276 KB | 299 KB | 848 KB | 390 KB | 244 KB | 929 KB | 採用済み |
+| design | Iris | 梅渋色アンフォラ壺＋木製ピン | 287 KB | 398 KB | 465 KB | 253 KB | 252 KB | 883 KB | 採用済み |
 | soap | 薬用石鹸 | 白いフェルト石鹸と泡 | — | — | — | 353 KB | 122 KB | 557 KB | 会話専用の既存素材 |
 
 - `<id>-turn.heic` はKling 2.6の周回動画から作った（背面はAIの推定。MonetとTalosの裏の飾りも生成物）。Monet（無検閲）は2026-11-08採用素材。
