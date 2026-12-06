@@ -322,43 +322,10 @@ struct LAALinearTasksView: View {
 
     // MARK: Phone
 
-    /// Calm editorial header matching LAA `work-good` specimen: uppercase tracked
-    /// eyebrow + serif title paired with crisp tabular count on paper.
-    private var editorialHeader: some View {
-        HStack(alignment: .firstTextBaseline, spacing: LAASpacing.x3) {
-            VStack(alignment: .leading, spacing: 2) {
-                Text(verbatim: archivedOnly ? "ARCHIVE" : "TASKS")
-                    .laaTextStyle(.note)
-                    .fontWeight(.medium)
-                    .tracking(1.1)
-                    .foregroundStyle(LAAColor.secondaryText)
-                Text(verbatim: archivedOnly ? LAACopy.WorkTab.archived : "タスク")
-                    .font(LAAType.title(archivedOnly ? LAACopy.WorkTab.archived : "タスク"))
-                    .foregroundStyle(LAAColor.text)
-            }
-            Spacer(minLength: LAASpacing.x2)
-            HStack(alignment: .firstTextBaseline, spacing: 2) {
-                Text(verbatim: "\(board.total)")
-                    .font(LAAType.title("\(board.total)"))
-                    .monospacedDigit()
-                    .foregroundStyle(LAAColor.link)
-                Text(verbatim: "件")
-                    .laaTextStyle(.secondary)
-                    .foregroundStyle(LAAColor.secondaryText)
-            }
-            .accessibilityElement(children: .combine)
-            .accessibilityLabel(Text(verbatim: "\(board.total)件"))
-            .accessibilityIdentifier("work.tasks.total")
-        }
-        .padding(.top, LAASpacing.x2)
-        .padding(.bottom, LAASpacing.x2)
-    }
-
     private var phoneBody: some View {
         List {
             Section {
                 VStack(alignment: .leading, spacing: 0) {
-                    editorialHeader
                     controls
                     Rectangle()
                         .fill(LAAColor.separator)
