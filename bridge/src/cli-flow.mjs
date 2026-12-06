@@ -7,7 +7,7 @@ import { readFileSync } from 'node:fs';
 import { resolveStateDir } from './config.mjs';
 import { monetPost } from './cli-monet.mjs';
 import { badRequest, notFound } from './errors.mjs';
-import { createFlowStore, FLOW_ID, FLOW_STATES } from './flow/store.mjs';
+import { createFlowStore, FLOW_ID, FLOW_STATES, PACKAGE_ID } from './flow/store.mjs';
 import { createMonetInbox, EVENT_ID } from './monet/inbox.mjs';
 import { SESSION_ID_PATTERN } from './sessions/store.mjs';
 
@@ -16,12 +16,13 @@ export const FLOW_USAGE = `laa-bridge flow start [--file <json>]      start a re
   laa-bridge flow status <flw_id>          one flow with its steps, staff, packages and decisions
   laa-bridge flow list [--state <state>] [--project <prj_id>] [--open]
   laa-bridge flow withdraw <flw_id> [--with-requirements | --detach-requirements]
+  laa-bridge flow package <flw_id> <pkg_id> --reopen|--waive --note-file <file|->
   laa-bridge monet inbox [--claim] [--limit <n>] [--ids <evt,...>]   waiting events; --claim leases them with their evidence
   laa-bridge monet ack <evt_id> --verdict-file <json|->   apply one verdict
   laa-bridge monet digest                  the short digest for Monet's turn with the owner
   laa-bridge monet replay <ses_id>         offer one session's return again
   laa-bridge monet proactive [--file <json|->]   send one proactive notice through Monet guardrails
-  (start, withdraw, --claim, ack, digest, replay and proactive need the trusted Monet runner credential)`;
+  (start, withdraw, package, --claim, ack, digest, replay and proactive need the trusted Monet runner credential)`;
 
 const MAX_INPUT = 65_536;
 
@@ -50,6 +51,18 @@ async function readObject(path, stdin) {
   throw badRequest('payload_invalid', 'expected a JSON object');
 }
 
+async function readText(path, stdin) {
+  let raw;
+  if (path === undefined || path === '-') raw = await stdin();
+  else {
+    try { raw = readFileSync(path); } catch { throw badRequest('input_unreadable', 'the input file cannot be read'); }
+    if (raw.length > MAX_INPUT) throw badRequest('input_oversize', 'input exceeds 64 KiB');
+  }
+  const value = Buffer.isBuffer(raw) ? raw.toString('utf8').trim() : String(raw ?? '').trim();
+  if (!value) throw badRequest('payload_invalid', 'note is required');
+  return value;
+}
+
 const only = (flags, allowed) => {
   if (Object.keys(flags).some((flag) => !allowed.includes(flag))) throw badRequest('flow_operation_invalid', FLOW_USAGE);
 };
@@ -71,10 +84,10 @@ function failed(error) {
 }
 
 export async function flowCommand(positional, flags, { stateDir = resolveStateDir(), stdin = readStdin, post = monetPost } = {}) {
-  const [command, target, extra] = positional;
+  const [command, target, third, extra] = positional;
   try {
     if (flags.help) { console.log(FLOW_USAGE); return 0; }
-    if (extra !== undefined) throw badRequest('flow_operation_invalid', FLOW_USAGE);
+    if (extra !== undefined || (command !== 'package' && third !== undefined)) throw badRequest('flow_operation_invalid', FLOW_USAGE);
     switch (command) {
       case 'start': {
         only(flags, ['file', 'json']);
@@ -104,6 +117,15 @@ export async function flowCommand(positional, flags, { stateDir = resolveStateDi
           withRequirements: flags['with-requirements'] === true,
           ...(flags['detach-requirements'] === true ? { detachRequirements: true } : {}),
         }));
+      }
+      case 'package': {
+        only(flags, ['reopen', 'waive', 'note-file', 'json']);
+        if (!FLOW_ID.test(target ?? '') || !PACKAGE_ID.test(third ?? '')) throw badRequest('flow_operation_invalid', FLOW_USAGE);
+        const reopen = flags.reopen === true;
+        const waive = flags.waive === true;
+        if (reopen === waive || typeof flags['note-file'] !== 'string') throw badRequest('flow_operation_invalid', FLOW_USAGE);
+        const note = await readText(flags['note-file'], stdin);
+        return done(await post(`/v1/flows/${target}/packages/${third}/resolve`, { action: reopen ? 'reopen' : 'waive', note }));
       }
       default: throw badRequest('flow_operation_invalid', FLOW_USAGE);
     }

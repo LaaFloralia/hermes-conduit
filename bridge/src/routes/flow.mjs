@@ -4,9 +4,10 @@
 // bearer the completion report uses (routes/monet.mjs), never a paired device's
 // token and never a Work session's. Paired devices may read flows.
 //
-//   POST /v1/flows                          start a flow (one tool call from Monet's chat turn)
-//   POST /v1/flows/{id}/withdraw            stop a flow
-//   GET  /v1/flows, GET /v1/flows/{id}      read (device, sessions:read)
+//   POST /v1/flows                                   start a flow (one tool call from Monet's chat turn)
+//   POST /v1/flows/{id}/withdraw                     stop a flow
+//   POST /v1/flows/{id}/packages/{pkg}/resolve       reopen or waive a stopped package
+//   GET  /v1/flows, GET /v1/flows/{id}               read (device, sessions:read)
 //   POST /v1/monet/inbox/claim              lease events for one verification turn, with evidence
 //   POST /v1/monet/inbox/{evt}/ack          apply a verdict
 //   POST /v1/monet/inbox/replay             offer one session's return again (verification replay)
@@ -57,6 +58,10 @@ export function flowRoutes({ pipeline, flows, inbox, tokenHash }) {
         },
       };
     }, { pattern: /^\/v1\/flows\/(flw_[0-9a-f]{12})\/withdraw$/ }),
+    monet(null, async ({ caller, body, params }) => {
+      only(body, ['action', 'note']);
+      return { status: 200, data: await pipeline.resolvePackage(params[0], params[1], { action: body.action, note: body.note, by: 'monet', caller }) };
+    }, { pattern: /^\/v1\/flows\/(flw_[0-9a-f]{12})\/packages\/([A-Za-z0-9_-]{1,24})\/resolve$/ }),
     { method: 'GET', path: '/v1/flows', auth: true, scope: 'sessions:read', handler: ({ req }) => {
       const query = new URL(req.url, 'http://localhost').searchParams;
       const items = flows.list({ state: query.get('state'), projectId: query.get('projectId'), open: query.get('open') === '1' }).map(pipeline.summary);

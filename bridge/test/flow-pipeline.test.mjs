@@ -955,9 +955,6 @@ test('flow decision gate: risk flag + unmarked design decision, verifier unmarke
 
   // 2) Verifier needs_owner with unmarked impact, 【必ず社長：設計】, and unknown 【必ず社長：判断】 -> all category=delegable.
   const vh = harness(t);
-  const { flow: vflow } = await vh.start({ requestId: 'gate-verifier-delegable', dryStaff: true });
-  await vh.settle(); await vh.settle();
-  const sessionId = vh.flows.get(vflow.id).packages[0].sessionId;
   for (const [idx, spec] of [
     ['照合の区分なし', '確認方式の選択', '【任せられる】確認方式の選択'],
     ['照合の設計区分', '【必ず社長：設計】画面配置', '【任せられる】設計：画面配置'],
@@ -965,8 +962,11 @@ test('flow decision gate: risk flag + unmarked design decision, verifier unmarke
     ['照合の本文なし未知区分', '【必ず社長：判断】', '【任せられる】判断'],
   ].entries()) {
     const [title, impact, expectedImpact] = spec;
-    vh.returns(sessionId, SLIP);
-    const [turn] = (await vh.pipeline.claim({ caller: MONET })).events;
+    const { flow: vflow } = await vh.start({ requestId: `gate-verifier-delegable-${idx}`, title: `照合確認${idx}`, dryStaff: true });
+    await vh.settle(); await vh.settle();
+    const sessionId = vh.flows.get(vflow.id).packages[0].sessionId;
+    const ev = vh.returns(sessionId, SLIP);
+    const [turn] = (await vh.pipeline.claim({ caller: MONET, ids: [ev.id] })).events;
     const out = await vh.pipeline.applyVerdict(turn.id, {
       verdict: 'needs_owner',
       note: `${title}を確認`,
@@ -980,7 +980,7 @@ test('flow decision gate: risk flag + unmarked design decision, verifier unmarke
     await vh.decisions.answerAsMonet({ id: rec.id, body: { optionIndex: 0 }, reason: 'Monetが判断して継続' });
     await vh.settle();
     const openEvs = (await vh.pipeline.claim({ caller: MONET })).events;
-    for (const ev of openEvs) await vh.pipeline.applyVerdict(ev.id, { verdict: 'noted', note: '処理済み' }, { caller: MONET });
+    for (const item of openEvs) await vh.pipeline.applyVerdict(item.id, { verdict: 'noted', note: '処理済み' }, { caller: MONET });
     await vh.settle();
   }
 });
@@ -1019,12 +1019,12 @@ test('flow decision gate: four owner-only kinds (【必ず社長：本人の物�
 
   // Verifier needs_owner path also preserves all 4 owner-only kinds and rejects Monet proxy answers.
   const vh = harness(t);
-  const { flow: vflow } = await vh.start({ requestId: 'gate-verifier-owner', dryStaff: true });
-  await vh.settle(); await vh.settle();
-  const sessionId = vh.flows.get(vflow.id).packages[0].sessionId;
-  for (const [title, impact, expectedKind] of cases.slice(1)) {
-    vh.returns(sessionId, SLIP);
-    const [turn] = (await vh.pipeline.claim({ caller: MONET })).events;
+  for (const [idx, [title, impact, expectedKind]] of cases.slice(1).entries()) {
+    const { flow: vflow } = await vh.start({ requestId: `gate-verifier-owner-${idx}`, title: `本人判断確認${idx}`, dryStaff: true });
+    await vh.settle(); await vh.settle();
+    const sessionId = vh.flows.get(vflow.id).packages[0].sessionId;
+    const ev = vh.returns(sessionId, SLIP);
+    const [turn] = (await vh.pipeline.claim({ caller: MONET, ids: [ev.id] })).events;
     const out = await vh.pipeline.applyVerdict(turn.id, {
       verdict: 'needs_owner',
       note: `${title}が必要`,
@@ -1188,20 +1188,29 @@ test('the rework-limit escalation raises one item per package while it is open',
   assert.equal(flow.state, 'awaiting_decision');
   assert.equal(flow.packages[0].state, 'blocked');
 
-  // Once that item is answered, a later exhaustion asks again.
+  // Once that item is answered with rework, one rework grant is added; after it is spent, a later exhaustion asks again.
   await h.decisions.answerAsMonet({ id: first.decisionId, body: { optionIndex: 1 }, reason: '範囲を絞って続ける' });
   await h.settle(); await h.settle();
   const resumedDecision = h.decisionStore.get(first.decisionId);
   assert.equal(resumedDecision.delivery.state, 'delivered');
   assert.ok(resumedDecision.delivery.deliveredAt);
+  assert.equal(h.flows.get(first.flowId).packages[0].reworkGrants, 1);
+  const grantedReturn = h.returns(first.sessionId, SLIP);
+  const [grantedTurn] = (await h.pipeline.claim({ caller: MONET, ids: [grantedReturn.id] })).events;
+  const grantedOut = await h.pipeline.applyVerdict(grantedTurn.id, { verdict: 'rework', note: '追加1回の手直し', followup: 'fix once' }, { caller: MONET });
+  assert.equal(grantedOut.applied, 'rework');
+  assert.equal(grantedOut.decisionId, undefined);
+  assert.equal(h.flows.get(first.flowId).packages[0].rework, 1);
+
   const later = h.returns(first.sessionId, SLIP);
   const [next] = (await h.pipeline.claim({ caller: MONET, ids: [later.id] })).events;
   const third = await h.pipeline.applyVerdict(next.id, { verdict: 'rework', note: 'まだ通らない', followup: 'again' }, { caller: MONET });
+  assert.ok(third.decisionId);
   assert.notEqual(third.decisionId, first.decisionId);
   assert.equal(third.joined, undefined);
 });
 
-test('rework-limit answered with stop-work stops the session, marks delivery delivered, closes the flow, and prevents recurrence', async (t) => {
+test('rework-limit answered with stop-work sends nothing, stops the package, marks delivery delivered, closes the flow, and prevents recurrence', async (t) => {
   const h = harness(t, { config: { maxRework: 0 } });
   const item = await reworkLimitItem(h, 'r-stop-work', '件数を出す（停止選択）');
   const sendsBefore = h.calls.send.length;
@@ -1211,9 +1220,9 @@ test('rework-limit answered with stop-work stops the session, marks delivery del
   await h.decisions.answerAsMonet({ id: item.decisionId, body: { optionIndex: 0 }, reason: '上限到達のため作業を止めて要件を見直す' });
   await h.settle(); await h.settle();
 
-  // Session is stopped rather than told to continue working.
+  // Nothing is sent to the session (and the session is not destroyed so Monet may reopen it).
   assert.equal(h.calls.send.length, sendsBefore);
-  assert.deepEqual(h.calls.stop.slice(stopsBefore), [item.sessionId]);
+  assert.equal(h.calls.stop.length, stopsBefore);
 
   // Delivery settles from stored to delivered with a timestamp.
   const settledDecision = h.decisionStore.get(item.decisionId);
@@ -1221,15 +1230,19 @@ test('rework-limit answered with stop-work stops the session, marks delivery del
   assert.equal(settledDecision.delivery.state, 'delivered');
   assert.ok(settledDecision.delivery.deliveredAt);
 
-  // Package is marked stopped and the single-package flow closes cleanly.
+  // Package is marked stopped with stoppedAt/stopReason and the single-package flow closes cleanly.
   const flow = h.flows.get(item.flowId);
   assert.equal(flow.packages[0].state, 'stopped');
+  assert.ok(flow.packages[0].stoppedAt);
+  assert.equal(flow.packages[0].stopReason, 'decision_stop');
   assert.equal(flow.state, 'failed');
-  assert.equal(flow.failure?.code, 'decision_stopped');
+  assert.equal(flow.failure?.code, 'package_stopped');
 
-  // A late return from the stopped session never raises a duplicate decision.
+  // A late return from the stopped session is acked as noted and never raises a duplicate decision.
   const decisionsBefore = h.decisionStore.all().length;
-  h.returns(item.sessionId, SLIP);
+  const late = h.returns(item.sessionId, SLIP);
+  assert.equal(late.state, 'acked');
+  assert.equal(late.verdict?.verdict, 'noted');
   await h.settle();
   assert.equal(h.decisionStore.all().length, decisionsBefore);
 });
@@ -1263,15 +1276,15 @@ test('multi-package flow keeps sibling packages running after one package stops,
   await h.settle(); await h.settle();
 
   assert.equal(h.calls.send.length, sendsBefore);
-  assert.ok(h.calls.stop.includes(wp1Session));
-  assert.ok(!h.calls.stop.includes(wp2Session));
   let cur = h.flows.get(flow.id);
   assert.equal(cur.packages.find((p) => p.id === 'wp1').state, 'stopped');
   assert.equal(cur.packages.find((p) => p.id === 'wp2').state, 'running');
   assert.notEqual(cur.state, 'failed');
 
-  // Late return from stopped wp1 is ignored while flow is still active.
-  assert.equal(h.returns(wp1Session, SLIP), null);
+  // Late return from stopped wp1 is acked as noted without triggering gate or decision while flow is still active.
+  const late = h.returns(wp1Session, SLIP);
+  assert.equal(late.state, 'acked');
+  assert.equal(late.verdict?.verdict, 'noted');
 
   // Once wp2 verifies, no active or runnable packages remain (wp3 depends on stopped wp1), so flow closes cleanly.
   const ev2 = h.returns(wp2Session, SLIP);
@@ -1281,7 +1294,7 @@ test('multi-package flow keeps sibling packages running after one package stops,
   cur = h.flows.get(flow.id);
   assert.equal(cur.packages.find((p) => p.id === 'wp2').state, 'verified');
   assert.equal(cur.state, 'failed');
-  assert.equal(cur.failure?.code, 'decision_stopped');
+  assert.equal(cur.failure?.code, 'package_stopped');
 });
 
 test('advisor reconciliation: fast finish (same-ms timestamp) is harvested and auto-archived; capacity-queued idle advisor is not falsely failed', async (t) => {

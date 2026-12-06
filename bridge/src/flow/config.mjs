@@ -18,13 +18,14 @@ const PROFILE = /^[a-z0-9][a-z0-9._-]{0,62}$/;
 // During an owner-approved temporary Gemini API override, pi-api-neon-high and pi-api-hydrogen-high are permitted.
 const RETIRED = /^(?:astra|sol|luna|terra|gpt|codex|swe|devin|pi-(?:astra|sol|terra|openai|opencode-go|api|gemini-api|claude-api)|deepseek|dsh)|abliterated|uncensored|refuseless|colab|kimi|gemma/i;
 const CONFIG_KEYS = new Set(['schema', 'comment', 'advisorProfiles', 'advisorWhen', 'implementation', 'session', 'staff',
-  'maxRunningPackages', 'maxRework', 'tickMs', 'retryMs', 'inbox', 'verifier', 'guards', 'problems', 'source']);
+  'maxRunningPackages', 'maxRework', 'maxVerdictDecisions', 'tickMs', 'retryMs', 'inbox', 'verifier', 'guards', 'problems', 'source']);
 const OVERRIDE_ALLOWED_API = new Set(['pi-api-neon-high', 'pi-api-hydrogen-high']);
 export const SIZES = ['S', 'M', 'L'];
 export const RISKS = ['money', 'auth', 'delete', 'external_send', 'architecture', 'trade'];
 export const SHIPPED_LIMITS = Object.freeze({
   maxRunningPackages: 5,
   maxRework: 2,
+  maxVerdictDecisions: 2,
   maxWaitMinutes: 60,
   scope: 'owned-files-only',
   permissions: 'unchanged',
@@ -138,6 +139,7 @@ export function validateFlowConfig(raw, { apiOverride = geminiApiOverrideActive(
   const topMaxRework = clampInt(raw.maxRework ?? SHIPPED_LIMITS.maxRework, 'maxRework', 0, SHIPPED_LIMITS.maxRework);
   const limMaxRework = clampInt(rawLim.maxRework ?? SHIPPED_LIMITS.maxRework, 'guards_limits_maxRework', 0, SHIPPED_LIMITS.maxRework);
   const maxRework = Math.min(topMaxRework, limMaxRework);
+  const maxVerdictDecisions = clampInt(raw.maxVerdictDecisions ?? SHIPPED_LIMITS.maxVerdictDecisions, 'maxVerdictDecisions', 0, SHIPPED_LIMITS.maxVerdictDecisions);
   const maxWaitMinutes = clampInt(rawLim.maxWaitMinutes ?? SHIPPED_LIMITS.maxWaitMinutes, 'guards_limits_maxWaitMinutes', 1, SHIPPED_LIMITS.maxWaitMinutes);
   const guards = {
     failureIndex: {
@@ -172,6 +174,7 @@ export function validateFlowConfig(raw, { apiOverride = geminiApiOverrideActive(
     },
     maxRunningPackages,
     maxRework,
+    maxVerdictDecisions,
     tickMs: int(raw.tickMs ?? 15_000, 'tickMs', 1000, 600_000),
     retryMs: int(raw.retryMs ?? 30_000, 'retryMs', 0, 3_600_000),
     inbox: {
