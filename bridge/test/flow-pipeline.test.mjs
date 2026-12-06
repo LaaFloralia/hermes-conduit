@@ -1175,9 +1175,95 @@ test('the rework-limit escalation raises one item per package while it is open',
   // Once that item is answered, a later exhaustion asks again.
   await h.decisions.answerAsMonet({ id: first.decisionId, body: { optionIndex: 1 }, reason: '範囲を絞って続ける' });
   await h.settle(); await h.settle();
+  const resumedDecision = h.decisionStore.get(first.decisionId);
+  assert.equal(resumedDecision.delivery.state, 'delivered');
+  assert.ok(resumedDecision.delivery.deliveredAt);
   const later = h.returns(first.sessionId, SLIP);
   const [next] = (await h.pipeline.claim({ caller: MONET, ids: [later.id] })).events;
   const third = await h.pipeline.applyVerdict(next.id, { verdict: 'rework', note: 'まだ通らない', followup: 'again' }, { caller: MONET });
   assert.notEqual(third.decisionId, first.decisionId);
   assert.equal(third.joined, undefined);
+});
+
+test('rework-limit answered with stop-work stops the session, marks delivery delivered, closes the flow, and prevents recurrence', async (t) => {
+  const h = harness(t, { config: { maxRework: 0 } });
+  const item = await reworkLimitItem(h, 'r-stop-work', '件数を出す（停止選択）');
+  const sendsBefore = h.calls.send.length;
+  const stopsBefore = h.calls.stop.length;
+
+  // optionIndex 0 is the recommended option: 「この作業を止めて要件を見直す」.
+  await h.decisions.answerAsMonet({ id: item.decisionId, body: { optionIndex: 0 }, reason: '上限到達のため作業を止めて要件を見直す' });
+  await h.settle(); await h.settle();
+
+  // Session is stopped rather than told to continue working.
+  assert.equal(h.calls.send.length, sendsBefore);
+  assert.deepEqual(h.calls.stop.slice(stopsBefore), [item.sessionId]);
+
+  // Delivery settles from stored to delivered with a timestamp.
+  const settledDecision = h.decisionStore.get(item.decisionId);
+  assert.equal(settledDecision.status, 'answered');
+  assert.equal(settledDecision.delivery.state, 'delivered');
+  assert.ok(settledDecision.delivery.deliveredAt);
+
+  // Package is marked stopped and the single-package flow closes cleanly.
+  const flow = h.flows.get(item.flowId);
+  assert.equal(flow.packages[0].state, 'stopped');
+  assert.equal(flow.state, 'failed');
+  assert.equal(flow.failure?.code, 'decision_stopped');
+
+  // A late return from the stopped session never raises a duplicate decision.
+  const decisionsBefore = h.decisionStore.all().length;
+  h.returns(item.sessionId, SLIP);
+  await h.settle();
+  assert.equal(h.decisionStore.all().length, decisionsBefore);
+});
+
+test('multi-package flow keeps sibling packages running after one package stops, then closes cleanly once siblings settle', async (t) => {
+  const h = harness(t, { config: { maxRework: 0 } });
+  const { flow } = await h.start({ dryStaff: true, requestId: 'r-multi-stop', title: '並列パッケージの片側停止' });
+  await h.settle(); await h.settle();
+  // Inject a running sibling package (wp2) and a dependent package (wp3 after wp1) on the flow.
+  const wp1Session = h.flows.get(flow.id).packages[0].sessionId;
+  const wp2Session = 'ses_sibling00000002';
+  h.rows.set(wp2Session, { id: wp2Session, name: '実装｜兄弟パッケージ', phase: 'running', projectId: P, source: 'paseo', delegate: { sessionId: 'agent-wp2' } });
+  h.flows.update(flow.id, (draft) => {
+    const reqId = draft.packages[0].requirementId;
+    draft.packages.push(
+      { ...structuredClone(draft.packages[0]), id: 'wp2', title: '兄弟作業', sessionId: wp2Session, state: 'running', rework: 0, after: [] },
+      { ...structuredClone(draft.packages[0]), id: 'wp3', title: '後続作業', sessionId: null, state: 'waiting', rework: 0, after: ['wp1'] },
+    );
+    draft.packages[1].requirementId = reqId;
+    draft.packages[2].requirementId = reqId;
+  });
+
+  // wp1 hits rework limit and Monet chooses stop-work.
+  const ev1 = h.returns(wp1Session, SLIP);
+  const [turn1] = (await h.pipeline.claim({ caller: MONET, ids: [ev1.id] })).events;
+  const escalated = await h.pipeline.applyVerdict(turn1.id, { verdict: 'rework', note: '収束しない', followup: 'again' }, { caller: MONET });
+  assert.equal(escalated.escalated, 'rework_limit');
+
+  const sendsBefore = h.calls.send.length;
+  await h.decisions.answerAsMonet({ id: escalated.decisionId, body: { optionIndex: 0 }, reason: 'wp1を止めて見直す' });
+  await h.settle(); await h.settle();
+
+  assert.equal(h.calls.send.length, sendsBefore);
+  assert.ok(h.calls.stop.includes(wp1Session));
+  assert.ok(!h.calls.stop.includes(wp2Session));
+  let cur = h.flows.get(flow.id);
+  assert.equal(cur.packages.find((p) => p.id === 'wp1').state, 'stopped');
+  assert.equal(cur.packages.find((p) => p.id === 'wp2').state, 'running');
+  assert.notEqual(cur.state, 'failed');
+
+  // Late return from stopped wp1 is ignored while flow is still active.
+  assert.equal(h.returns(wp1Session, SLIP), null);
+
+  // Once wp2 verifies, no active or runnable packages remain (wp3 depends on stopped wp1), so flow closes cleanly.
+  const ev2 = h.returns(wp2Session, SLIP);
+  const [turn2] = (await h.pipeline.claim({ caller: MONET, ids: [ev2.id] })).events;
+  await h.pipeline.applyVerdict(turn2.id, verified(turn2.packet.acceptance.map((a) => a.id)), { caller: MONET });
+  await h.settle();
+  cur = h.flows.get(flow.id);
+  assert.equal(cur.packages.find((p) => p.id === 'wp2').state, 'verified');
+  assert.equal(cur.state, 'failed');
+  assert.equal(cur.failure?.code, 'decision_stopped');
 });

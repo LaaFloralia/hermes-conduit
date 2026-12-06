@@ -570,5 +570,30 @@ final class LAADecisionTests: XCTestCase {
         XCTAssertTrue(LAADecisionBoardView.cardTrailingStatus(stored, now: now)?.text.hasPrefix("記録済み") == true)
         XCTAssertEqual(LAADecisionBoardView.cardKeyLine(stored), .init(checked: true, key: "回答", value: "案dec_st"))
     }
+
+    func testDelegableItemsLeaveOwnerOpenListAndFoldIntoMonetQueue() {
+        let ownerOpen = LAADecision(id: "dec_o1", ref: "J1", title: "本人確認", summary: "", category: "owner")
+        let legacyOpen = LAADecision(id: "dec_l1", ref: "J2", title: "旧形式", summary: "", category: nil)
+        let sessionOpen = LAADecision(kind: .session, id: "ses_1", title: "会話質問", summary: "", sessionId: "ses_1")
+        let delegableOpen = LAADecision(id: "dec_d1", ref: "J47", title: "手直しが収束しません", summary: "",
+                                        impact: "【任せられる】手直しの上限に達しました", category: "delegable")
+        let unmarkedOpen = LAADecision(id: "dec_u1", ref: "J48", title: "未分類", summary: "", category: "unmarked")
+        let ownerFailed = answeredItem("dec_f1", at: "2026-12-06T07:30:00Z", by: "owner", delivery: "failed", category: "owner")
+        let monetPending = answeredItem("dec_mp", at: "2026-12-06T07:34:00Z", by: "monet", reason: "停止", delivery: "pending", waiting: true, category: "delegable")
+        let monetStored = answeredItem("dec_ms", at: "2026-12-06T07:34:00Z", by: "monet", reason: "停止", delivery: "stored", category: "delegable")
+
+        let board = LAADecisionBoard()
+        board.setForTesting([ownerOpen, legacyOpen, sessionOpen, delegableOpen, unmarkedOpen, ownerFailed, monetPending, monetStored], now: settledNow)
+
+        // Settled stored Monet answers leave active board items completely (under Answered).
+        XCTAssertFalse(board.items.contains { $0.id == "dec_ms" })
+        // Partitioning keeps delegable/unmarked items out of the owner's Open section.
+        let parts = LAADecisionBoardView.partitionBoard(board.items)
+        XCTAssertEqual(Set(parts.open.map(\.id)), ["dec_o1", "dec_l1", "ses_1"])
+        XCTAssertEqual(Set(parts.inFlight.map(\.id)), ["dec_f1"])
+        XCTAssertEqual(Set(parts.monetQueue.map(\.id)), ["dec_d1", "dec_u1", "dec_mp"])
+        XCTAssertEqual(board.count, 4, "owner open + legacy + session + owner failed; delegable/unmarked excluded")
+        XCTAssertEqual(board.badgeCount, 1, "only explicit open owner board item")
+    }
 }
 #endif

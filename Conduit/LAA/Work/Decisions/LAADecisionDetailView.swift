@@ -138,7 +138,14 @@ struct LAADecisionDetailView: View {
 
     private var header: some View {
         VStack(alignment: .leading, spacing: LAASpacing.x3) {
-            if let answer = item.answer { answeredLine(answer) }
+            if let answer = item.answer {
+                answeredLine(answer)
+            } else if item.isMonetQueue && item.status == "open" {
+                Text(verbatim: LAADecisionCopy.monetPendingNotice)
+                    .laaTextStyle(.secondary)
+                    .foregroundStyle(LAAColor.secondaryText)
+                    .accessibilityIdentifier("work.decision.monet-pending")
+            }
             if let source = headerMeta {
                 Text(verbatim: source).laaTextStyle(.secondary).monospacedDigit().foregroundStyle(LAAColor.secondaryText).lineLimit(1)
             }

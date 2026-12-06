@@ -313,10 +313,12 @@ export function createDecisionStore({ dir, now = () => Date.now() }) {
     reserve: (id, deviceId, body, retry = false) => mutate((s) => reserve(s, id, text(deviceId, 'deviceId', 200), body, retry)),
     reserveMonet: (id, body, reason) => mutate((s) => reserve(s, id, 'monet', body, false, proxyReason(reason))),
     // `queued`: the conversation accepted the answer into its queue behind a running turn.
-    settle(id, messageId, state, error = null, { queued = false } = {}) {
+    // `fromStored`: flow-owned delivery (source.paseoAgentId === null) confirmed after consumeDecision / consumeRaised.
+    settle(id, messageId, state, error = null, { queued = false, fromStored = false } = {}) {
       return mutate((s) => { const r = find(s, id);
         if (r.previousAttempt?.messageId === messageId) delete r.previousAttempt;
-        if (r.delivery?.messageId !== messageId || r.delivery.state !== 'pending') return r;
+        const allowed = fromStored ? (r.delivery?.state === 'pending' || r.delivery?.state === 'stored') : r.delivery?.state === 'pending';
+        if (r.delivery?.messageId !== messageId || !allowed) return r;
         delete r.previousAttempt;
         for (const key of WAIT_FIELDS) delete r.delivery[key];
         Object.assign(r.delivery, { state, error, deliveredAt: state === 'delivered' ? stamp() : null, ...(state === 'delivered' && queued ? { queued: true } : {}) }); r.updatedAt = stamp(); return r; });
