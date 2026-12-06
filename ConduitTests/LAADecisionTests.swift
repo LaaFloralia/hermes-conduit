@@ -493,7 +493,8 @@ final class LAADecisionTests: XCTestCase {
         let over = LAADecisionCopy.noteCount(String(repeating: "あ", count: 8010))
         XCTAssertEqual(over?.text, "10字多すぎます（8000字まで）")
         XCTAssertEqual(over?.over, true)
-        XCTAssertEqual(LAADecisionCopy.noteLength("👍🏽"), 2, "counted as the Bridge counts: code points")
+        let multiScalar = String(String.UnicodeScalarView([Unicode.Scalar(0x1F44D)!, Unicode.Scalar(0x1F3FD)!]))
+        XCTAssertEqual(LAADecisionCopy.noteLength(multiScalar), 2, "counted as the Bridge counts: code points")
     }
 
     /// The typed answer survives a refused send: the board keeps it, the
