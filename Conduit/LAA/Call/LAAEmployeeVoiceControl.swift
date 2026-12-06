@@ -489,6 +489,9 @@ private extension LAAEmployeeVoiceHost {
                     ? "別の通話を終了してください" : nil
             },
             consent: { [weak app] context in
+                // Isolated uncensored Monet is hard-pinned to Mac mini Local Live
+                // (never Gemini Live), so it never prompts for Gemini Live consent.
+                if LAAStaff(profile: context.profile) == .monetUncensored { return nil }
                 // The engine the Mac chose last. Local Live sends nothing to a
                 // third party, so it asks nothing.
                 if LAAStaff(profile: context.profile) != nil {
@@ -517,7 +520,10 @@ private extension LAAEmployeeVoiceHost {
                         guard !app.isVoiceCallInProgress, app.laaStaffCallPlan == nil else { return .failedCause(.busy) }
                         guard app.conversationIdentityProfile == context.profile,
                               app.activeSessionId == context.conversationID else { return .failedCause(.unknown) }
-                        employeePlan = app.laaEmployeeCallPlan(profile: context.profile, route: route)
+                        guard let plan = app.laaEmployeeCallPlan(profile: context.profile, route: route) else {
+                            return .failedCause(.noEngine)
+                        }
+                        employeePlan = plan
                     }
                     ownedPlan = employeePlan
                     ownsVoiceStart = true
@@ -650,7 +656,10 @@ private extension LAAEmployeeVoiceHost {
                     guard !app.isVoiceCallInProgress, app.laaStaffCallPlan == nil else { return .failedCause(.busy) }
                     guard app.conversationIdentityProfile == context.profile,
                           app.activeSessionId == context.conversationID else { return .failedCause(.unknown) }
-                    employeePlan = app.laaEmployeeCallPlan(profile: context.profile, route: route)
+                    guard let plan = app.laaEmployeeCallPlan(profile: context.profile, route: route) else {
+                        return .failedCause(.noEngine)
+                    }
+                    employeePlan = plan
                 }
                 ownedPlan = employeePlan
                 ownsVoiceStart = true

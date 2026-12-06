@@ -72,6 +72,8 @@ struct LAAEmployeeCallPlan: Equatable {
 
     static func make(profile: String, engine: VoiceCallEngine, savedVoice: String?, dashboardID: UUID? = nil) -> Self? {
         guard let staff = LAAStaff(profile: profile), staff.supportsCalls, engines.contains(engine) else { return nil }
+        // Isolated uncensored Monet is hard-pinned to Mac mini Local Live only (never Gemini Live or other cloud engines).
+        if staff == .monetUncensored, engine != .localLive { return nil }
         return Self(
             profile: profile,
             voice: LAAEmployeeCallVoice.resolved(savedVoice, staff: staff, engine: engine),
@@ -89,6 +91,8 @@ struct LAAEmployeeCallPlan: Equatable {
         case .engine(let engine):
             return make(profile: profile, engine: engine, savedVoice: savedVoice, dashboardID: dashboardID)
         case .haru(let fallback):
+            // Isolated uncensored Monet is hard-blocked from Colab Haru across all call surfaces.
+            guard staff != .monetUncensored else { return nil }
             if let fallback, !engines.contains(fallback) { return nil }
             let slot = HaruLiveProtocol.normalizedVoiceSlot(staff.rawValue)
             return Self(
@@ -110,6 +114,7 @@ struct LAAEmployeeCallPlan: Equatable {
               case .haru(let fallback?) = route,
               let staff = LAAStaff(profile: profile),
               Self.engines.contains(fallback) else { return nil }
+        if staff == .monetUncensored, fallback != .localLive { return nil }
         return Self(
             id: id,
             profile: profile,
@@ -144,6 +149,7 @@ struct LAAEmployeeCallVoice: Equatable, Identifiable {
     /// saved voice when available, else the employee's own default.
     static func resolved(_ saved: String?, staff: LAAStaff, engine: VoiceCallEngine) -> String? {
         if engine == .localLive { return "laa-\(staff.rawValue)" }
+        if staff == .monetUncensored { return nil }
         let names = choices(engine: engine).map(\.name)
         guard !names.isEmpty else { return nil }
         return saved.flatMap { names.contains($0) ? $0 : nil } ?? staff.defaultCallVoice(engine: engine)
@@ -167,7 +173,7 @@ extension LAAStaff {
         // Google's prebuilt voices (GeminiLiveVoice.all).
         switch self {
         case .monet: return "Leda"
-        case .monetUncensored: return "Algieba"
+        case .monetUncensored: return nil
         case .argus: return "Charon"
         case .cfo: return "Schedar"
         case .cio: return "Iapetus"
@@ -188,9 +194,9 @@ extension LAAStaff {
     var callIdentity: String {
         let workBoundary: String
         if self == .monetUncensored {
-            workBoundary = "You are the isolated uncensored Monet channel running purely on local Mac mini voice and local uncensored LLM: "
+            workBoundary = "You are the isolated uncensored Monet channel running purely on Mac mini Local Live voice and local uncensored LLM: "
                 + "never claim access to regular Monet's private data, Brain/Doc notes, memory, calendar, health, terminal, files, or web search, "
-                + "never use regular Monet prefixes (解・告・是・否), anime quotes, or stage directions, and never claim to create or dispatch "
+                + "never use regular Monet openers (解・告・是・否 or 個体名：○○), verbatim anime quotes, or stage directions, and never claim to create or dispatch "
                 + "Work sessions from this call; if asked to run Mac work, guide the president to continue in their local uncensored Work session."
         } else {
             workBoundary = "For calendar, tasks, Mac work and current facts, hand the work to the employee's chat with your tools; acknowledging alone "
@@ -278,9 +284,13 @@ extension AppState {
         }
     }
 
-    /// A resumed call stays on the engine its plan was made for (Haru never resumes saved calls).
+    /// A resumed call stays on the engine its plan was made for (Haru never resumes saved calls;
+    /// isolated uncensored Monet only resumes on Local Live when enabled).
     func laaVoiceResumeEngine(profile: String) -> VoiceCallEngine? {
         if laaStaffCallPlan?.isHaru == true { return nil }
+        if laaStaffCallPlan?.isIsolatedUncensoredCall == true || LAAStaff(profile: profile) == .monetUncensored {
+            return LAAStaffCallEngineStore.shared.config.isEnabled(.localLive) ? .localLive : nil
+        }
         return laaStaffCallPlan?.activeVoiceEngine ?? configuredLiveVoiceEngine(profile: profile)
     }
 

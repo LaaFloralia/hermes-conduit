@@ -55,10 +55,12 @@ final class LAAEmployeeCallPlanTests: XCTestCase {
     func testDefaultsAreDistinctGeminiVoicesAndLocalLiveUsesStaffSlots() throws {
         let voices = Set(GeminiLiveVoice.all.map(\.name))
         let callable = LAAStaff.allCases.filter { $0.supportsCalls }
-        let gemini = try callable.map {
+        let geminiEligible = callable.filter { $0 != .monetUncensored }
+        XCTAssertEqual(geminiEligible.count, 9, "Monet + 8 employees support Gemini Live")
+        let gemini = try geminiEligible.map {
             try XCTUnwrap(LAAEmployeeCallPlan.make(profile: "laa-\($0.rawValue)", engine: .geminiLive, savedVoice: nil))
         }
-        XCTAssertEqual(Set(gemini.compactMap(\.voice)).count, callable.count)
+        XCTAssertEqual(Set(gemini.compactMap(\.voice)).count, geminiEligible.count)
         XCTAssertTrue(gemini.allSatisfy { $0.voice.map(voices.contains) == true && $0.engine == .geminiLive })
         let local = try callable.map {
             try XCTUnwrap(LAAEmployeeCallPlan.make(profile: "laa-\($0.rawValue)", engine: .localLive, savedVoice: "Kore"))
@@ -70,12 +72,19 @@ final class LAAEmployeeCallPlanTests: XCTestCase {
         let uncensoredLocal = try XCTUnwrap(LAAEmployeeCallPlan.make(profile: "laa-monet-uncensored", engine: .localLive, savedVoice: nil))
         XCTAssertEqual(uncensoredLocal.voice, "laa-monet-uncensored")
         XCTAssertTrue(uncensoredLocal.isIsolatedUncensoredCall)
-        let uncensoredGemini = try XCTUnwrap(LAAEmployeeCallPlan.make(profile: "laa-monet-uncensored", engine: .geminiLive, savedVoice: nil))
-        XCTAssertEqual(uncensoredGemini.voice, "Algieba")
-        XCTAssertNotEqual(uncensoredGemini.voice, LAAStaff.monet.defaultCallVoice(engine: .geminiLive))
-        let uncensoredHaru = try XCTUnwrap(LAAEmployeeCallPlan.make(profile: "laa-monet-uncensored", route: .haru(fallback: .localLive), savedVoice: nil))
-        XCTAssertEqual(uncensoredHaru.voiceSlot, "monet-uncensored")
-        XCTAssertTrue(uncensoredHaru.isIsolatedUncensoredCall)
+        XCTAssertNil(LAAStaff.monetUncensored.defaultCallVoice(engine: .geminiLive), "Uncensored Monet has no Gemini prebuilt voice")
+        XCTAssertNil(LAAEmployeeCallPlan.make(profile: "laa-monet-uncensored", engine: .geminiLive, savedVoice: nil),
+                     "Uncensored Monet must never build a Gemini Live plan")
+        XCTAssertNil(LAAEmployeeCallPlan.make(profile: "laa-monet-uncensored", engine: .geminiLive, savedVoice: "Algieba"),
+                     "Saved Gemini voices must never allow a Gemini Live plan for uncensored Monet")
+        XCTAssertNil(LAAEmployeeCallPlan.make(profile: "laa-monet-uncensored", route: .engine(.geminiLive), savedVoice: nil),
+                     "Route .engine(.geminiLive) must fail closed for uncensored Monet")
+        XCTAssertNil(LAAEmployeeCallPlan.make(profile: "laa-monet-uncensored", route: .haru(fallback: .localLive), savedVoice: nil),
+                     "Uncensored Monet must never build a Haru Live plan")
+        XCTAssertNil(LAAEmployeeCallPlan.make(profile: "laa-monet-uncensored", route: .haru(fallback: .geminiLive), savedVoice: nil),
+                     "Uncensored Monet must never build a Haru Live plan with Gemini fallback")
+        XCTAssertNil(LAAEmployeeCallPlan.make(profile: "laa-monet-uncensored", route: .haru(fallback: nil), savedVoice: nil),
+                     "Uncensored Monet must never build a Haru Live plan without fallback")
         XCTAssertNil(LAAEmployeeCallPlan.make(profile: "laa-monet-dots", engine: .geminiLive, savedVoice: "Kore"))
         XCTAssertEqual(LAAEmployeeCallPlan.make(profile: "laa-monet", engine: .geminiLive, savedVoice: "vale")?.voice,
                        LAAStaff.monet.defaultCallVoice(engine: .geminiLive), "A voice Gemini doesn't have falls back to the employee's own")
@@ -85,6 +94,7 @@ final class LAAEmployeeCallPlanTests: XCTestCase {
     func testNoPlanCanNameGPTLiveOrAnotherEngine() {
         for engine in [VoiceCallEngine.gptLive, .grokLive, .qwenLive] {
             XCTAssertNil(LAAEmployeeCallPlan.make(profile: "laa-monet", engine: engine, savedVoice: nil), "\(engine)")
+            XCTAssertNil(LAAEmployeeCallPlan.make(profile: "laa-monet-uncensored", engine: engine, savedVoice: nil), "\(engine)")
         }
         XCTAssertEqual(LAAEmployeeCallPlan.engines, [.geminiLive, .localLive])
         XCTAssertFalse(VoiceModeChoice.offered.contains(.gpt), "LAA builds don't offer GPT-Live")
@@ -98,9 +108,15 @@ final class LAAEmployeeCallPlanTests: XCTestCase {
             XCTAssertFalse(identity.contains("GPT-Live"))
             XCTAssertFalse(identity.contains("runs on Gemini"))
         }
-        XCTAssertTrue(LAAStaff.monetUncensored.callIdentity.contains("isolated uncensored Monet channel"))
-        XCTAssertTrue(LAAStaff.monetUncensored.callIdentity.contains("local uncensored Work session"))
-        XCTAssertFalse(LAAStaff.monetUncensored.callIdentity.contains("Refuseless"))
+        let uncensoredIdentity = LAAStaff.monetUncensored.callIdentity
+        XCTAssertTrue(uncensoredIdentity.contains("isolated uncensored Monet channel"))
+        XCTAssertTrue(uncensoredIdentity.contains("Mac mini Local Live"))
+        XCTAssertTrue(uncensoredIdentity.contains("local uncensored Work session"))
+        XCTAssertTrue(uncensoredIdentity.contains("解・告・是・否"))
+        XCTAssertTrue(uncensoredIdentity.contains("個体名：○○"))
+        XCTAssertTrue(uncensoredIdentity.contains("verbatim anime quotes"))
+        XCTAssertTrue(uncensoredIdentity.contains("stage directions"))
+        XCTAssertFalse(uncensoredIdentity.contains("Refuseless"))
         XCTAssertFalse(LAAStaff.monet.callIdentity.contains("isolated uncensored Monet channel"))
     }
 
@@ -110,20 +126,219 @@ final class LAAEmployeeCallPlanTests: XCTestCase {
             defaults.removePersistentDomain(forName: suite)
         }
         let app = harness.appState
+        app.laaHaruOptInStore = LAAHaruOptInStore(defaults: harness.defaults)
+        let previousConsent = LiveVoiceProviderConsent.isGranted(.geminiLive)
+        defer { LiveVoiceProviderConsent.setGranted(previousConsent, for: .geminiLive) }
+        LiveVoiceProviderConsent.setGranted(true, for: .geminiLive)
+        app.geminiLiveTokenClient = app.laaStaffCallHostContext { _, _, _, _ in
+            ["ok": true, "available": true, "model": "fixture"]
+        }
+
+        // (a) Even with haru_live (promoted: true, excludedStaff: []) and gemini_live both enabled,
+        // laa-monet-uncensored stays pinned strictly to Mac mini Local Live.
         let allEnabled = LAAStaffCallEngineConfig(
             order: [.haruLive, .geminiLive, .localLive],
             engines: [
-                LAAStaffCallEngineName.haruLive.rawValue: .init(enabled: true, promoted: true, excludedStaff: []),
+                LAAStaffCallEngineName.haruLive.rawValue: .init(enabled: true, promoted: true, autoStart: true, excludedStaff: []),
                 LAAStaffCallEngineName.geminiLive.rawValue: .init(enabled: true),
                 LAAStaffCallEngineName.localLive.rawValue: .init(enabled: true),
             ]
         )
         LAAStaffCallEngineStore.shared.read = { allEnabled }
+        LAAStaffCallEngineStore.shared.adopt(allEnabled)
         XCTAssertTrue(allEnabled.isHaruExcluded(profile: "laa-monet-uncensored"))
+        XCTAssertTrue(allEnabled.isHaruExcluded(profile: "monet-uncensored"))
         let route = await app.laaStaffCallRoute(profile: "laa-monet-uncensored", surface: .phone)
         XCTAssertEqual(route, .engine(.localLive), "Uncensored Monet must stay strictly on Mac mini Local Live (18765)")
+        let watchRoute = await app.laaStaffCallRoute(profile: "laa-monet-uncensored", surface: .watch)
+        XCTAssertEqual(watchRoute, .engine(.localLive))
         let stdEngine = await app.laaStaffCallEngine(profile: "laa-monet-uncensored")
         XCTAssertEqual(stdEngine, .localLive)
+        // Default engine lookup (engine == nil) never inherits .geminiLive from store.engine.
+        XCTAssertEqual(LAAStaffCallEngineStore.shared.engine, .geminiLive)
+        let defaultPlan = try XCTUnwrap(app.laaEmployeeCallPlan(profile: "laa-monet-uncensored"))
+        XCTAssertEqual(defaultPlan.engine, .localLive)
+        XCTAssertEqual(defaultPlan.route, .engine(.localLive))
+
+        // (e) All 9 normal staff (monet + 8 employees) keep unchanged routing (Haru promoted + Gemini fallback).
+        let normalStaff: [LAAStaff] = [.monet, .argus, .cfo, .cio, .cos, .cso, .cto, .researcher, .design]
+        XCTAssertEqual(normalStaff.count, 9)
+        for staff in normalStaff {
+            let profile = "laa-\(staff.rawValue)"
+            XCTAssertFalse(allEnabled.isHaruExcluded(profile: profile), "\(profile) should remain Haru-eligible")
+            let staffRoute = await app.laaStaffCallRoute(profile: profile, surface: .phone)
+            XCTAssertEqual(staffRoute, .haru(fallback: .geminiLive), "\(profile) should keep Haru + Gemini fallback")
+            let staffEngine = await app.laaStaffCallEngine(profile: profile)
+            XCTAssertEqual(staffEngine, .geminiLive, "\(profile) should keep standard Gemini Live routing")
+        }
+
+        // (b) When local_live is disabled (even with Haru and Gemini enabled), uncensored Monet fails closed.
+        let localOff = LAAStaffCallEngineConfig(
+            order: [.haruLive, .geminiLive, .localLive],
+            engines: [
+                LAAStaffCallEngineName.haruLive.rawValue: .init(enabled: true, promoted: true, autoStart: true, excludedStaff: []),
+                LAAStaffCallEngineName.geminiLive.rawValue: .init(enabled: true),
+                LAAStaffCallEngineName.localLive.rawValue: .init(enabled: false, code: "switched_off"),
+            ]
+        )
+        LAAStaffCallEngineStore.shared.read = { localOff }
+        LAAStaffCallEngineStore.shared.adopt(localOff)
+        let offRoute = await app.laaStaffCallRoute(profile: "laa-monet-uncensored", surface: .phone)
+        XCTAssertNil(offRoute, "Uncensored Monet must fail closed when local_live is disabled")
+        let offEngine = await app.laaStaffCallEngine(profile: "laa-monet-uncensored")
+        XCTAssertNil(offEngine, "Uncensored Monet standard engine must fail closed when local_live is disabled")
+        XCTAssertNil(app.laaEmployeeCallPlan(profile: "laa-monet-uncensored"),
+                     "Uncensored Monet nil-engine plan must return nil when local_live is disabled")
+        XCTAssertNil(app.laaVoiceResumeEngine(profile: "laa-monet-uncensored"),
+                     "Uncensored Monet resume engine must fail closed when local_live is disabled")
+
+        // End-to-end phone coordinator fails with LAAStaffCallError.noEngine and places no CallKit call.
+        app.setActiveProfileForTesting("default")
+        app.noteBotChatSessionForTesting("uncensored-chat", profile: "laa-monet-uncensored")
+        app.activeSessionId = "uncensored-chat"
+        let kit = FakePlacedCallKit()
+        let placed = makePlacedCallsForTesting(appState: app, kit: kit)
+        let control = LAAEmployeeVoiceControl()
+        control.bind(app)
+        let calls = LAAEmployeeCallCoordinator(control: control)
+        calls.start(profile: "laa-monet-uncensored", name: LAAStaff.monetUncensored.name, conversationID: "uncensored-chat")
+        for _ in 0..<1_000 {
+            if case .failed? = calls.snapshot?.phase { break }
+            await Task.yield()
+        }
+        guard case .failed(let reason)? = calls.snapshot?.phase else {
+            calls.end()
+            XCTFail("Uncensored Monet call with local_live off must fail with noEngine")
+            return
+        }
+        XCTAssertEqual(reason, LAAStaffCallError.noEngine.reason)
+        XCTAssertNil(app.laaStaffCallPlan)
+        XCTAssertFalse(placed.isWaitingForCallAudio)
+        calls.end()
+    }
+
+    func testUncensoredMonetSkipsGeminiConsentVoicePickerPrewarmAndIsolatesLocalLiveTurns() async throws {
+        // Store engine is .geminiLive, Gemini consent is NOT granted, local_live is enabled.
+        useEngines(gemini: true, local: true)
+        let previousConsent = LiveVoiceProviderConsent.isGranted(.geminiLive)
+        LiveVoiceProviderConsent.setGranted(false, for: .geminiLive)
+        defer { LiveVoiceProviderConsent.setGranted(previousConsent, for: .geminiLive) }
+
+        let harness = CarPlayVoiceCoordinatorTests.makeSharedHarness()
+        addTeardownBlock { [defaults = harness.defaults, suite = harness.defaultsSuiteName] in
+            defaults.removePersistentDomain(forName: suite)
+        }
+        let app = harness.appState
+        app.setActiveProfileForTesting("default")
+
+        // (d) Voice picker & binding are nil for monet-uncensored even when store.engine == .geminiLive.
+        XCTAssertEqual(LAAStaffCallEngineStore.shared.engine, .geminiLive)
+        XCTAssertNil(app.laaEmployeeVoice(profile: "laa-monet-uncensored"))
+        XCTAssertNil(app.laaEmployeeVoiceBinding(profile: "laa-monet-uncensored"))
+        XCTAssertNotNil(app.laaEmployeeVoice(profile: "laa-monet"))
+        XCTAssertNotNil(app.laaEmployeeVoiceBinding(profile: "laa-monet"))
+
+        // Gemini consent is never prompted for monet-uncensored, while regular staff still asks.
+        let control = LAAEmployeeVoiceControl()
+        control.bind(app)
+        XCTAssertNil(
+            control.requiredConsent(for: LAAEmployeeCallContext(
+                id: UUID(), profile: "laa-monet-uncensored", name: LAAStaff.monetUncensored.name, conversationID: "u-1"
+            )),
+            "Uncensored Monet must never prompt for Gemini Live consent"
+        )
+        XCTAssertEqual(
+            control.requiredConsent(for: LAAEmployeeCallContext(
+                id: UUID(), profile: "laa-monet", name: LAAStaff.monet.name, conversationID: "m-1"
+            )),
+            .geminiLive
+        )
+
+        // Prewarm (`laa.voice.prepare`) is skipped for monet-uncensored even when capability & liveThread exist,
+        // and `localLiveTurns.resolveChat` refuses another profile's attached liveThread and creates in `laa-monet-uncensored`.
+        let transport = PlanTestRPCTransport()
+        let client = HermesClient(
+            connection: .init(baseUrl: "https://example.test", ticket: "test-ticket"),
+            profile: "default",
+            transportFactory: { transport },
+            monitorsPath: false
+        )
+        let connected = Task { try await client.connect() }
+        for _ in 0..<500 where transport.open == nil { try await Task.sleep(for: .milliseconds(2)) }
+        transport.open?(transport.socket)
+        try await connected.value
+        try transport.socket.event([
+            "type": "gateway.ready",
+            "payload": ["laa_voice_prepare": true, "replay_epoch": "unc-test"]
+        ])
+        for _ in 0..<500 where !transport.socket.methods.contains("client.capabilities") {
+            try await Task.sleep(for: .milliseconds(2))
+        }
+        if let capReq = transport.socket.requests.first(where: { $0["method"] as? String == "client.capabilities" }) {
+            try transport.socket.reply(capReq, [:])
+        }
+        defer { client.disconnect() }
+
+        app.client = client
+        app.connection = client.connection
+        app.isConnected = true
+        app.activeSessionId = "regular-monet-sess"
+        app.noteBotChatSessionForTesting("regular-monet-sess", profile: "laa-monet")
+        app.laaStaffCallPlan = try XCTUnwrap(app.laaEmployeeCallPlan(profile: "laa-monet-uncensored", engine: .localLive))
+        app.voiceBackgroundJobSupervisor.attachLiveThread(
+            VoiceThreadTarget(runtimeSessionID: "regular-monet-sess", storedSessionID: "regular-stored", title: "Monet", profile: "laa-monet")
+        )
+
+        XCTAssertTrue(client.laaHasVoicePrepare)
+        XCTAssertNil(app.scheduleLAALocalLivePrewarmIfNeeded(), "Isolated uncensored Monet must skip laa.voice.prepare (laa-agy prewarm)")
+        XCTAssertFalse(transport.socket.methods.contains("laa.voice.prepare"))
+
+        // Trigger a Local Live turn while regular Monet's thread is attached: must NOT submit to regular-monet-sess,
+        // must create a fresh session explicitly in `laa-monet-uncensored`.
+        let responder = Task { @MainActor in
+            var answered = Set<Int>()
+            while !Task.isCancelled {
+                for req in transport.socket.requests {
+                    guard let id = req["id"] as? Int, !answered.contains(id),
+                          let method = req["method"] as? String else { continue }
+                    switch method {
+                    case "session.create":
+                        answered.insert(id)
+                        try? transport.socket.reply(req, [
+                            "session_id": "unc-created-1",
+                            "stored_session_id": "unc-stored-1",
+                            "profile": "laa-monet-uncensored"
+                        ])
+                    case "session.active_list":
+                        answered.insert(id)
+                        try? transport.socket.reply(req, ["sessions": []])
+                    case "prompt.submit":
+                        answered.insert(id)
+                        try? transport.socket.reply(req, ["status": "streaming"])
+                    default:
+                        continue
+                    }
+                }
+                try? await Task.sleep(for: .milliseconds(5))
+            }
+        }
+        defer { responder.cancel() }
+
+        app.localLiveTurns.start(turnID: "unc-turn-1", text: "隔離確認")
+        for _ in 0..<500 where !transport.socket.methods.contains("prompt.submit") {
+            try await Task.sleep(for: .milliseconds(5))
+        }
+        let createReq = try XCTUnwrap(transport.socket.requests.first(where: { $0["method"] as? String == "session.create" }))
+        let createParams = try XCTUnwrap(createReq["params"] as? [String: Any])
+        XCTAssertEqual(createParams["profile"] as? String, "laa-monet-uncensored",
+                       "New turn chat must be created strictly in laa-monet-uncensored")
+        let submitReq = try XCTUnwrap(transport.socket.requests.first(where: { $0["method"] as? String == "prompt.submit" }))
+        let submitParams = try XCTUnwrap(submitReq["params"] as? [String: Any])
+        XCTAssertEqual(submitParams["session_id"] as? String, "unc-created-1",
+                       "Turn must never submit to another profile's attached chat")
+        XCTAssertNotEqual(submitParams["session_id"] as? String, "regular-monet-sess")
+        app.localLiveTurns.observe(.messageComplete(sessionId: "unc-created-1", messageId: "um-1", content: "確認しました。", reasoning: nil))
+        app.laaStaffCallPlan = nil
     }
 
     func testUncensoredMonetCallStaysIsolatedFromRegularMonetToolsMemoryAndGroups() async throws {
@@ -161,7 +376,10 @@ final class LAAEmployeeCallPlanTests: XCTestCase {
             }
             return ["ok": true, "available": true, "model": "fixture"]
         }
-        let plan = try XCTUnwrap(app.laaEmployeeCallPlan(profile: "laa-monet-uncensored", engine: .geminiLive))
+        // Factory refuses Gemini Live & Haru; defense-in-depth availability still strips memory/search/tools.
+        XCTAssertNil(app.laaEmployeeCallPlan(profile: "laa-monet-uncensored", engine: .geminiLive))
+        XCTAssertNil(app.laaEmployeeCallPlan(profile: "laa-monet-uncensored", route: .haru(fallback: .localLive)))
+        let plan = try XCTUnwrap(app.laaEmployeeCallPlan(profile: "laa-monet-uncensored", engine: .localLive))
         app.laaStaffCallPlan = plan
         let status = try await app.laaStaffGeminiAvailabilityForTesting(plan: plan)
         XCTAssertTrue(status.isAvailable)
@@ -854,6 +1072,67 @@ final class LAAEmployeeCallPlanTests: XCTestCase {
         XCTAssertEqual(app.effectiveVoiceThreadProfile(thread), "laa-researcher")
         XCTAssertFalse(app.isOpenChat(thread),
                        "another employee's workspace must not match the call's open chat")
+    }
+}
+
+private final class PlanTestRPCTransport: HermesWebSocketTransport {
+    let socket = PlanTestRPCSocket()
+    var open: ((any HermesWebSocket) -> Void)?
+    func makeSocket(
+        request: URLRequest,
+        onOpen: @escaping (any HermesWebSocket) -> Void,
+        onCloseBeforeOpen: @escaping (any HermesWebSocket) -> Void
+    ) -> any HermesWebSocket {
+        open = onOpen
+        return socket
+    }
+    func invalidate() {}
+}
+
+private final class PlanTestRPCSocket: HermesWebSocket, @unchecked Sendable {
+    private struct Disconnected: Error {}
+    private let lock = NSLock()
+    private var _requests: [[String: Any]] = []
+    private let stream = AsyncThrowingStream<URLSessionWebSocketTask.Message, Error>.makeStream()
+    private lazy var iterator = stream.stream.makeAsyncIterator()
+
+    var requests: [[String: Any]] { lock.withLock { _requests } }
+    var methods: [String] { requests.compactMap { $0["method"] as? String } }
+    var closeCode: URLSessionWebSocketTask.CloseCode { .invalid }
+
+    func resume() {}
+    func cancel(with closeCode: URLSessionWebSocketTask.CloseCode, reason: Data?) { drop() }
+
+    func send(_ message: URLSessionWebSocketTask.Message, completionHandler: @escaping @Sendable (Error?) -> Void) {
+        do {
+            if case .string(let text) = message,
+               let object = try JSONSerialization.jsonObject(with: Data(text.utf8)) as? [String: Any] {
+                lock.withLock { _requests.append(object) }
+            }
+            completionHandler(nil)
+        } catch {
+            completionHandler(error)
+        }
+    }
+
+    func receive() async throws -> URLSessionWebSocketTask.Message {
+        guard let message = try await iterator.next() else { throw Disconnected() }
+        return message
+    }
+
+    func drop() { stream.continuation.finish(throwing: Disconnected()) }
+
+    func deliver(_ payload: [String: Any]) throws {
+        let bytes = try JSONSerialization.data(withJSONObject: payload)
+        stream.continuation.yield(.string(String(decoding: bytes, as: UTF8.self)))
+    }
+
+    func event(_ body: [String: Any]) throws {
+        try deliver(["jsonrpc": "2.0", "method": "event", "params": body])
+    }
+
+    func reply(_ request: [String: Any], _ result: [String: Any]) throws {
+        try deliver(["jsonrpc": "2.0", "id": try XCTUnwrap(request["id"]), "result": result])
     }
 }
 #endif
