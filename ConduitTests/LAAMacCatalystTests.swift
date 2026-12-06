@@ -83,14 +83,6 @@ final class LAAMacCatalystTests: XCTestCase {
         XCTAssertEqual(LAAMacChatDetail.resolve(shown: true, hasConversation: false), .empty)
         XCTAssertEqual(LAAMacChatDetail.resolve(shown: false, hasConversation: true), .empty)
         XCTAssertEqual(LAAMacChatDetail.resolve(shown: false, hasConversation: false), .empty)
-        let id = UUID()
-        XCTAssertEqual(LAAMacChatDetail.resolve(shown: false, hasConversation: true, projectID: id), .project(id))
-        XCTAssertEqual(LAAMacChatDetail.resolve(shown: true, hasConversation: true, projectID: id), .project(id))
-        let selection = LAAChatsListSelection(projectID: id)
-        XCTAssertFalse(selection.isEmpty)
-        XCTAssertTrue(selection.matches(rowID: LAAChatsRowID.project(id)))
-        XCTAssertFalse(selection.matches(rowID: LAAChatsRowID.person("laa-monet")))
-        XCTAssertFalse(selection.matches(rowID: LAAChatsRowID.group(id.uuidString)))
     }
 
     /// The list marks the row whose conversation is open, and marks no person

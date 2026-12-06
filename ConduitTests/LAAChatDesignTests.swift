@@ -1,4 +1,5 @@
 #if LAA_BUILD
+import AVFAudio
 import XCTest
 import SwiftUI
 import UIKit
@@ -435,19 +436,7 @@ final class LAAChatDesignTests: XCTestCase {
         )
         LAAGroupsStore.shared.pick("laa-cto", in: allStaff)
 
-        // (1) Instant screen (Light + Dark)
-        let projectStore = LAAChatProjectStore(fileURL: nil)
-        let firstProject = try XCTUnwrap(projectStore.projects.first)
-        try projectStore.selectRoute(model: "gemini-4-neon", provider: "laa-agy", effort: "xhigh", in: firstProject.id)
-        try projectStore.updateContext("結論から簡潔に日本語で回答してください。", in: firstProject.id)
-        let dummyRuntime = SnapshotChatProjectRuntime()
-        for (suffix, style) in [("light", UIUserInterfaceStyle.light), ("dark", .dark)] {
-            try capture(name: "instant-\(suffix)", style: style) {
-                LAAChatProjectDetail(store: projectStore, id: firstProject.id, runtime: dummyRuntime, appState: appState)
-            }
-        }
-
-        // (2) All Staff screen (440x956 Light + Dark, plus 375x812 narrow with Stop visible)
+        // (1) All Staff screen (440x956 Light + Dark, plus 375x812 narrow with Stop visible)
         @ViewBuilder func allStaffPreview(showStop: Bool) -> some View {
             VStack(spacing: 0) {
                 // Header with Back / 90pt 4-member 3D showcase / Call clearance
@@ -580,7 +569,7 @@ final class LAAChatDesignTests: XCTestCase {
             }
         }
 
-        // (3) Tasks UI (Light + Dark)
+        // (2) Tasks UI (Light + Dark)
         let sampleTasksJSON = #"""
         [
           {"id":"11111111-1111-1111-1111-111111111111","identifier":"LAA-401","title":"All Staff 最終最適化のテスト検証","priority":1,"status":"started","stateName":"In Progress","dueDate":"2026-12-06","updatedAt":"2026-12-05T12:00:00Z"},
@@ -620,15 +609,54 @@ final class LAAChatDesignTests: XCTestCase {
             }
         }
     }
-}
 
-private final class SnapshotChatProjectRuntime: LAAChatProjectRuntime {
-    func create(_ request: LAAChatProjectCreate) async throws {}
-    func submit(_ request: LAAChatProjectSubmit) -> AsyncThrowingStream<LAAChatProjectEvent, Error> {
-        AsyncThrowingStream { continuation in
-            continuation.finish()
+    @MainActor
+    func testMusicPlayingHasNoImplicitAudioOwnership() throws {
+        let seam = AudioSession()
+        let coordinator = VoiceAudioSessionCoordinator(session: seam)
+        let app = AppState()
+        app.wakeOtherAudioProbe = { true }
+        for _ in ["cold launch", "foreground", "open chat", "receive reply"] {
+            XCTAssertThrowsError(try coordinator.acquire(.wakeListening))
+        }
+        XCTAssertFalse(app.responseHapticsMayUseCoreHaptics)
+        XCTAssertEqual(seam.positiveActivations, 0)
+        XCTAssertTrue(seam.configurations.isEmpty)
+        let explicit = try coordinator.acquire(.conversationCapture)
+        XCTAssertEqual(seam.positiveActivations, 1)
+        XCTAssertFalse(seam.configurations[0].contains(.mixWithOthers))
+        coordinator.release(explicit)
+    }
+
+    @MainActor
+    func testWorkFollowUpPhaseMappingAndDelivery() throws {
+        typealias R = LAAWorkMessageForm.Readiness
+        func resolve(_ phase: String, decision: Bool = false, stopping: Bool = false, successor: Bool = false) -> R {
+            .resolve(phase: phase, needsDecision: decision, stopPending: stopping, hasSuccessor: successor)
+        }
+        XCTAssertEqual(resolve("awaiting_decision"), .send)
+        XCTAssertEqual(resolve("running", decision: true), .send)
+        XCTAssertEqual(resolve("awaiting_review"), .send)
+        XCTAssertEqual(resolve("running", stopping: true), .confirmStop)
+        XCTAssertEqual(resolve("stop_unconfirmed"), .confirmStop)
+        XCTAssertEqual(resolve("stopped"), .resume)
+        XCTAssertEqual(resolve("stopped", successor: true), .successor)
+        XCTAssertEqual(resolve("unknown"), .refresh)
+        XCTAssertEqual(LAAWorkMessageForm.delivery(mode: R.send.mode, queue: true), "now")
+        XCTAssertNil(LAAWorkMessageForm.delivery(mode: R.resume.mode, queue: false))
+        XCTAssertFalse(R.confirmStop.canSend)
+    }
+
+    @MainActor private final class AudioSession: VoiceAudioSessionControlling {
+        let isOtherAudioPlaying = true
+        var configurations: [AVAudioSession.CategoryOptions] = []
+        var positiveActivations = 0
+        func setCategory(_ category: AVAudioSession.Category, mode: AVAudioSession.Mode, options: AVAudioSession.CategoryOptions) throws {
+            configurations.append(options)
+        }
+        func setActive(_ active: Bool, options: AVAudioSession.SetActiveOptions) throws {
+            if active { positiveActivations += 1 }
         }
     }
-    func replay(conversationID: UUID, turnID: UUID) async throws -> [LAAChatProjectEvent] { [] }
 }
 #endif

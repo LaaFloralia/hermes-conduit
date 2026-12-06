@@ -110,20 +110,19 @@ final class LAAChatsTests: XCTestCase {
         XCTAssertEqual(LAAChatsPreview.choose(live: nil, cached: nil, roster: "明日の予定です")?.text, "明日の予定です")
     }
 
-    func testMacSelectionMatchesMonetVariantsEmployeesAndRoomsButNeverProjects() {
+    func testMacSelectionMatchesMonetVariantsEmployeesAndRoomsButNeverUnknownPrefixes() {
         let monetID = LAAChatsRowID.person("laa-monet")
         let variantID = LAAChatsRowID.person("laa-monet-uncensored")
         let employeeID = LAAChatsRowID.person("laa-cfo")
         let roomID = LAAChatsRowID.room("room-1")
-        let projectUUID = UUID(uuidString: "11111111-2222-3333-4444-555555555555")!
-        let projectID = LAAChatsRowID.project(projectUUID)
+        let unknownID = "unknown.11111111-2222-3333-4444-555555555555"
 
         let monetSelected = LAAChatsListSelection(profile: "laa-monet", roomID: nil)
         XCTAssertTrue(monetSelected.matches(rowID: monetID))
         XCTAssertFalse(monetSelected.matches(rowID: variantID))
         XCTAssertFalse(monetSelected.matches(rowID: employeeID))
         XCTAssertFalse(monetSelected.matches(rowID: roomID))
-        XCTAssertFalse(monetSelected.matches(rowID: projectID))
+        XCTAssertFalse(monetSelected.matches(rowID: unknownID))
 
         let variantSelected = LAAChatsListSelection(profile: "laa-monet-uncensored", roomID: nil)
         XCTAssertTrue(variantSelected.matches(rowID: variantID))
@@ -132,12 +131,12 @@ final class LAAChatsTests: XCTestCase {
         let roomSelected = LAAChatsListSelection(profile: "laa-monet", roomID: "room-1")
         XCTAssertTrue(roomSelected.matches(rowID: roomID))
         XCTAssertFalse(roomSelected.matches(rowID: monetID))
-        XCTAssertFalse(roomSelected.matches(rowID: projectID))
+        XCTAssertFalse(roomSelected.matches(rowID: unknownID))
 
-        // Regression: slicing "project.<uuid>" by "room.".count produced "ect.<uuid>".
-        let slicedProjectSuffix = String(projectID.dropFirst("room.".count))
-        let collidingRoomSelection = LAAChatsListSelection(profile: nil, roomID: slicedProjectSuffix)
-        XCTAssertFalse(collidingRoomSelection.matches(rowID: projectID))
+        // Regression: slicing an unrelated prefix by "room.".count must never match.
+        let slicedSuffix = String(unknownID.dropFirst("room.".count))
+        let collidingRoomSelection = LAAChatsListSelection(profile: nil, roomID: slicedSuffix)
+        XCTAssertFalse(collidingRoomSelection.matches(rowID: unknownID))
     }
 
     /// A group row lights while its conversation (one of Monet's) is open;

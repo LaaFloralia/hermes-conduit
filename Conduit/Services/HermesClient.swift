@@ -1154,17 +1154,6 @@ final class HermesClient: ObservableObject {
     // Callback for stream events (set by AppState)
     var onEvent: ((StreamEvent) -> Void)?
 #if LAA_BUILD
-    // Logical Chat Projects are not staff sessions. Their contract events
-    // must never mutate AppState's active staff transcript.
-    var laaProjectEventHandlers: [UUID: ([String: AnyCodable]) -> Void] = [:]
-    /// Advertised on `gateway.ready` by a gateway that serves `laa.projects.*`.
-    /// An older gateway is refused before any prompt leaves the app.
-    private(set) var laaHasChatProjects = false
-
-    func laaProjectRPC(_ method: String, params: [String: Any]) async throws -> AnyCodable {
-        try await rpc(method, params: params, timeout: 12, scoped: false)
-    }
-
     /// Advertised on `gateway.ready` by a gateway that serves `laa.groups.*`
     /// (All Staff, 定期実行 and the owner's own groups). An older gateway is
     /// never sent a group's addressee: it refuses unknown `prompt.submit` keys.
@@ -1808,13 +1797,6 @@ final class HermesClient: ObservableObject {
         // Handle stream event notification
         if json.method == "event", let eventObject = json.params?.objectValue {
             #if LAA_BUILD
-            // Logical Chat Projects are not staff sessions: their scoped
-            // events never reach the staff transcript or its replay gate.
-            if let rawID = eventObject["turn_id"]?.stringValue, let id = UUID(uuidString: rawID),
-               let handler = laaProjectEventHandlers[id] {
-                handler(eventObject)
-                return
-            }
             if let sessionID = laaReplayFlight?.sessionID,
                eventObject["session_id"]?.stringValue == sessionID,
                LAAChatEventReplay.identity(eventObject) != nil {
@@ -1835,7 +1817,6 @@ final class HermesClient: ObservableObject {
             laaReplay.epoch = payload?["replay_epoch"]?.stringValue
             laaAdmitReasoningAdvertisement(payload?["reasoning_delta_optin"]?.boolValue)
             laaHasClientTurnID = payload?["client_turn_id"]?.boolValue == true
-            laaHasChatProjects = payload?["laa_chat_projects"]?.boolValue == true
             laaHasGroups = payload?["laa_groups"]?.boolValue == true
             laaHasGroupStock = payload?["laa_group_stock"]?.boolValue == true
             laaStockInterruptKeep = payload?["laa_stock_interrupt_keep"]?.boolValue == true
