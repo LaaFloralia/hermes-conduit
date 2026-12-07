@@ -193,20 +193,21 @@ test('verify gate & failure index: PATH includes ~/.local/bin, repo cwd honored,
   // Class-based consolidation: exit=127/126 verify_gate failures consolidate to ONE Finding;
   // ordinary exit=1 / rework failures return null and do not create noisy Findings.
   const findingStore = createFindingStore({ dir, now: () => T0 });
-  const e1 = { id: 'fai_1', packageId: 'wp1', kind: 'verify_gate', signature: 'laa-verify:a1:command:failed:exit=127:', signatureKey: '1111111111111111', count: 3, preconditions: ['profile=neon-high'], refutation: 'pass' };
-  const e2 = { id: 'fai_2', packageId: 'wp2', kind: 'verify_gate', signature: 'laa-verify:d4:command:failed:exit=126:|d5:command:failed:exit=1:', signatureKey: '2222222222222222', count: 4, preconditions: ['profile=opus-high'], refutation: 'pass' };
-  const e3 = { id: 'fai_3', packageId: 'wp2', kind: 'verify_gate', signature: 'laa-verify:a1:command:failed:exit=1:', signatureKey: '3333333333333333', count: 2, preconditions: ['profile=opus-high'], refutation: 'pass' };
-  const e4 = { id: 'fai_4', packageId: 'wp2', kind: 'rework', signature: 'rework:a5:x', signatureKey: '4444444444444444', count: 2, preconditions: ['profile=opus-high'], refutation: 'pass' };
+  const e1 = { id: 'fai_1', packageId: 'wp1', kind: 'verify_gate', cause: 'verify_env', causeCount: 1, signature: 'laa-verify:a1:command:failed:exit=127:', signatureKey: '1111111111111111', count: 3, preconditions: ['profile=neon-high'], refutation: 'pass', at: new Date(T0).toISOString(), firstAt: new Date(T0).toISOString() };
+  const e2 = { id: 'fai_2', packageId: 'wp2', kind: 'verify_gate', cause: 'verify_env', causeCount: 1, signature: 'laa-verify:d4:command:failed:exit=126:|d5:command:failed:exit=1:', signatureKey: '2222222222222222', count: 4, preconditions: ['profile=opus-high'], refutation: 'pass', at: new Date(T0 + 1000).toISOString(), firstAt: new Date(T0 + 1000).toISOString() };
+  const e3 = { id: 'fai_3', packageId: 'wp2', kind: 'verify_gate', cause: 'verify_checks', causeCount: 2, signature: 'laa-verify:a1:command:failed:exit=1:', signatureKey: '3333333333333333', count: 2, preconditions: ['profile=opus-high'], refutation: 'pass', at: new Date(T0).toISOString() };
+  const e4 = { id: 'fai_4', packageId: 'wp2', kind: 'rework', cause: 'rework', causeCount: 2, signature: 'rework:a5:x', signatureKey: '4444444444444444', count: 2, preconditions: ['profile=opus-high'], refutation: 'pass', at: new Date(T0).toISOString() };
   assert.equal(proposalKeyOf(e1), 'flow-failure-proposal:verify-env');
   assert.equal(proposalKeyOf(e2), 'flow-failure-proposal:verify-env');
   assert.equal(failureProposalKey(e1), 'flow-failure-proposal:verify-env');
   assert.equal(proposalKeyOf(e3), null);
   assert.equal(proposalKeyOf(e4), null);
-  const f1 = proposeImprovement({ entry: e1, findingStore });
-  const f2 = proposeImprovement({ entry: e2, findingStore });
+  assert.equal(proposeImprovement({ entry: e1, entries: [e1], findingStore }), null);
+  const f1 = proposeImprovement({ entry: e2, entries: [e1, e2], findingStore });
+  const f2 = proposeImprovement({ entry: e2, entries: [e1, e2], findingStore });
   assert.equal(f1.id, f2.id);
-  assert.equal(proposeImprovement({ entry: e3, findingStore }), null);
-  assert.equal(proposeImprovement({ entry: e4, findingStore }), null);
+  assert.equal(proposeImprovement({ entry: e3, entries: [e1, e2, e3], findingStore }), null);
+  assert.equal(proposeImprovement({ entry: e4, entries: [e1, e2, e4], findingStore }), null);
   assert.equal(findingStore.all().length, 1);
 });
 
@@ -274,8 +275,14 @@ test('verify gate: unrunnable exit=127 check hands back to Monet as check_unrunn
   const after = inbox.get(ev.id);
   assert.equal(after.handler, 'monet');
   assert.equal(after.packet.verification.state, 'check_unrunnable');
-  assert.equal(after.packet.verification.advisory, true);
   assert.equal(calls.send.length, 0, 'unrunnable check must NOT auto-rework worker');
+  assert.equal(findingStore.all().length, 0, 'first unrunnable occurrence (<2) records index without opening card yet');
+  // Second unrunnable occurrence reaches summed causeCount >= 2 and creates one aggregated card.
+  clock += 1000;
+  Object.assign(rows.get(sid), { phase: 'awaiting_review', attentionTimestamp: iso(), attentionReason: 'finished' });
+  pipeline.onTransition({ previous: 'running', current: structuredClone(rows.get(sid)) });
+  await pipeline.idle();
+  assert.equal(calls.send.length, 0, 'repeated unrunnable check must still NOT auto-rework worker');
   assert.equal(findingStore.all().length, 1);
   assert.equal(findingStore.all()[0].requestId, 'flow-failure-proposal:verify-env');
 });

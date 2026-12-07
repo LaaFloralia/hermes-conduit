@@ -6,10 +6,12 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { clampFlowLimits, loadFlowConfig, SHIPPED_LIMITS, validateFlowConfig } from '../src/flow/config.mjs';
 import {
+  causeCategoryOf,
   createFailureIndex,
   formatKnownFailures,
   normalizePreconditions,
   normalizeSignature,
+  proposalKeyOf,
   proposeImprovement,
 } from '../src/flow/failure-index.mjs';
 import { createFlowPipeline } from '../src/flow/pipeline.mjs';
@@ -184,19 +186,170 @@ test('failure index: checkRetry blocks ONLY identical retry (same package + same
   assert.ok(block.includes('how to refute:'));
   assert.equal(block.split('\n- known failure:').length - 1, 3);
 
-  // Proposal writes only systemic env/flow failures to findings store (idempotent, never edits code/config),
-  // while ordinary rework entries stay in failure-index without spamming Findings cards.
+  // Proposal writes only systemic categories (verify_env / verify_stages) once fresh causeCount >= 2,
+  // while ordinary rework and verify_checks entries return null and never create Findings cards.
   const findingStore = createFindingStore({ dir, now: () => clock });
-  assert.equal(proposeImprovement({ entry: matched[0], findingStore }), null);
+  assert.equal(proposeImprovement({ entry: matched[0], entries: idx.list(), findingStore }), null);
   assert.equal(findingStore.all().length, 0);
-  const envEntry = { ...matched[0], kind: 'verify_gate', signature: 'laa-verify:a1:command:failed:exit=127:' };
-  const envEntry2 = { ...matched[0], id: 'fai_2', packageId: 'wp2', kind: 'verify_gate', signature: 'laa-verify:d4:command:failed:exit=126:|d5:command:failed:exit=1:' };
-  const prop1 = proposeImprovement({ entry: envEntry, findingStore });
-  const prop2 = proposeImprovement({ entry: envEntry2, findingStore });
+  const envEntry = { ...matched[0], kind: 'verify_gate', cause: 'verify_env', causeCount: 1, signature: 'laa-verify:a1:command:failed:exit=127:', evidence: 'verify:aaaa1111' };
+  const envEntry2 = { ...matched[0], id: 'fai_2', packageId: 'wp2', flowId: 'flw_000000000002', kind: 'verify_gate', cause: 'verify_env', causeCount: 1, signature: 'laa-verify:d4:command:failed:exit=126:|d5:command:failed:exit=1:', evidence: 'verify:bbbb2222' };
+  assert.equal(proposeImprovement({ entry: envEntry, entries: [envEntry], findingStore }), null, 'single occurrence (<2) must not open a card');
+  const prop1 = proposeImprovement({ entry: envEntry2, entries: [envEntry, envEntry2], findingStore });
+  const prop2 = proposeImprovement({ entry: envEntry2, entries: [envEntry, envEntry2], findingStore });
   assert.equal(prop1.id, prop2.id);
   assert.equal(prop1.requestId, 'flow-failure-proposal:verify-env');
+  assert.equal(prop1.title, '検証コマンド実行不能の再発（機械照合）');
   assert.equal(findingStore.all().length, 1);
-  assert.ok(prop1.plan.includes('自動改変は行いません'));
+  assert.ok(prop1.evidence.includes('flow-failure-index.json'));
+  assert.ok(prop1.plan.includes('PATH'));
+});
+
+test('failure index aggregation: 6 distinct exit=127/126/spawn signatures across packages & flows produce 1 card and keep all raw rows; legacy rows excluded; exit=1/rework produce none; done/dismissed cools down', (t) => {
+  const dir = dirFor(t);
+  let clock = T0;
+  const now = () => clock;
+  const idx = createFailureIndex({ dir, now });
+  const findingStore = createFindingStore({ dir, now });
+
+  // Category & proposalKey classification checks.
+  assert.equal(causeCategoryOf({ signature: 'laa-verify:a1:command:failed:exit=127:', kind: 'verify_gate' }), 'verify_env');
+  assert.equal(causeCategoryOf({ signature: 'laa-verify:d4:command:failed:exit=126:|d5:command:failed:exit=1:', kind: 'verify_gate' }), 'verify_env');
+  assert.equal(causeCategoryOf({ signature: 'laa-verify:a3:command:error:exit=:spawn:ENOENT', kind: 'verify_gate' }), 'verify_env');
+  assert.equal(causeCategoryOf({ signature: 'verify_stages_missing:stage2_original_question_match', kind: 'rework' }), 'verify_stages');
+  assert.equal(causeCategoryOf({ signature: 'laa-verify:a1:command:failed:exit=1:', kind: 'verify_gate' }), 'verify_checks');
+  assert.equal(causeCategoryOf({ signature: 'laa-verify:a1:command:error:exit=:timeout', kind: 'verify_gate' }), 'verify_checks');
+  assert.equal(causeCategoryOf({ signature: 'rework:a5:x', kind: 'rework' }), 'rework');
+  assert.equal(causeCategoryOf({ signature: 'dispatch:quota_exhausted', kind: 'package_failed' }), 'rework');
+
+  assert.equal(proposalKeyOf({ signature: 'laa-verify:a1:command:failed:exit=127:', kind: 'verify_gate' }), 'flow-failure-proposal:verify-env');
+  assert.equal(proposalKeyOf({ signature: 'verify_stages_missing:stage3_independent_lineage', kind: 'rework' }), 'flow-failure-proposal:verify-stages');
+  assert.equal(proposalKeyOf({ signature: 'laa-verify:a1:command:failed:exit=1:', kind: 'verify_gate' }), null);
+  assert.equal(proposalKeyOf({ signature: 'rework:a5:x', kind: 'rework' }), null);
+  assert.equal(proposalKeyOf({ signature: 'dispatch:quota_exhausted', kind: 'package_failed' }), null);
+  assert.equal(proposalKeyOf({ signature: 'flow_failed:design:design_block_missing', kind: 'package_failed' }), null);
+
+  // Seed 2 legacy pre-migration rows (no cause, no causeCount) directly on disk.
+  const legacyAt = new Date(T0 - 60_000).toISOString();
+  writeFileSync(idx.file, JSON.stringify({
+    schema: 1,
+    entries: [
+      {
+        id: 'fai_0000000000000001', at: legacyAt, firstAt: legacyAt, count: 5,
+        flowId: 'flw_legacy000001', packageId: 'wp0', repo: '/Users/laa/dev/legacy-repo',
+        kind: 'verify_gate', signature: 'laa-verify:legacy1:command:failed:exit=127:',
+        signatureKey: 'aaaa000000000001', preconditions: ['profile=neon-high'],
+        preconditionHash: '1111111111111111', refutation: 'pass', evidence: 'verify:legacy1', byPackage: {},
+      },
+      {
+        id: 'fai_0000000000000002', at: legacyAt, firstAt: legacyAt, count: 4,
+        flowId: 'flw_legacy000002', packageId: 'wp0', repo: '/Users/laa/dev/legacy-repo',
+        kind: 'verify_gate', signature: 'laa-verify:legacy2:command:failed:exit=126:',
+        signatureKey: 'aaaa000000000002', preconditions: ['profile=neon-high'],
+        preconditionHash: '2222222222222222', refutation: 'pass', evidence: 'verify:legacy2', byPackage: {},
+      },
+    ],
+  }));
+
+  // First fresh verify_env row -> causeCount=1, legacy rows excluded -> summed causeCount=1 < 2 -> NO card!
+  const firstFresh = idx.record({
+    flowId: 'flw_000000000101', packageId: 'wp1', repo: '/Users/laa/dev/repo-a',
+    kind: 'verify_gate', signature: 'laa-verify:c1:command:failed:exit=127:',
+    preconditions: ['profile=neon-high'], refutation: 'fix path', evidence: 'verify:hash1',
+  });
+  assert.equal(firstFresh.entry.cause, 'verify_env');
+  assert.equal(firstFresh.entry.causeCount, 1);
+  assert.equal(proposeImprovement({ entry: firstFresh.entry, entries: idx.list(), findingStore }), null);
+  assert.equal(findingStore.all().length, 0);
+
+  // Record 5 more distinct verify_env signatures across different packages, repos, and flows (total 6 fresh rows).
+  const moreSpecs = [
+    { flowId: 'flw_000000000102', packageId: 'wp2', repo: '/Users/laa/dev/repo-b', signature: 'laa-verify:c2:command:failed:exit=126:', evidence: 'verify:hash2' },
+    { flowId: 'flw_000000000103', packageId: 'wp3', repo: '/Users/laa/dev/repo-c', signature: 'laa-verify:c3:command:failed:exit=127:|c4:command:failed:exit=1:', evidence: 'verify:hash3' },
+    { flowId: 'flw_000000000104', packageId: 'wp4', repo: '/Users/laa/dev/repo-d', signature: 'laa-verify:c5:command:error:exit=:spawn:ENOENT', evidence: 'verify:hash4' },
+    { flowId: 'flw_000000000105', packageId: 'wp5', repo: '/Users/laa/dev/repo-e', signature: 'laa-verify:c6:command:failed:exit=127:', evidence: 'verify:hash5' },
+    { flowId: 'flw_000000000106', packageId: 'wp6', repo: '/Users/laa/dev/repo-f', signature: 'laa-verify:c7:command:failed:exit=126:', evidence: 'verify:hash6' },
+  ];
+  let latestEntry = firstFresh.entry;
+  for (const spec of moreSpecs) {
+    clock += 60_000;
+    const rec = idx.record({ ...spec, kind: 'verify_gate', preconditions: ['profile=opus-high'], refutation: 'fix path' });
+    assert.equal(rec.entry.cause, 'verify_env');
+    assert.equal(rec.entry.causeCount, 1);
+    latestEntry = rec.entry;
+    proposeImprovement({ entry: rec.entry, entries: idx.list(), findingStore });
+  }
+
+  // Also record exit=1-only and rework rows (must produce NO cards).
+  clock += 60_000;
+  const checkFail = idx.record({
+    flowId: 'flw_000000000201', packageId: 'wp1', repo: '/Users/laa/dev/repo-a',
+    kind: 'verify_gate', signature: 'laa-verify:a1:command:failed:exit=1:',
+    preconditions: ['profile=neon-high'], refutation: 'pass test', evidence: 'verify:exit1',
+  });
+  assert.equal(checkFail.entry.cause, 'verify_checks');
+  assert.equal(proposeImprovement({ entry: checkFail.entry, entries: idx.list(), findingStore }), null);
+
+  const reworkRow = idx.record({
+    flowId: 'flw_000000000202', packageId: 'wp2', repo: '/Users/laa/dev/repo-b',
+    kind: 'rework', signature: 'rework:a2:assertion failed',
+    preconditions: ['profile=neon-high'], refutation: 'fix assertion', evidence: 'event:evt_1',
+  });
+  assert.equal(reworkRow.entry.cause, 'rework');
+  assert.equal(proposeImprovement({ entry: reworkRow.entry, entries: idx.list(), findingStore }), null);
+
+  // All 10 raw rows (2 legacy + 6 verify_env + 1 verify_checks + 1 rework) are preserved intact!
+  const allRows = idx.list();
+  assert.equal(allRows.length, 10);
+  const untouchedLegacy = allRows.find((r) => r.id === 'fai_0000000000000001');
+  assert.equal(untouchedLegacy.cause, undefined);
+  assert.equal(untouchedLegacy.causeCount, undefined);
+  assert.equal(untouchedLegacy.count, 5);
+
+  // Updating a legacy row for the first time starts its causeCount at 1 (not count + 1), then increments to 2.
+  clock += 60_000;
+  const updatedLegacy1 = idx.record({
+    flowId: 'flw_000000000301', packageId: 'wp9', repo: '/Users/laa/dev/legacy-repo',
+    kind: 'verify_gate', signature: 'laa-verify:legacy1:command:failed:exit=127:',
+    preconditions: ['profile=neon-high'], refutation: 'pass', evidence: 'verify:legacy-upd1',
+  });
+  assert.equal(updatedLegacy1.entry.count, 6);
+  assert.equal(updatedLegacy1.entry.cause, 'verify_env');
+  assert.equal(updatedLegacy1.entry.causeCount, 1);
+
+  clock += 60_000;
+  const updatedLegacy2 = idx.record({
+    flowId: 'flw_000000000302', packageId: 'wp9', repo: '/Users/laa/dev/legacy-repo',
+    kind: 'verify_gate', signature: 'laa-verify:legacy1:command:failed:exit=127:',
+    preconditions: ['profile=neon-high'], refutation: 'pass', evidence: 'verify:legacy-upd2',
+  });
+  assert.equal(updatedLegacy2.entry.count, 7);
+  assert.equal(updatedLegacy2.entry.causeCount, 2);
+
+  // Exactly ONE aggregated Finding card exists!
+  const cards = findingStore.all();
+  assert.equal(cards.length, 1);
+  const [card] = cards;
+  assert.equal(card.requestId, 'flow-failure-proposal:verify-env');
+  assert.equal(card.title, '検証コマンド実行不能の再発（機械照合）');
+  assert.ok([...card.title].length <= 40);
+  assert.ok([...card.found].length <= 600);
+  assert.ok([...card.evidence].length <= 1200);
+  assert.ok([...card.plan].length <= 1200);
+  assert.match(card.found, /計6回/);
+  assert.match(card.found, /6フロー/);
+  assert.ok(card.found.includes('exit=127'));
+  assert.ok(card.evidence.includes('flow-failure-index.json'));
+  assert.ok(card.evidence.includes('verify_env'));
+  assert.ok(card.evidence.includes(latestEntry.id));
+  assert.ok(card.evidence.includes('verify:hash6'));
+  assert.ok(card.plan.includes('PATH') && card.plan.includes('cwd'));
+
+  // Dismissing the card acts as cool-down: further verify_env records do NOT reopen it until pruned.
+  findingStore.dismiss(card.id);
+  const afterDismiss = proposeImprovement({ entry: updatedLegacy2.entry, entries: idx.list(), findingStore });
+  assert.equal(afterDismiss.id, card.id);
+  assert.equal(afterDismiss.status, 'dismissed');
+  assert.equal(findingStore.all().length, 1);
 });
 
 test('config guards (d3): shipped defaults are disabled with fixed limits; overrides exceeding limits are clamped to shipped values', (t) => {
@@ -415,6 +568,7 @@ test('pipeline laa-verify gate: records failure and blocks identical mechanical 
   const rows = new Map();
   const sessionStore = { get: (id) => (rows.has(id) ? structuredClone(rows.get(id)) : null), all: () => [...rows.values()].map((r) => structuredClone(r)) };
   const decisionStore = createDecisionStore({ dir, now });
+  const findingStore = createFindingStore({ dir, now });
   const inbox = createMonetInbox({ dir, now });
   const flows = createFlowStore({ dir, now });
   const requirements = createFlowRequirements({ projects, now });
@@ -438,7 +592,7 @@ test('pipeline laa-verify gate: records failure and blocks identical mechanical 
     },
   };
   const pipeline = createFlowPipeline({
-    flows, inbox, requirements, projects, sessionStore, decisionStore, runners, config, verifyGate, now,
+    flows, inbox, requirements, projects, sessionStore, decisionStore, findingStore, runners, config, verifyGate, now,
   });
 
   const { flow } = await pipeline.start({ projectId: P, requestId: 'r-vg-1', title: '機械検証の同一再送抑止', size: 'S', dryStaff: true });
@@ -467,4 +621,5 @@ test('pipeline laa-verify gate: records failure and blocks identical mechanical 
   assert.equal(calls.send.length, 1, 'identical second laa-verify failure must not resend');
   assert.equal(flows.get(flow.id).state, 'awaiting_decision');
   assert.equal(decisionStore.all().filter((d) => d.status === 'open').length, 1);
+  assert.equal(findingStore.all().length, 0, 'identical-retry raises decision board item without creating a Findings card');
 });

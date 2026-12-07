@@ -9,7 +9,7 @@ import { parseVerdict } from '../src/flow/parse.mjs';
 import { createFlowPipeline } from '../src/flow/pipeline.mjs';
 import { createFlowRequirements } from '../src/flow/requirements.mjs';
 import { createFlowStore } from '../src/flow/store.mjs';
-import { evaluateVerificationStages, modelFamily, selectVerifierRoute } from '../src/flow/verify-stages.mjs';
+import { evaluateVerificationStages, formatMultiStageGuidance, modelFamily, selectVerifierRoute } from '../src/flow/verify-stages.mjs';
 import { createProjectStore } from '../src/routes/projects.mjs';
 import { projectRequirements } from '../src/routes/project-requirements.mjs';
 import { createDecisionStore } from '../src/decisions/store.mjs';
@@ -180,7 +180,73 @@ test('evaluateVerificationStages: requires all 3 stages, rejects same-family whe
   assert.equal(detOk.stages.stage3.deterministicFallback, true);
 });
 
-test('pipeline integration: multiStageVerify hands back laa-verify stage1 pass, downgrades missing stage to rework, accepts only when all 3 stages pass', async (t) => {
+test('evaluateStage1 & formatMultiStageGuidance: advisory and check_unrunnable gate packets are non-binding and stage1 is evaluated from verdict.stages.stage1', () => {
+  const verifierConfig = { route: 'neon-high', fallbackRoute: 'opus-medium' };
+  const pkg = { id: 'wp1', profile: 'neon-xhigh' };
+  const selection = selectVerifierRoute({ implementingProfile: pkg.profile, verifierConfig });
+
+  for (const state of ['advisory', 'check_unrunnable']) {
+    const gate = {
+      state,
+      verdict: 'rework',
+      passed: ['a1'],
+      failed: ['a2'],
+      errors: [],
+      contentHash: 'abc1234567890def',
+      ...(state === 'advisory' ? { pendingPackages: ['wp2'] } : {}),
+    };
+    const event = { packet: { verification: gate } };
+
+    // Without verdict.stages.stage1 -> fails with stage1_not_passed (NOT laa_verify_failed).
+    const missingS1 = evaluateVerificationStages({
+      verdict: {
+        verdict: 'verified',
+        note: '確認済み',
+        stages: {
+          stage2: { status: 'passed', checkedItems: ['項目1'], evidence: '実物確認' },
+          stage3: { status: 'passed', verifierRoute: 'opus-medium' },
+        },
+      },
+      event,
+      pkg,
+      verifierConfig,
+    });
+    assert.equal(missingS1.ok, false);
+    assert.deepEqual(missingS1.missing, ['stage1_laa_verify']);
+    assert.equal(missingS1.reasons.stage1_laa_verify, 'stage1_not_passed');
+
+    // With verdict.stages.stage1 passed + evidence -> ACCEPTED despite non-binding gate rework!
+    const passedS1 = evaluateVerificationStages({
+      verdict: {
+        verdict: 'verified',
+        note: '全3段確認済み',
+        stages: {
+          stage1: { status: 'passed', evidence: 'node --test test/wp1.test.mjs exit 0' },
+          stage2: { status: 'passed', checkedItems: ['項目1'], evidence: '実物確認' },
+          stage3: { status: 'passed', verifierRoute: 'opus-medium' },
+        },
+      },
+      event,
+      pkg,
+      verifierConfig,
+    });
+    assert.equal(passedS1.ok, true);
+    assert.equal(passedS1.stages.stage1.source, 'verdict');
+    assert.equal(passedS1.stages.stage1.reason, 'stage1_recorded');
+
+    // Guidance tells Monet the gate is non-binding, lists passed/failed/contentHash, and does not say downgrades to rework.
+    const guidance = formatMultiStageGuidance({ selection, originalItems: ['項目1'], gate });
+    assert.ok(!guidance.includes('downgrades to rework'), 'guidance must not mention downgrade to rework');
+    assert.ok(guidance.includes('422 verification_stages_missing'));
+    assert.ok(guidance.includes(state));
+    assert.ok(guidance.includes('a1') && guidance.includes('a2'));
+    assert.ok(guidance.includes('abc1234567890def'));
+    assert.match(guidance, /own automated checks/i);
+    assert.match(guidance, /stage1/);
+  }
+});
+
+test('pipeline integration: multiStageVerify hands back laa-verify stage1 pass, rejects missing stages with 422 without worker rework or index record, and accepts resubmission', async (t) => {
   const dir = dirFor(t);
   let clock = T0;
   const now = () => clock;
@@ -190,7 +256,7 @@ test('pipeline integration: multiStageVerify hands back laa-verify stage1 pass, 
     retryMs: 0,
     staff: { rosterFile: join(dir, 'roster.yaml') },
     verifier: { profile: 'laa-monet', route: 'neon-high', fallbackRoute: 'opus-medium' },
-    guards: { multiStageVerify: { enabled: true } },
+    guards: { failureIndex: { enabled: true }, multiStageVerify: { enabled: true } },
   }));
   const config = () => loadFlowConfig({ file: join(dir, 'override.json'), apiOverride: false });
   const projects = createProjectStore({ file: join(dir, 'projects.json'), now });
@@ -259,23 +325,36 @@ test('pipeline integration: multiStageVerify hands back laa-verify stage1 pass, 
   // A small flow starts on Antigravity 3p Opus (seat gate), so the cross-family verifier is Neon High.
   assert.equal(turn1.packet.multiStageVerify.selection.route, 'neon-high');
   assert.ok(turn1.prompt.includes('MULTI-STAGE VERIFICATION'));
+  assert.ok(!turn1.prompt.includes('downgrades to rework'));
   assert.ok(turn1.prompt.includes('元の問い項目1: 出力に件数を含める'));
   assert.ok(turn1.prompt.includes('neon-high'));
 
   // Attempt verified without Stage 2/3 -> rejected back to Monet (422 verification_stages_missing)
-  // WITHOUT sending a bogus rework to the worker session or incrementing pkg.rework!
+  // WITHOUT sending a rework to the worker, incrementing pkg.rework, updating requirement, or recording failure index!
   await assert.rejects(
     () => pipeline.applyVerdict(turn1.id, {
       verdict: 'verified',
       note: '確認済み',
       acceptance: [{ id: 'a1', status: 'passed' }],
     }, { caller: MONET }),
-    (err) => err?.status === 422 && err?.code === 'verification_stages_missing'
+    (err) => err?.status === 422
+      && err?.code === 'verification_stages_missing'
       && err.message.includes('stage2_original_question_match')
-      && err.message.includes('stage3_independent_lineage'),
+      && err.message.includes('stage3_independent_lineage')
+      && err.message.includes('neon-high')
+      && err.message.includes('resubmit the same event with stages')
+      && err.message.includes('if stage1 is laa_verify_failed choose rework with a concrete followup or needs_owner')
+      && Array.isArray(err.details?.missing)
+      && err.details.missing.includes('stage2_original_question_match')
+      && err.details.missing.includes('stage3_independent_lineage')
+      && err.details.reasons?.stage2_original_question_match === 'stage2_not_passed'
+      && err.details.reasons?.stage3_independent_lineage === 'stage3_not_passed',
   );
   assert.equal(calls.send.length, 0, 'missing verification stages must NOT send rework to the worker');
   assert.equal(flows.get(flow.id).packages[0].rework, 0, 'missing verification stages must NOT increment worker rework');
+  assert.equal(flows.get(flow.id).packages[0].state, 'returned', 'package state must remain untouched');
+  assert.equal(inbox.get(turn1.id).state, 'claimed', 'event must stay claimed for resubmission');
+  assert.equal(pipeline.failureIndex.list().length, 0, 'missing stages must NOT record anything in failure index');
   assert.notEqual(projectRequirements(projects.get(P))[0].status, 'completed');
 
   // Monet resubmits the same claimed event with Stage 2 & Stage 3 recorded -> verified accepted!

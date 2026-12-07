@@ -11,12 +11,7 @@ const clip = (value, max) => {
 };
 
 const DETERMINISTIC_NOTE_RE = /同系統|別系統不可|決定論|コマンド(?:確認|検証|チェック)|deterministic|same[- ]family/i;
-
-export const STAGE_LABELS_JA = Object.freeze({
-  stage1_laa_verify: '第1段（自動試験・laa-verify）',
-  stage2_original_question_match: '第2段（元の問い照合）',
-  stage3_independent_lineage: '第3段（別系統確認）',
-});
+const NON_BINDING_GATE_STATES = new Set(['advisory', 'check_unrunnable', 'sibling_scope']);
 
 // Classifies an LAA profile name into its underlying model family.
 // Antigravity 3p Claude routes (agy-opus-*, agy-sonnet-*) share the anthropic
@@ -102,7 +97,7 @@ export function extractOriginalItems({ flow = null, requirement = null, event = 
 
 function evaluateStage1({ verdict, event }) {
   const gate = event?.packet?.verification ?? null;
-  if (gate) {
+  if (gate && !NON_BINDING_GATE_STATES.has(gate.state)) {
     const hasFailures = gate.verdict === 'rework'
       || (Array.isArray(gate.failed) && gate.failed.length > 0)
       || (Array.isArray(gate.errors) && gate.errors.length > 0);
@@ -241,7 +236,7 @@ export function evaluateVerificationStages({
   };
 }
 
-export function missingStagesFollowup(evaluation) {
+export function missingStagesMessage(evaluation) {
   const list = (evaluation?.missing ?? []).map((stage) => {
     const reason = evaluation?.reasons?.[stage] ?? 'missing';
     return `${stage} (${reason})`;
@@ -249,18 +244,27 @@ export function missingStagesFollowup(evaluation) {
   const routeHint = evaluation?.selection?.independent
     ? ` Required independent verifier route: ${evaluation.selection.route} (different family from ${evaluation.selection.implementingProfile}).`
     : ' No distinct model family is available: run a deterministic command check and record it in both stage3 and note.';
-  return `Multi-stage verification incomplete — cannot accept verified. Missing stage(s): ${list.join(', ')}.${routeHint} Complete all 3 stages (stage1 laa-verify/automated check, stage2 verbatim original-question match against observed results, stage3 independent lineage) and return a new Handoff Slip.`;
-}
-
-export function missingStagesNote(evaluation) {
-  const labels = (evaluation?.missing ?? []).map((stage) => STAGE_LABELS_JA[stage] ?? stage);
-  return clip(`多段検証の未記録により手直し扱い（不足: ${labels.join('・')}）`, 200);
+  return `Multi-stage verification incomplete — cannot accept verified. Missing stage(s): ${list.join(', ')}.${routeHint} Complete all 3 stages and resubmit the same event with stages; if stage1 is laa_verify_failed choose rework with a concrete followup or needs_owner.`;
 }
 
 export function formatMultiStageGuidance({ selection, originalItems = [], gate = null } = {}) {
+  let stage1Line;
+  if (gate && NON_BINDING_GATE_STATES.has(gate.state)) {
+    const passedIds = Array.isArray(gate.passed) && gate.passed.length ? gate.passed.join(', ') : 'none';
+    const failedIds = [...(Array.isArray(gate.failed) ? gate.failed : []), ...(Array.isArray(gate.errors) ? gate.errors : [])];
+    const failedText = failedIds.length ? failedIds.join(', ') : 'none';
+    const pendingText = Array.isArray(gate.pendingPackages) && gate.pendingPackages.length
+      ? `; pendingPackages=[${gate.pendingPackages.join(', ')}]`
+      : '';
+    stage1Line = `- Stage 1 (laa-verify / automated checks): Gate packet is non-binding (state=${gate.state}${pendingText}; passed=[${passedIds}]; failed=[${failedText}]; contentHash=${gate.contentHash ?? 'none'}). Run this package's own automated checks and record stage1.status="passed" with concrete command/evidence.`;
+  } else if (gate?.verdict === 'passed' || gate?.state === 'stage1_passed' || gate?.state === 'needs_human') {
+    stage1Line = `- Stage 1 (laa-verify / automated checks): PASSED via laa-verify (${gate.contentHash ?? 'sealed'})`;
+  } else {
+    stage1Line = '- Stage 1 (laa-verify / automated checks): Record stage1.status="passed" with concrete automated check command/evidence.';
+  }
   const lines = [
-    'MULTI-STAGE VERIFICATION (all 3 stages required to accept verdict="verified"; missing any stage downgrades to rework):',
-    `- Stage 1 (laa-verify / automated checks): ${gate?.verdict === 'passed' || gate?.state === 'stage1_passed' ? `PASSED via laa-verify (${gate.contentHash ?? 'sealed'})` : 'Record stage1.status="passed" with concrete automated check command/evidence.'}`,
+    'MULTI-STAGE VERIFICATION (all 3 stages required to accept verdict="verified"; missing any stage returns 422 verification_stages_missing and leaves the event claimed for resubmission):',
+    stage1Line,
     '- Stage 2 (original-question match): Verify EACH verbatim owner item below against observed artifacts/outputs, NOT against the session\'s summary. Record stage2.status="passed", checkedItems, and observed evidence.',
     ...(originalItems.length ? originalItems.map((item, i) => `    ${i + 1}. ${item}`) : ['    (check requirement title and every acceptance item against observed artifacts)']),
     selection?.independent

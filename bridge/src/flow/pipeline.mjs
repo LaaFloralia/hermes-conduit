@@ -28,7 +28,7 @@ import { mergeAcceptance } from './requirements.mjs';
 import { routePackageProfile } from './routing.mjs';
 import { pickStaff, readRoster } from './staffing.mjs';
 import { CLOSED_STATES, PACKAGE_ID } from './store.mjs';
-import { evaluateVerificationStages, extractOriginalItems, missingStagesFollowup, missingStagesNote, selectVerifierRoute } from './verify-stages.mjs';
+import { evaluateVerificationStages, extractOriginalItems, missingStagesMessage, selectVerifierRoute } from './verify-stages.mjs';
 import { FLOW_SETTLED, settledFlowDecisions } from '../decisions/settled.mjs';
 
 // A temporary Gemini API override maps every allowed profile to pi-api-*; the seat gate stands aside then.
@@ -99,8 +99,11 @@ export function createFlowPipeline({ flows, inbox, requirements, projects, sessi
     if (!guards.failureIndex.enabled || !resolvedFailureIndex) return null;
     try {
       const recorded = resolvedFailureIndex.record({ ...input, limits: guards.failureIndex });
-      if ((input.propose === true || recorded.entry.count >= 2) && findingStore) {
-        try { proposeImprovement({ entry: recorded.entry, findingStore }); } catch { /* Proposal never blocks flow state. */ }
+      if (findingStore) {
+        try {
+          const entries = resolvedFailureIndex.list({ limits: guards.failureIndex });
+          proposeImprovement({ entry: recorded.entry, entries, findingStore });
+        } catch { /* Proposal never blocks flow state. */ }
       }
       return recorded;
     } catch (error) {
@@ -931,8 +934,7 @@ export function createFlowPipeline({ flows, inbox, requirements, projects, sessi
     const requirement = requirements.get(projectId, event.requirementId);
     const flow = event.flowId ? flows.get(event.flowId) : null;
     const pkg = flow && event.packageId ? flow.packages.find((item) => item.id === event.packageId) ?? null : null;
-    const repo = pkg?.repo ?? flow?.request?.repo ?? null;
-    const checks = gateChecks(requirement, { repo });
+    const checks = gateChecks(requirement, { cwd: pkg?.repo ?? flow?.request?.repo ?? undefined });
     if (!checks.length) return false;
     inbox.annotate(event.id, { handler: GATE_HANDLER, projectId, packet: { verification: { state: 'running', by: CODE_VERIFIER, startedAt: stamp(), checks: checks.length } } });
     report('verify_gate_started', { inboxEventId: event.id, requirementId: requirement.id, checks: checks.length });
@@ -962,17 +964,17 @@ export function createFlowPipeline({ flows, inbox, requirements, projects, sessi
     const guards = activeGuards(cfg);
     const patch = acceptancePatch(requirement.acceptance ?? [], evidence);
     if (evidence.verdict === 'rework') {
-      const hasOpenSiblings = Boolean(
-        flow && pkg && flow.packages.some(
-          (item) => item.requirementId === pkg.requirementId && item.id !== pkg.id && !PACKAGE_SETTLED.includes(item.state),
-        ),
-      );
-      if (hasOpenSiblings) {
-        handBack(id, { ...summary, state: 'sibling_scope', advisory: true });
+      const pendingPackages = flow && pkg
+        ? flow.packages
+          .filter((item) => item.requirementId === pkg.requirementId && item.id !== pkg.id && item.state !== 'verified')
+          .map((item) => item.id)
+        : [];
+      if (pendingPackages.length > 0) {
+        handBack(id, { ...summary, state: 'advisory', pendingPackages });
         return;
       }
       const failedMechanical = (evidence.checks ?? []).filter((r) => MECHANICAL.includes(r.type) && r.status !== 'passed');
-      const isUnrunnableCheck = (r) => r.exitCode === 127 || r.exitCode === 126 || String(r.reason ?? '').startsWith('spawn:');
+      const isUnrunnableCheck = (r) => r.exitCode === 126 || r.exitCode === 127 || (r.status === 'error' && String(r.reason ?? '').startsWith('spawn:'));
       if (failedMechanical.length > 0 && failedMechanical.every(isUnrunnableCheck)) {
         if (guards.failureIndex.enabled && resolvedFailureIndex) {
           const failedIds = summary.failed.concat(summary.errors).sort();
@@ -990,10 +992,9 @@ export function createFlowPipeline({ flows, inbox, requirements, projects, sessi
             refutation: 'Verification runner PATH/executable resolves and check runs with a valid exit status.',
             evidence: `verify:${evidence.contentHash}`,
             ownerTexts: ownerTextsOf(flow, requirement),
-            propose: true,
           }, cfg);
         }
-        handBack(id, { ...summary, state: 'check_unrunnable', advisory: true });
+        handBack(id, { ...summary, state: 'check_unrunnable' });
         return;
       }
       requirements.update(projectId, requirement.id, { acceptance: patch.acceptance }, 'bridge');
@@ -1026,7 +1027,6 @@ export function createFlowPipeline({ flows, inbox, requirements, projects, sessi
           refutation,
           evidence: `verify:${evidence.contentHash}`,
           ownerTexts,
-          propose: retryCheck.block,
         }, cfg);
         if (retryCheck.block && flow && pkg) {
           const pending = openVerdictDecision(flow, pkg.id, IDENTICAL_RETRY_TITLE);
@@ -1348,7 +1348,9 @@ export function createFlowPipeline({ flows, inbox, requirements, projects, sessi
     if (isSession && effective === 'verified' && guards.multiStageVerify.enabled) {
       const stageEval = evaluateVerificationStages({ verdict, event, flow, pkg, requirement, session, verifierConfig: cfg.verifier });
       if (!stageEval.ok) {
-        throw new BridgeError(422, 'verification_stages_missing', missingStagesFollowup(stageEval));
+        throw new BridgeError(422, 'verification_stages_missing', missingStagesMessage(stageEval), {
+          details: { missing: stageEval.missing, reasons: stageEval.reasons },
+        });
       }
       result.stages = stageEval.stages;
       result.verifierSelection = stageEval.selection;
@@ -1429,7 +1431,6 @@ export function createFlowPipeline({ flows, inbox, requirements, projects, sessi
         refutation,
         evidence: `event:${event.id}${session ? `:session:${session.id}` : ''}`,
         ownerTexts,
-        propose: retryCheck.block,
       }, cfg);
       if (retryCheck.block && pkg) {
         effective = 'needs_owner';

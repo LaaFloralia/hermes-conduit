@@ -562,8 +562,8 @@ test('C7: runnable command filter, sibling_scope handback with verifyPrompt guid
   // Requirement with only prose checks produces empty gateChecks (gate skipped).
   assert.deepEqual(gateChecks({ status: 'in_progress', acceptance: [{ id: 'a1', text: '確認', check: '返却票に結果があること' }] }), []);
 
-  // C7(b): sibling_scope handback when another package of the same requirement is still open.
-  const h = harness(t, { config: { maxRework: 2 }, verifyGate: 'inline' });
+  // C7(b): advisory handback when another package of the same requirement is not verified.
+  const h = harness(t, { config: { maxRework: 2, guards: { multiStageVerify: { enabled: true } } }, verifyGate: 'inline' });
   const { flow } = await h.start({ requestId: 'r-sibling-scope', title: '並列パッケージの機械検証範囲' });
   await h.settle(); await h.settle();
   const reqId = h.flows.get(flow.id).requirementIds[0];
@@ -582,21 +582,22 @@ test('C7: runnable command filter, sibling_scope handback with verifyPrompt guid
   const ev = h.returns(wp1Sid, SLIP);
   await h.pipeline.idle();
 
-  // Handed back to Monet with state sibling_scope: no automatic rework and no rework count!
+  // Handed back to Monet with state advisory and pendingPackages: no automatic rework and no rework count!
   const storedEv = h.inbox.get(ev.id);
   assert.equal(storedEv.handler, 'monet');
   assert.equal(storedEv.state, 'new');
-  assert.equal(storedEv.packet.verification.state, 'sibling_scope');
+  assert.equal(storedEv.packet.verification.state, 'advisory');
+  assert.deepEqual(storedEv.packet.verification.pendingPackages, ['wp2']);
   assert.equal(h.calls.send.length, sendsBefore);
   assert.equal(h.flows.get(flow.id).packages[0].rework, 0);
 
-  // Claim prompt instructs Monet to judge the package against its own completion.
+  // Claim prompt instructs Monet that the advisory gate is non-binding and to run the package's own checks.
   const [claimed] = (await h.pipeline.claim({ caller: MONET, ids: [ev.id] })).events;
-  assert.match(claimed.prompt, /sibling_scope/);
-  assert.match(claimed.prompt, /own completion/i);
+  assert.match(claimed.prompt, /advisory/);
+  assert.match(claimed.prompt, /own automated checks/i);
 
-  // Once sibling wp2 is stopped (or waived/verified), mechanical failure triggers normal code rework.
-  h.flows.setPackage(flow.id, 'wp2', (draft) => { draft.state = 'stopped'; });
+  // Once sibling wp2 is verified, mechanical failure triggers normal code rework.
+  h.flows.setPackage(flow.id, 'wp2', (draft) => { draft.state = 'verified'; });
   await h.pipeline.applyVerdict(claimed.id, { verdict: 'noted', note: '次へ進む' }, { caller: MONET });
   const evAfter = h.returns(wp1Sid, SLIP);
   await h.pipeline.idle();

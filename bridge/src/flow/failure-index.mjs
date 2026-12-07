@@ -133,23 +133,30 @@ export function formatKnownFailures(entries = [], { max = SHIPPED_LIMITS.failure
   return lines.join('\n');
 }
 
-// Consolidates only systemic infrastructure/environment failure classes into one
-// proposal key per class instead of creating noisy Findings for ordinary reworks
-// or per-package check-ID permutations. Returns null when a failure should stay
-// in flow-failure-index.json without creating a Findings card.
-export function proposalKeyOf(entry) {
-  const sig = String(entry?.signature ?? '').toLowerCase();
-  const kind = String(entry?.kind ?? '').toLowerCase();
-  if (kind === 'verify_gate' || sig.startsWith('laa-verify:')) {
-    if (/(?:exit=127|exit=126|spawn:|enoent|command not found)/i.test(sig)) {
-      return 'flow-failure-proposal:verify-env';
-    }
-    return null;
+// Classifies a failure row into its aggregated cause category.
+export function causeCategoryOf({ signature = '', kind = '' } = {}) {
+  const sig = String(signature ?? '').toLowerCase();
+  if (sig.startsWith('verify_stages_missing:')) return 'verify_stages';
+  if (sig.startsWith('laa-verify:')) {
+    const parts = sig.slice('laa-verify:'.length).split('|');
+    const isVerifyEnv = parts.some((part) => (
+      part.includes('exit=126:')
+      || part.includes('exit=127:')
+      || (part.includes(':error:') && /\bspawn\b/.test(part.slice(part.indexOf(':error:') + ':error:'.length)))
+    ));
+    return isVerifyEnv ? 'verify_env' : 'verify_checks';
   }
-  if (kind === 'rework' || sig.startsWith('rework:')) return null;
-  if (sig.startsWith('flow_failed:advise:')) return 'flow-failure-proposal:flow-advise';
-  if (sig.startsWith('flow_failed:')) return 'flow-failure-proposal:flow-failed';
-  if (sig.startsWith('dispatch:')) return 'flow-failure-proposal:dispatch';
+  void kind;
+  return 'rework';
+}
+
+// Maps only systemic categories to a single aggregated Findings requestId.
+// Package-level categories (verify_checks, rework) return null: they stay in
+// flow-failure-index.json, KNOWN FAILURES prompts, and identical-retry checks.
+export function proposalKeyOf(entry) {
+  const category = causeCategoryOf(entry ?? {});
+  if (category === 'verify_env') return 'flow-failure-proposal:verify-env';
+  if (category === 'verify_stages') return 'flow-failure-proposal:verify-stages';
   return null;
 }
 
@@ -157,21 +164,107 @@ export function failureProposalKey(entry) {
   return proposalKeyOf(entry);
 }
 
-// Writes an improvement idea only as a proposal to the existing findings store.
-// Never modifies prompts, config, code or limits.
-export function proposeImprovement({ entry, findingStore } = {}) {
+const PROPOSAL_TITLES = Object.freeze({
+  verify_env: '検証コマンド実行不能の再発（機械照合）',
+  verify_stages: '多段検証の記録漏れ再発（要件フロー）',
+});
+
+// Writes an aggregated improvement proposal to the existing findings store once
+// fresh rows of the same systemic category accumulate causeCount >= 2.
+// Never modifies prompts, config, code or limits, and ignores pre-migration rows
+// that carry no causeCount.
+export function proposeImprovement({ entry, entries, findingStore } = {}) {
   if (!entry || !findingStore || typeof findingStore.add !== 'function') return null;
   const requestId = proposalKeyOf(entry);
   if (!requestId) return null;
-  const preText = Array.isArray(entry.preconditions) && entry.preconditions.length
-    ? entry.preconditions.join(', ')
-    : '記録なし';
-  const title = requestId === 'flow-failure-proposal:verify-env'
-    ? '失敗再発の改善提案（検証環境）'
-    : clip('失敗再発の改善提案', 40);
-  const found = clip(`同一の失敗署名「${entry.signature}」が${entry.count ?? 1}回発生しました。前提条件: ${preText}`, 600);
-  const evidence = clip(`failure-index:${entry.id} (${entry.evidence || 'pointer-none'})`, 1200);
-  const plan = clip(`手順・受入条件・反証条件（${entry.refutation}）を見直し、次回設計の参考案として検討します（自動改変は行いません）。`, 1200);
+  const category = causeCategoryOf(entry);
+  const pool = Array.isArray(entries) ? entries : [entry];
+  const rows = pool.filter((row) => (
+    row
+    && Number.isInteger(row.causeCount)
+    && row.causeCount >= 1
+    && (row.cause ?? causeCategoryOf(row)) === category
+  ));
+  const totalOccurrences = rows.reduce((sum, row) => sum + row.causeCount, 0);
+  if (totalOccurrences < 2) return null;
+
+  const sortedRows = [...rows].sort((a, b) => (Date.parse(b.at) || 0) - (Date.parse(a.at) || 0));
+  const latest = sortedRows[0] ?? entry;
+
+  const flowIds = new Set();
+  const targets = [];
+  const seenTargets = new Set();
+  const addTarget = (repo, pkgId) => {
+    const r = typeof repo === 'string' && repo.trim() ? repo.trim().replace(/^\/Users\/[^/]+\//, '~/') : null;
+    const p = typeof pkgId === 'string' && pkgId.trim() ? pkgId.trim() : null;
+    const label = r && p ? `${r}#${p}` : (r || p);
+    if (label && !seenTargets.has(label)) {
+      seenTargets.add(label);
+      targets.push(label);
+    }
+  };
+  const exitCounts = new Map();
+  let firstMs = Infinity;
+  let lastMs = -Infinity;
+  let firstAt = null;
+  let lastAt = null;
+
+  for (const row of sortedRows) {
+    if (typeof row.flowId === 'string' && row.flowId.trim()) flowIds.add(row.flowId.trim());
+    const bpEntries = Object.entries(row.byPackage ?? {});
+    if (bpEntries.length) {
+      for (const [pkgKey, meta] of bpEntries) {
+        if (typeof meta?.flowId === 'string' && meta.flowId.trim()) flowIds.add(meta.flowId.trim());
+        addTarget(row.repo, pkgKey);
+      }
+    } else {
+      addTarget(row.repo, row.packageId);
+    }
+    const sig = String(row.signature ?? '');
+    const seenExits = new Set();
+    for (const match of sig.matchAll(/exit=(\d+)/g)) seenExits.add(`exit=${match[1]}`);
+    if (!seenExits.size && /:error:[^|]*\bspawn\b/i.test(sig)) seenExits.add('spawn');
+    for (const code of seenExits) exitCounts.set(code, (exitCounts.get(code) ?? 0) + row.causeCount);
+
+    const f = row.firstAt ?? row.at;
+    const fMs = Date.parse(f);
+    if (Number.isFinite(fMs) && fMs < firstMs) { firstMs = fMs; firstAt = f; }
+    const l = row.at;
+    const lMs = Date.parse(l);
+    if (Number.isFinite(lMs) && lMs > lastMs) { lastMs = lMs; lastAt = l; }
+  }
+
+  const targetSummary = targets.slice(0, 5).join(', ') || '記録なし';
+  const topExits = [...exitCounts.entries()]
+    .sort((a, b) => (b[1] - a[1]) || a[0].localeCompare(b[0]))
+    .slice(0, 4)
+    .map(([code, count]) => `${code}(${count})`)
+    .join(', ') || '該当なし';
+  const span = `${firstAt ?? '不明'}〜${lastAt ?? '不明'}`;
+  const title = clip(PROPOSAL_TITLES[category] ?? '検証失敗の再発（機械照合）', 40);
+  const found = category === 'verify_env'
+    ? clip(
+      `機械照合の実行不能（${category}）が計${totalOccurrences}回・${flowIds.size}フロー（${sortedRows.length}署名）で再発しています。対象: ${targetSummary}。主な終了コード: ${topExits}。期間: ${span}。`,
+      600,
+    )
+    : clip(
+      `多段検証の記録漏れ（${category}）が計${totalOccurrences}回・${flowIds.size}フロー（${sortedRows.length}署名）で再発しています。対象: ${targetSummary}。期間: ${span}。`,
+      600,
+    );
+  const latestEvidence = latest.evidence || 'unpointed';
+  const evidence = clip(
+    `flow-failure-index.json category=${category} rows=${sortedRows.length} total=${totalOccurrences} latest=${latest.id} evidence=${latestEvidence}`,
+    1200,
+  );
+  const plan = category === 'verify_env'
+    ? clip(
+      `証跡（${latest.id} / ${latestEvidence}）を起点に、機械照合ゲート（bridge/src/verify/gate.mjs・laa-verify.mjs）の実行PATH、受入checkのコマンド判定、既定cwdの解決を点検し、実行不能の環境要因を是正します。`,
+      1200,
+    )
+    : clip(
+      `証跡（${latest.id} / ${latestEvidence}）を起点に、多段検証の判定入力と422差し戻し経路（bridge/src/flow/verify-stages.mjs・pipeline.mjs）を点検し、記録漏れの発生要因を是正します。`,
+      1200,
+    );
   return findingStore.add({
     requestId,
     title,
@@ -227,6 +320,8 @@ export function createFailureIndex({ dir, file = null, now = () => Date.now(), l
     const normRepo = normalizeRepo(repo);
     const cleanPkg = typeof packageId === 'string' && packageId.trim() ? clip(packageId.trim(), 48) : null;
     const cleanFlow = typeof flowId === 'string' && flowId.trim() ? clip(flowId.trim(), 48) : null;
+    const resolvedKind = kind || 'rework';
+    const cause = causeCategoryOf({ signature: normSig, kind: resolvedKind });
     const at = new Date(now()).toISOString();
 
     return store.mutate((doc) => {
@@ -235,10 +330,14 @@ export function createFailureIndex({ dir, file = null, now = () => Date.now(), l
       if (existing) {
         existing.at = at;
         existing.count = (existing.count ?? 1) + 1;
+        existing.cause = cause;
+        existing.causeCount = Number.isInteger(existing.causeCount) && existing.causeCount >= 1
+          ? existing.causeCount + 1
+          : 1;
         existing.flowId = cleanFlow ?? existing.flowId;
         existing.packageId = cleanPkg ?? existing.packageId;
         existing.repo = normRepo ?? existing.repo;
-        existing.kind = kind || existing.kind;
+        existing.kind = resolvedKind || existing.kind;
         existing.preconditions = normPre;
         existing.preconditionHash = preHash;
         existing.refutation = normRefute;
@@ -260,10 +359,12 @@ export function createFailureIndex({ dir, file = null, now = () => Date.now(), l
         at,
         firstAt: at,
         count: 1,
+        cause,
+        causeCount: 1,
         flowId: cleanFlow,
         packageId: cleanPkg,
         repo: normRepo,
-        kind: kind || 'rework',
+        kind: resolvedKind,
         signature: normSig,
         signatureKey: sigKey,
         preconditions: normPre,

@@ -11,6 +11,7 @@ import { createProjectStore } from '../src/routes/projects.mjs';
 import { projectRequirements } from '../src/routes/project-requirements.mjs';
 import { createDecisionStore } from '../src/decisions/store.mjs';
 import { createDecisionService } from '../src/decisions/service.mjs';
+import { createFindingStore } from '../src/findings/store.mjs';
 import { createCompletionReporter } from '../src/notify/completion-report.mjs';
 import { createMonetInbox } from '../src/monet/inbox.mjs';
 import { geminiApiOverrideActive } from '../src/sessions/gemini-api-override.mjs';
@@ -1354,4 +1355,164 @@ test('staffSynthesis gate: advisor omitting staffSynthesis when staff contribute
   await h.settle();
   assert.equal(h.flows.get(flow.id).advisor.state, 'done');
   assert.equal(h.flows.get(flow.id).design.staffSynthesis.length, 2);
+});
+
+test('verify gate: startGate passes package/flow repo as cwd; advisory and check_unrunnable hand back without rework; mixed failures keep rework path', async (t) => {
+  const h = harness(t, { config: { maxRework: 2, guards: { failureIndex: { enabled: true }, multiStageVerify: { enabled: true } } } });
+  const findingStore = createFindingStore({ dir: h.dir, now: () => h.clock.now });
+  const seenChecks = [];
+  let nextEvidence = null;
+  const verifyGate = {
+    enabled: () => true,
+    run: async ({ checks }) => {
+      seenChecks.push(structuredClone(checks));
+      return { evidence: nextEvidence(checks), path: join(h.dir, 'ev.json') };
+    },
+  };
+  const pipeline = createFlowPipeline({
+    flows: h.flows,
+    inbox: h.inbox,
+    requirements: h.requirements,
+    projects: h.projects,
+    sessionStore: { get: (id) => (h.rows.has(id) ? structuredClone(h.rows.get(id)) : null), all: () => [...h.rows.values()].map((r) => structuredClone(r)) },
+    decisionStore: h.decisionStore,
+    decisions: h.decisions,
+    findingStore,
+    runners: {
+      async runStaff() { return { state: 'absent', reason: 'dry', ms: 0 }; },
+      async startSession(input) {
+        h.calls.start.push(structuredClone(input));
+        const id = `ses_${createHash('sha256').update(input.requestId).digest('hex').slice(0, 16)}`;
+        if (!h.rows.has(id)) {
+          h.rows.set(id, { id, name: input.name, phase: 'running', projectId: input.projectId, profile: input.profile, delegate: { origin: 'laa-bridge', sessionId: `agent-${id}` }, attentionTimestamp: null });
+        }
+        return { sessionId: id, created: true };
+      },
+      async lastReply(id) { return h.replies.get(id) ?? ''; },
+      async send(input) { h.calls.send.push(input); return { queued: false }; },
+      async stop(id) { h.calls.stop.push(id); },
+      async archive() {},
+    },
+    config: h.config,
+    now: () => h.clock.now,
+    verifyGate,
+  });
+
+  const { flow } = await pipeline.start({
+    projectId: P,
+    requestId: 'r-gate-adv',
+    title: '参考照合と実行不能の保護',
+    repo: '/Users/laa/dev/hermes-conduit',
+    size: 'S',
+    dryStaff: true,
+  });
+  await h.settle(pipeline);
+  await h.settle(pipeline);
+  const reqId = h.flows.get(flow.id).requirementIds[0];
+  h.requirements.update(P, reqId, {
+    acceptance: [
+      { id: 'a1', text: 'wp1の項目', check: 'true', status: 'open' },
+      { id: 'a2', text: 'wp2の項目', check: 'true', status: 'open' },
+    ],
+  }, 'bridge');
+  h.flows.update(flow.id, (draft) => {
+    const base = structuredClone(draft.packages[0]);
+    draft.packages.push({ ...base, id: 'wp2', title: '兄弟作業', sessionId: null, state: 'waiting', after: ['wp1'], rework: 0 });
+  });
+  const wp1Sid = h.flows.get(flow.id).packages[0].sessionId;
+
+  // 1) Advisory: sibling wp2 is not verified -> gate rework is advisory (no acceptance patch, no rework, no failure index, no streak).
+  nextEvidence = () => ({
+    verdict: 'rework',
+    contentHash: 'advhash000000001',
+    finishedAt: new Date(h.clock.now).toISOString(),
+    summary: { passed: ['a1'], failed: ['a2'], errors: [], deferred: [] },
+    checks: [
+      { id: 'a1', type: 'command', status: 'passed', exitCode: 0 },
+      { id: 'a2', type: 'command', status: 'failed', exitCode: 1, output: 'not yet built' },
+    ],
+  });
+  const evAdv = h.returns(wp1Sid, SLIP, { through: pipeline });
+  await pipeline.idle();
+  assert.equal(seenChecks.at(-1)[0].cwd, '/Users/laa/dev/hermes-conduit', 'startGate passes pkg/flow repo as cwd');
+  assert.equal(h.calls.send.length, 0);
+  assert.equal(h.flows.get(flow.id).packages[0].rework, 0);
+  assert.equal(pipeline.failureIndex.list().length, 0);
+  assert.deepEqual(h.requirementsOf().find((r) => r.id === reqId).acceptance.map((a) => a.status), ['open', 'open']);
+  const storedAdv = h.inbox.get(evAdv.id);
+  assert.equal(storedAdv.handler, 'monet');
+  assert.equal(storedAdv.state, 'new');
+  assert.equal(storedAdv.packet.verification.state, 'advisory');
+  assert.deepEqual(storedAdv.packet.verification.pendingPackages, ['wp2']);
+
+  // Claim advisory event -> multiStage guidance lists passed/failed/contentHash and accepts stage1 from verdict.
+  const [claimedAdv] = (await pipeline.claim({ caller: MONET, ids: [evAdv.id] })).events;
+  assert.ok(claimedAdv.prompt.includes('state=advisory'));
+  assert.ok(claimedAdv.prompt.includes('advhash000000001'));
+  await pipeline.applyVerdict(claimedAdv.id, { verdict: 'noted', note: '次へ進む' }, { caller: MONET });
+
+  // 2) Mark sibling wp2 verified -> unrunnable-only checks (exit=127 & spawn error) hand back as check_unrunnable without rework, record index.
+  h.flows.setPackage(flow.id, 'wp2', (draft) => { draft.state = 'verified'; });
+  nextEvidence = () => ({
+    verdict: 'rework',
+    contentHash: 'unrunhash0000001',
+    finishedAt: new Date(h.clock.now).toISOString(),
+    summary: { passed: [], failed: ['a1'], errors: ['a2'], deferred: [] },
+    checks: [
+      { id: 'a1', type: 'command', status: 'failed', exitCode: 127, output: 'not found' },
+      { id: 'a2', type: 'command', status: 'error', reason: 'spawn:ENOENT' },
+    ],
+  });
+  const evUnrun1 = h.returns(wp1Sid, SLIP, { through: pipeline });
+  await pipeline.idle();
+  assert.equal(h.calls.send.length, 0);
+  assert.equal(h.flows.get(flow.id).packages[0].rework, 0);
+  assert.equal(pipeline.failureIndex.list().length, 1);
+  assert.equal(findingStore.all().length, 0, 'single unrunnable occurrence (<2) does not open Findings card yet');
+  const storedUnrun1 = h.inbox.get(evUnrun1.id);
+  assert.equal(storedUnrun1.handler, 'monet');
+  assert.equal(storedUnrun1.packet.verification.state, 'check_unrunnable');
+  const [claimedUnrun1] = (await pipeline.claim({ caller: MONET, ids: [evUnrun1.id] })).events;
+  assert.ok(claimedUnrun1.prompt.includes('state=check_unrunnable'));
+  assert.ok(claimedUnrun1.prompt.includes('unrunhash0000001'));
+  await pipeline.applyVerdict(claimedUnrun1.id, { verdict: 'noted', note: '環境確認中' }, { caller: MONET });
+
+  // Second unrunnable occurrence (exit=126) -> still no rework, summed causeCount=2 -> opens 1 aggregated Findings card.
+  nextEvidence = () => ({
+    verdict: 'rework',
+    contentHash: 'unrunhash0000002',
+    finishedAt: new Date(h.clock.now).toISOString(),
+    summary: { passed: ['a1'], failed: ['a2'], errors: [], deferred: [] },
+    checks: [
+      { id: 'a1', type: 'command', status: 'passed', exitCode: 0 },
+      { id: 'a2', type: 'command', status: 'failed', exitCode: 126, output: 'permission denied' },
+    ],
+  });
+  const evUnrun2 = h.returns(wp1Sid, SLIP, { through: pipeline });
+  await pipeline.idle();
+  assert.equal(h.calls.send.length, 0);
+  assert.equal(h.flows.get(flow.id).packages[0].rework, 0);
+  assert.equal(pipeline.failureIndex.list().length, 2);
+  assert.equal(findingStore.all().length, 1);
+  assert.equal(findingStore.all()[0].requestId, 'flow-failure-proposal:verify-env');
+  const [claimedUnrun2] = (await pipeline.claim({ caller: MONET, ids: [evUnrun2.id] })).events;
+  await pipeline.applyVerdict(claimedUnrun2.id, { verdict: 'noted', note: '次へ進む' }, { caller: MONET });
+
+  // 3) Mixed failures (one exit=127 + one exit=1) keep the normal rework path.
+  nextEvidence = () => ({
+    verdict: 'rework',
+    contentHash: 'mixedhash0000001',
+    finishedAt: new Date(h.clock.now).toISOString(),
+    summary: { passed: [], failed: ['a1', 'a2'], errors: [], deferred: [] },
+    checks: [
+      { id: 'a1', type: 'command', status: 'failed', exitCode: 127, output: 'not found' },
+      { id: 'a2', type: 'command', status: 'failed', exitCode: 1, output: 'assertion failed' },
+    ],
+  });
+  const evMixed = h.returns(wp1Sid, SLIP, { through: pipeline });
+  await pipeline.idle();
+  assert.equal(h.calls.send.length, 1, 'mixed failure sends normal rework');
+  assert.equal(h.flows.get(flow.id).packages[0].rework, 1);
+  assert.equal(h.inbox.get(evMixed.id).state, 'acked');
+  assert.equal(h.inbox.get(evMixed.id).verdict?.verdict, 'rework');
 });
