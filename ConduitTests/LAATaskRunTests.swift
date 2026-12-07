@@ -155,7 +155,7 @@ final class LAATaskRunTests: XCTestCase {
         XCTAssertFalse(LAALinearTaskCreate.hasStaffAssignee(owner))
         XCTAssertEqual(LAALinearTaskCreate.refusalMessage(status: 403, code: "insufficient_scope", body: staff),
                        "この端末からはAI社員に任せられません。担当を自分にするか、iPhoneから作成してください。")
-        XCTAssertEqual(LAALinearTaskCreate.refusalMessage(status: 400, code: "task_soap_public_only", body: soap),
+        XCTAssertEqual(LAALinearTaskCreate.refusalMessage(status: 400, code: "task_soap_public_only", body: staff),
                        LAALinearTaskCreate.soapPublicOnlyMessage)
         XCTAssertNil(LAALinearTaskCreate.refusalMessage(status: 403, code: "insufficient_scope", body: owner))
         XCTAssertNil(LAALinearTaskCreate.refusalMessage(status: 412, code: "insufficient_scope", body: staff))
