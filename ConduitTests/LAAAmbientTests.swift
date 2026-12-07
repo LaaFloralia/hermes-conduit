@@ -290,5 +290,19 @@ final class LAAAmbientTests: XCTestCase {
         XCTAssertNil(failed?.lastActivity)
         XCTAssertNil(LAAStaffAmbientPanelModel.make(profile: "default", routines: [], model: nil, lastActivity: nil))
     }
+
+    func testRoutineTimeReadsBothISOFormsWithSharedFormatters() {
+        let plain = LAAWorkRoutineTime.date("2026-12-07T09:00:00Z")
+        let fractional = LAAWorkRoutineTime.date("2026-12-07T09:00:00.250Z")
+        XCTAssertEqual(plain, Date(timeIntervalSince1970: 1_796_634_000))
+        XCTAssertEqual(fractional, Date(timeIntervalSince1970: 1_796_634_000.25))
+        XCTAssertNil(LAAWorkRoutineTime.date("not a time"))
+        XCTAssertNil(LAAWorkRoutineTime.date(nil))
+        XCTAssertEqual(LAAWorkRoutineTime.next("not a time"), "時刻未確認")
+        let now = Date(timeIntervalSince1970: 1_796_634_000)
+        XCTAssertEqual(LAAWorkRoutineTime.next("2026-12-07T09:00:00Z", now: now),
+                       LAAWorkRoutineTime.next(now, now: now))
+        XCTAssertTrue(LAAWorkRoutineTime.next(now, now: now).hasPrefix("今日 "))
+    }
 }
 #endif

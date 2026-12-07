@@ -172,12 +172,14 @@ struct LAAStaffAmbientPanelModel: Equatable {
         guard let staff = LAAStaff(profile: profile) else { return nil }
         let list: Routines
         if let routines {
+            // Each next run is parsed once, not inside every comparison;
+            // rows without a time sort last, as before.
             let mine = routines.filter { belongs($0, to: staff) }
-                .sorted { (LAAWorkRoutineTime.date($0.nextRunAt) ?? .distantFuture) < (LAAWorkRoutineTime.date($1.nextRunAt) ?? .distantFuture) }
-            list = .loaded(mine.map { row in
-                let detail = LAAWorkRoutineTime.date(row.nextRunAt) != nil
-                    ? "次回 " + LAAWorkRoutineTime.next(row.nextRunAt, now: now)
-                    : (row.schedule ?? "")
+                .map { (row: $0, next: LAAWorkRoutineTime.date($0.nextRunAt)) }
+                .sorted { ($0.next ?? .distantFuture) < ($1.next ?? .distantFuture) }
+            list = .loaded(mine.map { row, next in
+                let detail = next.map { "次回 " + LAAWorkRoutineTime.next($0, now: now) }
+                    ?? (row.schedule ?? "")
                 let title = LAARoutineDisplayName.clean(row.name, displayName: row.displayName)
                 return Routine(id: row.id, title: title, detail: detail, mark: mark(row.state))
             })
