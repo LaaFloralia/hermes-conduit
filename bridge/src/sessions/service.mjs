@@ -306,7 +306,7 @@ export function createSessionService({
     }
     const isDsh = offered.provider === 'dsh';
     const isRefuseless = offered.provider === 'dsh-refuseless' || offered.provider === 'pi-refuseless';
-    const isColabUncensored = offered.provider === 'pi-colab-llm';
+    const isColabLlm = offered.provider === 'pi-colab-llm';
     const isLocalUncensored = offered.provider === 'pi-local' && offered.uncensored === true;
     if (isRefuseless) {
       throw badRequest('model_choice_invalid', 'Refuseless is retired; use Mac mini local uncensored models');
@@ -314,13 +314,16 @@ export function createSessionService({
     if (isDsh && (flow || parentId === null)) {
       throw badRequest('model_choice_invalid', 'DSH is only allowed for non-flow subagent child sessions');
     }
-    if ((isColabUncensored || isLocalUncensored) && (flow || parentId !== null || !owner)) {
-      throw badRequest('model_choice_invalid', 'uncensored routes (local/colab-llm) are blocked for child, flow, and non-owner sessions');
+    if (isColabLlm && (flow || parentId !== null || !owner)) {
+      throw badRequest('model_choice_invalid', 'Colab Open-LLM (pi-colab-llm, public-data-only) is blocked for child, flow, and non-owner sessions');
+    }
+    if (isLocalUncensored && (flow || parentId !== null || !owner)) {
+      throw badRequest('model_choice_invalid', 'uncensored local routes are blocked for child, flow, and non-owner sessions');
     }
 
     let effectiveProfile = automatic ? offered.id : profile;
     let quotaSubstitution = admission?.substitution ?? null;
-    if (!automatic && !isColabUncensored && !isLocalUncensored) {
+    if (!automatic && !isColabLlm && !isLocalUncensored) {
       const verdict = await check(profile);
       if (verdict?.decision !== 'allow') {
         const subOffered = verdict?.decision === 'substitute' && !pinned && !parent && verdict.profile !== profile
@@ -1314,8 +1317,11 @@ export function createSessionService({
       if (target.provider === 'dsh' && !existing.parentId) {
         throw badRequest('model_choice_invalid', 'DSH is only allowed for subagent child sessions');
       }
-      if ((target.provider === 'dsh-refuseless' || target.provider === 'pi-refuseless' || target.provider === 'pi-colab-llm') && (existing.parentId || !owner)) {
-        throw badRequest('model_choice_invalid', 'uncensored routes (refuseless/colab-llm) are blocked for child and non-owner sessions');
+      if (target.provider === 'pi-colab-llm' && (existing.parentId || !owner)) {
+        throw badRequest('model_choice_invalid', 'Colab Open-LLM (pi-colab-llm, public-data-only) is blocked for child and non-owner sessions');
+      }
+      if ((target.provider === 'dsh-refuseless' || target.provider === 'pi-refuseless') && (existing.parentId || !owner)) {
+        throw badRequest('model_choice_invalid', 'uncensored routes (refuseless) are blocked for child and non-owner sessions');
       }
       if (target.provider !== (existing.observed?.provider ?? existing.requested?.provider)) {
         if (Object.keys(body).some((key) => !['provider', 'model', 'effort'].includes(key))) {

@@ -405,7 +405,8 @@ test('Pi MiniMax M4 and full Session -> Staff Chat parity preserve billing, mete
       'minimax-m4': { label: 'MiniMax M4', modelId: 'minimax-m4' },
       'deepseek-flash': { label: 'DeepSeek V4.1 Flash', modelId: 'deepseek-v4.1-flash' },
       'kimi-abliterated': { label: 'Kimi 3.1 Pro Abliterated', modelId: 'kimi-k3.1-pro-abliterated' },
-      'colab-gemma-4-26b-a4b': { label: 'Gemma 4 26B-A4B Abliterated', modelId: 'laa-colab-open-llm' },
+      'colab-gemma-4-26b-a4b': { label: 'Gemma 4 26B-A4B Abliterated', modelId: 'laa-colab-open-llm', uncensored: true },
+      'colab-qwen4-35b-a3b-std': { label: 'Qwen 4 35B-A3B（Colab A100・通常）', modelId: 'laa-colab-open-llm-qwen4-std', uncensored: false },
       'swe-2.1': { label: 'SWE-2.1', modelId: 'swe-2-1-medium' },
     },
     profiles: {
@@ -423,6 +424,7 @@ test('Pi MiniMax M4 and full Session -> Staff Chat parity preserve billing, mete
       'pi-minimax-m4-max': { model: 'minimax-m4', harness: 'pi-opencode-go', effort: 'max', manual: true },
       'pi-kimi-abliterated-high': { model: 'kimi-abliterated', harness: 'pi-refuseless', effort: 'high', manual: true },
       'pi-colab-llm-medium': { model: 'colab-gemma-4-26b-a4b', harness: 'pi-colab-llm', effort: 'medium', manual: true },
+      'pi-colab-qwen4-std-medium': { model: 'colab-qwen4-35b-a3b-std', harness: 'pi-colab-llm', effort: 'medium', manual: true },
       'swe-high': { model: 'swe-2.1', harness: 'devin', effort: 'high', manual: true },
     },
     entrances: [
@@ -433,6 +435,7 @@ test('Pi MiniMax M4 and full Session -> Staff Chat parity preserve billing, mete
       { kind: 'work', status: 'manual', work: { provider: 'pi-opencode-go', model: '{{id:minimax-m4}}', thinking: null } },
       { kind: 'work', status: 'manual', work: { provider: 'pi-refuseless', model: '{{id:kimi-abliterated}}', thinking: 'high' } },
       { kind: 'work', status: 'manual', work: { provider: 'pi-colab-llm', model: '{{id:colab-gemma-4-26b-a4b}}', thinking: null } },
+      { kind: 'work', status: 'manual', work: { provider: 'pi-colab-llm', model: '{{id:colab-qwen4-35b-a3b-std}}', thinking: null } },
     ],
     employees: {
       providers: {
@@ -465,13 +468,14 @@ test('Pi MiniMax M4 and full Session -> Staff Chat parity preserve billing, mete
         model('pi', 'minimax-m4', ['pi-minimax-m4-high', 'pi-minimax-m4-xhigh', 'pi-minimax-m4-max'], 'high', ['session', 'chat']),
         model('pi', 'kimi-abliterated', ['pi-kimi-abliterated-high'], 'high', ['session', 'chat']),
         model('pi', 'colab-gemma-4-26b-a4b', ['pi-colab-llm-medium'], 'medium', ['session', 'chat']),
+        model('pi', 'colab-qwen4-35b-a3b-std', ['pi-colab-qwen4-std-medium'], 'medium', ['session', 'chat']),
         model('devin', 'swe-2.1', ['swe-high'], 'high', ['session', 'chat']),
       ],
     },
   };
   const opt = sessionOptionsFrom(table, () => ({ available: true }));
-  assert.equal(opt.models.length, 9);
-  assert.equal(opt.chat.models.length, 9, 'every active non-retired Session model must be published in Staff Chat');
+  assert.equal(opt.models.length, 10);
+  assert.equal(opt.chat.models.length, 10, 'every active non-retired Session model must be published in Staff Chat');
   assert.ok(opt.chat.models.every((row) => row.harnessId === 'hermes'));
 
   const sessionMm = opt.models.find((m) => m.provider === 'pi-opencode-go' && m.model === 'minimax-m4');
@@ -482,9 +486,18 @@ test('Pi MiniMax M4 and full Session -> Staff Chat parity preserve billing, mete
     ['laa-pi', ['high', 'xhigh', 'max'], true, undefined, true]);
 
   assert.equal(opt.chat.models.find((m) => m.provider === 'pi-refuseless'), undefined, 'retired Refuseless is excluded');
-  const chatColab = opt.chat.models.find((m) => m.provider === 'pi-colab-llm');
-  assert.deepEqual([chatColab.chatProvider, chatColab.chatModel, chatColab.uncensored, chatColab.manual],
-    ['laa-pi', 'laa-colab-open-llm', true, true]);
+  const sessionColab = opt.models.find((m) => m.provider === 'pi-colab-llm' && m.model === 'laa-colab-open-llm');
+  assert.deepEqual([sessionColab.uncensored, sessionColab.nonConfidential, sessionColab.manual, sessionColab.billing],
+    [true, true, true, 'Colab L4 · Pi（公開データ専用・無検閲）']);
+  const chatColab = opt.chat.models.find((m) => m.provider === 'pi-colab-llm' && m.chatModel === 'laa-colab-open-llm');
+  assert.deepEqual([chatColab.chatProvider, chatColab.chatModel, chatColab.uncensored, chatColab.nonConfidential, chatColab.manual],
+    ['laa-pi', 'laa-colab-open-llm', true, true, true]);
+  const sessionColabStd = opt.models.find((m) => m.provider === 'pi-colab-llm' && m.model === 'laa-colab-open-llm-qwen4-std');
+  assert.deepEqual([sessionColabStd.uncensored, sessionColabStd.nonConfidential, sessionColabStd.manual, sessionColabStd.billing],
+    [false, true, true, 'Colab A100 · Pi（公開データ専用・通常）']);
+  const chatColabStd = opt.chat.models.find((m) => m.provider === 'pi-colab-llm' && m.chatModel === 'laa-colab-open-llm-qwen4-std');
+  assert.deepEqual([chatColabStd.chatProvider, chatColabStd.chatModel, chatColabStd.uncensored, chatColabStd.nonConfidential, chatColabStd.manual],
+    ['laa-pi', 'laa-colab-open-llm-qwen4-std', false, true, true]);
   const chatDevin = opt.chat.models.find((m) => m.provider === 'devin');
   assert.deepEqual([chatDevin.chatProvider, chatDevin.chatModel, chatDevin.manual], ['laa-devin', 'swe-2-1-medium', true]);
   const chatAgy3p = opt.chat.models.find((m) => m.provider === 'antigravity' && m.chatModel === 'claude-opus-5-5');

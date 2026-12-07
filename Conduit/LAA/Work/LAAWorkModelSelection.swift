@@ -18,6 +18,11 @@ enum LAAWorkModelSelection {
         var usageNote: String? { profiles.compactMap(\.usageNote).first }
         var billing: String? { profiles.compactMap(\.billing).first }
         var manual: Bool { !profiles.isEmpty && profiles.allSatisfy { $0.manual == true } }
+        var uncensored: Bool? {
+            if profiles.contains(where: { $0.uncensored == true }) { return true }
+            if profiles.contains(where: { $0.uncensored == false }) { return false }
+            return nil
+        }
         var nonConfidential: Bool {
             profiles.contains { $0.nonConfidential == true }
                 || ["dsh", "pi-opencode-go", "opencode-go", "pi-colab-llm"].contains(provider.lowercased())
@@ -357,6 +362,7 @@ extension LAAWorkModelSelection {
                         isCurrent: isCurrent,
                         isDisabled: lock != nil || isCurrent || disabled(model),
                         accessibilityIdentifier: "\(identifier).\(group.id).\(model.provider).\(model.model)",
+                        uncensored: model.uncensored,
                         nonConfidential: model.nonConfidential,
                         onSelect: { pick(group, model) }
                     )

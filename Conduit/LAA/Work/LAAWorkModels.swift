@@ -398,6 +398,8 @@ struct LAAWorkSessionOptions: Decodable {
         var billing: String? = nil
         /// Non-confidential public-only route (e.g. OpenCode Go, Colab Open-LLM).
         var nonConfidential: Bool? = nil
+        /// Per-model uncensored safety flag from the Bridge (`true` = uncensored, `false` = standard).
+        var uncensored: Bool? = nil
         /// Held / pending-cancellation service (OpenCode, Refuseless, GPT): folded into bottom On Hold disclosure.
         var onHold: Bool? = nil
     }

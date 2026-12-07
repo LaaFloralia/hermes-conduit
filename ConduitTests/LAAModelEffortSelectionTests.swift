@@ -466,7 +466,8 @@ final class LAAModelEffortSelectionTests: XCTestCase {
     func testModelFilterHidesRegularKimiAndLegacySWE2AndFormatsKimiQwenLocal() throws {
         XCTAssertTrue(LAAModelFilter.isHiddenByPolicy("kimi-k2.5"))
         XCTAssertTrue(LAAModelFilter.isHiddenByPolicy("[\"openrouter\",\"moonshotai/kimi-k2.5\"]"))
-        XCTAssertFalse(LAAModelFilter.isHiddenByPolicy("kimi-k2.5-abliterated"))
+        // 2026-12-07: Refuseless retired; all Kimi cloud models (including abliterated) are hidden by policy.
+        XCTAssertTrue(LAAModelFilter.isHiddenByPolicy("kimi-k2.5-abliterated"))
         XCTAssertTrue(LAAModelFilter.isHiddenByPolicy("swe-2"))
         XCTAssertTrue(LAAModelFilter.isHiddenByPolicy("swe-2-high"))
         XCTAssertFalse(LAAModelFilter.isHiddenByPolicy("swe-2.1"))
@@ -836,25 +837,33 @@ final class LAAModelEffortSelectionTests: XCTestCase {
         XCTAssertEqual(LAAModelCapsule.readableName("laa-colab-open-llm-qwen36"), "Qwen 3.6 35B-A3B Abliterated")
         XCTAssertEqual(LAAModelCapsule.readableName("laa-colab-open-llm-qwen4"), "Qwen 4 35B-A3B Uncensored")
         XCTAssertEqual(LAAModelCapsule.readableName("laa-colab-open-llm-heavy"), "Qwen 3.5 122B-A10B Abliterated")
-        XCTAssertEqual(LAAModelCapsule.readableName("laa-colab-open-llm-qwen4-std"), "Qwen 4 35B-A3B 通常版")
+        XCTAssertEqual(LAAModelCapsule.readableName("laa-colab-open-llm-qwen4-std"), "Qwen 4 35B-A3B")
         XCTAssertFalse(LAAModelFilter.isUncensored(model: "qwen3.5:4b", provider: "pi-local"))
+        XCTAssertTrue(LAAModelFilter.isUncensored(model: "laa-colab-open-llm", provider: "pi-colab-llm"))
         XCTAssertTrue(LAAModelFilter.isUncensored(model: "laa-colab-open-llm-qwen4", provider: "pi-colab-llm"))
-        // 2026-12-07: standard Qwen 4 is non-uncensored on the same Colab route; retired Qwen 3.6/3.5 are hidden.
+        XCTAssertTrue(LAAModelFilter.isUncensored(model: "colab-gemma-4-26b-a4b", provider: "pi-colab-llm"))
+        XCTAssertTrue(LAAModelFilter.isUncensored(model: "colab-qwen4-35b-a3b", provider: "pi-colab-llm"))
+        // 2026-12-07: standard Qwen 4 is non-uncensored (both explicit Bool and non-blanket fallback); retired Qwen 3.6/3.5 are hidden.
         XCTAssertFalse(LAAModelFilter.isUncensored(model: "laa-colab-open-llm-qwen4-std", provider: "pi-colab-llm"))
+        XCTAssertFalse(LAAModelFilter.isUncensored(model: "laa-colab-open-llm-qwen4-std", provider: "pi-colab-llm", explicit: false))
+        XCTAssertTrue(LAAModelFilter.isUncensored(model: "laa-colab-open-llm-qwen4-std", provider: "pi-colab-llm", explicit: true))
+        XCTAssertFalse(LAAModelFilter.isUncensored(model: "laa-colab-open-llm-qwen4", provider: "pi-colab-llm", explicit: false))
         XCTAssertFalse(LAAModelFilter.isUncensored(model: "colab-qwen4-35b-a3b-std", provider: "pi-colab-llm"))
+        XCTAssertFalse(LAAModelFilter.isUncensored(model: "laa-colab-open-llm-future-std", provider: "pi-colab-llm"), "pi-colab-llm must not blanket-flag unknown Colab models as uncensored")
         for retired in ["laa-colab-open-llm-qwen36", "laa-colab-open-llm-heavy", "colab-qwen3.6-35b-a3b", "colab-qwen3.5-122b-a10b"] {
             XCTAssertTrue(LAAModelFilter.isHiddenByPolicy(retired), retired)
         }
         XCTAssertFalse(LAAModelFilter.isHiddenByPolicy("laa-colab-open-llm-qwen4-std"))
         XCTAssertFalse(LAAModelFilter.isHiddenByPolicy("laa-colab-open-llm-qwen4"))
+        XCTAssertFalse(LAAModelFilter.isHiddenByPolicy("qwen3.5:4b"))
 
         let json = #"""
         {"profiles":[
           {"id":"opus-medium","label":"Claude Opus 5.5","provider":"claude","model":"claude-opus-5-5","effort":"medium","fast":true,"billing":"Claude 定額"},
           {"id":"pi-local-medium","label":"Qwen 3.5 4B (Mac mini)","provider":"pi-local","model":"qwen3.5:4b","effort":"medium","fast":false,"manual":true,"billing":"Mac mini ローカル · Pi（私的データ可・従量0）"},
-          {"id":"pi-colab-llm-medium","label":"Gemma 4 26B-A4B (Colab L4)","provider":"pi-colab-llm","model":"laa-colab-open-llm","effort":"medium","fast":false,"manual":true,"nonConfidential":true,"billing":"Colab L4 · Pi（公開データ専用・無検閲）"},
-          {"id":"pi-colab-qwen4-medium","label":"Qwen 4 35B-A3B (Colab A100)","provider":"pi-colab-llm","model":"laa-colab-open-llm-qwen4","effort":"medium","fast":false,"manual":true,"nonConfidential":true,"billing":"Colab A100 · Pi（公開データ専用・無検閲）"},
-          {"id":"pi-colab-qwen4-std-medium","label":"Qwen 4 35B-A3B 通常版 (Colab A100)","provider":"pi-colab-llm","model":"laa-colab-open-llm-qwen4-std","effort":"medium","fast":false,"manual":true,"nonConfidential":true,"uncensored":false,"billing":"Colab A100 · Pi（公開データ専用・通常版）"},
+          {"id":"pi-colab-llm-medium","label":"Gemma 4 26B-A4B (Colab L4)","provider":"pi-colab-llm","model":"laa-colab-open-llm","effort":"medium","fast":false,"manual":true,"nonConfidential":true,"uncensored":true,"billing":"Colab L4 · Pi（公開データ専用・無検閲）"},
+          {"id":"pi-colab-qwen4-medium","label":"Qwen 4 35B-A3B (Colab A100)","provider":"pi-colab-llm","model":"laa-colab-open-llm-qwen4","effort":"medium","fast":false,"manual":true,"nonConfidential":true,"uncensored":true,"billing":"Colab A100 · Pi（公開データ専用・無検閲）"},
+          {"id":"pi-colab-qwen4-std-medium","label":"Qwen 4 35B-A3B (Colab A100)","provider":"pi-colab-llm","model":"laa-colab-open-llm-qwen4-std","effort":"medium","fast":false,"manual":true,"nonConfidential":true,"uncensored":false,"billing":"Colab A100 · Pi（公開データ専用・通常）"},
           {"id":"pi-sol-high","label":"GPT-6.2 Sol","provider":"pi","model":"gpt-6.2-sol","effort":"high","fast":false,"manual":true,"onHold":true,"billing":"ChatGPT 定額 · Pi"},
           {"id":"pi-minimax-m4-high","label":"MiniMax M4","provider":"pi-opencode-go","model":"minimax-m4","effort":"high","fast":false,"manual":true,"nonConfidential":true,"onHold":true,"billing":"OpenCode Go 定額 · Pi（手動・非機密専用）"},
           {"id":"pi-kimi-abliterated-high","label":"Kimi K3.1 Pro Abliterated","provider":"pi-refuseless","model":"kimi-k3.1-pro-abliterated","effort":"high","fast":false,"manual":true,"onHold":true,"billing":"Refuseless 従量 · Pi（Abliterated）"}
@@ -864,7 +873,7 @@ final class LAAModelEffortSelectionTests: XCTestCase {
            {"chatProvider":"laa-pi","chatModel":"qwen3.5:4b","efforts":["medium","high"],"billing":"Mac mini ローカル · Pi（私的データ可・従量0）","manual":true},
            {"chatProvider":"laa-pi","chatModel":"laa-colab-open-llm","efforts":["medium","high"],"billing":"Colab L4 · Pi（公開データ専用・無検閲）","manual":true,"nonConfidential":true,"uncensored":true},
            {"chatProvider":"laa-pi","chatModel":"laa-colab-open-llm-qwen4","efforts":["medium","high"],"billing":"Colab A100 · Pi（公開データ専用・無検閲）","manual":true,"nonConfidential":true,"uncensored":true},
-           {"chatProvider":"laa-pi","chatModel":"laa-colab-open-llm-qwen4-std","efforts":["medium","high"],"billing":"Colab A100 · Pi（公開データ専用・通常版）","manual":true,"nonConfidential":true,"uncensored":false},
+           {"chatProvider":"laa-pi","chatModel":"laa-colab-open-llm-qwen4-std","efforts":["medium","high"],"billing":"Colab A100 · Pi（公開データ専用・通常）","manual":true,"nonConfidential":true,"uncensored":false},
            {"chatProvider":"laa-pi","chatModel":"gpt-6.2-sol","efforts":["high"],"billing":"ChatGPT 定額 · Pi","manual":true,"onHold":true},
            {"chatProvider":"laa-pi","chatModel":"minimax-m4","efforts":["high"],"billing":"OpenCode Go 定額 · Pi（手動・非機密専用）","manual":true,"nonConfidential":true,"onHold":true},
            {"chatProvider":"laa-pi","chatModel":"kimi-k3.1-pro-abliterated","efforts":["high"],"billing":"Refuseless 従量 · Pi（Abliterated）","manual":true,"uncensored":true,"onHold":true}
@@ -902,6 +911,25 @@ final class LAAModelEffortSelectionTests: XCTestCase {
             "laa-colab-open-llm-qwen4",
             "laa-colab-open-llm-qwen4-std",
         ])
+        let sessionLocalByModel = Dictionary(uniqueKeysWithValues: sessionLocalItems.compactMap { item in
+            item.model.map { ($0, item) }
+        })
+        XCTAssertEqual(sessionLocalByModel["laa-colab-open-llm"]?.uncensored, true)
+        XCTAssertEqual(sessionLocalByModel["laa-colab-open-llm-qwen4"]?.uncensored, true)
+        XCTAssertEqual(sessionLocalByModel["laa-colab-open-llm-qwen4-std"]?.uncensored, false)
+        XCTAssertNil(sessionLocalByModel["qwen3.5:4b"]?.uncensored)
+        XCTAssertFalse(LAAModelFilter.isUncensored(
+            model: sessionLocalByModel["laa-colab-open-llm-qwen4-std"]?.model,
+            provider: sessionLocalByModel["laa-colab-open-llm-qwen4-std"]?.provider,
+            harness: sessionLocalByModel["laa-colab-open-llm-qwen4-std"]?.harness,
+            explicit: sessionLocalByModel["laa-colab-open-llm-qwen4-std"]?.uncensored
+        ))
+        XCTAssertTrue(LAAModelFilter.isUncensored(
+            model: sessionLocalByModel["laa-colab-open-llm-qwen4"]?.model,
+            provider: sessionLocalByModel["laa-colab-open-llm-qwen4"]?.provider,
+            harness: sessionLocalByModel["laa-colab-open-llm-qwen4"]?.harness,
+            explicit: sessionLocalByModel["laa-colab-open-llm-qwen4"]?.uncensored
+        ))
         let sessionOnHoldModels = Set(sessionSnapshot.onHoldItems.map(\.model))
         XCTAssertEqual(
             sessionOnHoldModels,
@@ -945,11 +973,10 @@ final class LAAModelEffortSelectionTests: XCTestCase {
             currentChoiceID: "claude-subscription-directsdk-experimental\u{1F}claude-opus-5-5[1m]",
             identifier: "test.chat"
         ) { _ in }
-        let chatLocalModels = Set(
-            chatSnapshot.categories
-                .first { $0.id == LAAModelPickerCategory.Kind.uncensoredLocal.rawValue }?
-                .items.map(\.model) ?? []
-        )
+        let chatLocalItems = chatSnapshot.categories
+            .first { $0.id == LAAModelPickerCategory.Kind.uncensoredLocal.rawValue }?
+            .items ?? []
+        let chatLocalModels = Set(chatLocalItems.map(\.model))
         // Hermes still lists the retired Qwen 3.6/3.5 ids; Chat hides them.
         XCTAssertEqual(chatLocalModels, [
             "qwen3.5:4b",
@@ -957,6 +984,14 @@ final class LAAModelEffortSelectionTests: XCTestCase {
             "laa-colab-open-llm-qwen4",
             "laa-colab-open-llm-qwen4-std",
         ])
+        let chatLocalByModel = Dictionary(uniqueKeysWithValues: chatLocalItems.compactMap { item in
+            item.model.map { ($0, item) }
+        })
+        XCTAssertEqual(chatLocalByModel["laa-colab-open-llm"]?.uncensored, true)
+        XCTAssertEqual(chatLocalByModel["laa-colab-open-llm-qwen4"]?.uncensored, true)
+        XCTAssertEqual(chatLocalByModel["laa-colab-open-llm-qwen4-std"]?.uncensored, false)
+        XCTAssertEqual(chatLocalByModel["laa-colab-open-llm-qwen4-std"]?.title, "Qwen 4 35B-A3B")
+        XCTAssertNil(chatLocalByModel["qwen3.5:4b"]?.uncensored)
         XCTAssertEqual(
             Set(chatSnapshot.onHoldItems.map(\.model)),
             ["gpt-6.2-sol", "minimax-m4"]

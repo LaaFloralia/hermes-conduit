@@ -435,7 +435,7 @@ struct LAAModelCapsule: View {
             return "Qwen 3.6 35B-A3B Abliterated"
         }
         if lower == "laa-colab-open-llm-qwen4-std" || lower == "colab-qwen4-35b-a3b-std" {
-            return "Qwen 4 35B-A3B 通常版"
+            return "Qwen 4 35B-A3B"
         }
         if lower == "laa-colab-open-llm-qwen4" || lower == "colab-qwen4-35b-a3b" {
             return "Qwen 4 35B-A3B Uncensored"
@@ -758,24 +758,29 @@ enum LAAModelFilter {
         "laa-colab-open-llm-heavy", "colab-qwen3-5-122b-a10b", "colab-qwen3.5-122b-a10b",
     ]
 
-    /// Official standard (non-uncensored) Colab models: shown without the 無検閲 mark even though
-    /// they ride the Colab Pi route (per-model `uncensored: false` in HQ models.json, 2026-12-07).
-    static let standardColabModelKeys: Set<String> = [
-        "laa-colab-open-llm-qwen4-std", "colab-qwen4-35b-a3b-std",
+    /// Actual uncensored Colab Open-LLM model keys (2026-12-07: per-model distinction,
+    /// never blanket-flagging `pi-colab-llm` or standard `laa-colab-open-llm-qwen4-std`).
+    static let uncensoredColabModelKeys: Set<String> = [
+        "laa-colab-open-llm",
+        "laa-colab-open-llm-qwen4",
+        "colab-gemma-4-26b-a4b",
+        "colab-qwen4-35b-a3b",
     ]
 
-    static func isUncensored(model: String?, provider: String? = nil, harness: LAAHarness? = nil) -> Bool {
+    static func isUncensored(
+        model: String?,
+        provider: String? = nil,
+        harness: LAAHarness? = nil,
+        explicit: Bool? = nil
+    ) -> Bool {
+        if let explicit { return explicit }
         if harness?.kind == .dshOrchestrator { return true }
-        if let model, standardColabModelKeys.contains(normalizeKey(model)) { return false }
         let normalizedHarnessRaw = harness?.raw.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() ?? ""
         if normalizedHarnessRaw.contains("refuseless") || normalizedHarnessRaw.contains("uncensored") {
             return true
         }
         let normalizedModel = model.map(normalizeKey) ?? ""
-        if normalizedModel == "laa-colab-open-llm"
-            || normalizedModel.hasPrefix("laa-colab-open-llm-")
-            || normalizedModel.hasPrefix("colab-")
-            || normalizedModel.hasPrefix("gemma-4-26b-a4b")
+        if uncensoredColabModelKeys.contains(normalizedModel)
             || normalizedModel.contains("abliterat")
             || normalizedModel.contains("obliterat")
             || normalizedModel.contains("uncensored")
@@ -790,7 +795,6 @@ enum LAAModelFilter {
                 .replacingOccurrences(of: "custom:", with: "")
         } ?? ""
         return normalizedProvider == "laa-monet-uncensored"
-            || normalizedProvider == "pi-colab-llm"
             || normalizedProvider == "venice"
             || normalizedProvider == "laa-venice"
             || normalizedProvider.contains("refuseless")
@@ -888,6 +892,7 @@ struct LAAModelPickerCategory: Identifiable {
         let isCurrent: Bool
         let isDisabled: Bool
         let accessibilityIdentifier: String
+        var uncensored: Bool? = nil
         var nonConfidential: Bool = false
         let onSelect: @MainActor () -> Void
     }
@@ -1114,7 +1119,8 @@ struct LAAModelPickerSheet: View {
             let isUncensored = LAAModelFilter.isUncensored(
                 model: item.model,
                 provider: item.provider,
-                harness: item.harness
+                harness: item.harness,
+                explicit: item.uncensored
             )
             HStack(spacing: LAASpacing.x3) {
                 LAAHarnessMark(harness: item.harness, size: 22)
