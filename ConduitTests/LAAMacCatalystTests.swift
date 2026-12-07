@@ -206,7 +206,7 @@ final class LAAMacCatalystTests: XCTestCase {
         }
         XCTAssertEqual(LAAMacSidebarBadge.tooltip(for: .chats), "Chat (⌘1)")
         XCTAssertEqual(LAAMacSidebarBadge.tooltip(for: .work), "Work (⌘2)")
-        XCTAssertEqual(LAAMacSidebarBadge.tooltip(for: .usage), "Usage (⌘7)")
+        XCTAssertEqual(LAAMacSidebarBadge.tooltip(for: .usage), "Usage (⌘6)")
     }
 
     func testSidebarConnectionUsesShapesAndSemanticTones() {
@@ -347,6 +347,43 @@ final class LAAMacCatalystTests: XCTestCase {
         var zoomed = rawSecond
         zoomed.zoomed = true
         XCTAssertNotEqual(first, LAAWorkPaneCommands(copying: zoomed, handlers: handlers))
+    }
+
+    func testSpotlightSyncGateDefersColdLaunchAndCoalescesFocusChurn() {
+        var gate = LAAMacSpotlightSyncGate()
+        let t0 = Date(timeIntervalSince1970: 1_700_000_000)
+
+        XCTAssertNil(gate.plan(active: false, bridgeRevision: 0, rosterCount: 0, sessionCount: 0, now: t0))
+        XCTAssertEqual(
+            gate.plan(active: true, bridgeRevision: 0, rosterCount: 0, sessionCount: 0, now: t0),
+            .init(delaySeconds: LAAMacSpotlightSyncGate.initialLaunchDelay)
+        )
+
+        gate.markSynced(bridgeRevision: 1, rosterCount: 8, sessionCount: 12, now: t0)
+
+        // Focus switch (.inactive -> .active) with unchanged stamp stays suppressed until idleRefreshInterval.
+        XCTAssertNil(gate.plan(active: true, bridgeRevision: 1, rosterCount: 8, sessionCount: 12, now: t0.addingTimeInterval(30)))
+        XCTAssertNil(gate.plan(active: true, bridgeRevision: 1, rosterCount: 8, sessionCount: 12, now: t0.addingTimeInterval(119)))
+        XCTAssertEqual(
+            gate.plan(active: true, bridgeRevision: 1, rosterCount: 8, sessionCount: 12, now: t0.addingTimeInterval(120)),
+            .init(delaySeconds: LAAMacSpotlightSyncGate.bridgeRevisionDebounce)
+        )
+
+        // Bridge revision change bypasses cooldown with a short debounce.
+        XCTAssertEqual(
+            gate.plan(active: true, bridgeRevision: 2, rosterCount: 8, sessionCount: 12, now: t0.addingTimeInterval(5)),
+            .init(delaySeconds: LAAMacSpotlightSyncGate.bridgeRevisionDebounce)
+        )
+
+        // Session count change within cooldown coalesces to remaining cooldown; after cooldown uses countChangeDebounce.
+        XCTAssertEqual(
+            gate.plan(active: true, bridgeRevision: 1, rosterCount: 8, sessionCount: 13, now: t0.addingTimeInterval(10)),
+            .init(delaySeconds: 20)
+        )
+        XCTAssertEqual(
+            gate.plan(active: true, bridgeRevision: 1, rosterCount: 8, sessionCount: 13, now: t0.addingTimeInterval(35)),
+            .init(delaySeconds: LAAMacSpotlightSyncGate.countChangeDebounce)
+        )
     }
 }
 #endif
