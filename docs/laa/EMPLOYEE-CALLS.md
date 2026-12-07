@@ -1,6 +1,6 @@
 # 社員への電話
 
-Monetを含む9社員（Monet・Argus・Morgan・Shannon・Euler・Talos・Ada・Fermi・Iris）に加え、専用窓口のMonet（無検閲・`laa-monet-uncensored`）もそれぞれの個別チャット通話画面から発信できる（計10音声スロット。Monet（無検閲）はAll Staff等のグループ通話には入らず、通常Monetの私的データ・記憶・端末道具・Web検索・他チャットとは厳格に分離する）。通話のエンジンはMacの設定（`~/.config/laa/staff-call-engine.json`）で決まり、切り替えにアプリの配信は要らない。GPT-Liveは使わない（D-42。LAA版では選べず、起動もできない）。Monet · Dotsは2026-11-26にアプリから外れた。アプリ内通話の既定は通常Monet。
+Monetを含む9社員（Monet・Argus・Morgan・Shannon・Euler・Talos・Ada・Fermi・Iris）に加え、専用窓口のMonet（無検閲・`laa-monet-uncensored`）もそれぞれの個別チャット通話画面から発信できる（計10音声スロット。Monet（無検閲）はAll Staff等のグループ通話には入らず、通常Monetの私的データ・記憶・端末道具・Web検索・他チャットとは厳格に分離し、**Mac mini Local Live専用（18765 Qwen3-TTS `monet-uncensored` ＋ローカルOllama `qwen3.5-abliterated:4b`）へ恒久固定**してHaru Live・Gemini LiveをクライアントとBridgeの両面で完全遮断する）。通話のエンジンはMacの設定（`~/.config/laa/staff-call-engine.json`）で決まり、切り替えにアプリの配信は要らない。GPT-Liveは使わない（D-42。LAA版では選べず、起動もできない）。Monet · Dotsは2026-11-26にアプリから外れた。アプリ内通話の既定は通常Monet。
 
 ## エンジン
 
@@ -13,6 +13,7 @@ Monetを含む9社員（Monet・Argus・Morgan・Shannon・Euler・Talos・Ada�
 アプリは通話の直前にBridgeの `GET /v1/calls/engine` を読み、`order` の順に、ONで接続できる最初のエンジンを使う（`LAAStaffCallEngine.swift`）。Bridgeに届かない時は最後に受け取った答えを使い、一度も受け取っていなければLocal Live（Haruは古いキャッシュからは接続しない）。待ち時間は2秒まで。
 
 - Haru Liveは `excludedStaff` に含まれる社員では常にスキップし、自動起動も送らない。昇格（`promoted: true`）後は設定と通話バナーから「検証用」の文言を外し、機密NG・記録なしの注意は維持する。
+- **Monet（無検閲・`laa-monet-uncensored`）の恒久Local Live固定**: Monet（無検閲）はMac mini Local Live（18765 Qwen3-TTS `monet-uncensored` ＋ローカルOllama `qwen3.5-abliterated:4b`）へ恒久固定され、クライアント（`LAAEmployeeCallPlan.make` が `.geminiLive`・`.haru` を拒否、`LAAStaffCallEngine` がHaru/Geminiを無条件除外し `local_live` 無効時は `nil` でフェイルクローズ、`LAAEmployeeVoiceControl` がGemini同意をスキップ、`AppState` が音声ピッカー `nil`・`laa.voice.prepare` スキップ・`localLiveTurns` の `laa-monet-uncensored` 厳格固定を強制）とBridge（`haru_live.excludedStaff` への `monet-uncensored` 強制適用およびHaru接続要求の403拒否）の両面でHaru Live・Gemini Liveを完全遮断する。`local_live` がOFFの時は他エンジンへ逃がさず「通話の接続先がありません」で停止する。
 - Gemini LiveがONでも、Hermesホストの状態確認が「使えない」と返す間、または社長がGemini Liveへの送信をまだ許可していない間は、その通話をLocal Liveで始める。同意は次の通話の前に尋ねる。
 - どのエンジンもONでなければ通話を始めず「通話の接続先がありません」と表示する。別のエンジンへは切り替えない。
 
@@ -33,7 +34,7 @@ Monetを含む9社員（Monet・Argus・Morgan・Shannon・Euler・Talos・Ada�
 
 開いている同じチャットの直近8発言を、社長と社員の両方から最大4,000文字取り込む。道具・思考・システムの行を除き、引用した会話データとして渡す。別チャットの内容は混ぜない。依頼は `VoiceBackgroundJobSupervisor.liveThread` が示す社員の通常会話へ送り、結果は同じ会話に残る。
 
-声はGemini Liveでは社員ごとの既定音声を使う。Local Liveでは計画が社員profile IDを音声サーバーへ渡し、サーバーが `~/.local/share/laa-voices/staff/<id>/reference.wav` を通話ごとに解決する。アプリに声の設定欄は出さず、参照WAVとその文字起こし `reference.json` はMac側で管理する。社員スロットが無い場合だけ既定の参照音声へ退く。
+声はGemini Liveでは社員ごとの既定音声を使う（Monet（無検閲）はGemini Live非対応のため既定音声もピッカーも `nil`）。Local Liveでは計画が社員profile IDを音声サーバーへ渡し、サーバーが `~/.local/share/laa-voices/staff/<id>/reference.wav` を通話ごとに解決する。アプリに声の設定欄は出さず、参照WAVとその文字起こし `reference.json` はMac側で管理する。通常社員はスロットが無い場合だけ既定の参照音声へ退くが、`monet-uncensored` は欠損時に既定／通常Monet音声へ退かずフェイルクローズする。
 
 通話画面はマスコット（280pt・枠288pt、`surface: .call`）と4操作の配置を維持する。状態は「接続中…」「話せます」「再接続中…」「切れました」。操作は「消音・スピーカー・チャット・終了」。出力先はVoiceOverで確認でき、消音中は解除操作として読み上げる。失敗の内部メッセージは表に出さず、9種の原因（起動待ち超過・Mac未接続・オフライン・認証・マイク・送信同意・別通話・接続先なし・不明）の固定文言で表示する。「聞いています」「考えています」の表示はGPT-Live専用の実装だったため、今は出ない。
 
@@ -55,11 +56,11 @@ Watchの社員通話は `bridgeStartFor`（エンジン名 `staff`、社員profi
 | エンジン | 通話時の処理モデル | 切替スイッチ（Mac側） | 会話モデルの扱い |
 |---|---|---|---|
 | Haru Live（`haru_live`） | Colab上のHaru-122B音声モデル専用（Hermesターン・道具・会話履歴・SOULを一切送らない） | `~/.config/laa/staff-call-engine.json` | チャットへ一切触れない |
-| Local Live（`local_live`） | 発話ターンへ `voice_turn: true`（`surface: "voice-live"`）を付けて社員チャットへ送り、Hermesが `auxiliary.voice_chat`（例: `laa-agy/gemini-4-hydrogen`）で処理した直後にチャットの元モデルへ復帰する | `/Users/laa/hq/harness/models.json` の `employees.voice`（`hydrogen-low`／`hydrogen-medium`／`inherit`）。`config.set` や `setModel` をアプリから送らない | 通話前後・異常終了後もチャットのモデル・effortは不変 |
-| Gemini Live（`gemini_live`） | `gemini-3.8-live`（音声直接接続） | `~/.config/laa/staff-call-engine.json` | チャットモデルを変更しない |
+| Local Live（`local_live`） | 通常9社員は発話ターンへ `voice_turn: true`（`surface: "voice-live"`）を付けて社員チャットへ送り、Hermesが `auxiliary.voice_chat`（例: `laa-agy/gemini-4-hydrogen`）で処理した直後にチャットの元モデルへ復帰する。Monet（無検閲・`laa-monet-uncensored`）はMac miniローカルOllama `qwen3.5-abliterated:4b` 専用で処理する | `/Users/laa/hq/harness/models.json` の `employees.voice`（`hydrogen-low`／`hydrogen-medium`／`inherit`。`laa-monet-uncensored` はローカルOllama固定）。`config.set` や `setModel` をアプリから送らない | 通話前後・異常終了後もチャットのモデル・effortは不変 |
+| Gemini Live（`gemini_live`） | `gemini-3.8-live`（音声直接接続。Monet（無検閲）は使用不可） | `~/.config/laa/staff-call-engine.json` | チャットモデルを変更しない |
 
 - 旧ゲートウェイが `prompt.submit` の `voice_turn` を `4000` で拒否した時は、1回だけキーを外して再送し（再度のリトライはしない）、同一クライアントの以降の発話では省略する。
-- **音声セッション予熱（`laa.voice.prepare`）**: ゲートウェイが `gateway.ready` で `laa_voice_prepare: true` を通知している場合のみ、Local Liveの社員通話開始時に接続済みチャット（`VoiceBackgroundJobSupervisor.liveThread` をランタイムIDへ解決）に対して1回だけ非同期・fire-and-forgetで `laa.voice.prepare`（`{session_id}`）を呼ぶ。通話開始や挨拶を待たせず、結果は無視して `LiveCallTrace` に状態トークンだけを残す。Haru Live・Gemini Live・チャット未確定の通話（ウィジェット等）・フラグ未通知のゲートウェイでは一切呼ばない。
+- **音声セッション予熱（`laa.voice.prepare`）**: ゲートウェイが `gateway.ready` で `laa_voice_prepare: true` を通知している場合のみ、Local Liveの社員通話開始時に接続済みチャット（`VoiceBackgroundJobSupervisor.liveThread` をランタイムIDへ解決）に対して1回だけ非同期・fire-and-forgetで `laa.voice.prepare`（`{session_id}`）を呼ぶ。通話開始や挨拶を待たせず、結果は無視して `LiveCallTrace` に状態トークンだけを残す。Haru Live・Gemini Live・Monet（無検閲・`plan.isIsolatedUncensoredCall` のローカルOllama経路）・チャット未確定の通話（ウィジェット等）・フラグ未通知のゲートウェイでは一切呼ばない。また `localLiveTurns` は `plan.isIsolatedUncensoredCall` 時に `laa-monet-uncensored` 以外のチャットを一切紐付けず、新規作成も `laa-monet-uncensored` 固定で行う。
 
 ## 接続待ちの計測（LiveCallTrace）と採用／見送り判断
 
@@ -81,4 +82,4 @@ Watchの社員通話は `bridgeStartFor`（エンジン名 `staff`、社員profi
 
 ## 確認
 
-`LAAEmployeeCallPlanTests` は、計画と声、エンジン設定の読み取りと保持、Gemini Liveが使えない時のLocal Liveへの切替、社員の範囲と道具、人格の取得、CallKitからLocal Liveまでの開始経路、CarPlay・ウィジェット・同意との競合を確認する。`LAAEmployeeCallRecoveryTests` と `scripts/laa/test-call-recovery.swift` は、9種の失敗原因分類・35秒起動待ち・未予約 `.idle` 猶予・自動インプレース再試行・失敗画面からの1タップ再接続を確認する。`LAAEmployeeCallContinuityTests` は名乗りと同じチャットの文脈、`HaruLiveVoiceTests` はHaruの厳格スロット拒否（`haru_voice_slot_unavailable`・`setup_ack` エラーおよびスロット／モード不一致）による1回限りのフォールバック、`excludedStaff` 除外、`autoStart` 単一起動とクールダウン、既定15秒ハンドシェイク待ち、昇格後コピー・設定行状態・9/9スロット数表示を確認する。`LAACallVoiceRouteTests` はLocal Liveの両経路（オープンチャット／バックグラウンド）での `voice_turn: true` 付与、テキスト入力での未付与、通話開始・発話・正常終了・異常切断を通じた `config.set` 非発火とチャットモデル／effort不変、`4000` 拒否時の1回限り再送、`laa_voice_prepare` ゲートとHaru／Gemini／チャット未確定時の非発火、および内容を含まない `LiveCallTrace` マークを確認する。Bridge側は `bridge/test/calls-haru.test.mjs` と `bridge/test/calls.test.mjs` で単一起動・CU上限（429）・厳格スロット拒否（503）・設定サニタイズを確認する。`LAAStaffCallUITests` は通話からチャットへ戻る操作、消音、ライト・ダーク、出力先、失敗画面からの再接続を確認する。
+`LAAEmployeeCallPlanTests` は、計画と声、Monet（無検閲）のLocal Live恒久固定（`.geminiLive`/`.haru` 計画拒否、`local_live` 無効時のフェイルクローズ、Gemini同意・音声ピッカー・`laa.voice.prepare` スキップ、`localLiveTurns` の `laa-monet-uncensored` 厳格隔離、通常9社員の既存経路維持とAll Staff隔離）、エンジン設定の読み取りと保持、Gemini Liveが使えない時のLocal Liveへの切替、社員の範囲と道具、人格の取得、CallKitからLocal Liveまでの開始経路、CarPlay・ウィジェット・同意との競合を確認する。`LAAEmployeeCallRecoveryTests` と `scripts/laa/test-call-recovery.swift` は、9種の失敗原因分類・35秒起動待ち・未予約 `.idle` 猶予・自動インプレース再試行・失敗画面からの1タップ再接続を確認する。`LAAEmployeeCallContinuityTests` は名乗りと同じチャットの文脈、`HaruLiveVoiceTests` はHaruの厳格スロット拒否（`haru_voice_slot_unavailable`・`setup_ack` エラーおよびスロット／モード不一致）による1回限りのフォールバック、`excludedStaff` 除外、`autoStart` 単一起動とクールダウン、既定15秒ハンドシェイク待ち、昇格後コピー・設定行状態・9/9スロット数表示を確認する。`LAACallVoiceRouteTests` はLocal Liveの両経路（オープンチャット／バックグラウンド）での `voice_turn: true` 付与、テキスト入力での未付与、通話開始・発話・正常終了・異常切断を通じた `config.set` 非発火とチャットモデル／effort不変、`4000` 拒否時の1回限り再送、`laa_voice_prepare` ゲートとHaru／Gemini／チャット未確定時の非発火、および内容を含まない `LiveCallTrace` マークを確認する。Bridge側は `bridge/test/calls-haru.test.mjs` と `bridge/test/calls.test.mjs` で単一起動・CU上限（429）・厳格スロット拒否（503）・設定サニタイズを確認する。`LAAStaffCallUITests` は通話からチャットへ戻る操作、消音、ライト・ダーク、出力先、失敗画面からの再接続を確認する。

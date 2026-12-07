@@ -131,6 +131,7 @@ struct LAAStaffCallEngineConfig: Codable, Equatable {
     func isHaruExcluded(profile: String) -> Bool {
         if LAAStaff(profile: profile) == .monetUncensored { return true }
         guard let slot = HaruLiveProtocol.normalizedVoiceSlot(profile) else { return false }
+        if slot == LAAStaff.monetUncensored.rawValue { return true }
         return haruExcludedStaff.contains(slot)
     }
 
