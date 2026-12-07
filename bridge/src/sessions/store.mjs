@@ -49,6 +49,14 @@ function sessionsMeaningfullyEqual(previous, current) {
   return true;
 }
 
+// No pending request on either side is no change, whether a row stores the
+// empty summary or none at all (older and compacted rows have none).
+function pendingChanged(previous, current) {
+  const empty = (pending) => pending == null || (pending.count ?? 0) === 0;
+  if (empty(previous) && empty(current)) return false;
+  return previous?.hash !== current?.hash;
+}
+
 export function createSessionStore({
   file,
   now = () => Date.now(),
@@ -107,15 +115,27 @@ export function createSessionStore({
       row.modelLog = [row.modelLog[row.modelLog.length - 1]];
       changed = true;
     }
-    if (row.pending != null) {
-      row.pending = null;
-      changed = true;
-    }
+    // `pending` stays: it is a small summary, and the directory sync compares
+    // its hash. Clearing it made every sync see a change on every old archived
+    // row, append a no-op phase event and rewrite the whole file (2026-12-08).
     if (typeof row.result === 'string' && row.result.length > COMPACT_RESULT_MAX_CHARS) {
       row.result = `${row.result.slice(0, COMPACT_RESULT_MAX_CHARS - 1)}…`;
       changed = true;
     }
     return changed;
+  }
+
+  // A phase event whose phase did not change, on a long-archived session, says
+  // nothing a reader can act on. The loop fixed above wrote one per row per
+  // sync; drop that residue (lastSeq stays, so cursors still detect gaps).
+  function dropNoopPhaseEvents(stream) {
+    const events = stream?.events;
+    if (!Array.isArray(events) || events.length === 0) return false;
+    const kept = events.filter((event) => !(event?.type === 'session.phase'
+      && event.payload?.phase === event.payload?.previous));
+    if (kept.length === events.length) return false;
+    stream.events = kept;
+    return true;
   }
 
   // Pruning never removes a stream's lastSeq while its session exists: a cursor
@@ -143,8 +163,9 @@ export function createSessionStore({
       }
       if (compactArchivedAfterMs >= 0 && (row.archivedAt || row.daemonArchivedAt || row.daemonDeletedAt)) {
         const archMs = archivedTimestampMs(row);
-        if (Number.isFinite(archMs) && archMs <= compactCutoff && compactArchivedRow(row)) {
-          pruned = true;
+        if (Number.isFinite(archMs) && archMs <= compactCutoff) {
+          if (compactArchivedRow(row)) pruned = true;
+          if (dropNoopPhaseEvents(doc.streams[id])) pruned = true;
         }
       }
     }
@@ -332,7 +353,7 @@ export function createSessionStore({
             projectId: importedProject(row),
           } : { ...row, daemonDeletedAt: row.daemonDeletedAt ?? null, projectId: importedProject(row) };
           if (previous?.stopRequestedAt) current.phase = previous.phase;
-          const changed = previous && (previous.phase !== current.phase || previous.pending?.hash !== current.pending?.hash || (current.requiresAttention && previous.attentionTimestamp !== current.attentionTimestamp));
+          const changed = previous && (previous.phase !== current.phase || pendingChanged(previous.pending, current.pending) || (current.requiresAttention && previous.attentionTimestamp !== current.attentionTimestamp));
           if (changed) {
             const stream = (doc.streams[row.id] ??= { lastSeq: 0, events: [] });
             current.version = (previous.version ?? 1) + 1;
