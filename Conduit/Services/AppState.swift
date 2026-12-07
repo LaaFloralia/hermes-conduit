@@ -22429,7 +22429,7 @@ final class AppState: ObservableObject {
                 cancelChatResumeRestoration()
                 openChatPickedFromSavedList(pickedSessionID)
             }
-            if let activeClient {
+            if Self.catalogLoadsRefreshProjectTree, let activeClient {
                 Task { [weak self] in
                     await self?.loadProjects(using: activeClient, profile: profile)
                 }
@@ -33799,6 +33799,21 @@ final class AppState: ObservableObject {
     func refreshProjects() async {
         guard let client else { return }
         await loadProjects(using: client, profile: activeProfile)
+    }
+
+    /// Whether each session-catalog read also re-reads Hermes' project tree.
+    /// The LAA build has no Hermes project pages (its Projects live in Work,
+    /// on the Bridge), so the tree it re-read after every 5-second chat-list
+    /// poll was never shown, yet each read sent `projects.tree` and
+    /// republished `projects`, `projectsLoading` and `supportsProjects`,
+    /// invalidating every view that observes AppState. Explicit reads
+    /// (`refreshProjects()`, project create/rename/move) are unchanged.
+    static var catalogLoadsRefreshProjectTree: Bool {
+        #if LAA_BUILD
+        false
+        #else
+        true
+        #endif
     }
 
     private func loadProjects(using client: HermesClient, profile: String) async {

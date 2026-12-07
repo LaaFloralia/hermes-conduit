@@ -3408,6 +3408,7 @@ Recent menu) · the Archived sheet · README.md
 - Old installs keep Off: `Conduit/Services/AppState.swift` (init, after the dashboard registry loads)
 - List and menu: `Conduit/Views/V2/V2ChatsView.swift` (mainListShows, uncachedFilterRows, projectsFilterMenu, projectToggle, hiddenProjectCount, shownHiddenProjectCount, hidesEverything, selectionTitles, searchCapsule)
 - Project of a row: `Conduit/Services/AppState.swift` (knownProjectID: the chats the project tree previews)
+- When the tree loads: `Conduit/Services/AppState.swift` (catalogLoadsRefreshProjectTree, loadProjects, refreshProjects)
 - Settings: `Conduit/Views/AuxiliaryViews.swift` (Project chats section)
 - Sync: `Conduit/Services/AppState+SyncedPreferences.swift` (app.project_chats, hiddenChatProjectsSlot as app.hidden_chat_projects)
 
@@ -3419,13 +3420,14 @@ Recent menu) · the Archived sheet · README.md
 - When hidden projects are what empty the list, under any filter, the empty list says so and points to Filter > Projects instead of the filter's own wording (2026-10-26, #1322).
 - Filter ▸ Projects is offered once the profile has a project besides Home; with Home alone it would only hide every chat. On the Projects page, which lists every project, the bar's chip and filled icon leave hidden projects out (2026-10-26, #1322).
 - Filter ▸ Projects isn't offered in All profiles, where projects belong to one profile; the Settings switch still applies there to the projects of the profile in use, as before (2026-10-26, #1322).
+- The LAA build has no Hermes project pages (its projects are Work's, on the Bridge), so a session-catalog read there no longer re-reads the project tree: the Mac's five-second chat-list poll sent `projects.tree` and republished the unused project state each time. Explicit reads (`refreshProjects()`, after a project is created, renamed, deleted or a chat moved) still load it (2026-12-07, laa/mac-skip-project-tree-poll-20261207).
 - The chat pickers (CarPlay's chat list, the widget's and Share extension's pickers, the home voice button's Recent menu) and the Archived sheet follow neither: each picks a chat to talk to or restore from every chat, and never hid project chats (2026-10-26, #1322).
 
 **Open gaps**
 - Until the profile's projects load, nothing is hidden: every chat would read as one in no project.
 - A row's project comes from the chats the project tree previews, so a project chat beyond its preview counts as in no project: it shows with the setting at Off, and hides with "Not in a project".
 
-**Checked:** 2026-10-26, #1328.
+**Checked:** 2026-12-07, laa/mac-skip-project-tree-poll-20261207 (LAA build: no `projects.tree` per catalog read; `ConduitTests/AppStateMoveSessionTests.swift` (testCatalogReadSkipsTheProjectTreeInTheLAABuild), the move tests' explicit reads unchanged; `laa-app-gate pre hortensia`); 2026-10-26, #1328.
 
 ## Pinned chats order
 
