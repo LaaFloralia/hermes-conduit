@@ -1200,6 +1200,7 @@ export function createAllStaffFollowupStore({
         'title',
         'summary',
         'instruction',
+        'kind',
         'trigger',
         'target',
         'status',
@@ -1228,6 +1229,26 @@ export function createAllStaffFollowupStore({
         if (body.title !== undefined) next.title = cleanSingleLine(body.title, 'title', MAX_TITLE_CHARS);
         if (body.summary !== undefined) next.summary = cleanSingleLine(body.summary, 'summary', MAX_SUMMARY_CHARS, { optional: true });
         if (body.instruction !== undefined) next.instruction = cleanMultiLine(body.instruction, 'instruction', MAX_INSTRUCTION_BYTES);
+        if (body.kind !== undefined) {
+          if (!FOLLOWUP_KINDS.includes(body.kind)) {
+            throw badRequest('payload_invalid', `kind must be one of: ${FOLLOWUP_KINDS.join(', ')}`);
+          }
+          const currentKind = itemKind(current);
+          if (body.kind !== currentKind) {
+            if (currentKind === 'question' && body.kind === 'request') {
+              const texts = [
+                next.instruction,
+                ...(Array.isArray(next.ownerItems) ? next.ownerItems.map((oi) => oi?.text ?? '') : []),
+              ];
+              if (texts.some((t) => isQuestion(t))) {
+                throw conflict('question_needs_answer', 'cannot reclassify an actual question as request');
+              }
+              next.kind = 'request';
+            } else {
+              throw badRequest('payload_invalid', 'kind can only reclassify a non-question misclassified as question -> request');
+            }
+          }
+        }
         if (body.trigger !== undefined) next.trigger = normalizeTrigger(body.trigger);
         if (body.target !== undefined) next.target = normalizeTarget(body.target);
         if (body.triggerReason !== undefined) {
@@ -2024,6 +2045,7 @@ export function createAllStaffFollowupStore({
         const expiredPendingIds = [];
         const resolvedAnswers = [];
         const escalatedAnswers = [];
+        const retiredPromiseIds = [];
         const clearedConfirmations = [];
 
         // 1. Apply work stamps
@@ -2161,6 +2183,22 @@ export function createAllStaffFollowupStore({
           changed = true;
         }
 
+        for (const rp of plan.retirePromises ?? []) {
+          const idx = byId.get(rp.followupId);
+          if (idx === undefined) continue;
+          const current = doc.items[idx];
+          if (!current || current.status === 'completed' || current.status === 'cancelled') continue;
+          doc.items[idx] = {
+            ...current,
+            status: 'cancelled',
+            cancelledAt: iso,
+            triggerReason: `superseded_by_followup:${rp.supersededBy}`,
+            updatedAt: iso,
+          };
+          retiredPromiseIds.push(current.id);
+          changed = true;
+        }
+
         for (const cl of plan.clearConfirmations ?? []) {
           const idx = byId.get(cl.followupId);
           if (idx === undefined) continue;
@@ -2258,6 +2296,7 @@ export function createAllStaffFollowupStore({
           expiredPendingIds,
           resolvedAnswers,
           escalatedAnswers,
+          retiredPromiseIds,
           clearedConfirmations,
           debt: structuredClone(doc.debt ?? finalDebt),
         };

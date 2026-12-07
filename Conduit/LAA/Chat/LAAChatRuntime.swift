@@ -254,6 +254,7 @@ enum LAAChatModelCatalog {
         var metered: Bool = false
         var uncensored: Bool? = nil
         var nonConfidential: Bool = false
+        var nonCommercial: Bool = false
         var onHold: Bool? = nil
         var id: String { provider + "\u{1F}" + model }
     }
@@ -294,7 +295,7 @@ enum LAAChatModelCatalog {
         "laa-devin": "Devin",
         "opencode-go": "OpenCode Go",
         "claude-api": "Claude API",
-        "laa-monet-uncensored": "ローカル（無検閲）",
+        "laa-monet-uncensored": "無検閲（Colab / ローカル）",
     ]
 
     /// The menu heading for a provider: LAA's name for those routes,
@@ -327,6 +328,10 @@ enum LAAChatModelCatalog {
                 }
                 .map { model in
                     let meta = allowed?.meta(for: model.id, provider: provider.name)
+                    let isColabID = model.id.lowercased().hasPrefix("laa-colab-open-llm")
+                        || model.id.lowercased().hasPrefix("colab-")
+                    let isNonComm = (meta?.nonCommercial == true)
+                        || LAAModelFilter.nonCommercialModelKeys.contains(LAAModelFilter.normalizeKey(model.id))
                     return Choice(
                         model: model.id, provider: provider.name,
                         providerName: sectionName(provider),
@@ -336,7 +341,8 @@ enum LAAChatModelCatalog {
                         billing: meta?.billing,
                         metered: meta?.metered ?? LAAHarness.metered(chatProvider: provider.name),
                         uncensored: meta?.uncensored,
-                        nonConfidential: meta?.nonConfidential ?? defaultNonConfidential,
+                        nonConfidential: meta?.nonConfidential ?? (defaultNonConfidential || isColabID),
+                        nonCommercial: isNonComm,
                         onHold: meta?.onHold
                     )
                 }
@@ -469,6 +475,7 @@ enum LAAChatModelCatalog {
                         accessibilityIdentifier: "\(identifier).harness.\(group.harness.id).\(choice.provider).\(choice.model)",
                         uncensored: choice.uncensored,
                         nonConfidential: choice.nonConfidential,
+                        nonCommercial: choice.nonCommercial,
                         onSelect: { pick(choice) }
                     )
                     categorized.append((kind: kind, item: item))
@@ -506,6 +513,7 @@ struct LAAChatModelAllowList: Equatable, Codable {
         var manual: Bool = false
         var uncensored: Bool? = nil
         var nonConfidential: Bool = false
+        var nonCommercial: Bool = false
         var onHold: Bool? = nil
         var efforts: [String]? = nil
     }
@@ -567,6 +575,7 @@ struct LAAChatModelAllowList: Equatable, Codable {
                         manual: row.manual == true,
                         uncensored: row.uncensored,
                         nonConfidential: row.nonConfidential == true,
+                        nonCommercial: row.nonCommercial == true,
                         onHold: row.onHold,
                         efforts: (row.efforts?.isEmpty == false) ? row.efforts : nil
                     )

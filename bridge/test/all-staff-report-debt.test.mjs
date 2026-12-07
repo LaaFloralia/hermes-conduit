@@ -4,7 +4,7 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createAllStaffFollowupStore, indexSessions } from '../src/all-staff-followups.mjs';
-import { detectOwnerConfirmation } from '../src/all-staff-intake.mjs';
+import { detectOwnerConfirmation, isQuestion } from '../src/all-staff-intake.mjs';
 import {
   DEFAULT_DEBT_THRESHOLDS,
   attentionRank,
@@ -459,6 +459,119 @@ test('sweep keeps pending 社長確認 open when owner sends an unrelated multi-
     const stillPending = store.list().find((it) => it.id === id);
     assert.equal(stillPending.requiresOwnerApproval, true);
     assert.equal(stillPending.status, 'waiting');
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('isQuestion ignores query-string ? inside URLs while still detecting real questions with URLs', () => {
+  assert.equal(
+    isQuestion('・Todayというタブ名はもう合ってないとおもうかえて。\nhttps://x.com/uiuxjosh/status/2126924686856511723/photo/1?a=TsvduSxv5Mq8U3itmqI&s=46'),
+    false,
+  );
+  assert.equal(
+    isQuestion('https://x.com/foo/status/123?a=1&s=46 これって導入できますか？'),
+    true,
+  );
+  assert.equal(
+    isQuestion('この件どうなってますか'),
+    true,
+  );
+});
+
+test('sweep auto-retires open duplicate promises covered by sibling follow-ups and skips completed owner UIDs', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'laa-promise-retire-'));
+  try {
+    let clock = T0;
+    const store = createAllStaffFollowupStore({ file: join(dir, 'followups.json'), now: () => clock });
+
+    // 1. Promise auto-created before intake recorded the real request for uid(301)
+    const ownerMsg = { uid: uid(301), rowId: 10, receivedAt: iso(T0), text: '仕様を反映して' };
+    const monetReply = {
+      uid: uid(302),
+      rowId: 11,
+      at: iso(T0 + MIN),
+      author: 'monet',
+      settled: true,
+      text: '検証と照合が終わり次第、依頼一覧へ記録してご報告します。',
+    };
+    const s1 = store.sweep({ ownerMessages: [ownerMsg], assistantRows: [monetReply], nowMs: T0 + 2 * MIN });
+    assert.equal(s1.createdIds.length, 1);
+    const promiseId = s1.createdIds[0];
+    assert.equal(store.get(promiseId).kind, 'promise');
+    assert.equal(store.get(promiseId).status, 'in_progress');
+
+    // 2. Real request follow-up is recorded for the same owner message UID -> next sweep auto-retires the zombie promise
+    const req = store.create({
+      title: '仕様の反映',
+      instruction: '仕様を反映して',
+      status: 'in_progress',
+      ownerItems: [{ messageUid: uid(301), itemIndex: 1, text: '仕様を反映して' }],
+    }, { defaultSource: 'owner', callerKind: 'monet' });
+
+    const s2 = store.sweep({ ownerMessages: [ownerMsg], assistantRows: [monetReply], nowMs: T0 + 4 * HOUR });
+    assert.deepEqual(s2.retiredPromiseIds, [promiseId]);
+    const retired = store.get(promiseId);
+    assert.equal(retired.status, 'cancelled');
+    assert.equal(retired.triggerReason, `superseded_by_followup:${req.id}`);
+    assert.equal(s2.debt.entries.some((e) => e.followupId === promiseId), false);
+
+    // 3. Completed owner message UID must not spawn a new zombie promise on sweep
+    const doneReq = store.create({
+      title: '完了済み依頼',
+      instruction: '直して',
+      status: 'in_progress',
+      ownerItems: [{ messageUid: uid(303), itemIndex: 1, text: '直して' }],
+    }, { defaultSource: 'owner', callerKind: 'monet' });
+    store.update(doneReq.id, { status: 'completed' }, { callerKind: 'owner' });
+
+    const doneOwnerMsg = { uid: uid(303), rowId: 20, receivedAt: iso(T0 + 5 * MIN), text: '直して' };
+    const doneReply = {
+      uid: uid(304),
+      rowId: 21,
+      at: iso(T0 + 6 * MIN),
+      author: 'monet',
+      settled: true,
+      text: '完了次第ご報告します。',
+    };
+    const s3 = store.sweep({
+      ownerMessages: [ownerMsg, doneOwnerMsg],
+      assistantRows: [monetReply, doneReply],
+      nowMs: T0 + 5 * HOUR,
+    });
+    assert.equal(s3.createdIds.length, 0);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('update allows reclassifying a URL-only misclassified question to request, but rejects real questions', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'laa-reclassify-'));
+  try {
+    const store = createAllStaffFollowupStore({ file: join(dir, 'followups.json'), now: () => T0 });
+    const fakeQ = store.create({
+      kind: 'question',
+      title: 'URL付き依頼',
+      instruction: 'タブ名を変えて。\nhttps://x.com/uiuxjosh/status/123?a=1&s=46',
+      status: 'in_progress',
+      ownerItems: [{ messageUid: uid(401), itemIndex: 1, text: 'タブ名を変えて。\nhttps://x.com/uiuxjosh/status/123?a=1&s=46' }],
+    }, { defaultSource: 'owner', callerKind: 'monet' });
+
+    const fixed = store.update(fakeQ.id, { kind: 'request' }, { callerKind: 'monet' });
+    assert.equal(fixed.kind, 'request');
+
+    const realQ = store.create({
+      kind: 'question',
+      title: '本物の質問',
+      instruction: '今の状況はどうなっていますか？',
+      status: 'in_progress',
+      ownerItems: [{ messageUid: uid(402), itemIndex: 1, text: '今の状況はどうなっていますか？' }],
+    }, { defaultSource: 'owner', callerKind: 'monet' });
+
+    assert.throws(
+      () => store.update(realQ.id, { kind: 'request' }, { callerKind: 'monet' }),
+      /cannot reclassify an actual question/,
+    );
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }

@@ -128,7 +128,9 @@ export function createModelSwitcher({ store, daemon, history, choices, now, slee
       return [{ type: 'session.model_switch_started', payload: { provider: target.provider, model: target.model, effort: target.effort } }]; });
       await daemon.startContinuation({ source: { ...source, title: record.name }, id: nextId, target, prompt });
       let verified;
-      const deadline = now() + timeoutMs;
+      // Colab cold starts can take several minutes; allow up to 15 min when switching onto pi-colab-llm.
+      const effectiveTimeoutMs = target.provider === 'pi-colab-llm' && timeoutMs === 60_000 ? 900_000 : timeoutMs;
+      const deadline = now() + effectiveTimeoutMs;
       do {
         const status = await daemon.status(nextId);
         const observed = status.modelCheck?.observed;

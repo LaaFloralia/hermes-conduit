@@ -583,9 +583,15 @@ export function createSessionService({
             const sameHead = lastSpan && obs && lastSpan.provider === (obs.provider ?? null) && lastSpan.model === obs.model;
             const lastToMs = lastSpan ? Date.parse(lastSpan.to) : -Infinity;
             const updatedMs = Date.parse(a.updatedAt ?? '');
-            const shouldFold = !sameHead || previous?.phase !== state.phase
+            // Match store.mjs: a session with stopRequestedAt preserves previous.phase ('stopped')
+            // even when the daemon reports 'closed'. Comparing against raw state.phase caused
+            // stopped sessions to re-fold modelLog and rewrite sessions.json on every 4s poll.
+            const effectivePhase = previous?.stopRequestedAt ? previous.phase : state.phase;
+            const isInactive = a.status === 'closed' || a.archivedAt != null
+              || effectivePhase === 'stopped' || effectivePhase === 'closed';
+            const shouldFold = !sameHead || previous?.phase !== effectivePhase
               || (Number.isFinite(updatedMs) && updatedMs > lastToMs)
-              || (now() - lastToMs >= 60_000);
+              || (!isInactive && now() - lastToMs >= 60_000);
             return shouldFold ? foldModelLog(prevLog, obs, new Date(now()).toISOString()) : prevLog;
           })(),
           pending: summarizePending(state.pending), runtimeVerified: state.modelCheck.runtimeVerified,

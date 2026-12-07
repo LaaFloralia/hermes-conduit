@@ -416,7 +416,7 @@ export function createBridge({
 
       let device = null;
       if (route.auth) {
-        const auth = authenticate(store.read(), req.headers.authorization);
+        const auth = authenticate(store.readView ? store.readView() : store.read(), req.headers.authorization);
         if (auth.reason === 'missing') throw new BridgeError(401, 'unauthenticated', 'Bearer token is required');
         if (auth.reason === 'invalid_token') throw new BridgeError(401, 'invalid_token', 'token is not recognised');
         if (auth.reason === 'token_revoked') throw new BridgeError(401, 'token_revoked', 'device has been revoked');

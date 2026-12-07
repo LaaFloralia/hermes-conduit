@@ -45,7 +45,7 @@ export function validateEvent(p) {
   }
   return event;
 }
-export function calendarRoutes({ service = createGoogleCalendar() } = {}) {
+export function calendarRoutes({ service = createGoogleCalendar({ calendarsCacheMs: 60_000, eventsCacheMs: 15_000 }) } = {}) {
   return [
     { method: 'GET', path: '/v1/calendar/calendars', auth: true, scope: 'calendar:read', handler: async () => ({ status: 200, data: await service.calendars() }) },
     { method: 'GET', path: '/v1/calendar/events', auth: true, scope: 'calendar:read', handler: async ({ req }) => {

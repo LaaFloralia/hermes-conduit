@@ -22,8 +22,18 @@ export function calendarEvent(event, calendarId) {
     timeZone: text(event.start.timeZone), reminders: event.reminders ?? { useDefault: true } };
 }
 export function createGoogleCalendar(options = {}) {
-  const connection = options.connection ?? (Object.keys(options).length ? createGoogleConnection(options) : googleConnection);
+  const { calendarsCacheMs = 0, eventsCacheMs = 0, ...connOptions } = options;
+  const clock = typeof options.now === 'function' ? options.now : () => Date.now();
+  const connection = options.connection ?? (Object.keys(connOptions).length ? createGoogleConnection(connOptions) : googleConnection);
   const { request, json } = connection;
+  let calendarsCache = null;
+  let calendarsInFlight = null;
+  const eventsCache = new Map();
+  const eventsInFlight = new Map();
+  const invalidateCaches = () => {
+    calendarsCache = null;
+    eventsCache.clear();
+  };
   async function pages(path, parameters) {
     const items = []; let pageToken;
     for (let page = 0; page < 40; page++) {
@@ -41,25 +51,51 @@ export function createGoogleCalendar(options = {}) {
   }
   return {
     async calendars() {
-      const items = await pages('users/me/calendarList', { maxResults: '250', showHidden: 'false' });
-      return { items: items.map(c => ({ id: c.id, title: c.summaryOverride ?? c.summary ?? c.id,
-        color: c.backgroundColor ?? '#176B66', timeZone: c.timeZone, selected: c.selected !== false,
-        writable: ['owner', 'writer'].includes(c.accessRole), defaultReminders: c.defaultReminders ?? [] })) };
+      const t = clock();
+      if (calendarsCacheMs > 0 && calendarsCache && calendarsCache.expiresAt > t) return calendarsCache.value;
+      if (calendarsInFlight) return calendarsInFlight;
+      const task = (async () => {
+        const items = await pages('users/me/calendarList', { maxResults: '250', showHidden: 'false' });
+        const result = { items: items.map(c => ({ id: c.id, title: c.summaryOverride ?? c.summary ?? c.id,
+          color: c.backgroundColor ?? '#176B66', timeZone: c.timeZone, selected: c.selected !== false,
+          writable: ['owner', 'writer'].includes(c.accessRole), defaultReminders: c.defaultReminders ?? [] })) };
+        if (calendarsCacheMs > 0) calendarsCache = { value: result, expiresAt: clock() + calendarsCacheMs };
+        return result;
+      })().finally(() => { if (calendarsInFlight === task) calendarsInFlight = null; });
+      calendarsInFlight = task;
+      return task;
     },
     async list({ start, end, calendarIds }) {
-      const token = await connection.accessToken();
-      const ids = calendarIds?.length ? calendarIds : [token.calendarId];
-      const groups = await Promise.all(ids.map(async id => {
-        const items = await pages(`calendars/${encodeURIComponent(id)}/events`, { timeMin: start, timeMax: end,
-          singleEvents: 'true', orderBy: 'startTime', showDeleted: 'false', maxResults: '250', fields: `items(${eventFields}),nextPageToken` });
-        const values = []; let skippedCount = 0;
-        for (const event of items) {
-          if (event?.status === 'cancelled') continue;
-          try { values.push(calendarEvent(event, id)); } catch { skippedCount++; }
+      const cacheKey = `${start}\0${end}\0${(calendarIds ?? []).join(',')}`;
+      const t = clock();
+      if (eventsCacheMs > 0) {
+        const hit = eventsCache.get(cacheKey);
+        if (hit && hit.expiresAt > t) return hit.value;
+        const pending = eventsInFlight.get(cacheKey);
+        if (pending) return pending;
+      }
+      const task = (async () => {
+        const token = await connection.accessToken();
+        const ids = calendarIds?.length ? calendarIds : [token.calendarId];
+        const groups = await Promise.all(ids.map(async id => {
+          const items = await pages(`calendars/${encodeURIComponent(id)}/events`, { timeMin: start, timeMax: end,
+            singleEvents: 'true', orderBy: 'startTime', showDeleted: 'false', maxResults: '250', fields: `items(${eventFields}),nextPageToken` });
+          const values = []; let skippedCount = 0;
+          for (const event of items) {
+            if (event?.status === 'cancelled') continue;
+            try { values.push(calendarEvent(event, id)); } catch { skippedCount++; }
+          }
+          return { items: values, skippedCount };
+        }));
+        const result = { items: groups.flatMap(g => g.items).sort((a,b) => a.start.localeCompare(b.start)), skippedCount: groups.reduce((sum,g) => sum + g.skippedCount, 0), source: 'google', start, end };
+        if (eventsCacheMs > 0) {
+          if (eventsCache.size >= 32) eventsCache.clear();
+          eventsCache.set(cacheKey, { value: result, expiresAt: clock() + eventsCacheMs });
         }
-        return { items: values, skippedCount };
-      }));
-      return { items: groups.flatMap(g => g.items).sort((a,b) => a.start.localeCompare(b.start)), skippedCount: groups.reduce((sum,g) => sum + g.skippedCount, 0), source: 'google', start, end };
+        return result;
+      })().finally(() => { if (eventsInFlight.get(cacheKey) === task) eventsInFlight.delete(cacheKey); });
+      if (eventsCacheMs > 0) eventsInFlight.set(cacheKey, task);
+      return task;
     },
     async get({ calendarId, id }) {
       return calendarEvent(await json(await request(`https://www.googleapis.com/calendar/v3/calendars/${encodeURIComponent(calendarId)}/events/${encodeURIComponent(id)}`)), calendarId);
@@ -71,12 +107,15 @@ export function createGoogleCalendar(options = {}) {
       const response = await request(url, { method: id ? 'PATCH' : 'POST',
         headers: { 'content-type': 'application/json', ...(etag ? { 'if-match': etag } : {}) },
         body: JSON.stringify({ ...event, ...(!id && key ? { id: key } : {}) }) });
-      return calendarEvent(await json(response), calendarId);
+      const saved = calendarEvent(await json(response), calendarId);
+      invalidateCaches();
+      return saved;
     },
     async remove({ calendarId, id, etag }) {
       const url = new URL(`https://www.googleapis.com/calendar/v3/calendars/${encodeURIComponent(calendarId)}/events/${encodeURIComponent(id)}`);
       url.searchParams.set('sendUpdates', 'all');
       await request(url, { method: 'DELETE', headers: etag ? { 'if-match': etag } : {} });
+      invalidateCaches();
       return { deleted: true, id };
     },
   };

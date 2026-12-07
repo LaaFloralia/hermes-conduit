@@ -434,6 +434,9 @@ struct LAAModelCapsule: View {
         if lower == "laa-colab-open-llm-qwen36" || lower == "colab-qwen3.6-35b-a3b" {
             return "Qwen 3.6 35B-A3B Abliterated"
         }
+        if lower == "laa-colab-open-llm-qwen4-ja" || lower == "colab-qwen4-35b-a3b-ja-fixed" {
+            return "Qwen 4 35B-A3B Uncensored ja-fixed"
+        }
         if lower == "laa-colab-open-llm-qwen4-std" || lower == "colab-qwen4-35b-a3b-std" {
             return "Qwen 4 35B-A3B"
         }
@@ -762,9 +765,17 @@ enum LAAModelFilter {
     /// never blanket-flagging `pi-colab-llm` or standard `laa-colab-open-llm-qwen4-std`).
     static let uncensoredColabModelKeys: Set<String> = [
         "laa-colab-open-llm",
+        "laa-colab-open-llm-qwen4-ja",
         "laa-colab-open-llm-qwen4",
         "colab-gemma-4-26b-a4b",
+        "colab-qwen4-35b-a3b-ja-fixed",
         "colab-qwen4-35b-a3b",
+    ]
+
+    /// Models restricted to non-commercial use (e.g. CC-BY-NC-4.0: commercial use prohibited).
+    static let nonCommercialModelKeys: Set<String> = [
+        "laa-colab-open-llm-qwen4-ja",
+        "colab-qwen4-35b-a3b-ja-fixed",
     ]
 
     static func isUncensored(
@@ -894,6 +905,7 @@ struct LAAModelPickerCategory: Identifiable {
         let accessibilityIdentifier: String
         var uncensored: Bool? = nil
         var nonConfidential: Bool = false
+        var nonCommercial: Bool = false
         let onSelect: @MainActor () -> Void
     }
 
@@ -1122,6 +1134,9 @@ struct LAAModelPickerSheet: View {
                 harness: item.harness,
                 explicit: item.uncensored
             )
+            let isNonCommercial = item.nonCommercial || (item.model.map {
+                LAAModelFilter.nonCommercialModelKeys.contains(LAAModelFilter.normalizeKey($0))
+            } ?? false)
             HStack(spacing: LAASpacing.x3) {
                 LAAHarnessMark(harness: item.harness, size: 22)
                     .overlay {
@@ -1130,7 +1145,7 @@ struct LAAModelPickerSheet: View {
                         }
                     }
                 VStack(alignment: .leading, spacing: 2) {
-                    HStack(spacing: LAASpacing.x2) {
+                    LAAWrapRow(spacing: LAASpacing.x2, lineSpacing: 4) {
                         Text(verbatim: item.title)
                             .laaTextStyle(.body)
                             .fontWeight(isUncensored || item.isCurrent ? .semibold : .regular)
@@ -1149,6 +1164,16 @@ struct LAAModelPickerSheet: View {
                         }
                         if item.nonConfidential {
                             Text(verbatim: "非機密専用")
+                                .laaTextStyle(.note)
+                                .fontWeight(.medium)
+                                .foregroundStyle(LAAColor.attention)
+                                .padding(.horizontal, 6)
+                                .padding(.vertical, 2)
+                                .background(LAAColor.attention.opacity(0.12), in: RoundedRectangle(cornerRadius: LAAKit.LAARadius.small, style: .continuous))
+                                .overlay(RoundedRectangle(cornerRadius: LAAKit.LAARadius.small, style: .continuous).strokeBorder(LAAColor.attention.opacity(0.35), lineWidth: 0.75))
+                        }
+                        if isNonCommercial {
+                            Text(verbatim: "非商用専用")
                                 .laaTextStyle(.note)
                                 .fontWeight(.medium)
                                 .foregroundStyle(LAAColor.attention)

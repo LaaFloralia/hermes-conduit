@@ -46,12 +46,33 @@ export function createStore({ dir, idempotencyRetentionMs, now = () => Date.now(
     }
   }
 
-  function read() {
+  let cache = null;
+
+  function statKey(st) {
+    return `${st.mtimeMs}:${st.size}:${st.ino}`;
+  }
+
+  function readCached() {
+    let st;
+    try {
+      st = statSync(file);
+    } catch (err) {
+      if (err.code === 'ENOENT') {
+        cache = null;
+        return emptyState();
+      }
+      throw new StateError('state_unreadable', `cannot read ${file}: ${err.code}`);
+    }
+    const key = statKey(st);
+    if (cache && cache.key === key) return cache.doc;
     let raw;
     try {
       raw = readFileSync(file, 'utf8');
     } catch (err) {
-      if (err.code === 'ENOENT') return emptyState();
+      if (err.code === 'ENOENT') {
+        cache = null;
+        return emptyState();
+      }
       throw new StateError('state_unreadable', `cannot read ${file}: ${err.code}`);
     }
     let parsed;
@@ -63,7 +84,7 @@ export function createStore({ dir, idempotencyRetentionMs, now = () => Date.now(
     if (!parsed || typeof parsed !== 'object' || parsed.schema !== STATE_SCHEMA) {
       throw new StateError('state_corrupt', `unsupported state schema in ${file}`);
     }
-    return {
+    const doc = {
       schema: STATE_SCHEMA,
       devices: parsed.devices ?? {},
       pairings: parsed.pairings ?? {},
@@ -73,6 +94,16 @@ export function createStore({ dir, idempotencyRetentionMs, now = () => Date.now(
       // must not be mistaken for a new, empty installation.
       ...(parsed.taskOperationsInitialized === true ? { taskOperationsInitialized: true } : {}),
     };
+    cache = { key, doc };
+    return doc;
+  }
+
+  function readView() {
+    return readCached();
+  }
+
+  function read() {
+    return structuredClone(readCached());
   }
 
   function write(state) {
@@ -87,6 +118,11 @@ export function createStore({ dir, idempotencyRetentionMs, now = () => Date.now(
       closeSync(fd);
     }
     renameSync(tmp, file);
+    try {
+      cache = { key: statKey(statSync(file)), doc: structuredClone(state) };
+    } catch {
+      cache = null;
+    }
   }
 
   function withLock(fn) {
@@ -138,6 +174,7 @@ export function createStore({ dir, idempotencyRetentionMs, now = () => Date.now(
     dir,
     file,
     read,
+    readView,
     mutate(fn) {
       return withLock(() => {
         const state = prune(read());
