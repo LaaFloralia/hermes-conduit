@@ -710,8 +710,11 @@ export function createSessionService({
     // An engine that is down or restarting must not blank the list: answer
     // with the stored rows and say they are the last confirmed state.
     let engine = null;
+    // A requestId lookup (the app reconciling an unknown create) reads only
+    // what createSession stored: a directory sync never sets a client's
+    // requestId, so it would only make the app's check wait for it.
     try {
-      await syncDaemon();
+      if (!query.requestId) await syncDaemon();
     } catch (err) {
       if (!(daemon && err instanceof BridgeError && err.code === 'paseo_unavailable')) throw err;
       engine = { available: false, code: err.code };

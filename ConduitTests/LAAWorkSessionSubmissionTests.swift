@@ -373,6 +373,98 @@ final class LAAWorkSessionSubmissionTests: XCTestCase {
         XCTAssertTrue(LAAWorkDrafts.unknownPendingAll(store, key: key).isEmpty)
     }
 
+    // 2026-12-08: a slow Bridge made the manual "確認・同じ依頼を再試行" fail on its
+    // first read-only check and stay unconfirmed with 「Macに届きません」.
+    func testManualCreateRetryRetriesTransientPreCheckThenPostsOnce() async throws {
+        let store = ComposerDraftStore(capacity: .max)
+        let key = LAAWorkDrafts.key(deviceID: "dev-1", target: "launch-session")
+        let body = Data(#"{"requestId":"req-slow-check","profile":"neon-xhigh","prompt":"てすと","projectId":"prj_000000000000","mode":"bypass","fast":false}"#.utf8)
+        let item = try XCTUnwrap(LAAWorkDrafts.reserve(store, key: key, text: "てすと", body: body,
+                                                       idempotency: LAABridgeIdempotencyKey(), independentLaunch: true))
+        store.markSubmissionUnknown(item.id)
+        let createdSession = try makeSession(id: "ses_1660cc6c59459e04", requestId: "req-slow-check")
+
+        var lookupCalls = 0
+        var writeCalls = 0
+        var slept: [UInt64] = []
+        let transport = LAAWorkSessionSubmissionTransport(
+            writeSession: { _, _, _ in writeCalls += 1; return createdSession },
+            findByRequestID: { _ in
+                lookupCalls += 1
+                if lookupCalls < 3 {
+                    throw LAABridgeDetailedError(bridgeError: .networkUnreachable, kind: .timeout(seconds: 35))
+                }
+                return []
+            },
+            readSession: { _ in throw LAABridgeError.invalidResponse },
+            sleep: { slept.append($0) }
+        )
+
+        let coordinator = LAAWorkSessionSubmissionCoordinator()
+        coordinator.preCheckRetryDelaysMs = [0, 5, 5]
+        let outcome = await coordinator.reconcileCreate(item, drafts: store, transport: transport, reconcileDelaysMs: [0])
+        guard case .confirmed(let session, let reconciled) = outcome else {
+            return XCTFail("Expected confirmation after the retried check, got \(outcome)")
+        }
+        XCTAssertEqual(session.id, createdSession.id)
+        XCTAssertFalse(reconciled)
+        XCTAssertEqual(lookupCalls, 3)
+        XCTAssertEqual(writeCalls, 1)
+        XCTAssertEqual(slept, [0, 5, 5])
+        XCTAssertTrue(LAAWorkDrafts.unknownPendingAll(store, key: key).isEmpty)
+    }
+
+    func testManualCreateRetryReportsTimeoutNotUnreachableWhenEveryCheckIsSlow() async throws {
+        let store = ComposerDraftStore(capacity: .max)
+        let key = LAAWorkDrafts.key(deviceID: "dev-1", target: "launch-session")
+        let body = Data(#"{"requestId":"req-always-slow","profile":"neon-xhigh","prompt":"てすと","projectId":"prj_000000000000","mode":"bypass","fast":false}"#.utf8)
+        let item = try XCTUnwrap(LAAWorkDrafts.reserve(store, key: key, text: "てすと", body: body,
+                                                       idempotency: LAABridgeIdempotencyKey(), independentLaunch: true))
+        store.markSubmissionUnknown(item.id)
+
+        var lookupCalls = 0
+        var writeCalls = 0
+        let transport = LAAWorkSessionSubmissionTransport(
+            writeSession: { _, _, _ in writeCalls += 1; throw LAABridgeError.invalidResponse },
+            findByRequestID: { _ in
+                lookupCalls += 1
+                throw LAABridgeDetailedError(bridgeError: .networkUnreachable, kind: .timeout(seconds: 35))
+            },
+            readSession: { _ in throw LAABridgeError.invalidResponse },
+            sleep: { _ in }
+        )
+
+        let coordinator = LAAWorkSessionSubmissionCoordinator()
+        let outcome = await coordinator.reconcileCreate(item, drafts: store, transport: transport, reconcileDelaysMs: [0])
+        guard case .unconfirmed(let failure, let message) = outcome else {
+            return XCTFail("Expected unconfirmed, got \(outcome)")
+        }
+        XCTAssertEqual(failure, .timeout(seconds: 35))
+        XCTAssertNotEqual(message, LAABridgeError.networkUnreachable.japaneseText)
+        XCTAssertEqual(lookupCalls, LAAWorkSessionSubmissionCoordinator.defaultPreCheckRetryDelaysMs.count)
+        XCTAssertEqual(writeCalls, 0, "No POST while the Bridge state is unknown")
+        XCTAssertEqual(LAAWorkDrafts.unknownPendingAll(store, key: key).map(\.id), [item.id])
+    }
+
+    func testManualCreateRetryDoesNotRetryAuthFailure() async throws {
+        let store = ComposerDraftStore(capacity: .max)
+        let key = LAAWorkDrafts.key(deviceID: "dev-1", target: "launch-session")
+        let body = Data(#"{"requestId":"req-auth","profile":"neon-xhigh","prompt":"てすと","projectId":"prj_000000000000","mode":"bypass","fast":false}"#.utf8)
+        let item = try XCTUnwrap(LAAWorkDrafts.reserve(store, key: key, text: "てすと", body: body,
+                                                       idempotency: LAABridgeIdempotencyKey(), independentLaunch: true))
+        store.markSubmissionUnknown(item.id)
+        var lookupCalls = 0
+        let transport = LAAWorkSessionSubmissionTransport(
+            writeSession: { _, _, _ in throw LAABridgeError.invalidResponse },
+            findByRequestID: { _ in lookupCalls += 1; throw LAABridgeError.unauthorized },
+            readSession: { _ in throw LAABridgeError.invalidResponse },
+            sleep: { _ in }
+        )
+        let coordinator = LAAWorkSessionSubmissionCoordinator()
+        _ = await coordinator.reconcileCreate(item, drafts: store, transport: transport, reconcileDelaysMs: [0])
+        XCTAssertEqual(lookupCalls, 1)
+    }
+
     // MARK: - Automatic Idempotent Reconciliation: In-Session Send & Resume
 
     func testFollowUpPostAcceptDisconnectAutoReconcilesViaRecentSentMessageIds() async throws {

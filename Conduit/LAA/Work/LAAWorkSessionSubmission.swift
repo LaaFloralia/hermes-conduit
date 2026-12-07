@@ -135,18 +135,26 @@ struct LAAWorkSessionSubmissionTransport {
     let readSession: @MainActor (_ sessionID: String) async throws -> LAAWorkSession
     let sleep: @MainActor (_ milliseconds: UInt64) async -> Void
 
+    static let reconcileReadTimeout: TimeInterval = 35
+
     @MainActor static func live(_ bridge: LAABridgeSession) -> Self {
         Self(
             writeSession: { path, body, key in
                 try await LAAWorkHTTP.writeDetailed(bridge, path: path, body: body, key: key)
             },
+            // Reconcile reads keep the exact failure class: a slow answer is a
+            // timeout, not "Macに届きません" (2026-12-08). They get a longer
+            // budget than the 20 s default because they decide whether to retry.
             findByRequestID: { requestID in
                 let path = LAAWorkPresentation.path("/v1/sessions", query: [URLQueryItem(name: "requestId", value: requestID)])
-                let page: LAAWorkPage<LAAWorkSession> = try await bridge.read(path)
-                return page.items
+                let page: LAABridgeResponse<LAAWorkPage<LAAWorkSession>> = try await bridge.requestDetailed(
+                    method: "GET", path: path, timeout: Self.reconcileReadTimeout)
+                return page.data.items
             },
             readSession: { sessionID in
-                try await bridge.read("/v1/sessions/\(sessionID)")
+                let session: LAABridgeResponse<LAAWorkSession> = try await bridge.requestDetailed(
+                    method: "GET", path: "/v1/sessions/\(sessionID)", timeout: Self.reconcileReadTimeout)
+                return session.data
             },
             sleep: { ms in
                 guard ms > 0 else { return }
@@ -164,6 +172,10 @@ struct LAAWorkSessionSubmissionTransport {
 final class LAAWorkSessionSubmissionCoordinator: ObservableObject {
     static let shared = LAAWorkSessionSubmissionCoordinator()
     nonisolated static let defaultReconcileDelaysMs: [UInt64] = [0, 450, 1000]
+    /// Backoff for a manual "確認・同じ依頼を再試行" whose read-only check fails
+    /// on the network: one dropped or slow read must not leave it unconfirmed.
+    nonisolated static let defaultPreCheckRetryDelaysMs: [UInt64] = [0, 1200, 3000]
+    var preCheckRetryDelaysMs: [UInt64] = defaultPreCheckRetryDelaysMs
 
     enum CreateOutcome {
         case confirmed(LAAWorkSession, reconciled: Bool)
@@ -297,7 +309,9 @@ final class LAAWorkSessionSubmissionCoordinator: ObservableObject {
         if reconcileFirst {
             phases[item.id] = .reconciling
             do {
-                if let found = try await lookupCreatedSession(requestID: identity.requestId, transport: transport) {
+                if let found = try await retryingTransient(transport: transport, {
+                    try await self.lookupCreatedSession(requestID: identity.requestId, transport: transport)
+                }) {
                     guard drafts.finishSubmission(item.id, restoring: false) else {
                         return .localFailure("開始結果を端末に保存できません。")
                     }
@@ -343,6 +357,32 @@ final class LAAWorkSessionSubmissionCoordinator: ObservableObject {
             drafts.markSubmissionUnknown(item.id)
             return .unconfirmed(failure, message: failure.userMessage(for: .create))
         }
+    }
+
+    /// Runs a read-only check again after a network-class failure (timeout,
+    /// dropped connection, unreachable, 5xx). A refusal, an auth problem or a
+    /// cancellation is final at once; the last error is rethrown.
+    private func retryingTransient<T>(
+        transport: LAAWorkSessionSubmissionTransport,
+        _ read: () async throws -> T
+    ) async throws -> T {
+        var lastError: Error = CancellationError()
+        for delay in preCheckRetryDelaysMs.isEmpty ? [0] : preCheckRetryDelaysMs {
+            await transport.sleep(delay)
+            if Task.isCancelled { throw CancellationError() }
+            do {
+                return try await read()
+            } catch {
+                lastError = error
+                switch LAAWorkSubmissionFailure.classify(error) {
+                case .timeout, .connectionLost, .networkUnreachable, .serverError:
+                    continue
+                default:
+                    throw error
+                }
+            }
+        }
+        throw lastError
     }
 
     private func lookupCreatedSession(requestID: String, transport: LAAWorkSessionSubmissionTransport) async throws -> LAAWorkSession? {
@@ -466,7 +506,9 @@ final class LAAWorkSessionSubmissionCoordinator: ObservableObject {
         if reconcileFirst {
             phases[item.id] = .reconciling
             do {
-                if let confirmed = try await checkMessageAcceptedOnce(payload: payload, mode: mode, sessionID: sessionID, transport: transport) {
+                if let confirmed = try await retryingTransient(transport: transport, {
+                    try await self.checkMessageAcceptedOnce(payload: payload, mode: mode, sessionID: sessionID, transport: transport)
+                }) {
                     guard drafts.finishSubmission(item.id, restoring: false) else {
                         return .localFailure(mode == .resume
                             ? "再開結果を端末に保存できません。"

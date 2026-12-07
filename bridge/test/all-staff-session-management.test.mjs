@@ -101,7 +101,7 @@ test('R1 sessionStore.prune compacts old archived rows and prunes old deleted ro
   assert.deepEqual(oldArchived.outbox, [{ id: 'm2', status: 'queued', text: 'queued payload' }], 'only sent outbox entries stripped');
   assert.equal(oldArchived.modelLog.length, 1, 'modelLog collapsed to tail entry');
   assert.equal(oldArchived.modelLog[0].to, '2026-12-01T00:15:00Z');
-  assert.equal(oldArchived.pending, null);
+  assert.deepEqual(oldArchived.pending, { hash: 'old-pending' }, 'pending summary kept: the directory sync compares it');
   assert.ok(oldArchived.result.length <= 512);
   // Stream cursor monotonicity (410 gap detection) stays intact while session row exists.
   assert.equal(store.headSeq('ses_0000000000000001'), 1);
