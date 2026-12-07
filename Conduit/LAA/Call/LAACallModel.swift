@@ -84,6 +84,7 @@ final class LAAEmployeeCallCoordinator: ObservableObject {
     private var pendingContext: LAAEmployeeCallContext?
     private var consentAccepted = false
     private var retryTask: Task<Void, Never>?
+    private var minimizeObservation: AnyCancellable?
     var retryWaitTimeout: TimeInterval = 3
     var retryPollInterval: Duration = .milliseconds(50)
     let control: LAAEmployeeCallControlling
@@ -91,11 +92,14 @@ final class LAAEmployeeCallCoordinator: ObservableObject {
     init(control: LAAEmployeeCallControlling) {
         self.control = control
         control.onUpdate = { [weak self] update in self?.receive(update) }
+        if let voiceControl = control as? LAAEmployeeVoiceControl {
+            voiceControl.onMinimizeRequested = { [weak self] in self?.showChat() }
+        }
     }
 
     deinit {
         Task { @MainActor in
-            let active = AppStateRuntimeRegistry.shared.existing?.isVoiceCallInProgress ?? false
+            let active = AppStateRuntimeRegistry.shared.existing?.hasActiveVoiceCallEngine ?? false
             LAAStaffCallActivityController.shared.reconcile(hasActiveCall: active)
         }
     }
@@ -103,6 +107,9 @@ final class LAAEmployeeCallCoordinator: ObservableObject {
     var unavailableReason: String? { control.unavailableReason }
 
     func bindVoiceControl(_ appState: AppState) {
+        minimizeObservation = appState.$laaMinimizeCallRequest.dropFirst().sink { [weak self] _ in
+            self?.showChat()
+        }
         guard let voiceControl = control as? LAAEmployeeVoiceControl else { return }
         objectWillChange.send()
         voiceControl.bind(appState)
@@ -113,9 +120,12 @@ final class LAAEmployeeCallCoordinator: ObservableObject {
     func adoptVoiceIfNeeded(_ appState: AppState) {
         guard snapshot == nil, consentRequest == nil,
               let voiceControl = control as? LAAEmployeeVoiceControl else { return }
+        minimizeObservation = appState.$laaMinimizeCallRequest.dropFirst().sink { [weak self] _ in
+            self?.showChat()
+        }
         voiceControl.bind(appState)
         let thread = appState.voiceBackgroundJobSupervisor.liveThread
-        let identity = Self.existingIdentity(activeProfile: appState.activeProfile,
+        let identity = Self.existingIdentity(activeProfile: appState.activeVoiceCallProfile,
                                              conversationProfile: appState.conversationIdentityProfile,
                                              conversationID: appState.activeSessionId,
                                              employeeProfile: appState.laaStaffCallPlan?.profile,

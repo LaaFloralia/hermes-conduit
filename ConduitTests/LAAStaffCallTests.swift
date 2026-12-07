@@ -684,6 +684,95 @@ final class LAAStaffCallTests: XCTestCase {
         XCTAssertEqual(LAAAudioRouteLabel.label(type: .headphones, name: "Headphones"), "Headphones")
         XCTAssertEqual(LAAAudioRouteLabel.labels([(.builtInSpeaker, "Speaker"), (.bluetoothLE, "AirPods")]), "スピーカー, AirPods")
     }
+
+    func testCoordinatorSurvivesProfileSwitchWhileMinimizedAndReturnsOnShowCall() throws {
+        let harness = CarPlayVoiceCoordinatorTests.makeSharedHarness()
+        addTeardownBlock { [defaults = harness.defaults, suite = harness.defaultsSuiteName] in
+            defaults.removePersistentDomain(forName: suite)
+        }
+        let app = harness.appState
+        app.isConnected = true
+        app.connection = HermesConnection(baseUrl: "https://example.com", ticket: "test-ticket")
+        app.client = HermesClient(connection: app.connection!, profile: "laa-researcher")
+        app.setActiveProfileForTesting("laa-researcher")
+        app.activeSessionId = "fermi-chat"
+        app.laaStaffCallPlan = try XCTUnwrap(app.laaEmployeeCallPlan(profile: "laa-researcher"))
+        app.captureVoiceCallScope(engine: .localLive, isHaru: false)
+        app.showLocalLiveSheet = true
+        defer {
+            app.closeLocalLiveConversation()
+            app.laaStaffCallPlan = nil
+        }
+
+        let control = LAAEmployeeVoiceControl()
+        let calls = LAAEmployeeCallCoordinator(control: control)
+        calls.adoptVoiceIfNeeded(app)
+        XCTAssertEqual(calls.snapshot?.context.profile, "laa-researcher")
+        XCTAssertTrue(calls.isShowingCall)
+
+        // Opening a chat from a live call minimizes the LAA call surface without clearing live sheet flags.
+        let previousRequest = app.laaMinimizeCallRequest
+        XCTAssertTrue(app.openChatFromLiveCall("fermi-archive-1"))
+        XCTAssertEqual(app.laaMinimizeCallRequest, previousRequest + 1)
+        XCTAssertTrue(app.showLocalLiveSheet, "LAA live sheet flag must stay intact so voice control does not end the call")
+        XCTAssertFalse(calls.isShowingCall, "coordinator must minimize to the chat when openChatFromLiveCall runs")
+        XCTAssertEqual(calls.snapshot?.context.profile, "laa-researcher")
+
+        // Browsing another employee's chat keeps the call snapshot alive and blocks starting a second call.
+        app.setActiveProfileForTesting("laa-cfo")
+        app.activeSessionId = "morgan-chat"
+        XCTAssertNotNil(calls.snapshot)
+        XCTAssertEqual(calls.snapshot?.context.profile, "laa-researcher")
+        let availabilityReason = LAAEmployeeCallAvailability.reason(appState: app, bridge: .paired, calls: calls)
+        XCTAssertNotNil(availabilityReason, "starting a second call for another employee must remain refused")
+        XCTAssertTrue(
+            availabilityReason == "別の通話を終了してください" || availabilityReason == "別の会話の通話を確認してください",
+            "unexpected refusal copy: \(String(describing: availabilityReason))"
+        )
+
+        // Tapping LAAInCallBar invokes showCall() and restores the active call screen.
+        calls.showCall()
+        XCTAssertTrue(calls.isShowingCall)
+        XCTAssertEqual(calls.snapshot?.context.profile, "laa-researcher")
+        calls.end()
+        XCTAssertNil(calls.snapshot)
+        XCTAssertFalse(app.showLocalLiveSheet)
+        XCTAssertNil(app.activeVoiceCallScope)
+    }
+
+    func testVoiceControlHandlesGPTLiveSheetMinimizedLiveVoiceAndActiveEngineTruth() {
+        let harness = CarPlayVoiceCoordinatorTests.makeSharedHarness()
+        addTeardownBlock { [defaults = harness.defaults, suite = harness.defaultsSuiteName] in
+            defaults.removePersistentDomain(forName: suite)
+        }
+        let app = harness.appState
+        app.setActiveProfileForTesting("default")
+
+        // GPT Live sheet must be recognized (not treated as `.ended`) and torn down on `end()`.
+        app.showGPTLiveSheet = true
+        app.captureVoiceCallScope(engine: .gptLive, isHaru: false)
+        XCTAssertTrue(app.isVoiceCallInProgress)
+        XCTAssertFalse(app.hasActiveVoiceCallEngine, "idle/failed sheet alone must not count as an active engine for Live Activity reconciliation")
+
+        let gptCalls = LAAEmployeeCallCoordinator(control: LAAEmployeeVoiceControl())
+        gptCalls.adoptVoiceIfNeeded(app)
+        XCTAssertNotNil(gptCalls.snapshot, "GPT Live sheet must not immediately report .ended")
+        gptCalls.end()
+        XCTAssertFalse(app.showGPTLiveSheet)
+        XCTAssertNil(app.activeVoiceCallScope)
+        XCTAssertNil(gptCalls.snapshot)
+
+        // Minimized live voice must remain adoptable and not prematurely report `.ended`.
+        app.setMinimisedLiveVoiceForTesting(.localLive)
+        app.captureVoiceCallScope(engine: .localLive, isHaru: false)
+        let miniCalls = LAAEmployeeCallCoordinator(control: LAAEmployeeVoiceControl())
+        miniCalls.adoptVoiceIfNeeded(app)
+        XCTAssertNotNil(miniCalls.snapshot, "minimisedLiveVoice must not prematurely report .ended")
+        miniCalls.end()
+        XCTAssertNil(app.minimisedLiveVoice)
+        XCTAssertNil(app.activeVoiceCallScope)
+        XCTAssertNil(miniCalls.snapshot)
+    }
 }
 
 @MainActor
