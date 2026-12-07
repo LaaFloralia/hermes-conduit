@@ -434,6 +434,9 @@ struct LAAModelCapsule: View {
         if lower == "laa-colab-open-llm-qwen36" || lower == "colab-qwen3.6-35b-a3b" {
             return "Qwen 3.6 35B-A3B Abliterated"
         }
+        if lower == "laa-colab-open-llm-qwen4-std" || lower == "colab-qwen4-35b-a3b-std" {
+            return "Qwen 4 35B-A3B 通常版"
+        }
         if lower == "laa-colab-open-llm-qwen4" || lower == "colab-qwen4-35b-a3b" {
             return "Qwen 4 35B-A3B Uncensored"
         }
@@ -742,11 +745,28 @@ enum LAAModelFilter {
         if key == "swe-2" || (key.hasPrefix("swe-2-") && !key.hasPrefix("swe-2-1")) {
             return true
         }
+        // 2026-12-07: Colab Qwen 3.6 35B / Qwen 3.5 122B retired (history-only in HQ).
+        if retiredColabModelKeys.contains(key) {
+            return true
+        }
         return false
     }
 
+    /// Normalized keys of the retired Colab Open-LLM rows (2026-12-07).
+    static let retiredColabModelKeys: Set<String> = [
+        "laa-colab-open-llm-qwen36", "colab-qwen3-6-35b-a3b", "colab-qwen3.6-35b-a3b",
+        "laa-colab-open-llm-heavy", "colab-qwen3-5-122b-a10b", "colab-qwen3.5-122b-a10b",
+    ]
+
+    /// Official standard (non-uncensored) Colab models: shown without the 無検閲 mark even though
+    /// they ride the Colab Pi route (per-model `uncensored: false` in HQ models.json, 2026-12-07).
+    static let standardColabModelKeys: Set<String> = [
+        "laa-colab-open-llm-qwen4-std", "colab-qwen4-35b-a3b-std",
+    ]
+
     static func isUncensored(model: String?, provider: String? = nil, harness: LAAHarness? = nil) -> Bool {
         if harness?.kind == .dshOrchestrator { return true }
+        if let model, standardColabModelKeys.contains(normalizeKey(model)) { return false }
         let normalizedHarnessRaw = harness?.raw.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() ?? ""
         if normalizedHarnessRaw.contains("refuseless") || normalizedHarnessRaw.contains("uncensored") {
             return true
