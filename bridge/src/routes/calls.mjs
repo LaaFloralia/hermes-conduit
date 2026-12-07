@@ -17,7 +17,7 @@ import { readFile, stat } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { lanePath } from '../lane/guard.mjs';
-import { normalizeExcludedStaff, normalizeRelayHosts } from './calls-haru.mjs';
+import { enforceHaruExcludedStaff, normalizeRelayHosts } from './calls-haru.mjs';
 
 export const CALL_ENGINES = Object.freeze(['gemini_live', 'local_live', 'haru_live']);
 const SAFE_HARU_RUNTIME_STATES = new Set(['ready', 'starting', 'stopped', 'expired', 'cu_cap', 'unavailable']);
@@ -85,7 +85,7 @@ export function resolveCallEngines(config, { keyReference = false, haruReady = f
       : {};
     const promoted = haruBlock.promoted === true;
     const autoStart = haruBlock.autoStart === true;
-    const excludedStaff = normalizeExcludedStaff(haruBlock.excludedStaff);
+    const excludedStaff = enforceHaruExcludedStaff(haruBlock.excludedStaff);
     const requireStaffVoice = haruBlock.requireStaffVoice === false ? false : true;
     const relayHosts = normalizeRelayHosts(haruBlock.relayHosts);
     const haruMeta = {

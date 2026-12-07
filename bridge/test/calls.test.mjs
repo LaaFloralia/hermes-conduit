@@ -121,7 +121,7 @@ test('haru_live engine config exposes sanitized autoStart, excludedStaff, and re
   const defaults = resolveCallEngines({ order: ['haru_live', 'local_live'], haru_live: { enabled: true } }, { haruReady: true });
   assert.equal(defaults.engine, 'haru_live');
   assert.equal(defaults.engines.haru_live.autoStart, false);
-  assert.deepEqual(defaults.engines.haru_live.excludedStaff, []);
+  assert.deepEqual(defaults.engines.haru_live.excludedStaff, ['monet-uncensored']);
   assert.equal(defaults.engines.haru_live.requireStaffVoice, true);
 
   const sanitized = resolveCallEngines({
@@ -130,14 +130,14 @@ test('haru_live engine config exposes sanitized autoStart, excludedStaff, and re
       enabled: true,
       promoted: true,
       autoStart: true,
-      excludedStaff: ['laa-cfo', 'ARGUS', 'argus', 'default', '../secret', '', 123],
+      excludedStaff: ['laa-cfo', 'ARGUS', 'argus', 'monet-uncensored', 'laa-monet-uncensored', 'default', '../secret', '', 123],
       requireStaffVoice: false,
     },
   }, { haruReady: false, haruRuntimeState: 'stopped' });
   assert.equal(sanitized.engine, 'local_live');
   assert.equal(sanitized.engines.haru_live.promoted, true);
   assert.equal(sanitized.engines.haru_live.autoStart, true);
-  assert.deepEqual(sanitized.engines.haru_live.excludedStaff, ['cfo', 'argus']);
+  assert.deepEqual(sanitized.engines.haru_live.excludedStaff, ['monet-uncensored', 'cfo', 'argus']);
   assert.equal(sanitized.engines.haru_live.requireStaffVoice, false);
   assert.equal(sanitized.engines.haru_live.runtimeState, 'stopped');
 
@@ -150,8 +150,20 @@ test('haru_live engine config exposes sanitized autoStart, excludedStaff, and re
     },
   }, { haruReady: false });
   assert.equal(wrongTypes.engines.haru_live.autoStart, false);
-  assert.deepEqual(wrongTypes.engines.haru_live.excludedStaff, []);
+  assert.deepEqual(wrongTypes.engines.haru_live.excludedStaff, ['monet-uncensored']);
   assert.equal(wrongTypes.engines.haru_live.requireStaffVoice, true);
+
+  const emptyExcluded = resolveCallEngines({
+    haru_live: { enabled: true, excludedStaff: [] },
+  }, { haruReady: false });
+  assert.deepEqual(emptyExcluded.engines.haru_live.excludedStaff, ['monet-uncensored']);
+
+  const overflowList = Array.from({ length: 40 }, (_, i) => `staff_${i}`);
+  const overflowed = resolveCallEngines({
+    haru_live: { enabled: true, excludedStaff: overflowList },
+  }, { haruReady: false });
+  assert.equal(overflowed.engines.haru_live.excludedStaff.length, 32);
+  assert.equal(overflowed.engines.haru_live.excludedStaff.includes('monet-uncensored'), true);
 
   const paths = files(t);
   writeFileSync(paths.file, JSON.stringify({
@@ -177,7 +189,14 @@ test('haru_live engine config exposes sanitized autoStart, excludedStaff, and re
   const { data } = (await bridge.request(endpoint, { token: await bridge.token() })).body;
   assert.equal(data.engine, 'local_live');
   assert.equal(data.engines.haru_live.autoStart, true);
-  assert.deepEqual(data.engines.haru_live.excludedStaff, ['cfo']);
+  assert.deepEqual(data.engines.haru_live.excludedStaff, ['monet-uncensored', 'cfo']);
   assert.equal(data.engines.haru_live.requireStaffVoice, true);
   assert.equal(data.engines.haru_live.runtimeState, 'stopped');
+
+  writeFileSync(paths.file, JSON.stringify({
+    order: ['haru_live', 'local_live'],
+    haru_live: { enabled: true },
+  }));
+  const omitted = (await bridge.request(endpoint, { token: await bridge.token() })).body.data;
+  assert.deepEqual(omitted.engines.haru_live.excludedStaff, ['monet-uncensored']);
 });
