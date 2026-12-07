@@ -97,13 +97,16 @@ function billingLabel(provider, model) {
     case 'dsh': return 'OpenCode Go 定額 · DSH Worker';
     case 'pi-opencode-go': return 'OpenCode Go 定額 · Pi（手動・非機密専用）';
     case 'pi-colab-llm':
+      if (model === 'colab-qwen4-35b-a3b-ja-fixed' || model === 'laa-colab-open-llm-qwen4-ja') {
+        return 'Colab A100/L4 · Pi（非商用専用 CC-BY-NC-4.0・非機密専用・無検閲）';
+      }
       if (model === 'colab-qwen4-35b-a3b' || model === 'laa-colab-open-llm-qwen4') {
-        return 'Colab A100 · Pi（公開データ専用・無検閲）';
+        return 'Colab A100/L4 · Pi（Apache-2.0・公開データ専用・無検閲）';
       }
       if (model === 'colab-qwen4-35b-a3b-std' || model === 'laa-colab-open-llm-qwen4-std') {
-        return 'Colab A100 · Pi（公開データ専用・通常）';
+        return 'Colab A100/L4 · Pi（Apache-2.0・公開データ専用・通常）';
       }
-      return 'Colab L4 · Pi（公開データ専用・無検閲）';
+      return 'Colab L4 · Pi（Apache-2.0・公開データ専用・無検閲）';
     case 'pi-local':
       return /abliterated|uncensored/i.test(model ?? '')
         ? 'Mac mini ローカル · 無検閲（従量0）'
@@ -188,8 +191,9 @@ function pickerOptions(table, availability) {
     // HQ keeps retired models as history-only rows (status 'retired'); they are never offered.
     if (modelEntry?.status === 'retired') continue;
     const modelLabel = modelEntry?.label ?? modelId ?? '';
-    // Per-model safety classification from HQ (models.<id>.uncensored) wins over route/name fallback.
+    // Per-model safety & license classification from HQ (models.<id>.uncensored / nonCommercial).
     const declaredUncensored = typeof modelEntry?.uncensored === 'boolean' ? modelEntry.uncensored : null;
+    const declaredNonCommercial = modelEntry?.nonCommercial === true;
     if (!knownHarnesses.has(harnessId) || typeof modelId !== 'string' || !Array.isArray(row.profiles)
       || !Array.isArray(surfaces) || !surfaces.some((surface) => surface === 'session' || surface === 'chat')) continue;
     const choices = [];
@@ -221,6 +225,7 @@ function pickerOptions(table, availability) {
         model: wire, effort, fast: fastSupported(provider, modelId),
         ...(billing ? { billing } : {}),
         ...(uncensored ? { uncensored: true } : declaredUncensored === false ? { uncensored: false } : {}),
+        ...(declaredNonCommercial ? { nonCommercial: true } : {}),
         ...(nonConfidential ? { nonConfidential: true } : {}),
         ...(onHold ? { onHold: true } : {}),
         ...(metered ? { manual: true, metered: true } : (provider === 'dsh' || manualOptIn || profile.manual === true || isOrchestrator) ? { manual: true, metered: false } : {}) },
@@ -240,6 +245,7 @@ function pickerOptions(table, availability) {
     const allManual = choices.every((choice) => choice.manual === true);
     const anyMetered = choices.some((choice) => choice.metered === true);
     const anyUncensored = choices.some((choice) => choice.uncensored === true);
+    const anyNonCommercial = choices.some((choice) => choice.nonCommercial === true);
     const anyNonConfidential = choices.some((choice) => choice.nonConfidential === true);
     const anyOnHold = choices.some((choice) => choice.onHold === true);
     models.push({ harnessId: effectiveHarnessId, provider: first.provider, model: first.model, label: first.label,
@@ -248,20 +254,21 @@ function pickerOptions(table, availability) {
       ...(first.available === false ? { available: false, unavailableReason: first.unavailableReason } : {}),
       ...('fastHarness' in first ? { fastHarness: first.fastHarness } : {}),
       ...(anyUncensored ? { uncensored: true } : declaredUncensored === false ? { uncensored: false } : {}),
+      ...(anyNonCommercial ? { nonCommercial: true } : {}),
       ...(anyNonConfidential ? { nonConfidential: true } : {}),
       ...(anyOnHold ? { onHold: true } : {}),
       ...(anyMetered ? { metered: true, manual: true } : allManual ? { manual: true } : {}),
       efforts: [...efforts], defaultEffort, profiles: choices.map((choice) => choice.id), surfaces });
     const { provider } = first;
     // Owner 2026-12-04 & 2026-12-07: every active Work Session model tagged for Chat is also
-    // selectable in Staff Chat on its Hermes provider (Pi routes map through laa-pi; local
-    // uncensored Ollama models ALSO emit a laa-monet-uncensored row so Monet(無検閲) can pick
-    // among all local uncensored models without touching Refuseless).
+    // selectable in Staff Chat on its Hermes provider (Pi routes map through laa-pi; both local
+    // Ollama and Colab uncensored models ALSO emit a laa-monet-uncensored row so Monet(無検閲)
+    // can pick among Qwen 4 ja-fixed [Colab] and local private Ollama without touching Refuseless).
     if (!chatHarness || !surfaces.includes('chat') || isOrchestratorRow) continue;
     const chatProviders = [];
     const mappedProvider = table.employees?.providers?.[provider] ?? (provider === 'dsh' ? 'laa-dsh' : null);
     if (typeof mappedProvider === 'string' && mappedProvider) chatProviders.push(mappedProvider);
-    if (provider === 'pi-local' && anyUncensored && !chatProviders.includes('laa-monet-uncensored')) {
+    if ((provider === 'pi-local' || provider === 'pi-colab-llm') && anyUncensored && !chatProviders.includes('laa-monet-uncensored')) {
       chatProviders.push('laa-monet-uncensored');
     }
     for (const chatProvider of chatProviders) {
@@ -271,6 +278,7 @@ function pickerOptions(table, availability) {
         efforts: [...efforts], defaultEffort,
         ...(first.billing ? { billing: first.billing } : {}),
         ...(anyUncensored ? { uncensored: true } : declaredUncensored === false ? { uncensored: false } : {}),
+        ...(anyNonCommercial ? { nonCommercial: true } : {}),
         ...(anyNonConfidential ? { nonConfidential: true } : {}),
         ...(anyOnHold ? { onHold: true } : {}),
         ...(anyMetered ? { metered: true, manual: true } : allManual ? { manual: true } : {}) });

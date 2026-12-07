@@ -398,6 +398,8 @@ struct LAAWorkSessionOptions: Decodable {
         var billing: String? = nil
         /// Non-confidential public-only route (e.g. OpenCode Go, Colab Open-LLM).
         var nonConfidential: Bool? = nil
+        /// Non-commercial license restriction (e.g. CC-BY-NC-4.0: commercial use prohibited).
+        var nonCommercial: Bool? = nil
         /// Per-model uncensored safety flag from the Bridge (`true` = uncensored, `false` = standard).
         var uncensored: Bool? = nil
         /// Held / pending-cancellation service (OpenCode, Refuseless, GPT): folded into bottom On Hold disclosure.
@@ -431,6 +433,7 @@ struct LAAWorkSessionOptions: Decodable {
         var metered: Bool? = nil
         var uncensored: Bool? = nil
         var nonConfidential: Bool? = nil
+        var nonCommercial: Bool? = nil
         var onHold: Bool? = nil
     }
     let profiles: [Profile]
@@ -458,6 +461,7 @@ struct LAAWorkSessionOptions: Decodable {
             var manual: Bool? = nil
             var uncensored: Bool? = nil
             var nonConfidential: Bool? = nil
+            var nonCommercial: Bool? = nil
             var onHold: Bool? = nil
         }
         var models: [Model]? = nil

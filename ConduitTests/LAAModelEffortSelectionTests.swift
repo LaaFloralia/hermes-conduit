@@ -1034,6 +1034,76 @@ final class LAAModelEffortSelectionTests: XCTestCase {
         XCTAssertEqual(Set(monetUncLocal.map(\.model)), ["qwen3.5-abliterated:9b", "qwen3.5-abliterated:4b"])
     }
 
+    func testQwen4JaFixedNonCommercialAndMonetUncensoredColabSelection() throws {
+        XCTAssertEqual(
+            LAAModelCapsule.readableName("laa-colab-open-llm-qwen4-ja"),
+            "Qwen 4 35B-A3B Uncensored ja-fixed"
+        )
+        XCTAssertEqual(
+            LAAModelCapsule.readableName("colab-qwen4-35b-a3b-ja-fixed"),
+            "Qwen 4 35B-A3B Uncensored ja-fixed"
+        )
+        XCTAssertTrue(LAAModelFilter.isUncensored(model: "laa-colab-open-llm-qwen4-ja", provider: "pi-colab-llm"))
+        XCTAssertTrue(LAAModelFilter.nonCommercialModelKeys.contains("laa-colab-open-llm-qwen4-ja"))
+        XCTAssertFalse(LAAModelFilter.nonCommercialModelKeys.contains("laa-colab-open-llm-qwen4"))
+        XCTAssertFalse(LAAModelFilter.nonCommercialModelKeys.contains("laa-colab-open-llm-qwen4-std"))
+
+        let json = #"""
+        {"profiles":[
+          {"id":"opus-medium","label":"Claude Opus 5.5","provider":"claude","model":"claude-opus-5-5","effort":"medium","fast":true,"billing":"Claude 定額"},
+          {"id":"pi-colab-qwen4-ja-medium","label":"Qwen 4 35B-A3B Uncensored ja-fixed（Colab・非商用専用）","provider":"pi-colab-llm","model":"laa-colab-open-llm-qwen4-ja","effort":"medium","fast":false,"manual":true,"billing":"Colab A100/L4 · Pi（非商用専用 CC-BY-NC-4.0・非機密専用・無検閲）","uncensored":true,"nonConfidential":true,"nonCommercial":true},
+          {"id":"pi-colab-qwen4-medium","label":"Qwen 4 35B-A3B Uncensored（Colab A100・Apache-2.0）","provider":"pi-colab-llm","model":"laa-colab-open-llm-qwen4","effort":"medium","fast":false,"manual":true,"billing":"Colab A100/L4 · Pi（Apache-2.0・公開データ専用・無検閲）","uncensored":true,"nonConfidential":true}
+        ],"defaultProfile":"opus-medium","defaultMode":"bypass",
+         "chat":{"models":[
+           {"chatProvider":"laa-monet-uncensored","chatModel":"laa-colab-open-llm-qwen4-ja","efforts":["medium","high"],"billing":"Colab A100/L4 · Pi（非商用専用 CC-BY-NC-4.0・非機密専用・無検閲）","manual":true,"uncensored":true,"nonConfidential":true,"nonCommercial":true},
+           {"chatProvider":"laa-monet-uncensored","chatModel":"qwen3.5-abliterated:9b","efforts":["medium","high"],"billing":"Mac mini ローカル · 無検閲（従量0）","manual":true,"uncensored":true}
+         ]}}
+        """#
+        let decoded = try JSONDecoder().decode(LAAWorkSessionOptions.self, from: Data(json.utf8))
+        let workModels = LAAWorkModelSelection.models(decoded)
+        let jaWork = try XCTUnwrap(workModels.first { $0.model == "laa-colab-open-llm-qwen4-ja" })
+        let apacheWork = try XCTUnwrap(workModels.first { $0.model == "laa-colab-open-llm-qwen4" })
+        XCTAssertTrue(jaWork.nonCommercial)
+        XCTAssertTrue(jaWork.nonConfidential)
+        XCTAssertEqual(jaWork.uncensored, true)
+        XCTAssertFalse(apacheWork.nonCommercial)
+
+        let allow = try XCTUnwrap(LAAChatModelAllowList(options: decoded))
+        let info: (String) -> ModelInfo = { ModelInfo(id: $0, label: nil, reasoningCapable: true) }
+        let providers = [
+            ProviderInfo(name: "laa-monet-uncensored", models: ["laa-colab-open-llm-qwen4-ja", "qwen3.5-abliterated:9b"].map(info)),
+        ]
+        let choices = LAAChatModelCatalog.choices(
+            providers,
+            visibility: ModelVisibility(),
+            runningModel: "laa-colab-open-llm-qwen4-ja",
+            runningProvider: "laa-monet-uncensored",
+            allowed: allow,
+            profile: "laa-monet-uncensored"
+        )
+        XCTAssertEqual(choices.map(\.model), ["laa-colab-open-llm-qwen4-ja", "qwen3.5-abliterated:9b"])
+        XCTAssertEqual(choices[0].label, "Qwen 4 35B-A3B Uncensored ja-fixed")
+        XCTAssertTrue(choices[0].nonCommercial)
+        XCTAssertTrue(choices[0].nonConfidential)
+        XCTAssertEqual(choices[0].uncensored, true)
+        XCTAssertFalse(choices[1].nonCommercial)
+        XCTAssertFalse(choices[1].nonConfidential)
+
+        let snap = LAAChatModelCatalog.pickerSnapshot(
+            choices: choices,
+            runningHarness: LAAHarness.chat(provider: "laa-monet-uncensored"),
+            currentChoiceID: "laa-monet-uncensored\u{1F}laa-colab-open-llm-qwen4-ja",
+            identifier: "test.monetUncColab"
+        ) { _ in }
+        let items = snap.categories.first { $0.id == LAAModelPickerCategory.Kind.uncensoredLocal.rawValue }?.items ?? []
+        let jaItem = try XCTUnwrap(items.first { $0.model == "laa-colab-open-llm-qwen4-ja" })
+        let localItem = try XCTUnwrap(items.first { $0.model == "qwen3.5-abliterated:9b" })
+        XCTAssertTrue(jaItem.nonCommercial)
+        XCTAssertTrue(jaItem.nonConfidential)
+        XCTAssertFalse(localItem.nonCommercial)
+        XCTAssertFalse(localItem.nonConfidential)
+    }
+
     /// Owner 2026-12-05 (fup_24642ce99de6): Magnific is removed completely from Atelier;
     /// upscale engines unify to Colab GPU (`colab-ultra`) and Local (`local`), even if
     /// an older Astrantia snapshot still advertises `magnific`.

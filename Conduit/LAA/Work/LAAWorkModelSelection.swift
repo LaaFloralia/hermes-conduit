@@ -27,6 +27,10 @@ enum LAAWorkModelSelection {
             profiles.contains { $0.nonConfidential == true }
                 || ["dsh", "pi-opencode-go", "opencode-go", "pi-colab-llm"].contains(provider.lowercased())
         }
+        var nonCommercial: Bool {
+            profiles.contains { $0.nonCommercial == true }
+                || LAAModelFilter.nonCommercialModelKeys.contains(LAAModelFilter.normalizeKey(model))
+        }
         var onHold: Bool {
             if profiles.contains(where: { $0.onHold == true }) { return true }
             if profiles.allSatisfy({ $0.onHold == false }) { return false }
@@ -364,6 +368,7 @@ extension LAAWorkModelSelection {
                         accessibilityIdentifier: "\(identifier).\(group.id).\(model.provider).\(model.model)",
                         uncensored: model.uncensored,
                         nonConfidential: model.nonConfidential,
+                        nonCommercial: model.nonCommercial,
                         onSelect: { pick(group, model) }
                     )
                     categorized.append((kind: kind, item: item))

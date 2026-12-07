@@ -476,6 +476,7 @@ test('on_hold pools emit onHold:true, retired Refuseless is excluded, and local 
       'local-qwen3.5-4b': { label: 'Qwen 3.5 4B', modelId: 'qwen3.5:4b' },
       'local-qwen3.5-9b-abliterated': { label: 'Qwen 3.5 9B Abliterated', modelId: 'qwen3.5-abliterated:9b' },
       'local-qwen3.5-4b-abliterated': { label: 'Qwen 3.5 4B Abliterated', modelId: 'qwen3.5-abliterated:4b' },
+      'colab-qwen4-35b-a3b-ja-fixed': { label: 'Qwen 4 35B Uncensored ja-fixed', modelId: 'laa-colab-open-llm-qwen4-ja', uncensored: true, nonCommercial: true },
       'colab-gemma-4-26b-a4b': { label: 'Gemma 4 26B-A4B Abliterated', modelId: 'laa-colab-open-llm', uncensored: true },
       'colab-qwen3.6-35b-a3b': { label: 'Qwen 3.6 35B (retired)', modelId: 'laa-colab-open-llm-qwen36', uncensored: true, status: 'retired' },
       'colab-qwen4-35b-a3b': { label: 'Qwen 4 35B Uncensored', modelId: 'laa-colab-open-llm-qwen4', uncensored: true },
@@ -490,6 +491,7 @@ test('on_hold pools emit onHold:true, retired Refuseless is excluded, and local 
       'pi-local-medium': { model: 'local-qwen3.5-4b', harness: 'pi-local', effort: 'medium', manual: true, pool: 'local' },
       'pi-local-uncensored-9b-high': { model: 'local-qwen3.5-9b-abliterated', harness: 'pi-local', effort: 'high', manual: true, pool: 'local' },
       'pi-local-uncensored-4b-medium': { model: 'local-qwen3.5-4b-abliterated', harness: 'pi-local', effort: 'medium', manual: true, pool: 'local' },
+      'pi-colab-qwen4-ja-medium': { model: 'colab-qwen4-35b-a3b-ja-fixed', harness: 'pi-colab-llm', effort: 'medium', manual: true, pool: 'colab-llm' },
       'pi-colab-llm-medium': { model: 'colab-gemma-4-26b-a4b', harness: 'pi-colab-llm', effort: 'medium', manual: true, pool: 'colab-llm' },
       'pi-colab-qwen36-medium': { model: 'colab-qwen3.6-35b-a3b', harness: 'pi-colab-llm', effort: 'medium', manual: true, pool: 'colab-llm' },
       'pi-colab-qwen4-medium': { model: 'colab-qwen4-35b-a3b', harness: 'pi-colab-llm', effort: 'medium', manual: true, pool: 'colab-llm' },
@@ -503,6 +505,7 @@ test('on_hold pools emit onHold:true, retired Refuseless is excluded, and local 
       { kind: 'work', status: 'manual', work: { provider: 'pi-local', model: '{{id:local-qwen3.5-4b}}', thinking: null } },
       { kind: 'work', status: 'manual', work: { provider: 'pi-local', model: '{{id:local-qwen3.5-9b-abliterated}}', thinking: null } },
       { kind: 'work', status: 'manual', work: { provider: 'pi-local', model: '{{id:local-qwen3.5-4b-abliterated}}', thinking: null } },
+      { kind: 'work', status: 'manual', work: { provider: 'pi-colab-llm', model: '{{id:colab-qwen4-35b-a3b-ja-fixed}}', thinking: null } },
       { kind: 'work', status: 'manual', work: { provider: 'pi-colab-llm', model: '{{id:colab-gemma-4-26b-a4b}}', thinking: null } },
       { kind: 'work', status: 'manual', work: { provider: 'pi-colab-llm', model: '{{id:colab-qwen3.6-35b-a3b}}', thinking: null } },
       { kind: 'work', status: 'manual', work: { provider: 'pi-colab-llm', model: '{{id:colab-qwen4-35b-a3b}}', thinking: null } },
@@ -533,6 +536,7 @@ test('on_hold pools emit onHold:true, retired Refuseless is excluded, and local 
         { harnessId: 'pi', model: 'local-qwen3.5-4b', profiles: ['pi-local-medium'], defaultEffort: 'medium', surfaces: ['session', 'chat'] },
         { harnessId: 'pi', model: 'local-qwen3.5-9b-abliterated', profiles: ['pi-local-uncensored-9b-high'], defaultEffort: 'high', surfaces: ['session', 'chat'] },
         { harnessId: 'pi', model: 'local-qwen3.5-4b-abliterated', profiles: ['pi-local-uncensored-4b-medium'], defaultEffort: 'medium', surfaces: ['session', 'chat'] },
+        { harnessId: 'pi', model: 'colab-qwen4-35b-a3b-ja-fixed', profiles: ['pi-colab-qwen4-ja-medium'], defaultEffort: 'medium', surfaces: ['session', 'chat'] },
         { harnessId: 'pi', model: 'colab-gemma-4-26b-a4b', profiles: ['pi-colab-llm-medium'], defaultEffort: 'medium', surfaces: ['session', 'chat'] },
         { harnessId: 'pi', model: 'colab-qwen3.6-35b-a3b', profiles: ['pi-colab-qwen36-medium'], defaultEffort: 'medium', surfaces: ['session', 'chat'] },
         { harnessId: 'pi', model: 'colab-qwen4-35b-a3b', profiles: ['pi-colab-qwen4-medium'], defaultEffort: 'medium', surfaces: ['session', 'chat'] },
@@ -555,10 +559,16 @@ test('on_hold pools emit onHold:true, retired Refuseless is excluded, and local 
   assert.equal(byModel['qwen3.5-abliterated:9b'].onHold, undefined);
   assert.equal(byModel['qwen3.5-abliterated:4b'].uncensored, true);
   assert.equal(byModel['kimi-k3.1-pro-abliterated'], undefined, 'retired Refuseless must not appear');
-  assert.equal(byModel['laa-colab-open-llm'].billing, 'Colab L4 · Pi（公開データ専用・無検閲）');
+  assert.equal(byModel['laa-colab-open-llm-qwen4-ja'].billing, 'Colab A100/L4 · Pi（非商用専用 CC-BY-NC-4.0・非機密専用・無検閲）');
+  assert.equal(byModel['laa-colab-open-llm-qwen4-ja'].nonConfidential, true);
+  assert.equal(byModel['laa-colab-open-llm-qwen4-ja'].nonCommercial, true);
+  assert.equal(byModel['laa-colab-open-llm-qwen4-ja'].uncensored, true);
+  assert.equal(opts.profiles.find((p) => p.id === 'pi-colab-qwen4-ja-medium').nonCommercial, true);
+  assert.equal(byModel['laa-colab-open-llm'].billing, 'Colab L4 · Pi（Apache-2.0・公開データ専用・無検閲）');
   assert.equal(byModel['laa-colab-open-llm'].nonConfidential, true);
+  assert.equal(byModel['laa-colab-open-llm'].nonCommercial, undefined);
   assert.equal(byModel['laa-colab-open-llm'].uncensored, true);
-  assert.equal(byModel['laa-colab-open-llm-qwen4'].billing, 'Colab A100 · Pi（公開データ専用・無検閲）');
+  assert.equal(byModel['laa-colab-open-llm-qwen4'].billing, 'Colab A100/L4 · Pi（Apache-2.0・公開データ専用・無検閲）');
   assert.equal(byModel['laa-colab-open-llm-qwen4'].nonConfidential, true);
   assert.equal(byModel['laa-colab-open-llm-qwen4'].uncensored, true);
   // 2026-12-07: per-model safety — standard Qwen 4 is explicitly non-uncensored, manual, public-only; retired rows are hidden.
@@ -566,7 +576,7 @@ test('on_hold pools emit onHold:true, retired Refuseless is excluded, and local 
   assert.equal(std.uncensored, false);
   assert.equal(std.nonConfidential, true);
   assert.equal(std.manual, true);
-  assert.equal(std.billing, 'Colab A100 · Pi（公開データ専用・通常）');
+  assert.equal(std.billing, 'Colab A100/L4 · Pi（Apache-2.0・公開データ専用・通常）');
   assert.equal(opts.profiles.find((p) => p.id === 'pi-colab-qwen4-std-medium').uncensored, false);
   assert.equal(byModel['laa-colab-open-llm-qwen36'], undefined, 'retired Colab Qwen 3.6 35B must not appear');
   assert.equal(opts.profiles.some((p) => p.id === 'pi-colab-qwen36-medium'), false);
@@ -576,8 +586,14 @@ test('on_hold pools emit onHold:true, retired Refuseless is excluded, and local 
     assert.equal(byModel[held].onHold, true, held);
   }
   const monetUncChat = opts.chat.models.filter((m) => m.chatProvider === 'laa-monet-uncensored');
-  assert.deepEqual(monetUncChat.map((m) => m.chatModel).sort(), ['qwen3.5-abliterated:4b', 'qwen3.5-abliterated:9b']);
+  assert.deepEqual(
+    monetUncChat.map((m) => m.chatModel).sort(),
+    ['laa-colab-open-llm', 'laa-colab-open-llm-qwen4', 'laa-colab-open-llm-qwen4-ja', 'qwen3.5-abliterated:4b', 'qwen3.5-abliterated:9b'],
+  );
   assert.ok(monetUncChat.every((m) => m.uncensored === true && m.onHold === undefined && m.metered === undefined));
+  assert.equal(monetUncChat.find((m) => m.chatModel === 'laa-colab-open-llm-qwen4-ja').nonCommercial, true);
+  assert.equal(monetUncChat.find((m) => m.chatModel === 'laa-colab-open-llm-qwen4-ja').nonConfidential, true);
+  assert.equal(monetUncChat.some((m) => m.chatModel === 'laa-colab-open-llm-qwen4-std'), false, 'standard Qwen 4 must never enter laa-monet-uncensored');
   const piChatByModel = Object.fromEntries(opts.chat.models.filter((m) => m.chatProvider === 'laa-pi').map((m) => [m.chatModel, m]));
   assert.equal(piChatByModel['qwen3.5:4b'].chatProvider, 'laa-pi');
   assert.equal(piChatByModel['laa-colab-open-llm'].chatProvider, 'laa-pi');
