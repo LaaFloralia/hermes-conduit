@@ -83,7 +83,7 @@ test('staff-messages: initializes cursor at current time without replaying histo
   const sent = [];
   const staffProfiles = [
     { profile: 'laa-cto', name: 'Ada' },
-    { profile: 'laa-cos', name: 'Euler' },
+    { profile: 'laa-cos', name: 'Merlin' },
     { profile: 'laa-cso', name: 'Talos' },
     { profile: 'laa-cfo', name: 'Morgan' },
     { profile: 'laa-monet', name: 'Monet' },
@@ -146,7 +146,7 @@ test('staff-messages: initializes cursor at current time without replaying histo
     meta: n.meta,
   })), [
     { kind: 'staff.message', title: 'Ada', deepLink: 'laa://chat/laa-cto', meta: { staff: 'laa-cto', sessionId: 'ses_cto_chat' } },
-    { kind: 'staff.message', title: 'Euler', deepLink: 'laa://chat/laa-cos', meta: { staff: 'laa-cos', sessionId: 'ses_cos_chat' } },
+    { kind: 'staff.message', title: 'Merlin', deepLink: 'laa://chat/laa-cos', meta: { staff: 'laa-cos', sessionId: 'ses_cos_chat' } },
     { kind: 'staff.message', title: 'Talos', deepLink: 'laa://chat/laa-cso', meta: { staff: 'laa-cso', sessionId: 'ses_cso_chat' } },
   ]);
   assert.equal(sent[0].dedupeKey, `staff.msg:laa-cto:ses_cto_chat:${msgCto}`);

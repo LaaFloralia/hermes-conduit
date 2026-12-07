@@ -12,7 +12,7 @@ extension LAAWidgetEmployee: AppEnum {
     static let typeDisplayRepresentation = TypeDisplayRepresentation(name: "Employee")
     static let caseDisplayRepresentations: [Self: DisplayRepresentation] = [
         .monet: "Monet", .monetUncensored: "Monet（無検閲）", .argus: "Argus", .cfo: "Morgan", .cio: "Shannon",
-        .cos: "Euler", .cto: "Ada", .cso: "Talos"
+        .cos: "Merlin", .cto: "Ada", .cso: "Talos"
     ]
 }
 

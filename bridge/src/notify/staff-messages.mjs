@@ -19,7 +19,7 @@ const DEFAULT_LOCAL_RELAYS = Object.freeze([
 ]);
 const FALLBACK_STAFF = Object.freeze([
   { profile: 'laa-cto', name: 'Ada' },
-  { profile: 'laa-cos', name: 'Euler' },
+  { profile: 'laa-cos', name: 'Merlin' },
   { profile: 'laa-cso', name: 'Talos' },
   { profile: 'laa-cfo', name: 'Morgan' },
   { profile: 'laa-cio', name: 'Shannon' },

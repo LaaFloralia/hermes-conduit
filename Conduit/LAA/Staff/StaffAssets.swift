@@ -54,7 +54,7 @@ enum LAAStaff: String, CaseIterable {
         case .argus: return "Argus"
         case .cfo: return "Morgan"
         case .cio: return "Shannon"
-        case .cos: return "Euler"
+        case .cos: return "Merlin"
         case .cso: return "Talos"
         case .cto: return "Ada"
         case .researcher: return "Fermi"

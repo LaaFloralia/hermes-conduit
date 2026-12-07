@@ -99,6 +99,46 @@ final class LAAConversationHeaderSnapshotTests: XCTestCase {
         XCTAssertEqual(LAAGroupsStore.shared.addressee(in: allStaff), LAAGroup.monet)
     }
 
+    /// fup_019aab950d8f / req_63329dfc28ba: All Staff top header displays the
+    /// currently selected staff member's name and canonical role instead of
+    /// fixed "All Staff", while custom groups retain their group name.
+    func testAllStaffHeaderTitleDisplaysSelectedStaffNameAndRole() {
+        for staff in LAAGroup.eligible {
+            let resolved = LAAGroupHeader.headerTitle(isAllStaff: true, groupName: "All Staff", staff: staff)
+            XCTAssertEqual(resolved.primary, LAAChatPerson.name(staff.name))
+            XCTAssertEqual(resolved.role, staff.role)
+            XCTAssertNotEqual(resolved.primary, "All Staff")
+            XCTAssertFalse((resolved.role ?? "").isEmpty)
+
+            let a11y = LAAGroupHeader.accessibilitySummary(isAllStaff: true, groupName: "All Staff",
+                                                           staff: staff, statusLine: nil)
+            XCTAssertTrue(a11y.label.contains(LAAChatPerson.name(staff.name)))
+            XCTAssertTrue(a11y.label.contains(staff.role))
+            XCTAssertEqual(a11y.value, "\(LAAChatPerson.name(staff.name)) · \(staff.role)")
+        }
+
+        let shannon = LAAGroupHeader.headerTitle(isAllStaff: true, groupName: "All Staff", staff: .cio)
+        XCTAssertEqual(shannon, LAAGroupHeader.HeaderTitle(primary: "Shannon", role: "市場・情報"))
+
+        let ada = LAAGroupHeader.headerTitle(isAllStaff: true, groupName: "All Staff", staff: .cto)
+        XCTAssertEqual(ada, LAAGroupHeader.HeaderTitle(primary: "Ada", role: "Dev / Infra"))
+
+        let morgan = LAAGroupHeader.headerTitle(isAllStaff: true, groupName: "All Staff", staff: .cfo)
+        XCTAssertEqual(morgan, LAAGroupHeader.HeaderTitle(primary: "Morgan", role: "会計・税務"))
+
+        let custom = LAAGroupHeader.headerTitle(isAllStaff: false, groupName: "開発チーム", staff: .cto)
+        XCTAssertEqual(custom, LAAGroupHeader.HeaderTitle(primary: "開発チーム", role: nil))
+
+        let customA11y = LAAGroupHeader.accessibilitySummary(isAllStaff: false, groupName: "開発チーム",
+                                                             staff: .cto, statusLine: "@Ada · 3人")
+        XCTAssertEqual(customA11y.label, LAACopy.Groups.headerLabel("開発チーム"))
+        XCTAssertEqual(customA11y.value, "@Ada · 3人")
+
+        let onCallA11y = LAAGroupHeader.accessibilitySummary(isAllStaff: true, groupName: "All Staff",
+                                                             staff: .cio, statusLine: "On Call")
+        XCTAssertEqual(onCallA11y.value, "On Call")
+    }
+
     /// The All Staff heading as Chat lays it out on iPhone: a bar over the
     /// content, pulled up over the Back and Call row by `topOverlap`, idle
     /// (one-line pill) and on a call (status kept), at 375 and 440 pt,
