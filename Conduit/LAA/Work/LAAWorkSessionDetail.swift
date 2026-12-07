@@ -26,59 +26,85 @@ private struct LAAWorkContentHeightKey: PreferenceKey {
     }
 }
 
-/// Where the transcript should be placed. The iOS 18 path hands the request to
-/// `ScrollPosition`; iOS 17 keeps the scroll-view proxy. Either way the decision
-/// is made here, from measured heights, not from a row count.
+/// Where the transcript should be placed. The iOS 18 path pairs `ScrollViewReader`
+/// with live `ScrollGeometry` offset tracking; iOS 17 keeps the height-based proxy.
 private struct LAAWorkScrollRequest: Equatable {
-    enum Target: Equatable { case top, bottom, decision, message(String) }
-    var target: Target = .top
+    var target: LAAWorkScrollTarget = .top
     var token = 0
-    mutating func move(to target: Target) {
+    mutating func move(to target: LAAWorkScrollTarget) {
         self.target = target
         token &+= 1
     }
 }
 
-/// iOS 18 placement. `ScrollPosition` holds the target itself, so a lazy row
-/// that is still being measured — or an image that arrives later — keeps the
-/// bottom in place instead of stopping short of it.
+/// Non-observable controller keeping geometry state off SwiftUI's view-body graph
+/// so scroll ticks never trigger full transcript body re-evaluations unless
+/// `showsJump` itself transitions.
+@MainActor
+private final class LAAWorkScrollController {
+    var state = LAAWorkTranscriptScrollState()
+    var latestGeometry: LAAWorkTranscriptGeometry?
+    var isInteracting = false
+    var isIdle = true
+}
+
+/// iOS 18 placement. Measures offset and content/viewport heights through
+/// `onScrollGeometryChange` so streaming updates never get cut off under the
+/// floating working pill or composer.
 /// User scrolling is observed via `onScrollPhaseChange` (never a SwiftUI
 /// `DragGesture`, which attaches a `UIKitResponderGestureRecognizer` that
 /// blocks UINavigationController interactive pop and edge-swipe back).
 @available(iOS 18.0, *)
 private struct LAAWorkPositionedScroll<Content: View>: View {
+    @MainActor
+    private final class ObserverState {
+        var scrollPhase: ScrollPhase = .idle
+        var latestGeometry: LAAWorkTranscriptGeometry?
+    }
+
     let request: LAAWorkScrollRequest
-    let onGeometry: (CGFloat, CGFloat) -> Void
+    let onGeometry: (LAAWorkTranscriptGeometry, Bool, Bool) -> Void
     let onDrag: () -> Void
     let refresh: () async -> Void
     @ViewBuilder let content: () -> Content
-    @State private var position = ScrollPosition()
-
-    private struct Geometry: Equatable {
-        let content: CGFloat
-        let container: CGFloat
-    }
+    @State private var observer = ObserverState()
 
     var body: some View {
-        ScrollView { content() }
-            .scrollPosition($position)
-            .onScrollGeometryChange(for: Geometry.self) { value in
-                Geometry(content: value.contentSize.height, container: value.containerSize.height)
-            } action: { _, value in
-                onGeometry(value.content, value.container)
-            }
-            .onScrollPhaseChange { _, phase in
-                if phase == .interacting { onDrag() }
-            }
-            .refreshable { await refresh() }
-            .onChange(of: request) { _, value in
-                switch value.target {
-                case .top: position.scrollTo(edge: .top)
-                case .bottom: position.scrollTo(edge: .bottom)
-                case .decision: position.scrollTo(id: "decision-start", anchor: .top)
-                case .message(let id): position.scrollTo(id: id, anchor: .top)
+        ScrollViewReader { proxy in
+            ScrollView { content() }
+                .onScrollGeometryChange(for: LAAWorkTranscriptGeometry.self) { value in
+                    LAAWorkTranscriptGeometry(
+                        contentHeight: value.contentSize.height,
+                        containerHeight: value.containerSize.height,
+                        contentOffsetY: value.contentOffset.y,
+                        bottomInset: value.contentInsets.bottom
+                    )
+                } action: { _, value in
+                    observer.latestGeometry = value
+                    onGeometry(value, observer.scrollPhase == .interacting, observer.scrollPhase == .idle)
                 }
-            }
+                .onScrollPhaseChange { _, phase in
+                    observer.scrollPhase = phase
+                    if phase == .interacting {
+                        onDrag()
+                    } else if phase == .idle, let latest = observer.latestGeometry {
+                        onGeometry(latest, false, true)
+                    }
+                }
+                .refreshable { await refresh() }
+                .onChange(of: request) { _, value in
+                    switch value.target {
+                    case .top:
+                        proxy.scrollTo("top-start", anchor: .top)
+                    case .bottom:
+                        proxy.scrollTo("bottom-end", anchor: .bottom)
+                    case .decision:
+                        proxy.scrollTo("decision-start", anchor: .top)
+                    case .message(let id):
+                        proxy.scrollTo(id, anchor: .top)
+                    }
+                }
+        }
     }
 }
 
@@ -207,7 +233,6 @@ struct LAAWorkSessionDetail: View {
     @State private var poll = LAAWorkTranscriptPoll()
     @State private var snapshotInFlight = false
     @State private var cacheIdentity: String?
-    @State private var followsConversation = true
     /// This session's children (`parentId`), for the working pill and the
     /// subagent cards; read at most every `childrenInterval` seconds.
     @State private var workChildren: [LAAWorkSession] = []
@@ -215,23 +240,15 @@ struct LAAWorkSessionDetail: View {
     @State private var openedChildID: String?
     @State private var showingChildren = false
     @State private var showingLauncher = false
-    @State private var didInitialScroll = false
     /// True once the transcript can be placed: the cached copy counts, so a
     /// remembered conversation opens at its bottom without waiting for the Mac.
     @State private var openingReady = false
-    @State private var userDragged = false
     @State private var contentHeight: CGFloat = 0
     @State private var scrollContentHeight: CGFloat = 0
     @State private var viewportHeight: CGFloat = 0
-    /// The last measurement, so the first placement can happen as soon as the
-    /// remembered conversation is loaded instead of waiting for another one.
-    @State private var measuredContent: CGFloat = 0
-    @State private var measuredViewport: CGFloat = 0
+    @State private var scrollController = LAAWorkScrollController()
+    @State private var showsJump = false
     @State private var scrollRequest = LAAWorkScrollRequest()
-    /// True while the page is showing a waiting decision. Measuring rows keep
-    /// growing underneath it; pulling the page back to the bottom would hide
-    /// the very card the owner was moved to.
-    @State private var parkedOnDecision = false
     @State private var screenWidth: CGFloat = 0
     @State private var options: LAAWorkSessionOptions?
     @State private var changingEffort = false
@@ -287,8 +304,11 @@ struct LAAWorkSessionDetail: View {
         ZStack {
             LAAColor.background.ignoresSafeArea()
             if #available(iOS 18.0, *) {
-                LAAWorkPositionedScroll(request: scrollRequest, onGeometry: place,
-                                        onDrag: { userDragged = true; parkedOnDecision = false },
+                LAAWorkPositionedScroll(request: scrollRequest, onGeometry: handleGeometry,
+                                        onDrag: {
+                                            scrollController.state.userStartedDrag()
+                                            syncScrollJump()
+                                        },
                                         refresh: { await refreshSnapshot() }) { page }
             } else {
                 legacyScroll
@@ -308,7 +328,7 @@ struct LAAWorkSessionDetail: View {
             if let session {
                 // The working pill and the jump button float above the field,
                 // in its glass group (LAAWorkingCluster).
-                LAAWorkingCluster(status: workingStatus(session), showsJump: didInitialScroll && !followsConversation,
+                LAAWorkingCluster(status: workingStatus(session), showsJump: showsJump,
                                   jump: returnToEnd, openChildren: openChildren, identifier: "work.working") {
                     followUp(session)
                 }
@@ -360,7 +380,81 @@ struct LAAWorkSessionDetail: View {
         }
     }
 
+    private struct FollowArrivalKey: Equatable {
+        let messageCount: Int
+        let lastMessageText: String?
+        let sentEchoCount: Int
+        let childCount: Int
+        let phase: String?
+        let compacting: Bool
+        let heldCount: Int
+    }
+
+    private var followArrivalKey: FollowArrivalKey {
+        FollowArrivalKey(
+            messageCount: messages.count,
+            lastMessageText: messages.last?.text,
+            sentEchoCount: sentEchoes.count,
+            childCount: workChildren.count,
+            phase: session?.phase,
+            compacting: compacting,
+            heldCount: heldItems.count
+        )
+    }
+
     var body: some View {
+        presentedChrome
+            .onChange(of: session?.needsDecision) { _, waiting in
+                if waiting == true {
+                    if scrollController.state.parkOnDecision(explicit: false) {
+                        scrollRequest.move(to: .decision)
+                    }
+                    syncScrollJump()
+                } else {
+                    scrollController.state.clearDecisionParkIfNeeded(needsDecision: false)
+                    syncScrollJump()
+                    if let latest = scrollController.latestGeometry {
+                        handleGeometry(latest, interacting: scrollController.isInteracting, idle: scrollController.isIdle)
+                    }
+                }
+            }
+            .onChange(of: lastDetailData, initial: true) { _, _ in
+                if let session { onSession?(session) }
+            }
+            .onChange(of: openingReady) { _, ready in
+                guard ready else { return }
+                if let latest = scrollController.latestGeometry {
+                    handleGeometry(latest, interacting: scrollController.isInteracting, idle: scrollController.isIdle)
+                } else {
+                    placeLegacy(scrollController.state.measuredContent, scrollController.state.measuredViewport)
+                }
+            }
+            .onChange(of: historyReady) { _, ready in
+                if ready {
+                    endOpenSignpost()
+                    endFMPSignpost()
+                    LAAPerfSignpost.shared.end(&historySignpost, bridge: bridge)
+                }
+            }
+            .onChange(of: messages.count) { _, _ in
+                LAAWorkSessionCache.shared.saveLastMessage(from: messages, store: drafts, device: bridge.deviceID, sessionID: id)
+            }
+            .onChange(of: followArrivalKey) { _, _ in followNewArrival() }
+            .onAppear {
+                transcriptVisible = true
+                if cacheIdentity == nil { restoreTranscriptCache() }
+            }
+            .onDisappear { transcriptVisible = false }
+            .task(id: observationKey) {
+                guard transcriptVisible, scenePhase == .active else { return }
+                await observe()
+            }
+            .task {
+                if options == nil { options = try? await bridge.read("/v1/session-options") }
+            }
+    }
+
+    private var presentedChrome: some View {
         chrome
         .sheet(isPresented: $showingLauncher) {
             LAAWorkSessionLauncher(projects: projects, options: options, drafts: drafts) { created in
@@ -386,43 +480,6 @@ struct LAAWorkSessionDetail: View {
             LAAWorkInitialInstruction(sessionID: id, sessionName: session?.name ?? "", session: session,
                                       projects: projects) { moved in session = moved }
                 .environmentObject(bridge)
-        }
-        .onChange(of: session?.needsDecision) { _, waiting in
-            guard waiting == true else { parkedOnDecision = false; return }
-            guard didInitialScroll, !userDragged else { return }
-            parkedOnDecision = true
-            scrollRequest.move(to: .decision)
-        }
-        .onChange(of: lastDetailData, initial: true) { _, _ in
-            if let session { onSession?(session) }
-        }
-        .onChange(of: openingReady) { _, ready in
-            if ready { place(measuredContent, measuredViewport) }
-        }
-        .onChange(of: historyReady) { _, ready in
-            if ready {
-                endOpenSignpost()
-                endFMPSignpost()
-                LAAPerfSignpost.shared.end(&historySignpost, bridge: bridge)
-            }
-        }
-        .onChange(of: messages.count) { _, _ in
-            followNewArrival()
-            LAAWorkSessionCache.shared.saveLastMessage(from: messages, store: drafts, device: bridge.deviceID, sessionID: id)
-        }
-        .onChange(of: sentEchoes.count) { _, _ in followNewArrival() }
-        .onChange(of: messages.last?.text) { _, _ in followNewArrival() }
-        .onAppear {
-            transcriptVisible = true
-            if cacheIdentity == nil { restoreTranscriptCache() }
-        }
-        .onDisappear { transcriptVisible = false }
-        .task(id: observationKey) {
-            guard transcriptVisible, scenePhase == .active else { return }
-            await observe()
-        }
-        .task {
-            if options == nil { options = try? await bridge.read("/v1/session-options") }
         }
     }
 
@@ -543,19 +600,26 @@ struct LAAWorkSessionDetail: View {
                 } else { LAALoadingDots() }
             }
             .accessibilityIdentifier(historyReady ? "work.session.history.ready" : "work.session.history.loading")
-            // The end of the page, outside the lazy transcript. New arrivals
-            // follow only while this sentinel is on screen.
-            // Keeps the working pill's room free while the turn runs.
-            Color.clear.frame(height: session.flatMap(workingStatus).map {
+            // The end of the page, outside the lazy transcript. Keeps the working
+            // pill's room and bottom margin flush with `bottom-end` so scrolling
+            // to `bottom-end` lands cleanly clear of the floating working cluster.
+            Color.clear.frame(height: (session.flatMap(workingStatus).map {
                 LAAWorkingControlMetrics.coverage(children: $0.children.count, typeSize: typeSize)
-            } ?? 1).id("bottom-end")
+            } ?? 1) + LAASpacing.x4).id("bottom-end")
                 .onAppear {
-                    followsConversation = true
-                    userDragged = false
+                    if #unavailable(iOS 18.0) {
+                        scrollController.state.legacySentinelChanged(visible: true)
+                        syncScrollJump()
+                    }
                 }
-                .onDisappear { followsConversation = false }
+                .onDisappear {
+                    if #unavailable(iOS 18.0) {
+                        scrollController.state.legacySentinelChanged(visible: false)
+                        syncScrollJump()
+                    }
+                }
         }
-        .padding(.horizontal, LAASpacing.horizontal).padding(.vertical, LAASpacing.x4)
+        .padding(.horizontal, LAASpacing.horizontal).padding(.top, LAASpacing.x4)
         .frame(maxWidth: laaDesktop ? LAADesktopMetrics.readingWidth : 720, alignment: .leading)
         .frame(maxWidth: .infinity, alignment: laaDesktop ? .center : .leading)
         // The page's own height, used by the iOS 17 path to tell a short page
@@ -639,7 +703,11 @@ struct LAAWorkSessionDetail: View {
             quote: quote,
             restore: restoreRequest,
             onCheckState: { Task { await refreshSnapshot() } },
-            onDecision: { parkedOnDecision = true; scrollRequest.move(to: .decision) },
+            onDecision: {
+                _ = scrollController.state.parkOnDecision(explicit: true)
+                syncScrollJump()
+                scrollRequest.move(to: .decision)
+            },
             onSent: { text, attachments in
                 sentEchoes.append(LAAWorkSentEcho(text: text, attachments: attachments, after: messages.last?.id))
                 returnToEnd()
@@ -661,7 +729,8 @@ struct LAAWorkSessionDetail: View {
             ScrollView {
                 page
                     .background(LAAWorkLegacyScrollDragObserver {
-                        userDragged = true; parkedOnDecision = false
+                        scrollController.state.userStartedDrag()
+                        syncScrollJump()
                     })
             }
                 .modifier(LAAWorkScrollHeightReader { height in
@@ -669,39 +738,50 @@ struct LAAWorkSessionDetail: View {
                     // measured lazy row must still reach the bottom.
                     let grew = height > scrollContentHeight + 1
                     scrollContentHeight = height
-                    if !openingReady || grew { place(max(contentHeight, scrollContentHeight), viewportHeight) }
+                    if !openingReady || grew { placeLegacy(max(contentHeight, scrollContentHeight), viewportHeight) }
                 })
                 .refreshable { await refreshSnapshot() }
                 .onPreferenceChange(LAAWorkContentHeightKey.self) { height in
                     contentHeight = height
-                    place(max(height, scrollContentHeight), viewportHeight)
+                    placeLegacy(max(height, scrollContentHeight), viewportHeight)
                 }
                 .onChange(of: scrollRequest) { _, value in apply(value, to: scroll) }
         }
     }
 
-    /// iOS 18 measures the scroll view itself; the legacy path passes the
-    /// page's measured height and the viewport.
-    private func place(_ height: CGFloat, _ viewport: CGFloat) {
-        measuredContent = height
-        measuredViewport = viewport
-        guard openingReady, viewport > 0, height > 0 else { return }
-        guard !userDragged else { return }
-        // A decision card is the destination while it is waiting, even when a
-        // late row or image makes the page taller.
-        guard !(parkedOnDecision && session?.needsDecision == true) else { return }
-        if height > viewport + 1 {
-            didInitialScroll = true
-            // A waiting decision is the reason the page is tall: land on the
-            // question, not at the end of the transcript below it.
-            if session?.needsDecision == true {
-                parkedOnDecision = true
-                scrollRequest.move(to: .decision)
-            } else {
-                scrollRequest.move(to: .bottom)
-            }
-        } else {
-            scrollRequest.move(to: .top)
+    private func syncScrollJump() {
+        let next = scrollController.state.showsJump
+        if showsJump != next { showsJump = next }
+    }
+
+    private func handleGeometry(_ geometry: LAAWorkTranscriptGeometry, interacting: Bool, idle: Bool) {
+        scrollController.latestGeometry = geometry
+        scrollController.isInteracting = interacting
+        scrollController.isIdle = idle
+        let target = scrollController.state.applyGeometry(
+            geometry,
+            openingReady: openingReady,
+            needsDecision: session?.needsDecision == true,
+            isUserScrolling: interacting,
+            isScrollIdle: idle
+        )
+        syncScrollJump()
+        if let target {
+            scrollRequest.move(to: target)
+        }
+    }
+
+    /// The legacy path passes the page's measured height and the viewport.
+    private func placeLegacy(_ height: CGFloat, _ viewport: CGFloat) {
+        let target = scrollController.state.applyLegacyGeometry(
+            contentHeight: height,
+            viewportHeight: viewport,
+            openingReady: openingReady,
+            needsDecision: session?.needsDecision == true
+        )
+        syncScrollJump()
+        if let target {
+            scrollRequest.move(to: target)
         }
     }
 
@@ -725,14 +805,12 @@ struct LAAWorkSessionDetail: View {
     /// otherwise stop it short. A reply that only arrives still leaves the
     /// reading position alone (followNewArrival).
     private func returnToEnd() {
-        userDragged = false
-        parkedOnDecision = false
-        followsConversation = true
-        didInitialScroll = true
+        scrollController.state.returnToEnd()
+        syncScrollJump()
         scrollRequest.move(to: .bottom)
         Task { @MainActor in
             try? await Task.sleep(for: .milliseconds(350))
-            guard !userDragged else { return }
+            guard !scrollController.state.userDragged else { return }
             scrollRequest.move(to: .bottom)
         }
     }
@@ -740,7 +818,7 @@ struct LAAWorkSessionDetail: View {
     /// A new turn follows only while the owner is at the bottom and no decision
     /// is waiting for them.
     private func followNewArrival() {
-        guard didInitialScroll, !userDragged, followsConversation, session?.needsDecision != true else { return }
+        guard scrollController.state.newArrival(needsDecision: session?.needsDecision == true) else { return }
         scrollRequest.move(to: .bottom)
     }
 
@@ -1033,7 +1111,8 @@ struct LAAWorkSessionDetail: View {
     private func loadOlder() {
         guard !loadingOlder, let anchor = messages.first?.id else { return }
         loadingOlder = true
-        userDragged = true; parkedOnDecision = false
+        scrollController.state.userStartedDrag()
+        syncScrollJump()
         Task { @MainActor in
             defer { loadingOlder = false }
             do {
@@ -1066,6 +1145,8 @@ struct LAAWorkSessionDetail: View {
         let opening = cacheIdentity != identity
         if opening {
             cacheIdentity = identity
+            scrollController.state.resetForSession()
+            syncScrollJump()
             LAAPerfSignpost.shared.attach(bridge: bridge)
             endOpenSignpost()
             LAAPerfSignpost.shared.end(&fmpSignpost, bridge: bridge)
