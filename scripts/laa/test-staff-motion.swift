@@ -123,9 +123,18 @@ enum TestStaffMotion {
         expect(LAAStaffMotionMachine.clampedCrossfade(0.80) == 0.20, "max crossfade clamp")
 
         // 6. StaffArtMetrics table completeness, tolerance, and scale=1 when no thinking clip.
+        // Staff without a bundled thinking clip (e.g. the contractor `soap`) have no
+        // entry by design and must resolve to identity compensation; run from the repo root.
+        let staffAssetsDir = URL(fileURLWithPath: "docs/laa/assets/staff", isDirectory: true)
         for staff in LAAStaff.allCases {
             guard let m = LAAStaffArtMetrics.metrics(for: staff.rawValue) else {
-                expect(false, "missing StaffArtMetrics entry for \(staff.rawValue)")
+                let thinkingClip = staffAssetsDir
+                    .appendingPathComponent(staff.rawValue)
+                    .appendingPathComponent("\(staff.rawValue)-thinking-512.mov")
+                expect(!FileManager.default.fileExists(atPath: thinkingClip.path),
+                       "missing StaffArtMetrics entry for \(staff.rawValue), which has a thinking clip")
+                expect(LAAStaffArtMetrics.compensation(forProfile: "laa-\(staff.rawValue)", isThinkingClip: true) == .identity,
+                       "\(staff.rawValue) without a thinking clip must return identity compensation")
                 continue
             }
             expect(m.scale >= 1.0 && m.scale <= 1.6, "\(staff.rawValue) scale out of [1.0, 1.6]: \(m.scale)")
