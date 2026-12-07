@@ -142,6 +142,11 @@ export function createSessionService({
   // An observation cache keeps a detail read and an events long-poll from
   // spawning the delegation CLI twice in the same second.
   const observations = new Map();
+  // Coalesce concurrent `createSession` calls sharing the same deterministic
+  // session id (`requestId`) across async adapter launches, and prevent
+  // automated non-flow duplicate launches against an already-active requirement.
+  const creatingSessions = new Map();
+  const creatingByRequirement = new Map();
   const startedAt = now();
   const switcher = createModelSwitcher({ store: sessionStore, daemon, history, choices, now, sleep, ...modelSwitchOptions });
 
@@ -259,8 +264,44 @@ export function createSessionService({
       assertSameRequest(existing, { profile, workspaceId, parentId, projectId, requestDigest, legacyRequestDigest });
       return { session: existing, created: false };
     }
+    const inFlight = creatingSessions.get(id);
+    if (inFlight) {
+      assertSameRequest(inFlight.fingerprint, { profile, workspaceId, parentId, projectId, requestDigest, legacyRequestDigest });
+      const settled = await inFlight.promise;
+      return { session: sessionStore.get(id) ?? settled.session, created: false };
+    }
+    if (!owner && !flow && requirement) {
+      const inFlightReqSid = creatingByRequirement.get(requirement.id);
+      if (inFlightReqSid && inFlightReqSid !== id) {
+        throw conflict('requirement_session_active', `requirement ${requirement.id} already has a session launch in progress`, {
+          details: { requirementId: requirement.id, sessionId: inFlightReqSid },
+        });
+      }
+      for (const sid of Array.isArray(requirement.sessionIds) ? requirement.sessionIds : []) {
+        const activeRow = sessionStore.get(sid);
+        if (!activeRow || activeRow.archivedAt || activeRow.daemonArchivedAt || activeRow.daemonDeletedAt) continue;
+        if (['created', 'running', 'starting', 'awaiting_decision'].includes(activeRow.phase)
+          && activeRow.daemonStatus !== 'idle' && activeRow.daemonStatus !== 'closed') {
+          throw conflict('requirement_session_active', `requirement ${requirement.id} already has active session ${activeRow.id}`, {
+            details: { requirementId: requirement.id, sessionId: activeRow.id, phase: activeRow.phase },
+          });
+        }
+      }
+    }
     if (project?.archivedAt) throw conflict('project_archived', 'choose an active project');
 
+    const fingerprint = {
+      launchProfile: profile,
+      profile,
+      workspaceId,
+      parentId,
+      launchProjectId: projectId,
+      projectId,
+      requestDigest,
+    };
+    const trackRequirement = !owner && !flow && requirement ? requirement.id : null;
+    if (trackRequirement) creatingByRequirement.set(trackRequirement, id);
+    const createPromise = (async () => {
     const workspace = workspaceId === HOME_WORKSPACE_ID ? { path: homeCwd } : await findWorkspace(workspaceId);
     if (!workspace) throw notFound('workspace not found under an allowlisted root');
     const parentProvider = parent?.modelCheck?.actual?.provider ?? parent?.observed?.provider ?? parent?.requested?.provider;
@@ -457,6 +498,16 @@ export function createSessionService({
     invalidateSync();
     await observe(stored.record.id).catch(() => null);
     return { session: sessionStore.get(stored.record.id) ?? stored.record, created: stored.created };
+    })();
+    creatingSessions.set(id, { fingerprint, promise: createPromise });
+    try {
+      return await createPromise;
+    } finally {
+      creatingSessions.delete(id);
+      if (trackRequirement && creatingByRequirement.get(trackRequirement) === id) {
+        creatingByRequirement.delete(trackRequirement);
+      }
+    }
   }
 
   // A missing directory row is not proof: Paseo's directory leaves out many
@@ -616,7 +667,7 @@ export function createSessionService({
       // Old sessions are backfilled on demand without changing their names.
       for (const row of rows) {
         const createdAt = Date.parse(row.createdAt);
-        if (storedById.get(row.id)?.initialInstruction || createdAt < startedAt || now() - createdAt > 600000) continue;
+        if (row.archivedAt || row.daemonArchivedAt || row.daemonDeletedAt || storedById.get(row.id)?.initialInstruction || createdAt < startedAt || now() - createdAt > 600000) continue;
         try {
           await initialInstruction(row.id, { fromHistory: false });
         } catch { /* Recording must never prevent a conversation from continuing. */ }

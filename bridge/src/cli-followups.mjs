@@ -19,6 +19,7 @@ import {
   compactFollowupProjection,
   createAllStaffFollowupStore,
   decorateFollowup,
+  syncTargetRequirementFromFollowup,
 } from './all-staff-followups.mjs';
 import {
   MESSAGE_UID,
@@ -280,6 +281,14 @@ export async function followupsCommand(
       return cachedContext;
     };
     const getLightContext = () => readProjectsContext(stateDir);
+    const syncRequirement = (item, callerKind = 'monet') => {
+      if (!item?.target?.projectId || !item?.target?.requirementId) return;
+      const projectStore = createProjectStore({ file: join(stateDir, 'projects.json'), now });
+      const hasLinked = Boolean(item.linkedSessionId || (Array.isArray(item.linkedSessionIds) && item.linkedSessionIds.length));
+      const sessionStore = hasLinked ? createSessionStore({ file: join(stateDir, 'sessions.json'), now }) : null;
+      const res = syncTargetRequirementFromFollowup(item, { projectStore, sessionStore, callerKind, now });
+      if (res.synced) cachedContext = null;
+    };
 
     switch (sub) {
       case 'list': {
@@ -366,7 +375,8 @@ export async function followupsCommand(
         }
         const context = getContext();
         const created = store.create(body, { defaultSource: 'monet', callerKind: 'monet', projectsById: context.projectsById });
-        return printOk({ item: decorateFollowup(created, context) }, json, out);
+        syncRequirement(created, 'monet');
+        return printOk({ item: decorateFollowup(created, getContext()) }, json, out);
       }
 
       case 'update': {
@@ -415,7 +425,8 @@ export async function followupsCommand(
         const context = getContext();
         // CLI mutations from Monet/automation cannot clear owner-approval locks or self-confirm final completion.
         const updated = store.update(target, patch, { callerKind: 'monet', projectsById: context.projectsById });
-        return printOk({ item: decorateFollowup(updated, context) }, json, out);
+        syncRequirement(updated, 'monet');
+        return printOk({ item: decorateFollowup(updated, getContext()) }, json, out);
       }
 
       case 'reply': {
@@ -451,6 +462,7 @@ export async function followupsCommand(
           ...(flags.attention !== undefined ? { attentionLevel: flags.attention } : {}),
           callerKind: 'monet',
         });
+        syncRequirement(updated, 'monet');
         return printOk({ item: decorateFollowup(updated, getLightContext()) }, json, out);
       }
 
@@ -485,6 +497,7 @@ export async function followupsCommand(
             assistantRows,
             inboxEvents,
             sessionsById: context.sessionsById,
+            projectsById: context.projectsById,
             nowMs,
           };
         }
@@ -494,20 +507,24 @@ export async function followupsCommand(
 
       case 'confirm': {
         if (!FOLLOWUP_ID.test(target ?? '')) throw notFound('follow-up item not found');
+        const callerKind = flags['owner-confirmed'] ? 'owner' : 'monet';
         const updated = store.confirm(target, {
-          callerKind: flags['owner-confirmed'] ? 'owner' : 'monet',
+          callerKind,
           confirmedBy: 'owner-cli',
         });
+        syncRequirement(updated, callerKind);
         return printOk({ item: decorateFollowup(updated, getLightContext()) }, json, out);
       }
 
       case 'reopen': {
         if (!FOLLOWUP_ID.test(target ?? '')) throw notFound('follow-up item not found');
+        const callerKind = flags['owner-confirmed'] ? 'owner' : 'monet';
         const result = store.reopen(target, {
           note: flags.note ?? null,
           status: flags.status ?? 'in_progress',
-          callerKind: flags['owner-confirmed'] ? 'owner' : 'monet',
+          callerKind,
         });
+        syncRequirement(result.item, callerKind);
         return printOk({
           item: decorateFollowup(result.item, getLightContext()),
           handoffMessage: result.handoffMessage,
@@ -518,6 +535,7 @@ export async function followupsCommand(
         if (!FOLLOWUP_ID.test(target ?? '')) throw notFound('follow-up item not found');
         if (flags['owner-confirmed']) {
           const updated = store.confirm(target, { callerKind: 'owner', confirmedBy: 'owner-cli' });
+          syncRequirement(updated, 'owner');
           return printOk({ item: decorateFollowup(updated, getLightContext()) }, json, out);
         }
         const summary = flags.summary ?? flags['completion-summary'] ?? '対応・実物確認を完了しました。最終確認をお願いします。';
@@ -533,6 +551,7 @@ export async function followupsCommand(
           ...(flags.attention !== undefined ? { attentionLevel: flags.attention } : {}),
           callerKind: 'monet',
         });
+        syncRequirement(updated, 'monet');
         return printOk({ item: decorateFollowup(updated, getLightContext()) }, json, out);
       }
 
@@ -621,8 +640,9 @@ export async function followupsCommand(
           reason: flags.reason ?? null,
           projectsById: lightContext.projectsById,
         });
+        if (!result.lock?.blocked) syncRequirement(result.item, 'monet');
         return printOk({
-          item: decorateFollowup(result.item, lightContext),
+          item: decorateFollowup(result.item, getLightContext()),
           handoffMessage: result.handoffMessage,
           lock: result.lock,
         }, json, out);

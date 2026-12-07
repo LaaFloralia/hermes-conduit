@@ -14,6 +14,9 @@ import { conflict, notFound } from '../errors.mjs';
 export const SESSION_SCHEMA = 1;
 export const SESSION_ID_PATTERN = /^ses_[0-9a-f]{16}$/;
 export const EVENT_RETENTION_MS = 24 * 60 * 60 * 1000;
+export const COMPACT_ARCHIVED_AFTER_MS = 7 * 24 * 60 * 60 * 1000;
+export const PRUNE_DELETED_AFTER_MS = 30 * 24 * 60 * 60 * 1000;
+const COMPACT_RESULT_MAX_CHARS = 512;
 
 function deepEqual(a, b) {
   if (Object.is(a, b)) return true;
@@ -50,6 +53,8 @@ export function createSessionStore({
   file,
   now = () => Date.now(),
   retentionMs = EVENT_RETENTION_MS,
+  compactArchivedAfterMs = COMPACT_ARCHIVED_AFTER_MS,
+  pruneDeletedAfterMs = PRUNE_DELETED_AFTER_MS,
 }) {
   const state = createStateFile({
     file,
@@ -78,13 +83,71 @@ export function createSessionStore({
     return { stream, events };
   }
 
-  // Pruning never removes a stream's lastSeq: a cursor issued before the prune
-  // must still be recognisable as expired instead of looking like "new stream".
+  function archivedTimestampMs(row) {
+    const raw = row?.archivedAt ?? row?.daemonArchivedAt ?? row?.daemonDeletedAt ?? null;
+    if (typeof raw !== 'string' || !raw) return NaN;
+    return Date.parse(raw);
+  }
+
+  function compactArchivedRow(row) {
+    let changed = false;
+    if (row.initialInstruction !== undefined) {
+      delete row.initialInstruction;
+      changed = true;
+    }
+    if (Array.isArray(row.outbox) && row.outbox.length > 0) {
+      const kept = row.outbox.filter((entry) => entry && entry.status !== 'sent');
+      if (kept.length !== row.outbox.length) {
+        if (kept.length > 0) row.outbox = kept;
+        else delete row.outbox;
+        changed = true;
+      }
+    }
+    if (Array.isArray(row.modelLog) && row.modelLog.length > 1) {
+      row.modelLog = [row.modelLog[row.modelLog.length - 1]];
+      changed = true;
+    }
+    if (row.pending != null) {
+      row.pending = null;
+      changed = true;
+    }
+    if (typeof row.result === 'string' && row.result.length > COMPACT_RESULT_MAX_CHARS) {
+      row.result = `${row.result.slice(0, COMPACT_RESULT_MAX_CHARS - 1)}…`;
+      changed = true;
+    }
+    return changed;
+  }
+
+  // Pruning never removes a stream's lastSeq while its session exists: a cursor
+  // issued before the prune must still be recognisable as expired instead of
+  // looking like "new stream". Old archived/deleted non-favorite sessions have
+  // bulky payloads compacted in place so sessions.json stays bounded while
+  // preserving identity, dedup digests, and Paseo directory reconciliation.
   function prune(doc) {
-    const limit = cutoff();
+    const nowMs = now();
+    const limit = nowMs - retentionMs;
+    const compactCutoff = compactArchivedAfterMs >= 0 ? nowMs - compactArchivedAfterMs : -Infinity;
+    const deletedCutoff = pruneDeletedAfterMs >= 0 ? nowMs - pruneDeletedAfterMs : -Infinity;
     let pruned = false;
     if (!doc.sessions) { doc.sessions = {}; pruned = true; }
     if (!doc.streams) { doc.streams = {}; pruned = true; }
+    for (const [id, row] of Object.entries(doc.sessions)) {
+      if (!row || row.favorite === true) continue;
+      if (row.daemonDeletedAt && pruneDeletedAfterMs >= 0) {
+        const delMs = Date.parse(row.daemonDeletedAt);
+        if (Number.isFinite(delMs) && delMs <= deletedCutoff) {
+          delete doc.sessions[id];
+          pruned = true;
+          continue;
+        }
+      }
+      if (compactArchivedAfterMs >= 0 && (row.archivedAt || row.daemonArchivedAt || row.daemonDeletedAt)) {
+        const archMs = archivedTimestampMs(row);
+        if (Number.isFinite(archMs) && archMs <= compactCutoff && compactArchivedRow(row)) {
+          pruned = true;
+        }
+      }
+    }
     for (const [id, stream] of Object.entries(doc.streams)) {
       const orig = stream.events ?? [];
       const events = orig.filter((event) => Date.parse(event.occurredAt) >= limit);

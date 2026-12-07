@@ -23,6 +23,7 @@ import {
   computeFollowupCounts,
   decorateFollowup,
   indexSessions,
+  syncTargetRequirementFromFollowup,
 } from '../all-staff-followups.mjs';
 import { latestAllStaffRowId } from '../all-staff-intake.mjs';
 
@@ -102,6 +103,7 @@ export function createAllStaffFollowupRoutes({
   tokenHash = null,
   proactive = null,
   verifiedSessionIds = () => [],
+  archiveFollowupSessions = null,
   latestRowId = () => latestAllStaffRowId(),
   now = () => Date.now(),
 }) {
@@ -163,13 +165,48 @@ export function createAllStaffFollowupRoutes({
 
   function listSignature(all, counts, key) {
     const itemsSig = all.map((item) => `${item.id}:${item.status}:${item.updatedAt ?? ''}:${item.requiresOwnerApproval ? 1 : 0}`).join(';');
-    const projectVer = typeof projectStore?.all === 'function'
-      ? projectStore.all().map((p) => `${p.id}:${p.version ?? 0}`).join(',')
+    const projectVer = typeof projectStore?.list === 'function'
+      ? projectStore.list().map((p) => `${p.id}:${p.version ?? 0}`).join(',')
       : '';
-    const sessionVer = typeof sessionStore?.all === 'function'
-      ? sessionStore.all().map((s) => `${s.id}:${s.phase ?? ''}:${s.updatedAt ?? ''}`).join(',')
-      : '';
+    let sessionVer = '';
+    if (typeof sessionStore?.all === 'function') {
+      const refIds = new Set();
+      for (const item of all) {
+        if (item.linkedSessionId) refIds.add(item.linkedSessionId.toLowerCase());
+        if (Array.isArray(item.linkedSessionIds)) {
+          for (const sid of item.linkedSessionIds) if (sid) refIds.add(sid.toLowerCase());
+        }
+        if (Array.isArray(item.trigger?.sessionIds)) {
+          for (const sid of item.trigger.sessionIds) if (sid) refIds.add(sid.toLowerCase());
+        }
+      }
+      if (refIds.size > 0) {
+        const matched = [];
+        for (const s of sessionStore.all()) {
+          const sid = typeof s?.id === 'string' ? s.id.toLowerCase() : '';
+          const did = typeof s?.delegate?.sessionId === 'string' ? s.delegate.sessionId.toLowerCase() : '';
+          if (refIds.has(sid) || (did && refIds.has(did))) {
+            matched.push(`${s.id}:${s.phase ?? ''}:${s.archivedAt ?? s.daemonArchivedAt ?? s.daemonDeletedAt ?? ''}:${s.updatedAt ?? ''}`);
+          }
+        }
+        matched.sort();
+        sessionVer = matched.join(',');
+      }
+    }
     return `${key}|${itemsSig}|${JSON.stringify(counts)}|${projectVer}|${sessionVer}`;
+  }
+
+  function syncReq(item, callerKind) {
+    return syncTargetRequirementFromFollowup(item, { projectStore, sessionStore, callerKind, now });
+  }
+
+  async function archiveForFollowups(items, reason) {
+    if (typeof archiveFollowupSessions !== 'function' || !items?.length) return 0;
+    try {
+      return await archiveFollowupSessions(items, reason);
+    } catch {
+      return 0;
+    }
   }
 
   function list({ req, res, requestId }) {
@@ -252,22 +289,33 @@ export function createAllStaffFollowupRoutes({
     const body = parseObjectBody(rawBody);
     const context = readContext();
     const created = followups.create(body, { defaultSource: callerKind, callerKind, projectsById: context.projectsById });
-    return { status: 201, data: { item: decorateFollowup(created, context), counts: currentCounts() } };
+    const synced = syncReq(created, callerKind);
+    listCache = null;
+    const outContext = synced.synced ? readContext() : context;
+    return { status: 201, data: { item: decorateFollowup(created, outContext), counts: currentCounts() } };
   }
 
-  function update({ req, rawBody, params }) {
+  async function update({ req, rawBody, params }) {
     const { callerKind } = authorize(req, { scope: 'sessions:write' });
     const id = params[0];
     const body = parseObjectBody(rawBody);
     const context = readContext();
     const updated = followups.update(id, body, { callerKind, projectsById: context.projectsById });
-    return { status: 200, data: { item: decorateFollowup(updated, context), counts: currentCounts() } };
+    const synced = syncReq(updated, callerKind);
+    let archived = 0;
+    if (updated.status === 'cancelled' || updated.status === 'completed_pending_owner') {
+      archived = await archiveForFollowups([updated], `followup_${updated.status}`);
+    }
+    listCache = null;
+    const outContext = (synced.synced || archived > 0) ? readContext() : context;
+    return { status: 200, data: { item: decorateFollowup(updated, outContext), counts: currentCounts() } };
   }
 
   function remove({ req, params }) {
     authorize(req, { scope: 'sessions:write' });
     const id = params[0];
     const removed = followups.remove(id);
+    listCache = null;
     return { status: 200, data: { deleted: true, id: removed.id, counts: currentCounts() } };
   }
 
@@ -313,6 +361,9 @@ export function createAllStaffFollowupRoutes({
           return record;
         });
       } catch { /* Best effort: followup itself is already triggered & unlocked. */ }
+    }
+    if (!result.lock?.blocked) {
+      syncReq(result.item, callerKind);
     }
     listCache = null;
     const updatedContext = readContext();
@@ -403,6 +454,7 @@ export function createAllStaffFollowupRoutes({
     const spec = parseReplySpec(body);
     const context = readContext();
     const updated = followups.recordReply(id, { ...spec, callerKind });
+    listCache = null;
     return { status: 200, data: { item: decorateFollowup(updated, context), counts: currentCounts() } };
   }
 
@@ -428,7 +480,13 @@ export function createAllStaffFollowupRoutes({
       ...(body.attentionLevel !== undefined ? { attentionLevel: body.attentionLevel } : {}),
       callerKind,
     });
-    return { status: 200, data: { item: decorateFollowup(updated, context), counts: currentCounts() } };
+    const synced = syncReq(updated, callerKind);
+    const archived = updated.status === 'completed_pending_owner'
+      ? await archiveForFollowups([updated], 'followup_reported_done')
+      : 0;
+    listCache = null;
+    const outContext = (synced.synced || archived > 0) ? readContext() : context;
+    return { status: 200, data: { item: decorateFollowup(updated, outContext), counts: currentCounts() } };
   }
 
   async function confirm({ req, rawBody, params }) {
@@ -440,7 +498,11 @@ export function createAllStaffFollowupRoutes({
       callerKind,
       confirmedBy: device?.name ?? 'owner',
     });
-    return { status: 200, data: { item: decorateFollowup(updated, context), counts: currentCounts() } };
+    const synced = syncReq(updated, callerKind);
+    const archived = await archiveForFollowups([updated], 'followup_confirmed');
+    listCache = null;
+    const outContext = (synced.synced || archived > 0) ? readContext() : context;
+    return { status: 200, data: { item: decorateFollowup(updated, outContext), counts: currentCounts() } };
   }
 
   async function confirmBulk({ req, rawBody }) {
@@ -457,11 +519,18 @@ export function createAllStaffFollowupRoutes({
       callerKind,
       confirmedBy: device?.name ?? 'owner',
     });
+    let anySynced = false;
+    for (const item of result.items) {
+      if (syncReq(item, callerKind).synced) anySynced = true;
+    }
+    const archived = await archiveForFollowups(result.items, 'followup_confirmed');
+    listCache = null;
+    const outContext = (anySynced || archived > 0) ? readContext() : context;
     return {
       status: 200,
       data: {
         confirmedIds: result.confirmedIds,
-        items: result.items.map((item) => decorateFollowup(item, context)),
+        items: result.items.map((item) => decorateFollowup(item, outContext)),
         counts: currentCounts(),
       },
     };
@@ -481,10 +550,13 @@ export function createAllStaffFollowupRoutes({
       status: body.status ?? 'in_progress',
       callerKind,
     });
+    const synced = syncReq(result.item, callerKind);
+    listCache = null;
+    const outContext = synced.synced ? readContext() : context;
     return {
       status: 200,
       data: {
-        item: decorateFollowup(result.item, context),
+        item: decorateFollowup(result.item, outContext),
         handoffMessage: result.handoffMessage,
         counts: currentCounts(),
       },

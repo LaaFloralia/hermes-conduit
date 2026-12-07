@@ -114,13 +114,16 @@ export function businessRoutes({ store, now = () => Date.now(), options = {}, la
   });
   const evaluateFollowupsOnTransition = (transition) => {
     try {
-      const terminal = transition?.phase === 'closed' || transition?.phase === 'completed' || Boolean(transition?.archivedAt);
+      const current = transition?.current ?? transition;
+      if (!current || typeof current !== 'object') return;
+      const terminal = current.phase === 'closed' || current.phase === 'completed'
+        || Boolean(current.archivedAt || current.daemonArchivedAt || current.daemonDeletedAt);
       // An idle return can already be verified (a verdict that arrived before the phase change).
-      const idle = transition?.phase === 'awaiting_review' || transition?.phase === 'stopped' || transition?.daemonStatus === 'idle';
+      const idle = current.phase === 'awaiting_review' || current.phase === 'stopped' || current.daemonStatus === 'idle';
       if (!terminal && !idle) return;
       const projectsById = new Map(projectStore.list().map((project) => [project.id, project]));
       const sessionsById = new Map(sessionStore.all().map((session) => [session.id, session]));
-      const completedSessionIds = terminal ? [transition?.id, transition?.delegate?.sessionId].filter(Boolean) : [];
+      const completedSessionIds = terminal ? [current.id, current.delegate?.sessionId].filter(Boolean) : [];
       followupStore.evaluate({ nowMs: now(), projectsById, sessionsById, completedSessionIds, verifiedSessionIds: verifiedSessionIds() });
     } catch { /* Never let follow-up evaluation interfere with session transitions. */ }
   };
@@ -456,6 +459,67 @@ export function businessRoutes({ store, now = () => Date.now(), options = {}, la
     sessionOptions.registerCleanup?.(() => clearInterval(ultraTimer));
   }
 
+  const archiveFollowupSessions = async (closedItems, reason = 'followup_closed') => {
+    if (!Array.isArray(closedItems) || closedItems.length === 0 || typeof sessionService?.updateSession !== 'function') return 0;
+    const candidateKeys = new Set();
+    for (const item of closedItems) {
+      if (!item || typeof item !== 'object') continue;
+      if (typeof item.linkedSessionId === 'string' && item.linkedSessionId.trim()) candidateKeys.add(item.linkedSessionId.trim().toLowerCase());
+      if (Array.isArray(item.linkedSessionIds)) {
+        for (const sid of item.linkedSessionIds) {
+          if (typeof sid === 'string' && sid.trim()) candidateKeys.add(sid.trim().toLowerCase());
+        }
+      }
+    }
+    if (candidateKeys.size === 0) return 0;
+
+    // Protect sessions still referenced by any other active (non-closed) follow-up.
+    const protectedKeys = new Set();
+    const OPEN_STATUSES = new Set(['waiting', 'ready', 'in_progress', 'triggered']);
+    for (const item of followupStore.all()) {
+      if (!item || !OPEN_STATUSES.has(item.status)) continue;
+      for (const sid of [item.linkedSessionId, ...(Array.isArray(item.linkedSessionIds) ? item.linkedSessionIds : [])]) {
+        if (typeof sid === 'string' && sid.trim()) protectedKeys.add(sid.trim().toLowerCase());
+      }
+    }
+    // Protect sessions owned by an open requirement flow (advisor or busy package).
+    for (const flow of monetFlow?.flows?.list({ open: true }) ?? []) {
+      if (flow.advisor?.sessionId && flow.advisor.state === 'running') protectedKeys.add(flow.advisor.sessionId.toLowerCase());
+      for (const pkg of flow.packages ?? []) {
+        if (pkg?.sessionId && ['running', 'returned', 'blocked'].includes(pkg.state)) {
+          protectedKeys.add(pkg.sessionId.toLowerCase());
+        }
+      }
+    }
+    // Protect sessions with unacked Monet inbox events awaiting verification.
+    for (const state of ['new', 'claimed']) {
+      for (const ev of monetFlow?.inbox?.list({ state, limit: 200 }) ?? []) {
+        if (typeof ev?.sessionId === 'string' && ev.sessionId) protectedKeys.add(ev.sessionId.toLowerCase());
+      }
+    }
+
+    let archived = 0;
+    for (const row of sessionStore.all()) {
+      if (!row || row.archivedAt || row.daemonArchivedAt || row.daemonDeletedAt) continue;
+      const sid = String(row.id ?? '').toLowerCase();
+      const did = String(row.delegate?.sessionId ?? '').toLowerCase();
+      if (!candidateKeys.has(sid) && !(did && candidateKeys.has(did))) continue;
+      if (protectedKeys.has(sid) || (did && protectedKeys.has(did))) continue;
+      if (row.favorite === true) continue;
+      if (String(row.createdBy ?? '').startsWith('dev_')) continue;
+      if (['running', 'starting', 'working', 'created'].includes(row.phase) || row.daemonStatus === 'running') continue;
+      if (decisions?.hasOpen?.(row)) continue;
+      try {
+        await sessionService.updateSession({ id: row.id, body: { archived: true }, owner: false });
+        archived += 1;
+        try { options.log?.({ level: 'info', event: 'followup_session_auto_archived', sessionId: row.id, reason }); } catch { /* ignore */ }
+      } catch {
+        // Best effort: never fail follow-up closure if daemon archive is unavailable.
+      }
+    }
+    return archived;
+  };
+
   const routes = [
     ...monetRoutes({ reporter: report, proactive, tokenHash: monetTokenHash }),
     ...createAllStaffFollowupRoutes({
@@ -467,6 +531,7 @@ export function businessRoutes({ store, now = () => Date.now(), options = {}, la
       tokenHash: monetTokenHash,
       proactive,
       verifiedSessionIds,
+      archiveFollowupSessions,
       ...(options.followups?.latestRowId ? { latestRowId: options.followups.latestRowId } : {}),
       now,
     }),

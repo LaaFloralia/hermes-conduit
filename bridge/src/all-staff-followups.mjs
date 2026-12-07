@@ -130,6 +130,8 @@ const MAX_OWNER_ITEM_BYTES = 4096;
 const MAX_EVIDENCE_BYTES = 1024;
 const MIN_EVIDENCE_CHARS = 8;
 const MAX_INTAKE_RECORDS = 2000;
+const MAX_PROMISE_RECORDS = 2000;
+const MAX_CONFIRMATION_RECORDS = 2000;
 const MAX_INTAKE_TEXT_BYTES = 8192;
 const INTAKE_ACTIONS = Object.freeze(['new', 'link', 'none', 'answer', 'ask']);
 const DEBT_STALE_WRITE_MS = 10 * 60 * 1000;
@@ -524,7 +526,7 @@ function isSessionCompleted(sessionId, { sessionIndex, completedSet, verifiedSet
   if (completedSet.has(sessionId) || completedSet.has(lookupKey)) return true;
   const session = sessionIndex.get(sessionId) ?? sessionIndex.get(lookupKey) ?? null;
   if (!session) return false;
-  if (session.archivedAt) return true;
+  if (session.archivedAt || session.daemonArchivedAt || session.daemonDeletedAt) return true;
   if (TERMINAL_SESSION_PHASES.has(session.phase)) return true;
   if (TERMINAL_SESSION_STATUSES.has(session.status)) return true;
   if (treatAwaitingReviewAsCompleted === true && session.phase === 'awaiting_review') return true;
@@ -559,6 +561,140 @@ export function collectVerifiedSessionIds({ inboxEvents = [], evidence = [] } = 
 
 // Cross-checks both the follow-up's own `requiresOwnerApproval` flag AND any
 // linked Project requirement's server-side owner-approval start lock.
+// Synchronize the linked Project requirement status and attached sessionIds
+// whenever a follow-up transitions between active, reported-done, confirmed, or reopened.
+// Respects owner-approval locks (never unlocks or starts a locked requirement for non-owner
+// callers) and requirement acceptance gates (never bypasses unpassed acceptance items).
+export function syncTargetRequirementFromFollowup(followup, {
+  projectStore,
+  sessionStore = null,
+  callerKind = 'monet',
+  now = () => Date.now(),
+} = {}) {
+  const projectId = followup?.target?.projectId ?? null;
+  const requirementId = followup?.target?.requirementId ?? null;
+  if (!projectId || !requirementId || !projectStore || typeof projectStore.mutate !== 'function') {
+    return { synced: false, reason: 'no_target' };
+  }
+  const singleLineNote = (text, fallback) => {
+    const raw = typeof text === 'string' ? text.replace(/[\r\n\u2028\u2029\0]+/gu, ' ').replace(/\s+/g, ' ').trim() : '';
+    const value = raw || fallback;
+    const chars = [...value];
+    return chars.length > 200 ? `${chars.slice(0, 199).join('')}…` : value;
+  };
+  const candidateSessionIds = () => {
+    const raw = [followup.linkedSessionId, ...(Array.isArray(followup.linkedSessionIds) ? followup.linkedSessionIds : [])];
+    const out = [];
+    for (const id of raw) {
+      if (typeof id !== 'string' || !SESSION_ID_PATTERN.test(id)) continue;
+      if (sessionStore && typeof sessionStore.get === 'function') {
+        const row = sessionStore.get(id);
+        if (!row || row.projectId !== projectId) continue;
+      }
+      if (!out.includes(id)) out.push(id);
+    }
+    return out;
+  };
+  try {
+    return projectStore.mutate((allProjects) => {
+      const project = allProjects?.[projectId];
+      if (!project || !Array.isArray(project.requirements)) return { synced: false, reason: 'project_not_found' };
+      const req = project.requirements.find((row) => row && row.id === requirementId && !row.withdrawnAt);
+      if (!req) return { synced: false, reason: 'requirement_not_found' };
+      const iso = new Date(now()).toISOString();
+      const locked = isOwnerApprovalBlocked(req);
+      const bump = () => {
+        req.updatedAt = iso;
+        project.version = (project.version ?? 1) + 1;
+        project.updatedAt = iso;
+      };
+      const attachSessions = () => {
+        const toAdd = candidateSessionIds();
+        if (!toAdd.length) return false;
+        const current = Array.isArray(req.sessionIds) ? [...req.sessionIds] : [];
+        let added = false;
+        for (const sid of toAdd) {
+          if (!current.includes(sid) && current.length < 30) {
+            current.push(sid);
+            added = true;
+          }
+        }
+        if (added) req.sessionIds = current;
+        return added;
+      };
+
+      if (followup.status === 'completed') {
+        if (locked && callerKind !== 'owner') return { synced: false, reason: 'owner_approval_locked' };
+        let changed = attachSessions();
+        if (req.status !== 'completed') {
+          req.status = 'completed';
+          if (!req.note) req.note = singleLineNote(followup.completionSummary, 'All Staff完了確認済み');
+          if (!req.verifiedBy) {
+            req.verifiedBy = 'monet';
+            req.verifiedAt = followup.ownerConfirmedAt ?? followup.completedAt ?? iso;
+          }
+          changed = true;
+        }
+        if (!changed) return { synced: false, reason: 'unchanged' };
+        bump();
+        return { synced: true, action: 'completed', requirementId };
+      }
+
+      if (followup.status === 'completed_pending_owner') {
+        if (locked) return { synced: false, reason: 'owner_approval_locked' };
+        let changed = attachSessions();
+        if (req.status === 'completed') {
+          if (!changed) return { synced: false, reason: 'unchanged' };
+          bump();
+          return { synced: true, action: 'session_linked', requirementId };
+        }
+        const hasOpenAcceptance = Array.isArray(req.acceptance) && req.acceptance.some((a) => a && a.status !== 'passed');
+        const flowMissingAcceptance = Boolean(req.flowId) && (!Array.isArray(req.acceptance) || req.acceptance.length === 0);
+        if (!hasOpenAcceptance && !flowMissingAcceptance) {
+          req.status = 'completed';
+          req.verifiedBy = 'monet';
+          req.verifiedAt = followup.reportedDoneAt ?? iso;
+          req.note = singleLineNote(followup.completionSummary, 'All Staff対応・確認完了');
+          bump();
+          return { synced: true, action: 'completed', requirementId };
+        }
+        if (req.status === 'not_started') {
+          req.status = 'in_progress';
+          bump();
+          return { synced: true, action: 'in_progress', requirementId };
+        }
+        if (!changed) return { synced: false, reason: 'unchanged' };
+        bump();
+        return { synced: true, action: 'session_linked', requirementId };
+      }
+
+      if (followup.status === 'in_progress' || followup.status === 'triggered') {
+        if (locked) return { synced: false, reason: 'owner_approval_locked' };
+        let changed = attachSessions();
+        if (req.status === 'not_started') {
+          req.status = 'in_progress';
+          bump();
+          return { synced: true, action: 'in_progress', requirementId };
+        }
+        if (req.status === 'completed' && followup.reopenedAt && callerKind === 'owner') {
+          req.status = 'in_progress';
+          req.verifiedBy = null;
+          req.verifiedAt = null;
+          bump();
+          return { synced: true, action: 'reopened', requirementId };
+        }
+        if (!changed) return { synced: false, reason: 'unchanged' };
+        bump();
+        return { synced: true, action: 'session_linked', requirementId };
+      }
+
+      return { synced: false, reason: 'status_ignored' };
+    });
+  } catch {
+    return { synced: false, reason: 'sync_failed' };
+  }
+}
+
 export function resolveOwnerApprovalLock(item, projectsById = null) {
   const projects = asMap(projectsById);
   const projectId = item?.target?.projectId ?? null;
@@ -1697,8 +1833,11 @@ export function createAllStaffFollowupStore({
         const index = doc.items.findIndex((item) => item.id === id);
         if (index === -1) throw notFound('follow-up item not found');
         const current = doc.items[index];
-        if (current.status === 'completed' || current.status === 'cancelled') {
+        if (current.status === 'completed' || current.status === 'cancelled' || current.status === 'completed_pending_owner') {
           throw conflict('followup_closed', `cannot trigger follow-up in status ${current.status}`);
+        }
+        if (callerKind !== 'owner' && (current.status === 'in_progress' || current.status === 'triggered')) {
+          throw conflict('followup_already_active', `follow-up ${current.id} is already ${current.status}`);
         }
         const lock = resolveOwnerApprovalLock(current, projectsById);
         if (lock.blocked) {
@@ -2013,6 +2152,7 @@ export function createAllStaffFollowupStore({
       assistantRows = [],
       inboxEvents = [],
       sessionsById = null,
+      projectsById = null,
       nowMs = now(),
       thresholds = {},
     } = {}) {
@@ -2033,6 +2173,7 @@ export function createAllStaffFollowupStore({
           assistantRows,
           inboxEvents,
           sessionIndex,
+          projectsById,
           nowMs,
           thresholds,
         });
@@ -2257,6 +2398,17 @@ export function createAllStaffFollowupStore({
           changed = true;
         }
 
+        for (const [mapObj, cap] of [[doc.promises, MAX_PROMISE_RECORDS], [doc.confirmations, MAX_CONFIRMATION_RECORDS]]) {
+          const keys = Object.keys(mapObj);
+          if (keys.length > cap) {
+            keys
+              .sort((a, b) => String(mapObj[a]?.at ?? '').localeCompare(String(mapObj[b]?.at ?? '')))
+              .slice(0, keys.length - cap)
+              .forEach((key) => { delete mapObj[key]; });
+            changed = true;
+          }
+        }
+
         // Recompute final debt snapshot if any items were created/bound/promoted so doc.debt is fresh immediately
         const finalDebt = changed
           ? detectReportDebt({
@@ -2268,6 +2420,7 @@ export function createAllStaffFollowupStore({
             assistantRows,
             inboxEvents,
             sessionIndex,
+            projectsById,
             nowMs,
             thresholds,
           }).debt

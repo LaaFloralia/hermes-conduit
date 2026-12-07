@@ -151,7 +151,29 @@ export function deriveReportState(item) {
   return 'none';
 }
 
-function collectLinkedSessionIds(item) {
+function asProjectMap(projectsById) {
+  if (projectsById instanceof Map) return projectsById;
+  if (Array.isArray(projectsById)) {
+    const out = new Map();
+    for (const p of projectsById) if (p?.id) out.set(p.id, p);
+    return out;
+  }
+  if (projectsById && typeof projectsById === 'object') {
+    return new Map(Object.entries(projectsById));
+  }
+  return new Map();
+}
+
+function resolveTargetRequirement(item, projects) {
+  const projectId = item?.target?.projectId ?? null;
+  const requirementId = item?.target?.requirementId ?? null;
+  if (!projectId || !requirementId || !projects?.size) return null;
+  const project = projects.get(projectId) ?? null;
+  if (!project || !Array.isArray(project.requirements)) return null;
+  return project.requirements.find((r) => r && r.id === requirementId && !r.withdrawnAt) ?? null;
+}
+
+function collectLinkedSessionIds(item, targetRequirement = null) {
   const ids = new Set();
   if (typeof item?.linkedSessionId === 'string' && item.linkedSessionId) ids.add(item.linkedSessionId);
   if (Array.isArray(item?.linkedSessionIds)) {
@@ -164,12 +186,17 @@ function collectLinkedSessionIds(item) {
       if (typeof id === 'string' && id) ids.add(id);
     }
   }
+  if (Array.isArray(targetRequirement?.sessionIds)) {
+    for (const id of targetRequirement.sessionIds) {
+      if (typeof id === 'string' && id) ids.add(id);
+    }
+  }
   return [...ids];
 }
 
 function isRunningSession(session) {
   if (!session) return false;
-  if (session.archivedAt) return false;
+  if (session.archivedAt || session.daemonArchivedAt || session.daemonDeletedAt) return false;
   const phase = String(session.phase ?? '').toLowerCase();
   const status = String(session.status ?? session.daemonStatus ?? '').toLowerCase();
   if (['closed', 'completed', 'done', 'archived'].includes(phase) || ['closed', 'completed', 'done'].includes(status)) {
@@ -182,12 +209,23 @@ function isRunningSession(session) {
 function isArchivedSession(session) {
   if (!session) return true;
   const phase = String(session.phase ?? '').toLowerCase();
-  return Boolean(session.archivedAt) || phase === 'closed' || phase === 'completed' || phase === 'archived';
+  return Boolean(session.archivedAt || session.daemonArchivedAt || session.daemonDeletedAt)
+    || phase === 'closed' || phase === 'completed' || phase === 'archived';
 }
 
-function computeWorkState(item, { sessionIndex, inboxBySession }) {
-  const linked = collectLinkedSessionIds(item);
+function computeWorkState(item, { sessionIndex, inboxBySession, projects = null }) {
+  const targetReq = resolveTargetRequirement(item, projects);
+  const linked = collectLinkedSessionIds(item, targetReq);
   if (linked.length === 0) {
+    if (targetReq?.status === 'completed') {
+      return {
+        state: 'verified',
+        verdict: 'verified',
+        at: targetReq.verifiedAt ?? targetReq.updatedAt ?? null,
+        eventId: null,
+        sessionId: null,
+      };
+    }
     return { state: 'none', verdict: null, at: null, eventId: null, sessionId: null };
   }
   const expanded = new Set();
@@ -238,10 +276,19 @@ function computeWorkState(item, { sessionIndex, inboxBySession }) {
       sessionId: bestVerified.sessionId ?? linked[0],
     };
   }
+  if (targetReq?.status === 'completed') {
+    return {
+      state: 'verified',
+      verdict: 'verified',
+      at: targetReq.verifiedAt ?? targetReq.updatedAt ?? bestReturned?.ackedAt ?? bestReturned?.at ?? null,
+      eventId: bestReturned?.id ?? null,
+      sessionId: sessions[0]?.id ?? linked[0],
+    };
+  }
   const allArchived = sessions.length === 0 || sessions.every(isArchivedSession);
   if (allArchived) {
     const newestArchive = sessions
-      .map((s) => s.archivedAt ?? s.updatedAt ?? s.createdAt ?? null)
+      .map((s) => s.archivedAt ?? s.daemonArchivedAt ?? s.daemonDeletedAt ?? s.updatedAt ?? s.createdAt ?? null)
       .filter(Boolean)
       .sort()
       .pop() ?? bestReturned?.ackedAt ?? bestReturned?.at ?? item.updatedAt ?? null;
@@ -289,10 +336,12 @@ export function detectReportDebt({
   assistantRows = [],
   inboxEvents = [],
   sessionIndex = new Map(),
+  projectsById = null,
   nowMs = Date.now(),
   thresholds = {},
 } = {}) {
   const cfg = { ...DEFAULT_DEBT_THRESHOLDS, ...thresholds };
+  const projects = asProjectMap(projectsById);
   const sortedAssistant = [...assistantRows].sort((a, b) => a.rowId - b.rowId);
   const sortedOwners = [...ownerMessages].sort((a, b) => a.rowId - b.rowId);
   const ownerByUid = new Map(sortedOwners.map((m) => [m.uid, m]));
@@ -575,7 +624,7 @@ function isLikelyConfirmationReply(text) {
   const effectiveItems = items.map((item) => {
     if (!item || retiredPromiseSet.has(item.id)) return item ? { ...item, status: 'cancelled' } : item;
     if (!['in_progress', 'triggered'].includes(item.status)) return item;
-    const nextWork = computeWorkState(item, { sessionIndex, inboxBySession });
+    const nextWork = computeWorkState(item, { sessionIndex, inboxBySession, projects });
     const isTrivialNone = item.work == null && nextWork.state === 'none';
     if (!isTrivialNone && JSON.stringify(item.work ?? null) !== JSON.stringify(nextWork)) {
       work.push({ followupId: item.id, work: nextWork });

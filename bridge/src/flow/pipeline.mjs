@@ -41,6 +41,8 @@ const PACKAGE_BUSY = ['running', 'returned', 'blocked'];
 const PACKAGE_DONE = ['verified', 'waived'];
 const PACKAGE_SETTLED = ['verified', 'waived', 'stopped'];
 const NO_RETRY = ['model_choice_invalid', 'profile_unsupported', 'payload_invalid', 'project_default_unavailable', 'owner_approval_required'];
+const ORPHAN_ARCHIVE_INTERVAL_MS = 5 * 60_000;
+const MISSING_SESSION_GRACE_MS = 60_000;
 const CAPACITY_NOTICE_RE = /^\s*\[Notice\]\s*Waiting for Mac mini capacity\b/i;
 const MAX_EMPTY_RETRIES = 2;
 const isEmptyOrCapacityOnly = (text) => typeof text !== 'string' || !text.trim() || CAPACITY_NOTICE_RE.test(text.trim());
@@ -156,6 +158,7 @@ export function createFlowPipeline({ flows, inbox, requirements, projects, sessi
     }
     if (!stopped) return flow;
     const closed = flows.advance(flowId, flow.state, 'failed', { retryAt: null, resume: null }, { note: `${step}: ${code}` }).flow;
+    if (code !== 'package_stopped') track(archiveFlowSessions(closed, 'flow_failed'));
     inbox.offer({ kind: 'flow.step', key: `${flowId}:failed`, handler: 'monet', flowId, projectId: closed.projectId,
       requirementId: closed.requirementIds[0] ?? null, origin: 'laa-bridge',
       packet: { title: closed.request.title, step, code, state: 'failed' } });
@@ -269,11 +272,13 @@ export function createFlowPipeline({ flows, inbox, requirements, projects, sessi
 
   // --- adviser ----------------------------------------------------------------
 
-  async function archiveSessionSafe(sessionId, reason) {
+  async function archiveSessionSafe(sessionId, reason, { afterStop = false, pendingSessionIds = null } = {}) {
     if (!sessionId || typeof runners.archive !== 'function') return false;
     const row = sessionStore.get(sessionId);
     if (!row || row.archivedAt || row.daemonArchivedAt || row.daemonDeletedAt || row.favorite === true) return false;
-    if (['running', 'starting', 'working'].includes(row.phase)) return false;
+    if (!afterStop && (['running', 'starting', 'working', 'created'].includes(row.phase) || row.daemonStatus === 'running')) return false;
+    if (decisions?.hasOpen?.(row)) return false;
+    if (pendingSessionIds && pendingSessionIds.has(sessionId)) return false;
     try {
       await runners.archive(sessionId);
       report('flow_session_auto_archived', { sessionId, reason });
@@ -282,6 +287,29 @@ export function createFlowPipeline({ flows, inbox, requirements, projects, sessi
       report('flow_session_auto_archive_failed', { sessionId, reason, code: codeOf(error) });
       return false;
     }
+  }
+
+  async function archiveFlowSessions(flow, reason, { stoppedIds = new Set(), includeStoppedPackages = false, pendingSessionIds = null } = {}) {
+    if (!flow || typeof runners.archive !== 'function') return 0;
+    const reopenable = flow.state === 'failed' && flow.failure?.code === 'package_stopped';
+    const isPermanentlyClosed = CLOSED_STATES.includes(flow.state) && !reopenable;
+    const ids = new Set();
+    if (flow.advisor?.sessionId) {
+      if (includeStoppedPackages || isPermanentlyClosed || flow.advisor.state !== 'running' || stoppedIds.has(flow.advisor.sessionId)) {
+        ids.add(flow.advisor.sessionId);
+      }
+    }
+    for (const pkg of flow.packages ?? []) {
+      if (!pkg?.sessionId) continue;
+      if (includeStoppedPackages || isPermanentlyClosed || PACKAGE_DONE.includes(pkg.state) || stoppedIds.has(pkg.sessionId)) {
+        ids.add(pkg.sessionId);
+      }
+    }
+    let count = 0;
+    for (const sid of ids) {
+      if (await archiveSessionSafe(sid, reason, { afterStop: stoppedIds.has(sid), pendingSessionIds })) count += 1;
+    }
+    return count;
   }
 
   function sessionName(prefix, title) {
@@ -714,10 +742,57 @@ export function createFlowPipeline({ flows, inbox, requirements, projects, sessi
     return offered;
   }
 
+  // Reconcile busy packages whose session was externally archived or deleted:
+  // promote to `verified` if already verified, otherwise stop cleanly so the
+  // flow cannot stay deadlocked in `verifying`/`dispatching` forever.
+  function reconcileArchivedPackages(flow) {
+    const busyPkgs = (flow?.packages ?? []).filter((pkg) => (pkg.state === 'running' || pkg.state === 'returned') && pkg.sessionId);
+    if (!busyPkgs.length) return 0;
+    let ackedReturns = null;
+    const readAckedReturns = () => {
+      if (ackedReturns === null) ackedReturns = inbox.list({ kind: 'session.returned', state: 'acked', limit: 200 });
+      return ackedReturns;
+    };
+    let changed = 0;
+    for (const pkg of busyPkgs) {
+      const row = sessionStore.get(pkg.sessionId);
+      const isGone = row
+        ? Boolean(row.archivedAt || row.daemonArchivedAt || row.daemonDeletedAt)
+        : Boolean(pkg.startedAt && Number.isFinite(Date.parse(pkg.startedAt)) && now() - Date.parse(pkg.startedAt) >= MISSING_SESSION_GRACE_MS);
+      if (!isGone) continue;
+      const sinceMs = Date.parse(pkg.resumedAt ?? pkg.startedAt ?? '') || 0;
+      const verifiedEv = readAckedReturns().find((ev) =>
+        ev.sessionId === pkg.sessionId
+        && ev.verdict?.verdict === 'verified'
+        && (!sinceMs || (Date.parse(ev.ackedAt ?? ev.at ?? '') || 0) >= sinceMs - 1000));
+      const req = pkg.requirementId ? requirements.get(flow.projectId, pkg.requirementId) : null;
+      if (verifiedEv || (req && isVerified(req))) {
+        const at = verifiedEv?.ackedAt ?? req?.verifiedAt ?? stamp();
+        const note = verifiedEv?.verdict?.note ?? req?.note ?? '検証済みセッションのアーカイブから同期';
+        flows.setPackage(flow.id, pkg.id, (draft) => {
+          if (draft.state === 'running' || draft.state === 'returned') {
+            Object.assign(draft, { state: 'verified', verifiedAt: at, note: chars(note, 200) });
+          }
+        });
+        changed += 1;
+      } else {
+        stopPackage(flow.id, pkg.id, {
+          stopReason: 'session_archived_or_missing',
+          note: '対象セッションがアーカイブまたは削除されたため作業包を停止しました',
+        });
+        changed += 1;
+      }
+    }
+    return changed;
+  }
+
   async function stepActive(flow) {
     const cfg = config();
     const guards = activeGuards(cfg);
-    for (const pkg of flow.packages) if (pkg.state === 'running') reconcileSession(flow, pkg.sessionId, 'package');
+    reconcileArchivedPackages(flow);
+    const afterReconcile = flows.get(flow.id);
+    if (!afterReconcile || !ACTIVE.includes(afterReconcile.state)) return;
+    for (const pkg of afterReconcile.packages) if (pkg.state === 'running') reconcileSession(afterReconcile, pkg.sessionId, 'package');
     while (true) {
       const current = flows.get(flow.id);
       if (!current || !ACTIVE.includes(current.state)) break;
@@ -852,21 +927,26 @@ export function createFlowPipeline({ flows, inbox, requirements, projects, sessi
 
   const ACTIVE_FOLLOWUP_STATES = new Set(['in_progress', 'triggered', 'ready', 'waiting']);
 
-  function findActiveFollowupForSession(sessionId, row = null) {
+  function findActiveFollowupForSession(sessionId, row = null, { requirementId = null, projectId = null } = {}) {
     if (!followupStore || typeof followupStore.all !== 'function') return null;
     const keys = new Set();
     for (const raw of [sessionId, row?.delegate?.sessionId]) {
       if (typeof raw === 'string' && raw.trim()) keys.add(raw.trim().toLowerCase());
     }
-    if (keys.size === 0) return null;
     const reqKey = typeof row?.requestId === 'string' && row.requestId.trim() ? row.requestId.trim() : null;
+    if (keys.size === 0 && !reqKey && !requirementId) return null;
+    let reqMatch = null;
     for (const item of followupStore.all()) {
       if (!item || !ACTIVE_FOLLOWUP_STATES.has(item.status)) continue;
       const linkedIds = [item.linkedSessionId, ...(Array.isArray(item.linkedSessionIds) ? item.linkedSessionIds : [])];
-      if (linkedIds.some((id) => typeof id === 'string' && keys.has(id.trim().toLowerCase()))) return item;
+      if (keys.size > 0 && linkedIds.some((id) => typeof id === 'string' && keys.has(id.trim().toLowerCase()))) return item;
       if (reqKey && typeof item.linkedRequestId === 'string' && item.linkedRequestId.trim() === reqKey) return item;
+      if (!reqMatch && requirementId && item.target?.requirementId === requirementId
+        && (!projectId || !item.target?.projectId || item.target.projectId === projectId)) {
+        reqMatch = item;
+      }
     }
-    return null;
+    return reqMatch;
   }
 
   // Decide who consumes a session event and attach what links it to a requirement.
@@ -875,12 +955,14 @@ export function createFlowPipeline({ flows, inbox, requirements, projects, sessi
     const hit = findBySession(input.sessionId) ?? findClosedStoppedBySession(input.sessionId);
     const working = hit?.role === 'advisor' ? hit.flow.advisor : hit?.pkg;
     if (working && input.kind === 'session.returned' && !fresh(row, working)) return { event: null, created: false };
-    const matchedFollowup = findActiveFollowupForSession(input.sessionId, row);
+    const requirement = !hit && input.projectId ? requirements.forSession(input.projectId, input.sessionId) : null;
+    const targetReqId = hit?.role === 'package' ? hit.pkg.requirementId : (requirement?.id ?? null);
+    const targetProjectId = hit?.flow?.projectId ?? input.projectId ?? null;
+    const matchedFollowup = findActiveFollowupForSession(input.sessionId, row, { requirementId: targetReqId, projectId: targetProjectId });
     let linked;
     if (hit?.role === 'advisor') linked = { flowId: hit.flow.id, projectId: hit.flow.projectId, handler: 'pipeline', packet: { ...input.packet, role: 'advisor' } };
     else if (hit) linked = { flowId: hit.flow.id, projectId: hit.flow.projectId, packageId: hit.pkg.id, requirementId: hit.pkg.requirementId, ...(matchedFollowup ? { followupId: matchedFollowup.id } : {}), handler: 'monet' };
     else {
-      const requirement = input.projectId ? requirements.forSession(input.projectId, input.sessionId) : null;
       const verify = Boolean(requirement || matchedFollowup || config().inbox.verifyOrigins.includes(input.origin));
       linked = { requirementId: requirement?.id ?? null, ...(matchedFollowup ? { followupId: matchedFollowup.id } : {}), handler: verify ? 'monet' : 'digest' };
     }
@@ -1147,7 +1229,10 @@ export function createFlowPipeline({ flows, inbox, requirements, projects, sessi
       for (const event of inbox.list({ state: 'new', handler: 'monet', limit: 200 })) {
         if (event.followupId || !event.sessionId || !['session.returned', 'session.error'].includes(event.kind)) continue;
         const row = sessionsById?.get(event.sessionId) ?? null;
-        const matched = findActiveFollowupForSession(event.sessionId, row);
+        const matched = findActiveFollowupForSession(event.sessionId, row, {
+          requirementId: event.requirementId ?? null,
+          projectId: event.projectId ?? row?.projectId ?? null,
+        });
         if (matched) {
           try { inbox.annotate(event.id, { followupId: matched.id }); } catch { /* ignore race */ }
         }
@@ -1556,7 +1641,8 @@ export function createFlowPipeline({ flows, inbox, requirements, projects, sessi
             ),
           }
           : baseLines;
-        flows.advance(flow.id, 'verifying', 'reported', { reportedAt: stamp(), report: lines, ...ok }, { by: 'monet', note: outcome.reason ?? 'sent' });
+        const reported = flows.advance(flow.id, 'verifying', 'reported', { reportedAt: stamp(), report: lines, ...ok }, { by: 'monet', note: outcome.reason ?? 'sent' }).flow;
+        await archiveFlowSessions(reported, 'flow_reported');
       }
       out.push({ flowId: flow.id, reported: done, reason: outcome.reason ?? null });
     }
@@ -1629,6 +1715,7 @@ export function createFlowPipeline({ flows, inbox, requirements, projects, sessi
         note: chars(cleanNote, 200),
       });
     });
+    if (pkg.sessionId) await archiveSessionSafe(pkg.sessionId, 'package_waived');
     try { withdrawSettled(); } catch { /* Best-effort settlement. */ }
     const cur = flows.get(flow.id);
     if (cur.state === 'failed') {
@@ -1717,13 +1804,13 @@ export function createFlowPipeline({ flows, inbox, requirements, projects, sessi
       return { flow, withdrawn: flow.state === 'withdrawn' };
     }
     const moved = flows.advance(flowId, flow.state, 'withdrawn', { retryAt: null }, { by }).flow;
+    for (const item of moved.decisions) if (item.id && item.answer === null) { try { decisionStore.withdraw(item.id, 'flow_withdrawn', { ifOpen: true }); } catch { /* Already closed. */ } }
     const stopped = [];
     const sessionsToStop = [moved.advisor?.state === 'running' ? moved.advisor.sessionId : null, ...moved.packages.filter((item) => PACKAGE_BUSY.includes(item.state)).map((item) => item.sessionId)].filter(Boolean);
     for (const id of sessionsToStop) {
       try { await runners.stop(id); stopped.push(id); } catch { /* A session that already ended needs no stop. */ }
-      await archiveSessionSafe(id, 'flow_withdrawn');
     }
-    for (const item of moved.decisions) if (item.id && item.answer === null) { try { decisionStore.withdraw(item.id, 'flow_withdrawn', { ifOpen: true }); } catch { /* Already closed. */ } }
+    await archiveFlowSessions(moved, 'flow_withdrawn', { stoppedIds: new Set(stopped), includeStoppedPackages: true });
     const disposed = disposeRequirements(moved);
     return { flow: flows.get(flowId), withdrawn: true, stopped, ...disposed };
   }
@@ -1746,6 +1833,37 @@ export function createFlowPipeline({ flows, inbox, requirements, projects, sessi
     return withdrawn;
   }
 
+  let lastOrphanArchiveAt = -Infinity;
+  async function reconcileOrphanFlowSessions({ force = false } = {}) {
+    if (typeof runners.archive !== 'function') return 0;
+    const t = now();
+    if (!force && t - lastOrphanArchiveAt < ORPHAN_ARCHIVE_INTERVAL_MS) return 0;
+    lastOrphanArchiveAt = t;
+    const pendingSessionIds = new Set();
+    for (const state of ['new', 'claimed']) {
+      for (const ev of inbox.list({ state, limit: 200 })) {
+        if (ev?.sessionId) pendingSessionIds.add(ev.sessionId);
+      }
+    }
+    let archived = 0;
+    for (const flow of flows.list()) {
+      const reopenable = flow.state === 'failed' && flow.failure?.code === 'package_stopped';
+      if (CLOSED_STATES.includes(flow.state) && !reopenable) {
+        archived += await archiveFlowSessions(flow, 'closed_flow_orphan', { pendingSessionIds });
+      } else if (!CLOSED_STATES.includes(flow.state)) {
+        if (flow.advisor?.sessionId && ['done', 'failed'].includes(flow.advisor.state)) {
+          if (await archiveSessionSafe(flow.advisor.sessionId, 'open_flow_advisor_orphan', { pendingSessionIds })) archived += 1;
+        }
+        for (const pkg of flow.packages ?? []) {
+          if (pkg?.sessionId && PACKAGE_DONE.includes(pkg.state)) {
+            if (await archiveSessionSafe(pkg.sessionId, 'open_flow_package_orphan', { pendingSessionIds })) archived += 1;
+          }
+        }
+      }
+    }
+    return archived;
+  }
+
   let ticking = null;
   function tick() {
     ticking ??= (async () => {
@@ -1754,6 +1872,7 @@ export function createFlowPipeline({ flows, inbox, requirements, projects, sessi
       try { withdrawSettled(); } catch (error) { report('decision_flow_settled_failed', { code: codeOf(error) }); }
       await consume();
       for (const flow of flows.list({ open: true })) await run(flow.id);
+      try { await reconcileOrphanFlowSessions(); } catch (error) { report('flow_orphan_archive_failed', { code: codeOf(error) }); }
     })().finally(() => { ticking = null; });
     return ticking;
   }
@@ -1773,7 +1892,7 @@ export function createFlowPipeline({ flows, inbox, requirements, projects, sessi
     failure: flow.failure, report: flow.report, createdAt: flow.createdAt, updatedAt: flow.updatedAt, reportedAt: flow.reportedAt });
 
   return {
-    start, tick, run, onTransition, scan, consume, claim, applyVerdict, settle, withdraw, resolvePackage, reconcileStoppedPackages, summary, settledDecisions, withdrawSettled,
+    start, tick, run, onTransition, scan, consume, claim, applyVerdict, settle, withdraw, resolvePackage, reconcileStoppedPackages, reconcileOrphanFlowSessions, summary, settledDecisions, withdrawSettled,
     failureIndex: resolvedFailureIndex,
     // A synthetic return for one session, to exercise the verification path on a real conversation.
     replay(sessionId) {
