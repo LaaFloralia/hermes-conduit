@@ -205,6 +205,9 @@ struct LAAWorkSessionsSection: View {
                     Text(verbatim: String(rows.count)).laaTextStyle(.secondary).foregroundStyle(LAAColor.secondaryText)
                 }.padding(.bottom, LAASpacing.x2)
             }
+            // When any row in the card has a children toggle, every row keeps
+            // the same trailing gutter so the short numbers stay in one column.
+            let gutter = !searching && rows.contains { !(children[$0.id] ?? []).isEmpty }
             VStack(spacing: 0) {
                 ForEach(rows) { session in
                     let folded = children[session.id] ?? []
@@ -221,7 +224,8 @@ struct LAAWorkSessionsSection: View {
                                         onOpen: { opened = session }) {
                             LAAWorkSessionRow(session: session, projectName: projectName(session.projectId), options: options,
                                               childNeedsDecision: !open && folded.contains(where: \.needsDecision),
-                                              lastMessage: sessionCache.lastMessage(device: bridge.deviceID, sessionID: session.id)?.snippet)
+                                              lastMessage: sessionCache.lastMessage(device: bridge.deviceID, sessionID: session.id)?.snippet,
+                                              trailingPadding: gutter ? 0 : LAASpacing.x4)
                                 .padding(.leading, CGFloat(LAAWorkSessionOrder.depth(session, in: sessions)) * 16)
                         }
                         .contextMenu {
@@ -239,8 +243,15 @@ struct LAAWorkSessionsSection: View {
                             LAAWorkChildDisclosure(id: session.id, count: folded.count, open: open) {
                                 withAnimation(.snappy) { expanded.formSymmetricDifference([session.id]) }
                             }
+                            .frame(width: LAAWorkChildDisclosure.phoneGutter)
+                        } else if gutter {
+                            Color.clear.frame(width: LAAWorkChildDisclosure.phoneGutter).accessibilityHidden(true)
                         }
                     }
+                    // The toggle sits outside the swipe row, whose own surface
+                    // stops at its edge; without this the page showed through
+                    // as a notch at the card's right side.
+                    .background(LAAColor.surface)
                 }
             }
             .clipShape(RoundedRectangle(cornerRadius: LAARadius.card, style: .continuous))
@@ -422,6 +433,8 @@ struct LAAWorkSessionRow: View {
     /// On the Mac with more than one pane, the number of the pane that shows
     /// this session, beside its short number. Nil on the phone.
     var pane: LAAWorkPaneBadge.Value? = nil
+    /// The phone list passes 0 when a children gutter follows the row.
+    var trailingPadding: CGFloat = LAASpacing.x4
 
     var body: some View {
         HStack(alignment: .center, spacing: LAASpacing.x3) {
@@ -443,7 +456,7 @@ struct LAAWorkSessionRow: View {
             if let pane { LAAWorkPaneBadge(value: pane) }
             LAAWorkRefLabel(ref: session.ref)
         }
-        .padding(.horizontal, LAASpacing.x4).padding(.vertical, LAASpacing.x3)
+        .padding(.leading, LAASpacing.x4).padding(.trailing, trailingPadding).padding(.vertical, LAASpacing.x3)
         .frame(maxWidth: .infinity, minHeight: LAASpacing.minimumRowHeight, alignment: .leading).contentShape(Rectangle())
     }
 
@@ -483,6 +496,10 @@ struct LAAWorkChildDisclosure: View {
     let count: Int
     let open: Bool
     let toggle: () -> Void
+
+    /// The phone card's fixed trailing column for this toggle, so a parent
+    /// row's short number lines up with the rows around it.
+    static let phoneGutter: CGFloat = 48
 
     var body: some View {
         Button(action: toggle) {
