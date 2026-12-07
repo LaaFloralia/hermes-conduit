@@ -7,6 +7,7 @@
 // `mirror_rejects` with the reason and a `reject` state event, and the rest of
 // the document is mirrored. Any other SQLite error aborts the pass.
 
+import { createHash } from 'node:crypto';
 import { AREAS, acceptanceRows, columnsOf, decisionLinks, sha256 } from './areas.mjs';
 import { inTransaction } from './bridge-db.mjs';
 
@@ -96,7 +97,14 @@ export function mirrorDocument(db, area, source, { file = area.file, sourceKey: 
         .run(area.area, table, entityId, reason, docText, new Date().toISOString());
       if (!before || before.reason !== reason) event(db, area.area, table, entityId, 'reject', null, sha256(docText), { reason });
     };
+    const metaDigest = createHash('sha256')
+      .update(area.area)
+      .update('\0')
+      .update(String(Number.isInteger(doc.schema) ? doc.schema : 0))
+      .update('\0')
+      .update(canonicalJson(extra));
     for (const table of area.tables) {
+      metaDigest.update('\0').update(table);
       const audited = !(area.unaudited ?? []).includes(table);
       const scopeColumn = SCOPED[table];
       const existing = new Map();
@@ -111,6 +119,7 @@ export function mirrorDocument(db, area, source, { file = area.file, sourceKey: 
         seen.add(key);
         const text = JSON.stringify(row.record);
         const hash = sha256(text);
+        metaDigest.update('\u0001').update(key).update(':').update(String(row.ord)).update(':').update(hash);
         const before = existing.get(key);
         if (before && before.doc_hash === hash && before.ord === row.ord) { stats.unchanged += 1; continue; }
         const columns = columnsOf(row);
@@ -147,7 +156,7 @@ export function mirrorDocument(db, area, source, { file = area.file, sourceKey: 
     prepared(db, `INSERT INTO area_meta (area, file, schema, extra, doc_hash, source_key, synced_at) VALUES (?, ?, ?, ?, ?, ?, ?)
       ON CONFLICT(area) DO UPDATE SET file = excluded.file, schema = excluded.schema, extra = excluded.extra, doc_hash = excluded.doc_hash,
       source_key = excluded.source_key, synced_at = excluded.synced_at`)
-      .run(area.area, file, Number.isInteger(doc.schema) ? doc.schema : 0, JSON.stringify(extra), documentHash(doc), sourceKey, new Date().toISOString());
+      .run(area.area, file, Number.isInteger(doc.schema) ? doc.schema : 0, JSON.stringify(extra), metaDigest.digest('hex'), sourceKey, new Date().toISOString());
   });
   return stats;
 }
