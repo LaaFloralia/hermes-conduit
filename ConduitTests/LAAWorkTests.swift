@@ -891,5 +891,109 @@ final class LAAWorkTests: XCTestCase {
             }
         }
     }
+
+    func testWorkTranscriptScrollFollowsStreamingGrowthWithoutFalseJump() {
+        var scroll = LAAWorkTranscriptScrollState()
+        // Short transcript stays at top and does not show jump button.
+        let short = LAAWorkTranscriptGeometry(contentHeight: 400, containerHeight: 700, contentOffsetY: 0, bottomInset: 0)
+        XCTAssertEqual(
+            scroll.applyGeometry(short, openingReady: true, needsDecision: false, isUserScrolling: false, isScrollIdle: true),
+            .top
+        )
+        XCTAssertFalse(scroll.showsJump)
+        XCTAssertTrue(scroll.followsConversation)
+
+        // Streaming expands transcript past viewport: automatically moves to bottom.
+        let grown = LAAWorkTranscriptGeometry(contentHeight: 900, containerHeight: 700, contentOffsetY: 0, bottomInset: 0)
+        XCTAssertEqual(
+            scroll.applyGeometry(grown, openingReady: true, needsDecision: false, isUserScrolling: false, isScrollIdle: true),
+            .bottom
+        )
+        XCTAssertTrue(scroll.followsConversation)
+        XCTAssertFalse(scroll.showsJump)
+
+        // Settled at bottom, then streaming adds 60pt of text before scroll catches up:
+        // must keep following and return .bottom catch-up without flashing Jump.
+        let streamingLag = LAAWorkTranscriptGeometry(contentHeight: 960, containerHeight: 700, contentOffsetY: 200, bottomInset: 0)
+        XCTAssertTrue(scroll.newArrival(needsDecision: false))
+        XCTAssertEqual(
+            scroll.applyGeometry(streamingLag, openingReady: true, needsDecision: false, isUserScrolling: false, isScrollIdle: true),
+            .bottom
+        )
+        // Repeated geometry callbacks at the same size must not re-fire .bottom in a loop.
+        XCTAssertNil(
+            scroll.applyGeometry(streamingLag, openingReady: true, needsDecision: false, isUserScrolling: false, isScrollIdle: true)
+        )
+        XCTAssertTrue(scroll.followsConversation)
+        XCTAssertFalse(scroll.showsJump)
+    }
+
+    func testWorkTranscriptScrollRespectsUserDragAndRelatchesOnIdleAtBottom() {
+        var scroll = LAAWorkTranscriptScrollState()
+        let settledAtBottom = LAAWorkTranscriptGeometry(contentHeight: 1400, containerHeight: 700, contentOffsetY: 700, bottomInset: 0)
+        XCTAssertEqual(
+            scroll.applyGeometry(settledAtBottom, openingReady: true, needsDecision: false, isUserScrolling: false, isScrollIdle: true),
+            nil
+        )
+
+        // User drags up 40pt: leaves bottom following and shows Jump button.
+        scroll.userStartedDrag()
+        let draggedUp = LAAWorkTranscriptGeometry(contentHeight: 1400, containerHeight: 700, contentOffsetY: 660, bottomInset: 0)
+        XCTAssertNil(scroll.applyGeometry(draggedUp, openingReady: true, needsDecision: false, isUserScrolling: true, isScrollIdle: false))
+        XCTAssertTrue(scroll.showsJump)
+        XCTAssertFalse(scroll.followsConversation)
+        XCTAssertFalse(scroll.newArrival(needsDecision: false))
+
+        // Decelerating past bottom edge threshold must not relatch prematurely.
+        let nearBottomMoving = LAAWorkTranscriptGeometry(contentHeight: 1400, containerHeight: 700, contentOffsetY: 690, bottomInset: 0)
+        XCTAssertNil(scroll.applyGeometry(nearBottomMoving, openingReady: true, needsDecision: false, isUserScrolling: false, isScrollIdle: false))
+        XCTAssertTrue(scroll.userDragged)
+
+        // Once idle within tolerance, following re-engages and Jump hides.
+        XCTAssertNil(scroll.applyGeometry(nearBottomMoving, openingReady: true, needsDecision: false, isUserScrolling: false, isScrollIdle: true))
+        XCTAssertFalse(scroll.userDragged)
+        XCTAssertTrue(scroll.followsConversation)
+        XCTAssertFalse(scroll.showsJump)
+
+        // Explicit jump/send also clears userDrag and resumes following.
+        scroll.userStartedDrag()
+        XCTAssertNil(scroll.applyGeometry(draggedUp, openingReady: true, needsDecision: false, isUserScrolling: false, isScrollIdle: true))
+        XCTAssertTrue(scroll.showsJump)
+        scroll.returnToEnd()
+        XCTAssertFalse(scroll.userDragged)
+        XCTAssertTrue(scroll.followsConversation)
+        XCTAssertFalse(scroll.showsJump)
+    }
+
+    func testWorkTranscriptScrollParksOnDecisionAndResumesAfterAnswer() {
+        var scroll = LAAWorkTranscriptScrollState()
+        let tall = LAAWorkTranscriptGeometry(contentHeight: 1500, containerHeight: 700, contentOffsetY: 0, bottomInset: 0)
+        XCTAssertEqual(
+            scroll.applyGeometry(tall, openingReady: true, needsDecision: true, isUserScrolling: false, isScrollIdle: true),
+            .decision
+        )
+        XCTAssertTrue(scroll.parkedOnDecision)
+        XCTAssertTrue(scroll.showsJump)
+        XCTAssertFalse(scroll.newArrival(needsDecision: true))
+
+        // While parked on decision, late row measurements must not pull to bottom.
+        let taller = LAAWorkTranscriptGeometry(contentHeight: 1620, containerHeight: 700, contentOffsetY: 100, bottomInset: 0)
+        XCTAssertNil(scroll.applyGeometry(taller, openingReady: true, needsDecision: true, isUserScrolling: false, isScrollIdle: true))
+
+        // Answering the decision clears the park and catches up to bottom if not dragged.
+        scroll.clearDecisionParkIfNeeded(needsDecision: false)
+        XCTAssertEqual(
+            scroll.applyGeometry(taller, openingReady: true, needsDecision: false, isUserScrolling: false, isScrollIdle: true),
+            .bottom
+        )
+        XCTAssertTrue(scroll.followsConversation)
+
+        // Legacy iOS 17 sentinel disappearance only pauses following if user dragged.
+        scroll.legacySentinelChanged(visible: false)
+        XCTAssertTrue(scroll.followsConversation)
+        scroll.userStartedDrag()
+        scroll.legacySentinelChanged(visible: false)
+        XCTAssertFalse(scroll.followsConversation)
+    }
 }
 #endif
