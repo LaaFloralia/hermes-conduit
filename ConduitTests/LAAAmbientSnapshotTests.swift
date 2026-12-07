@@ -73,6 +73,62 @@ final class LAAAmbientSnapshotTests: XCTestCase {
         }
     }
 
+    func testFermiAndIrisAvatarsAndLongElapsedDurations() throws {
+        let bundle = Bundle(for: LAAAmbientSnapshotTests.self)
+        let staffCases: [(profile: String, name: String, key: String)] = [
+            ("laa-researcher", "Fermi", "fermi"),
+            ("laa-design", "Iris", "iris"),
+        ]
+        let durations: [(label: String, seconds: TimeInterval)] = [
+            ("16m42s", 16 * 60 + 42),
+            ("1h16m42s", 3600 + 16 * 60 + 42),
+            ("16h04m12s", 16 * 3600 + 4 * 60 + 12),
+        ]
+
+        for staff in staffCases {
+            let assetName = try XCTUnwrap(LAAWidgetStaffArt.imageName(profile: staff.profile), staff.profile)
+            XCTAssertNotNil(UIImage(named: assetName, in: bundle, with: nil), assetName)
+            let attrs = attributes(staff.profile, staff.name)
+
+            for duration in durations {
+                let state = LAAStaffCallAttributes.ContentState(
+                    phase: .listening,
+                    connectedAt: start,
+                    endedAt: start.addingTimeInterval(duration.seconds)
+                )
+                try capture("call-island-expanded-\(staff.key)-\(duration.label)", size: CGSize(width: 412, height: 120)) {
+                    HStack(alignment: .center, spacing: 8) {
+                        LAAStaffCallIsland.expandedLeading(attrs)
+                        LAAStaffCallIsland.expandedCenter(attrs, state)
+                        LAAStaffCallIsland.expandedTrailing(state)
+                    }
+                    .padding(.horizontal, 18)
+                    .frame(width: 412, height: 120)
+                    .background(Color.black)
+                    .clipShape(RoundedRectangle(cornerRadius: 44))
+                    .environment(\.colorScheme, .dark)
+                }
+                try capture("call-island-compact-\(staff.key)-\(duration.label)", size: CGSize(width: 260, height: 37)) {
+                    HStack(spacing: 0) {
+                        LAAStaffCallIsland.compactLeading(attrs, state).padding(.leading, 8)
+                        Spacer(minLength: 125)
+                        LAAStaffCallIsland.compactTrailing(state).padding(.trailing, 10)
+                    }
+                    .frame(width: 260, height: 37)
+                    .background(Color.black)
+                    .clipShape(Capsule())
+                    .environment(\.colorScheme, .dark)
+                }
+                try capture("call-lock-\(staff.key)-\(duration.label)", size: CGSize(width: 412, height: 84)) {
+                    LAAStaffCallLockScreen(attributes: attrs, state: state)
+                        .frame(width: 412, height: 84)
+                        .background(LAAStaffActivityStyle.glass)
+                        .clipShape(RoundedRectangle(cornerRadius: 24))
+                }
+            }
+        }
+    }
+
     private func capture<V: View>(_ name: String, size: CGSize, @ViewBuilder _ view: () -> V) throws {
         let host = UIHostingController(rootView: view().environment(\.colorScheme, .dark))
         let scenes = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }

@@ -78,9 +78,12 @@ enum LAAStaffCallIsland {
 
     static func expandedTrailing(_ state: LAAStaffCallAttributes.ContentState) -> some View {
         LAAStaffCallElapsed(state: state)
-            .font(.title3.monospacedDigit().weight(.semibold))
+            .font(.headline.monospacedDigit().weight(.semibold))
             .foregroundStyle(state.callPhase.isFinished ? Color.primary : LAAStaffActivityStyle.gold)
-            .frame(maxWidth: 76, alignment: .trailing)
+            .lineLimit(1)
+            .minimumScaleFactor(0.6)
+            .allowsTightening(true)
+            .frame(minWidth: 54, maxWidth: 108, alignment: .trailing)
             .padding(.trailing, 2)
     }
 
@@ -101,7 +104,10 @@ enum LAAStaffCallIsland {
             LAAStaffCallElapsed(state: state)
                 .font(.system(size: 12, weight: .semibold).monospacedDigit())
                 .foregroundStyle(LAAStaffActivityStyle.gold)
-                .frame(maxWidth: 48)
+                .lineLimit(1)
+                .minimumScaleFactor(0.75)
+                .allowsTightening(true)
+                .frame(maxWidth: 52, alignment: .trailing)
         }
     }
 
@@ -125,7 +131,10 @@ struct LAAStaffCallLockScreen: View {
             LAAStaffCallElapsed(state: state)
                 .font(.title3.monospacedDigit().weight(.semibold))
                 .foregroundStyle(state.callPhase.isFinished ? Color.primary : LAAStaffActivityStyle.gold)
-                .frame(maxWidth: 88, alignment: .trailing)
+                .lineLimit(1)
+                .minimumScaleFactor(0.75)
+                .allowsTightening(true)
+                .frame(maxWidth: 108, alignment: .trailing)
         }
         .padding(.horizontal, 16)
         .padding(.vertical, 12)
