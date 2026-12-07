@@ -4,33 +4,52 @@ import ImageIO
 import SwiftUI
 import UIKit
 
-/// BUS-332: the muted idle video must not take the audio session away from
+/// BUS-332: the muted avatar video must not take the audio session away from
 /// the music another app is playing.
 ///
 /// An `AVPlayer` connected to system audio activates the shared session as
 /// soon as it plays (AVFoundation's `AVPlayerAudioSessionParticipation`), and
-/// the app's category is the non-mixable default. Only iOS 27 and later can
-/// disconnect the player from system audio; everywhere else the avatar keeps
-/// its still, so this app never activates a session for a decorative video.
+/// the app's category is the non-mixable default. On iOS 27+ the player
+/// disconnects from system audio before starting. On Mac Catalyst the
+/// disconnect API is unavailable, so playback runs only through the runtime
+/// zero-audio-track verified-silent path (muted) gated by
+/// `catalystPlaysVerifiedSilent`. iOS below 27 always stays on the still.
 struct StaffAvatarIdleAudioPolicy: Equatable {
+    /// Gate for Mac Catalyst verified-silent playback. Set to `false` if Mac
+    /// load measurement exceeds budget so Catalyst pins cleanly to the still.
+    static let catalystPlaysVerifiedSilent: Bool = true
+
     /// The avatar's existing visible / active / Reduce Motion / scrolling
     /// decision (`StaffAvatarPlaybackPolicy.shouldPlay`).
     var shouldPlay: Bool
     /// The player can be disconnected from system audio (iOS 27+, and not on
     /// Mac Catalyst, where the API is unavailable).
     var canDisconnectFromSystemAudio: Bool
+    /// Mac Catalyst verified-silent path: allowed only after a runtime
+    /// zero-audio-track check on a muted player.
+    var allowsVerifiedSilentPlayback: Bool = false
 
-    /// Playback needs the disconnect: a still is honest, while a connected
-    /// player could stop another app's audio on any start.
-    var startsVideo: Bool { shouldPlay && canDisconnectFromSystemAudio }
+    /// Playback needs either a system-audio disconnect (iOS 27+) or the
+    /// verified-silent path (Mac Catalyst when enabled).
+    var startsVideo: Bool {
+        shouldPlay && (canDisconnectFromSystemAudio || allowsVerifiedSilentPlayback)
+    }
+
+    /// True when playback must verify zero audio tracks at runtime before
+    /// calling `play()`.
+    var requiresSilentVerification: Bool {
+        startsVideo && !canDisconnectFromSystemAudio
+    }
 
     /// The device's own capability. `shouldPlay` stays the caller's decision
     /// so a test can check both branches without a device.
-    static func current(shouldPlay: Bool) -> Self {
+    static func current(shouldPlay: Bool, allowsVerifiedSilent: Bool = catalystPlaysVerifiedSilent) -> Self {
 #if targetEnvironment(macCatalyst)
-        // The disconnect API is unavailable on Mac Catalyst: the still stays
-        // until that branch gets its own audio handling.
-        return Self(shouldPlay: shouldPlay, canDisconnectFromSystemAudio: false)
+        return Self(
+            shouldPlay: shouldPlay,
+            canDisconnectFromSystemAudio: false,
+            allowsVerifiedSilentPlayback: allowsVerifiedSilent
+        )
 #else
         let canDisconnect: Bool
         if #available(iOS 27.0, *) {
@@ -38,16 +57,21 @@ struct StaffAvatarIdleAudioPolicy: Equatable {
         } else {
             canDisconnect = false
         }
-        return Self(shouldPlay: shouldPlay, canDisconnectFromSystemAudio: canDisconnect)
+        return Self(
+            shouldPlay: shouldPlay,
+            canDisconnectFromSystemAudio: canDisconnect,
+            allowsVerifiedSilentPlayback: false
+        )
 #endif
     }
 }
 
 /// Reusable crossfading mascot renderer driven by `LAAStaffMotionMachine`.
-/// Keeps the outgoing video layer visible until the incoming `AVPlayerLayer` is
-/// ready, crossfades smoothly in `0.12...0.20s`, prefers 768px `callIdleLoop` on
-/// large/call surfaces (VQ-10), preserves `StaffAvatarIdleAudioPolicy` (BUS-332),
-/// and freezes frame 1 cleanly under Reduce Motion / Low Power / `.error` / `.done`.
+/// Continuously loops the thinking clip at rate 1.0 across all motion states,
+/// applies per-staff art compensation to the video layers only, crossfades
+/// smoothly on profile changes, preserves `StaffAvatarIdleAudioPolicy` (BUS-332),
+/// and freezes frame 1 cleanly under Reduce Motion / Low Power / offscreen /
+/// scrolling / compact surfaces.
 @MainActor
 struct LAAStaffThinkingView: View {
     let profile: String
@@ -73,6 +97,7 @@ struct LAAStaffThinkingView: View {
     @State private var activeSlot = 0
     @State private var slotURLs: [URL?] = [nil, nil]
     @State private var slotReady: [Bool] = [false, false]
+    @State private var slotCompensation: [LAAStaffArtCompensation] = [.identity, .identity]
     @State private var retireTask: Task<Void, Never>?
 
     private var decision: LAAStaffMotionDecision {
@@ -104,13 +129,25 @@ struct LAAStaffThinkingView: View {
                 .opacity(showStill ? 1 : 0)
             if let player0 = primaryLoop.player, shouldRenderSlot(0) {
                 StaffVideoLayer(player: player0) { onSlotReady(0, ready: $0) }
+                    .scaleEffect(CGFloat(slotCompensation[0].scale), anchor: .center)
+                    .offset(
+                        x: CGFloat(slotCompensation[0].offsetX) * size,
+                        y: CGFloat(slotCompensation[0].offsetY) * size
+                    )
                     .opacity(slotOpacity(0))
+                    .allowsHitTesting(false)
                     .accessibilityHidden(true)
                     .onDisappear { slotReady[0] = false }
             }
             if let player1 = secondaryLoop.player, shouldRenderSlot(1) {
                 StaffVideoLayer(player: player1) { onSlotReady(1, ready: $0) }
+                    .scaleEffect(CGFloat(slotCompensation[1].scale), anchor: .center)
+                    .offset(
+                        x: CGFloat(slotCompensation[1].offsetX) * size,
+                        y: CGFloat(slotCompensation[1].offsetY) * size
+                    )
                     .opacity(slotOpacity(1))
+                    .allowsHitTesting(false)
                     .accessibilityHidden(true)
                     .onDisappear { slotReady[1] = false }
             }
@@ -130,10 +167,13 @@ struct LAAStaffThinkingView: View {
         .onDisappear { visible = false; stopAll() }
         .onChange(of: decision) { _, _ in syncPlayback() }
         .onChange(of: profile) { _, nextProfile in
-            stopAll()
+            if LAAStaff(profile: nextProfile) == nil {
+                stopAll()
+            }
             if let hit = LAAStaffStillCache.cached(profile: nextProfile) {
                 assets = hit.assets
                 stillImage = hit.image
+                syncPlayback()
             } else {
                 assets = StaffAssets()
                 stillImage = nil
@@ -197,6 +237,7 @@ struct LAAStaffThinkingView: View {
             loopForSlot(idx).stop()
             slotURLs[idx] = nil
             slotReady[idx] = false
+            slotCompensation[idx] = .identity
         }
     }
 
@@ -207,14 +248,17 @@ struct LAAStaffThinkingView: View {
         secondaryLoop.stop()
         slotURLs = [nil, nil]
         slotReady = [false, false]
+        slotCompensation = [.identity, .identity]
         activeSlot = 0
     }
 
     private func syncPlayback() {
         let current = decision
         let audio = StaffAvatarIdleAudioPolicy.current(shouldPlay: current.shouldPlayVideo)
-        let mayTrySilentClip = allowsSilentAtelierClips && profile == "laa-design" && current.shouldPlayVideo
-        guard audio.startsVideo || mayTrySilentClip, assets.avatar != nil, let targetURL = current.url(in: assets) else {
+        let mayTrySilentAtelier = allowsSilentAtelierClips && profile == "laa-design" && current.shouldPlayVideo
+        let mayStartVideo = audio.startsVideo || mayTrySilentAtelier
+        let needsSilentCheck = audio.requiresSilentVerification || (!audio.startsVideo && mayTrySilentAtelier)
+        guard mayStartVideo, assets.avatar != nil, let targetURL = current.url(in: assets) else {
             // Stop immediately if instant (Reduce Motion / Low Power / disappear), else fade cleanly to frame 1 still.
             if current.crossfadeDuration <= 0 || !anyVideoReady {
                 stopAll()
@@ -230,10 +274,19 @@ struct LAAStaffThinkingView: View {
             return
         }
 
+        let compensation = LAAStaffArtMetrics.compensation(
+            forProfile: profile,
+            isThinkingClip: current.clip.isThinkingClip
+        )
+
         if slotURLs[activeSlot] == targetURL {
             retireTask?.cancel()
-            loopForSlot(activeSlot).setRate(current.playbackRate)
-            loopForSlot(activeSlot).play(targetURL)
+            slotCompensation[activeSlot] = compensation
+            let activeLoop = loopForSlot(activeSlot)
+            if activeLoop.currentRate != current.playbackRate {
+                activeLoop.setRate(current.playbackRate)
+            }
+            activeLoop.play(targetURL, verifySilent: needsSilentCheck)
             return
         }
 
@@ -242,9 +295,10 @@ struct LAAStaffThinkingView: View {
         let targetSlot = hasActiveReady ? (1 - activeSlot) : activeSlot
         slotURLs[targetSlot] = targetURL
         slotReady[targetSlot] = false
+        slotCompensation[targetSlot] = compensation
         let targetLoop = loopForSlot(targetSlot)
         targetLoop.setRate(current.playbackRate)
-        targetLoop.play(targetURL, verifySilent: !audio.startsVideo)
+        targetLoop.play(targetURL, verifySilent: needsSilentCheck)
         if !hasActiveReady {
             activeSlot = targetSlot
         }
@@ -291,32 +345,36 @@ final class StaffAvatarLoop: ObservableObject {
     /// avatar moved on must not start playback.
     private var generation = 0
     private var rate: Float = 1
+    var currentRate: Float { rate }
 
     private let makePlayer: () -> AVQueuePlayer
     private let makeLooper: (AVQueuePlayer, URL) -> AVPlayerLooper?
     private let disconnect: @MainActor (AVQueuePlayer) async -> Void
+    private let isSilentAsset: @Sendable (URL) async -> Bool
 
-    /// The seams are injectable so a test can hold the disconnect open and
-    /// check that nothing plays before it completes.
+    /// The seams are injectable so a test can hold the disconnect or silent
+    /// verification open and check that nothing plays before it completes.
     init(
         makePlayer: @escaping () -> AVQueuePlayer = { AVQueuePlayer() },
         makeLooper: @escaping (AVQueuePlayer, URL) -> AVPlayerLooper? = { player, url in
             AVPlayerLooper(player: player, templateItem: AVPlayerItem(url: url))
         },
-        disconnect: @escaping @MainActor (AVQueuePlayer) async -> Void = StaffAvatarLoop.disconnectFromSystemAudio
+        disconnect: @escaping @MainActor (AVQueuePlayer) async -> Void = StaffAvatarLoop.disconnectFromSystemAudio,
+        isSilentAsset: @escaping @Sendable (URL) async -> Bool = StaffAvatarLoop.hasNoAudioTracks
     ) {
         self.makePlayer = makePlayer
         self.makeLooper = makeLooper
         self.disconnect = disconnect
+        self.isSilentAsset = isSilentAsset
     }
 
     /// Starts or resumes the muted loop. A connected player activates the
-    /// audio session as soon as it plays, so every start first leaves system
-    /// audio, and playback waits for that. The caller only reaches here where
-    /// the platform can disconnect (see `StaffAvatarIdleAudioPolicy`).
+    /// audio session as soon as it plays, so every start either leaves system
+    /// audio (iOS 27+) or verifies at runtime that the asset carries zero audio
+    /// tracks (Mac Catalyst verified-silent path) before calling `play()`.
     func play(_ url: URL, verifySilent: Bool = false) {
         if currentURL == url, let player {
-            // The avatar may start again before the disconnect completes
+            // The avatar may start again before the disconnect/check completes
             // (onAppear, scenePhase, scrolling): that start must not play the
             // still-connected player. The completion below starts playback.
             if readyToPlay { player.play() }
@@ -332,20 +390,31 @@ final class StaffAvatarLoop: ObservableObject {
         looper = makeLooper(player, url)
         currentURL = url
         self.player = player
+        let isSilentAsset = self.isSilentAsset
         Task { @MainActor [weak self] in
             if verifySilent {
-                // The two bundled Iris clips have no audio stream. Check at runtime
-                // as well; older iOS and Catalyst cannot use the audio disconnect API.
-                guard let tracks = try? await AVURLAsset(url: url).loadTracks(withMediaType: .audio), tracks.isEmpty else { return }
+                let silent = await isSilentAsset(url)
+                guard let self, self.generation == generation else { return }
+                guard silent else {
+                    self.stop()
+                    return
+                }
+                self.readyToPlay = true
+                self.player?.play()
             } else {
                 await self?.disconnect(player)
+                guard let self, self.generation == generation else { return }
+                self.readyToPlay = true
+                self.player?.play()
             }
-            // Only this start may continue it: a stop or another avatar in the
-            // meantime bumped the generation.
-            guard let self, self.generation == generation else { return }
-            self.readyToPlay = true
-            self.player?.play()
         }
+    }
+
+    static func hasNoAudioTracks(_ url: URL) async -> Bool {
+        guard let tracks = try? await AVURLAsset(url: url).loadTracks(withMediaType: .audio) else {
+            return false
+        }
+        return tracks.isEmpty
     }
 
     /// Setting `rate` starts a player, so a start still waiting for the

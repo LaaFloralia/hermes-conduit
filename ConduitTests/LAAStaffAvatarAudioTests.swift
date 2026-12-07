@@ -25,22 +25,118 @@ final class LAAStaffAvatarAudioTests: XCTestCase {
         let policy = StaffAvatarIdleAudioPolicy(shouldPlay: true, canDisconnectFromSystemAudio: true)
 
         XCTAssertTrue(policy.startsVideo, "the player leaves system audio, so the video may run")
+        XCTAssertFalse(policy.requiresSilentVerification)
     }
 
     func testAVersionThatCannotDisconnectKeepsTheStill() {
-        // iOS 17–26, and Mac Catalyst, where the disconnect API is unavailable:
+        // iOS 17–26 (and Mac Catalyst when catalystPlaysVerifiedSilent is false):
         // a connected player could stop another app's audio, so no video.
-        let policy = StaffAvatarIdleAudioPolicy(shouldPlay: true, canDisconnectFromSystemAudio: false)
+        let policy = StaffAvatarIdleAudioPolicy(
+            shouldPlay: true,
+            canDisconnectFromSystemAudio: false,
+            allowsVerifiedSilentPlayback: false
+        )
 
         XCTAssertFalse(policy.startsVideo)
+        XCTAssertFalse(policy.requiresSilentVerification)
+    }
+
+    func testCatalystVerifiedSilentPathAllowsVideoOnlyWithSilentVerification() {
+        let enabled = StaffAvatarIdleAudioPolicy(
+            shouldPlay: true,
+            canDisconnectFromSystemAudio: false,
+            allowsVerifiedSilentPlayback: true
+        )
+        XCTAssertTrue(enabled.startsVideo)
+        XCTAssertTrue(enabled.requiresSilentVerification)
+
+        let disabledByCaller = StaffAvatarIdleAudioPolicy(
+            shouldPlay: false,
+            canDisconnectFromSystemAudio: false,
+            allowsVerifiedSilentPlayback: true
+        )
+        XCTAssertFalse(disabledByCaller.startsVideo)
+        XCTAssertFalse(disabledByCaller.requiresSilentVerification)
+
+        let pinnedToStill = StaffAvatarIdleAudioPolicy.current(shouldPlay: true, allowsVerifiedSilent: false)
+#if targetEnvironment(macCatalyst)
+        XCTAssertFalse(pinnedToStill.startsVideo)
+        XCTAssertFalse(pinnedToStill.canDisconnectFromSystemAudio)
+        let allowedOnCatalyst = StaffAvatarIdleAudioPolicy.current(shouldPlay: true, allowsVerifiedSilent: true)
+        XCTAssertTrue(allowedOnCatalyst.startsVideo)
+        XCTAssertTrue(allowedOnCatalyst.requiresSilentVerification)
+#else
+        if #available(iOS 27.0, *) {
+            XCTAssertTrue(pinnedToStill.startsVideo)
+            XCTAssertFalse(pinnedToStill.requiresSilentVerification)
+        } else {
+            XCTAssertFalse(pinnedToStill.startsVideo)
+        }
+#endif
     }
 
     func testTheAvatarsExistingPlaybackDecisionStillStopsTheVideo() {
         for canDisconnect in [true, false] {
-            let policy = StaffAvatarIdleAudioPolicy(shouldPlay: false, canDisconnectFromSystemAudio: canDisconnect)
-            XCTAssertFalse(policy.startsVideo,
-                           "hidden, inactive, Reduce Motion, Low Power or scrolling keeps the still")
+            for verifiedSilent in [true, false] {
+                let policy = StaffAvatarIdleAudioPolicy(
+                    shouldPlay: false,
+                    canDisconnectFromSystemAudio: canDisconnect,
+                    allowsVerifiedSilentPlayback: verifiedSilent
+                )
+                XCTAssertFalse(policy.startsVideo,
+                               "hidden, inactive, Reduce Motion, Low Power or scrolling keeps the still")
+            }
         }
+    }
+
+    func testVerifiedSilentPathPlaysMutedOnlyAfterZeroAudioCheckPasses() async {
+        let player = RecordingQueuePlayer()
+        let checkStarted = expectation(description: "silent check started")
+        let gate = BoolContinuationBox()
+        let loop = StaffAvatarLoop(
+            makePlayer: { player },
+            makeLooper: { _, _ in nil },
+            disconnect: { _ in XCTFail("verified-silent path must not call disconnect") },
+            isSilentAsset: { _ in
+                checkStarted.fulfill()
+                return await withCheckedContinuation { continuation in
+                    Task { @MainActor in gate.items.append(continuation) }
+                }
+            }
+        )
+
+        loop.play(URL(fileURLWithPath: "/tmp/monet-thinking-512.mov"), verifySilent: true)
+        await fulfillment(of: [checkStarted], timeout: 2)
+        await waitUntil { gate.items.count == 1 }
+        XCTAssertEqual(player.playCount, 0, "must wait for zero-audio-track check before playing")
+        XCTAssertTrue(player.isMuted)
+
+        gate.items[0].resume(returning: true)
+        await waitUntil { player.playCount == 1 }
+        XCTAssertEqual(player.playCount, 1)
+    }
+
+    func testVerifiedSilentPathRefusesClipWithAudioTrackAndStopsPlayer() async {
+        let player = RecordingQueuePlayer()
+        let gate = BoolContinuationBox()
+        let loop = StaffAvatarLoop(
+            makePlayer: { player },
+            makeLooper: { _, _ in nil },
+            disconnect: { _ in XCTFail("verified-silent path must not call disconnect") },
+            isSilentAsset: { _ in
+                await withCheckedContinuation { continuation in
+                    Task { @MainActor in gate.items.append(continuation) }
+                }
+            }
+        )
+
+        loop.play(URL(fileURLWithPath: "/tmp/noisy.mov"), verifySilent: true)
+        await waitUntil { gate.items.count == 1 }
+        gate.items[0].resume(returning: false)
+        await waitUntil { loop.player == nil }
+
+        XCTAssertEqual(player.playCount, 0, "a clip with an audio track must never play")
+        XCTAssertEqual(player.pauseCount, 1)
     }
 
     // MARK: - The start order
@@ -182,6 +278,12 @@ final class LAAStaffAvatarAudioTests: XCTestCase {
 @MainActor
 private final class ContinuationBox {
     var items: [CheckedContinuation<Void, Never>] = []
+}
+
+/// Holds silent-check completions a test releases by hand.
+@MainActor
+private final class BoolContinuationBox {
+    var items: [CheckedContinuation<Bool, Never>] = []
 }
 
 /// Records the loop's playback calls; the real player would start AVFoundation

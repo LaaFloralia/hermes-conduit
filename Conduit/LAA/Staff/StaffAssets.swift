@@ -103,6 +103,7 @@ struct StaffAssets: Equatable {
     var hero: URL? = nil
     var loop: URL? = nil
     var thinkingLoop: URL? = nil
+    var thinkingLargeLoop: URL? = nil
     var researchLoop: URL? = nil
     var callIdleLoop: URL? = nil
     var turn: URL? = nil
@@ -130,6 +131,7 @@ struct StaffAssetResolver {
             hero: present(directory.appendingPathComponent("\(name)-hero-1024.png")),
             loop: present(directory.appendingPathComponent("\(name)-idle-512.mov")),
             thinkingLoop: present(directory.appendingPathComponent("\(name)-thinking-512.mov")),
+            thinkingLargeLoop: present(directory.appendingPathComponent("\(name)-thinking-768.mov")),
             researchLoop: present(directory.appendingPathComponent("\(name)-research-512.mov")),
             callIdleLoop: present(directory.appendingPathComponent("\(name)-idle-768.mov"))
                 ?? present(directory.appendingPathComponent("\(name)-idle-1024.mov")),
@@ -169,8 +171,13 @@ enum LAAStaffClipKind: String, Codable, Hashable, Sendable {
     case still
     case idle
     case thinking
+    case thinkingLarge
     case research
     case callIdle
+
+    var isThinkingClip: Bool {
+        self == .thinking || self == .thinkingLarge
+    }
 }
 
 /// Resolved playback parameters emitted by `LAAStaffMotionMachine`.
@@ -185,8 +192,9 @@ struct LAAStaffMotionDecision: Equatable, Sendable {
         switch clip {
         case .still: return nil
         case .idle: return assets.loop ?? assets.callIdleLoop
-        case .thinking: return assets.thinkingLoop ?? assets.callIdleLoop ?? assets.loop
-        case .research: return assets.researchLoop ?? assets.thinkingLoop ?? assets.callIdleLoop ?? assets.loop
+        case .thinking: return assets.thinkingLoop ?? assets.thinkingLargeLoop ?? assets.callIdleLoop ?? assets.loop
+        case .thinkingLarge: return assets.thinkingLargeLoop ?? assets.thinkingLoop ?? assets.callIdleLoop ?? assets.loop
+        case .research: return assets.researchLoop ?? assets.thinkingLoop ?? assets.thinkingLargeLoop ?? assets.callIdleLoop ?? assets.loop
         case .callIdle: return assets.callIdleLoop ?? assets.loop
         }
     }
@@ -216,54 +224,44 @@ enum LAAStaffMotionMachine {
         assets: StaffAssets,
         requestedCrossfade: TimeInterval = defaultCrossfadeDuration
     ) -> LAAStaffMotionDecision {
+        let _ = state // All eight states continuously loop the thinking clip at rate 1.0 when allowed.
         let crossfade = clampedCrossfade(requestedCrossfade, reduceMotion: reduceMotion, lowPower: lowPower)
-        let hasLargeSurface = (surface == .call || size >= 160)
-        let idleClip: LAAStaffClipKind? = (hasLargeSurface && assets.callIdleLoop != nil)
-            ? .callIdle
-            : (assets.loop != nil ? .idle : (assets.callIdleLoop != nil ? .callIdle : nil))
-        let thinkingClip: LAAStaffClipKind? = assets.thinkingLoop != nil ? .thinking : idleClip
-        let researchClip: LAAStaffClipKind? = assets.researchLoop != nil ? .research : thinkingClip
-
         let baseAllowed = visible && active && !reduceMotion && !lowPower && !scrolling && surface != .compact
+        let hasLargeSurface = (surface == .call || size >= 160)
 
-        switch state {
-        case .idle:
-            guard baseAllowed, let clip = idleClip else {
-                return LAAStaffMotionDecision(clip: .still, playbackRate: 0, crossfadeDuration: crossfade, shouldPlayVideo: false, freezesFrameOne: true)
-            }
-            return LAAStaffMotionDecision(clip: clip, playbackRate: 1.0, crossfadeDuration: crossfade, shouldPlayVideo: true, freezesFrameOne: false)
-        case .thinking:
-            guard baseAllowed, let clip = thinkingClip else {
-                return LAAStaffMotionDecision(clip: .still, playbackRate: 0, crossfadeDuration: crossfade, shouldPlayVideo: false, freezesFrameOne: true)
-            }
-            return LAAStaffMotionDecision(clip: clip, playbackRate: 1.0, crossfadeDuration: crossfade, shouldPlayVideo: true, freezesFrameOne: false)
-        case .researching:
-            guard baseAllowed, let clip = researchClip else {
-                return LAAStaffMotionDecision(clip: .still, playbackRate: 0, crossfadeDuration: crossfade, shouldPlayVideo: false, freezesFrameOne: true)
-            }
-            return LAAStaffMotionDecision(clip: clip, playbackRate: 1.0, crossfadeDuration: crossfade, shouldPlayVideo: true, freezesFrameOne: false)
-        case .tool:
-            guard baseAllowed, let clip = researchClip else {
-                return LAAStaffMotionDecision(clip: .still, playbackRate: 0, crossfadeDuration: crossfade, shouldPlayVideo: false, freezesFrameOne: true)
-            }
-            return LAAStaffMotionDecision(clip: clip, playbackRate: 1.12, crossfadeDuration: crossfade, shouldPlayVideo: true, freezesFrameOne: false)
-        case .speaking:
-            let speakingClip = (surface == .call) ? (idleClip ?? thinkingClip) : (idleClip ?? thinkingClip)
-            guard baseAllowed, let clip = speakingClip else {
-                return LAAStaffMotionDecision(clip: .still, playbackRate: 0, crossfadeDuration: crossfade, shouldPlayVideo: false, freezesFrameOne: true)
-            }
-            return LAAStaffMotionDecision(clip: clip, playbackRate: 1.4, crossfadeDuration: crossfade, shouldPlayVideo: true, freezesFrameOne: false)
-        case .listening:
-            guard baseAllowed, let clip = idleClip else {
-                return LAAStaffMotionDecision(clip: .still, playbackRate: 0, crossfadeDuration: crossfade, shouldPlayVideo: false, freezesFrameOne: true)
-            }
-            return LAAStaffMotionDecision(clip: clip, playbackRate: 0.85, crossfadeDuration: crossfade, shouldPlayVideo: true, freezesFrameOne: false)
-        case .done:
-            // Settles cleanly back onto frame 1 still using the bounded crossfade.
-            return LAAStaffMotionDecision(clip: .still, playbackRate: 1.0, crossfadeDuration: crossfade, shouldPlayVideo: false, freezesFrameOne: true)
-        case .error:
-            return LAAStaffMotionDecision(clip: .still, playbackRate: 0.0, crossfadeDuration: crossfade, shouldPlayVideo: false, freezesFrameOne: true)
+        let preferredClip: LAAStaffClipKind?
+        if hasLargeSurface, assets.thinkingLargeLoop != nil {
+            preferredClip = .thinkingLarge
+        } else if assets.thinkingLoop != nil {
+            preferredClip = .thinking
+        } else if assets.thinkingLargeLoop != nil {
+            preferredClip = .thinkingLarge
+        } else if hasLargeSurface, assets.callIdleLoop != nil {
+            preferredClip = .callIdle
+        } else if assets.loop != nil {
+            preferredClip = .idle
+        } else if assets.callIdleLoop != nil {
+            preferredClip = .callIdle
+        } else {
+            preferredClip = nil
         }
+
+        guard baseAllowed, let clip = preferredClip else {
+            return LAAStaffMotionDecision(
+                clip: .still,
+                playbackRate: 0,
+                crossfadeDuration: crossfade,
+                shouldPlayVideo: false,
+                freezesFrameOne: true
+            )
+        }
+        return LAAStaffMotionDecision(
+            clip: clip,
+            playbackRate: 1.0,
+            crossfadeDuration: crossfade,
+            shouldPlayVideo: true,
+            freezesFrameOne: false
+        )
     }
 }
 
