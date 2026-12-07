@@ -69,6 +69,38 @@ final class LAASearchTests: XCTestCase {
         XCTAssertEqual(attributes.contentDescription, "Memory/x.md\nsummary")
     }
 
+    func testSpotlightAttributesParseUpdatedAtWithSharedFormatter() {
+        let valid = LAASearchResultItem(id: "doc:t", domain: .doc, title: "dated", subtitle: "", snippet: "body", ref: nil, link: "laa://brain/t", updatedAt: "2026-12-08T01:00:00Z", localOnly: false, restricted: false, score: 1)
+        let validAttrs = LAASpotlightIndexer.searchableAttributes(for: valid)
+        XCTAssertEqual(validAttrs.contentModificationDate, ISO8601DateFormatter().date(from: "2026-12-08T01:00:00Z"))
+
+        let invalid = LAASearchResultItem(id: "doc:bad", domain: .doc, title: "bad", subtitle: "", snippet: "body", ref: nil, link: "laa://brain/bad", updatedAt: "not-a-date", localOnly: false, restricted: false, score: 1)
+        XCTAssertNil(LAASpotlightIndexer.searchableAttributes(for: invalid).contentModificationDate)
+    }
+
+    func testEntityCacheBatchStoreReplacesMultipleDomainsAndPreservesUnrelatedDomains() throws {
+        let suiteName = "laa.search.cache.test.\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+
+        let oldStaff = LAASearchResultItem(id: "staff:old", domain: .staff, title: "Old", subtitle: "", snippet: "s", ref: nil, link: "laa://chat/old", updatedAt: nil, localOnly: false, restricted: false, score: 1)
+        let keptTask = LAASearchResultItem(id: "task:1", domain: .task, title: "Task 1", subtitle: "", snippet: "keep me", ref: "T1", link: "laa://work/tasks/1", updatedAt: nil, localOnly: false, restricted: false, score: 2)
+        LAASearchEntityCache.store([oldStaff, keptTask], replacingDomains: [.staff, .task], defaults: defaults)
+
+        let newStaff = LAASearchResultItem(id: "staff:monet", domain: .staff, title: "Monet", subtitle: "laa-monet", snippet: "ready", ref: nil, link: "laa://chat/laa-monet", updatedAt: nil, localOnly: false, restricted: false, score: 60)
+        let chatShouldNotStore = LAASearchResultItem(id: "chat:c1", domain: .chat, title: "Chat", subtitle: "", snippet: "x", ref: nil, link: "laa://chat/c1", updatedAt: nil, localOnly: false, restricted: false, score: 50)
+        let localDoc = LAASearchResultItem(id: "doc:priv", domain: .doc, title: "Private", subtitle: "Memory/p.md", snippet: "secret", ref: nil, link: "laa://brain/p", updatedAt: nil, localOnly: true, restricted: false, score: 10)
+
+        LAASearchEntityCache.store([newStaff, chatShouldNotStore, localDoc], replacingDomains: [.staff, .chat, .doc], defaults: defaults)
+
+        let stored = Dictionary(uniqueKeysWithValues: LAASearchEntityCache.all(defaults: defaults).map { ($0.id, $0) })
+        XCTAssertNil(stored["staff:old"])
+        XCTAssertNil(stored["chat:c1"])
+        XCTAssertEqual(stored["staff:monet"]?.title, "Monet")
+        XCTAssertEqual(stored["task:1"]?.title, "Task 1")
+        XCTAssertEqual(stored["doc:priv"]?.snippet, "")
+    }
+
     @MainActor
     func testRouterPresentsSearchAndStoresTaskTarget() {
         let router = LAASearchRouter()

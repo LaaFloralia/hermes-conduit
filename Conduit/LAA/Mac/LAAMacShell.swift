@@ -32,6 +32,7 @@ struct LAAMacShell: View {
     /// The chat section's detail column holds a conversation, so the in-call
     /// bar can step aside the way it does on the phone.
     @State private var chatConversationShown = false
+    @State private var spotlightSyncGate = LAAMacSpotlightSyncGate()
     #if DEBUG
     @State private var seededDailyFixture = false
     #endif
@@ -193,8 +194,24 @@ struct LAAMacShell: View {
                 .laaSheetSize(.page)
             }
             .task(id: "\(bridge.revision)|\(scenePhase == .active)|\(appState.botRoster.count)|\(appState.sessions.count)") {
-                guard scenePhase == .active else { return }
+                let revision = bridge.revision
+                let rosterCount = appState.botRoster.count
+                let sessionCount = appState.sessions.count
+                guard let plan = spotlightSyncGate.plan(
+                    active: scenePhase == .active,
+                    bridgeRevision: revision,
+                    rosterCount: rosterCount,
+                    sessionCount: sessionCount
+                ) else { return }
+                if plan.delaySeconds > 0 {
+                    do {
+                        try await Task.sleep(for: .milliseconds(Int((plan.delaySeconds * 1000).rounded())))
+                    } catch { return }
+                }
+                guard !Task.isCancelled, scenePhase == .active, LAASpotlightIndexer.isEnabled() else { return }
                 await LAASpotlightIndexer.syncFromApp(appState: appState, bridge: bridge)
+                guard !Task.isCancelled else { return }
+                spotlightSyncGate.markSynced(bridgeRevision: revision, rosterCount: rosterCount, sessionCount: sessionCount)
             }
             .onChange(of: commands.closeConversation) { _, _ in appState.showSidebar = true }
             // Another section has no conversation on screen, so the chat
@@ -317,6 +334,58 @@ struct LAAMacFlatTopEdge: ViewModifier {
         } else {
             content
         }
+    }
+}
+
+/// Defers initial Mac Spotlight indexing past cold-launch startup and coalesces
+/// focus-toggle / session-count bursts so CoreSpotlight XPC and
+/// `/v1/search/spotlight` do not run on every window activation.
+struct LAAMacSpotlightSyncGate: Equatable {
+    struct Stamp: Equatable {
+        let bridgeRevision: Int
+        let rosterCount: Int
+        let sessionCount: Int
+    }
+
+    struct Plan: Equatable {
+        let delaySeconds: TimeInterval
+    }
+
+    static let initialLaunchDelay: TimeInterval = 3.0
+    static let bridgeRevisionDebounce: TimeInterval = 0.5
+    static let countChangeDebounce: TimeInterval = 1.0
+    static let countChangeCooldown: TimeInterval = 30.0
+    static let idleRefreshInterval: TimeInterval = 120.0
+
+    private(set) var lastSyncedStamp: Stamp?
+    private(set) var lastSyncedAt: Date?
+
+    func plan(
+        active: Bool,
+        bridgeRevision: Int,
+        rosterCount: Int,
+        sessionCount: Int,
+        now: Date = Date()
+    ) -> Plan? {
+        guard active else { return nil }
+        let current = Stamp(bridgeRevision: bridgeRevision, rosterCount: rosterCount, sessionCount: sessionCount)
+        guard let lastStamp = lastSyncedStamp, let lastAt = lastSyncedAt else {
+            return Plan(delaySeconds: Self.initialLaunchDelay)
+        }
+        if current.bridgeRevision != lastStamp.bridgeRevision {
+            return Plan(delaySeconds: Self.bridgeRevisionDebounce)
+        }
+        let elapsed = max(0, now.timeIntervalSince(lastAt))
+        if current == lastStamp {
+            return elapsed < Self.idleRefreshInterval ? nil : Plan(delaySeconds: Self.bridgeRevisionDebounce)
+        }
+        let remaining = Self.countChangeCooldown - elapsed
+        return Plan(delaySeconds: remaining > Self.countChangeDebounce ? remaining : Self.countChangeDebounce)
+    }
+
+    mutating func markSynced(bridgeRevision: Int, rosterCount: Int, sessionCount: Int, now: Date = Date()) {
+        lastSyncedStamp = Stamp(bridgeRevision: bridgeRevision, rosterCount: rosterCount, sessionCount: sessionCount)
+        lastSyncedAt = now
     }
 }
 #endif
