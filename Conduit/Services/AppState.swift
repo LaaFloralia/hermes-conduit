@@ -3846,9 +3846,11 @@ final class AppState: ObservableObject {
         stopLocalLiveConversation()
     }
 
-    /// The selectable Gemini voice. Local Live carries a host-side staff
-    /// slot in the call plan, so it does not expose a voice picker.
+    /// The selectable Gemini voice. Local Live (and the isolated uncensored Monet
+    /// channel pinned to Local Live) carries a host-side staff slot in the call plan,
+    /// so it does not expose a voice picker.
     func laaEmployeeVoice(profile: String) -> String? {
+        guard LAAStaff(profile: profile) != .monetUncensored else { return nil }
         let engine = LAAStaffCallEngineStore.shared.engine
         guard !LAAEmployeeCallVoice.choices(engine: engine).isEmpty else { return nil }
         return laaEmployeeCallPlan(profile: profile)?.voice
@@ -3856,7 +3858,8 @@ final class AppState: ObservableObject {
 
     func setLAAEmployeeVoice(_ voice: String, profile: String) {
         let engine = LAAStaffCallEngineStore.shared.engine
-        guard LAAStaff(profile: profile) != nil,
+        guard let staff = LAAStaff(profile: profile),
+              staff != .monetUncensored,
               LAAEmployeeCallVoice.choices(engine: engine).contains(where: { $0.name == voice }) else { return }
         var preferences = loadVoiceProfilePreferences(profile: profile)
         guard LAAEmployeeCallVoice.saved(in: preferences, engine: engine) != voice else { return }
@@ -3867,12 +3870,22 @@ final class AppState: ObservableObject {
 
     /// `engine` nil is the one the Mac chose last (a widget launch, the
     /// voice picker); a call's own start asks the Mac first
-    /// (laaStaffCallRoute / laaStaffCallEngine).
+    /// (laaStaffCallRoute / laaStaffCallEngine). Isolated uncensored Monet
+    /// never inherits `.geminiLive` from `store.engine` and resolves strictly
+    /// to `.localLive` when `local_live` is enabled, else `nil`.
     func laaEmployeeCallPlan(profile: String, engine: VoiceCallEngine? = nil) -> LAAEmployeeCallPlan? {
-        let engine = engine ?? LAAStaffCallEngineStore.shared.engine
+        let resolvedEngine: VoiceCallEngine
+        if let engine {
+            resolvedEngine = engine
+        } else if LAAStaff(profile: profile) == .monetUncensored {
+            guard LAAStaffCallEngineStore.shared.config.isEnabled(.localLive) else { return nil }
+            resolvedEngine = .localLive
+        } else {
+            resolvedEngine = LAAStaffCallEngineStore.shared.engine
+        }
         return LAAEmployeeCallPlan.make(
-            profile: profile, engine: engine,
-            savedVoice: LAAEmployeeCallVoice.saved(in: loadVoiceProfilePreferences(profile: profile), engine: engine),
+            profile: profile, engine: resolvedEngine,
+            savedVoice: LAAEmployeeCallVoice.saved(in: loadVoiceProfilePreferences(profile: profile), engine: resolvedEngine),
             dashboardID: activeDashboardID)
     }
 
@@ -3895,10 +3908,12 @@ final class AppState: ObservableObject {
     /// Best-effort fire-and-forget prewarm (`laa.voice.prepare`) for a Local Live
     /// staff call whose chat is already attached (`voiceBackgroundJobSupervisor.liveThread`).
     /// Never delays call start or the greeting; skipped for Haru Live, Gemini Live,
-    /// calls without an attached chat, or gateways without `laa_voice_prepare`.
+    /// isolated uncensored Monet (local Ollama profile), calls without an attached chat,
+    /// or gateways without `laa_voice_prepare`.
     @discardableResult
     func scheduleLAALocalLivePrewarmIfNeeded() -> Task<Void, Never>? {
         guard let plan = laaStaffCallPlan,
+              !plan.isIsolatedUncensoredCall,
               plan.activeVoiceEngine == .localLive,
               laaLastPrewarmedPlanID != plan.id,
               let thread = voiceBackgroundJobSupervisor.liveThread,
@@ -4891,18 +4906,65 @@ final class AppState: ObservableObject {
         resolveChat: { [weak self] in
             guard let self else { throw HermesError.notConnected }
             let client = try await self.clientForVoiceRequest()
+            #if LAA_BUILD
+            let isolatedPlan = self.laaStaffCallPlan?.isIsolatedUncensoredCall == true ? self.laaStaffCallPlan : nil
+            #endif
             if let thread = self.voiceBackgroundJobSupervisor.liveThread {
-                let runtimeID = try await self.liveVoiceThreadRuntime(thread)
-                return LocalLiveTurnRunner.Chat(runtimeID: runtimeID, profile: self.effectiveVoiceThreadProfile(thread))
+                #if LAA_BUILD
+                let threadMatchesIsolated: Bool
+                if let isolatedPlan {
+                    if let explicitProfile = thread.profile, !explicitProfile.isEmpty {
+                        threadMatchesIsolated = Self.profilesMatch(explicitProfile, isolatedPlan.profile)
+                    } else {
+                        threadMatchesIsolated = Self.profilesMatch(self.conversationIdentityProfile, isolatedPlan.profile)
+                    }
+                } else {
+                    threadMatchesIsolated = true
+                }
+                #else
+                let threadMatchesIsolated = true
+                #endif
+                if threadMatchesIsolated {
+                    let runtimeID = try await self.liveVoiceThreadRuntime(thread)
+                    #if LAA_BUILD
+                    let resolvedProfile = isolatedPlan?.profile ?? self.effectiveVoiceThreadProfile(thread)
+                    #else
+                    let resolvedProfile = self.effectiveVoiceThreadProfile(thread)
+                    #endif
+                    return LocalLiveTurnRunner.Chat(runtimeID: runtimeID, profile: resolvedProfile)
+                }
             }
             if let own = self.localLiveOwnChat {
-                let runtimeID = try await self.liveVoiceThreadRuntime(own)
-                return LocalLiveTurnRunner.Chat(runtimeID: runtimeID, profile: self.effectiveVoiceThreadProfile(own))
+                #if LAA_BUILD
+                let ownMatchesIsolated: Bool
+                if let isolatedPlan {
+                    ownMatchesIsolated = own.profile.map { Self.profilesMatch($0, isolatedPlan.profile) } ?? false
+                } else {
+                    ownMatchesIsolated = true
+                }
+                #else
+                let ownMatchesIsolated = true
+                #endif
+                if ownMatchesIsolated {
+                    let runtimeID = try await self.liveVoiceThreadRuntime(own)
+                    #if LAA_BUILD
+                    let resolvedProfile = isolatedPlan?.profile ?? self.effectiveVoiceThreadProfile(own)
+                    #else
+                    let resolvedProfile = self.effectiveVoiceThreadProfile(own)
+                    #endif
+                    return LocalLiveTurnRunner.Chat(runtimeID: runtimeID, profile: resolvedProfile)
+                }
             }
             // A call from Home or Siri has no chat: its first turn makes one,
-            // and the rest of the call goes on there.
+            // and the rest of the call goes on there. Isolated uncensored Monet
+            // always creates its session strictly in `laa-monet-uncensored`.
             let callProfile = self.activeVoiceCallProfile
-            let createProfile: String? = self.profilesMatch(callProfile, self.activeProfile) ? nil : callProfile
+            var createProfile: String? = self.profilesMatch(callProfile, self.activeProfile) ? nil : callProfile
+            #if LAA_BUILD
+            if let isolatedPlan {
+                createProfile = isolatedPlan.profile
+            }
+            #endif
             let created = try await client.createSession(inProfile: createProfile)
             self.localLiveOwnChat = VoiceThreadTarget(
                 runtimeSessionID: created.sessionId,
@@ -4914,8 +4976,17 @@ final class AppState: ObservableObject {
         },
         isBusy: { [weak self] chat in
             guard let self else { return false }
-            let isOpen = chat.runtimeID == self.activeSessionId
-                && (chat.profile.map { Self.profilesMatch($0, self.conversationIdentityProfile) } ?? true)
+            let isOpen: Bool = {
+                guard chat.runtimeID == self.activeSessionId,
+                      chat.profile.map({ Self.profilesMatch($0, self.conversationIdentityProfile) }) ?? true
+                else { return false }
+                #if LAA_BUILD
+                if let plan = self.laaStaffCallPlan, plan.isIsolatedUncensoredCall {
+                    return Self.profilesMatch(self.conversationIdentityProfile, plan.profile)
+                }
+                #endif
+                return true
+            }()
             if isOpen { return self.isBusy }
             let client = try await self.clientForVoiceRequest()
             let rows = try await client.activeSessions(inProfile: chat.profile)
@@ -4924,8 +4995,17 @@ final class AppState: ObservableObject {
         submit: { [weak self] chat, text in
             guard let self else { throw HermesError.notConnected }
             let client = try await self.clientForVoiceRequest()
-            let isOpen = chat.runtimeID == self.activeSessionId
-                && (chat.profile.map { Self.profilesMatch($0, self.conversationIdentityProfile) } ?? true)
+            let isOpen: Bool = {
+                guard chat.runtimeID == self.activeSessionId,
+                      chat.profile.map({ Self.profilesMatch($0, self.conversationIdentityProfile) }) ?? true
+                else { return false }
+                #if LAA_BUILD
+                if let plan = self.laaStaffCallPlan, plan.isIsolatedUncensoredCall {
+                    return Self.profilesMatch(self.conversationIdentityProfile, plan.profile)
+                }
+                #endif
+                return true
+            }()
             if isOpen {
                 // On screen it goes through the composer, so the chat shows
                 // and streams it like Classic voice's turns.
@@ -5121,8 +5201,27 @@ final class AppState: ObservableObject {
                 self?.cancelInvalidLiveVoiceStart(.localLive, id: scheduled)
             })
             // A new call is attached to the chat it was started from; a
-            // running one keeps what it had.
+            // running one keeps what it had. Isolated uncensored Monet only
+            // attaches a thread that strictly belongs to `laa-monet-uncensored`.
+            #if LAA_BUILD
+            let attachedThread: VoiceThreadTarget? = {
+                guard let plan = laaStaffCallPlan, plan.isIsolatedUncensoredCall else { return thread }
+                guard let thread else { return nil }
+                if let explicitProfile = thread.profile, !explicitProfile.isEmpty {
+                    return Self.profilesMatch(explicitProfile, plan.profile) ? thread : nil
+                }
+                guard Self.profilesMatch(conversationIdentityProfile, plan.profile) else { return nil }
+                return VoiceThreadTarget(
+                    runtimeSessionID: thread.runtimeSessionID,
+                    storedSessionID: thread.storedSessionID,
+                    title: thread.title,
+                    profile: plan.profile
+                )
+            }()
+            voiceBackgroundJobSupervisor.attachLiveThread(attachedThread)
+            #else
             voiceBackgroundJobSupervisor.attachLiveThread(thread)
+            #endif
             localLiveTurns.reset()
             localLiveOwnChat = nil
             beginVoiceCallRecording(engine: .localLive)
@@ -24690,7 +24789,10 @@ final class AppState: ObservableObject {
             }
             guard lease.isCurrent, activeDashboardID == workspace.dashboardID, activeProfile == workspace.profile,
                   !isVoiceCallInProgress, laaStaffCallPlan == nil else { return .deferred }
-            employeePlan = laaEmployeeCallPlan(profile: workspace.profile, engine: engine)
+            guard let plan = laaEmployeeCallPlan(profile: workspace.profile, engine: engine) else {
+                return .failed(LAAStaffCallError.noEngine.reason)
+            }
+            employeePlan = plan
         }
         laaStaffCallPlan = employeePlan
         #endif
