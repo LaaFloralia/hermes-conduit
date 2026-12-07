@@ -373,19 +373,22 @@ struct LAAConversationControls<Controls: View>: View {
 enum LAAConversationHeaderLayout {
     /// The bar's controls are all this tall, so their centers line up.
     static let controlHeight: CGFloat = 44
-    /// The employee's 3D in the conversation's heading: 56, 66, 78, now 90 (~1.15x,
-    /// owner 2026-12-05: 気持ちあと1まわりだけ大きく), still clear of Back and Call.
-    static let mascotSize: CGFloat = 90
-    /// At accessibility text sizes, where the name needs the room.
-    static let compactMascotSize: CGFloat = 76
+    /// The employee's 3D in the conversation's heading: 56, 66, 78, 90, now 82
+    /// (owner 2026-12-06: 気持ちもう一回りだけ小さく, fup_bb612dfd3984), still clear of Back and Call.
+    static let mascotSize: CGFloat = 82
+    /// At accessibility text sizes, where the name needs the room (76 -> 70,
+    /// the same step as the regular size).
+    static let compactMascotSize: CGFloat = 70
     /// Vertical pull-up that tucks the name pill slightly onto the 3D mascot's
     /// lower edge (owner, 2026-12-06: fup_373b92b7bb74). Shared by
     /// `LAAGroupHeader` and `LAAEmployeeHeader` so All Staff, custom groups and
     /// 1:1 chats keep the same subtle overlap in both idle and Thinking states
-    /// while staying strictly below the navigation control row.
-    static let nameOverlap: CGFloat = 16
-    /// Proportional pull-up for `compactMascotSize` (accessibility Dynamic Type).
-    static let compactNameOverlap: CGFloat = 13
+    /// while staying strictly below the navigation control row. Scaled with the
+    /// 3D (16 at 90 pt -> 15 at 82 pt) so the pill covers the same share of art.
+    static let nameOverlap: CGFloat = 15
+    /// Pull-up for `compactMascotSize` (accessibility Dynamic Type): 13 at 76 -> 11 at 70,
+    /// the most that keeps the pill's top (70 - lift 14 - 11 = 45) below the 44 pt control row.
+    static let compactNameOverlap: CGFloat = 11
 
     static func nameOverlap(compact: Bool) -> CGFloat {
         compact ? compactNameOverlap : nameOverlap
