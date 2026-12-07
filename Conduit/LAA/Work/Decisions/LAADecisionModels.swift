@@ -99,6 +99,8 @@ struct LAADecision: Codable, Identifiable, Equatable {
     let sourceRef: String?
     let createdAt: String?
     let category: String?
+    /// Bridge audience ("owner" or "monet"); absent on an older Bridge.
+    let audience: String?
     let answer: Answer?
     let delivery: Delivery?
     /// Session items only: the Bridge session that holds the native question.
@@ -116,12 +118,14 @@ struct LAADecision: Codable, Identifiable, Equatable {
          options: [Option] = [], allowOther: Bool = true, impact: String? = nil, deadline: String? = nil,
          source: Source? = nil, sourceRef: String? = nil, createdAt: String? = nil,
          answer: Answer? = nil, delivery: Delivery? = nil, sessionId: String? = nil, category: String? = nil,
+         audience: String? = nil,
          images: [Image] = [], overturned: Bool = false, monetAnswer: Answer? = nil,
          relatedFollowups: [RelatedFollowup] = []) {
         self.kind = kind; self.id = id; self.ref = ref; self.status = status; self.title = title; self.summary = summary
         self.options = options; self.allowOther = allowOther; self.impact = impact; self.deadline = deadline
         self.source = source; self.sourceRef = sourceRef; self.createdAt = createdAt
         self.answer = answer; self.delivery = delivery; self.sessionId = sessionId; self.category = category
+        self.audience = audience
         self.images = images; self.overturned = overturned; self.monetAnswer = monetAnswer
         self.relatedFollowups = relatedFollowups
     }
@@ -155,6 +159,7 @@ struct LAADecision: Codable, Identifiable, Equatable {
         sourceRef = try c.decodeIfPresent(String.self, forKey: .sourceRef)
         createdAt = try c.decodeIfPresent(String.self, forKey: .createdAt)
         category = try c.decodeIfPresent(String.self, forKey: .category)
+        audience = try c.decodeIfPresent(String.self, forKey: .audience)
         answer = try c.decodeIfPresent(Answer.self, forKey: .answer)
         delivery = try c.decodeIfPresent(Delivery.self, forKey: .delivery)
         overturned = (try? c.decodeIfPresent(Bool.self, forKey: .overturned)) ?? false
@@ -171,7 +176,7 @@ struct LAADecision: Codable, Identifiable, Equatable {
     }
     private enum CodingKeys: String, CodingKey {
         case kind, id, ref, status, title, summary, options, allowOther, impact, deadline, source, sourceRef
-        case createdAt, category, answer, delivery, sessionId, images, overturned, monetAnswer, relatedFollowups
+        case createdAt, category, audience, answer, delivery, sessionId, images, overturned, monetAnswer, relatedFollowups
     }
 
     /// General pictures, then each option's picture in option order: the
@@ -184,6 +189,18 @@ struct LAADecision: Codable, Identifiable, Equatable {
     func image(forOption index: Int) -> Image? { images.first { $0.option == index } }
 
     var isMonetQueue: Bool { category == "delegable" || category == "unmarked" }
+    /// Unsettled Monet-lane items never appear on the owner's board (phone or Mac),
+    /// even when received from an older Bridge or restored from a cached snapshot.
+    /// An explicit `audience` from the Bridge wins over `category`.
+    var hidesFromOwnerBoard: Bool {
+        let isMonet: Bool
+        if let audience, !audience.isEmpty {
+            isMonet = audience == "monet"
+        } else {
+            isMonet = isMonetQueue
+        }
+        return isMonet && !isSettled
+    }
     var canOverturn: Bool { kind == .board && answer?.answeredBy == "monet" && !isGone }
     var recommended: Option? { options.first(where: \.recommended) }
     /// Monet answered it for the owner; the owner may still choose again (an overturn).
@@ -325,7 +342,6 @@ enum LAADecisionDeadline {
 enum LAADecisionCopy {
     /// Section labels, in English like the sibling Work lists (Active, Recent).
     static let openSection = "Open"
-    static let monetSection = "Monet"
     static let answeredSection = "Answered"
     static let monetPendingNotice = "Monet担当（自動対応待ち）"
     static let recommended = "推奨"

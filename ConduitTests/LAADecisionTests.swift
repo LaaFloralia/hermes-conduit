@@ -131,14 +131,14 @@ final class LAADecisionTests: XCTestCase {
 
     private func answeredItem(_ id: String, at stamp: String?, by: String? = nil, reason: String? = nil,
                               delivery: String = "delivered", waiting: Bool? = nil, overturned: Bool = false,
-                              category: String = "owner") -> LAADecision {
+                              category: String = "owner", audience: String? = nil) -> LAADecision {
         var answer = LAADecision.Answer(optionIndex: 0, label: "案\(id)", note: nil, answeredAt: stamp)
         answer.answeredBy = by; answer.reason = reason
         var state = LAADecision.Delivery(state: delivery, attempts: 1, deliveredAt: nil, error: nil)
         state.waiting = waiting
         return LAADecision(id: id, status: "answered", title: "判断\(id)", summary: "",
                            options: [.init(label: "案\(id)", recommended: true)],
-                           answer: answer, delivery: state, category: category, overturned: overturned)
+                           answer: answer, delivery: state, category: category, audience: audience, overturned: overturned)
     }
 
     func testSettledAnswersOfTheLastDayGoUnderAnsweredAndTheRestStay() {
@@ -540,14 +540,13 @@ final class LAADecisionTests: XCTestCase {
         XCTAssertEqual(LAADecisionBoardView.cardKeyLine(urgentOwner), .init(checked: false, key: "推奨", value: "同時確認"))
         XCTAssertEqual(LAADecisionCardMetrics.compactPreview(urgentOwner.summary), "確認が 必要です。")
 
-        // Monet-delegable items never show urgent ▲ even with a close deadline.
+        // Open Monet-lane items hide from the owner board and never draw attention.
         let urgentMonet = LAADecision(
             id: "dec_m1", ref: "J30", title: "撮影順", summary: "",
             options: [.init(label: "ライトから", recommended: true)],
             deadline: "2026-12-06T03:00:00Z", category: "delegable"
         )
-        XCTAssertEqual(LAADecisionBoardView.cardTitleWeight(urgentMonet), .medium)
-        XCTAssertEqual(LAADecisionBoardView.cardTrailingStatus(urgentMonet, now: now), .init(kind: .plain, text: "あと3時間"))
+        XCTAssertTrue(urgentMonet.hidesFromOwnerBoard)
         XCTAssertFalse(LAADecisionBoardView.needsAttention(urgentMonet))
 
         // Failed delivery omits deadline on row 1 right and shows answer in key line.
@@ -561,7 +560,8 @@ final class LAADecisionTests: XCTestCase {
         XCTAssertEqual(LAADecisionBoardView.cardKeyLine(waiting), .init(checked: false, key: "回答", value: "案dec_w1"))
 
         // Settled owner, Monet, stored, and overturned states.
-        let monetSettled = answeredItem("dec_ms", at: "2026-12-06T00:00:00Z", by: "monet", reason: "規則に合う", category: "delegable")
+        let monetSettled = answeredItem("dec_ms", at: "2026-12-06T00:00:00Z", by: "monet", reason: "規則に合う", category: "delegable", audience: "monet")
+        XCTAssertFalse(monetSettled.hidesFromOwnerBoard)
         XCTAssertEqual(LAADecisionBoardView.cardTitleWeight(monetSettled), .regular)
         XCTAssertEqual(LAADecisionBoardView.cardTrailingStatus(monetSettled, now: now)?.kind, .settled)
         XCTAssertEqual(LAADecisionBoardView.cardKeyLine(monetSettled), .init(checked: true, key: "Monetの回答", value: "案dec_ms"))
@@ -571,29 +571,120 @@ final class LAADecisionTests: XCTestCase {
         XCTAssertEqual(LAADecisionBoardView.cardKeyLine(stored), .init(checked: true, key: "回答", value: "案dec_st"))
     }
 
-    func testDelegableItemsLeaveOwnerOpenListAndFoldIntoMonetQueue() {
-        let ownerOpen = LAADecision(id: "dec_o1", ref: "J1", title: "本人確認", summary: "", category: "owner")
-        let legacyOpen = LAADecision(id: "dec_l1", ref: "J2", title: "旧形式", summary: "", category: nil)
-        let sessionOpen = LAADecision(kind: .session, id: "ses_1", title: "会話質問", summary: "", sessionId: "ses_1")
+    func testHidesFromOwnerBoardDropsUnsettledMonetLaneAndKeepsOwnerAndSettledMonet() {
+        let ownerOpen = LAADecision(id: "dec_o1", ref: "J1", title: "本人確認", summary: "", category: "owner", audience: "owner")
+        let escalated = LAADecision(id: "dec_esc", ref: "J2", title: "課金承認", summary: "",
+                                    impact: "【必ず社長：課金】月額契約の承認", category: "owner", audience: "owner")
+        let ownerFailed = answeredItem("dec_f1", at: "2026-11-28T11:30:00Z", by: "owner", delivery: "failed", category: "owner", audience: "owner")
         let delegableOpen = LAADecision(id: "dec_d1", ref: "J47", title: "手直しが収束しません", summary: "",
                                         impact: "【任せられる】手直しの上限に達しました", category: "delegable")
         let unmarkedOpen = LAADecision(id: "dec_u1", ref: "J48", title: "未分類", summary: "", category: "unmarked")
-        let ownerFailed = answeredItem("dec_f1", at: "2026-12-06T07:30:00Z", by: "owner", delivery: "failed", category: "owner")
-        let monetPending = answeredItem("dec_mp", at: "2026-12-06T07:34:00Z", by: "monet", reason: "停止", delivery: "pending", waiting: true, category: "delegable")
-        let monetStored = answeredItem("dec_ms", at: "2026-12-06T07:34:00Z", by: "monet", reason: "停止", delivery: "stored", category: "delegable")
+        let delegableFailed = answeredItem("dec_df", at: "2026-11-28T11:20:00Z", by: "monet", reason: "安全",
+                                           delivery: "failed", category: "delegable", audience: "monet")
+        let delegableWaiting = answeredItem("dec_dw", at: "2026-11-28T11:25:00Z", by: "monet", reason: "停止",
+                                            delivery: "pending", waiting: true, category: "delegable", audience: "monet")
+        let monetDelivered = answeredItem("dec_md", at: "2026-11-28T11:10:00Z", by: "monet", reason: "規則に合う",
+                                          delivery: "delivered", category: "delegable", audience: "monet")
+        let monetStored = answeredItem("dec_ms", at: "2026-11-28T11:05:00Z", by: "monet", reason: "停止",
+                                       delivery: "stored", category: "delegable", audience: "monet")
+
+        XCTAssertFalse(ownerOpen.hidesFromOwnerBoard)
+        XCTAssertFalse(escalated.hidesFromOwnerBoard)
+        XCTAssertFalse(ownerFailed.hidesFromOwnerBoard)
+        XCTAssertTrue(delegableOpen.hidesFromOwnerBoard)
+        XCTAssertTrue(unmarkedOpen.hidesFromOwnerBoard)
+        XCTAssertTrue(delegableFailed.hidesFromOwnerBoard)
+        XCTAssertTrue(delegableWaiting.hidesFromOwnerBoard)
+        XCTAssertFalse(monetDelivered.hidesFromOwnerBoard)
+        XCTAssertFalse(monetStored.hidesFromOwnerBoard)
+
+        let pageItems = [ownerOpen, escalated, ownerFailed, delegableOpen, unmarkedOpen,
+                         delegableFailed, delegableWaiting, monetDelivered, monetStored]
+        let board = LAADecisionBoard()
+        board.setForTesting(pageItems, now: settledNow)
+
+        XCTAssertEqual(Set(board.items.map(\.id)), ["dec_o1", "dec_esc", "dec_f1"])
+        XCTAssertEqual(board.settled.map(\.id), ["dec_md", "dec_ms"])
+        XCTAssertEqual(LAADecisionSettled.mark(monetDelivered), "Monetの回答")
+        XCTAssertEqual(LAADecisionSettled.mark(monetStored), "Monetの回答")
+        XCTAssertEqual(board.count, 3, "owner open + escalated + owner failed")
+        XCTAssertEqual(board.badgeCount, 2, "only open owner board items")
+
+        // Cached snapshot restore applies the exact same drop guard.
+        let cachedBoard = LAADecisionBoard()
+        cachedBoard.restoreIfNeeded(pageItems)
+        XCTAssertEqual(Set(cachedBoard.items.map(\.id)), ["dec_o1", "dec_esc", "dec_f1"])
+        XCTAssertFalse(cachedBoard.items.contains { $0.hidesFromOwnerBoard })
+    }
+
+    func testExplicitAudienceWinsOverCategoryAndDecodesRoundTrip() throws {
+        let decoded = try page("""
+        { "items": [
+          { "kind": "board", "id": "dec_cat_owner_aud_monet", "status": "open", "title": "Monet扱い", "summary": "",
+            "category": "owner", "audience": "monet" },
+          { "kind": "board", "id": "dec_cat_deleg_aud_owner", "status": "open", "title": "社長扱い", "summary": "",
+            "category": "delegable", "audience": "owner" },
+          { "kind": "board", "id": "dec_cat_unmark_aud_owner", "status": "open", "title": "社長扱い2", "summary": "",
+            "category": "unmarked", "audience": "owner" },
+          { "kind": "board", "id": "dec_legacy_delegable", "status": "open", "title": "旧Bridge", "summary": "",
+            "category": "delegable" },
+          { "kind": "session", "sessionId": "ses_monet_1", "title": "会話質問", "summary": "確認",
+            "category": "unmarked", "audience": "monet" }
+        ], "fetchedAt": "2026-12-07T00:00:00Z" }
+        """)
+        let catOwnerAudMonet = decoded.items[0]
+        let catDelegAudOwner = decoded.items[1]
+        let catUnmarkAudOwner = decoded.items[2]
+        let legacyDelegable = decoded.items[3]
+        let nativeMonet = decoded.items[4]
+
+        XCTAssertEqual(catOwnerAudMonet.audience, "monet")
+        XCTAssertTrue(catOwnerAudMonet.hidesFromOwnerBoard)
+        XCTAssertTrue(catOwnerAudMonet.countsTowardBadge, "countsTowardBadge keeps its meaning")
+        XCTAssertEqual(catDelegAudOwner.audience, "owner")
+        XCTAssertFalse(catDelegAudOwner.hidesFromOwnerBoard)
+        XCTAssertEqual(catUnmarkAudOwner.audience, "owner")
+        XCTAssertFalse(catUnmarkAudOwner.hidesFromOwnerBoard)
+        XCTAssertNil(legacyDelegable.audience)
+        XCTAssertTrue(legacyDelegable.hidesFromOwnerBoard)
+        XCTAssertTrue(nativeMonet.hidesFromOwnerBoard)
 
         let board = LAADecisionBoard()
-        board.setForTesting([ownerOpen, legacyOpen, sessionOpen, delegableOpen, unmarkedOpen, ownerFailed, monetPending, monetStored], now: settledNow)
+        board.restoreIfNeeded(decoded.items)
+        XCTAssertEqual(Set(board.items.map(\.id)), ["dec_cat_deleg_aud_owner", "dec_cat_unmark_aud_owner"])
+        XCTAssertEqual(board.badgeCount, 0, "dropped monet-audience item cannot enter badgeCount")
+        XCTAssertEqual(decoded.items.filter { !$0.hidesFromOwnerBoard && $0.countsTowardBadge }.count, 0)
 
-        // Settled stored Monet answers leave active board items completely (under Answered).
-        XCTAssertFalse(board.items.contains { $0.id == "dec_ms" })
-        // Partitioning keeps delegable/unmarked items out of the owner's Open section.
-        let parts = LAADecisionBoardView.partitionBoard(board.items)
-        XCTAssertEqual(Set(parts.open.map(\.id)), ["dec_o1", "dec_l1", "ses_1"])
-        XCTAssertEqual(Set(parts.inFlight.map(\.id)), ["dec_f1"])
-        XCTAssertEqual(Set(parts.monetQueue.map(\.id)), ["dec_d1", "dec_u1", "dec_mp"])
-        XCTAssertEqual(board.count, 4, "owner open + legacy + session + owner failed; delegable/unmarked excluded")
-        XCTAssertEqual(board.badgeCount, 1, "only explicit open owner board item")
+        let roundTrip = try JSONDecoder().decode(LAADecision.self, from: JSONEncoder().encode(catOwnerAudMonet))
+        XCTAssertEqual(roundTrip, catOwnerAudMonet)
+        XCTAssertEqual(roundTrip.audience, "monet")
+    }
+
+    func testMetaOmitsMonetTagAndRefreshRecordReadsHiddenDecisionForDirectLink() async throws {
+        let now = try XCTUnwrap(LAAWorkFreshness.date("2026-12-07T00:00:00Z"))
+        let delegable = LAADecision(
+            id: "dec_0000000000000m99", ref: "J99", title: "リンク経由の確認", summary: "",
+            options: [.init(label: "案A", recommended: true)],
+            source: .init(paseoAgentId: "a", sessionId: nil, name: "検証"),
+            category: "delegable", audience: "monet"
+        )
+        let meta = String(try XCTUnwrap(LAADecisionBoardView.meta(delegable, now: now)).characters)
+        XCTAssertFalse(meta.contains("Monet担当"), meta)
+
+        DecisionAnswerProtocol.paths = []
+        DecisionAnswerProtocol.replies = [
+            (200, Data(#"{"data":{"kind":"board","id":"dec_0000000000000m99","status":"open","title":"リンク経由の確認","summary":"","category":"delegable","audience":"monet"},"requestId":"req_1"}"#.utf8)),
+        ]
+        let config = URLSessionConfiguration.ephemeral; config.protocolClasses = [DecisionAnswerProtocol.self]
+        let credentials = LAABridgeCredentials(baseURL: URL(string: "http://127.0.0.1:9")!, deviceID: UUID().uuidString, token: "fixture")
+        let bridge = LAABridgeSession(client: LAABridgeClient(session: URLSession(configuration: config)),
+                                      readCredentials: { credentials })
+        let board = LAADecisionBoard()
+        let record = await board.refreshRecord("dec_0000000000000m99", bridge: bridge)
+        XCTAssertEqual(record?.id, "dec_0000000000000m99")
+        XCTAssertEqual(record?.audience, "monet")
+        XCTAssertTrue(board.items.isEmpty, "direct GET does not list a hidden Monet decision on the board")
+        XCTAssertEqual(DecisionAnswerProtocol.paths, ["GET /v1/decisions/dec_0000000000000m99"])
     }
 }
 #endif

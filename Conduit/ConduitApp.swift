@@ -279,7 +279,7 @@ final class ConduitAppDelegate: NSObject, UIApplicationDelegate, UNUserNotificat
                     completionHandler(.noData)
                     return
                 }
-                await LAADecisionIconBadge.apply(page.items.filter(\.countsTowardBadge).count)
+                await LAADecisionIconBadge.apply(page.items.filter { !$0.hidesFromOwnerBoard && $0.countsTowardBadge }.count)
                 completionHandler(.newData)
             }
             #else
