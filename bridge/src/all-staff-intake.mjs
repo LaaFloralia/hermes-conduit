@@ -135,7 +135,7 @@ export function decodeContent(raw) {
 
 function stripGroupPrefix(text) {
   const lines = text.split('\n');
-  while (lines.length && /^\[(?:LAAグループ|議長ルール)/u.test(lines[0].trim())) lines.shift();
+  while (lines.length && /^\[(?:LAAグループ|このグループの前提:|議長ルール:|専門の社員の判断が必要な時だけ)/u.test(lines[0].trim())) lines.shift();
   return lines.join('\n');
 }
 
@@ -307,6 +307,7 @@ function classifyAssistantRow(row) {
     at: Number.isFinite(atMs) ? new Date(atMs).toISOString() : null,
     atMs: Number.isFinite(atMs) ? atMs : 0,
     author,
+    speaker: speaker || null,
     wrap: isWrap,
     settled,
     mentionsStaff: author === 'monet' && !isWrap && STAFF_MENTION_RE.test(text),
@@ -315,6 +316,27 @@ function classifyAssistantRow(row) {
     text: truncateBytes(text, MAX_MESSAGE_BYTES),
     displayKind,
     finishReason,
+  };
+}
+
+// Pure read-only thread view for an owner All Staff turn: collects staff replies
+// and Monet's closing chair_wrap row after `ownerRowId` (bounded before `nextOwnerRowId`
+// when supplied), so intake-to-requirement consumers can verify staff opinions were
+// synthesized instead of left raw.
+export function extractStaffSynthesisContext(assistantRows = [], { ownerRowId = 0, nextOwnerRowId = Infinity } = {}) {
+  const inTurn = (Array.isArray(assistantRows) ? assistantRows : [])
+    .filter((row) => row && row.settled && row.rowId > ownerRowId && row.rowId < nextOwnerRowId)
+    .sort((a, b) => a.rowId - b.rowId);
+  const staffReplies = inTurn.filter((row) => row.author === 'staff');
+  const staffSpeakers = [...new Set(staffReplies.map((row) => row.speaker).filter(Boolean))];
+  const chairWrapRow = [...inTurn].reverse().find((row) => row.wrap) ?? null;
+  const requiresChairWrap = staffReplies.length > 0;
+  return {
+    staffSpeakers,
+    staffReplies,
+    chairWrapRow,
+    hasChairWrap: Boolean(chairWrapRow),
+    synthesized: !requiresChairWrap || Boolean(chairWrapRow),
   };
 }
 

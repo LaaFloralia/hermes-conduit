@@ -15,6 +15,117 @@ const MAX_STAFF_SYNTHESIS = 8;
 const STAFF_DECISIONS = new Set(['adopted', 'modified', 'rejected']);
 const PACKAGE_ID = /^[a-z][a-z0-9_-]{0,23}$/;
 
+// Shared deterministic quality & triage helpers used across advisor design parsing
+// and S-flow synthesis (no LLM). Keeps valid designs passing while blocking hollow
+// rubber-stamping, uncritical concatenation, vague criteria, and unresolved conflicts.
+const VAGUE_ACCEPTANCE_RE = /^(?:問題なく(?:動作する|動く|使える|完了する)?|正常に(?:動作する|動く)|うまく(?:動作する|動く)|ちゃんと(?:動作する|動く)|適切に(?:対応する|処理する|実装する|修正する)|よしなに(?:対応する|処理する)|良い感じに(?:仕上げる|する)|いい感じに(?:仕上げる|する)|きれいに(?:仕上げる|する)|高品質に(?:仕上げる|する)|改善する|最適化する|整理する|対応する|検討する|確認済み|完了している|対応完了|問題ない(?:こと)?|大丈夫(?:であること)?|works?\s*(?:fine|well|ok|properly)|looks?\s*good|lgtm|tbd|todo|n\/a|done|ok|completed?)(?:こと|である)?[。.]?$/iu;
+const SHALLOW_RATIONALE_RE = /^(?:採用(?:する|した|済み)?|そのまま採用(?:する|した)?|修正採用|却下(?:する|した)?|問題なし|問題ない|特になし|なし|同意(?:する|した)?|了承|了解|異論なし|妥当|適切|ok|lgtm|adopted|modified|rejected|accepted|agreed|none|n\/a)[。.]?$/iu;
+const UNGROUNDED_EVIDENCE_RE = /^(?:unverified|未確認|未検証|確認できていない|推測(?:のみ)?|根拠なし|裏付けなし|仮説(?:のみ)?|不明|none|なし)(?:[\s:：—\-。.,/()（）]*(?:unverified|未確認|未検証|推測|根拠なし|none|なし))*[。.]?$/iu;
+const UNVERIFIED_PREFIX_RE = /^(?:unverified|未確認|未検証)\s*[:：—\-]/iu;
+const VERIFIED_FACT_HINT_RE = /(?:\/[a-z0-9_.-]+|\.[a-z]{2,4}\b|L\d+|\b(?:git|node|npm|pytest|curl|grep|rg|test|commit|sha|http|https)\b|確認済み|実測|実物|ログ|テスト|コード|正本|仕様)/iu;
+const CAVEAT_RATIONALE_RE = /(?:未確認|未検証|検証|確認|裏付け|実測|根拠|限定|縮小|前提|リスク|保留|除外|却下|修正|重複|unverified|verify|verified|evidence|caveat|risk|narrow|scope|dedup|reject|modif)/iu;
+const DISAGREE_RE = /\bdisagree(?:\s+with\s+([a-z0-9_-]+))?/i;
+const STOP_POS_RE = /^stop\b/i;
+const GO_POS_RE = /^go\b/i;
+
+export function normalizeSynthesisText(value) {
+  return String(value ?? '')
+    .normalize('NFKC')
+    .replace(/[\s「」『』・、。,:：()（）\[\]—\-_/]/gu, '')
+    .toLowerCase();
+}
+
+function charBigrams(text) {
+  const chars = [...text];
+  const counts = new Map();
+  for (let i = 0; i < chars.length - 1; i += 1) {
+    const bg = chars[i] + chars[i + 1];
+    counts.set(bg, (counts.get(bg) ?? 0) + 1);
+  }
+  return counts;
+}
+
+export function bigramDice(a, b) {
+  const lenA = [...a].length;
+  const lenB = [...b].length;
+  if (lenA < 2 || lenB < 2) return a === b ? 1 : 0;
+  const bgA = charBigrams(a);
+  const bgB = charBigrams(b);
+  let overlap = 0;
+  for (const [bg, countA] of bgA) {
+    const countB = bgB.get(bg);
+    if (countB) overlap += Math.min(countA, countB);
+  }
+  return (2 * overlap) / ((lenA - 1) + (lenB - 1));
+}
+
+export function isNearDuplicateText(a, b) {
+  const na = normalizeSynthesisText(a);
+  const nb = normalizeSynthesisText(b);
+  if (!na || !nb) return false;
+  if (na === nb) return true;
+  const lenA = [...na].length;
+  const lenB = [...nb].length;
+  if (lenA >= 10 && lenB >= 10) {
+    if (na.includes(nb) || nb.includes(na)) return true;
+    if (bigramDice(na, nb) >= 0.78) return true;
+  }
+  return false;
+}
+
+export function isVagueAcceptance(text) {
+  const clean = String(text ?? '').trim();
+  if (!clean) return true;
+  return VAGUE_ACCEPTANCE_RE.test(clean);
+}
+
+export function isShallowRationale(text) {
+  const clean = String(text ?? '').trim();
+  if (!clean) return true;
+  if (SHALLOW_RATIONALE_RE.test(clean)) return true;
+  return [...normalizeSynthesisText(clean)].length < 4;
+}
+
+// Returns true ONLY when evidence was explicitly supplied as unverified/speculative
+// with no concrete verified fact alongside it (omitted/empty stays backward-compatible).
+export function isUngroundedEvidence(evidence) {
+  if (typeof evidence !== 'string') return false;
+  const clean = evidence.trim();
+  if (!clean) return false;
+  if (UNGROUNDED_EVIDENCE_RE.test(clean)) return true;
+  if (UNVERIFIED_PREFIX_RE.test(clean) && !VERIFIED_FACT_HINT_RE.test(clean)) return true;
+  return false;
+}
+
+export function detectStaffConflicts(staff = []) {
+  const done = (Array.isArray(staff) ? staff : []).filter((row) => row && row.state === 'done');
+  const stopRoles = [];
+  const goRoles = [];
+  const disagreePairs = [];
+  const conflictRoles = new Set();
+
+  for (const row of done) {
+    const role = String(row.role ?? '').trim().toLowerCase();
+    if (!role) continue;
+    const pos = String(row.position ?? '').trim();
+    if (STOP_POS_RE.test(pos)) stopRoles.push(role);
+    else if (GO_POS_RE.test(pos)) goRoles.push(role);
+    const dis = DISAGREE_RE.exec(pos);
+    if (dis) {
+      const target = dis[1] ? dis[1].toLowerCase() : null;
+      disagreePairs.push({ from: role, with: target });
+      conflictRoles.add(role);
+      if (target) conflictRoles.add(target);
+    }
+  }
+  if (stopRoles.length > 0 && goRoles.length > 0) {
+    for (const r of stopRoles) conflictRoles.add(r);
+    for (const r of goRoles) conflictRoles.add(r);
+  }
+  const hasConflict = disagreePairs.length > 0 || (stopRoles.length > 0 && goRoles.length > 0) || stopRoles.length > 0;
+  return { hasConflict, stopRoles, goRoles, disagreePairs, conflictRoles: [...conflictRoles] };
+}
+
 const bytes = (value) => Buffer.byteLength(value);
 const clip = (value, chars) => { const all = [...value]; return all.length > chars ? `${all.slice(0, chars - 1).join('')}…` : value; };
 
@@ -86,7 +197,7 @@ const str = (value, field, maxBytes, { optional = false } = {}) => {
 
 // The adviser's `laa.design.v1` block. Returns { ok, design } or { ok:false, error }
 // with a short machine code the pipeline can send back once for a repair.
-export function parseDesign(text, { allowedProfiles = null, defaultProfile = null, root = '/Users/laa', staffRoles = null, requireStaffSynthesis = false } = {}) {
+export function parseDesign(text, { allowedProfiles = null, defaultProfile = null, root = '/Users/laa', staffRoles = null, staff = null, requireStaffSynthesis = false } = {}) {
   const raw = lastFencedJson(text, DESIGN_SCHEMA);
   if (!raw || raw.schema !== DESIGN_SCHEMA) return { ok: false, error: 'design_block_missing' };
   try {
@@ -135,23 +246,63 @@ export function parseDesign(text, { allowedProfiles = null, defaultProfile = nul
         impact: str(item.impact, 'decision_impact', 600, { optional: true }) };
     });
     const risks = (Array.isArray(raw.risks) ? raw.risks : []).filter((item) => typeof item === 'string' && item.trim()).slice(0, 8).map((item) => clip(item.trim(), 300));
+    // Semantic acceptance quality gate (runs after structural checks to preserve structural error codes):
+    // reject vague/non-observable criteria and duplicate/near-duplicate criteria within a requirement.
+    requirements.forEach((reqItem, reqIndex) => {
+      const seenTexts = [];
+      for (const acc of reqItem.acceptance) {
+        if (isVagueAcceptance(acc.text)) throw new Error(`requirement_${reqIndex}_acceptance_vague:${acc.id}`);
+        if (seenTexts.some((prev) => isNearDuplicateText(prev, acc.text))) {
+          throw new Error(`requirement_${reqIndex}_acceptance_duplicate:${acc.id}`);
+        }
+        seenTexts.push(acc.text);
+      }
+    });
     let staffSynthesis = [];
     if (raw.staffSynthesis !== undefined) {
       if (!Array.isArray(raw.staffSynthesis) || raw.staffSynthesis.length > MAX_STAFF_SYNTHESIS) throw new Error('staff_synthesis_invalid');
+      const seenRoles = new Set();
       staffSynthesis = raw.staffSynthesis.map((entry) => {
         if (!entry || typeof entry !== 'object' || Array.isArray(entry)) throw new Error('staff_synthesis_entry_invalid');
         const role = str(entry.role, 'staff_synthesis_role', 40).toLowerCase();
+        if (seenRoles.has(role)) throw new Error(`staff_synthesis_duplicate_role:${role}`);
+        seenRoles.add(role);
         const decision = typeof entry.decision === 'string' ? entry.decision.trim().toLowerCase() : '';
         if (!STAFF_DECISIONS.has(decision)) throw new Error('staff_synthesis_decision_invalid');
         const rationale = str(entry.rationale, 'staff_synthesis_rationale', 400);
         return { role, decision, rationale };
       });
     }
-    if (requireStaffSynthesis && Array.isArray(staffRoles) && staffRoles.length > 0) {
+    const effectiveStaffRoles = Array.isArray(staffRoles) && staffRoles.length > 0
+      ? staffRoles.map((r) => String(r).toLowerCase())
+      : (Array.isArray(staff) ? staff.filter((row) => row?.state === 'done' && row.role).map((row) => String(row.role).toLowerCase()) : []);
+    if (requireStaffSynthesis && effectiveStaffRoles.length > 0) {
       if (!staffSynthesis.length) throw new Error('staff_synthesis_required');
       const covered = new Set(staffSynthesis.map((entry) => entry.role));
-      const missing = staffRoles.map((r) => String(r).toLowerCase()).filter((r) => !covered.has(r));
+      const missing = effectiveStaffRoles.filter((r) => !covered.has(r));
       if (missing.length) throw new Error(`staff_synthesis_missing_roles:${missing.join(',')}`);
+      for (const entry of staffSynthesis) {
+        if (isShallowRationale(entry.rationale)) throw new Error(`staff_synthesis_rationale_shallow:${entry.role}`);
+      }
+      if (Array.isArray(staff) && staff.length > 0) {
+        const byRole = new Map(staffSynthesis.map((entry) => [entry.role, entry]));
+        const conflicts = detectStaffConflicts(staff);
+        if (conflicts.hasConflict && conflicts.conflictRoles.length >= 2) {
+          const involved = conflicts.conflictRoles.map((role) => byRole.get(role)).filter(Boolean);
+          if (involved.length >= 2 && involved.every((entry) => entry.decision === 'adopted')) {
+            throw new Error('staff_synthesis_conflict_unresolved');
+          }
+        }
+        for (const row of staff) {
+          if (row?.state !== 'done' || !row.role) continue;
+          const role = String(row.role).toLowerCase();
+          const entry = byRole.get(role);
+          if (!entry) continue;
+          if (isUngroundedEvidence(row.evidence) && entry.decision === 'adopted' && !CAVEAT_RATIONALE_RE.test(entry.rationale)) {
+            throw new Error(`staff_synthesis_ungrounded_adoption:${role}`);
+          }
+        }
+      }
     }
     return { ok: true, design: { schema: DESIGN_SCHEMA, summary: clip(str(raw.summary, 'summary', 2400), 600), requirements, packages, risks, ownerDecisions, staffSynthesis } };
   } catch (error) {

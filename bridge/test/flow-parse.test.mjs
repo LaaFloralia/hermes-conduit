@@ -3,10 +3,10 @@ import assert from 'node:assert/strict';
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { parseDesign, parseMeetingReply, parseSlip, parseVerdict } from '../src/flow/parse.mjs';
+import { detectStaffConflicts, isNearDuplicateText, isShallowRationale, isUngroundedEvidence, isVagueAcceptance, parseDesign, parseMeetingReply, parseSlip, parseVerdict } from '../src/flow/parse.mjs';
 import { loadFlowConfig, needsAdvisor, pickAdvisor, validateFlowConfig } from '../src/flow/config.mjs';
 import { parseRoster, pickStaff } from '../src/flow/staffing.mjs';
-import { advisorTask, clipBytes, packageTask, staffPrompt, synthesizeDesign, verifyPrompt } from '../src/flow/prompts.mjs';
+import { advisorRepair, advisorTask, clipBytes, packageTask, staffPrompt, synthesizeDesign, verifyPrompt } from '../src/flow/prompts.mjs';
 
 const fenced = (value) => `設計です。\n\n\`\`\`json\n${JSON.stringify(value, null, 1)}\n\`\`\`\n`;
 const design = (over = {}) => ({ schema: 'laa.design.v1', summary: '一覧に件数を出す',
@@ -288,4 +288,133 @@ test('staffSynthesis: parseDesign validates synthesis and long prompts (up to 12
   assert.equal(synth.staffSynthesis[0].decision, 'modified');
   assert.equal(synth.staffSynthesis[1].decision, 'rejected');
   assert.equal(synth.risks.length, 1);
+});
+
+test('opinion synthesis gate: conflicting staff, duplicates, hollow rationales, vague acceptance, and ungrounded evidence', () => {
+  // 1. Helper boundary checks
+  assert.equal(isVagueAcceptance('問題なく動作する'), true);
+  assert.equal(isVagueAcceptance('適切に対応する。'), true);
+  assert.equal(isVagueAcceptance('改善する'), true);
+  assert.equal(isVagueAcceptance('works fine'), true);
+  assert.equal(isVagueAcceptance('node --test が全件passしexit 0で終了する'), false);
+  assert.equal(isShallowRationale('採用'), true);
+  assert.equal(isShallowRationale('OK'), true);
+  assert.equal(isShallowRationale('問題なし。'), true);
+  assert.equal(isShallowRationale('既存テストの境界を守るためBridge側のみ修正採用'), false);
+  assert.equal(isUngroundedEvidence('UNVERIFIED'), true);
+  assert.equal(isUngroundedEvidence('未確認: おそらく設定が原因'), true);
+  assert.equal(isUngroundedEvidence(''), false);
+  assert.equal(isUngroundedEvidence(undefined), false);
+  assert.equal(isUngroundedEvidence('UNVERIFIED: bridge/src/flow/parse.mjs L90 を確認済み'), false);
+  assert.equal(isNearDuplicateText('同一キーの通知が1回のみ送信される', '同一キーの通知が1回だけ送信される'), true);
+  assert.equal(isNearDuplicateText('ctoが確認できる', 'cosが確認できる'), false);
+
+  // 2. parseDesign rejects duplicate roles, shallow rationales, vague acceptance, and duplicate acceptance
+  assert.equal(parseDesign(fenced(design({
+    staffSynthesis: [
+      { role: 'cto', decision: 'adopted', rationale: 'Bridge分離を採用' },
+      { role: 'cto', decision: 'modified', rationale: '二重登録テスト' },
+    ],
+  })), { ...profiles, staffRoles: ['cto'], requireStaffSynthesis: true }).error, 'staff_synthesis_duplicate_role:cto');
+
+  assert.equal(parseDesign(fenced(design({
+    staffSynthesis: [{ role: 'cto', decision: 'adopted', rationale: '採用' }],
+  })), { ...profiles, staffRoles: ['cto'], requireStaffSynthesis: true }).error, 'staff_synthesis_rationale_shallow:cto');
+
+  assert.equal(parseDesign(fenced(design({
+    requirements: [{ title: '通知を直す', acceptance: [{ id: 'a1', text: '問題なく動作する', check: null }] }],
+  })), profiles).error, 'requirement_0_acceptance_vague:a1');
+
+  assert.equal(parseDesign(fenced(design({
+    requirements: [{
+      title: '通知の重複抑止',
+      acceptance: [
+        { id: 'a1', text: '同一キーの通知が1回のみ送信される', check: 'node --test' },
+        { id: 'a2', text: '同一キーの通知が1回だけ送信される', check: 'node --test' },
+      ],
+    }],
+  })), profiles).error, 'requirement_0_acceptance_duplicate:a2');
+
+  // 3. Conflicting staff (stop vs go / disagree): blindly adopting both is rejected; resolving trade-off passes
+  const conflictingStaff = [
+    { role: 'cto', state: 'done', position: 'stop — 既存API契約を壊すため別エンドポイントに分離すべき', evidence: 'bridge/src/routes/flow.mjs を確認済み' },
+    { role: 'cos', state: 'done', position: 'go — 既存エンドポイントへそのままフィールドを追加', evidence: '既存利用箇所を確認済み' },
+  ];
+  assert.equal(detectStaffConflicts(conflictingStaff).hasConflict, true);
+  assert.equal(parseDesign(fenced(design({
+    staffSynthesis: [
+      { role: 'cto', decision: 'adopted', rationale: '既存API契約の保護を採用する' },
+      { role: 'cos', decision: 'adopted', rationale: '既存エンドポイントへの追加も採用する' },
+    ],
+  })), { ...profiles, staffRoles: ['cto', 'cos'], staff: conflictingStaff, requireStaffSynthesis: true }).error, 'staff_synthesis_conflict_unresolved');
+
+  const resolvedConflict = parseDesign(fenced(design({
+    staffSynthesis: [
+      { role: 'cto', decision: 'adopted', rationale: '既存API互換を守るため後方互換を維持する方針を採用' },
+      { role: 'cos', decision: 'modified', rationale: '直接上書きは退け、任意フィールドとして追加する形へ修正採用' },
+    ],
+  })), { ...profiles, staffRoles: ['cto', 'cos'], staff: conflictingStaff, requireStaffSynthesis: true });
+  assert.equal(resolvedConflict.ok, true);
+
+  // 4. Ungrounded (UNVERIFIED) staff proposal: blind adoption rejected; rejection or verified-caveat modification passes
+  const ungroundedStaff = [
+    { role: 'cio', state: 'done', position: 'change — 外部キャッシュ層を新設すべき', evidence: 'UNVERIFIED' },
+  ];
+  assert.equal(parseDesign(fenced(design({
+    staffSynthesis: [{ role: 'cio', decision: 'adopted', rationale: '外部キャッシュ層をそのまま追加する' }],
+  })), { ...profiles, staffRoles: ['cio'], staff: ungroundedStaff, requireStaffSynthesis: true }).error, 'staff_synthesis_ungrounded_adoption:cio');
+
+  assert.equal(parseDesign(fenced(design({
+    staffSynthesis: [{ role: 'cio', decision: 'rejected', rationale: '根拠がUNVERIFIEDかつ今回の依頼範囲外のため却下' }],
+  })), { ...profiles, staffRoles: ['cio'], staff: ungroundedStaff, requireStaffSynthesis: true }).ok, true);
+
+  // 5. advisorTask includes evidence & conflict banner; advisorRepair emits targeted hints; packageTask surfaces staff triage
+  const cfg = loadFlowConfig({ file: '/nonexistent', apiOverride: false });
+  const adv = advisorTask({
+    config: cfg,
+    flow: {
+      id: 'flw_000000000002', size: 'M', risk: [],
+      request: { title: '通知の重複抑止', details: '重複通知を防ぐ', repo: '/Users/laa/dev/hermes-conduit' },
+      staff: [
+        ...conflictingStaff,
+        { role: 'cio', state: 'done', position: 'change — キャッシュ追加', evidence: 'UNVERIFIED', scope: '外部層', risk: 'none', acceptance: [] },
+      ],
+    },
+  });
+  assert.ok(adv.prompt.includes('[CONFLICT DETECTED:'));
+  assert.ok(adv.prompt.includes('evidence: bridge/src/routes/flow.mjs を確認済み'));
+  assert.ok(adv.prompt.includes('evidence [UNGROUNDED]: UNVERIFIED'));
+  assert.ok(advisorRepair('staff_synthesis_conflict_unresolved').includes('modified or rejected'));
+  assert.ok(advisorRepair('staff_synthesis_rationale_shallow:cto').includes('rubber-stamp'));
+  assert.ok(advisorRepair('staff_synthesis_ungrounded_adoption:cio').includes('UNVERIFIED'));
+  assert.ok(advisorRepair('requirement_0_acceptance_vague:a1').includes('observable'));
+  assert.ok(advisorRepair('requirement_0_acceptance_duplicate:a2').includes('Deduplicate'));
+
+  const briefWithTriage = packageTask({
+    pkg: { id: 'wp1', profile: 'neon-high', title: 'Bridge｜重複抑止', prompt: 'implement', repo: '/Users/laa/dev/hermes-conduit', owns: ['bridge/src/x.mjs'], after: [], purpose: 'p', completion: 'c', scope: 's', verification: 'node --test' },
+    design: { summary: '重複を抑止', staffSynthesis: [{ role: 'cio', decision: 'rejected', rationale: '範囲外のキャッシュ新設は却下' }] },
+    requirement: { title: '通知の重複抑止', acceptance: [{ id: 'a1', text: '同一キーが1回のみ送信される', check: 'node --test' }] },
+  });
+  assert.ok(briefWithTriage.prompt.includes('Staff triage'));
+  assert.ok(briefWithTriage.prompt.includes('cio [rejected]: 範囲外のキャッシュ新設は却下'));
+
+  // 6. synthesizeDesign handles stop + guardrail, ungrounded evidence, near-duplicates, and rejected notes
+  const synth = synthesizeDesign({
+    config: cfg,
+    flow: {
+      request: { title: '通知の重複を抑止する', details: '同じ通知を二度送らない', repo: null },
+      staff: [
+        { role: 'cto', state: 'done', position: 'stop — 既存トークン検証を外さないこと', evidence: 'bridge/src/auth.mjs 確認済み', scope: 'notify層のみ', risk: '認証バイパス', acceptance: ['同一キーの通知が1回のみ送信される', '適切に対応する'] },
+        { role: 'cos', state: 'done', position: 'go — 通知キーの重複排除', evidence: '運用ログ確認済み', scope: '重複整理', risk: '認証バイパス', acceptance: ['同一キーの通知が1回だけ送信される'] },
+        { role: 'cio', state: 'done', position: 'change — 別DBへ移行', evidence: 'UNVERIFIED', scope: 'DB移行', risk: 'none', acceptance: ['別DBで通知履歴が保存される'] },
+      ],
+    },
+  });
+  assert.deepEqual(synth.requirements[0].acceptance.map((a) => a.text), ['同一キーの通知が1回のみ送信される']);
+  assert.equal(synth.staffSynthesis.find((e) => e.role === 'cto').decision, 'modified');
+  assert.equal(synth.staffSynthesis.find((e) => e.role === 'cos').decision, 'rejected');
+  assert.equal(synth.staffSynthesis.find((e) => e.role === 'cio').decision, 'rejected');
+  assert.ok(synth.packages[0].prompt.includes('cio [rejected]:'));
+  assert.ok(synth.risks.some((r) => r.includes('stop concern')));
+  assert.ok(synth.risks.some((r) => r.includes('unverified evidence')));
 });

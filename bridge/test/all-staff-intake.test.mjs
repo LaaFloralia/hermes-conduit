@@ -9,6 +9,7 @@ import { createAllStaffFollowupStore } from '../src/all-staff-followups.mjs';
 import { followupsCommand } from '../src/cli-followups.mjs';
 import {
   detectPromise,
+  extractStaffSynthesisContext,
   isQuestion,
   ownerTextFromRow,
   readAllStaffAssistantRows,
@@ -80,6 +81,32 @@ test('ownerTextFromRow unwraps a mid-turn (steer) message and skips system rows'
   assert.equal(ownerTextFromRow({ content: '引継ぎ', displayMetadata: '{"completion_note":["x"]}' }), null);
   const multimodal = `\u0000json:${JSON.stringify([{ type: 'text', text: `${GROUP_PREFIX}\n表セルが見切れてる` }, { type: 'image_url', image_url: { url: 'data:' } }])}`;
   assert.equal(ownerTextFromRow({ content: multimodal }), '表セルが見切れてる\n[image]');
+  assert.equal(
+    ownerTextFromRow({
+      content: '[LAAグループ「All Staff」での発言です。]\n[このグループの前提: 設計相談]\n[専門の社員の判断が必要な時だけ]\n[議長ルール: 省略]\n・項目A\n・項目B',
+    }),
+    '・項目A\n・項目B',
+  );
+});
+
+test('extractStaffSynthesisContext tracks staff speakers and chair_wrap synthesis boundary', () => {
+  const rows = [
+    { rowId: 11, author: 'monet', speaker: 'laa-monet', wrap: false, settled: true, text: '@Ada @Iris 意見をください' },
+    { rowId: 12, author: 'staff', speaker: 'laa-cto', wrap: false, settled: true, text: '互換を保つべきです' },
+    { rowId: 13, author: 'staff', speaker: 'laa-design', wrap: false, settled: true, text: '見出しを簡潔にします' },
+  ];
+  const unsynth = extractStaffSynthesisContext(rows, { ownerRowId: 10 });
+  assert.deepEqual(unsynth.staffSpeakers, ['laa-cto', 'laa-design']);
+  assert.equal(unsynth.hasChairWrap, false);
+  assert.equal(unsynth.synthesized, false);
+
+  const wrapped = extractStaffSynthesisContext([
+    ...rows,
+    { rowId: 14, author: 'monet', speaker: 'laa-monet', wrap: true, settled: true, text: 'Adaの互換維持を採用、Iris案は余白のみ修正採用します。' },
+  ], { ownerRowId: 10 });
+  assert.equal(wrapped.hasChairWrap, true);
+  assert.equal(wrapped.synthesized, true);
+  assert.equal(wrapped.chairWrapRow.rowId, 14);
 });
 
 test('(a) a multi-bullet owner message is recorded 1 item : 1 follow-up with the verbatim text', async () => {

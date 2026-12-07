@@ -22,7 +22,7 @@ import { CODE_VERIFIER, GATE_HANDLER, gateChecks, MAX_CODE_REWORK, reworkText, v
 import { acceptancePatch, MECHANICAL } from '../verify/laa-verify.mjs';
 import { clampFlowLimits, needsAdvisor, pickAdvisor, RISKS, SHIPPED_LIMITS, SIZES } from './config.mjs';
 import { createFailureIndex, proposeImprovement } from './failure-index.mjs';
-import { parseDesign, parseSlip, parseVerdict } from './parse.mjs';
+import { detectStaffConflicts, parseDesign, parseSlip, parseVerdict } from './parse.mjs';
 import { advisorRepair, advisorTask, clipBytes, packageTask, reworkPrompt, staffPrompt, synthesizeDesign, verifyPrompt } from './prompts.mjs';
 import { mergeAcceptance } from './requirements.mjs';
 import { routePackageProfile } from './routing.mjs';
@@ -262,9 +262,11 @@ export function createFlowPipeline({ flows, inbox, requirements, projects, sessi
     }
     const current = flows.get(flow.id);
     if (!current.staff.every((row) => STAFF_DONE.includes(row.state))) return;
-    if (needsAdvisor(cfg, current)) {
+    const conflicts = detectStaffConflicts(current.staff);
+    if (needsAdvisor(cfg, current) || conflicts.hasConflict) {
       const profile = pickAdvisor(cfg);
-      flows.advance(flow.id, 'expanding', 'advising', { advisor: { profile, sessionId: null, state: 'pending', attempt: 0, repairs: 0, reason: null }, ...ok }, { note: profile });
+      const reason = !needsAdvisor(cfg, current) && conflicts.hasConflict ? 'staff_conflict' : null;
+      flows.advance(flow.id, 'expanding', 'advising', { advisor: { profile, sessionId: null, state: 'pending', attempt: 0, repairs: 0, reason }, ...ok }, { note: reason ? `${profile} (${reason})` : profile });
     } else {
       applyDesign(current, synthesizeDesign({ flow: current, config: cfg }), { from: 'expanding', advisor: { profile: null, sessionId: null, state: 'skipped', reason: `size_${current.size}` } });
     }
@@ -369,7 +371,8 @@ export function createFlowPipeline({ flows, inbox, requirements, projects, sessi
     if (flow.state !== 'advising' || advisor?.sessionId !== event.sessionId) return 'stale';
     const cfg = config();
     const row = advisor.sessionId ? sessionStore.get(advisor.sessionId) : null;
-    const staffRoles = (flow.staff ?? []).filter((item) => item.state === 'done').map((item) => item.role);
+    const doneStaff = (flow.staff ?? []).filter((item) => item.state === 'done');
+    const staffRoles = doneStaff.map((item) => item.role);
     let parsed;
     if (event.kind === 'session.error') parsed = { ok: false, error: 'advisor_session_error', fatal: true };
     else {
@@ -387,6 +390,7 @@ export function createFlowPipeline({ flows, inbox, requirements, projects, sessi
           defaultProfile: cfg.implementation.defaultProfile,
           root: ROOT,
           staffRoles,
+          staff: doneStaff,
           requireStaffSynthesis: advisor.requireStaffSynthesis === true && staffRoles.length > 0,
         });
         if (parsed.ok) { const problem = ownerTextProblem(parsed.design); if (problem) parsed = { ok: false, error: problem }; }

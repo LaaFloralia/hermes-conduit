@@ -191,9 +191,12 @@ function parseDesign(raw) {
     if (!Array.isArray(raw.staffSynthesis) || raw.staffSynthesis.length > 8) {
       throw badRequest('payload_invalid', 'design staffSynthesis lists up to 8 entries');
     }
+    const seenRoles = new Set();
     staffSynthesis = raw.staffSynthesis.map((entry) => {
       if (!entry || typeof entry !== 'object' || Array.isArray(entry)) throw badRequest('payload_invalid', 'invalid design staffSynthesis entry');
       if (typeof entry.role !== 'string' || !/^[a-z0-9_-]{1,24}$/.test(entry.role)) throw badRequest('payload_invalid', 'invalid design staffSynthesis role');
+      if (seenRoles.has(entry.role)) throw badRequest('payload_invalid', 'design staffSynthesis roles must be distinct');
+      seenRoles.add(entry.role);
       if (!['adopted', 'modified', 'rejected'].includes(entry.decision)) throw badRequest('payload_invalid', 'invalid design staffSynthesis decision');
       if (typeof entry.rationale !== 'string' || !entry.rationale.trim() || [...entry.rationale].length > 400 || entry.rationale.includes('\0')) {
         throw badRequest('payload_invalid', 'invalid design staffSynthesis rationale');

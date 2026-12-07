@@ -89,3 +89,41 @@ test('an agent cannot sidestep acceptance by withdrawing or by completing a flow
   change(plain, 'add', { title: '台帳の整理', source: 'ai' }, 'agent');
   assert.equal(change(plain, 'withdraw', {}, 'agent', projectRequirements(plain)[0].id), true);
 });
+
+test('design staffSynthesis rejects duplicate roles while keeping legacy design records valid', () => {
+  const record = project();
+  change(record, 'add', { title: '意見統合の検証', source: 'owner' }, 'owner');
+  const { id } = projectRequirements(record)[0];
+  const dup = thrown(() => change(record, 'update', {
+    acceptance,
+    flowId: FLOW,
+    design: {
+      flowId: FLOW,
+      summary: '統合結果',
+      advisedBy: 'neon-xhigh',
+      staff: ['cto', 'cos'],
+      staffSynthesis: [
+        { role: 'cto', decision: 'adopted', rationale: '互換維持を採用' },
+        { role: 'cto', decision: 'rejected', rationale: '重複エントリ' },
+      ],
+    },
+  }, 'bridge', id));
+  assert.equal(dup?.code, 'payload_invalid');
+  assert.match(dup?.message ?? '', /distinct/);
+
+  assert.equal(change(record, 'update', {
+    acceptance,
+    flowId: FLOW,
+    design: {
+      flowId: FLOW,
+      summary: '統合結果',
+      advisedBy: 'neon-xhigh',
+      staff: ['cto', 'cos'],
+      staffSynthesis: [
+        { role: 'cto', decision: 'adopted', rationale: '互換維持を採用' },
+        { role: 'cos', decision: 'modified', rationale: '重複を削り順序のみ反映' },
+      ],
+    },
+  }, 'bridge', id), true);
+  assert.equal(projectRequirements(record)[0].design.staffSynthesis.length, 2);
+});

@@ -1357,6 +1357,87 @@ test('staffSynthesis gate: advisor omitting staffSynthesis when staff contribute
   assert.equal(h.flows.get(flow.id).design.staffSynthesis.length, 2);
 });
 
+test('opinion synthesis end-to-end: S-size staff conflict escalates to advisor, rejects unresolved conflict/vague acceptance, and passes after repair', async (t) => {
+  const h = harness(t, {
+    staff: (member) => {
+      if (member.role === 'cto') {
+        return {
+          state: 'done', ms: 5,
+          position: 'stop — 既存APIスキーマを壊す変更は不可',
+          evidence: 'bridge/src/routes/projects.mjs 確認済み',
+          risk: '旧クライアントのパース失敗',
+          alternative: '後方互換の任意フィールドとして追加',
+          ask: 'none',
+          scope: 'Bridge互換層のみ',
+          acceptance: ['既存スキーマの後方互換テストがpassする'],
+        };
+      }
+      return {
+        state: 'done', ms: 5,
+        position: 'go — そのまま既存フィールドを置換',
+        evidence: 'UNVERIFIED',
+        risk: 'none',
+        alternative: 'none',
+        ask: 'none',
+        scope: '全置換',
+        acceptance: ['問題なく動作する'],
+      };
+    },
+  });
+
+  // Size S with no risk flags normally skips advisor, but staff conflict (stop vs go) MUST escalate.
+  const { flow } = await h.start({ size: 'S', risk: [] });
+  await h.settle();
+  assert.equal(h.flows.get(flow.id).state, 'advising');
+  assert.equal(h.flows.get(flow.id).advisor.reason, 'staff_conflict');
+  await h.settle();
+  const advisorSid = h.flows.get(flow.id).advisor.sessionId;
+  const advPrompt = h.calls.start.at(-1).task.prompt;
+  assert.ok(advPrompt.includes('[CONFLICT DETECTED:'));
+  assert.ok(advPrompt.includes('evidence [UNGROUNDED]: UNVERIFIED'));
+
+  // 1st advisor reply blindly adopts both conflicting roles -> refused & triggers repair with conflict hint
+  h.returns(advisorSid, designReply({
+    staffSynthesis: [
+      { role: 'cto', decision: 'adopted', rationale: '互換性維持の懸念をそのまま採用' },
+      { role: 'cos', decision: 'adopted', rationale: '全置換案もそのまま採用する' },
+    ],
+  }));
+  await h.settle();
+  assert.equal(h.flows.get(flow.id).state, 'advising');
+  assert.equal(h.flows.get(flow.id).advisor.repairs, 1);
+  assert.equal(h.flows.get(flow.id).advisor.reason, 'staff_synthesis_conflict_unresolved');
+  assert.match(h.calls.send[0].text, /staff_synthesis_conflict_unresolved/);
+  assert.match(h.calls.send[0].text, /modified or rejected/);
+
+  // 2nd advisor reply resolves the conflict, rejects ungrounded scope creep, and provides verifiable acceptance
+  h.returns(advisorSid, designReply({
+    staffSynthesis: [
+      { role: 'cto', decision: 'adopted', rationale: '既存API互換を守るため任意フィールド追加を採用' },
+      { role: 'cos', decision: 'rejected', rationale: '根拠がUNVERIFIEDかつ破壊的変更になるため全置換案を却下' },
+    ],
+    requirements: [{
+      title: 'Work一覧に件数を出す',
+      details: '後方互換を保って一覧見出しに件数を追加する',
+      acceptance: [
+        { id: 'a1', text: '既存スキーマの後方互換テストがexit 0で通る', check: 'node --test /Users/laa/dev/hermes-conduit/bridge/test/projects.test.mjs' },
+        { id: 'a2', text: '一覧見出しに件数が表示される', check: 'LOOK: 一覧見出しに件数が表示されることを確認' },
+      ],
+    }],
+  }));
+  await h.settle();
+  const designed = h.flows.get(flow.id);
+  assert.equal(designed.advisor.state, 'done');
+  assert.equal(designed.design.staffSynthesis.length, 2);
+  assert.equal(designed.design.staffSynthesis.find((e) => e.role === 'cos').decision, 'rejected');
+  const [req] = h.requirementsOf();
+  assert.equal(req.design.staffSynthesis.length, 2);
+  assert.equal(req.acceptance.length, 2);
+  await h.settle();
+  const wp1Start = h.calls.start.find((call) => call.requestId === `${flow.id}:wp1`);
+  assert.ok(wp1Start?.task?.prompt.includes('cos [rejected]: 根拠がUNVERIFIEDかつ破壊的変更になるため全置換案を却下'));
+});
+
 test('verify gate: startGate passes package/flow repo as cwd; advisory and check_unrunnable hand back without rework; mixed failures keep rework path', async (t) => {
   const h = harness(t, { config: { maxRework: 2, guards: { failureIndex: { enabled: true }, multiStageVerify: { enabled: true } } } });
   const findingStore = createFindingStore({ dir: h.dir, now: () => h.clock.now });

@@ -5,7 +5,7 @@
 // retried step sends byte-identical text and the session layer's request
 // digest recognises it as the same request.
 
-import { DESIGN_SCHEMA } from './parse.mjs';
+import { DESIGN_SCHEMA, detectStaffConflicts, isNearDuplicateText, isUngroundedEvidence, isVagueAcceptance } from './parse.mjs';
 import { formatKnownFailures } from './failure-index.mjs';
 import { formatMultiStageGuidance } from './verify-stages.mjs';
 import { XHIGH_REASONS } from './routing.mjs';
@@ -55,14 +55,30 @@ export function staffPrompt({ member, flow }) {
 function staffDigest(flow) {
   const rows = (flow.staff ?? []).filter((row) => row.state === 'done');
   if (!rows.length) return '(no staff contribution was returned)';
-  return rows.map((row) => [
-    `- ${row.role}: ${block(row.position)}`,
-    row.scope ? `  scope: ${row.scope}` : null,
-    row.risk ? `  risk: ${row.risk}` : null,
-    row.alternative && !/^none$/i.test(row.alternative) ? `  alternative: ${row.alternative}` : null,
-    row.ask && !/^none$/i.test(row.ask) ? `  ask: ${row.ask}` : null,
-    ...(row.acceptance ?? []).map((line) => `  acceptance: ${line}`),
-  ].filter(Boolean).join('\n')).join('\n');
+  const conflicts = detectStaffConflicts(rows);
+  const header = conflicts.hasConflict
+    ? `[CONFLICT DETECTED: ${[
+      conflicts.stopRoles.length ? `stop=${conflicts.stopRoles.join(',')}` : null,
+      conflicts.disagreePairs.length ? `disagree=${conflicts.disagreePairs.map((p) => `${p.from}->${p.with ?? 'peer'}`).join(',')}` : null,
+    ].filter(Boolean).join('; ')} — you MUST resolve the trade-off explicitly; do NOT adopt all conflicting sides verbatim]`
+    : null;
+  const body = rows.map((row) => {
+    const ev = String(row.evidence ?? '').trim();
+    const ungrounded = isUngroundedEvidence(ev);
+    const evLine = ev
+      ? `  evidence${ungrounded ? ' [UNGROUNDED]' : ''}: ${ev}`
+      : '  evidence: (not provided — verify before adopting)';
+    return [
+      `- ${row.role}: ${block(row.position)}`,
+      evLine,
+      row.scope ? `  scope: ${row.scope}` : null,
+      row.risk ? `  risk: ${row.risk}` : null,
+      row.alternative && !/^none$/i.test(row.alternative) ? `  alternative: ${row.alternative}` : null,
+      row.ask && !/^none$/i.test(row.ask) ? `  ask: ${row.ask}` : null,
+      ...(row.acceptance ?? []).map((line) => `  acceptance: ${line}`),
+    ].filter(Boolean).join('\n');
+  }).join('\n');
+  return header ? `${header}\n${body}` : body;
 }
 
 const designExample = (profiles) => JSON.stringify({
@@ -122,7 +138,7 @@ export function advisorTask({ flow, config }) {
     '',
     'RULES',
     `- Split the work into 1–8 packages that can each be given to one implementation session. Each package names the files it owns; two packages never own the same file. Use "after" for real dependencies only.`,
-    `- Staff opinion gate: when staff contributions are present, critically weigh each role's position/scope/risk/acceptance, drop duplicates or unrequested scope creep, and emit one "staffSynthesis" entry per returned role (decision: adopted | modified | rejected, rationale: concrete trade-off). Never concatenate staff bullets raw.`,
+    `- Staff opinion gate: when staff contributions are present, critically weigh each role's position/evidence/scope/risk/acceptance, drop duplicates, vague criteria, or unrequested scope creep, and emit one distinct "staffSynthesis" entry per returned role (decision: adopted | modified | rejected, rationale: concrete trade-off — never hollow rubber-stamps like "採用" or "OK"). Resolve stop/disagree conflicts explicitly (do not mark both opposing sides adopted) and never adopt UNVERIFIED/ungrounded claims without narrowing/verifying or rejecting them. Never concatenate staff bullets raw.`,
     buildAdvisorProfileRuleLine({ profiles, defaultProfile, claudeMaxActive }),
     '- Every requirement carries 1–12 acceptance items (≤600 bytes each for "check"): an observable result (Japanese) plus "check", which must be EITHER one shell command that exits 0 from /Users/laa exactly when the item holds (absolute paths or `cd /abs/dir && ...`; no prose, no expected-output notes, no arrows; assert with `test`, `grep -q`, `!`; runs unattended via `/bin/sh` with a minimal env, no secrets, no SSH agent) OR a sentence starting with `LOOK:` describing what a person must inspect (or left empty / null).',
     '- ownerDecisions (2–6 options, one recommended) is ONLY for the four owner-only kinds — marked 【必ず社長：本人の物理操作】, 【必ず社長：本人認証】, 【必ず社長：実口座の売買開始】 or 【必ず社長：最終採用】 — or for a new billing/contract/external publish/irreversible deletion action marked with its kind (e.g. 【必ず社長：課金】, 【必ず社長：契約】, 【必ず社長：公開】, 【必ず社長：削除】). Every other choice (design, technical or audio-source selection, parameters, verification start, implementation approach) you must decide yourself from the staff contributions and best practice and record under risks or in the package prompt; do not raise it in ownerDecisions.',
@@ -144,7 +160,22 @@ export function advisorTask({ flow, config }) {
 
 // Sent once when the adviser's reply could not be parsed.
 export function advisorRepair(error) {
-  return `Your reply could not be used: ${error}. Reply again with exactly one fenced json block of schema ${DESIGN_SCHEMA} as specified in the task, and nothing after it.`;
+  const code = String(error ?? '');
+  let hint = '';
+  if (code === 'staff_synthesis_required' || code.startsWith('staff_synthesis_missing_roles:') || code.startsWith('staff_synthesis_duplicate_role:')) {
+    hint = ' Emit exactly one distinct staffSynthesis entry per returned role with decision (adopted | modified | rejected) and a concrete trade-off rationale.';
+  } else if (code.startsWith('staff_synthesis_rationale_shallow:')) {
+    hint = ' Replace hollow rubber-stamp rationales ("採用"/"OK") with concrete trade-off, scope, or deduplication reasoning.';
+  } else if (code === 'staff_synthesis_conflict_unresolved') {
+    hint = ' Staff positions conflicted (stop/disagree): decide the trade-off and mark at least one opposing role modified or rejected with rationale instead of adopting every conflicting side.';
+  } else if (code.startsWith('staff_synthesis_ungrounded_adoption:')) {
+    hint = ' That role gave UNVERIFIED/ungrounded evidence: reject unverified claims or mark modified with a concrete verification step / caveat in rationale.';
+  } else if (code.includes('_acceptance_vague:')) {
+    hint = ' Replace vague acceptance text (e.g. "問題なく動作する"/"適切に対応する") with a concrete, observable, testable result and shell check or LOOK: instruction.';
+  } else if (code.includes('_acceptance_duplicate:')) {
+    hint = ' Deduplicate overlapping acceptance items within the same requirement instead of concatenating staff bullets.';
+  }
+  return `Your reply could not be used: ${error}.${hint} Reply again with exactly one fenced json block of schema ${DESIGN_SCHEMA} as specified in the task, and nothing after it.`;
 }
 
 // The brief of one implementation session: task, inputs, owned files, done
@@ -156,6 +187,9 @@ export function packageTask({ pkg, design, requirement, decisions = [], knownFai
   const acceptance = (requirement?.acceptance ?? []).map((item) => `- ${item.id}: ${item.text}${item.check ? ` — check: ${item.check}` : ''}`).join('\n');
   const answered = decisions.filter((item) => item.answer).map((item) => `- ${item.title}: ${item.answer}`).join('\n');
   const knownBlock = formatKnownFailures(knownFailures);
+  const synthesisLines = (Array.isArray(design?.staffSynthesis) ? design.staffSynthesis : [])
+    .map((entry) => `- ${entry.role} [${entry.decision}]: ${clip(entry.rationale, 200)}`)
+    .join('\n');
   const prompt = [
     `TASK: ${pkg.title}`,
     block(pkg.prompt),
@@ -163,6 +197,7 @@ export function packageTask({ pkg, design, requirement, decisions = [], knownFai
     'INPUTS',
     `- Requirement: ${clip(requirement?.title ?? '', 600)}`,
     design?.summary ? `- Design summary: ${design.summary}` : null,
+    synthesisLines ? `- Staff triage (follow Adopted/Modified; do NOT re-introduce Rejected scope):\n${synthesisLines}` : null,
     pkg.repo ? `- Repository: ${pkg.repo} (use this absolute path; the working directory is /Users/laa)` : null,
     pkg.after?.length ? `- Depends on packages already verified: ${pkg.after.join(', ')}` : null,
     answered ? `- Decisions already made:\n${answered}` : null,
@@ -200,78 +235,111 @@ export function packageTask({ pkg, design, requirement, decisions = [], knownFai
   };
 }
 
-const VAGUE_ACCEPTANCE_RE = /^(?:問題なく動作する|適切に対応する|良い感じに仕上げる|正常に動く|うまく動く|ちゃんと動く|確認済み|完了している)[。.]?$/u;
-const normBullet = (value) => String(value ?? '').normalize('NFKC').replace(/[\s「」『』・、。,:：()（）\[\]—\-]/gu, '').toLowerCase();
-
 // The design used when no adviser is consulted (size S without a risk flag):
-// critically filters, deduplicates, and records explicit staffSynthesis instead of
-// concatenating every staff bullet verbatim.
+// critically filters, deduplicates, checks evidence/conflicts, and records explicit
+// staffSynthesis instead of concatenating every staff bullet verbatim.
 export function synthesizeDesign({ flow, config }) {
   const doneStaff = (flow.staff ?? []).filter((row) => row.state === 'done');
-  const seenBullets = new Set();
+  const conflicts = detectStaffConflicts(doneStaff);
   const keptBullets = [];
   const staffSynthesis = [];
   const riskNotes = [];
-  const seenRisks = new Set();
+  const rawRisks = [];
   const synthesizedNotes = [];
+
+  const pushRisk = (role, text) => {
+    const clean = String(text ?? '').trim();
+    if (!clean || /^(none|なし)$/i.test(clean)) return;
+    if (rawRisks.some((prev) => isNearDuplicateText(prev, clean))) return;
+    if (riskNotes.length < 8) {
+      rawRisks.push(clean);
+      riskNotes.push(clip(`${role}: ${clean}`, 300));
+    }
+  };
 
   for (const row of doneStaff) {
     const rawBullets = Array.isArray(row.acceptance) ? row.acceptance : [];
+    const pos = String(row.position ?? '').trim();
+    const isStop = /^stop\b/i.test(pos);
+    const hasDisagree = /\bdisagree\b/i.test(pos);
+    const ungrounded = isUngroundedEvidence(row.evidence);
     let keptForRole = 0;
     let droppedDup = 0;
     let droppedVague = 0;
+    let droppedUngrounded = 0;
+
     for (const raw of rawBullets) {
       const text = String(raw ?? '').trim();
       if (!text) continue;
-      if (VAGUE_ACCEPTANCE_RE.test(text) || [...text].length < 4) {
+      if (isVagueAcceptance(text) || [...text].length < 4) {
         droppedVague += 1;
         continue;
       }
-      const norm = normBullet(text);
-      const isDup = [...seenBullets].some((prev) => prev === norm || (norm.length >= 10 && prev.length >= 10 && (prev.includes(norm) || norm.includes(prev))));
+      // Do not import new acceptance criteria verbatim from an ungrounded/speculative
+      // proposal or a pure stop-only objection when the role provided no verified facts.
+      if (ungrounded) {
+        droppedUngrounded += 1;
+        continue;
+      }
+      const isDup = keptBullets.some((prev) => isNearDuplicateText(prev, text));
       if (isDup) {
         droppedDup += 1;
         continue;
       }
       if (keptBullets.length < 12) {
-        seenBullets.add(norm);
         keptBullets.push(text);
         keptForRole += 1;
       } else {
         droppedDup += 1;
       }
     }
-    const riskText = String(row.risk ?? '').trim();
-    if (riskText && !/^(none|なし)$/i.test(riskText)) {
-      const normRisk = normBullet(riskText);
-      if (!seenRisks.has(normRisk) && riskNotes.length < 8) {
-        seenRisks.add(normRisk);
-        riskNotes.push(clip(`${row.role}: ${riskText}`, 300));
-      }
-    }
-    const pos = String(row.position ?? '').trim();
-    const isStop = /^stop\b/i.test(pos);
+
+    pushRisk(row.role, row.risk);
+    if (isStop) pushRisk(row.role, `stop concern (${clip(pos, 140)})`);
+    if (hasDisagree) pushRisk(row.role, `conflict (${clip(pos, 140)})`);
+    if (ungrounded) pushRisk(row.role, `unverified evidence (${clip(String(row.evidence ?? '').trim(), 120)})`);
+
     let decision = 'adopted';
     const reasons = [];
-    if (isStop && keptForRole === 0) {
+    if (isStop) {
+      decision = keptForRole > 0 ? 'modified' : 'rejected';
+      reasons.push(keptForRole > 0
+        ? `constrained scope with ${keptForRole} guardrail item(s) and logged stop concern to risks (${clip(pos, 100)})`
+        : `stop concern logged to risks (${clip(pos, 120)})`);
+      if (droppedDup) reasons.push(`deduplicated ${droppedDup}`);
+      if (droppedVague) reasons.push(`filtered ${droppedVague} vague`);
+      if (droppedUngrounded) reasons.push(`dropped ${droppedUngrounded} ungrounded item(s)`);
+    } else if (ungrounded) {
       decision = 'rejected';
-      reasons.push(`stop concern logged to risks (${clip(pos, 120)})`);
+      reasons.push(`ungrounded/unverified evidence (${clip(String(row.evidence ?? '').trim(), 80)})`);
+      if (droppedUngrounded) reasons.push(`dropped ${droppedUngrounded} unverified item(s)`);
+      if (droppedVague) reasons.push(`filtered ${droppedVague} vague`);
     } else if (keptForRole === 0 && rawBullets.length > 0) {
       decision = 'rejected';
       if (droppedDup) reasons.push(`${droppedDup} duplicate acceptance item(s) dropped`);
       if (droppedVague) reasons.push(`${droppedVague} vague/non-observable item(s) dropped`);
-    } else if (droppedDup > 0 || droppedVague > 0) {
+    } else if (hasDisagree || droppedDup > 0 || droppedVague > 0) {
       decision = 'modified';
-      reasons.push(`kept ${keptForRole} checkable item(s)`);
+      if (hasDisagree) reasons.push(`resolved disagreement (${clip(pos, 100)})`);
+      if (keptForRole > 0) reasons.push(`kept ${keptForRole} checkable item(s)`);
       if (droppedDup) reasons.push(`deduplicated ${droppedDup}`);
       if (droppedVague) reasons.push(`filtered ${droppedVague} vague`);
+    } else if (conflicts.hasConflict && conflicts.conflictRoles.includes(String(row.role ?? '').toLowerCase())) {
+      decision = 'modified';
+      reasons.push(keptForRole > 0
+        ? `reconciled conflict; kept ${keptForRole} verifiable item(s) within narrow scope`
+        : 'reconciled conflict without expanding scope');
     } else {
       reasons.push(keptForRole > 0 ? `adopted ${keptForRole} concrete acceptance item(s)` : 'adopted scope/risk input without expanding scope');
     }
-    staffSynthesis.push({ role: row.role, decision, rationale: clip(reasons.join('; '), 300) });
+
+    const rationale = clip(reasons.join('; '), 300);
+    staffSynthesis.push({ role: row.role, decision, rationale });
     if (decision !== 'rejected') {
       const detail = [row.scope, row.risk].filter((v) => v && !/^(none|なし)$/i.test(String(v).trim())).join(' / ');
       if (detail) synthesizedNotes.push(`- ${row.role} [${decision}]: ${clip(detail, 260)}`);
+    } else {
+      synthesizedNotes.push(`- ${row.role} [rejected]: ${clip(rationale, 220)}`);
     }
   }
 
