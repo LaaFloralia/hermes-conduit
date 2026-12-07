@@ -191,19 +191,414 @@ final class LAAAmbientTests: XCTestCase {
     }
 
     func testWidgetStillForProfilesAndTurnLinks() {
+        XCTAssertEqual(LAAWidgetStaffArt.known, Set(LAAStaff.allCases.map(\.rawValue)))
         XCTAssertEqual(LAAWidgetStaffArt.imageName(profile: "laa-monet"), "LAAStaffAvatar-monet")
         XCTAssertEqual(LAAWidgetStaffArt.imageName(profile: "laa-monet-dots"), "LAAStaffAvatar-monet")
         XCTAssertEqual(LAAWidgetStaffArt.imageName(profile: "LAA-Soap"), "LAAStaffAvatar-soap")
+        XCTAssertEqual(LAAWidgetStaffArt.imageName(profile: "laa-researcher"), "LAAStaffAvatar-researcher")
+        XCTAssertEqual(LAAWidgetStaffArt.imageName(profile: "laa-design"), "LAAStaffAvatar-design")
         XCTAssertNil(LAAWidgetStaffArt.imageName(profile: "default"))
         XCTAssertNil(LAAWidgetStaffArt.imageName(profile: nil))
         XCTAssertNil(LAAWidgetStaffArt.imageName(profile: "laa-nobody"))
         let link = ConduitAppLink.session(id: "abc", profile: "laa-cto", dashboard: "d1").url
         XCTAssertEqual(LAAWidgetStaffArt.profile(fromLink: link), "laa-cto")
         XCTAssertNil(LAAWidgetStaffArt.profile(fromLink: ConduitAppLink.session(id: "abc").url))
-        // Every name the widget asks for is in the extension's catalog.
-        for id in LAAWidgetStaffArt.known {
-            XCTAssertNotNil(UIImage(named: "LAAStaffAvatar-\(id)", in: Bundle(for: LAAAmbientTests.self), with: nil), id)
+        let bundle = Bundle(for: LAAAmbientTests.self)
+        // Every staff profile resolves its bundled widget avatar asset (including Fermi and Iris).
+        for staff in LAAStaff.allCases {
+            let profile = "laa-\(staff.rawValue)"
+            let expectedName = "LAAStaffAvatar-\(staff.rawValue)"
+            XCTAssertEqual(LAAWidgetStaffArt.imageName(profile: profile), expectedName, staff.rawValue)
+            XCTAssertNotNil(UIImage(named: expectedName, in: bundle, with: nil), expectedName)
         }
+        XCTAssertNotNil(UIImage(named: "LAAStaffAvatar-researcher", in: bundle, with: nil))
+        XCTAssertNotNil(UIImage(named: "LAAStaffAvatar-design", in: bundle, with: nil))
+    }
+
+    func testActiveCallHelperIgnoresLingeringFailedSheet() {
+        XCTAssertFalse(
+            LAAStaffCallActivityState.hasActiveCall(
+                isLiveVoiceCallActive: false,
+                hasLiveVoiceSession: false,
+                isNativeHermesCallActive: false,
+                isCarPlayVoiceSurfaceActive: false,
+                isWatchVoiceCallActive: false,
+                hasMinimisedLiveVoice: false
+            )
+        )
+        XCTAssertTrue(LAAStaffCallActivityState.hasActiveCall(isLiveVoiceCallActive: true, hasLiveVoiceSession: false, isNativeHermesCallActive: false, isCarPlayVoiceSurfaceActive: false, isWatchVoiceCallActive: false, hasMinimisedLiveVoice: false))
+        XCTAssertTrue(LAAStaffCallActivityState.hasActiveCall(isLiveVoiceCallActive: false, hasLiveVoiceSession: true, isNativeHermesCallActive: false, isCarPlayVoiceSurfaceActive: false, isWatchVoiceCallActive: false, hasMinimisedLiveVoice: false))
+        XCTAssertTrue(LAAStaffCallActivityState.hasActiveCall(isLiveVoiceCallActive: false, hasLiveVoiceSession: false, isNativeHermesCallActive: true, isCarPlayVoiceSurfaceActive: false, isWatchVoiceCallActive: false, hasMinimisedLiveVoice: false))
+        XCTAssertTrue(LAAStaffCallActivityState.hasActiveCall(isLiveVoiceCallActive: false, hasLiveVoiceSession: false, isNativeHermesCallActive: false, isCarPlayVoiceSurfaceActive: true, isWatchVoiceCallActive: false, hasMinimisedLiveVoice: false))
+        XCTAssertTrue(LAAStaffCallActivityState.hasActiveCall(isLiveVoiceCallActive: false, hasLiveVoiceSession: false, isNativeHermesCallActive: false, isCarPlayVoiceSurfaceActive: false, isWatchVoiceCallActive: true, hasMinimisedLiveVoice: false))
+        XCTAssertTrue(LAAStaffCallActivityState.hasActiveCall(isLiveVoiceCallActive: false, hasLiveVoiceSession: false, isNativeHermesCallActive: false, isCarPlayVoiceSurfaceActive: false, isWatchVoiceCallActive: false, hasMinimisedLiveVoice: true))
+        XCTAssertFalse(LAAStaffCallActivityState.hasActiveCall(in: nil))
+    }
+
+    // MARK: Live Activity controller lifecycle & serialization
+
+    private func callSnapshot(
+        context: LAAEmployeeCallContext = LAAEmployeeCallContext(profile: "laa-researcher", name: "Fermi", conversationID: "s-fermi"),
+        phase: LAAEmployeeCallPhase = .connected,
+        connectedAt: Date? = Date(timeIntervalSince1970: 1_800_000_000),
+        speaking: Bool = false,
+        muted: Bool = false,
+        activity: LAAEmployeeCallActivity = .ready
+    ) -> LAAEmployeeCallSnapshot {
+        LAAEmployeeCallSnapshot(
+            context: context,
+            phase: phase,
+            connectedAt: connectedAt,
+            muted: muted,
+            speaking: speaking,
+            activity: activity
+        )
+    }
+
+    func testControllerManualEndDismissesImmediatelyWithBalancedBackgroundTask() async {
+        let backend = FakeLAAStaffCallActivityBackend()
+        let controller = LAAStaffCallActivityController(
+            backend: backend,
+            flushDelay: .milliseconds(15),
+            heartbeatInterval: .seconds(60)
+        )
+        let context = LAAEmployeeCallContext(profile: "laa-researcher", name: "Fermi", conversationID: "s1")
+
+        controller.follow(callSnapshot(context: context, phase: .connected))
+        XCTAssertEqual(backend.activeIDs, ["act-1"])
+
+        controller.follow(callSnapshot(context: context, phase: .ending))
+        await controller.waitForPendingMutations()
+
+        XCTAssertTrue(backend.activeIDs.isEmpty)
+        XCTAssertEqual(backend.endedRecords.map(\.id), ["act-1"])
+        XCTAssertEqual(backend.endedRecords.map(\.policy), [.immediate])
+        XCTAssertEqual(backend.bgBeginCount, 1)
+        XCTAssertEqual(backend.bgEndCount, 1)
+
+        // Starting a second call and ending via nil snapshot also dismisses immediately.
+        let context2 = LAAEmployeeCallContext(profile: "laa-design", name: "Iris", conversationID: "s2")
+        controller.follow(callSnapshot(context: context2, phase: .connected))
+        XCTAssertEqual(backend.activeIDs, ["act-2"])
+
+        controller.follow(nil)
+        await controller.waitForPendingMutations()
+
+        XCTAssertTrue(backend.activeIDs.isEmpty)
+        XCTAssertEqual(backend.endedRecords.map(\.id), ["act-1", "act-2"])
+        XCTAssertEqual(backend.endedRecords.map(\.policy), [.immediate, .immediate])
+        XCTAssertEqual(backend.bgBeginCount, 2)
+        XCTAssertEqual(backend.bgEndCount, 2)
+    }
+
+    func testControllerFailedAndEndedSnapshotsDismissImmediately() async {
+        let backend = FakeLAAStaffCallActivityBackend()
+        let controller = LAAStaffCallActivityController(
+            backend: backend,
+            flushDelay: .milliseconds(15),
+            heartbeatInterval: .seconds(60)
+        )
+        let ctx1 = LAAEmployeeCallContext(profile: "laa-researcher", name: "Fermi", conversationID: "s1")
+        controller.follow(callSnapshot(context: ctx1, phase: .connected))
+        controller.follow(callSnapshot(context: ctx1, phase: .failed("remote disconnect")))
+        await controller.waitForPendingMutations()
+
+        XCTAssertTrue(backend.activeIDs.isEmpty)
+        XCTAssertEqual(backend.endedRecords.map(\.id), ["act-1"])
+        XCTAssertEqual(backend.endedRecords.map(\.policy), [.immediate])
+        XCTAssertEqual(backend.bgBeginCount, backend.bgEndCount)
+
+        let ctx2 = LAAEmployeeCallContext(profile: "laa-design", name: "Iris", conversationID: "s2")
+        controller.follow(callSnapshot(context: ctx2, phase: .connected))
+        controller.follow(callSnapshot(context: ctx2, phase: .ended))
+        await controller.waitForPendingMutations()
+
+        XCTAssertTrue(backend.activeIDs.isEmpty)
+        XCTAssertEqual(backend.endedRecords.map(\.id), ["act-1", "act-2"])
+        XCTAssertEqual(backend.endedRecords.map(\.policy), [.immediate, .immediate])
+        XCTAssertEqual(backend.bgBeginCount, backend.bgEndCount)
+    }
+
+    func testControllerDisabledSettingEndsActiveAndRefusesNewActivities() async {
+        let backend = FakeLAAStaffCallActivityBackend()
+        let controller = LAAStaffCallActivityController(
+            backend: backend,
+            flushDelay: .milliseconds(15),
+            heartbeatInterval: .seconds(60)
+        )
+        let ctx = LAAEmployeeCallContext(profile: "laa-cfo", name: "Morgan", conversationID: "s1")
+        controller.follow(callSnapshot(context: ctx, phase: .connected))
+        XCTAssertEqual(backend.activeIDs, ["act-1"])
+
+        backend.isLiveActivitiesSettingEnabled = false
+        controller.follow(callSnapshot(context: ctx, phase: .connected, speaking: true))
+        await controller.waitForPendingMutations()
+
+        XCTAssertTrue(backend.activeIDs.isEmpty)
+        XCTAssertEqual(backend.endedRecords.map(\.id), ["act-1"])
+        XCTAssertEqual(backend.endedRecords.map(\.policy), [.immediate])
+
+        // Reconcile while disabled also sweeps any pre-existing OS orphan.
+        backend.seedOrphan(id: "orphan-disabled", phase: .listening)
+        controller.reconcile(hasActiveCall: true)
+        await controller.waitForPendingMutations()
+
+        XCTAssertTrue(backend.activeIDs.isEmpty)
+        XCTAssertEqual(backend.endedRecords.map(\.id), ["act-1", "orphan-disabled"])
+        XCTAssertEqual(backend.bgBeginCount, backend.bgEndCount)
+    }
+
+    func testControllerLifecycleObserversSweepOrphansAcrossLaunchForegroundBackgroundAndTerminate() async {
+        let backend = FakeLAAStaffCallActivityBackend()
+        let center = NotificationCenter()
+        var callActive = false
+        let controller = LAAStaffCallActivityController(
+            backend: backend,
+            flushDelay: .milliseconds(15),
+            heartbeatInterval: .seconds(60),
+            notificationCenter: center,
+            activeCallProvider: { callActive }
+        )
+        controller.installLifecycleObservers()
+        defer { controller.uninstallLifecycleObservers() }
+
+        // Cold-launch orphan sweep.
+        backend.seedOrphan(id: "orphan-launch-1", phase: .listening)
+        backend.seedOrphan(id: "orphan-launch-2", phase: .speaking)
+        controller.reconcile(hasActiveCall: false)
+        await controller.waitForPendingMutations()
+        XCTAssertTrue(backend.activeIDs.isEmpty)
+        XCTAssertEqual(backend.endedRecords.map(\.id), ["orphan-launch-1", "orphan-launch-2"])
+        XCTAssertEqual(backend.endedRecords.map(\.policy), [.immediate, .immediate])
+
+        // Foreground orphan sweep when no call is active (e.g. failed call sheet lingering).
+        backend.seedOrphan(id: "orphan-fg", phase: .listening)
+        callActive = false
+        center.post(name: UIApplication.didBecomeActiveNotification, object: nil)
+        await controller.waitForPendingMutations()
+        XCTAssertTrue(backend.activeIDs.isEmpty)
+        XCTAssertTrue(backend.endedRecords.contains { $0.id == "orphan-fg" && $0.policy == .immediate })
+
+        // Background sweep when no call is active wraps dismissal in a background task.
+        backend.seedOrphan(id: "orphan-bg", phase: .listening)
+        let bgBefore = backend.bgBeginCount
+        center.post(name: UIApplication.didEnterBackgroundNotification, object: nil)
+        XCTAssertEqual(backend.bgBeginCount, bgBefore + 1, "background task must start synchronously on didEnterBackground")
+        await controller.waitForPendingMutations()
+        XCTAssertTrue(backend.activeIDs.isEmpty)
+        XCTAssertTrue(backend.endedRecords.contains { $0.id == "orphan-bg" && $0.policy == .immediate })
+        XCTAssertEqual(backend.bgBeginCount, backend.bgEndCount)
+
+        // Backgrounding while a call IS active keeps the tracked call alive.
+        let ctx = LAAEmployeeCallContext(profile: "laa-researcher", name: "Fermi", conversationID: "s-live")
+        controller.follow(callSnapshot(context: ctx, phase: .connected))
+        callActive = true
+        center.post(name: UIApplication.didEnterBackgroundNotification, object: nil)
+        await controller.waitForPendingMutations()
+        XCTAssertEqual(backend.activeIDs, ["act-1"])
+
+        // Termination synchronously triggers endAll() without hopping through a nested Task.
+        let termBgBefore = backend.bgBeginCount
+        center.post(name: UIApplication.willTerminateNotification, object: nil)
+        XCTAssertEqual(backend.bgBeginCount, termBgBefore + 1, "willTerminate must synchronously begin endAll() on main actor")
+        await controller.waitForPendingMutations()
+        XCTAssertTrue(backend.activeIDs.isEmpty)
+        XCTAssertTrue(backend.endedRecords.contains { $0.id == "act-1" && $0.policy == .immediate })
+        XCTAssertEqual(backend.bgBeginCount, backend.bgEndCount)
+    }
+
+    func testControllerStrayDuplicateCleanupPreservesActiveTrackedCall() async {
+        let backend = FakeLAAStaffCallActivityBackend()
+        let controller = LAAStaffCallActivityController(
+            backend: backend,
+            flushDelay: .milliseconds(15),
+            heartbeatInterval: .seconds(60)
+        )
+        let ctx = LAAEmployeeCallContext(profile: "laa-design", name: "Iris", conversationID: "s-iris")
+        controller.follow(callSnapshot(context: ctx, phase: .connected))
+        backend.seedOrphan(id: "stray-dup-1", phase: .listening)
+        backend.seedOrphan(id: "stray-dup-2", phase: .speaking)
+
+        controller.reconcile(hasActiveCall: true)
+        await controller.waitForPendingMutations()
+
+        XCTAssertEqual(backend.activeIDs, ["act-1"])
+        XCTAssertEqual(backend.endedRecords.map(\.id), ["stray-dup-1", "stray-dup-2"])
+        XCTAssertEqual(backend.endedRecords.map(\.policy), [.immediate, .immediate])
+        XCTAssertEqual(backend.bgBeginCount, backend.bgEndCount)
+    }
+
+    func testControllerSerializesInFlightFlushBeforeEndImmediate() async {
+        let backend = FakeLAAStaffCallActivityBackend()
+        var entered = false
+        var updateEntered: CheckedContinuation<Void, Never>?
+        var releaseUpdate: CheckedContinuation<Void, Never>?
+        backend.onUpdate = { _, _ in
+            entered = true
+            updateEntered?.resume()
+            updateEntered = nil
+            await withCheckedContinuation { cont in
+                releaseUpdate = cont
+            }
+        }
+        let controller = LAAStaffCallActivityController(
+            backend: backend,
+            flushDelay: .milliseconds(10),
+            heartbeatInterval: .seconds(60)
+        )
+        let ctx = LAAEmployeeCallContext(profile: "laa-researcher", name: "Fermi", conversationID: "s-flush-race")
+        controller.follow(callSnapshot(context: ctx, phase: .connected))
+        controller.follow(callSnapshot(context: ctx, phase: .connected, speaking: true))
+
+        if !entered {
+            await withCheckedContinuation { cont in
+                updateEntered = cont
+            }
+        }
+
+        // Trigger endAll() while the flush update is mid-flight.
+        controller.endAll()
+        await Task.yield()
+        XCTAssertTrue(backend.endedRecords.isEmpty, "end() must wait for in-flight flush update to finish")
+
+        releaseUpdate?.resume()
+        releaseUpdate = nil
+        await controller.waitForPendingMutations()
+
+        let updateFinishIdx = backend.events.firstIndex(of: .updateFinish(id: "act-1", phase: .speaking))
+        let endStartIdx = backend.events.firstIndex(of: .endStart(id: "act-1", phase: .ended, policy: .immediate))
+        XCTAssertNotNil(updateFinishIdx)
+        XCTAssertNotNil(endStartIdx)
+        if let u = updateFinishIdx, let e = endStartIdx {
+            XCTAssertLessThan(u, e, "in-flight flush update must finish strictly before end()")
+        }
+        let updatesAfterEnd = backend.events.dropFirst((endStartIdx ?? 0) + 1).filter {
+            if case .updateStart = $0 { return true }
+            return false
+        }
+        XCTAssertTrue(updatesAfterEnd.isEmpty, "no update may fire after end()")
+        XCTAssertEqual(backend.bgBeginCount, backend.bgEndCount)
+    }
+
+    func testControllerSerializesInFlightHeartbeatBeforeEndImmediate() async {
+        let backend = FakeLAAStaffCallActivityBackend()
+        var entered = false
+        var heartbeatEntered: CheckedContinuation<Void, Never>?
+        var releaseHeartbeat: CheckedContinuation<Void, Never>?
+        var gateConsumed = false
+        backend.onUpdate = { _, _ in
+            guard !gateConsumed else { return }
+            gateConsumed = true
+            entered = true
+            heartbeatEntered?.resume()
+            heartbeatEntered = nil
+            await withCheckedContinuation { cont in
+                releaseHeartbeat = cont
+            }
+        }
+        let controller = LAAStaffCallActivityController(
+            backend: backend,
+            flushDelay: .seconds(60),
+            heartbeatInterval: .milliseconds(15)
+        )
+        let ctx = LAAEmployeeCallContext(profile: "laa-researcher", name: "Fermi", conversationID: "s-hb-race")
+        controller.follow(callSnapshot(context: ctx, phase: .connected))
+
+        if !entered {
+            await withCheckedContinuation { cont in
+                heartbeatEntered = cont
+            }
+        }
+
+        // End while heartbeat update is suspended in-flight.
+        controller.endAll()
+        await Task.yield()
+        XCTAssertTrue(backend.endedRecords.isEmpty, "end() must wait for in-flight heartbeat update")
+
+        releaseHeartbeat?.resume()
+        releaseHeartbeat = nil
+        await controller.waitForPendingMutations()
+
+        // Sleep past several heartbeat intervals to confirm heartbeat never resurrects the activity.
+        try? await Task.sleep(for: .milliseconds(60))
+        await controller.waitForPendingMutations()
+
+        let updateFinishIdx = backend.events.firstIndex(of: .updateFinish(id: "act-1", phase: .listening))
+        let endStartIdx = backend.events.firstIndex(of: .endStart(id: "act-1", phase: .ended, policy: .immediate))
+        XCTAssertNotNil(updateFinishIdx)
+        XCTAssertNotNil(endStartIdx)
+        if let u = updateFinishIdx, let e = endStartIdx {
+            XCTAssertLessThan(u, e, "in-flight heartbeat update must finish strictly before end()")
+        }
+        let updatesAfterEnd = backend.events.dropFirst((endStartIdx ?? 0) + 1).filter {
+            if case .updateStart = $0 { return true }
+            return false
+        }
+        XCTAssertTrue(updatesAfterEnd.isEmpty, "heartbeat must never update after end()")
+        XCTAssertTrue(backend.activeIDs.isEmpty)
+        XCTAssertEqual(backend.bgBeginCount, backend.bgEndCount)
+    }
+
+    func testControllerCoalescedUpdateDuringInFlightFlushIsRescheduledNotDropped() async {
+        let backend = FakeLAAStaffCallActivityBackend()
+        var firstEntered = false
+        var secondEntered = false
+        var firstUpdateEntered: CheckedContinuation<Void, Never>?
+        var releaseFirstUpdate: CheckedContinuation<Void, Never>?
+        var secondUpdateFinished: CheckedContinuation<Void, Never>?
+        var updateCount = 0
+        backend.onUpdate = { _, state in
+            updateCount += 1
+            if updateCount == 1 {
+                firstEntered = true
+                firstUpdateEntered?.resume()
+                firstUpdateEntered = nil
+                await withCheckedContinuation { cont in
+                    releaseFirstUpdate = cont
+                }
+            } else if state.callPhase == .muted {
+                secondEntered = true
+                secondUpdateFinished?.resume()
+                secondUpdateFinished = nil
+            }
+        }
+        let controller = LAAStaffCallActivityController(
+            backend: backend,
+            flushDelay: .milliseconds(15),
+            heartbeatInterval: .seconds(60)
+        )
+        let ctx = LAAEmployeeCallContext(profile: "laa-design", name: "Iris", conversationID: "s-coalesce")
+        controller.follow(callSnapshot(context: ctx, phase: .connected))
+        controller.follow(callSnapshot(context: ctx, phase: .connected, speaking: true))
+
+        if !firstEntered {
+            await withCheckedContinuation { cont in
+                firstUpdateEntered = cont
+            }
+        }
+
+        // Two updates arrive while the first update is suspended in-flight.
+        controller.follow(callSnapshot(context: ctx, phase: .connected, activity: .thinking))
+        controller.follow(callSnapshot(context: ctx, phase: .connected, muted: true))
+
+        releaseFirstUpdate?.resume()
+        releaseFirstUpdate = nil
+        if !secondEntered {
+            await withCheckedContinuation { cont in
+                secondUpdateFinished = cont
+            }
+        }
+        await controller.waitForPendingMutations()
+
+        let updatedPhases: [LAAStaffCallPhase] = backend.events.compactMap {
+            if case .updateFinish(_, let phase) = $0 { return phase }
+            return nil
+        }
+        XCTAssertEqual(updatedPhases, [.speaking, .muted], "mid-flight coalesced state must be flushed instead of dropped")
+
+        controller.endAll()
+        await controller.waitForPendingMutations()
+        XCTAssertEqual(backend.bgBeginCount, backend.bgEndCount)
     }
 
     // MARK: Watch
@@ -274,7 +669,7 @@ final class LAAAmbientTests: XCTestCase {
         let model = try XCTUnwrap(LAAStaffAmbientPanelModel.make(profile: "laa-cio", routines: rows, model: "gpt-6.1-sol",
                                                                  lastActivity: now.addingTimeInterval(-120), now: now))
         XCTAssertEqual(model.name, "Shannon")
-        XCTAssertEqual(model.role, "CIO")
+        XCTAssertEqual(model.role, LAAStaff.cio.role)
         XCTAssertEqual(model.model, "GPT 6.1 Sol")
         XCTAssertNotNil(model.lastActivity)
         guard case .loaded(let list) = model.routines else { return XCTFail("routines") }
@@ -289,6 +684,97 @@ final class LAAAmbientTests: XCTestCase {
         XCTAssertNil(failed?.model, "an empty model reads as unknown")
         XCTAssertNil(failed?.lastActivity)
         XCTAssertNil(LAAStaffAmbientPanelModel.make(profile: "default", routines: [], model: nil, lastActivity: nil))
+    }
+}
+
+@MainActor
+private final class FakeLAAStaffCallActivityBackend: LAAStaffCallActivityBackend {
+    enum Event: Equatable {
+        case request(id: String, profile: String, phase: LAAStaffCallPhase)
+        case updateStart(id: String, phase: LAAStaffCallPhase)
+        case updateFinish(id: String, phase: LAAStaffCallPhase)
+        case endStart(id: String, phase: LAAStaffCallPhase, policy: LAAStaffCallActivityDismissalPolicy)
+        case endFinish(id: String, phase: LAAStaffCallPhase, policy: LAAStaffCallActivityDismissalPolicy)
+        case bgBegin(name: String)
+        case bgEnd(name: String)
+    }
+
+    struct EndedRecord: Equatable {
+        let id: String
+        let state: LAAStaffCallAttributes.ContentState
+        let policy: LAAStaffCallActivityDismissalPolicy
+    }
+
+    var isLiveActivitiesSettingEnabled = true
+    var areActivitiesEnabled = true
+    var onUpdate: (@MainActor (String, LAAStaffCallAttributes.ContentState) async -> Void)?
+
+    private var nextID = 0
+    private var records: [LAAStaffCallActivityRecord] = []
+    private(set) var events: [Event] = []
+    private(set) var endedRecords: [EndedRecord] = []
+    private(set) var bgBeginCount = 0
+    private(set) var bgEndCount = 0
+
+    var activeIDs: [String] {
+        records.filter { !$0.isDismissed }.map(\.id)
+    }
+
+    func seedOrphan(id: String, phase: LAAStaffCallPhase, connectedAt: Date? = Date(timeIntervalSince1970: 1_800_000_000)) {
+        records.append(LAAStaffCallActivityRecord(
+            id: id,
+            state: LAAStaffCallAttributes.ContentState(phase: phase, connectedAt: connectedAt),
+            isDismissed: false
+        ))
+    }
+
+    func existingActivities() -> [LAAStaffCallActivityRecord] {
+        records
+    }
+
+    func request(attributes: LAAStaffCallAttributes, state: LAAStaffCallAttributes.ContentState, staleDate: Date?) throws -> String {
+        nextID += 1
+        let id = "act-\(nextID)"
+        records.append(LAAStaffCallActivityRecord(id: id, state: state, isDismissed: false))
+        events.append(.request(id: id, profile: attributes.profile, phase: state.callPhase))
+        return id
+    }
+
+    func update(id: String, state: LAAStaffCallAttributes.ContentState, staleDate: Date?) async {
+        events.append(.updateStart(id: id, phase: state.callPhase))
+        if let onUpdate {
+            await onUpdate(id, state)
+        }
+        if let idx = records.firstIndex(where: { $0.id == id }) {
+            records[idx] = LAAStaffCallActivityRecord(id: id, state: state, isDismissed: records[idx].isDismissed)
+        }
+        events.append(.updateFinish(id: id, phase: state.callPhase))
+    }
+
+    func end(
+        id: String,
+        state: LAAStaffCallAttributes.ContentState,
+        staleDate: Date?,
+        dismissalPolicy: LAAStaffCallActivityDismissalPolicy
+    ) async {
+        events.append(.endStart(id: id, phase: state.callPhase, policy: dismissalPolicy))
+        if let idx = records.firstIndex(where: { $0.id == id }) {
+            records[idx] = LAAStaffCallActivityRecord(id: id, state: state, isDismissed: true)
+        }
+        endedRecords.append(EndedRecord(id: id, state: state, policy: dismissalPolicy))
+        events.append(.endFinish(id: id, phase: state.callPhase, policy: dismissalPolicy))
+    }
+
+    func beginBackgroundTask(name: String) -> @MainActor () -> Void {
+        bgBeginCount += 1
+        events.append(.bgBegin(name: name))
+        var finished = false
+        return { [weak self] in
+            guard !finished else { return }
+            finished = true
+            self?.bgEndCount += 1
+            self?.events.append(.bgEnd(name: name))
+        }
     }
 }
 #endif

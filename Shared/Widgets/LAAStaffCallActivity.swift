@@ -8,7 +8,10 @@ import ActivityKit
 /// 48 pt) for a profile id such as `laa-cfo`. Dots uses Monet's, as in the
 /// app; any other profile has none and the card keeps its status disc.
 enum LAAWidgetStaffArt {
-    static let known: Set<String> = ["monet", "monet-uncensored", "argus", "cfo", "cio", "cos", "cso", "cto", "soap"]
+    static let known: Set<String> = [
+        "monet", "monet-uncensored", "argus", "cfo", "cio", "cos", "cso", "cto",
+        "researcher", "design", "soap",
+    ]
 
     static func imageName(profile: String?) -> String? {
         guard let raw = profile?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased(),
