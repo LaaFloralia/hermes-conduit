@@ -477,7 +477,9 @@ test('on_hold pools emit onHold:true, retired Refuseless is excluded, and local 
       'local-qwen3.5-9b-abliterated': { label: 'Qwen 3.5 9B Abliterated', modelId: 'qwen3.5-abliterated:9b' },
       'local-qwen3.5-4b-abliterated': { label: 'Qwen 3.5 4B Abliterated', modelId: 'qwen3.5-abliterated:4b' },
       'colab-gemma-4-26b-a4b': { label: 'Gemma 4 26B', modelId: 'laa-colab-open-llm' },
-      'colab-qwen4-35b-a3b': { label: 'Qwen 4 35B Uncensored', modelId: 'laa-colab-open-llm-qwen4' },
+      'colab-qwen4-35b-a3b': { label: 'Qwen 4 35B Uncensored', modelId: 'laa-colab-open-llm-qwen4', uncensored: true },
+      'colab-qwen4-35b-a3b-std': { label: 'Qwen 4 35B Standard', modelId: 'laa-colab-open-llm-qwen4-std', uncensored: false },
+      'colab-qwen3.5-122b-a10b': { label: 'Qwen 3.5 122B (retired)', modelId: 'laa-colab-open-llm-heavy', uncensored: true, status: 'retired' },
       'gpt-6.2-sol': { label: 'GPT-6.2 Sol', modelId: 'gpt-6.2-sol' },
       'minimax-m4': { label: 'MiniMax M4', modelId: 'minimax-m4' },
       'kimi-abliterated': { label: 'Kimi Abliterated', modelId: 'kimi-k3.1-pro-abliterated' },
@@ -489,6 +491,8 @@ test('on_hold pools emit onHold:true, retired Refuseless is excluded, and local 
       'pi-local-uncensored-4b-medium': { model: 'local-qwen3.5-4b-abliterated', harness: 'pi-local', effort: 'medium', manual: true, pool: 'local' },
       'pi-colab-llm-medium': { model: 'colab-gemma-4-26b-a4b', harness: 'pi-colab-llm', effort: 'medium', manual: true, pool: 'colab-llm' },
       'pi-colab-qwen4-medium': { model: 'colab-qwen4-35b-a3b', harness: 'pi-colab-llm', effort: 'medium', manual: true, pool: 'colab-llm' },
+      'pi-colab-qwen4-std-medium': { model: 'colab-qwen4-35b-a3b-std', harness: 'pi-colab-llm', effort: 'medium', manual: true, pool: 'colab-llm' },
+      'pi-colab-heavy-medium': { model: 'colab-qwen3.5-122b-a10b', harness: 'pi-colab-llm', effort: 'medium', manual: true, pool: 'colab-llm' },
       'pi-sol-medium': { model: 'gpt-6.2-sol', harness: 'pi', effort: 'medium', manual: true, pool: 'chatgpt-sub' },
       'pi-minimax-m4-high': { model: 'minimax-m4', harness: 'pi-opencode-go', effort: 'high', manual: true, pool: 'opencode-go' },
       'pi-kimi-abliterated-high': { model: 'kimi-abliterated', harness: 'pi-refuseless', effort: 'high', manual: true, pool: 'refuseless' },
@@ -499,6 +503,8 @@ test('on_hold pools emit onHold:true, retired Refuseless is excluded, and local 
       { kind: 'work', status: 'manual', work: { provider: 'pi-local', model: '{{id:local-qwen3.5-4b-abliterated}}', thinking: null } },
       { kind: 'work', status: 'manual', work: { provider: 'pi-colab-llm', model: '{{id:colab-gemma-4-26b-a4b}}', thinking: null } },
       { kind: 'work', status: 'manual', work: { provider: 'pi-colab-llm', model: '{{id:colab-qwen4-35b-a3b}}', thinking: null } },
+      { kind: 'work', status: 'manual', work: { provider: 'pi-colab-llm', model: '{{id:colab-qwen4-35b-a3b-std}}', thinking: null } },
+      { kind: 'work', status: 'manual', work: { provider: 'pi-colab-llm', model: '{{id:colab-qwen3.5-122b-a10b}}', thinking: null } },
       { kind: 'work', status: 'manual', work: { provider: 'pi', model: '{{id:gpt-6.2-sol}}', thinking: 'medium' } },
       { kind: 'work', status: 'manual', work: { provider: 'pi-opencode-go', model: '{{id:minimax-m4}}', thinking: null } },
       { kind: 'work', status: 'manual', work: { provider: 'pi-refuseless', model: '{{id:kimi-abliterated}}', thinking: 'high' } },
@@ -526,6 +532,8 @@ test('on_hold pools emit onHold:true, retired Refuseless is excluded, and local 
         { harnessId: 'pi', model: 'local-qwen3.5-4b-abliterated', profiles: ['pi-local-uncensored-4b-medium'], defaultEffort: 'medium', surfaces: ['session', 'chat'] },
         { harnessId: 'pi', model: 'colab-gemma-4-26b-a4b', profiles: ['pi-colab-llm-medium'], defaultEffort: 'medium', surfaces: ['session', 'chat'] },
         { harnessId: 'pi', model: 'colab-qwen4-35b-a3b', profiles: ['pi-colab-qwen4-medium'], defaultEffort: 'medium', surfaces: ['session', 'chat'] },
+        { harnessId: 'pi', model: 'colab-qwen4-35b-a3b-std', profiles: ['pi-colab-qwen4-std-medium'], defaultEffort: 'medium', surfaces: ['session', 'chat'] },
+        { harnessId: 'pi', model: 'colab-qwen3.5-122b-a10b', profiles: ['pi-colab-heavy-medium'], defaultEffort: 'medium', surfaces: ['session', 'chat'] },
         { harnessId: 'pi', model: 'gpt-6.2-sol', profiles: ['pi-sol-medium'], defaultEffort: 'medium', surfaces: ['session', 'chat'] },
         { harnessId: 'pi', model: 'minimax-m4', profiles: ['pi-minimax-m4-high'], defaultEffort: 'high', surfaces: ['session', 'chat'] },
         { harnessId: 'pi', model: 'kimi-abliterated', profiles: ['pi-kimi-abliterated-high'], defaultEffort: 'high', surfaces: ['session', 'chat'] },
@@ -548,6 +556,15 @@ test('on_hold pools emit onHold:true, retired Refuseless is excluded, and local 
   assert.equal(byModel['laa-colab-open-llm-qwen4'].billing, 'Colab A100 · Pi（公開データ専用・無検閲）');
   assert.equal(byModel['laa-colab-open-llm-qwen4'].nonConfidential, true);
   assert.equal(byModel['laa-colab-open-llm-qwen4'].uncensored, true);
+  // 2026-12-07: per-model safety — standard Qwen 4 is explicitly non-uncensored, manual, public-only; retired rows are hidden.
+  const std = byModel['laa-colab-open-llm-qwen4-std'];
+  assert.equal(std.uncensored, false);
+  assert.equal(std.nonConfidential, true);
+  assert.equal(std.manual, true);
+  assert.equal(std.billing, 'Colab A100 · Pi（公開データ専用・通常版）');
+  assert.equal(opts.profiles.find((p) => p.id === 'pi-colab-qwen4-std-medium').uncensored, false);
+  assert.equal(byModel['laa-colab-open-llm-heavy'], undefined, 'retired Colab Qwen 3.5 122B must not appear');
+  assert.equal(opts.profiles.some((p) => p.id === 'pi-colab-heavy-medium'), false);
   for (const held of ['gpt-6.2-sol', 'minimax-m4']) {
     assert.equal(byModel[held].onHold, true, held);
   }
@@ -557,6 +574,10 @@ test('on_hold pools emit onHold:true, retired Refuseless is excluded, and local 
   const piChatByModel = Object.fromEntries(opts.chat.models.filter((m) => m.chatProvider === 'laa-pi').map((m) => [m.chatModel, m]));
   assert.equal(piChatByModel['qwen3.5:4b'].chatProvider, 'laa-pi');
   assert.equal(piChatByModel['laa-colab-open-llm-qwen4'].chatProvider, 'laa-pi');
+  assert.equal(piChatByModel['laa-colab-open-llm-qwen4'].uncensored, true);
+  assert.equal(piChatByModel['laa-colab-open-llm-qwen4-std'].uncensored, false);
+  assert.equal(piChatByModel['laa-colab-open-llm-qwen4-std'].manual, true);
+  assert.equal(piChatByModel['laa-colab-open-llm-heavy'], undefined);
   assert.equal(piChatByModel['gpt-6.2-sol'].onHold, true);
   assert.equal(piChatByModel['minimax-m4'].onHold, true);
   assert.equal(piChatByModel['kimi-k3.1-pro-abliterated'], undefined);

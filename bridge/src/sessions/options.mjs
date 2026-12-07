@@ -55,11 +55,8 @@ function billingLabel(provider, model) {
       if (model === 'colab-qwen4-35b-a3b' || model === 'laa-colab-open-llm-qwen4') {
         return 'Colab A100 · Pi（公開データ専用・無検閲）';
       }
-      if (model === 'colab-qwen3.5-122b-a10b' || model === 'laa-colab-open-llm-heavy') {
-        return 'Colab A100 · Pi（公開データ専用・Heavy MoE）';
-      }
-      if (model === 'colab-qwen3.6-35b-a3b' || model === 'laa-colab-open-llm-qwen36') {
-        return 'Colab L4 · Pi（公開データ専用・中位MoE）';
+      if (model === 'colab-qwen4-35b-a3b-std' || model === 'laa-colab-open-llm-qwen4-std') {
+        return 'Colab A100 · Pi（公開データ専用・通常版）';
       }
       return 'Colab L4 · Pi（公開データ専用・高速）';
     case 'pi-local':
@@ -136,6 +133,10 @@ function pickerOptions(table, availability) {
   for (const row of Array.isArray(picker?.models) ? picker.models : []) {
     const { harnessId, model, defaultEffort, surfaces } = row ?? {};
     const modelId = table.models?.[model]?.modelId;
+    // HQ keeps retired models as history-only rows (status 'retired'); they are never offered.
+    if (table.models?.[model]?.status === 'retired') continue;
+    // Per-model safety classification from HQ (models.<id>.uncensored) wins over the route default.
+    const declaredUncensored = typeof table.models?.[model]?.uncensored === 'boolean' ? table.models[model].uncensored : null;
     if (!knownHarnesses.has(harnessId) || typeof modelId !== 'string' || !Array.isArray(row.profiles)
       || !Array.isArray(surfaces) || !surfaces.some((surface) => surface === 'session' || surface === 'chat')) continue;
     const choices = [];
@@ -151,7 +152,7 @@ function pickerOptions(table, availability) {
       // Paid/API and Colab uncensored routes remain manual opt-in; Antigravity 3p seats require a matching active or manual HQ entrance.
       const metered = MANUAL_API_ROUTES.has(provider);
       const manualOptIn = MANUAL_OPT_IN_ROUTES.has(provider);
-      const uncensored = UNCENSORED_ROUTES.has(provider) || /abliterated|uncensored/i.test(modelId);
+      const uncensored = declaredUncensored ?? (UNCENSORED_ROUTES.has(provider) || /abliterated|uncensored/i.test(modelId));
       const agy3p = provider === 'antigravity' && !model.startsWith('gemini-');
       const isOrchestrator = ORCHESTRATOR_MODELS.has(model) || ORCHESTRATOR_MODELS.has(modelId);
       if (isOrchestrator && provider !== 'antigravity') continue;
@@ -163,7 +164,7 @@ function pickerOptions(table, availability) {
       choices.push(withAvailability({ id, label: table.models[model].label ?? modelId, provider,
         model: wire, effort, fast: fastSupported(provider, modelId),
         ...(billing ? { billing } : {}),
-        ...(uncensored ? { uncensored: true } : {}),
+        ...(uncensored ? { uncensored: true } : declaredUncensored === false ? { uncensored: false } : {}),
         ...(nonConfidential ? { nonConfidential: true } : {}),
         ...(onHold ? { onHold: true } : {}),
         ...(metered ? { manual: true, metered: true } : (provider === 'dsh' || manualOptIn || profile.manual === true || isOrchestrator) ? { manual: true, metered: false } : {}) },
@@ -190,7 +191,7 @@ function pickerOptions(table, availability) {
       ...(first.billing ? { billing: first.billing } : {}),
       ...(first.available === false ? { available: false, unavailableReason: first.unavailableReason } : {}),
       ...('fastHarness' in first ? { fastHarness: first.fastHarness } : {}),
-      ...(anyUncensored ? { uncensored: true } : {}),
+      ...(anyUncensored ? { uncensored: true } : declaredUncensored === false ? { uncensored: false } : {}),
       ...(anyNonConfidential ? { nonConfidential: true } : {}),
       ...(anyOnHold ? { onHold: true } : {}),
       ...(anyMetered ? { metered: true, manual: true } : allManual ? { manual: true } : {}),
@@ -213,7 +214,7 @@ function pickerOptions(table, availability) {
         provider, model: first.model, chatProvider, chatModel: modelId, label: table.models[model].label ?? modelId,
         efforts: [...efforts], defaultEffort,
         ...(first.billing ? { billing: first.billing } : {}),
-        ...(anyUncensored ? { uncensored: true } : {}),
+        ...(anyUncensored ? { uncensored: true } : declaredUncensored === false ? { uncensored: false } : {}),
         ...(anyNonConfidential ? { nonConfidential: true } : {}),
         ...(anyOnHold ? { onHold: true } : {}),
         ...(anyMetered ? { metered: true, manual: true } : allManual ? { manual: true } : {}) });
