@@ -328,6 +328,7 @@ export function detectReportDebt({
   const expirePending = [];
   const work = [];
   const promiseMarks = [];
+  const retirePromises = [];
   const confirmationMarks = [];
   const clearConfirmations = [];
 
@@ -364,19 +365,52 @@ export function detectReportDebt({
     }
   }
 
-  // Track which owner message UIDs already have an active follow-up covering them
+  // Track which owner message UIDs already have a non-cancelled follow-up covering them
+  // (including `completed` items so finished requests never spawn duplicate zombie promises),
+  // and map non-promise follow-ups per owner UID so superseded open promises auto-retire.
   const coveredOwnerUids = new Set();
+  const nonPromiseByOwnerUid = new Map();
   for (const item of items) {
-    if (!item || item.status === 'cancelled' || item.status === 'completed') continue;
-    if (item.intakeMessageUid) coveredOwnerUids.add(item.intakeMessageUid);
+    if (!item || item.status === 'cancelled') continue;
+    const isNonPromise = itemKind(item) !== 'promise';
+    if (item.intakeMessageUid) {
+      coveredOwnerUids.add(item.intakeMessageUid);
+      if (isNonPromise && !nonPromiseByOwnerUid.has(item.intakeMessageUid)) {
+        nonPromiseByOwnerUid.set(item.intakeMessageUid, item.id);
+      }
+    }
     if (Array.isArray(item.ownerItems)) {
       for (const oi of item.ownerItems) {
-        if (oi?.messageUid) coveredOwnerUids.add(oi.messageUid);
+        if (oi?.messageUid) {
+          coveredOwnerUids.add(oi.messageUid);
+          if (isNonPromise && !nonPromiseByOwnerUid.has(oi.messageUid)) {
+            nonPromiseByOwnerUid.set(oi.messageUid, item.id);
+          }
+        }
       }
     }
   }
   for (const c of create) {
     if (c.intakeMessageUid) coveredOwnerUids.add(c.intakeMessageUid);
+  }
+
+  // Retire open auto-created `promise` items whose owner message is already covered by
+  // a real non-promise follow-up (e.g., created concurrently or after the Monet reply).
+  const retiredPromiseSet = new Set();
+  for (const item of items) {
+    if (!item || itemKind(item) !== 'promise') continue;
+    if (!['waiting', 'ready', 'in_progress', 'triggered'].includes(item.status)) continue;
+    if (hasValidOwnerReply(item)) continue;
+    const ownerUid = item.promise?.ownerMessageUid ?? item.intakeMessageUid ?? null;
+    const supersededBy = ownerUid ? nonPromiseByOwnerUid.get(ownerUid) : null;
+    if (supersededBy && supersededBy !== item.id) {
+      retiredPromiseSet.add(item.id);
+      retirePromises.push({
+        followupId: item.id,
+        supersededBy,
+        ownerMessageUid: ownerUid,
+      });
+    }
   }
 
   // 2. R4: scan Monet native/wrap assistant rows for "report later" promises
@@ -526,7 +560,8 @@ export function detectReportDebt({
   // 3. Per-item work state, auto-bind (laa-owner-note:<evt>), pendingReport promotion/expiry, and debt classification
   const debtEntries = [];
   const effectiveItems = items.map((item) => {
-    if (!item || !['in_progress', 'triggered'].includes(item.status)) return item;
+    if (!item || retiredPromiseSet.has(item.id)) return item ? { ...item, status: 'cancelled' } : item;
+    if (!['in_progress', 'triggered'].includes(item.status)) return item;
     const nextWork = computeWorkState(item, { sessionIndex, inboxBySession });
     const isTrivialNone = item.work == null && nextWork.state === 'none';
     if (!isTrivialNone && JSON.stringify(item.work ?? null) !== JSON.stringify(nextWork)) {
@@ -703,5 +738,5 @@ export function detectReportDebt({
     entries: debtEntries.slice(0, MAX_DEBT_ENTRIES),
   };
 
-  return { create, bind, promote, expirePending, answers, work, promiseMarks, confirmationMarks, clearConfirmations, debt };
+  return { create, bind, promote, expirePending, answers, work, promiseMarks, retirePromises, confirmationMarks, clearConfirmations, debt };
 }

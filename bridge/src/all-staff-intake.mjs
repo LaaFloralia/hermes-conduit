@@ -77,8 +77,10 @@ export function detectOwnerConfirmation(text) {
   };
 }
 
+const URL_RE = /https?:\/\/[^\s<>()]+/giu;
+
 export function isQuestion(text) {
-  const clean = typeof text === 'string' ? text.trim() : '';
+  const clean = typeof text === 'string' ? text.replace(URL_RE, '').trim() : '';
   if (!clean) return false;
   return QUESTION_RE.test(clean);
 }
