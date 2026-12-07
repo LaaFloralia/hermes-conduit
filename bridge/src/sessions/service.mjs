@@ -270,16 +270,19 @@ export function createSessionService({
     const check = (profile) => typeof quotaGate === 'function' ? quotaGate({ profile, role, isChild: parent !== null,
       ...(parent ? { parentProvider, parentAgentId } : {}) }) : { decision: 'block', reason: 'gate_unavailable' };
     const options = launchChoices();
+    const claudeMax = typeof choices.claudeMax === 'function' ? choices.claudeMax() : undefined;
+    const registry = typeof choices.registry === 'function' ? choices.registry() : undefined;
     const lookup = (id) => options.profiles.find((item) => item.id === id) ?? options.switchProfiles?.find((item) => item.id === id);
+    const standingProviders = claudeMax === false ? ['antigravity'] : ['claude', 'antigravity'];
     const standingOffered = (id) => {
-      const item = isStandingProfile(id) ? lookup(id) : null;
-      return item?.available !== false && ['claude', 'antigravity'].includes(item?.provider) ? item : null;
+      const item = isStandingProfile(id, { claudeMax, registry }) ? lookup(id) : null;
+      return item?.available !== false && standingProviders.includes(item?.provider) ? item : null;
     };
     let autoRoute = null;
     let admission = null;
     if (automatic) {
       const grade = await raiseGrade(floor, { decider: flowGrader });
-      const plan = planRoute(grade, { isChild: parent !== null, parentProvider, role });
+      const plan = planRoute(grade, { isChild: parent !== null, parentProvider, role, claudeMax, registry });
       admission = await admitRoute(plan, { check, offered: standingOffered, quotaError: quotaBlockedError });
       profile = plan.profile;
       autoRoute = { ...grade, policy: ROUTE_POLICY, worker: plan.worker, advisor: plan.advisor };

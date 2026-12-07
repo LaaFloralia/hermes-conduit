@@ -3,7 +3,7 @@
 // laa-personal-agent resolves profiles against. Reading the same file keeps the
 // app from offering a profile the wrapper would refuse.
 
-import { readFileSync } from 'node:fs';
+import { readFileSync, statSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { resolvePaseoBin } from '../config.mjs';
@@ -12,7 +12,52 @@ import { providerAvailability, withAvailability } from './availability.mjs';
 import { entranceProfiles, workRoute } from './entrance-profiles.mjs';
 import { geminiApiOverrideActive } from './gemini-api-override.mjs';
 
-const DEFAULT_PROFILE = 'opus-high';
+export const CLAUDE_SUBSCRIPTION_PROFILE_RE = /^(?:opus|sonnet|mythos|haiku|fable)-/i;
+
+export function isClaudeSubscriptionProfile(id, table = null) {
+  if (typeof id !== 'string' || !id) return false;
+  const entry = table?.profiles?.[id];
+  if (entry && typeof entry === 'object') {
+    return entry.harness === 'claude' || entry.pool === 'claude-ultra';
+  }
+  return CLAUDE_SUBSCRIPTION_PROFILE_RE.test(id);
+}
+
+export function claudeMaxEnabled(table) {
+  if (table?.availability?.claudeMax && typeof table.availability.claudeMax.enabled === 'boolean') {
+    return table.availability.claudeMax.enabled;
+  }
+  const poolStatus = table?.pools?.['claude-ultra']?.status;
+  if (poolStatus === 'stopped' || poolStatus === 'retired' || poolStatus === 'ended') {
+    return false;
+  }
+  return true;
+}
+
+function disabledClaudeHarnesses(table) {
+  if (claudeMaxEnabled(table)) return new Set();
+  const harnesses = table?.availability?.claudeMax?.harnesses;
+  return new Set(Array.isArray(harnesses) && harnesses.length ? harnesses : ['claude']);
+}
+
+let registryCache = { file: null, mtimeMs: -1, table: null };
+
+export function readModelsRegistry({ file = resolveModelsFile() } = {}) {
+  try {
+    const mtimeMs = statSync(file).mtimeMs;
+    if (registryCache.file === file && registryCache.mtimeMs === mtimeMs) return registryCache.table;
+    const table = JSON.parse(readFileSync(file, 'utf8'));
+    registryCache = { file, mtimeMs, table };
+    return table;
+  } catch {
+    return null;
+  }
+}
+
+export function claudeMaxEnabledFromFile({ file = resolveModelsFile() } = {}) {
+  const table = readModelsRegistry({ file });
+  return table ? claudeMaxEnabled(table) : true;
+}
 // The harnesses a Work session can run on; one that cannot run now keeps its place with the
 // engine's reason on its label (availability.mjs). Antigravity is the Google AI Pro
 // subscription (Sub2→Sub3→Sub4). Muse and Dots are not offered (2026-11-23: Work has no Muse
@@ -119,6 +164,8 @@ function entranceExists(table, profile, statuses = ['manual']) {
 // the launch contract; display harness ids need not equal the provider id.
 function pickerOptions(table, availability) {
   const picker = table.picker;
+  const claudeMax = claudeMaxEnabled(table);
+  const disabledHarnesses = disabledClaudeHarnesses(table);
   const harnesses = (Array.isArray(picker?.harnesses) ? picker.harnesses : [])
     .filter((row) => typeof row?.id === 'string' && typeof row.name === 'string' && Number.isFinite(row.order))
     .map(({ id, name, order, kind }) => ({ id, name, order, kind: kind ?? id }))
@@ -128,7 +175,11 @@ function pickerOptions(table, availability) {
   const profiles = new Map();
   const models = [];
   const chatModels = new Map();
-  const defaultProfile = picker?.defaultProfile;
+  const rawDefault = picker?.defaultProfile;
+  const parentDefaults = table.dispatch?.parentDefaults ?? {};
+  const defaultProfile = (!claudeMax && typeof rawDefault === 'string' && isClaudeSubscriptionProfile(rawDefault, table))
+    ? (parentDefaults.antigravity ?? parentDefaults.hermes ?? 'neon-high')
+    : rawDefault;
   let validDefault = false;
   for (const row of Array.isArray(picker?.models) ? picker.models : []) {
     const { harnessId, model, defaultEffort, surfaces } = row ?? {};
@@ -145,7 +196,8 @@ function pickerOptions(table, availability) {
       const profile = table.profiles?.[id];
       if (profile?.model !== model || Object.hasOwn(table.aliases ?? {}, id) || typeof profile.effort !== 'string') continue;
       const { harness: provider, effort } = profile;
-      if (RETIRED_PROVIDERS.has(provider) || table.pools?.[profile.pool]?.status === 'retired') continue;
+      if (RETIRED_PROVIDERS.has(provider) || disabledHarnesses.has(provider)
+        || ['retired', 'stopped'].includes(table.pools?.[profile.pool]?.status)) continue;
       const first = choices[0];
       if (typeof provider !== 'string' || (first && first.provider !== provider) || efforts.has(effort)) continue;
       const wire = wireModel(provider, modelId);
@@ -236,12 +288,16 @@ function pickerOptions(table, availability) {
 
 export function sessionOptionsFrom(table, availability = null) {
   if (Object.hasOwn(table ?? {}, 'picker')) return pickerOptions(table, availability);
+  const claudeMax = claudeMaxEnabled(table);
+  const disabledHarnesses = disabledClaudeHarnesses(table);
   const aliases = table?.aliases ?? {};
   const manualProfiles = new Set(table?.dispatch?.manual_profiles ?? []);
   const paidRoute = (profile) => Object.hasOwn(PAID_ROUTES, profile.harness);
   const choices = Object.entries(table?.profiles ?? {})
-    .filter(([id, profile]) => profile && !Object.hasOwn(aliases, id) &&
-      (profile.manual !== true || (!paidRoute(profile) && manualProfiles.has(id)) || entranceExists(table, profile, ['manual'])))
+    .filter(([id, profile]) => profile && !Object.hasOwn(aliases, id)
+      && !disabledHarnesses.has(profile.harness)
+      && !['retired', 'stopped'].includes(table?.pools?.[profile.pool]?.status)
+      && (profile.manual !== true || (!paidRoute(profile) && manualProfiles.has(id)) || entranceExists(table, profile, ['manual'])))
     .filter(([, profile]) => WORK_HARNESSES.includes(profile.harness) &&
       (!paidRoute(profile) || profile.manual === true) && typeof profile.effort === 'string');
   const automaticIds = choices.filter(([, profile]) => profile.manual !== true).map(([id]) => id);
@@ -260,10 +316,16 @@ export function sessionOptionsFrom(table, availability = null) {
         ...(paidRoute(profile) ? { metered: true } : {}),
       }, availability?.(profile.harness) ?? null);
     });
+  const parentDefaults = table?.dispatch?.parentDefaults ?? {};
+  const registryDefault = [
+    parentDefaults.antigravity,
+    parentDefaults.hermes,
+    ...(claudeMax ? [parentDefaults.claude] : []),
+  ].find((id) => typeof id === 'string' && automaticIds.includes(id));
   return {
     profiles,
     switchProfiles: entranceProfiles(table, profiles),
-    defaultProfile: automaticIds.includes(DEFAULT_PROFILE) ? DEFAULT_PROFILE : (automaticIds[0] ?? null),
+    defaultProfile: registryDefault ?? (automaticIds[0] ?? null),
     defaultMode: 'bypass',
   };
 }
@@ -294,13 +356,22 @@ export function sessionOptionsReader({ file = resolveModelsFile(), availability 
     if (!savedPin && !sameProfileResume) return null;
     const table = readTable();
     const profile = table?.profiles?.[id];
+    const disabledHarnesses = disabledClaudeHarnesses(table);
     if (!table?.picker || !profile || Object.hasOwn(table.aliases ?? {}, id)
+      || disabledHarnesses.has(profile.harness)
+      || ['retired', 'stopped'].includes(table.pools?.[profile.pool]?.status)
       || !SUBSCRIPTION_PROVIDERS.has(profile.harness) || typeof profile.effort !== 'string') return null;
     if (!savedPin && (profile.manual === true || (table.dispatch?.manual_profiles ?? []).includes(id))) return null;
     const model = table.models?.[profile.model];
     if (typeof model?.modelId !== 'string') return null;
     return withAvailability({ id, provider: profile.harness, model: wireModel(profile.harness, model.modelId),
       effort: profile.effort }, availability?.get(profile.harness) ?? null);
+  };
+  readOptions.claudeMax = () => {
+    try { return claudeMaxEnabled(readTable()); } catch { return true; }
+  };
+  readOptions.registry = () => {
+    try { return readTable(); } catch { return null; }
   };
   return readOptions;
 }

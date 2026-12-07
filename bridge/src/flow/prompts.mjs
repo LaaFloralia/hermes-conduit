@@ -9,6 +9,7 @@ import { DESIGN_SCHEMA } from './parse.mjs';
 import { formatKnownFailures } from './failure-index.mjs';
 import { formatMultiStageGuidance } from './verify-stages.mjs';
 import { XHIGH_REASONS } from './routing.mjs';
+import { claudeMaxEnabledFromFile, isClaudeSubscriptionProfile } from '../sessions/options.mjs';
 
 const clip = (value, chars) => { const all = [...String(value ?? '')]; return all.length > chars ? `${all.slice(0, chars - 1).join('')}…` : all.join(''); };
 const block = (value) => String(value ?? '').trim() || '(none)';
@@ -75,9 +76,38 @@ const designExample = (profiles) => JSON.stringify({
   risks: ['…'], ownerDecisions: [{ title: '日本語', summary: '日本語', options: ['案A', '案B'], recommended: 0, impact: '【必ず社長：本人の物理操作】…' }],
 }, null, 1);
 
+function buildAdvisorProfileRuleLine({ profiles, defaultProfile, claudeMaxActive }) {
+  if (claudeMaxActive) {
+    return `- "profile" is one of: ${profiles.join(', ')}. Default ${defaultProfile}. Parent package profiles stay strictly non-DSH (under temporary Gemini API override use pi-api-neon-high / pi-api-hydrogen-high; otherwise ordinary coding, wiring, UI implementation from an existing spec, verification, ops and large multi-part work -> neon-high (default); neon-xhigh ONLY for visual design/Studio/image/motion, genuinely hard optimization or architecture, or when the owner asked for XHigh in words, and such a package must set "xhighReason" to one of ${XHIGH_REASONS.join(', ')} and name it in its title or purpose (the Bridge seat gate moves an unjustified neon-xhigh to neon-high); heavy Claude-side architecture/implementation -> opus-max (via laa-quota-gate); simple/light (docs, ledger, records, settings, renames, small well-specified fixes) -> agy-opus-medium, agy-opus-high when the task needs care (always the agy-opus-* id, never opus-*: laa-quota-gate substitutes opus-medium / opus-high only when Antigravity 3p is closed, Hydrogen only when both are closed), Japanese drafting -> hydrogen-high, mythos-high only when the design states why the package is non-confidential hard design or important design direction (manual seat, CVP boundary, no substitute)). Implementation parents may spawn child-only SWE-2.1 (swe-high) + DSH (deepseek-flash-high, LAA_DSH_TOOLS_PROFILE=worker, non-private tasks only; never dsh-refuseless, never DSH parents or flow packages, never retired seats).`;
+  }
+  const hasAgyOpus = profiles.includes('agy-opus-medium') || profiles.includes('agy-opus-high');
+  const simpleSeat = profiles.includes('agy-opus-medium')
+    ? 'agy-opus-medium'
+    : (profiles.includes('hydrogen-high') ? 'hydrogen-high' : defaultProfile);
+  const careSeat = profiles.includes('agy-opus-high')
+    ? 'agy-opus-high'
+    : (profiles.includes('neon-high') ? 'neon-high' : defaultProfile);
+  const draftingSeat = profiles.includes('hydrogen-high')
+    ? 'hydrogen-high'
+    : (profiles.includes('hydrogen-medium') ? 'hydrogen-medium' : defaultProfile);
+  const simpleClause = hasAgyOpus
+    ? `simple/light (docs, ledger, records, settings, renames, small well-specified fixes) -> ${simpleSeat}, ${careSeat} when the task needs care (laa-quota-gate substitutes Hydrogen when Antigravity 3p is closed)`
+    : `simple/light (docs, ledger, records, settings, renames, small well-specified fixes) -> ${simpleSeat}, ${careSeat} when the task needs care`;
+  return `- "profile" is one of: ${profiles.join(', ')}. Default ${defaultProfile}. Parent package profiles stay strictly non-DSH (under temporary Gemini API override use pi-api-neon-high / pi-api-hydrogen-high; otherwise ordinary coding, wiring, UI implementation from an existing spec, verification, ops and large multi-part work -> ${defaultProfile} (default); neon-xhigh ONLY for visual design/Studio/image/motion, genuinely hard optimization or architecture, or when the owner asked for XHigh in words, and such a package must set "xhighReason" to one of ${XHIGH_REASONS.join(', ')} and name it in its title or purpose (the Bridge seat gate moves an unjustified neon-xhigh to ${defaultProfile}); ${simpleClause}, Japanese drafting -> ${draftingSeat}). Implementation parents may spawn child-only SWE-2.1 (swe-high) + DSH (deepseek-flash-high, LAA_DSH_TOOLS_PROFILE=worker, non-private tasks only; never dsh-refuseless, never DSH parents or flow packages, never retired seats).`;
+}
+
 export function advisorTask({ flow, config }) {
   const { request, size, risk } = flow;
-  const profiles = config.implementation.allowedProfiles;
+  const rawProfiles = config.implementation.allowedProfiles;
+  const claudeMaxFlag = typeof config?.claudeMax === 'boolean' ? config.claudeMax : claudeMaxEnabledFromFile();
+  const profiles = claudeMaxFlag ? rawProfiles : rawProfiles.filter((id) => !isClaudeSubscriptionProfile(id));
+  const claudeMaxActive = claudeMaxFlag && (
+    profiles.some((id) => isClaudeSubscriptionProfile(id))
+    || (config.advisorProfiles ?? []).some((entry) => isClaudeSubscriptionProfile(entry?.profile))
+  );
+  const defaultProfile = claudeMaxFlag || !isClaudeSubscriptionProfile(config.implementation.defaultProfile)
+    ? config.implementation.defaultProfile
+    : (profiles.includes('neon-high') ? 'neon-high' : profiles[0]);
   const prompt = [
     'You are the design adviser for one owner requirement. Produce the design that implementation sessions will be dispatched from. Read what you need (repositories, project rules, existing code) before deciding; do not implement, do not dispatch, do not edit files.',
     '',
@@ -93,7 +123,7 @@ export function advisorTask({ flow, config }) {
     'RULES',
     `- Split the work into 1–8 packages that can each be given to one implementation session. Each package names the files it owns; two packages never own the same file. Use "after" for real dependencies only.`,
     `- Staff opinion gate: when staff contributions are present, critically weigh each role's position/scope/risk/acceptance, drop duplicates or unrequested scope creep, and emit one "staffSynthesis" entry per returned role (decision: adopted | modified | rejected, rationale: concrete trade-off). Never concatenate staff bullets raw.`,
-    `- "profile" is one of: ${profiles.join(', ')}. Default ${config.implementation.defaultProfile}. Parent package profiles stay strictly non-DSH (under temporary Gemini API override use pi-api-neon-high / pi-api-hydrogen-high; otherwise ordinary coding, wiring, UI implementation from an existing spec, verification, ops and large multi-part work -> neon-high (default); neon-xhigh ONLY for visual design/Studio/image/motion, genuinely hard optimization or architecture, or when the owner asked for XHigh in words, and such a package must set "xhighReason" to one of ${XHIGH_REASONS.join(', ')} and name it in its title or purpose (the Bridge seat gate moves an unjustified neon-xhigh to neon-high); heavy Claude-side architecture/implementation -> opus-max (via laa-quota-gate); simple/light (docs, ledger, records, settings, renames, small well-specified fixes) -> agy-opus-medium, agy-opus-high when the task needs care (always the agy-opus-* id, never opus-*: laa-quota-gate substitutes opus-medium / opus-high only when Antigravity 3p is closed, Hydrogen only when both are closed), Japanese drafting -> hydrogen-high, mythos-high only when the design states why the package is non-confidential hard design or important design direction (manual seat, CVP boundary, no substitute)). Implementation parents may spawn child-only SWE-2.1 (swe-high) + DSH (deepseek-flash-high, LAA_DSH_TOOLS_PROFILE=worker, non-private tasks only; never dsh-refuseless, never DSH parents or flow packages, never retired seats).`,
+    buildAdvisorProfileRuleLine({ profiles, defaultProfile, claudeMaxActive }),
     '- Every requirement carries 1–12 acceptance items (≤600 bytes each for "check"): an observable result (Japanese) plus "check", which must be EITHER one shell command that exits 0 from /Users/laa exactly when the item holds (absolute paths or `cd /abs/dir && ...`; no prose, no expected-output notes, no arrows; assert with `test`, `grep -q`, `!`; runs unattended via `/bin/sh` with a minimal env, no secrets, no SSH agent) OR a sentence starting with `LOOK:` describing what a person must inspect (or left empty / null).',
     '- ownerDecisions (2–6 options, one recommended) is ONLY for the four owner-only kinds — marked 【必ず社長：本人の物理操作】, 【必ず社長：本人認証】, 【必ず社長：実口座の売買開始】 or 【必ず社長：最終採用】 — or for a new billing/contract/external publish/irreversible deletion action marked with its kind (e.g. 【必ず社長：課金】, 【必ず社長：契約】, 【必ず社長：公開】, 【必ず社長：削除】). Every other choice (design, technical or audio-source selection, parameters, verification start, implementation approach) you must decide yourself from the staff contributions and best practice and record under risks or in the package prompt; do not raise it in ownerDecisions.',
     '- Trading: never design order placement, modification or live-account switches. Secrets: never put one in a prompt.',
@@ -119,7 +149,10 @@ export function advisorRepair(error) {
 
 // The brief of one implementation session: task, inputs, owned files, done
 // condition, verification and return format (hq/tools/PERSONAL-AGENT.md fields).
-export function packageTask({ pkg, design, requirement, decisions = [], knownFailures = [] }) {
+export function packageTask({ pkg, design, requirement, decisions = [], knownFailures = [], config = null, claudeMax }) {
+  const claudeMaxActive = typeof claudeMax === 'boolean'
+    ? claudeMax
+    : (typeof config?.claudeMax === 'boolean' ? config.claudeMax : claudeMaxEnabledFromFile());
   const acceptance = (requirement?.acceptance ?? []).map((item) => `- ${item.id}: ${item.text}${item.check ? ` — check: ${item.check}` : ''}`).join('\n');
   const answered = decisions.filter((item) => item.answer).map((item) => `- ${item.title}: ${item.answer}`).join('\n');
   const knownBlock = formatKnownFailures(knownFailures);
@@ -145,9 +178,13 @@ export function packageTask({ pkg, design, requirement, decisions = [], knownFai
     'SESSION MODEL RULES (R1-R4, owner 2026-11-29; 2026-11-30 directive)',
     '- R1 / Child-only DSH: Parent Sessions and flow packages stay strictly non-DSH (never DeepSeek or dsh-refuseless). Implementation parents may spawn child-only DSH (deepseek-flash-high, opencode-go, LAA_DSH_TOOLS_PROFILE=worker, non-private tasks only); never dsh-refuseless for children.',
     '- R2: Neon/Hydrogen Sessions run on Antigravity subscription, or on Pi(API) (pi-api-neon-high / pi-api-hydrogen-high) only while owner temporary Gemini API override is active.',
-    '- R3: Seat by difficulty with effort stated; fallback Claude <-> Google only (or Pi(API) when override active), never DeepSeek parent.',
-    '- R4 / J57 (dec_329268062cd96875): Until 2026-12-08 PT (2026-12-09 17:00 JST), at most one SWE-2.1 child per Session (P0 priority, default High, global cap 2, overflow to Hydrogen/Antigravity 3p). After 2026-12-08 PT, mandatory SWE-2.1 retires (0 auto SWE-2.1): children default to Opus Medium (agy-opus-medium -> opus-medium -> Hydrogen via laa-quota-gate under Neon parents; opus-medium under Claude parents, Rule G), High only for hard subtasks, Neon XHigh for design ($0/day; Devin Pro manual-only through 12-27 then Free 12-28). Read back provider, model, effort of every start.',
-    typeof pkg.profile === 'string' && pkg.profile.startsWith('mythos-') ? '- Mythos (CVP boundary): content is retained and monitored (no secrets, personal/private data or out-of-scope Brain); quota closed = stop and report without switching model; pixels come from Studio/Astrantia routes and the real export is inspected.' : null,
+    claudeMaxActive
+      ? '- R3: Seat by difficulty with effort stated; fallback Claude <-> Google only (or Pi(API) when override active), never DeepSeek parent.'
+      : '- R3: Seat by difficulty with effort stated; Antigravity (Neon/Hydrogen/3p) only (or Pi(API) when all subscriptions are exhausted or override active), never DeepSeek parent.',
+    claudeMaxActive
+      ? '- R4 / J57 (dec_329268062cd96875): Until 2026-12-08 PT (2026-12-09 17:00 JST), at most one SWE-2.1 child per Session (P0 priority, default High, global cap 2, overflow to Hydrogen/Antigravity 3p). After 2026-12-08 PT, mandatory SWE-2.1 retires (0 auto SWE-2.1): children default to Opus Medium (agy-opus-medium -> opus-medium -> Hydrogen via laa-quota-gate under Neon parents; opus-medium under Claude parents, Rule G), High only for hard subtasks, Neon XHigh for design ($0/day; Devin Pro manual-only through 12-27 then Free 12-28). Read back provider, model, effort of every start.'
+      : '- R4 / J57 (dec_329268062cd96875): Until 2026-12-08 PT (2026-12-09 17:00 JST), at most one SWE-2.1 child per Session (P0 priority, default High, global cap 2, overflow to Hydrogen/Antigravity 3p). After 2026-12-08 PT, mandatory SWE-2.1 retires (0 auto SWE-2.1): children default to Antigravity 3p Opus Medium (agy-opus-medium -> hydrogen-high via laa-quota-gate), High (agy-opus-high -> neon-high) only for hard subtasks, Neon XHigh for design ($0/day; Devin Pro manual-only through 12-27 then Free 12-28). Read back provider, model, effort of every start.',
+    claudeMaxActive && typeof pkg.profile === 'string' && pkg.profile.startsWith('mythos-') ? '- Mythos (CVP boundary): content is retained and monitored (no secrets, personal/private data or out-of-scope Brain); quota closed = stop and report without switching model; pixels come from Studio/Astrantia routes and the real export is inspected.' : null,
     '',
     'RETURN FORMAT — end your last message with this hand-off slip (hq/roles/PROTOCOL.md). RESULT is your claim; Monet verifies CHANGED and VERIFIED against the real thing.',
     'RESULT: done | partial | blocked',

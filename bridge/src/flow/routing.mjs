@@ -16,6 +16,8 @@
 //   synthesized  a flow small enough to skip the adviser is light by definition
 //                and starts on agy-opus-medium unless it is visual or hard.
 
+import { claudeMaxEnabledFromFile, isClaudeSubscriptionProfile } from '../sessions/options.mjs';
+
 export const XHIGH_REASONS = Object.freeze(['visual-design', 'hard-optimization', 'owner-explicit']);
 
 const VISUAL = /デザイン|見た目|ビジュアル|ブランド|配色|タイポ|書体|ロゴ|モーション|アニメ|Studio|Astrantia|3D|立体|動画|映像|写真|画像|イラスト|審美|ミニゲーム|\b(?:visual|design|branding|motion|animation|typography|illustration)\b/iu;
@@ -63,13 +65,40 @@ export function isLightPackage(pkg) {
 }
 
 // Returns { profile, rule, from } — `rule` is null when the profile is unchanged.
-export function routePackageProfile(pkg, { request = {}, allowedProfiles = null, apiOverride = false, synthesized = false } = {}) {
+export function routePackageProfile(pkg, { request = {}, allowedProfiles = null, apiOverride = false, synthesized = false, claudeMax, modelsFile } = {}) {
   const from = pkg?.profile;
   const keep = { profile: from, rule: null, from };
   if (typeof from !== 'string' || !from) return keep;
-  if (apiOverride || from.startsWith('mythos-') || from.startsWith('pi-') || pkg.profileFallback) return keep;
-  const allowed = (id) => !Array.isArray(allowedProfiles) || allowedProfiles.includes(id);
-  const move = (profile, rule) => (allowed(profile) && profile !== from ? { profile, rule, from } : keep);
+  const claudeMaxActive = typeof claudeMax === 'boolean'
+    ? claudeMax
+    : claudeMaxEnabledFromFile(modelsFile ? { file: modelsFile } : undefined);
+  if (apiOverride || from.startsWith('pi-') || pkg.profileFallback) return keep;
+  if (claudeMaxActive && from.startsWith('mythos-')) return keep;
+  const allowed = (id) => (claudeMaxActive || !isClaudeSubscriptionProfile(id))
+    && (!Array.isArray(allowedProfiles) || allowedProfiles.includes(id));
+  const firstAllowed = (...candidates) => candidates.find((id) => allowed(id)) ?? null;
+  const move = (profile, rule) => (profile && allowed(profile) && profile !== from ? { profile, rule, from } : keep);
+  if (!claudeMaxActive && isClaudeSubscriptionProfile(from)) {
+    if (from.startsWith('mythos-')) {
+      return move(firstAllowed('neon-xhigh', 'neon-high', 'hydrogen-high'), 'claude_max_off');
+    }
+    if (from === 'opus-max') {
+      const reason = opusMaxJustified(pkg, request);
+      if (reason) return move(firstAllowed('neon-xhigh', 'agy-opus-high', 'neon-high', 'hydrogen-high'), 'claude_max_off');
+      const target = firstAllowed('agy-opus-high', 'neon-high', 'hydrogen-high');
+      return move(target, target === 'agy-opus-high' ? 'opus_max_unjustified' : 'claude_max_off');
+    }
+    if (from === 'opus-high') {
+      const target = firstAllowed('agy-opus-high', 'neon-high', 'hydrogen-high');
+      return move(target, target === 'agy-opus-high' ? 'agy_3p_first' : 'claude_max_off');
+    }
+    if (from === 'opus-medium') {
+      const target = firstAllowed('agy-opus-medium', 'hydrogen-high', 'hydrogen-medium', 'neon-high');
+      return move(target, target === 'agy-opus-medium' ? 'agy_3p_first' : 'claude_max_off');
+    }
+    const target = firstAllowed('agy-opus-medium', 'hydrogen-high', 'hydrogen-medium', 'neon-high');
+    return move(target, 'claude_max_off');
+  }
   if (AGY_FIRST[from]) return move(AGY_FIRST[from], 'agy_3p_first');
   if (from === 'opus-max') {
     const reason = opusMaxJustified(pkg, request);
@@ -80,10 +109,13 @@ export function routePackageProfile(pkg, { request = {}, allowedProfiles = null,
     return reason ? { ...keep, reason } : move('neon-high', 'xhigh_unjustified');
   }
   if (from === 'neon-high') {
+    const simpleTarget = claudeMaxActive ? 'agy-opus-medium' : firstAllowed('agy-opus-medium', 'hydrogen-high', 'hydrogen-medium');
     if (synthesized && !VISUAL.test(pkg.title ?? '') && !HARD.test(pkg.title ?? '') && !ownerAskedXhigh(request)) {
-      return move('agy-opus-medium', 'small_flow_to_opus');
+      return move(simpleTarget, simpleTarget === 'agy-opus-medium' ? 'small_flow_to_opus' : 'small_flow_to_hydrogen');
     }
-    if (isLightPackage(pkg)) return move('agy-opus-medium', 'light_to_opus');
+    if (isLightPackage(pkg)) {
+      return move(simpleTarget, simpleTarget === 'agy-opus-medium' ? 'light_to_opus' : 'light_to_hydrogen');
+    }
   }
   return keep;
 }

@@ -415,7 +415,7 @@ export function createFlowPipeline({ flows, inbox, requirements, projects, sessi
     const packages = design.packages.map((item) => {
       // The seat gate (routing.mjs) settles the adviser's profile before anything is stored.
       const seat = routePackageProfile(item, { request: flow.request, allowedProfiles: cfg.implementation.allowedProfiles,
-        apiOverride: apiOverrideRoutes(cfg), synthesized });
+        apiOverride: apiOverrideRoutes(cfg), synthesized, claudeMax: cfg.claudeMax });
       return {
         id: item.id, requirementId: ids[item.requirement], title: item.title, profile: seat.profile, requestedProfile: item.requestedProfile ?? null,
         ...(seat.rule ? { profileRouting: { from: seat.from, to: seat.profile, rule: seat.rule, at: stamp() } } : {}),
@@ -730,7 +730,7 @@ export function createFlowPipeline({ flows, inbox, requirements, projects, sessi
         assertOwnerApprovalUnlocked(reqRow);
         // Queued packages designed before the seat gate existed get the same rule at dispatch.
         const seat = routePackageProfile(ready, { request: current.request, allowedProfiles: cfg.implementation.allowedProfiles,
-          apiOverride: apiOverrideRoutes(cfg), synthesized: current.design?.source === 'synthesized' });
+          apiOverride: apiOverrideRoutes(cfg), synthesized: current.design?.source === 'synthesized', claudeMax: cfg.claudeMax });
         if (seat.rule) {
           flows.setPackage(flow.id, ready.id, (draft) => Object.assign(draft, { profile: seat.profile,
             profileRouting: { from: seat.from, to: seat.profile, rule: seat.rule, at: stamp() } }));
@@ -745,7 +745,7 @@ export function createFlowPipeline({ flows, inbox, requirements, projects, sessi
               limit: guards.failureIndex.maxPerPrompt, limits: guards.failureIndex })
             : [];
           task = packageTask({ pkg: ready, design: current.design, requirement: reqRow,
-            decisions: current.decisions.filter((item) => item.purpose === 'design'), knownFailures });
+            decisions: current.decisions.filter((item) => item.purpose === 'design'), knownFailures, config: cfg });
           flows.setPackage(flow.id, ready.id, (draft) => { draft.task = task; });
         }
         const beganAt = stamp();
