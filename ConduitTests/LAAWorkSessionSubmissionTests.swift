@@ -373,6 +373,96 @@ final class LAAWorkSessionSubmissionTests: XCTestCase {
         XCTAssertTrue(LAAWorkDrafts.unknownPendingAll(store, key: key).isEmpty)
     }
 
+    // MARK: - Stuck "開始結果は未確認" cards (2026-12-07)
+
+    private func reserveLaunch(_ store: ComposerDraftStore, key: ComposerDraftKey, requestId: String,
+                               text: String, reservedAt: Date = Date()) throws -> ComposerDraftStore.Submission {
+        let body = Data(#"{"requestId":"\#(requestId)","profile":"pi-colab-qwen4-high","prompt":"\#(text)","projectId":"prj_000000000000","mode":"bypass","fast":false}"#.utf8)
+        let item = try XCTUnwrap(LAAWorkDrafts.reserve(store, key: key, text: text, body: body,
+                                                       idempotency: LAABridgeIdempotencyKey(), now: reservedAt,
+                                                       independentLaunch: true))
+        store.markSubmissionUnknown(item.id)
+        return item
+    }
+
+    private func lookupTransport(_ find: @escaping @MainActor (String) async throws -> [LAAWorkSession],
+                                 writes: @escaping @MainActor () -> Void = {}) -> LAAWorkSessionSubmissionTransport {
+        LAAWorkSessionSubmissionTransport(
+            writeSession: { _, _, _ in writes(); throw LAABridgeError.invalidResponse },
+            findByRequestID: find,
+            readSession: { _ in throw LAABridgeError.invalidResponse },
+            sleep: { _ in }
+        )
+    }
+
+    func testPersistedLaunchVerdictTable() {
+        typealias C = LAAWorkSessionSubmissionCoordinator
+        XCTAssertEqual(C.persistedLaunchVerdict(.found, canRepeat: true), .finish)
+        XCTAssertEqual(C.persistedLaunchVerdict(.found, canRepeat: false), .finish)
+        XCTAssertEqual(C.persistedLaunchVerdict(.failed, canRepeat: false), .keep)
+        XCTAssertEqual(C.persistedLaunchVerdict(.notFound, canRepeat: true), .keep)
+        XCTAssertEqual(C.persistedLaunchVerdict(.notFound, canRepeat: false), .drop)
+        XCTAssertEqual(C.persistedLaunchVerdict(nil, canRepeat: false), .drop)
+    }
+
+    func testDiscardRemovesOnlyThatUnconfirmedLaunchWithoutSending() throws {
+        let store = ComposerDraftStore(capacity: .max)
+        let key = LAAWorkDrafts.key(deviceID: "dev-1", target: "launch-session")
+        let stuck = try reserveLaunch(store, key: key, requestId: "req-stuck", text: "無検閲でどれくらいできるかのテストです。")
+        let other = try reserveLaunch(store, key: key, requestId: "req-other", text: "別の依頼")
+        let coordinator = LAAWorkSessionSubmissionCoordinator()
+        XCTAssertTrue(coordinator.discardLaunch(stuck, drafts: store))
+        XCTAssertEqual(LAAWorkDrafts.unknownPendingAll(store, key: key).map(\.id), [other.id])
+        XCTAssertFalse(store.hasDraft(for: key), "discarding does not put the text back into the composer")
+        XCTAssertFalse(coordinator.discardLaunch(stuck, drafts: store), "a second discard finds nothing")
+    }
+
+    func testDiscardRefusesALaunchStillBeingSent() throws {
+        let store = ComposerDraftStore(capacity: .max)
+        let key = LAAWorkDrafts.key(deviceID: "dev-1", target: "launch-session")
+        let item = try reserveLaunch(store, key: key, requestId: "req-active", text: "送信中")
+        store.markSubmissionActive(item.id)
+        XCTAssertFalse(LAAWorkSessionSubmissionCoordinator().discardLaunch(item, drafts: store))
+        XCTAssertTrue(store.submissions.contains { $0.id == item.id })
+    }
+
+    func testSheetOpenClearsALaunchTheBridgeRecordedAndArchived() async throws {
+        let store = ComposerDraftStore(capacity: .max)
+        let key = LAAWorkDrafts.key(deviceID: "dev-1", target: "launch-session")
+        _ = try reserveLaunch(store, key: key, requestId: "req-archived", text: "無検閲でどれくらいできるかのテストです。")
+        var archived = try makeSession(id: "ses_e28f0357d04bcf18", requestId: "req-archived")
+        var raw = try JSONSerialization.jsonObject(with: JSONEncoder().encode(archived)) as! [String: Any]
+        raw["phase"] = "closed"; raw["daemonStatus"] = "closed"; raw["archivedAt"] = "2026-12-07T12:56:19.642Z"
+        archived = try JSONDecoder().decode(LAAWorkSession.self, from: JSONSerialization.data(withJSONObject: raw))
+        var writes = 0
+        let transport = lookupTransport({ $0 == "req-archived" ? [archived] : [] }, writes: { writes += 1 })
+        let resolved = await LAAWorkSessionSubmissionCoordinator().reconcilePersistedLaunches(key: key, drafts: store, transport: transport)
+        XCTAssertEqual(resolved.map(\.id), ["ses_e28f0357d04bcf18"])
+        XCTAssertTrue(LAAWorkDrafts.unknownPendingAll(store, key: key).isEmpty)
+        XCTAssertEqual(writes, 0)
+    }
+
+    func testSheetOpenKeepsLaunchWhenLookupFailsAndDropsOnlyStaleUnrecorded() async throws {
+        let store = ComposerDraftStore(capacity: .max)
+        let key = LAAWorkDrafts.key(deviceID: "dev-1", target: "launch-session")
+        let now = Date()
+        let recent = try reserveLaunch(store, key: key, requestId: "req-recent", text: "最近", reservedAt: now.addingTimeInterval(-60))
+        let stale = try reserveLaunch(store, key: key, requestId: "req-stale", text: "古い", reservedAt: now.addingTimeInterval(-7 * 24 * 60 * 60))
+        let coordinator = LAAWorkSessionSubmissionCoordinator()
+
+        // Offline: nothing is cleared, however old.
+        _ = await coordinator.reconcilePersistedLaunches(key: key, drafts: store,
+                                                         transport: lookupTransport({ _ in throw URLError(.notConnectedToInternet) }), now: now)
+        XCTAssertEqual(Set(LAAWorkDrafts.unknownPendingAll(store, key: key).map(\.id)), [recent.id, stale.id])
+
+        // Online and unrecorded: the retryable one stays, the expired one goes; nothing is sent.
+        var writes = 0
+        _ = await coordinator.reconcilePersistedLaunches(key: key, drafts: store,
+                                                         transport: lookupTransport({ _ in [] }, writes: { writes += 1 }), now: now)
+        XCTAssertEqual(LAAWorkDrafts.unknownPendingAll(store, key: key).map(\.id), [recent.id])
+        XCTAssertEqual(writes, 0)
+    }
+
     // MARK: - Automatic Idempotent Reconciliation: In-Session Send & Resume
 
     func testFollowUpPostAcceptDisconnectAutoReconcilesViaRecentSentMessageIds() async throws {

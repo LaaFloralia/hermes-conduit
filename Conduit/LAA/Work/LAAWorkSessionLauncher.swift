@@ -427,11 +427,19 @@ struct LAAWorkSessionLauncher: View {
                     Text(verbatim: item.draft.text)
                         .laaTextStyle(.secondary)
                         .lineLimit(3)
-                    Button(LAAWorkPresentation.japanese("確認・同じ依頼を再試行")) {
-                        Task { await reconcile(item) }
+                    HStack(spacing: LAASpacing.x3) {
+                        Button(LAAWorkPresentation.japanese("確認・同じ依頼を再試行")) {
+                            Task { await reconcile(item) }
+                        }
+                        .accessibilityIdentifier("work.launch.reconcile.\(item.id)")
+                        Spacer(minLength: 0)
+                        Button(LAAWorkPresentation.japanese("破棄"), role: .destructive) {
+                            discard(item)
+                        }
+                        .accessibilityIdentifier("work.launch.discard.\(item.id)")
                     }
+                    .buttonStyle(.borderless)
                     .disabled(starting)
-                    .accessibilityIdentifier("work.launch.reconcile.\(item.id)")
                 }
                 .padding(.vertical, LAASpacing.x1)
             }
@@ -577,6 +585,10 @@ struct LAAWorkSessionLauncher: View {
         defer { starting = false }
         let outcome = await submissions.reconcileCreate(item, drafts: drafts, transport: .live(bridge))
         applyCreateOutcome(outcome)
+    }
+
+    @MainActor private func discard(_ item: ComposerDraftStore.Submission) {
+        if !submissions.discardLaunch(item, drafts: drafts) { error = "開始要求を破棄できませんでした。" }
     }
 
     @MainActor private func applyCreateOutcome(_ outcome: LAAWorkSessionSubmissionCoordinator.CreateOutcome) {
