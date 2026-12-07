@@ -1,4 +1,5 @@
 #if LAA_BUILD && targetEnvironment(macCatalyst)
+import LAAKit
 import SwiftUI
 
 /// What the chat column tells the Mac's staff panel: the open employee chat's
