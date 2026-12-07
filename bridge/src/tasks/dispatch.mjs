@@ -20,7 +20,7 @@ const PARENT = 'paseo.parent-agent-id';
 export const TASK_STAFF = Object.freeze({
   monet: { role: 'Monet', name: 'Monet' }, argus: { role: 'Argus', name: 'Argus' },
   cfo: { role: 'CFO', name: 'Morgan' }, cio: { role: 'CIO', name: 'Shannon' },
-  cos: { role: 'COS', name: 'Euler' }, cso: { role: 'CSO', name: 'Talos' }, cto: { role: 'CTO', name: 'Ada' },
+  cos: { role: 'COS', name: 'Merlin' }, cso: { role: 'CSO', name: 'Talos' }, cto: { role: 'CTO', name: 'Ada' },
   soap: { role: 'Soap', name: '薬用石鹸', contractor: true, publicOnly: true },
 });
 const SOAP_PRIVATE_PATTERNS = [
@@ -40,7 +40,7 @@ export function assertPublicSoapTask(payload = {}) {
     throw badRequest('task_soap_public_only', '薬用石鹸（Muse）には公開素材・一般制作タスクのみ割り当てられます。秘密・非公開情報を含むタスクは正社員へ割り当ててください。');
   }
 }
-const LEGACY_TASK_STAFF_NAMES = Object.freeze({ cio: 'Sherlock', cos: 'Merlin' });
+const LEGACY_TASK_STAFF_NAMES = Object.freeze({ cio: 'Sherlock', cos: 'Euler' });
 const object = (v) => v !== null && typeof v === 'object' && !Array.isArray(v);
 const time = (v) => typeof v === 'string' && Number.isFinite(Date.parse(v));
 const nullableTime = (v) => v === null || time(v);

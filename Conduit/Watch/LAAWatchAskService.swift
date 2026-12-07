@@ -9,8 +9,8 @@ enum LAAWatchAskRouting {
         // シエル: the secretary's name before she became Monet (2026-11-08).
         "Monet": ["モネット", "モネ", "シエル", "Ciel"], "Argus": ["アーガス"],
         "Morgan": ["モーガン"],
-        // Sherlock/Merlin: CIO/COS display names before 2026-12-05 rename.
-        "Shannon": ["シャノン", "Sherlock", "シャーロック"], "Euler": ["オイラー", "Merlin", "マーリン"],
+        // Sherlock/Euler: legacy CIO/COS display names kept as voice/text routing aliases.
+        "Shannon": ["シャノン", "Sherlock", "シャーロック"], "Merlin": ["マーリン", "Euler", "オイラー"],
         "Talos": ["タロス"], "Ada": ["エイダ"]
     ]
 

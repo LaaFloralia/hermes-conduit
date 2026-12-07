@@ -114,6 +114,14 @@ extension AppState {
             self?.yieldWakeListening()
         }
         isWakeRouteCarPlay = WakeRoutePolicy.currentRouteIsCarPlay()
+        #if targetEnvironment(macCatalyst)
+        // Passing `nil` as object avoids instantiating AVAudioSession.sharedInstance()
+        // synchronously during Mac Catalyst cold launch while still observing audio route
+        // changes if a session is later activated (BUS-557).
+        let audioSessionNotificationObject: AnyObject? = nil
+        #else
+        let audioSessionNotificationObject: AnyObject? = AVAudioSession.sharedInstance()
+        #endif
         wakeObservations = [
             objectWillChange.sink { [weak self] _ in self?.scheduleWakeRefresh() },
             PendingVoiceIntentStore.shared.objectWillChange.sink { [weak self] _ in self?.scheduleWakeRefresh() },
@@ -121,7 +129,7 @@ extension AppState {
             // Connecting or leaving CarPlay changes whether wake may listen.
             NotificationCenter.default.publisher(
                 for: AVAudioSession.routeChangeNotification,
-                object: AVAudioSession.sharedInstance()
+                object: audioSessionNotificationObject
             )
             .sink { [weak self] _ in
                 Task { @MainActor [weak self] in
@@ -135,7 +143,7 @@ extension AppState {
             // once; the monitor notices when that audio ends.
             NotificationCenter.default.publisher(
                 for: AVAudioSession.silenceSecondaryAudioHintNotification,
-                object: AVAudioSession.sharedInstance()
+                object: audioSessionNotificationObject
             )
             .sink { [weak self] notification in
                 let rawType = notification.userInfo?[AVAudioSessionSilenceSecondaryAudioHintTypeKey] as? UInt

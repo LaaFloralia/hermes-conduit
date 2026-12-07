@@ -185,7 +185,7 @@ enum LAASender {
         for staff in LAAGroup.eligible {
             var prefixes = [LAAChatPerson.name(staff.name)]
             if staff == .cio { prefixes.append("Sherlock") }
-            if staff == .cos { prefixes.append("Merlin") }
+            if staff == .cos { prefixes.append("Euler") }
             for name in prefixes where !name.isEmpty {
                 for sep in ["｜", ":", "：", " · "] where trimmed.hasPrefix(name + sep) {
                     return staff
