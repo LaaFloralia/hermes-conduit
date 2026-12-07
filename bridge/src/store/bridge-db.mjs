@@ -265,7 +265,7 @@ export function openBridgeDb(path, { readOnly = false, createDir = false } = {})
   // off the writer's lock; busy_timeout matches createJsonFile's 2 s lock wait.
   db.exec('PRAGMA busy_timeout = 2000; PRAGMA foreign_keys = ON;');
   if (readOnly) return db;
-  db.exec('PRAGMA journal_mode = WAL; PRAGMA synchronous = NORMAL; PRAGMA temp_store = MEMORY;');
+  db.exec('PRAGMA journal_mode = WAL; PRAGMA synchronous = NORMAL; PRAGMA temp_store = MEMORY; PRAGMA wal_autocheckpoint = 1000; PRAGMA journal_size_limit = 16777216;');
   const current = db.prepare('PRAGMA user_version').get().user_version;
   if (current > BRIDGE_DB_SCHEMA_VERSION) {
     db.close();

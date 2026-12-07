@@ -63,14 +63,19 @@ export function createGoogleConnection({
   now = Date.now,
   stateDir,
   tokenCacheFile,
-  cacheKey = 'default',
+  cacheKey,
 } = {}) {
   let cachedToken = null;
   let pendingRefresh = null;
   let pendingCredential = null;
 
   const cacheFile = (() => {
-    const safeKey = typeof cacheKey === 'string' && /^[a-z0-9_-]{1,32}$/i.test(cacheKey) ? cacheKey : 'default';
+    const resolvedKey = cacheKey !== undefined
+      ? cacheKey
+      : (helper === DEFAULT_CREDENTIAL_HELPER
+        ? 'default'
+        : `helper-${createHash('sha256').update(String(helper), 'utf8').digest('hex').slice(0, 12)}`);
+    const safeKey = typeof resolvedKey === 'string' && /^[a-z0-9_-]{1,32}$/i.test(resolvedKey) ? resolvedKey : 'default';
     const filename = safeKey === 'default' ? 'google-token-cache.json' : `google-token-cache-${safeKey}.json`;
     if (typeof tokenCacheFile === 'string' && tokenCacheFile.trim() !== '') {
       const target = resolve(tokenCacheFile.trim());

@@ -97,6 +97,8 @@ export function createSearchIndex({ dbPath, now = () => Date.now() } = {}) {
     PRAGMA journal_mode = WAL;
     PRAGMA synchronous = NORMAL;
     PRAGMA temp_store = MEMORY;
+    PRAGMA wal_autocheckpoint = 1000;
+    PRAGMA journal_size_limit = 16777216;
     PRAGMA cache_size = -65536;
     PRAGMA mmap_size = 134217728;
     CREATE TABLE IF NOT EXISTS docs (

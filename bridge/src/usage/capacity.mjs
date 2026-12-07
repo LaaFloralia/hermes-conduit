@@ -1,14 +1,19 @@
 import { statfs } from 'node:fs/promises';
+import { chmodSync, closeSync, mkdirSync, openSync, readFileSync, renameSync, writeSync } from 'node:fs';
+import { dirname, join, resolve } from 'node:path';
 import { userInfo } from 'node:os';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import { fileURLToPath } from 'node:url';
+import { resolveStateDir } from '../config.mjs';
+import { assertTestStateDir, laneEnabled } from '../lane/guard.mjs';
 import { availableMemoryBytes } from './host.mjs';
 import { googleConnection } from '../google/connection.mjs';
 import { createUltraGoogleConnection, DRIVE_ACCOUNTS } from '../drive/google.mjs';
 import { availableItem, unavailableItem, isoFromMs } from './items.mjs';
 
 const CACHE_MS = 10_000;
+const GOOGLE_QUOTA_DISK_CACHE_TTL_MS = 30_000;
 const FRESH_MS = 10 * 60_000;
 const MACBOOK_FRESH_MS = 24 * 60 * 60_000;
 const GIB = 1024 ** 3;
@@ -50,25 +55,116 @@ function project(def, sample, now) {
     detail: { totalBytes: total, availableBytes: available, freshUntil: isoFromMs(freshUntil), deviceLabel: def.deviceLabel, resourceType: def.resourceType, status, warningFreeBytes: warning, criticalFreeBytes: critical, ...extra } });
 }
 
-export async function readGoogleCapacity({ connection = googleConnection, expectedEmail = process.env.LAA_GOOGLE_DRIVE_EXPECTED_EMAIL } = {}) {
+function resolveQuotaCacheFile({ cacheFile, env = process.env, useDefaultDiskCache = false } = {}) {
+  if (typeof cacheFile === 'string' && cacheFile.trim() !== '') {
+    const target = resolve(cacheFile.trim());
+    assertTestStateDir(dirname(target), env, [target]);
+    return target;
+  }
+  if (!useDefaultDiskCache || process.env.NODE_TEST_CONTEXT !== undefined || laneEnabled(env)) {
+    return null;
+  }
+  if (typeof env.LAA_BRIDGE_STATE_DIR === 'string' && env.LAA_BRIDGE_STATE_DIR.trim() !== '') {
+    const target = join(resolve(env.LAA_BRIDGE_STATE_DIR.trim()), 'google-quota-cache.json');
+    assertTestStateDir(dirname(target), env, [target]);
+    return target;
+  }
+  return join(resolveStateDir(env), 'google-quota-cache.json');
+}
+
+function readQuotaDiskCache(file, expected, at, ttlMs) {
+  if (!file || !(ttlMs > 0)) return null;
+  try {
+    const parsed = JSON.parse(readFileSync(file, 'utf8'));
+    if (!parsed || typeof parsed !== 'object' || parsed.schema !== 1) return null;
+    const entry = parsed.entries?.[expected];
+    if (!entry || typeof entry !== 'object') return null;
+    if (!Number.isFinite(entry.observedAtMs) || at < entry.observedAtMs || at - entry.observedAtMs >= ttlMs) return null;
+    const totalBytes = bytes(entry.totalBytes);
+    const usedBytes = bytes(entry.usedBytes);
+    const availableBytes = bytes(entry.availableBytes);
+    const driveUsageBytes = entry.driveUsageBytes === null ? null : bytes(entry.driveUsageBytes);
+    if (totalBytes === null || totalBytes === 0 || usedBytes === null || availableBytes !== Math.max(0, totalBytes - usedBytes)) return null;
+    if (entry.driveUsageBytes !== null && driveUsageBytes === null) return null;
+    return { totalBytes, usedBytes, availableBytes, driveUsageBytes };
+  } catch {
+    return null;
+  }
+}
+
+function writeQuotaDiskCache(file, expected, value, observedAtMs) {
+  if (!file) return;
+  try {
+    let entries = {};
+    try {
+      const existing = JSON.parse(readFileSync(file, 'utf8'));
+      if (existing && typeof existing === 'object' && existing.schema === 1 && existing.entries && typeof existing.entries === 'object') {
+        entries = { ...existing.entries };
+      }
+    } catch { /* ignore missing or corrupt cache */ }
+    entries[expected] = { ...value, observedAtMs };
+    const dir = dirname(file);
+    mkdirSync(dir, { recursive: true, mode: 0o700 });
+    const tmp = `${file}.${process.pid}.${Math.random().toString(16).slice(2)}.tmp`;
+    const fd = openSync(tmp, 'wx', 0o600);
+    try {
+      writeSync(fd, `${JSON.stringify({ schema: 1, entries })}\n`, 0, 'utf8');
+    } finally {
+      closeSync(fd);
+    }
+    renameSync(tmp, file);
+    chmodSync(file, 0o600);
+  } catch {
+    // Disk quota caching is strictly best-effort; never fail a capacity read.
+  }
+}
+
+export async function readGoogleCapacity({
+  connection = googleConnection,
+  expectedEmail = process.env.LAA_GOOGLE_DRIVE_EXPECTED_EMAIL,
+  now = Date.now,
+  env = process.env,
+  cacheFile,
+  cacheTtlMs = GOOGLE_QUOTA_DISK_CACHE_TTL_MS,
+  bypassCache = false,
+} = {}) {
   const expected = expectedEmail?.trim().toLowerCase();
   if (!expected) throw new Error('Google Drive account not configured');
-  const response = await connection.request('https://www.googleapis.com/drive/v3/about?fields=user(emailAddress),storageQuota(limit,usage,usageInDrive)', {}, 'drive');
+  const resolvedCache = resolveQuotaCacheFile({
+    cacheFile,
+    env,
+    useDefaultDiskCache: connection === googleConnection || (ultraConnection !== null && connection === ultraConnection),
+  });
+  if (!bypassCache) {
+    const cached = readQuotaDiskCache(resolvedCache, expected, now(), cacheTtlMs);
+    if (cached) return cached;
+  }
+  const url = 'https://www.googleapis.com/drive/v3/about?fields=user(emailAddress),storageQuota(limit,usage,usageInDrive)';
+  let response;
+  try {
+    response = await connection.request(url, {}, 'drive');
+  } catch (error) {
+    if (error?.code !== 'drive_auth_required') throw error;
+    // The shared connection invalidated a rejected cached access token; retry once with a fresh token.
+    response = await connection.request(url, {}, 'drive');
+  }
   const data = await connection.json(response, 'drive');
   const actual = data?.user?.emailAddress;
   if (typeof actual !== 'string' || actual.toLowerCase() !== expected) throw new Error('account mismatch');
   const totalBytes = bytes(data.storageQuota?.limit), usedBytes = bytes(data.storageQuota?.usage);
   if (totalBytes === null || usedBytes === null) throw new Error('invalid quota');
-  return { totalBytes, usedBytes, availableBytes: Math.max(0, totalBytes - usedBytes), driveUsageBytes: bytes(data.storageQuota?.usageInDrive) };
+  const result = { totalBytes, usedBytes, availableBytes: Math.max(0, totalBytes - usedBytes), driveUsageBytes: bytes(data.storageQuota?.usageInDrive) };
+  writeQuotaDiskCache(resolvedCache, expected, result, now());
+  return result;
 }
 
 // The Google AI Ultra 30 TB Drive (personal account, separate from Workspace).
 // The connection is created on first use so importing this module never runs
 // the 1Password helper; it shares the Drive screen's Ultra token cache file.
 let ultraConnection = null;
-export async function readUltraCapacity({ connection, expectedEmail = DRIVE_ACCOUNTS.find(a => a.id === 'ultra')?.expectedEmail } = {}) {
+export async function readUltraCapacity({ connection, expectedEmail = DRIVE_ACCOUNTS.find(a => a.id === 'ultra')?.expectedEmail, ...rest } = {}) {
   ultraConnection ??= connection ?? createUltraGoogleConnection();
-  return readGoogleCapacity({ connection: connection ?? ultraConnection, expectedEmail });
+  return readGoogleCapacity({ connection: connection ?? ultraConnection, expectedEmail, ...rest });
 }
 
 const execFileAsync = promisify(execFile);

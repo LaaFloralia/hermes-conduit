@@ -1,5 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { tmpdir } from 'node:os';
 import { createCapacitySource, readGoogleCapacity, readUltraCapacity, readMacBookCapacity, parseMacBookCapacity } from '../src/usage/capacity.mjs';
 import { usageRoutes } from '../src/routes/usage.mjs';
 
@@ -208,4 +211,65 @@ test('readUltraCapacity checks the Ultra account email', async () => {
   await assert.rejects(readUltraCapacity({ connection }), /account mismatch/);
   connection.json = async () => ({ user: { emailAddress: 'ULTRA@example.test' }, storageQuota: { limit: '100', usage: '1', usageInDrive: '1' } });
   assert.deepEqual(await readUltraCapacity({ connection, expectedEmail: 'ultra@example.test' }), { totalBytes: 100, usedBytes: 1, availableBytes: 99, driveUsageBytes: 1 });
+});
+
+test('readGoogleCapacity uses short-TTL disk cache per account and retries once on drive_auth_required', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'laa-capacity-cache-'));
+  try {
+    const cacheFile = join(dir, 'google-quota-cache.json');
+    let time = at;
+    let calls = 0;
+    let failFirst = true;
+    const connection = {
+      request: async () => {
+        calls += 1;
+        if (failFirst) {
+          failFirst = false;
+          throw Object.assign(new Error('expired'), { code: 'drive_auth_required' });
+        }
+        return {};
+      },
+      json: async () => ({ user: { emailAddress: 'owner@example.test' }, storageQuota: { limit: '100', usage: String(20 + calls), usageInDrive: '10' } }),
+    };
+    // First call hits 401 once, retries, succeeds and writes cache.
+    const first = await readGoogleCapacity({ connection, expectedEmail: 'owner@example.test', now: () => time, cacheFile });
+    assert.equal(calls, 2);
+    assert.deepEqual(first, { totalBytes: 100, usedBytes: 22, availableBytes: 78, driveUsageBytes: 10 });
+
+    // Within 30s TTL: returns cached value with 0 extra requests.
+    time += 29_999;
+    const second = await readGoogleCapacity({ connection, expectedEmail: 'owner@example.test', now: () => time, cacheFile });
+    assert.equal(calls, 2);
+    assert.deepEqual(second, first);
+
+    // bypassCache forces a fresh fetch.
+    const forced = await readGoogleCapacity({ connection, expectedEmail: 'owner@example.test', now: () => time, cacheFile, bypassCache: true });
+    assert.equal(calls, 3);
+    assert.deepEqual(forced, { totalBytes: 100, usedBytes: 23, availableBytes: 77, driveUsageBytes: 10 });
+
+    // After 30s TTL: refreshes automatically.
+    time += 30_000;
+    const refreshed = await readGoogleCapacity({ connection, expectedEmail: 'owner@example.test', now: () => time, cacheFile });
+    assert.equal(calls, 4);
+    assert.deepEqual(refreshed, { totalBytes: 100, usedBytes: 24, availableBytes: 76, driveUsageBytes: 10 });
+
+    // Different account email does not collide in cache.
+    connection.json = async () => ({ user: { emailAddress: 'other@example.test' }, storageQuota: { limit: '200', usage: '50', usageInDrive: '40' } });
+    const other = await readGoogleCapacity({ connection, expectedEmail: 'other@example.test', now: () => time, cacheFile });
+    assert.equal(calls, 5);
+    assert.deepEqual(other, { totalBytes: 200, usedBytes: 50, availableBytes: 150, driveUsageBytes: 40 });
+    // Original account still hits cache.
+    const stillCached = await readGoogleCapacity({ connection, expectedEmail: 'owner@example.test', now: () => time, cacheFile });
+    assert.equal(calls, 5);
+    assert.deepEqual(stillCached, refreshed);
+
+    // Corrupt cache file is silently ignored and overwritten on next read.
+    writeFileSync(cacheFile, '{not-json');
+    connection.json = async () => ({ user: { emailAddress: 'owner@example.test' }, storageQuota: { limit: '100', usage: '30', usageInDrive: '12' } });
+    const recovered = await readGoogleCapacity({ connection, expectedEmail: 'owner@example.test', now: () => time, cacheFile });
+    assert.equal(calls, 6);
+    assert.deepEqual(recovered, { totalBytes: 100, usedBytes: 30, availableBytes: 70, driveUsageBytes: 12 });
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
 });

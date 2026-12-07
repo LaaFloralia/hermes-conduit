@@ -265,6 +265,8 @@ test('an area written before the mirror was enabled is seeded on first read', ()
     assert.equal(store.mirrorStatus().mirrors, 1);
     const db = openBridgeDb(join(dir, 'bridge.db'));
     assert.equal(count(db, 'SELECT count(*) AS n FROM flows'), 1);
+    assert.equal(db.prepare('PRAGMA wal_autocheckpoint').get().wal_autocheckpoint, 1000);
+    assert.equal(db.prepare('PRAGMA journal_size_limit').get().journal_size_limit, 16777216);
     db.close();
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });

@@ -517,3 +517,51 @@ test('createUltraGoogleConnection isolates env/tokens from Workspace and guards 
   assert.equal(mismatchSummary.available, false);
   assert.equal(mismatchSummary.reason, 'drive_account_mismatch');
 });
+
+test('createGoogleConnection isolates disk token cache for non-default credential helpers without explicit cacheKey', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'laa-google-cache-'));
+  try {
+    let wsRefreshes = 0;
+    let customRefreshes = 0;
+    const now = () => Date.parse('2026-12-08T00:00:00Z');
+    const ws1 = createGoogleConnection({
+      env: {},
+      stateDir: dir,
+      now,
+      readCredential: async () => ({ client_id: 'ws-id', client_secret: 'ws-sec', refresh_token: 'ws-ref' }),
+      fetchImpl: async () => {
+        wsRefreshes += 1;
+        return json({ access_token: `ws-tok-${wsRefreshes}`, expires_in: 3600 });
+      },
+    });
+    assert.equal((await ws1.accessToken('drive')).value, 'ws-tok-1');
+    assert.equal(wsRefreshes, 1);
+
+    // A non-default helper omitting cacheKey must write to its own helper-scoped file, never clobbering google-token-cache.json.
+    const custom = createGoogleConnection({
+      env: {},
+      stateDir: dir,
+      helper: '/Users/laa/.config/laa/google-ultra-drive-credential.sh',
+      now,
+      readCredential: async () => ({ client_id: 'u-id', client_secret: 'u-sec', refresh_token: 'u-ref' }),
+      fetchImpl: async () => {
+        customRefreshes += 1;
+        return json({ access_token: `ultra-tok-${customRefreshes}`, expires_in: 3600 });
+      },
+    });
+    assert.equal((await custom.accessToken('drive')).value, 'ultra-tok-1');
+    assert.equal(customRefreshes, 1);
+
+    // A fresh Workspace connection still hits its warm disk token cache with 0 OAuth calls.
+    const ws2 = createGoogleConnection({
+      env: {},
+      stateDir: dir,
+      now,
+      readCredential: async () => { throw new Error('must not invoke helper when cache is warm'); },
+      fetchImpl: async () => { throw new Error('must not hit oauth when cache is warm'); },
+    });
+    assert.equal((await ws2.accessToken('drive')).value, 'ws-tok-1');
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
