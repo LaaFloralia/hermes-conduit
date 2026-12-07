@@ -1,6 +1,6 @@
 {
   "schema": "laa.requirement-flow.v1",
-  "comment": "Requirement flow routing. The Bridge ships this file as its defaults; hq/harness/requirement-flow.json (or LAA_BRIDGE_FLOW_CONFIG) overrides key by key. Changing the adviser or an implementation model is an edit here, not a code change. An entry with enabled:false is never used and must carry the reason.",
+  "comment": "Requirement flow routing. The Bridge ships this file as its defaults; hq/harness/requirement-flow.json (or LAA_BRIDGE_FLOW_CONFIG) overrides key by key. Changing the adviser or an implementation model is an edit here, not a code change. When hq/harness/models.json sets availability.claudeMax.enabled to false, config.mjs filters out Claude-subscription profiles (opus-*, sonnet-*, mythos-*) automatically. An entry with enabled:false is never used and must carry the reason.",
   "advisorProfiles": [
     {
       "profile": "neon-xhigh",

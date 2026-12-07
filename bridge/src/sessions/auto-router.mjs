@@ -1,6 +1,12 @@
 // Standing subscription matrix. Worker/adviser columns are recommendations,
 // not permission to spawn; the parent transport and quota rules still apply.
 import { BridgeError } from '../errors.mjs';
+import {
+  claudeMaxEnabled,
+  claudeMaxEnabledFromFile,
+  isClaudeSubscriptionProfile,
+  readModelsRegistry,
+} from './options.mjs';
 
 export const TIERS = Object.freeze(['S', 'M', 'L', 'Hard', 'Critical']);
 export const ROUTE_POLICY = 'bridge-subscriptions-v1';
@@ -13,12 +19,82 @@ const routes = {
   security: ['S1/-/-', 'O1/W1/N2', 'N2/W2/O2', 'N3/W3/A1', 'N3/W3/A1'],
   routine: ['C/-/-', 'H1/-/-', 'H2/-/-', 'N2/W2/A1', 'N3/W3/A1'],
 };
-const profiles = { H0: 'hydrogen-low', H1: 'hydrogen-medium', H2: 'hydrogen-high', N1: 'neon-medium',
-  N2: 'neon-high', N3: 'neon-xhigh', O1: 'opus-medium', O2: 'opus-high', S1: 'sonnet-medium',
-  A1: 'mythos-high', W1: 'W1', W2: 'W2', W3: 'W3', C: 'code', '-': null };
-const fallback = { H0: 'sonnet-medium', H1: 'sonnet-medium', H2: 'sonnet-high', N1: 'opus-medium',
-  N2: 'opus-high', N3: 'opus-high', O1: 'neon-medium', O2: 'neon-high', S1: 'hydrogen-medium' };
+const PROFILES_BASE = {
+  H0: 'hydrogen-low', H1: 'hydrogen-medium', H2: 'hydrogen-high',
+  N1: 'neon-medium', N2: 'neon-high', N3: 'neon-xhigh',
+  W1: 'W1', W2: 'W2', W3: 'W3', C: 'code', '-': null,
+};
 const AGY_FIRST = { O1: 'agy-opus-medium', O2: 'agy-opus-high' };
+
+function resolveRegistryAndSwitch({ claudeMax, registry, modelsFile } = {}) {
+  const reg = registry !== undefined
+    ? registry
+    : (modelsFile ? readModelsRegistry({ file: modelsFile }) : readModelsRegistry());
+  if (typeof claudeMax === 'boolean') return { claudeMax, registry: reg };
+  if (reg) return { claudeMax: claudeMaxEnabled(reg), registry: reg };
+  return { claudeMax: claudeMaxEnabledFromFile(modelsFile ? { file: modelsFile } : undefined), registry: null };
+}
+
+function pickNonClaude(candidates, fallbackValue) {
+  for (const id of candidates) {
+    if (typeof id === 'string' && id && !isClaudeSubscriptionProfile(id)) return id;
+  }
+  return fallbackValue;
+}
+
+function seatsFor({ claudeMax, registry }) {
+  if (!claudeMax) {
+    const adviseSeat = pickNonClaude([
+      ...(Array.isArray(registry?.workLedger?.advise) ? registry.workLedger.advise : []),
+      registry?.workLedger?.singleShot,
+    ], 'neon-xhigh');
+    const quotaFallbackSeat = pickNonClaude([
+      registry?.dispatch?.quotaFallback?.byPool?.['google-ai-ultra']?.profile,
+      registry?.dispatch?.quotaFallback?.profile,
+    ], 'hydrogen-high');
+    const profiles = {
+      ...PROFILES_BASE,
+      O1: AGY_FIRST.O1,
+      O2: AGY_FIRST.O2,
+      S1: quotaFallbackSeat,
+      A1: adviseSeat,
+    };
+    const fallback = {
+      H0: null,
+      H1: null,
+      H2: null,
+      N1: quotaFallbackSeat,
+      N2: quotaFallbackSeat,
+      N3: quotaFallbackSeat,
+      O1: quotaFallbackSeat,
+      O2: 'neon-high',
+      S1: null,
+    };
+    const advisorOf = (code) => {
+      if (code === '-') return null;
+      if (code === 'N2') return 'neon-high';
+      if (code === 'A1' || code === 'O1' || code === 'O2') return adviseSeat;
+      return profiles[code] ?? null;
+    };
+    return { profiles, fallback, advisorOf, quotaFallbackSeat };
+  }
+  const agySub = registry?.dispatch?.preFlightGate?.agy3pClaudeSubstitute ?? {};
+  const o1 = agySub['agy-opus-medium'] ?? registry?.dispatch?.parentDefaults?.claude ?? 'opus-medium';
+  const o2 = agySub['agy-opus-high'] ?? registry?.dispatch?.quotaFallback?.byPool?.['google-ai-ultra']?.profile ?? 'opus-high';
+  const s1 = agySub['agy-sonnet-medium'] ?? 'sonnet-medium';
+  const s2 = agySub['agy-sonnet-high'] ?? 'sonnet-high';
+  const a1 = (Array.isArray(registry?.workLedger?.advise) ? registry.workLedger.advise.find((id) => id.startsWith('mythos-')) : null)
+    ?? registry?.workLedger?.singleShot
+    ?? 'mythos-high';
+  const profiles = { ...PROFILES_BASE, O1: o1, O2: o2, S1: s1, A1: a1 };
+  const fallback = {
+    H0: s1, H1: s1, H2: s2,
+    N1: o1, N2: o2, N3: o2,
+    O1: 'neon-medium', O2: 'neon-high', S1: 'hydrogen-medium',
+  };
+  const advisorOf = (code) => profiles[code] ?? null;
+  return { profiles, fallback, advisorOf, o1, o2 };
+}
 // Standing guard sentences ("Do not ... bypass ... authentication", "…は禁止") name risks
 // the task must avoid; they are not the task's risk and must not raise its tier.
 const GUARD_SENTENCE = /(?:^|(?<=[.。\n]))\s*(?:do not|don't|never|must not)\b[^.。\n]*[.。]?|[^.。\n]*(?:禁止|しないこと|触らない)[^.。\n]*[.。]?/giu;
@@ -53,26 +129,44 @@ export function gradeSession({ prompt, purpose, completion, scope, requirement, 
   return { tier, domain, risk, surfaces: Math.min(surfaces, 9), migration, ambiguous };
 }
 
-export function planRoute({ tier, domain }, { isChild = false, parentProvider, role } = {}) {
+export function planRoute({ tier, domain }, { isChild = false, parentProvider, role, claudeMax, registry, modelsFile } = {}) {
   const cell = routes[domain]?.[TIERS.indexOf(tier)];
   if (!cell) throw new TypeError('invalid auto-route grade');
+  const resolved = resolveRegistryAndSwitch({ claudeMax, registry, modelsFile });
+  const seats = seatsFor(resolved);
   const [parent, worker, advisor] = cell.split('/');
   if (domain === 'routine' && (parent === 'C' || TIERS.indexOf(tier) >= 3)) {
     return { hold: parent === 'C' ? 'routine_code_only' : 'routine_parent_review', worker: null, advisor: null };
   }
   if (isChild) {
-    const nativeClaude = parentProvider === 'claude';
+    const nativeClaude = resolved.claudeMax && parentProvider === 'claude';
     const nativeGoogle = ['antigravity', 'laa-agy'].includes(parentProvider);
     const visual = domain === 'design';
     if ((!nativeClaude && !nativeGoogle) || role === 'advisor') return { hold: 'child_transport_unavailable' };
-    if (visual) return { profile: nativeClaude ? 'opus-high' : 'neon-xhigh', fallback: null, worker: null, advisor: null };
+    if (visual) return { profile: nativeClaude ? seats.o2 : 'neon-xhigh', fallback: null, worker: null, advisor: null };
     const hard = TIERS.indexOf(tier) >= 3;
-    if (nativeClaude) return { profile: hard ? 'opus-high' : 'opus-medium', fallback: null, worker: null, advisor: null };
-    return { profile: hard ? 'agy-opus-high' : 'agy-opus-medium', fallback: hard ? 'opus-high' : 'opus-medium', worker: null, advisor: null };
+    if (nativeClaude) return { profile: hard ? seats.o2 : seats.o1, fallback: null, worker: null, advisor: null };
+    if (!resolved.claudeMax) {
+      return { profile: hard ? AGY_FIRST.O2 : AGY_FIRST.O1, fallback: hard ? 'neon-high' : seats.quotaFallbackSeat, worker: null, advisor: null };
+    }
+    return { profile: hard ? AGY_FIRST.O2 : AGY_FIRST.O1, fallback: hard ? seats.o2 : seats.o1, worker: null, advisor: null };
   }
-  // Opus parents spend Antigravity 3p first; the Claude plan is the quota fallback (owner 2026-12-06).
-  if (AGY_FIRST[parent]) return { profile: AGY_FIRST[parent], fallback: profiles[parent], worker: profiles[worker], advisor: profiles[advisor] };
-  return { profile: profiles[parent], fallback: domain === 'design' ? null : fallback[parent], worker: profiles[worker], advisor: profiles[advisor] };
+  // Opus parents spend Antigravity 3p first; quota fallback is the Claude plan when claudeMax is on,
+  // or Hydrogen/Neon when claudeMax is off.
+  if (AGY_FIRST[parent]) {
+    return {
+      profile: AGY_FIRST[parent],
+      fallback: resolved.claudeMax ? seats.profiles[parent] : seats.fallback[parent],
+      worker: seats.profiles[worker],
+      advisor: seats.advisorOf(advisor),
+    };
+  }
+  return {
+    profile: seats.profiles[parent],
+    fallback: domain === 'design' ? null : seats.fallback[parent],
+    worker: seats.profiles[worker],
+    advisor: seats.advisorOf(advisor),
+  };
 }
 
 export const FLOW_GRADE_QUESTIONS = Object.freeze({
@@ -111,7 +205,13 @@ export async function raiseGrade(floor, { decider, timeoutMs = 1500 } = {}) {
   } catch { return floor; } finally { clearTimeout(timer); }
 }
 
-export const isStandingProfile = (id) => /^(?:(?:neon|hydrogen|opus|sonnet)-(?:low|medium|high|xhigh)|agy-opus-(?:medium|high)|mythos-high)$/.test(id);
+const STANDING_ALL_RE = /^(?:(?:neon|hydrogen|opus|sonnet)-(?:low|medium|high|xhigh)|agy-opus-(?:medium|high)|mythos-high)$/;
+const STANDING_CLAUDE_OFF_RE = /^(?:(?:neon|hydrogen)-(?:low|medium|high|xhigh)|agy-opus-(?:medium|high))$/;
+export function isStandingProfile(id, opts = {}) {
+  if (typeof id !== 'string') return false;
+  const { claudeMax } = resolveRegistryAndSwitch(opts);
+  return (claudeMax ? STANDING_ALL_RE : STANDING_CLAUDE_OFF_RE).test(id);
+}
 const EXHAUSTION = new Set(['agy_gemini_exhausted', 'agy_3p_exhausted', 'claude_below_reserve', 'claude_hold_active']);
 const receivedQuotaSignal = (v) => v?.raw?.schema === 'laa.quota-gate.v1' && EXHAUSTION.has(v.reason);
 
