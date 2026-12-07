@@ -189,7 +189,7 @@ final class LAAUsageWidgetSnapshotTests: XCTestCase {
         try JSONDecoder().decode([LAAUsageItem].self, from: Data(liveItemsJSON.utf8))
     }
 
-    static let ownerRows = ["Claude Ultra 5h", "Claude Ultra 7d", "Claude Ultra Mythos"]
+    static let ownerRows = ["Claude Ultra 7d", "Claude Ultra Mythos"]
     /// iPhone Pro Max and the smallest current iPhone, medium family.
     static let proMaxMedium = CGSize(width: 364, height: 170)
     static let compactMedium = CGSize(width: 329, height: 155)
@@ -199,14 +199,14 @@ final class LAAUsageWidgetSnapshotTests: XCTestCase {
         let entry = LAAEmployeeWidgetEntry.make(employee: .monet,
             snapshot: WidgetSnapshot(appLanguage: "ja", currentWorkspaceID: nil, workspaces: []).withUsage(usage),
             date: Self.liveNow)
-        // Claude reads; Fable and Google had no reading then (Codex left 2026-11-28).
+        // Claude reads; Fable and Google had no reading then (Codex left 2026-11-28, Claude 5h removed 2026-12-07).
         XCTAssertEqual(entry.usage?.meters.map(\.label), Self.ownerRows)
-        XCTAssertEqual(entry.usage?.meters.map(\.remainingPercent), [84, 82, nil])
+        XCTAssertEqual(entry.usage?.meters.map(\.remainingPercent), [82, nil])
         for (size, tag) in [(Self.proMaxMedium, "364x170"), (Self.compactMedium, "329x155")] {
             for style in [UIUserInterfaceStyle.light, .dark] {
                 let name = "live-\(tag)-\(style == .dark ? "dark" : "light")"
                 let rows = try render(entry, size: size, style: style, name: name).rows
-                XCTAssertEqual(rows, 5, name)
+                XCTAssertEqual(rows, 4, name)
             }
         }
         try render(entry, size: Self.proMaxMedium, style: .light, mode: .accented, name: "live-364x170-tinted")
@@ -217,14 +217,14 @@ final class LAAUsageWidgetSnapshotTests: XCTestCase {
                 date: Self.liveNow)
             for style in [UIUserInterfaceStyle.light, .dark] {
                 let name = "employee-\(employee.rawValue)-364x170-\(style == .dark ? "dark" : "light")"
-                XCTAssertEqual(try render(other, size: Self.proMaxMedium, style: style, name: name).rows, 5, name)
+                XCTAssertEqual(try render(other, size: Self.proMaxMedium, style: style, name: name).rows, 4, name)
             }
             let compact = "employee-\(employee.rawValue)-329x155-light"
-            XCTAssertEqual(try render(other, size: Self.compactMedium, style: .light, name: compact).rows, 5, compact)
+            XCTAssertEqual(try render(other, size: Self.compactMedium, style: .light, name: compact).rows, 4, compact)
         }
     }
 
-    /// With no reading at all the six rows keep their places as empty tracks.
+    /// With no reading at all the four rows keep their places as empty tracks.
     func testSixRowsWithoutReadings() throws {
         let usage = LAAWidgetUsageBuilder.make(items: [], receivedAt: Self.liveNow)
         XCTAssertTrue(usage.meters.isEmpty)
@@ -233,7 +233,7 @@ final class LAAUsageWidgetSnapshotTests: XCTestCase {
             date: Self.liveNow)
         for style in [UIUserInterfaceStyle.light, .dark] {
             let name = "missing-364x170-\(style == .dark ? "dark" : "light")"
-            XCTAssertEqual(try render(entry, size: Self.proMaxMedium, style: style, name: name).rows, 5, name)
+            XCTAssertEqual(try render(entry, size: Self.proMaxMedium, style: style, name: name).rows, 4, name)
         }
     }
 
@@ -284,8 +284,8 @@ final class LAAUsageWidgetSnapshotTests: XCTestCase {
     func testOwnerFeedShowsClaudeUltraAndAIUltraAtEveryTextSize() throws {
         let entry = try Self.ownerEntry()
         XCTAssertEqual(entry.usage?.meters.map(\.label),
-                       ["Claude Ultra 5h", "Claude Ultra 7d", "Claude Ultra Mythos", "AI Ultra 5h", "AI Ultra 7d"])
-        XCTAssertEqual(entry.usage?.meters.map(\.remainingPercent), [10, 10, 0, 99.3, 98.3])
+                       ["Claude Ultra 7d", "Claude Ultra Mythos", "AI Ultra 5h", "AI Ultra 7d"])
+        XCTAssertEqual(entry.usage?.meters.map(\.remainingPercent), [10, 0, 99.3, 98.3])
         // The owner's widget measured 377 × 175 pt on 2026-11-29's screenshot.
         for (size, tag) in [(CGSize(width: 377, height: 175), "377x175"), (Self.proMaxMedium, "364x170"), (Self.compactMedium, "329x155")] {
             for type in [DynamicTypeSize.large, .xLarge, .xxLarge, .accessibility3] {
@@ -293,7 +293,7 @@ final class LAAUsageWidgetSnapshotTests: XCTestCase {
                     let name = "owner-medium-\(tag)-\(type)-\(style == .dark ? "dark" : "light")"
                     let rows = try XCTUnwrap(try render(entry, size: size, style: style, dynamicTypeSize: type, name: name).rows, name)
                     XCTAssertGreaterThanOrEqual(rows, 2, name)
-                    if type == .large { XCTAssertEqual(rows, 5, name) }
+                    if type == .large { XCTAssertEqual(rows, 4, name) }
                 }
             }
         }

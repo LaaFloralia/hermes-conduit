@@ -17,7 +17,7 @@ struct LAASearchSettingsRow: View {
                         .foregroundStyle(LAAColor.link)
                 }
             }
-            .tint(LAAColor.link)
+            .toggleStyle(.laaLiquidGlass)
             .accessibilityIdentifier("settings.search.systemIndexing")
             .onChange(of: enabled) { _, value in
                 LAASpotlightIndexer.setEnabled(value)

@@ -148,6 +148,57 @@ class RoutineDeliveryTests(unittest.TestCase):
         with sqlite3.connect(self.root / 'n.db') as db:
             self.assertEqual(db.execute('SELECT outcome FROM routine_reports').fetchone()[0], 'shown')
 
+    def test_noisy_daily_note_and_noop_reports_are_suppressed_unless_failure(self):
+        def send_job(job_id, name, text, run, *, for_failure=False):
+            def write_note(body, key):
+                self.notes.append((job_id, body, key))
+                return 'chat-routines'
+            self.clock += 60
+            return delivery.store_report({'id': job_id, 'name': name, 'execution_id': run}, text, 'laa-monet',
+                                         write_note=write_note, send=self.sent.append,
+                                         receipt_path=self.root / 'n.db', for_failure=for_failure,
+                                         fix=self.fix, now=lambda: self.clock)
+
+        daily = send_job('b52c802dd93e', 'Brainデイリーノート（毎時5分）', '2026-12-07 のデイリーノートを作成しました。', 'r-daily-1')
+        self.assertEqual((daily['status'], daily['outcome']), ('suppressed', 'filtered'))
+        self.assertEqual(self.notes, [])
+        self.assertEqual(self.sent, [])
+
+        noop = send_job('12cedeed7a93', '変更漏れ確認（毎日3:00）', '変更なし\n問題なし。\n以上です。', 'r-noop-1')
+        self.assertEqual((noop['status'], noop['outcome']), ('suppressed', 'filtered'))
+        self.assertEqual(self.notes, [])
+        self.assertEqual(self.sent, [])
+
+        # Failure on a noisy job is still important and must be shown.
+        failed = send_job('b52c802dd93e', 'Brainデイリーノート（毎時5分）', '障害: disk_full', 'r-daily-fail', for_failure=True)
+        self.assertEqual((failed['status'], failed['outcome']), ('shown', 'failure'))
+        self.assertEqual(len(self.notes), 1)
+        self.assertEqual(len(self.sent), 1)
+
+    def test_concise_formatting_keeps_essential_content_and_cleans_name(self):
+        self.assertEqual(delivery.clean_job_name('Monet｜朝のブリーフ（メール・予定・判断ボード・社長タスク）'), '朝のブリーフ（メール・予定・判断ボード・社長タスク）')
+        self.assertEqual(delivery.clean_job_name('変更漏れ確認（毎日3:00）'), '変更漏れ確認')
+        self.assertEqual(delivery.clean_job_name('更新確認（金4:30）'), '更新確認')
+
+        verbose = (
+            '## 概要\n'
+            '---\n'
+            '| 期限 | 残日数 | 分類 | 対象 |\n'
+            '|---|---|---|---|\n'
+            '| 2026-12-10 | D-4 | 現職 | 年末調整提出 |\n'
+            '| 2026-12-15 | D-9 | 税務 | 予定納税確認 |\n'
+            'https://example.com/verbose-link\n'
+            'line 3\nline 4\nline 5\nline 6\nline 7\n'
+            '以上です。\n'
+        )
+        concise = delivery.format_concise_report(verbose)
+        self.assertNotIn('|---|', concise)
+        self.assertNotIn('## 概要', concise)
+        self.assertNotIn('以上です', concise)
+        self.assertNotIn('https://example.com/verbose-link', concise)
+        self.assertIn('・2026-12-10 / D-4 / 現職 / 年末調整提出', concise)
+        self.assertLessEqual(len(concise.splitlines()), 6)
+
 
 if __name__ == '__main__':
     unittest.main()

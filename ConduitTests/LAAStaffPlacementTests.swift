@@ -13,7 +13,6 @@ final class LAAStaffPlacementTests: XCTestCase {
     func testEveryPersonHasOnePlaceInTheListsOrder() {
         XCTAssertEqual(LAAStaff.members(of: .monet), [.monet, .monetUncensored])
         XCTAssertEqual(LAAStaff.members(of: .employee), [.argus, .cfo, .cio, .cos, .cso, .cto, .researcher, .design])
-        XCTAssertEqual(LAAStaff.members(of: .contractor), [.soap])
         XCTAssertEqual(LAAStaff.Placement.allCases.flatMap(LAAStaff.members(of:)).count, LAAStaff.allCases.count)
 
         let people = LAAStaff.allCases.map { person($0) }
@@ -21,36 +20,34 @@ final class LAAStaffPlacementTests: XCTestCase {
         XCTAssertEqual(LAAChatsPlacement.monetVariants(people).map(\.staff), [.monetUncensored],
                        "Dots left Monet's variants; the uncensored Monet stays")
         XCTAssertEqual(LAAChatsPlacement.people(people, in: .employee).map(\.staff), [.argus, .cfo, .cio, .cos, .cso, .cto, .researcher, .design])
-        XCTAssertEqual(LAAChatsPlacement.people(people, in: .contractor).map(\.staff), [.soap])
-        XCTAssertEqual(LAAStaff.Placement.allCases, [.monet, .employee, .contractor])
+        XCTAssertEqual(LAAStaff.Placement.allCases, [.monet, .employee])
     }
 
-    /// One staff list (owner, 2026-11-29; contractor Soap restored 2026-12-07):
-    /// Monet first, seated employees, dispatch contractor Soap, then uncensored Monet last;
-    /// retired/unknown profiles (such as Dots) stay out.
+    /// One staff list (owner, 2026-12-07):
+    /// Monet first, seated employees, then uncensored Monet last;
+    /// retired/backend-only profiles (Dots, laa-soap) stay out of Chat.
     func testTheStaffListPutsMonetFirstAndTheUncensoredMonetLast() {
         let people = LAAStaff.allCases.reversed().map { person($0) }
-            + [LAAChatsPerson(profile: "laa-monet-dots", name: "Monet（Dots）", role: "", available: true)]
+            + [LAAChatsPerson(profile: "laa-monet-dots", name: "Monet（Dots）", role: "", available: true),
+               LAAChatsPerson(profile: "laa-soap", name: "薬用石鹸", role: "", available: true)]
         XCTAssertEqual(LAAChatsPlacement.staff(people).map(\.staff),
-                       [.monet, .design, .researcher, .cto, .cso, .cos, .cio, .cfo, .argus, .soap, .monetUncensored])
+                       [.monet, .design, .researcher, .cto, .cso, .cos, .cio, .cfo, .argus, .monetUncensored])
         let ordered = LAAStaff.allCases.map { person($0) }
         XCTAssertEqual(LAAChatsPlacement.staff(ordered).map(\.staff),
-                       [.monet, .argus, .cfo, .cio, .cos, .cso, .cto, .researcher, .design, .soap, .monetUncensored])
+                       [.monet, .argus, .cfo, .cio, .cos, .cso, .cto, .researcher, .design, .monetUncensored])
     }
 
-    /// The profile IDs decide the place (Hermes names no group). Soap is restored
-    /// as a dispatch contractor; retired Dots/Duet stay hidden.
+    /// The profile IDs decide the place (Hermes names no group). Soap is removed
+    /// from Hortensia Chat (Muse relay stays strictly Astrantia backend, 2026-12-07).
     func testTheProfileIDDecidesThePlace() {
         XCTAssertEqual(LAAStaff(profile: "laa-monet")?.placement, .monet)
         XCTAssertEqual(LAAStaff(profile: "laa-cto")?.placement, .employee)
-        XCTAssertEqual(LAAStaff(profile: "laa-soap")?.placement, .contractor)
-        XCTAssertFalse(LAAStaff.isHidden(profile: "laa-soap"))
-        for profile in ["laa-monet-dots", "laa-duet"] {
+        for profile in ["laa-monet-dots", "laa-duet", "laa-soap"] {
             XCTAssertNil(LAAStaff(profile: profile), profile)
             XCTAssertNil(LAAChatsPerson(profile: profile, name: "", role: "", available: true).placement, profile)
             XCTAssertTrue(LAAStaff.isHidden(profile: profile), profile)
         }
-        for profile in ["laa-monet", "laa-monet-uncensored", "laa-soap", "default", "research"] {
+        for profile in ["laa-monet", "laa-monet-uncensored", "default", "research"] {
             XCTAssertFalse(LAAStaff.isHidden(profile: profile), profile)
         }
     }

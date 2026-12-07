@@ -21,7 +21,7 @@ struct LAAStudioReferencePicker: View {
             ScrollView {
                 VStack(alignment: .leading, spacing: LAASpacing.x2) {
                     if folder != nil {
-                        LAAToolbarIconButton(systemName: "chevron.left", label: "Back", identifier: "laa.studio.reference.back") {
+                        LAAChromeIconButton(systemName: "chevron.left", label: "Back", identifier: "laa.studio.reference.back") {
                             folder = parents.isEmpty ? nil : parents.removeLast(); Task { await load() }
                         }
                     }

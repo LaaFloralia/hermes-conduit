@@ -1344,3 +1344,79 @@ test('closed history items are losslessly archived when hot cap is reached so in
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test('owner confirmation trigger/reopen clears requiresOwnerApproval and list supports ETag 304 caching', async (t) => {
+  const dir = mkdtempSync(join(tmpdir(), 'laa-fup-confirm-etag-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const bridge = await startBridge({ stateDir: dir });
+  t.after(() => bridge.close());
+  const token = await bridge.token(['sessions:read', 'sessions:write']);
+
+  const created = await bridge.request('/v1/monet/all-staff/followups', {
+    method: 'POST',
+    token,
+    body: {
+      title: '社長確認テスト案件',
+      instruction: '確認後に進める',
+      requiresOwnerApproval: true,
+    },
+  });
+  assert.equal(created.status, 201, JSON.stringify(created.body));
+  const id = created.body.data.item.id;
+  assert.equal(created.body.data.item.requiresOwnerApproval, true);
+  assert.equal(created.body.data.item.ownerApprovalBlocked, true);
+
+  // GET /v1/monet/all-staff/followups returns ETag and 304 on matching If-None-Match.
+  const list1 = await bridge.request('/v1/monet/all-staff/followups', { token });
+  assert.equal(list1.status, 200);
+  const etag1 = list1.headers?.etag ?? list1.headers?.get?.('etag');
+  assert.ok(etag1 && etag1.startsWith('"'), `ETag header must be set: ${JSON.stringify(list1.headers)}`);
+  const list304 = await bridge.request('/v1/monet/all-staff/followups', {
+    token,
+    headers: { 'if-none-match': etag1 },
+  });
+  assert.equal(list304.status, 304);
+
+  // Owner-confirmed trigger clears requiresOwnerApproval and unblocks the item.
+  const triggered = await bridge.request(`/v1/monet/all-staff/followups/${id}/trigger`, {
+    method: 'POST',
+    token,
+    body: { ownerConfirmed: true },
+  });
+  assert.equal(triggered.status, 200, JSON.stringify(triggered.body));
+  assert.equal(triggered.body.data.item.requiresOwnerApproval, false);
+  assert.equal(triggered.body.data.item.ownerApprovalBlocked, false);
+  assert.ok(triggered.body.data.item.ownerConfirmedAt);
+  assert.ok(typeof triggered.body.data.handoffMessage === 'string' && triggered.body.data.handoffMessage.length > 0);
+
+  // After mutation, previous ETag returns 200 with a fresh ETag.
+  const list2 = await bridge.request('/v1/monet/all-staff/followups', {
+    token,
+    headers: { 'if-none-match': etag1 },
+  });
+  assert.equal(list2.status, 200);
+  const etag2 = list2.headers?.etag ?? list2.headers?.get?.('etag');
+  assert.notEqual(etag2, etag1);
+
+  // Reopen with owner note also clears requiresOwnerApproval on a waiting confirmation item.
+  const created2 = await bridge.request('/v1/monet/all-staff/followups', {
+    method: 'POST',
+    token,
+    body: {
+      title: '差し戻しテスト案件',
+      instruction: '案を見直す',
+      requiresOwnerApproval: true,
+    },
+  });
+  assert.equal(created2.status, 201);
+  const id2 = created2.body.data.item.id;
+  const reopened = await bridge.request(`/v1/monet/all-staff/followups/${id2}/reopen`, {
+    method: 'POST',
+    token,
+    body: { note: '案Bでやり直して', status: 'in_progress' },
+  });
+  assert.equal(reopened.status, 200);
+  assert.equal(reopened.body.data.item.requiresOwnerApproval, false);
+  assert.equal(reopened.body.data.item.ownerApprovalBlocked, false);
+  assert.equal(reopened.body.data.item.status, 'in_progress');
+});

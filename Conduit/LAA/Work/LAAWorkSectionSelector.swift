@@ -13,9 +13,10 @@ struct LAAWorkSectionSelector: View {
     @State private var hovered: Section?
 
     static let sections: [Section] = Section.allCases
-    private var hit: CGFloat { desktop ? LAAControl.Mac.hitArea : LAAControl.IPhone.hitArea }
+    private var hit: CGFloat { desktop ? LAAControl.Mac.hitArea * LAAType.platformScale : LAAControl.IPhone.hitArea }
     private var control: LAAControlSize { desktop ? LAAControl.Mac.secondary : LAAControl.IPhone.compact }
-    private var iphoneTrackHeight: CGFloat { LAAControl.IPhone.secondary.height }
+    private var iphoneTrackHeight: CGFloat { LAATabHeaderLayout.innerTabTrackHeightIPhone }
+    private var macTrackHeight: CGFloat { LAATabHeaderLayout.innerTabTrackHeightMac }
     private var useCapsuleTrack: Bool { !desktop && !typeSize.isAccessibilitySize }
 
     static func showsDivider(before index: Int, in sections: [Section], selection: Section) -> Bool {
@@ -102,7 +103,7 @@ struct LAAWorkSectionSelector: View {
                             } else if desktop && hovered == section && !selected {
                                 RoundedRectangle(cornerRadius: control.radius)
                                     .fill(LAAColor.subtleSurface)
-                                    .frame(height: typeSize.isAccessibilitySize ? nil : control.height)
+                                    .frame(height: typeSize.isAccessibilitySize ? nil : macTrackHeight)
                             }
                         }
                         .frame(minHeight: hit)

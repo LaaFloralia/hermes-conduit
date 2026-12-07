@@ -83,13 +83,80 @@ function validateAnswer(action, record) {
 }
 
 export function studioRoutes({ store, backend = createStudioBackend(), now = () => Date.now(),
-  queueIntervalMs = 30_000, registerCleanup } = {}) {
+  queueIntervalMs = 30_000, notify = null, atelierPollMs = 15_000, registerCleanup } = {}) {
   const queue = createStudioQueue({ store, backend, now, intervalMs: queueIntervalMs, registerCleanup });
   // Reads must not wait on a slow or absent Studio: the last good answer is
   // served with `fetchedAt`, and one refresh runs behind it.
   const snapshots = createReadCache({ read: () => backend.snapshot(), waitMs: 3500, cooldownMs: 5000, now });
   const catalogs = createLastGood({ now });
   const iso = (ms) => new Date(ms).toISOString();
+
+  // Track active Atelier requests so completion fires one allowlisted `atelier.completed` push.
+  const ACTIVE_ATELIER_STATUSES = new Set(['bridge_waiting', 'accepted', 'running', 'importing']);
+  const DONE_ATELIER_STATUSES = new Set(['completed', 'done']);
+  const TERMINAL_ATELIER_STATUSES = new Set(['completed', 'done', 'failed', 'stopped', 'interrupted', 'expired']);
+  const trackedAtelier = new Map();
+  let atelierTimer = null;
+
+  function ensureAtelierPolling() {
+    if (!notify || atelierTimer || trackedAtelier.size === 0) return;
+    atelierTimer = setInterval(async () => {
+      if (trackedAtelier.size === 0) {
+        clearInterval(atelierTimer);
+        atelierTimer = null;
+        return;
+      }
+      try {
+        const snap = await backend.snapshot();
+        if (Array.isArray(snap?.requests)) observeAtelierRecords(snap.requests);
+      } catch { /* retry on next tick */ }
+    }, atelierPollMs);
+    atelierTimer.unref();
+  }
+
+  registerCleanup?.(() => {
+    if (atelierTimer) {
+      clearInterval(atelierTimer);
+      atelierTimer = null;
+    }
+  });
+
+  function atelierLabel(record) {
+    const prompt = typeof record?.request?.prompt === 'string' ? record.request.prompt.trim() : '';
+    if (!prompt) return 'Atelierの制作依頼が完成しました。';
+    const clean = prompt.replace(/\s+/gu, ' ');
+    return clean.length > 80 ? `${clean.slice(0, 79)}…` : clean;
+  }
+
+  function observeAtelierRecords(records) {
+    if (!notify || !Array.isArray(records)) return;
+    for (const entry of records) {
+      const id = entry?.request?.id;
+      if (typeof id !== 'string' || !id) continue;
+      const isAtelier = Boolean(entry?.request?.fromAtelier || entry?.request?.generate);
+      if (!isAtelier) continue;
+      if (ACTIVE_ATELIER_STATUSES.has(entry.status)) {
+        if (!trackedAtelier.has(id)) {
+          trackedAtelier.set(id, { body: atelierLabel(entry) });
+        }
+      } else if (DONE_ATELIER_STATUSES.has(entry.status) && trackedAtelier.has(id)) {
+        const meta = trackedAtelier.get(id);
+        trackedAtelier.delete(id);
+        Promise.resolve(notify({
+          kind: 'atelier.completed',
+          title: 'Atelier依頼が完成しました',
+          body: meta?.body || atelierLabel(entry),
+          deepLink: 'laa://assets',
+          dedupeKey: `atelier.completed:${id}`,
+        })).catch(() => {});
+      } else if (TERMINAL_ATELIER_STATUSES.has(entry.status)) {
+        trackedAtelier.delete(id);
+      }
+    }
+    if (trackedAtelier.size > 0) ensureAtelierPolling();
+    else if (atelierTimer) { clearInterval(atelierTimer); atelierTimer = null; }
+  }
+
   async function snapshot({ device }) {
     const { value, fetchedAt, stale, error } = await snapshots.get();
     // The first answer decides the shape; a cached one is marked, never reshaped.
@@ -102,6 +169,7 @@ export function studioRoutes({ store, backend = createStudioBackend(), now = () 
       throw new BridgeError(502, 'studio_response_invalid', 'Studio returned an invalid snapshot');
     }
     const remote = Array.isArray(value.requests) ? value.requests : [];
+    observeAtelierRecords([...pending, ...remote]);
     const ids = new Set(pending.map((entry) => entry.request.id));
     const requests = [...pending, ...remote.filter((entry) => !ids.has(entry?.request?.id)).map(publicRecord)];
     const offline = stale && error?.code === 'studio_not_connected';
@@ -147,11 +215,21 @@ export function studioRoutes({ store, backend = createStudioBackend(), now = () 
   async function createRequest({ rawBody, device }) {
     const body = validateRequest(parseBody(rawBody));
     const queued = queue.replay(body, device.id);
-    if (queued) return { status: 202, data: queued };
-    try { return { status: 202, data: publicRecord(await backend.createRequest(body)) }; }
-    catch (error) {
+    if (queued) {
+      observeAtelierRecords([queued]);
+      return { status: 202, data: queued };
+    }
+    try {
+      const created = publicRecord(await backend.createRequest(body));
+      observeAtelierRecords([created]);
+      return { status: 202, data: created };
+    } catch (error) {
       if (error instanceof BridgeError && error.status === 409 && error.code === 'studio_work_busy') {
-        try { return { status: 202, data: queue.enqueue(body, device.id) }; }
+        try {
+          const enqueued = queue.enqueue(body, device.id);
+          observeAtelierRecords([enqueued]);
+          return { status: 202, data: enqueued };
+        }
         catch (queueError) {
           if (queueError instanceof BridgeError) throw queueError;
           throw new BridgeError(503, 'studio_queue_unavailable', 'Bridge could not save the request queue');

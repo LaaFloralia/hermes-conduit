@@ -939,30 +939,31 @@ struct LAAStudioTabChrome: View {
     }
 
     private var trackHeight: CGFloat {
-        desktop ? LAAControl.Mac.secondary.height * LAAType.platformScale : 36
+        desktop ? LAATabHeaderLayout.innerTabTrackHeightMac : LAATabHeaderLayout.innerTabTrackHeightIPhone
     }
 
     var body: some View {
         VStack(alignment: .leading, spacing: LAASpace.s12) {
-            HStack(spacing: LAASpacing.x2) {
-                LAATabHeading(title: LAACopy.tabTitle(.studio), identifier: "laa.assets.title")
-                Spacer(minLength: 0)
-                if section == .drive && showsDriveLayoutToggle, let onToggleDriveLayout {
-                    LAAChromeIconButton(
-                        systemName: driveIsGrid ? "list.bullet" : "square.grid.2x2",
-                        label: driveIsGrid ? "List View" : "Grid View",
-                        identifier: "laa.drive.layout",
-                        action: onToggleDriveLayout
-                    )
+            LAATabHeaderRow(title: LAACopy.tabTitle(.studio), identifier: "laa.assets.title") {
+                HStack(spacing: LAAButtonMetrics.clusterSpacing) {
+                    if section == .drive && showsDriveLayoutToggle, let onToggleDriveLayout {
+                        LAAChromeIconButton(
+                            systemName: driveIsGrid ? "list.bullet" : "square.grid.2x2",
+                            label: driveIsGrid ? "List View" : "Grid View",
+                            identifier: "laa.drive.layout",
+                            action: onToggleDriveLayout
+                        )
+                    }
+                    LAAChromeIconButton(systemName: "arrow.clockwise", label: LAACopy.Studio.refresh,
+                                        identifier: "laa.studio.refresh", action: reload)
+                        .disabled(!canReload)
                 }
-                LAAChromeIconButton(systemName: "arrow.clockwise", label: LAACopy.Studio.refresh,
-                                    identifier: "laa.studio.refresh", action: reload)
-                    .disabled(!canReload)
+                .fixedSize()
             }
             sectionSelector
         }
         .padding(.horizontal, LAASpacing.horizontal)
-        .padding(.top, LAASpacing.x3)
+        .padding(.top, desktop ? LAATabHeaderLayout.topInsetMac : LAATabHeaderLayout.topInsetIPhone)
         .padding(.bottom, LAASpace.s8)
     }
 
@@ -995,12 +996,17 @@ struct LAAStudioTabChrome: View {
                         .lineLimit(1)
                         .minimumScaleFactor(0.85)
                         .padding(.horizontal, desktop ? LAASpace.s12 : LAASpace.s8)
-                        .frame(maxWidth: desktop ? nil : .infinity, minHeight: desktop ? trackHeight : 30)
+                        .frame(maxWidth: desktop ? nil : .infinity,
+                               minHeight: desktop ? trackHeight : LAATabHeaderLayout.innerTabPillHeightIPhone)
                         .background {
                             if selected && !desktop {
                                 // laa-design:allow pill Selection inside the glass segmented track follows the OS shape.
                                 Capsule()
                                     .fill(LAAColor.selectionFill)
+                                    .overlay(
+                                        // laa-design:allow pill Matching subtle outline for crisp glass contrast.
+                                        Capsule().strokeBorder(LAAColor.link.opacity(0.28), lineWidth: LAAStroke.rule)
+                                    )
                                     .matchedGeometryEffect(id: "studio.section.pill", in: highlight)
                             } else if desktop && hovered == item && !selected {
                                 RoundedRectangle(cornerRadius: LAARadius.selection)

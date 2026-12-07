@@ -5,64 +5,36 @@ import UniformTypeIdentifiers
 
 // MARK: - Progress meter
 
-/// Editorial hairline dot-on-rule progress meter (DESIGN.md「残量・進み」& specimens/work-good.png):
-/// 1pt rule track + 2pt accent progress line + 6pt dot centred on the line's tip, kept inside
-/// the width at 0 and 100 %. Counts up with no warning colour. A nil fraction is no reading:
-/// the rule only, no dot and no words.
-///
-/// `arrived` lets a list run the canon "メーターが着く" once: while false the end rests at 0,
-/// and turning it true slides the end to the value (soft spring). Reduce Motion places it
-/// directly. Left at its default, the value is drawn as it is.
+/// Segmented rectangular micro-block progress meter for Work › Projects (owner, 2026-12-07).
+/// Shares `LAAUsageMeterTrack` geometry with semantic progress color tiers.
 struct LAAWorkProjectMeter: View {
     let fraction: Double?
     var arrived = true
-    /// The box the rule is centred in; a list row passes the dot's size so the rule sits 3 pt above its bottom edge.
-    var height: CGFloat = 12
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    var height: CGFloat = LAAUsageMeterTrack.height
 
     static let dot: CGFloat = 6
 
     var body: some View {
         let value = fraction.map { max(0, min(1, $0.isFinite ? $0 : 0)) }
-        let shown = arrived ? (value ?? 0) : 0
-        GeometryReader { proxy in
-            let width = max(0, proxy.size.width)
-            let head = width * shown
-            ZStack(alignment: .leading) {
-                Rectangle()
-                    .fill(LAAColor.separator)
-                    .frame(height: LAAStroke.rule)
-                if value != nil {
-                    Rectangle()
-                        .fill(LAAColor.link)
-                        .frame(width: head, height: LAAStroke.ruleStrong)
-                    Circle()
-                        .fill(LAAColor.link)
-                        .frame(width: Self.dot, height: Self.dot)
-                        .offset(x: max(0, min(width - Self.dot, head - Self.dot / 2)))
-                }
-            }
-            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
-        }
-        .frame(height: height)
-        .animation(reduceMotion ? nil : .spring(response: LAAMotionToken.soft.response,
-                                                 dampingFraction: LAAMotionToken.soft.damping), value: arrived)
-        .accessibilityHidden(true)
+        LAAUsageMeterTrack(
+            fraction: value,
+            mode: .progress,
+            animates: false,
+            arrived: arrived,
+            blockHeight: min(LAAUsageMeterTrack.height, max(4, height))
+        )
     }
 }
 
-// MARK: - List row
+// MARK: - List card
 
-/// One project in Work › Projects, on the phone and the Mac (hortensia-refresh SPEC.md § B):
-/// a ruled row on paper, no card. The name on the left; on the right, baseline-aligned,
-/// a quiet check when complete, `done/total` and the percent. The row's bottom rule is the
-/// meter's track, so one line separates the rows and shows the progress. Without
-/// requirements the row keeps the rule only: no dot, no numbers, no words.
-/// Notes, timestamps and activity stay in `LAAWorkProjectHome` and the VoiceOver label.
+/// One project card in Work › Projects on iPhone and Mac (owner, 2026-12-07):
+/// opaque `surface` card with 1px `rule` outline, title + done/total + percent,
+/// and segmented rectangular micro-block progress meter below.
 struct LAAWorkProjectRow: View {
     let project: LAAWorkProject
     var activity: LAAWorkProjectActivity = .idle
-    /// The Mac list's selected row: the name in accent, `/total` and `%` in text.
+    /// The Mac list's selected row: accent border & tint.
     var selected = false
     /// False until the host's list first appears; see `LAAWorkProjectMeter.arrived`.
     var arrived = true
@@ -79,38 +51,41 @@ struct LAAWorkProjectRow: View {
     private var isCompleted: Bool { counts.map { $0.done == $0.total } ?? false }
 
     private var scale: CGFloat { LAAType.platformScale }
-    private var rowMinHeight: CGFloat { LAAType.canvas.rowTwoLine * scale }
-    /// SPEC § B: iPhone 18 / 20 with no side inset; Mac 12 / 16 inside a 16 inset.
-    private var padTop: CGFloat { (desktop ? LAASpace.s12 : LAASpace.s16 + 2) * scale }
-    private var padBottom: CGFloat { (desktop ? LAASpace.s16 : LAASpace.s16 + 4) * scale }
-    private var inset: CGFloat { desktop ? LAASpace.s16 * scale : 0 }
+    private var padH: CGFloat { (desktop ? LAASpace.s12 : LAASpace.s16) * scale }
+    private var padV: CGFloat { (desktop ? LAASpace.s12 : LAASpace.s16) * scale }
     private var percentWidth: CGFloat { (desktop ? LAASpace.s48 : LAASpace.s48 + LAASpace.s8) * scale }
 
     var body: some View {
-        Group {
-            if typeSize.isAccessibilitySize {
-                VStack(alignment: .leading, spacing: LAASpace.s4) {
-                    name.lineLimit(3)
-                    figures
-                }
-            } else {
-                HStack(alignment: .firstTextBaseline, spacing: LAASpace.s16) {
-                    name.lineLimit(1).truncationMode(.tail)
-                    Spacer(minLength: 0)
-                    figures
+        let cardShape = RoundedRectangle(cornerRadius: LAARadius.card, style: .continuous)
+        VStack(alignment: .leading, spacing: LAASpace.s12) {
+            Group {
+                if typeSize.isAccessibilitySize {
+                    VStack(alignment: .leading, spacing: LAASpace.s4) {
+                        name.lineLimit(3)
+                        figures
+                    }
+                } else {
+                    HStack(alignment: .firstTextBaseline, spacing: LAASpace.s16) {
+                        name.lineLimit(1).truncationMode(.tail)
+                        Spacer(minLength: 0)
+                        figures
+                    }
                 }
             }
+            LAAWorkProjectMeter(fraction: counts.map { Double($0.done) / Double($0.total) },
+                                arrived: arrived, height: LAAUsageMeterTrack.height)
         }
         .accessibilityIdentifier("laa.work.project.progress.\(project.id)")
-        .padding(.top, padTop)
-        .padding(.bottom, padBottom)
-        .frame(maxWidth: .infinity, minHeight: rowMinHeight, alignment: .topLeading)
-        .overlay(alignment: .bottom) {
-            LAAWorkProjectMeter(fraction: counts.map { Double($0.done) / Double($0.total) },
-                                arrived: arrived, height: LAAWorkProjectMeter.dot)
-        }
-        .padding(.horizontal, inset)
-        .contentShape(Rectangle())
+        .padding(.horizontal, padH)
+        .padding(.vertical, padV)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(selected ? LAAColor.selectionFill : LAAColor.surface, in: cardShape)
+        .overlay(
+            cardShape
+                .strokeBorder(selected ? LAAColor.link.opacity(0.45) : LAAColor.separator, lineWidth: LAAStroke.rule)
+                .allowsHitTesting(false)
+        )
+        .contentShape(cardShape)
         .accessibilityElement(children: .combine)
         .accessibilityLabel(Text(verbatim: accessibilityText))
     }

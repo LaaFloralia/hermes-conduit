@@ -84,7 +84,13 @@ export function createOwnerNotifier({ deliver = deliverWithPlugin, file = join(r
       || deepLink.length > 400
       || typeof dedupeKey !== 'string' || !dedupeKey) return { delivered: false, reason: 'invalid_notification' };
     if (isPolicyEnabled()) {
-      const verdict = classifyAudience({ kind, category: meta?.category, impact: meta?.impact });
+      const verdict = classifyAudience({
+        kind,
+        category: meta?.category,
+        impact: meta?.impact,
+        allStaff: meta?.allStaff,
+        group: meta?.group,
+      });
       if (!verdict.notify) return { delivered: false, reason: 'blocked_by_policy' };
     }
     // A report's key is derived from its request, so a replay can never mint a second key.
@@ -117,7 +123,12 @@ export function createOwnerNotifier({ deliver = deliverWithPlugin, file = join(r
       }
       return {
         row: (s.pending ??= {})[key] ??= {
-          event, kind, ...(meta?.category ? { category: meta.category } : {}), queuedAt: now(),
+          event,
+          kind,
+          ...(meta?.category ? { category: meta.category } : {}),
+          ...(meta?.allStaff === true ? { allStaff: true } : {}),
+          ...(meta?.group ? { group: meta.group } : {}),
+          queuedAt: now(),
           ...(deferUntil ? { deliverAfter: deferUntil } : {}),
         },
       };
@@ -132,12 +143,16 @@ export function createOwnerNotifier({ deliver = deliverWithPlugin, file = join(r
     for (const [key, item] of rows) {
       let kind = item.kind;
       let category = item.category;
+      let allStaff = item.allStaff;
+      let group = item.group;
       try {
         const parsed = JSON.parse(Buffer.from(item.event.session_id.slice(item.event.session_id.lastIndexOf('#') + 1), 'base64url').toString());
         kind ??= parsed.k;
         category ??= parsed.category;
+        allStaff ??= parsed.allStaff;
+        group ??= parsed.group;
       } catch { /* Legacy queued links have no metadata. */ }
-      const blockedByPolicy = isPolicyEnabled() && !classifyAudience({ kind, category }).notify;
+      const blockedByPolicy = isPolicyEnabled() && !classifyAudience({ kind, category, allStaff, group }).notify;
       if (blockedByPolicy || !mayDeliver(kind, item.event.session_id) || notificationLevel(kind, preferences) === 'off' || now() - item.queuedAt > 7 * 86400_000) {
         state.mutate((s) => {
           // Delivery may have happened without an acknowledgement. Retire

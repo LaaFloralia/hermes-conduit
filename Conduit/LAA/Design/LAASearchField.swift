@@ -23,20 +23,30 @@ struct LAASearchField: View {
     /// so inline top search bars (such as Drive) never trap keyboard focus.
     var showsDismissWhenFocused = false
 
+    @Environment(\.laaDesktop) private var desktop
+    @Environment(\.dynamicTypeSize) private var typeSize
     private var isFocused: Bool { focus?.wrappedValue == true }
+    /// Compact visual bar height (36pt iPhone matching Work inner tab bar, 28pt scaled Mac)
+    /// while outer padding preserves the 44pt iPhone touch target (owner, 2026-12-07).
+    private var visualHeight: CGFloat {
+        desktop ? LAATabHeaderLayout.innerTabTrackHeightMac : LAATabHeaderLayout.innerTabTrackHeightIPhone
+    }
 
     var body: some View {
-        HStack(spacing: LAASpacing.x3) {
+        let hitPad: CGFloat = desktop ? 0 : max(0, (LAASpacing.minimumTouchTarget - visualHeight) / 2)
+        HStack(spacing: LAASpacing.x2) {
             Image(systemName: "magnifyingglass")
+                .laaTextStyle(.secondary)
                 .foregroundStyle(LAAColor.secondaryText)
                 .accessibilityHidden(true)
             field
             if !text.isEmpty {
                 Button(action: clear) {
                     Image(systemName: "xmark.circle.fill")
+                        .laaTextStyle(.secondary)
                         .foregroundStyle(LAAColor.secondaryText)
-                        .frame(minWidth: LAASpacing.minimumTouchTarget,
-                               minHeight: LAASpacing.minimumTouchTarget)
+                        .frame(minWidth: visualHeight, minHeight: visualHeight)
+                        .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
                 .accessibilityLabel(Text(verbatim: LAACopy.searchClear))
@@ -49,7 +59,7 @@ struct LAASearchField: View {
                         .fontWeight(.medium)
                         .foregroundStyle(LAAColor.link)
                         .padding(.horizontal, LAASpace.s8)
-                        .frame(minHeight: LAASpacing.minimumTouchTarget)
+                        .frame(minHeight: visualHeight)
                         .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
@@ -57,13 +67,15 @@ struct LAASearchField: View {
                 .accessibilityIdentifier("\(identifier).dismiss")
             }
         }
-        // The clear button carries the touch target, so the trailing inset is
-        // the gap it leaves around its glyph; the leading one lines the icon up
-        // with the text inside a card.
-        .padding(.leading, LAASpacing.x4)
+        // Compact vertical profile matching Work's inner tab bar height; outer
+        // transparent vertical padding preserves a full 44pt iPhone touch target.
+        .padding(.leading, LAASpacing.x3)
         .padding(.trailing, LAASpacing.x1)
-        .frame(minHeight: LAASpacing.minimumTouchTarget)
+        .frame(minHeight: visualHeight)
+        .frame(height: typeSize.isAccessibilitySize ? nil : visualHeight)
         .modifier(LAASearchFieldFace(glass: glass))
+        .padding(.vertical, hitPad)
+        .contentShape(Rectangle())
     }
 
     @ViewBuilder private var field: some View {

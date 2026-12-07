@@ -11,6 +11,9 @@ struct LAAChatsContent: View {
     var settingsAvailable: Bool
     /// The Mac's split list: the highlighted row and the menu bar's requests.
     var selection: LAAChatsListSelection? = nil
+    var usageState: LAAUsageState? = nil
+    var openUsage: (() -> Void)? = nil
+    var openUnifiedSearch: (() -> Void)? = nil
     var openPerson: (LAAChatsPerson) -> Void
     var callPerson: ((LAAChatsPerson) -> Void)? = nil
     /// Legacy hosted rooms are no longer listed; kept for older callers.
@@ -58,12 +61,28 @@ struct LAAChatsContent: View {
     private var scrollContent: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: LAASpace.s32) {
-                // The Mac's window bar belongs to the whole window, so the
-                // list's own new button sits by its heading there.
-                HStack(spacing: LAASpace.s8) {
-                    LAATabHeading(title: LAACopy.chatsTitle, identifier: "laa.chats.heading")
-                    Spacer(minLength: 0)
-                    if laaDesktop { newChatButton }
+                // Unified tab header row: exact same starting Y as Work, Plan, Doc, Astrantia.
+                // Button order (owner, 2026-12-07): Usage -> Search -> + (Search directly left of +).
+                LAATabHeaderRow(title: LAACopy.chatsTitle, identifier: "laa.chats.heading") {
+                    if !behindSettingsCard {
+                        HStack(spacing: LAAButtonMetrics.clusterSpacing) {
+                            if let usageState, let openUsage {
+                                LAAUsageGaugeButton(usageState: usageState, identifier: "laa.chats.usage", action: openUsage)
+                            }
+                            if let openUnifiedSearch {
+                                LAAChromeIconButton(icon: .search, label: LAASearchCopy.title,
+                                                    identifier: "laa.chats.unifiedSearch", action: openUnifiedSearch)
+                            } else if laaDesktop {
+                                LAAChromeIconButton(icon: .search, label: LAASearchCopy.title,
+                                                    identifier: "laa.chats.unifiedSearch") {
+                                    showSearch.toggle()
+                                    if showSearch { searchFocused = true }
+                                }
+                            }
+                            newChatButton
+                        }
+                        .fixedSize()
+                    }
                 }
                 .padding(.trailing, trailingInset - columnInset)
                 if showSearch { search }
@@ -83,17 +102,17 @@ struct LAAChatsContent: View {
                 }
             }
             .padding(.horizontal, columnInset)
-            .padding(.top, LAASpacing.x3)
+            .padding(.top, laaDesktop ? LAATabHeaderLayout.topInsetMac : LAATabHeaderLayout.topInsetIPhone)
             .padding(.bottom, LAASpacing.x8)
         }
         .background(LAAColor.background.ignoresSafeArea())
         .navigationTitle("")
         .navigationBarTitleDisplayMode(.inline)
         .toolbarBackground(.hidden, for: .navigationBar)
+        .toolbar(laaDesktop ? .visible : .hidden, for: .navigationBar)
         .toolbar {
-            if !behindSettingsCard {
-                if settingsAvailable && !laaDesktop { LAASettingsToolbar(action: openSettings) }
-                if !laaDesktop { LAAChromeToolbarItem { newChatButton } }
+            if !behindSettingsCard && settingsAvailable && !laaDesktop {
+                LAASettingsToolbar(action: openSettings)
             }
         }
         .scrollDismissesKeyboard(.interactively)
@@ -273,11 +292,13 @@ struct LAAChatsContent: View {
 
     private func staffRow(_ person: LAAChatsPerson) -> some View {
         let id = LAAChatsRowID.person(person.profile)
+        let canCall = (person.staff?.supportsCalls == true) && callPerson != nil && person.available
+        let callID = person.staff == .monet ? "laa.chats.monet.call" : "laa.chats.person.\(person.profile).call"
         return HStack(spacing: 0) {
             Button { openPerson(person) } label: {
                 personRow(person, selected: isSelected(id))
                     .padding(.leading, columnInset)
-                    .padding(.trailing, person.staff == .monet && callPerson != nil && person.available ? 0 : trailingInset)
+                    .padding(.trailing, canCall ? 0 : trailingInset)
                     .contentShape(Rectangle())
             }
             .buttonStyle(LAAListRowStyle())
@@ -286,8 +307,8 @@ struct LAAChatsContent: View {
             .accessibilityAddTraits(isSelected(id) ? .isSelected : [])
             .accessibilityIdentifier("laa.chats.person.\(person.profile)")
             .focused($focusedRow, equals: id)
-            if person.staff == .monet, let callPerson, person.available {
-                LAAChromeIconButton(icon: .call, label: "Call Monet", identifier: "laa.chats.monet.call") { callPerson(person) }
+            if canCall, let callPerson {
+                LAAChromeIconButton(icon: .call, label: "Call \(person.name)", identifier: callID) { callPerson(person) }
                     .padding(.trailing, trailingInset)
             }
         }

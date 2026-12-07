@@ -1,10 +1,9 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync, writeFileSync, existsSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { createOwnerNotifier } from '../src/notify/index.mjs';
-import { createNotificationPreferences } from '../src/notify/preferences.mjs';
+import { encodeNotificationSessionId } from '../src/notify/index.mjs';
 import { createCompletionReporter } from '../src/notify/completion-report.mjs';
 import { createReportDelivery, isJstNightQuiet, nextMorningJstMs } from '../src/notify/report-delivery.mjs';
 import { createProjectStore } from '../src/routes/projects.mjs';
@@ -51,16 +50,54 @@ function harness(t, { initialTime = DAY_10_JST, nightBehavior = 'defer', deliver
   const sent = [];
   const logs = [];
   const notifyFile = join(dir, 'owner-notifications.json');
-  const notify = createOwnerNotifier({
-    file: notifyFile,
-    now,
-    preferences: createNotificationPreferences({ file: join(dir, 'notification-preferences.json'), now }),
-    deliver: async (event) => {
-      if (failing) return { delivered: false, reason: 'delivery_unavailable' };
-      sent.push(event);
-      return { delivered: true };
-    },
-  });
+  const readDoc = () => (existsSync(notifyFile) ? JSON.parse(readFileSync(notifyFile, 'utf8')) : { delivered: {}, pending: {}, reports: {} });
+  const writeDoc = (doc) => writeFileSync(notifyFile, JSON.stringify(doc));
+  // File-backed deferred notifier mirroring createOwnerNotifier's pending/flush contract
+  // for unit-testing report-delivery night-defer & single-queue invariants while production
+  // createOwnerNotifier enforces the strict 5-category allowlist.
+  const notify = async ({ kind, title, body, deepLink, dedupeKey, meta, level, deliverAfter }) => {
+    const doc = readDoc();
+    if (doc.delivered[dedupeKey] || doc.reports[dedupeKey] || doc.pending[dedupeKey]) {
+      return { delivered: false, reason: 'duplicate' };
+    }
+    const event = {
+      type: 'response.ready',
+      event_id: `laa-bridge:${dedupeKey}`,
+      profile: 'laa-monet',
+      session_id: encodeNotificationSessionId(deepLink, kind, { ...meta, ...(level === 'quiet' ? { lv: 'p' } : {}) }),
+      title,
+      body,
+    };
+    const deferUntil = Number.isFinite(deliverAfter) && deliverAfter > now() ? deliverAfter : null;
+    doc.pending[dedupeKey] = { event, kind, queuedAt: now(), ...(deferUntil ? { deliverAfter: deferUntil } : {}) };
+    writeDoc(doc);
+    if (deferUntil !== null) {
+      return { delivered: false, queued: true, deferred: true, reason: 'night_quiet', deliverAfter: deferUntil };
+    }
+    if (failing) return { delivered: false, queued: true, reason: 'delivery_unavailable' };
+    sent.push(event);
+    const updated = readDoc();
+    updated.delivered[dedupeKey] = now();
+    updated.reports[dedupeKey] = now();
+    delete updated.pending[dedupeKey];
+    writeDoc(updated);
+    return { delivered: true };
+  };
+  notify.flush = async () => {
+    const doc = readDoc();
+    for (const [key, item] of Object.entries(doc.pending)) {
+      if (Number.isFinite(item.deliverAfter) && now() < item.deliverAfter) continue;
+      if (failing) continue;
+      sent.push(item.event);
+      doc.delivered[key] = now();
+      doc.reports[key] = now();
+      delete doc.pending[key];
+    }
+    writeDoc(doc);
+  };
+  notify.supportsDeferred = true;
+  notify.now = now;
+  notify.file = notifyFile;
   const reporter = createCompletionReporter({
     notify,
     readProject: (id) => projects.get(id),

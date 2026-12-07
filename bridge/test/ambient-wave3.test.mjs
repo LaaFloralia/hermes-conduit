@@ -118,22 +118,20 @@ test('C-2/C-3: live verified Monet report, two parent finishes, one child finish
   assert.equal((await rpc(h, { op: 'get', project })).data.data.requirements[0].evidence, 'raw fixture evidence\nsecond line');
   assert.deepEqual(detail.requirementDenominatorLog.map(({ delta, reason }) => [delta, reason]), [[1, '依頼の範囲に追加'], [1, '依頼の範囲に追加']]);
   const reports = await Promise.all([report(), report()]);
-  assert.ok(reports.every((r) => r.status === 0), JSON.stringify(reports));
-  assert.equal(reports.filter((r) => r.data.data.sent).length, 1);
+  // Strict 5-category allowlist (2026-12-07): monet.report is blocked by egress policy, so only owner decisions push.
+  assert.ok(reports.every((r) => r.data?.error === 'blocked_by_policy'), JSON.stringify(reports));
   await h.restart();
-  assert.equal((await report()).data.data.reason, 'duplicate');
-  assert.deepEqual(delivered.map((e) => meta(e).k), ['decision.new', 'monet.report']);
-  assert.equal(delivered[1].session_id.split('#')[0], `laa-bridge:laa://work/projects/${project}`);
-  assert.equal(meta(delivered[1]).lv, undefined);
-  for (const kind of ['agent-notification', 'monet.proposal']) {
+  assert.equal((await report()).data?.error, 'blocked_by_policy');
+  assert.deepEqual(delivered.map((e) => meta(e).k), ['decision.new']);
+  for (const kind of ['agent-notification', 'monet.proposal', 'task', 'staff.message']) {
     const result = await notify({ kind, title: '通知', body: '作業の内部メモ', deepLink: 'laa://work', dedupeKey: kind });
     assert.equal(result.reason, 'blocked_by_policy');
   }
-  assert.equal(delivered.length, 2);
+  assert.equal(delivered.length, 1);
   const captures = delivered.map((e) => meta(e).k);
   t.diagnostic(JSON.stringify({ fixture: 'in-process loopback-only', parentFinishes: 2, childFinishes: 1,
     observedParentCompletionAttempts: observed.filter((k) => k === 'session.finished').length,
-    captures, sessionFinishedPushes: 0, monetReportPushes: 1, replay: 'no_op', projectLink: true }));
+    captures, sessionFinishedPushes: 0, monetReportPushes: 0, replay: 'blocked_by_policy', projectLink: false }));
 });
 
 test('C-5: agent fields reject English and handoffs; owner text remains verbatim', async (t) => {
@@ -146,7 +144,7 @@ test('C-5: agent fields reject English and handoffs; owner text remains verbatim
     assert.ok(r.data.error.message.startsWith(`${field}:`));
   }
   const notify = createOwnerNotifier({ file: join(h.stateDir, 'c5-notify.json'), deliver: async () => ({ delivered: true }) });
-  const payload = { kind: 'task', title: 'Owner title', body: 'Owner wording', deepLink: 'laa://work', dedupeKey: 'surface' };
+  const payload = { kind: 'calendar', title: 'Owner title', body: 'Owner wording', deepLink: 'laa://today', dedupeKey: 'surface' };
   await assert.rejects(notify({ ...payload, author: 'agent' }), { code: 'owner_surface_language', status: 422 });
   await assert.rejects(notify({ ...payload, author: 'agent', title: '事故の通知' }), { code: 'owner_surface_language', status: 422 });
   assert.equal((await notify({ ...payload, author: 'owner' })).delivered, true);

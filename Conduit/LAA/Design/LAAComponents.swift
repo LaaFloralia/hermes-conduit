@@ -2,6 +2,19 @@
 import LAAKit
 import SwiftUI
 
+/// Unified vertical rhythm and inner tab bar metrics across all five Hortensia tabs (owner, 2026-12-07).
+enum LAATabHeaderLayout {
+    /// Balanced starting Y inset on iPhone (midpoint between old Astrantia 12pt and toolbar tabs 48-60pt).
+    static let topInsetIPhone: CGFloat = LAASpace.s16 + LAASpace.s4
+    /// Desktop top inset aligned across Mac list/root columns.
+    static var topInsetMac: CGFloat { LAASpace.s16 * LAAType.platformScale }
+    /// Canonical inner tab bar visual height matching Work's inner switcher.
+    static var innerTabTrackHeightIPhone: CGFloat { LAAControl.IPhone.secondary.height }
+    static var innerTabTrackHeightMac: CGFloat { LAAControl.Mac.secondary.height * LAAType.platformScale }
+    /// Canonical selected pill height inside iPhone Liquid Glass inner tab bars.
+    static var innerTabPillHeightIPhone: CGFloat { LAAControl.IPhone.secondary.height - LAASpace.s8 }
+}
+
 struct LAAScreenHeader: View {
     let title: String
     var identifier = ""
@@ -10,6 +23,47 @@ struct LAAScreenHeader: View {
         Text(verbatim: title).font(LAAType.display(titleSize)).foregroundStyle(LAAColor.text)
             .frame(maxWidth: .infinity, alignment: .leading)
             .accessibilityAddTraits(.isHeader).accessibilityIdentifier(identifier)
+    }
+}
+
+/// Unified root tab header: title on the left, inline glass chrome actions on the right.
+/// Guarantees pixel-identical title starting Y-position across Chat, Work, Plan, Doc, and Astrantia.
+struct LAATabHeaderRow<Trailing: View>: View {
+    let title: String
+    var identifier = ""
+    @ViewBuilder var trailing: () -> Trailing
+
+    var body: some View {
+        HStack(alignment: .center, spacing: LAAButtonMetrics.clusterSpacing) {
+            LAAScreenHeader(title: title, identifier: identifier)
+            trailing()
+        }
+        .frame(minHeight: LAAButtonMetrics.chromeSurfaceHit, alignment: .center)
+    }
+}
+
+extension LAATabHeaderRow where Trailing == EmptyView {
+    init(title: String, identifier: String = "") {
+        self.init(title: title, identifier: identifier) { EmptyView() }
+    }
+}
+
+/// Shared Usage gauge chrome icon button used in both Chat and Work headers.
+struct LAAUsageGaugeButton: View {
+    @ObservedObject var usageState: LAAUsageState
+    var identifier: String
+    let action: () -> Void
+    @Environment(\.laaPalette) private var palette
+
+    var body: some View {
+        let lowest = LAAUsageGauge.lowestWeeklyRemaining(usageState.usage.value ?? [])
+        let usageLevel = LAAMeterLevel(remainingPercent: lowest)
+        LAAChromeIconButton(systemName: LAAUsageGauge.symbol(lowest), label: "Usage", identifier: identifier,
+                            tint: usageLevel == .unknown ? LAAColor.secondaryText : palette.meter(usageLevel),
+                            action: action)
+            .accessibilityValue(Text(verbatim: lowest.map {
+                LAACopy.Usage.lowestWeekly + " " + $0.formatted(.number.precision(.fractionLength(0))) + "%"
+            } ?? ""))
     }
 }
 
@@ -46,6 +100,7 @@ struct LAASegmentedControl<Value: Hashable>: View {
 
     @Namespace private var pill
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.dynamicTypeSize) private var typeSize
 
     /// Where one segment ends and the next begins must read at a glance: the
     /// selected segment sits on the selection tint (the sidebar's pair, not the
@@ -53,15 +108,15 @@ struct LAASegmentedControl<Value: Hashable>: View {
     /// read as one word; the owner, 2026-11-11), and a hairline stands between
     /// two unselected neighbours, as in the system control.
     var body: some View {
-        let trackHeight: CGFloat = compact ? (28 * LAAType.platformScale) : 36
-        let innerMinHeight: CGFloat = compact ? (22 * LAAType.platformScale) : 30
-        let tapPad: CGFloat = compact ? max(0, (LAASpacing.minimumTouchTarget - innerMinHeight) / 2) : 7
+        let trackHeight: CGFloat = compact ? LAATabHeaderLayout.innerTabTrackHeightMac : LAATabHeaderLayout.innerTabTrackHeightIPhone
+        let innerMinHeight: CGFloat = compact ? (22 * LAAType.platformScale) : LAATabHeaderLayout.innerTabPillHeightIPhone
+        let tapPad: CGFloat = compact ? max(0, (LAASpacing.minimumTouchTarget - innerMinHeight) / 2) : 8
         HStack(spacing: 0) {
             ForEach(Array(values.enumerated()), id: \.element) { index, value in
                 let selected = selection == value
                 if index > 0 {
                     Rectangle().fill(LAAColor.separator)
-                        .frame(width: 1, height: compact ? 11 : 14)
+                        .frame(width: 1, height: compact ? 11 : 12)
                         .opacity(selected || selection == values[index - 1] ? 0 : 1)
                         .accessibilityHidden(true)
                 }
@@ -69,9 +124,9 @@ struct LAASegmentedControl<Value: Hashable>: View {
                     if reduceMotion { selection = value }
                     else { withAnimation(.snappy(duration: 0.28)) { selection = value } }
                 } label: {
-                    // The secondary size (13 pt, scaled): the switcher names
-                    // the lists below it and should not outweigh their rows.
-                    HStack(alignment: .firstTextBaseline, spacing: LAASpacing.x1) {
+                    // Center-align text + notification badge and give horizontal inset so circular
+                    // badges never collide with capsule endcaps or clip vertically (owner, 2026-12-07).
+                    HStack(alignment: .center, spacing: LAASpace.s4) {
                         Text(verbatim: title(value))
                             .laaTextStyle(compact ? .note : .secondary).fontWeight(selected ? .semibold : .medium)
                             .monospacedDigit()
@@ -83,7 +138,7 @@ struct LAASegmentedControl<Value: Hashable>: View {
                     }
                         .lineLimit(1)
                         .minimumScaleFactor(0.75)
-                        .padding(.horizontal, compact ? LAASpace.s8 : 0)
+                        .padding(.horizontal, LAASpace.s8)
                         .frame(maxWidth: compact ? nil : .infinity, minHeight: innerMinHeight)
                         .fixedSize(horizontal: compact, vertical: false)
                         .background {
@@ -92,7 +147,7 @@ struct LAASegmentedControl<Value: Hashable>: View {
                                 Capsule().fill(LAAColor.selectionFill)
                                     .overlay(
                                         // laa-design:allow pill Selected capsule border clarifies contrast on glass.
-                                        Capsule().strokeBorder(LAAColor.link.opacity(0.35), lineWidth: LAAStroke.rule)
+                                        Capsule().strokeBorder(LAAColor.link.opacity(0.28), lineWidth: LAAStroke.rule)
                                     )
                                     .matchedGeometryEffect(id: "selection", in: pill)
                             }
@@ -107,7 +162,7 @@ struct LAASegmentedControl<Value: Hashable>: View {
             }
         }
         .padding(.horizontal, LAASpace.s4)
-        .frame(height: trackHeight)
+        .frame(height: typeSize.isAccessibilitySize ? nil : trackHeight)
         .laaGlassCapsule(interactive: false)
         // The track is one line: past this size the names no longer fit and
         // each one shrank on its own. Touch and hold shows a name large.

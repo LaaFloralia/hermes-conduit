@@ -43,7 +43,7 @@ test('ordinary alerts cannot replay a stale decision badge', async (t) => {
   const message = { title: '題', body: '本文', deepLink: 'laa://work/decisions/dec_0123456789abcdef' };
   await notify({ ...message, kind: 'decision.new', meta: { category: 'owner' }, ownerBadgeCount: 3, dedupeKey: 'new' });
   await notify({ ...message, kind: 'decision.failed', meta: { category: 'owner' }, ownerBadgeCount: 0, dedupeKey: 'failed' });
-  await notify({ ...message, kind: 'task', ownerBadgeCount: 7, dedupeKey: 'task' });
+  await notify({ ...message, kind: 'calendar', ownerBadgeCount: 7, dedupeKey: 'calendar' });
   assert.deepEqual(events.map((event) => decode(event.session_id).b), [undefined, undefined, undefined]);
 });
 
@@ -51,14 +51,14 @@ test('preferences: defaults, partial updates, 0600, validation, quiet and muted 
   const dir = dirFor(t), file = join(dir, 'notification-preferences.json');
   const preferences = createNotificationPreferences({ file, now: () => 1000 });
   assert.deepEqual(preferences.get(), { kinds: DEFAULT_KINDS, updatedAt: null });
-  preferences.update({ kinds: { task: 'off', calendar: 'quiet' } });
-  assert.equal(preferences.get().kinds.question, 'alert'); assert.equal(preferences.get().updatedAt, new Date(1000).toISOString());
+  preferences.update({ kinds: { routine: 'off', calendar: 'quiet' } });
+  assert.equal(preferences.get().kinds.decision, 'alert'); assert.equal(preferences.get().updatedAt, new Date(1000).toISOString());
   assert.equal(statSync(file).mode & 0o777, 0o600);
-  for (const kinds of [{ decision: 'off' }, { question: 'off' }, { approval: 'off' }, { other: 'alert' }, { task: 'loud' }, [], null]) assert.throws(() => preferences.update({ kinds }), code('notification_preferences_invalid'));
+  for (const kinds of [{ decision: 'off' }, { task: 'off' }, { question: 'off' }, { approval: 'off' }, { other: 'alert' }, { calendar: 'loud' }, [], null]) assert.throws(() => preferences.update({ kinds }), code('notification_preferences_invalid'));
   const events = [];
   const notify = createOwnerNotifier({ file: join(dir, 'notifications.json'), preferences, deliver: async (e) => { events.push(e); return { delivered: false }; } });
-  const payload = { title: '題', body: '本文', deepLink: 'laa://work', dedupeKey: 'one' };
-  assert.equal((await notify({ ...payload, kind: 'task' })).reason, 'muted'); assert.equal(events.length, 0);
+  const payload = { title: '題', body: '本文', deepLink: 'laa://today', dedupeKey: 'one' };
+  assert.equal((await notify({ ...payload, kind: 'routine.report' })).reason, 'muted'); assert.equal(events.length, 0);
   await notify({ ...payload, kind: 'calendar' });
   assert.equal(decode(events[0].session_id).lv, 'p');
   await notify.flush(); assert.equal(events[0].session_id, events[1].session_id);
@@ -68,17 +68,27 @@ test('preferences: defaults, partial updates, 0600, validation, quiet and muted 
   assert.deepEqual(JSON.parse(readFileSync(join(dir, 'notifications.json'))).pending, {});
 });
 
-test('schema-less notification preferences retain all kinds and persist the schema on the next update', (t) => {
+test('schema-less notification preferences retain allowlisted kinds, strip removed legacy keys, and persist schema on update', (t) => {
   const file = join(dirFor(t), 'notification-preferences.json');
-  const legacy = { kinds: { ...DEFAULT_KINDS, decision: 'quiet', finished: 'off' }, updatedAt: new Date(1000).toISOString() };
+  const legacy = { kinds: { decision: 'quiet', calendar: 'quiet', finished: 'off' }, updatedAt: new Date(1000).toISOString() };
   const original = JSON.stringify(legacy);
   writeFileSync(file, original);
   const preferences = createNotificationPreferences({ file, now: () => 2000 });
-  assert.deepEqual(preferences.get(), legacy);
+  assert.deepEqual(preferences.get(), {
+    kinds: { ...DEFAULT_KINDS, decision: 'quiet', calendar: 'quiet' },
+    updatedAt: legacy.updatedAt,
+  });
   assert.equal(readFileSync(file, 'utf8'), original, 'a read must not rewrite the stored preferences');
-  const updated = preferences.update({ kinds: { error: 'quiet' } });
-  assert.deepEqual(updated, { kinds: { ...legacy.kinds, error: 'quiet' }, updatedAt: new Date(2000).toISOString() });
-  assert.deepEqual(JSON.parse(readFileSync(file, 'utf8')), { schema: 1, ...updated, finishedDefaultMigratedAt: new Date(2000).toISOString() });
+  const updated = preferences.update({ kinds: { atelier: 'quiet' } });
+  assert.deepEqual(updated, {
+    kinds: { ...DEFAULT_KINDS, decision: 'quiet', calendar: 'quiet', atelier: 'quiet' },
+    updatedAt: new Date(2000).toISOString(),
+  });
+  assert.deepEqual(JSON.parse(readFileSync(file, 'utf8')), {
+    schema: 1,
+    kinds: { decision: 'quiet', calendar: 'quiet', atelier: 'quiet' },
+    updatedAt: new Date(2000).toISOString(),
+  });
 });
 
 test('preferences migration rejects unknown schemas and malformed schema-less documents without writing', (t) => {
@@ -86,12 +96,12 @@ test('preferences migration rejects unknown schemas and malformed schema-less do
   const preferences = createNotificationPreferences({ file });
   const valid = { kinds: { decision: 'quiet' }, updatedAt: null };
   for (const invalid of [{ ...valid, schema: 2 }, { ...valid, schema: null }, { ...valid, other: true },
-    { ...valid, kinds: { decision: 'off' } }, { ...valid, kinds: { task: 'unknown' } },
+    { ...valid, kinds: { decision: 'off' } }, { ...valid, kinds: { calendar: 'unknown' } },
     { ...valid, kinds: { unknown: 'alert' } }, { ...valid, kinds: [] }, { ...valid, updatedAt: 'invalid' }, {}]) {
     const original = JSON.stringify(invalid);
     writeFileSync(file, original);
     assert.throws(() => preferences.get(), code('state_corrupt'));
-    assert.throws(() => preferences.update({ kinds: { task: 'quiet' } }), code('state_corrupt'));
+    assert.throws(() => preferences.update({ kinds: { calendar: 'quiet' } }), code('state_corrupt'));
     assert.equal(readFileSync(file, 'utf8'), original);
   }
 });
@@ -102,11 +112,11 @@ test('preferences API: scope, partial update, invalid and idempotent replay', as
   const path = '/v1/notifications/preferences';
   assert.equal((await h.request(path)).status, 401);
   assert.deepEqual((await h.request(path, { token: reader })).body.data.kinds, DEFAULT_KINDS);
-  const request = { method: 'PUT', token, key: 'preferences', body: { kinds: { finished: 'off' } } };
+  const request = { method: 'PUT', token, key: 'preferences', body: { kinds: { routine: 'off' } } };
   assert.equal((await h.request(path, { ...request, token: reader })).status, 403);
   const saved = await h.request(path, request); assert.equal(saved.status, 200);
   assert.deepEqual((await h.request(path, request)).body.data, saved.body.data);
-  assert.equal((await h.request(path, { ...request, key: 'invalid', body: { kinds: { question: 'off' } } })).body.error.code, 'notification_preferences_invalid');
+  assert.equal((await h.request(path, { ...request, key: 'invalid', body: { kinds: { decision: 'off' } } })).body.error.code, 'notification_preferences_invalid');
 });
 
 test('muted notifications are processed once by decisions, tasks and calendar', async (t) => {
@@ -270,9 +280,9 @@ test('the outbox does not retry previously queued unclassified or delegated deci
 test('an overlong UTF-8 link cannot produce an oversized plugin event', async (t) => {
   const file = join(dirFor(t), 'notify.json');
   const notify = createOwnerNotifier({ file, deliver: async () => assert.fail('oversized delivery') });
-  const deepLink = 'laa://work/' + '文'.repeat(200);
-  assert.equal(encodeNotificationSessionId(deepLink, 'task'), null);
-  assert.equal((await notify({ kind: 'task', title: '題', body: '本文', deepLink, dedupeKey: 'large' })).reason, 'invalid_notification');
+  const deepLink = 'laa://today/' + '文'.repeat(200);
+  assert.equal(encodeNotificationSessionId(deepLink, 'calendar'), null);
+  assert.equal((await notify({ kind: 'calendar', title: '題', body: '本文', deepLink, dedupeKey: 'large' })).reason, 'invalid_notification');
 });
 
 
@@ -281,10 +291,10 @@ test('muting a queued legacy fallback also prevents its later delivery', async (
   const preferences = createNotificationPreferences({ file: join(dir, 'preferences.json') });
   let sends = 0;
   const notify = createOwnerNotifier({ file, preferences, deliver: async () => { sends++; return { delivered: false }; } });
-  await notify({ kind: 'task', title: '題', body: '本文', deepLink: 'laa://work/' + 'x'.repeat(350), dedupeKey: 'fallback', meta: { id: 'x'.repeat(1000) } });
+  await notify({ kind: 'calendar', title: '題', body: '本文', deepLink: 'laa://today/' + 'x'.repeat(350), dedupeKey: 'fallback', meta: { id: 'x'.repeat(1000) } });
   const pending = Object.values(JSON.parse(readFileSync(file)).pending)[0];
-  assert(!pending.event.session_id.includes('#')); assert.equal(pending.kind, 'task');
-  preferences.update({ kinds: { task: 'off' } });
+  assert(!pending.event.session_id.includes('#')); assert.equal(pending.kind, 'calendar');
+  preferences.update({ kinds: { calendar: 'off' } });
   await notify.flush(); assert.equal(sends, 1); assert.deepEqual(JSON.parse(readFileSync(file)).pending, {});
 });
 

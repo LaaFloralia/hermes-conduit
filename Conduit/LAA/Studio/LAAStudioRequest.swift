@@ -296,7 +296,10 @@ private struct LAAStudioApprovalView: View {
                         }
                     }
                 }
-                if approval.allowSession { Toggle(LAACopy.Studio.persist, isOn: $persist) }
+                if approval.allowSession {
+                    Toggle(LAACopy.Studio.persist, isOn: $persist)
+                        .toggleStyle(.laaLiquidGlass)
+                }
                 if invalid { Text(verbatim: LAACopy.Studio.invalid).laaTextStyle(.secondary).foregroundStyle(LAAColor.attention) }
                 HStack(spacing: LAASpacing.x4) {
                     Button {

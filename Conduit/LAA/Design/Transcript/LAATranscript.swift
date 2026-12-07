@@ -203,8 +203,8 @@ struct LAATranscriptRoleLabel: View {
     }
 }
 
-/// Subtly elevated square-cornered plate for the owner's `Administration` role
-/// across Hortensia transcripts and headers (owner 2026-12-05).
+/// High-contrast solid plate for the owner's `Administration` role across ALL
+/// Hortensia themes (light & dark) and photo wallpapers (owner 2026-12-07).
 struct LAAAdministrationRoleLabel: View {
     let role: String
     @ScaledMetric(relativeTo: .caption) private var size = LAATranscriptMetrics.speakerRoleSize
@@ -216,18 +216,18 @@ struct LAAAdministrationRoleLabel: View {
     var body: some View {
         Text(verbatim: role)
             .font(.system(size: size, weight: .semibold))
-            .foregroundStyle(LAAColor.link)
+            .foregroundStyle(LAAColor.filledButtonText)
             .lineLimit(1)
             .fixedSize(horizontal: true, vertical: true)
             .padding(.horizontal, LAASpace.s8)
             .padding(.vertical, LAASpace.s4)
             .background(
                 RoundedRectangle(cornerRadius: LAARadius.small, style: .continuous)
-                    .fill(LAAColor.selectionFill)
+                    .fill(LAAColor.filledButton)
             )
             .overlay(
                 RoundedRectangle(cornerRadius: LAARadius.small, style: .continuous)
-                    .strokeBorder(LAAColor.separator, lineWidth: LAAStroke.rule)
+                    .strokeBorder(LAAColor.filledButton, lineWidth: LAAStroke.rule)
             )
     }
 }

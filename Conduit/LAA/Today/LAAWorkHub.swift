@@ -136,8 +136,16 @@ struct LAAWorkHub: View {
     private func content(drafts: ComposerDraftStore, findings: LAAFindingBoard,
                          campaigns: LAACampaignBoard, proposals: LAAToolProposalBoard) -> some View {
         VStack(alignment: .leading, spacing: LAASpacing.x4) {
-            LAAScreenHeader(title: "Work", identifier: "laa.work.title")
-                .padding(.horizontal, LAASpacing.horizontal)
+            LAATabHeaderRow(title: "Work", identifier: "laa.work.title") {
+                if !laaDesktop && !behindSettingsCard {
+                    HStack(spacing: LAAButtonMetrics.clusterSpacing) {
+                        usageButton
+                        phoneCreateButton
+                    }
+                    .fixedSize()
+                }
+            }
+            .padding(.horizontal, LAASpacing.horizontal)
             LAAGlassCluster(spacing: LAASpace.s12) {
                 VStack(alignment: .leading, spacing: LAASpace.s12) {
                     LAAWorkSectionSelector(selection: Binding(get: { section }, set: select),
@@ -163,7 +171,7 @@ struct LAAWorkHub: View {
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
         }
-        .padding(.top, LAASpacing.x2)
+        .padding(.top, laaDesktop ? LAATabHeaderLayout.topInsetMac : LAATabHeaderLayout.topInsetIPhone)
         .laaSubTabEdgeSwipe(
             selection: Binding(get: { section }, set: select),
             items: Section.allCases,
@@ -173,8 +181,9 @@ struct LAAWorkHub: View {
         .background(LAAColor.background.ignoresSafeArea()).foregroundStyle(LAAColor.text)
         .navigationTitle(Text(verbatim: "")).navigationBarTitleDisplayMode(.inline)
         .toolbarBackground(.hidden, for: .navigationBar)
+        .toolbar(laaDesktop ? .visible : .hidden, for: .navigationBar)
         .toolbar {
-            if !behindSettingsCard {
+            if laaDesktop && !behindSettingsCard {
                 LAASettingsToolbar(action: onRequestSettings)
                 #if targetEnvironment(macCatalyst)
                 // Separate items on Catalyst: a grouped toolbar control can collapse into a menu.
@@ -194,27 +203,6 @@ struct LAAWorkHub: View {
                         LAAChromeIconButton(systemName: "plus", label: AppLocalization.string("New Task"), identifier: "work.linear.add") { createID += 1 }
                             .disabled(bridge.status != .paired)
                     }
-                }
-                #else
-                LAAChromeToolbarItem {
-                    HStack(spacing: LAAButtonMetrics.clusterSpacing) {
-                        usageButton
-                        if section == .projects && !laaDesktop {
-                            LAAChromeIconButton(systemName: "plus", label: AppLocalization.string("New Project"), identifier: "work.projects.new") { createID += 1 }
-                                .disabled(bridge.status != .paired)
-                        } else if section == .sessions {
-                            // One tap opens the launcher, like Projects and Tasks. The old
-                            // one-item Menu (left after Routines were removed) cost a second
-                            // tap and its borderless menu label pushed the cluster ~10 pt left
-                            // of the other sub-tabs' (iPhone 2612062134, 2026-12-07).
-                            LAAChromeIconButton(systemName: "plus", label: AppLocalization.string("New Session"), identifier: "work.sessions.new") { createID += 1 }
-                                .disabled(bridge.status != .paired)
-                        } else if section == .tasks {
-                            LAAChromeIconButton(systemName: "plus", label: AppLocalization.string("New Task"), identifier: "work.linear.add") { createID += 1 }
-                                .disabled(bridge.status != .paired)
-                        }
-                    }
-                    .fixedSize()
                 }
                 #endif
             }
@@ -270,15 +258,23 @@ struct LAAWorkHub: View {
     }
 
     private var usageButton: some View {
-        let lowest = LAAUsageGauge.lowestWeeklyRemaining(usageState.usage.value ?? [])
-        let usageLevel = LAAMeterLevel(remainingPercent: lowest)
-        return LAAChromeIconButton(systemName: LAAUsageGauge.symbol(lowest), label: "Usage", identifier: "work.usage",
-                                   tint: usageLevel == .unknown ? LAAColor.secondaryText : palette.meter(usageLevel)) {
+        LAAUsageGaugeButton(usageState: usageState, identifier: "work.usage") {
             showUsage = true
         }
-        .accessibilityValue(Text(verbatim: lowest.map {
-            LAACopy.Usage.lowestWeekly + " " + $0.formatted(.number.precision(.fractionLength(0))) + "%"
-        } ?? ""))
+    }
+
+    @ViewBuilder
+    private var phoneCreateButton: some View {
+        if section == .projects {
+            LAAChromeIconButton(systemName: "plus", label: AppLocalization.string("New Project"), identifier: "work.projects.new") { createID += 1 }
+                .disabled(bridge.status != .paired)
+        } else if section == .sessions {
+            LAAChromeIconButton(systemName: "plus", label: AppLocalization.string("New Session"), identifier: "work.sessions.new") { createID += 1 }
+                .disabled(bridge.status != .paired)
+        } else if section == .tasks {
+            LAAChromeIconButton(systemName: "plus", label: AppLocalization.string("New Task"), identifier: "work.linear.add") { createID += 1 }
+                .disabled(bridge.status != .paired)
+        }
     }
 
     @ViewBuilder private func sectionContent(drafts: ComposerDraftStore, findings: LAAFindingBoard,
@@ -380,8 +376,9 @@ struct LAAWorkHub: View {
     }
 }
 
-/// Editorial paper-level 4-tab bar inside Work › Decisions (`Decisions` | `Findings` | `Campaigns` | `Proposals`).
-/// Displays crisp notification badges exclusively for important items needing owner attention.
+/// Clean paper-level segmented sub-tab bar inside Work › Decisions (`Decisions` | `Findings` | `Campaigns` | `Proposals`).
+/// Matches Work's inner tab bar height (36pt iPhone / 28pt scaled Mac) with crisp opaque surface selection
+/// and centered notification badges without stacking double glass layers (owner, 2026-12-07).
 private struct LAAWorkDecisionSubTabs: View {
     @Binding var selection: LAAWorkHub.DecisionSection
     let decisions: Int
@@ -390,13 +387,35 @@ private struct LAAWorkDecisionSubTabs: View {
     let proposals: Int
     @Environment(\.laaDesktop) private var desktop
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @Namespace private var underline
+    @Environment(\.dynamicTypeSize) private var typeSize
+    @Namespace private var selectedChip
+    @State private var hovered: LAAWorkHub.DecisionSection?
+
+    private var trackHeight: CGFloat {
+        desktop ? LAATabHeaderLayout.innerTabTrackHeightMac : LAATabHeaderLayout.innerTabTrackHeightIPhone
+    }
+    private var pillHeight: CGFloat {
+        desktop ? (22 * LAAType.platformScale) : LAATabHeaderLayout.innerTabPillHeightIPhone
+    }
+    private var hitHeight: CGFloat {
+        desktop ? (LAAControl.Mac.hitArea * LAAType.platformScale) : LAAControl.IPhone.hitArea
+    }
 
     var body: some View {
-        HStack(spacing: desktop ? LAASpace.s24 : LAASpace.s12) {
-            ForEach(LAAWorkHub.DecisionSection.allCases, id: \.self) { page in
+        let items = LAAWorkHub.DecisionSection.allCases
+        let trackShape = RoundedRectangle(cornerRadius: LAARadius.button, style: .continuous)
+        let chipShape = RoundedRectangle(cornerRadius: LAARadius.selection, style: .continuous)
+        HStack(spacing: LAASpace.s4) {
+            ForEach(Array(items.enumerated()), id: \.element) { index, page in
                 let isSelected = selection == page
                 let badgeCount = page.count(decisions: decisions, findings: findings, campaigns: campaigns, proposals: proposals)
+                if !desktop && index > 0 {
+                    Rectangle()
+                        .fill(LAAColor.separator)
+                        .frame(width: LAAStroke.rule, height: LAASpace.s12)
+                        .opacity(selection != page && selection != items[index - 1] ? 1 : 0)
+                        .accessibilityHidden(true)
+                }
                 Button {
                     if reduceMotion {
                         selection = page
@@ -407,13 +426,13 @@ private struct LAAWorkDecisionSubTabs: View {
                         }
                     }
                 } label: {
-                    HStack(spacing: LAASpace.s4) {
+                    HStack(alignment: .center, spacing: LAASpace.s4) {
                         Text(verbatim: page.title)
                             .laaTextStyle(.secondary)
                             .fontWeight(isSelected ? .semibold : .medium)
                             .foregroundStyle(isSelected ? LAAColor.link : LAAColor.secondaryText)
                             .lineLimit(1)
-                            .minimumScaleFactor(0.85)
+                            .minimumScaleFactor(0.8)
                         if badgeCount > 0 {
                             LAANotificationBadge(
                                 count: badgeCount,
@@ -424,19 +443,25 @@ private struct LAAWorkDecisionSubTabs: View {
                             .accessibilityHidden(true)
                         }
                     }
-                    .frame(maxWidth: desktop ? nil : .infinity, minHeight: desktop ? LAAControl.Mac.hitArea : LAAControl.IPhone.hitArea)
-                    .overlay(alignment: .bottom) {
+                    .padding(.horizontal, desktop ? LAASpace.s12 : LAASpace.s8)
+                    .frame(maxWidth: desktop ? nil : .infinity, minHeight: pillHeight)
+                    .background {
                         if isSelected {
-                            Rectangle()
-                                .fill(LAAColor.link)
-                                .frame(height: LAAStroke.ruleStrong)
-                                .matchedGeometryEffect(id: "work.decision.subtab.rule", in: underline)
-                                .accessibilityHidden(true)
+                            chipShape
+                                .fill(LAAColor.surface)
+                                .overlay(chipShape.strokeBorder(LAAColor.separator, lineWidth: LAAStroke.rule))
+                                .matchedGeometryEffect(id: "work.decision.subtab.chip", in: selectedChip)
+                        } else if desktop && hovered == page {
+                            chipShape.fill(LAAColor.surface.opacity(0.6))
                         }
                     }
+                    .frame(minHeight: hitHeight)
                     .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
+                .onHover { inside in
+                    if inside { hovered = page } else if hovered == page { hovered = nil }
+                }
                 .accessibilityLabel(Text(verbatim: page.title))
                 .accessibilityValue(Text(verbatim: badgeCount > 0 ? badgeCount.formatted() : ""))
                 .accessibilityAddTraits(isSelected ? .isSelected : [])
@@ -444,9 +469,11 @@ private struct LAAWorkDecisionSubTabs: View {
             }
             if desktop { Spacer(minLength: 0) }
         }
-        .overlay(alignment: .bottom) {
-            Rectangle().fill(LAAColor.separator).frame(height: LAAStroke.rule).accessibilityHidden(true)
-        }
+        .padding(.horizontal, LAASpace.s4)
+        .frame(height: typeSize.isAccessibilitySize ? nil : trackHeight)
+        .background(LAAColor.subtleSurface, in: trackShape)
+        .overlay(trackShape.strokeBorder(LAAColor.separator, lineWidth: LAAStroke.rule))
+        .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("work.decisions.sections")
     }

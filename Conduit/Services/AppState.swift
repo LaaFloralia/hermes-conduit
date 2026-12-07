@@ -16053,6 +16053,10 @@ final class AppState: ObservableObject {
             guard let self, let client, self.activeClientEpoch == epoch, let dashboardID = self.activeDashboardID else { return }
             self.laaHasGroupStock = client.laaHasGroupStock
             if client.laaHasGroupStock { LAAGroupStockStore.shared.useDashboard(dashboardID) }
+            // Avoid competing with an in-flight employee/All Staff attach on
+            // the gateway's serial RPC dispatcher; `laaSchedulePostConnectReads`
+            // runs the group load and stock refresh immediately once attached.
+            if self.laaOpeningEmployeeChat != nil { return }
             Task { @MainActor [weak self] in
                 guard let self, self.activeClientEpoch == epoch else { return }
                 await LAAGroupsStore.shared.load(client, dashboardID: dashboardID)
@@ -20638,6 +20642,17 @@ final class AppState: ObservableObject {
     private func laaSchedulePostConnectReads(using client: HermesClient) {
         Task { [weak self, weak client] in
             guard let self, let client, self.client === client else { return }
+            if client.laaHasGroups, let dashboardID = self.activeDashboardID {
+                await LAAGroupsStore.shared.load(client, dashboardID: dashboardID)
+                if self.client === client, self.activeDashboardID == dashboardID {
+                    self.refreshActiveLAAGroupStock()
+                }
+            }
+            if let dashboardID = self.activeDashboardID,
+               self.widgetSettledCatalogOwner != WidgetWorkspaceID(dashboardID: dashboardID, profile: self.activeProfile) {
+                _ = await self.loadSessionsForWidgetLaunch(employeeChat: true)
+            }
+            guard self.client === client else { return }
             async let busy: Void = self.loadChatResumeBusyInputMode(using: client)
             async let display: Void = self.loadChatResumeProfileDisplayPreferences()
             async let slash: Void = self.loadChatResumeSlashCommands()
@@ -26312,9 +26327,10 @@ final class AppState: ObservableObject {
 
     /// Reuses an already-attached conversation directly by session ID (durable or
     /// runtime), even when newer `oneshot`/`tool` sessions pushed the conversation
-    /// off Page 1 of the profile catalog (e.g. Monet's All Staff).
+    /// off Page 1 of the profile catalog (e.g. Monet's All Staff) or before the
+    /// background catalog refresh has settled.
     func laaReuseAttachedEmployeeChat(sessionID: String, workspace: WidgetWorkspaceID, lease: WidgetLaunchLease) -> Bool {
-        guard lease.isCurrent, widgetSettledCatalogOwner == workspace,
+        guard lease.isCurrent,
               let attachment = laaCurrentEmployeeAttachment(workspace),
               attachment.durableID == sessionID || attachment.runtimeID == sessionID,
               activeRoomSurface == nil, offlineChatPresentation == nil, reconciliation == nil, !turnStateIsStale,
@@ -32193,7 +32209,7 @@ final class AppState: ObservableObject {
         var reachedOldest = false
         var walked = 0
         var didAppendRows = false
-        let walkDeadline = ContinuousClock.now.advanced(by: .seconds(3))
+        let walkDeadline = ContinuousClock.now.advanced(by: .milliseconds(800))
         while !Task.isCancelled,
               ContinuousClock.now < walkDeadline,
               !reachedOldest,
@@ -33269,6 +33285,21 @@ final class AppState: ObservableObject {
                 return false
             }
 
+            #if LAA_BUILD
+            if laaOpeningEmployeeChat == target {
+                // Skip syncing the target profile's catalog and default session:
+                // the employee/All Staff open immediately resumes its target
+                // conversation, and `laaSchedulePostConnectReads` populates the
+                // catalog, groups, and auxiliary reads right after attach.
+                if viewportTransitionGeneration == nil {
+                    finishChatViewportTransitionIfNoTranscriptReplacement(
+                        generation: transitionGeneration
+                    )
+                }
+                return true
+            }
+            #endif
+
             await syncSession(
                 purpose: .preserveCurrent,
                 using: nil,
@@ -33286,14 +33317,6 @@ final class AppState: ObservableObject {
                     generation: transitionGeneration
                 )
             }
-            #if LAA_BUILD
-            if laaOpeningEmployeeChat == target {
-                // The widget will open the selected live chat next. Starting
-                // auxiliary reads here could queue them ahead of attach on
-                // the gateway's serial RPC dispatcher.
-                return true
-            }
-            #endif
             await loadChatResumeBusyInputMode(using: nextClient)
             guard chatViewportTransitionIsCurrent(generation: transitionGeneration) else {
                 return false

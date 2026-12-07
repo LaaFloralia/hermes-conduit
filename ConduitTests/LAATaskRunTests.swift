@@ -140,10 +140,8 @@ final class LAATaskRunTests: XCTestCase {
                                              body: Data(#"{"id":"\#(id)","assignee":{"kind":"owner"},"profile":"opus-high"}"#.utf8),
                                              version: nil).isValid)
         XCTAssertEqual(LAALinearTaskCreate.footer(staff: "monet"), "Monetが取得して、完了まで進めます。")
-        XCTAssertEqual(LAALinearTaskCreate.footer(staff: "soap"),
-                       "薬用石鹸（派遣・Muse 1）が取得して進めます。公開素材・一般制作専用のため秘密情報は入れないでください。")
-        XCTAssertTrue(LAATaskStaff.assignable.contains(.soap))
-        XCTAssertEqual(LAATaskStaff.name("soap"), "薬用石鹸")
+        XCTAssertNil(LAATaskStaff.name("soap"))
+        XCTAssertNil(LAALinearTaskCreate.footer(staff: "soap"))
         XCTAssertNil(LAALinearTaskCreate.footer(staff: nil))
     }
 
@@ -151,12 +149,9 @@ final class LAATaskRunTests: XCTestCase {
         let id = UUID().uuidString.lowercased()
         let staff = try XCTUnwrap(LAALinearTaskCreate.body(id: id, title: "見積り", description: "", priority: 0,
                                                            dueDate: nil, staff: "monet", profile: "opus-high"))
-        let soap = try XCTUnwrap(LAALinearTaskCreate.body(id: id, title: "PR素材", description: "", priority: 0,
-                                                          dueDate: nil, staff: "soap", profile: "neon-xhigh"))
         let owner = try XCTUnwrap(LAALinearTaskCreate.body(id: id, title: "確認", description: "", priority: 0,
                                                            dueDate: nil, staff: nil, profile: nil))
         XCTAssertTrue(LAALinearTaskCreate.hasStaffAssignee(staff))
-        XCTAssertTrue(LAALinearTaskCreate.hasStaffAssignee(soap))
         XCTAssertFalse(LAALinearTaskCreate.hasStaffAssignee(owner))
         XCTAssertEqual(LAALinearTaskCreate.refusalMessage(status: 403, code: "insufficient_scope", body: staff),
                        "この端末からはAI社員に任せられません。担当を自分にするか、iPhoneから作成してください。")

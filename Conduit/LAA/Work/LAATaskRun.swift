@@ -30,7 +30,7 @@ struct LAATaskRun: Codable, Equatable {
 /// The staff the owner can hand a task to, in the owner's own order. The
 /// Bridge stores the `LAAStaff` raw value ("monet", "cfo", …, "soap").
 enum LAATaskStaff {
-    static let assignable: [LAAStaff] = [.monet, .argus, .cfo, .cio, .cos, .cso, .cto, .soap]
+    static let assignable: [LAAStaff] = [.monet, .argus, .cfo, .cio, .cos, .cso, .cto]
 
     static func name(_ raw: String?) -> String? {
         guard let raw, !raw.isEmpty else { return nil }
@@ -210,9 +210,6 @@ enum LAALinearTaskCreate {
     /// Dispatch contractor Soap adds an explicit public-material notice.
     static func footer(staff: String?) -> String? {
         guard let name = LAATaskStaff.name(staff) else { return nil }
-        if staff == LAAStaff.soap.rawValue {
-            return "\(name)（派遣・Muse 1）が取得して進めます。公開素材・一般制作専用のため秘密情報は入れないでください。"
-        }
         return "\(name)が取得して、完了まで進めます。"
     }
 

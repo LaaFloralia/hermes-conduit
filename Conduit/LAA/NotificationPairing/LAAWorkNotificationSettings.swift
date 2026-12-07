@@ -22,18 +22,15 @@ struct LAAWorkNotificationPreferences: Codable, Equatable {
         var needsMacSupport = false
         var levels: [Level] { canTurnOff ? Level.allCases : [.alert, .quiet] }
     }
-    /// The order the settings show, and the Bridge's keys.
+    /// Fixed 5-category notification allowlist (owner, 2026-12-07):
+    /// All Staff, Routine (定期実行), Decision Board (判断ボード), Calendar Events (カレンダー予定),
+    /// and Atelier Deliverable Completion (Atelier依頼完成).
     static let kinds: [Kind] = [
-        .init(id: "decision", title: "判断", detail: "判断ボードに届いた判断。通知のボタンで回答できます", canTurnOff: false),
-        .init(id: "question", title: "質問", detail: "会話が質問の回答を待っている時", canTurnOff: false),
-        .init(id: "approval", title: "承認", detail: "会話が操作の許可を待っている時", canTurnOff: false),
-        .init(id: "error", title: "Error", detail: "会話がエラーで止まった時", canTurnOff: true),
-        .init(id: "report", title: "Monetの報告", detail: "依頼ごとに1回、Monetが確かめた完了の報告", canTurnOff: true, needsMacSupport: true),
-        .init(id: "proactive", title: "Monetの能動通知", detail: "Monetが監視から気づいた重要な連絡", canTurnOff: true, needsMacSupport: true),
-        .init(id: "staff", title: "社員からのメッセージ", detail: "AI社員のChatに新しいメッセージが届いた時", canTurnOff: true, needsMacSupport: true),
-        .init(id: "finished", title: "手番の終了", detail: "エージェントの手番が終わった時", canTurnOff: true),
-        .init(id: "task", title: "タスク", detail: "タスクの通知", canTurnOff: true),
-        .init(id: "calendar", title: "予定", detail: "予定のリマインダー", canTurnOff: true),
+        .init(id: "all_staff", title: "All Staff", detail: "All Staffの新着メッセージ・連絡", canTurnOff: true, needsMacSupport: true),
+        .init(id: "routine", title: "定期実行", detail: "重要な定期実行の完了・異常報告", canTurnOff: true, needsMacSupport: true),
+        .init(id: "decision", title: "判断ボード", detail: "判断ボードに届いた社長判断。通知のボタンで回答できます", canTurnOff: false),
+        .init(id: "calendar", title: "カレンダー予定", detail: "予定のリマインダー", canTurnOff: true),
+        .init(id: "atelier", title: "Atelier依頼完成", detail: "Atelierで依頼した制作物の完成", canTurnOff: true, needsMacSupport: true),
     ]
 
     var kinds: [String: Level]
@@ -185,7 +182,7 @@ struct LAAWorkNotificationSettingsRows: View {
                         }
                     ))
                     .labelsHidden()
-                    .tint(.conduitAccent)
+                    .toggleStyle(.laaLiquidGlassCompact)
                     .disabled(model.saving != nil)
                     .accessibilityIdentifier("notifications.work.\(kind.id)")
                 }

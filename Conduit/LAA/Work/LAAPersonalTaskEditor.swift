@@ -124,6 +124,7 @@ struct LAAPersonalTaskEditor: View {
                                     if selected { if !draft.labelIds.contains(label.id) { draft.labelIds.append(label.id) } }
                                     else { draft.labelIds.removeAll { $0 == label.id } }
                                 })) { Text(verbatim: label.displayName) }
+                                .toggleStyle(.laaLiquidGlass)
                         }
                     }
                 } header: { Text(verbatim: "Labels") }.disabled(!ready || pending != nil)

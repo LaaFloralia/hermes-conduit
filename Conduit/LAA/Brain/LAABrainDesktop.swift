@@ -167,23 +167,15 @@ struct LAABrainDesktopHeader: View {
                     .accessibilityIdentifier("laa.brain.title")
                 Spacer(minLength: 0)
                 if canRefresh {
-                    Button(action: refresh) {
-                        Image(systemName: "arrow.clockwise")
-                            .frame(minWidth: LAASpacing.minimumTouchTarget, minHeight: LAASpacing.minimumTouchTarget)
-                    }
-                    .buttonStyle(.plain)
-                    .disabled(isRefreshing)
-                    .help("Reload (⌘R)")
-                    .accessibilityLabel(Text(verbatim: "再読み込み"))
+                    LAAChromeIconButton(systemName: "arrow.clockwise", label: "再読み込み",
+                                        identifier: "laa.brain.desktop.refresh", action: refresh)
+                        .disabled(isRefreshing)
+                        .help("Reload (⌘R)")
                 }
                 if canCreate {
-                    Button(action: create) {
-                        Image(systemName: "square.and.pencil")
-                            .frame(minWidth: LAASpacing.minimumTouchTarget, minHeight: LAASpacing.minimumTouchTarget)
-                    }
-                    .buttonStyle(.plain)
-                    .help(LAACopy.Brain.newNote)
-                    .accessibilityLabel(Text(verbatim: LAACopy.Brain.newNote))
+                    LAAChromeIconButton(systemName: "plus", label: LAACopy.Brain.newNote,
+                                        identifier: "laa.brain.desktop.create", action: create)
+                        .help(LAACopy.Brain.newNote)
                 }
             }
             if let subtitle {

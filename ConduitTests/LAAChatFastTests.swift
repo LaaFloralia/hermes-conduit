@@ -82,8 +82,8 @@ final class LAAChatFastTests: XCTestCase {
         XCTAssertNil(LAAChatFastControl.capability([other, row], model: nil, provider: "openai-codex"))
     }
 
-    func testSoapUsesFixedMuseRuntime() {
-        XCTAssertEqual(LAAChatFixedRuntime.of(profile: "laa-soap"), .muse)
+    func testNoChatProfileUsesFixedMuseRuntime() {
+        XCTAssertNil(LAAChatFixedRuntime.of(profile: "laa-soap"))
         XCTAssertNil(LAAChatFixedRuntime.of(profile: "laa-monet"))
         XCTAssertNil(LAAChatFixedRuntime.of(profile: "laa-monet-dots"))
     }

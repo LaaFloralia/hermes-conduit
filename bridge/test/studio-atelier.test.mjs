@@ -233,3 +233,58 @@ test('Atelier forwards allowlisted Japanese failure messages without leaking dia
   });
   assert.doesNotMatch(JSON.stringify(reply.body), /secret|private/);
 });
+
+test('Atelier deliverable completion emits atelier.completed notification once when transitioning to completed', async (t) => {
+  const body = validateRequest(request({ generate: image, prompt: 'ブランドロゴ制作' }));
+  let status = 'running';
+  const notified = [];
+  const backend = {
+    snapshot: async () => ({
+      online: true,
+      accepting: true,
+      projects: [],
+      principles: [],
+      requests: [{
+        request: body,
+        status,
+        updatedAt: '2026-12-07T12:00:00Z',
+        report: { id: body.id, bootId: 'fixture', sequence: 1, status, revision: 1, text: '制作完了しました。', approvals: [] },
+      }],
+    }),
+    getRequest: async () => ({
+      request: body,
+      status,
+      updatedAt: '2026-12-07T12:00:00Z',
+      report: { id: body.id, bootId: 'fixture', sequence: 1, status, revision: 1, text: '制作完了しました。', approvals: [] },
+    }),
+  };
+  const bridge = await startBridge({
+    studio: {
+      backend,
+      notify: async (event) => {
+        notified.push(event);
+        return { delivered: true };
+      },
+    },
+  });
+  t.after(() => bridge.close());
+  const token = await bridge.token(['studio:read']);
+
+  // Seed while still running: no notification yet.
+  const first = await bridge.request('/v1/studio/snapshot', { token });
+  assert.equal(first.status, 200);
+  assert.equal(notified.length, 0);
+
+  // Transition to completed -> emits exactly one atelier.completed push.
+  status = 'completed';
+  const second = await bridge.request('/v1/studio/snapshot', { token });
+  assert.equal(second.status, 200);
+  assert.equal(notified.length, 1);
+  assert.equal(notified[0].kind, 'atelier.completed');
+  assert.equal(notified[0].deepLink, 'laa://assets');
+  assert.equal(notified[0].dedupeKey, `atelier.completed:${body.id}`);
+
+  // Subsequent reads do not emit duplicate notifications.
+  await bridge.request(`/v1/studio/requests/${body.id}`, { token });
+  assert.equal(notified.length, 1);
+});

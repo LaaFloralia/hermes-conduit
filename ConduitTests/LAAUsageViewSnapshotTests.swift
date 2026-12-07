@@ -115,7 +115,7 @@ final class LAAUsageViewSnapshotTests: XCTestCase {
         }
     }
 
-    func testEveryUsageTrackMeasuresFourPoints() {
+    func testEveryUsageTrackMeasuresSegmentedBlockHeight() {
         let tracks = [LAAUsageMeterTrack(fraction: nil), LAAUsageMeterTrack(fraction: 0.6),
                       LAAUsageMeterTrack(fraction: 0.95, level: .critical),
                       LAAUsageMeterTrack(fraction: 0.17, animates: false)]
@@ -126,7 +126,7 @@ final class LAAUsageViewSnapshotTests: XCTestCase {
             host.view.layoutIfNeeded()
             let measured = host.view.systemLayoutSizeFitting(
                 CGSize(width: 240, height: UIView.layoutFittingCompressedSize.height)).height
-            XCTAssertEqual(measured, 4, accuracy: 0.5)
+            XCTAssertEqual(measured, LAAUsageMeterTrack.height, accuracy: 0.5)
         }
     }
 

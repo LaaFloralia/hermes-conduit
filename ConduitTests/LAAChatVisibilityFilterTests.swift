@@ -340,25 +340,31 @@ final class LAAChatVisibilityFilterTests: XCTestCase {
         XCTAssertEqual(LAANotificationStaffArt.staff(kind: proactiveMeta?.kind, profile: nil, staffHint: proactiveMeta?.staff), .monet)
     }
 
-    func testNotificationSettingsExposeProactiveAndStaffWithNeedsMacSupport() throws {
-        let proactive = try XCTUnwrap(LAAWorkNotificationPreferences.kinds.first { $0.id == "proactive" })
-        XCTAssertEqual(proactive.title, "Monetの能動通知")
-        XCTAssertTrue(proactive.needsMacSupport)
-        XCTAssertTrue(proactive.canTurnOff)
+    func testNotificationSettingsExposeFixedFiveCategoriesWithNeedsMacSupport() throws {
+        XCTAssertEqual(LAAWorkNotificationPreferences.kinds.map(\.id), ["all_staff", "routine", "decision", "calendar", "atelier"])
 
-        let staff = try XCTUnwrap(LAAWorkNotificationPreferences.kinds.first { $0.id == "staff" })
-        XCTAssertEqual(staff.title, "社員からのメッセージ")
-        XCTAssertTrue(staff.needsMacSupport)
-        XCTAssertTrue(staff.canTurnOff)
+        let allStaff = try XCTUnwrap(LAAWorkNotificationPreferences.kinds.first { $0.id == "all_staff" })
+        XCTAssertEqual(allStaff.title, "All Staff")
+        XCTAssertTrue(allStaff.needsMacSupport)
+        XCTAssertTrue(allStaff.canTurnOff)
 
-        // Older Bridge without proactive/staff hides those rows cleanly.
+        let routine = try XCTUnwrap(LAAWorkNotificationPreferences.kinds.first { $0.id == "routine" })
+        XCTAssertEqual(routine.title, "定期実行")
+        XCTAssertTrue(routine.needsMacSupport)
+        XCTAssertTrue(routine.canTurnOff)
+
+        let atelier = try XCTUnwrap(LAAWorkNotificationPreferences.kinds.first { $0.id == "atelier" })
+        XCTAssertEqual(atelier.title, "Atelier依頼完成")
+        XCTAssertTrue(atelier.needsMacSupport)
+        XCTAssertTrue(atelier.canTurnOff)
+
+        // Older Bridge without all_staff/routine/atelier hides those rows cleanly.
         let legacy = LAAWorkNotificationPreferences(kinds: [
-            "decision": .alert, "question": .alert, "approval": .alert, "error": .alert,
-            "finished": .off, "report": .alert, "task": .alert, "calendar": .alert,
+            "decision": .alert, "calendar": .alert,
         ])
-        XCTAssertFalse(legacy.shownKinds.contains { $0.id == "proactive" || $0.id == "staff" })
-        XCTAssertFalse(legacy.canChange("proactive", to: .quiet))
-        XCTAssertFalse(legacy.canChange("staff", to: .off))
+        XCTAssertFalse(legacy.shownKinds.contains { ["all_staff", "routine", "atelier"].contains($0.id) })
+        XCTAssertFalse(legacy.canChange("all_staff", to: .quiet))
+        XCTAssertFalse(legacy.canChange("atelier", to: .off))
     }
 
     func testCronReportOwnerNotesRemainVisibleWhileInternalEnvelopesStayHidden() {

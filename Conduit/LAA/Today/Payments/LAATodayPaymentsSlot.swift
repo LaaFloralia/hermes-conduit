@@ -1220,6 +1220,7 @@ private struct LAATodayPaymentEditorSheet: View {
                         }
                     }
                     Toggle(String(LAACopy.Today.billingDay), isOn: $hasBillingDay)
+                        .toggleStyle(.laaLiquidGlass)
                     if hasBillingDay {
                         Picker(String(LAACopy.Today.billingDay), selection: $billingDay) {
                             ForEach(1...31, id: \.self) { day in

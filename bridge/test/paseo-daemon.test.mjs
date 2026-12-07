@@ -138,12 +138,12 @@ test('conversation exposes message IDs and never tool calls, raw output or reaso
 test('owner notification reuses plugin event routing and durable dedupe; failures are not recorded as delivered', async (t) => {
   const dir = mkdtempSync(join(tmpdir(), 'paseo-notify-')); t.after(() => rmSync(dir, { recursive: true, force: true }));
   const file = join(dir, 'notify.json'), sent = [];
-  const payload = { kind: 'task', title: 'タスク', body: '確認してください', deepLink: 'laa://work/tasks/tsk_1', dedupeKey: 'one' };
-  createNotificationPreferences({ file: join(dir, 'notification-preferences.json') }).update({ kinds: { task: 'quiet' } });
+  const payload = { kind: 'calendar', title: '予定', body: '確認してください', deepLink: 'laa://today', dedupeKey: 'one' };
+  createNotificationPreferences({ file: join(dir, 'notification-preferences.json') }).update({ kinds: { calendar: 'quiet' } });
   const notify = createOwnerNotifier({ file, deliver: async (p) => { sent.push(p); return { delivered: true }; } });
   assert.equal((await notify(payload)).delivered, true);
   assert.equal(sent[0].session_id.split('#')[0], `laa-bridge:${payload.deepLink}`);
-  assert.deepEqual(JSON.parse(Buffer.from(sent[0].session_id.split('#')[1], 'base64url')), { lv: 'p', v: 1, k: 'task' });
+  assert.deepEqual(JSON.parse(Buffer.from(sent[0].session_id.split('#')[1], 'base64url')), { lv: 'p', v: 1, k: 'calendar' });
   assert.equal((await notify(payload)).reason, 'duplicate');
   const afterRestart = createOwnerNotifier({ file, deliver: async () => assert.fail('duplicate delivery') });
   assert.equal((await afterRestart(payload)).reason, 'duplicate');

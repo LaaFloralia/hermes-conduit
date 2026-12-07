@@ -42,7 +42,7 @@ struct LAADocTitle: View {
     let title: String
     @Environment(\.laaDesktop) private var desktop
     @ScaledMetric(relativeTo: .largeTitle) private var phoneSize = LAACanvas.iphone.title
-    @ScaledMetric(relativeTo: .largeTitle) private var desktopSize = LAACanvas.mac.title
+    @ScaledMetric(relativeTo: .largeTitle) private var desktopSize = LAACanvas.mac.title * LAAType.platformScale
 
     var body: some View {
         Text(verbatim: title)

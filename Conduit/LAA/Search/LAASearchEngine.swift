@@ -103,7 +103,7 @@ import Foundation
     private func localGroups(query text: String, appState: AppState) -> [LAASearchResultGroup] {
         var staffItems: [LAASearchResultItem] = []
         if selectedDomain == nil || selectedDomain == .staff {
-            for bot in appState.botRoster where !bot.isHiddenByMeta {
+            for bot in appState.botRoster where !bot.isHiddenByMeta && !LAAStaff.isHidden(profile: bot.name) {
                 let haystack = [bot.displayLabel, bot.name, bot.profileDescription, bot.lastPreview ?? ""].joined(separator: "\n")
                 guard LAASearchNormalizer.matches(text, ref: nil, in: haystack),
                       !LAASearchInternalFilter.isInternalText(haystack) else { continue }

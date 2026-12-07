@@ -202,7 +202,7 @@ test('the HTTP response contains fresh readings only, with reasons for other sou
   assert.equal(res.status, 200);
   const items = res.body.data.items;
   const byId = new Map(items.map(item => [item.id, item]));
-  assert.equal(byId.get('provider.claude.quota').value, 62);
+  assert.equal(byId.get('provider.claude.quota').value, 71);
   assert.equal(byId.get('provider.opencode-go.quota').value, 48);
   assert.equal(byId.has('provider.liquid.usage'), false, 'Liquid AI left Usage on 2026-11-29');
   assert.equal(byId.has('provider.magnific.credits'), false, 'Magnific removed from Usage on 2026-12-05');
@@ -224,7 +224,7 @@ function claudeFrom(payload, now = NOW) {
 test('old proxy payload is unchanged and zero Fable stays display-only over HTTP', async (t) => {
   const payload = feed();
   const ordinary = claudeFrom(payload);
-  assert.equal(ordinary.value, 62);
+  assert.equal(ordinary.value, 71);
   assert.equal(ordinary.detail.fableWeekly, undefined);
   payload.providers[0].fableWeekly = { ...FABLE, label: 'private@example.test', raw: 'PRIVATE' };
   const api = await bridgeWithFeed(payload);
@@ -270,7 +270,7 @@ test('equal-duration windows use scope, not order; ordinary legacy extras still 
     const claude = claudeFrom(payload);
     assert.equal(claude.value, 40);
     assert.deepEqual(claude.detail.windows.map(({ label }) => label),
-      [...windows.filter((entry) => entry !== scoped), ordinaryExtra].map(({ label }) => label));
+      [...windows.filter((entry) => entry !== scoped && entry !== session), ordinaryExtra].map(({ label }) => label));
     assert.deepEqual(claude.detail.fableWeekly, FABLE_DETAIL);
   }
 });

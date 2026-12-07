@@ -167,19 +167,24 @@ struct LAAUsageView: View {
     }
 
     private var refreshButton: some View {
-        Button { Task { await refresh() } } label: {
-            HStack(spacing: LAASpace.s4) {
-                if state.isRefreshing { LAARefreshGlyph(spinning: true) }
-                Text(verbatim: "Sync").laaTextStyle(.body).fontWeight(.medium)
-            }
-            .foregroundStyle(state.isRefreshing || bridge.status != .paired ? LAAColor.secondaryText : LAAColor.link)
-            .frame(minWidth: LAASpacing.minimumTouchTarget, minHeight: LAASpacing.minimumTouchTarget)
-            .contentShape(Rectangle())
+        let disabled = state.isRefreshing || bridge.status != .paired
+        let metrics = LAAButtonMetrics.chromeIcon
+        return Button { Task { await refresh() } } label: {
+            LAARefreshGlyph(spinning: state.isRefreshing)
+                .font(.system(size: metrics.glyph, weight: .regular))
+                .foregroundStyle(disabled ? LAAColor.secondaryText : LAAColor.link)
+                .frame(width: metrics.glyph, height: metrics.glyph, alignment: .center)
+                .frame(width: metrics.visual, height: metrics.visual, alignment: .center)
+                .laaGlass(in: Circle(), interactive: !disabled)
+                .frame(width: LAAButtonMetrics.chromeSurfaceHit, height: LAAButtonMetrics.chromeSurfaceHit)
+                .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
-        .disabled(state.isRefreshing || bridge.status != .paired)
+        .buttonStyle(LAATactilePressButtonStyle())
+        .disabled(disabled)
+        .accessibilityLabel(Text(verbatim: "Sync"))
         .accessibilityValue(state.isRefreshing ? AppLocalization.string("Syncing") : "")
         .accessibilityIdentifier("laa.usage.refresh")
+        .macTooltip("Sync")
     }
 
     private var connection: some View {
@@ -439,7 +444,7 @@ struct LAAUsageView: View {
                     readingValue(result, label: valueLabel, age: age)
                 }
             }
-            LAAUsageMeterTrack(fraction: fraction, level: level)
+            LAAUsageMeterTrack(fraction: fraction, level: level, mode: .used)
             if let note {
                 Text(verbatim: note).laaTextStyle(.secondary).foregroundStyle(LAAColor.secondaryText)
             }

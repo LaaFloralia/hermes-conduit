@@ -136,7 +136,7 @@ struct LAAHaruCallSettingsRow: View {
                         .laaTextStyle(.body)
                         .foregroundStyle(LAAColor.text)
                 }
-                .tint(LAAColor.link)
+                .toggleStyle(.laaLiquidGlass)
                 .accessibilityIdentifier("laa.settings.haru.toggle")
 
                 HStack(spacing: LAASpacing.x2) {

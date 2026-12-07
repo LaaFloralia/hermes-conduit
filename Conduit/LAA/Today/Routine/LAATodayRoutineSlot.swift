@@ -540,7 +540,7 @@ struct LAATodayRoutineView: View {
                     .lineLimit(1)
 
                 if prog.total > 0 {
-                    Text(verbatim: "\(prog.done)/\(prog.total)")
+                    Text(verbatim: "\(prog.total)件")
                         .laaTextStyle(.secondary)
                         .monospacedDigit()
                         .foregroundStyle(LAAColor.secondaryText)
@@ -678,17 +678,14 @@ struct LAATodayRoutineView: View {
 
     private func flexibleStrip(_ items: [LAAOwnerRoutineItem], metrics: LAATodayTimelineMetrics) -> some View {
         let scale = metrics.platformScale
-        return VStack(alignment: .leading, spacing: 0) {
+        return VStack(alignment: .leading, spacing: LAASpace.s8 * scale) {
             Text(verbatim: LAACopy.Today.flexible.uppercased())
                 .laaTextStyle(.note)
                 .fontWeight(.medium)
                 .tracking(LAAType.canvas.label * 0.11 * scale)
                 .foregroundStyle(LAAColor.secondaryText)
-                .padding(.bottom, LAASpace.s8 * scale)
+                .padding(.bottom, LAASpace.s4 * scale)
                 .frame(maxWidth: .infinity, alignment: .leading)
-                .overlay(alignment: .bottom) {
-                    Rectangle().fill(LAAColor.separator).frame(height: LAAStroke.rule)
-                }
 
             ForEach(items) { item in
                 anytimeRow(item, metrics: metrics)
@@ -701,44 +698,44 @@ struct LAATodayRoutineView: View {
 
     private func anytimeRow(_ item: LAAOwnerRoutineItem, metrics: LAATodayTimelineMetrics) -> some View {
         let scale = metrics.platformScale
-        let checked = store.checkedIDs.contains(item.id)
         let status = item.parsedStatus
         let isSelected = desktop && effectiveSelectedID == item.id
         let blockPalette = LAATodayCalendarPalette.routinePalette(for: item.period, palette: palette)
-        let showsCheck = status != .draft && status != .paused
         let barColor: Color = status == .paused ? LAAColor.separator : blockPalette.bar
         let isGoalLinked = !(item.goalId?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ?? true)
-        let mutedTitle = checked || status == .paused
+        let mutedTitle = status == .paused
+        let cardShape = RoundedRectangle(cornerRadius: LAARadius.button, style: .continuous)
 
-        return HStack(spacing: LAASpace.s12 * scale) {
-            Button {
-                if desktop { desktopSelectedID = item.id } else { inspectedItem = item }
-            } label: {
-                HStack(alignment: .center, spacing: LAASpace.s8 * scale) {
-                    if status == .draft {
-                        Canvas { context, size in
-                            var path = Path()
-                            let x = metrics.leftBarWidth / 2
-                            path.move(to: CGPoint(x: x, y: 0))
-                            path.addLine(to: CGPoint(x: x, y: size.height))
-                            context.stroke(path, with: .color(barColor),
-                                           style: StrokeStyle(lineWidth: metrics.leftBarWidth, dash: [4 * scale, 3 * scale]))
-                        }
-                        .frame(width: metrics.leftBarWidth, height: 20 * scale)
-                        .accessibilityHidden(true)
-                    } else {
-                        Rectangle()
-                            .fill(barColor)
-                            .frame(width: metrics.leftBarWidth, height: 20 * scale)
-                            .accessibilityHidden(true)
+        return Button {
+            if desktop { desktopSelectedID = item.id } else { inspectedItem = item }
+        } label: {
+            HStack(alignment: .center, spacing: LAASpace.s12 * scale) {
+                if status == .draft {
+                    Canvas { context, size in
+                        var path = Path()
+                        let x = metrics.leftBarWidth / 2
+                        path.move(to: CGPoint(x: x, y: 0))
+                        path.addLine(to: CGPoint(x: x, y: size.height))
+                        context.stroke(path, with: .color(barColor),
+                                       style: StrokeStyle(lineWidth: metrics.leftBarWidth, dash: [4 * scale, 3 * scale]))
                     }
+                    .frame(width: metrics.leftBarWidth, height: 22 * scale)
+                    .accessibilityHidden(true)
+                } else {
+                    Rectangle()
+                        .fill(barColor)
+                        .frame(width: metrics.leftBarWidth, height: 22 * scale)
+                        .accessibilityHidden(true)
+                }
 
+                VStack(alignment: .leading, spacing: 2 * scale) {
                     HStack(alignment: .firstTextBaseline, spacing: LAASpace.s8 * scale) {
                         Text(verbatim: item.name)
                             .laaTextStyle(.secondary)
                             .fontWeight(mutedTitle ? .regular : .medium)
                             .foregroundStyle(isSelected ? LAAColor.link : (mutedTitle ? LAAColor.secondaryText : LAAColor.text))
                             .lineLimit(1)
+                        Spacer(minLength: 0)
                         Text(verbatim: item.period)
                             .laaTextStyle(.note)
                             .fontWeight(.regular)
@@ -762,36 +759,28 @@ struct LAATodayRoutineView: View {
                                 .lineLimit(1)
                         }
                     }
-                    Spacer(minLength: 0)
-                }
-                .frame(minHeight: 44 * scale, alignment: .leading)
-                .contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
-            .accessibilityAddTraits(isSelected ? .isSelected : [])
-            .accessibilityIdentifier("laa.today.routine.item.\(item.id)")
-
-            if showsCheck {
-                LAATodayRoutineCheckCircle(
-                    isDone: checked,
-                    desktop: desktop,
-                    label: item.name,
-                    identifier: "laa.today.routine.check.\(item.id)"
-                ) {
-                    Task { await store.toggleCheck(id: item.id, bridge: bridge) }
+                    if !item.action.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                        Text(verbatim: item.action)
+                            .laaTextStyle(.note)
+                            .foregroundStyle(LAAColor.secondaryText)
+                            .lineLimit(1)
+                    }
                 }
             }
-        }
-        .padding(.vertical, 0)
-        .background {
-            if isSelected {
-                RoundedRectangle(cornerRadius: LAARadius.small, style: .continuous)
-                    .fill(LAAColor.selectionFill)
+            .padding(.horizontal, LAASpace.s12 * scale)
+            .padding(.vertical, LAASpace.s12 * scale)
+            .frame(maxWidth: .infinity, minHeight: 48 * scale, alignment: .leading)
+            .background {
+                cardShape.fill(isSelected ? LAAColor.selectionFill : (status == .paused ? blockPalette.recededTint : blockPalette.tint))
             }
+            .overlay(
+                cardShape.strokeBorder(isSelected ? LAAColor.link.opacity(0.45) : blockPalette.border, lineWidth: LAAStroke.rule)
+            )
+            .contentShape(cardShape)
         }
-        .overlay(alignment: .bottom) {
-            Rectangle().fill(LAAColor.separator).frame(height: LAAStroke.rule)
-        }
+        .buttonStyle(.plain)
+        .accessibilityAddTraits(isSelected ? .isSelected : [])
+        .accessibilityIdentifier("laa.today.routine.item.\(item.id)")
     }
 
     // MARK: - SPEC.md D 24-Hour Vertical Timeline Grid + Live 'Now' Line
@@ -844,52 +833,34 @@ struct LAATodayRoutineView: View {
         metrics: LAATodayTimelineMetrics
     ) -> some View {
         let item = placed.item
-        let checked = store.checkedIDs.contains(item.id)
         let status = item.parsedStatus
         let isSelected = desktop && effectiveSelectedID == item.id
-        let showsCheck = status != .draft && status != .paused
         let isGoalLinked = !(item.goalId?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ?? true)
         let blockPalette = LAATodayCalendarPalette.routinePalette(for: item.period, palette: palette)
-        let blockState = routineBlockState(placed: placed, status: status, checked: checked, nowMinutes: nowMinutes)
-        let hitSize = (desktop ? LAAControl.Mac.hitArea : LAAControl.IPhone.hitArea) * metrics.platformScale
-        let centerX = blockWidth - metrics.checkTrailingInset - metrics.checkCircleSize / 2
-        let centerY = min(blockHeight / 2, metrics.checkTopInset + metrics.checkCircleSize / 2)
+        // Checkboxes removed from Plan › Routine (owner, 2026-12-07).
+        let blockState = routineBlockState(placed: placed, status: status, checked: false, nowMinutes: nowMinutes)
 
-        return ZStack(alignment: .topLeading) {
-            LAATodayTimelineBlockView(
-                title: item.name,
-                categoryName: item.period,
-                timeRange: placed.timeRangeLabel,
-                blockPalette: blockPalette,
-                state: blockState,
-                isSelected: isSelected,
-                isGoalLinked: isGoalLinked,
-                hasCheckSlot: showsCheck,
-                blockWidth: blockWidth,
-                blockHeight: blockHeight,
-                metrics: metrics,
-                accessibilityIdentifier: "laa.today.routine.item.\(item.id)",
-                onSelect: {
-                    if desktop {
-                        desktopSelectedID = item.id
-                    } else {
-                        inspectedItem = item
-                    }
+        return LAATodayTimelineBlockView(
+            title: item.name,
+            categoryName: item.period,
+            timeRange: placed.timeRangeLabel,
+            blockPalette: blockPalette,
+            state: blockState,
+            isSelected: isSelected,
+            isGoalLinked: isGoalLinked,
+            hasCheckSlot: false,
+            blockWidth: blockWidth,
+            blockHeight: blockHeight,
+            metrics: metrics,
+            accessibilityIdentifier: "laa.today.routine.item.\(item.id)",
+            onSelect: {
+                if desktop {
+                    desktopSelectedID = item.id
+                } else {
+                    inspectedItem = item
                 }
-            )
-
-            if showsCheck {
-                LAATodayRoutineCheckCircle(
-                    isDone: checked,
-                    desktop: desktop,
-                    label: item.name,
-                    identifier: "laa.today.routine.check.\(item.id)"
-                ) {
-                    Task { await store.toggleCheck(id: item.id, bridge: bridge) }
-                }
-                .offset(x: centerX - hitSize / 2, y: centerY - hitSize / 2)
             }
-        }
+        )
         .frame(width: blockWidth, height: blockHeight, alignment: .topLeading)
     }
 
@@ -1088,16 +1059,10 @@ private struct LAATodayRoutineDetailContent: View {
             }
 
             HStack(spacing: LAASpace.s12) {
-                Button(action: onToggleCheck) {
-                    Text(verbatim: isChecked ? LAACopy.Today.markUndone : LAACopy.Today.markDone)
-                }
-                .laaButton(.primary)
-                .accessibilityIdentifier("laa.today.routine.detail.toggle")
-
                 Button(action: onEdit) {
                     Text(verbatim: LAACopy.Today.edit)
                 }
-                .laaButton(.secondary)
+                .laaButton(.primary)
                 .accessibilityIdentifier("laa.today.routine.detail.edit")
             }
 
@@ -1202,6 +1167,7 @@ private struct LAATodayRoutineEditorSheet: View {
                     TextField(String("名前（例：朝のストレッチ）"), text: $name)
                         .accessibilityIdentifier("laa.today.routine.editor.name")
                     Toggle(String(LAACopy.Today.startTime), isOn: $hasTime)
+                        .toggleStyle(.laaLiquidGlass)
                     if hasTime {
                         HStack {
                             Picker(String("Hour"), selection: $hour) {

@@ -688,9 +688,15 @@ struct LAATodayGoalsView: View {
                 canonThinMeter(ratio: ratio)
                     .padding(.top, LAASpace.s8)
             }
-            .padding(.top, LAASpace.s4)
+            .padding(LAASpace.s16)
             .frame(maxWidth: .infinity, minHeight: LAASpacing.minimumRowHeight, alignment: .leading)
-            .contentShape(Rectangle())
+            .background(LAAColor.surface, in: RoundedRectangle(cornerRadius: LAARadius.card, style: .continuous))
+            .overlay(
+                RoundedRectangle(cornerRadius: LAARadius.card, style: .continuous)
+                    .strokeBorder(LAAColor.separator, lineWidth: LAAStroke.rule)
+                    .allowsHitTesting(false)
+            )
+            .contentShape(RoundedRectangle(cornerRadius: LAARadius.card, style: .continuous))
         }
         .buttonStyle(.plain)
         .disabled(store.payload?.capabilities.writable == false)
@@ -698,30 +704,12 @@ struct LAATodayGoalsView: View {
     }
 
     private func canonThinMeter(ratio: Double?) -> some View {
-        GeometryReader { proxy in
-            let width = max(proxy.size.width, 0)
-            let clamped = ratio.map { min(max($0, 0), 1) }
-            ZStack(alignment: .leading) {
-                Rectangle()
-                    .fill(LAAColor.separator)
-                    .frame(height: LAAStroke.rule)
-                if let clamped {
-                    let filled = width * clamped
-                    if filled > 0 {
-                        Rectangle()
-                            .fill(LAAColor.link)
-                            .frame(width: filled, height: LAAStroke.ruleStrong)
-                    }
-                    Circle()
-                        .fill(LAAColor.link)
-                        .frame(width: 6, height: 6)
-                        .offset(x: min(max(0, filled - 3), max(0, width - 6)))
-                }
-            }
-            .frame(maxHeight: .infinity, alignment: .center)
-        }
-        .frame(height: 6)
-        .accessibilityHidden(true)
+        LAAUsageMeterTrack(
+            fraction: ratio,
+            mode: .progress,
+            animates: false,
+            blockHeight: 5
+        )
     }
 
     // MARK: - Pinned Jump Chips (Short / Mid / Long)
@@ -828,7 +816,7 @@ struct LAATodayGoalsView: View {
     }
 
     private func overdueZone(_ rows: [LAATodayGoalsTimelineLayout.GoalRow]) -> some View {
-        VStack(alignment: .leading, spacing: 0) {
+        VStack(alignment: .leading, spacing: LAASpace.s8) {
             HStack(spacing: LAASpace.s4) {
                 Text(verbatim: "▲")
                     .laaTextStyle(.note)
@@ -841,210 +829,159 @@ struct LAATodayGoalsView: View {
                     .foregroundStyle(LAAColor.caution)
                 Spacer(minLength: 0)
             }
-            .padding(.leading, LAASpace.s8)
-            .frame(minHeight: 28 * scale, alignment: .leading)
+            .padding(.top, LAASpace.s8)
             .accessibilityElement(children: .combine)
             .accessibilityAddTraits(.isHeader)
             .accessibilityIdentifier("laa.today.goals.overdue")
 
-            VStack(alignment: .leading, spacing: 0) {
-                ForEach(Array(rows.enumerated()), id: \.element.id) { index, row in
-                    let prevSelected = index > 0 && desktop && selectedDesktopGoalID == rows[index - 1].id
-                    goalEntryRow(
-                        row,
-                        inOverdueZone: true,
-                        previousWasSelected: prevSelected
-                    )
+            VStack(alignment: .leading, spacing: LAASpace.s8) {
+                ForEach(rows) { row in
+                    goalCard(row, barColor: LAAColor.caution, tint: LAAColor.caution.opacity(0.08),
+                             borderColor: LAAColor.caution.opacity(0.35), inOverdueZone: true)
                 }
-            }
-            .background(alignment: .leading) {
-                HStack(spacing: 0) {
-                    Color.clear.frame(width: max(0, gutterWidth - LAAStroke.rule))
-                    LAAColor.caution.frame(width: LAAStroke.rule)
-                }
-                .accessibilityHidden(true)
             }
         }
     }
 
     private func nowRow(dateLabel: String) -> some View {
-        HStack(alignment: .bottom, spacing: 0) {
+        HStack(alignment: .center, spacing: LAASpace.s8) {
             Text(verbatim: LAACopy.Today.nowLabel)
                 .laaTextStyle(.note)
                 .fontWeight(.semibold)
                 .foregroundStyle(LAAColor.link)
-                .padding(.leading, LAASpace.s8)
-                .padding(.bottom, LAASpace.s4)
-                .frame(width: gutterWidth, alignment: .leading)
-
-            VStack(alignment: .trailing, spacing: 3) {
-                Text(verbatim: dateLabel)
-                    .laaTextStyle(.note)
-                    .monospacedDigit()
-                    .foregroundStyle(LAAColor.link)
-                    .padding(.leading, LAASpace.s8)
-                    .background(LAAColor.background)
-                Rectangle()
-                    .fill(LAAColor.link)
-                    .frame(height: LAAStroke.ruleStrong)
-                    .overlay(alignment: .leading) {
-                        Circle()
-                            .fill(LAAColor.link)
-                            .frame(width: 6, height: 6)
-                            .offset(x: -4.5)
-                    }
-                    .accessibilityHidden(true)
-            }
-            .padding(.bottom, LAASpace.s8)
-            .frame(maxWidth: .infinity, alignment: .trailing)
+            Rectangle()
+                .fill(LAAColor.link)
+                .frame(height: LAAStroke.ruleStrong)
+                .accessibilityHidden(true)
+            Text(verbatim: dateLabel)
+                .laaTextStyle(.note)
+                .monospacedDigit()
+                .foregroundStyle(LAAColor.link)
         }
-        .frame(minHeight: 28 * scale, alignment: .bottom)
+        .padding(.vertical, LAASpace.s8)
         .accessibilityElement(children: .combine)
         .accessibilityIdentifier("laa.today.goals.now")
     }
 
     private func bandZone(_ section: LAATodayGoalsTimelineLayout.BandSection) -> some View {
         let bandPalette = LAATodayGoalBandPalette.resolve(section.band, palette: activePalette)
+        let goalRows: [LAATodayGoalsTimelineLayout.GoalRow] = section.rows.compactMap {
+            if case .goal(let row) = $0 { return row }
+            return nil
+        }
 
-        return VStack(alignment: .leading, spacing: 0) {
-            HStack(spacing: 0) {
+        return VStack(alignment: .leading, spacing: LAASpace.s8) {
+            HStack(spacing: LAASpace.s8) {
+                Rectangle()
+                    .fill(bandPalette.bar)
+                    .frame(width: 6, height: 6)
+                    .accessibilityHidden(true)
                 Text(verbatim: LAATodayGoalsCopy.bandTitle(section.band))
                     .laaTextStyle(.note)
                     .fontWeight(.semibold)
                     .foregroundStyle(LAAColor.text)
-                    .padding(.leading, LAASpace.s8)
-                    .padding(.top, LAASpace.s4)
-                    .frame(width: gutterWidth, alignment: .leading)
                 Spacer(minLength: 0)
             }
-            .frame(minHeight: 28 * scale, alignment: .leading)
+            .padding(.top, LAASpace.s12)
             .accessibilityAddTraits(.isHeader)
             .id(bandAnchorID(section.band))
 
-            ForEach(Array(section.rows.enumerated()), id: \.element.id) { index, item in
-                switch item {
-                case .tick(let tick):
-                    tickRow(tick)
-                case .goal(let row):
-                    let prevSelected: Bool = {
-                        guard desktop, index > 0, case .goal(let previous) = section.rows[index - 1] else {
-                            return false
-                        }
-                        return selectedDesktopGoalID == previous.id
-                    }()
-                    goalEntryRow(
-                        row,
-                        inOverdueZone: false,
-                        previousWasSelected: prevSelected
-                    )
-                case .overdueHeader, .nowMarker, .bandHeader:
-                    EmptyView()
+            VStack(alignment: .leading, spacing: LAASpace.s8) {
+                ForEach(goalRows) { row in
+                    goalCard(row, barColor: bandPalette.bar, tint: bandPalette.tint,
+                             borderColor: LAAColor.separator, inOverdueZone: false)
                 }
             }
-        }
-        .background(alignment: .leading) {
-            HStack(spacing: 0) {
-                bandPalette.tint
-                    .frame(width: max(0, gutterWidth - axisBarWidth))
-                bandPalette.bar
-                    .frame(width: axisBarWidth)
-            }
-            .accessibilityHidden(true)
         }
         .accessibilityIdentifier("laa.today.goals.band.\(section.band.rawValue)")
     }
 
-    private func tickRow(_ tick: LAATodayGoalsTimelineLayout.TickRow) -> some View {
-        HStack(alignment: .center, spacing: 0) {
-            HStack(spacing: 2) {
-                Text(verbatim: tick.label)
-                    .laaTextStyle(.note)
-                    .monospacedDigit()
-                    .foregroundStyle(LAAColor.secondaryText)
-                    .lineLimit(1)
-                    .padding(.leading, LAASpace.s8)
-                Spacer(minLength: 2)
-                Rectangle()
-                    .fill(LAAColor.secondaryText)
-                    .frame(width: 8, height: LAAStroke.rule)
-                    .padding(.trailing, axisBarWidth)
-                    .accessibilityHidden(true)
-            }
-            .frame(width: gutterWidth, alignment: .leading)
+    // MARK: - Goal Card (Routine-style clean colored card layout, owner 2026-12-07)
 
-            Spacer(minLength: 0)
-        }
-        .frame(minHeight: 20 * scale, alignment: .center)
-        .accessibilityElement(children: .combine)
-    }
-
-    // MARK: - Goal Entry Row (SPEC.md section E)
-
-    private func goalEntryRow(
+    private func goalCard(
         _ row: LAATodayGoalsTimelineLayout.GoalRow,
-        inOverdueZone: Bool,
-        previousWasSelected: Bool
+        barColor: Color,
+        tint: Color,
+        borderColor: Color,
+        inOverdueZone: Bool
     ) -> some View {
         let isSelected = desktop && selectedDesktopGoalID == row.id
         let isMutedStatus = row.status == .draft || row.status == .paused
-        let showTopRule = row.showsTopRule && !isSelected && !previousWasSelected
-        let nodeOffsetX: CGFloat = inOverdueZone ? 3.5 : 2.5
+        let cardShape = RoundedRectangle(cornerRadius: LAARadius.button, style: .continuous)
+        let resolvedBarColor = isMutedStatus ? LAAColor.separator : barColor
 
         return Button {
             openGoal(id: row.id)
         } label: {
-            HStack(alignment: .top, spacing: 0) {
-                ZStack(alignment: .topLeading) {
-                    Text(verbatim: row.shortDateLabel ?? "")
-                        .laaTextStyle(.note)
-                        .fontWeight(row.isOverdue ? .semibold : .regular)
-                        .monospacedDigit()
-                        .foregroundStyle(row.isOverdue ? LAAColor.caution : LAAColor.secondaryText)
-                        .padding(.leading, LAASpace.s8)
-                        .padding(.top, LAASpace.s12 + 2)
-                }
-                .frame(width: gutterWidth, alignment: .topLeading)
-                .overlay(alignment: .topTrailing) {
-                    axisStatusNode(row.status)
-                        .offset(x: nodeOffsetX, y: LAASpace.s12 + (desktop ? 7 : 6))
+            HStack(alignment: .top, spacing: LAASpace.s12) {
+                if row.status == .draft {
+                    Canvas { context, size in
+                        var path = Path()
+                        let x: CGFloat = 1.5
+                        path.move(to: CGPoint(x: x, y: 0))
+                        path.addLine(to: CGPoint(x: x, y: size.height))
+                        context.stroke(path, with: .color(resolvedBarColor), style: StrokeStyle(lineWidth: 3, dash: [4, 3]))
+                    }
+                    .frame(width: 3, height: 22)
+                    .padding(.top, 2)
+                    .accessibilityHidden(true)
+                } else {
+                    Rectangle()
+                        .fill(resolvedBarColor)
+                        .frame(width: 3)
+                        .frame(minHeight: 22)
+                        .accessibilityHidden(true)
                 }
 
-                Spacer().frame(width: axisToContentGap)
-
-                VStack(alignment: .leading, spacing: 0) {
-                    HStack(alignment: .firstTextBaseline, spacing: LAASpace.s12) {
+                VStack(alignment: .leading, spacing: LAASpace.s8) {
+                    HStack(alignment: .firstTextBaseline, spacing: LAASpace.s8) {
                         Text(verbatim: row.title)
                             .laaTextStyle(.body)
-                            .fontWeight(isMutedStatus ? .regular : .medium)
+                            .fontWeight(isMutedStatus ? .regular : .semibold)
                             .foregroundStyle(
                                 isSelected ? LAAColor.link : (isMutedStatus ? LAAColor.secondaryText : LAAColor.text)
                             )
-                            .lineLimit(dynamicTypeSize.isAccessibilitySize ? 2 : 1)
+                            .lineLimit(dynamicTypeSize.isAccessibilitySize ? 3 : 2)
                             .multilineTextAlignment(.leading)
 
-                        Spacer(minLength: LAASpace.s8)
+                        Spacer(minLength: LAASpace.s4)
 
-                        HStack(alignment: .firstTextBaseline, spacing: LAASpace.s8) {
-                            if let explicitBand = row.explicitHorizonTag {
-                                Text(verbatim: LAATodayGoalsCopy.bandTitle(explicitBand))
-                                    .laaTextStyle(.secondary)
-                                    .foregroundStyle(isSelected ? LAAColor.text : LAAColor.secondaryText)
-                            }
-                            if row.totalCount > 0 {
-                                HStack(alignment: .firstTextBaseline, spacing: 0) {
-                                    Text(verbatim: "\(row.doneCount)")
-                                        .laaTextStyle(.secondary)
-                                        .fontWeight(.medium)
-                                        .monospacedDigit()
-                                        .foregroundStyle(LAAColor.text)
-                                    Text(verbatim: "/\(row.totalCount)")
-                                        .laaTextStyle(.secondary)
-                                        .monospacedDigit()
-                                        .foregroundStyle(isSelected ? LAAColor.text : LAAColor.secondaryText)
-                                }
-                            }
+                        if let dateLabel = row.shortDateLabel {
+                            Text(verbatim: dateLabel)
+                                .laaTextStyle(.note)
+                                .fontWeight(row.isOverdue || inOverdueZone ? .semibold : .regular)
+                                .monospacedDigit()
+                                .foregroundStyle(row.isOverdue || inOverdueZone ? LAAColor.caution : LAAColor.secondaryText)
+                                .fixedSize()
                         }
-                        .fixedSize()
+                    }
+
+                    HStack(alignment: .center, spacing: LAASpace.s8) {
+                        if let explicitBand = row.explicitHorizonTag {
+                            Text(verbatim: LAATodayGoalsCopy.bandTitle(explicitBand))
+                                .laaTextStyle(.note)
+                                .foregroundStyle(LAAColor.secondaryText)
+                        }
+                        if row.status == .draft || row.status == .paused {
+                            Text(verbatim: LAATodayGoalsCopy.statusAccessibilityLabel(row.status))
+                                .laaTextStyle(.note)
+                                .foregroundStyle(LAAColor.secondaryText)
+                        }
+                        Spacer(minLength: 0)
+                        if row.totalCount > 0 {
+                            HStack(alignment: .firstTextBaseline, spacing: 0) {
+                                Text(verbatim: "\(row.doneCount)")
+                                    .laaTextStyle(.secondary)
+                                    .fontWeight(.medium)
+                                    .monospacedDigit()
+                                    .foregroundStyle(LAAColor.text)
+                                Text(verbatim: "/\(row.totalCount)")
+                                    .laaTextStyle(.secondary)
+                                    .monospacedDigit()
+                                    .foregroundStyle(LAAColor.secondaryText)
+                            }
+                            .fixedSize()
+                        }
                     }
 
                     if row.totalCount > 0 {
@@ -1053,7 +990,6 @@ struct LAATodayGoalsView: View {
                             progressFraction: row.progressFraction,
                             isSelected: isSelected
                         )
-                        .padding(.top, LAASpace.s8)
                     }
 
                     if !desktop, let next = row.nextMilestone {
@@ -1080,29 +1016,21 @@ struct LAATodayGoalsView: View {
                                     .fixedSize()
                             }
                         }
-                        .padding(.top, LAASpace.s8)
-                    }
-                }
-                .padding(.vertical, LAASpace.s12)
-                .padding(.leading, desktop ? LAASpace.s8 : 0)
-                .padding(.trailing, desktop ? LAASpace.s12 : 0)
-                .frame(maxWidth: .infinity, minHeight: LAASpacing.minimumRowHeight, alignment: .leading)
-                .background {
-                    if isSelected {
-                        RoundedRectangle(cornerRadius: LAARadius.selection, style: .continuous)
-                            .fill(LAAColor.selectionFill)
-                    }
-                }
-                .overlay(alignment: .top) {
-                    if showTopRule {
-                        Rectangle()
-                            .fill(LAAColor.separator)
-                            .frame(height: LAAStroke.rule)
-                            .accessibilityHidden(true)
                     }
                 }
             }
-            .contentShape(Rectangle())
+            .padding(LAASpace.s12)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background {
+                cardShape.fill(isSelected ? LAAColor.selectionFill : LAAColor.surface)
+                    .overlay(cardShape.fill(isMutedStatus ? Color.clear : tint))
+            }
+            .overlay(
+                cardShape
+                    .strokeBorder(isSelected ? LAAColor.link.opacity(0.45) : borderColor, lineWidth: LAAStroke.rule)
+                    .allowsHitTesting(false)
+            )
+            .contentShape(cardShape)
         }
         .buttonStyle(.plain)
         .accessibilityAddTraits(isSelected ? .isSelected : [])
@@ -1110,117 +1038,34 @@ struct LAATodayGoalsView: View {
         .accessibilityIdentifier("laa.today.goal.\(row.id)")
     }
 
-    @ViewBuilder
-    private func axisStatusNode(_ status: LAATodayGoalsTimelineStatus) -> some View {
-        switch status {
-        case .adopted:
-            Circle()
-                .fill(LAAColor.text)
-                .frame(width: 8, height: 8)
-                .accessibilityHidden(true)
-        case .draft:
-            Circle()
-                .fill(LAAColor.background)
-                .overlay(Circle().strokeBorder(LAAColor.secondaryText, lineWidth: 1.5))
-                .frame(width: 8, height: 8)
-                .accessibilityHidden(true)
-        case .paused:
-            Rectangle()
-                .fill(LAAColor.background)
-                .overlay(Rectangle().strokeBorder(LAAColor.secondaryText, lineWidth: 1.5))
-                .frame(width: 8, height: 8)
-                .accessibilityHidden(true)
-        case .completed:
-            Circle()
-                .fill(LAAColor.secondaryText)
-                .frame(width: 8, height: 8)
-                .accessibilityHidden(true)
-        }
-    }
-
     private func milestoneMeter(
         nodes: [LAATodayGoalsTimelineLayout.MilestoneNode],
         progressFraction: Double,
         isSelected: Bool
     ) -> some View {
-        let clampedProgress = min(max(progressFraction, 0), 1)
-        let ringFill = isSelected ? LAAColor.selectionFill : LAAColor.background
-        let openStroke = isSelected ? LAAColor.text : LAAColor.secondaryText
-
-        return GeometryReader { proxy in
-            let width = max(proxy.size.width, 0)
-            ZStack(alignment: .leading) {
-                Rectangle()
-                    .fill(LAAColor.separator)
-                    .frame(height: LAAStroke.rule)
-
-                if clampedProgress > 0 {
-                    Rectangle()
-                        .fill(LAAColor.link)
-                        .frame(width: width * clampedProgress, height: LAAStroke.ruleStrong)
-                }
-
-                ForEach(nodes) { node in
-                    let rawX = width * node.fraction - 3
-                    let clampedX = min(max(0, rawX), max(0, width - 6))
-                    milestoneNodeView(state: node.state, ringFill: ringFill, openStroke: openStroke)
-                        .offset(x: clampedX)
-                }
-            }
-            .frame(maxHeight: .infinity, alignment: .center)
-        }
-        .frame(height: 6)
-        .accessibilityHidden(true)
+        LAAUsageMeterTrack(
+            fraction: progressFraction,
+            mode: .progress,
+            animates: false,
+            blockHeight: 5
+        )
     }
 
-    @ViewBuilder
-    private func milestoneNodeView(
-        state: LAATodayGoalsTimelineLayout.MilestoneNodeState,
-        ringFill: Color,
-        openStroke: Color
-    ) -> some View {
-        switch state {
-        case .done:
-            Circle()
-                .fill(LAAColor.link)
-                .frame(width: 6, height: 6)
-        case .open:
-            Circle()
-                .fill(ringFill)
-                .overlay(Circle().strokeBorder(openStroke, lineWidth: 1.5))
-                .frame(width: 6, height: 6)
-        case .overdue:
-            Circle()
-                .fill(ringFill)
-                .overlay(Circle().strokeBorder(LAAColor.caution, lineWidth: 1.5))
-                .frame(width: 6, height: 6)
-        }
-    }
-
-    // MARK: - Anytime Strip & Folded Done Group (SPEC.md section E)
+    // MARK: - Anytime Strip & Folded Done Group (Routine-matching cards)
 
     private func anytimeSection(_ rows: [LAATodayGoalsTimelineLayout.GoalRow]) -> some View {
-        VStack(alignment: .leading, spacing: 0) {
+        VStack(alignment: .leading, spacing: LAASpace.s8) {
             Text(verbatim: LAATodayGoalsCopy.anytimeHeading)
                 .laaTextStyle(.note)
                 .fontWeight(.medium)
                 .textCase(.uppercase)
                 .tracking(1.3)
                 .foregroundStyle(LAAColor.secondaryText)
-                .padding(.bottom, LAASpace.s8)
+                .padding(.bottom, LAASpace.s4)
                 .accessibilityAddTraits(.isHeader)
-
-            Rectangle()
-                .fill(LAAColor.separator)
-                .frame(height: LAAStroke.rule)
-                .accessibilityHidden(true)
 
             ForEach(rows) { row in
                 tailGoalRow(row, isDone: false)
-                Rectangle()
-                    .fill(LAAColor.separator)
-                    .frame(height: LAAStroke.rule)
-                    .accessibilityHidden(true)
             }
         }
         .padding(.top, LAASpace.s16)
@@ -1228,7 +1073,7 @@ struct LAATodayGoalsView: View {
     }
 
     private func doneSection(_ rows: [LAATodayGoalsTimelineLayout.GoalRow], topGap: Bool) -> some View {
-        VStack(alignment: .leading, spacing: 0) {
+        VStack(alignment: .leading, spacing: LAASpace.s8) {
             Button {
                 if reduceMotion {
                     doneExpanded.toggle()
@@ -1263,79 +1108,67 @@ struct LAATodayGoalsView: View {
             .accessibilityValue(Text(verbatim: "\(LAACopy.Today.completed) \(rows.count)"))
             .accessibilityIdentifier("laa.today.goals.done.toggle")
 
-            Rectangle()
-                .fill(LAAColor.separator)
-                .frame(height: LAAStroke.rule)
-                .accessibilityHidden(true)
-
             if doneExpanded {
                 ForEach(rows) { row in
                     tailGoalRow(row, isDone: true)
-                    Rectangle()
-                        .fill(LAAColor.separator)
-                        .frame(height: LAAStroke.rule)
-                        .accessibilityHidden(true)
                 }
             }
         }
-        .padding(.top, topGap ? LAASpace.s16 : 0)
+        .padding(.top, topGap ? LAASpace.s16 : LAASpace.s8)
         .accessibilityIdentifier("laa.today.goals.done")
     }
 
     private func tailGoalRow(_ row: LAATodayGoalsTimelineLayout.GoalRow, isDone: Bool) -> some View {
         let isSelected = desktop && selectedDesktopGoalID == row.id
         let isMuted = isDone || row.status == .draft || row.status == .paused
-        let symbol: String = {
-            switch row.status {
-            case .adopted: "●"
-            case .draft: "○"
-            case .paused: "□"
-            case .completed: "✓"
-            }
-        }()
+        let cardShape = RoundedRectangle(cornerRadius: LAARadius.button, style: .continuous)
+        let barColor: Color = isDone ? LAAColor.positive : LAAColor.separator
 
         return Button {
             openGoal(id: row.id)
         } label: {
-            HStack(spacing: LAASpace.s12) {
-                HStack(spacing: LAASpace.s8) {
-                    Text(verbatim: symbol)
-                        .laaTextStyle(.note)
-                        .foregroundStyle(isSelected ? LAAColor.text : LAAColor.secondaryText)
-                        .accessibilityHidden(true)
-                    Text(verbatim: row.title)
-                        .laaTextStyle(.body)
-                        .foregroundStyle(
-                            isSelected ? LAAColor.link : (isMuted ? LAAColor.secondaryText : LAAColor.text)
-                        )
-                        .lineLimit(dynamicTypeSize.isAccessibilitySize ? 2 : 1)
-                }
-                Spacer(minLength: LAASpace.s8)
-                HStack(spacing: LAASpace.s8) {
-                    if isDone, let dateLabel = row.shortDateLabel {
-                        Text(verbatim: dateLabel)
-                            .laaTextStyle(.note)
-                            .monospacedDigit()
-                            .foregroundStyle(isSelected ? LAAColor.text : LAAColor.secondaryText)
+            HStack(alignment: .center, spacing: LAASpace.s12) {
+                Rectangle()
+                    .fill(barColor)
+                    .frame(width: 3, height: 20)
+                    .accessibilityHidden(true)
+                VStack(alignment: .leading, spacing: LAASpace.s4) {
+                    HStack(alignment: .firstTextBaseline, spacing: LAASpace.s8) {
+                        Text(verbatim: row.title)
+                            .laaTextStyle(.body)
+                            .fontWeight(isMuted ? .regular : .medium)
+                            .foregroundStyle(
+                                isSelected ? LAAColor.link : (isMuted ? LAAColor.secondaryText : LAAColor.text)
+                            )
+                            .lineLimit(dynamicTypeSize.isAccessibilitySize ? 2 : 1)
+                        Spacer(minLength: LAASpace.s8)
+                        if isDone, let dateLabel = row.shortDateLabel {
+                            Text(verbatim: dateLabel)
+                                .laaTextStyle(.note)
+                                .monospacedDigit()
+                                .foregroundStyle(LAAColor.secondaryText)
+                        }
+                        if row.totalCount > 0 {
+                            Text(verbatim: "\(row.doneCount)/\(row.totalCount)")
+                                .laaTextStyle(.secondary)
+                                .monospacedDigit()
+                                .foregroundStyle(LAAColor.secondaryText)
+                        }
                     }
-                    if row.totalCount > 0 {
-                        Text(verbatim: "\(row.doneCount)/\(row.totalCount)")
-                            .laaTextStyle(.secondary)
-                            .monospacedDigit()
-                            .foregroundStyle(isSelected ? LAAColor.text : LAAColor.secondaryText)
+                    if !isDone && row.totalCount > 0 {
+                        milestoneMeter(nodes: row.milestoneNodes, progressFraction: row.progressFraction, isSelected: isSelected)
                     }
-                }
-                .fixedSize()
-            }
-            .padding(.horizontal, desktop ? LAASpace.s8 : 0)
-            .frame(maxWidth: .infinity, minHeight: desktop ? 32 * scale : LAAControl.IPhone.hitArea, alignment: .leading)
-            .background {
-                if isSelected {
-                    RoundedRectangle(cornerRadius: LAARadius.selection, style: .continuous)
-                        .fill(LAAColor.selectionFill)
                 }
             }
-            .contentShape(Rectangle())
+            .padding(LAASpace.s12)
+            .frame(maxWidth: .infinity, minHeight: 48 * scale, alignment: .leading)
+            .background(isSelected ? LAAColor.selectionFill : LAAColor.surface, in: cardShape)
+            .overlay(
+                cardShape
+                    .strokeBorder(isSelected ? LAAColor.link.opacity(0.45) : LAAColor.separator, lineWidth: LAAStroke.rule)
+                    .allowsHitTesting(false)
+            )
+            .contentShape(cardShape)
         }
         .buttonStyle(.plain)
         .accessibilityAddTraits(isSelected ? .isSelected : [])
@@ -1579,6 +1412,7 @@ private struct LAATodayGoalDetailView: View {
                 Form {
                     TextField(LAACopy.Today.title, text: $newMilestoneTitle)
                     Toggle(LAACopy.Today.targetDate, isOn: $newMilestoneHasDate)
+                        .toggleStyle(.laaLiquidGlass)
                     if newMilestoneHasDate {
                         DatePicker(LAACopy.Today.targetDate, selection: $newMilestoneDate, displayedComponents: .date)
                     }
@@ -1749,6 +1583,7 @@ private struct LAATodayGoalEditorSheet: View {
                 }
                 Section {
                     Toggle(LAACopy.Today.targetDate, isOn: $hasTargetDate)
+                        .toggleStyle(.laaLiquidGlass)
                     if hasTargetDate {
                         DatePicker(LAACopy.Today.targetDate, selection: $targetDate, displayedComponents: .date)
                     }

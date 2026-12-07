@@ -43,6 +43,7 @@ struct LAACalendarEditor: View {
                         ForEach(calendars.filter(\.writable)) { item in Text(verbatim: item.title).tag(item.id) }
                     } label: { Text(verbatim: "Calendar") }.disabled(event != nil)
                     Toggle(isOn: $allDay) { Text(verbatim: "All Day") }
+                        .toggleStyle(.laaLiquidGlass)
                     DatePicker(selection: $start, displayedComponents: allDay ? [.date] : [.date, .hourAndMinute]) { Text(verbatim: "開始") }
                     DatePicker(selection: $end, in: start..., displayedComponents: allDay ? [.date] : [.date, .hourAndMinute]) { Text(verbatim: allDay ? "終了（この日は含まない）" : "End") }
                     TextField(text: $location) { Text(verbatim: "Location") }

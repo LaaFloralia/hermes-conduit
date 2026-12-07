@@ -23,13 +23,15 @@ struct LAAButtonMetrics: Equatable {
         max(0, LAASpace.s8 * LAAType.platformScale - (chromeSurfaceHit - chromeIcon.visual))
     }
 
-    /// Proportional top-right badge anchor insets on the visual circle (39% X, 28% Y).
+    /// Clip-safe top-right badge anchor insets on the visual circle (~46% X, ~46% Y)
+    /// so a 21pt circular `LAANotificationBadge` stays inside the 44pt iPhone hit frame
+    /// and never clips against toolbar/composer/glass bounds (owner, 2026-12-07).
     static var badgeTrailingInset: CGFloat {
-        (LAAPlatform.current == .mac ? 11 : 14) * LAAType.platformScale
+        (LAAPlatform.current == .mac ? 13 : 17) * LAAType.platformScale
     }
 
     static var badgeTopInset: CGFloat {
-        (LAAPlatform.current == .mac ? 8 : 10) * LAAType.platformScale
+        (LAAPlatform.current == .mac ? 13 : 17) * LAAType.platformScale
     }
 
     /// Presence dot diameter: the status-dot token (8) on iPhone, one point

@@ -457,6 +457,7 @@ private struct LegacySettingsView: View {
                 Text(detail).font(.caption).foregroundStyle(.secondary)
             }
         }
+        .laaSwitchToggleStyle()
         .tint(.conduitAccent)
         .disabled(!isConnected || savingDisplayPreference != nil)
         .padding(.vertical, 2)
@@ -2036,6 +2037,7 @@ private struct ComposerReturnKeySettings: View {
                     .foregroundStyle(.secondary)
             }
             Toggle("Return key sends", isOn: $returnKeySends)
+                .laaSwitchToggleStyle()
                 .tint(.conduitAccent)
                 .accessibilityHint(onMac ? Text(verbatim: "") : Text("Applies to hardware keyboards only. The on-screen keyboard's Return key is unchanged."))
         }
@@ -2061,6 +2063,7 @@ private struct ReplyStartSettings: View {
                 .font(.footnote)
                 .foregroundStyle(.secondary)
             Toggle("Stop at the start of long replies", isOn: $stopsAtStart)
+                .laaSwitchToggleStyle()
                 .tint(.conduitAccent)
                 .accessibilityHint("When off, the chat follows each reply to its end as it arrives.")
         }
@@ -2123,6 +2126,7 @@ private struct ChatTakeoverSettings: View {
                 .font(.footnote)
                 .foregroundStyle(.secondary)
             Toggle("Take over automatically", isOn: $automatic)
+                .laaSwitchToggleStyle()
                 .tint(.conduitAccent)
                 .accessibilityHint("Sending in a chat open in Hermes Desktop or a terminal takes it over without asking. Needs the Conduit notifier plugin on your Hermes host.")
         }
@@ -2153,6 +2157,7 @@ private struct StepSummarySettings: View {
                 .font(.footnote)
                 .foregroundStyle(.secondary)
             Toggle("Describe finished steps", isOn: $enabled)
+                .laaSwitchToggleStyle()
                 .tint(.conduitAccent)
                 .accessibilityHint("Summaries are kept on this device.")
             Stepper(value: $maxSteps, in: ChatStepSummaries.maxStepsRange, step: 5) {
@@ -2232,6 +2237,7 @@ private struct DeviceHapticsSettings: View {
                 .foregroundStyle(.secondary)
             Toggle("Haptic feedback", isOn: $enabled)
                 .labelsHidden()
+                .laaSwitchToggleStyle(compact: true)
                 .tint(.conduitAccent)
                 .onChange(of: enabled) { _, enabled in
                     Haptics.enabled = enabled
@@ -2741,6 +2747,7 @@ private struct DelegationPauseSettings: View {
                             .font(.caption).foregroundStyle(.secondary)
                     }
                 }
+                .laaSwitchToggleStyle()
                 .tint(.conduitAccent)
                 .disabled(saving)
                 .padding(.vertical, 2)
@@ -3137,6 +3144,7 @@ struct ProfileConfigSettingsPage: View {
                 Toggle(isOn: Binding(get: { boolValue(field.key, defaultValue: defaultValue) }, set: { save(field, value: .bool($0)) })) {
                     fieldLabel(field)
                 }
+                .laaSwitchToggleStyle()
                 .tint(.conduitAccent).disabled(savingKey != nil)
             case .textToggle(let onValue, let offValue, let defaultValue):
                 Toggle(isOn: Binding(
@@ -3145,6 +3153,7 @@ struct ProfileConfigSettingsPage: View {
                 )) {
                     fieldLabel(field)
                 }
+                .laaSwitchToggleStyle()
                 .tint(.conduitAccent).disabled(savingKey != nil)
             case .options(let options, let defaultValue):
                 fieldLabel(field)
@@ -3446,6 +3455,7 @@ private struct GatewaySettingsDetail: View {
                     withAnimation(ConduitMotion.ease(reduceMotion: reduceMotion)) { cloudflareEnabled = enabled }
                     if !enabled { clientSecret = ""; removeCloudflareAccess() }
                 }))
+                .laaSwitchToggleStyle()
                 if cloudflareEnabled {
                     TextField("Client ID", text: $clientID).textInputAutocapitalization(.never).autocorrectionDisabled()
                         .textFieldStyle(.roundedBorder)
@@ -3712,6 +3722,7 @@ private struct AppearanceSettingsDetail: View {
             } else if isPad {
                 ConduitSettingsSection(title: AppLocalization.string("Layout"), symbol: "sidebar.left", tint: .conduitAura) {
                     Toggle("Persistent session sidebar", isOn: $iPadPersistentSidebar)
+                        .laaSwitchToggleStyle()
                         .tint(.conduitAccent)
                     Text("Keep Sessions, Cron, and Kanban visible beside the current conversation when the window is wide enough.")
                         .font(.footnote)
@@ -3995,6 +4006,7 @@ private struct NotificationsSettingsDetail: View {
                             .foregroundStyle(.secondary)
                     }
                 }
+                .laaSwitchToggleStyle()
                 .tint(.conduitAccent)
                 .accessibilityIdentifier("notifications.live-activities")
             }
@@ -4007,16 +4019,15 @@ private struct NotificationsSettingsDetail: View {
             LAAWorkNotificationSettingsSection()
             #endif
 
+            #if !LAA_BUILD
             if notifications.isEnabled {
                 ConduitSettingsSection(title: AppLocalization.string("Notify me when"), symbol: "slider.horizontal.3", tint: .conduitAccent) {
                     // The relay keeps one set of preferences per iPhone.
-                    #if !LAA_BUILD
                     if appState.savedDashboardRegistry.dashboards.count > 1 {
                         Text(AppLocalization.string("These apply to every dashboard paired with this iPhone."))
                             .font(.footnote)
                             .foregroundStyle(.secondary)
                     }
-                    #endif
                     notificationToggle(AppLocalization.string("Approval needed"), detail: AppLocalization.string("A tool is waiting for approval"), keyPath: \.approvalNeeded)
                     notificationToggle(AppLocalization.string("Input needed"), detail: AppLocalization.string("Hermes needs your answer"), keyPath: \.inputNeeded)
                     notificationToggle(AppLocalization.string("Response ready"), detail: AppLocalization.string("An active turn finishes"), keyPath: \.responseReady)
@@ -4033,7 +4044,10 @@ private struct NotificationsSettingsDetail: View {
                    appState.notifierPlugin.reports(ReplySourcesClient.capability) {
                     ReplySourcesSettingsSection()
                 }
+            }
+            #endif
 
+            if notifications.isEnabled {
                 // Everything here is the ACTIVE dashboard's: its host's
                 // notifier and its pairings. Other dashboards' pairings
                 // share this iPhone's relay list but never stand in for it.
@@ -5024,5 +5038,20 @@ struct SettingsMetricRow: View {
                 .frame(width: 7, height: 7)
                 .shadow(color: statusDot.opacity(0.7), radius: 4)
         }
+    }
+}
+
+private extension View {
+    @ViewBuilder
+    func laaSwitchToggleStyle(compact: Bool = false) -> some View {
+        #if LAA_BUILD
+        if compact {
+            self.toggleStyle(.laaLiquidGlassCompact)
+        } else {
+            self.toggleStyle(.laaLiquidGlass)
+        }
+        #else
+        self
+        #endif
     }
 }

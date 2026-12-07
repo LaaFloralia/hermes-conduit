@@ -147,6 +147,7 @@ struct LAAOwnerTaskEditor: View {
                     TextField(String("Title"), text: $draft.title)
                         .accessibilityIdentifier("work.ownerTasks.editor.title")
                     Toggle(LAAOwnerTaskCopy.setDueDate, isOn: dueDateEnabled)
+                        .toggleStyle(.laaLiquidGlass)
                     if !draft.dueDateText.isEmpty {
                         DatePicker("Due date", selection: dueDate, displayedComponents: .date)
                             .accessibilityIdentifier("work.ownerTasks.editor.dueDate")

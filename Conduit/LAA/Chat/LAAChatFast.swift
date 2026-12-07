@@ -73,10 +73,8 @@ struct LAAChatFixedRuntime: Equatable {
     )
 
     static func of(profile: String) -> LAAChatFixedRuntime? {
-        switch LAAStaff(profile: profile) {
-        case .soap: return muse
-        default: return nil
-        }
+        // Muse relay is strictly reserved for Astrantia backend (owner, 2026-12-07); no Chat profile uses a fixed Muse runtime.
+        return nil
     }
 
     var fast: LAAChatFastControl.Display { .init(speed: speed, choices: [], lock: reason) }

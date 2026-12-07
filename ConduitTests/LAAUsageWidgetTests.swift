@@ -64,9 +64,9 @@ final class LAAUsageWidgetTests: XCTestCase {
             item("nanogpt", label: "nanoGPT", windows: [weekly(80)]),
             item("claude", windows: [weekly(20)]),
         ]
-        // Only Claude's rows: its weekly reading, then 5h and Fable unknown.
+        // Only Claude's rows: its weekly reading and Fable unknown (Claude Ultra has no 5h limit).
         XCTAssertEqual(LAAWidgetUsageBuilder.make(items: items, receivedAt: now).meters.map(\.label),
-                       ["Claude Ultra 7d", "Claude Ultra 5h", "Claude Ultra Mythos"])
+                       ["Claude Ultra 7d", "Claude Ultra Mythos"])
         // nanoGPT was cancelled (2026-11-11): neither the feed nor a saved row brings it back.
         let saved = WidgetUsageSnapshot(meters: [
             WidgetUsageMeter(id: "provider.nanogpt.quota.weekly", label: "nanoGPT", unit: .percent, amount: 80,
@@ -196,14 +196,14 @@ final class LAAUsageWidgetTests: XCTestCase {
         let encoded = try JSONEncoder().encode(summary)
         let json = try XCTUnwrap(JSONSerialization.jsonObject(with: encoded) as? [String: Any])
         let meters = try XCTUnwrap(json["meters"] as? [[String: Any]])
-        // Claude's three readings; the balances stay on the Usage screen.
-        XCTAssertEqual(meters.count, 3)
+        // Claude's two readings (7d and Mythos); the balances stay on the Usage screen.
+        XCTAssertEqual(meters.count, 2)
         for meter in meters {
             XCTAssertTrue(Set(meter.keys).isSubset(of: ["id", "label", "unit", "amount", "available", "observedAt",
                                                         "freshUntil", "resetsAt", "stale", "retained", "verified",
                                                         "legacyFreshness"]))
         }
-        XCTAssertEqual(meters.map { $0["unit"] as? String }, ["percent", "percent", "percent"])
+        XCTAssertEqual(meters.map { $0["unit"] as? String }, ["percent", "percent"])
         let text = String(decoding: encoded, as: UTF8.self)
         XCTAssertFalse(text.contains("http"))
         XCTAssertFalse(text.contains("token"))
@@ -236,7 +236,7 @@ final class LAAUsageWidgetTests: XCTestCase {
         XCTAssertTrue(LAAUsageGroup.displayGroups([liquid]).isEmpty)
         XCTAssertEqual(LAAUsageGroup.displayGroups([try item("opencode-go", label: "OpenCode Go")]).map(\.label), ["OpenCode"])
         let widget = LAAWidgetUsageBuilder.make(items: items, receivedAt: now)
-        XCTAssertEqual(widget.meters.map(\.label), ["Claude Ultra 7d", "Claude Ultra 5h", "Claude Ultra Mythos"])
+        XCTAssertEqual(widget.meters.map(\.label), ["Claude Ultra 7d", "Claude Ultra Mythos"])
         XCTAssertTrue(widget.meters.allSatisfy { !$0.available })
         XCTAssertEqual(LAAWidgetUsageBuilder.widgetMeters(widget).count, widget.meters.count)
         let retired = ["jev", "google-cloud", "google-flow", "fal", "antigravity", "codex", "magnific"]

@@ -166,9 +166,9 @@ final class LAADesignTokensTests: XCTestCase {
         // Visual gap between adjacent glass circles is consistently 8 pt (native) on both iPhone and Mac.
         let visualGap = (LAAButtonMetrics.chromeSurfaceHit - metrics.visual) + LAAButtonMetrics.clusterSpacing
         XCTAssertEqual(visualGap / LAAType.platformScale, LAASpace.s8, accuracy: 0.001)
-        // Top-right badge anchor keeps identical ~39% X / ~28% Y proportions across 36 pt (iPhone) and 28 pt (Mac) circles.
-        XCTAssertEqual(LAAButtonMetrics.badgeTrailingInset / metrics.visual, 0.39, accuracy: 0.02)
-        XCTAssertEqual(LAAButtonMetrics.badgeTopInset / metrics.visual, 0.28, accuracy: 0.02)
+        // Top-right badge anchor keeps clip-safe ~47% X / ~47% Y proportions across 36 pt (iPhone) and 28 pt (Mac) circles.
+        XCTAssertEqual(LAAButtonMetrics.badgeTrailingInset / metrics.visual, 0.47, accuracy: 0.02)
+        XCTAssertEqual(LAAButtonMetrics.badgeTopInset / metrics.visual, 0.47, accuracy: 0.02)
     }
 
     func testCanonicalNotificationBadgeFormattingAndThemeRowBudget() {

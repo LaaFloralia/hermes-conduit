@@ -18,6 +18,7 @@ enum LAAOnHoldPolicy {
     static let heldUsageProviders: Set<String> = [
         "codex",
         "opencode-go",
+        "claude-api",
         "refuseless",
     ]
 

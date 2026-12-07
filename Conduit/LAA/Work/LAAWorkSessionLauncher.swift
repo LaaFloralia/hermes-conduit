@@ -334,7 +334,7 @@ struct LAAWorkSessionLauncher: View {
             Toggle(isOn: $bypass) {
                 Text(verbatim: "確認なしで実行")
             }
-            .tint(LAAColor.link)
+            .toggleStyle(.laaLiquidGlass)
             .accessibilityIdentifier("work.launch.bypass")
         }
     }

@@ -16,7 +16,7 @@ public struct LAASenderName: View {
     }
 }
 
-/// The owner's Administration role, on a square-cornered plate (D-30).
+/// High-contrast Administration role plate across every theme and mode (owner 2026-12-07).
 public struct LAAAdministrationBadge: View {
     static let role = "Administration"
     @Environment(\.laaPalette) private var palette
@@ -26,12 +26,12 @@ public struct LAAAdministrationBadge: View {
 
     public var body: some View {
         Text(verbatim: Self.role)
-            .font(.system(size: size, weight: .medium))
-            .foregroundStyle(palette.textMuted)
+            .font(.system(size: size, weight: .semibold))
+            .foregroundStyle(palette.onAccent)
             .lineLimit(1)
             .padding(.horizontal, LAASpace.s8)
             .padding(.vertical, LAASpace.s4)
-            .background(palette.wash, in: RoundedRectangle(cornerRadius: LAARadius.small))
+            .background(palette.accentFill, in: RoundedRectangle(cornerRadius: LAARadius.small, style: .continuous))
     }
 }
 

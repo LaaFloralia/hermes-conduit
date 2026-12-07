@@ -128,6 +128,7 @@ struct LAAGroupCreateView: View {
             }
             if capabilities?.supportsConfidentialRooms == true {
                 Toggle(isOn: $confidential) { Text(verbatim: LAACopy.groupConfidential) }
+                    .toggleStyle(.laaLiquidGlass)
                     .disabled(creating)
                     .accessibilityIdentifier("groups.create.confidential")
             }

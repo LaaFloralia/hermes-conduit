@@ -234,7 +234,9 @@ export function businessRoutes({ store, now = () => Date.now(), options = {}, la
     decisionSync.unref();
     sessionOptions.registerCleanup?.(() => clearInterval(decisionSync));
     decisions.sync().catch(() => {});
-    if (!lane && (options.staffMessages || process.env.NODE_TEST_CONTEXT === undefined)) {
+    // Fixed 5-category notification allowlist (owner 2026-12-07): 1:1 staff message polling
+    // stays disabled in production (explicit options.staffMessages remains available for tests).
+    if (!lane && options.staffMessages) {
       const staffNotifier = createStaffMessageNotifier({
         stateDir: store.dir,
         notify: options.staffMessages?.notify ?? notifyOwner,
@@ -527,7 +529,13 @@ export function businessRoutes({ store, now = () => Date.now(), options = {}, la
     ...(lane ? laneUsageRoutes(lane, store.dir, now) : []),
     ...(!lane ? [
       ...builtUsageRoutes,
-      ...studioRoutes({ store, now, registerCleanup: sessionOptions.registerCleanup, ...options.studio }),
+      ...studioRoutes({
+        store,
+        now,
+        notify: options.studio?.notify ?? (liveReports ? notifyOwner : null),
+        registerCleanup: sessionOptions.registerCleanup,
+        ...options.studio,
+      }),
       ...routineRoutes({ ...(options.routines ?? {}), refs }),
       ...calendarRoutes({ ...calendarOptions, service: calendarService }),
       // Disabled in production pending independent review; explicit injection is for tests.

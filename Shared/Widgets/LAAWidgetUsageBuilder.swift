@@ -44,12 +44,12 @@ enum LAAWidgetUsageBuilder {
         Slot(provider: benefitsGroup, name: aiUltraOthersName, reading: .benefits, showsInWidget: false),
         // ChatGPT subscription via Pi OAuth (On Hold / pending cancellation, 2026-12-05).
         Slot(provider: "codex", name: chatGPTName, reading: .weeklyQuota, showsInWidget: false, isOnHold: true),
-        // Muse1・Muse2・Muse3 (2026-11-26): app only.
-        Slot(provider: "muse", name: "Muse", reading: .accountGroup, showsInWidget: false),
+        // Unified Muse entry (owner, 2026-12-07): single consolidated weekly Free allowance card.
+        Slot(provider: "muse", name: "Muse", reading: .weeklyQuota, showsInWidget: false),
         // OpenCode Go (On Hold / pending cancellation, 2026-12-05).
         Slot(provider: "opencode-go", name: "OpenCode", reading: .weeklyQuota, showsInWidget: false, isOnHold: true),
-        // Magnific removed completely from Usage on 2026-12-05 (fup_24642ce99de6).
-        Slot(provider: "claude-api", name: "Claude API", reading: .balance, showsInWidget: false),
+        // Claude API moved to On Hold (owner, 2026-12-07).
+        Slot(provider: "claude-api", name: "Claude API", reading: .balance, showsInWidget: false, isOnHold: true),
         // Refuseless /v1/credits balance (On Hold / pending cancellation, 2026-12-05).
         Slot(provider: "refuseless", name: "Refuseless", reading: .balance, showsInWidget: false, isOnHold: true),
     ]
@@ -110,20 +110,18 @@ enum LAAWidgetUsageBuilder {
     static let googleGroup = "google-ai-pro"
     static let benefitsGroup = "google-ai-ultra-others"
 
-    /// The widget's rows in the owner's order (2026-11-25): Claude Ultra 5h /
-    /// 7d / Mythos, AI Ultra 5h / 7d, each provider named on its first row.
+    /// The widget's rows in the owner's order (updated 2026-12-07):
+    /// Claude Ultra 7d / Mythos (no 5h limit on Claude Ultra), AI Ultra 5h / 7d.
     static let widgetRows: [Row] = [
-        Row(provider: "claude", name: claudeName, period: .fiveHour),
         Row(provider: "claude", name: claudeName, period: .weekly),
         Row(provider: "claude", name: claudeName, period: .fable),
         Row(provider: googleGroup, name: aiUltraName, period: .fiveHour),
         Row(provider: googleGroup, name: aiUltraName, period: .weekly),
     ]
 
-    /// Which rows give way when the column has no room for all: the
-    /// five-hour readings, then Mythos. The two weekly rows never do, so
-    /// Claude Ultra and AI Ultra are both on every widget (owner, 2026-11-29).
-    static let dropOrder: [String] = [widgetRows[3].id, widgetRows[0].id, widgetRows[2].id]
+    /// Which rows give way when the column has no room for all: AI Ultra's
+    /// five-hour reading, then Mythos. The two weekly rows never drop.
+    static let dropOrder: [String] = [widgetRows[2].id, widgetRows[1].id]
 
     /// The snapshot keeps the weekly readings first, so a reader that knows
     /// one row per provider (the previous widget binary during an update)
@@ -252,40 +250,119 @@ extension LAAMeterLevel {
     }
 }
 
-/// Use the kit bar for ordinary remaining fractions. Its static counterpart
-/// uses the same tokens for WidgetKit, and for capacity where the bar fills
-/// toward used space but colour describes remaining space.
+/// Semantic color mode for segmented rectangular micro-block meters.
+enum LAASegmentedMeterMode: Sendable {
+    /// Higher fraction = healthier remaining quota/capacity (>=50% positive, >=25% accent, >=10% caution, <10% critical).
+    case remaining
+    /// Lower fraction = healthier used ratio (storage/memory: evaluates free = 1 - fraction).
+    case used
+    /// Higher fraction = closer to completion (>=70% positive, >=30% accent, >0% caution).
+    case progress
+}
+
+/// Shared segmented rectangular micro-blocks meter (owner, 2026-12-07):
+/// horizontally connected sharp rectangular blocks with consistent semantic color tiers.
+/// Height stays <= 6pt per LAA design standard (`thick-meter` compliant, sharp square ends).
 struct LAAUsageMeterTrack: View {
     let fraction: Double?
     var level: LAAMeterLevel? = nil
+    var mode: LAASegmentedMeterMode = .remaining
     var animates = true
+    var arrived: Bool? = nil
+    var blockHeight: CGFloat = LAAUsageMeterTrack.height
     var renderingMode: WidgetRenderingMode? = nil
     @Environment(\.laaPalette) private var palette
     @Environment(\.widgetRenderingMode) private var environmentRenderingMode
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var internalArrived = false
 
-    static let height = LAAComponentToken.Meter.barHeight
+    static let height: CGFloat = 6
+    static let blockGap: CGFloat = 2
+    static let blockTargetWidth: CGFloat = 8
+    static let minSegments = 10
+    static let maxSegments = 28
     static let caution = LAAColor.caution
+
+    static func segmentCount(for width: CGFloat) -> Int {
+        guard width.isFinite, width > 0 else { return minSegments }
+        let raw = Int(((width + blockGap) / (blockTargetWidth + blockGap)).rounded(.down))
+        return min(maxSegments, max(minSegments, raw))
+    }
+
+    static func filledSegments(fraction: Double?, total: Int) -> Int {
+        guard let fraction, fraction.isFinite, total > 0 else { return 0 }
+        let clamped = min(max(0, fraction), 1)
+        if clamped <= 0 { return 0 }
+        return min(total, max(1, Int((clamped * Double(total)).rounded())))
+    }
+
+    static func tierColor(fraction: Double?, level: LAAMeterLevel?, mode: LAASegmentedMeterMode, palette: LAAPalette) -> Color {
+        guard let fraction, fraction.isFinite else { return palette.rule }
+        let clamped = min(max(0, fraction), 1)
+        if let level {
+            switch level {
+            case .critical: return palette.critical
+            case .caution: return palette.caution
+            case .unknown: return palette.rule
+            case .normal:
+                switch mode {
+                case .remaining: return clamped >= 0.50 ? palette.positive : palette.accent
+                case .used: return (1 - clamped) >= 0.50 ? palette.positive : palette.accent
+                case .progress: return clamped >= 0.70 ? palette.positive : palette.accent
+                }
+            }
+        }
+        switch mode {
+        case .remaining:
+            if clamped < 0.10 { return palette.critical }
+            if clamped < 0.25 { return palette.caution }
+            if clamped < 0.50 { return palette.accent }
+            return palette.positive
+        case .used:
+            let free = 1 - clamped
+            if free < 0.10 { return palette.critical }
+            if free < 0.25 { return palette.caution }
+            if free < 0.50 { return palette.accent }
+            return palette.positive
+        case .progress:
+            if clamped <= 0 { return palette.rule }
+            if clamped < 0.30 { return palette.caution }
+            if clamped < 0.70 { return palette.accent }
+            return palette.positive
+        }
+    }
 
     var body: some View {
         let finite = fraction.flatMap { $0.isFinite ? min(max(0, $0), 1) : nil }
-        let mode = renderingMode ?? environmentRenderingMode
-        Group {
-            if animates && level == nil && mode == .fullColor {
-                LAAKit.LAAUsageBar(remaining: finite)
-            } else {
-                let paint = Paint(mode: mode, level: level ?? LAAMeterLevel(remaining: finite), palette: palette)
-                GeometryReader { proxy in
-                    ZStack(alignment: .leading) {
-                        Rectangle().fill(paint.track)
-                        if let finite, finite > 0 {
-                            Rectangle().fill(paint.fill)
-                                // Keep a 2pt sliver for a known positive reading.
-                                .frame(width: max(proxy.size.width * finite, min(2, proxy.size.width)))
-                                .widgetAccentable()
-                        }
-                    }
+        let widgetMode = renderingMode ?? environmentRenderingMode
+        let isShown = arrived ?? (animates && !reduceMotion ? internalArrived : true)
+        let displayedFraction = isShown ? finite : (finite == nil ? nil : 0)
+        let paint = Paint(mode: widgetMode, fraction: finite, level: level, meterMode: mode, palette: palette)
+        let clampedHeight = min(Self.height, max(4, blockHeight))
+
+        GeometryReader { proxy in
+            let total = Self.segmentCount(for: proxy.size.width)
+            let filled = Self.filledSegments(fraction: displayedFraction, total: total)
+            HStack(spacing: Self.blockGap) {
+                ForEach(0..<total, id: \.self) { index in
+                    let active = index < filled
+                    Rectangle()
+                        .fill(active ? paint.fill : paint.track)
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                        .widgetAccentable(active)
                 }
-                .frame(height: Self.height)
+            }
+        }
+        .frame(height: clampedHeight)
+        .onAppear {
+            guard arrived == nil else { return }
+            if animates && !reduceMotion {
+                withAnimation(.spring(response: LAAMotionToken.soft.response,
+                                      dampingFraction: LAAMotionToken.soft.damping)) {
+                    internalArrived = true
+                }
+            } else {
+                internalArrived = true
             }
         }
         .accessibilityHidden(true)
@@ -293,12 +370,9 @@ struct LAAUsageMeterTrack: View {
 }
 
 extension LAAUsageMeterTrack {
-    /// Track and fill for a rendering mode. On tinted and clear Home Screens
-    /// (`accented`) WidgetKit keeps only each view's opacity, and in
-    /// `vibrant` (StandBy, the lock screen, a Mac desktop in the background)
-    /// only its brightness; an opaque track in its own colour then read the
-    /// same as the fill, so every bar looked full. Outside full colour the
-    /// track is a faint white and the fill solid white in the accent group.
+    /// Track and fill for a rendering mode. Outside full colour (tinted/clear Home
+    /// Screens, StandBy, Lock Screen) the unfilled blocks use faint white and filled
+    /// blocks use solid white in the accent group.
     struct Paint {
         let track: Color
         let fill: Color
@@ -306,15 +380,26 @@ extension LAAUsageMeterTrack {
         static let tintedTrackOpacity = 0.28
 
         init(mode: WidgetRenderingMode, level: LAAMeterLevel, palette: LAAPalette? = nil) {
+            self.init(mode: mode, fraction: nil, level: level, meterMode: .remaining, palette: palette)
+        }
+
+        init(mode: WidgetRenderingMode, fraction: Double?, level: LAAMeterLevel?,
+             meterMode: LAASegmentedMeterMode = .remaining, palette: LAAPalette? = nil) {
             if mode == .fullColor {
                 if let palette {
                     track = palette.rule
-                    fill = palette.meter(level)
+                    if let fraction {
+                        fill = LAAUsageMeterTrack.tierColor(fraction: fraction, level: level, mode: meterMode, palette: palette)
+                    } else if let level {
+                        fill = palette.meter(level)
+                    } else {
+                        fill = palette.rule
+                    }
                 } else {
-                    // Default adaptive colors when no resolved Kit palette is supplied.
                     track = LAAColor.separator
-                    switch level {
-                    case .normal: fill = LAAColor.link
+                    let resolvedLevel = level ?? LAAMeterLevel(remaining: fraction)
+                    switch resolvedLevel {
+                    case .normal: fill = (fraction ?? 0) >= 0.50 ? LAAColor.positive : LAAColor.link
                     case .caution: fill = LAAUsageMeterTrack.caution
                     case .critical: fill = LAAColor.critical
                     case .unknown: fill = track

@@ -217,9 +217,11 @@ public enum LAAGlassTabBarLayout {
         AnyHashable(MorphIcon(id: tab))
     }
 
-    /// Align the badge's leading (not trailing) edge to the corner. Its bottom
-    /// is raised above the glyph row even on a narrow tab bar.
+    /// Align the badge's leading (not trailing) edge to the corner.
     public static let badgeLeadingInset: Double = 2
+    /// Overlap the badge's bottom onto the icon's top-right corner so the 21pt circular
+    /// badge stays cleanly inside the 60pt glass tab capsule without top-edge clipping.
+    public static let badgeTopOverlap: Double = 7
     /// How far past the end slot the lens may stretch, as a fraction of a slot.
     static let edgeGiveFraction = 0.25
     /// The lens while a finger is on the bar (Reduce Motion: 1, it does not grow).
@@ -644,7 +646,7 @@ public struct LAAGlassTabBar<ID: Hashable, Card: View>: View {
         if count > 0 {
             LAANotificationBadge(count: count, style: .prominent, size: .compact)
                 .alignmentGuide(.trailing) { $0[.leading] + LAAGlassTabBarLayout.badgeLeadingInset }
-                .alignmentGuide(.top) { $0[.bottom] }
+                .alignmentGuide(.top) { $0[.bottom] - LAAGlassTabBarLayout.badgeTopOverlap }
                 .accessibilityHidden(true)
         }
     }

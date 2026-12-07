@@ -80,11 +80,9 @@ export const USAGE_PROVIDERS = Object.freeze([
     groupName: GOOGLE_AI_PRO.name,
     optional: true,
   })),
-  // Muse (2026-11-26, owner): the three Free accounts LAA's harness switches between for
-  // TTS and video, one row each with its weekly Free allowance; `active` is the resident
-  // the harness sends to. usage-meters reads the resident's snapshot (muse_usage.py).
-  ...['Muse1', 'Muse2', 'Muse3'].map((account) => ({ id: `muse-${account}`, label: account,
-    kind: 'quota', group: MUSE.id, groupName: MUSE.name })),
+  // Muse (2026-12-07, owner): consolidated into one unified Muse entry.
+  // Resolves from upstream `muse-*` rows (preferring the active available resident).
+  { id: 'muse', label: 'Muse', kind: 'quota', group: MUSE.id, groupName: MUSE.name },
   // Magnific removed from Usage on 2026-12-05 (owner fup_24642ce99de6; Colab GPU + local upscaling cover all needs).
   { id: 'claude-api', label: 'Claude API', kind: 'balance' },
   { id: 'claude-api', label: 'Claude API', kind: 'cost', period: 'today' },
@@ -103,19 +101,17 @@ const SHAPES = Object.freeze({
   cost: { itemKind: 'cost', unit: 'usd', suffix: 'cost' },
 });
 
-// AI Ultra (Others), 2026-11-29: the subscription's metered extras, read once a day
+// AI Ultra (Others), 2026-11-29 / 2026-12-07: the subscription's metered extras, read once a day
 // (06:00 JST) into hq/harness/benefits.json and passed by usage-meters as one
-// `google-ai-ultra-others` row with `meters`. Code-owned keys, units and order; a
-// reading is shown up to eight days after its fetch, with its fetch time.
+// `google-ai-ultra-others` row with `meters`. Prepaid and monthly cap were removed on 2026-12-07;
+// Flow (25,000), Flow Music (30,000), and Colab (2,000 CU) expose canonical monthly maximums.
 export const BENEFITS = Object.freeze({ id: 'google-ai-ultra-others', name: 'AI Ultra (Others)' });
 const BENEFIT_METERS = Object.freeze([
   { key: 'api-credit', label: 'API credit', unit: 'jpy' },
-  { key: 'prepaid', label: 'Prepaid', unit: 'jpy' },
-  { key: 'month-spend', label: 'Monthly cap', unit: 'jpy' },
-  { key: 'flow', label: 'Flow', unit: 'credits' },
-  { key: 'flow-music', label: 'Flow Music', unit: 'credits' },
+  { key: 'flow', label: 'Flow', unit: 'credits', monthlyMax: 25_000 },
+  { key: 'flow-music', label: 'Flow Music', unit: 'credits', monthlyMax: 30_000 },
   // Item units are a fixed set: Colab's compute units travel as a count named CU.
-  { key: 'colab', label: 'Colab', unit: 'count', feedUnit: 'CU', creditUnit: 'CU' },
+  { key: 'colab', label: 'Colab', unit: 'count', feedUnit: 'CU', creditUnit: 'CU', monthlyMax: 2_000 },
   { key: 'storage', label: 'Storage', unit: 'bytes' },
 ]);
 const BENEFIT_MAX_AGE_MS = 8 * 24 * 60 * 60 * 1000;
@@ -142,7 +138,7 @@ function benefitItems(row, now) {
     if (now - at >= BENEFIT_MAX_AGE_MS) return unavailableItem({ ...base, reason: 'freshness_unknown' });
     const detail = { sourceKind: 'daily' };
     if (meter.creditUnit) detail.creditUnit = meter.creditUnit;
-    const granted = finiteNumber(entry.grantedAmount);
+    const granted = finiteNumber(entry.grantedAmount) ?? (Number.isFinite(meter.monthlyMax) ? meter.monthlyMax : null);
     if (granted !== null && granted > 0) detail.grantedAmount = granted;
     const total = finiteNumber(entry.totalBytes);
     if (meter.unit === 'bytes') {
@@ -249,7 +245,8 @@ function normalizeWindows(row) {
   for (const entry of raw) {
     if (!entry || typeof entry !== 'object' || Array.isArray(entry)) return null;
     // Also keep explicitly scoped entries from older feeds out of the ordinary quota.
-    if (row.id === 'claude' && (entry.id === FABLE_ID || entry.scoped === true || entry.scope === 'model')) continue;
+    // Claude Ultra has no 5h limit (2026-12-07 owner); omit synthetic 300-minute Session windows.
+    if (row.id === 'claude' && (entry.id === FABLE_ID || entry.scoped === true || entry.scope === 'model' || finiteNumber(entry.windowMinutes, { min: 1 }) === 300)) continue;
     const remaining = finiteNumber(entry.remaining, { max: 100 });
     if (remaining === null) return null;
     const window = {
@@ -547,17 +544,36 @@ function validateFeed(raw, now, receivedAt) {
   return fetchedAt;
 }
 
+function selectUnifiedMuseRow(rows) {
+  if (!rows.length) return null;
+  return rows.find((r) => r.active === true && r.available === true)
+    ?? rows.find((r) => r.available === true)
+    ?? rows.find((r) => r.active === true)
+    ?? rows.find((r) => r.id === 'muse' || r.id === 'muse-Muse1')
+    ?? rows[0];
+}
+
 export function usageItemsFromFeed(raw, { now = Date.now(), receivedAt = now, observationAnchors = new Map(), autoStaleMs = resolveUsageAutoStaleMs() } = {}) {
   receivedAt = Math.min(receivedAt ?? now, now);
   const fetchedAt = validateFeed(raw, now, receivedAt);
   const byId = new Map();
+  const museRows = [];
+  const seenMuseIds = new Set();
   for (const entry of raw.providers) {
     if (!entry || typeof entry !== 'object' || Array.isArray(entry)) throw new UsageFeedError('invalid_provider');
+    if (entry.id === MUSE.id || (typeof entry.id === 'string' && entry.id.startsWith('muse-'))) {
+      if (seenMuseIds.has(entry.id)) throw new UsageFeedError('duplicate_provider');
+      seenMuseIds.add(entry.id);
+      museRows.push(entry);
+      continue;
+    }
     const provider = USAGE_PROVIDERS.find((candidate) => candidate.id === entry.id);
     if (!provider) continue;
     if (byId.has(provider.id)) throw new UsageFeedError('duplicate_provider');
     byId.set(provider.id, entry);
   }
+  const unifiedMuse = selectUnifiedMuseRow(museRows);
+  if (unifiedMuse) byId.set(MUSE.id, unifiedMuse);
   const autoLimit = Math.min(autoStaleMs, 10 * 60 * 1000);
   const benefits = raw.providers.find((entry) => entry?.id === BENEFITS.id && entry?.kind === 'benefits');
   return [

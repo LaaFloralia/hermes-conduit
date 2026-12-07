@@ -26,7 +26,6 @@ extension LAACopy {
         case .cto: return "小さく直し、動作と反映を証明する"
         case .researcher: return "一次情報と反証から判断を支える"
         case .design: return "一目で伝わる見た目へ引き算で整える"
-        case .soap: return "公開情報から制作し、Studioへ届ける"
         }
     }
 
@@ -42,7 +41,6 @@ extension LAACopy {
         case .cto: return "開発・インフラの不具合を再現し、最小の変更で直します。"
         case .researcher: return "調査対象の一次情報・出典・反証を監査し、判断に使える確認済みの材料を返します。"
         case .design: return "デザインの方向づけと納品前の見た目を確認し、余白・階層・ブランドとの一致を返します。"
-        case .soap: return "派遣社員（Muse 1）。公開素材からの実写動画・画像・日本語ナレーション・公開資料の制作を代行します。秘密・非公開情報は扱わず、成果物はStudioで管理します。"
         }
     }
 }

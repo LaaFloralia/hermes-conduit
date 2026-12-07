@@ -13,9 +13,9 @@ final class LAAWorkNotificationSettingsSnapshotTests: XCTestCase {
     /// Bridge that lists no `report` and kept the old `finished` default.
     private func model(_ phase: LAAWorkNotificationSettingsModel.Phase = .loaded, legacy: Bool = false) -> LAAWorkNotificationSettingsModel {
         let model = LAAWorkNotificationSettingsModel()
-        var kinds: [String: LAAWorkNotificationPreferences.Level] = ["decision": .alert, "question": .alert, "approval": .alert, "error": .alert,
-                                                                      "finished": .off, "report": .alert, "task": .alert, "calendar": .alert]
-        if legacy { kinds["report"] = nil; kinds["finished"] = .quiet }
+        var kinds: [String: LAAWorkNotificationPreferences.Level] = ["all_staff": .alert, "routine": .alert,
+                                                                      "decision": .alert, "calendar": .alert, "atelier": .alert]
+        if legacy { kinds["all_staff"] = nil; kinds["routine"] = nil; kinds["atelier"] = nil }
         model.setForTesting(.init(kinds: kinds), phase: phase)
         return model
     }

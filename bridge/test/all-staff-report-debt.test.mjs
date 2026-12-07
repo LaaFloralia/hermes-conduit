@@ -422,3 +422,44 @@ test('sweep auto-registers unanswered confirmation-ended Monet turns into 社長
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test('sweep keeps pending 社長確認 open when owner sends an unrelated multi-item request batch', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'laa-confirm-keep-'));
+  try {
+    let clock = T0;
+    const store = createAllStaffFollowupStore({ file: join(dir, 'followups.json'), now: () => clock });
+    const ownerMsg1 = { uid: uid(211), rowId: 200, receivedAt: iso(T0), text: '料金プランの構成を確認して' };
+    const monetAsk = {
+      uid: uid(212),
+      rowId: 201,
+      at: iso(T0 + MIN),
+      atMs: T0 + MIN,
+      author: 'monet',
+      settled: true,
+      mentionsStaff: false,
+      text: '案1で進めてよろしいでしょうか？',
+    };
+    const res1 = store.sweep({ ownerMessages: [ownerMsg1], assistantRows: [monetAsk], nowMs: T0 + 2 * MIN });
+    assert.equal(res1.createdIds.length, 1);
+    const id = res1.createdIds[0];
+
+    // Owner sends an unrelated multi-item UI spec list in All Staff: must NOT silently clear pending 社長確認!
+    const unrelatedBatch = {
+      uid: uid(213),
+      rowId: 205,
+      receivedAt: iso(T0 + 10 * MIN),
+      text: 'Hortensiaの改修依頼です。\n・タイトル位置を揃える\n・検索バーの高さを縮める\n・通知を5種類に固定する',
+    };
+    const res2 = store.sweep({
+      ownerMessages: [ownerMsg1, unrelatedBatch],
+      assistantRows: [monetAsk],
+      nowMs: T0 + 11 * MIN,
+    });
+    assert.deepEqual(res2.clearedConfirmations, []);
+    const stillPending = store.list().find((it) => it.id === id);
+    assert.equal(stillPending.requiresOwnerApproval, true);
+    assert.equal(stillPending.status, 'waiting');
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});

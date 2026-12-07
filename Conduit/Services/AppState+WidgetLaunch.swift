@@ -156,7 +156,17 @@ extension AppState {
         lease.bindTargetOwnership { [weak self] in
             self?.activeDashboardID == workspace.dashboardID && self?.activeProfile == workspace.profile
         }
-        if link.action != .open, widgetSettledCatalogOwner != workspace {
+        // When an employee chat link already carries an exact session ID (e.g. All Staff
+        // or a known group/direct session), skip blocking on the profile session catalog
+        // and resume that conversation directly; the catalog populates post-attach.
+        let knownNamedEmployeeChat: Bool = {
+            #if LAA_BUILD
+            return link.action == .employeeChat && laaEmployeeChatReference(link, workspace: workspace) != nil
+            #else
+            return false
+            #endif
+        }()
+        if link.action != .open, !knownNamedEmployeeChat, widgetSettledCatalogOwner != workspace {
             // The link itself cancels the launch or return-to-app sync that
             // would have read this catalog (routeWidgetLaunchURL), and a
             // cancelled sync drops the rows it fetched. Read it here rather

@@ -9,6 +9,7 @@
 // - Monet/automation callers can NEVER auto-trigger a locked follow-up (returns 403 `owner_approval_required`)
 //   and can NEVER clear `requiresOwnerApproval` from true to false.
 
+import { createHash } from 'node:crypto';
 import { authenticate, hasScope } from '../auth.mjs';
 import { BridgeError, badRequest, notFound } from '../errors.mjs';
 import { monetAuthorizer } from './monet.mjs';
@@ -158,7 +159,20 @@ export function createAllStaffFollowupRoutes({
     };
   }
 
-  function list({ req }) {
+  let listCache = null;
+
+  function listSignature(all, counts, key) {
+    const itemsSig = all.map((item) => `${item.id}:${item.status}:${item.updatedAt ?? ''}:${item.requiresOwnerApproval ? 1 : 0}`).join(';');
+    const projectVer = typeof projectStore?.all === 'function'
+      ? projectStore.all().map((p) => `${p.id}:${p.version ?? 0}`).join(',')
+      : '';
+    const sessionVer = typeof sessionStore?.all === 'function'
+      ? sessionStore.all().map((s) => `${s.id}:${s.phase ?? ''}:${s.updatedAt ?? ''}`).join(',')
+      : '';
+    return `${key}|${itemsSig}|${JSON.stringify(counts)}|${projectVer}|${sessionVer}`;
+  }
+
+  function list({ req, res, requestId }) {
     authorize(req, { scope: 'sessions:read' });
     const url = new URL(req.url ?? '/v1/monet/all-staff/followups', 'http://127.0.0.1');
     const statuses = parseStatusFilter(url);
@@ -178,6 +192,22 @@ export function createAllStaffFollowupRoutes({
     }
     const all = followups.all();
     const counts = currentCounts();
+    const cacheKey = `${url.search}|${compact}`;
+    const sig = listSignature(all, counts, cacheKey);
+    const etag = `"${createHash('sha1').update(sig).digest('hex').slice(0, 16)}"`;
+    if (req.headers?.['if-none-match'] === etag && res) {
+      res.writeHead(304, {
+        'cache-control': 'no-store',
+        'x-content-type-options': 'nosniff',
+        'x-request-id': requestId ?? '',
+        etag,
+      });
+      res.end();
+      return;
+    }
+    if (listCache && listCache.sig === sig) {
+      return { status: 200, data: listCache.data, headers: { etag } };
+    }
     let filtered = statuses
       ? all.filter((item) => statuses.has(item.status))
       : includeHistory
@@ -190,11 +220,15 @@ export function createAllStaffFollowupRoutes({
       filtered = filtered.filter((item) => item.linkedSessionId === sessionFilter
         || (Array.isArray(item.linkedSessionIds) && item.linkedSessionIds.includes(sessionFilter)));
     }
+    let data;
     if (compact) {
-      return { status: 200, data: { items: sortItems(filtered).map(compactFollowupProjection), counts } };
+      data = { items: sortItems(filtered).map(compactFollowupProjection), counts };
+    } else {
+      const context = readContext();
+      data = { items: sortItems(filtered.map((item) => decorateFollowup(item, context))), counts };
     }
-    const context = readContext();
-    return { status: 200, data: { items: sortItems(filtered.map((item) => decorateFollowup(item, context))), counts } };
+    listCache = { sig, data };
+    return { status: 200, data, headers: { etag } };
   }
 
   function debt({ req }) {
@@ -258,10 +292,34 @@ export function createAllStaffFollowupRoutes({
       reason: typeof body.reason === 'string' && body.reason.trim() ? body.reason.trim() : null,
       projectsById: context.projectsById,
     });
+    // When the owner approves a requirement-locked followup in 社長確認, also unlock
+    // the linked project requirement so the item immediately leaves the confirmation queue.
+    if (callerKind === 'owner' && body.ownerConfirmed === true
+      && result.lock?.blocked && result.lock.source === 'requirement_lock'
+      && result.lock.projectId && result.lock.requirementId
+      && typeof projectStore?.update === 'function') {
+      const iso = new Date(now()).toISOString();
+      try {
+        projectStore.update(result.lock.projectId, (record) => {
+          const reqs = Array.isArray(record.requirements) ? record.requirements : [];
+          const target = reqs.find((r) => r.id === result.lock.requirementId);
+          if (target) {
+            target.ownerApprovalState = 'approved';
+            target.ownerApprovedAt = iso;
+            target.ownerApprovedBy = 'owner';
+            target.approvalReason = null;
+            target.updatedAt = iso;
+          }
+          return record;
+        });
+      } catch { /* Best effort: followup itself is already triggered & unlocked. */ }
+    }
+    listCache = null;
+    const updatedContext = readContext();
     return {
       status: 200,
       data: {
-        item: decorateFollowup(result.item, context),
+        item: decorateFollowup(result.item, updatedContext),
         handoffMessage: result.handoffMessage,
         lock: result.lock,
         counts: currentCounts(),

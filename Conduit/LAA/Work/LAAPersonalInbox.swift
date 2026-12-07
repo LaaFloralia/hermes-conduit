@@ -55,6 +55,7 @@ struct LAAPersonalInboxView: View {
         ScrollView {
             VStack(alignment: .leading, spacing: LAASpacing.x3) {
                 Toggle(isOn: $includeArchived) { Text(verbatim: "アーカイブを含む") }
+                    .toggleStyle(.laaLiquidGlass)
                 Text(verbatim: nativeInbox ? "タスクの受信箱です。取得や表示だけでは既読にしません。" : "LAAアプリ独自の受信箱です。タスク側の既読とは同期しません。取得や表示だけでは既読にしません。")
                     .laaTextStyle(.secondary).foregroundStyle(LAAColor.secondaryText)
                 if let error {

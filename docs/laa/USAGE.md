@@ -73,6 +73,16 @@ proxyとBridgeはバックグラウンドで取得し、要求時に上流を待
 
 usage-meters の `/widget` は `{id: "google-ai-ultra-others", kind: "benefits", source: "benefits", updatedAt, meters: [{key, amount, unit, grantedAmount?, totalBytes?, expiresOn?, fetchedAt, status, reason?}]}` を1行で送る。`key` は `api-credit`（JPY、Developer Programの月次クレジットの残りの合計、`grantedAmount` は付与額、`expiresOn` は最も早い失効日）・`prepaid`（JPY）・`month-spend`（JPY、`grantedAmount` は月次上限）・`flow`・`flow-music`（credits）・`colab`（CU）・`storage`（bytes、`totalBytes` 付き）。Bridgeはコードで持つ同じ鍵だけを `provider.google-ai-ultra-others.<key>`（`kind: balance`、`group: google-ai-ultra-others`、`groupName: AI Ultra (Others)`）へ写す。`status: ok` で数値があり `fetchedAt` から8日以内なら `available`・`observedAt: fetchedAt`・`detail.sourceKind: daily`。それ以外は `unavailable`・`value: null` で、`status` が `auth_required` / `not_configured` ならそれを、8日超は `freshness_unknown`、その他は `fetch_failed` を理由にする。既存の項目・IDは変えないため、配信済みのアプリはこれらの行を無視して動き続ける。
 
+### 2026-12-07 仕様改定・検証済み境界
+
+- **Claude API**: `On Hold` 折りたたみ領域へ移動（`LAAOnHoldPolicy.heldUsageProviders` / `LAAWidgetUsageBuilder.slots`）。
+- **Muse**: `muse-Muse1|Muse2|Muse3` を単一の `provider.muse.quota`（表示名 `Muse`）に統合。Bridge側でアクティブかつ取得済みのアカウントを優先選択し、アプリは単一カードで週間Free残量のみ表示する。
+- **AI Ultra (Others)**: `prepaid` と `month-spend` を表示・配信対象から除外。`flow`（月次上限 25,000 credits）・`flow-music`（月次上限 30,000 credits）・`colab`（月次上限 2,000 CU）は残量／月次上限の分数メーターとして描画する。
+- **Claude Ultra 5h枠の除外**: Claude Ultra には5時間制限が無いため、Bridge（`proxy.mjs`）・Usageカード・ウィジェットから5時間枠（`windowMinutes === 300`）を除外し、`7d` と `Mythos` のみ表示する（`dev/usage-meters/usage-proxy.py` の `:8081/widget` は `quota_gate.py` 互換のため維持）。
+- **AI Ultra 3p（Claude/GPT）5h枠の `未取得` 解消**: `agy -p /usage` は `3p-weekly == 0%` のとき `3p-5h` を `disabled: true` として返す。無効／未付与の `3p` 枠を「未取得」で強制合成せず、実取得できた有効枠のみ表示する。
+- **AI Ultra VM 容量（検証済み境界）**: Gemini App Task VM（`gemini-task-vm`）には公式 API・CLI・ローカル指標が存在しない。Colab CLI（`~/.local/bin/colab usage`）は CU 残量と現在の `Active assignments` のみを返し、同時 VM 上限は Google 非公開（`hq/tools/COLAB.md`）。架空の上限・使用率は一切作らず非表示とする。
+- **AI Ultra Gemini チャット枠（検証済み境界）**: `gemini.google.com` 消費者向けチャットの利用枠は Antigravity と完全に分離されており、公式 API／取得経路が存在しない（`hq/logs/gemini-context-20261206.md` 確認済み）。架空の数値は作らず非表示とする。
+
 ## 5. 認証境界
 
 | 経路 | 方式 |

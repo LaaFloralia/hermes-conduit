@@ -28,8 +28,18 @@ struct LAAUsageCardWindow: Equatable, Identifiable {
 /// What each Usage card shows, decided away from the view so it is testable.
 enum LAAUsageCardModel {
     /// The provider's quota item from the usage feed.
+    /// For Muse, accepts both the consolidated `provider.muse.quota` entry and legacy `group == "muse"` items.
     static func item(_ provider: String, in items: [LAAUsageItem]) -> LAAUsageItem? {
-        items.first { $0.id.hasPrefix("provider.\(provider).") && $0.kind == "quota" && $0.source == "codexbar-usage-proxy" }
+        if let direct = items.first(where: { $0.id.hasPrefix("provider.\(provider).") && $0.kind == "quota" && $0.source == "codexbar-usage-proxy" }) {
+            return direct
+        }
+        if provider == "muse" {
+            let groupItems = accounts(items, group: "muse")
+            return LAAWidgetUsageBuilder.activeAccount(groupItems)
+                ?? groupItems.first(where: { $0.availability == "available" })
+                ?? groupItems.first
+        }
+        return nil
     }
 
     /// A grouped service's accounts in display order: AI Ultra's Ultra
@@ -91,7 +101,8 @@ enum LAAUsageCardModel {
             LAAUsageCardWindow(id: period.rawValue, label: period.abbreviation, remainingPercent: nil, resetsAt: nil)
         }
         if provider == "claude" {
-            return [LAAWidgetUsageBuilder.Period.fiveHour, .weekly, .fable].map { window($0) ?? unknown($0) }
+            // Claude Ultra has no 5h limit (owner, 2026-12-07): show 7d and Mythos only.
+            return [LAAWidgetUsageBuilder.Period.weekly, .fable].map { window($0) ?? unknown($0) }
         }
         if provider == "muse" { return [window(.weekly) ?? unknown(.weekly)] }
         if provider == "opencode-go" {
@@ -103,17 +114,15 @@ enum LAAUsageCardModel {
             let tp = item.thirdPartyWindows(at: now)
             if !tp.isEmpty {
                 let byID = Dictionary(uniqueKeysWithValues: tp.compactMap { entry in entry.id.map { ($0, entry) } })
+                // Emit only active/fetched 3p windows (never synthesize 「未取得」 when Antigravity
+                // marks 3p-5h disabled because 3p-weekly is exhausted, matching Gemini's compactMap).
                 for (wid, label) in [(LAAUsageItem.thirdPartyFiveHourID, "Claude (3p) 5h"),
                                      (LAAUsageItem.thirdPartyWeeklyID, "Claude (3p) 7d")] {
                     if let entry = byID[wid], let remaining = entry.remainingPercent {
                         let resetDate = LAAUsageItem.date(entry.resetsAt)
                         if resetDate.map({ now < $0 }) ?? true {
                             rows.append(LAAUsageCardWindow(id: wid, label: label, remainingPercent: remaining, resetsAt: resetDate))
-                        } else {
-                            rows.append(LAAUsageCardWindow(id: wid, label: label, remainingPercent: nil, resetsAt: nil))
                         }
-                    } else {
-                        rows.append(LAAUsageCardWindow(id: wid, label: label, remainingPercent: nil, resetsAt: nil))
                     }
                 }
             }
@@ -165,21 +174,25 @@ enum LAAUsageCardModel {
                                   note: expiry)
     }
 
-    /// AI Ultra (Others): the subscription's extras that have a meter, in
-    /// this order. The feed sends `provider.google-ai-ultra-others.<key>`.
+    /// AI Ultra (Others): the subscription's metered extras (owner 2026-12-07:
+    /// Prepaid and Monthly cap removed; Flow/Flow Music/Colab meter against monthly maximums).
     static let benefitRows: [(key: String, label: String)] = [
         ("api-credit", "API credit"),
-        ("prepaid", "Prepaid"),
-        ("month-spend", "Monthly cap"),
         ("flow", "Flow"),
         ("flow-music", "Flow Music"),
         ("colab", "Colab"),
         ("storage", "Storage"),
     ]
 
-    /// One row per benefit, known or not: every bar measures what remains,
-    /// and its label and text match (remaining / cap for monthly cap, free /
-    /// total for storage). Readings older than 24h are flagged as stale.
+    /// Canonical monthly maximums from HQ benefits.json for metered Ultra extras.
+    static let benefitMonthlyMax: [String: Double] = [
+        "flow": 25_000,
+        "flow-music": 30_000,
+        "colab": 2_000,
+    ]
+
+    /// One row per benefit, known or not: every bar measures what remains relative
+    /// to its monthly grant/cap (or free / total for storage). Readings older than 24h are flagged as stale.
     static func benefits(_ items: [LAAUsageItem], now: Date) -> [LAAUsageCardWindow] {
         benefitRows.map { row in
             let item = items.first {
@@ -187,23 +200,17 @@ enum LAAUsageCardModel {
             }
             let lapsed = item?.isExpired(now: now) == true
             let value = lapsed ? nil : item?.availableValue
-            let granted = item?.detail?.grantedAmount
+            let granted = item?.detail?.grantedAmount ?? benefitMonthlyMax[row.key]
             let unit = item?.detail?.creditUnit ?? item?.unit ?? ""
             var text = LAAUsageValueText.text(value, unit: unit)
             var fraction = LAAUsageMeterRule.grantFraction(remaining: value, granted: granted)
             switch row.key {
-            case "month-spend":
-                if let spent = value, let granted, granted > 0 {
-                    let remaining = max(granted - spent, 0)
-                    if let left = LAAUsageValueText.text(remaining, unit: unit),
-                       let cap = LAAUsageValueText.text(granted, unit: unit) {
-                        text = "Left " + left + " / " + cap
-                        fraction = min(max(remaining / granted, 0), 1)
-                    } else {
-                        text = nil; fraction = nil
-                    }
-                } else {
-                    text = nil; fraction = nil
+            case "flow", "flow-music", "colab":
+                if let remaining = value, let cap = granted, cap > 0,
+                   let leftNum = LAAUsageValueText.text(remaining, unit: "count"),
+                   let capNum = LAAUsageValueText.text(cap, unit: unit) {
+                    text = "\(leftNum) / \(capNum)"
+                    fraction = LAAUsageMeterRule.grantFraction(remaining: remaining, granted: cap)
                 }
             case "storage":
                 if let used = value, let total = item?.detail?.totalBytes, total.isFinite, total > 0, total < 1e18,
@@ -213,9 +220,6 @@ enum LAAUsageCardModel {
                 } else {
                     text = nil; fraction = nil
                 }
-            case "prepaid":
-                // A prepaid balance has no grant to count down from.
-                fraction = value.map { $0 > 0 ? 1 : 0 }
             default:
                 break
             }
@@ -369,11 +373,11 @@ struct LAAUsageWindowCell: View {
                 Spacer(minLength: LAASpace.s4)
                 if let amount = window.amount {
                     Text(verbatim: amount)
-                        .laaFont(tokens.windowValue, weight: .medium).monospacedDigit().foregroundStyle(LAAColor.text)
+                        .laaFont(tokens.windowValue, weight: .medium).monospacedDigit().foregroundStyle(valueColor)
                         .lineLimit(1).minimumScaleFactor(0.8)
                 } else if let remaining = window.remainingPercent {
                     Text(verbatim: LAAEmployeeUsageText.percent(remaining))
-                        .laaFont(tokens.windowValue, weight: .medium).monospacedDigit().foregroundStyle(LAAColor.text)
+                        .laaFont(tokens.windowValue, weight: .medium).monospacedDigit().foregroundStyle(valueColor)
                 } else {
                     Text(verbatim: LAAWidgetUsageBuilder.notFetched)
                         .laaFont(tokens.windowLabel).foregroundStyle(LAAColor.secondaryText)
@@ -395,6 +399,14 @@ struct LAAUsageWindowCell: View {
         .accessibilityLabel(Text(verbatim: window.label))
         .accessibilityValue(Text(verbatim: accessibilityValue))
         .accessibilityIdentifier("laa.usage.window.\(window.id)")
+    }
+
+    private var valueColor: Color {
+        switch LAAMeterLevel(remaining: window.fraction) {
+        case .critical: LAAColor.critical
+        case .caution: LAAColor.caution
+        case .normal, .unknown: LAAColor.text
+        }
     }
 
     private var accessibilityValue: String {

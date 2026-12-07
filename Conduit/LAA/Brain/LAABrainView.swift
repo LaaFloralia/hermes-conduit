@@ -115,7 +115,8 @@ struct LAABrainView: View {
                         }
                     }
                     .padding(.horizontal, LAASpacing.horizontal)
-                    .padding(.vertical, LAASpacing.x4)
+                    .padding(.top, LAATabHeaderLayout.topInsetIPhone)
+                    .padding(.bottom, LAASpacing.x4)
                     .laaPageWidth()
                 }
                 .refreshable { await load() }
@@ -123,47 +124,8 @@ struct LAABrainView: View {
             .navigationTitle("")
             .navigationBarTitleDisplayMode(.inline)
             .toolbarBackground(.hidden, for: .navigationBar)
+            .toolbar(.hidden, for: .navigationBar)
             .toolbar {
-                if local.isReady {
-                    if #available(iOS 26.0, *) {
-                        ToolbarItem(placement: .topBarTrailing) {
-                            LAAToolbarIconButton(systemName: "plus", label: LAACopy.Brain.newNote, identifier: "laa.brain.create") {
-                                localCreate = LAABrainLocalCreateTarget(
-                                    parent: LAABrainHierarchy.inboxParent(in: folderPaths),
-                                    kind: .note,
-                                    ensureParent: true
-                                )
-                            }
-                        }
-                        .sharedBackgroundVisibility(.hidden)
-                    } else {
-                        ToolbarItem(placement: .topBarTrailing) {
-                            LAAToolbarIconButton(systemName: "plus", label: LAACopy.Brain.newNote, identifier: "laa.brain.create") {
-                                localCreate = LAABrainLocalCreateTarget(
-                                    parent: LAABrainHierarchy.inboxParent(in: folderPaths),
-                                    kind: .note,
-                                    ensureParent: true
-                                )
-                            }
-                        }
-                    }
-                }
-                if !local.isSelected && (showMacSource || useBridgeFixture) && LAABrainData.available(bridge) {
-                    if #available(iOS 26.0, *) {
-                        ToolbarItem(placement: .topBarTrailing) {
-                            LAAToolbarIconButton(systemName: "plus", label: LAACopy.Brain.newNote, identifier: "laa.brain.create") {
-                                showCreate = true
-                            }
-                        }
-                        .sharedBackgroundVisibility(.hidden)
-                    } else {
-                        ToolbarItem(placement: .topBarTrailing) {
-                            LAAToolbarIconButton(systemName: "plus", label: LAACopy.Brain.newNote, identifier: "laa.brain.create") {
-                                showCreate = true
-                            }
-                        }
-                    }
-                }
                 LAASettingsToolbar(action: onRequestSettings)
             }
             }
@@ -409,7 +371,7 @@ struct LAABrainView: View {
         }
         if !local.isSelected && (showMacSource || useBridgeFixture) && LAABrainData.available(bridge) {
             LAAChromeToolbarItem(placement: .topBarLeading) {
-                LAAToolbarIconButton(systemName: "plus", label: LAACopy.Brain.newNote, identifier: "laa.brain.create") { showCreate = true }
+                LAAChromeIconButton(systemName: "plus", label: LAACopy.Brain.newNote, identifier: "laa.brain.create") { showCreate = true }
             }
         }
         #if targetEnvironment(macCatalyst)
@@ -942,14 +904,28 @@ struct LAABrainView: View {
     }
 
     private var heading: some View {
-        HStack(spacing: LAASpacing.x1) {
-            LAADocTitle(title: LAACopy.Brain.title).accessibilityIdentifier("laa.brain.title")
-            Spacer(minLength: 0)
-            if local.isReady { localOptionsMenu }
-            LAAChromeIconButton(systemName: "arrow.clockwise", label: LAACopy.Studio.refresh, identifier: "laa.brain.refresh") {
-                Task { await load() }
+        LAATabHeaderRow(title: LAACopy.Brain.title, identifier: "laa.brain.title") {
+            HStack(spacing: LAAButtonMetrics.clusterSpacing) {
+                if local.isReady { localOptionsMenu }
+                LAAChromeIconButton(systemName: "arrow.clockwise", label: LAACopy.Studio.refresh, identifier: "laa.brain.refresh") {
+                    Task { await load() }
+                }
+                .disabled(isLoading || (!local.isReady && remoteScope == nil))
+                if local.isReady {
+                    LAAChromeIconButton(systemName: "plus", label: LAACopy.Brain.newNote, identifier: "laa.brain.create") {
+                        localCreate = LAABrainLocalCreateTarget(
+                            parent: LAABrainHierarchy.inboxParent(in: folderPaths),
+                            kind: .note,
+                            ensureParent: true
+                        )
+                    }
+                } else if !local.isSelected && (showMacSource || useBridgeFixture) && LAABrainData.available(bridge) {
+                    LAAChromeIconButton(systemName: "plus", label: LAACopy.Brain.newNote, identifier: "laa.brain.create") {
+                        showCreate = true
+                    }
+                }
             }
-            .disabled(isLoading || (!local.isReady && remoteScope == nil))
+            .fixedSize()
         }
     }
 

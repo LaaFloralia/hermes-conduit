@@ -9,7 +9,7 @@ import UIKit
 
 /// Profile IDs are stable; display names can be changed on the host.
 enum LAAStaff: String, CaseIterable {
-    case monet, monetUncensored = "monet-uncensored", argus, cfo, cio, cos, cso, cto, researcher, design, soap
+    case monet, monetUncensored = "monet-uncensored", argus, cfo, cio, cos, cso, cto, researcher, design
 
     init?(profile: String) {
         let profile = profile.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
@@ -17,17 +17,17 @@ enum LAAStaff: String, CaseIterable {
         self.init(rawValue: String(profile.dropFirst(4)))
     }
 
-    /// An LAA profile the app seats nowhere (retired contractors such as Dots):
-    /// no list shows it and no link opens it.
+    /// An LAA profile the app seats nowhere (retired/backend-only profiles such as Dots & laa-soap):
+    /// no Chat list shows it and no link opens it.
     static func isHidden(profile: String) -> Bool {
         let profile = profile.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
         return profile.hasPrefix("laa-") && LAAStaff(profile: profile) == nil
     }
 
-    /// Where a person sits in Chat: Monet at the top, the seated employees,
-    /// then dispatch contractors (薬用石鹸, restored 2026-12-07). Dots stays retired.
+    /// Where a person sits in Chat: Monet at the top, then seated employees.
+    /// `laa-soap` is kept strictly for Astrantia's Muse backend (owner, 2026-12-07).
     enum Placement: String, CaseIterable {
-        case monet, employee, contractor
+        case monet, employee
     }
 
     /// Fixed here: Hermes' `/api/profiles` carries no group, and the list
@@ -36,7 +36,6 @@ enum LAAStaff: String, CaseIterable {
         switch self {
         case .monet, .monetUncensored: return .monet
         case .argus, .cfo, .cio, .cos, .cso, .cto, .researcher, .design: return .employee
-        case .soap: return .contractor
         }
     }
 
@@ -44,8 +43,8 @@ enum LAAStaff: String, CaseIterable {
     static func members(of placement: Placement) -> [LAAStaff] { allCases.filter { $0.placement == placement } }
 
     /// In-app calls (Haru Live / Local Live / Gemini Live): supported by all seated staff
-    /// and the isolated Monet（無検閲） channel; unavailable for dispatch contractors.
-    var supportsCalls: Bool { placement != .contractor }
+    /// and the isolated Monet（無検閲） channel.
+    var supportsCalls: Bool { true }
 
     var name: String {
         switch self {
@@ -59,7 +58,6 @@ enum LAAStaff: String, CaseIterable {
         case .cto: return "Ada"
         case .researcher: return "Fermi"
         case .design: return "Iris"
-        case .soap: return "薬用石鹸"
         }
     }
 
@@ -77,7 +75,6 @@ enum LAAStaff: String, CaseIterable {
         case .cto: return "Dev / Infra"
         case .researcher: return "調査・検証"
         case .design: return "Design"
-        case .soap: return "派遣・制作代行"
         }
     }
 
@@ -93,7 +90,6 @@ enum LAAStaff: String, CaseIterable {
         case .cto: return ["CTO", "開発・インフラ"]
         case .researcher: return ["Researcher", "Research"]
         case .design: return ["Design Lead", "デザイン"]
-        case .soap: return ["Soap", "Muse", "派遣社員", "制作と作業の代行（Muse）"]
         }
     }
 }

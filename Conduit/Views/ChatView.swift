@@ -3311,6 +3311,7 @@ struct SystemBubble: View {
     /// Fetches a cron report's pictures and files from Hermes, as a
     /// reply's are; other notices keep their paths as text.
     var gatewayResolver: GatewayMediaDataURLResolver? = nil
+    @State private var isExpandedReport = false
 
     private var isRuntimeNotice: Bool {
         // Rows Hermes projected onto the timeline via `display_kind` are
@@ -3321,8 +3322,8 @@ struct SystemBubble: View {
     }
 
     var body: some View {
-        // A cron report shows its routine's name and its report, never the
-        // internal header line the note starts with.
+        // A cron report shows its routine's concise name and essential content only,
+        // never the internal header line or noisy boilerplate.
         let report = MessageNormalizer.cronReport(message.content)
 #if LAA_BUILD
         let reportStaff = report.flatMap {
@@ -3332,6 +3333,7 @@ struct SystemBubble: View {
                 title: $0.title
             )
         }
+        let conciseReport = report.map { LAARoutineDisplayName.conciseBody($0.body) }
 #endif
         HStack(alignment: .top, spacing: 8) {
 #if LAA_BUILD
@@ -3359,21 +3361,17 @@ struct SystemBubble: View {
                 HStack(spacing: 8) {
                     if let report {
 #if LAA_BUILD
-                        if let reportStaff {
-                            let profile = LAAGroup.profile(reportStaff)
-                            HStack(spacing: 6) {
-                                Text(verbatim: LAAChatPerson.name(reportStaff.name))
-                                    .font(.caption.weight(.semibold))
-                                    .foregroundStyle(LAAColor.text)
-                                if let role = LAAChatPerson.role(profile: profile) {
-                                    LAARoleBadge(role: role)
-                                }
-                            }
-                        } else {
-                            // Fallback when a legacy routine report has no speaker tag.
+                        HStack(spacing: 6) {
                             Text(verbatim: LAARoutineDisplayName.clean(report.title))
                                 .font(.caption.weight(.semibold))
-                                .foregroundStyle(.conduitAccent)
+                                .foregroundStyle(LAAColor.text)
+                                .lineLimit(1)
+                            if let reportStaff {
+                                Text(verbatim: LAAChatPerson.name(reportStaff.name))
+                                    .font(.caption)
+                                    .foregroundStyle(LAAColor.secondaryText)
+                                    .lineLimit(1)
+                            }
                         }
 #else
                         Text(verbatim: report.title)
@@ -3390,16 +3388,31 @@ struct SystemBubble: View {
                     Spacer(minLength: 8)
                     MessageTimestampLabel(timestamp: message.timestamp, tone: .supporting)
                 }
-#if LAA_BUILD
-                if let report, reportStaff != nil {
-                    Text(verbatim: LAARoutineDisplayName.clean(report.title))
-                        .font(.caption.weight(.semibold))
-                        .foregroundStyle(.conduitAccent)
-                }
-#endif
 
+#if LAA_BUILD
+                if let report, let conciseReport {
+                    let displayBody = isExpandedReport ? report.body : conciseReport.text
+                    noteText(message.content, report: (title: report.title, body: displayBody))
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                    if conciseReport.isTruncated {
+                        Button {
+                            isExpandedReport.toggle()
+                        } label: {
+                            Text(verbatim: isExpandedReport ? "折りたたむ" : "全文を表示")
+                                .font(.caption.weight(.medium))
+                                .foregroundStyle(LAAColor.secondaryText)
+                        }
+                        .buttonStyle(.plain)
+                        .padding(.top, 2)
+                    }
+                } else {
+                    noteText(message.content, report: report)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                }
+#else
                 noteText(message.content, report: report)
                     .frame(maxWidth: .infinity, alignment: .leading)
+#endif
             }
             Spacer(minLength: 0)
         }

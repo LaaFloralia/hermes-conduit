@@ -71,10 +71,11 @@ struct LAAAssetsView: View {
         .navigationTitle("")
         .navigationBarTitleDisplayMode(.inline)
         .toolbarBackground(.hidden, for: .navigationBar)
+        .toolbar(laaDesktop ? .visible : .hidden, for: .navigationBar)
         .toolbar {
-            // Keep navigation bar chrome identical across Atelier, Works, and Drive
-            // so the Astrantia header title stays pixel-locked with zero vertical jump.
-            LAASettingsToolbar(action: onRequestSettings)
+            if laaDesktop {
+                LAASettingsToolbar(action: onRequestSettings)
+            }
         }
         .tint(LAAColor.link)
         .sheet(isPresented: $showUpload) { LAADriveUpload(folderId: uploadFolderID, account: driveAccount) { driveRevision &+= 1 }.environmentObject(bridge).laaSheetSize(.form) }

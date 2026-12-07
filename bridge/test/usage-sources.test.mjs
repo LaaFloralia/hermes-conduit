@@ -520,9 +520,9 @@ test('Refuseless USD keeps its unit and priority, without Antigravity, nanoGPT, 
     { id: 'antigravity', available: true, updatedAt: '2026-10-29T04:58:00Z',
       windows: [{ label: 'Weekly', remaining: 90 }] },
   ]);
-  assert.deepEqual([...new Set(items.map(item => item.id.split('.')[1]))].slice(0, 10),
+  assert.deepEqual([...new Set(items.map(item => item.id.split('.')[1]))].slice(0, 8),
     ['opencode-go', 'claude', 'codex', 'google-ai-pro-ultra',
-      'muse-Muse1', 'muse-Muse2', 'muse-Muse3', 'claude-api', 'grok-bot', 'refuseless']);
+      'muse', 'claude-api', 'grok-bot', 'refuseless']);
   assert.equal(byId(items, 'provider.codex.quota').label, 'ChatGPT (Pi)');
   assert.equal(items.some(item => item.id.startsWith('provider.venice.')), false);
   assert.equal(items.some(item => item.id.startsWith('provider.antigravity.')), false);
@@ -579,7 +579,23 @@ test('Google AI Ultra keeps its windows and active mark; Pro Sub2-4 ride along a
   assert.equal(byId(foreign, 'provider.google-ai-pro-ultra.quota').availability, 'unavailable');
 });
 
-test('Muse accounts pass through as one group with the weekly Free allowance, the active resident and a sign-in reason', () => {
+test('Claude Ultra omits 5h window (300m) while preserving weekly and Fable windows', () => {
+  const items = projection([{
+    id: 'claude',
+    kind: 'quota',
+    available: true,
+    updatedAt: '2026-10-29T04:58:00Z',
+    windows: [
+      { label: 'Session', remaining: 80, resetsAt: '2026-10-29T09:00:00Z', windowMinutes: 300 },
+      { label: 'Weekly', remaining: 49, resetsAt: '2026-11-01T23:59:59Z', windowMinutes: 10080 },
+    ],
+  }]);
+  const claude = byId(items, 'provider.claude.quota');
+  assert.equal(claude.value, 49);
+  assert.deepEqual(claude.detail.windows.map(w => [w.label, w.windowMinutes]), [['Weekly', 10080]]);
+});
+
+test('Muse accounts consolidate into a single unified Muse entry preferring the active available account', () => {
   const now = Date.parse('2026-11-26T12:45:00Z');
   // The shape usage-meters' muse_usage.py publishes.
   const row = (account, extra) => ({ id: `muse-${account}`, name: account, group: 'muse', groupName: 'Muse', kind: 'quota',
@@ -592,20 +608,24 @@ test('Muse accounts pass through as one group with the weekly Free allowance, th
     row('Muse3', { available: false, active: false, updatedAt: null, reason: 'needs_owner_login', accountState: 'needs_owner_login' }),
   ] };
   const items = usageItemsFromFeed(feed, { now, receivedAt: now });
-  const muse1 = byId(items, 'provider.muse-Muse1.quota');
-  assert.deepEqual([muse1.availability, muse1.value, muse1.label, muse1.group, muse1.groupName, muse1.active],
-    ['available', 94, 'Muse1', 'muse', 'Muse', true]);
-  assert.deepEqual(muse1.detail.windows.map(w => [w.label, w.remainingPercent, w.resetsAt, w.windowMinutes]), [['週間', 94, null, 10080]]);
+  const museRows = items.filter(item => item.id.startsWith('provider.muse'));
+  assert.equal(museRows.length, 1);
+  const muse = byId(items, 'provider.muse.quota');
+  assert.deepEqual([muse.availability, muse.value, muse.label, muse.active],
+    ['available', 94, 'Muse', true]);
+  assert.deepEqual(muse.detail.windows.map(w => [w.label, w.remainingPercent, w.resetsAt, w.windowMinutes]), [['週間', 94, null, 10080]]);
   // Nothing beyond the allowance: no device, account state or Additional balance reaches the app.
-  assert.equal(JSON.stringify(muse1).includes('Mac mini'), false);
-  assert.equal(JSON.stringify(muse1).includes('3B'), false);
-  const muse2 = byId(items, 'provider.muse-Muse2.quota');
-  assert.deepEqual([muse2.availability, muse2.value, muse2.nullReason, muse2.active], ['unavailable', null, 'fetch_failed', false]);
-  const muse3 = byId(items, 'provider.muse-Muse3.quota');
-  assert.deepEqual([muse3.availability, muse3.value, muse3.nullReason], ['unavailable', null, 'auth_required']);
+  assert.equal(JSON.stringify(muse).includes('Mac mini'), false);
+  assert.equal(JSON.stringify(muse).includes('3B'), false);
+  // When only signed-out Muse row is present, auth_required surfaces on unified muse row.
+  const authFeed = { version: 1, fetchedAt: '2026-11-26T12:44:00Z', providers: [
+    row('Muse3', { available: false, active: true, updatedAt: null, reason: 'needs_owner_login', accountState: 'needs_owner_login' }),
+  ] };
+  const authMuse = byId(usageItemsFromFeed(authFeed, { now, receivedAt: now }), 'provider.muse.quota');
+  assert.deepEqual([authMuse.availability, authMuse.value, authMuse.nullReason], ['unavailable', null, 'auth_required']);
   // Past its own freshUntil the reading carries no number.
   const late = usageItemsFromFeed(feed, { now: Date.parse('2026-11-26T12:52:00Z'), receivedAt: now });
-  assert.deepEqual([byId(late, 'provider.muse-Muse1.quota').availability, byId(late, 'provider.muse-Muse1.quota').value], ['unavailable', null]);
+  assert.deepEqual([byId(late, 'provider.muse.quota').availability, byId(late, 'provider.muse.quota').value], ['unavailable', null]);
   // needs_owner_login is Muse's word only.
   const google = usageItemsFromFeed({ ...feed, providers: [{ id: 'google-ai-pro-ultra', available: false, reason: 'needs_owner_login' }] },
     { now, receivedAt: now });
@@ -621,7 +641,7 @@ test('A Muse reading taken around a job keeps its number for 24 hours while usag
     available: true, active: true, updatedAt: observed, freshUntil: '2026-11-26T18:07:38Z', accountState: 'ok',
     windows: [{ label: '週間', remaining: 94, resetsAt: null, windowMinutes: 10080 }], ...extra });
   const feed = (row, at = fetchedAt) => ({ version: 1, fetchedAt: at, providers: [row] });
-  const item = (f, at = now) => byId(usageItemsFromFeed(f, { now: at, receivedAt: at }), 'provider.muse-Muse1.quota');
+  const item = (f, at = now) => byId(usageItemsFromFeed(f, { now: at, receivedAt: at }), 'provider.muse.quota');
 
   const fresh = item(feed(muse()));
   assert.deepEqual([fresh.availability, fresh.value, fresh.observedAt, fresh.stale], ['available', 94, '2026-11-26T12:41:29Z', false]);
@@ -640,7 +660,7 @@ test('A Muse reading taken around a job keeps its number for 24 hours while usag
   assert.equal(byId(usageItemsFromFeed(feed(quota), { now, receivedAt: now }), 'provider.opencode-go.quota').value, null);
 });
 
-test('AI Ultra (Others) maps code-owned benefit meters, with fetch time, and never a zero for an unknown', () => {
+test('AI Ultra (Others) maps code-owned benefit meters without prepaid/month-spend, applies monthly maximums, and never emits zero for unknown', () => {
   const now = Date.parse('2026-11-29T00:00:00Z');
   const feed = (meters) => ({ version: 1, fetchedAt: '2026-11-28T23:59:00Z', stale: false, providers: [
     { id: 'google-ai-ultra-others', kind: 'benefits', source: 'benefits', updatedAt: '2026-11-28T21:00:00Z', meters },
@@ -649,27 +669,29 @@ test('AI Ultra (Others) maps code-owned benefit meters, with fetch time, and nev
     { key: 'api-credit', amount: 17358.03, unit: 'jpy', grantedAmount: 17393, expiresOn: '2027-10-14', fetchedAt: '2026-11-28T21:00:00Z', status: 'ok' },
     { key: 'month-spend', amount: 3000, unit: 'jpy', grantedAmount: 15000, fetchedAt: '2026-11-28T21:00:00Z', status: 'ok' },
     { key: 'storage', amount: 5e11, unit: 'bytes', totalBytes: 3e13, fetchedAt: '2026-11-28T21:00:00Z', status: 'ok' },
-    { key: 'flow', unit: 'credits', status: 'auth_required', fetchedAt: '2026-11-28T21:00:00Z' },
-    { key: 'colab', amount: 2000, unit: 'CU', fetchedAt: '2026-11-18T21:00:00Z', status: 'ok' },
+    { key: 'flow', amount: 24500, unit: 'credits', status: 'ok', fetchedAt: '2026-11-28T21:00:00Z' },
+    { key: 'flow-music', unit: 'credits', status: 'auth_required', fetchedAt: '2026-11-28T21:00:00Z' },
+    { key: 'colab', amount: 1850, unit: 'CU', fetchedAt: '2026-11-18T21:00:00Z', status: 'ok' },
     { key: 'prepaid', amount: 800, unit: 'usd', fetchedAt: '2026-11-28T21:00:00Z', status: 'ok' },
     { key: 'unknown', amount: 1, unit: 'usd', fetchedAt: '2026-11-28T21:00:00Z', status: 'ok' },
   ]), { now });
   const benefits = items.filter((item) => item.group === 'google-ai-ultra-others');
   assert.deepEqual(benefits.map((item) => item.id.split('.')[2]),
-    ['api-credit', 'prepaid', 'month-spend', 'flow', 'flow-music', 'colab', 'storage']);
+    ['api-credit', 'flow', 'flow-music', 'colab', 'storage']);
   for (const item of benefits) assert.equal(item.groupName, 'AI Ultra (Others)');
   const credit = byId(items, 'provider.google-ai-ultra-others.api-credit');
   assert.equal(credit.value, 17358.03);
   assert.equal(credit.unit, 'jpy', 'the Developer Program credit is granted in yen');
   assert.equal(credit.observedAt, '2026-11-28T21:00:00Z');
   assert.deepEqual(credit.detail, { sourceKind: 'daily', grantedAmount: 17393, expiresOnUtc: '2027-10-14' });
-  assert.equal(byId(items, 'provider.google-ai-ultra-others.month-spend').detail.grantedAmount, 15000);
+  const flow = byId(items, 'provider.google-ai-ultra-others.flow');
+  assert.equal(flow.value, 24500);
+  assert.equal(flow.detail.grantedAmount, 25000);
   assert.equal(byId(items, 'provider.google-ai-ultra-others.storage').detail.totalBytes, 3e13);
-  assert.equal(byId(items, 'provider.google-ai-ultra-others.flow').nullReason, 'auth_required');
-  assert.equal(byId(items, 'provider.google-ai-ultra-others.flow').value, null);
-  assert.equal(byId(items, 'provider.google-ai-ultra-others.flow-music').nullReason, 'fetch_failed');
+  assert.equal(byId(items, 'provider.google-ai-ultra-others.flow-music').nullReason, 'auth_required');
+  assert.equal(byId(items, 'provider.google-ai-ultra-others.flow-music').value, null);
   assert.equal(byId(items, 'provider.google-ai-ultra-others.colab').nullReason, 'freshness_unknown', 'older than eight days');
-  assert.equal(byId(items, 'provider.google-ai-ultra-others.prepaid').nullReason, 'fetch_failed', 'a unit other than its own');
+  assert.equal(items.some((item) => item.id.endsWith('.prepaid') || item.id.endsWith('.month-spend')), false);
   const none = usageItemsFromFeed({ version: 1, fetchedAt: '2026-11-28T23:59:00Z', providers: [] }, { now });
-  assert.equal(none.filter((item) => item.group === 'google-ai-ultra-others' && item.value === null).length, 7);
+  assert.equal(none.filter((item) => item.group === 'google-ai-ultra-others' && item.value === null).length, 5);
 });

@@ -99,7 +99,7 @@ struct LAATodaySectionSelector: View {
     }
 
     private var trackHeight: CGFloat {
-        desktop ? LAAControl.Mac.secondary.height * LAAType.platformScale : 36
+        desktop ? LAATabHeaderLayout.innerTabTrackHeightMac : LAATabHeaderLayout.innerTabTrackHeightIPhone
     }
 
     static func showsDivider(before index: Int, in items: [LAATodaySection], selection: LAATodaySection) -> Bool {
@@ -136,12 +136,17 @@ struct LAATodaySectionSelector: View {
                         .lineLimit(1)
                         .minimumScaleFactor(0.8)
                         .padding(.horizontal, desktop ? LAASpace.s12 : LAASpace.s8)
-                        .frame(maxWidth: desktop ? nil : .infinity, minHeight: desktop ? trackHeight : 30)
+                        .frame(maxWidth: desktop ? nil : .infinity,
+                               minHeight: desktop ? trackHeight : LAATabHeaderLayout.innerTabPillHeightIPhone)
                         .background {
                             if selected && !desktop {
                                 // laa-design:allow pill Selection inside the glass segmented track follows the OS shape.
                                 Capsule()
                                     .fill(LAAColor.selectionFill)
+                                    .overlay(
+                                        // laa-design:allow pill Matching subtle outline for crisp glass contrast.
+                                        Capsule().strokeBorder(LAAColor.link.opacity(0.28), lineWidth: LAAStroke.rule)
+                                    )
                                     .matchedGeometryEffect(id: "today.section.pill", in: highlight)
                             } else if desktop && hovered == item && !selected {
                                 RoundedRectangle(cornerRadius: LAARadius.selection)

@@ -44,7 +44,6 @@ enum LAAGroupChatMentions {
             .argus: "#0E7490",
             .researcher: "#6D28D9",
             .design: "#BE185D",
-            .soap: "#8C6D46",
         ]
         var result: [String: CustomAccentColor] = [:]
         for (staff, hex) in hexes {

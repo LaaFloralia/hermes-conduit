@@ -623,10 +623,7 @@ struct LAAWorkDesktopProjectsView: View {
                 Rectangle().fill(LAAColor.separator).frame(height: LAAStroke.rule)
                 ScrollViewReader { scrollProxy in
                     ScrollView {
-                        LazyVStack(spacing: 0) {
-                            // Each row's bottom rule is its meter's track (SPEC § B), so
-                            // the list draws no separators; the selection and hover fill
-                            // (inset 8 by the chrome) meets the row's own edges.
+                        LazyVStack(spacing: LAASpace.s8) {
                             ForEach(visible) { project in
                                 let isSelected = selectedID == project.id
                                 Button { selectedID = project.id } label: {
@@ -634,7 +631,6 @@ struct LAAWorkDesktopProjectsView: View {
                                                       activity: project.isArchived ? .idle : LAAWorkProjectActivity.of(project.id, sessions: sessions),
                                                       selected: isSelected, arrived: metersArrived)
                                         .padding(.horizontal, LAASpace.s8)
-                                        .modifier(LAAWorkDesktopRowBackground(selected: isSelected))
                                 }
                                 .buttonStyle(.plain)
                                 .contextMenu {

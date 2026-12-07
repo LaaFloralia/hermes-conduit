@@ -7,7 +7,9 @@ enum LAAUsageGauge {
     /// The smallest weekly share left (0...100) among the listed quotas, from
     /// the last readings the app holds; nil before any reading.
     static func lowestWeeklyRemaining(_ items: [LAAUsageItem]) -> Double? {
-        let quotas = LAAWidgetUsageBuilder.slots.filter { $0.reading == .weeklyQuota }.map { "provider.\($0.provider)." }
+        let quotas = LAAWidgetUsageBuilder.slots
+            .filter { $0.reading == .weeklyQuota && $0.provider != "muse" }
+            .map { "provider.\($0.provider)." }
         return items.compactMap { item -> Double? in
             guard item.kind == "quota", item.availableValue != nil,
                   quotas.contains(where: { item.id.hasPrefix($0) }) else { return nil }

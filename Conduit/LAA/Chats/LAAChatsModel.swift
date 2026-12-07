@@ -126,13 +126,11 @@ enum LAAChatsPlacement {
         people.filter { $0.staff != .monet && $0.placement == placement }
     }
 
-    /// The one staff list (owner, 2026-11-29; contractor Soap restored 2026-12-07):
-    /// Monet first, seated employees, dispatch contractors (薬用石鹸), then uncensored Monet last.
-    /// Unknown/retired profiles (such as Dots) stay out.
+    /// The one staff list (owner, 2026-12-07): Monet first, seated employees, then uncensored Monet last.
+    /// Retired/backend-only profiles (Dots, laa-soap) stay out of Hortensia Chat.
     static func staff(_ people: [LAAChatsPerson]) -> [LAAChatsPerson] {
         [monet(people)].compactMap { $0 }
             + Self.people(people, in: .employee)
-            + Self.people(people, in: .contractor)
             + monetVariants(people)
     }
 }

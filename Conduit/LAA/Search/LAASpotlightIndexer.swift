@@ -79,7 +79,7 @@ enum LAASpotlightIndexer {
     @MainActor
     static func syncFromApp(appState: AppState, bridge: LAABridgeSession) async {
         guard isEnabled() else { return }
-        let staffItems = appState.botRoster.filter { !$0.isHiddenByMeta }.compactMap { bot -> LAASearchResultItem? in
+        let staffItems = appState.botRoster.filter { !$0.isHiddenByMeta && !LAAStaff.isHidden(profile: $0.name) }.compactMap { bot -> LAASearchResultItem? in
             let snippet = LAASearchNormalizer.snippet(in: bot.lastPreview ?? bot.profileDescription, query: "", maxLength: 140)
             guard !LAASearchInternalFilter.isInternalText("\(bot.displayLabel)\n\(bot.name)\n\(snippet)") else { return nil }
             return LAASearchResultItem(

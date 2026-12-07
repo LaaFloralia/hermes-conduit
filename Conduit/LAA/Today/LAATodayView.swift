@@ -84,7 +84,10 @@ struct LAATodayView: View {
         .navigationTitle(Text(verbatim: ""))
         .navigationBarTitleDisplayMode(.inline)
         .toolbarBackground(.hidden, for: .navigationBar)
-        .toolbar { toolbarContent }
+        .toolbar(laaDesktop ? .visible : .hidden, for: .navigationBar)
+        .toolbar {
+            if laaDesktop { toolbarContent }
+        }
         .sheet(isPresented: $showPairing) { LAAPairingView().environmentObject(bridge) }
         .sheet(isPresented: $showNewEvent) {
             LAACalendarEditor(event: nil, calendars: calendar.calendars, date: calendar.selectedDate) {
@@ -222,7 +225,17 @@ struct LAATodayView: View {
         VStack(alignment: .leading, spacing: LAASpace.s12) {
             // Top bar heading + 4-tab internal switcher (Schedule / Payments / Routine / Goals)
             VStack(alignment: .leading, spacing: LAASpace.s12) {
-                LAATabHeading(title: LAACopy.tabTitle(.today), identifier: "laa.today.title")
+                LAATabHeaderRow(title: LAACopy.tabTitle(.today), identifier: "laa.today.title") {
+                    if !behindSettingsCard {
+                        HStack(spacing: LAAButtonMetrics.clusterSpacing) {
+                            if section == .schedule && !calendar.calendars.isEmpty {
+                                calendarFilterMenu
+                            }
+                            primaryCreateButton
+                        }
+                        .fixedSize()
+                    }
+                }
                 LAAGlassCluster(spacing: LAASpace.s12) {
                     VStack(alignment: .leading, spacing: LAASpace.s12) {
                         LAATodaySectionSelector(selection: $section)
@@ -238,7 +251,7 @@ struct LAATodayView: View {
                 }
             }
             .padding(.horizontal, phoneHorizontalMargin)
-            .padding(.top, LAASpace.s4)
+            .padding(.top, LAATabHeaderLayout.topInsetIPhone)
 
             // Active internal tab body flows cleanly underneath the top glass surface
             Group {

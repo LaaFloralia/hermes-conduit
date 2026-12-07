@@ -24,13 +24,13 @@ final class LAAUsageV2SnapshotTests: XCTestCase {
         return LAAEmployeeWidgetEntry.make(employee: .monet, snapshot: snapshot, date: date ?? now)
     }
 
-    func testMediumWidgetDrawsAllFiveRows() throws {
+    func testMediumWidgetDrawsAllFourRows() throws {
         let live = entry(try F.items())
-        XCTAssertEqual(live.usage?.meters.map(\.label), ["Claude Ultra 5h", "Claude Ultra 7d", "Claude Ultra Mythos", "AI Ultra 5h", "AI Ultra 7d"])
+        XCTAssertEqual(live.usage?.meters.map(\.label), ["Claude Ultra 7d", "Claude Ultra Mythos", "AI Ultra 5h", "AI Ultra 7d"])
         for (size, tag) in [(Self.proMaxMedium, "364x170"), (Self.compactMedium, "329x155")] {
             for style in [UIUserInterfaceStyle.light, .dark] {
                 let name = "v2-widget-\(tag)-\(style == .dark ? "dark" : "light")"
-                XCTAssertEqual(try render(live, size: size, style: style, name: name).rows, 5, name)
+                XCTAssertEqual(try render(live, size: size, style: style, name: name).rows, 4, name)
             }
         }
         try render(live, size: Self.proMaxMedium, style: .light, mode: .accented, name: "v2-widget-364x170-tinted")
@@ -38,7 +38,7 @@ final class LAAUsageV2SnapshotTests: XCTestCase {
         let unknown = entry(try F.items(fable: nil, googleActive: [:]))
         for style in [UIUserInterfaceStyle.light, .dark] {
             let name = "v2-widget-unknown-329x155-\(style == .dark ? "dark" : "light")"
-            XCTAssertEqual(try render(unknown, size: Self.compactMedium, style: style, name: name).rows, 5, name)
+            XCTAssertEqual(try render(unknown, size: Self.compactMedium, style: style, name: name).rows, 4, name)
         }
         // Low shares: caution (18%) and critical (6%, 0%) bars across Light, Dark, and Tinted/Monochrome modes.
         var lowRows = F.rows(fable: F.fable(0.0))
@@ -57,16 +57,16 @@ final class LAAUsageV2SnapshotTests: XCTestCase {
         }
         try render(low, size: Self.proMaxMedium, style: .light, mode: .accented, name: "v2-widget-low-364x170-tinted")
         try render(low, size: Self.proMaxMedium, style: .dark, mode: .vibrant, name: "v2-widget-low-364x170-vibrant")
-        // No snapshot at all: five empty tracks.
-        XCTAssertEqual(try render(entry(nil), size: Self.compactMedium, style: .light, name: "v2-widget-empty-329x155").rows, 5)
+        // No snapshot at all: four empty tracks.
+        XCTAssertEqual(try render(entry(nil), size: Self.compactMedium, style: .light, name: "v2-widget-empty-329x155").rows, 4)
     }
 
     /// Larger text shortens and drops the reset time first; only then does a
-    /// row give way, the five-hour readings before Fable or Google's week.
+    /// row give way, the five-hour reading before Fable or Google's week.
     func testLargerTextDropsFiveHourRowsFirst() throws {
         let live = entry(try F.items())
         for (size, tag) in [(Self.proMaxMedium, "364x170"), (Self.compactMedium, "329x155")] {
-            var previous = 5
+            var previous = 4
             for type in [DynamicTypeSize.large, .xLarge, .xxLarge, .xxxLarge, .accessibility1, .accessibility3] {
                 let name = "v2-type-\(tag)-\(type)"
                 let rows = try XCTUnwrap(try render(live, size: size, style: .light, dynamicTypeSize: type, name: name).rows, name)
@@ -74,14 +74,14 @@ final class LAAUsageV2SnapshotTests: XCTestCase {
                 XCTAssertGreaterThanOrEqual(rows, 1, name)
                 previous = rows
             }
-            XCTAssertEqual(try render(live, size: size, style: .light, dynamicTypeSize: .large, name: "v2-type-\(tag)-default").rows, 5)
+            XCTAssertEqual(try render(live, size: size, style: .light, dynamicTypeSize: .large, name: "v2-type-\(tag)-default").rows, 4)
         }
-        XCTAssertEqual(LAAWidgetUsageColumn.rows(dropping: 2).map(\.label), ["Claude Ultra 7d", "Claude Ultra Mythos", "AI Ultra 7d"])
-        XCTAssertEqual(LAAWidgetUsageColumn.rows(dropping: 3).map(\.label), ["Claude Ultra 7d", "AI Ultra 7d"])
+        XCTAssertEqual(LAAWidgetUsageColumn.rows(dropping: 1).map(\.label), ["Claude Ultra 7d", "Claude Ultra Mythos", "AI Ultra 7d"])
+        XCTAssertEqual(LAAWidgetUsageColumn.rows(dropping: 2).map(\.label), ["Claude Ultra 7d", "AI Ultra 7d"])
         // The provider's mark stands on its first row only (owner, 2026-11-28).
         let rows = LAAWidgetUsageBuilder.widgetRows
-        XCTAssertEqual(rows.indices.map { LAAWidgetUsageColumn.opensProvider(rows, at: $0) }, [true, false, false, true, false])
-        let dropped = LAAWidgetUsageColumn.rows(dropping: 2)
+        XCTAssertEqual(rows.indices.map { LAAWidgetUsageColumn.opensProvider(rows, at: $0) }, [true, false, true, false])
+        let dropped = LAAWidgetUsageColumn.rows(dropping: 1)
         XCTAssertEqual(dropped.indices.map { LAAWidgetUsageColumn.opensProvider(dropped, at: $0) }, [true, false, true])
     }
 

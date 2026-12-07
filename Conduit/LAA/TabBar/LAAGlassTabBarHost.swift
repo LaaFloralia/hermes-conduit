@@ -112,7 +112,7 @@ struct LAAAppSettingsCard: View {
                 }
             ))
             .labelsHidden()
-            .tint(palette.accent)
+            .toggleStyle(.laaLiquidGlassCompact)
             .disabled(notifications.isWorking)
         }
         .accessibilityIdentifier("laa.tabbar.notifications")

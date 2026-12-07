@@ -1731,6 +1731,7 @@ struct LAAAllStaffFollowupEditorSheet: View {
                                 .foregroundStyle(requiresOwnerApproval ? LAAColor.attention : LAAColor.secondaryText)
                         }
                     }
+                    .toggleStyle(.laaLiquidGlass)
                     .disabled(editing?.ownerApprovalLockSource == "requirement_lock")
                     .accessibilityIdentifier("laa.allStaff.followup.editor.requireApproval")
                 }

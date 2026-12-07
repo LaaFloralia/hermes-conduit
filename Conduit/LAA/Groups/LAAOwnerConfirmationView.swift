@@ -95,11 +95,12 @@ enum LAAOwnerConfirmationQueue {
             }
     }
 
-    /// Unified queue: Decision Board items requiring the owner first (already
-    /// ordered by `LAADecisionOrder`), followed by owner-confirmation followups.
+    /// Unified queue: Decision Board items requiring the owner first (excluding
+    /// read-only `.session` entries that cannot be answered via `/v1/decisions/:id/answer`),
+    /// followed by approval-locked open Followups.
     static func items(decisions: [LAADecision], followups: [LAAAllStaffFollowup]) -> [LAAOwnerConfirmationItem] {
         let pendingDecisions = decisions
-            .filter(\.needsOwner)
+            .filter { $0.needsOwner && $0.kind != .session }
             .map(LAAOwnerConfirmationItem.decision)
         let pendingFups = pendingFollowups(in: followups)
             .map(LAAOwnerConfirmationItem.followup)
@@ -159,19 +160,13 @@ struct LAAOwnerConfirmationButton: View {
         .accessibilityHint(Text(verbatim: LAACopy.OwnerConfirmation.buttonHint))
         .accessibilityIdentifier("laa.allStaff.ownerConfirm.button")
         .macTooltip(LAACopy.OwnerConfirmation.buttonLabel)
-        .task(id: "\(bridge.status)|\(bridge.revision)") {
-            guard bridge.status == .paired else { return }
-            async let d: Void = decisions.refreshIfStale(bridge)
-            async let f: Void = followups.refreshIfStale(bridge)
-            _ = await (d, f)
-        }
-        // Mac's main scene is already active at launch; `initial` covers that first phase.
-        .onChange(of: scenePhase, initial: true) { _, phase in
-            guard phase == .active, bridge.status == .paired else { return }
-            Task {
+        .task(id: "\(bridge.status)|\(bridge.revision)|\(scenePhase == .active)") {
+            guard bridge.status == .paired, scenePhase == .active else { return }
+            while !Task.isCancelled {
                 async let d: Void = decisions.refreshIfStale(bridge)
                 async let f: Void = followups.refreshIfStale(bridge)
                 _ = await (d, f)
+                do { try await Task.sleep(for: .seconds(15)) } catch { return }
             }
         }
         .sheet(isPresented: $showSheet) {
@@ -179,6 +174,7 @@ struct LAAOwnerConfirmationButton: View {
                 .environmentObject(appState)
                 .environmentObject(bridge)
                 .environmentObject(decisions)
+                .laaSheetSize(.page)
         }
     }
 
@@ -269,23 +265,15 @@ struct LAAOwnerConfirmationSheet: View {
             .navigationTitle(Text(verbatim: LAACopy.OwnerConfirmation.title))
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
-                ToolbarItem(placement: .cancellationAction) {
-                    Button {
-                        onClose()
-                    } label: {
-                        Text(verbatim: LAACopy.OwnerConfirmation.close)
-                    }
-                    .accessibilityIdentifier("laa.ownerConfirm.close")
+                LAAChromeToolbarItem(placement: .cancellationAction) {
+                    LAACloseButton(action: onClose)
+                        .accessibilityIdentifier("laa.ownerConfirm.close")
                 }
-                ToolbarItem(placement: .primaryAction) {
-                    Button {
+                LAAChromeToolbarItem(placement: .primaryAction) {
+                    LAAChromeIconButton(systemName: "arrow.clockwise", label: LAACopy.OwnerConfirmation.refresh,
+                                        identifier: "laa.ownerConfirm.refresh") {
                         Task { await refreshAll() }
-                    } label: {
-                        Image(systemName: "arrow.clockwise")
-                            .foregroundStyle(LAAColor.link)
                     }
-                    .accessibilityLabel(Text(verbatim: LAACopy.OwnerConfirmation.refresh))
-                    .accessibilityIdentifier("laa.ownerConfirm.refresh")
                     .disabled(submitting || bridge.status != .paired)
                 }
             }
@@ -688,29 +676,41 @@ struct LAAOwnerConfirmationSheet: View {
                 .padding(.top, LAASpacing.x2)
                 .padding(.bottom, LAASpacing.x3)
             } else {
-                HStack(spacing: LAASpacing.x3) {
-                    Button {
-                        Haptics.selection()
-                        showingSendBack = true
-                        sendBackFocused = true
-                    } label: {
-                        Text(verbatim: LAACopy.OwnerConfirmation.sendBack)
-                            .laaTextStyle(.body)
-                            .fontWeight(.medium)
-                            .foregroundStyle(LAAColor.text)
-                            .padding(.vertical, LAASpacing.x3)
-                            .frame(maxWidth: .infinity)
-                            .background(LAAColor.surface, in: RoundedRectangle(cornerRadius: LAARadius.button, style: .continuous))
-                            .overlay(
-                                RoundedRectangle(cornerRadius: LAARadius.button, style: .continuous)
-                                    .strokeBorder(LAAColor.separator, lineWidth: 1)
-                            )
-                            .padding(.vertical, 2)
-                            .contentShape(Rectangle())
+                let canSendBack: Bool = {
+                    switch item {
+                    case .decision(let d): return d.allowOther && !(d.status == "answered" && d.delivery?.state == "failed")
+                    case .followup: return true
                     }
-                    .buttonStyle(.plain)
-                    .disabled(submitting)
-                    .accessibilityIdentifier("laa.ownerConfirm.sendBack")
+                }()
+                let isRetryDecision: Bool = {
+                    if case .decision(let d) = item { return d.status == "answered" && d.delivery?.state == "failed" }
+                    return false
+                }()
+                HStack(spacing: LAASpacing.x3) {
+                    if canSendBack {
+                        Button {
+                            Haptics.selection()
+                            showingSendBack = true
+                            sendBackFocused = true
+                        } label: {
+                            Text(verbatim: LAACopy.OwnerConfirmation.sendBack)
+                                .laaTextStyle(.body)
+                                .fontWeight(.medium)
+                                .foregroundStyle(LAAColor.text)
+                                .padding(.vertical, LAASpacing.x3)
+                                .frame(maxWidth: .infinity)
+                                .background(LAAColor.surface, in: RoundedRectangle(cornerRadius: LAARadius.button, style: .continuous))
+                                .overlay(
+                                    RoundedRectangle(cornerRadius: LAARadius.button, style: .continuous)
+                                        .strokeBorder(LAAColor.separator, lineWidth: 1)
+                                )
+                                .padding(.vertical, 2)
+                                .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                        .disabled(submitting)
+                        .accessibilityIdentifier("laa.ownerConfirm.sendBack")
+                    }
 
                     Button {
                         Task { await performApprove(item) }
@@ -721,7 +721,7 @@ struct LAAOwnerConfirmationSheet: View {
                                     .tint(LAAColor.filledButtonText)
                                     .controlSize(.small)
                             }
-                            Text(verbatim: approveLabel)
+                            Text(verbatim: isRetryDecision ? "回答を再送" : approveLabel)
                                 .laaTextStyle(.body)
                                 .fontWeight(.semibold)
                                 .foregroundStyle(LAAColor.filledButtonText)
@@ -814,12 +814,21 @@ struct LAAOwnerConfirmationSheet: View {
 
         switch item {
         case .decision(let decision):
-            let optionIndex = selectedOptionIndex ?? defaultOptionIndex(for: decision)
-            let outcome = await decisions.answer(decision, optionIndex: optionIndex, note: nil, bridge: bridge)
+            let outcome: LAADecisionBoard.Outcome
+            if decision.status == "answered" && decision.delivery?.state == "failed" {
+                outcome = await decisions.retry(decision, bridge: bridge)
+            } else {
+                let optionIndex = selectedOptionIndex ?? defaultOptionIndex(for: decision)
+                outcome = await decisions.answer(decision, optionIndex: optionIndex, note: nil, bridge: bridge)
+            }
             switch outcome {
-            case .done, .notDelivered, .gone:
+            case .done, .gone:
+                decisions.noteClosed(decision.id)
                 Haptics.light()
                 currentID = nextTargetID
+            case .notDelivered:
+                Haptics.error()
+                errorMessage = Self.answerDeliveryRetryCopy
             case .failed(let message):
                 Haptics.error()
                 errorMessage = message
@@ -827,9 +836,14 @@ struct LAAOwnerConfirmationSheet: View {
 
         case .followup(let followup):
             do {
-                _ = try await followups.trigger(bridge, id: followup.id, ownerConfirmed: true)
+                let result = try await followups.trigger(bridge, id: followup.id, ownerConfirmed: true)
                 Haptics.light()
                 currentID = nextTargetID
+                let handoff = result.handoffMessage.isEmpty
+                    ? LAAAllStaffFollowupAPI.fallbackHandoffMessage(for: followup)
+                    : result.handoffMessage
+                _ = await appState.sendMessage(handoff, queued: appState.isBusy)
+                await followups.refresh(bridge)
             } catch {
                 Haptics.error()
                 errorMessage = LAAAllStaffFollowupAPI.errorMessage(error)
@@ -847,14 +861,26 @@ struct LAAOwnerConfirmationSheet: View {
 
         switch item {
         case .decision(let decision):
+            guard decision.allowOther else {
+                Haptics.error()
+                errorMessage = Self.sendBackUnsupportedCopy
+                return
+            }
             let outcome = await decisions.answer(decision, optionIndex: nil, note: note, bridge: bridge)
             switch outcome {
-            case .done, .notDelivered, .gone:
+            case .done, .gone:
+                decisions.noteClosed(decision.id)
                 Haptics.light()
                 showingSendBack = false
                 sendBackNote = ""
                 sendBackFocused = false
                 currentID = nextTargetID
+            case .notDelivered:
+                Haptics.error()
+                showingSendBack = false
+                sendBackNote = ""
+                sendBackFocused = false
+                errorMessage = Self.sendBackDeliveryRetryCopy
             case .failed(let message):
                 Haptics.error()
                 errorMessage = message
@@ -862,17 +888,25 @@ struct LAAOwnerConfirmationSheet: View {
 
         case .followup(let followup):
             do {
-                _ = try await followups.reopen(bridge, id: followup.id, note: note)
+                let result = try await followups.reopen(bridge, id: followup.id, note: note)
                 Haptics.light()
                 showingSendBack = false
                 sendBackNote = ""
                 sendBackFocused = false
                 currentID = nextTargetID
+                if !result.handoffMessage.isEmpty {
+                    _ = await appState.sendMessage(result.handoffMessage, queued: appState.isBusy)
+                }
+                await followups.refresh(bridge)
             } catch {
                 Haptics.error()
                 errorMessage = LAAAllStaffFollowupAPI.errorMessage(error)
             }
         }
     }
+
+    private static let answerDeliveryRetryCopy = "回答は保存されましたが、セッションへの送信に失敗しました。もう一度押して再送してください。"
+    private static let sendBackUnsupportedCopy = "この判断は自由記述の差し戻しに対応していません。選択肢を選んで回答してください。"
+    private static let sendBackDeliveryRetryCopy = "差し戻しは保存されましたが、セッションへの送信に失敗しました。もう一度押して再送してください。"
 }
 #endif

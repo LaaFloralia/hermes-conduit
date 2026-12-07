@@ -8,10 +8,13 @@ import SwiftUI
 struct LAAChatsView: View {
     @ObservedObject var appState: AppState
     @EnvironmentObject private var bridge: LAABridgeSession
+    @EnvironmentObject private var usageState: LAAUsageState
     /// The Mac's list column asks for a highlighted row and forwards the
     /// menu bar's search, reload and new-chat requests. The phone passes none.
     var selection: LAAChatsListSelection? = nil
     var showsGlassTabBar = false
+    var onOpenUsage: (() -> Void)? = nil
+    var onOpenSearch: (() -> Void)? = nil
     @ObservedObject private var groupsStore = LAAGroupsStore.shared
     @Environment(\.v2Shell) private var shell
     @Environment(\.scenePhase) private var scenePhase
@@ -54,9 +57,8 @@ struct LAAChatsView: View {
         let people = LAAStaff.allCases.compactMap { staff -> LAAChatsPerson? in
             let expected = "laa-\(staff.rawValue)"
             let found = appState.profiles.first { AppState.profilesMatch($0, expected) }
-            // Monet and active contractors always have a row; when the Mac does not have it,
-            // the row reads unavailable.
-            guard staff == .monet || staff.placement == .contractor || found != nil else { return nil }
+            // Monet always has a row; other seated staff show when present in profiles.
+            guard staff == .monet || found != nil else { return nil }
             let profile = found ?? expected
             let name = staff.name
             // Monet's row is its 1:1 (`Monet｜個別`) once the listing names
@@ -175,6 +177,9 @@ struct LAAChatsView: View {
     private var liveContent: some View {
         LAAChatsContent(snapshot: snapshot, settingsAvailable: settings != nil,
                         selection: selection,
+                        usageState: usageState,
+                        openUsage: onOpenUsage,
+                        openUnifiedSearch: onOpenSearch,
                         openPerson: openPerson, callPerson: { person in
             guard let dashboard = appState.activeDashboardID,
                   let link = WidgetLaunchLink(action: .talk,

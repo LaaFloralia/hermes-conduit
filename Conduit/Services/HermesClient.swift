@@ -1258,6 +1258,7 @@ final class HermesClient: ObservableObject {
     private var laaAttachments: [String: LAAAttachment] = [:]
     private var laaReasoningDeltaOptIn: Bool?
     private var laaReasoningAdvertisementDeadline: ContinuousClock.Instant?
+    private var laaReasoningAdvertisementWaiters: [CheckedContinuation<Void, Never>] = []
     private var laaHasClientTurnID = false
     private struct LAAReplayFlight {
         let sessionID: String
@@ -1406,6 +1407,7 @@ final class HermesClient: ObservableObject {
         laaAttachments.removeAll()
         laaReasoningDeltaOptIn = nil
         laaReasoningAdvertisementDeadline = nil
+        laaWakeReasoningAdvertisementWaiters()
         laaHasClientTurnID = false
         laaHasGroupStock = false
         laaStockInterruptKeep = false
@@ -1424,8 +1426,8 @@ final class HermesClient: ObservableObject {
         isConnected = true
         #if LAA_BUILD
         // Ready normally arrives before the host processes its first RPC.
-        // Give either advertisement a short chance without blocking an old host.
-        laaReasoningAdvertisementDeadline = ContinuousClock.now.advanced(by: .milliseconds(200))
+        // Give either advertisement a brief chance without blocking an old host.
+        laaReasoningAdvertisementDeadline = ContinuousClock.now.advanced(by: .milliseconds(60))
         #endif
         logger.notice("WebSocket handshake completed")
 
@@ -2146,6 +2148,9 @@ final class HermesClient: ObservableObject {
         laaHasGroupStock = false
         laaStockInterruptKeep = false
         laaHasVoicePrepare = false
+        laaReasoningDeltaOptIn = nil
+        laaReasoningAdvertisementDeadline = nil
+        laaWakeReasoningAdvertisementWaiters()
         #endif
         closedIntentionally = true
         stopKeepalive()
@@ -3534,8 +3539,18 @@ final class HermesClient: ObservableObject {
         laaAttachments[sessionID] = LAAAttachment(storedID: storedID, profile: profile)
     }
 
+    private func laaWakeReasoningAdvertisementWaiters() {
+        guard !laaReasoningAdvertisementWaiters.isEmpty else { return }
+        let waiters = laaReasoningAdvertisementWaiters
+        laaReasoningAdvertisementWaiters.removeAll(keepingCapacity: false)
+        for waiter in waiters { waiter.resume() }
+    }
+
     private func laaAdmitReasoningAdvertisement(_ supported: Bool?) {
-        if laaReasoningDeltaOptIn != true, let supported { laaReasoningDeltaOptIn = supported }
+        if laaReasoningDeltaOptIn != true, let supported {
+            laaReasoningDeltaOptIn = supported
+            laaWakeReasoningAdvertisementWaiters()
+        }
     }
 
     /// Only the same socket can advertise and consume the private opt-in.
@@ -3543,9 +3558,28 @@ final class HermesClient: ObservableObject {
     /// profile display setting or send a speculative opt-in.
     private func laaReasoningOptInOnCurrentSocket() async throws -> Bool {
         guard let socket, isConnected else { return false }
-        if let deadline = laaReasoningAdvertisementDeadline {
-            while laaReasoningDeltaOptIn == nil, self.socket === socket, ContinuousClock.now < deadline {
-                try await Task.sleep(for: .milliseconds(5))
+        if laaReasoningDeltaOptIn == nil, let deadline = laaReasoningAdvertisementDeadline {
+            let remaining = ContinuousClock.now.duration(to: deadline)
+            if remaining > .zero {
+                let timer = Task { @MainActor [weak self] in
+                    try? await Task.sleep(for: remaining)
+                    self?.laaWakeReasoningAdvertisementWaiters()
+                }
+                await withTaskCancellationHandler {
+                    await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
+                        if laaReasoningDeltaOptIn != nil || self.socket !== socket || !isConnected || ContinuousClock.now >= deadline {
+                            continuation.resume()
+                        } else {
+                            laaReasoningAdvertisementWaiters.append(continuation)
+                        }
+                    }
+                } onCancel: {
+                    Task { @MainActor [weak self] in
+                        self?.laaWakeReasoningAdvertisementWaiters()
+                    }
+                }
+                timer.cancel()
+                try Task.checkCancellation()
             }
         }
         guard self.socket === socket, isConnected else { throw HermesError.connectionClosed }

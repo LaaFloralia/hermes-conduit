@@ -344,17 +344,10 @@ struct LAAAppShell: View {
                 // LAAChatsContent owns the bar (an empty title and the
                 // settings button); a title here would repeat the "Chat"
                 // heading in the body.
-                LAAChatsView(appState: appState, showsGlassTabBar: !barHidden)
+                LAAChatsView(appState: appState, showsGlassTabBar: !barHidden,
+                             onOpenUsage: { showUsage = true },
+                             onOpenSearch: { searchRouter.present() })
                     .laaInteractivePopEnabled()
-                    .toolbar {
-                        if !settingsCardOpen {
-                            LAAChromeToolbarItem(placement: .topBarLeading) {
-                                LAAChromeIconButton(icon: .search, label: LAASearchCopy.title, identifier: "laa.chats.unifiedSearch") {
-                                    searchRouter.present()
-                                }
-                            }
-                        }
-                    }
                     .navigationDestination(for: V2Route.self) { route in
                         switch route {
                         case .conversation:

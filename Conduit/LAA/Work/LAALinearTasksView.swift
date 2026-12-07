@@ -921,6 +921,7 @@ struct LAALinearTaskEditor: View {
                 }
                 Section {
                     Toggle(isOn: $hasDueDate) { Text(verbatim: "Due Date") }
+                        .toggleStyle(.laaLiquidGlass)
                     if hasDueDate { DatePicker(selection: $dueDate, displayedComponents: .date) { Text(verbatim: "Date") } }
                     Picker(selection: $priority) {
                         ForEach(0...4, id: \.self) { value in Text(verbatim: LAALinearTask.priorityLabel(value)).tag(value) }

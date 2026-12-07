@@ -1648,6 +1648,8 @@ export function createAllStaffFollowupStore({
         const next = {
           ...current,
           status: nextStatus,
+          requiresOwnerApproval: false,
+          ownerApprovalReason: null,
           ownerConfirmedAt: null,
           ownerConfirmedBy: null,
           completedAt: null,
@@ -1698,9 +1700,16 @@ export function createAllStaffFollowupStore({
           }
         }
         const iso = new Date(now()).toISOString();
+        const ownerUnlocked = callerKind === 'owner' && ownerConfirmed === true;
         const next = {
           ...current,
           status: 'triggered',
+          ...(ownerUnlocked ? {
+            requiresOwnerApproval: false,
+            ownerApprovalReason: null,
+            ownerConfirmedAt: iso,
+            ownerConfirmedBy: 'owner',
+          } : {}),
           readyAt: current.readyAt ?? iso,
           triggeredAt: iso,
           triggeredBy: callerKind,

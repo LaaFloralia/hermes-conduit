@@ -1,23 +1,27 @@
 // Single audience classifier for Bridge notifications and Monet inbox events.
-// Strict allowlist (fail-closed): only owner-facing chat, owner-only decisions
-// (synchronously derived via decisionCategory), Monet reports/proactive notices,
-// calendar reminders and owner tasks may notify the owner.
+// Strict 5-category allowlist (owner directive 2026-12-07, fail-closed):
+// ONLY (1) All Staff, (2) Routine (定期実行), (3) Decision Board (owner-only),
+// (4) Calendar Events, and (5) Atelier Deliverable Completion may notify the owner.
 
 import { decisionCategory } from '../decisions/store.mjs';
 
 export const OWNER_CHAT_KINDS = Object.freeze([
-  'staff.chat',
-  'staff.message',
+  'all.staff',
+  'all_staff',
+  'routine.report',
+  'routine',
   'decision.new',
   'decision.failed',
-  'monet.report',
-  'monet.proactive',
   'calendar',
-  'task',
+  'atelier.completed',
 ]);
 
 const INTERNAL_EXACT_KINDS = new Set([
   'monet.inbox',
+  'monet.report',
+  'monet.proactive',
+  'staff.message',
+  'task',
   'flow.step',
   'finding.delegated',
   'engine.notice',
@@ -55,20 +59,18 @@ export function classifyAudience(event) {
   const kind = typeof event?.kind === 'string' ? event.kind : '';
   if (!kind) return { audience: 'internal', notify: false, reason: 'unknown_kind' };
 
-  if (kind === 'staff.chat' || kind === 'staff.message') {
-    return { audience: 'owner_chat', notify: true, reason: 'staff_chat' };
+  if (kind === 'all.staff' || kind === 'all_staff'
+    || (kind === 'staff.chat' && (event?.allStaff === true || event?.group === 'all-staff'))) {
+    return { audience: 'owner_chat', notify: true, reason: 'all_staff' };
   }
-  if (kind === 'monet.report') {
-    return { audience: 'owner_chat', notify: true, reason: 'monet_report' };
-  }
-  if (kind === 'monet.proactive') {
-    return { audience: 'owner_chat', notify: true, reason: 'monet_proactive' };
+  if (kind === 'routine.report' || kind === 'routine') {
+    return { audience: 'owner_chat', notify: true, reason: 'routine_report' };
   }
   if (kind === 'calendar') {
     return { audience: 'owner_chat', notify: true, reason: 'owner_calendar' };
   }
-  if (kind === 'task') {
-    return { audience: 'owner_chat', notify: true, reason: 'owner_task' };
+  if (kind === 'atelier.completed') {
+    return { audience: 'owner_chat', notify: true, reason: 'atelier_completed' };
   }
   if (kind === 'decision.new' || kind === 'decision.failed') {
     const category = resolveDecisionCategory(event);
@@ -83,7 +85,7 @@ export function classifyAudience(event) {
   if (SESSION_INTERNAL_KINDS.has(kind) || kind.startsWith('session.')) {
     return { audience: 'internal', notify: false, reason: 'session_internal' };
   }
-  if (INTERNAL_EXACT_KINDS.has(kind)) {
+  if (INTERNAL_EXACT_KINDS.has(kind) || kind === 'staff.chat') {
     return { audience: 'internal', notify: false, reason: 'internal_event' };
   }
   return { audience: 'internal', notify: false, reason: 'unknown_kind' };

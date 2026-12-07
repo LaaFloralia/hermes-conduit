@@ -1318,6 +1318,7 @@ final class LAAAllStaffFollowupsStore: ObservableObject {
     @Published private(set) var unavailableOnBridge = false
 
     private var lastLoadedAt: Date?
+    private var lastETag: String?
     private var inFlightRefreshTask: Task<Void, Never>?
 
     var activeItems: [LAAAllStaffFollowup] {
@@ -1388,18 +1389,27 @@ final class LAAAllStaffFollowupsStore: ObservableObject {
             self.loading = true
             defer { self.loading = false }
             do {
+                let ifNoneMatch = self.items.isEmpty ? nil : self.lastETag
                 let response: LAABridgeResponse<LAAAllStaffFollowupAPI.ListResponse> = try await bridge.request(
                     method: "GET",
                     path: LAAAllStaffFollowupAPI.basePath,
+                    ifNoneMatch: ifNoneMatch,
                     timeout: 15
                 )
                 self.items = response.data.items
+                self.lastETag = response.etag
                 self.errorMessage = nil
                 self.readIsStale = false
                 self.unavailableOnBridge = false
                 self.lastLoadedAt = Date()
             } catch is CancellationError {
                 return
+            } catch let http as LAABridgeHTTPError where http.status == 304 && !self.items.isEmpty {
+                if let tag = http.currentETag { self.lastETag = tag }
+                self.errorMessage = nil
+                self.readIsStale = false
+                self.unavailableOnBridge = false
+                self.lastLoadedAt = Date()
             } catch let http as LAABridgeHTTPError where http.status == 404 {
                 self.unavailableOnBridge = true
                 self.readIsStale = false
@@ -1562,10 +1572,12 @@ final class LAAAllStaffFollowupsStore: ObservableObject {
             timeout: 20
         )
         items.removeAll { $0.id == id }
+        lastETag = nil
         errorMessage = nil
     }
 
     private func upsert(_ item: LAAAllStaffFollowup) {
+        lastETag = nil
         if let idx = items.firstIndex(where: { $0.id == item.id }) {
             items[idx] = item
         } else {

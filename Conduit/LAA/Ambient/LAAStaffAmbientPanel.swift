@@ -220,30 +220,35 @@ struct LAAStaffAmbientPanel: View {
         case .loaded(let list) where list.isEmpty:
             routineMarkOnly
         case .loaded(let list):
-            ForEach(list) { routine in
-                HStack(alignment: .firstTextBaseline, spacing: LAASpacing.x2) {
-                    Text(verbatim: routine.mark.rawValue)
-                        .laaTextStyle(.note)
-                        .foregroundStyle(routine.mark == .attention ? LAAColor.attention : LAAColor.link)
-                        .accessibilityHidden(true)
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text(verbatim: routine.title)
-                            .laaTextStyle(.secondary).fontWeight(.medium)
-                            .foregroundStyle(LAAColor.text)
-                            .lineLimit(2)
-                        if !routine.detail.isEmpty {
-                            Text(verbatim: routine.detail)
-                                .laaTextStyle(.note)
-                                .foregroundStyle(LAAColor.secondaryText)
-                                .lineLimit(1)
+            VStack(alignment: .leading, spacing: LAASpace.s8) {
+                ForEach(list) { routine in
+                    let cardShape = RoundedRectangle(cornerRadius: LAARadius.button, style: .continuous)
+                    HStack(alignment: .firstTextBaseline, spacing: LAASpacing.x2) {
+                        Text(verbatim: routine.mark.rawValue)
+                            .laaTextStyle(.note)
+                            .foregroundStyle(routine.mark == .attention ? LAAColor.attention : LAAColor.link)
+                            .accessibilityHidden(true)
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(verbatim: routine.title)
+                                .laaTextStyle(.secondary).fontWeight(.medium)
+                                .foregroundStyle(LAAColor.text)
+                                .lineLimit(2)
+                            if !routine.detail.isEmpty {
+                                Text(verbatim: routine.detail)
+                                    .laaTextStyle(.note)
+                                    .foregroundStyle(LAAColor.secondaryText)
+                                    .lineLimit(1)
+                            }
                         }
+                        Spacer(minLength: 0)
                     }
-                    Spacer(minLength: 0)
+                    .padding(.horizontal, LAASpace.s12)
+                    .padding(.vertical, LAASpace.s12)
+                    .frame(maxWidth: .infinity, minHeight: 48 * s, alignment: .leading)
+                    .background(LAAColor.surface, in: cardShape)
+                    .overlay(cardShape.strokeBorder(LAAColor.separator, lineWidth: LAAStroke.rule))
+                    .accessibilityElement(children: .combine)
                 }
-                .padding(.vertical, LAASpacing.x2)
-                .frame(minHeight: 48 * s, alignment: .leading)
-                .overlay(alignment: .bottom) { Rectangle().fill(LAAColor.separator).frame(height: 1) }
-                .accessibilityElement(children: .combine)
             }
         }
     }

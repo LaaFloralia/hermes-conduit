@@ -440,9 +440,22 @@ export function detectReportDebt({
       }
     }
   }
+function isLikelyConfirmationReply(text) {
+  const clean = String(text ?? '').trim();
+  if (!clean) return false;
+  // Multi-item numbered/bulleted batches are new owner request batches, not confirmation replies.
+  const lines = clean.split(/\r?\n/).map((line) => line.trim()).filter(Boolean);
+  const numberedOrBulleted = lines.filter((line) => /^(?:\d+[.)．、]|[-*・■●])\s*/u.test(line)).length;
+  if (numberedOrBulleted >= 2 || clean.length > 240) return false;
+  if (/^(?:はい|いいえ|OK|ok|了解|承認|進めて|お願い|頼む|それで|問題ない|大丈夫|やめて|中止|差し戻|保留|案?[A-E1-5]|[A-E1-5]で)/iu.test(clean)) {
+    return true;
+  }
+  return /(?:承認|進めて|了解|OK|問題ない|それでお願い|差し戻|キャンセル|中止|やめて|却下|採用|保留|案[A-E1-5]|で進め|にして)/iu.test(clean);
+}
+
   for (const row of sortedAssistant) {
     if (row.author !== 'monet' || !row.settled || !row.uid || row.mentionsStaff) continue;
-    const answeringOwner = sortedOwners.find((m) => m.rowId > row.rowId) ?? null;
+    const answeringOwner = sortedOwners.find((m) => m.rowId > row.rowId && isLikelyConfirmationReply(m.text)) ?? null;
     const existingAuto = autoConfirmByReplyUid.get(row.uid) ?? null;
     if (existingAuto && answeringOwner) {
       clearConfirmations.push({

@@ -18,12 +18,12 @@ final class LAAUsageBarRenderingTests: XCTestCase {
     private let now = LAAUsageFixtures.now
     private let scale: CGFloat = 3
 
-    /// Claude 5h, Claude 7d, Fable, Google 5h, Google 7d: every one of 0, 1,
-    /// 50, 99 and 100 in more than one row.
+    /// Claude 7d, Fable, Google 5h, Google 7d: every one of 0, 1, 50, 99 and 100
+    /// across segmented micro-block meters.
     private static let sets: [[Double]] = [
-        [1, 50, 99, 100, 0],
-        [99, 1, 50, 0, 100],
-        [0, 100, 1, 99, 50],
+        [50, 99, 100, 0],
+        [1, 50, 0, 100],
+        [100, 1, 99, 50],
     ]
 
     func testWidgetBarsTrackTheShareInEveryMode() throws {
@@ -36,12 +36,11 @@ final class LAAUsageBarRenderingTests: XCTestCase {
                         let name = "bar-\(index)-\(Int(size.width))-\(Self.modeName(mode))-\(style == .dark ? "dark" : "light")"
                         let image = try capture(entry, size: size, mode: mode, style: style, name: name)
                         let bars = Self.bars(in: image, mode: mode, style: style)
-                        XCTAssertEqual(bars.count, 5, "\(name): bars found")
+                        XCTAssertEqual(bars.count, 4, "\(name): segmented bars found")
                         for (bar, share) in zip(bars, shares) {
-                            // A nonzero share keeps a 2pt sliver; antialiasing adds a pixel.
-                            let floor = share > 0 ? 2 * scale / CGFloat(bar.track) : 0
-                            let expected = max(share / 100, Double(floor))
-                            XCTAssertEqual(bar.share, expected, accuracy: 0.02, "\(name): row showing \(Int(share))%")
+                            XCTAssertGreaterThanOrEqual(bar.totalBlocks, LAAUsageMeterTrack.minSegments, "\(name): segmented block count")
+                            let expectedFilled = LAAUsageMeterTrack.filledSegments(fraction: share / 100, total: bar.totalBlocks)
+                            XCTAssertEqual(bar.filledBlocks, expectedFilled, "\(name): row showing \(Int(share))% (\(bar.filledBlocks)/\(bar.totalBlocks))")
                         }
                     }
                 }
@@ -64,10 +63,9 @@ final class LAAUsageBarRenderingTests: XCTestCase {
 
     private func entry(_ shares: [Double]) throws -> LAAEmployeeWidgetEntry {
         let rows: [[String: Any]] = [
-            F.quota("claude", label: "Claude", windows: [F.window("Session", shares[0], minutes: 300, reset: 7200),
-                                                         F.window("Weekly", shares[1], minutes: 10_080, reset: 4 * 86_400)],
-                    fable: F.fable(shares[2])),
-            F.google("sub2", active: true, fiveHour: shares[3], weekly: shares[4]),
+            F.quota("claude", label: "Claude", windows: [F.window("Weekly", shares[0], minutes: 10_080, reset: 4 * 86_400)],
+                    fable: F.fable(shares[1])),
+            F.google("ultra", active: true, fiveHour: shares[2], weekly: shares[3]),
         ]
         let usage = LAAWidgetUsageBuilder.make(items: try F.decode(rows), receivedAt: now)
         let snapshot = WidgetSnapshot(appLanguage: "ja", currentWorkspaceID: nil, workspaces: []).withUsage(usage)
@@ -76,46 +74,48 @@ final class LAAUsageBarRenderingTests: XCTestCase {
 
     // MARK: Measuring
 
-    struct Bar { let track: Int; let filled: Int; var share: Double { Double(filled) / Double(track) } }
+    struct Bar { let totalBlocks: Int; let filledBlocks: Int; var share: Double { Double(filledBlocks) / Double(max(1, totalBlocks)) } }
 
-    /// The bars, top to bottom: pixel rows in the Usage column where one run
-    /// of drawn pixels spans most of the column (text never does), measured
-    /// on the middle row of each 4pt band.
+    /// The segmented block bars, top to bottom: pixel bands where uniformly spaced
+    /// rectangular blocks span most of the Usage column, measured at each band's middle row.
     static func bars(in image: RGBAImage, mode: WidgetRenderingMode, style: UIUserInterfaceStyle) -> [Bar] {
         let track = RGBAImage.Pixel(LAAColor.separator, style: style)
         let left = image.width / 2
         var bands: [[Int]] = []
         for y in 0..<image.height {
-            let run = longestRun(image, y: y, from: left)
-            guard run.count > (image.width - left) / 2 else { continue }
-            if let last = bands.last?.last, last == y - 1 { bands[bands.count - 1].append(y) } else { bands.append([y]) }
+            let blocks = blockRuns(image, y: y, from: left)
+            guard blocks.count >= LAAUsageMeterTrack.minSegments,
+                  let first = blocks.first, let last = blocks.last,
+                  (last.upperBound - first.lowerBound) > (image.width - left) / 2 else { continue }
+            if let lastY = bands.last?.last, lastY == y - 1 { bands[bands.count - 1].append(y) } else { bands.append([y]) }
         }
         return bands.map { band in
             let y = band[band.count / 2]
-            let run = longestRun(image, y: y, from: left)
-            let filled: Int
-            switch mode {
-            case .fullColor:
-                // A fill pixel is far from the track's colour.
-                filled = run.prefix { distance(image.pixel($0, y), track) > 40 }.count
-            default:
-                filled = run.prefix { image.pixel($0, y).a > 200 }.count
-            }
-            return Bar(track: run.count, filled: filled)
+            let blocks = blockRuns(image, y: y, from: left)
+            let filled = blocks.filter { run in
+                let midX = (run.lowerBound + run.upperBound) / 2
+                let p = image.pixel(midX, y)
+                switch mode {
+                case .fullColor: return distance(p, track) > 40
+                default: return p.a > 200
+                }
+            }.count
+            return Bar(totalBlocks: blocks.count, filledBlocks: filled)
         }
     }
 
-    private static func longestRun(_ image: RGBAImage, y: Int, from left: Int) -> Range<Int> {
-        var best = left..<left, start: Int?
+    private static func blockRuns(_ image: RGBAImage, y: Int, from left: Int) -> [Range<Int>] {
+        var runs: [Range<Int>] = []
+        var start: Int?
         for x in left...image.width {
             let drawn = x < image.width && image.pixel(x, y).a > 20
             if drawn, start == nil { start = x }
             if !drawn, let s = start {
-                if x - s > best.count { best = s..<x }
+                if x - s >= 4 { runs.append(s..<x) }
                 start = nil
             }
         }
-        return best
+        return runs
     }
 
     private static func distance(_ a: RGBAImage.Pixel, _ b: RGBAImage.Pixel) -> Int {

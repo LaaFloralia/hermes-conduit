@@ -115,9 +115,7 @@ struct LAAWorkProjectsSection: View {
                     .laaTextStyle(.secondary).foregroundStyle(LAAColor.secondaryText)
             }
             if !visibleProjects.isEmpty {
-                // Each row's bottom rule is its meter's track (SPEC § B), so
-                // the list draws no separators of its own.
-                VStack(spacing: 0) {
+                VStack(spacing: LAASpace.s12) {
                     ForEach(visibleProjects) { project in
                         LAAWorkSwipeRow(id: project.id, openID: $openRow,
                                         leading: .init(title: project.isArchived ? LAACopy.WorkTab.unarchive : LAACopy.WorkTab.archive,

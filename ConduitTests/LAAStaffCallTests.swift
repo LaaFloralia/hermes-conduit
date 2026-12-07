@@ -64,15 +64,15 @@ final class LAAStaffCallTests: XCTestCase {
         let expected: [String: String] = ["monet": "Monet", "argus": "Argus", "cfo": "Morgan",
                                           "cio": "Shannon", "cos": "Merlin",
                                           "cso": "Talos", "cto": "Ada", "researcher": "Fermi",
-                                          "design": "Iris", "soap": "薬用石鹸",
+                                          "design": "Iris",
                                           "monet-uncensored": "Monet（無検閲）"]
         for (id, name) in expected {
             XCTAssertEqual(LAAStaff(profile: "laa-\(id)")?.name, name)
         }
         XCTAssertNil(LAAStaff(profile: "default"))
         XCTAssertNil(LAAStaff(profile: "laa-other"))
-        // Retired profiles stay hidden; Soap was restored as dispatch contractor (2026-12-07).
-        for retired in ["laa-ciel", "laa-ciel-uncensored", "laa-cmo", "laa-monet-dots", "laa-duet"] {
+        // Retired / backend-only profiles stay hidden from Chat.
+        for retired in ["laa-ciel", "laa-ciel-uncensored", "laa-cmo", "laa-monet-dots", "laa-duet", "laa-soap"] {
             XCTAssertNil(LAAStaff(profile: retired))
         }
     }
@@ -99,12 +99,11 @@ final class LAAStaffCallTests: XCTestCase {
         XCTAssertTrue(LAAStaff.isHidden(profile: "laa-monet-dots"))
 
         let soap = WidgetWorkspaceID(dashboardID: UUID(), profile: "laa-soap")
-        XCTAssertNotNil(WidgetLaunchLink(action: .employeeChat, workspace: soap, reference: nil))
+        XCTAssertNil(WidgetLaunchLink(action: .employeeChat, workspace: soap, reference: nil))
         XCTAssertNil(LAAWidgetEmployee.forProfile("laa-soap"))
-        XCTAssertFalse(LAAStaff.soap.supportsCalls)
         XCTAssertNil(LAAEmployeeCallPlan.make(profile: "laa-soap", engine: .localLive, savedVoice: nil))
         XCTAssertNil(LAAEmployeeCallPlan.make(profile: "laa-soap", engine: .geminiLive, savedVoice: nil))
-        XCTAssertFalse(LAAStaff.isHidden(profile: "laa-soap"))
+        XCTAssertTrue(LAAStaff.isHidden(profile: "laa-soap"))
     }
 
     func testEveryStaffProfileSupportsEmployeeChatAndURLRoundTrip() throws {

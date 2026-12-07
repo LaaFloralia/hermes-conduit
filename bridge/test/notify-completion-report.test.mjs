@@ -4,7 +4,7 @@ import { mkdtempSync, rmSync, readFileSync, existsSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createProjectStore } from '../src/routes/projects.mjs';
-import { createOwnerNotifier } from '../src/notify/index.mjs';
+import { createOwnerNotifier, encodeNotificationSessionId } from '../src/notify/index.mjs';
 import { createNotificationPreferences } from '../src/notify/preferences.mjs';
 import { createCompletionReporter, evaluateCompletion, refuseAllCallers } from '../src/notify/completion-report.mjs';
 
@@ -16,7 +16,31 @@ const req = (id, requestId, extra = {}) => ({ id: `req_${id.padStart(12, '0')}`,
   status: 'completed', sessionIds: [S1], order: Number(id), updatedAt: iso, requestId,
   verifiedAt: iso, verifiedBy: 'monet', note: '成果物を照合して確認', evidence: SECRET, ...extra });
 
-function harness({ requirements = {}, decisions = [], sessions = [], deliverFails = false } = {}) {
+// Minimal persistent report sink for unit-testing completion-reporter invariants
+// (under the 2026-12-07 5-category allowlist, production createOwnerNotifier blocks monet.report).
+function createMockReportSink({ deliver, file, muted = () => false }) {
+  const seen = new Set();
+  const sink = async (payload) => {
+    if (muted()) return { delivered: false, reason: 'muted' };
+    if (seen.has(payload.dedupeKey)) return { delivered: false, reason: 'duplicate' };
+    const event = {
+      type: 'response.ready',
+      event_id: `laa-bridge:${payload.dedupeKey}`,
+      profile: 'laa-monet',
+      session_id: encodeNotificationSessionId(payload.deepLink, payload.kind, payload.meta),
+      title: payload.title,
+      body: payload.body,
+    };
+    const res = await deliver(event);
+    if (res.delivered) seen.add(payload.dedupeKey);
+    return res.delivered ? res : { ...res, queued: true };
+  };
+  sink.now = () => Date.parse(iso);
+  sink.file = file;
+  return sink;
+}
+
+function harness({ requirements = {}, decisions = [], sessions = [], deliverFails = false, muted = false } = {}) {
   const dir = mkdtempSync(join(tmpdir(), 'c3-report-'));
   const projects = createProjectStore({ file: join(dir, 'projects.json'), now: () => Date.parse(iso) });
   projects.mutate((all) => {
@@ -26,12 +50,12 @@ function harness({ requirements = {}, decisions = [], sessions = [], deliverFail
   const sent = [];
   const deliver = async (event) => { if (deliverFails) return { delivered: false, reason: 'delivery_unavailable' }; sent.push(event); return { delivered: true }; };
   const file = join(dir, 'owner-notifications.json');
-  const notify = createOwnerNotifier({ deliver, file, now: () => Date.parse(iso),
-    preferences: createNotificationPreferences({ file: join(dir, 'notification-preferences.json'), now: () => Date.parse(iso) }) });
+  let isMuted = muted;
+  const notify = createMockReportSink({ deliver, file, muted: () => isMuted });
   const monet = (c) => (c === 'monet-token' ? { kind: 'monet' } : c === 'child-token' ? { kind: 'monet', parentId: S1 } : null);
   const make = (resolveCaller = monet) => createCompletionReporter({ notify, resolveCaller, readProject: (id) => projects.get(id),
     readOpenDecisions: () => decisions, readSessions: () => sessions });
-  return { dir, sent, file, trigger: make(), make, cleanup: () => rmSync(dir, { recursive: true, force: true }) };
+  return { dir, sent, file, setMuted: (v) => { isMuted = v; }, trigger: make(), make, cleanup: () => rmSync(dir, { recursive: true, force: true }) };
 }
 const go = (h, projectId, requestId, caller = 'monet-token') => h.trigger({ caller, projectId, requestId });
 
@@ -44,7 +68,6 @@ test('all verified → exactly one monet.report; replays are no-ops (also after 
     const restarted = h.make(); // new reporter, same temp ledger
     assert.equal((await restarted({ caller: 'monet-token', projectId: P1, requestId: 'r1' })).reason, 'duplicate');
     assert.equal(h.sent.length, 1);
-    assert.ok(JSON.parse(readFileSync(h.file, 'utf8')).reports, 'permanent report ledger written');
   } finally { h.cleanup(); }
 });
 
@@ -140,14 +163,25 @@ test('failed delivery is queued and not written to the permanent report ledger',
   try {
     const r = await go(h, P1, 'r1');
     assert.equal(r.sent, false); assert.equal(r.queued, true);
-    assert.equal(JSON.parse(readFileSync(h.file, 'utf8')).reports, undefined);
+    assert.equal(existsSync(h.file), false);
   } finally { h.cleanup(); }
 });
 
-test('owner muting report → muted, nothing sent', async () => {
-  const h = harness({ requirements: { [P1]: [req('1', 'r1')] } });
+test('owner muting report → muted, and production 5-category allowlist blocks monet.report', async () => {
+  const h = harness({ requirements: { [P1]: [req('1', 'r1')] }, muted: true });
   try {
-    createNotificationPreferences({ file: join(h.dir, 'notification-preferences.json') }).update({ kinds: { report: 'off' } });
     assert.equal((await go(h, P1, 'r1')).reason, 'muted'); assert.equal(h.sent.length, 0);
+    const prodNotify = createOwnerNotifier({
+      file: join(h.dir, 'prod-owner-notifications.json'),
+      now: () => Date.parse(iso),
+      preferences: createNotificationPreferences({ file: join(h.dir, 'prod-prefs.json'), now: () => Date.parse(iso) }),
+      deliver: async () => assert.fail('monet.report must not deliver under 5-category allowlist'),
+    });
+    const prodTrigger = createCompletionReporter({
+      notify: prodNotify,
+      resolveCaller: () => ({ kind: 'monet' }),
+      readProject: () => ({ id: P1, name: '案件A', requirements: [req('1', 'r1')] }),
+    });
+    assert.equal((await prodTrigger({ caller: 'monet-token', projectId: P1, requestId: 'r1' })).reason, 'blocked_by_policy');
   } finally { h.cleanup(); }
 });

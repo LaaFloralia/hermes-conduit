@@ -35,13 +35,154 @@ CODE = re.compile(r'\b([A-Za-z][A-Za-z0-9]*(?:_[A-Za-z0-9]+)+)\b')  # snake_case
 LAA_AGENT = Path.home() / '.local/bin/laa-agent'
 MONET, ROUTINES = 'laa-monet', 'routines'
 
+# Low-signal housekeeping routines suppressed from owner reports/pushes unless failing or recovering.
+NOISY_JOB_PATTERNS = (
+    re.compile(r'デイリーノート|daily[-_\s]?note|brain[-_\s]?daily', re.IGNORECASE),
+    re.compile(r'会話の控え|session[-_\s]?ledger|work[-_\s]?followup', re.IGNORECASE),
+    re.compile(r'既定モデル切替|インスピレーション自動収集', re.IGNORECASE),
+)
+# Signals that indicate actionable / important content even in short reports.
+IMPORTANT_CONTENT_RE = re.compile(
+    r'(障害|失敗|エラー|error|failed|exception|timeout|警告|アラート|期限|締切|当選|'
+    r'読めなかった|確認不能|確認必要|要確認|要対応|未処理|更新あり|新着\s*[1-9]|'
+    r'必要(?:な物|あり)|動く必要|直りました|修理|BUS-\d+|blocked|critical|urgent)',
+    re.IGNORECASE,
+)
+# Low-signal "nothing to report / all clear / housekeeping completed" statements.
+NOOP_LINE_RE = re.compile(
+    r'^(?:[-*・•]\s*)?(?:'
+    r'no_report|\[silent\]|silent|no_reply|no\s+changes?|nothing\s+to\s+report|all\s+clear|ok\.?|'
+    r'(?:特記事項|新着|変更|更新|問題|異常|該当|対象|要確認|未処理|エラー|障害|差分|漏れ)'
+    r'(?:は)?(?:なし|ありません|0件|ゼロ)(?:です)?[。.]?|'
+    r'(?:対応不要|確認不要|再チェック不要|報告不要|スキップ\s*ok|報告本文がありません)[。.]?|'
+    r'(?:デイリーノート|daily\s*note).{0,30}(?:作成|更新|追記|保存|完了|問題なし|変更なし)[。.]?|'
+    r'(?:自動反映スキップ|既にcommit[・/]push済み)(?:（[^）]*）)?[。.]?'
+    r')$',
+    re.IGNORECASE,
+)
+BOILERPLATE_LINE_RE = re.compile(
+    r'^(?:以上(?:です)?[。.]?|ご確認(?:を)?お願いします[。.]?|よろしくお願いします[。.]?|'
+    r'以下(?:が|のとおり).{0,24}[：:。.]?|詳細(?:は|については).{0,40}(?:参照|確認)[。.]?)$'
+)
+TABLE_SEP_RE = re.compile(r'^\|?(?:\s*:?-{2,}:?\s*\|)+\s*:?-{2,}:?\s*\|?$')
+RULE_LINE_RE = re.compile(r'^[-=*_─━]{3,}\s*$')
+REDUNDANT_NAME_PREFIXES = (
+    'Monet｜', 'Euler｜', 'Merlin｜', 'Ada｜', 'Morgan｜', 'Shannon｜', 'Sherlock｜', 'Talos｜', 'Argus｜',
+    'Monet:', 'Euler:', 'Merlin:', 'Ada:', 'Morgan:', 'Shannon:', 'Sherlock:', 'Talos:', 'Argus:',
+    '現職業務｜', 'Studio｜', 'キャンペーン・助成金｜', 'LAA完成 v2｜',
+)
+SCHEDULE_SUFFIX_RE = re.compile(
+    r'[（(](?:毎日[^）)]*|毎時[^）)]*|毎週[^）)]*|毎月[^）)]*|[月火水木金土日・、]+[\d:〜～\-]+|'
+    r'第\d+[月火水木金土日][^）)]*|\d+[〜～\-]\d+日[^）)]*|直接実行|全repo[^）)]*)[）)]\s*$'
+)
+
+
+def clean_job_name(raw):
+    """Concise display name without redundant staff prefixes or schedule suffixes."""
+    text = ' '.join(str(raw or '').split()).strip()
+    for prefix in REDUNDANT_NAME_PREFIXES:
+        if text.startswith(prefix):
+            text = text[len(prefix):].strip()
+            break
+    text = SCHEDULE_SUFFIX_RE.sub('', text).strip()
+    return text or ' '.join(str(raw or '').split()).strip()
+
+
+def _is_noisy_job(job):
+    haystack = f"{job.get('id', '')} {job.get('name', '')}"
+    return any(pat.search(haystack) for pat in NOISY_JOB_PATTERNS)
+
+
+def is_important_routine_report(job, content, *, for_failure=False):
+    """Filter routine reports to important/actionable updates only (failures always pass)."""
+    if for_failure or failure_signature(content, for_failure) is not None:
+        return True
+    raw = str(content or '').strip()
+    if not raw or raw == 'NO_REPORT':
+        return False
+    if _is_noisy_job(job):
+        return False
+    lines = [line.strip() for line in raw.splitlines() if line.strip() and not RULE_LINE_RE.match(line.strip())
+             and not TABLE_SEP_RE.match(line.strip())]
+    if not lines:
+        return False
+    if IMPORTANT_CONTENT_RE.search(raw):
+        return True
+    # Suppress when every substantive line is a no-op / all-clear / boilerplate message.
+    meaningful = []
+    for line in lines:
+        plain = re.sub(r'^[#>*\-\s•・]+', '', line).strip()
+        plain = re.sub(r'\*\*([^*]+)\*\*', r'\1', plain).strip()
+        if not plain or BOILERPLATE_LINE_RE.match(plain) or NOOP_LINE_RE.match(plain):
+            continue
+        meaningful.append(plain)
+    return bool(meaningful)
+
+
+def format_concise_report(content, *, max_lines=6, max_chars=420):
+    """Keep only essential content lines in a compact format suitable for chat cards & pushes."""
+    raw = str(content or '').strip()
+    if not raw:
+        return ''
+    out = []
+    total_chars = 0
+    truncated = False
+    for raw_line in raw.splitlines():
+        line = raw_line.strip()
+        if not line:
+            continue
+        if line.startswith(('@image:', '@file:', 'MEDIA:')):
+            out.append(line)
+            continue
+        if RULE_LINE_RE.match(line) or TABLE_SEP_RE.match(line):
+            continue
+        # Flatten Markdown table rows into compact bullet text.
+        if line.startswith('|') and line.endswith('|') and line.count('|') >= 2:
+            cells = [c.strip() for c in line.strip('|').split('|') if c.strip()]
+            if not cells:
+                continue
+            # Skip table header rows like 期限 | 残日数 | 分類
+            if len(cells) >= 3 and any(h in cells[0] for h in ('期限', '項目', '対象', '日付', '名前')):
+                continue
+            line = '・' + ' / '.join(cells[:4])
+        # Strip heavy Markdown heading prefixes & generic headings.
+        heading_match = re.match(r'^#{1,6}\s+(.+)$', line)
+        if heading_match:
+            heading = heading_match.group(1).strip()
+            if heading in ('概要', '詳細', 'まとめ', 'サマリー', 'Summary', 'Details'):
+                continue
+            line = heading
+        # Drop pure boilerplate closings.
+        plain_check = re.sub(r'\*\*([^*]+)\*\*', r'\1', line).strip()
+        if BOILERPLATE_LINE_RE.match(plain_check):
+            continue
+        # Skip bare URL lines when we already have a description line above.
+        if re.match(r'^https?://\S+$', line) and out:
+            continue
+        if len(out) >= max_lines or total_chars + len(line) > max_chars:
+            if not out:
+                out.append(line[:max_chars - 1].rstrip() + '…')
+            else:
+                truncated = True
+            break
+        out.append(line)
+        total_chars += len(line) + 1
+    if not out:
+        return raw[:max_chars]
+    result = '\n'.join(out)
+    if truncated and not result.endswith('…'):
+        result = result.rstrip() + '…'
+    return result
+
 
 def handles(profile):
     return profile in STAFF
 
 
 def quiets(job_id, *, for_failure=False):
-    """The staff chat's push replaces the run's, even from a different profile."""
+    """The staff chat's push replaces the run's, even from a different profile.
+    Also silences non-failure local/housekeeping cron runs so noisy jobs like daily-note
+    creation never spam owner notifications."""
     try:
         from hermes_constants import get_hermes_home
         home = Path(get_hermes_home())
@@ -52,8 +193,15 @@ def quiets(job_id, *, for_failure=False):
                 continue
             targets = (job.get('failure_deliver') if for_failure else None) or job.get('deliver', '')
             targets = targets if isinstance(targets, (list, tuple)) else str(targets).split(',')
-            return any(str(target).strip().startswith('bot-chat:') and
-                       handles(str(target).strip().partition(':')[2]) for target in targets)
+            normalized = [str(target).strip() for target in targets if str(target).strip()]
+            if any(t.startswith('bot-chat:') and handles(t.partition(':')[2]) for t in normalized):
+                return True
+            if not for_failure:
+                if _is_noisy_job(job):
+                    return True
+                if normalized and all(t == 'local' for t in normalized):
+                    return True
+            return False
     except (OSError, ValueError, TypeError):
         pass
     return False
@@ -109,8 +257,11 @@ def compose(job, content, profile, db, *, for_failure, now, fix):
     if signature is None:
         db.execute('DELETE FROM routine_failures WHERE job_key=?', (key,))
         if row and row[1] >= 2:
-            return f"直りました{('（' + row[2] + '）') if row[2] else ''}。\n\n{content}", 'recovered', None, row[2]
-        return content, 'shown', None, None
+            concise = format_concise_report(content)
+            return f"直りました{('（' + row[2] + '）') if row[2] else ''}。\n\n{concise}", 'recovered', None, row[2]
+        if not is_important_routine_report(job, content, for_failure=False):
+            return None, 'filtered', None, None
+        return format_concise_report(content), 'shown', None, None
     count = row[1] + 1 if row and row[0] == signature else 1
     fix_ref = row[2] if row and row[0] == signature else None
     if count == 2:
@@ -118,7 +269,7 @@ def compose(job, content, profile, db, *, for_failure, now, fix):
     db.execute('INSERT OR REPLACE INTO routine_failures VALUES (?,?,?,?,COALESCE((SELECT first_at FROM routine_failures '
                'WHERE job_key=? AND signature=?),?),?)', (key, signature, count, fix_ref, key, signature, now, now))
     if count == 1:
-        return content, 'failure', signature, None
+        return format_concise_report(content), 'failure', signature, None
     if count == 2:
         where = f"タスク {fix_ref}" if fix_ref else 'タスクへの登録に失敗、実行記録に残しています'
         first = next((line for line in str(content).splitlines() if line.strip() and line.strip() != '[CRON_FAILURE]'), '')
@@ -183,7 +334,7 @@ def store_report(job, content, profile, *, write_note, send, receipt_path, muted
         else:
             # A retried run re-shows the decided text, never re-decides the repeat rule.
             outcome, fix_ref = done
-            text = None if outcome == 'suppressed' else content
+            text = None if outcome in ('suppressed', 'filtered') else format_concise_report(content)
         receipt = {'status': 'suppressed' if text is None else 'shown', 'destination': 'bot-chat:' + profile,
                    'event_id': event_id, 'delivery_id': identity, 'outcome': outcome, 'fix_ref': fix_ref}
         if text is None:
@@ -194,9 +345,10 @@ def store_report(job, content, profile, *, write_note, send, receipt_path, muted
         previous = db.execute('SELECT sent_at FROM notifications WHERE event_id=?', (event_id,)).fetchone()
         if previous is None:
             if not muted:
+                job_title = clean_job_name(job.get('name') or job['id'])
                 send({'event_id': event_id, 'profile': MONET, 'speaker': profile, 'session_id': chat,
-                      'title': f"{STAFF[profile]} · {' '.join(str(job.get('name') or job['id']).split())}",
-                      'body': text[:500]})
+                      'title': f"{STAFF[profile]} · {job_title}",
+                      'body': text[:360]})
             db.execute('INSERT INTO notifications VALUES (?,?)', (event_id, None if muted else now()))
             sent_at = None if muted else now()
         else:
@@ -287,8 +439,8 @@ def show(job, content, profile, *, for_failure=False):
         root = home.parent.parent if home.parent.name == 'profiles' else home
 
         def write_note(text, key):
-            # The staff member's name leads the card's title, so Monet reading 定期実行 knows who reported.
-            titled = {**view, 'name': f"{STAFF[profile]} · {view['name']}"}
+            # Concise routine name leads the card's title under the responsible staff member.
+            titled = {**view, 'name': f"{STAFF[profile]} · {clean_job_name(view['name'])}"}
             return write_group_note(home, cron_bot_chat.note_text(titled, text), key, profile, for_failure)
 
         def send(event):
