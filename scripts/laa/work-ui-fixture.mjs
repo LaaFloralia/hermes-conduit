@@ -485,7 +485,7 @@ const resetDecisions = () => {
   resetBoards();
   showcaseDecisions = [
     {
-      id: 'dec_0000000000000b31', ref: 'J31', status: 'open', category: 'owner',
+      id: 'dec_0000000000000b31', ref: 'J31', status: 'open', category: 'owner', audience: 'owner',
       title: '配信前の最終確認をどの端末で行うか',
       summary: 'TestFlight版の確認を今日中に終える必要があります。iPhoneだけで足りるか、Macの導入版も同時に見るかを決めてください。',
       options: [
@@ -497,7 +497,7 @@ const resetDecisions = () => {
       createdAt: iso(-1), updatedAt: iso(-1), answer: null, delivery: null, images: [],
     },
     {
-      id: 'dec_0000000000000b29', ref: 'J29', status: 'open', category: 'owner',
+      id: 'dec_0000000000000b29', ref: 'J29', status: 'open', category: 'owner', audience: 'owner',
       title: '判断カードの推奨表示を1行にまとめるか',
       summary: '推奨の選択肢を題の下に1行で示す案と、開いてから見せる案があります。一覧で読める量が変わります。',
       options: [
@@ -510,7 +510,7 @@ const resetDecisions = () => {
       images: MEDIA_IMAGES.slice(0, 2).map(({ id, width, height }) => ({ id, width, height })),
     },
     {
-      id: 'dec_0000000000000b30', ref: 'J30', status: 'open', category: 'delegable',
+      id: 'dec_0000000000000b30', ref: 'J30', status: 'open', category: 'delegable', audience: 'monet',
       title: '見本の撮影を明暗どちらから始めるか',
       summary: '作業順だけの判断です。結果は変わりません。',
       options: [
@@ -522,7 +522,7 @@ const resetDecisions = () => {
       createdAt: iso(-3), updatedAt: iso(-3), answer: null, delivery: null, images: [],
     },
     {
-      id: 'dec_0000000000000b27', ref: 'J27', status: 'answered', category: 'owner',
+      id: 'dec_0000000000000b27', ref: 'J27', status: 'answered', category: 'owner', audience: 'owner',
       title: '旧名の表記をいつ切り替えるか',
       summary: '配信と同時に切り替えるか、次の版まで待つかの判断です。',
       options: [
@@ -537,7 +537,7 @@ const resetDecisions = () => {
       images: [],
     },
     {
-      id: 'dec_0000000000000b26', ref: 'J26', status: 'answered', category: 'owner',
+      id: 'dec_0000000000000b26', ref: 'J26', status: 'answered', category: 'owner', audience: 'owner',
       title: '週次レビューの時刻を月曜の朝に移すか',
       summary: '日曜の夜から月曜の朝へ移す提案です。',
       options: [
@@ -552,7 +552,7 @@ const resetDecisions = () => {
       images: [],
     },
     {
-      id: 'dec_0000000000000b22', ref: 'J22', status: 'answered', category: 'owner',
+      id: 'dec_0000000000000b22', ref: 'J22', status: 'answered', category: 'owner', audience: 'owner',
       title: '一覧の間隔を12にそろえるか',
       summary: 'カードの間を12、節の間を32にそろえました。',
       options: [
@@ -567,7 +567,7 @@ const resetDecisions = () => {
       images: MEDIA_IMAGES.filter((i) => i.option === 0 || i.option === 1).map(({ id, width, height, option }) => ({ id, width, height, option })),
     },
     {
-      id: 'dec_0000000000000b21', ref: 'J21', status: 'answered', category: 'delegable',
+      id: 'dec_0000000000000b21', ref: 'J21', status: 'answered', category: 'delegable', audience: 'monet',
       title: '検証ログの保存先をどこにするか',
       summary: '保存先だけの判断のため、Monetが回答しました。',
       options: [
@@ -583,7 +583,7 @@ const resetDecisions = () => {
     },
   ];
   decisions = [
-    { id: DECISION_IDS.hp, ref: 'J1', status: 'open', title: 'HPの公開日を決める',
+    { id: DECISION_IDS.hp, ref: 'J1', status: 'open', category: 'owner', audience: 'owner', title: 'HPの公開日を決める',
       summary: '新しいHPは公開できる状態です。告知の準備に合わせて公開日を1つ選んでください。選んだ日に合わせて告知文と予約投稿を整えます。',
       options: [
         { label: '11月15日（土）に公開', detail: '準備は完了。告知は前日に出します。', recommended: true },
@@ -593,7 +593,7 @@ const resetDecisions = () => {
       allowOther: true, impact: '公開日に合わせてSNSの告知予約が決まります。', deadline: iso(5),
       source: { paseoAgentId: 'agent-fixture-hp', sessionId: null, name: 'HP｜公開準備' }, sourceRef: 'S4',
       createdAt: iso(-2), updatedAt: iso(-2), answer: null, delivery: null },
-    { id: DECISION_IDS.card, ref: null, status: 'open', title: '名刺の紙を選ぶ',
+    { id: DECISION_IDS.card, ref: null, status: 'open', category: 'owner', audience: 'owner', title: '名刺の紙を選ぶ',
       summary: '試し刷りの2種から選んでください。',
       options: [
         { label: 'マットな白', detail: '文字がくっきり読めます。', recommended: true },
@@ -602,7 +602,7 @@ const resetDecisions = () => {
       allowOther: true, impact: null, deadline: iso(72),
       source: { paseoAgentId: 'agent-fixture-card', sessionId: null, name: 'Studio｜名刺' }, sourceRef: null,
       createdAt: iso(-5), updatedAt: iso(-5), answer: null, delivery: null },
-    { id: DECISION_IDS.failed, ref: null, status: 'answered', title: '週報の送り先を決める',
+    { id: DECISION_IDS.failed, ref: null, status: 'answered', category: 'owner', audience: 'owner', title: '週報の送り先を決める',
       summary: '週報をどこへ送るかを決めます。',
       options: [{ label: 'Driveに保存', detail: null, recommended: true }, { label: 'メールの下書き', detail: null, recommended: false }],
       allowOther: true, impact: null, deadline: null,
@@ -610,7 +610,7 @@ const resetDecisions = () => {
       createdAt: iso(-20), updatedAt: iso(-1),
       answer: { optionIndex: 0, label: 'Driveに保存', note: null, answeredAt: iso(-1), deviceId: 'work-fixture' },
       delivery: { state: 'failed', attempts: 1, messageId: `${DECISION_IDS.failed}:answer:1`, deliveredAt: null, error: 'agent_archived' } },
-    { id: DECISION_IDS.long, ref: 'J4', status: 'open', title: '第4四半期の重点を決める',
+    { id: DECISION_IDS.long, ref: 'J4', status: 'open', category: 'owner', audience: 'owner', title: '第4四半期の重点を決める',
       summary: longSummary,
       options: [
         { label: '制作を優先し、公開は11月28日', detail: '写真と名刺を先に仕上げます。告知は公開の5日前から。', recommended: true },
@@ -619,7 +619,7 @@ const resetDecisions = () => {
       allowOther: true, impact: '公開日から逆算して、写真・名刺・告知の順番が決まります。', deadline: iso(30),
       source: { paseoAgentId: 'agent-fixture-long', sessionId: null, name: 'HP｜四半期計画' }, sourceRef: 'S9',
       createdAt: iso(-1), updatedAt: iso(-1), answer: null, delivery: null },
-    { id: DECISION_IDS.media, ref: 'J5', status: 'open', title: 'ウィジェットの表示を選ぶ',
+    { id: DECISION_IDS.media, ref: 'J5', status: 'open', category: 'owner', audience: 'owner', title: 'ウィジェットの表示を選ぶ',
       summary: '3案を並べた比較と、各案の画面です。比較表は https://example.com/laa-decision-fixture にもあります。',
       options: [
         { label: 'A案 名前だけ', detail: '一番静かな表示です。', recommended: true },
@@ -632,7 +632,7 @@ const resetDecisions = () => {
       images: MEDIA_IMAGES.map(({ id, width, height, option }) => (option === undefined ? { id, width, height } : { id, width, height, option })) },
     // D-47 B9: an answer delivered an hour ago whose chosen option (B) has a
     // picture, for the Answered row's thumbnail (/decisions/answered-images).
-    { id: DECISION_IDS.chosen, ref: 'J6', status: 'answered', title: '名刺の裏面を選ぶ',
+    { id: DECISION_IDS.chosen, ref: 'J6', status: 'answered', category: 'owner', audience: 'owner', title: '名刺の裏面を選ぶ',
       summary: '2案の裏面を並べました。',
       options: [
         { label: 'A案 ロゴだけ', detail: null, recommended: true },
@@ -647,24 +647,37 @@ const resetDecisions = () => {
   ];
 };
 resetDecisions();
-const boardItems = () => {
+const isSettledFixtureDecision = (d) => d.status === 'answered' && d.answer != null && (d.delivery?.state === 'delivered' || d.delivery?.state === 'stored');
+const filterForAudience = (list, audience) => (audience === 'all'
+  ? list
+  : list.filter((d) => d.audience === 'owner' || isSettledFixtureDecision(d)));
+const monetQueueStats = (list) => {
+  const monet = list.filter((d) => d.audience === 'monet');
+  const open = monet.filter((d) => d.status === 'open');
+  const oldestOpenAt = open.map((d) => d.createdAt).filter(Boolean).sort()[0] ?? null;
+  const failedDeliveries = monet.filter((d) => d.delivery?.state === 'failed').length;
+  return { open: open.length, oldestOpenAt, failedDeliveries };
+};
+const boardItems = (audience = 'owner') => {
   if (decisionMode === 'off' || decisionMode === 'empty' || decisionMode === 'unsupported') return [];
   if (decisionMode === 'showcase') {
-    return showcaseDecisions.map((d) => ({ kind: 'board', ...d }));
+    return filterForAudience(showcaseDecisions, audience).map((d) => ({ kind: 'board', ...d }));
   }
   if (decisionMode === 'showcase-settled') {
     const ids = new Set(['dec_0000000000000b29', 'dec_0000000000000b30', 'dec_0000000000000b22', 'dec_0000000000000b21']);
-    return showcaseDecisions.filter((d) => ids.has(d.id)).map((d) => ({ kind: 'board', ...d }));
+    return filterForAudience(showcaseDecisions.filter((d) => ids.has(d.id)), audience).map((d) => ({ kind: 'board', ...d }));
   }
   if (decisionMode === 'showcase-delivery') {
     const ids = new Set(['dec_0000000000000b31', 'dec_0000000000000b27', 'dec_0000000000000b26', 'dec_0000000000000b22']);
-    return showcaseDecisions.filter((d) => ids.has(d.id)).map((d) => ({ kind: 'board', ...d }));
+    return filterForAudience(showcaseDecisions.filter((d) => ids.has(d.id)), audience).map((d) => ({ kind: 'board', ...d }));
   }
-  let items = decisions.filter((d) => d.status === 'open' || d.delivery?.state === 'failed').map((d) => ({ kind: 'board', ...d }));
+  let items = filterForAudience(decisions.filter((d) => d.status === 'open' || d.delivery?.state === 'failed'), audience)
+    .map((d) => ({ kind: 'board', ...d }));
   // J6 (answered, with the chosen option's picture) belongs to
   // /decisions/answered-images only: J1 open, J6 under Answered.
   if (decisionMode === 'answered-images') {
-    return decisions.filter((d) => d.id === DECISION_IDS.hp || d.id === DECISION_IDS.chosen).map((d) => ({ kind: 'board', ...d }));
+    return filterForAudience(decisions.filter((d) => d.id === DECISION_IDS.hp || d.id === DECISION_IDS.chosen), audience)
+      .map((d) => ({ kind: 'board', ...d }));
   }
   // J5 belongs to /decisions/images only, so every other board stays as it was.
   if (decisionMode === 'images') return items.filter((d) => d.id === DECISION_IDS.media || d.id === DECISION_IDS.hp);
@@ -673,10 +686,10 @@ const boardItems = () => {
   // /decisions/single: only J1, so answering it empties the board.
   if (decisionMode === 'single') items = items.filter((d) => d.id === DECISION_IDS.hp);
   if (decisionMode !== 'normal' && decisionMode !== 'long' && decisionMode !== 'single') return [];
-  if (decisionMode === 'normal') {
+  if (decisionMode === 'normal' && audience === 'all') {
     const waiting = sessions.find((session) => session.id === SESSION_IDS.decision);
-    items.push({ kind: 'session', sessionId: waiting.id, ref: null, title: waiting.name, summary: 'どちらにしますか？',
-      kinds: ['question'], createdAt: iso(-30), deadline: null });
+    items.push({ kind: 'session', sessionId: waiting.id, ref: null, title: waiting.name, status: 'open', category: 'unmarked', audience: 'monet',
+      summary: 'どちらにしますか？', kinds: ['question'], createdAt: iso(-30), deadline: null });
   }
   return items.sort((a, b) => Number(b.delivery?.state === 'failed') - Number(a.delivery?.state === 'failed')
     || (Date.parse(a.deadline) || Infinity) - (Date.parse(b.deadline) || Infinity)
@@ -763,7 +776,12 @@ const api = createLaneFixtureServer(async (req, res) => {
   }
   if (path === '/v1/decisions' && req.method === 'GET') {
     if (decisionMode === 'unsupported') { res.writeHead(404, { 'Content-Type': 'application/json' }); return res.end(JSON.stringify({ error: { code: 'not_found', message: 'Not found', retryable: false }, requestId: 'fixture' })); }
-    return send(res, 200, { items: boardItems(), fetchedAt: new Date().toISOString() });
+    const audienceParams = url.searchParams.getAll('audience');
+    if (audienceParams.length > 1) { res.writeHead(400, { 'Content-Type': 'application/json' }); return res.end(JSON.stringify({ error: { code: 'decision_invalid', message: 'audience must be owner or all', retryable: false }, requestId: 'fixture' })); }
+    const audience = audienceParams.length === 0 ? 'owner' : audienceParams[0];
+    if (audience !== 'owner' && audience !== 'all') { res.writeHead(400, { 'Content-Type': 'application/json' }); return res.end(JSON.stringify({ error: { code: 'decision_invalid', message: 'audience must be owner or all', retryable: false }, requestId: 'fixture' })); }
+    const sourceList = decisionMode.startsWith('showcase') ? showcaseDecisions : decisions;
+    return send(res, 200, { items: boardItems(audience), audience, monetQueue: monetQueueStats(sourceList), fetchedAt: new Date().toISOString() });
   }
   const imageMatch = path.match(/^\/v1\/(?:decisions\/(dec_[0-9a-f]{16})|findings\/(fnd_[0-9a-f]{16}))\/images\/(img_[0-9a-f]{12})$/);
   if (imageMatch && req.method === 'GET') {

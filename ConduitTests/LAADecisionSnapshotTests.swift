@@ -22,17 +22,12 @@ final class LAADecisionSnapshotTests: XCTestCase {
                                   .init(label: "11月22日（土）に延期", detail: "写真を撮り直してから公開します。"),
                                   .init(label: "公開を保留する")],
                         impact: "公開日に合わせてSNSの告知予約が決まります。", deadline: iso(5),
-                        source: .init(paseoAgentId: "a1", sessionId: nil, name: "HP｜公開準備"), sourceRef: "S12", createdAt: iso(-2), category: "owner"),
+                        source: .init(paseoAgentId: "a1", sessionId: nil, name: "HP｜公開準備"), sourceRef: "S12", createdAt: iso(-2), category: "owner", audience: "owner"),
             LAADecision(id: "dec_0000000000000a02", ref: "J29", title: "名刺の紙を選ぶ", summary: "試し刷りの2種から選んでください。",
                         options: [.init(label: "マットな白", detail: "文字がくっきり読めます。", recommended: true),
                                   .init(label: "生成りの紙", detail: "柔らかい印象です。")],
-                        deadline: iso(72), source: .init(paseoAgentId: "a2", sessionId: nil, name: "Studio｜名刺"), sourceRef: "S9", createdAt: iso(-5), category: "owner"),
-            LAADecision(id: "dec_0000000000000a06", ref: "J30", title: "見本の撮影順を決める", summary: "作業順だけの判断です。",
-                        options: [.init(label: "ライトから撮影", recommended: true)],
-                        deadline: iso(120), source: .init(paseoAgentId: "a6", sessionId: nil, name: "画面の設計"), sourceRef: "S9", createdAt: iso(-6), category: "delegable"),
+                        deadline: iso(72), source: .init(paseoAgentId: "a2", sessionId: nil, name: "Studio｜名刺"), sourceRef: "S9", createdAt: iso(-5), category: "owner", audience: "owner"),
             undelivered,
-            LAADecision(kind: .session, id: "ses_2222222222222222", title: "LAAアプリ｜通知の文面", summary: "どちらの文面にしますか？",
-                        createdAt: iso(-30), sessionId: "ses_2222222222222222"),
             // Settled within the day: under the closed 回答済み.
             settled("dec_0000000000000a04", title: "検証の進め方を決める", label: "差分だけ検証する", by: "monet",
                     reason: "影響が小さく、戻せる範囲です", hours: -2),
@@ -45,7 +40,8 @@ final class LAADecisionSnapshotTests: XCTestCase {
                     options: [.init(label: label, recommended: true)], createdAt: iso(hours - 1),
                     answer: .init(optionIndex: 0, label: label, note: nil, answeredAt: iso(hours), answeredBy: by, reason: reason),
                     delivery: .init(state: "delivered", attempts: 1, deliveredAt: iso(hours), error: nil),
-                    category: by == "monet" ? "delegable" : "owner")
+                    category: by == "monet" ? "delegable" : "owner",
+                    audience: by == "monet" ? "monet" : "owner")
     }
 
     private var undelivered: LAADecision {
@@ -53,7 +49,8 @@ final class LAADecisionSnapshotTests: XCTestCase {
                     options: [.init(label: "Driveに保存", recommended: true), .init(label: "メールの下書き")],
                     source: .init(paseoAgentId: "a3", sessionId: nil, name: "週報｜作成"), createdAt: iso(-20),
                     answer: .init(optionIndex: 0, label: "Driveに保存", note: nil, answeredAt: iso(-1)),
-                    delivery: .init(state: "failed", attempts: 1, deliveredAt: nil, error: "agent_archived"))
+                    delivery: .init(state: "failed", attempts: 1, deliveredAt: nil, error: "agent_archived"),
+                    category: "owner", audience: "owner")
     }
 
     func testBoardLightAndDark() throws {
@@ -104,7 +101,9 @@ final class LAADecisionSnapshotTests: XCTestCase {
             impact: "確定した動画をLAA公式サイトのヒーローへ反映します。",
             deadline: iso(24),
             source: .init(paseoAgentId: "a4", sessionId: nil, name: "HP｜PR動画v2"),
-            createdAt: iso(-1)
+            createdAt: iso(-1),
+            category: "owner",
+            audience: "owner"
         )
         let board = LAADecisionBoard()
         board.setForTesting([j4])

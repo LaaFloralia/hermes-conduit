@@ -81,7 +81,7 @@ enum LAADecisionCardMetrics {
 enum LAADecisionCardMarkShape: Equatable {
     /// `■` in `text` (owner must act / open).
     case solidSquare
-    /// `□` in `textMuted` (Monet-delegable / delegated / deferred).
+    /// `□` in `textMuted` (delegated / deferred / settled Monet answer).
     case hollowSquare
     /// `●` in `textMuted` (done / settled / adopted / decided).
     case solidCircle
@@ -105,7 +105,7 @@ enum LAADecisionCardMarkShape: Equatable {
 enum LAADecisionCardTitleWeight: Equatable {
     /// 600 — open owner decision / open finding / waiting campaign / open proposal.
     case strong
-    /// 500 — Monet queue / delegated finding / deferred proposal.
+    /// 500 — delegated finding / deferred proposal.
     case medium
     /// 400 — settled / done / decided / adopted.
     case regular

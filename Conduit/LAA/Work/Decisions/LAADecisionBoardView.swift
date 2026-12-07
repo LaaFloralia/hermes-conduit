@@ -30,9 +30,6 @@ struct LAADecisionBoardView: View {
     @FocusState private var listFocused: Bool
     /// A picture viewer is open over the detail: Esc is the viewer's.
     @State private var viewerOpen = false
-    /// Monet-delegable open items stay folded away from the owner's Open list
-    /// until Monet answers or the owner opens the section (owner policy 2026-11-26/28).
-    @State private var monetExpanded = false
     /// 回答済み is closed until the owner opens it, on the phone and the Mac.
     @State private var settledExpanded: Bool = {
         #if DEBUG
@@ -93,7 +90,7 @@ struct LAADecisionBoardView: View {
         case .idle where board.loading:
             LAALoadingDots().padding(LAASpace.s24)
         default:
-            if openItems.isEmpty && inFlightItems.isEmpty && monetQueueItems.isEmpty && settledItems.isEmpty && !board.loading {
+            if openItems.isEmpty && inFlightItems.isEmpty && settledItems.isEmpty && !board.loading {
                 message(title: LAADecisionCopy.empty, identifier: "work.decisions.empty")
             } else if laaDesktop {
                 desktopBoard
@@ -105,24 +102,13 @@ struct LAADecisionBoardView: View {
 
     // MARK: Rows
 
-    /// Splits active board rows so Monet-delegable (`【任せられる】` / `unmarked`) items
-    /// never appear mixed into the owner's Open list (owner policy 2026-11-26 / 2026-11-28).
-    static func partitionBoard(_ items: [LAADecision]) -> (open: [LAADecision], inFlight: [LAADecision], monetQueue: [LAADecision]) {
-        let open = items.filter { $0.answer == nil && !$0.isMonetQueue }
-        let inFlight = items.filter { $0.answer != nil && !($0.isMonetQueue && $0.answeredByMonet) }
-        let monetQueue = items.filter { ($0.answer == nil && $0.isMonetQueue) || ($0.answer != nil && $0.isMonetQueue && $0.answeredByMonet) }
-        return (open, inFlight, monetQueue)
-    }
-
-    private var openItems: [LAADecision] { Self.partitionBoard(board.items).open }
+    /// Open questions the owner must answer; unsettled Monet-lane items are
+    /// dropped in `LAADecisionBoard.apply` and guarded here as well.
+    private var openItems: [LAADecision] { board.items.filter { $0.answer == nil && !$0.hidesFromOwnerBoard } }
 
     /// Answers the Bridge still holds for the owner: a failed delivery with its
     /// retry, or one on its way. They stay in view under Open, never folded away.
-    private var inFlightItems: [LAADecision] { Self.partitionBoard(board.items).inFlight }
-
-    /// Open items Monet answers on the owner's behalf, folded out of the owner's
-    /// Open section so only owner-required decisions stay in view.
-    private var monetQueueItems: [LAADecision] { Self.partitionBoard(board.items).monetQueue }
+    private var inFlightItems: [LAADecision] { board.items.filter { $0.answer != nil && !$0.hidesFromOwnerBoard } }
 
     /// The one 回答済み area: the Bridge's settled answers of the last day,
     /// with this device's just-sent answers and linked records.
@@ -131,13 +117,13 @@ struct LAADecisionBoardView: View {
                                 onBoard: Set(board.items.map(\.id)))
     }
 
-    /// The rows the arrow keys walk: folded sections are skipped.
+    /// The rows the arrow keys walk: a closed 回答済み is skipped.
     private var rowIDs: [String] {
-        (openItems + inFlightItems + (monetExpanded ? monetQueueItems : []) + (settledExpanded ? settledItems : [])).map(\.id)
+        (openItems + inFlightItems + (settledExpanded ? settledItems : [])).map(\.id)
     }
 
     /// Every row that can stay selected, folded or not.
-    private var knownIDs: [String] { (openItems + inFlightItems + monetQueueItems + settledItems).map(\.id) }
+    private var knownIDs: [String] { (openItems + inFlightItems + settledItems).map(\.id) }
 
     private var selectedItem: LAADecision? {
         guard let selectedID else { return nil }
@@ -176,19 +162,6 @@ struct LAADecisionBoardView: View {
                     phoneHeader(LAADecisionCopy.openSection, count: openItems.count + inFlightItems.count)
                 }
             }
-            if !monetQueueItems.isEmpty {
-                Section {
-                    if monetExpanded {
-                        ForEach(monetQueueItems) { item in phoneRow(item) }
-                    }
-                } header: {
-                    monetHeader
-                        .padding(.horizontal, LAADecisionCardMetrics.phoneMargin)
-                        .padding(.top, (!openItems.isEmpty || !inFlightItems.isEmpty) ? LAASpace.s8 : LAASpace.s4)
-                        .listRowInsets(EdgeInsets())
-                        .background(LAAColor.background)
-                }
-            }
             if !settledItems.isEmpty {
                 Section {
                     if settledExpanded {
@@ -197,7 +170,7 @@ struct LAADecisionBoardView: View {
                 } header: {
                     settledHeader
                         .padding(.horizontal, LAADecisionCardMetrics.phoneMargin)
-                        .padding(.top, (!openItems.isEmpty || !inFlightItems.isEmpty || !monetQueueItems.isEmpty) ? LAASpace.s8 : LAASpace.s4)
+                        .padding(.top, (!openItems.isEmpty || !inFlightItems.isEmpty) ? LAASpace.s8 : LAASpace.s4)
                         .listRowInsets(EdgeInsets())
                         .background(LAAColor.background)
                 }
@@ -278,18 +251,9 @@ struct LAADecisionBoardView: View {
                                 row(item, selected: selectedID == item.id).id(item.id)
                             }
                         }
-                        if !monetQueueItems.isEmpty {
-                            monetHeader
-                                .padding(.top, (!openItems.isEmpty || !inFlightItems.isEmpty) ? LAASpace.s16 * scale : 0)
-                            if monetExpanded {
-                                ForEach(monetQueueItems) { item in
-                                    row(item, selected: selectedID == item.id).id(item.id)
-                                }
-                            }
-                        }
                         if !settledItems.isEmpty {
                             settledHeader
-                                .padding(.top, (!openItems.isEmpty || !inFlightItems.isEmpty || !monetQueueItems.isEmpty) ? LAASpace.s16 * scale : 0)
+                                .padding(.top, (!openItems.isEmpty || !inFlightItems.isEmpty) ? LAASpace.s16 * scale : 0)
                             if settledExpanded {
                                 ForEach(settledItems) { item in
                                     row(item, selected: selectedID == item.id).id(item.id)
@@ -347,21 +311,6 @@ struct LAADecisionBoardView: View {
         .disabled(board.loading)
     }
 
-    private var monetHeader: some View {
-        LAADecisionFoldHeader(
-            title: LAADecisionCopy.monetSection,
-            count: monetQueueItems.count,
-            expanded: monetExpanded,
-            identifier: "work.decisions.monet"
-        ) {
-            setMonet(!monetExpanded)
-        }
-    }
-
-    private func setMonet(_ open: Bool) {
-        withAnimation(reduceMotion ? nil : .easeOut(duration: 0.2)) { monetExpanded = open }
-    }
-
     private var settledHeader: some View {
         LAADecisionFoldHeader(
             title: LAADecisionSettled.title,
@@ -381,8 +330,8 @@ struct LAADecisionBoardView: View {
         let chosenImage = item.answeredOptionImage
         let identifier = item.answer == nil ? "work.decision.\(item.id)" : "work.decision.answered.\(item.id)"
         return LAADecisionCard(
-            shape: item.isMonetQueue ? .hollowSquare : .solidSquare,
-            category: item.isMonetQueue ? "Monet" : "Owner",
+            shape: item.answeredByMonet ? .hollowSquare : .solidSquare,
+            category: item.answeredByMonet ? "Monet" : "Owner",
             ref: item.kind == .board ? item.ref : nil,
             trailingStatus: Self.cardTrailingStatus(item),
             title: item.title,
@@ -454,9 +403,7 @@ struct LAADecisionBoardView: View {
     }
 
     static func cardTitleWeight(_ item: LAADecision) -> LAADecisionCardTitleWeight {
-        if item.isSettled { return .regular }
-        if item.isMonetQueue && item.answer == nil { return .medium }
-        return .strong
+        item.isSettled ? .regular : .strong
     }
 
     static func cardTrailingStatus(_ item: LAADecision, now: Date = Date()) -> LAADecisionCardTrailingStatus? {
@@ -470,8 +417,7 @@ struct LAADecisionBoardView: View {
             return .init(kind: .waiting, text: "Waiting")
         }
         if let deadline = LAADecisionDeadline.describe(item.deadline, now: now) {
-            let urgent = deadline.urgent && !item.isMonetQueue
-            return .init(kind: urgent ? .urgent : .plain, text: deadline.text)
+            return .init(kind: deadline.urgent ? .urgent : .plain, text: deadline.text)
         }
         return nil
     }
@@ -519,8 +465,6 @@ struct LAADecisionBoardView: View {
             if !board.items.contains(where: { $0.id == item.id }) {
                 if !board.settled.contains(where: { $0.id == item.id }) { store(item) }
                 setSettled(true)
-            } else if monetQueueItems.contains(where: { $0.id == item.id }) {
-                setMonet(true)
             }
             selectedID = item.id
         } else {
@@ -633,7 +577,7 @@ struct LAADecisionBoardView: View {
                     answer: item.answer,
                     delivery: .init(state: "delivered", attempts: item.delivery?.attempts,
                                     deliveredAt: item.delivery?.deliveredAt, error: nil),
-                    sessionId: item.sessionId, category: item.category, images: item.images,
+                    sessionId: item.sessionId, category: item.category, audience: item.audience, images: item.images,
                     overturned: item.overturned, monetAnswer: item.monetAnswer)
     }
 
@@ -655,7 +599,6 @@ struct LAADecisionBoardView: View {
             line += piece
         }
         if let source = item.sourceLine { add(source) }
-        if item.isMonetQueue { add("Monet担当") }
         if let deadline = LAADecisionDeadline.describe(item.deadline, now: now) {
             add(deadline.text, color: deadline.urgent ? LAAColor.attention : LAAColor.secondaryText, strong: deadline.urgent)
         }
@@ -727,8 +670,8 @@ struct LAADecisionBoardView: View {
     /// A row that wants the owner now: a deadline inside a day, or an answer
     /// that did not reach its conversation.
     static func needsAttention(_ item: LAADecision) -> Bool {
+        if item.hidesFromOwnerBoard { return false }
         if item.answer != nil { return item.deliveryFailed && !item.canOverturn }
-        if item.isMonetQueue { return false }
         return item.deliveryFailed || LAADecisionDeadline.describe(item.deadline)?.urgent == true
     }
 }

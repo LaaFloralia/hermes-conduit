@@ -149,10 +149,11 @@ import UserNotifications
 
     /// The board's rows and the 回答済み rows of one read. A Monet answer this
     /// device has since replaced is a read that crossed the overturn: it is
-    /// left out rather than shown over the owner's choice.
+    /// left out rather than shown over the owner's choice. Unsettled Monet-lane
+    /// items are dropped here (including when restoring a cached snapshot).
     static func split(_ page: [LAADecision], answeredHere: Set<String>,
                       now: Date = Date()) -> (board: [LAADecision], settled: [LAADecision]) {
-        let board = visible(page.filter { !$0.isSettled }, answeredHere: answeredHere)
+        let board = visible(page.filter { !$0.isSettled && !$0.hidesFromOwnerBoard }, answeredHere: answeredHere)
         let settled = page.filter {
             $0.isSettled && $0.answered(now: now) && !($0.canOverturn && answeredHere.contains($0.id))
         }
@@ -193,10 +194,11 @@ import UserNotifications
     }
 
     /// The board's rows from one read, without the open copies of decisions
-    /// this device has already answered (a read that crossed the answer).
-    /// A row that carries an answer, such as a failed delivery, stays.
+    /// this device has already answered (a read that crossed the answer), and
+    /// without unsettled Monet-lane items (`hidesFromOwnerBoard`).
+    /// A row that carries an owner answer, such as a failed delivery, stays.
     static func visible(_ items: [LAADecision], answeredHere: Set<String>) -> [LAADecision] {
-        items.filter { ($0.answer != nil && !$0.canOverturn) || !answeredHere.contains($0.id) }
+        items.filter { !$0.hidesFromOwnerBoard && (($0.answer != nil && !$0.canOverturn) || !answeredHere.contains($0.id)) }
     }
 
     /// The answer body. A free answer keeps `optionIndex` null on the wire
@@ -302,8 +304,9 @@ import UserNotifications
               !Task.isCancelled, bridge.revision == revision,
               writeRevisions[id, default: 0] == writeRevision else { return nil }
         records[id] = record
-        if record.isGone { items.removeAll { $0.id == id }; settled.removeAll { $0.id == id } }
-        else if let index = items.firstIndex(where: { $0.id == id }) { items[index] = record }
+        if record.isGone || record.hidesFromOwnerBoard { items.removeAll { $0.id == id } }
+        if record.isGone { settled.removeAll { $0.id == id } }
+        else if !record.hidesFromOwnerBoard, let index = items.firstIndex(where: { $0.id == id }) { items[index] = record }
         else if let index = settled.firstIndex(where: { $0.id == id }) { settled[index] = record }
         return record
     }
@@ -326,6 +329,7 @@ import UserNotifications
                                      source: decision.source, sourceRef: decision.sourceRef ?? item.sourceRef,
                                      createdAt: decision.createdAt ?? item.createdAt, answer: decision.answer,
                                      delivery: decision.delivery, category: decision.category,
+                                     audience: decision.audience ?? item.audience,
                                      images: decision.images.isEmpty ? item.images : decision.images,
                                      overturned: decision.overturned, monetAnswer: decision.monetAnswer)
             if let index = board.items.firstIndex(where: { $0.id == item.id }) { board.items[index] = merged }
