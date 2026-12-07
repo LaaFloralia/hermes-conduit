@@ -4981,9 +4981,8 @@ final class AppState: ObservableObject {
             guard let self else { return false }
             let isOpen: Bool = {
                 guard chat.runtimeID == self.activeSessionId,
-                      chat.profile.map({ Self.profilesMatch($0, self.conversationIdentityProfile) }) ?? true else {
-                    return false
-                }
+                      chat.profile.map({ Self.profilesMatch($0, self.conversationIdentityProfile) }) ?? true
+                else { return false }
                 #if LAA_BUILD
                 if let plan = self.laaStaffCallPlan, plan.isIsolatedUncensoredCall {
                     return Self.profilesMatch(self.conversationIdentityProfile, plan.profile)
@@ -5001,9 +5000,8 @@ final class AppState: ObservableObject {
             let client = try await self.clientForVoiceRequest()
             let isOpen: Bool = {
                 guard chat.runtimeID == self.activeSessionId,
-                      chat.profile.map({ Self.profilesMatch($0, self.conversationIdentityProfile) }) ?? true else {
-                    return false
-                }
+                      chat.profile.map({ Self.profilesMatch($0, self.conversationIdentityProfile) }) ?? true
+                else { return false }
                 #if LAA_BUILD
                 if let plan = self.laaStaffCallPlan, plan.isIsolatedUncensoredCall {
                     return Self.profilesMatch(self.conversationIdentityProfile, plan.profile)
