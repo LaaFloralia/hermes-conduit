@@ -119,6 +119,9 @@ extension AppState {
         showSidebar = false
         laaHaruFallbackNotice = nil
         laaHaruCallShown = true
+        if !laaHaruController.isActive || activeVoiceCallScope?.isHaru != true {
+            captureVoiceCallScope(engine: nil, isHaru: true)
+        }
         if !laaHaruController.isActive {
             let callStart = voicePlacedCalls.currentVoiceStart
             let startToken = UUID()
@@ -159,7 +162,8 @@ extension AppState {
             if laaStaffCallPlan?.isHaru == true {
                 laaStaffCallPlan = nil
             }
-            LAAStaffCallActivityController.shared.reconcile(hasActiveCall: isVoiceCallInProgress)
+            clearVoiceCallScope(isHaru: true)
+            LAAStaffCallActivityController.shared.reconcile(hasActiveCall: hasActiveVoiceCallEngine)
         }
     }
 
@@ -213,10 +217,13 @@ extension AppState {
         if let callStart = handoff.callStart, !voicePlacedCalls.canStartVoice(callStart) {
             clearLAACallHandoff()
             laaStaffCallPlan = nil
+            clearVoiceCallScope(isHaru: true)
+            LAAStaffCallActivityController.shared.reconcile(hasActiveCall: hasActiveVoiceCallEngine)
             return
         }
 
         laaStaffCallPlan = fallbackPlan
+        captureVoiceCallScope(engine: fallbackPlan.engine, isHaru: false, profile: fallbackPlan.profile, dashboardID: fallbackPlan.dashboardID)
         let thread: VoiceThreadTarget? = (fallbackPlan.profile == activeProfile) ? liveVoiceThreadForOpenChat() : nil
         let opened: Bool
         switch fallbackPlan.engine {
@@ -231,7 +238,9 @@ extension AppState {
         guard opened else {
             clearLAACallHandoff()
             laaStaffCallPlan = nil
+            clearVoiceCallScope(engine: fallbackPlan.engine)
             notePlacedCallVoiceStartFailed()
+            LAAStaffCallActivityController.shared.reconcile(hasActiveCall: hasActiveVoiceCallEngine)
             return
         }
 

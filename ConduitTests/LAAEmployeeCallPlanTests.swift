@@ -786,18 +786,23 @@ final class LAAEmployeeCallPlanTests: XCTestCase {
     }
 
     func testActiveLiveCallAllowsBrowsingOtherProfileChatsOnSameDashboard() throws {
-        let harness = CarPlayVoiceCoordinatorTests.makeSharedHarness()
-        addTeardownBlock { [defaults = harness.defaults, suite = harness.defaultsSuiteName] in
-            defaults.removePersistentDomain(forName: suite)
-        }
-        let app = harness.appState
+        let suite = "LAAEmployeeCallPlanTests.sameDashboardBrowse.\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let dashboard = SavedDashboard(id: UUID(), label: "Test", normalizedURL: "https://example.com")
+        let app = AppState(
+            defaults: defaults,
+            loadSavedConnection: false,
+            dashboardRegistry: SavedDashboardRegistry(activeDashboardID: dashboard.id, dashboards: [dashboard])
+        )
         let dashboardID = try XCTUnwrap(app.activeDashboardID)
         let otherDashboardID = UUID()
         app.setActiveProfileForTesting("laa-researcher")
         app.laaStaffCallPlan = try XCTUnwrap(app.laaEmployeeCallPlan(profile: "laa-researcher"))
+        app.captureVoiceCallScope(engine: .localLive, isHaru: false)
         app.showLocalLiveSheet = true
         defer {
-            app.showLocalLiveSheet = false
+            app.closeLocalLiveConversation()
             app.laaStaffCallPlan = nil
         }
 
@@ -854,6 +859,388 @@ final class LAAEmployeeCallPlanTests: XCTestCase {
         XCTAssertEqual(app.effectiveVoiceThreadProfile(thread), "laa-researcher")
         XCTAssertFalse(app.isOpenChat(thread),
                        "another employee's workspace must not match the call's open chat")
+    }
+
+    func testVoiceCallScopePinsEmployeeAndDefaultLiveCallsAcrossProfileSwitch() async throws {
+        let harness = CarPlayVoiceCoordinatorTests.makeSharedHarness()
+        addTeardownBlock { [defaults = harness.defaults, suite = harness.defaultsSuiteName] in
+            defaults.removePersistentDomain(forName: suite)
+        }
+        let app = harness.appState
+        app.isConnected = true
+        app.connection = HermesConnection(baseUrl: "https://example.com", ticket: "test-ticket")
+        app.setActiveProfileForTesting("default")
+        app.activeSessionId = "default-call-chat"
+        app.setLiveVoiceStyle(LiveVoiceStyle(greeting: "default-hi"), profile: "default")
+        app.setLiveVoiceStyle(LiveVoiceStyle(greeting: "cfo-hi"), profile: "laa-cfo")
+
+        // Non-staff ("default") live call: no laaStaffCallPlan, pinned via VoiceCallScope.
+        app.captureVoiceCallScope(engine: .geminiLive, isHaru: false)
+        app.showGeminiLiveSheet = true
+        app.beginVoiceCallRecordingForTesting(engine: .geminiLive, turns: [])
+        app.setLocalLiveOwnChatForTesting(VoiceThreadTarget(
+            runtimeSessionID: "own-default",
+            storedSessionID: "own-default-stored",
+            title: "",
+            profile: app.activeVoiceCallProfile
+        ))
+        defer {
+            app.closeGeminiLiveConversation()
+            app.closeLocalLiveConversation()
+            app.closeLAAHaruCall(reason: .userEnded)
+            app.laaStaffCallPlan = nil
+        }
+
+        let thread = VoiceThreadTarget(runtimeSessionID: "default-call-chat", storedSessionID: nil, title: "Default", profile: nil)
+        XCTAssertEqual(app.activeVoiceCallScope?.profile, "default")
+        XCTAssertEqual(app.activeVoiceCallScope?.engine, .geminiLive)
+        XCTAssertEqual(app.activeVoiceCallScope?.dashboardID, app.activeDashboardID)
+        XCTAssertEqual(app.activeVoiceCallProfile, "default")
+        XCTAssertEqual(app.effectiveCallQueryProfile, "default")
+        XCTAssertEqual(app.voiceCallRecorderProfileForTesting, "default")
+        XCTAssertEqual(app.localLiveOwnChatForTesting?.profile, "default")
+        XCTAssertEqual(app.effectiveVoiceThreadProfile(thread), "default")
+        XCTAssertTrue(app.isOpenChat(thread))
+
+        // Browse another profile on the same dashboard: every call-scoped reader stays pinned.
+        app.setActiveProfileForTesting("laa-cfo")
+        XCTAssertEqual(app.activeVoiceCallProfile, "default")
+        XCTAssertEqual(app.laaStaffCallProfile, "default")
+        XCTAssertEqual(app.effectiveCallQueryProfile, "default")
+        XCTAssertEqual(app.voiceCallRecorderProfileForTesting, "default")
+        XCTAssertEqual(app.localLiveOwnChatForTesting?.profile, "default")
+        XCTAssertEqual(app.effectiveVoiceThreadProfile(thread), "default")
+        XCTAssertEqual(app.liveVoiceStyle.greeting, "default-hi")
+        XCTAssertFalse(app.isOpenChat(thread))
+
+        // Closing Gemini Live clears VoiceCallScope and returns activeVoiceCallProfile to activeProfile.
+        app.closeGeminiLiveConversation()
+        XCTAssertNil(app.activeVoiceCallScope)
+        XCTAssertNil(app.effectiveCallQueryProfile)
+        XCTAssertEqual(app.activeVoiceCallProfile, "laa-cfo")
+
+        // Haru call scope: preserved across `.fallback`, cleared on `.userEnded`.
+        app.setActiveProfileForTesting("laa-researcher")
+        app.laaStaffCallPlan = try XCTUnwrap(app.laaEmployeeCallPlan(profile: "laa-researcher", route: .haru(fallback: .localLive)))
+        app.captureVoiceCallScope(engine: nil, isHaru: true)
+        app.laaHaruCallShown = true
+        app.setActiveProfileForTesting("laa-cfo")
+        XCTAssertEqual(app.activeVoiceCallScope?.isHaru, true)
+        XCTAssertEqual(app.activeVoiceCallProfile, "laa-researcher")
+        XCTAssertTrue(app.hasProfileSwitchSurvivingVoiceCall)
+        XCTAssertFalse(app.isVoiceCallBlockingProfileSwitch)
+
+        app.closeLAAHaruCall(reason: .fallback)
+        XCTAssertNotNil(app.activeVoiceCallScope, "Haru fallback handoff must keep call scope alive until fallback engine takes over")
+        app.closeLAAHaruCall(reason: .userEnded)
+        XCTAssertNil(app.activeVoiceCallScope)
+    }
+
+    func testSpokenApprovalsAndQuestionsIgnoreBrowsedNonCallChatCards() async throws {
+        let harness = CarPlayVoiceCoordinatorTests.makeSharedHarness()
+        addTeardownBlock { [defaults = harness.defaults, suite = harness.defaultsSuiteName] in
+            defaults.removePersistentDomain(forName: suite)
+        }
+        let app = harness.appState
+        app.setActiveProfileForTesting("laa-researcher")
+        app.laaStaffCallPlan = try XCTUnwrap(app.laaEmployeeCallPlan(profile: "laa-researcher"))
+        app.captureVoiceCallScope(engine: .localLive, isHaru: false)
+        app.showLocalLiveSheet = true
+        let callThread = VoiceThreadTarget(
+            runtimeSessionID: "fermi-call-session",
+            storedSessionID: "fermi-call-stored",
+            title: "Fermi",
+            profile: "laa-researcher"
+        )
+        app.voiceBackgroundJobSupervisor.attachLiveThread(callThread)
+        defer {
+            app.closeLocalLiveConversation()
+            app.laaStaffCallPlan = nil
+        }
+
+        // User browses Morgan's chat which has a pending approval card and a pending question card.
+        app.setActiveProfileForTesting("laa-cfo")
+        app.activeSessionId = "cfo-browsed-session"
+        let approvalMessage = ChatMessage(
+            id: "approval-cfo",
+            role: .approval,
+            content: "Run rm -rf?",
+            timestamp: "t1",
+            approval: ApprovalActivity(
+                sessionId: "cfo-browsed-session",
+                requestId: "req-cfo-1",
+                command: "rm -rf /tmp/demo",
+                description: "Delete folder",
+                choices: ["once", "deny"],
+                allowPermanent: false,
+                smartDenied: false,
+                status: .pending,
+                choice: nil,
+                error: nil
+            )
+        )
+        let clarifyMessage = ChatMessage(
+            id: "clarify-cfo",
+            role: .clarify,
+            content: "Deploy to prod?",
+            timestamp: "t2",
+            clarify: ClarifyActivity(
+                requestId: "clarify-cfo-1",
+                question: "Deploy to prod?",
+                choices: [ClarifyChoice(label: "Yes", value: "yes"), ClarifyChoice(label: "No", value: "no")],
+                status: .pending,
+                answer: nil,
+                error: nil
+            )
+        )
+        app.messages = [approvalMessage, clarifyMessage]
+
+        XCTAssertFalse(app.openChatMatchesActiveVoiceCall,
+                       "browsed non-call profile chat must not match the active voice call")
+        XCTAssertTrue(app.spokenApprovalsWaiting().chatApprovals.isEmpty,
+                      "pending approval card in browsed chat must be ignored by spokenApprovalsWaiting")
+        let approved = await app.answerWaitingBySpeech("yes")
+        XCTAssertFalse(approved, "saying yes during a call must not approve a browsed chat's card")
+        XCTAssertEqual(app.messages.first(where: { $0.id == "approval-cfo" })?.approval?.status, .pending)
+
+        let answered = await app.answerQuestionBySpeech("1")
+        XCTAssertFalse(answered, "speaking an answer must not answer a browsed chat's question card")
+        XCTAssertEqual(app.messages.first(where: { $0.id == "clarify-cfo" })?.clarify?.questions.first?.status, .pending)
+
+        // Same profile, but browsing a different chat than the attached call thread must also be ignored.
+        app.setActiveProfileForTesting("laa-researcher")
+        app.activeSessionId = "fermi-other-session"
+        app.messages = [
+            ChatMessage(
+                id: "approval-other",
+                role: .approval,
+                content: "Other chat approval",
+                timestamp: "t3",
+                approval: ApprovalActivity(
+                    sessionId: "fermi-other-session",
+                    requestId: "req-other-1",
+                    command: "echo hi",
+                    description: "Other chat",
+                    choices: ["once", "deny"],
+                    allowPermanent: false,
+                    smartDenied: false,
+                    status: .pending,
+                    choice: nil,
+                    error: nil
+                )
+            )
+        ]
+        XCTAssertFalse(app.openChatMatchesActiveVoiceCall)
+        XCTAssertTrue(app.spokenApprovalsWaiting().chatApprovals.isEmpty)
+
+        // Returning to the call's own chat matches and surfaces its pending approval card.
+        app.activeSessionId = "fermi-call-session"
+        app.messages = [
+            ChatMessage(
+                id: "approval-call",
+                role: .approval,
+                content: "Call chat approval",
+                timestamp: "t4",
+                approval: ApprovalActivity(
+                    sessionId: "fermi-call-session",
+                    requestId: "req-call-1",
+                    command: "echo call",
+                    description: "Call chat",
+                    choices: ["once", "deny"],
+                    allowPermanent: false,
+                    smartDenied: false,
+                    status: .pending,
+                    choice: nil,
+                    error: nil
+                )
+            )
+        ]
+        XCTAssertTrue(app.openChatMatchesActiveVoiceCall)
+        XCTAssertEqual(app.spokenApprovalsWaiting().chatApprovals, ["approval-call"])
+    }
+
+    func testBackgroundJobsAndVoiceReadStayPinnedToCallProfileAcrossProfileSwitch() async throws {
+        let harness = CarPlayVoiceCoordinatorTests.makeSharedHarness()
+        addTeardownBlock { [defaults = harness.defaults, suite = harness.defaultsSuiteName] in
+            defaults.removePersistentDomain(forName: suite)
+        }
+        let app = harness.appState
+        app.isConnected = true
+        app.connection = HermesConnection(baseUrl: "https://example.com", ticket: "test-ticket")
+        app.profiles = ["default", "laa-researcher", "laa-cfo"]
+        app.setActiveProfileForTesting("laa-researcher")
+        app.laaStaffCallPlan = try XCTUnwrap(app.laaEmployeeCallPlan(profile: "laa-researcher"))
+        app.captureVoiceCallScope(engine: .localLive, isHaru: false)
+        app.showLocalLiveSheet = true
+        app.beginVoiceCallRecordingForTesting(engine: .localLive, turns: [])
+        defer {
+            app.voiceResumeContextReaderForTesting = nil
+            app.closeLocalLiveConversation()
+            app.laaStaffCallPlan = nil
+        }
+
+        // Switch UI to another employee while call continues.
+        app.setActiveProfileForTesting("laa-cfo")
+        app.activeSessionId = "cfo-session"
+        app.sessions = [
+            SessionSummary(
+                id: "cfo-session",
+                storedSessionId: nil,
+                alternateIds: [],
+                title: "Morgan Private Budget",
+                model: "Hermes",
+                updatedLabel: "",
+                profile: "laa-cfo",
+                source: .chat,
+                isActive: false,
+                isArchived: false,
+                lineageRootId: nil
+            )
+        ]
+
+        // Background job created for the call must be remembered and tagged under laa-researcher, never laa-cfo.
+        app.voiceBackgroundJobSupervisor.onJobSessionCreated?(["job-rt-1", "job-st-1"])
+        XCTAssertEqual(app.voiceJobSessionIDsByProfile["laa-researcher"], ["job-rt-1", "job-st-1"])
+        XCTAssertNil(app.voiceJobSessionIDsByProfile["laa-cfo"],
+                     "jobs started by Fermi's call must not leak into Morgan's browsed workspace")
+        let researcherKey = app.voiceHistoryKeyForTesting(profile: "laa-researcher")
+        let cfoKey = app.voiceHistoryKeyForTesting(profile: "laa-cfo")
+        XCTAssertEqual(app.voiceSessionTagsByKey[researcherKey]?["job-rt-1"]?.kind, .job)
+        XCTAssertNotEqual(app.voiceSessionTagsByKey[researcherKey]?["job-rt-1"]?.parentTitle, "Morgan Private Budget")
+        XCTAssertNil(app.voiceSessionTagsByKey[cfoKey]?["job-rt-1"])
+
+        // Profile target resolution compares against the call's profile, not the browsed profile.
+        XCTAssertEqual(app.voiceJobProfileTarget(named: "laa-researcher"), .active)
+        XCTAssertEqual(app.voiceJobProfileTarget(named: "laa-cfo"), .other("laa-cfo"))
+        XCTAssertEqual(app.effectiveCallQueryProfile, "laa-researcher")
+
+        // readChatForVoice reads under the call's profile, not the browsed profile.
+        var requestedReadProfile: String?
+        app.voiceResumeContextReaderForTesting = { _, profile in
+            requestedReadProfile = profile
+            return VoiceResumeContext(summary: "Fermi Notes", recent: [])
+        }
+        let context = try await app.readChatForVoice("fermi-note-1")
+        XCTAssertEqual(requestedReadProfile, "laa-researcher")
+        XCTAssertEqual(context.summary, "Fermi Notes")
+    }
+
+    func testClientForVoiceRequestWaitsDuringProfileSwitchingWithoutSchedulingReconnect() async throws {
+        var scheduledReconnects = 0
+        let suite = "LAAEmployeeCallPlanTests.profileSwitchTransport.\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let app = AppState(
+            defaults: defaults,
+            loadSavedConnection: false,
+            reconnectScheduler: { _, _ in
+                scheduledReconnects += 1
+                return {}
+            },
+            reconnectExecutor: { _ in }
+        )
+        _ = app.handleScenePhase(.active)
+        let connection = HermesConnection(baseUrl: "https://example.com", ticket: "test-ticket")
+        let initialClient = HermesClient(connection: connection, profile: "laa-researcher")
+        let switchedClient = HermesClient(connection: connection, profile: "laa-cfo")
+        app.connection = connection
+        app.client = initialClient
+        app.isConnected = true
+        app.setTurnStateForTesting(.synchronizing)
+        app.setIsProfileSwitchingForTesting(true)
+        app.voiceRequestConnectionWait = .seconds(10)
+
+        XCTAssertTrue(app.voiceRequestWaitsForTransport,
+                      "in-flight profile switch must cause voice RPCs to wait rather than race the swapping socket")
+
+        var finished = false
+        let request = Task { @MainActor () -> HermesClient? in
+            defer { finished = true }
+            return try? await app.clientForVoiceRequest()
+        }
+        for _ in 0..<20 { await Task.yield() }
+        XCTAssertFalse(finished, "clientForVoiceRequest must wait until isProfileSwitching settles")
+        XCTAssertEqual(scheduledReconnects, 0, "waiting on switchProfile must not schedule a competing reconnect")
+
+        app.client = switchedClient
+        app.setIsProfileSwitchingForTesting(false)
+        let resolved = await request.value
+        XCTAssertTrue(resolved === switchedClient, "request should resume with the post-switch connected client")
+        XCTAssertEqual(scheduledReconnects, 0)
+
+        // If profile switch never finishes within timeout, clientForVoiceRequest fails closed with notConnected.
+        app.setIsProfileSwitchingForTesting(true)
+        app.voiceRequestConnectionWait = .milliseconds(100)
+        do {
+            _ = try await app.clientForVoiceRequest()
+            XCTFail("timed-out profile switch must throw HermesError.notConnected")
+        } catch HermesError.notConnected {
+            // Expected.
+        }
+        app.setIsProfileSwitchingForTesting(false)
+    }
+
+    func testBlockingCallModesNotifierUpdateAndNewChatQueueGuardsStayIntact() throws {
+        let suite = "LAAEmployeeCallPlanTests.blockingModes.\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let dashboard = SavedDashboard(id: UUID(), label: "Test", normalizedURL: "https://example.com")
+        let app = AppState(
+            defaults: defaults,
+            loadSavedConnection: false,
+            dashboardRegistry: SavedDashboardRegistry(activeDashboardID: dashboard.id, dashboards: [dashboard])
+        )
+        let dashboardID = try XCTUnwrap(app.activeDashboardID)
+        app.showLogin = false
+        app.isConnected = true
+        app.connection = HermesConnection(baseUrl: "https://example.com", ticket: "test-ticket")
+        app.setActiveProfileForTesting("laa-researcher")
+        let otherProfileLink = try XCTUnwrap(WidgetLaunchLink(
+            action: .employeeChat,
+            workspace: WidgetWorkspaceID(dashboardID: dashboardID, profile: "laa-cfo"),
+            reference: nil
+        ))
+
+        // Live call: allows same-dashboard browsing & queueing New Chat while still blocking notifier plugin updates.
+        app.laaStaffCallPlan = try XCTUnwrap(app.laaEmployeeCallPlan(profile: "laa-researcher"))
+        app.captureVoiceCallScope(engine: .localLive, isHaru: false)
+        app.showLocalLiveSheet = true
+        app.isConnecting = true
+        XCTAssertTrue(app.canTapNewChat, "same-dashboard New Chat queueing stays available during a surviving live call")
+        XCTAssertNotNil(app.notifierPluginUpdateBlocker, "Hermes-restarting plugin updates remain blocked during a live call")
+        XCTAssertFalse(app.canUpdateNotifierPlugin)
+        app.isConnecting = false
+        app.closeLocalLiveConversation()
+        app.laaStaffCallPlan = nil
+
+        // Classic voice blocks profile switch and New Chat queueing.
+        app.showVoiceSheet = true
+        app.isConnecting = true
+        XCTAssertTrue(app.isVoiceCallInProgress)
+        XCTAssertFalse(app.hasProfileSwitchSurvivingVoiceCall)
+        XCTAssertTrue(app.isVoiceCallBlockingProfileSwitch)
+        XCTAssertTrue(app.voiceCallBlocksWidgetLink(otherProfileLink))
+        XCTAssertFalse(app.canTapNewChat)
+        app.isConnecting = false
+        app.showVoiceSheet = false
+
+        // CarPlay blocks profile switch.
+        app.setCarPlayVoiceSurfaceActive(true)
+        XCTAssertTrue(app.isVoiceCallBlockingProfileSwitch)
+        XCTAssertTrue(app.voiceCallBlocksWidgetLink(otherProfileLink))
+        app.setCarPlayVoiceSurfaceActive(false)
+
+        // Watch blocks profile switch.
+        app.setWatchVoiceCallActive(true)
+        XCTAssertTrue(app.isVoiceCallBlockingProfileSwitch)
+        XCTAssertTrue(app.voiceCallBlocksWidgetLink(otherProfileLink))
+        app.setWatchVoiceCallActive(false)
+
+        // Native Hermes call blocks profile switch.
+        app.isNativeHermesCallActive = true
+        XCTAssertTrue(app.isVoiceCallBlockingProfileSwitch)
+        XCTAssertTrue(app.voiceCallBlocksWidgetLink(otherProfileLink))
+        app.isNativeHermesCallActive = false
     }
 }
 #endif

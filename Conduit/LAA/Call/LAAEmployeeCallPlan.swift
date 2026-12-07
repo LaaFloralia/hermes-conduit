@@ -250,7 +250,7 @@ enum LAAEmployeeCallHistory {
 
 @MainActor
 extension AppState {
-    var laaStaffCallProfile: String { laaStaffCallPlan?.profile ?? activeProfile }
+    var laaStaffCallProfile: String { activeVoiceCallProfile }
 
     /// The employee this call speaks as, nil outside an employee call.
     var laaStaffCallStaff: LAAStaff? { laaStaffCallPlan.flatMap { LAAStaff(profile: $0.profile) } }
@@ -285,11 +285,11 @@ extension AppState {
     }
 
     /// The host routes an employee call reads (status, token, persona,
-    /// memory, lookups) under the captured employee, including when the open
-    /// Bot Chat belongs to a different workspace profile.
+    /// memory, lookups) under the captured call profile, including when the
+    /// user browses another workspace profile during the call.
     func laaStaffCallHostContext(request: @escaping GeminiLiveTokenClient.Request) -> GeminiLiveTokenClient {
         GeminiLiveTokenClient(profile: { [weak self] in
-            self?.laaStaffCallPlan?.profile ?? self?.activeProfile ?? "default"
+            self?.activeVoiceCallProfile ?? "default"
         }, request: request)
     }
 }

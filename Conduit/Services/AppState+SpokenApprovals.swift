@@ -9,6 +9,19 @@
 import Foundation
 
 extension AppState {
+    /// Whether the chat currently on screen belongs to the active voice call's
+    /// scope. When a live/Haru call is running and the user is browsing another
+    /// profile or another chat, spoken approvals and clarifies must ignore the
+    /// browsed chat's cards completely.
+    var openChatMatchesActiveVoiceCall: Bool {
+        guard hasProfileSwitchSurvivingVoiceCall else { return true }
+        guard Self.profilesMatch(activeVoiceCallProfile, conversationIdentityProfile) else { return false }
+        if let thread = voiceBackgroundJobSupervisor.liveThread {
+            return isOpenChat(thread)
+        }
+        return true
+    }
+
     /// What waits on the user now: the phone's change cards, Hermes'
     /// confirmations on screen, and approvals in the open chat.
     func spokenApprovalsWaiting() -> SpokenApprovals.Waiting {
@@ -17,7 +30,8 @@ extension AppState {
         waiting.cancellingAlarms = Set(phoneSync.prompts.filter { $0.change.kind == .cancelAlarm }.map(\.id))
         waiting.staleChanges = phoneChangesWaitingAtLastWords ?? Set(waiting.phoneChanges)
         waiting.presented = presentedScreens.prompts.filter { !$0.isExpired() }
-        if let sessionId = activeSessionId, !sessionId.isEmpty {
+        let inspectOpenChat = openChatMatchesActiveVoiceCall
+        if inspectOpenChat, let sessionId = activeSessionId, !sessionId.isEmpty {
             let open = chatOwnSessionIDs(for: sessionId)
             waiting.chatApprovals = messages.compactMap { message -> String? in
                 guard let approval = message.approval, approval.status == .pending || approval.status == .error,
@@ -27,7 +41,9 @@ extension AppState {
         }
         // A job's approval whose card is already counted in the open chat
         // isn't counted twice.
-        let shownRequests = Set(messages.compactMap { $0.approval?.requestId })
+        let shownRequests: Set<String> = inspectOpenChat
+            ? Set(messages.compactMap { $0.approval?.requestId })
+            : []
         waiting.jobApprovals = voiceBackgroundJobSupervisor.jobs.compactMap { job -> UUID? in
             guard job.status == .needsInput, let approval = job.waitingApproval else { return nil }
             if let request = approval.requestId, shownRequests.contains(request), !waiting.chatApprovals.isEmpty { return nil }
@@ -85,7 +101,7 @@ extension AppState {
     func answerQuestionBySpeech(_ words: String) async -> Bool {
         let trimmed = words.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return false }
-        let cards = openChatWaitingQuestions
+        let cards = openChatMatchesActiveVoiceCall ? openChatWaitingQuestions : []
         let shown = Set(cards.compactMap { $0.clarify?.requestId })
         let jobs = voiceBackgroundJobSupervisor.jobsWaitingOnQuestion.filter { id in
             guard let request = voiceBackgroundJobSupervisor.jobs.first(where: { $0.id == id })?.waitingQuestion?.requestId else { return false }
@@ -128,10 +144,11 @@ extension AppState {
     /// chat's card when it shows there (the card then shows the answer),
     /// else straight to Hermes. False when Hermes no longer waits on it.
     func respondToApprovalByVoice(_ approval: ApprovalActivity, choice: String, profile: String?) async throws -> Bool {
-        if let message = messages.first(where: { message in
-            guard let shown = message.approval, shown.status == .pending || shown.status == .error else { return false }
-            return approval.requestId.map { shown.requestId == $0 } ?? shown.asksSameAs(approval)
-        }) {
+        if openChatMatchesActiveVoiceCall,
+           let message = messages.first(where: { message in
+               guard let shown = message.approval, shown.status == .pending || shown.status == .error else { return false }
+               return approval.requestId.map { shown.requestId == $0 } ?? shown.asksSameAs(approval)
+           }) {
             await respondToApproval(messageId: message.id, choice: choice)
             let status = messages.first { $0.id == message.id }?.approval?.status
             // The card's own error: the answer didn't reach Hermes, which
@@ -143,7 +160,7 @@ extension AppState {
         // first, and a drop is waited out (#1060, #1362).
         let client = try await clientForVoiceRequest()
         return try await client.respondToApproval(sessionId: approval.sessionId, requestId: approval.requestId,
-                                                  choice: choice, profile: profile)
+                                                  choice: choice, profile: profile ?? activeVoiceCallProfile)
     }
 
     /// Answers one question of the clarify a voice call's job waits on:
@@ -151,7 +168,8 @@ extension AppState {
     /// Hermes; nil `answer` leaves a form's question blank. The card as it
     /// stands after; nil once Hermes stopped waiting.
     func respondToClarifyByVoice(_ clarify: ClarifyActivity, questionID: String?, answer: String?) async throws -> ClarifyActivity? {
-        if messages.contains(where: { $0.clarify?.requestId == clarify.requestId }) {
+        if openChatMatchesActiveVoiceCall,
+           messages.contains(where: { $0.clarify?.requestId == clarify.requestId }) {
             await respondToClarify(requestId: clarify.requestId, questionId: questionID, answer: answer)
             guard let after = messages.first(where: { $0.clarify?.requestId == clarify.requestId })?.clarify,
                   !after.isExpired else { return nil }
