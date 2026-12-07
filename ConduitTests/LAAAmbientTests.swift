@@ -274,7 +274,7 @@ final class LAAAmbientTests: XCTestCase {
         let model = try XCTUnwrap(LAAStaffAmbientPanelModel.make(profile: "laa-cio", routines: rows, model: "gpt-6.1-sol",
                                                                  lastActivity: now.addingTimeInterval(-120), now: now))
         XCTAssertEqual(model.name, "Shannon")
-        XCTAssertEqual(model.role, "CIO")
+        XCTAssertEqual(model.role, "市場・情報", "the canonical role (aeb55d923), not the title")
         XCTAssertEqual(model.model, "GPT 6.1 Sol")
         XCTAssertNotNil(model.lastActivity)
         guard case .loaded(let list) = model.routines else { return XCTFail("routines") }
