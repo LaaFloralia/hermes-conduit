@@ -117,6 +117,8 @@ struct LAAWorkTranscriptScrollState: Equatable {
         }
 
         if !geometry.isScrollable {
+            let needsInitial = !didInitialScroll
+            didInitialScroll = true
             followsConversation = true
             userDragged = false
             lastAutoBottomContent = nil
@@ -124,7 +126,7 @@ struct LAAWorkTranscriptScrollState: Equatable {
             if parkedOnDecision && needsDecision {
                 return nil
             }
-            return didInitialScroll ? nil : .top
+            return needsInitial ? .top : nil
         }
 
         if userDragged {
@@ -191,8 +193,10 @@ struct LAAWorkTranscriptScrollState: Equatable {
             followsConversation = true
             return .bottom
         }
+        let needsInitial = !didInitialScroll
+        didInitialScroll = true
         followsConversation = true
-        return .top
+        return needsInitial ? .top : nil
     }
 
     /// Fallback for iOS 17 sentinel visibility changes.

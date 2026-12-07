@@ -56,13 +56,18 @@ private final class LAAWorkScrollController {
 /// blocks UINavigationController interactive pop and edge-swipe back).
 @available(iOS 18.0, *)
 private struct LAAWorkPositionedScroll<Content: View>: View {
+    @MainActor
+    private final class ObserverState {
+        var scrollPhase: ScrollPhase = .idle
+        var latestGeometry: LAAWorkTranscriptGeometry?
+    }
+
     let request: LAAWorkScrollRequest
     let onGeometry: (LAAWorkTranscriptGeometry, Bool, Bool) -> Void
     let onDrag: () -> Void
     let refresh: () async -> Void
     @ViewBuilder let content: () -> Content
-    @State private var scrollPhase: ScrollPhase = .idle
-    @State private var latestGeometry: LAAWorkTranscriptGeometry?
+    @State private var observer = ObserverState()
 
     var body: some View {
         ScrollViewReader { proxy in
@@ -75,15 +80,15 @@ private struct LAAWorkPositionedScroll<Content: View>: View {
                         bottomInset: value.contentInsets.bottom
                     )
                 } action: { _, value in
-                    latestGeometry = value
-                    onGeometry(value, scrollPhase == .interacting, scrollPhase == .idle)
+                    observer.latestGeometry = value
+                    onGeometry(value, observer.scrollPhase == .interacting, observer.scrollPhase == .idle)
                 }
                 .onScrollPhaseChange { _, phase in
-                    scrollPhase = phase
+                    observer.scrollPhase = phase
                     if phase == .interacting {
                         onDrag()
-                    } else if phase == .idle, let latestGeometry {
-                        onGeometry(latestGeometry, false, true)
+                    } else if phase == .idle, let latest = observer.latestGeometry {
+                        onGeometry(latest, false, true)
                     }
                 }
                 .refreshable { await refresh() }

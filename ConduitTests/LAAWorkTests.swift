@@ -995,5 +995,27 @@ final class LAAWorkTests: XCTestCase {
         scroll.legacySentinelChanged(visible: false)
         XCTAssertFalse(scroll.followsConversation)
     }
+
+    func testWorkTranscriptScrollShortTranscriptCommitsInitialOnceAndFollowsGrowth() {
+        var scroll = LAAWorkTranscriptScrollState()
+        let short = LAAWorkTranscriptGeometry(contentHeight: 320, containerHeight: 700, contentOffsetY: 0, bottomInset: 0)
+        XCTAssertEqual(
+            scroll.applyGeometry(short, openingReady: true, needsDecision: false, isUserScrolling: false, isScrollIdle: true),
+            .top
+        )
+        XCTAssertTrue(scroll.didInitialScroll)
+        XCTAssertFalse(scroll.showsJump)
+        // Subsequent geometry callbacks while short must return nil (no .top loop).
+        XCTAssertNil(
+            scroll.applyGeometry(short, openingReady: true, needsDecision: false, isUserScrolling: false, isScrollIdle: true)
+        )
+        // Once streaming grows past the viewport, follow mode engages without losing sync.
+        XCTAssertTrue(scroll.newArrival(needsDecision: false))
+        let grown = LAAWorkTranscriptGeometry(contentHeight: 820, containerHeight: 700, contentOffsetY: 0, bottomInset: 0)
+        XCTAssertEqual(
+            scroll.applyGeometry(grown, openingReady: true, needsDecision: false, isUserScrolling: false, isScrollIdle: true),
+            .bottom
+        )
+    }
 }
 #endif
