@@ -264,6 +264,26 @@ final class LAAModelEffortSnapshotTests: XCTestCase {
         }
     }
 
+    /// The new-session sheet with an unconfirmed launch on top (owner, 2026-12-07):
+    /// the card offers 「破棄」 beside the retry. The fixture Bridge address is a
+    /// closed local port, so the sheet-open lookup fails and the card stays.
+    func testLauncherUnconfirmedLaunchCardLightAndDark() throws {
+        UserDefaults.standard.removeObject(forKey: LAAWorkModelPreferences.lastKey)
+        let credentials = LAABridgeCredentials(baseURL: URL(string: "http://127.0.0.1:9")!, deviceID: "dev-snapshot", token: "fixture")
+        for style in [UIUserInterfaceStyle.light, .dark] {
+            let suffix = style == .dark ? "dark" : "light"
+            let drafts = ComposerDraftStore(capacity: .max)
+            let key = LAAWorkDrafts.key(deviceID: "dev-snapshot", target: "launch-session")
+            let body = Data(#"{"requestId":"req-snapshot","profile":"opus-high","prompt":"無検閲でどれくらいできるかのテストです。","projectId":"prj_000000000000","mode":"bypass","fast":false}"#.utf8)
+            let item = try XCTUnwrap(LAAWorkDrafts.reserve(drafts, key: key, text: "無検閲でどれくらいできるかのテストです。", body: body,
+                                                           idempotency: LAABridgeIdempotencyKey(), independentLaunch: true))
+            drafts.markSubmissionUnknown(item.id)
+            try capture(LAAWorkSessionLauncher(projects: [], options: options, drafts: drafts) { _ in },
+                        style: style, bridge: LAABridgeSession(credentialsForTesting: credentials),
+                        name: "launcher-unconfirmed-\(suffix)")
+        }
+    }
+
     /// The harness's mark leads the model capsule (D-21 E3): every harness
     /// beside a model it runs, DSH's Orchestrator on purple, and the
     /// new-session sheet on the live options' shape (codex on Pi).
@@ -443,8 +463,9 @@ final class LAAModelEffortSnapshotTests: XCTestCase {
 
     private func capture<V: View>(_ view: V, style: UIUserInterfaceStyle, settle: TimeInterval = 0.8, scale: CGFloat = 1,
                                   size: CGSize = CGSize(width: 440, height: 956), compact: Bool = true,
+                                  bridge: LAABridgeSession? = nil,
                                   name: String) throws {
-        let bridge = LAABridgeSession(statusForTesting: .paired)
+        let bridge = bridge ?? LAABridgeSession(statusForTesting: .paired)
         let screen = view.environmentObject(bridge)
             .environment(\.locale, Locale(identifier: "ja_JP"))
             .preferredColorScheme(style == .dark ? .dark : .light)
