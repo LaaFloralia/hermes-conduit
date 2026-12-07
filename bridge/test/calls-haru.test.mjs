@@ -4,7 +4,11 @@ import { chmodSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { startBridge } from './helpers.mjs';
-import { createHaruCliAdapter } from '../src/routes/calls-haru.mjs';
+import {
+  ALWAYS_HARU_EXCLUDED_STAFF,
+  createHaruCliAdapter,
+  enforceHaruExcludedStaff,
+} from '../src/routes/calls-haru.mjs';
 import { businessRoutes } from '../src/routes/index.mjs';
 import { createStore } from '../src/store.mjs';
 
@@ -157,6 +161,7 @@ test('haru connect fails closed when haru_live is not enabled in staff-call-engi
   assert.equal(statusRes.body.data.enabled, false);
   assert.equal(statusRes.body.data.available, false);
   assert.equal(statusRes.body.data.reason, 'haru_disabled');
+  assert.deepEqual(statusRes.body.data.excludedStaff, ['monet-uncensored']);
 
   const connectRes = await bridge.request('/v1/calls/haru/connect', { method: 'POST', token });
   assert.equal(connectRes.status, 503);
@@ -302,25 +307,59 @@ test('haru connect enforces busy guard (409), host pinning, voice slots, and cli
   assert.equal(unpinnedRes.body.error.code, 'haru_bad_grant');
 });
 
-test('haru connect enforces strict custom_slot verification for staff voiceSlot and returns strict true', async (t) => {
+test('haru connect enforces strict custom_slot verification for staff voiceSlot and rejects excluded staff fail-closed with 403', async (t) => {
+  assert.equal(Object.isFrozen(ALWAYS_HARU_EXCLUDED_STAFF), true);
+  assert.deepEqual(ALWAYS_HARU_EXCLUDED_STAFF, ['monet-uncensored']);
+  assert.deepEqual(enforceHaruExcludedStaff(undefined), ['monet-uncensored']);
+  assert.deepEqual(enforceHaruExcludedStaff(['laa-monet-uncensored', 'MONET-UNCENSORED', 'laa-cfo']), ['monet-uncensored', 'cfo']);
+
   const paths = callFiles(t);
   writeFileSync(paths.file, JSON.stringify({
     order: ['haru_live', 'local_live'],
     haru_live: { enabled: true },
   }));
+  const events = [];
   const fake = fakeAdapter({
     available: true,
     slotsOverride: [
       { staff: 'default', mode: 'synthetic', ready: true },
-      { staff: 'monet', mode: 'synthetic', ready: true },
+      { staff: 'iris', mode: 'synthetic', ready: true },
+      { staff: 'monet', mode: 'custom_slot', ready: true, durationSec: 18.0 },
       { staff: 'monet-uncensored', mode: 'custom_slot', ready: true, durationSec: 24.5 },
       { staff: 'cto', mode: 'custom_slot', ready: true, durationSec: 12.4 },
       { staff: 'cfo', mode: 'custom_slot', ready: false, durationSec: 12.0 },
     ],
   });
-  const bridge = await startBridge({ calls: paths, haruCalls: { adapter: fake.adapter } });
+  const bridge = await startBridge({ calls: paths, haruCalls: { adapter: fake.adapter }, log: (e) => events.push(e) });
   t.after(() => bridge.close());
   const token = await bridge.token(['sessions:read', 'sessions:write']);
+
+  // GET /v1/calls/haru/status unconditionally includes monet-uncensored even when omitted in config
+  const statusRes = await bridge.request('/v1/calls/haru/status', { token });
+  assert.equal(statusRes.status, 200);
+  assert.deepEqual(statusRes.body.data.excludedStaff, ['monet-uncensored']);
+
+  // Excluded monet-uncensored (both prefixed and unprefixed) fails closed with 403 before adapter calls
+  fake.calls.length = 0;
+  const uncensoredPrefixed = await bridge.request('/v1/calls/haru/connect', {
+    method: 'POST', token, body: { voiceSlot: 'laa-monet-uncensored' },
+  });
+  assert.equal(uncensoredPrefixed.status, 403);
+  assert.equal(uncensoredPrefixed.body.error.code, 'haru_staff_excluded');
+  assert.equal(uncensoredPrefixed.body.error.retryable, false);
+  assert.deepEqual(fake.calls, []);
+
+  const uncensoredPlain = await bridge.request('/v1/calls/haru/connect', {
+    method: 'POST', token, body: { voiceSlot: 'monet-uncensored', takeover: true, strict: false },
+  });
+  assert.equal(uncensoredPlain.status, 403);
+  assert.equal(uncensoredPlain.body.error.code, 'haru_staff_excluded');
+  assert.equal(uncensoredPlain.body.error.retryable, false);
+  assert.deepEqual(fake.calls, []);
+  const excludedLogs = events.filter((e) => e.event === 'haru_staff_excluded');
+  assert.equal(excludedLogs.length, 2);
+  assert.deepEqual(excludedLogs[0], { level: 'warn', event: 'haru_staff_excluded', voiceSlot: 'monet-uncensored' });
+  assert.doesNotMatch(JSON.stringify(excludedLogs), new RegExp(paths.file.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')));
 
   // Missing staff slot -> 503 haru_voice_slot_unavailable, no grant requested
   const missing = await bridge.request('/v1/calls/haru/connect', {
@@ -331,7 +370,7 @@ test('haru connect enforces strict custom_slot verification for staff voiceSlot 
 
   // Synthetic-only staff slot -> 503 haru_voice_slot_unavailable
   const synthetic = await bridge.request('/v1/calls/haru/connect', {
-    method: 'POST', token, body: { voiceSlot: 'monet' },
+    method: 'POST', token, body: { voiceSlot: 'iris' },
   });
   assert.equal(synthetic.status, 503);
   assert.equal(synthetic.body.error.code, 'haru_voice_slot_unavailable');
@@ -344,25 +383,46 @@ test('haru connect enforces strict custom_slot verification for staff voiceSlot 
   assert.equal(unready.body.error.code, 'haru_voice_slot_unavailable');
   assert.equal(fake.calls.some((c) => Array.isArray(c) && c[0] === 'connectGrant'), false);
 
-  // Ready custom_slot (including laa- prefix normalization) -> 200 with strict: true
-  const ok = await bridge.request('/v1/calls/haru/connect', {
+  // Regular staff slots (cto with laa- prefix, monet) still succeed with 200 OK and strict: true
+  const okCto = await bridge.request('/v1/calls/haru/connect', {
     method: 'POST', token, body: { voiceSlot: 'laa-cto', strict: true },
   });
-  assert.equal(ok.status, 200);
-  assert.equal(ok.headers.get('cache-control'), 'no-store');
-  assert.equal(ok.body.data.voiceSlot, 'cto');
-  assert.equal(ok.body.data.strict, true);
+  assert.equal(okCto.status, 200);
+  assert.equal(okCto.headers.get('cache-control'), 'no-store');
+  assert.equal(okCto.body.data.voiceSlot, 'cto');
+  assert.equal(okCto.body.data.strict, true);
 
-  // Hyphenated uncensored Monet custom_slot succeeds cleanly in strict mode
-  const uncensoredOk = await bridge.request('/v1/calls/haru/connect', {
-    method: 'POST', token, body: { voiceSlot: 'laa-monet-uncensored' },
+  const okMonet = await bridge.request('/v1/calls/haru/connect', {
+    method: 'POST', token, body: { voiceSlot: 'monet' },
   });
-  assert.equal(uncensoredOk.status, 200);
-  assert.equal(uncensoredOk.headers.get('cache-control'), 'no-store');
-  assert.equal(uncensoredOk.body.data.voiceSlot, 'monet-uncensored');
-  assert.equal(uncensoredOk.body.data.strict, true);
+  assert.equal(okMonet.status, 200);
+  assert.equal(okMonet.headers.get('cache-control'), 'no-store');
+  assert.equal(okMonet.body.data.voiceSlot, 'monet');
+  assert.equal(okMonet.body.data.strict, true);
+
+  // Config-excluded staff slot fails closed with 403 haru_staff_excluded before invoking adapter methods
+  writeFileSync(paths.file, JSON.stringify({
+    order: ['haru_live', 'local_live'],
+    haru_live: { enabled: true, excludedStaff: ['laa-cto'], requireStaffVoice: false },
+  }));
+  const statusWithConfigExcluded = await bridge.request('/v1/calls/haru/status', { token });
+  assert.equal(statusWithConfigExcluded.status, 200);
+  assert.deepEqual(statusWithConfigExcluded.body.data.excludedStaff, ['monet-uncensored', 'cto']);
+
+  fake.calls.length = 0;
+  const configExcludedRes = await bridge.request('/v1/calls/haru/connect', {
+    method: 'POST', token, body: { voiceSlot: 'cto', takeover: true },
+  });
+  assert.equal(configExcludedRes.status, 403);
+  assert.equal(configExcludedRes.body.error.code, 'haru_staff_excluded');
+  assert.equal(configExcludedRes.body.error.retryable, false);
+  assert.deepEqual(fake.calls, []);
 
   // voiceSlots failure fails closed with 503 haru_voice_slot_unavailable
+  writeFileSync(paths.file, JSON.stringify({
+    order: ['haru_live', 'local_live'],
+    haru_live: { enabled: true },
+  }));
   const failingSlots = fakeAdapter({
     available: true,
     slotsOverride: () => { throw new Error('cli failed'); },

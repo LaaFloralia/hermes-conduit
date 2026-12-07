@@ -35,6 +35,7 @@ const SAFE_HOST_RE = /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0
 const SAFE_VOICE_SLOT_RE = /^[a-z][a-z0-9_-]{0,23}$/;
 const CU_CAP_REASONS = new Set(['cu_floor', 'daily_cap', 'monthly_cap']);
 const MAX_EXCLUDED_STAFF = 32;
+export const ALWAYS_HARU_EXCLUDED_STAFF = Object.freeze(['monet-uncensored']);
 
 const defaultConfigFile = () => join(homedir(), '.config/laa/staff-call-engine.json');
 const defaultCliPath = () => process.env.LAA_HARU_CLI || join(homedir(), '.local/bin/laa-colab-haru');
@@ -69,6 +70,20 @@ export function normalizeExcludedStaff(raw) {
     if (!staff.includes(normalized)) staff.push(normalized);
   }
   return staff;
+}
+
+export function enforceHaruExcludedStaff(raw) {
+  const out = [];
+  for (const item of ALWAYS_HARU_EXCLUDED_STAFF) {
+    const normalized = normalizeStaffSlot(item);
+    if (!normalized || normalized === 'default') continue;
+    if (!out.includes(normalized)) out.push(normalized);
+  }
+  for (const item of normalizeExcludedStaff(raw)) {
+    if (out.length >= MAX_EXCLUDED_STAFF) break;
+    if (!out.includes(item)) out.push(item);
+  }
+  return out;
 }
 
 function sanitizeCuCapDetails(raw) {
@@ -141,7 +156,7 @@ async function readHaruConfig(configFile) {
     enabled: false,
     promoted: false,
     autoStart: false,
-    excludedStaff: [],
+    excludedStaff: enforceHaruExcludedStaff([]),
     requireStaffVoice: true,
     relayHosts: [],
   };
@@ -159,7 +174,7 @@ async function readHaruConfig(configFile) {
       enabled: haru?.enabled === true,
       promoted: haru?.promoted === true,
       autoStart: haru?.autoStart === true,
-      excludedStaff: normalizeExcludedStaff(haru?.excludedStaff),
+      excludedStaff: enforceHaruExcludedStaff(haru?.excludedStaff),
       requireStaffVoice: haru?.requireStaffVoice === false ? false : true,
       relayHosts: normalizeRelayHosts(haru?.relayHosts),
     };
@@ -647,6 +662,15 @@ export function haruCallRoutes({
         }
         return serializeMutation(async () => {
           const haruConfig = await readHaruConfig(configFile);
+          if (voiceSlot !== null && haruConfig.excludedStaff.includes(voiceSlot)) {
+            log?.({ level: 'warn', event: 'haru_staff_excluded', voiceSlot });
+            throw new BridgeError(
+              403,
+              'haru_staff_excluded',
+              'Requested staff profile is excluded from Haru Live and must use Local Live',
+              { retryable: false },
+            );
+          }
           if (!haruConfig.enabled) {
             throw new BridgeError(503, 'haru_disabled', 'haru_live is not enabled in staff-call-engine.json', { retryable: false });
           }
