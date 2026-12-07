@@ -54,6 +54,7 @@ enum LAACapacity {
         ("capacity.mac-mini.memory", "Mac mini Memory"),
         ("capacity.mac-mini.ssd", "Mac mini SSD"),
         ("capacity.google-drive", "Google Drive"),
+        ("capacity.google-drive.ultra", "Google Drive Ultra"),
         ("capacity.macbook.memory", "MacBook Memory"),
         ("capacity.macbook.ssd", "MacBook SSD"),
     ]
@@ -78,7 +79,7 @@ enum LAACapacity {
               let total = detail.totalBytes, let available = detail.availableBytes,
               [used, total, available].allSatisfy({ $0.isFinite && $0 >= 0 }),
               total > 0, available <= total,
-              (item.id == "capacity.google-drive"
+              (isGoogleDrive(item.id)
                ? available == max(0, total - used)
                : used <= total && used + available == total) else { return nil }
         let warning = threshold(detail.warningFreeBytes, total: total)
@@ -95,6 +96,11 @@ enum LAACapacity {
         let level = [local, reported].compactMap { $0 }.max { severity($0) < severity($1) } ?? local
         return LAACapacityReading(usedBytes: used, availableBytes: available, totalBytes: total,
                                   warningFreeBytes: warning, criticalFreeBytes: critical, level: level)
+    }
+
+    /// Google quotas may exceed their limit, so used + free need not equal total.
+    static func isGoogleDrive(_ id: String) -> Bool {
+        id == "capacity.google-drive" || id == "capacity.google-drive.ultra"
     }
 
     private static func threshold(_ value: Double?, total: Double) -> Double? {

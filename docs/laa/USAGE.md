@@ -103,7 +103,7 @@ proxyはfixtureで10分境界、失敗・部分ページ・手動値・金額と
 
 ## 容量
 
-`/v1/usage` に `kind: capacity`、`unit: bytes`、`value: 使用済みbytes` を追加する。IDは `capacity.mac-mini.memory`、`capacity.mac-mini.ssd`、`capacity.google-drive`、`capacity.macbook.memory`、`capacity.macbook.ssd`、`capacity.icloud`。iCloudは取得経路がなく `unavailable` / `unsupported`。MacBookの接続失敗時はメモリとSSDを両方 `unavailable` / `fetch_failed` とする。
+`/v1/usage` に `kind: capacity`、`unit: bytes`、`value: 使用済みbytes` を追加する。IDは `capacity.mac-mini.memory`、`capacity.mac-mini.ssd`、`capacity.google-drive`、`capacity.google-drive.ultra`、`capacity.macbook.memory`、`capacity.macbook.ssd`、`capacity.icloud`。iCloudは取得経路がなく `unavailable` / `unsupported`。MacBookの接続失敗時はメモリとSSDを両方 `unavailable` / `fetch_failed` とする。
 
 各利用可能項目の `detail` は `totalBytes`、`availableBytes`、`freshUntil`、`deviceLabel`、`resourceType`、`status`、`warningFreeBytes`、`criticalFreeBytes` を持つ。閾値未設定時はnull、statusはunknown。
 
@@ -112,6 +112,8 @@ SSDは空きが80 GiB未満でwarning、40 GiB未満でcritical、その他norma
 Mac miniのメモリは `/v1/mac/status` と同じホストサンプラーを使う。SSDは `/` のstatfs（利用可能領域bavail、使用済みはtotal−available）から得る。
 
 Google Driveは既存のGoogle認証接続で `about.storageQuota` とアカウントを確認する。`resourceType: google-storage` はGoogle全サービスの共有容量を表し、分子は `usage`、Drive内訳は `detail.driveUsageBytes`（取得不能ならnull）に `usageInDrive` を入れる。組織のプール容量では `limit` と `usage` は組織全体の値となる。上限なしで `limit` が返らない場合は取得不能とする。根拠: [Google Drive API About](https://developers.google.com/workspace/drive/api/reference/rest/v3/about)。数値のない項目はnullと理由を返す。
+
+Google Drive Ultra（`capacity.google-drive.ultra`、2026-12-07追加）はGoogle AI Ultra 30TBの個人アカウント（Drive画面のUltraと同じ1Password接続・トークンキャッシュ）で同じ `about.storageQuota` を読み、期待アカウント（`DRIVE_ACCOUNTS` のultra）以外は取得不能とする。5分ごとに裏で読み、Usageの応答を待たせない。認証切れは `unavailable` / `auth_required`。閾値は `hq/tools/STORAGE.md` の予約空きに合わせ、空き2 TiB未満でwarning、1 TiB未満でcritical（小さい上限では10%・5%を上限とする）。
 
 MacBookは既存SSH認証ラッパーで固定の読み取り専用コマンドを一度実行し、`vm_stat` と `hw.memsize` からMac miniと同じ式でメモリを、`df -k /System/Volumes/Data` からSSDの合計・利用可能量を得る。片方でも取得・解析できなければ両方を破棄する。
 
