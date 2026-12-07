@@ -106,6 +106,42 @@ extension AppStateDecisionFenceTests {
         await refresh?.value
     }
 
+    /// The LAA build shows no Hermes project pages, so a chat-list read
+    /// (every five seconds while the list polls) must not also send
+    /// `projects.tree` and republish the unused project state.
+    func testCatalogReadSkipsTheProjectTreeInTheLAABuild() async throws {
+        let defaults = makeScratchDefaults("AppStateMoveSessionTests.catalog")
+        let row = liveSession()
+        let appState = AppState(
+            defaults: defaults,
+            loadSavedConnection: false,
+            clearSessionPresentationCache: {},
+            sessionCatalogLoader: { _ in [row] },
+            sessionPresentationCache: SessionPresentationCache(defaults: defaults)
+        )
+        let socket = ClarifyFakeSocket()
+        let transport = ClarifyFakeTransport()
+        _ = try await installMoveClient(appState, socket: socket, transport: transport)
+        let sentBefore = socket.sentTexts.count
+
+        await appState.loadSessions()
+        for _ in 0..<20 { await Task.yield() }
+        try await Task.sleep(for: .milliseconds(100))
+
+        let methods = socket.sentTexts.dropFirst(sentBefore).compactMap { text -> String? in
+            guard let object = try? JSONSerialization.jsonObject(with: Data(text.utf8)) as? [String: Any] else { return nil }
+            return object["method"] as? String
+        }
+        XCTAssertEqual(appState.sessions.map(\.id), [row.id], "the catalog read itself still lands")
+        #if LAA_BUILD
+        XCTAssertFalse(AppState.catalogLoadsRefreshProjectTree)
+        XCTAssertFalse(methods.contains("projects.tree"), "sent \(methods)")
+        XCTAssertFalse(appState.projectsLoading)
+        #else
+        XCTAssertTrue(AppState.catalogLoadsRefreshProjectTree)
+        #endif
+    }
+
     func testMoveSendsTheDurableStoredKeyAndReloadsProjects() async throws {
         let appState = makeMoveAppState()
         let socket = ClarifyFakeSocket()

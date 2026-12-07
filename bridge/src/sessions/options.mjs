@@ -76,7 +76,7 @@ const PAID_ROUTES = { 'hermes-claude-api': { prefix: 'anthropic:', suffix: '（A
 const RETIRED_PROVIDERS = new Set(['dsh-refuseless', 'pi-refuseless']);
 const MANUAL_API_ROUTES = new Set(['pi-gemini-api', 'pi-claude-api', 'claude-api', 'pi-openai-api', 'hermes-claude-api', 'hermes-openai-api', 'dsh-venice']);
 const MANUAL_OPT_IN_ROUTES = new Set(['pi-opencode-go', 'pi-colab-llm', 'pi-local']);
-const UNCENSORED_ROUTES = new Set(['pi-colab-llm']);
+const UNCENSORED_ROUTES = new Set();
 const NON_CONFIDENTIAL_ROUTES = new Set(['dsh', 'pi-opencode-go', 'opencode-go', 'pi-colab-llm']);
 const NON_DEFAULT_PROVIDERS = new Set([...RETIRED_PROVIDERS, ...MANUAL_API_ROUTES, ...MANUAL_OPT_IN_ROUTES, 'pi', 'pi-local', 'dsh']);
 const ORCHESTRATOR_MODELS = new Set(['gemini-pro-orchestrator-neon']);
@@ -101,9 +101,9 @@ function billingLabel(provider, model) {
         return 'Colab A100 · Pi（公開データ専用・無検閲）';
       }
       if (model === 'colab-qwen4-35b-a3b-std' || model === 'laa-colab-open-llm-qwen4-std') {
-        return 'Colab A100 · Pi（公開データ専用・通常版）';
+        return 'Colab A100 · Pi（公開データ専用・通常）';
       }
-      return 'Colab L4 · Pi（公開データ専用・高速）';
+      return 'Colab L4 · Pi（公開データ専用・無検閲）';
     case 'pi-local':
       return /abliterated|uncensored/i.test(model ?? '')
         ? 'Mac mini ローカル · 無検閲（従量0）'
@@ -183,11 +183,13 @@ function pickerOptions(table, availability) {
   let validDefault = false;
   for (const row of Array.isArray(picker?.models) ? picker.models : []) {
     const { harnessId, model, defaultEffort, surfaces } = row ?? {};
-    const modelId = table.models?.[model]?.modelId;
+    const modelEntry = table.models?.[model];
+    const modelId = modelEntry?.modelId;
     // HQ keeps retired models as history-only rows (status 'retired'); they are never offered.
-    if (table.models?.[model]?.status === 'retired') continue;
-    // Per-model safety classification from HQ (models.<id>.uncensored) wins over the route default.
-    const declaredUncensored = typeof table.models?.[model]?.uncensored === 'boolean' ? table.models[model].uncensored : null;
+    if (modelEntry?.status === 'retired') continue;
+    const modelLabel = modelEntry?.label ?? modelId ?? '';
+    // Per-model safety classification from HQ (models.<id>.uncensored) wins over route/name fallback.
+    const declaredUncensored = typeof modelEntry?.uncensored === 'boolean' ? modelEntry.uncensored : null;
     if (!knownHarnesses.has(harnessId) || typeof modelId !== 'string' || !Array.isArray(row.profiles)
       || !Array.isArray(surfaces) || !surfaces.some((surface) => surface === 'session' || surface === 'chat')) continue;
     const choices = [];
@@ -201,10 +203,12 @@ function pickerOptions(table, availability) {
       const first = choices[0];
       if (typeof provider !== 'string' || (first && first.provider !== provider) || efforts.has(effort)) continue;
       const wire = wireModel(provider, modelId);
-      // Paid/API and Colab uncensored routes remain manual opt-in; Antigravity 3p seats require a matching active or manual HQ entrance.
+      // Paid/API and Colab routes remain manual opt-in; Antigravity 3p seats require a matching active or manual HQ entrance.
       const metered = MANUAL_API_ROUTES.has(provider);
       const manualOptIn = MANUAL_OPT_IN_ROUTES.has(provider);
-      const uncensored = declaredUncensored ?? (UNCENSORED_ROUTES.has(provider) || /abliterated|uncensored/i.test(modelId));
+      const uncensored = declaredUncensored !== null
+        ? declaredUncensored
+        : (UNCENSORED_ROUTES.has(provider) || /abliterated|uncensored/i.test(modelId) || /abliterated|uncensored/i.test(modelLabel));
       const agy3p = provider === 'antigravity' && !model.startsWith('gemini-');
       const isOrchestrator = ORCHESTRATOR_MODELS.has(model) || ORCHESTRATOR_MODELS.has(modelId);
       if (isOrchestrator && provider !== 'antigravity') continue;

@@ -252,6 +252,7 @@ enum LAAChatModelCatalog {
         let current: Bool
         var billing: String? = nil
         var metered: Bool = false
+        var uncensored: Bool? = nil
         var nonConfidential: Bool = false
         var onHold: Bool? = nil
         var id: String { provider + "\u{1F}" + model }
@@ -334,6 +335,7 @@ enum LAAChatModelCatalog {
                         current: model.id == runningModel && running,
                         billing: meta?.billing,
                         metered: meta?.metered ?? LAAHarness.metered(chatProvider: provider.name),
+                        uncensored: meta?.uncensored,
                         nonConfidential: meta?.nonConfidential ?? defaultNonConfidential,
                         onHold: meta?.onHold
                     )
@@ -351,6 +353,7 @@ enum LAAChatModelCatalog {
                         current: id == runningModel && running,
                         billing: meta?.billing,
                         metered: meta?.metered ?? false,
+                        uncensored: meta?.uncensored,
                         nonConfidential: meta?.nonConfidential ?? false,
                         onHold: meta?.onHold
                     )
@@ -464,6 +467,7 @@ enum LAAChatModelCatalog {
                         isCurrent: isCurrent,
                         isDisabled: lock != nil || isCurrent,
                         accessibilityIdentifier: "\(identifier).harness.\(group.harness.id).\(choice.provider).\(choice.model)",
+                        uncensored: choice.uncensored,
                         nonConfidential: choice.nonConfidential,
                         onSelect: { pick(choice) }
                     )
@@ -500,7 +504,7 @@ struct LAAChatModelAllowList: Equatable, Codable {
         var billing: String? = nil
         var metered: Bool = false
         var manual: Bool = false
-        var uncensored: Bool = false
+        var uncensored: Bool? = nil
         var nonConfidential: Bool = false
         var onHold: Bool? = nil
         var efforts: [String]? = nil
@@ -561,7 +565,7 @@ struct LAAChatModelAllowList: Equatable, Codable {
                         billing: row.billing,
                         metered: row.metered == true,
                         manual: row.manual == true,
-                        uncensored: row.uncensored == true,
+                        uncensored: row.uncensored,
                         nonConfidential: row.nonConfidential == true,
                         onHold: row.onHold,
                         efforts: (row.efforts?.isEmpty == false) ? row.efforts : nil
