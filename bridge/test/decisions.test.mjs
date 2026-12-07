@@ -1104,3 +1104,32 @@ test('immediateSync and onOwnerDecision trigger push + All Staff notice for new 
   assert.deepEqual(f.notifications.map((n) => n.meta.id), [owner.id]);
   assert.deepEqual(notices, [owner.id]);
 });
+
+test('list answers from the store within 30 s of a pass and refreshes in the background', async (t) => {
+  const f = fixture(t);
+  f.service.add(request({ requestId: 'swr1', title: '項目1' }));
+  let passes = 0, release = null;
+  const service = createDecisionService({
+    store: f.store, now: f.now, daemon: null, notify: null,
+    sessions: {
+      async syncDaemon() { passes += 1; if (release === 'hold') await new Promise((r) => { release = r; }); },
+      async decision() { return null; },
+    },
+  });
+  await service.list();
+  assert.equal(passes, 1, 'the first read waits for a pass');
+  f.advance(4_000); await service.list();
+  assert.equal(passes, 1, 'within 5 s no new pass starts');
+  f.advance(6_000); release = 'hold';
+  const started = Date.now();
+  const { items } = await service.list();
+  assert.ok(Date.now() - started < 50, 'a 10 s old pass does not block the read');
+  assert.equal(items.length, 1);
+  assert.equal(passes, 2, 'the stale read starts one background pass');
+  await service.list();
+  assert.equal(passes, 2, 'reads share the running pass');
+  release(); await new Promise((r) => setImmediate(r));
+  f.advance(31_000); release = null;
+  await service.list();
+  assert.equal(passes, 3, 'state older than 30 s waits for a fresh pass');
+});

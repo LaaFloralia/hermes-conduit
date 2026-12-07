@@ -5,16 +5,19 @@ import { promisify } from 'node:util';
 import { fileURLToPath } from 'node:url';
 import { availableMemoryBytes } from './host.mjs';
 import { googleConnection } from '../google/connection.mjs';
+import { createUltraGoogleConnection, DRIVE_ACCOUNTS } from '../drive/google.mjs';
 import { availableItem, unavailableItem, isoFromMs } from './items.mjs';
 
 const CACHE_MS = 10_000;
 const FRESH_MS = 10 * 60_000;
 const MACBOOK_FRESH_MS = 24 * 60 * 60_000;
 const GIB = 1024 ** 3;
+const TIB = 1024 ** 4;
 const definitions = [
   ['capacity.mac-mini.memory', 'Mac mini · Memory', 'Mac mini', 'memory', 'bridge-host-sampler'],
   ['capacity.mac-mini.ssd', 'Mac mini · SSD', 'Mac mini', 'ssd', 'filesystem'],
   ['capacity.google-drive', 'Google Drive', 'Google Drive', 'google-storage', 'google-drive'],
+  ['capacity.google-drive.ultra', 'Google Drive · Ultra', 'Google Drive Ultra', 'google-storage', 'google-drive-ultra'],
   ['capacity.macbook.memory', 'MacBook · Memory', 'MacBook', 'memory', 'macbook-ssh'],
   ['capacity.macbook.ssd', 'MacBook · SSD', 'MacBook', 'ssd', 'macbook-ssh'],
   ['capacity.icloud', 'iCloud', 'iCloud', 'cloud', 'unsupported'],
@@ -33,9 +36,11 @@ function project(def, sample, now) {
   const observed = Date.parse(sample.observedAt);
   const total = bytes(sample.totalBytes), available = bytes(sample.availableBytes), used = bytes(sample.usedBytes);
   if (!Number.isFinite(observed) || observed > now || total === null || total === 0 || available === null || used === null || available > total || (def.resourceType === 'google-storage' ? available !== Math.max(0, total - used) : used > total || used + available !== total)) return unavailable(def);
-  const warning = def.resourceType === 'ssd' ? 80 * GIB : def.resourceType === 'google-storage' ? Math.floor(total * 0.1) : null;
-  const critical = def.resourceType === 'ssd' ? 40 * GIB : def.resourceType === 'google-storage' ? Math.floor(total * 0.02) : null;
-  const status = def.resourceType === 'google-storage'
+  const ultra = def.source === 'google-drive-ultra';
+  // Ultra keeps at least 2 TiB free (hq/tools/STORAGE.md); below 1 TiB is critical.
+  const warning = def.resourceType === 'ssd' ? 80 * GIB : ultra ? Math.min(2 * TIB, Math.floor(total * 0.1)) : def.resourceType === 'google-storage' ? Math.floor(total * 0.1) : null;
+  const critical = def.resourceType === 'ssd' ? 40 * GIB : ultra ? Math.min(TIB, Math.floor(total * 0.05)) : def.resourceType === 'google-storage' ? Math.floor(total * 0.02) : null;
+  const status = def.resourceType === 'google-storage' && !ultra
     ? used / total >= 0.98 ? 'critical' : used / total >= 0.90 ? 'warning' : 'normal'
     : critical !== null && available < critical ? 'critical' : warning !== null && available < warning ? 'warning' : warning !== null ? 'normal' : 'unknown';
   const driveUsage = bytes(sample.driveUsageBytes);
@@ -55,6 +60,15 @@ export async function readGoogleCapacity({ connection = googleConnection, expect
   const totalBytes = bytes(data.storageQuota?.limit), usedBytes = bytes(data.storageQuota?.usage);
   if (totalBytes === null || usedBytes === null) throw new Error('invalid quota');
   return { totalBytes, usedBytes, availableBytes: Math.max(0, totalBytes - usedBytes), driveUsageBytes: bytes(data.storageQuota?.usageInDrive) };
+}
+
+// The Google AI Ultra 30 TB Drive (personal account, separate from Workspace).
+// The connection is created on first use so importing this module never runs
+// the 1Password helper; it shares the Drive screen's Ultra token cache file.
+let ultraConnection = null;
+export async function readUltraCapacity({ connection, expectedEmail = DRIVE_ACCOUNTS.find(a => a.id === 'ultra')?.expectedEmail } = {}) {
+  ultraConnection ??= connection ?? createUltraGoogleConnection();
+  return readGoogleCapacity({ connection: connection ?? ultraConnection, expectedEmail });
 }
 
 const execFileAsync = promisify(execFile);
@@ -95,10 +109,13 @@ export async function readMacBookCapacity({ exec = execFileAsync, env = process.
   }
 }
 
-export function createCapacitySource({ host, now = Date.now, cacheMs = CACHE_MS, diskStat = () => statfs('/'), google = readGoogleCapacity, macbook = readMacBookCapacity } = {}) {
-  const cached = [null, null, null, null];
-  const inflight = [null, null, null, null];
-  const attemptedAt = [null, null, null, null];
+export function createCapacitySource({ host, now = Date.now, cacheMs = CACHE_MS, diskStat = () => statfs('/'), google = readGoogleCapacity, ultra = readUltraCapacity, macbook = readMacBookCapacity } = {}) {
+  // Reader slots: 0 Mac mini memory, 1 Mac mini SSD, 2 Workspace Drive, 3 MacBook, 4 Ultra Drive.
+  const cached = [null, null, null, null, null];
+  const inflight = [null, null, null, null, null];
+  const attemptedAt = [null, null, null, null, null];
+  const sampled = [0, 1, 2, 4];
+  const slotOf = { 'capacity.mac-mini.memory': 0, 'capacity.mac-mini.ssd': 1, 'capacity.google-drive': 2, 'capacity.google-drive.ultra': 4 };
   let closed = false;
   const readers = [
     async () => {
@@ -113,6 +130,7 @@ export function createCapacitySource({ host, now = Date.now, cacheMs = CACHE_MS,
     },
     google,
     macbook,
+    ultra,
   ];
   function refresh(index) {
     if (closed || inflight[index]) return inflight[index];
@@ -120,7 +138,7 @@ export function createCapacitySource({ host, now = Date.now, cacheMs = CACHE_MS,
     attemptedAt[index] = started;
     inflight[index] = Promise.resolve().then(readers[index]).then(value => {
       const observedAt = value.observedAt ?? isoFromMs(started);
-      if (index === 3 && [3, 4].some(i => project(definitions[i], { ...value[i === 3 ? 'memory' : 'ssd'], observedAt }, now()).availability !== 'available')) throw new Error('invalid sample');
+      if (index === 3 && ['capacity.macbook.memory', 'capacity.macbook.ssd'].some(id => project(definitions.find(d => d.id === id), { ...value[id.endsWith('memory') ? 'memory' : 'ssd'], observedAt }, now()).availability !== 'available')) throw new Error('invalid sample');
       if (!closed) cached[index] = { ...value, observedAt };
     }).catch(error => {
       if (!closed) cached[index] = { reason: /auth_required|invalid_grant|access_denied/.test(error?.code ?? '') ? 'auth_required' : 'fetch_failed' };
@@ -130,15 +148,15 @@ export function createCapacitySource({ host, now = Date.now, cacheMs = CACHE_MS,
   return {
     read({ sample = true } = {}) {
       const at = now();
-      for (let i = 0; sample && i < 3; i++) {
+      for (const i of sample ? sampled : []) {
         const interval = i >= 2 ? 5 * 60_000 : cacheMs;
         if (attemptedAt[i] === null || at < attemptedAt[i] || at - attemptedAt[i] >= interval) refresh(i);
       }
-      return definitions.map((def, i) => {
-        if (i < 3) return project(def, cached[i], at);
-        if (i === 5) return unavailable(def, 'unsupported');
+      return definitions.map(def => {
+        if (def.id in slotOf) return project(def, cached[slotOf[def.id]], at);
+        if (def.source === 'unsupported') return unavailable(def, 'unsupported');
         const sample = cached[3];
-        return project(def, sample?.reason ? sample : sample && { ...sample[i === 3 ? 'memory' : 'ssd'], observedAt: sample.observedAt }, at);
+        return project(def, sample?.reason ? sample : sample && { ...sample[def.id.endsWith('memory') ? 'memory' : 'ssd'], observedAt: sample.observedAt }, at);
       });
     },
     refresh,

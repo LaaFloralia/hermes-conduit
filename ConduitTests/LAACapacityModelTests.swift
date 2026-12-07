@@ -54,6 +54,19 @@ final class LAACapacityModelTests: XCTestCase {
                                                 free: gib, used: 31 * gib)))
     }
 
+    func testUltraDriveShowsTiBAndUsesItsOwnFreeThresholds() throws {
+        let tib = 1024 * gib
+        let ultra = try item(id: "capacity.google-drive.ultra", total: 30 * tib, free: 30 * tib - 319 * gib,
+                             status: "normal", warning: 2 * tib, critical: tib)
+        let reading = try XCTUnwrap(LAACapacity.reading(ultra))
+        XCTAssertEqual(reading.level, .normal)
+        XCTAssertEqual(LAACapacity.bytes(reading.totalBytes), "30 TiB")
+        XCTAssertEqual(LAACapacity.name("capacity.google-drive.ultra"), "Google Drive Ultra")
+        let low = try item(id: "capacity.google-drive.ultra", total: 30 * tib, free: 1.5 * tib,
+                           status: "normal", warning: 2 * tib, critical: tib)
+        XCTAssertEqual(LAACapacity.reading(low)?.level, .warning)
+    }
+
     func testStaleAndUnavailableShowNoCurrentValue() throws {
         let now = Date()
         let old = try item(id: "capacity.mac-mini.ssd", total: 1024 * gib, free: 412 * gib,
@@ -74,9 +87,11 @@ final class LAACapacityModelTests: XCTestCase {
 
     func testCapacityStaysOutOfAIGroupsInOwnerOrder() throws {
         let rows = [try unavailable(id: "capacity.icloud", reason: "unsupported"),
+                    try item(id: "capacity.google-drive.ultra", total: 33e12, free: 32e12),
                     try item(id: "capacity.google-drive", total: 2e12, free: 1.4e12),
                     try item(id: "capacity.mac-mini.memory", total: 64 * gib, free: 38 * gib)]
-        XCTAssertEqual(LAACapacity.items(rows).map(\.id), ["capacity.mac-mini.memory", "capacity.google-drive"])
+        XCTAssertEqual(LAACapacity.items(rows).map(\.id),
+                       ["capacity.mac-mini.memory", "capacity.google-drive", "capacity.google-drive.ultra"])
         XCTAssertTrue(LAAUsageGroup.displayGroups(rows).isEmpty)
     }
 

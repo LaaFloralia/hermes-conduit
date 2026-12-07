@@ -232,6 +232,10 @@ test('an uncorroborated 404 keeps the decision open; the same lookup plus confir
   // A read inside the freshness window reuses the last pass.
   assert.equal((await f.service.list()).items.length, 2);
   f.advance(5_000);
+  // A read 5-30 s after the last pass answers from the store and starts the
+  // pass in the background; the read after it sees the retirement.
+  assert.equal((await f.service.list()).items.length, 2);
+  for (let i = 0; i < 20 && f.store.all().some((r) => r.status !== 'withdrawn'); i++) await new Promise((r) => setImmediate(r));
   assert.equal((await f.service.list()).items.length, 0);
   assert(f.store.all().every((r) => r.status === 'withdrawn'));
 });

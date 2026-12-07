@@ -1,14 +1,15 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { createCapacitySource, readGoogleCapacity, readMacBookCapacity, parseMacBookCapacity } from '../src/usage/capacity.mjs';
+import { createCapacitySource, readGoogleCapacity, readUltraCapacity, readMacBookCapacity, parseMacBookCapacity } from '../src/usage/capacity.mjs';
 import { usageRoutes } from '../src/routes/usage.mjs';
 
 const G = 1024 ** 3;
+const T = 1024 ** 4;
 const at = Date.parse('2026-11-08T00:00:00Z');
 const memory = { availability: 'available', value: 6 * G, observedAt: new Date(at).toISOString(), detail: { totalBytes: 16 * G, availableBytes: 10 * G } };
 const byId = items => new Map(items.map(item => [item.id, item]));
-const create = (opts = {}) => createCapacitySource({ now: () => at, host: { read: async () => ({ memory }) }, diskStat: async () => ({ blocks: 100 * G, bavail: 80 * G, bsize: 1 }), google: async () => ({ totalBytes: 100, availableBytes: 40, usedBytes: 60 }), macbook: async () => ({ memory: { totalBytes: 16 * G, availableBytes: 10 * G, usedBytes: 6 * G }, ssd: { totalBytes: 100 * G, availableBytes: 50 * G, usedBytes: 50 * G } }), ...opts });
-const settle = async source => { await Promise.all([0, 1, 2, 3].map(i => source.refresh(i))); };
+const create = (opts = {}) => createCapacitySource({ now: () => at, host: { read: async () => ({ memory }) }, diskStat: async () => ({ blocks: 100 * G, bavail: 80 * G, bsize: 1 }), google: async () => ({ totalBytes: 100, availableBytes: 40, usedBytes: 60 }), ultra: async () => ({ totalBytes: 30 * T, usedBytes: 300 * G, availableBytes: 30 * T - 300 * G, driveUsageBytes: 200 * G }), macbook: async () => ({ memory: { totalBytes: 16 * G, availableBytes: 10 * G, usedBytes: 6 * G }, ssd: { totalBytes: 100 * G, availableBytes: 50 * G, usedBytes: 50 * G } }), ...opts });
+const settle = async source => { await Promise.all([0, 1, 2, 3, 4].map(i => source.refresh(i))); };
 
 test('capacity projects validated bytes, thresholds and unsupported devices', async t => {
   const source = create(); t.after(source.close); await settle(source);
@@ -162,4 +163,49 @@ test('MacBook credential helper receives its CLI path and login identity under l
   assert.ok(options.env.HOME.startsWith('/'));
   assert.equal(options.env.OP_SERVICE_ACCOUNT_TOKEN, undefined);
   assert.equal(options.env.MACBOOK_PASSWORD, undefined);
+});
+
+test('Ultra Drive capacity is its own row with 2 TiB / 1 TiB free thresholds', async t => {
+  const source = create(); t.after(source.close); await settle(source);
+  const items = source.read();
+  const ids = items.map(item => item.id);
+  assert.equal(ids.indexOf('capacity.google-drive.ultra'), ids.indexOf('capacity.google-drive') + 1);
+  const item = byId(items).get('capacity.google-drive.ultra');
+  assert.equal(item.availability, 'available');
+  assert.equal(item.value, 300 * G);
+  assert.equal(item.detail.totalBytes, 30 * T);
+  assert.equal(item.detail.resourceType, 'google-storage');
+  assert.equal(item.detail.deviceLabel, 'Google Drive Ultra');
+  assert.equal(item.detail.driveUsageBytes, 200 * G);
+  assert.equal(item.detail.warningFreeBytes, 2 * T);
+  assert.equal(item.detail.criticalFreeBytes, T);
+  assert.equal(item.detail.status, 'normal');
+  assert.equal(byId(items).get('capacity.google-drive').value, 60);
+  for (const [free, status] of [[2 * T, 'normal'], [2 * T - 1, 'warning'], [T, 'warning'], [T - 1, 'critical']]) {
+    const s = create({ ultra: async () => ({ totalBytes: 30 * T, usedBytes: 30 * T - free, availableBytes: free }) }); t.after(s.close); await settle(s);
+    assert.equal(byId(s.read()).get('capacity.google-drive.ultra').detail.status, status);
+  }
+});
+
+test('Ultra Drive auth or fetch failure stays a quiet unavailable row and never blocks', async t => {
+  for (const [error, reason] of [[Object.assign(new Error('x'), { code: 'drive_auth_required' }), 'auth_required'], [new Error('offline'), 'fetch_failed']]) {
+    const s = create({ ultra: async () => { throw error; } }); t.after(s.close); await settle(s);
+    const items = byId(s.read());
+    assert.equal(items.get('capacity.google-drive.ultra').value, null);
+    assert.equal(items.get('capacity.google-drive.ultra').nullReason, reason);
+    assert.equal(items.get('capacity.google-drive').value, 60);
+  }
+  let calls = 0;
+  const pending = create({ ultra: () => { calls++; return new Promise(() => {}); } }); t.after(pending.close);
+  assert.equal(byId(pending.read()).get('capacity.google-drive.ultra').value, null);
+  await Promise.resolve();
+  pending.read();
+  assert.equal(calls, 1);
+});
+
+test('readUltraCapacity checks the Ultra account email', async () => {
+  const connection = { request: async () => ({}), json: async () => ({ user: { emailAddress: 'someone@example.test' }, storageQuota: { limit: '100', usage: '1' } }) };
+  await assert.rejects(readUltraCapacity({ connection }), /account mismatch/);
+  connection.json = async () => ({ user: { emailAddress: 'ULTRA@example.test' }, storageQuota: { limit: '100', usage: '1', usageInDrive: '1' } });
+  assert.deepEqual(await readUltraCapacity({ connection, expectedEmail: 'ultra@example.test' }), { totalBytes: 100, usedBytes: 1, availableBytes: 99, driveUsageBytes: 1 });
 });

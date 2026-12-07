@@ -264,21 +264,33 @@ export function createDecisionService({ store, sessionStore = null, sessions = n
   }
   // Every device polls the board; one full pass (engine sync, asker checks)
   // serves them all for a few seconds instead of costing ~350 ms per read.
+  // Devices poll about every 15 s, so a 5 s window alone made nearly every
+  // read pay the ~300 ms pass (2026-12-07: p50 303 ms over 5,685 reads/day).
+  // Within LIST_STALE_MAX_MS of a completed pass a read answers from the
+  // store at once and refreshes in the background; older state still waits.
+  // Owner answers and withdrawals are written to the store, so they show at once.
   const LIST_FRESH_MS = 5_000;
+  const LIST_STALE_MAX_MS = 30_000;
   let listSyncedAt = -Infinity;
   let listSyncing = null;
+  function startListSync() {
+    listSyncing ??= (async () => {
+      try {
+        await sessions?.syncDaemon({ syncDecisions: false });
+        await reconcile();
+        await sync();
+        listSyncedAt = now();
+      } finally { listSyncing = null; }
+    })();
+    return listSyncing;
+  }
   async function list({ local = false, audience = 'all' } = {}) {
     if (audience !== 'owner' && audience !== 'all') throw badRequest('decision_invalid', 'audience must be owner or all');
-    if (!local && now() - listSyncedAt >= LIST_FRESH_MS) {
-      listSyncing ??= (async () => {
-        try {
-          await sessions?.syncDaemon({ syncDecisions: false });
-          await reconcile();
-          await sync();
-          listSyncedAt = now();
-        } finally { listSyncing = null; }
-      })();
-      await listSyncing;
+    const age = now() - listSyncedAt;
+    if (!local && age >= LIST_FRESH_MS) {
+      const pass = startListSync();
+      if (age >= LIST_STALE_MAX_MS) await pass;
+      else pass.catch(() => report('decision_list_background_sync_failed'));
     }
     const currentTime = now();
     const allRecords = store.all();
