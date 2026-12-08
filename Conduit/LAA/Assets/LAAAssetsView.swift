@@ -133,8 +133,10 @@ struct LAAAssetsView: View {
             }
         }
         // A Drive link opens the Studio tab on its Drive page, then resolves
-        // to the exact folder or file once.
+        // to the exact folder or file once (wait until this tab is active so
+        // iOS NavigationStack never drops the destination push on a hidden tab).
         .task { openWorkLink() }
+        .onChange(of: isActive) { _, active in if active { openWorkLink() } }
         .onChange(of: linkRequest.generation) { _, _ in openWorkLink() }
         .confirmationDialog(String("このフォルダを端末に保存しますか？"), isPresented: $confirmFolder, titleVisibility: .visible) {
             Button(String("Save Files")) { if let folderPlan { saveFolder(folderPlan) } }
@@ -254,6 +256,7 @@ struct LAAAssetsView: View {
     }
 
     private func openWorkLink() {
+        guard isActive else { return }
         guard linkRequest.driveLink != nil || ["assets", "drive"].contains(linkRequest.url?.host ?? ""),
               linkRequest.claim("assets.drive") != nil else { return }
         let generation = linkRequest.generation
