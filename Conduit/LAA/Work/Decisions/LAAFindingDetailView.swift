@@ -14,6 +14,7 @@ struct LAAFindingDetailView: View {
     @State private var item: LAAFinding
     @State private var viewer: LAADecisionImageViewer.Request?
     @State private var browser: LAADecisionBrowserPage?
+    @State private var drivePreview: LAADecisionDrivePreviewTarget?
     @Environment(\.laaDecisionViewerOpen) private var viewerOpen
 
     init(item: LAAFinding, board: LAAFindingBoard, onFinished: @escaping () -> Void) {
@@ -51,10 +52,24 @@ struct LAAFindingDetailView: View {
             LAADecisionImageViewer(request: request).environmentObject(bridge)
                 .presentationDetents([.large]).presentationDragIndicator(.visible)
         }
-        .laaDecisionLinks($browser, onAppLink: {
-            if !laaDesktop { onFinished() }
-        })
-        .onChange(of: viewer != nil) { _, open in viewerOpen?.wrappedValue = open }
+        .sheet(item: $drivePreview) { target in
+            LAADecisionDrivePreviewSheet(target: target) { url in
+                openDriveInTab(url)
+            }
+            .environmentObject(bridge)
+            .presentationDetents([.large]).presentationDragIndicator(.visible)
+            .laaSheetSize(.page)
+        }
+        .laaDecisionLinks(
+            $browser,
+            onDriveFile: { link, url in
+                drivePreview = LAADecisionDrivePreviewTarget(link: link, url: url, title: nil)
+            },
+            onAppLink: {
+                if !laaDesktop { onFinished() }
+            }
+        )
+        .onChange(of: viewer != nil || drivePreview != nil) { _, open in viewerOpen?.wrappedValue = open }
     }
 
     private var scrollBody: some View {
@@ -62,6 +77,12 @@ struct LAAFindingDetailView: View {
             VStack(alignment: .leading, spacing: LAASpacing.x6) {
                 header
                 section(LAAFindingCopy.sectionFound, text: item.found, identifier: "work.finding.found") {
+                    let directMediaLinks = LAADecisionLinks.driveFileLinks(in: item.found)
+                    if !directMediaLinks.isEmpty {
+                        LAADecisionDirectMediaRows(matches: directMediaLinks) { match in
+                            drivePreview = LAADecisionDrivePreviewTarget(link: match.link, url: match.url, title: match.label)
+                        }
+                    }
                     if !item.images.isEmpty {
                         LAADecisionImageStrip(item: item.imageCarrier) { viewer = .init(item: item.imageCarrier, start: $0) }
                             .padding(.vertical, LAASpacing.x1)
@@ -189,6 +210,13 @@ struct LAAFindingDetailView: View {
         .buttonStyle(LAADecisionPressStyle())
         .disabled(sending)
         .accessibilityIdentifier("work.finding.dismiss")
+    }
+
+    private func openDriveInTab(_ url: URL) {
+        if !laaDesktop { onFinished() }
+        Task { @MainActor in
+            _ = LAAWorkLinkRequest.shared.open(url)
+        }
     }
 
     private func delegate() async {

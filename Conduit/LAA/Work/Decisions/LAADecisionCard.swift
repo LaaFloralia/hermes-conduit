@@ -46,12 +46,56 @@ enum LAADecisionCardMetrics {
         return min(preferred, fallback)
     }
 
-    /// Normalizes a multi-line body string into a compact 2-line preview.
+    private static let markdownDriveLinkPattern = try! NSRegularExpression(
+        pattern: #"\[([^\]\n]+)\]\(((?i:hortensia|laa)://drive[A-Za-z0-9\-._~:/?#\[\]@!$&'()*+,;=%]*)\)"#
+    )
+    private static let backtickDriveURIPattern = try! NSRegularExpression(
+        pattern: #"`\s*(?i:hortensia|laa)://drive[A-Za-z0-9\-._~:/?#\[\]@!$&'()*+,;=%]*\s*`"#
+    )
+    private static let bareDriveURIPattern = try! NSRegularExpression(
+        pattern: #"(?i:hortensia|laa)://drive[A-Za-z0-9\-._~:/?#\[\]@!$&'()*+,;=%]*"#
+    )
+    private static let emptyParensPattern = try! NSRegularExpression(
+        pattern: #"\(\s*\)|（\s*）"#
+    )
+    private static let danglingColonPattern = try! NSRegularExpression(
+        pattern: #"[:：]\s*(?=$|\n|[。、，,・•\-])"#
+    )
+    private static let whitespacePattern = try! NSRegularExpression(
+        pattern: #"\s+"#
+    )
+
+    /// Normalizes a multi-line body string into a compact 2-line preview, stripping raw
+    /// `hortensia://drive...` and `laa://drive...` URIs while keeping clean sanitized Markdown labels.
     static func compactPreview(_ raw: String?) -> String? {
         guard let raw else { return nil }
-        let collapsed = raw
-            .replacingOccurrences(of: #"\s+"#, with: " ", options: .regularExpression)
-            .trimmingCharacters(in: .whitespacesAndNewlines)
+        var text = raw
+        // 1. Replace Markdown Drive links with their sanitized label (drop spoofed address/invisible labels).
+        let mdMatches = markdownDriveLinkPattern.matches(in: text, range: NSRange(location: 0, length: (text as NSString).length))
+        if !mdMatches.isEmpty {
+            let mutable = NSMutableString(string: text)
+            for match in mdMatches.reversed() {
+                let rawLabel = mutable.substring(with: match.range(at: 1))
+                let replacement = LAADecisionLinks.sanitizedDirectLabel(rawLabel) ?? ""
+                mutable.replaceCharacters(in: match.range, with: replacement)
+            }
+            text = mutable as String
+        }
+        // 2. Strip backtick-wrapped and bare hortensia://drive / laa://drive URIs.
+        let hadBareDriveURI = bareDriveURIPattern.firstMatch(in: text, range: NSRange(location: 0, length: (text as NSString).length)) != nil
+        if hadBareDriveURI {
+            text = backtickDriveURIPattern.stringByReplacingMatches(
+                in: text, range: NSRange(location: 0, length: (text as NSString).length), withTemplate: "")
+            text = bareDriveURIPattern.stringByReplacingMatches(
+                in: text, range: NSRange(location: 0, length: (text as NSString).length), withTemplate: "")
+            text = emptyParensPattern.stringByReplacingMatches(
+                in: text, range: NSRange(location: 0, length: (text as NSString).length), withTemplate: "")
+            text = danglingColonPattern.stringByReplacingMatches(
+                in: text, range: NSRange(location: 0, length: (text as NSString).length), withTemplate: "")
+        }
+        let collapsed = whitespacePattern.stringByReplacingMatches(
+            in: text, range: NSRange(location: 0, length: (text as NSString).length), withTemplate: " "
+        ).trimmingCharacters(in: .whitespacesAndNewlines)
         return collapsed.isEmpty ? nil : collapsed
     }
 

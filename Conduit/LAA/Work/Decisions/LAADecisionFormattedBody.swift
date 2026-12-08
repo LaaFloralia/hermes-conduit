@@ -102,13 +102,20 @@ enum LAADecisionTextFormatter {
 
     /// A Markdown link never hides where it goes: a plain label names the target host after it, and a label that
     /// reads like an address is replaced by the real target, so 「[apple.com](https://evil.example)」 cannot pass
-    /// for Apple. The label is folded first (NFKC, so fullwidth letters and dots count; 。 and ｡ read as dots), and
+    /// for Apple. Validated in-app Drive file links (`hortensia://drive` / `laa://drive` with explicit `account`,
+    /// `itemID`, and `kind != .folder`) render cleanly as `<label> ↗` without a noisy `（drive）` suffix.
+    /// The label is folded first (NFKC, so fullwidth letters and dots count; 。 and ｡ read as dots), and
     /// a label carrying invisible or direction-changing characters is never shown. Scans characters instead of
     /// compiling a pattern on the main thread.
     static func markdownLinkLabel(_ label: String, for url: URL) -> String {
         if looksLikeAddress(label) { return compactLinkLabel(for: url) }
+        let cleaned = withoutInvisible(label).trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !cleaned.isEmpty else { return compactLinkLabel(for: url) }
+        if LAADecisionLinks.validatedDirectDriveFileLink(url) != nil {
+            return "\(cleaned) ↗"
+        }
         let host = displayHost(for: url)
-        return host.isEmpty ? compactLinkLabel(for: url) : "\(label)（\(host)）"
+        return host.isEmpty ? compactLinkLabel(for: url) : "\(cleaned)（\(host)）"
     }
 
     /// The target host as typed (percent-encoded, so ASCII), without `www.` and without invisible characters.
@@ -159,9 +166,21 @@ enum LAADecisionTextFormatter {
     }
 
     /// Host first and never shortened, so the registrable domain always shows; only the path and query are cut.
-    /// In-app Drive deep links render as a clean tappable label so long Drive IDs never clutter decision cards.
+    /// Validated in-app Drive deep links distinguish direct file playback from folder navigation while keeping
+    /// external `https://` URLs strictly showing their real domain so they cannot masquerade as in-app links.
     static func compactLinkLabel(for url: URL) -> String {
-        if let drive = LAADriveDeepLink(url: url) {
+        if let direct = LAADecisionLinks.validatedDirectDriveFileLink(url),
+           let account = direct.account?.rawValue, !account.isEmpty {
+            return "アプリ内で直接開く（\(account)） ↗"
+        }
+        let scheme = url.scheme?.lowercased() ?? ""
+        if (scheme == "hortensia" || scheme == "laa"), let drive = LAADriveDeepLink(url: url) {
+            if drive.kind == .folder {
+                if let account = drive.account?.rawValue, !account.isEmpty {
+                    return "フォルダを開く（\(account)） ↗"
+                }
+                return "フォルダを開く ↗"
+            }
             if let account = drive.account?.rawValue, !account.isEmpty {
                 return "Drive（\(account)）を開く ↗"
             }

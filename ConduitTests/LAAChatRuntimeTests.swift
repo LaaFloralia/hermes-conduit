@@ -88,7 +88,7 @@ final class LAAChatRuntimeTests: XCTestCase {
         appState.isConnected = false
         XCTAssertFalse(appState.composerSendIsChecking)
         appState.isConnected = true
-        appState.turnState = .reconnecting
+        appState.setTurnStateForTesting(.reconnecting)
         XCTAssertFalse(appState.composerSendIsChecking)
     }
 }

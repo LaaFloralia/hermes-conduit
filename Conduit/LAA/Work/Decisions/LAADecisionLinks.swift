@@ -2,6 +2,17 @@
 import SwiftUI
 import SafariServices
 
+/// A strictly scheme-locked in-app Drive file link extracted from decision copy.
+struct LAADecisionDriveLinkMatch: Equatable, Identifiable, Sendable {
+    let link: LAADriveDeepLink
+    let url: URL
+    let label: String?
+
+    var id: String {
+        "\(link.account?.rawValue ?? ""):\(link.itemID ?? url.absoluteString)"
+    }
+}
+
 /// D-17: web (`http(s)`) and in-app (`hortensia://`, `laa://`) addresses in a
 /// decision's summary, option detail, impact, and answer are tappable links.
 /// Supports both bare URLs and explicit Markdown `[label](url)` links without
@@ -17,6 +28,7 @@ enum LAADecisionLinks {
     private struct Match {
         let range: NSRange
         let displayLabel: String
+        let rawMarkdownLabel: String?
         let url: URL
     }
 
@@ -24,6 +36,56 @@ enum LAADecisionLinks {
     static func urls(in text: String) -> [URL] {
         var seen = Set<URL>()
         return matches(in: text).map(\.url).filter { seen.insert($0).inserted }
+    }
+
+    /// Strictly scheme-locked validator for direct in-app Drive file links.
+    /// Only `hortensia://drive` or `laa://drive` with explicit `account`, `itemID`,
+    /// and `kind != .folder` qualify (never `https://`, never missing `account`, never folders).
+    static func validatedDirectDriveFileLink(_ url: URL) -> LAADriveDeepLink? {
+        guard let scheme = url.scheme?.lowercased(), scheme == "hortensia" || scheme == "laa" else { return nil }
+        guard (url.host ?? "").lowercased() == "drive",
+              url.user == nil, url.password == nil, url.port == nil else { return nil }
+        guard let link = LAADriveDeepLink(url: url),
+              link.account != nil,
+              link.itemID != nil,
+              link.kind != .folder else { return nil }
+        return link
+    }
+
+    /// Extracts validated direct in-app Drive file links (`hortensia://drive` / `laa://drive`
+    /// with explicit `account`, `itemID`, and `kind != .folder`), deduplicated by `(account, itemID)`
+    /// while preserving sanitized Markdown labels (neutralizing spoofed or invisible-character labels).
+    static func driveFileLinks(in text: String) -> [LAADecisionDriveLinkMatch] {
+        var seen = Set<String>()
+        var results: [LAADecisionDriveLinkMatch] = []
+        for match in matches(in: text) {
+            guard let link = validatedDirectDriveFileLink(match.url),
+                  let account = link.account,
+                  let itemID = link.itemID else { continue }
+            let key = "\(account.rawValue):\(itemID)"
+            guard seen.insert(key).inserted else { continue }
+            let cleanLabel = match.rawMarkdownLabel.flatMap(sanitizedDirectLabel)
+            results.append(LAADecisionDriveLinkMatch(link: link, url: match.url, label: cleanLabel))
+        }
+        return results
+    }
+
+    /// Returns a clean label for a direct Drive file link, or `nil` when the label looks like
+    /// an address or contains invisible/bidi control characters.
+    static func sanitizedDirectLabel(_ raw: String) -> String? {
+        guard !LAADecisionTextFormatter.looksLikeAddress(raw) else { return nil }
+        let cleaned = LAADecisionTextFormatter.withoutInvisible(raw)
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        return cleaned.isEmpty ? nil : cleaned
+    }
+
+    /// Whether `url` can be handed to `LAAWorkLinkRequest.shared.open(_:)`.
+    static func canRouteAppLink(_ url: URL) -> Bool {
+        if LAADriveDeepLink(url: url) != nil { return true }
+        guard let scheme = url.scheme?.lowercased(), scheme == "hortensia" || scheme == "laa" else { return false }
+        let host = (url.host ?? "").lowercased()
+        let rootAlias = ["assets", "drive"].contains(host) && (url.path.isEmpty || url.path == "/") && url.query == nil
+        return rootAlias || ["work", "today", "brain", "chat"].contains(host)
     }
 
     /// The exact visible plain text produced by `attributed(_:)` (resolving Markdown `[label](url)`
@@ -97,10 +159,11 @@ enum LAADecisionLinks {
         var found: [Match] = []
         for match in linkPattern.matches(in: text, range: whole) {
             if match.range(at: 1).location != NSNotFound, match.range(at: 2).location != NSNotFound {
-                let label = ns.substring(with: match.range(at: 1))
+                let rawLabel = ns.substring(with: match.range(at: 1))
                 let rawURL = ns.substring(with: match.range(at: 2))
                 guard let url = URL(string: rawURL), isSupportedURL(url) else { continue }
-                found.append(Match(range: match.range, displayLabel: label, url: url))
+                let safeLabel = LAADecisionTextFormatter.markdownLinkLabel(rawLabel, for: url)
+                found.append(Match(range: match.range, displayLabel: safeLabel, rawMarkdownLabel: rawLabel, url: url))
             } else if match.range(at: 3).location != NSNotFound {
                 var range = match.range(at: 3)
                 var token = ns.substring(with: range)
@@ -112,8 +175,8 @@ enum LAADecisionLinks {
                 guard let url = URL(string: token), isSupportedURL(url) else { continue }
                 let label = LAADriveDeepLink(url: url) != nil
                     ? LAADecisionTextFormatter.compactLinkLabel(for: url)
-                    : token
-                found.append(Match(range: range, displayLabel: label, url: url))
+                    : LAADecisionTextFormatter.withoutInvisible(token)
+                found.append(Match(range: range, displayLabel: label, rawMarkdownLabel: nil, url: url))
             }
         }
         return found
@@ -123,20 +186,35 @@ enum LAADecisionLinks {
 /// A link waiting for the in-app browser.
 struct LAADecisionBrowserPage: Identifiable { let id = UUID(); let url: URL }
 
-/// Opens a decision's links: in-app Drive/app deep links dismiss any modal sheet and route
-/// directly inside Hortensia; web links open in SFSafariViewController on iPhone.
+/// Opens a decision's links: validated in-app Drive file links present directly in place
+/// via `onDriveFile` without dismissing the decision or switching tabs; other in-app links
+/// dismiss any modal sheet first and schedule routing on the next main-actor tick;
+/// web links open in SFSafariViewController on iPhone.
 struct LAADecisionLinkOpener: ViewModifier {
     @Binding var page: LAADecisionBrowserPage?
+    var onDriveFile: ((LAADriveDeepLink, URL) -> Void)? = nil
     var onAppLink: (() -> Void)? = nil
 
     /// The one rule for every way a link is opened (tap and VoiceOver action).
     @MainActor
-    static func open(_ url: URL, page: Binding<LAADecisionBrowserPage?>, onAppLink: (() -> Void)? = nil) -> OpenURLAction.Result {
-        if LAADecisionLinks.isSupportedAppLink(url) {
-            if LAAWorkLinkRequest.shared.open(url) {
-                onAppLink?()
-                return .handled
+    static func open(
+        _ url: URL,
+        page: Binding<LAADecisionBrowserPage?>,
+        onDriveFile: ((LAADriveDeepLink, URL) -> Void)? = nil,
+        onAppLink: (() -> Void)? = nil
+    ) -> OpenURLAction.Result {
+        if let onDriveFile, let driveFile = LAADecisionLinks.validatedDirectDriveFileLink(url) {
+            onDriveFile(driveFile, url)
+            return .handled
+        }
+        if LAADecisionLinks.isSupportedAppLink(url), LAADecisionLinks.canRouteAppLink(url) {
+            onAppLink?()
+            // Schedule tab routing on the next main-actor tick so sheet teardown finishes
+            // before tab transition and never races `LAAAssetsView`'s deep-link resolution.
+            Task { @MainActor in
+                _ = LAAWorkLinkRequest.shared.open(url)
             }
+            return .handled
         }
         guard let scheme = url.scheme?.lowercased(), scheme == "https" || scheme == "http" else { return .discarded }
         #if targetEnvironment(macCatalyst)
@@ -149,7 +227,7 @@ struct LAADecisionLinkOpener: ViewModifier {
 
     func body(content: Content) -> some View {
         content
-            .environment(\.openURL, OpenURLAction { url in Self.open(url, page: $page, onAppLink: onAppLink) })
+            .environment(\.openURL, OpenURLAction { url in Self.open(url, page: $page, onDriveFile: onDriveFile, onAppLink: onAppLink) })
             .sheet(item: $page) { page in
                 LAADecisionBrowser(url: page.url) { self.page = nil }
                     .presentationDetents([.large]).presentationDragIndicator(.visible)
@@ -185,8 +263,12 @@ private struct LAADecisionBrowser: UIViewControllerRepresentable {
 }
 
 extension View {
-    func laaDecisionLinks(_ page: Binding<LAADecisionBrowserPage?>, onAppLink: (() -> Void)? = nil) -> some View {
-        modifier(LAADecisionLinkOpener(page: page, onAppLink: onAppLink))
+    func laaDecisionLinks(
+        _ page: Binding<LAADecisionBrowserPage?>,
+        onDriveFile: ((LAADriveDeepLink, URL) -> Void)? = nil,
+        onAppLink: (() -> Void)? = nil
+    ) -> some View {
+        modifier(LAADecisionLinkOpener(page: page, onDriveFile: onDriveFile, onAppLink: onAppLink))
     }
 }
 #endif

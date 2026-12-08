@@ -210,6 +210,19 @@ final class LAADriveDeepLinkTests: XCTestCase {
         let customMatch = try XCTUnwrap(LAAFileLinks.matches(in: custom).first)
         XCTAssertEqual(customMatch.reference.location, .drive(fileID))
         XCTAssertTrue(LAAFileLinks.linkified(custom, resolve: { LAAFileLinks.url(for: $0) }).contains("](https://drive.google.com/file/d/\(fileID)/view)"))
+
+        // Scheme-locked direct preview validator rejects external https://, missing account, and folder links,
+        // while accepting explicit hortensia://drive and laa://drive file links.
+        let validQuery = try XCTUnwrap(URL(string: "hortensia://drive?account=workspace&id=\(fileID)&kind=file"))
+        let validPath = try XCTUnwrap(URL(string: "laa://drive/files/\(fileID)?account=ultra"))
+        let missingAccount = try XCTUnwrap(URL(string: "hortensia://drive?id=\(fileID)&kind=file"))
+        let folderLink = try XCTUnwrap(URL(string: "hortensia://drive?account=workspace&id=\(folderID)&kind=folder"))
+        let externalFile = try XCTUnwrap(URL(string: "https://drive.google.com/file/d/\(fileID)/view"))
+        XCTAssertEqual(LAADecisionLinks.validatedDirectDriveFileLink(validQuery)?.itemID, fileID)
+        XCTAssertEqual(LAADecisionLinks.validatedDirectDriveFileLink(validPath)?.account, .ultra)
+        XCTAssertNil(LAADecisionLinks.validatedDirectDriveFileLink(missingAccount))
+        XCTAssertNil(LAADecisionLinks.validatedDirectDriveFileLink(folderLink))
+        XCTAssertNil(LAADecisionLinks.validatedDirectDriveFileLink(externalFile))
     }
 
     private func driveItem(_ id: String, name: String, kind: String, parents: [String] = []) throws -> LAADriveListingItem {

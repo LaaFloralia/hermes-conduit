@@ -33,6 +33,7 @@ struct LAADecisionDetailView: View {
     @State private var removedPictures = Set<String>()
     @Environment(\.laaDecisionViewerOpen) private var viewerOpen
     @State private var browser: LAADecisionBrowserPage?
+    @State private var drivePreview: LAADecisionDrivePreviewTarget?
 
     init(item: LAADecision, board: LAADecisionBoard, drafts: ComposerDraftStore,
          onAnswered: ((LAADecision) -> Void)? = nil,
@@ -91,10 +92,24 @@ struct LAADecisionDetailView: View {
             LAADecisionImageViewer(request: request).environmentObject(bridge)
                 .presentationDetents([.large]).presentationDragIndicator(.visible)
         }
-        .laaDecisionLinks($browser, onAppLink: {
-            if !laaDesktop { onFinished(false) }
-        })
-        .onChange(of: viewer != nil) { _, open in viewerOpen?.wrappedValue = open }
+        .sheet(item: $drivePreview) { target in
+            LAADecisionDrivePreviewSheet(target: target) { url in
+                openDriveInTab(url)
+            }
+            .environmentObject(bridge)
+            .presentationDetents([.large]).presentationDragIndicator(.visible)
+            .laaSheetSize(.page)
+        }
+        .laaDecisionLinks(
+            $browser,
+            onDriveFile: { link, url in
+                drivePreview = LAADecisionDrivePreviewTarget(link: link, url: url, title: nil)
+            },
+            onAppLink: {
+                if !laaDesktop { onFinished(false) }
+            }
+        )
+        .onChange(of: viewer != nil || drivePreview != nil) { _, open in viewerOpen?.wrappedValue = open }
         .sensoryFeedback(.selection, trigger: choice)
         .sensoryFeedback(.warning, trigger: undelivered) { old, new in old == nil && new != nil }
     }
@@ -159,6 +174,12 @@ struct LAADecisionDetailView: View {
                 LAADecisionFormattedBody(text: item.summary)
                     .foregroundStyle(LAAColor.text)
                     .accessibilityIdentifier("work.decision.summary")
+                let directMediaLinks = LAADecisionLinks.driveFileLinks(in: item.summary)
+                if !directMediaLinks.isEmpty {
+                    LAADecisionDirectMediaRows(matches: directMediaLinks) { match in
+                        drivePreview = LAADecisionDrivePreviewTarget(link: match.link, url: match.url, title: match.label)
+                    }
+                }
             }
             if item.kind == .board, !item.generalImages.isEmpty {
                 LAADecisionImageStrip(item: item) { open($0) }
@@ -274,6 +295,13 @@ struct LAADecisionDetailView: View {
 
     private func open(_ image: LAADecision.Image) {
         viewer = .init(item: item, start: image)
+    }
+
+    private func openDriveInTab(_ url: URL) {
+        if !laaDesktop { onFinished(false) }
+        Task { @MainActor in
+            _ = LAAWorkLinkRequest.shared.open(url)
+        }
     }
 
     private func optionRow(index: Int, option: LAADecision.Option) -> some View {

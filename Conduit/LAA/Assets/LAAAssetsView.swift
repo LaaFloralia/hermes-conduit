@@ -111,7 +111,17 @@ struct LAAAssetsView: View {
             LAADriveFolderMetadataCache.shared.removeAll()
             Task { await thumbnailCache.removeAll() }
         }
-        .onDisappear { folderTask?.cancel(); deepLinkTask?.cancel(); deepLinkTrailTask?.cancel() }
+        .onDisappear {
+            folderTask?.cancel()
+            // Do not cancel an in-flight Drive deep link while this tab stays active
+            // (transient sheet dismissals on iPhone fire onDisappear while switching to Studio).
+            if !isActive {
+                deepLinkTask?.cancel()
+                deepLinkTask = nil
+                deepLinkTrailTask?.cancel()
+                deepLinkTrailTask = nil
+            }
+        }
         // Keep the bottom glass tab bar visible whenever Drive is active so focusing
         // the top Drive search bar never hides the bottom navigation bar.
         .laaTabBarKeepsVisibleDuringKeyboard(isActive && section == .drive)
@@ -136,7 +146,16 @@ struct LAAAssetsView: View {
         // to the exact folder or file once (wait until this tab is active so
         // iOS NavigationStack never drops the destination push on a hidden tab).
         .task { openWorkLink() }
-        .onChange(of: isActive) { _, active in if active { openWorkLink() } }
+        .onChange(of: isActive) { _, active in
+            if active {
+                openWorkLink()
+            } else {
+                deepLinkTask?.cancel()
+                deepLinkTask = nil
+                deepLinkTrailTask?.cancel()
+                deepLinkTrailTask = nil
+            }
+        }
         .onChange(of: linkRequest.generation) { _, _ in openWorkLink() }
         .confirmationDialog(String("このフォルダを端末に保存しますか？"), isPresented: $confirmFolder, titleVisibility: .visible) {
             Button(String("Save Files")) { if let folderPlan { saveFolder(folderPlan) } }
@@ -155,11 +174,11 @@ struct LAAAssetsView: View {
     private var driveBody: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: LAASpacing.x4) {
+                deepLinkStatus
                 if LAADriveData.available(bridge) {
                     driveBrowser
                     folderStatus
                 } else { connection }
-                deepLinkStatus
             }
             .padding(.horizontal, LAASpacing.horizontal)
             .padding(.vertical, LAASpacing.x4)
@@ -184,14 +203,23 @@ struct LAAAssetsView: View {
 
     @ViewBuilder private var desktopDetail: some View {
         if let desktopSelected {
-            LAADriveDetailView(item: desktopSelected.entry.item,
-                               account: desktopSelected.account,
-                               webViewURL: desktopSelected.entry.safeWebViewURL,
-                               images: desktopSelected.images,
-                               contentMaxWidth: LAADesktopMetrics.documentWidth,
-                               usesNavigationTitle: false)
-                .id(desktopSelected.id)
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
+            if desktopSelected.entry.item.isMedia || desktopSelected.entry.item.isImage {
+                LAADrivePreviewView(item: desktopSelected.entry.item,
+                                    account: desktopSelected.account,
+                                    images: desktopSelected.images,
+                                    poster: desktopSelected.poster)
+                    .id(desktopSelected.id)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+            } else {
+                LAADriveDetailView(item: desktopSelected.entry.item,
+                                   account: desktopSelected.account,
+                                   webViewURL: desktopSelected.entry.safeWebViewURL,
+                                   images: desktopSelected.images,
+                                   contentMaxWidth: LAADesktopMetrics.documentWidth,
+                                   usesNavigationTitle: false)
+                    .id(desktopSelected.id)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+            }
         } else {
             LAAMacEmptyDetail(symbol: "folder", title: "Choose File",
                               message: "左の一覧からファイルを選ぶと、ここにプレビューと情報を表示します。")
@@ -217,10 +245,11 @@ struct LAAAssetsView: View {
             }
         }, errorMessage: LAADrivePresentation.message, open: { entry, images in
             let currentAccount = driveAccount
+            let poster = LAADriveDecodedThumbnails.value(entry: entry, revision: bridge.revision, account: currentAccount)
             if laaDesktop {
-                desktopSelected = .init(account: currentAccount, entry: entry, images: images)
+                desktopSelected = .init(account: currentAccount, entry: entry, images: images, poster: poster)
             } else {
-                selected = .init(account: currentAccount, entry: entry, images: images, poster: LAADriveDecodedThumbnails.value(entry: entry, revision: bridge.revision, account: currentAccount))
+                selected = .init(account: currentAccount, entry: entry, images: images, poster: poster)
             }
         }, saveFolder: { entry in
             planFolder(entry)
@@ -232,7 +261,17 @@ struct LAAAssetsView: View {
     }
 
     @ViewBuilder private var deepLinkStatus: some View {
-        if deepLinkFailed {
+        if deepLinkTask != nil {
+            HStack(spacing: LAASpacing.x2) {
+                ProgressView()
+                    .tint(LAAColor.link)
+                Text(verbatim: "指定ファイルを開いています…")
+                    .laaTextStyle(.secondary)
+                    .foregroundStyle(LAAColor.secondaryText)
+            }
+            .padding(.vertical, LAASpacing.x2)
+            .accessibilityIdentifier("laa.drive.deepLink.loading")
+        } else if deepLinkFailed {
             HStack(spacing: LAASpacing.x3) {
                 Text(verbatim: "Driveリンクを開けませんでした").laaTextStyle(.secondary).foregroundStyle(LAAColor.attention)
                 if let deepLinkExternalURL {
