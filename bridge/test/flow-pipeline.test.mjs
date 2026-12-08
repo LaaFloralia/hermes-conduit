@@ -997,8 +997,10 @@ test('flow decision gate: four owner-only kinds (【必ず社長：本人の物�
     ['実口座売買の開始', '【必ず社長：実口座の売買開始】本番口座への切替', '実口座の売買開始'],
     ['最終採用の確認', '【必ず社長：最終採用】本番PR動画の最終見た目承認', '最終採用'],
   ];
+  const videoLink = 'hortensia://drive?account=workspace&id=1yBxE8larDBpweWBT3rDbXr8lri4XjQFd&kind=file';
+  const summaryFor = (title, impact) => (impact.includes('動画') ? `${title}の根拠 ${videoLink}` : `${title}の根拠`);
   h.returns(adviser, designReply({
-    ownerDecisions: cases.map(([title, impact]) => ({ title, summary: `${title}の根拠`, options: ['実施する', '見送る'], recommended: 0, impact })),
+    ownerDecisions: cases.map(([title, impact]) => ({ title, summary: summaryFor(title, impact), options: ['実施する', '見送る'], recommended: 0, impact })),
   }));
   await h.settle(); await h.settle();
   const current = h.flows.get(flow.id);
@@ -1029,7 +1031,7 @@ test('flow decision gate: four owner-only kinds (【必ず社長：本人の物�
     const out = await vh.pipeline.applyVerdict(turn.id, {
       verdict: 'needs_owner',
       note: `${title}が必要`,
-      decision: { title, options: ['承認する', '見送る'], recommended: 0, impact },
+      decision: { title, ...(impact.includes('動画') ? { summary: summaryFor(title, impact) } : {}), options: ['承認する', '見送る'], recommended: 0, impact },
     }, { caller: MONET });
     const rec = vh.decisionStore.get(out.decisionId);
     assert.equal(rec.category, 'owner', expectedKind);

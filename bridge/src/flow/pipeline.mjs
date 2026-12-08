@@ -11,7 +11,8 @@
 
 import { dirname } from 'node:path';
 import { BridgeError, badRequest, conflict, notFound } from '../errors.mjs';
-import { monetReviewHighRiskKind, ownerOnlyKind, parseOwnerImpact } from '../decisions/store.mjs';
+import { decisionCategory, monetReviewHighRiskKind, ownerOnlyKind, parseOwnerImpact } from '../decisions/store.mjs';
+import { assertValidDecisionMediaLinks } from '../decisions/links.mjs';
 import { isOwnerSurface } from '../owner-surface.mjs';
 import { assertOwnerApprovalUnlocked, isOwnerApprovalBlocked, projectRequirements, REQUIREMENT_ID, REQUEST_ID_PATTERN } from '../routes/project-requirements.mjs';
 import { isVerified } from '../notify/completion-report.mjs';
@@ -486,6 +487,9 @@ export function createFlowPipeline({ flows, inbox, requirements, projects, sessi
     const body = { title: chars(title, 60), summary: chars(summary || title, 600), impact: chars(marked, 200), allowOther: true, requestId,
       options: options.map((label, index) => ({ label: chars(label, 80), detail: [...label].length > 80 ? chars(label, 200) : null, recommended: index === recommended })),
       source: { paseoAgentId: null, sessionId, name: name ? chars(name, 200) : null } };
+    if (decisionCategory(marked).category === 'owner') {
+      assertValidDecisionMediaLinks(body);
+    }
     return decisionStore.add(body, [], { origin: origin ?? { kind: 'flow', purpose: 'verdict', flowId: null, packageId: null } }).decision;
   }
 

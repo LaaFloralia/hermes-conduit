@@ -683,3 +683,92 @@ test('C8/C9: raiseDecision passes origin metadata as 3rd arg to decisionStore.ad
   assert.equal(settled.has('dec_0000000000000003'), false);
   assert.ok(esc.decisionId);
 });
+
+test('media link guard in pipeline raiseDecision: rejects invalid owner video verdict without acking inbox event or creating decision, and accepts valid direct link', async (t) => {
+  const VALID_ID = '1yBxE8larDBpweWBT3rDbXr8lri4XjQFd';
+  const VALID_URL = `hortensia://drive?account=workspace&id=${VALID_ID}&kind=file`;
+  const h = harness(t);
+  const { flow } = await h.start({ requestId: 'r-video-guard', title: 'PR動画の最終確認' });
+  await h.settle(); await h.settle();
+  const sid = h.flows.get(flow.id).packages[0].sessionId;
+  const ev = h.returns(sid, SLIP);
+  const [turn] = (await h.pipeline.claim({ caller: MONET, ids: [ev.id] })).events;
+
+  const badDecisions = [
+    {
+      title: 'PR動画の最終採用',
+      summary: `動画を確認してください: https://drive.google.com/file/d/${VALID_ID}/view`,
+      options: ['採用する', '作り直す'],
+      recommended: 0,
+      impact: '【必ず社長：最終採用】PR動画の本番採用',
+    },
+    {
+      title: 'PR動画の最終採用',
+      summary: `フォルダのみ: hortensia://drive?account=workspace&id=${VALID_ID}&kind=folder`,
+      options: ['採用する', '作り直す'],
+      recommended: 0,
+      impact: '【必ず社長：最終採用】PR動画の本番採用',
+    },
+    {
+      title: 'PR動画の最終採用',
+      summary: `account省略: hortensia://drive?id=${VALID_ID}&kind=file`,
+      options: ['採用する', '作り直す'],
+      recommended: 0,
+      impact: '【必ず社長：最終採用】PR動画の本番採用',
+    },
+    {
+      title: 'PR動画の最終採用',
+      summary: `ローカル参照: /Users/laa/work/pr.mp4\n${VALID_URL}`,
+      options: ['採用する', '作り直す'],
+      recommended: 0,
+      impact: '【必ず社長：最終採用】PR動画の本番採用',
+    },
+  ];
+
+  for (const decision of badDecisions) {
+    await assert.rejects(
+      () => h.pipeline.applyVerdict(turn.id, { verdict: 'needs_owner', note: '動画確認を依頼', decision }, { caller: MONET }),
+      (err) => err instanceof BridgeError && err.status === 422 && err.code === 'decision_media_link_invalid',
+    );
+    // Inbox event remains unacked and no broken board decision was persisted.
+    assert.notEqual(h.inbox.get(ev.id).state, 'acked');
+    assert.equal(h.decisionStore.all().length, 0);
+  }
+
+  // Valid direct hortensia://drive kind=file link succeeds and acks the inbox event.
+  const ok = await h.pipeline.applyVerdict(turn.id, {
+    verdict: 'needs_owner',
+    note: '動画確認を依頼',
+    decision: {
+      title: 'PR動画の最終採用',
+      summary: `動画を確認してください。\n[PR動画を見る](${VALID_URL})`,
+      options: ['採用する', '作り直す'],
+      recommended: 0,
+      impact: '【必ず社長：最終採用】PR動画の本番採用',
+    },
+  }, { caller: MONET });
+  assert.ok(ok.decisionId);
+  assert.equal(h.inbox.get(ev.id).state, 'acked');
+  assert.equal(h.decisionStore.all().length, 1);
+  assert.equal(h.decisionStore.get(ok.decisionId).category, 'owner');
+
+  // Non-video owner verdict still succeeds with no Drive link.
+  const { flow: fText } = await h.start({ requestId: 'r-non-video-owner', title: '公開承認の確認' });
+  await h.settle(); await h.settle();
+  const sidText = h.flows.get(fText.id).packages[0].sessionId;
+  const evText = h.returns(sidText, SLIP);
+  const [turnText] = (await h.pipeline.claim({ caller: MONET, ids: [evText.id] })).events;
+  const okText = await h.pipeline.applyVerdict(turnText.id, {
+    verdict: 'needs_owner',
+    note: '公開承認を依頼',
+    decision: {
+      title: 'LP公開の承認',
+      summary: 'ステージング確認が完了しました。https://laa-inc.com/preview を確認のうえ公開を承認してください。',
+      options: ['公開する', '保留する'],
+      recommended: 0,
+      impact: '【必ず社長：公開】本番公開',
+    },
+  }, { caller: MONET });
+  assert.ok(okText.decisionId);
+  assert.equal(h.inbox.get(evText.id).state, 'acked');
+});

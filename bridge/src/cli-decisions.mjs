@@ -25,6 +25,8 @@ export const DECISIONS_USAGE = `laa-bridge decide — 判断ボード
              For owner-required items, NEVER include PC CLI commands (node /Users/..., bash/sh/launchctl/npm/git/curl,
              端末で実行, op://) or unverified Chrome login prompts without a physical blocker
              (物理2FA/SMS/生体認証/パスキー必須/個人保管庫/1Password非対応).
+             For owner-required video/media review items, include a direct Hortensia Drive file link
+             (hortensia://drive?account=workspace&id=<id>&kind=file; no drive.google.com, omitted/unknown account, folder-only, or local paths).
              Asking again with the same --title from the same conversation replaces the open item.
   decide status <id|ref> [--json]
   decide images <id|ref> --out <absolute dir> [--json]   (writes the item's images, read-only on the board)

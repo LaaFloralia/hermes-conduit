@@ -1135,3 +1135,130 @@ test('list answers from the store within 30 s of a pass and refreshes in the bac
   await service.list();
   assert.equal(passes, 3, 'state older than 30 s waits for a fresh pass');
 });
+
+test('media link guard: rejects external Drive URLs, malformed deep links, folder-only and local/secret paths on owner decisions while allowing valid direct links and non-video items', (t) => {
+  const f = fixture(t);
+  const VALID_ID = '1yBxE8larDBpweWBT3rDbXr8lri4XjQFd';
+  const VALID_FILE_URL = `hortensia://drive?account=workspace&id=${VALID_ID}&kind=file`;
+  const ownerVideo = (extra = {}) => request({
+    title: 'LAA PR動画の最終採用確認',
+    summary: `本編動画を確認してください。\n${VALID_FILE_URL}`,
+    impact: '【必ず社長：最終採用】本番PR動画の採用可否',
+    requestId: `media-${Math.random()}`,
+    ...extra,
+  });
+
+  // Rule A: External Google Drive / Docs URLs rejected (both video and non-video owner decisions).
+  for (const bad of [
+    ownerVideo({ summary: `確認してください: https://drive.google.com/file/d/${VALID_ID}/view` }),
+    ownerVideo({ summary: `確認してください: http://drive.google.com/open?id=${VALID_ID}` }),
+    request({ requestId: 'ext-docs', summary: `議事録: https://docs.google.com/document/d/${VALID_ID}/edit` }),
+    request({
+      requestId: 'ext-opt',
+      options: [
+        { label: '案A', detail: `参照: https://drive.google.com/file/d/${VALID_ID}/view`, recommended: true },
+        { label: '案B', detail: null, recommended: false },
+      ],
+    }),
+  ]) {
+    assert.throws(
+      () => f.service.add(bad, [], { author: 'agent' }),
+      (e) => e instanceof BridgeError && e.status === 422 && e.code === 'decision_media_link_invalid' && e.message.includes('hortensia://drive?account=workspace&id=<id>&kind=file'),
+      JSON.stringify(bad),
+    );
+  }
+
+  // Rule B: Strict allowlist for hortensia://drive and laa://drive URLs.
+  for (const badUrl of [
+    `hortensia://drive?id=${VALID_ID}&kind=file`, // missing account
+    `laa://drive?id=${VALID_ID}&kind=file`, // missing account on laa://
+    `hortensia://drive?account=personal&id=${VALID_ID}&kind=file`, // unknown account
+    `hortensia://drive?account=workspace&id=${VALID_ID}&kind=file&token=abc`, // unexpected query param
+    `hortensia://drive?account=workspace&account=ultra&id=${VALID_ID}&kind=file`, // duplicate param
+    'hortensia://drive?account=workspace&id=short&kind=file', // invalid id (<8 chars)
+    'hortensia://drive?account=workspace&id=&kind=file', // empty id
+    `hortensia://drive?account=workspace&id=${VALID_ID}&kind=video`, // unknown kind
+    'hortensia://drive?account=workspace&path=../secret.mp4', // path traversal
+    'hortensia://drive?account=workspace&path=%2e%2e/secret.mp4', // encoded traversal
+    'hortensia://drive?account=workspace&kind=file', // missing both id and path
+    `hortensia://drive/extra?account=workspace&id=${VALID_ID}&kind=file`, // unexpected pathname
+    `hortensia://drive?account=workspace&id=${VALID_ID}&kind=file#token=abc`, // unexpected fragment
+  ]) {
+    assert.throws(
+      () => f.service.add(ownerVideo({ summary: `リンク確認: ${badUrl}` }), [], { author: 'agent' }),
+      (e) => e instanceof BridgeError && e.status === 422 && e.code === 'decision_media_link_invalid',
+      badUrl,
+    );
+  }
+
+  // Rule C: Video/media review requires direct hortensia://drive kind=file link and forbids folder-only / local / secret paths.
+  for (const bad of [
+    ownerVideo({ summary: `フォルダのみ: hortensia://drive?account=workspace&id=${VALID_ID}&kind=folder` }),
+    ownerVideo({ summary: `kind省略: hortensia://drive?account=workspace&id=${VALID_ID}` }),
+    ownerVideo({ summary: `laaスキームのみ: laa://drive?account=workspace&id=${VALID_ID}&kind=file` }),
+    ownerVideo({ summary: '動画リンクを貼り忘れました。確認をお願いします。' }),
+    ownerVideo({ summary: `ローカルパス: /Users/laa/work/video.mp4\n${VALID_FILE_URL}` }),
+    ownerVideo({ summary: `外付けSSD: /Volumes/SSD/video.mp4\n${VALID_FILE_URL}` }),
+    ownerVideo({ summary: `ファイルURI参照: file:///tmp/a.mp4\n${VALID_FILE_URL}` }),
+    ownerVideo({ summary: `秘密参照: op://vault/item\n${VALID_FILE_URL}` }),
+    ownerVideo({ summary: `相対work動画: work/launch-20261208/final.mp4\n${VALID_FILE_URL}` }),
+    request({ requestId: 'ext-mp4-no-link', title: '成果物の確認', summary: 'draft_v1.mp4 を確認してください' }),
+  ]) {
+    assert.throws(
+      () => f.service.add(bad, [], { author: 'agent' }),
+      (e) => e instanceof BridgeError && e.status === 422 && e.code === 'decision_media_link_invalid',
+      JSON.stringify(bad.summary),
+    );
+  }
+
+  // Passes valid video review decisions (bare, Markdown link, ultra account, option detail).
+  const bare = f.service.add(ownerVideo({ requestId: 'ok-bare', title: 'PR動画の最終確認（裸URL）', summary: `こちらを視聴してください: ${VALID_FILE_URL}。` }), [], { author: 'agent' }).decision;
+  assert.equal(bare.category, 'owner');
+  const md = f.service.add(ownerVideo({ requestId: 'ok-md', title: 'PR動画の最終確認（MD）', summary: `確認用: [PR動画 v2（pr_v2.mp4）](${VALID_FILE_URL})` }), [], { author: 'agent' }).decision;
+  assert.equal(md.category, 'owner');
+  const ultra = f.service.add(ownerVideo({ requestId: 'ok-ultra', title: 'ブランド動画の採用確認', summary: `保存先: hortensia://drive?account=ultra&id=${VALID_ID}&kind=file` }), [], { author: 'agent' }).decision;
+  assert.equal(ultra.category, 'owner');
+  const inOption = f.service.add(ownerVideo({
+    requestId: 'ok-opt',
+    title: 'ローンチ動画の比較採用',
+    summary: '2案を比較して選んでください。',
+    options: [
+      { label: '案Aを採用', detail: `[案A動画](${VALID_FILE_URL})`, recommended: true },
+      { label: '作り直す', detail: null, recommended: false },
+    ],
+  }), [], { author: 'agent' }).decision;
+  assert.equal(inOption.category, 'owner');
+
+  // Passes non-video owner decisions (text-only, normal https:// website link, non-video folder link) and delegable items.
+  const textOnly = f.service.add(request({ requestId: 'ok-text', title: '課金の承認', summary: '月額プランの更新を承認してください。', impact: '【必ず社長：お金】月額$20' }), [], { author: 'agent' }).decision;
+  assert.equal(textOnly.category, 'owner');
+  const webLink = f.service.add(request({ requestId: 'ok-web', title: '公開ページの承認', summary: '公開先: https://laa-inc.com/pricing を確認してください。', impact: '【必ず社長：公開】' }), [], { author: 'agent' }).decision;
+  assert.equal(webLink.category, 'owner');
+  const nonVideoFolder = f.service.add(request({
+    requestId: 'ok-folder',
+    title: '見積書フォルダの確認',
+    summary: `資料一式: hortensia://drive?account=workspace&id=${VALID_ID}&kind=folder`,
+    impact: '【必ず社長：お金】',
+  }), [], { author: 'agent' }).decision;
+  assert.equal(nonVideoFolder.category, 'owner');
+  const delegableVideo = f.service.add(request({
+    requestId: 'ok-delegable',
+    title: 'PR動画の構成案確認',
+    summary: `案は https://drive.google.com/file/d/${VALID_ID}/view を参照`,
+    impact: '【任せられる】設計',
+  }), [], { author: 'agent' }).decision;
+  assert.equal(delegableVideo.category, 'delegable');
+
+  // CLI also enforces the 422 guard and documents the rule in help output.
+  const cliBad = runCli(f.dir, [
+    'add', '--title', 'PR動画の採用確認', '--summary', `確認: https://drive.google.com/file/d/${VALID_ID}/view`,
+    '--option', '採用する', '--option', 'やり直す', '--impact', '【必ず社長：最終採用】', '--request-id', 'cli-bad-drive', '--json',
+  ]);
+  assert.notEqual(cliBad.status, 0);
+  const cliErr = JSON.parse(cliBad.stdout).error;
+  assert.equal(cliErr.code, 'decision_media_link_invalid');
+  assert.equal(cliErr.status, 422);
+  const help = runCli(f.dir, ['help']);
+  assert.equal(help.status, 0);
+  assert.match(help.stdout, /hortensia:\/\/drive\?account=workspace&id=<id>&kind=file/);
+});

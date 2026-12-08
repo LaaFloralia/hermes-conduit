@@ -4,6 +4,7 @@ import { classifyAudience } from '../notify/audience.mjs';
 import { BridgeError, badRequest } from '../errors.mjs';
 import { assertOwnerSurface } from '../owner-surface.mjs';
 import { decisionCategory } from './store.mjs';
+import { assertValidDecisionMediaLinks } from './links.mjs';
 import { dirname, join } from 'node:path';
 import { createJsonFile } from '../routes/state-file.mjs';
 
@@ -435,6 +436,7 @@ export function createDecisionService({ store, sessionStore = null, sessions = n
         }
         if (body.source?.name != null) assertOwnerSurface(body.source.name, 'name');
         if (decisionCategory(body?.impact).category === 'owner') {
+          assertValidDecisionMediaLinks(body);
           assertNoOwnerCliOr1PasswordDump(body);
         }
       }
