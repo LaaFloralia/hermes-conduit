@@ -492,5 +492,41 @@ final class LAAMacCatalystTests: XCTestCase {
         await appState.chatListPollTick()
         XCTAssertEqual(reads.probes, 1, "The list's poll reads the registry again")
     }
+
+    func testMenuBuilderPrunesWindowTabbingAndPreservesAppCommands() {
+        let tabCommands = [
+            UICommand(title: "Show Tab Bar", action: NSSelectorFromString("toggleTabBar:")),
+            UICommand(title: "Show All Tabs", action: NSSelectorFromString("toggleTabOverview:")),
+            UICommand(title: "Show Previous Tab", action: NSSelectorFromString("selectPreviousTab:")),
+            UICommand(title: "Show Next Tab", action: NSSelectorFromString("selectNextTab:")),
+            UICommand(title: "Move Tab to New Window", action: NSSelectorFromString("moveTabToNewWindow:")),
+            UICommand(title: "Merge All Windows", action: NSSelectorFromString("mergeAllWindows:"))
+        ]
+        let keepReload = UICommand(title: "Reload", action: NSSelectorFromString("reload:"))
+        let keepFit = UICommand(title: "Fit Window", action: NSSelectorFromString("fitWindow:"))
+        let tabOnlyInlineGroup = UIMenu(options: .displayInline, children: tabCommands)
+        let mixedInlineGroup = UIMenu(options: .displayInline, children: [tabCommands[0], keepFit])
+        let windowMenu = UIMenu(title: "Window", children: [keepReload, tabOnlyInlineGroup, mixedInlineGroup])
+
+        let pruned = LAAMacMenuBuilder.prunedElement(windowMenu) as? UIMenu
+        XCTAssertNotNil(pruned)
+        XCTAssertEqual(pruned?.children.count, 2)
+        XCTAssertEqual((pruned?.children.first as? UICommand)?.title, "Reload")
+        let keptMixed = pruned?.children.last as? UIMenu
+        XCTAssertEqual(keptMixed?.children.compactMap { ($0 as? UICommand)?.title }, ["Fit Window"])
+    }
+
+    func testTurnOffAutomaticWindowTabbingResetsAppKitFlag() {
+        LAAMacWindow.turnOffAutomaticWindowTabbing()
+        guard let windowClass = NSClassFromString("NSWindow"),
+              let getter = class_getClassMethod(windowClass, NSSelectorFromString("allowsAutomaticWindowTabbing")) else {
+            return XCTFail("NSWindow.allowsAutomaticWindowTabbing unavailable on Mac Catalyst")
+        }
+        typealias GetBool = @convention(c) (AnyClass, Selector) -> Bool
+        let allows = unsafeBitCast(method_getImplementation(getter), to: GetBool.self)(
+            windowClass, NSSelectorFromString("allowsAutomaticWindowTabbing")
+        )
+        XCTAssertFalse(allows)
+    }
 }
 #endif

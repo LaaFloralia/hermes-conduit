@@ -46,6 +46,7 @@ final class LAAMacSettingsWindow: ObservableObject {
         self.scene = scene
         scene.title = LAACopy.settings
         scene.sizeRestrictions?.minimumSize = CGSize(width: Self.minimumWidth, height: Self.minimumHeight)
+        LAAMacWindow.turnOffAutomaticWindowTabbing()
     }
 
     fileprivate func didClose() {

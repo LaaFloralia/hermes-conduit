@@ -29,16 +29,28 @@ enum LAAMacWindow {
 
     /// Catalyst keeps one window, but AppKit's automatic window tabbing still
     /// adds Show Tab Bar, Show All Tabs, Show Previous/Next Tab, Move Tab to
-    /// New Window and Merge All Windows to the View and Window menus. Turned
-    /// off before the first window exists so AppKit never builds the items.
-    /// Catalyst cannot import AppKit, so the class property is set through the
-    /// Objective-C runtime the way `NSScreen` and `NSApplication` are read.
+    /// New Window and Merge All Windows to the View and Window menus. Catalyst
+    /// resets the class property while creating its scene, so this must run
+    /// again after the window connects and disallow tabbing on each NSWindow.
     static func turnOffAutomaticWindowTabbing() {
         let selector = NSSelectorFromString("setAllowsAutomaticWindowTabbing:")
-        guard let windowClass = NSClassFromString("NSWindow"),
-              let method = class_getClassMethod(windowClass, selector) else { return }
-        typealias Setter = @convention(c) (AnyClass, Selector, Bool) -> Void
-        unsafeBitCast(method_getImplementation(method), to: Setter.self)(windowClass, selector, false)
+        if let windowClass = NSClassFromString("NSWindow"),
+           let method = class_getClassMethod(windowClass, selector) {
+            typealias Setter = @convention(c) (AnyClass, Selector, Bool) -> Void
+            unsafeBitCast(method_getImplementation(method), to: Setter.self)(windowClass, selector, false)
+        }
+        // AppKit NSWindow.TabbingMode.disallowed == 2
+        let modeSelector = NSSelectorFromString("setTabbingMode:")
+        if let appClass = NSClassFromString("NSApplication") as? NSObject.Type,
+           let app = appClass.perform(NSSelectorFromString("sharedApplication"))?.takeUnretainedValue() as? NSObject,
+           let windows = app.value(forKey: "windows") as? [NSObject] {
+            for win in windows {
+                if let method = win.method(for: modeSelector) {
+                    typealias SetMode = @convention(c) (AnyObject, Selector, Int) -> Void
+                    unsafeBitCast(method, to: SetMode.self)(win, modeSelector, 2)
+                }
+            }
+        }
     }
 
     /// Geometry uses Mac system points, not Catalyst UIKit points.
@@ -143,6 +155,7 @@ struct LAAMacWindowConstraints: UIViewRepresentable {
         }
         func apply() {
             guard let scene = window?.windowScene else { return }
+            LAAMacWindow.turnOffAutomaticWindowTabbing()
             // The scene settles its own restrictions just after it connects,
             // which undoes the first attempt; apply again once it has.
             scene.titlebar?.titleVisibility = .hidden
@@ -150,6 +163,7 @@ struct LAAMacWindowConstraints: UIViewRepresentable {
             requestFrame(scene)
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) { [weak self, weak scene] in
                 guard let self, let scene else { return }
+                LAAMacWindow.turnOffAutomaticWindowTabbing()
                 self.setRestrictions(scene)
                 self.requestFrame(scene)
             }
