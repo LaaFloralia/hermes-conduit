@@ -1061,13 +1061,7 @@ struct ComposerBar: View, Equatable {
     /// on a line of their own above + and Send (LAAComposerControlsRow).
     private var laaControlsRow: some View {
         LAAComposerControlsRow {
-            HStack(spacing: LAAButtonMetrics.clusterSpacing) {
-                attachmentButton
-                if isAllStaffComposerGroup {
-                    LAAOwnerConfirmationButton()
-                        .zIndex(1)
-                }
-            }
+            attachmentButton
             // A group's addressee, else the chat's model and effort.
             LAAComposerRuntimeSlot(appState: appState)
             // One child, whatever the slot holds (Stop and Send while a reply runs).

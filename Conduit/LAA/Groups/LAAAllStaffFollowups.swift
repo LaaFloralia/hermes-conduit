@@ -540,20 +540,19 @@ struct LAAAllStaffFollowupCounts: Codable, Equatable {
     static let empty = Self()
 }
 
-/// Presence of the right-top dot on the three All Staff composer buttons
-/// (`依頼一覧` / `社長確認` / `送信予約`). Each is a yes/no: the buttons show
-/// no count (owner, 2026-12-06); spoken counts stay on accessibilityValue.
+/// Presence of the right-top dot on the All Staff composer buttons
+/// (`依頼一覧` / `送信予約`). Each is a yes/no: the buttons show no count
+/// (owner, 2026-12-06); spoken counts stay on accessibilityValue.
+/// The redundant `社長確認` bottom-bar button was removed (owner, 2026-12-08):
+/// decisions live in Decision Board, and approval-locked followups stay
+/// visible, badged, and actionable in `依頼一覧`.
 enum LAAAllStaffComposerBadges {
-    /// Something is stopped waiting for the owner: an unanswered owner decision
-    /// or an approval-locked active request.
-    static func ownerConfirmDot(decisions: [LAADecision], followups: [LAAAllStaffFollowup]) -> Bool {
-        !LAAOwnerConfirmationQueue.items(decisions: decisions, followups: followups).isEmpty
-    }
-
-    /// At least one completion report the owner has not confirmed yet.
-    /// In-progress requests alone never show the dot.
+    /// At least one completion report the owner has not confirmed yet, OR an
+    /// active followup stopped behind an owner approval lock (`着手承認`).
+    /// Regular in-progress / waiting requests alone never show the dot.
     static func followupDot(items: [LAAAllStaffFollowup]) -> Bool {
         LAAAllStaffFollowupAPI.pendingOwnerCount(in: items) > 0
+            || items.contains { $0.status.isOpenWork && $0.isApprovalLocked }
     }
 
     /// At least one stocked message still queued to send. Sent items leave the

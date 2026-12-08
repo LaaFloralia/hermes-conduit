@@ -123,7 +123,7 @@ export function createJsonFile({
     return read({ clone: false });
   }
 
-  function write(state) {
+  function write(state, { owned = false } = {}) {
     ensureDir();
     const tmp = `${file}.${process.pid}.${Math.random().toString(16).slice(2)}.tmp`;
     const serialized = compact ? `${JSON.stringify(state)}\n` : `${JSON.stringify(state, null, 2)}\n`;
@@ -138,7 +138,7 @@ export function createJsonFile({
     if (useCache) {
       try {
         const st = statSync(file);
-        cache = { key: statKey(st), doc: structuredClone(state) };
+        cache = { key: statKey(st), doc: owned ? state : structuredClone(state) };
       } catch {
         cache = null;
       }
@@ -190,8 +190,15 @@ export function createJsonFile({
         if (hasSentinel) shouldWrite = false;
         const result = hasSentinel ? raw.value : raw;
         if (shouldWrite) {
-          write(state);
+          write(state, { owned: true });
           announce(tag);
+          if (result !== null && typeof result === 'object') {
+            try {
+              return structuredClone(result);
+            } catch {
+              return result;
+            }
+          }
         }
         return result;
       });

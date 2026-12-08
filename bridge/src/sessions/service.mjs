@@ -37,6 +37,7 @@ import { ownerText, readConversation } from './history.mjs';
 import { readFirstPrompt } from './first-prompt.mjs';
 import { settleLocalImages } from './local-images.mjs';
 import { daemonSessionID, snapshot } from './daemon.mjs';
+import { pendingChanged } from './store.mjs';
 import { KEEP_SENT, MAX_ATTEMPTS, MAX_QUEUED, nextQueued, outboxEntries, queuedEntries, readiness } from './outbox.mjs';
 import { fastAvailable, fastValue } from './features.mjs';
 import { attributeReplies, foldModelLog, lastModelChange, markOwnerChange } from './model-log.mjs';
@@ -77,6 +78,8 @@ const ROUTINE_LABEL = 'laa-cron';
 // How often the regular sync also archives workspaces left behind by Paseo.
 const TIDY_INTERVAL_MS = 5 * 60 * 1000;
 export const SYNC_FRESH_MS = 2000;
+export const SYNC_STALE_MAX_MS = 30_000;
+export const SYNC_WAIT_BUDGET_MS = 1500;
 
 const sha =(value) => createHash('sha256').update(value, 'utf8').digest('hex');
 const count = (text) => [...text].length;
@@ -121,6 +124,8 @@ export function createSessionService({
   pollMs = 2500,
   observationTtlMs = 1500,
   syncFreshMs = SYNC_FRESH_MS,
+  syncStaleMaxMs = syncFreshMs > 0 ? SYNC_STALE_MAX_MS : 0,
+  syncWaitBudgetMs = syncFreshMs > 0 ? SYNC_WAIT_BUDGET_MS : Infinity,
   // How often a held follow-up is offered to its session again. Each tick costs
   // nothing while nothing is queued (see flushQueues), so this stays short
   // enough that the owner sees their message go out right after the turn ends.
@@ -140,8 +145,10 @@ export function createSessionService({
     }
   }
   // An observation cache keeps a detail read and an events long-poll from
-  // spawning the delegation CLI twice in the same second.
+  // spawning the delegation CLI twice in the same second. `observeInFlight`
+  // coalesces concurrent observations for the same session onto one IPC call.
   const observations = new Map();
+  const observeInFlight = new Map();
   // Coalesce concurrent `createSession` calls sharing the same deterministic
   // session id (`requestId`) across async adapter launches, and prevent
   // automated non-flow duplicate launches against an already-active requirement.
@@ -562,6 +569,7 @@ export function createSessionService({
   }
 
   let lastSyncAt = -Infinity;
+  let lastEngineError = null;
   let syncInFlight;
   function invalidateSync() {
     lastSyncAt = -Infinity;
@@ -575,10 +583,20 @@ export function createSessionService({
       await switcher.recover();
       // Paseo's pin belongs to the workspace. A failed read leaves every
       // local choice as it is rather than reading as "all unpinned".
-      const [agents, workspaces] = await Promise.all([
-        daemon.list(),
-        daemon.workspacePins().catch(() => null),
-      ]);
+      let agents;
+      let workspaces;
+      try {
+        [agents, workspaces] = await Promise.all([
+          daemon.list(),
+          daemon.workspacePins().catch(() => null),
+        ]);
+      } catch (err) {
+        if (err instanceof BridgeError && err.code === 'paseo_unavailable') {
+          lastEngineError = { available: false, code: err.code };
+        }
+        throw err;
+      }
+      lastEngineError = null;
       const pins = workspaces && new Map(workspaces.map((row) => [row.id, row.pinnedAt != null]));
       const workspaceTitles = new Map((workspaces ?? []).map((row) => [row.id, row.title]));
       const parents = new Map();
@@ -706,6 +724,31 @@ export function createSessionService({
       && !record.daemonDeletedAt && !record.routine && !record.archivedAt && !record.daemonArchivedAt);
   }
 
+  async function waitWithBudget(promise, budgetMs) {
+    if (!Number.isFinite(budgetMs) || budgetMs <= 0) {
+      await promise;
+      return true;
+    }
+    let timer = null;
+    const timeoutToken = Symbol('timeout');
+    try {
+      const winner = await Promise.race([
+        promise.then(() => true),
+        new Promise((resolve) => {
+          timer = setTimeout(() => resolve(timeoutToken), budgetMs);
+          timer.unref?.();
+        }),
+      ]);
+      if (winner === timeoutToken) {
+        promise.catch(() => {});
+        return false;
+      }
+      return true;
+    } finally {
+      if (timer) clearTimeout(timer);
+    }
+  }
+
   async function listSessions(query = {}) {
     // An engine that is down or restarting must not blank the list: answer
     // with the stored rows and say they are the last confirmed state.
@@ -713,11 +756,35 @@ export function createSessionService({
     // A requestId lookup (the app reconciling an unknown create) reads only
     // what createSession stored: a directory sync never sets a client's
     // requestId, so it would only make the app's check wait for it.
-    try {
-      if (!query.requestId) await syncDaemon();
-    } catch (err) {
-      if (!(daemon && err instanceof BridgeError && err.code === 'paseo_unavailable')) throw err;
-      engine = { available: false, code: err.code };
+    if (!query.requestId) {
+      if (!daemon) {
+        await syncDaemon();
+      } else {
+        const age = now() - lastSyncAt;
+        if (age >= syncFreshMs) {
+          const pass = syncDaemon();
+          if (age >= syncStaleMaxMs) {
+            const hasCachedRows = sessionStore.all().length > 0;
+            try {
+              if (hasCachedRows && Number.isFinite(syncWaitBudgetMs)) {
+                await waitWithBudget(pass, syncWaitBudgetMs);
+              } else {
+                await pass;
+              }
+            } catch (err) {
+              if (!(err instanceof BridgeError && err.code === 'paseo_unavailable')) throw err;
+              engine = { available: false, code: err.code };
+            }
+          } else {
+            // Stale-while-revalidate window: serve cached rows immediately and
+            // refresh once in the background so concurrent polls never pile up.
+            pass.catch(() => {});
+          }
+        } else {
+          await decisions?.sync();
+        }
+        if (!engine && lastEngineError) engine = lastEngineError;
+      }
     }
     const limit = parseLimit(query.limit);
     const offset = parseOffset(query.cursor);
@@ -765,7 +832,7 @@ export function createSessionService({
       observation: {
         available: observation.available,
         code: observation.code ?? null,
-        observedAt: current.observedAt ?? null,
+        observedAt: observation.observedAt ?? current.observedAt ?? null,
       },
     };
   }
@@ -1261,28 +1328,32 @@ export function createSessionService({
         delete entry.error;
         return [{ type: 'session.message.queued', payload: { messageId, chars: count(entry.text ?? ''), reason: 'retry' } }];
       });
-      queuedSessions.add(id);
-      const before = await observe(id, { force: true }).catch((err) => ({ available: false, code: err instanceof BridgeError ? err.code : 'delegation_failed' }));
+      const before = await observe(id, { force: true, flush: false }).catch((err) => ({ available: false, code: err instanceof BridgeError ? err.code : 'delegation_failed' }));
       if (before.code === 'not_found') throw notFound('session not found');
       const current = requireFollowUpTarget(id, before.status);
       const state = readiness(before.status);
       if (state === 'decision' || (daemon && before.available === false && ENGINE_DOWN.has(before.code))) {
+        queuedSessions.add(id);
         return { session: updated?.record ?? requireSession(id), queued: true };
       }
       if (state === 'working') {
+        queuedSessions.add(id);
         return sendNow(id, { messageId, text });
       }
       try {
         await deliver(current, { id: messageId, text }, { force: true });
       } catch (err) {
         if (err instanceof BridgeError && err.code === 'pending_decision_requires_reply') {
-          await observe(id, { force: true }).catch(() => null);
+          queuedSessions.add(id);
+          await observe(id, { force: true, flush: false }).catch(() => null);
           return { session: requireSession(id), queued: true };
         }
         if (err instanceof BridgeError && err.code === 'session_busy') {
+          queuedSessions.add(id);
           return sendNow(id, { messageId, text });
         }
         if (daemon && err instanceof BridgeError && err.code === 'paseo_unavailable') {
+          queuedSessions.add(id);
           return { session: requireSession(id), queued: true };
         }
         throw err;
@@ -1635,11 +1706,29 @@ export function createSessionService({
     const first = sessionStore.eventPage(id, { afterSeq: 0, limit: 0 });
     if (!first) throw notFound('session not found');
     const record = first.record;
-    const startSeq = cursor === null || cursor === undefined
-      ? parseAfterSeq(afterSeq)
-      : parseEventCursor(cursor, { sessionId: id, now: now(), retentionMs });
+    const gapDetails = {
+      oldestSeq: first.oldestSeq,
+      headSeq: first.headSeq,
+      cursor: eventCursor(id, first.headSeq),
+    };
+    let startSeq;
+    try {
+      startSeq = cursor === null || cursor === undefined
+        ? parseAfterSeq(afterSeq)
+        : parseEventCursor(cursor, { sessionId: id, now: now(), retentionMs });
+    } catch (err) {
+      if (err instanceof BridgeError && err.status === 410) {
+        throw new BridgeError(410, err.code, err.message, { details: gapDetails });
+      }
+      throw err;
+    }
     if (startSeq < first.oldestSeq - 1) {
-      throw new BridgeError(410, 'event_history_gap', 'the journal no longer covers this cursor; re-read the session and its artifacts');
+      throw new BridgeError(
+        410,
+        'event_history_gap',
+        'the journal no longer covers this cursor; re-read the session and its artifacts',
+        { details: gapDetails },
+      );
     }
     const pageLimit = parseEventLimit(limit);
     const waitSeconds = parseWait(wait);
@@ -1717,32 +1806,43 @@ export function createSessionService({
 
   // --- observation ---------------------------------------------------------
 
-  async function observe(id, { force = false } = {}) {
+  async function observe(id, { force = false, flush = true } = {}) {
     if (switcher.isBusy(id)) return { available: false, code: 'model_switch_pending' };
     const cached = observations.get(id);
     if (!force && cached && Date.now() - cached.at < observationTtlMs) return cached.result;
+    const existingFlight = observeInFlight.get(id);
+    if (existingFlight) return existingFlight;
     const record = sessionStore.get(id);
     if (!record) return { available: false, code: 'session_not_found' };
 
-    let status;
-    try {
-      status = daemon ? await daemon.status(record.delegate.sessionId) : await adapter.status({ requestId: record.delegate.requestId });
-    } catch (err) {
-      const result = { available: false, code: err instanceof BridgeError ? err.code : 'delegation_failed' };
+    const flight = (async () => {
+      let status;
+      try {
+        status = daemon ? await daemon.status(record.delegate.sessionId) : await adapter.status({ requestId: record.delegate.requestId });
+      } catch (err) {
+        const result = { available: false, code: err instanceof BridgeError ? err.code : 'delegation_failed' };
+        observations.set(id, { at: Date.now(), result });
+        return result;
+      }
+
+      if (switcher.isBusy(id) || sessionStore.get(id)?.delegate.sessionId !== record.delegate.sessionId) {
+        return { available: false, code: 'model_switch_pending' };
+      }
+      const observedAt = applyObservation(id, status);
+      const result = { available: true, status, observedAt };
       observations.set(id, { at: Date.now(), result });
       return result;
-    }
-
-    if (switcher.isBusy(id) || sessionStore.get(id)?.delegate.sessionId !== record.delegate.sessionId) {
-      return { available: false, code: 'model_switch_pending' };
-    }
-    applyObservation(id, status);
-    const result = { available: true, status };
-    observations.set(id, { at: Date.now(), result });
+    })().finally(() => {
+      if (observeInFlight.get(id) === flight) observeInFlight.delete(id);
+    });
+    observeInFlight.set(id, flight);
+    const result = await flight;
     // A turn that just ended releases the owner's held follow-up now, on the
     // read the app is already making, instead of on the next timer tick. The
     // guard inside flushQueue keeps a nested read from draining twice.
-    if (queuedSessions.has(id) && readiness(status) === 'ready') void flushQueue(id).catch(() => {});
+    if (flush && result.available && queuedSessions.has(id) && readiness(result.status) === 'ready') {
+      void flushQueue(id).catch(() => {});
+    }
     return result;
   }
 
@@ -1751,13 +1851,25 @@ export function createSessionService({
     const result = summarizeResult(status.result);
     const stored = sessionStore.get(id);
     const phase = stored?.stopRequestedAt ? stored.phase : mapPhase(status);
+    const observedAt = new Date(now()).toISOString();
     const updated = sessionStore.update(id, (record) => {
       const events = [];
       if (status.modelCheck) record.modelCheck = status.modelCheck;
       if (status.modelCheck?.observed) {
         record.observed = status.modelCheck.observed;
         record.runtimeVerified = status.modelCheck.runtimeVerified === true;
-        record.modelLog = foldModelLog(record.modelLog, status.modelCheck.observed, new Date(now()).toISOString());
+        const prevLog = record.modelLog;
+        const lastSpan = Array.isArray(prevLog) ? prevLog.at(-1) : null;
+        const obs = status.modelCheck.observed;
+        const sameHead = lastSpan && obs && lastSpan.provider === (obs.provider ?? null) && lastSpan.model === obs.model;
+        const lastToMs = lastSpan ? Date.parse(lastSpan.to) : -Infinity;
+        const updatedMs = Date.parse(status.updatedAt ?? '');
+        const isInactive = status.daemonStatus === 'closed' || record.archivedAt != null || record.daemonArchivedAt != null
+          || phase === 'stopped' || phase === 'closed';
+        const shouldFold = !sameHead || record.phase !== phase
+          || (Number.isFinite(updatedMs) && updatedMs > lastToMs)
+          || (!isInactive && now() - lastToMs >= 60_000);
+        if (shouldFold) record.modelLog = foldModelLog(prevLog, obs, observedAt);
       }
       if (status.daemonStatus) record.daemonStatus = status.daemonStatus;
       if (Object.hasOwn(status, 'waiting')) record.waiting = status.waiting ?? null;
@@ -1802,7 +1914,7 @@ export function createSessionService({
         events.push({ type: 'session.phase', payload: { phase, previous: record.phase, daemonStatus: record.daemonStatus } });
         record.phase = phase;
       }
-      if (pending.hash !== record.pending?.hash) {
+      if (pendingChanged(record.pending, pending)) {
         events.push({ type: 'session.pending', payload: { count: pending.count, kinds: pending.kinds } });
         record.pending = pending;
       }
@@ -1811,10 +1923,11 @@ export function createSessionService({
         record.result = result;
       }
       if (status.updatedAt) record.sourceUpdatedAt = status.updatedAt;
-      record.observedAt = new Date(now()).toISOString();
+      record.observedAt = observedAt;
       return events;
-    });
+    }, { skipIfUnchanged: true });
     if (updated?.events?.length) invalidateSync();
+    return observedAt;
   }
 
   // `seqs` carries the journal positions already read for this request (see

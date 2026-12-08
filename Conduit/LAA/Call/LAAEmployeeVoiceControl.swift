@@ -864,7 +864,7 @@ private extension LAAEmployeeVoiceHost {
                 return .authRejected
             case .conflict:
                 return .busy
-            case .networkUnreachable:
+            case .networkUnreachable, .timeout:
                 return .macUnreachable
             case .unavailable:
                 return .serviceStarting

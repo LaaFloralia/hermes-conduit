@@ -327,33 +327,16 @@ final class LAAChatDesignTests: XCTestCase {
             status: .ready,
             requiresOwnerApproval: true
         )
-        let unified = LAAOwnerConfirmationQueue.items(
-            decisions: [ownerDecision, monetDelegable],
-            followups: [pendingOwnerFollowup, activeProgressFollowup, lockedFollowup]
-        )
-        XCTAssertEqual(unified.map(\.id), [
-            "decision:dec_1111222233334444",
-            "followup:fup_locked00003",
-        ])
-        XCTAssertEqual(
-            LAAOwnerConfirmationQueue.nextID(after: "decision:dec_1111222233334444", in: unified),
-            "followup:fup_locked00003"
-        )
-        XCTAssertEqual(
-            LAAOwnerConfirmationQueue.nextID(after: "followup:fup_locked00003", in: unified),
-            "decision:dec_1111222233334444"
-        )
-        XCTAssertNil(LAAOwnerConfirmationQueue.nextID(after: "decision:dec_1111222233334444", in: [.decision(ownerDecision)]))
+        XCTAssertTrue(ownerDecision.needsOwner)
+        XCTAssertFalse(monetDelegable.needsOwner)
 
-        // 5. All Staff composer: the three buttons show a presence dot, never a count.
+        // 5. All Staff composer: 依頼一覧 and 送信予約 show a presence dot, never a count.
+        // The redundant 社長確認 button was removed (owner, 2026-12-08); approval-locked
+        // active followups light up 依頼一覧's dot and stay actionable there.
         let allFollowups = [pendingOwnerFollowup, activeProgressFollowup, lockedFollowup]
-        XCTAssertTrue(LAAAllStaffComposerBadges.ownerConfirmDot(decisions: [ownerDecision, monetDelegable], followups: allFollowups))
-        XCTAssertFalse(LAAAllStaffComposerBadges.ownerConfirmDot(decisions: [monetDelegable], followups: [pendingOwnerFollowup, activeProgressFollowup]))
         XCTAssertTrue(LAAAllStaffComposerBadges.followupDot(items: allFollowups))
-        XCTAssertFalse(LAAAllStaffComposerBadges.followupDot(items: [activeProgressFollowup, lockedFollowup]))
-        XCTAssertEqual(LAACopy.OwnerConfirmation.buttonHint, "社長の判断・承認待ちで止まっている依頼を確認します")
-        XCTAssertEqual(LAACopy.OwnerConfirmation.emptyNote, "社長の判断待ちで止まっている依頼はありません。完了の確認は依頼一覧で行います。")
-        XCTAssertEqual(LAACopy.OwnerConfirmation.badgeValue(2), "社長確認待ち2件")
+        XCTAssertTrue(LAAAllStaffComposerBadges.followupDot(items: [activeProgressFollowup, lockedFollowup]))
+        XCTAssertFalse(LAAAllStaffComposerBadges.followupDot(items: [activeProgressFollowup]))
         XCTAssertFalse(LAAChromeIconSurface(systemName: "checklist").badgeDot, "Other chrome buttons stay numeric by default")
         XCTAssertGreaterThan(LAAButtonMetrics.dotDiameter, 0)
         XCTAssertLessThan(LAAButtonMetrics.dotDiameter, LAAButtonMetrics.chromeIcon.visual / 3)
@@ -517,7 +500,7 @@ final class LAAChatDesignTests: XCTestCase {
                     .padding(LAASpacing.x4)
                 }
 
-                // Bottom composer with + & 社長確認 (left) + single-staff toggle + Stock & 依頼一覧 (+ optional Stop) & Send (right)
+                // Bottom composer with + (left) + single-staff toggle + Stock & 依頼一覧 (+ optional Stop) & Send (right)
                 VStack(spacing: LAASpacing.x2) {
                     Text(verbatim: "メッセージを入力...")
                         .laaTextStyle(.body)
@@ -526,10 +509,7 @@ final class LAAChatDesignTests: XCTestCase {
                         .padding(.horizontal, LAASpacing.x4)
                         .padding(.vertical, LAASpacing.x2)
                     LAAComposerControlsRow {
-                        HStack(spacing: LAAButtonMetrics.clusterSpacing) {
-                            LAAChromeIconSurface(systemName: "plus", tint: LAAColor.text)
-                            LAAOwnerConfirmationButton()
-                        }
+                        LAAChromeIconSurface(systemName: "plus", tint: LAAColor.text)
                         LAAGroupAddresseePicker(group: allStaff, dashboardID: nil, appState: appState)
                         HStack(spacing: LAAButtonMetrics.clusterSpacing) {
                             LAAGroupStockButton(groupID: allStaff.id, check: .ready(text: "サンプル", imageCount: 0), onStock: {}, onBlocked: { _ in })
@@ -559,14 +539,6 @@ final class LAAChatDesignTests: XCTestCase {
         }
         try capture(name: "allstaff-narrow-stop-light", width: 375, height: 812, style: .light) {
             allStaffPreview(showStop: true)
-        }
-        for (suffix, style) in [("light", UIUserInterfaceStyle.light), ("dark", .dark)] {
-            try capture(name: "owner-confirm-\(suffix)", style: style, wrapNav: false) {
-                LAAOwnerConfirmationSheet(onClose: {})
-                    .environmentObject(appState)
-                    .environmentObject(bridge)
-                    .environmentObject(decisionBoard)
-            }
         }
 
         // (2) Tasks UI (Light + Dark)

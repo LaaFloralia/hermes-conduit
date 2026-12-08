@@ -66,7 +66,7 @@ extension LAAStudioData {
             guard bridge.revision == revision, bridge.deviceID == deviceID,
                   let cached, failure.currentETag == cached.etag else { throw LAABridgeError.invalidResponse }
             return .init(catalog: cached.catalog, stale: false)
-        } catch let failure as LAABridgeError where failure == .networkUnreachable {
+        } catch let failure as LAABridgeError where failure == .networkUnreachable || failure == .timeout {
             guard bridge.revision == revision, bridge.deviceID == deviceID, let cached else { throw failure }
             return .init(catalog: cached.catalog, stale: true)
         }

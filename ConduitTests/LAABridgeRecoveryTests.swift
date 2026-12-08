@@ -67,5 +67,70 @@ final class LAABridgeRecoveryTests: XCTestCase {
             XCTAssertEqual(reads, 0)
         }
     }
+
+    func testTimeoutErrorRemainsDistinctFromUnreachableAndIsInterrupted() {
+        XCTAssertNotEqual(LAABridgeError.timeout, LAABridgeError.networkUnreachable)
+        XCTAssertTrue(LAABridgeError.timeout.isConnectionInterrupted)
+        XCTAssertTrue(LAABridgeError.networkUnreachable.isConnectionInterrupted)
+        XCTAssertNotEqual(LAABridgeError.timeout.japaneseText, LAABridgeError.networkUnreachable.japaneseText)
+        XCTAssertTrue(LAABridgeError.timeout.japaneseText.contains("時間切れ"))
+        XCTAssertFalse(LAABridgeError.timeout.japaneseText.contains("Tailscale"))
+
+        if case .timeout = LAAWorkSubmissionFailure.classify(LAABridgeError.timeout) {
+            // Expected distinct timeout classification.
+        } else {
+            XCTFail("Expected LAABridgeError.timeout to classify as .timeout")
+        }
+        if case .networkUnreachable = LAAWorkSubmissionFailure.classify(LAABridgeError.networkUnreachable) {
+            // Expected unreachable classification.
+        } else {
+            XCTFail("Expected LAABridgeError.networkUnreachable to classify as .networkUnreachable")
+        }
+    }
+
+    func testEventGapRecoveryPrefersServerCursorThenDetailsOldestSeqThenFallback() {
+        let withCursor = LAABridgeHTTPError(
+            status: 410,
+            code: "event_history_gap",
+            message: "gap",
+            retryable: false,
+            details: .object([
+                "oldestSeq": .number(17),
+                "headSeq": .number(34),
+                "cursor": .string("eyJ2IjoxLCJzIjoic2VzXzEiLCJxIjozNCwidCI6MX0"),
+            ]),
+            requestId: "req_1",
+            currentETag: nil
+        )
+        let recoveredCursor = LAAWorkSessionDetail.eventGapRecovery(from: withCursor, fallbackOldestSeq: 1)
+        XCTAssertEqual(recoveredCursor.cursor, "eyJ2IjoxLCJzIjoic2VzXzEiLCJxIjozNCwidCI6MX0")
+        XCTAssertNil(recoveredCursor.afterSeq)
+
+        let withOldestOnly = LAABridgeHTTPError(
+            status: 410,
+            code: "event_history_gap",
+            message: "gap",
+            retryable: false,
+            details: .object(["oldestSeq": .number(17)]),
+            requestId: "req_2",
+            currentETag: nil
+        )
+        let recoveredSeq = LAAWorkSessionDetail.eventGapRecovery(from: withOldestOnly, fallbackOldestSeq: 1)
+        XCTAssertNil(recoveredSeq.cursor)
+        XCTAssertEqual(recoveredSeq.afterSeq, 16)
+
+        let withoutDetails = LAABridgeHTTPError(
+            status: 410,
+            code: "event_history_gap",
+            message: "gap",
+            retryable: false,
+            details: nil,
+            requestId: "req_3",
+            currentETag: nil
+        )
+        let fallback = LAAWorkSessionDetail.eventGapRecovery(from: withoutDetails, fallbackOldestSeq: 22)
+        XCTAssertNil(fallback.cursor)
+        XCTAssertEqual(fallback.afterSeq, 21)
+    }
 }
 #endif

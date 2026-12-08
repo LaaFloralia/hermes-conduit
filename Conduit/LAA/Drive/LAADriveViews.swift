@@ -76,6 +76,7 @@ enum LAADrivePresentation {
         switch error {
         case .invalidAddress: return AppLocalization.string("Check the Mac’s Tailscale HTTPS address.")
         case .networkUnreachable: return AppLocalization.string("Cannot reach the Mac. Check Tailscale and the Mac.")
+        case .timeout: return error.japaneseText
         case .tlsFailed: return AppLocalization.string("The secure connection could not be verified. Check the address and certificate.")
         case .invalidResponse: return AppLocalization.string("The Mac returned an invalid response.")
         #if DEBUG

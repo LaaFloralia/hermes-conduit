@@ -424,9 +424,7 @@ final class LAAAllStaffFollowupTests: XCTestCase {
         XCTAssertTrue(sorted[3].isQuietCompletion)
         XCTAssertFalse(sorted[3].requiresAttentionInList)
 
-        // Completion reports are confirmed in the Request List only: none enters 社長確認,
-        // whatever its attention, and each one keeps the Request List dot on.
-        XCTAssertTrue(LAAOwnerConfirmationQueue.pendingFollowups(in: decoded.items).isEmpty)
+        // Completion reports keep the Request List dot on regardless of quiet/attention state.
         XCTAssertTrue(LAAAllStaffComposerBadges.followupDot(items: decoded.items))
         XCTAssertTrue(LAAAllStaffComposerBadges.followupDot(items: [sorted[3]]))
     }

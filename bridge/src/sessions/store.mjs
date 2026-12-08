@@ -51,7 +51,7 @@ function sessionsMeaningfullyEqual(previous, current) {
 
 // No pending request on either side is no change, whether a row stores the
 // empty summary or none at all (older and compacted rows have none).
-function pendingChanged(previous, current) {
+export function pendingChanged(previous, current) {
   const empty = (pending) => pending == null || (pending.count ?? 0) === 0;
   if (empty(previous) && empty(current)) return false;
   return previous?.hash !== current?.hash;
@@ -138,6 +138,52 @@ export function createSessionStore({
     return true;
   }
 
+  function rowNeedsCompaction(row) {
+    if (row.initialInstruction !== undefined) return true;
+    if (Array.isArray(row.outbox) && row.outbox.some((entry) => !entry || entry.status === 'sent')) return true;
+    if (Array.isArray(row.modelLog) && row.modelLog.length > 1) return true;
+    if (typeof row.result === 'string' && row.result.length > COMPACT_RESULT_MAX_CHARS) return true;
+    return false;
+  }
+
+  function hasNoopPhaseEvents(stream) {
+    const events = stream?.events;
+    if (!Array.isArray(events) || events.length === 0) return false;
+    return events.some((event) => event?.type === 'session.phase'
+      && event.payload?.phase === event.payload?.previous);
+  }
+
+  // Read-only check matching `prune(doc)`: lets steady-state unchanged syncs
+  // and observations skip `state.mutate()` entirely (avoiding a full multi-MB
+  // structuredClone of sessions.json when nothing would change).
+  function needsPrune(doc) {
+    const nowMs = now();
+    const limit = nowMs - retentionMs;
+    const compactCutoff = compactArchivedAfterMs >= 0 ? nowMs - compactArchivedAfterMs : -Infinity;
+    const deletedCutoff = pruneDeletedAfterMs >= 0 ? nowMs - pruneDeletedAfterMs : -Infinity;
+    if (!doc.sessions || !doc.streams) return true;
+    for (const [id, row] of Object.entries(doc.sessions)) {
+      if (!row || row.favorite === true) continue;
+      if (row.daemonDeletedAt && pruneDeletedAfterMs >= 0) {
+        const delMs = Date.parse(row.daemonDeletedAt);
+        if (Number.isFinite(delMs) && delMs <= deletedCutoff) return true;
+      }
+      if (row.archivedAt || row.daemonArchivedAt || row.daemonDeletedAt) {
+        if (hasNoopPhaseEvents(doc.streams[id])) return true;
+        if (compactArchivedAfterMs >= 0) {
+          const archMs = archivedTimestampMs(row);
+          if (Number.isFinite(archMs) && archMs <= compactCutoff && rowNeedsCompaction(row)) return true;
+        }
+      }
+    }
+    for (const [id, stream] of Object.entries(doc.streams)) {
+      const orig = stream.events ?? [];
+      if (orig.some((event) => !(Date.parse(event.occurredAt) >= limit))) return true;
+      if (orig.length === 0 && doc.sessions[id] === undefined) return true;
+    }
+    return false;
+  }
+
   // Pruning never removes a stream's lastSeq while its session exists: a cursor
   // issued before the prune must still be recognisable as expired instead of
   // looking like "new stream". Old archived/deleted non-favorite sessions have
@@ -161,11 +207,13 @@ export function createSessionStore({
           continue;
         }
       }
-      if (compactArchivedAfterMs >= 0 && (row.archivedAt || row.daemonArchivedAt || row.daemonDeletedAt)) {
-        const archMs = archivedTimestampMs(row);
-        if (Number.isFinite(archMs) && archMs <= compactCutoff) {
-          if (compactArchivedRow(row)) pruned = true;
-          if (dropNoopPhaseEvents(doc.streams[id])) pruned = true;
+      if (row.archivedAt || row.daemonArchivedAt || row.daemonDeletedAt) {
+        if (dropNoopPhaseEvents(doc.streams[id])) pruned = true;
+        if (compactArchivedAfterMs >= 0) {
+          const archMs = archivedTimestampMs(row);
+          if (Number.isFinite(archMs) && archMs <= compactCutoff) {
+            if (compactArchivedRow(row)) pruned = true;
+          }
         }
       }
     }
@@ -232,14 +280,32 @@ export function createSessionStore({
     },
     // Apply an observation or an operation: `mutate(record)` may edit the
     // record in place and returns the events to append. Version increments once
-    // per change set; unchanged observations only refresh `observedAt`.
-    update(id, mutate) {
+    // per change set; when `skipIfUnchanged` is set, unchanged observations
+    // skip cloning/rewriting the entire sessions.json document.
+    update(id, mutate, { skipIfUnchanged = false } = {}) {
+      if (skipIfUnchanged) {
+        const view = state.readView();
+        const existing = view.sessions?.[id];
+        if (!existing) {
+          if (!needsPrune(view)) return null;
+        } else {
+          const candidate = structuredClone(existing);
+          const previewEvents = mutate(candidate) ?? [];
+          if (previewEvents.length === 0 && sessionsMeaningfullyEqual(existing, candidate) && !needsPrune(view)) {
+            return { record: existing, events: [], skippedWrite: true };
+          }
+        }
+      }
       return state.mutate((doc) => {
         const pruned = prune(doc);
         const record = doc.sessions?.[id];
         if (!record) return pruned ? null : skipWrite(null);
+        const before = skipIfUnchanged ? structuredClone(record) : null;
         const stream = (doc.streams[id] ??= { lastSeq: 0, events: [] });
         const events = mutate(record) ?? [];
+        if (skipIfUnchanged && !pruned && events.length === 0 && sessionsMeaningfullyEqual(before, record)) {
+          return skipWrite({ record, events: [], skippedWrite: true });
+        }
         const appended = [];
         if (events.length > 0) {
           record.version = (record.version ?? 1) + 1;
@@ -318,42 +384,64 @@ export function createSessionStore({
     // One atomic directory snapshot, rather than rewriting the complete file
     // once per agent. Directory input contains metadata only.
     importDirectory(rows) {
+      const incoming = new Map(rows.map((row) => [row.id, row]));
+      function buildImported(sessionsMap, row) {
+        function importedProject(target, seen = new Set()) {
+          const stored = sessionsMap[target.id];
+          if (stored?.projectId) return stored.projectId;
+          if (seen.has(target.id)) return target.projectId;
+          seen.add(target.id);
+          const parent = sessionsMap[target.parentId] ?? incoming.get(target.parentId);
+          return parent ? importedProject(parent, seen) : target.projectId;
+        }
+        const previous = sessionsMap[row.id];
+        const current = previous ? { ...previous, ...row,
+          // A sync that could not read Paseo's pin leaves the local choice
+          // alone; only a known value replaces it.
+          favorite: row.favorite === undefined ? previous.favorite === true : row.favorite === true,
+          // Paseo decides: a session it brought back is back here too.
+          archivedAt: previous.daemonArchivedAt && !row.daemonArchivedAt ? null : previous.archivedAt,
+          // The agent is in Paseo's directory again, so an earlier "gone from
+          // Paseo" mark no longer describes it.
+          daemonDeletedAt: null,
+          // A read without a feature list says nothing about Fast support.
+          fastAvailable: row.fastAvailable === undefined ? previous.fastAvailable : row.fastAvailable,
+          name: previous.nameSource === 'owner' ? previous.name : row.name,
+          nameSource: previous.nameSource === 'owner' ? 'owner' : 'agent',
+          requested: previous.requested ?? row.requested,
+          delegate: previous.delegate ?? row.delegate,
+          requestId: previous.requestId ?? row.requestId,
+          source: previous.source ?? row.source,
+          projectId: importedProject(row),
+        } : { ...row, daemonDeletedAt: row.daemonDeletedAt ?? null, projectId: importedProject(row) };
+        if (previous?.stopRequestedAt) current.phase = previous.phase;
+        const changed = previous && (previous.phase !== current.phase || pendingChanged(previous.pending, current.pending) || (current.requiresAttention && previous.attentionTimestamp !== current.attentionTimestamp));
+        return { previous, current, changed };
+      }
+
+      // Fast read-only pre-check: avoid a full multi-MB structuredClone of
+      // sessions.json and lockfile I/O when nothing in the directory changed
+      // and nothing needs pruning.
+      const view = state.readView();
+      if (!needsPrune(view)) {
+        const viewSessions = view.sessions ?? {};
+        let anyDirty = false;
+        for (const row of rows) {
+          const { previous, current, changed } = buildImported(viewSessions, row);
+          if (!previous || changed || !sessionsMeaningfullyEqual(previous, current)) {
+            anyDirty = true;
+            break;
+          }
+        }
+        if (!anyDirty) return [];
+      }
+
       return state.mutate((doc, controls) => {
         const pruned = prune(doc);
         let dirty = pruned;
         const transitions = [];
-        const incoming = new Map(rows.map((row) => [row.id, row]));
-        function importedProject(row, seen = new Set()) {
-          const stored = doc.sessions[row.id];
-          if (stored?.projectId) return stored.projectId;
-          if (seen.has(row.id)) return row.projectId;
-          seen.add(row.id);
-          const parent = doc.sessions[row.parentId] ?? incoming.get(row.parentId);
-          return parent ? importedProject(parent, seen) : row.projectId;
-        }
         for (const row of rows) {
-          const previous = doc.sessions[row.id];
-          const current = previous ? { ...previous, ...row,
-            // A sync that could not read Paseo's pin leaves the local choice
-            // alone; only a known value replaces it.
-            favorite: row.favorite === undefined ? previous.favorite === true : row.favorite === true,
-            // Paseo decides: a session it brought back is back here too.
-            archivedAt: previous.daemonArchivedAt && !row.daemonArchivedAt ? null : previous.archivedAt,
-            // The agent is in Paseo's directory again, so an earlier "gone from
-            // Paseo" mark no longer describes it.
-            daemonDeletedAt: null,
-            // A read without a feature list says nothing about Fast support.
-            fastAvailable: row.fastAvailable === undefined ? previous.fastAvailable : row.fastAvailable,
-            name: previous.nameSource === 'owner' ? previous.name : row.name,
-            nameSource: previous.nameSource === 'owner' ? 'owner' : 'agent',
-            requested: previous.requested ?? row.requested,
-            delegate: previous.delegate ?? row.delegate,
-            requestId: previous.requestId ?? row.requestId,
-            source: previous.source ?? row.source,
-            projectId: importedProject(row),
-          } : { ...row, daemonDeletedAt: row.daemonDeletedAt ?? null, projectId: importedProject(row) };
-          if (previous?.stopRequestedAt) current.phase = previous.phase;
-          const changed = previous && (previous.phase !== current.phase || pendingChanged(previous.pending, current.pending) || (current.requiresAttention && previous.attentionTimestamp !== current.attentionTimestamp));
+          const { previous, current, changed } = buildImported(doc.sessions, row);
           if (changed) {
             const stream = (doc.streams[row.id] ??= { lastSeq: 0, events: [] });
             current.version = (previous.version ?? 1) + 1;

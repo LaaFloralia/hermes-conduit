@@ -12,6 +12,8 @@
   },
   "scripts": {
     "start": "node src/main.mjs serve",
-    "test": "node --test \"test/**/*.test.mjs\""
+    "test": "node --test \"test/**/*.test.mjs\"",
+    "smoke:stability": "node scripts/stability-smoke.mjs",
+    "smoke:stability:offline": "node scripts/stability-smoke.mjs --offline"
   }
 }

@@ -1068,7 +1068,7 @@ private struct LAAGroupMemberRuntimePickers: View {
                 if targetProfile == profile { readCachedRecord() }
                 await loadOptions(for: targetProfile)
             } catch {
-                notify((error as? ChatRuntimeFailure ?? .init(.internal)).localizedDescription,
+                notify(HermesChatFailure.failure(error).localizedDescription,
                        symbol: "exclamationmark.triangle")
             }
         }
@@ -1105,7 +1105,7 @@ private struct LAAGroupMemberRuntimePickers: View {
                                           dashboardID: dashboardID)
                 if targetProfile == profile { readCachedRecord() }
             } catch {
-                notify((error as? ChatRuntimeFailure ?? .init(.internal)).localizedDescription,
+                notify(HermesChatFailure.failure(error).localizedDescription,
                        symbol: "exclamationmark.triangle")
             }
         }

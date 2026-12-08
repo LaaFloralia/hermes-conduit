@@ -55,7 +55,7 @@ struct LAABridgeEndpoint {
 }
 
 enum LAABridgeError: Error, Equatable {
-    case invalidAddress, networkUnreachable, tlsFailed, invalidResponse, keychain
+    case invalidAddress, networkUnreachable, timeout, tlsFailed, invalidResponse, keychain
     #if DEBUG
     case laneMismatch
     #endif
@@ -77,7 +77,7 @@ enum LAABridgeError: Error, Equatable {
 
     var isConnectionInterrupted: Bool {
         switch self {
-        case .networkUnreachable, .unavailable, .other(503, "paseo_unavailable"): true
+        case .networkUnreachable, .timeout, .unavailable, .other(503, "paseo_unavailable"): true
         default: false
         }
     }
@@ -86,6 +86,7 @@ enum LAABridgeError: Error, Equatable {
         switch self {
         case .invalidAddress: return "接続先はTailscaleのHTTPSアドレスで入力してください。"
         case .networkUnreachable: return "Macに届きません。TailscaleとMacの接続を確認してください。"
+        case .timeout: return "Macからの応答が時間切れになりました。しばらくしてから再試行してください。"
         case .tlsFailed: return "安全な接続を確認できません。接続先と証明書を確認してください。"
         case .invalidResponse: return "Macの応答形式が合いません。Macのアプリを更新して再試行してください。"
         #if DEBUG
@@ -143,6 +144,20 @@ enum LAABridgeJSONValue: Decodable, Equatable {
               case .object(let current)? = details["current"],
               case .string(let etag)? = current["etag"] else { return nil }
         return etag
+    }
+
+    func stringValue(forKey key: String) -> String? {
+        guard case .object(let dict) = self, case .string(let value)? = dict[key] else { return nil }
+        return value
+    }
+
+    func intValue(forKey key: String) -> Int? {
+        guard case .object(let dict) = self, case .number(let value)? = dict[key] else { return nil }
+        let number = NSDecimalNumber(decimal: value)
+        guard number.doubleValue.isFinite else { return nil }
+        let intVal = number.intValue
+        guard Decimal(intVal) == value else { return nil }
+        return intVal
     }
 }
 
@@ -388,9 +403,9 @@ struct LAABridgeClient {
             case .timedOut:
                 laaBridgeClientLog.error("Bridge transport timeout: \(method, privacy: .public) \(path, privacy: .public) timeout=\(effectiveTimeout, privacy: .public)s")
                 if detailed {
-                    throw LAABridgeDetailedError(bridgeError: .networkUnreachable, kind: .timeout(seconds: effectiveTimeout))
+                    throw LAABridgeDetailedError(bridgeError: .timeout, kind: .timeout(seconds: effectiveTimeout))
                 }
-                throw LAABridgeError.networkUnreachable
+                throw LAABridgeError.timeout
             case .networkConnectionLost, .cannotLoadFromNetwork:
                 laaBridgeClientLog.error("Bridge connection lost: \(method, privacy: .public) \(path, privacy: .public) code=\(error.code.rawValue, privacy: .public)")
                 if detailed {

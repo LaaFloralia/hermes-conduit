@@ -794,10 +794,20 @@ struct LAAWorkSessionDetail: View {
     }
 
     @discardableResult @MainActor private func refreshSnapshot(
-        _ trigger: LAAWorkTranscriptPoll.Trigger = .user
+        _ trigger: LAAWorkTranscriptPoll.Trigger = .user,
+        force: Bool = false
     ) async -> Bool {
-        guard !Task.isCancelled, transcriptVisible, scenePhase == .active,
-              !snapshotInFlight, poll.allows(trigger) else { return session != nil }
+        guard !Task.isCancelled, transcriptVisible, scenePhase == .active else { return session != nil }
+        if snapshotInFlight {
+            // A forced resync (e.g. after 410 event_history_gap) must wait briefly
+            // for the in-flight snapshot instead of silently keeping stale oldestSeq.
+            guard force else { return session != nil }
+            for _ in 0..<25 where snapshotInFlight && !Task.isCancelled {
+                try? await Task.sleep(for: .milliseconds(80))
+            }
+            guard !Task.isCancelled, !snapshotInFlight else { return session != nil }
+        }
+        guard force || poll.allows(trigger) else { return session != nil }
         snapshotInFlight = true
         defer { snapshotInFlight = false }
         do {
@@ -805,8 +815,8 @@ struct LAAWorkSessionDetail: View {
             // full engine directory read) waits until the history is shown
             // (BUS-575).
             let bridge = self.bridge, sessionID = id
-            let sentDetailTag = detailFromCacheOrLive ? detailETag : nil
-            let sentHistoryTag = historyReady ? historyETag : nil
+            let sentDetailTag = (!force && detailFromCacheOrLive) ? detailETag : nil
+            let sentHistoryTag = (!force && historyReady) ? historyETag : nil
             async let historyRead = Self.latestHistory(bridge, sessionID, ifNoneMatch: sentHistoryTag)
             let detail: LAAWorkSession
             do {
@@ -1061,6 +1071,21 @@ struct LAAWorkSessionDetail: View {
         return try encoder.encode(value)
     }
 
+    /// Computes the next `/events` position after a `410 event_history_gap` or
+    /// `410 cursor_expired` response. Prefers the server-supplied recovery cursor
+    /// (`details.cursor`) or `details.oldestSeq` so resync completes in one shot
+    /// without re-issuing a stale `afterSeq`.
+    nonisolated static func eventGapRecovery(
+        from error: LAABridgeHTTPError,
+        fallbackOldestSeq: Int?
+    ) -> (cursor: String?, afterSeq: Int?) {
+        if let recoveredCursor = error.details?.stringValue(forKey: "cursor"), !recoveredCursor.isEmpty {
+            return (cursor: recoveredCursor, afterSeq: nil)
+        }
+        let oldest = error.details?.intValue(forKey: "oldestSeq") ?? fallbackOldestSeq ?? 1
+        return (cursor: nil, afterSeq: max(0, oldest - 1))
+    }
+
     @MainActor private func observe() async {
         let identity = "\(bridge.revision)-\(id)"
         let opening = cacheIdentity != identity
@@ -1090,11 +1115,15 @@ struct LAAWorkSessionDetail: View {
         }
         let retry = observationEpoch != appliedObservationEpoch
         appliedObservationEpoch = observationEpoch
-        let loaded = await refreshSnapshot(opening || retry ? .user : .heartbeat)
+        var loaded = await refreshSnapshot(opening || retry ? .user : .heartbeat)
         guard !poll.isStopped else { return }
+        if !loaded {
+            try? await Task.sleep(for: .seconds(2))
+            guard !Task.isCancelled && !poll.isStopped else { return }
+            loaded = await refreshSnapshot(.heartbeat, force: true)
+        }
         var afterSeq: Int? = cursor == nil ? max(0, (session?.events.oldestSeq ?? 1) - 1) : nil
         var consecutiveGaps = 0
-        if !loaded { try? await Task.sleep(for: .seconds(2)) }
         while !Task.isCancelled && !poll.isStopped {
             do {
                 var query = [URLQueryItem(name: "wait", value: "2"), URLQueryItem(name: "limit", value: "100")]
@@ -1109,6 +1138,7 @@ struct LAAWorkSessionDetail: View {
                 // Existing events on initial catch-up aren't a change signal.
                 let changed = cursor != nil && !fresh.isEmpty
                 consecutiveGaps = 0
+                historyGapSeen = false
                 events.append(contentsOf: fresh)
                 events.sort { $0.seq < $1.seq }
                 cursor = page.nextCursor
@@ -1119,7 +1149,7 @@ struct LAAWorkSessionDetail: View {
                     try await Task.sleep(for: .seconds(5))
                 } else {
                     await refreshSnapshot(changed ? .changed : .heartbeat)
-                    if !historyGapSeen && session?.observation?.available != false { notice = nil }
+                    if session?.observation?.available != false { notice = nil }
                     // Archived/finished feeds may return empty immediately.
                     if fresh.isEmpty { try await Task.sleep(for: .seconds(1)) }
                 }
@@ -1127,12 +1157,17 @@ struct LAAWorkSessionDetail: View {
             catch let error as LAABridgeHTTPError where error.status == 410 {
                 historyGapSeen = true
                 notice = "記録の取得位置が期限切れか、履歴に欠落があります。詳細と成果物を読み直しています。"
-                await refreshSnapshot(consecutiveGaps == 0 ? .changed : .heartbeat)
-                cursor = nil
-                afterSeq = max(0, (session?.events.oldestSeq ?? 1) - 1)
+                // Single-shot resync: bypass stale ETag / in-flight skip, then adopt
+                // the server-provided recovery cursor (or freshly fetched oldestSeq).
+                detailETag = nil
+                await refreshSnapshot(.changed, force: true)
+                let recovery = Self.eventGapRecovery(from: error, fallbackOldestSeq: session?.events.oldestSeq)
+                cursor = recovery.cursor
+                afterSeq = recovery.afterSeq
                 events.removeAll()
                 consecutiveGaps += 1
-                if consecutiveGaps >= 2 { return }
+                if consecutiveGaps >= 3 { return }
+                if consecutiveGaps >= 2 { try? await Task.sleep(for: .seconds(2)) }
             } catch {
                 guard !Task.isCancelled else { return }
                 guard Self.pollOutcome(for: error) != .stopped else { poll.complete(.stopped); return }

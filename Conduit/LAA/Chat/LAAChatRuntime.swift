@@ -1115,7 +1115,7 @@ struct LAAChatModelPickers: View {
                     try await setReasoning(sessionID, effort)
                     appState.laaApplyChatModelReport(sessionID: sessionID, model: nil, provider: nil, effort: effort)
                 } catch {
-                    notify((error as? ChatRuntimeFailure ?? .init(.internal)).localizedDescription, symbol: "exclamationmark.triangle")
+                    notify(HermesChatFailure.failure(error).localizedDescription, symbol: "exclamationmark.triangle")
                 }
             } else if case .failed(let message) = await appState.setReasoningEffort(effort) {
                 notify(message, symbol: "exclamationmark.triangle")
@@ -1136,7 +1136,7 @@ struct LAAChatModelPickers: View {
                 appState.laaApplyChatSpeed(sessionID: sessionID, speed: speed)
             } catch {
                 guard appState.activeSessionId == sessionID else { return }
-                notify((error as? ChatRuntimeFailure ?? .init(.internal)).localizedDescription, symbol: "exclamationmark.triangle")
+                notify(HermesChatFailure.failure(error).localizedDescription, symbol: "exclamationmark.triangle")
             }
         }
     }

@@ -2230,10 +2230,21 @@ final class HermesClient: ObservableObject {
                     if isLarge { Task { @MainActor in self?.requestsBeingWritten.remove(id) } }
                     if let error {
                         self?.logger.error("RPC send failed for \(method, privacy: .public): \(LogRedaction.message(error), privacy: .public)")
+                        let mappedError: Error
+                        if error is HermesError || error is URLError || error is CancellationError {
+                            mappedError = error
+                        } else if let posix = error as? POSIXError {
+                            mappedError = posix.code == .ETIMEDOUT ? HermesError.timeout(method) : HermesError.connectionClosed
+                        } else if (error as NSError).domain == NSPOSIXErrorDomain {
+                            mappedError = (error as NSError).code == Int(POSIXErrorCode.ETIMEDOUT.rawValue)
+                                ? HermesError.timeout(method) : HermesError.connectionClosed
+                        } else {
+                            mappedError = HermesError.connectionClosed
+                        }
                         Task { @MainActor in
                             if let pending = self?.pending.removeValue(forKey: id) {
                                 pending.timer?.invalidate()
-                                pending.continuation.resume(throwing: error)
+                                pending.continuation.resume(throwing: mappedError)
                             }
                         }
                     }

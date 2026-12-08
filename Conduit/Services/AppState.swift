@@ -670,8 +670,12 @@ final class AppState: ObservableObject {
                 }
             }
             if oldValue != isConnected { schedulePendingComposerSendCheck() }
-            // Nothing left to keep answering pings for off screen.
-            if oldValue, !isConnected { backgroundConnectionGrace.end() }
+            // Nothing left to keep answering pings for off screen, and any
+            // in-flight pre-send check cannot keep spinning "Sending" on a drop.
+            if oldValue, !isConnected {
+                backgroundConnectionGrace.end()
+                composerSendChecks.removeAll()
+            }
         }
     }
     @Published var isConnecting = false {
@@ -15323,6 +15327,7 @@ final class AppState: ObservableObject {
         else { composerDraftStore.removeAll() }
         // So do words on their way back to a draft.
         composerRestoreRequests = []
+        composerSendChecks.removeAll()
         composerNotice = nil
         // So do screenshots waiting for a question.
         discardScreenQuestions()
@@ -27186,6 +27191,7 @@ final class AppState: ObservableObject {
         onConversationReady: ((ComposerSubmissionContext) -> Bool)? = nil
     ) async -> Bool {
         noteUserWordsSent()
+        errorMessage = nil
         var submissionContext = context ?? composerSubmissionContext()
         // The canvas a closed chat leaves (archive, delete) has no chat
         // behind it: the first message starts one, as New Chat would, and
@@ -27394,8 +27400,10 @@ final class AppState: ObservableObject {
     }
 
     /// The chat on screen has a send still checking Hermes.
+    /// Never stays stuck on a dropped or reconnecting transport.
     var composerSendIsChecking: Bool {
-        composerSendChecks.contains { check in
+        guard isConnected, turnState != .reconnecting else { return false }
+        return composerSendChecks.contains { check in
             if check.startsChat, isStartingNewChat {
                 // The chat this check starts, never one an earlier New Chat made.
                 return activeSessionId == nil
@@ -27571,7 +27579,8 @@ final class AppState: ObservableObject {
         let outcome = await foregroundPersistedTailOutcome(
             sessionId: sessionId,
             profile: profile,
-            using: bridge
+            using: bridge,
+            timeoutMilliseconds: 6_000
         )
         // Ownership re-check after the await, SPLIT from the turn state. A
         // session/profile/viewport handoff SUPERSEDES this gate: the old
@@ -29090,7 +29099,7 @@ final class AppState: ObservableObject {
     /// reached Hermes and the turn may already be running — so the
     /// authoritative registry probe decides, and unknown future `HermesError`
     /// cases fail toward the probe rather than toward a blind retry.
-    private static func isAmbiguousPromptDelivery(_ error: Error) -> Bool {
+    nonisolated static func isAmbiguousPromptDelivery(_ error: Error) -> Bool {
         switch error {
         case HermesError.notConnected:
             return false
@@ -29098,10 +29107,10 @@ final class AppState: ObservableObject {
             return false
         case is HermesError:
             return true
-        case is URLError, is CancellationError:
+        case is URLError, is CancellationError, is POSIXError:
             return true
         default:
-            return false
+            return (error as NSError).domain == NSPOSIXErrorDomain
         }
     }
 
@@ -32019,13 +32028,15 @@ final class AppState: ObservableObject {
     private func foregroundPersistedTailOutcome(
         sessionId: String,
         profile: String,
-        using bridge: DashboardTicketBridge?
+        using bridge: DashboardTicketBridge?,
+        timeoutMilliseconds: Int = 12_000
     ) async -> ForegroundPersistedTailOutcome {
         let fetchOutcome = await fetchPersistedHistoryPayload(
             sessionId: sessionId,
             profile: profile,
             query: PersistedTranscriptPagination.tailQuery(offset: 0),
-            using: bridge
+            using: bridge,
+            timeoutMilliseconds: timeoutMilliseconds
         )
         switch fetchOutcome {
         case .unavailable:
@@ -32282,7 +32293,8 @@ final class AppState: ObservableObject {
         sessionId: String,
         profile: String,
         query: String,
-        using bridge: DashboardTicketBridge?
+        using bridge: DashboardTicketBridge?,
+        timeoutMilliseconds: Int = 12_000
     ) async -> PersistedTranscriptFetchOutcome {
         if let persistedTranscript = chatResumeLifecycleOperations.persistedTranscript {
             return await persistedTranscript(sessionId, profile, query)
@@ -32290,7 +32302,8 @@ final class AppState: ObservableObject {
         guard let bridge else { return .unavailable }
         do {
             return .payload(try await bridge.requestJSON(
-                path: Self.sessionMessagesPath(sessionId: sessionId, profile: profile, query: query)
+                path: Self.sessionMessagesPath(sessionId: sessionId, profile: profile, query: query),
+                timeoutMilliseconds: timeoutMilliseconds
             ))
         } catch {
             // requestJSON's readiness poll is the bounded wait for a cold

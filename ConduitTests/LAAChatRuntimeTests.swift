@@ -62,5 +62,34 @@ final class LAAChatRuntimeTests: XCTestCase {
         // Known by any of the chat's ids (runtime and stored).
         XCTAssertEqual(runtime.shown(for: ["stored-ada", "ada"]).effort, "xhigh")
     }
+
+    func testPosixAndDashboardBridgeErrorsClassifyAsTransportNotInternal() {
+        let pipeErr = POSIXError(.EPIPE)
+        let resetNS = NSError(domain: NSPOSIXErrorDomain, code: Int(POSIXErrorCode.ECONNRESET.rawValue))
+        let timedOutPOSIX = POSIXError(.ETIMEDOUT)
+
+        XCTAssertEqual(HermesChatFailure.failure(pipeErr).code, .runtimeUnavailable)
+        XCTAssertEqual(HermesChatFailure.failure(resetNS).code, .runtimeUnavailable)
+        XCTAssertEqual(HermesChatFailure.failure(timedOutPOSIX).code, .timeout)
+        XCTAssertEqual(HermesChatFailure.failure(DashboardTicketBridgeError.notReady).code, .runtimeUnavailable)
+        XCTAssertEqual(HermesChatFailure.failure(DashboardTicketBridgeError.http(status: 504, detail: "gw")).code, .timeout)
+
+        XCTAssertTrue(AppState.isAmbiguousPromptDelivery(pipeErr))
+        XCTAssertTrue(AppState.isAmbiguousPromptDelivery(resetNS))
+        XCTAssertFalse(AppState.isAmbiguousPromptDelivery(HermesError.notConnected))
+    }
+
+    @MainActor
+    func testComposerSendIsCheckingClearsWhenDisconnected() {
+        let suiteName = "test.composer.sendcheck.\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suiteName)!
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+        let appState = AppState(defaults: defaults, loadSavedConnection: false)
+        appState.isConnected = false
+        XCTAssertFalse(appState.composerSendIsChecking)
+        appState.isConnected = true
+        appState.turnState = .reconnecting
+        XCTAssertFalse(appState.composerSendIsChecking)
+    }
 }
 #endif

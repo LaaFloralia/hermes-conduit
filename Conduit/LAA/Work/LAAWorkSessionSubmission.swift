@@ -57,6 +57,8 @@ enum LAAWorkSubmissionFailure: Equatable {
                 return .decodeMismatch(status: 0, requestId: nil, summary: "invalidResponse")
             case .networkUnreachable:
                 return .networkUnreachable(code: nil)
+            case .timeout:
+                return .timeout(seconds: 20)
             case .unavailable, .other(503, _):
                 return .connectionLost(code: 503)
             default:

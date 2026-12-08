@@ -45,6 +45,23 @@ enum HermesChatFailure {
             default: return .init(.runtimeUnavailable)
             }
         }
+        if let posix = error as? POSIXError {
+            return .init(posix.code == .ETIMEDOUT ? .timeout : .runtimeUnavailable)
+        }
+        let nsError = error as NSError
+        if nsError.domain == NSPOSIXErrorDomain {
+            return .init(nsError.code == Int(POSIXErrorCode.ETIMEDOUT.rawValue) ? .timeout : .runtimeUnavailable)
+        }
+        if let bridgeError = error as? DashboardTicketBridgeError {
+            switch bridgeError {
+            case .signInRequired:
+                return .init(.rejected)
+            case .http(let status, _):
+                return .init(CodeMap.number(status) ?? .runtimeUnavailable)
+            case .notReady, .answeredAfterSwitch, .requestFailed, .oversizedResponse:
+                return .init(.runtimeUnavailable)
+            }
+        }
         return .init(error is CancellationError ? .interrupted : .internal)
     }
 
