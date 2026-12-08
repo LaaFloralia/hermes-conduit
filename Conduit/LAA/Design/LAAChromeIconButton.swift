@@ -103,13 +103,22 @@ struct LAAChromeIconSurface: View {
     /// Show a presence dot instead of the numeric badge while `badgeCount > 0`.
     var badgeDot: Bool = false
     var probeIdentifier: String? = nil
+    var glassID: String? = nil
+    var namespace: Namespace.ID? = nil
 
     private let metrics = LAAButtonMetrics.chromeIcon
 
     @ViewBuilder var body: some View {
         Group {
             if onGlass { circle }
-            else { circle.laaGlass(in: Circle(), interactive: interactive) }
+            else {
+                circle.laaInteractiveGlass(
+                    in: Circle(),
+                    interactive: interactive,
+                    glassID: glassID,
+                    namespace: namespace
+                )
+            }
         }
         .overlay { if rimReflection { LAAGlassRimReflection() } }
         .overlay(alignment: .topTrailing) {
@@ -162,12 +171,15 @@ struct LAAChromeIconButton: View {
     var tint = LAAColor.link
     var onGlass = false
     var role: ButtonRole? = nil
+    var glassID: String? = nil
+    var namespace: Namespace.ID? = nil
     let action: () -> Void
 
     var body: some View {
         Button(role: role, action: action) {
             LAAChromeIconSurface(icon: icon ?? LAAChromeIconSurface.phosphor(for: systemName), systemName: systemName,
-                                 tint: tint, interactive: enabled, onGlass: onGlass, probeIdentifier: identifier)
+                                 tint: tint, interactive: enabled, onGlass: onGlass, probeIdentifier: identifier,
+                                 glassID: glassID, namespace: namespace)
         }
         .buttonStyle(LAATactilePressButtonStyle())
         .accessibilityLabel(Text(verbatim: label))
@@ -185,12 +197,15 @@ struct LAAChromeIconMenu<Items: View>: View {
     var identifier: String? = nil
     var tint = LAAColor.link
     var onGlass = false
+    var glassID: String? = nil
+    var namespace: Namespace.ID? = nil
     @ViewBuilder let items: () -> Items
 
     var body: some View {
         Menu(content: items) {
             LAAChromeIconSurface(icon: icon ?? LAAChromeIconSurface.phosphor(for: systemName), systemName: systemName,
-                                 tint: tint, interactive: enabled, onGlass: onGlass, probeIdentifier: identifier)
+                                 tint: tint, interactive: enabled, onGlass: onGlass, probeIdentifier: identifier,
+                                 glassID: glassID, namespace: namespace)
         }
         .menuStyle(.borderlessButton)
         .menuIndicator(.hidden)
@@ -217,14 +232,26 @@ struct LAAChromeToolbarItem<Content: View>: ToolbarContent {
 }
 
 struct LAATactilePressButtonStyle: ButtonStyle {
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.accessibilityReduceMotion) private var systemReduceMotion
+    @Environment(\.laaForceReduceMotion) private var forceReduceMotion
+    @Environment(\.accessibilityReduceTransparency) private var systemReduceTransparency
+    @Environment(\.laaForceReduceTransparency) private var forceReduceTransparency
     @Environment(\.isEnabled) private var enabled
 
+    private var reduceMotion: Bool { systemReduceMotion || forceReduceMotion }
+    private var reduceTransparency: Bool { systemReduceTransparency || forceReduceTransparency }
+
+    private var liveGlass: Bool {
+        if #available(iOS 26.0, *) { return !reduceTransparency }
+        return false
+    }
+
     func makeBody(configuration: Configuration) -> some View {
+        let pressedOpacity: Double = liveGlass ? 1 : (configuration.isPressed ? 0.88 : 1)
         configuration.label
-            .scaleEffect(configuration.isPressed && !reduceMotion ? 0.94 : 1)
-            .opacity(!enabled ? 0.45 : (configuration.isPressed && !reduceMotion ? 0.82 : 1))
-            .animation(reduceMotion ? nil : .easeOut(duration: 0.08), value: configuration.isPressed)
+            .scaleEffect(configuration.isPressed && !reduceMotion ? 0.95 : 1)
+            .opacity(enabled ? pressedOpacity : 0.45)
+            .animation(LAAGlassMotion.spring(.tactilePress, reduceMotion: reduceMotion), value: configuration.isPressed)
     }
 }
 

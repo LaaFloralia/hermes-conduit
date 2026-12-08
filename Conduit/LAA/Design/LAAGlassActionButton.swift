@@ -32,24 +32,30 @@ struct LAAGlassActionButton: View {
     var role: Role = .send
     var enabled = true
     var identifier: String? = nil
+    var glassID: String? = nil
+    var namespace: Namespace.ID? = nil
     let action: () -> Void
 
     static let size = LAAButtonMetrics.chromeIcon.visual
     static let touch = LAAButtonMetrics.chromeIcon.hit
 
     init(systemImage: String, label: String, role: Role = .send, enabled: Bool = true,
-         identifier: String? = nil, action: @escaping () -> Void) {
+         identifier: String? = nil, glassID: String? = nil, namespace: Namespace.ID? = nil,
+         action: @escaping () -> Void) {
         self.systemImage = systemImage
         self.label = label
         self.role = role
         self.enabled = enabled
         self.identifier = identifier
+        self.glassID = glassID
+        self.namespace = namespace
         self.action = action
     }
 
     var body: some View {
         Button(action: action) {
-            LAAGlassActionFace(systemImage: systemImage, role: role, enabled: enabled)
+            LAAGlassActionFace(systemImage: systemImage, role: role, enabled: enabled,
+                               glassID: glassID, namespace: namespace)
         }
         .buttonStyle(LAATactilePressButtonStyle())
         .disabled(!enabled)
@@ -64,6 +70,8 @@ struct LAAGlassActionFace: View {
     let systemImage: String
     var role: LAAGlassActionButton.Role = .neutral
     var enabled = true
+    var glassID: String? = nil
+    var namespace: Namespace.ID? = nil
 
     private var ink: Color {
         switch role {
@@ -74,7 +82,8 @@ struct LAAGlassActionFace: View {
     }
 
     var body: some View {
-        LAAChromeIconSurface(systemName: systemImage, tint: ink, interactive: enabled, rimReflection: role == .send)
+        LAAChromeIconSurface(systemName: systemImage, tint: ink, interactive: enabled,
+                             rimReflection: role == .send, glassID: glassID, namespace: namespace)
     }
 }
 

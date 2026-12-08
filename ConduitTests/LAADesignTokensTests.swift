@@ -7,6 +7,23 @@ import XCTest
 @testable import Conduit
 
 final class LAADesignTokensTests: XCTestCase {
+    private var previousThemeID: String?
+
+    @MainActor
+    override func setUp() async throws {
+        try await super.setUp()
+        previousThemeID = LAASelectedTheme.shared.themeID
+        LAASelectedTheme.shared.apply(LAAThemeSets.defaultID)
+    }
+
+    @MainActor
+    override func tearDown() async throws {
+        if let previousThemeID {
+            LAASelectedTheme.shared.apply(previousThemeID)
+        }
+        try await super.tearDown()
+    }
+
     private func components(_ color: Color, style: UIUserInterfaceStyle,
                             contrast: UIAccessibilityContrast = .normal) -> [Double] {
         let traits = UITraitCollection(traitsFrom: [
@@ -177,6 +194,97 @@ final class LAADesignTokensTests: XCTestCase {
         XCTAssertEqual(LAANotificationBadge.label(for: 99), "99")
         XCTAssertEqual(LAANotificationBadge.label(for: 100), "99+")
         XCTAssertEqual(LAASettingsCardThemeRow.swatchHitWidth * Double(LAAThemeSets.all.count), 140, accuracy: 0.001)
+    }
+
+    func testGlassMotionAlignsWithTokensAndCollapsesUnderReduceMotion() {
+        XCTAssertEqual(LAAGlassMotion.snappy, LAAGlassMotion.SpringSpec(LAAMotionToken.snappy))
+        XCTAssertEqual(LAAGlassMotion.snappy.response, LAAMotionToken.snappy.response, accuracy: 0.0001)
+        XCTAssertEqual(LAAGlassMotion.snappy.damping, LAAMotionToken.snappy.damping, accuracy: 0.0001)
+        XCTAssertEqual(LAAGlassMotion.snappy.response, 0.28, accuracy: 0.0001)
+        XCTAssertEqual(LAAGlassMotion.snappy.damping, 0.86, accuracy: 0.0001)
+        XCTAssertEqual(LAAGlassMotion.soft, LAAGlassMotion.SpringSpec(LAAMotionToken.soft))
+        XCTAssertEqual(LAAGlassMotion.soft.response, 0.42, accuracy: 0.0001)
+        XCTAssertEqual(LAAGlassMotion.soft.damping, 0.82, accuracy: 0.0001)
+        XCTAssertEqual(LAAGlassMotion.tactilePress.response, 0.22, accuracy: 0.0001)
+        XCTAssertEqual(LAAGlassMotion.tactilePress.damping, 0.82, accuracy: 0.0001)
+
+        for preset in [LAAGlassMotion.Preset.snappy, .soft, .tactilePress] {
+            XCTAssertNotNil(LAAGlassMotion.spring(preset, reduceMotion: false))
+            XCTAssertNil(LAAGlassMotion.spring(preset, reduceMotion: true))
+        }
+        XCTAssertNotNil(LAAGlassMotion.follow(reduceMotion: false))
+        XCTAssertNil(LAAGlassMotion.follow(reduceMotion: true))
+        XCTAssertEqual(LAAGlassMotion.perform(.snappy, reduceMotion: false) { 7 }, 7)
+        XCTAssertEqual(LAAGlassMotion.perform(.snappy, reduceMotion: true) { 9 }, 9)
+    }
+
+    func testGlassTravelingLensSlotIndexAndRubberBandClampingMath() {
+        let count = 4
+        let itemWidth: CGFloat = 60
+        let inset: CGFloat = 4
+
+        XCTAssertEqual(LAAGlassTravelingLens.index(atX: -20, count: count, itemWidth: itemWidth, inset: inset), 0)
+        XCTAssertEqual(LAAGlassTravelingLens.index(atX: 3.9, count: count, itemWidth: itemWidth, inset: inset), 0)
+        XCTAssertEqual(LAAGlassTravelingLens.index(atX: 4, count: count, itemWidth: itemWidth, inset: inset), 0)
+        XCTAssertEqual(LAAGlassTravelingLens.index(atX: 63.9, count: count, itemWidth: itemWidth, inset: inset), 0)
+        XCTAssertEqual(LAAGlassTravelingLens.index(atX: 64, count: count, itemWidth: itemWidth, inset: inset), 1)
+        XCTAssertEqual(LAAGlassTravelingLens.index(atX: 124, count: count, itemWidth: itemWidth, inset: inset), 2)
+        XCTAssertEqual(LAAGlassTravelingLens.index(atX: 184, count: count, itemWidth: itemWidth, inset: inset), 3)
+        XCTAssertEqual(LAAGlassTravelingLens.index(atX: 420, count: count, itemWidth: itemWidth, inset: inset), 3)
+
+        // Degenerate / non-finite bounds fail safe to slot 0.
+        XCTAssertEqual(LAAGlassTravelingLens.index(atX: 50, count: 0, itemWidth: itemWidth, inset: inset), 0)
+        XCTAssertEqual(LAAGlassTravelingLens.index(atX: 50, count: count, itemWidth: 0, inset: inset), 0)
+        XCTAssertEqual(LAAGlassTravelingLens.index(atX: .nan, count: count, itemWidth: itemWidth, inset: inset), 0)
+        XCTAssertEqual(LAAGlassTravelingLens.index(atX: .infinity, count: count, itemWidth: itemWidth, inset: inset), 0)
+
+        let low = LAAGlassTravelingLens.centerX(ofIndex: 0, itemWidth: itemWidth, inset: inset)
+        let high = LAAGlassTravelingLens.centerX(ofIndex: count - 1, itemWidth: itemWidth, inset: inset)
+        XCTAssertEqual(low, 34, accuracy: 0.001)
+        XCTAssertEqual(high, 214, accuracy: 0.001)
+
+        // Linear tracking inside [low, high].
+        XCTAssertEqual(LAAGlassTravelingLens.clampedCenterX(low, count: count, itemWidth: itemWidth, inset: inset), low, accuracy: 0.001)
+        XCTAssertEqual(LAAGlassTravelingLens.clampedCenterX(120, count: count, itemWidth: itemWidth, inset: inset), 120, accuracy: 0.001)
+        XCTAssertEqual(LAAGlassTravelingLens.clampedCenterX(high, count: count, itemWidth: itemWidth, inset: inset), high, accuracy: 0.001)
+
+        // Asymptotic rubber-banding beyond ends (bounded by edgeGiveFraction * itemWidth = 15 pt).
+        let maxGive = itemWidth * LAAGlassTravelingLens.edgeGiveFraction
+        let leftMild = LAAGlassTravelingLens.clampedCenterX(low - 10, count: count, itemWidth: itemWidth, inset: inset)
+        let leftHard = LAAGlassTravelingLens.clampedCenterX(low - 1000, count: count, itemWidth: itemWidth, inset: inset)
+        XCTAssertLessThan(leftMild, low)
+        XCTAssertLessThan(leftHard, leftMild)
+        XCTAssertGreaterThan(leftHard, low - maxGive)
+
+        let rightMild = LAAGlassTravelingLens.clampedCenterX(high + 10, count: count, itemWidth: itemWidth, inset: inset)
+        let rightHard = LAAGlassTravelingLens.clampedCenterX(high + 1000, count: count, itemWidth: itemWidth, inset: inset)
+        XCTAssertGreaterThan(rightMild, high)
+        XCTAssertGreaterThan(rightHard, rightMild)
+        XCTAssertLessThan(rightHard, high + maxGive)
+
+        // Non-finite X clamps safely to first slot center.
+        XCTAssertEqual(LAAGlassTravelingLens.clampedCenterX(.nan, count: count, itemWidth: itemWidth, inset: inset), low, accuracy: 0.001)
+        XCTAssertEqual(LAAGlassTravelingLens.clampedCenterX(.infinity, count: count, itemWidth: itemWidth, inset: inset), low, accuracy: 0.001)
+
+        // Lifted lens & switch thumb swell invariants.
+        XCTAssertEqual(LAAGlassTravelingLens.liftedScale, 1.04, accuracy: 0.0001)
+        XCTAssertEqual(LAALiquidGlassToggleStyle.pressedThumbScale, 1.12, accuracy: 0.0001)
+    }
+
+    func testChromeButtonMetricsDocPlusInvariants() {
+        let metrics = LAAButtonMetrics.chromeIcon
+        #if targetEnvironment(macCatalyst)
+        XCTAssertEqual(metrics.visual / LAAType.platformScale, 28, accuracy: 0.001)
+        XCTAssertEqual(metrics.glyph / LAAType.platformScale, 16, accuracy: 0.001)
+        XCTAssertEqual(LAAButtonMetrics.chromeSurfaceHit / LAAType.platformScale, 28, accuracy: 0.001)
+        #else
+        XCTAssertEqual(metrics.visual, 36, accuracy: 0.001)
+        XCTAssertEqual(metrics.glyph, 20, accuracy: 0.001)
+        XCTAssertEqual(metrics.hit, 44, accuracy: 0.001)
+        XCTAssertEqual(LAAButtonMetrics.chromeSurfaceHit, 44, accuracy: 0.001)
+        #endif
+        XCTAssertGreaterThan(LAAButtonMetrics.dotDiameter, 0)
+        XCTAssertGreaterThan(LAAButtonMetrics.dotCenterInset, 0)
     }
 }
 

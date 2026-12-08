@@ -36,7 +36,11 @@ struct LAATabHeaderRow<Trailing: View>: View {
     var body: some View {
         HStack(alignment: .center, spacing: LAAButtonMetrics.clusterSpacing) {
             LAAScreenHeader(title: title, identifier: identifier)
-            trailing()
+            if Trailing.self != EmptyView.self {
+                LAAGlassClusterScope(spacing: LAASpace.s4) {
+                    trailing()
+                }
+            }
         }
         .frame(minHeight: LAAButtonMetrics.chromeSurfaceHit, alignment: .center)
     }
@@ -99,8 +103,19 @@ struct LAASegmentedControl<Value: Hashable>: View {
     var compact: Bool = false
 
     @Namespace private var pill
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.accessibilityReduceMotion) private var systemReduceMotion
+    @Environment(\.laaForceReduceMotion) private var forceReduceMotion
     @Environment(\.dynamicTypeSize) private var typeSize
+    @State private var trackWidth: CGFloat = 0
+    @State private var segmentFrames: [Int: CGRect] = [:]
+    @State private var dragX: CGFloat? = nil
+    @State private var dragHoverIndex: Int? = nil
+    @State private var suppressTap = false
+    @GestureState private var fingerDown = false
+
+    private static var trackSpace: String { "laa.segmented.track" }
+    private var reduceMotion: Bool { systemReduceMotion || forceReduceMotion }
+    private var isDragging: Bool { dragX != nil }
 
     /// Where one segment ends and the next begins must read at a glance: the
     /// selected segment sits on the selection tint (the sidebar's pair, not the
@@ -110,27 +125,37 @@ struct LAASegmentedControl<Value: Hashable>: View {
     var body: some View {
         let trackHeight: CGFloat = compact ? LAATabHeaderLayout.innerTabTrackHeightMac : LAATabHeaderLayout.innerTabTrackHeightIPhone
         let innerMinHeight: CGFloat = compact ? (22 * LAAType.platformScale) : LAATabHeaderLayout.innerTabPillHeightIPhone
-        let tapPad: CGFloat = compact ? max(0, (LAASpacing.minimumTouchTarget - innerMinHeight) / 2) : 8
+        let tapPad: CGFloat = compact ? max(0, (LAASpacing.minimumTouchTarget - innerMinHeight) / 2) : LAASpace.s8
+        let inset = CGFloat(LAASpace.s4)
+        let itemWidth = max(1, (trackWidth - 2 * inset) / CGFloat(max(values.count, 1)))
+        let activeValue = dragHoverIndex.flatMap { values.indices.contains($0) ? values[$0] : nil } ?? selection
+
         HStack(spacing: 0) {
             ForEach(Array(values.enumerated()), id: \.element) { index, value in
                 let selected = selection == value
+                let lit = activeValue == value
                 if index > 0 {
                     Rectangle().fill(LAAColor.separator)
-                        .frame(width: 1, height: compact ? 11 : 12)
-                        .opacity(selected || selection == values[index - 1] ? 0 : 1)
+                        .frame(width: LAAStroke.rule, height: compact ? 11 : LAASpace.s12)
+                        .opacity(lit || activeValue == values[index - 1] ? 0 : 1)
                         .accessibilityHidden(true)
                 }
                 Button {
-                    if reduceMotion { selection = value }
-                    else { withAnimation(.snappy(duration: 0.28)) { selection = value } }
+                    guard !suppressTap else {
+                        suppressTap = false
+                        return
+                    }
+                    LAAGlassMotion.perform(.snappy, reduceMotion: reduceMotion) {
+                        selection = value
+                    }
                 } label: {
                     // Center-align text + notification badge and give horizontal inset so circular
                     // badges never collide with capsule endcaps or clip vertically (owner, 2026-12-07).
                     HStack(alignment: .center, spacing: LAASpace.s4) {
                         Text(verbatim: title(value))
-                            .laaTextStyle(compact ? .note : .secondary).fontWeight(selected ? .semibold : .medium)
+                            .laaTextStyle(compact ? .note : .secondary).fontWeight(lit ? .semibold : .medium)
                             .monospacedDigit()
-                            .foregroundStyle(selected ? LAAColor.link : LAAColor.text)
+                            .foregroundStyle(lit ? LAAColor.link : LAAColor.text)
                         if let number = count(value), number > 0 {
                             LAANotificationBadge(count: number, style: .prominent, size: .compact, separationRing: false)
                                 .accessibilityHidden(true)
@@ -142,18 +167,17 @@ struct LAASegmentedControl<Value: Hashable>: View {
                         .frame(maxWidth: compact ? nil : .infinity, minHeight: innerMinHeight)
                         .fixedSize(horizontal: compact, vertical: false)
                         .background {
-                            if selected {
-                                // laa-design:allow pill Selection inside the glass segmented bar follows the OS shape.
-                                Capsule().fill(LAAColor.selectionFill)
-                                    .overlay(
-                                        // laa-design:allow pill Selected capsule border clarifies contrast on glass.
-                                        Capsule().strokeBorder(LAAColor.link.opacity(0.28), lineWidth: LAAStroke.rule)
-                                    )
-                                    .matchedGeometryEffect(id: "selection", in: pill)
+                            if selected && !isDragging {
+                                LAAGlassTravelingLens(id: "selection", in: pill)
                             }
                         }
                         .padding(.vertical, tapPad)
                         .contentShape(Rectangle())
+                        .onGeometryChange(for: CGRect.self) { $0.frame(in: .named(Self.trackSpace)) } action: { frame in
+                            if compact, segmentFrames[index] != frame {
+                                segmentFrames[index] = frame
+                            }
+                        }
                 }
                 .buttonStyle(.plain)
                 .accessibilityAddTraits(selected ? .isSelected : [])
@@ -163,10 +187,90 @@ struct LAASegmentedControl<Value: Hashable>: View {
         }
         .padding(.horizontal, LAASpace.s4)
         .frame(height: typeSize.isAccessibilitySize ? nil : trackHeight)
-        .laaGlassCapsule(interactive: false)
+        .background(alignment: .leading) {
+            if let x = dragX, values.count > 1, trackWidth > 2 * inset {
+                let geom = liftedLensGeometry(atX: x, itemWidth: itemWidth, inset: inset)
+                LAAGlassTravelingLens(lifted: true)
+                    .frame(width: geom.width, height: innerMinHeight)
+                    .offset(x: geom.centerX - geom.width / 2)
+                    .animation(LAAGlassMotion.follow(reduceMotion: reduceMotion), value: dragX)
+            }
+        }
+        // laa-design:allow pill Interactive Liquid Glass segmented control follows OS capsule geometry.
+        .laaInteractiveGlass(in: Capsule(), interactive: true)
+        .coordinateSpace(.named(Self.trackSpace))
+        .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width in
+            if abs(width - trackWidth) >= 0.5 { trackWidth = width }
+        }
+        .simultaneousGesture(slideGesture(itemWidth: itemWidth, inset: inset))
+        .sensoryFeedback(.selection, trigger: selection)
+        .sensoryFeedback(.selection, trigger: dragHoverIndex) { old, new in
+            old != nil && new != nil && old != new
+        }
+        .onChange(of: fingerDown) { _, down in
+            guard !down else { return }
+            Task { @MainActor in
+                if !fingerDown, dragX != nil { endSlide() }
+            }
+        }
         // The track is one line: past this size the names no longer fit and
         // each one shrank on its own. Touch and hold shows a name large.
         .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
+    }
+
+    private func slideGesture(itemWidth: CGFloat, inset: CGFloat) -> some Gesture {
+        DragGesture(minimumDistance: 6, coordinateSpace: .named(Self.trackSpace))
+            .updating($fingerDown) { _, down, _ in down = true }
+            .onChanged { value in
+                guard values.count > 1, trackWidth > 2 * inset else { return }
+                if dragX == nil, abs(value.translation.height) > abs(value.translation.width) {
+                    return
+                }
+                let x = value.location.x
+                let hover = hoveredIndex(atX: x, itemWidth: itemWidth, inset: inset)
+                dragX = x
+                if hover != dragHoverIndex { dragHoverIndex = hover }
+            }
+            .onEnded { value in
+                guard dragX != nil else { return }
+                let targetIndex = hoveredIndex(atX: value.location.x, itemWidth: itemWidth, inset: inset)
+                endSlide()
+                suppressTap = true
+                Task { @MainActor in suppressTap = false }
+                if values.indices.contains(targetIndex), values[targetIndex] != selection {
+                    LAAGlassMotion.perform(.snappy, reduceMotion: reduceMotion) {
+                        selection = values[targetIndex]
+                    }
+                }
+            }
+    }
+
+    private func endSlide() {
+        dragX = nil
+        dragHoverIndex = nil
+    }
+
+    private func hoveredIndex(atX x: CGFloat, itemWidth: CGFloat, inset: CGFloat) -> Int {
+        if compact, segmentFrames.count == values.count {
+            if let hit = (0..<values.count).first(where: { segmentFrames[$0].map { x >= $0.minX && x <= $0.maxX } == true }) {
+                return hit
+            }
+            if let first = segmentFrames[0], x < first.minX { return 0 }
+            return values.count - 1
+        }
+        return LAAGlassTravelingLens.index(atX: x, count: values.count, itemWidth: itemWidth, inset: inset)
+    }
+
+    private func liftedLensGeometry(atX x: CGFloat, itemWidth: CGFloat, inset: CGFloat) -> (centerX: CGFloat, width: CGFloat) {
+        if compact, segmentFrames.count == values.count,
+           let first = segmentFrames[0], let last = segmentFrames[values.count - 1] {
+            let hover = dragHoverIndex ?? hoveredIndex(atX: x, itemWidth: itemWidth, inset: inset)
+            let width = segmentFrames[hover]?.width ?? itemWidth
+            let clamped = min(max(x, first.midX), last.midX)
+            return (clamped, width)
+        }
+        let center = LAAGlassTravelingLens.clampedCenterX(x, count: values.count, itemWidth: itemWidth, inset: inset)
+        return (center, itemWidth)
     }
 }
 
@@ -424,14 +528,17 @@ struct LAAScreenToolbar: ToolbarContent {
 
 enum LAAButtonKind { case primary, secondary, text, destructive }
 struct LAATactileButtonStyle: ButtonStyle {
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.accessibilityReduceMotion) private var systemReduceMotion
+    @Environment(\.laaForceReduceMotion) private var forceReduceMotion
     @Environment(\.isEnabled) private var enabled
+
+    private var reduceMotion: Bool { systemReduceMotion || forceReduceMotion }
 
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
             .scaleEffect(configuration.isPressed && !reduceMotion ? 0.98 : 1)
             .opacity(enabled ? (configuration.isPressed ? 0.82 : 1) : 0.45)
-            .animation(reduceMotion ? nil : .easeOut(duration: 0.08), value: configuration.isPressed)
+            .animation(LAAGlassMotion.spring(.tactilePress, reduceMotion: reduceMotion), value: configuration.isPressed)
     }
 }
 
@@ -446,7 +553,10 @@ private struct LAAActionButtonLabel<Label: View>: View {
     let isPressed: Bool
     let label: Label
     @Environment(\.isEnabled) private var enabled
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.accessibilityReduceMotion) private var systemReduceMotion
+    @Environment(\.laaForceReduceMotion) private var forceReduceMotion
+
+    private var reduceMotion: Bool { systemReduceMotion || forceReduceMotion }
 
     private var size: LAAControlSize {
         switch (LAAPlatform.current, kind) {
@@ -491,7 +601,7 @@ private struct LAAActionButtonLabel<Label: View>: View {
             .frame(minWidth: hit, minHeight: hit)
             .contentShape(Rectangle())
             .opacity(enabled ? (isPressed && kind == .text ? 0.82 : 1) : 0.45)
-            .animation(reduceMotion ? nil : .easeOut(duration: 0.08), value: isPressed)
+            .animation(LAAGlassMotion.spring(.tactilePress, reduceMotion: reduceMotion), value: isPressed)
     }
 }
 

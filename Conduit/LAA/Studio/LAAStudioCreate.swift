@@ -239,7 +239,8 @@ struct LAAStudioCreateView: View {
                 .padding(.horizontal, LAASpacing.x3)
                 .frame(minHeight: 36)
                 .contentShape(Capsule())
-                .laaGlass(in: Capsule(), selected: selected)
+                // laa-design:allow pill Interactive Liquid Glass kind chip follows OS glass capsule geometry.
+                .laaInteractiveGlass(in: Capsule(), interactive: true, tinted: selected)
         }
         .buttonStyle(.plain)
         .disabled(editingBlocked)
