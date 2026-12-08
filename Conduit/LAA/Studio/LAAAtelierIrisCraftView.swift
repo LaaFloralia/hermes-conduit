@@ -103,6 +103,7 @@ struct LAAAtelierIrisMascot: View {
 struct LAAAtelierIrisIdleStage: View {
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @ObservedObject private var appActivity = LAAAppActivity.shared
     @State private var lowPower = ProcessInfo.processInfo.isLowPowerModeEnabled
     @State private var pulseCount = 0
     @State private var pulseTimestamp: Double = 0
@@ -111,7 +112,7 @@ struct LAAAtelierIrisIdleStage: View {
     var promptActive = false
 
     private var animate: Bool {
-        isActive && scenePhase == .active && !reduceMotion && !lowPower
+        isActive && scenePhase == .active && appActivity.isVisibleActive && !reduceMotion && !lowPower
     }
 
     var body: some View {
@@ -243,6 +244,7 @@ struct LAAAtelierIrisCraftView: View {
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+    @ObservedObject private var appActivity = LAAAppActivity.shared
     @State private var lowPower = ProcessInfo.processInfo.isLowPowerModeEnabled
     let size: CGFloat
     let status: String
@@ -251,7 +253,7 @@ struct LAAAtelierIrisCraftView: View {
     var isActive = false
     var centered = false
 
-    private var animate: Bool { isActive && scenePhase == .active && !reduceMotion && !lowPower }
+    private var animate: Bool { isActive && scenePhase == .active && appActivity.isVisibleActive && !reduceMotion && !lowPower }
     private var canvasHeight: CGFloat { min(size, 116) }
     private var canvasWidth: CGFloat { canvasHeight * 1.12 }
 

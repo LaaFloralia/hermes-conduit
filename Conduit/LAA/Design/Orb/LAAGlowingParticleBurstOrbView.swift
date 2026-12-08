@@ -351,12 +351,13 @@ struct LAAGlowingParticleBurstOrbView: View {
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.displayScale) private var displayScale
+    @ObservedObject private var appActivity = LAAAppActivity.shared
     @State private var appeared = false
     @State private var lowPower = ProcessInfo.processInfo.isLowPowerModeEnabled
     @State private var thermalState = ProcessInfo.processInfo.thermalState
 
     private var shouldAnimate: Bool {
-        appeared && isOnScreen && !reduceMotion && scenePhase != .background
+        appeared && isOnScreen && !reduceMotion && scenePhase != .background && appActivity.isVisibleActive
     }
 
     private var targetFPS: Int {

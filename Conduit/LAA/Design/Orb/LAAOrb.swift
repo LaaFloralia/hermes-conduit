@@ -110,8 +110,10 @@ struct LAABurstOrbView: View {
         }
     }()
 
+    @ObservedObject private var appActivity = LAAAppActivity.shared
+
     private var shouldAnimate: Bool {
-        isOnScreen && !reduceMotion && scenePhase == .active
+        isOnScreen && !reduceMotion && scenePhase == .active && appActivity.isVisibleActive
     }
 
     private var frameInterval: TimeInterval {

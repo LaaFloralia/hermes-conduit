@@ -444,7 +444,7 @@ room's information: a room has no one employee to introduce) · the upstream App
 build (keeps its own chat and call controls)
 
 **Code**
-- Staff names, bundled assets and playback conditions: `Conduit/LAA/Staff/StaffAssets.swift`, `Conduit/LAA/Staff/StaffAvatarView.swift`, `Conduit/LAA/Staff/StaffMascotView.swift`, `project-laa.yml`, `project-personal.yml`
+- Staff names, bundled assets and playback conditions: `Conduit/LAA/Staff/StaffAssets.swift`, `Conduit/LAA/Staff/StaffAvatarView.swift`, `Conduit/LAA/Staff/StaffMascotView.swift`, `Conduit/LAA/Design/LAAAppActivity.swift`, `project-laa.yml`, `project-personal.yml`
 - The always-playing thinking loop's art compensation (generated still/thinking alpha bounds; staff without a thinking clip keep identity): `Conduit/LAA/Staff/StaffArtMetrics.swift`, `scripts/laa/staff_3d/measure_art_bounds.swift` (`--check`), `scripts/laa/test-staff-motion.swift`, `ConduitTests/LAAStaffMotionMachineTests.swift`
 - Profiles the app seats nowhere (the contractors, since 2026-11-26): `Conduit/LAA/Staff/StaffAssets.swift` (`LAAStaff.isHidden`), `Conduit/Services/AppState+WidgetLaunch.swift`, `Shared/Widgets/WidgetLaunchLink.swift`, `Conduit/Watch/LAAWatchAskService.swift`, `scripts/laa/brand-bundle.py` and `scripts/laa/testflight.sh` (a leftover `LAA_DOTS_CALL_URL` never reaches the app)
 - Chat header, composer controls, photo glass and unavailable reasons: `Conduit/LAA/Staff/LAAEmployeeChatToolbar.swift`, `Conduit/Views/V2/V2ConversationScreen.swift`, `Conduit/Views/Components/ComposerBar.swift`, `Conduit/LAA/Backgrounds/LAAConversationBackground.swift`

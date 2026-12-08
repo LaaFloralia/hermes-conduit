@@ -499,8 +499,14 @@ struct LAAShimmerTextModifier: ViewModifier {
     var active: Bool = true
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.scenePhase) private var scenePhase
+    @ObservedObject private var appActivity = LAAAppActivity.shared
     @State private var lowPower = ProcessInfo.processInfo.isLowPowerModeEnabled
     @State private var anchor = Date()
+
+    /// Slow text shimmer sweeps stay smooth at 24 fps (15 fps in Low Power)
+    /// while cutting foreground AttributeGraph text re-layout cost by ~60%.
+    static let standardFrameInterval: TimeInterval = 1.0 / 24.0
+    static let lowPowerFrameInterval: TimeInterval = 1.0 / 15.0
 
     private static let sweepDuration: TimeInterval = 1.25
     private static let pauseDuration: TimeInterval = 0.45
@@ -508,7 +514,7 @@ struct LAAShimmerTextModifier: ViewModifier {
     private static let halfBand: CGFloat = 0.18 // 36% beam width
 
     private var shouldAnimate: Bool {
-        active && !reduceMotion && scenePhase == .active
+        active && !reduceMotion && scenePhase == .active && appActivity.isVisibleActive
     }
 
     @ViewBuilder
@@ -516,7 +522,7 @@ struct LAAShimmerTextModifier: ViewModifier {
         if !active || reduceMotion {
             content
         } else {
-            TimelineView(.animation(minimumInterval: lowPower ? (1.0 / 20.0) : (1.0 / 60.0), paused: !shouldAnimate)) { context in
+            TimelineView(.animation(minimumInterval: lowPower ? Self.lowPowerFrameInterval : Self.standardFrameInterval, paused: !shouldAnimate)) { context in
                 let elapsed = shouldAnimate
                     ? max(0, context.date.timeIntervalSince(anchor)).truncatingRemainder(dividingBy: Self.cycleDuration)
                     : 0.45

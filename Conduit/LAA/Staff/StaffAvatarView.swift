@@ -86,6 +86,7 @@ struct LAAStaffThinkingView: View {
 
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @ObservedObject private var appActivity = LAAAppActivity.shared
     @State private var visible = false
     @State private var lowPower = ProcessInfo.processInfo.isLowPowerModeEnabled
 
@@ -106,7 +107,7 @@ struct LAAStaffThinkingView: View {
             surface: surface,
             size: size,
             visible: visible,
-            active: scenePhase == .active,
+            active: scenePhase == .active && appActivity.isVisibleActive,
             reduceMotion: reduceMotion,
             lowPower: lowPower,
             scrolling: scrolling,
@@ -259,8 +260,9 @@ struct LAAStaffThinkingView: View {
         let mayStartVideo = audio.startsVideo || mayTrySilentAtelier
         let needsSilentCheck = audio.requiresSilentVerification || (!audio.startsVideo && mayTrySilentAtelier)
         guard mayStartVideo, assets.avatar != nil, let targetURL = current.url(in: assets) else {
-            // Stop immediately if instant (Reduce Motion / Low Power / disappear), else fade cleanly to frame 1 still.
-            if current.crossfadeDuration <= 0 || !anyVideoReady {
+            // Stop immediately if instant (Reduce Motion / Low Power / disappear / unfocused-occluded),
+            // else fade cleanly to frame 1 still.
+            if current.crossfadeDuration <= 0 || !anyVideoReady || !appActivity.isVisibleActive {
                 stopAll()
             } else {
                 let fade = current.crossfadeDuration + 0.04

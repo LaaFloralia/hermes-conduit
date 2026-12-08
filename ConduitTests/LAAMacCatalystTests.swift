@@ -385,5 +385,41 @@ final class LAAMacCatalystTests: XCTestCase {
             .init(delaySeconds: LAAMacSpotlightSyncGate.countChangeDebounce)
         )
     }
+
+    @MainActor
+    func testAppActivityPausesWhenUnfocusedHiddenOrOccludedAndResumesWhenVisible() {
+        let center = NotificationCenter()
+        let activity = LAAAppActivity(notificationCenter: center, initialActive: true)
+        XCTAssertTrue(activity.isVisibleActive)
+
+        activity.handleResignActive()
+        XCTAssertFalse(activity.isVisibleActive)
+
+        activity.handleBecomeActive()
+        XCTAssertTrue(activity.isVisibleActive)
+
+        activity.handleHide()
+        XCTAssertFalse(activity.isVisibleActive)
+
+        activity.handleUnhide()
+        XCTAssertTrue(activity.isVisibleActive)
+
+        let w1 = NSObject()
+        let w2 = NSObject()
+        activity.updateWindowVisibility(id: ObjectIdentifier(w1), visible: false)
+        XCTAssertFalse(activity.isVisibleActive, "Single occluded window pauses Catalyst animations/video")
+
+        activity.updateWindowVisibility(id: ObjectIdentifier(w2), visible: true)
+        XCTAssertTrue(activity.isVisibleActive, "Any visible window resumes animations/video")
+
+        activity.removeTrackedWindow(id: ObjectIdentifier(w2))
+        XCTAssertFalse(activity.isVisibleActive, "Closing the last visible window while another is occluded pauses")
+
+        activity.removeTrackedWindow(id: ObjectIdentifier(w1))
+        XCTAssertTrue(activity.isVisibleActive, "No occluded windows remain")
+
+        XCTAssertGreaterThanOrEqual(LAAShimmerTextModifier.standardFrameInterval, 1.0 / 30.0)
+        XCTAssertGreaterThanOrEqual(LAAShimmerTextModifier.lowPowerFrameInterval, LAAShimmerTextModifier.standardFrameInterval)
+    }
 }
 #endif
