@@ -405,4 +405,163 @@ enum LAAChatDocLinks {
         rect.insetBy(dx: -horizontalSlop, dy: -max(0, (minimumHeight - rect.height) / 2))
     }
 }
+
+/// Chat → Drive direct links (2026-12-08): a bare `hortensia://drive?…` or
+/// `laa://drive?…` address in a 1:1 Chat or All Staff message is drawn as a
+/// link, as Work already does (`LAAFileLinks`), and its address is kept as
+/// written (account, id, path, kind) so a tap opens that file in the app's
+/// Drive (`LAAWorkLinkRequest`) instead of Google's web page. A Markdown link
+/// to such an address keeps its label; its destination is re-encoded so the
+/// Markdown parser cannot drop it. Only the copy handed to the renderer changes.
+enum LAAChatDriveLinks {
+    /// The app's Drive address, or nil when `raw` is not one Drive can open.
+    static func url(_ raw: String) -> URL? {
+        let text = raw.trimmingCharacters(in: .whitespaces)
+        guard let scheme = text.split(separator: ":", maxSplits: 1).first?.lowercased(),
+              scheme == "hortensia" || scheme == "laa",
+              let url = URL(string: text) ?? text.addingPercentEncoding(withAllowedCharacters: encodable).flatMap(URL.init(string:)),
+              url.host?.lowercased() == "drive", LAADriveDeepLink(url: url) != nil,
+              !url.absoluteString.contains(")"), !url.absoluteString.contains(" ") else { return nil }
+        return url
+    }
+
+    /// What a bare address shows: the file's name when the link names a path.
+    static func label(for url: URL) -> String {
+        if let path = LAADriveDeepLink(url: url)?.path, let name = path.split(separator: "/").last, !name.isEmpty {
+            return String(name)
+        }
+        return "Google Drive"
+    }
+
+    private static let encodable: CharacterSet = {
+        var set = CharacterSet.urlQueryAllowed
+        set.insert(charactersIn: "%")
+        return set
+    }()
+
+    /// A cheap test before any regular expression runs.
+    static func mightContainLink(_ text: String) -> Bool {
+        text.range(of: "://drive", options: .caseInsensitive) != nil
+    }
+
+    /// The broad address (a raw Japanese path value included) and its ASCII
+    /// prefix, tried when Japanese prose follows the address directly.
+    private static let candidate = try! NSRegularExpression(pattern:
+        #"(?<![A-Za-z0-9_.+\-])(?:hortensia|laa)://drive[^\s`"'<>()\[\]{}|（）「」『』【】〈〉《》、。，；！？]*"#, options: [.caseInsensitive])
+    private static let asciiPrefix = try! NSRegularExpression(pattern: #"^[A-Za-z0-9_\-./?=&%+:~]+"#)
+
+    struct Match: Equatable {
+        let range: NSRange
+        let url: URL
+    }
+
+    /// The Drive addresses plain text names, in order.
+    static func matches(in text: String) -> [Match] {
+        guard mightContainLink(text) else { return [] }
+        let ns = text as NSString
+        var found: [Match] = []
+        for match in candidate.matches(in: text, range: NSRange(location: 0, length: ns.length)) {
+            var tries = [ns.substring(with: match.range)]
+            if let ascii = asciiPrefix.firstMatch(in: tries[0], range: NSRange(location: 0, length: (tries[0] as NSString).length)) {
+                let prefix = (tries[0] as NSString).substring(with: ascii.range)
+                if prefix != tries[0] { tries.append(prefix) }
+            }
+            for var token in tries {
+                while let last = token.last, ".,;:!?".contains(last) { token.removeLast() }
+                if let url = url(token) {
+                    found.append(Match(range: NSRange(location: match.range.location, length: (token as NSString).length), url: url))
+                    break
+                }
+            }
+        }
+        return found
+    }
+
+    private static let cache: NSCache<NSString, NSString> = {
+        let cache = NSCache<NSString, NSString>()
+        cache.countLimit = 512
+        return cache
+    }()
+
+    /// The Markdown with every Drive address it names made a link. Fenced
+    /// code, autolinks and the chat's `MEDIA:`/`::preview` lines stay as
+    /// written; a code span holding only a Drive address takes the link.
+    static func linkified(_ text: String) -> String {
+        guard mightContainLink(text) else { return text }
+        let key = text as NSString
+        if let cached = cache.object(forKey: key) { return cached as String }
+        var fence: (character: Character, length: Int)?
+        let result = text.components(separatedBy: "\n").map { line -> String in
+            let trimmed = line.replacingOccurrences(of: #"^\s*(?:>\s?)*"#, with: "", options: .regularExpression)
+                .trimmingCharacters(in: .whitespaces)
+            if let marker = trimmed.first, marker == "`" || marker == "~" {
+                let run = trimmed.prefix { $0 == marker }.count
+                if run >= 3 {
+                    if let open = fence {
+                        if open.character == marker, run >= open.length,
+                           trimmed.dropFirst(run).allSatisfy({ $0 == " " }) { fence = nil }
+                    } else {
+                        fence = (marker, run)
+                    }
+                    return line
+                }
+            }
+            if fence != nil || !mightContainLink(line) || line.contains("MEDIA:") || line.contains("::preview{") { return line }
+            return linkifiedLine(line)
+        }.joined(separator: "\n")
+        cache.setObject(result as NSString, forKey: key)
+        return result
+    }
+
+    /// Markdown links (with their destination), autolinks and code spans.
+    private static let protected = try! NSRegularExpression(pattern:
+        #"(!?\[[^\]\n]*\]\(([^)\n]*)\))|(<[^>\n]+>)|(`+)([^`\n]*?)\4"#)
+
+    private static func markdownLink(_ url: URL) -> String {
+        "[`\(label(for: url).replacingOccurrences(of: "`", with: "'"))`](\(url.absoluteString))"
+    }
+
+    private static func linkifiedLine(_ line: String) -> String {
+        let ns = line as NSString
+        var result = ""
+        var cursor = 0
+        func plain(_ range: NSRange) {
+            guard range.length > 0 else { return }
+            let sub = ns.substring(with: range) as NSString
+            var at = 0
+            for match in matches(in: sub as String) {
+                result += sub.substring(with: NSRange(location: at, length: match.range.location - at))
+                result += markdownLink(match.url)
+                at = NSMaxRange(match.range)
+            }
+            result += sub.substring(from: at)
+        }
+        for match in protected.matches(in: line, range: NSRange(location: 0, length: ns.length)) {
+            plain(NSRange(location: cursor, length: match.range.location - cursor))
+            let token = ns.substring(with: match.range)
+            if match.range(at: 1).location != NSNotFound, !token.hasPrefix("!"),
+               let url = url(ns.substring(with: match.range(at: 2)).trimmingCharacters(in: CharacterSet(charactersIn: "<> "))) {
+                // A Markdown link to Drive keeps its label; the address is re-encoded.
+                let labelEnd = token.range(of: "](", options: .backwards)?.lowerBound ?? token.endIndex
+                result += String(token[..<labelEnd]) + "](\(url.absoluteString))"
+            } else if match.range(at: 5).location != NSNotFound,
+                      let url = url(ns.substring(with: match.range(at: 5))) {
+                result += markdownLink(url)
+            } else {
+                result += token
+            }
+            cursor = NSMaxRange(match.range)
+        }
+        plain(NSRange(location: cursor, length: ns.length - cursor))
+        return result
+    }
+}
+
+/// Every link Chat and All Staff draw from a message's own text: Brain/HQ
+/// notes (Doc) and the app's Drive addresses (Drive).
+enum LAAChatLinks {
+    static func linkified(_ text: String) -> String {
+        LAAChatDocLinks.linkified(LAAChatDriveLinks.linkified(text))
+    }
+}
 #endif

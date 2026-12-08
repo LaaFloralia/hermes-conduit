@@ -151,7 +151,7 @@ enum LAAGroupChatMentions {
     /// code snippets, fenced code blocks, and links stay untouched.
     static func linkingMarkdown(_ text: String, group: LAAGroup?) -> String {
         // Brain/HQ notes a message names open in Doc (1:1 and groups alike).
-        let text = LAAChatDocLinks.linkified(text)
+        let text = LAAChatLinks.linkified(text)
         guard let group else { return text }
         let members = members(of: group)
         guard !members.isEmpty else { return text }
@@ -430,7 +430,7 @@ enum LAAGroupChatMentions {
             }
             content = linkingMarkdown(content, group: group)
         } else {
-            content = LAAChatDocLinks.linkified(content)
+            content = LAAChatLinks.linkified(content)
         }
         guard content != message.content else { return message }
         var copy = message
