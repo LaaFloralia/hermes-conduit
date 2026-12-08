@@ -9,6 +9,8 @@ import UniformTypeIdentifiers
 enum LAASpotlightIndexer {
     static let systemIndexingEnabledKey = "laa.search.systemIndexingEnabled"
     private static let indexedIDsKey = "laa.search.spotlight.ids.v1"
+    private static let dateLock = NSLock()
+    nonisolated(unsafe) private static let isoDateFormatter = ISO8601DateFormatter()
 
     static func isEnabled() -> Bool {
         UserDefaults.standard.object(forKey: systemIndexingEnabledKey) as? Bool ?? true
@@ -21,6 +23,13 @@ enum LAASpotlightIndexer {
         LAASearchEntityCache.clear()
     }
 
+    private static func parseUpdatedAt(_ raw: String?) -> Date? {
+        guard let raw, !raw.isEmpty else { return nil }
+        dateLock.lock()
+        defer { dateLock.unlock() }
+        return isoDateFormatter.date(from: raw)
+    }
+
     static func searchableAttributes(for item: LAASearchResultItem) -> CSSearchableItemAttributeSet {
         let attributes = CSSearchableItemAttributeSet(contentType: .text)
         attributes.title = item.title
@@ -28,7 +37,7 @@ enum LAASpotlightIndexer {
         attributes.identifier = item.link
         attributes.contentURL = URL(string: item.link)
         attributes.contentCreationDate = nil
-        attributes.contentModificationDate = item.updatedAt.flatMap { ISO8601DateFormatter().date(from: $0) }
+        attributes.contentModificationDate = parseUpdatedAt(item.updatedAt)
         if item.localOnly {
             attributes.contentDescription = nil
             attributes.textContent = nil
@@ -45,10 +54,11 @@ enum LAASpotlightIndexer {
     /// scopes deletion to the caller's source, so a partial Drive refresh can
     /// never delete Brain or Work entries.
     static func syncItems(_ items: [LAASearchResultItem], activeDomain: String? = nil) {
-        guard isEnabled() else {
-            if let activeDomain { deleteStale([], domain: activeDomain) }
+        if let activeDomain {
+            syncBatches([(domain: activeDomain, items: items)])
             return
         }
+        guard isEnabled() else { return }
         let visible = items.filter { !LAASearchInternalFilter.isInternalText("\($0.title)\n\($0.subtitle)\n\($0.snippet)") }
         let searchable = visible.map { item in
             CSSearchableItem(
@@ -58,22 +68,65 @@ enum LAASpotlightIndexer {
             )
         }
         CSSearchableIndex.default().indexSearchableItems(searchable) { _ in }
-        LAASearchEntityCache.store(visible, replacingDomain: activeDomain.flatMap { wire in LAASearchDomain.allCases.first { $0.wireValue == wire } })
-        let affected = activeDomain ?? (visible.count == 1 ? visible[0].domain.wireValue : nil)
-        if let affected { deleteStale(visible.filter { $0.domain.wireValue == affected }.map(\.link), domain: affected) }
+        LAASearchEntityCache.store(visible, replacingDomain: nil)
+        if visible.count == 1 {
+            let affected = visible[0].domain.wireValue
+            deleteStale([affected: [visible[0].link]])
+        }
     }
 
-    private static func deleteStale(_ liveIDs: [String], domain: String) {
-        var all = UserDefaults.standard.dictionary(forKey: indexedIDsKey) as? [String: [String]] ?? [:]
-        let old = all[domain] ?? []
-        let stale = old.filter { !liveIDs.contains($0) }
-        if !stale.isEmpty { CSSearchableIndex.default().deleteSearchableItems(withIdentifiers: stale) { _ in } }
-        all[domain] = liveIDs
-        UserDefaults.standard.set(all, forKey: indexedIDsKey)
+    /// Register multiple domain batches in one Spotlight index call and one cache pass.
+    static func syncBatches(_ batches: [(domain: String, items: [LAASearchResultItem])], defaults: UserDefaults = .standard) {
+        guard isEnabled() else {
+            var cleared: [String: [String]] = [:]
+            for batch in batches { cleared[batch.domain] = [] }
+            deleteStale(cleared, defaults: defaults)
+            return
+        }
+        var visibleAll: [LAASearchResultItem] = []
+        var liveIDsByDomain: [String: [String]] = [:]
+        var replacedDomains: Set<LAASearchDomain> = []
+        for batch in batches {
+            if let domain = LAASearchDomain.allCases.first(where: { $0.wireValue == batch.domain }) {
+                replacedDomains.insert(domain)
+            }
+            let visible = batch.items.filter { !LAASearchInternalFilter.isInternalText("\($0.title)\n\($0.subtitle)\n\($0.snippet)") }
+            visibleAll.append(contentsOf: visible)
+            liveIDsByDomain[batch.domain] = visible.map(\.link)
+        }
+        let searchable = visibleAll.map { item in
+            CSSearchableItem(
+                uniqueIdentifier: item.link,
+                domainIdentifier: item.domain.wireValue,
+                attributeSet: searchableAttributes(for: item)
+            )
+        }
+        if !searchable.isEmpty {
+            CSSearchableIndex.default().indexSearchableItems(searchable) { _ in }
+        }
+        LAASearchEntityCache.store(visibleAll, replacingDomains: replacedDomains, defaults: defaults)
+        deleteStale(liveIDsByDomain, defaults: defaults)
     }
 
-    static func clearSyncedIdentifiers() {
-        UserDefaults.standard.removeObject(forKey: indexedIDsKey)
+    private static func deleteStale(_ liveIDsByDomain: [String: [String]], defaults: UserDefaults = .standard) {
+        var all = defaults.dictionary(forKey: indexedIDsKey) as? [String: [String]] ?? [:]
+        var staleIDs: [String] = []
+        var changed = false
+        for (domain, liveIDs) in liveIDsByDomain {
+            let old = all[domain] ?? []
+            let liveSet = Set(liveIDs)
+            staleIDs.append(contentsOf: old.filter { !liveSet.contains($0) })
+            if old != liveIDs {
+                all[domain] = liveIDs
+                changed = true
+            }
+        }
+        if !staleIDs.isEmpty { CSSearchableIndex.default().deleteSearchableItems(withIdentifiers: staleIDs) { _ in } }
+        if changed { defaults.set(all, forKey: indexedIDsKey) }
+    }
+
+    static func clearSyncedIdentifiers(defaults: UserDefaults = .standard) {
+        defaults.removeObject(forKey: indexedIDsKey)
     }
 
     @MainActor
@@ -88,7 +141,6 @@ enum LAASpotlightIndexer {
                 updatedAt: nil, localOnly: false, restricted: false, score: 60
             )
         }
-        syncItems(staffItems, activeDomain: "staff")
 
         let chatItems = appState.sessions.prefix(40).compactMap { session -> LAASearchResultItem? in
             let snippet = LAASearchNormalizer.snippet(in: session.preview ?? "", query: "", maxLength: 140)
@@ -99,14 +151,19 @@ enum LAASpotlightIndexer {
                 updatedAt: nil, localOnly: false, restricted: false, score: session.isActive ? 55 : 35
             )
         }
-        syncItems(chatItems, activeDomain: "chat")
+        syncBatches([
+            (domain: "staff", items: staffItems),
+            (domain: "chat", items: chatItems),
+        ])
 
         guard bridge.status == .paired else { return }
         guard let envelope: LAASpotlightSyncEnvelope = try? await bridge.read("/v1/search/spotlight?limit=150") else { return }
         let grouped = Dictionary(grouping: envelope.data.items, by: \.domain)
-        for domain in [LAASearchDomain.session, .task, .doc] {
-            syncItems(grouped[domain] ?? [], activeDomain: domain.wireValue)
-        }
+        syncBatches([
+            (domain: LAASearchDomain.session.wireValue, items: grouped[.session] ?? []),
+            (domain: LAASearchDomain.task.wireValue, items: grouped[.task] ?? []),
+            (domain: LAASearchDomain.doc.wireValue, items: grouped[.doc] ?? []),
+        ])
         if #available(iOS 18.0, macOS 15.0, *) {
             try? await CSSearchableIndex.default().indexAppEntities(staffItems.map {
                 LAAIndexedStaffEntity(id: $0.id, title: $0.title, subtitle: $0.subtitle, link: $0.link)
@@ -140,30 +197,41 @@ private struct LAASpotlightSyncEnvelope: Decodable {
 /// identity for every sync.
 enum LAASearchEntityCache {
     private static let key = "laa.search.entity-cache.v1"
+    private static let cachedDomains: Set<LAASearchDomain> = [.staff, .session, .task, .doc]
 
-    static func store(_ items: [LAASearchResultItem], replacingDomain: LAASearchDomain? = nil) {
-        var existing = Dictionary(uniqueKeysWithValues: all().map { ($0.id, $0) })
-        let refreshedDomains = replacingDomain.map { Set([$0]) } ?? Set(items.map(\.domain))
-        for key in existing.keys where refreshedDomains.contains(existing[key]?.domain ?? .doc) {
-            existing.removeValue(forKey: key)
+    static func store(_ items: [LAASearchResultItem], replacingDomain: LAASearchDomain? = nil, defaults: UserDefaults = .standard) {
+        let domains = replacingDomain.map { Set([$0]) } ?? Set(items.map(\.domain))
+        store(items, replacingDomains: domains, defaults: defaults)
+    }
+
+    static func store(_ items: [LAASearchResultItem], replacingDomains: Set<LAASearchDomain>, defaults: UserDefaults = .standard) {
+        let relevantReplacement = replacingDomains.intersection(cachedDomains)
+        let storable = items.filter { cachedDomains.contains($0.domain) }
+        guard !relevantReplacement.isEmpty || !storable.isEmpty else { return }
+
+        let initial = Dictionary(uniqueKeysWithValues: all(defaults: defaults).map { ($0.id, $0) })
+        var updated = initial
+        for id in updated.keys where relevantReplacement.contains(updated[id]?.domain ?? .doc) {
+            updated.removeValue(forKey: id)
         }
-        for item in items where [.staff, .session, .task, .doc].contains(item.domain) {
-            existing[item.id] = item.localOnly
+        for item in storable {
+            updated[item.id] = item.localOnly
                 ? LAASearchResultItem(id: item.id, domain: item.domain, title: item.title, subtitle: item.subtitle, snippet: "", ref: item.ref, link: item.link, updatedAt: item.updatedAt, localOnly: true, restricted: item.restricted, score: item.score)
                 : item
         }
-        save(Array(existing.values))
+        guard updated != initial else { return }
+        save(Array(updated.values), defaults: defaults)
     }
 
-    static func all() -> [LAASearchResultItem] {
-        guard let data = UserDefaults.standard.data(forKey: key),
+    static func all(defaults: UserDefaults = .standard) -> [LAASearchResultItem] {
+        guard let data = defaults.data(forKey: key),
               let items = try? JSONDecoder().decode([LAASearchResultItem].self, from: data) else { return [] }
         return items
     }
 
-    static func clear() {
-        UserDefaults.standard.removeObject(forKey: key)
-        LAASpotlightIndexer.clearSyncedIdentifiers()
+    static func clear(defaults: UserDefaults = .standard) {
+        defaults.removeObject(forKey: key)
+        LAASpotlightIndexer.clearSyncedIdentifiers(defaults: defaults)
         if #available(iOS 18.0, macOS 15.0, *) {
             Task {
                 try? await CSSearchableIndex.default().deleteAppEntities(ofType: LAAIndexedStaffEntity.self)
@@ -174,9 +242,9 @@ enum LAASearchEntityCache {
         }
     }
 
-    private static func save(_ items: [LAASearchResultItem]) {
+    private static func save(_ items: [LAASearchResultItem], defaults: UserDefaults = .standard) {
         guard let data = try? JSONEncoder().encode(items) else { return }
-        UserDefaults.standard.set(data, forKey: key)
+        defaults.set(data, forKey: key)
     }
 }
 #endif

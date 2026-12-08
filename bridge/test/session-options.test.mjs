@@ -326,6 +326,36 @@ test('provider states come from the engine CLI, are kept a while and survive a f
   assert.equal(providerAvailability({ bin: null }).get('muse'), null);
 });
 
+test('providerAvailability marks models absent from live engine catalog as awaiting engine reload', async () => {
+  const { providerAvailability, withAvailability } = await import('../src/sessions/availability.mjs');
+  const seen = [];
+  const run = (bin, args, opts, done) => {
+    seen.push(args);
+    if (args[1] === 'ls') {
+      return setImmediate(() => done(null, JSON.stringify([
+        { id: 'pi-colab-llm', available: true, models: 1 },
+        { id: 'antigravity', available: true, models: 2, modelIds: ['gemini-4-neon', 'gemini-4-hydrogen'] },
+      ])));
+    }
+    if (args[1] === 'models' && args[2] === 'pi-colab-llm') {
+      return setImmediate(() => done(null, JSON.stringify([{ id: 'laa-colab-open-llm' }])));
+    }
+    return setImmediate(() => done(new Error('unexpected'), ''));
+  };
+  const states = providerAvailability({ bin: '/fake/laa-work', ttlMs: 1000, run, now: () => 0 });
+  await states.refresh();
+  assert.deepEqual(seen, [['provider', 'ls', '--json'], ['provider', 'models', 'pi-colab-llm', '--json']]);
+  const gemma = withAvailability({ id: 'pi-colab-llm-high', label: 'Gemma 4', provider: 'pi-colab-llm', model: 'laa-colab-open-llm' }, states.get('pi-colab-llm'));
+  assert.equal(gemma.available, undefined);
+  const qwen4 = withAvailability({ id: 'pi-colab-qwen4-high', label: '無検閲Qwen4', provider: 'pi-colab-llm', model: 'laa-colab-open-llm-qwen4' }, states.get('pi-colab-llm'));
+  assert.equal(qwen4.available, false);
+  assert.match(qwen4.label, /エンジン反映待ち/);
+  assert.match(qwen4.unavailableReason, /エンジン再起動後/);
+  const missingLocal = withAvailability({ id: 'pi-local-high', label: 'Local Qwen', provider: 'pi-local', model: 'qwen3.5:4b' }, states.get('pi-local'));
+  assert.equal(missingLocal.available, false);
+  assert.match(missingLocal.label, /エンジン反映待ち/);
+});
+
 
 test('Muse is not a Work choice: Work has no Muse CLI (owner, 2026-11-23)', () => {
   const withMuse = {

@@ -271,28 +271,79 @@ final class LAAWorkSessionSubmissionCoordinator: ObservableObject {
         return await task.value
     }
 
+    /// What sheet-open reconciliation does with one persisted unknown launch.
+    enum PersistedLaunchVerdict: Equatable {
+        /// The Bridge recorded it (running, stopped or archived): clear it quietly.
+        case finish
+        /// Still undecided: the owner can confirm, retry or discard it.
+        case keep
+        /// Can never be confirmed or retried: clear it so it does not stay forever.
+        case drop
+    }
+
+    enum PersistedLaunchLookup: Equatable { case found, notFound, failed }
+
+    /// `lookup` is nil when the saved request cannot be read back at all. A
+    /// launch the Bridge never recorded stays only while it can still be
+    /// retried; an offline lookup never clears anything.
+    nonisolated static func persistedLaunchVerdict(_ lookup: PersistedLaunchLookup?, canRepeat: Bool) -> PersistedLaunchVerdict {
+        switch lookup {
+        case nil: return .drop
+        case .found: return .finish
+        case .failed: return .keep
+        case .notFound: return canRepeat ? .keep : .drop
+        }
+    }
+
     /// Quietly checks persisted unknown launch submissions on sheet open. Any
-    /// request already created on the Bridge is finished and cleared without
-    /// firing any POST or hijacking the current draft.
+    /// request already created on the Bridge (including one stopped or
+    /// archived since) is finished and cleared without firing any POST or
+    /// hijacking the current draft; one that can never be confirmed or
+    /// retried is dropped (2026-12-07: a launch card stayed on top for good).
     @discardableResult
     func reconcilePersistedLaunches(
         key: ComposerDraftKey,
         drafts: ComposerDraftStore,
-        transport: LAAWorkSessionSubmissionTransport
+        transport: LAAWorkSessionSubmissionTransport,
+        now: Date = Date()
     ) async -> [LAAWorkSession] {
         let items = LAAWorkDrafts.unknownPendingAll(drafts, key: key)
         var resolved: [LAAWorkSession] = []
         for item in items {
-            guard createTasks[item.id] == nil,
-                  let (body, _) = LAAWorkDrafts.request(item),
-                  let identity = try? JSONDecoder().decode(CreateRequestIdentity.self, from: body) else { continue }
-            if let found = try? await lookupCreatedSession(requestID: identity.requestId, transport: transport) {
-                if drafts.finishSubmission(item.id, restoring: false) {
-                    resolved.append(found)
+            // A transferred (quarantined) record is never looked up or dropped here.
+            guard createTasks[item.id] == nil, item.personalOrigin == nil else { continue }
+            var lookup: PersistedLaunchLookup?
+            var found: LAAWorkSession?
+            if let (body, _) = LAAWorkDrafts.originalRequest(item),
+               let identity = try? JSONDecoder().decode(CreateRequestIdentity.self, from: body) {
+                do {
+                    found = try await lookupCreatedSession(requestID: identity.requestId, transport: transport)
+                    lookup = found == nil ? .notFound : .found
+                } catch {
+                    lookup = .failed
                 }
+            }
+            // The owner may have retried or discarded it while the lookup ran.
+            guard createTasks[item.id] == nil, drafts.submissions.contains(where: { $0.id == item.id }) else { continue }
+            switch Self.persistedLaunchVerdict(lookup, canRepeat: LAAWorkDrafts.canRepeat(item, now: now)) {
+            case .finish:
+                if drafts.finishSubmission(item.id, restoring: false), let found { resolved.append(found) }
+            case .drop:
+                laaWorkSubmissionLog.info("Dropped an unrecoverable unknown launch")
+                drafts.finishSubmission(item.id, restoring: false)
+            case .keep:
+                break
             }
         }
         return resolved
+    }
+
+    /// The owner discards an unconfirmed launch: only the local record goes.
+    /// Nothing is sent, and a session the Bridge may hold stays in its list.
+    @discardableResult
+    func discardLaunch(_ item: ComposerDraftStore.Submission, drafts: ComposerDraftStore) -> Bool {
+        guard createTasks[item.id] == nil, !drafts.isSubmissionActive(item.id) else { return false }
+        return drafts.finishSubmission(item.id, restoring: false)
     }
 
     private func runCreate(
