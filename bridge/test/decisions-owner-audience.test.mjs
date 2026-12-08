@@ -38,9 +38,10 @@ const request = (extra = {}) => ({
 });
 
 function fixture(t, options = {}) {
+  const { start = Date.parse('2026-12-07T00:00:00Z'), ...serviceOptions } = options;
   const dir = mkdtempSync(join(tmpdir(), 'laa-dec-owner-aud-'));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
-  let time = Date.parse('2026-12-07T00:00:00Z');
+  let time = start;
   const now = () => time;
   const store = createDecisionStore({ dir, now });
   const notifications = [];
@@ -63,7 +64,7 @@ function fixture(t, options = {}) {
     now,
     daemon,
     notify: async (e) => { notifications.push(e); return { delivered: true }; },
-    ...options,
+    ...serviceOptions,
   });
   return { dir, store, service, notifications, sent, daemon, now, advance: (ms) => { time += ms; } };
 }
@@ -288,7 +289,8 @@ test('C4 audience filtering, HTTP default/all/400, ETag per audience, monetQueue
     syncDaemon: async () => {},
     decision: async () => ({ requests: [{ questions: [{ question: 'ネイティブ質問' }] }] }),
   };
-  const f = fixture(t, { sessionStore, sessions });
+  // Real CLI uses live wall clock (24h settled visibility window); anchor fixture near now.
+  const f = fixture(t, { sessionStore, sessions, start: Date.now() - 120_000 });
 
   const ownerOpen = f.service.add(request({ requestId: 'owner-open', impact: '【必ず社長：課金・認証】' })).decision;
   const monetOpenOld = f.service.add(request({ requestId: 'monet-open-1', impact: '【任せられる】古い件' })).decision;

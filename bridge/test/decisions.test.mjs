@@ -23,16 +23,17 @@ const request = (extra = {}) => ({ title: '公開日を決める', summary: '公
   // One conversation re-asking the same title replaces its open item; distinct asks get distinct titles.
   ...(extra.title === undefined && extra.requestId && extra.requestId !== 'decision-1' ? { title: `公開日を決める ${extra.requestId}`.slice(0, 60) } : {}) });
 function fixture(t, options = {}) {
+  const { start = Date.parse('2026-11-08T00:00:00Z'), ...serviceOptions } = options;
   const dir = mkdtempSync(join(tmpdir(), 'laa-decisions-test-'));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
-  let time = Date.parse('2026-11-08T00:00:00Z');
+  let time = start;
   const now = () => time;
   const store = createDecisionStore({ dir, now });
   const notifications = [], sent = [];
   let afterSend = false;
   const daemon = { status: async () => ({ daemonStatus: afterSend ? 'running' : 'idle', activeTurn: afterSend, pending: [], updatedAt: new Date(time - 1000).toISOString() }),
     send: async (id, message) => { sent.push({ id, ...message }); afterSend = true; } };
-  const service = createDecisionService({ store, now, daemon, notify: async (e) => { notifications.push(e); return { delivered: true }; }, ...options });
+  const service = createDecisionService({ store, now, daemon, notify: async (e) => { notifications.push(e); return { delivered: true }; }, ...serviceOptions });
   return { dir, store, service, notifications, sent, daemon, now, advance: (ms) => { time += ms; } };
 }
 const code = (expected) => (e) => e.code === expected;
@@ -559,7 +560,8 @@ test('real CLI: category enforcement, option/note proxy, replay, stats and repor
 });
 
 test('real CLI: add/status/list/withdraw, replay, usage/not-found/conflict/input/store exit codes', (t) => {
-  const f = fixture(t);
+  // Real CLI uses live wall clock (30d retention prune); anchor fixture near now.
+  const f = fixture(t, { start: Date.now() - 60_000 });
   const args = ['add', '--title', '判断', '--summary', '説明', '--option', '案A::詳細', '--option', '案B', '--recommended', '2', '--no-other', '--request-id', 'cli', '--impact', '【必ず社長：本人認証】', '--json'];
   const added = runCli(f.dir, args); assert.equal(added.status, 0, added.stderr);
   const r = JSON.parse(added.stdout).decision;

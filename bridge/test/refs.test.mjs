@@ -319,7 +319,8 @@ function run(args, env) {
 }
 
 test('laa-bridge ref/refs print a resolved number, a released number and held refs', async (t) => {
-  const { dir, registry } = fixture(t);
+  // Real CLI uses live wall clock (30d history retention); anchor fixture near now.
+  const { dir, registry } = fixture(t, new Date(Date.now() - 60_000).toISOString());
   for (let n = 1; n <= 12; n += 1) registry.assign({ kind: 'task', key: `id${n}`, title: `タスク${n}`, external: { linear: `BUS-${n}`, url: `https://linear.app/laa/issue/BUS-${n}` } });
   registry.release('task', 'id12');
   const env = { LAA_BRIDGE_STATE_DIR: dir };
