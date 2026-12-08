@@ -46,6 +46,30 @@ const ORPHAN_ARCHIVE_INTERVAL_MS = 5 * 60_000;
 const MISSING_SESSION_GRACE_MS = 60_000;
 const CAPACITY_NOTICE_RE = /^\s*\[Notice\]\s*Waiting for Mac mini capacity\b/i;
 const MAX_EMPTY_RETRIES = 2;
+const CONTINUOUS_DIRECTIVE_RE = /\b(?:continuous(?:ly)?\s+(?:session|loop|run|mode|execution|monitoring|hunt|search|research|accumulation|operation|work|task)|mode\s*[:=]\s*continuous|continuous\s*[:=]\s*true|run\s+continuously|keep\s+running|keep[- _]open|until[- ]?(?:complete|completed|done|finished|resolved)|until\s+all\s+\S+(?:\s+\S+){0,3}\s+(?:complete|completed|done|finished)|24\s*\/\s*7|24x7|do\s+not\s+(?:auto[- ]?)?archive|never\s+(?:auto[- ]?)?archive|no[- _]auto[- _]archive|don'?t\s+stop\s+until|never\s+stop)\b|(?:24時間(?:RSI|稼働|運用|監視|探索|継続|本完遂)?|継続セッション|継続実行|継続運用|継続監視|継続探索|常時稼働|常駐稼働|完了まで継続|完遂まで|終わるまで継続|自動アーカイブ禁止|自動保管禁止|アーカイブ禁止|止めずに続け)/iu;
+const NEGATED_RESIDUAL_NOTE_RE = /残件(?:は|も)?(?:なし|ゼロ|0件?|ありません)|問題(?:は|も)?(?:なし|ありません)|エラー(?:は|も)?(?:なし|ゼロ|0件?)|未確認(?:は|も)?(?:なし|0件?)|ブロッカー(?:は)?なし|\bno\s+(?:residuals?|blockers?|caveats?|issues?|errors?)\b/giu;
+const RESIDUAL_NOTE_RE = /残件|一部完了|保留|未反映|未解決|未完|未達|継続中|要再確認|ブロッカー|【残件】|\b(?:partial|blocked|residual|caveat|milestone)\b/iu;
+const CLOSED_FOLLOWUP_STATUSES = new Set(['completed', 'cancelled', 'completed_pending_owner']);
+const isContinuousSessionRow = (row, extras = []) => {
+  if (!row) return false;
+  const labels = row.labels && typeof row.labels === 'object' ? row.labels : null;
+  if (
+    row.continuous === true
+    || row.keepOpen === true
+    || labels?.['laa.continuous']
+    || labels?.continuous
+    || labels?.['laa.until_complete']
+    || labels?.['laa.keep_open']
+    || labels?.['laa.no_auto_archive']
+  ) return true;
+  const initText = typeof row.initialInstruction === 'string' ? row.initialInstruction : row.initialInstruction?.text;
+  const fields = [row.name, row.workspaceTitle, row.requestId, initText, ...extras];
+  return fields.some((value) => typeof value === 'string' && value.trim() && CONTINUOUS_DIRECTIVE_RE.test(value));
+};
+const noteSignalsResidual = (note) => {
+  if (typeof note !== 'string' || !note.trim()) return false;
+  return RESIDUAL_NOTE_RE.test(note.replace(NEGATED_RESIDUAL_NOTE_RE, ' '));
+};
 const isEmptyOrCapacityOnly = (text) => typeof text !== 'string' || !text.trim() || CAPACITY_NOTICE_RE.test(text.trim());
 const isSessionCapacityWaiting = (row) => Boolean(row && (row.waiting || (Number(row.queued) > 0 && row.phase !== 'error')));
 const chars = (value, max) => { const all = [...String(value ?? '')]; return all.length > max ? `${all.slice(0, max - 1).join('')}…` : all.join(''); };
@@ -275,13 +299,88 @@ export function createFlowPipeline({ flows, inbox, requirements, projects, sessi
 
   // --- adviser ----------------------------------------------------------------
 
-  async function archiveSessionSafe(sessionId, reason, { afterStop = false, pendingSessionIds = null } = {}) {
+  async function archiveSessionSafe(
+    sessionId,
+    reason,
+    { afterStop = false, pendingSessionIds = null, requireCompleteGate = false, checkSlipIfPresent = false, flow = null, pkg = null, event = null, verdictNote = null, lastText = null } = {},
+  ) {
     if (!sessionId || typeof runners.archive !== 'function') return false;
     const row = sessionStore.get(sessionId);
     if (!row || row.archivedAt || row.daemonArchivedAt || row.daemonDeletedAt || row.favorite === true) return false;
     if (!afterStop && (['running', 'starting', 'working', 'created'].includes(row.phase) || row.daemonStatus === 'running')) return false;
     if (decisions?.hasOpen?.(row)) return false;
     if (pendingSessionIds && pendingSessionIds.has(sessionId)) return false;
+    if (requireCompleteGate || checkSlipIfPresent) {
+      const workSid = row.delegate?.sessionId ?? null;
+      if (isContinuousSessionRow(row, [pkg?.title, pkg?.purpose, pkg?.completion])) {
+        report('flow_session_auto_archive_blocked', { sessionId, reason, gate: 'continuous_session' });
+        return false;
+      }
+      if (noteSignalsResidual(verdictNote)) {
+        report('flow_session_auto_archive_blocked', { sessionId, reason, gate: 'verdict_note_has_residual' });
+        return false;
+      }
+      if (lastText !== null || typeof runners.lastReply === 'function') {
+        const replyText = lastText !== null ? lastText : (await runners.lastReply(sessionId).catch(() => '') ?? '');
+        const parsed = parseSlip(replyText);
+        if (requireCompleteGate && (!parsed.present || parsed.result !== 'done')) {
+          report('flow_session_auto_archive_blocked', { sessionId, reason, gate: parsed.result ? `incomplete_slip:${parsed.result}` : 'slip_missing_done' });
+          return false;
+        }
+        if (parsed.present && parsed.result !== 'done') {
+          report('flow_session_auto_archive_blocked', { sessionId, reason, gate: `incomplete_slip:${parsed.result}` });
+          return false;
+        }
+        if (parsed.hasResidual) {
+          report('flow_session_auto_archive_blocked', { sessionId, reason, gate: 'slip_has_residual' });
+          return false;
+        }
+        if (parsed.needsOwner) {
+          report('flow_session_auto_archive_blocked', { sessionId, reason, gate: 'slip_needs_owner' });
+          return false;
+        }
+      }
+      if (requireCompleteGate) {
+        const isMultiPkgHandoff = Boolean(
+          flow && pkg && PACKAGE_DONE.includes(pkg.state)
+          && (flow.packages ?? []).some((other) => other.requirementId === pkg.requirementId && other.id !== pkg.id && !PACKAGE_DONE.includes(other.state)),
+        );
+        const pid = row.projectId ?? flow?.projectId ?? event?.projectId ?? null;
+        const linkedReqIds = new Set([event?.requirementId, row.requirementId, pkg?.requirementId].filter(Boolean));
+        if (pid && projects?.get) {
+          const proj = projects.get(pid);
+          const reqs = proj ? projectRequirements(proj) : [];
+          for (const req of reqs) {
+            if (!req || req.withdrawnAt) continue;
+            const reqSids = Array.isArray(req.sessionIds) ? req.sessionIds : [];
+            const isLinked = linkedReqIds.has(req.id) || reqSids.includes(sessionId) || (workSid && reqSids.includes(workSid));
+            if (!isLinked) continue;
+            if (isMultiPkgHandoff && req.id === pkg.requirementId) continue;
+            const hasOpenAcc = Array.isArray(req.acceptance) && req.acceptance.some((item) => !['passed', 'waived'].includes(item?.status));
+            if (!['completed', 'cancelled', 'withdrawn'].includes(req.status) || hasOpenAcc) {
+              report('flow_session_auto_archive_blocked', { sessionId, reason, gate: 'open_requirements', requirementId: req.id });
+              return false;
+            }
+          }
+        }
+        if (followupStore && typeof followupStore.all === 'function') {
+          const skeys = new Set([sessionId, workSid].filter(Boolean).map((v) => String(v).toLowerCase()));
+          for (const item of followupStore.all()) {
+            if (!item || CLOSED_FOLLOWUP_STATUSES.has(item.status)) continue;
+            const fSids = [item.linkedSessionId, ...(Array.isArray(item.linkedSessionIds) ? item.linkedSessionIds : [])]
+              .filter(Boolean).map((v) => String(v).toLowerCase());
+            const targetReq = item.target?.requirementId ?? null;
+            const matchesSid = fSids.some((sid) => skeys.has(sid));
+            const matchesRequest = Boolean(item.linkedRequestId && row.requestId && item.linkedRequestId === row.requestId);
+            const matchesReq = Boolean(targetReq && linkedReqIds.has(targetReq) && !(isMultiPkgHandoff && targetReq === pkg.requirementId));
+            if (matchesSid || matchesRequest || matchesReq) {
+              report('flow_session_auto_archive_blocked', { sessionId, reason, gate: 'open_followups', followupId: item.id });
+              return false;
+            }
+          }
+        }
+      }
+    }
     try {
       await runners.archive(sessionId);
       report('flow_session_auto_archived', { sessionId, reason });
@@ -296,6 +395,7 @@ export function createFlowPipeline({ flows, inbox, requirements, projects, sessi
     if (!flow || typeof runners.archive !== 'function') return 0;
     const reopenable = flow.state === 'failed' && flow.failure?.code === 'package_stopped';
     const isPermanentlyClosed = CLOSED_STATES.includes(flow.state) && !reopenable;
+    const pkgBySid = new Map();
     const ids = new Set();
     if (flow.advisor?.sessionId) {
       if (includeStoppedPackages || isPermanentlyClosed || flow.advisor.state !== 'running' || stoppedIds.has(flow.advisor.sessionId)) {
@@ -304,13 +404,17 @@ export function createFlowPipeline({ flows, inbox, requirements, projects, sessi
     }
     for (const pkg of flow.packages ?? []) {
       if (!pkg?.sessionId) continue;
+      pkgBySid.set(pkg.sessionId, pkg);
       if (includeStoppedPackages || isPermanentlyClosed || PACKAGE_DONE.includes(pkg.state) || stoppedIds.has(pkg.sessionId)) {
         ids.add(pkg.sessionId);
       }
     }
     let count = 0;
     for (const sid of ids) {
-      if (await archiveSessionSafe(sid, reason, { afterStop: stoppedIds.has(sid), pendingSessionIds })) count += 1;
+      const pkg = pkgBySid.get(sid) ?? null;
+      const afterStop = stoppedIds.has(sid);
+      const checkSlipIfPresent = Boolean(pkg && !afterStop && reason !== 'flow_withdrawn' && pkg.state !== 'waived');
+      if (await archiveSessionSafe(sid, reason, { afterStop, pendingSessionIds, checkSlipIfPresent, flow, pkg })) count += 1;
     }
     return count;
   }
@@ -1177,7 +1281,9 @@ export function createFlowPipeline({ flows, inbox, requirements, projects, sessi
       const body = others.length ? { acceptance: patch.acceptance } : { acceptance: patch.acceptance, status: 'completed', verifiedBy: CODE_VERIFIER, note: patch.note };
       requirements.update(projectId, requirement.id, body, 'bridge');
       if (pkg) flows.setPackage(flow.id, pkg.id, (draft) => Object.assign(draft, { state: 'verified', verifiedAt: stamp(), note: patch.note }));
-      await archiveSessionSafe(session.id, 'package_verified');
+      const freshFlow = flow ? (flows.get(flow.id) ?? flow) : null;
+      const freshPkg = freshFlow && pkg ? (freshFlow.packages.find((item) => item.id === pkg.id) ?? pkg) : pkg;
+      await archiveSessionSafe(session.id, 'package_verified', { requireCompleteGate: true, flow: freshFlow, pkg: freshPkg, event, verdictNote: patch.note });
       inbox.annotate(id, { handler: 'monet', packet: { verification: summary } });
       inbox.ack(id, { verdict: 'verified', note: chars(`機械検証で全項目合格（${evidence.contentHash.slice(0, 12)}）`, 200) }, { by: CODE_VERIFIER });
       if (flow) await run(flow.id);
@@ -1565,7 +1671,13 @@ export function createFlowPipeline({ flows, inbox, requirements, projects, sessi
       }
       if (pkg) flows.setPackage(flow.id, pkg.id, (draft) => Object.assign(draft, { state: 'verified', verifiedAt: iso, note: verdict.note,
         ...(result.stages ? { verificationStages: result.stages } : {}) }));
-      if (session?.id) await archiveSessionSafe(session.id, 'package_verified');
+      if (session?.id) {
+        const freshFlow = flow ? (flows.get(flow.id) ?? flow) : null;
+        const freshPkg = freshFlow && pkg ? (freshFlow.packages.find((item) => item.id === pkg.id) ?? pkg) : pkg;
+        await archiveSessionSafe(session.id, freshPkg ? 'package_verified' : 'inbox_verified', {
+          requireCompleteGate: true, flow: freshFlow, pkg: freshPkg, event, verdictNote: verdict.note, lastText: cachedLastText,
+        });
+      }
     } else if (isSession && effective === 'rework') {
       if (!session) throw conflict('session_missing', 'the session of this event no longer exists');
       const beganAt = stamp();
@@ -1864,7 +1976,7 @@ export function createFlowPipeline({ flows, inbox, requirements, projects, sessi
         }
         for (const pkg of flow.packages ?? []) {
           if (pkg?.sessionId && PACKAGE_DONE.includes(pkg.state)) {
-            if (await archiveSessionSafe(pkg.sessionId, 'open_flow_package_orphan', { pendingSessionIds })) archived += 1;
+            if (await archiveSessionSafe(pkg.sessionId, 'open_flow_package_orphan', { pendingSessionIds, requireCompleteGate: pkg.state !== 'waived', flow, pkg })) archived += 1;
           }
         }
       }

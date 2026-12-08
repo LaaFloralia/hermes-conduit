@@ -50,7 +50,7 @@ const designReply = (over = {}) => `設計しました。\n\`\`\`json\n${JSON.st
     { id: 'wp2', requirement: 0, title: 'アプリ｜件数を表示', profile: 'swe-high', repo: null, owns: ['Conduit/x.swift'], after: ['wp1'], purpose: 'p2', completion: 'c2', scope: 's2', prompt: 'do wp2' },
   ], risks: [], ownerDecisions: [], ...over })}\n\`\`\``;
 
-function harness(t, { config: over = {}, staff = null, reporterFails = false } = {}) {
+function harness(t, { config: over = {}, staff = null, reporterFails = false, followupStore = null, log = null } = {}) {
   const dir = mkdtempSync(join(tmpdir(), 'flow-pipeline-'));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   const clock = { now: T0 };
@@ -106,7 +106,7 @@ function harness(t, { config: over = {}, staff = null, reporterFails = false } =
     notify: async (event) => { if (reporterFails) return { delivered: false, reason: 'delivery_unavailable' };
       if (calls.reports.some((sent) => sent.dedupeKey === event.dedupeKey)) return { delivered: false, reason: 'duplicate' };
       calls.reports.push(event); return { delivered: true }; } });
-  const make = () => createFlowPipeline({ flows, inbox, requirements, projects, sessionStore, decisionStore, decisions, runners, config, reporter, now });
+  const make = () => createFlowPipeline({ flows, inbox, requirements, projects, sessionStore, decisionStore, decisions, followupStore, runners, config, reporter, now, log });
   const pipeline = make();
   // A Work session ends its turn: the row changes and the session service reports the transition.
   const returns = (sessionId, text, { phase = 'awaiting_review', through = pipeline } = {}) => {
@@ -1598,4 +1598,150 @@ test('verify gate: startGate passes package/flow repo as cwd; advisory and check
   assert.equal(h.flows.get(flow.id).packages[0].rework, 1);
   assert.equal(h.inbox.get(evMixed.id).state, 'acked');
   assert.equal(h.inbox.get(evMixed.id).verdict?.verdict, 'rework');
+});
+
+test('auto-archive gate on inbox verified ack: blocks partial, residual, open requirements, open follow-ups, continuous, and milestone returns; allows true complete', async (t) => {
+  const activeFollowups = [];
+  const followupStore = { all: () => activeFollowups };
+  const logs = [];
+  const h = harness(t, { followupStore, log: (entry) => logs.push(entry) });
+  const { pipeline } = h;
+
+  const addStandalone = (id, props = {}) => {
+    const row = {
+      id,
+      name: props.name ?? `Standalone｜${id}`,
+      phase: 'running',
+      projectId: P,
+      profile: 'neon-xhigh',
+      delegate: { origin: 'hermes-conduit', sessionId: `work-${id}` },
+      attentionTimestamp: null,
+      ...props,
+    };
+    h.rows.set(id, row);
+    return row;
+  };
+
+  // Helper: trigger standalone return -> claim -> applyVerdict('verified')
+  const returnAndVerify = async (sid, replyText, note = '実物確認済み') => {
+    const ev = h.returns(sid, replyText, { through: pipeline });
+    assert.ok(ev, `return event expected for ${sid}`);
+    const [claimed] = (await pipeline.claim({ caller: MONET, ids: [ev.id] })).events;
+    assert.ok(claimed, `claimed event expected for ${sid}`);
+    await pipeline.applyVerdict(claimed.id, { verdict: 'verified', note }, { caller: MONET });
+    return h.inbox.get(ev.id);
+  };
+  const blockGateFor = (sid) => logs.find((entry) => entry.event === 'flow_session_auto_archive_blocked' && entry.sessionId === sid)?.gate;
+
+  // (a) RESULT: partial with RESIDUAL -> must NOT archive on verified ack.
+  const sidPartial = 'ses_0000000000000001';
+  addStandalone(sidPartial);
+  await returnAndVerify(sidPartial, 'RESULT: partial\nCHANGED: phase 1\nVERIFIED: tests pass\nRESIDUAL: phase 2 remaining\nNEEDS_OWNER: none');
+  assert.ok(!h.calls.archive.includes(sidPartial), 'partial slip must NOT auto-archive');
+  assert.equal(blockGateFor(sidPartial), 'incomplete_slip:partial');
+
+  // (b) RESULT: done with non-none multiline RESIDUAL (Gazania ses_491de65b5ccfc231 regression) -> must NOT archive.
+  const sidDoneResid = 'ses_0000000000000002';
+  addStandalone(sidDoneResid, { name: 'Gazania｜P0是正と検証' });
+  await returnAndVerify(
+    sidDoneResid,
+    'RESULT: done\nCHANGED: trading-bot 64ca0fe\nVERIFIED: 629 passed\nRESIDUAL:\n- KeepAlive daemons still on pre-commit code\n- Disk 82.4GB < 84GB\nNEEDS_OWNER: none',
+  );
+  assert.ok(!h.calls.archive.includes(sidDoneResid), 'done slip with non-none RESIDUAL must NOT auto-archive');
+  assert.equal(blockGateFor(sidDoneResid), 'slip_has_residual');
+
+  // (c1a) Clean done slip but linked requirement still has an open acceptance item -> must NOT archive.
+  const sidOpenAcc = 'ses_0000000000000003';
+  addStandalone(sidOpenAcc);
+  h.projects.mutate((all) => {
+    all[P].requirements.push({
+      id: 'req_000000000001',
+      title: '一部未検証の要件',
+      status: 'in_progress',
+      sessionIds: [sidOpenAcc],
+      acceptance: [
+        { id: 'a1', text: 'Phase 1', status: 'passed' },
+        { id: 'a2', text: 'Phase 2', status: 'open' },
+      ],
+      createdAt: new Date(h.clock.now).toISOString(),
+      updatedAt: new Date(h.clock.now).toISOString(),
+    });
+  });
+  await assert.rejects(() => returnAndVerify(sidOpenAcc, SLIP), { code: 'acceptance_open' });
+  assert.ok(!h.calls.archive.includes(sidOpenAcc), 'session with open requirement acceptance must NOT auto-archive');
+
+  // (c1b) Clean done slip with a second linked requirement still in_progress -> must NOT archive.
+  const sidOpenReq = 'ses_0000000000000009';
+  addStandalone(sidOpenReq);
+  h.projects.mutate((all) => {
+    all[P].requirements.push(
+      {
+        id: 'req_000000000010',
+        title: '第1要件',
+        status: 'in_progress',
+        sessionIds: [sidOpenReq],
+        createdAt: new Date(h.clock.now).toISOString(),
+        updatedAt: new Date(h.clock.now).toISOString(),
+      },
+      {
+        id: 'req_000000000011',
+        title: '第2未完要件',
+        status: 'in_progress',
+        sessionIds: [sidOpenReq],
+        createdAt: new Date(h.clock.now).toISOString(),
+        updatedAt: new Date(h.clock.now).toISOString(),
+      },
+    );
+  });
+  await returnAndVerify(sidOpenReq, SLIP);
+  assert.ok(!h.calls.archive.includes(sidOpenReq), 'session with another open linked requirement must NOT auto-archive');
+  assert.equal(blockGateFor(sidOpenReq), 'open_requirements');
+
+  // (c2) Clean done slip but open linked All Staff follow-up -> must NOT archive.
+  const sidOpenFup = 'ses_0000000000000004';
+  addStandalone(sidOpenFup);
+  activeFollowups.push({ id: 'fup_000000000001', status: 'in_progress', linkedSessionId: sidOpenFup });
+  await returnAndVerify(sidOpenFup, SLIP);
+  assert.ok(!h.calls.archive.includes(sidOpenFup), 'session with open linked follow-up must NOT auto-archive');
+  assert.equal(blockGateFor(sidOpenFup), 'open_followups');
+
+  // (d) Clean done slip but explicit continuous / until-complete / 24/7 directive -> must NOT archive.
+  const sidCont247 = 'ses_0000000000000005';
+  addStandalone(sidCont247, {
+    name: 'Gazania｜24時間RSI本完遂',
+    initialInstruction: { text: 'Run 24/7 continuous edge hunting until complete.' },
+  });
+  await returnAndVerify(sidCont247, SLIP);
+  assert.ok(!h.calls.archive.includes(sidCont247), 'continuous/24-7 session must NOT auto-archive');
+  assert.equal(blockGateFor(sidCont247), 'continuous_session');
+
+  const sidUntil = 'ses_0000000000000006';
+  addStandalone(sidUntil, { name: 'Backfill until complete' });
+  await returnAndVerify(sidUntil, SLIP);
+  assert.ok(!h.calls.archive.includes(sidUntil), 'until-complete session must NOT auto-archive');
+  assert.equal(blockGateFor(sidUntil), 'continuous_session');
+
+  // (e) Milestone return without RESULT: done slip -> must NOT archive on verified ack.
+  const sidMilestone = 'ses_0000000000000007';
+  addStandalone(sidMilestone);
+  await returnAndVerify(sidMilestone, 'Phase 1 milestone checked; ready for next step.');
+  assert.ok(!h.calls.archive.includes(sidMilestone), 'milestone return without RESULT: done must NOT auto-archive');
+  assert.equal(blockGateFor(sidMilestone), 'slip_missing_done');
+
+  // (f) True complete: RESULT: done + RESIDUAL: none + NEEDS_OWNER: none + all linked requirements completed + no open follow-ups + non-continuous -> ALLOWED to archive.
+  const sidComplete = 'ses_0000000000000008';
+  addStandalone(sidComplete);
+  h.projects.mutate((all) => {
+    all[P].requirements.push({
+      id: 'req_000000000002',
+      title: '完了した要件',
+      status: 'completed',
+      sessionIds: [sidComplete],
+      createdAt: new Date(h.clock.now).toISOString(),
+      updatedAt: new Date(h.clock.now).toISOString(),
+    });
+  });
+  activeFollowups.push({ id: 'fup_000000000002', status: 'completed', linkedSessionId: sidComplete });
+  await returnAndVerify(sidComplete, SLIP);
+  assert.ok(h.calls.archive.includes(sidComplete), 'true complete session must be allowed to auto-archive');
 });

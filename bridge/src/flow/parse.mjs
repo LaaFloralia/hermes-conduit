@@ -129,6 +129,18 @@ export function detectStaffConflicts(staff = []) {
 const bytes = (value) => Buffer.byteLength(value);
 const clip = (value, chars) => { const all = [...value]; return all.length > chars ? `${all.slice(0, chars - 1).join('')}…` : value; };
 
+const NONE_SLIP_LINE_RE = /^(?:none|n\/?a|nil|nothing|no|なし|特になし|該当なし|残件なし|不要|0|0件|-|—|resolved|all\s+resolved|解決済み|解消済み|対応済み)\.?$/iu;
+
+export function isNoneSlipValue(value) {
+  if (value == null) return true;
+  const lines = String(value)
+    .split(/\r?\n/)
+    .map((line) => line.replace(/^\s*(?:[-*・]|\d+[.)])\s*/u, '').trim())
+    .filter(Boolean);
+  if (lines.length === 0) return true;
+  return lines.every((line) => NONE_SLIP_LINE_RE.test(line));
+}
+
 // `FIELD: value` lines; a value runs until the next known field. Unknown text
 // before the first field is ignored (a model's greeting is not data).
 function labelled(text, names) {
@@ -145,7 +157,7 @@ function labelled(text, names) {
     } else if (current && line.trim() && !/^```/.test(line.trim())) {
       out[current] = `${out[current]}\n${line.trim()}`.trim();
     } else if (!line.trim()) {
-      current = null;
+      if (current && out[current]) current = null;
     }
   }
   return out;
@@ -156,7 +168,9 @@ export function parseSlip(text) {
   const found = labelled(text, SLIP_FIELDS);
   const slip = Object.fromEntries(SLIP_FIELDS.filter((name) => name !== 'MEMORY').map((name) => [name, clip(found[name] ?? '', 1200)]));
   const result = /^(done|partial|blocked)\b/i.exec(slip.RESULT)?.[1].toLowerCase() ?? null;
-  return { present: result !== null, result, slip, needsOwner: Boolean(slip.NEEDS_OWNER) && !/^(none|なし|no)\b/i.test(slip.NEEDS_OWNER) };
+  const hasResidual = Boolean(slip.RESIDUAL) && !isNoneSlipValue(slip.RESIDUAL);
+  const needsOwner = Boolean(slip.NEEDS_OWNER) && !isNoneSlipValue(slip.NEEDS_OWNER);
+  return { present: result !== null, result, slip, hasResidual, needsOwner };
 }
 
 // A staff member's contribution: the PROTOCOL meeting block plus what the

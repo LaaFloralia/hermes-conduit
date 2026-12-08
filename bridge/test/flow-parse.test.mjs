@@ -24,8 +24,13 @@ test('hand-off slip: fields, the last RESULT wins, a missing slip is reported as
   assert.equal(parsed.slip.CHANGED, 'bridge/src/x.mjs — 3f89350');
   assert.equal(parsed.slip.VERIFIED, 'node --test — 12 pass\nsecond line');
   assert.equal(parsed.needsOwner, false);
+  assert.equal(parsed.hasResidual, false);
   assert.equal(parseSlip('終わりました。').present, false);
   assert.equal(parseSlip('RESULT: blocked\nNEEDS_OWNER: money — 課金してよいか — yes/no — no').needsOwner, true);
+  assert.equal(parseSlip('RESULT: done\nRESIDUAL:\n- daemon reload pending\n- disk < 84GB\nNEEDS_OWNER: none').hasResidual, true);
+  assert.equal(parseSlip('RESULT: done\nRESIDUAL:\n\n- step 2 pending\nNEEDS_OWNER: none').hasResidual, true);
+  assert.equal(parseSlip('RESULT: done\nRESIDUAL: resolved\nNEEDS_OWNER: なし').hasResidual, false);
+  assert.equal(parseSlip('RESULT: done\nRESIDUAL: なし\nNEEDS_OWNER: none').hasResidual, false);
 });
 
 test('meeting reply: the protocol block plus scope and acceptance bullets', () => {
