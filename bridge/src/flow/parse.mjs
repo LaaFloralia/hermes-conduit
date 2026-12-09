@@ -343,7 +343,7 @@ const VERDICTS = new Set(['verified', 'rework', 'needs_owner', 'not_mine', 'note
 // Monet's verdict on one inbox event. Thrown codes are short and safe to show.
 export function parseVerdict(raw) {
   if (!raw || typeof raw !== 'object' || Array.isArray(raw) || !VERDICTS.has(raw.verdict)) throw new Error('verdict_invalid');
-  if (Object.keys(raw).some((key) => !['verdict', 'acceptance', 'note', 'followup', 'decision', 'report', 'stages'].includes(key))) throw new Error('verdict_field_unknown');
+  if (Object.keys(raw).some((key) => !['verdict', 'acceptance', 'note', 'followup', 'decision', 'report', 'stages', 'notifyOwner', 'deliverables'].includes(key))) throw new Error('verdict_field_unknown');
   const note = raw.note == null ? null : String(raw.note);
   if (note !== null && (!note.trim() || [...note].length > 200 || /[\r\n\u2028\u2029\0]/u.test(note))) throw new Error('verdict_note_invalid');
   const acceptance = (raw.acceptance ?? []).map((item) => {
@@ -404,7 +404,27 @@ export function parseVerdict(raw) {
       stage3: parseStage(raw.stages.stage3, 'stage3'),
     };
   }
+  let notifyOwner = false;
+  if (raw.notifyOwner !== undefined && raw.notifyOwner !== null) {
+    if (typeof raw.notifyOwner !== 'boolean') throw new Error('verdict_notify_owner_invalid');
+    notifyOwner = raw.notifyOwner;
+  }
+  let deliverables = null;
+  if (raw.deliverables !== undefined && raw.deliverables !== null) {
+    if (!Array.isArray(raw.deliverables) || raw.deliverables.length > 5) throw new Error('verdict_deliverables_invalid');
+    deliverables = raw.deliverables.map((item) => str(item, 'verdict_deliverable', 512));
+  }
   // Three short lines for the single report to the owner; optional, used on the last verdict.
   const report = raw.report == null ? null : Object.fromEntries(['result', 'verification', 'residual'].map((key) => [key, clip(String(raw.report?.[key] ?? '').replace(/\s+/gu, ' ').trim(), 200)]));
-  return { verdict: raw.verdict, acceptance, note, followup, decision, report, ...(stages ? { stages } : {}) };
+  return {
+    verdict: raw.verdict,
+    acceptance,
+    note,
+    followup,
+    decision,
+    report,
+    ...(stages ? { stages } : {}),
+    ...(notifyOwner ? { notifyOwner: true } : {}),
+    ...(deliverables && deliverables.length ? { deliverables } : {}),
+  };
 }

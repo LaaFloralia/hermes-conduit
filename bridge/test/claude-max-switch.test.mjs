@@ -34,8 +34,7 @@ const CLAUDE_SUB_ID_IN_TEXT = /(?<![a-z0-9-])(?:opus|sonnet|mythos|haiku|fable)-
 
 const ON_PROFILE_RULE_SNAPSHOT = '- "profile" is one of: neon-high, neon-xhigh, opus-medium, opus-high, opus-max, agy-opus-medium, agy-opus-high, sonnet-high, sonnet-medium, hydrogen-high, hydrogen-medium. Default neon-high. Parent package profiles stay strictly non-DSH (under temporary Gemini API override use pi-api-neon-high / pi-api-hydrogen-high; otherwise ordinary coding, wiring, UI implementation from an existing spec, verification, ops and large multi-part work -> neon-high (default); neon-xhigh ONLY for visual design/Studio/image/motion, genuinely hard optimization or architecture, or when the owner asked for XHigh in words, and such a package must set "xhighReason" to one of visual-design, hard-optimization, owner-explicit and name it in its title or purpose (the Bridge seat gate moves an unjustified neon-xhigh to neon-high); heavy Claude-side architecture/implementation -> opus-max (via laa-quota-gate); simple/light (docs, ledger, records, settings, renames, small well-specified fixes) -> agy-opus-medium, agy-opus-high when the task needs care (always the agy-opus-* id, never opus-*: laa-quota-gate substitutes opus-medium / opus-high only when Antigravity 3p is closed, Hydrogen only when both are closed), Japanese drafting -> hydrogen-high, mythos-high only when the design states why the package is non-confidential hard design or important design direction (manual seat, CVP boundary, no substitute)). Implementation parents may spawn child-only SWE-2.1 (swe-high) + DSH (deepseek-flash-high, LAA_DSH_TOOLS_PROFILE=worker, non-private tasks only; never dsh-refuseless, never DSH parents or flow packages, never retired seats).';
 
-const ON_R3_SNAPSHOT = '- R3: Seat by difficulty with effort stated; fallback Claude <-> Google only (or Pi(API) when override active), never DeepSeek parent.';
-const ON_R4_SNAPSHOT = '- R4 / J57 (dec_329268062cd96875): Until 2026-12-08 PT (2026-12-09 17:00 JST), at most one SWE-2.1 child per Session (P0 priority, default High, global cap 2, overflow to Hydrogen/Antigravity 3p). After 2026-12-08 PT, mandatory SWE-2.1 retires (0 auto SWE-2.1): children default to Opus Medium (agy-opus-medium -> opus-medium -> Hydrogen via laa-quota-gate under Neon parents; opus-medium under Claude parents, Rule G), High only for hard subtasks, Neon XHigh for design ($0/day; Devin Pro manual-only through 12-27 then Free 12-28). Read back provider, model, effort of every start.';
+const ON_SEAT_POLICY_SNAPSHOT = '- Resolve child seats via `hq/harness/models.py --resolve <role>` and verify live headroom with `laa-quota-gate` before spawning (enforce Rule G and active concurrency caps; never spawn forbidden parent seats or retired providers). Read back provider, model, and effort of every start.';
 
 function makeRegistry({ claudeMax = true, keepPickerClaudeRows = false, includeAgy3p = true } = {}) {
   const claudeRows = [
@@ -155,8 +154,9 @@ test('claudeMax=on: snapshots for prompt profile rules, package rules, flow conf
     requirement: { title: 't', acceptance: [] },
     config: cfg,
   });
-  assert.ok(brief.prompt.includes(ON_R3_SNAPSHOT));
-  assert.ok(brief.prompt.includes(ON_R4_SNAPSHOT));
+  assert.ok(brief.prompt.includes(ON_SEAT_POLICY_SNAPSHOT));
+  assert.ok(!brief.prompt.includes('dec_329268062cd96875'));
+  assert.ok(!brief.prompt.includes('2026-12-08'));
 
   assert.deepEqual(planRoute({ domain: 'architecture', tier: 'S' }, { claudeMax: true }), { profile: 'agy-opus-medium', fallback: 'opus-medium', worker: null, advisor: null });
   assert.deepEqual(planRoute({ domain: 'security', tier: 'S' }, { claudeMax: true }), { profile: 'sonnet-medium', fallback: 'hydrogen-medium', worker: null, advisor: null });
@@ -409,7 +409,7 @@ test('claudeMax=off: flow config loader, seat gate, and prompts contain zero Cla
     config: cfgOff,
   });
   assert.equal(CLAUDE_SUB_ID_IN_TEXT.test(briefOff.prompt), false, `packageTask off prompt leaked Claude id:\n${briefOff.prompt}`);
-  assert.ok(briefOff.prompt.includes('agy-opus-medium -> hydrogen-high'));
+  assert.ok(briefOff.prompt.includes('standing Antigravity / allowed pool seats only'));
   assert.ok(!briefOff.prompt.includes('CVP boundary'));
 });
 

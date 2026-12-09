@@ -8,7 +8,7 @@ const MAX_REQUIREMENTS = 200;
 const MAX_SESSIONS = 30;
 const STATES = new Set(['not_started', 'in_progress', 'awaiting_decision', 'completed']);
 const SOURCES = new Set(['owner', 'ai']);
-const VERIFY_FIELDS = ['verifiedBy', 'note', 'evidence', 'requestId'];
+const VERIFY_FIELDS = ['verifiedBy', 'note', 'evidence', 'requestId', 'deliverables', 'recurrence'];
 // Written by the requirement flow (Monet's verdicts and the Bridge pipeline) only: an
 // implementation session must not be able to rewrite what it will be checked against.
 const DESIGN_FIELDS = ['acceptance', 'design', 'flowId'];
@@ -19,8 +19,10 @@ const APPROVAL_FIELDS = ['requiresOwnerApproval', 'ownerApprovalState', 'ownerAp
 const OWNER_APPROVAL_STATES = new Set(['none', 'pending', 'approved']);
 const APPROVAL_AUTHORS = new Set(['owner', 'owner_instruction']);
 export const FLOW_ID = /^flw_[0-9a-f]{12}$/;
-const MAX_ACCEPTANCE = 12;
+const MAX_ACCEPTANCE = 16;
+const MAX_DELIVERABLES = 20;
 const ACCEPTANCE_STATES = new Set(['open', 'passed', 'failed']);
+const ACCEPTANCE_ORIGINS = new Set(['owner', 'ai']);
 export const REQUEST_ID_PATTERN = /^[A-Za-z0-9._:-]{1,200}$/;
 export const isVerifier = (value) => value === 'monet' || (typeof value === 'string' && SESSION_ID_PATTERN.test(value));
 // laa-verify's mechanical gate. Only Bridge code (author `bridge`) may record it; no request body can.
@@ -137,6 +139,21 @@ function verification(next, body, iso, author) {
     next.note = body.note;
   }
   if (body.evidence !== undefined) next.evidence = text(body.evidence, 'evidence', 8192, true);
+  if (body.deliverables !== undefined) {
+    if (body.deliverables === null) {
+      next.deliverables = [];
+    } else if (!Array.isArray(body.deliverables) || body.deliverables.length > MAX_DELIVERABLES) {
+      throw badRequest('payload_invalid', `deliverables holds at most ${MAX_DELIVERABLES} items`);
+    } else {
+      next.deliverables = body.deliverables.map((entry) => text(entry, 'deliverable', 1024, false));
+    }
+  }
+  if (body.recurrence !== undefined) {
+    if (body.recurrence !== null && (!Number.isInteger(body.recurrence) || body.recurrence < 0 || body.recurrence > 10000)) {
+      throw badRequest('payload_invalid', 'recurrence must be a non-negative integer');
+    }
+    next.recurrence = body.recurrence ?? 0;
+  }
   const okVerifier = verifierFor(author);
   if (body.verifiedBy !== undefined && body.verifiedBy !== null && !okVerifier(body.verifiedBy)) {
     throw new BridgeError(422, 'requirement_verifier_invalid', 'verifiedBy must be monet or a Bridge session ID');
@@ -165,8 +182,9 @@ export function parseAcceptance(raw) {
     if (!ACCEPTANCE_STATES.has(status)) throw badRequest('payload_invalid', 'acceptance status is open, passed or failed');
     if (item.note != null && !oneLine(item.note, 200)) throw badRequest('payload_invalid', 'acceptance note must be a single line of at most 200 characters');
     if (item.checkedAt != null && !isoTime(item.checkedAt)) throw badRequest('payload_invalid', 'acceptance checkedAt must be an ISO time');
+    if (item.origin != null && !ACCEPTANCE_ORIGINS.has(item.origin)) throw badRequest('payload_invalid', 'acceptance origin must be owner or ai');
     return { id: item.id, text: text(item.text, 'acceptance text', 300, false), check: item.check == null ? null : text(item.check, 'acceptance check', 600, true),
-      status, note: item.note ?? null, checkedAt: item.checkedAt ?? null };
+      status, note: item.note ?? null, checkedAt: item.checkedAt ?? null, ...(item.origin ? { origin: item.origin } : {}) };
   });
   if (new Set(items.map((item) => item.id)).size !== items.length) throw badRequest('payload_invalid', 'acceptance ids must be distinct');
   return items;

@@ -62,7 +62,7 @@ test('completed is refused while an acceptance item is not passed', () => {
 });
 
 test('acceptance limits', () => {
-  assert.throws(() => parseAcceptance(Array.from({ length: 13 }, (_, i) => ({ id: `a${i}`, text: 'x' }))), /at most 12/);
+  assert.throws(() => parseAcceptance(Array.from({ length: 17 }, (_, i) => ({ id: `a${i}`, text: 'x' }))), /at most 16/);
   assert.throws(() => parseAcceptance([{ id: 'a1', text: 'x' }, { id: 'a1', text: 'y' }]), /distinct/);
   assert.throws(() => parseAcceptance([{ id: 'a1', text: 'あ'.repeat(101) }]), /300 bytes/);
   assert.throws(() => parseAcceptance([{ id: 'a1', text: 'x', check: 'c'.repeat(601) }]), /600 bytes/);

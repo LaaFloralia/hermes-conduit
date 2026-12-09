@@ -57,8 +57,8 @@ test('a Neon package brief keeps every ownership, safety, billing, acceptance an
   const neon = packageTask({ pkg: { ...pkg, profile: 'neon-high' }, ...args });
   for (const needle of ['TASK: Bridge｜件数', 'OWNED FILES (edit nothing else', '- bridge/src/x.mjs', 'DONE CONDITION: c',
     'ACCEPTANCE ITEMS THIS WORK IS CHECKED AGAINST', 'a1: 件数が出る — check: cd /tmp && test -d .', 'VERIFICATION YOU MUST RUN BEFORE RETURNING: node --test',
-    'R1 / Child-only DSH', 'never dsh-refuseless', 'laa-quota-gate', 'Read back provider, model, effort of every start.',
-    'RETURN FORMAT', 'RESULT: done | partial | blocked', 'CHANGED:', 'VERIFIED:', 'RESIDUAL:', 'NEEDS_OWNER:']) {
+    'SEAT & DISPATCH POLICY (enforced by laa-quota-gate)', 'hq/harness/models.py --resolve <role>', 'laa-quota-gate', 'Read back provider, model, and effort of every start.',
+    'RETURN FORMAT', 'RESULT / REQUEST / CHANGED / VERIFIED / RESIDUAL / NEEDS_OWNER / MEMORY', 'FRICTION']) {
     assert.ok(neon.prompt.includes(needle), needle);
   }
   assert.ok(!/Execution autonomy/i.test(neon.prompt), 'the HQ delegation layer adds the Neon line once');

@@ -242,9 +242,11 @@ test('prompts: the confidential member gets the title only; briefs carry the han
   }
   const brief = packageTask({ pkg: { id: 'wp1', profile: 'neon-high', title: 'Bridge｜件数', prompt: 'do it', repo: '/Users/laa/dev/hermes-conduit', owns: ['bridge/src/x.mjs'], after: [], purpose: 'p', completion: 'c', scope: 's', verification: 'node --test' },
     design: { summary: '要約' }, requirement: { title: '件数を出す', acceptance: [{ id: 'a1', text: '件数が出る', check: '一覧を開く' }] }, decisions: [{ title: '色', answer: '青' }] });
-  for (const needle of ['TASK: Bridge｜件数', 'OWNED FILES', '- bridge/src/x.mjs', 'DONE CONDITION: c', 'a1: 件数が出る — check: 一覧を開く', 'VERIFICATION YOU MUST RUN BEFORE RETURNING: node --test', 'J57 (dec_329268062cd96875)', 'children default to Opus Medium (agy-opus-medium -> opus-medium -> Hydrogen via laa-quota-gate under Neon parents; opus-medium under Claude parents, Rule G), High only for hard subtasks, Neon XHigh for design', 'Devin Pro manual-only through 12-27 then Free 12-28', 'RESULT: done | partial | blocked', '- 色: 青']) {
+  for (const needle of ['TASK: Bridge｜件数', 'OWNED FILES', '- bridge/src/x.mjs', 'DONE CONDITION: c', 'a1: 件数が出る — check: 一覧を開く', 'VERIFICATION YOU MUST RUN BEFORE RETURNING: node --test', 'SEAT & DISPATCH POLICY (enforced by laa-quota-gate)', 'hq/harness/models.py --resolve <role>', 'laa-quota-gate', 'Read back provider, model, and effort of every start.', 'RETURN FORMAT', 'FRICTION', '- 色: 青']) {
     assert.ok(brief.prompt.includes(needle), needle);
   }
+  assert.ok(!brief.prompt.includes('dec_329268062cd96875'));
+  assert.ok(!brief.prompt.includes('2026-12-08'));
   assert.ok(!brief.prompt.includes('CVP boundary'));
   const mythosBrief = packageTask({ pkg: { id: 'wp2', profile: 'mythos-high', title: '設計｜重要デザイン', prompt: 'design direction', repo: '/Users/laa/dev/hermes-conduit', owns: ['docs/x.md'], after: [], purpose: 'p', completion: 'c', scope: 's', verification: 'check' },
     design: { summary: '要約' }, requirement: { title: '重要デザイン', acceptance: [{ id: 'a1', text: '方向性が決まる', check: '実物を見る' }] }, decisions: [] });

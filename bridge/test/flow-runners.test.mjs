@@ -101,7 +101,7 @@ test('staff one-shot, session start with the brief, reply read-back, rework mess
   const [requirement] = projectRequirements(projects.get(P));
   assert.deepEqual(requirement.sessionIds, [pkg.sessionId]);
   const sent = JSON.stringify(creates[0].task);
-  for (const part of ['/Users/laa/dev/hermes-conduit', 'DONE CONDITION', '見出しに件数が出る', 'RESULT: done | partial | blocked']) assert.ok(sent.includes(part), part);
+  for (const part of ['/Users/laa/dev/hermes-conduit', 'DONE CONDITION', '見出しに件数が出る', 'RESULT / REQUEST / CHANGED / VERIFIED / RESIDUAL / NEEDS_OWNER / MEMORY']) assert.ok(sent.includes(part), part);
   await settle(); await settle();
   assert.equal(adapter.calls.filter((call) => call.op === 'create').length, 1);
 

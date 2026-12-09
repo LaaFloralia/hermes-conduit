@@ -158,7 +158,7 @@ test('S without risk: staff expand, no adviser, one session, verified, one repor
   if (!geminiApiOverrideActive()) assert.deepEqual(current.packages[0].profileRouting && { ...current.packages[0].profileRouting, at: null }, { from: 'neon-high', to: 'agy-opus-medium', rule: 'small_flow_to_opus', at: null });
   assert.equal(launch.requirementId, requirement.id);
   assert.match(launch.name, /^実装｜/);
-  for (const part of ['TASK:', 'OWNED FILES', 'DONE CONDITION:', 'ACCEPTANCE ITEMS', 'VERIFICATION YOU MUST RUN', 'RESULT: done | partial | blocked', 'ctoが確認できる']) assert.ok(launch.task.prompt.includes(part), part);
+  for (const part of ['TASK:', 'OWNED FILES', 'DONE CONDITION:', 'ACCEPTANCE ITEMS', 'VERIFICATION YOU MUST RUN', 'RESULT / REQUEST / CHANGED / VERIFIED / RESIDUAL / NEEDS_OWNER / MEMORY', 'ctoが確認できる']) assert.ok(launch.task.prompt.includes(part), part);
   for (const field of ['purpose', 'completion', 'scope', 'returnTo']) assert.ok(launch.task[field], field);
 
   // Re-entrancy: more ticks do not start a second session.

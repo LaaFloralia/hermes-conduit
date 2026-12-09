@@ -236,23 +236,13 @@ export function packageTask({ pkg, design, requirement, decisions = [], knownFai
     acceptance ? `ACCEPTANCE ITEMS THIS WORK IS CHECKED AGAINST\n${acceptance}` : null,
     `VERIFICATION YOU MUST RUN BEFORE RETURNING: ${block(pkg.verification || 'Run the acceptance checks you can run and state each outcome.')}`,
     '',
-    'SESSION MODEL RULES (R1-R4, owner 2026-11-29; 2026-11-30 directive)',
-    '- R1 / Child-only DSH: Parent Sessions and flow packages stay strictly non-DSH (never DeepSeek or dsh-refuseless). Implementation parents may spawn child-only DSH (deepseek-flash-high, opencode-go, LAA_DSH_TOOLS_PROFILE=worker, non-private tasks only); never dsh-refuseless for children.',
-    '- R2: Neon/Hydrogen Sessions run on Antigravity subscription, or on Pi(API) (pi-api-neon-high / pi-api-hydrogen-high) only while owner temporary Gemini API override is active.',
+    'SEAT & DISPATCH POLICY (enforced by laa-quota-gate)',
     claudeMaxActive
-      ? '- R3: Seat by difficulty with effort stated; fallback Claude <-> Google only (or Pi(API) when override active), never DeepSeek parent.'
-      : '- R3: Seat by difficulty with effort stated; Antigravity (Neon/Hydrogen/3p) only (or Pi(API) when all subscriptions are exhausted or override active), never DeepSeek parent.',
-    claudeMaxActive
-      ? '- R4 / J57 (dec_329268062cd96875): Until 2026-12-08 PT (2026-12-09 17:00 JST), at most one SWE-2.1 child per Session (P0 priority, default High, global cap 2, overflow to Hydrogen/Antigravity 3p). After 2026-12-08 PT, mandatory SWE-2.1 retires (0 auto SWE-2.1): children default to Opus Medium (agy-opus-medium -> opus-medium -> Hydrogen via laa-quota-gate under Neon parents; opus-medium under Claude parents, Rule G), High only for hard subtasks, Neon XHigh for design ($0/day; Devin Pro manual-only through 12-27 then Free 12-28). Read back provider, model, effort of every start.'
-      : '- R4 / J57 (dec_329268062cd96875): Until 2026-12-08 PT (2026-12-09 17:00 JST), at most one SWE-2.1 child per Session (P0 priority, default High, global cap 2, overflow to Hydrogen/Antigravity 3p). After 2026-12-08 PT, mandatory SWE-2.1 retires (0 auto SWE-2.1): children default to Antigravity 3p Opus Medium (agy-opus-medium -> hydrogen-high via laa-quota-gate), High (agy-opus-high -> neon-high) only for hard subtasks, Neon XHigh for design ($0/day; Devin Pro manual-only through 12-27 then Free 12-28). Read back provider, model, effort of every start.',
-    claudeMaxActive && typeof pkg.profile === 'string' && pkg.profile.startsWith('mythos-') ? '- Mythos (CVP boundary): content is retained and monitored (no secrets, personal/private data or out-of-scope Brain); quota closed = stop and report without switching model; pixels come from Studio/Astrantia routes and the real export is inspected.' : null,
+      ? '- Resolve child seats via `hq/harness/models.py --resolve <role>` and verify live headroom with `laa-quota-gate` before spawning (enforce Rule G and active concurrency caps; never spawn forbidden parent seats or retired providers). Read back provider, model, and effort of every start.'
+      : '- Resolve child seats via `hq/harness/models.py --resolve <role>` and verify live headroom with `laa-quota-gate` before spawning (standing Antigravity / allowed pool seats only; never spawn forbidden parent seats or retired providers). Read back provider, model, and effort of every start.',
+    claudeMaxActive && typeof pkg.profile === 'string' && pkg.profile.startsWith('mythos-') ? '- CVP boundary (manual advisory seat): content is retained and monitored (no secrets, personal/private data or out-of-scope Brain); quota closed = stop and report without switching model; pixels come from Studio/Astrantia routes and the real export is inspected.' : null,
     '',
-    'RETURN FORMAT — end your last message with this hand-off slip (hq/roles/PROTOCOL.md). RESULT is your claim; Monet verifies CHANGED and VERIFIED against the real thing.',
-    'RESULT: done | partial | blocked',
-    'CHANGED: <path or artifact — sha or version>',
-    'VERIFIED: <check — command or observation — outcome; NOT RUN if not run>',
-    'RESIDUAL: <what remains and the next step>',
-    'NEEDS_OWNER: <class — question — options — recommended, or none>',
+    'RETURN FORMAT — end your last message with the Work PROTOCOL Handoff Slip (RESULT / REQUEST / CHANGED / VERIFIED / RESIDUAL / NEEDS_OWNER / MEMORY, plus optional ARTIFACTS / FRICTION). RESULT is your claim; Monet/Reviewer verifies CHANGED and VERIFIED against the real thing.',
   ].filter((line) => line !== null).join('\n');
   return {
     purpose: clipBytes(pkg.purpose, FIELD_BYTES), completion: clipBytes(pkg.completion, FIELD_BYTES), scope: clipBytes(pkg.scope, FIELD_BYTES),
@@ -412,7 +402,7 @@ export function verifyPrompt({ event, packet, multiStage = null }) {
   const stageBlock = multiStage?.enabled ? formatMultiStageGuidance(multiStage) : null;
   return [
     `You are Monet verifying one inbox event (${event.id}, ${event.kind}). Decide from evidence, not from the session's claim.`,
-    'Budget: at most 6 tool calls. Allowed: run an acceptance check, read one changed file or diff, read this session\'s conversation. Forbidden: laa-orchestrate mark, service control, anything outside this event\'s session or requirement, placing or changing orders.',
+    'Verification scope: obtain primary evidence cleanly within the job budget by batching read-only checks. Allowed: run acceptance checks, read changed files/diffs, inspect this session\'s conversation. Forbidden: laa-orchestrate mark, service control, anything outside this event\'s session or requirement, placing or changing orders.',
     '',
     ...subject.filter((line) => line !== null),
     ...(stageBlock ? ['', stageBlock] : []),
