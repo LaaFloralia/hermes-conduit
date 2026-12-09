@@ -31,5 +31,22 @@ final class LAAWorkPrefetcherTests: XCTestCase {
             id: "m", role: "assistant", text: "  one\n\n two   three  ", timestamp: nil, model: nil)
         XCTAssertEqual(preview.snippet, "one two three")
     }
+
+    func testUnchangedPagesConfirmedRecentlyAreNotReadAgain() {
+        // Unchanged bytes keep their old write time; a recent 304 keeps them fresh.
+        XCTAssertFalse(LAAWorkPrefetcher.isStale(cachedAge: 3_600, checkedAge: 5, ttl: 30))
+        XCTAssertTrue(LAAWorkPrefetcher.isStale(cachedAge: 3_600, checkedAge: 31, ttl: 30))
+        XCTAssertTrue(LAAWorkPrefetcher.isStale(cachedAge: 3_600, checkedAge: nil, ttl: 30))
+        XCTAssertFalse(LAAWorkPrefetcher.isStale(cachedAge: 4, checkedAge: nil, ttl: 10))
+        // Nothing remembered is always read, whatever was confirmed before.
+        XCTAssertTrue(LAAWorkPrefetcher.isStale(cachedAge: nil, checkedAge: 1, ttl: 30))
+    }
+
+    func testRevalidationTagIsSentOnlyForARememberedPage() {
+        XCTAssertEqual(LAAWorkPrefetcher.revalidationTag(cachedAge: 12, storedTag: "W/\"abc\""), "W/\"abc\"")
+        XCTAssertNil(LAAWorkPrefetcher.revalidationTag(cachedAge: nil, storedTag: "W/\"abc\""))
+        XCTAssertNil(LAAWorkPrefetcher.revalidationTag(cachedAge: 12, storedTag: nil))
+        XCTAssertNil(LAAWorkPrefetcher.revalidationTag(cachedAge: 12, storedTag: ""))
+    }
 }
 #endif
