@@ -74,6 +74,12 @@ enum LAAChatsPreview {
         messages.last { showsInRoutines(role: $0.role, content: $0.content, displayKind: $0.displayKind, audience: $0.audience) }
     }
 
+    /// One row's line of someone's words: the user's own text of a quoted
+    /// reply, with links and files read as the transcript names them.
+    static func excerpt(_ text: String) -> String {
+        ChatQuote.excerpt(of: LAAChatsPreviewText.readable(ReplyQuoteEnvelope.parse(text)?.message ?? text))
+    }
+
     /// Formats a group's preview line: routine reports show `<Staff> · <Title>`,
     /// and group replies prefix the speaking staff member when known.
     static func groupExcerpt(role: MessageRole, text: String, speaker: String?) -> String {
@@ -85,7 +91,7 @@ enum LAAChatsPreview {
             }
             return cleaned
         }
-        let body = ChatQuote.excerpt(of: ReplyQuoteEnvelope.parse(text)?.message ?? text)
+        let body = excerpt(text)
         guard role == .assistant, let speaker = LAASenderRun.groupSpeaker(speaker),
               let staff = LAAStaff(profile: speaker) else { return body }
         let name = LAAChatPerson.name(staff.name)

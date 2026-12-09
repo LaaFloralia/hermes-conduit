@@ -184,5 +184,29 @@ final class LAAChatsTests: XCTestCase {
         XCTAssertEqual(LAAChatsListNavigation.nextFocus(current: nil, selected: nil, in: rows, delta: -1), rows[3])
         XCTAssertNil(LAAChatsListNavigation.nextFocus(current: nil, selected: nil, in: [], delta: 1))
     }
+
+    // Mac 2612091715: a group whose reply was a Drive link previewed as
+    // `hortensia://drive?acc…`; links read as labels, files as their names.
+    func testPreviewReadsLinksAsLabelsAndFilesAsNames() {
+        let drive = "hortensia://drive?account=workspace&id=17wP4n2vwRPEfcX3eHG5rh86dLfaT7nTO&kind=file"
+        XCTAssertEqual(LAAChatsPreview.excerpt("\(drive)\n[Atelier v2](\(drive))"), "Google Drive Atelier v2")
+        XCTAssertEqual(LAAChatsPreview.excerpt("[](\(drive)) を確認"), "Google Drive を確認")
+        XCTAssertEqual(LAAChatsPreview.excerpt("結果は /Users/laa/work/x/RESULT.md:12 です"), "結果は RESULT.md:12 です")
+        XCTAssertEqual(LAAChatsPreview.excerpt("詳細: [手順書](https://example.com/a)"), "詳細: 手順書")
+        // A code span stays as written, as in the transcript.
+        XCTAssertEqual(LAAChatsPreview.excerpt("`Conduit/App.swift` を直しました"), "Conduit/App.swift を直しました")
+        XCTAssertEqual(LAAChatsPreview.excerpt("比率は 1.2/3.4 です"), "比率は 1.2/3.4 です")
+        let group = LAAChatsPreview.groupExcerpt(role: .assistant, text: drive, speaker: "laa-cto")
+        XCTAssertTrue(group.hasSuffix("Google Drive"))
+        XCTAssertFalse(group.contains("hortensia://"))
+    }
+
+    func testPreviewReadsOnlyTheHeadOfALongReply() {
+        let long = String(repeating: "あ ", count: 400)
+        let head = LAAChatsPreviewText.head(of: long)
+        XCTAssertLessThan(head.count, LAAChatsPreviewText.headLimit + 1)
+        XCTAssertFalse(head.hasSuffix(" "))
+        XCTAssertEqual(LAAChatsPreviewText.head(of: "短い"), "短い")
+    }
 }
 #endif

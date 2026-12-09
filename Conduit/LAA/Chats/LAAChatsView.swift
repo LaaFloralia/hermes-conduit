@@ -71,7 +71,7 @@ struct LAAChatsView: View {
             let preview = LAAChatsPreview.choose(live: localMessage, cached: cached, roster: rosterPreview)
             return LAAChatsPerson(profile: profile, name: name, role: staff.role,
                                   available: found == expected,
-                                  lastMessage: preview.map { ChatQuote.excerpt(of: ReplyQuoteEnvelope.parse($0.text)?.message ?? $0.text) },
+                                  lastMessage: preview.map { LAAChatsPreview.excerpt($0.text) },
                                   lastMessageAt: preview?.timestamp.flatMap(MessageTimestampFormatter.date(from:)))
         }
         let groupsState: LAAChatsLoadState
