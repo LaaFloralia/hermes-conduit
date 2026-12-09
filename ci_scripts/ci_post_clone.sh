@@ -1,0 +1,34 @@
+#!/bin/sh
+# Xcode Cloud post-clone step for the HortensiaCloud workflow.
+#
+# The repo keeps *.xcodeproj out of git, so this generates the LAA project with
+# the shared HortensiaCloud scheme (project-cloud.yml) and resolves its Swift
+# packages, because Xcode Cloud builds with automatic package resolution off
+# and needs a Package.resolved beside the project.
+#
+# Fixture only: the run must never reach the real Bridge or Hermes.
+set -eu
+
+for name in LAA_UI_TEST_REAL_BRIDGE LAA_REAL_BRIDGE_TEST; do
+  if env | grep -q "^${name}="; then
+    echo "error: ${name} is set; Xcode Cloud runs are fixture-only" >&2
+    exit 1
+  fi
+done
+
+repo="${CI_PRIMARY_REPOSITORY_PATH:-$(cd "$(dirname "$0")/.." && pwd)}"
+cd "$repo"
+
+if ! command -v xcodegen >/dev/null 2>&1; then
+  HOMEBREW_NO_AUTO_UPDATE=1 HOMEBREW_NO_INSTALL_CLEANUP=1 brew install xcodegen
+fi
+xcodegen --version
+xcodegen generate --spec project-cloud.yml
+
+scheme="Conduit.xcodeproj/xcshareddata/xcschemes/HortensiaCloud.xcscheme"
+[ -f "$scheme" ] || { echo "error: $scheme was not generated" >&2; exit 1; }
+
+xcodebuild -resolvePackageDependencies -project Conduit.xcodeproj -scheme HortensiaCloud
+resolved="Conduit.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved"
+[ -f "$resolved" ] || { echo "error: $resolved is missing after package resolution" >&2; exit 1; }
+echo "ci_post_clone: project-cloud.yml generated, packages resolved"

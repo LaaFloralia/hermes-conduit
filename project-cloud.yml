@@ -1,0 +1,30 @@
+# xcodegen overlay for Xcode Cloud: the LAA build (project-laa.yml) plus one
+# shared scheme, HortensiaCloud, that the Xcode Cloud workflow runs. Xcode Cloud
+# reads only shared schemes, and the repo keeps *.xcodeproj out of git, so
+# ci_scripts/ci_post_clone.sh generates the project from this file after the
+# clone. The release scheme (`Conduit`, testflight.sh/mac-release.sh) is not
+# touched: this overlay only adds a scheme.
+#
+#   xcodegen generate --spec project-cloud.yml
+#
+# The test action runs only the fixture snapshot suite that replaced
+# `laa-sim run snapshots` / `laa-sim shots` after the 2026-12-09 owner decision
+# (no iOS Simulator on the Mac mini). Every test here launches the app on the
+# fixture bridge; LAA_UI_TEST_REAL_BRIDGE and LAA_REAL_BRIDGE_TEST are never set
+# (ci_post_clone.sh refuses to run when either is present).
+include:
+  - path: project-laa.yml
+schemes:
+  HortensiaCloud:
+    build:
+      targets:
+        Conduit: all
+        ConduitUITests: [test]
+    test:
+      config: Debug
+      gatherCoverageData: false
+      targets:
+        - name: ConduitUITests
+          selectedTests:
+            - LAATodayUITests/testTodayAppearanceSnapshots()
+            - LAACloudScreensUITests/testTabScreens()

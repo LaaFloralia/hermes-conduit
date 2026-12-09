@@ -1,0 +1,35 @@
+#if LAA_BUILD && os(iOS) && !targetEnvironment(macCatalyst)
+import XCTest
+
+/// One screenshot per main tab on the fixture dashboard, for the Xcode Cloud
+/// HortensiaCloud scheme (project-cloud.yml). It replaces `laa-sim shots`,
+/// which launched the same tabs with the same fixture arguments on a Mac mini
+/// simulator before the 2026-12-09 owner decision removed it. No server, no
+/// real Bridge: the arguments mirror hq/harness/sim-lab/sim-lab.json.
+final class LAACloudScreensUITests: XCTestCase {
+    private static let tabs = ["chats", "today", "studio", "work", "brain", "source", "usage"]
+
+    func testTabScreens() {
+        continueAfterFailure = true
+        for tab in Self.tabs {
+            let app = XCUIApplication()
+            app.launchEnvironment["CONDUIT_UITEST"] = "1"
+            app.launchArguments += ["-CONDUIT_UITEST", "1",
+                                    "-CONDUIT_UI_TEST_CONNECTED_DASHBOARD", "https://conduit-ui-test.invalid",
+                                    "-CONDUIT_UI_TEST_PROFILES", "work,staging",
+                                    "-LAA_UI_TEST_ISOLATED_BRIDGE",
+                                    "-AppleLanguages", "(ja)", "-AppleLocale", "ja_JP",
+                                    "-laa-tab", tab]
+            app.launchInLab()
+            XCTAssertTrue(app.wait(for: .runningForeground, timeout: 30), "\(tab) did not reach the foreground")
+            // The same settle time laa-sim shots used (sim-lab.json settleSec).
+            _ = XCTWaiter.wait(for: [XCTestExpectation(description: "settle \(tab)")], timeout: 8)
+            let shot = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
+            shot.name = "tab-\(tab)-iphone16promax"
+            shot.lifetime = .keepAlways
+            add(shot)
+            app.terminate()
+        }
+    }
+}
+#endif
