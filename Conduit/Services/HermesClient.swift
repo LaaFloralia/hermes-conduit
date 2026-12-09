@@ -1207,21 +1207,23 @@ final class HermesClient: ObservableObject {
         )
     }
 
-    func laaGroupsMemberOptions(profile: String) async throws -> LAAGroupMemberOptionsResult {
-        let result = try await laaGroupsRPC("laa.groups.member_options", params: ["profile": profile, "explicit_only": true])
+    static func decodeLAAGroupsMemberOptions(_ result: AnyCodable, fallbackProfile: String) -> LAAGroupMemberOptionsResult {
         let obj = result.objectValue ?? [:]
         let resolvedProfile = obj["profile"]?.stringValue?.trimmingCharacters(in: .whitespacesAndNewlines)
-        let model = obj["model"]?.stringValue?.trimmingCharacters(in: .whitespacesAndNewlines)
-        let provider = obj["provider"]?.stringValue?.trimmingCharacters(in: .whitespacesAndNewlines)
-        let effort = obj["effort"]?.stringValue?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let runtime = LAAGroupRuntimeWire.memberOptionsRuntime(result.anyValue as? [String: Any] ?? [:])
         let providers = (obj["providers"]?.arrayValue ?? []).compactMap { ProviderInfo(from: $0) }
         return LAAGroupMemberOptionsResult(
-            profile: (resolvedProfile?.isEmpty == false ? resolvedProfile : nil) ?? profile,
-            model: model?.isEmpty == false ? model : nil,
-            provider: provider?.isEmpty == false ? provider : nil,
-            effort: effort?.isEmpty == false ? effort : nil,
+            profile: (resolvedProfile?.isEmpty == false ? resolvedProfile : nil) ?? fallbackProfile,
+            model: runtime.model,
+            provider: runtime.provider,
+            effort: runtime.effort,
             providers: providers
         )
+    }
+
+    func laaGroupsMemberOptions(profile: String) async throws -> LAAGroupMemberOptionsResult {
+        let result = try await laaGroupsRPC("laa.groups.member_options", params: ["profile": profile, "explicit_only": true])
+        return Self.decodeLAAGroupsMemberOptions(result, fallbackProfile: profile)
     }
 
     func laaGroupsSetRuntime(profile: String,

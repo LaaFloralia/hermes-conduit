@@ -341,6 +341,130 @@ extension LAAGroupsTests {
         XCTAssertTrue(legacy.runtime.isEmpty)
     }
 
+    @MainActor func testGroupsDecoderParsesCanonicalStaffArrayRuntime() throws {
+        let payloadJSON = """
+        {
+          "groups": [
+            {
+              "id": "all-staff",
+              "kind": "all_staff",
+              "name": "All Staff",
+              "members": ["laa-monet", "laa-cto", "laa-cfo"],
+              "main": "laa-monet",
+              "context": "",
+              "session_id": "s-all"
+            }
+          ],
+          "direct": { "laa-monet": "s-direct" },
+          "staff": [
+            {
+              "profile": "laa-monet",
+              "name": "Monet",
+              "role": "秘書",
+              "runtime": {
+                "provider": "laa-agy",
+                "model": "gemini-4-neon",
+                "effort": "high"
+              }
+            },
+            {
+              "profile": "laa-cto",
+              "name": "Ada",
+              "role": "CTO",
+              "runtime": {
+                "provider": "claude-subscription-directsdk-experimental",
+                "model": "claude-opus-5-5",
+                "effort": "medium"
+              }
+            },
+            {
+              "profile": "laa-cfo",
+              "name": "Morgan",
+              "role": "CFO",
+              "runtime": {
+                "provider": "",
+                "model": " ",
+                "effort": ""
+              }
+            }
+          ],
+          "caps": { "staff_turns": 3, "depth": 2 }
+        }
+        """
+        let payload = try JSONDecoder().decode(AnyCodable.self, from: Data(payloadJSON.utf8))
+        let decoded = try XCTUnwrap(LAAGroupsDecoder.listing(payload))
+        XCTAssertEqual(decoded.direct["laa-monet"], "s-direct")
+        XCTAssertEqual(decoded.runtime["laa-monet"], LAAGroupMemberRuntime(provider: "laa-agy", model: "gemini-4-neon", effort: "high"))
+        XCTAssertEqual(decoded.runtime["laa-cto"], LAAGroupMemberRuntime(provider: "claude-subscription-directsdk-experimental", model: "claude-opus-5-5", effort: "medium"))
+        XCTAssertNil(decoded.runtime["laa-cfo"], "all-empty staff runtime entry is dropped")
+
+        let suite = "LAAGroupsCanonicalStaffTests." + UUID().uuidString
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let store = LAAGroupsStore(defaults: defaults)
+        let dashboardID = UUID()
+        store.adopt(decoded, dashboardID: dashboardID)
+
+        let monetSeed = try XCTUnwrap(LAAChatRuntimeCache.last(dashboardID: dashboardID, profile: "laa-monet", defaults: defaults))
+        XCTAssertEqual(monetSeed.provider, "laa-agy")
+        XCTAssertEqual(monetSeed.model, "gemini-4-neon")
+        XCTAssertEqual(monetSeed.effort, "high")
+
+        let ctoSeed = try XCTUnwrap(LAAChatRuntimeCache.last(dashboardID: dashboardID, profile: "laa-cto", defaults: defaults))
+        XCTAssertEqual(ctoSeed.provider, "claude-subscription-directsdk-experimental")
+        XCTAssertEqual(ctoSeed.model, "claude-opus-5-5")
+        XCTAssertEqual(ctoSeed.effort, "medium")
+
+        XCTAssertNil(LAAChatRuntimeCache.last(dashboardID: dashboardID, profile: "laa-cfo", defaults: defaults))
+    }
+
+    func testMemberOptionsDecodesNestedRuntimePayload() throws {
+        let nestedJSON = """
+        {
+          "profile": "laa-cto",
+          "runtime": {
+            "provider": "laa-agy",
+            "model": "gemini-4-neon",
+            "effort": "xhigh"
+          },
+          "providers": [
+            {
+              "slug": "laa-agy",
+              "name": "Gemini",
+              "models": ["gemini-4-neon", "gemini-4-hydrogen"],
+              "capabilities": {
+                "gemini-4-neon": { "reasoning": true }
+              }
+            }
+          ]
+        }
+        """
+        let nestedPayload = try JSONDecoder().decode(AnyCodable.self, from: Data(nestedJSON.utf8))
+        let nested = HermesClient.decodeLAAGroupsMemberOptions(nestedPayload, fallbackProfile: "laa-monet")
+        XCTAssertEqual(nested.profile, "laa-cto")
+        XCTAssertEqual(nested.provider, "laa-agy")
+        XCTAssertEqual(nested.model, "gemini-4-neon")
+        XCTAssertEqual(nested.effort, "xhigh")
+        XCTAssertEqual(nested.providers.map(\.name), ["laa-agy"])
+        XCTAssertEqual(nested.providers.first?.models.map(\.id), ["gemini-4-neon", "gemini-4-hydrogen"])
+
+        let flatJSON = """
+        {
+          "profile": " ",
+          "provider": "claude",
+          "model": "claude-opus-5-5",
+          "effort": "high",
+          "providers": []
+        }
+        """
+        let flatPayload = try JSONDecoder().decode(AnyCodable.self, from: Data(flatJSON.utf8))
+        let flat = HermesClient.decodeLAAGroupsMemberOptions(flatPayload, fallbackProfile: "laa-cfo")
+        XCTAssertEqual(flat.profile, "laa-cfo")
+        XCTAssertEqual(flat.provider, "claude")
+        XCTAssertEqual(flat.model, "claude-opus-5-5")
+        XCTAssertEqual(flat.effort, "high")
+    }
+
     func testGroupAddresseeSwipeSelectionWrapsInStaffOrder() {
         let group = LAAGroup(id: LAAGroup.allStaffID, kind: .allStaff, name: "All Staff",
                              members: LAAGroup.eligible.map(LAAGroup.profile), main: LAAGroup.monet,

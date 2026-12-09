@@ -170,20 +170,9 @@ enum LAAGroupsDecoder {
         for (profile, session) in object["direct"]?.objectValue ?? [:] {
             if let session = session.stringValue, !session.isEmpty { direct[profile] = session }
         }
-        var runtime: [String: LAAGroupMemberRuntime] = [:]
-        for (profile, raw) in object["runtime"]?.objectValue ?? [:] {
-            guard let item = raw.objectValue else { continue }
-            let cleanProvider = item["provider"]?.stringValue?.trimmingCharacters(in: .whitespacesAndNewlines)
-            let cleanModel = item["model"]?.stringValue?.trimmingCharacters(in: .whitespacesAndNewlines)
-            let cleanEffort = item["effort"]?.stringValue?.trimmingCharacters(in: .whitespacesAndNewlines)
-            let entry = LAAGroupMemberRuntime(
-                provider: cleanProvider?.isEmpty == false ? cleanProvider : nil,
-                model: cleanModel?.isEmpty == false ? cleanModel : nil,
-                effort: cleanEffort?.isEmpty == false ? cleanEffort : nil
-            )
-            if entry.provider != nil || entry.model != nil || entry.effort != nil {
-                runtime[profile] = entry
-            }
+        let rawListing = value.anyValue as? [String: Any] ?? [:]
+        let runtime = LAAGroupRuntimeWire.staffRuntimes(listing: rawListing).mapValues {
+            LAAGroupMemberRuntime(provider: $0.provider, model: $0.model, effort: $0.effort)
         }
         return LAAGroupsListing(groups: groups, direct: direct, runtime: runtime)
     }

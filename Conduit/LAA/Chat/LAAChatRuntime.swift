@@ -22,10 +22,21 @@ struct LAAChatRuntime: Equatable {
         guard let sessionID, !sessionID.isEmpty else { return }
         // Hermes reports the model with its provider; the provider only
         // picks the model's face, so it never stands without the model.
+        // A same-session, same-model report that omits the provider keeps the
+        // previous non-empty provider so lazy/cold session.info never drops it.
         if let model {
+            let nextModel = Self.value(model)
+            let nextProvider = LAAGroupRuntimeWire.reportProvider(
+                previousSessionID: modelSessionID,
+                previousModel: self.model,
+                previousProvider: self.provider,
+                sessionID: sessionID,
+                model: nextModel,
+                provider: provider
+            )
             modelSessionID = sessionID
-            self.model = Self.value(model)
-            self.provider = provider.flatMap(Self.value)
+            self.model = nextModel
+            self.provider = nextProvider
         }
         if let effort {
             effortSessionID = sessionID
@@ -674,6 +685,7 @@ struct LAAChatModelAllowList: Equatable, Codable {
     // MARK: The device's copy
 
     static let storageKey = "laa.chat.modelAllowList"
+    static let didChangeNotification = Notification.Name("laa.chat.modelAllowList.didChange")
     @MainActor private static var memory: LAAChatModelAllowList?
     @MainActor private static weak var bridge: LAABridgeSession?
 
@@ -689,8 +701,12 @@ struct LAAChatModelAllowList: Equatable, Codable {
     /// Keeps the lineup a Work catalog read returned.
     @MainActor static func record(_ options: LAAWorkSessionOptions, defaults: UserDefaults = .standard) {
         guard let list = LAAChatModelAllowList(options: options) else { return }
+        let changed = memory != list
         memory = list
         if let data = try? JSONEncoder().encode(list) { defaults.set(data, forKey: storageKey) }
+        if changed {
+            NotificationCenter.default.post(name: didChangeNotification, object: nil)
+        }
     }
 
     /// Reads the Work catalog (shared with Work's screens, so at most one
@@ -699,7 +715,9 @@ struct LAAChatModelAllowList: Equatable, Codable {
     @MainActor static func refresh(_ given: LAABridgeSession? = nil) async {
         if let given { bridge = given }
         guard let bridge, bridge.status == .paired else { return }
-        _ = try? await LAAWorkOptionsStore.read(bridge)
+        if let options = try? await LAAWorkOptionsStore.read(bridge) {
+            record(options)
+        }
     }
 
     #if DEBUG
@@ -867,14 +885,23 @@ struct LAAChatModelPickers: View {
     let appState: AppState
     @State private var runtime = LAAChatRuntime()
     @State private var activeSessionID: String?
+    @State private var identityIDs: Set<String> = []
     @State private var connected = false
     @State private var phase: LAAChatModelCatalog.Phase = .idle
+    @State private var loadedOptions: LoadedOptions?
+    @State private var allowListRevision = 0
     @State private var switching = false
     @State private var writingEffort = false
     @State private var writingSpeed = false
     @State private var capability: ModelSpeedCapability?
     @State private var fixed: LAAChatFixedRuntime?
     @State private var pending: Pending?
+
+    private struct LoadedOptions {
+        let providers: [ProviderInfo]
+        let model: String?
+        let provider: String?
+    }
 
     private struct Pending: Identifiable {
         let choice: LAAChatModelCatalog.Choice
@@ -883,8 +910,13 @@ struct LAAChatModelPickers: View {
     }
 
     @State private var lastConfirmed: LAAChatRuntimeCache.Record?
+    private var sessionIDs: Set<String> {
+        var ids = identityIDs
+        if let activeSessionID { ids.insert(activeSessionID) }
+        return ids
+    }
     private var shown: LAAChatRuntime.Shown {
-        runtime.shown(for: activeSessionID.map { [$0] } ?? [])
+        runtime.shown(for: sessionIDs)
     }
     /// What the capsules show: the live report, else the last confirmed
     /// values, else why nothing is there yet (LAAChatRuntimeDisplay).
@@ -950,7 +982,7 @@ struct LAAChatModelPickers: View {
                     placeholder: display.placeholder,
                     menuKey: [String(describing: harnessGroups.map { ($0.harness.id, $0.choices) }), currentChoice?.id ?? "",
                               modelLock ?? "", effortLock ?? "", display.reason ?? "", "\(connected)\(phase == .failed)",
-                              shown.effort ?? "", effortChoices.joined(separator: ",")].joined(separator: "\u{1E}"),
+                              shown.effort ?? "", effortChoices.joined(separator: ","), "\(allowListRevision)"].joined(separator: "\u{1E}"),
                     sheetBuilder: .init { modelPickerSnapshot }
                 ) {
                     effortMenu
@@ -962,8 +994,17 @@ struct LAAChatModelPickers: View {
         }
         .onReceive(appState.$laaChatRuntime.removeDuplicates()) { runtime = $0; readLastConfirmed() }
         .onReceive(appState.$activeSessionId.removeDuplicates()) { activeSessionID = $0; readLastConfirmed() }
-        .onReceive(appState.$activeProfile.removeDuplicates()) { fixed = LAAChatFixedRuntime.of(profile: $0) }
+        .onReceive(appState.$activeChatScrollSessionIdentity.map(\.equivalentSessionIDs).removeDuplicates()) {
+            identityIDs = $0; readLastConfirmed()
+        }
+        .onReceive(appState.$activeProfile.removeDuplicates()) {
+            fixed = LAAChatFixedRuntime.of(profile: $0); readLastConfirmed()
+        }
         .onReceive(appState.$client.map { $0 != nil }.removeDuplicates()) { connected = $0 || appState.laaChatModelOperations != nil }
+        .onReceive(LAAGroupsStore.shared.$listing.removeDuplicates()) { _ in readLastConfirmed() }
+        .onReceive(NotificationCenter.default.publisher(for: LAAChatModelAllowList.didChangeNotification)) { _ in
+            recomputeLoadedChoices()
+        }
         .task(id: "\(activeSessionID ?? "")|\(connected)|\(shown.model ?? "")|\(shown.provider ?? "")|\(fixed != nil)") { await load() }
         .alert(Text(verbatim: "モデルを切り替えますか？"), isPresented: Binding(get: { pending != nil }, set: { if !$0 { pending = nil } }),
                presenting: pending) { item in
@@ -1040,23 +1081,41 @@ struct LAAChatModelPickers: View {
         }
     }
 
+    @MainActor private func recomputeLoadedChoices() {
+        allowListRevision &+= 1
+        guard let loaded = loadedOptions, fixed == nil else { return }
+        phase = .ready(LAAChatModelCatalog.choices(loaded.providers, visibility: appState.modelVisibility,
+                                                   runningModel: loaded.model, runningProvider: loaded.provider,
+                                                   allowed: LAAChatModelAllowList.current(),
+                                                   profile: appState.activeProfile))
+    }
+
     @MainActor private func load() async {
         guard fixed == nil, let sessionID = activeSessionID else {
-            phase = .idle; capability = nil; return
+            phase = .idle; capability = nil; loadedOptions = nil; return
         }
         guard let operations = appState.laaChatModelOperations else {
             // A transport can exist before the chat runtime binds. Do not
             // issue a runtime-only model read, or leave a permanent spinner.
-            phase = connected ? .failed : .idle; capability = nil; return
+            phase = connected ? .failed : .idle; capability = nil; loadedOptions = nil; return
         }
         phase = .loading
-        // The lineup is read beside Hermes' list, never in its way: this
-        // load filters with the one kept, the next with the fresh one.
-        Task { await LAAChatModelAllowList.refresh() }
         do {
-            let result = try await operations.options(sessionID)
+            let result: LAAChatModelOperations.Options
+            if LAAChatModelAllowList.current() == nil {
+                // Cold lineup: wait for the Work catalog before computing choices so
+                // Monet 1:1 and All Staff show the same filtered lineup on first open.
+                async let refreshTask: Void = LAAChatModelAllowList.refresh()
+                let options = try await operations.options(sessionID)
+                await refreshTask
+                result = options
+            } else {
+                Task { await LAAChatModelAllowList.refresh() }
+                result = try await operations.options(sessionID)
+            }
             guard !Task.isCancelled, sessionID == appState.activeSessionId else { return }
             LAAChatModelCatalog.recordProviders(result.providers)
+            loadedOptions = LoadedOptions(providers: result.providers, model: result.model, provider: result.provider)
             capability = LAAChatFastControl.capability(result.providers, model: result.model, provider: result.provider)
             phase = .ready(LAAChatModelCatalog.choices(result.providers, visibility: appState.modelVisibility,
                                                        runningModel: result.model, runningProvider: result.provider,
@@ -1064,6 +1123,7 @@ struct LAAChatModelPickers: View {
                                                        profile: appState.activeProfile))
         } catch {
             guard !Task.isCancelled, sessionID == appState.activeSessionId else { return }
+            loadedOptions = nil
             phase = .failed
         }
     }
@@ -1093,10 +1153,24 @@ struct LAAChatModelPickers: View {
         }
     }
 
+    @MainActor private func syncGroupsRuntime(model: String?, provider: String?, effort: String?) {
+        guard fixed == nil, LAAChatFixedRuntime.of(profile: appState.activeProfile) == nil else { return }
+        LAAGroupsStore.shared.updateMemberRuntime(
+            profile: appState.activeProfile,
+            model: model,
+            provider: provider,
+            effort: effort,
+            dashboardID: appState.activeDashboardID
+        )
+        readLastConfirmed()
+    }
+
     @MainActor private func readBack(_ operations: LAAChatModelOperations, sessionID: String) async {
         guard let report = try? await operations.options(sessionID), sessionID == appState.activeSessionId else { return }
         LAAChatModelCatalog.recordProviders(report.providers)
         appState.laaApplyChatModelReport(sessionID: sessionID, model: report.model, provider: report.provider, effort: nil)
+        syncGroupsRuntime(model: report.model, provider: report.provider, effort: nil)
+        loadedOptions = LoadedOptions(providers: report.providers, model: report.model, provider: report.provider)
         capability = LAAChatFastControl.capability(report.providers, model: report.model, provider: report.provider)
         phase = .ready(LAAChatModelCatalog.choices(report.providers, visibility: appState.modelVisibility,
                                                    runningModel: report.model, runningProvider: report.provider,
@@ -1113,12 +1187,21 @@ struct LAAChatModelPickers: View {
             if let setReasoning = appState.laaChatModelOperations?.setReasoning {
                 do {
                     try await setReasoning(sessionID, effort)
+                    guard appState.activeSessionId == sessionID else { return }
                     appState.laaApplyChatModelReport(sessionID: sessionID, model: nil, provider: nil, effort: effort)
+                    syncGroupsRuntime(model: nil, provider: nil, effort: effort)
                 } catch {
                     notify(HermesChatFailure.failure(error).localizedDescription, symbol: "exclamationmark.triangle")
                 }
-            } else if case .failed(let message) = await appState.setReasoningEffort(effort) {
-                notify(message, symbol: "exclamationmark.triangle")
+            } else {
+                switch await appState.setReasoningEffort(effort) {
+                case .applied:
+                    syncGroupsRuntime(model: nil, provider: nil, effort: effort)
+                case .failed(let message):
+                    notify(message, symbol: "exclamationmark.triangle")
+                case .abandoned:
+                    break
+                }
             }
         }
     }
