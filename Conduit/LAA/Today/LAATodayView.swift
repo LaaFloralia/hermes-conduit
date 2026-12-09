@@ -224,29 +224,29 @@ struct LAATodayView: View {
     private var phoneBody: some View {
         VStack(alignment: .leading, spacing: LAASpace.s12) {
             // Top bar heading + 4-tab internal switcher (Schedule / Payments / Routine / Goals)
-            VStack(alignment: .leading, spacing: LAASpace.s12) {
-                LAATabHeaderRow(title: LAACopy.tabTitle(.today), identifier: "laa.today.title") {
-                    if !behindSettingsCard {
-                        HStack(spacing: LAAButtonMetrics.clusterSpacing) {
-                            if section == .schedule && !calendar.calendars.isEmpty {
-                                calendarFilterMenu
+            // Single enclosing glass scope collapses LAATabHeaderRow's inner scope so iPhone Today
+            // stays within the <=3 Liquid Glass cluster ceiling (top chrome, mode dock, tab bar).
+            LAAGlassClusterScope(spacing: LAASpace.s12) {
+                VStack(alignment: .leading, spacing: LAASpace.s12) {
+                    LAATabHeaderRow(title: LAACopy.tabTitle(.today), identifier: "laa.today.title") {
+                        if !behindSettingsCard {
+                            HStack(spacing: LAAButtonMetrics.clusterSpacing) {
+                                if section == .schedule && !calendar.calendars.isEmpty {
+                                    calendarFilterMenu
+                                }
+                                primaryCreateButton
                             }
-                            primaryCreateButton
+                            .fixedSize()
                         }
-                        .fixedSize()
                     }
-                }
-                LAAGlassClusterScope(spacing: LAASpace.s12) {
-                    VStack(alignment: .leading, spacing: LAASpace.s12) {
-                        LAATodaySectionSelector(selection: $section)
-                        if section == .schedule {
-                            LAATodayCalendarHeaderCard(
-                                calendar: calendar,
-                                onMovePeriod: movePeriod,
-                                onJumpToday: { calendar.jumpToToday() },
-                                onSelectDate: { date in calendar.selectedDate = date }
-                            )
-                        }
+                    LAATodaySectionSelector(selection: $section)
+                    if section == .schedule {
+                        LAATodayCalendarHeaderCard(
+                            calendar: calendar,
+                            onMovePeriod: movePeriod,
+                            onJumpToday: { calendar.jumpToToday() },
+                            onSelectDate: { date in calendar.selectedDate = date }
+                        )
                     }
                 }
             }

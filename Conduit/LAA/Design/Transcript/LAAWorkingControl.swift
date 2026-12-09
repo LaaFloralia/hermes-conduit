@@ -502,11 +502,14 @@ struct LAAWorkingJumpButton: View {
 /// Static full-contrast readable text under Reduce Motion.
 struct LAAShimmerTextModifier: ViewModifier {
     var active: Bool = true
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.accessibilityReduceMotion) private var systemReduceMotion
+    @Environment(\.laaForceReduceMotion) private var forceReduceMotion
     @Environment(\.scenePhase) private var scenePhase
     @ObservedObject private var appActivity = LAAAppActivity.shared
     @State private var lowPower = ProcessInfo.processInfo.isLowPowerModeEnabled
     @State private var anchor = Date()
+
+    private var reduceMotion: Bool { systemReduceMotion || forceReduceMotion }
 
     /// Slow text shimmer sweeps stay smooth at 24 fps (15 fps in Low Power)
     /// while cutting foreground AttributeGraph text re-layout cost by ~60%.
