@@ -216,11 +216,11 @@ test('a new descendant not yet imported is authorized only by the daemon parent 
   await assert.rejects(service.report(ID, '別の会話', 'other'), { status: 403 });
 });
 
-test('complete withdraws child decisions, archives the tree, comments, sets Done and releases references before one cleanup', async (t) => {
+test('complete withdraws child decisions, archives an unpinned tree, comments, sets Done and releases references before one cleanup', async (t) => {
   const f = fixture(t); f.record(); await f.service.pickup(ID); const root = f.store.get(ID).sessionId; f.child();
   f.refs.assign('session', CHILD, '子'); const a = f.decision({ sessionId: root }), b = f.decision({ paseoAgentId: 'agent-child' });
   const unrelated = f.decision({ paseoAgentId: 'other' }); f.refs.assign('decision', a.id, a.title); f.refs.assign('decision', b.id, b.title);
-  f.sessionStore.update(root, (r) => { r.favorite = true; }); await f.service.report(ID, '修正済み。検証成功。残件なし。', 'agent-root');
+  await f.service.report(ID, '修正済み。検証成功。残件なし。', 'agent-root');
   f.events.length = 0; const result = await f.complete();
   assert.deepEqual(result.data, { id: ID, completed: true, sessionArchived: true, archive: 'queued' });
   assert.equal(f.decisionStore.get(a.id).status, 'withdrawn'); assert.equal(f.decisionStore.get(b.id).status, 'withdrawn'); assert.equal(f.decisionStore.get(unrelated.id).status, 'open');
@@ -230,6 +230,22 @@ test('complete withdraws child decisions, archives the tree, comments, sets Done
   assert.equal(f.tasksById.get(ID).status, 'done'); assert.equal(f.store.get(ID).phase, 'completed'); assert.equal(f.cleanupCount, 1);
   assert.ok(f.events.indexOf('withdraw') < f.events.indexOf('archive')); assert.ok(f.events.indexOf('archive') < f.events.indexOf('comment')); assert.ok(f.events.indexOf('comment') < f.events.indexOf('done')); assert.ok(f.events.indexOf('done') < f.events.indexOf('release')); assert.ok(f.events.indexOf('release') < f.events.indexOf('cleanup'));
   f.tasksById.clear(); const replay = await f.complete(); assert.equal(replay.replayed, true); assert.equal(f.cleanupCount, 1);
+});
+
+test('complete NEVER unpins or archives a pinned task session or tree with a pinned child', async (t) => {
+  const f = fixture(t); f.record(); await f.service.pickup(ID); const root = f.store.get(ID).sessionId; f.child();
+  f.refs.assign('session', CHILD, '子');
+  f.sessionStore.update(root, (r) => { r.favorite = true; });
+  await f.service.report(ID, '修正済み。検証成功。残件なし。', 'agent-root');
+  f.events.length = 0; const result = await f.complete();
+  assert.deepEqual(result.data, { id: ID, completed: true, sessionArchived: false, archive: 'queued' });
+  assert.equal(f.sessionStore.get(root).favorite, true);
+  assert.equal(f.sessionStore.get(root).archivedAt, null);
+  assert.equal(f.sessionStore.get(CHILD).archivedAt, null);
+  assert.ok(f.refs.refFor('session', root), 'pinned session keeps its ref');
+  assert.equal(f.tasksById.get(ID).status, 'done');
+  assert.equal(f.events.includes('unpin'), false);
+  assert.equal(f.events.includes('archive'), false);
 });
 
 for (const stage of ['withdraw', 'archive', 'comment', 'done', 'release']) test(`completion resumes after ${stage} fails, including a store reopen`, async (t) => {

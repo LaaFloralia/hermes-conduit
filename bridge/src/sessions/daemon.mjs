@@ -6,6 +6,7 @@ import { pathToFileURL } from 'node:url';
 import { resolveWorkClient } from '../config.mjs';
 import { BridgeError, badRequest, conflict } from '../errors.mjs';
 import { fastTarget, fastValue } from './features.mjs';
+import { PIN_LABEL, isPinnedLabel } from './pin-guard.mjs';
 
 export async function connectDaemon() {
   const { connectToDaemon } = await import(pathToFileURL(resolveWorkClient()).href);
@@ -205,14 +206,25 @@ export function daemonAdapter({ connect = connectDaemon, now = () => Date.now(),
       const result = await c.setWorkspacePinned(workspaceId, pinned);
       return { pinnedAt: result?.pinnedAt ?? null };
     }),
+    /// Mirror a favourite onto the Work agent's `laa.pinned` label so home-workspace
+    /// sessions and direct CLI/engine archive attempts honour the pin unconditionally.
+    setAgentPinned: (agentId, pinned) => call(async (c) => {
+      if (typeof c.updateAgent !== 'function') return { pinned: Boolean(pinned) };
+      await c.updateAgent(agentId, { labels: { [PIN_LABEL]: pinned ? 'true' : null } });
+      return { pinned: Boolean(pinned) };
+    }),
     /// Archive these agents in Paseo. Paseo interrupts a running turn and
     /// closes labelled children with their parent, so a tree with anything at
-    /// work is refused whole. A workspace left empty goes too, or Paseo's
-    /// sidebar keeps it; a worktree stays because archiving one deletes files.
-    /// A pinned workspace is unpinned first: an archived workspace keeps its
-    /// pin otherwise, and Paseo still lists it at the top.
-    archive: (ids) => call(async (c) => {
+    /// work is refused whole. A pinned session or a session in a pinned workspace
+    /// is unconditionally refused and NEVER unpinned automatically. A workspace
+    /// left empty goes too (only if unpinned and non-worktree).
+    archive: (ids, { protectedWorkspaceIds = null, protectedAgentIds = null } = {}) => call(async (c) => {
       const agents = await directory(c);
+      const workspaces = await activeWorkspaces(c);
+      const pinnedWorkspaceIds = new Set(workspaces
+        .filter((entry) => (entry?.pinnedAt ?? entry?.workspace?.pinnedAt) != null)
+        .map((entry) => entry?.id ?? entry?.workspace?.id)
+        .filter((id) => typeof id === 'string'));
       const tree = new Set(ids.filter((id) => agents.some((a) => a.id === id)));
       for (let grew = true; grew;) {
         grew = false;
@@ -223,6 +235,13 @@ export function daemonAdapter({ connect = connectDaemon, now = () => Date.now(),
         }
       }
       const rows = agents.filter((a) => tree.has(a.id));
+      for (const a of rows) {
+        if (isPinnedLabel(a.labels)
+          || protectedAgentIds?.has(a.id)
+          || (a.workspaceId && (pinnedWorkspaceIds.has(a.workspaceId) || protectedWorkspaceIds?.has(a.workspaceId)))) {
+          throw conflict('session_pinned', 'a pinned session in this tree cannot be archived; unpin it explicitly first');
+        }
+      }
       if (rows.some((a) => !a.archivedAt && isBusy(a))) throw conflict('session_running', 'a session in this tree is still running');
       for (const a of rows) {
         if (!a.archivedAt && !(await agent(c, a.id)).archivedAt) await c.archiveAgent(a.id);
@@ -230,33 +249,35 @@ export function daemonAdapter({ connect = connectDaemon, now = () => Date.now(),
       const remaining = await directory(c);
       const emptied = new Set(rows.map((a) => a.workspaceId).filter((id) => id && !remaining.some((a) => a.workspaceId === id && !a.archivedAt)));
       for (const entry of await activeWorkspaces(c)) {
-        if (!emptied.has(entry.id) || entry.workspaceKind === 'worktree') continue;
-        // The pin goes first, and a failure there leaves the workspace visible
-        // rather than archived while still pinned.
-        if (entry.pinnedAt != null) await c.setWorkspacePinned(entry.id, false);
-        const result = await c.archiveWorkspace(entry.id);
+        const wsId = entry?.id ?? entry?.workspace?.id;
+        if (typeof wsId !== 'string' || !emptied.has(wsId) || entry.workspaceKind === 'worktree') continue;
+        // Unconditional invariant: never unpin and never archive a pinned workspace.
+        if ((entry?.pinnedAt ?? entry?.workspace?.pinnedAt) != null || protectedWorkspaceIds?.has(wsId)) continue;
+        const result = await c.archiveWorkspace(wsId);
         if (result?.error) throw new Error(result.error);
       }
     }),
-    /// Archive workspaces no conversation is left in. Paseo archives the
+    /// Archive unpinned workspaces no conversation is left in. Paseo archives the
     /// agents but keeps their workspaces, so the two counts drift apart.
-    /// Only a workspace whose every agent is archived, ten minutes after the
-    /// newest of them was created or archived, is touched; one with no agent
-    /// at all is left alone because the owner may have just made it.
-    tidyWorkspaces: ({ now: at = now(), dryRun = false } = {}) => call(async (c) => {
+    /// Only an UNPINNED workspace whose every agent is archived, ten minutes after
+    /// the newest of them was created or archived, is touched; pinned workspaces
+    /// or workspaces containing pinned/favorite sessions are NEVER unpinned or archived.
+    tidyWorkspaces: ({ now: at = now(), dryRun = false, protectedWorkspaceIds = null, protectedAgentIds = null } = {}) => call(async (c) => {
       const workspaces = await activeWorkspaces(c);
       const agents = await directory(c);
       const archived = [], failed = [];
       for (const entry of workspaces) {
         const id = entry?.id ?? entry?.workspace?.id;
         if (typeof id !== 'string' || entry.workspaceKind === 'worktree') continue;
+        // Unconditional pin protection: never unpin and never archive a pinned workspace.
+        if ((entry?.pinnedAt ?? entry?.workspace?.pinnedAt) != null || protectedWorkspaceIds?.has(id)) continue;
         const own = agents.filter((a) => a.workspaceId === id);
         if (!own.length || own.some((a) => !a.archivedAt)) continue;
+        if (own.some((a) => isPinnedLabel(a.labels) || protectedAgentIds?.has(a.id))) continue;
         const newest = Math.max(...own.map((a) => Math.max(Date.parse(a.createdAt ?? ''), Date.parse(a.archivedAt ?? ''))));
         if (!Number.isFinite(newest) || at - newest < TIDY_IDLE_MS) continue;
         if (dryRun) { archived.push(id); continue; }
         try {
-          if (entry.pinnedAt != null) await c.setWorkspacePinned(id, false);
           const result = await c.archiveWorkspace(id);
           if (result?.error) throw new Error(result.error);
           archived.push(id);
@@ -313,6 +334,7 @@ export function daemonAdapter({ connect = connectDaemon, now = () => Date.now(),
         ...(modeId ? { modeId } : {}), featureValues, title: source.title,
         initialPrompt: prompt, idempotencyKey: `bridge-model-${id}`,
         labels: { ...(source.parentAgentId ? { [PARENT_LABEL]: source.parentAgentId } : {}),
+          ...(isPinnedLabel(before.labels) ? { [PIN_LABEL]: before.labels[PIN_LABEL] } : {}),
           'laa.bridge.model-continuation': source.id } });
       const after = await agent(c, created.id ?? id);
       if (after.id !== id || after.workspaceId !== source.workspaceId || after.cwd !== source.cwd
@@ -322,12 +344,12 @@ export function daemonAdapter({ connect = connectDaemon, now = () => Date.now(),
       return statusOf(c, after);
     }),
     // Switching an execution agent never archives its idle children or workspace.
-    archiveDelegate: (id, { missingOK = false } = {}) => call(async (c) => {
+    archiveDelegate: (id, { missingOK = false, replacedBy = null } = {}) => call(async (c) => {
       let row;
       try { row = await agent(c, id); } catch (error) { if (missingOK && error.status === 404) return; throw error; }
       if (row.archivedAt) return;
       if (isBusy(row)) throw conflict('model_switch_pending', 'the continuation has not finished settling');
-      await c.archiveAgent(id);
+      await (replacedBy ? c.archiveAgent(id, { replacedBy }) : c.archiveAgent(id));
       if (!(await agent(c, id)).archivedAt) throw conflict('model_switch_failed', 'the agent archive could not be verified');
     }),
     restoreDelegate: (id) => call(async (c) => {

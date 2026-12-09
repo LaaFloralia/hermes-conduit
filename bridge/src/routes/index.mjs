@@ -25,6 +25,7 @@ import { createProjectRoutes, createProjectStore, DEFAULT_PROJECT_ID } from './p
 import { assignSessionProject, projectSessionViews } from '../sessions/projects.mjs';
 import { createSessionRoutes } from './sessions.mjs';
 import { buildLifecycleContextMap, reconcileSessions, sessionDisposition } from '../sessions/lifecycle.mjs';
+import { isPinnedLabel } from '../sessions/pin-guard.mjs';
 import { createWorkspaceRoutes, createWorkspaceStore, workspaceServiceFromOptions } from './workspaces.mjs';
 import { taskRoutes } from './tasks.mjs';
 import { personalTaskRoutes } from './personal-tasks.mjs';
@@ -535,6 +536,10 @@ export function businessRoutes({ store, now = () => Date.now(), options = {}, la
       const did = String(row.delegate?.sessionId ?? '').toLowerCase();
       if (!candidateKeys.has(sid) && !(did && candidateKeys.has(did))) continue;
       if (protectedKeys.has(sid) || (did && protectedKeys.has(did))) continue;
+      if (row.favorite === true || isPinnedLabel(row.labels)) {
+        try { options.log?.({ level: 'info', event: 'followup_session_auto_archive_blocked', sessionId: row.id, reason, gate: 'pinned' }); } catch { /* ignore */ }
+        continue;
+      }
       const ctxForRow = lifecycleCtx.forSession(row);
       const disp = sessionDisposition(row, {
         ...ctxForRow,

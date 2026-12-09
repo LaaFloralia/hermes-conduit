@@ -84,7 +84,7 @@ export function createModelSwitcher({ store, daemon, history, choices, now, slee
     if (!transition) return;
     // Restoring the source comes first, even if candidate cleanup must wait.
     await daemon.restoreDelegate(transition.old.sessionId);
-    await daemon.archiveDelegate(transition.nextId, { missingOK: true });
+    await daemon.archiveDelegate(transition.nextId, { missingOK: true, replacedBy: transition.old.sessionId });
     store.update(id, (row) => { row.modelSwitch = null; return [{ type: 'session.model_switch_failed', payload: {} }]; });
   }
   async function recover() {
@@ -146,7 +146,7 @@ export function createModelSwitcher({ store, daemon, history, choices, now, slee
       } while (now() < deadline);
       if (!verified) throw fail('model_switch_failed', 'the new provider and its first answer could not be verified');
       // The old agent stays available until both the model and first reply are read back.
-      await daemon.archiveDelegate(record.delegate.sessionId);
+      await daemon.archiveDelegate(record.delegate.sessionId, { replacedBy: nextId });
       store.update(id, (row) => {
         row.delegateHistory = [...(row.delegateHistory ?? []), row.delegate];
         row.delegate = { sessionId: nextId, handoff: true };

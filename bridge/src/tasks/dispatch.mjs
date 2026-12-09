@@ -7,6 +7,7 @@ import { createJsonFile } from '../routes/state-file.mjs';
 import { BridgeError, badRequest, conflict } from '../errors.mjs';
 import { normalizeRefInput } from '../refs/registry.mjs';
 import { sessionRefItem } from '../refs/items.mjs';
+import { hasPinnedInTree } from '../sessions/pin-guard.mjs';
 import { createTaskProposalStore } from './proposals.mjs';
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
@@ -394,13 +395,27 @@ export function createTaskDispatchService({ store, tasks, sessions = null, sessi
       c = store.advance(id, 1);
     }
     if (c.stage < 2) {
+      let sessionArchived = false;
       if (c.snapshot.sessionId) {
         const tree = await idleTree(r);
-        for (const s of tree) if (s.favorite) await sessions.updateSession({ id: s.id, body: { favorite: false } });
-        await sessions.updateSession({ id: c.snapshot.sessionId, body: { archived: true, favorite: false } });
-        for (const s of tree) refs?.release('session', s.id);
+        // Unconditional pin invariant: never unpin and never archive any tree containing a pinned session.
+        if (hasPinnedInTree(tree)) {
+          try { log?.({ level: 'info', event: 'task_complete_archive_skipped_pinned', taskId: id, sessionId: c.snapshot.sessionId }); } catch {}
+        } else {
+          try {
+            await sessions.updateSession({ id: c.snapshot.sessionId, body: { archived: true }, owner: false });
+            for (const s of tree) refs?.release('session', s.id);
+            sessionArchived = true;
+          } catch (err) {
+            if (err instanceof BridgeError && err.code === 'session_pinned') {
+              try { log?.({ level: 'info', event: 'task_complete_archive_skipped_pinned', taskId: id, sessionId: c.snapshot.sessionId }); } catch {}
+            } else {
+              throw err;
+            }
+          }
+        }
       }
-      c = store.advance(id, 2, { sessionArchived: Boolean(c.snapshot.sessionId) });
+      c = store.advance(id, 2, { sessionArchived });
     }
     if (c.stage < 3) { await tasks.commentOwnerTask(id, { id: c.commentId, body: c.snapshot.comment }); c = store.advance(id, 3); }
     if (c.stage < 4) { await tasks.completeOwnerTask(id); c = store.advance(id, 4); }

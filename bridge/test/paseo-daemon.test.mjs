@@ -374,9 +374,10 @@ function archiveFixture() {
 function tidyFixture() {
   const calls = [], at = Date.parse('2026-11-09T12:00:00Z');
   const agents = [
-    // Every conversation archived eleven minutes ago: this one is tidied, and
-    // its pin goes first.
+    // Every conversation archived eleven minutes ago (unpinned): this one is tidied.
     { id: 'done', workspaceId: 'wks_done', status: 'closed', createdAt: '2026-11-09T11:40:00Z', archivedAt: '2026-11-09T11:45:00Z', labels: {} },
+    // Archived eleven minutes ago, but workspace is pinned: NEVER unpinned or archived.
+    { id: 'pinned-done', workspaceId: 'wks_pinned', status: 'closed', createdAt: '2026-11-09T11:40:00Z', archivedAt: '2026-11-09T11:45:00Z', labels: {} },
     // Two conversations, one still open: the workspace stays.
     { id: 'live-old', workspaceId: 'wks_live', status: 'closed', createdAt: '2026-11-09T10:00:00Z', archivedAt: '2026-11-09T10:05:00Z', labels: {} },
     { id: 'live', workspaceId: 'wks_live', status: 'idle', createdAt: '2026-11-09T11:40:00Z', labels: {} },
@@ -386,7 +387,8 @@ function tidyFixture() {
     { id: 'tree', workspaceId: 'wks_tree', status: 'closed', createdAt: '2026-11-09T11:40:00Z', archivedAt: '2026-11-09T11:45:00Z', labels: {} },
   ];
   const workspaces = [
-    { id: 'wks_done', workspaceKind: 'directory', pinnedAt: '2026-11-01T00:00:00Z' },
+    { id: 'wks_done', workspaceKind: 'directory', pinnedAt: null },
+    { id: 'wks_pinned', workspaceKind: 'directory', pinnedAt: '2026-11-01T00:00:00Z' },
     { id: 'wks_empty', workspaceKind: 'directory' }, // the owner may have just made it
     { id: 'wks_live', workspaceKind: 'directory' },
     { id: 'wks_fresh', workspaceKind: 'directory' },
@@ -478,30 +480,33 @@ test('a worktree workspace survives archiving its last agent', async () => {
   assert.deepEqual(f.calls, [['archive', 'other']]);
 });
 
-test('archiving the last conversation unpins its workspace before archiving it', async () => {
+test('archiving a session in a pinned workspace is unconditionally refused without unpinning or archiving', async () => {
   const f = archiveFixture();
   f.workspaces.find((w) => w.id === 'wks_a').pinnedAt = '2026-11-01T00:00:00Z';
-  await f.daemon.archive(['root']);
-  assert.deepEqual(f.calls, [['archive', 'root'], ['unpin', 'wks_a', false], ['archiveWorkspace', 'wks_a']]);
-});
-
-test('a workspace whose pin cannot be removed is not archived while still pinned', async () => {
-  const f = archiveFixture();
-  f.workspaces.find((w) => w.id === 'wks_a').pinnedAt = '2026-11-01T00:00:00Z';
-  f.client.setWorkspacePinned = async () => { throw new Error('pin refused'); };
-  await assert.rejects(f.daemon.archive(['root']), { code: 'paseo_unavailable' });
-  assert.deepEqual(f.calls, [['archive', 'root']]);
+  await assert.rejects(f.daemon.archive(['root']), { code: 'session_pinned' });
+  assert.deepEqual(f.calls, []);
+  assert.equal(f.workspaces.find((w) => w.id === 'wks_a').pinnedAt, '2026-11-01T00:00:00Z');
   assert.equal(f.workspaces.find((w) => w.id === 'wks_a').archived, undefined);
 });
 
-test('tidy archives only workspaces every conversation has left, ten minutes on', async () => {
+test('archiving a session with laa.pinned label is unconditionally refused', async () => {
+  const f = archiveFixture();
+  f.agents.find((a) => a.id === 'root').labels = { 'laa.pinned': 'true' };
+  await assert.rejects(f.daemon.archive(['root']), { code: 'session_pinned' });
+  assert.deepEqual(f.calls, []);
+  assert.equal(f.workspaces.find((w) => w.id === 'wks_a').archived, undefined);
+});
+
+test('tidy archives only unpinned workspaces every conversation has left, ten minutes on, and NEVER unpins pinned workspaces', async () => {
   const f = tidyFixture();
   const result = await f.daemon.tidyWorkspaces();
   assert.deepEqual(result.archived, ['wks_done']);
-  assert.equal(result.skipped, 4);
+  assert.equal(result.skipped, 5);
   assert.equal(result.failed, undefined);
-  assert.deepEqual(f.calls, [['unpin', 'wks_done', false], ['archiveWorkspace', 'wks_done']]);
+  assert.deepEqual(f.calls, [['archiveWorkspace', 'wks_done']]);
   assert.ok(f.archived.has('wks_done'));
+  assert.equal(f.archived.has('wks_pinned'), false);
+  assert.equal(f.workspaces.find((w) => w.id === 'wks_pinned').pinnedAt, '2026-11-01T00:00:00Z');
 });
 
 test('tidy with dryRun reports the targets and changes nothing', async () => {
@@ -519,7 +524,7 @@ test('one workspace that will not archive does not stop tidy and stays visible',
   const result = await f.daemon.tidyWorkspaces();
   assert.deepEqual(result.archived, []);
   assert.deepEqual(result.failed, ['wks_done']);
-  assert.equal(result.skipped, 5);
+  assert.equal(result.skipped, 6);
 });
 
 test('the regular sync tidies once per five minutes and a failure does not stop the sync', async (t) => {

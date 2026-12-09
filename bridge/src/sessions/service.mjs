@@ -37,6 +37,7 @@ import { ownerText, readConversation } from './history.mjs';
 import { readFirstPrompt } from './first-prompt.mjs';
 import { settleLocalImages } from './local-images.mjs';
 import { daemonSessionID, snapshot } from './daemon.mjs';
+import { collectPinnedSets, hasPinnedInTree, isPinnedLabel } from './pin-guard.mjs';
 import { pendingChanged } from './store.mjs';
 import { KEEP_SENT, MAX_ATTEMPTS, MAX_QUEUED, nextQueued, outboxEntries, queuedEntries, readiness } from './outbox.mjs';
 import { fastAvailable, fastValue } from './features.mjs';
@@ -565,7 +566,8 @@ export function createSessionService({
     // Marked before the call so a daemon that keeps failing is not retried on
     // every five-second sync.
     lastTidyAt = now();
-    await daemon.tidyWorkspaces({ now: now() }).catch(() => {});
+    const { pinnedWorkspaceIds, pinnedAgentIds } = collectPinnedSets(sessionStore.all());
+    await daemon.tidyWorkspaces({ now: now(), protectedWorkspaceIds: pinnedWorkspaceIds, protectedAgentIds: pinnedAgentIds }).catch(() => {});
   }
 
   let lastSyncAt = -Infinity;
@@ -672,7 +674,7 @@ export function createSessionService({
           queued: state.queued ?? 0,
           daemonStatus: a.status, // A pin promotes a row; an unpinned workspace says nothing, so a
           // favourite the owner set here survives a Paseo that has no pin yet.
-          favorite: pins?.get(workspaceId) === true ? true : undefined, archivedAt: null, daemonArchivedAt: a.archivedAt ?? null,
+          favorite: (pins?.get(a.workspaceId) === true || pins?.get(workspaceId) === true || isPinnedLabel(a.labels)) ? true : undefined, archivedAt: null, daemonArchivedAt: a.archivedAt ?? null,
           version: previous?.version ?? 1, delegate: { sessionId: a.id },
           createdAt: a.createdAt, updatedAt: a.updatedAt, sourceUpdatedAt: a.updatedAt,
           observedAt: new Date(now()).toISOString(), attentionTimestamp: a.attentionTimestamp ?? a.updatedAt, attentionReason: a.attentionReason, requiresAttention: a.requiresAttention };
@@ -1514,16 +1516,36 @@ export function createSessionService({
       const status = await daemon.setFast(existing.delegate.sessionId, fast);
       applyObservation(id, status);
     }
+    // Unconditional pin invariant:
+    // 1) Automated (non-owner) callers may NEVER unpin a pinned session.
+    // 2) No caller may archive a pinned session or a tree containing a pinned session
+    //    (even if `{ archived: true, favorite: false }` is combined in one request).
+    if (favorite === false && existing.favorite === true && !owner) {
+      throw conflict('session_pinned', 'automated callers cannot unpin a pinned session');
+    }
+    const { pinnedWorkspaceIds, pinnedAgentIds } = collectPinnedSets(sessionStore.all());
+    const archiving = archived !== undefined && Boolean(existing.archivedAt || existing.daemonArchivedAt) !== archived;
+    const tree = archived === true ? sessionTree(existing) : [existing];
+    if (archived === true) {
+      if (existing.favorite === true || isPinnedLabel(existing.labels) || hasPinnedInTree(tree, { pinnedWorkspaceIds, pinnedAgentIds })) {
+        throw conflict('session_pinned', 'a pinned session in this tree cannot be archived; unpin it explicitly first');
+      }
+    }
     // A workspace's pin is where Paseo keeps the same choice. Sessions in the
     // home workspace, and a daemon that is not connected, keep the Bridge-only
-    // behaviour they had.
+    // behaviour they had; we also mirror `laa.pinned` onto the Work agent itself
+    // so home-workspace pins are enforced inside the Work engine too.
     const mirror = favorite !== undefined && Boolean(existing.favorite) !== favorite
       && existing.workspaceId && existing.workspaceId !== HOME_WORKSPACE_ID ? favorite : null;
-    const archiving = archived !== undefined && Boolean(existing.archivedAt || existing.daemonArchivedAt) !== archived;
-    const tree = archiving && archived ? sessionTree(existing) : [existing];
     if (archiving && daemon) {
-      if (archived) await daemon.archive(tree.map((row) => row.delegate?.sessionId).filter(Boolean));
-      else if (existing.daemonArchivedAt) await daemon.unarchive(existing.delegate.sessionId);
+      if (archived) {
+        await daemon.archive(tree.map((row) => row.delegate?.sessionId).filter(Boolean), {
+          protectedWorkspaceIds: pinnedWorkspaceIds,
+          protectedAgentIds: pinnedAgentIds,
+        });
+      } else if (existing.daemonArchivedAt) {
+        await daemon.unarchive(existing.delegate.sessionId);
+      }
     }
     const setArchived = (current) => {
       if (Boolean(current.archivedAt || current.daemonArchivedAt) === archived) return [];
@@ -1560,6 +1582,9 @@ export function createSessionService({
       }
     }
     invalidateSync();
+    if (favorite !== undefined && Boolean(existing.favorite) !== favorite && daemon && typeof daemon.setAgentPinned === 'function' && existing.delegate?.sessionId) {
+      await daemon.setAgentPinned(existing.delegate.sessionId, favorite).catch(() => {});
+    }
     return { session: updated?.record ?? requireSession(id) };
   }
 

@@ -3,6 +3,7 @@
 // needs bounded recovery, is parked, or is active.
 import { parseSlip } from '../flow/parse.mjs';
 import { projectRequirements } from '../routes/project-requirements.mjs';
+import { collectPinnedSets, isDaemonWorkspaceId, isPinnedLabel } from './pin-guard.mjs';
 
 export const CONTINUOUS_DIRECTIVE_RE = /\b(?:continuous(?:ly)?\s+(?:session|loop|run|mode|execution|monitoring|hunt|search|research|accumulation|operation|work|task)|mode\s*[:=]\s*continuous|continuous\s*[:=]\s*true|run\s+continuously|keep\s+running|keep[- _]open|until[- ]?(?:complete|completed|done|finished|resolved)|until\s+all\s+\S+(?:\s+\S+){0,3}\s+(?:complete|completed|done|finished)|24\s*\/\s*7|24x7|do\s+not\s+(?:auto[- ]?)?archive|never\s+(?:auto[- ]?)?archive|no[- _]auto[- _]archive|don'?t\s+stop\s+until|never\s+stop)\b|(?:24時間(?:RSI|稼働|運用|監視|探索|継続|本完遂)?|継続セッション|継続実行|継続運用|継続監視|継続探索|常時稼働|常駐稼働|完了まで継続|完遂まで|終わるまで継続|自動アーカイブ禁止|自動保管禁止|アーカイブ禁止|止めずに続け)/iu;
 const NEGATED_RESIDUAL_NOTE_RE = /残件(?:は|も)?(?:なし|ゼロ|0件?|ありません)|問題(?:は|も)?(?:なし|ありません)|エラー(?:は|も)?(?:なし|ゼロ|0件?)|未確認(?:は|も)?(?:なし|0件?)|ブロッカー(?:は)?なし|\bno\s+(?:residuals?|blockers?|caveats?|issues?|errors?)\b/giu;
@@ -54,7 +55,9 @@ export function sessionDisposition(session, ctx = {}) {
   if (ACTIVE_PHASES.has(session.phase) || session.daemonStatus === 'running') blockers.push('running');
   if (Number(ctx.activeChildren ?? 0) > 0) blockers.push('active_children');
   if (session.favorite === true) blockers.push('favorite');
-  if (session.labels?.['laa.pinned'] || session.labels?.['laa.owner']) blockers.push('pinned');
+  if (isPinnedLabel(session.labels) || session.labels?.['laa.owner'] || ctx.isWorkspacePinned || ctx.hasPinnedDescendant) {
+    blockers.push('pinned');
+  }
   if (String(session.createdBy ?? '').startsWith('dev_')) blockers.push('owner_device');
   if (isContinuousSessionRow(session, ctx.extraContinuousTexts ?? [])) blockers.push('continuous');
   if (ctx.hasOpenDecision) blockers.push('open_decision');
@@ -187,11 +190,24 @@ export function buildLifecycleContextMap({ sessionStore, projectStore, followupS
       if (info.note) verdictNoteBySid.set(sid, info.note);
     }
   }
+  const allSessions = sessionStore?.all?.() ?? [];
+  const { pinnedWorkspaceIds } = collectPinnedSets(allSessions);
+  const byId = new Map(allSessions.filter(Boolean).map((row) => [row.id, row]));
+  const pinnedDescendantParents = new Set();
   const activeChildrenByParent = new Map();
-  for (const row of sessionStore?.all?.() ?? []) {
+  for (const row of allSessions) {
     if (!row?.parentId || row.archivedAt || row.daemonArchivedAt || row.daemonDeletedAt) continue;
     if (ACTIVE_PHASES.has(row.phase) || row.daemonStatus === 'running') {
       activeChildrenByParent.set(row.parentId, (activeChildrenByParent.get(row.parentId) ?? 0) + 1);
+    }
+    if (row.favorite === true || isPinnedLabel(row.labels) || row.labels?.['laa.owner']) {
+      let cur = row.parentId;
+      const seen = new Set();
+      while (cur && !seen.has(cur)) {
+        seen.add(cur);
+        pinnedDescendantParents.add(cur);
+        cur = byId.get(cur)?.parentId ?? null;
+      }
     }
   }
   return {
@@ -201,6 +217,8 @@ export function buildLifecycleContextMap({ sessionStore, projectStore, followupS
       const firstMap = (map) => { for (const k of keys) if (map.has(k)) return map.get(k); return null; };
       return {
         activeChildren: activeChildrenByParent.get(row.id) ?? 0,
+        isWorkspacePinned: Boolean(isDaemonWorkspaceId(row.workspaceId) && pinnedWorkspaceIds.has(row.workspaceId)),
+        hasPinnedDescendant: pinnedDescendantParents.has(row.id),
         hasOpenDecision: Boolean(decisions?.hasOpen?.(row)),
         hasUnackedInbox: hasAny(unackedInboxSids),
         hasBusyFlowPackage: hasAny(busyFlowSids),

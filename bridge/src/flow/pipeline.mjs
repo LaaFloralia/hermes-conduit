@@ -31,6 +31,7 @@ import { pickStaff, readRoster } from './staffing.mjs';
 import { CLOSED_STATES, PACKAGE_ID } from './store.mjs';
 import { evaluateVerificationStages, extractOriginalItems, missingStagesMessage, selectVerifierRoute } from './verify-stages.mjs';
 import { FLOW_SETTLED, settledFlowDecisions } from '../decisions/settled.mjs';
+import { collectPinnedSets, hasPinnedInTree, isPinnedLabel } from '../sessions/pin-guard.mjs';
 
 // A temporary Gemini API override maps every allowed profile to pi-api-*; the seat gate stands aside then.
 const apiOverrideRoutes = (cfg) => (cfg.implementation?.allowedProfiles ?? []).some((id) => id.startsWith('pi-api-'));
@@ -306,7 +307,27 @@ export function createFlowPipeline({ flows, inbox, requirements, projects, sessi
   ) {
     if (!sessionId || typeof runners.archive !== 'function') return false;
     const row = sessionStore.get(sessionId);
-    if (!row || row.archivedAt || row.daemonArchivedAt || row.daemonDeletedAt || row.favorite === true) return false;
+    if (!row || row.archivedAt || row.daemonArchivedAt || row.daemonDeletedAt) return false;
+    // Unconditional pin invariant: never auto-archive a pinned session, a session in a
+    // pinned workspace, or a parent whose descendant is pinned.
+    if (row.favorite === true || isPinnedLabel(row.labels)) {
+      report('flow_session_auto_archive_blocked', { sessionId, reason, gate: 'pinned' });
+      return false;
+    }
+    if (typeof sessionStore.all === 'function') {
+      const allRows = sessionStore.all();
+      const { pinnedWorkspaceIds, pinnedAgentIds } = collectPinnedSets(allRows);
+      const tree = [row];
+      for (const cur of tree) {
+        for (const child of allRows) {
+          if (child?.parentId === cur.id && !tree.includes(child)) tree.push(child);
+        }
+      }
+      if (hasPinnedInTree(tree, { pinnedWorkspaceIds, pinnedAgentIds })) {
+        report('flow_session_auto_archive_blocked', { sessionId, reason, gate: 'pinned_tree' });
+        return false;
+      }
+    }
     if (!afterStop && (['running', 'starting', 'working', 'created'].includes(row.phase) || row.daemonStatus === 'running')) return false;
     if (decisions?.hasOpen?.(row)) return false;
     if (pendingSessionIds && pendingSessionIds.has(sessionId)) return false;

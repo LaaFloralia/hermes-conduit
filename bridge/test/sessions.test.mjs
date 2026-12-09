@@ -947,6 +947,12 @@ test('favourite and archive organise the list; worktree sessions stay out of the
 
   const child = await createSession(ctx, { requestId: 'req-child', parentId: a.id }, 'k-child-arc');
   assert.equal(child.status, 201);
+  // A pinned (favorite) session cannot be archived until explicitly unpinned.
+  const blockedParent = await ctx.bridge.request(`/v1/sessions/${a.id}`, { method: 'PATCH', token: ctx.token, key: 'k-parent-arc-blocked', body: { archived: true } });
+  assert.equal(blockedParent.status, 409);
+  assert.equal(blockedParent.body.error.code, 'session_pinned');
+  const unfav = await ctx.bridge.request(`/v1/sessions/${a.id}`, { method: 'PATCH', token: ctx.token, key: 'k-unfav', body: { favorite: false } });
+  assert.equal(unfav.body.data.favorite, false);
   const parent = await ctx.bridge.request(`/v1/sessions/${a.id}`, { method: 'PATCH', token: ctx.token, key: 'k-parent-arc', body: { archived: true } });
   assert.ok(parent.body.data.archivedAt);
   assert.deepEqual((await ids('?archived=only')).sort(), [a.id, b.id, child.body.data.id].sort());
