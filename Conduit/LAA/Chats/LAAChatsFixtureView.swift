@@ -49,9 +49,16 @@ struct LAAChatsFixtureView: View {
                              lastMessageAt: Date().addingTimeInterval(-3_600)),
             LAAChatsGroupRow(group: LAAGroup(id: "team", kind: .custom, name: LAALabCaptureFixture.expanded("LAA team"),
                                              members: ["laa-monet", "laa-cos", "laa-cto"], main: "laa-cto",
-                                             context: "", sessionID: "fixture-team"))
+                                             context: "", sessionID: "fixture-team"),
+                             // A reply that is only Drive links, read through the production preview.
+                             lastMessage: LAAChatsPreview.groupExcerpt(role: .assistant, text: Self.driveReply, speaker: "laa-cto"),
+                             lastMessageAt: Date().addingTimeInterval(-7_200))
         ]
     }
+    private static let driveReply = """
+        hortensia://drive?account=workspace&id=fixture-atelier-v2&kind=file
+        [Atelier v2](hortensia://drive?account=workspace&id=fixture-atelier-v2&kind=file)
+        """
     private var snapshot: LAAChatsSnapshot {
         let people = LAAStaff.allCases.map {
             LAAChatsPerson(profile: "laa-\($0.rawValue)", name: LAALabCaptureFixture.expanded($0.name), role: $0.role, available: mode != "offline",
