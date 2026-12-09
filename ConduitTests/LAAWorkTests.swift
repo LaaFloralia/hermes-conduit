@@ -1017,5 +1017,49 @@ final class LAAWorkTests: XCTestCase {
             .bottom
         )
     }
+
+    /// A busy picture of `pixels` drawn as `tile`-pixel squares in a fixed pseudo-random order,
+    /// held at `scale` (3 is an iPhone screenshot as UIKit hands it over).
+    private func busyPicture(pixels: CGSize, tile: CGFloat, scale: CGFloat) -> UIImage {
+        let format = UIGraphicsImageRendererFormat.default()
+        format.scale = scale
+        let points = CGSize(width: pixels.width / scale, height: pixels.height / scale)
+        var seed: UInt64 = 0x2545F4914F6CDD1D
+        func next() -> CGFloat {
+            seed = seed &* 6364136223846793005 &+ 1442695040888963407
+            return CGFloat((seed >> 33) & 0xFF) / 255
+        }
+        return UIGraphicsImageRenderer(size: points, format: format).image { context in
+            let step = tile / scale
+            var y: CGFloat = 0
+            while y < points.height {
+                var x: CGFloat = 0
+                while x < points.width {
+                    UIColor(red: next(), green: next(), blue: next(), alpha: 1).setFill()
+                    context.fill(CGRect(x: x, y: y, width: step, height: step))
+                    x += step
+                }
+                y += step
+            }
+        }
+    }
+
+    func testWorkPicturesFitTheUploadWithoutAskingToShrink() throws {
+        // An iPhone screenshot (1320 × 2868 px at scale 3) and a large busy photo both go up:
+        // at most 900 000 bytes, longest side at most 1600 px, never refused.
+        let screenshot = busyPicture(pixels: CGSize(width: 1320, height: 2868), tile: 6, scale: 3)
+        let photo = busyPicture(pixels: CGSize(width: 4032, height: 3024), tile: 4, scale: 1)
+        for picture in [screenshot, photo] {
+            let data = try XCTUnwrap(LAAWorkMessageForm.attachmentJPEG(picture))
+            XCTAssertLessThanOrEqual(data.count, 900_000)
+            let sent = try XCTUnwrap(UIImage(data: data))
+            XCTAssertLessThanOrEqual(max(sent.size.width * sent.scale, sent.size.height * sent.scale), 1600)
+        }
+        // A small picture keeps its own size rather than being enlarged.
+        let small = busyPicture(pixels: CGSize(width: 300, height: 200), tile: 10, scale: 1)
+        let kept = try XCTUnwrap(UIImage(data: XCTUnwrap(LAAWorkMessageForm.attachmentJPEG(small))))
+        XCTAssertEqual(kept.size.width * kept.scale, 300)
+        XCTAssertEqual(kept.size.height * kept.scale, 200)
+    }
 }
 #endif

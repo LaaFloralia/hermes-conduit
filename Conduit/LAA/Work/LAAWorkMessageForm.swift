@@ -350,12 +350,39 @@ struct LAAWorkMessageForm: View {
     }
     #endif
 
+    /// The JPEG a Work Session picture goes up as: at most `maxBytes` (four fit the Bridge's
+    /// 4 MiB image budget) with the longest side capped at 1600 pixels. The renderer works at
+    /// scale 1 — at the screen's scale an iPhone screenshot came out three times that size and
+    /// was refused — and quality, then size, steps down until the picture fits, so an ordinary
+    /// screenshot or photo goes up without asking the owner to shrink it.
+    static func attachmentJPEG(_ image: UIImage, maxBytes: Int = 900_000) -> Data? {
+        let pixels = CGSize(width: image.size.width * image.scale, height: image.size.height * image.scale)
+        let longest = max(pixels.width, pixels.height)
+        guard longest > 0 else { return nil }
+        let format = UIGraphicsImageRendererFormat.default()
+        format.scale = 1
+        format.opaque = true
+        var tried = Set<Int>()
+        for cap: CGFloat in [1600, 1280, 1024, 800] {
+            let side = min(cap, longest)
+            guard tried.insert(Int(side.rounded())).inserted else { continue }
+            let factor = side / longest
+            let size = CGSize(width: max(1, (pixels.width * factor).rounded()), height: max(1, (pixels.height * factor).rounded()))
+            let resized = UIGraphicsImageRenderer(size: size, format: format).image { context in
+                UIColor.white.setFill()
+                context.fill(CGRect(origin: .zero, size: size))
+                image.draw(in: CGRect(origin: .zero, size: size))
+            }
+            for quality: CGFloat in [0.7, 0.55, 0.4] {
+                if let data = resized.jpegData(compressionQuality: quality), data.count <= maxBytes { return data }
+            }
+        }
+        return nil
+    }
+
     private func addImage(_ image: UIImage) {
         guard attachments.count < 4 else { error = "画像は4枚までです。"; return }
-        let scale = min(1, 1600 / max(image.size.width, image.size.height))
-        let size = CGSize(width: image.size.width * scale, height: image.size.height * scale)
-        let resized = UIGraphicsImageRenderer(size: size).image { _ in image.draw(in: CGRect(origin: .zero, size: size)) }
-        guard let data = resized.jpegData(compressionQuality: 0.7), data.count <= 900_000 else { error = "画像を小さくして再追加してください。"; return }
+        guard let data = Self.attachmentJPEG(image) else { error = "画像を小さくして再追加してください。"; return }
         attachments.append(Attachment(id: UUID().uuidString, name: "画像\(attachments.count + 1)", uri: "data:image/jpeg;base64," + data.base64EncodedString(), mimeType: "image/jpeg", kind: .image))
         saveDraft(text)
     }
