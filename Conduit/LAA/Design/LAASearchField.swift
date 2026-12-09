@@ -25,22 +25,51 @@ struct LAASearchField: View {
 
     @Environment(\.laaDesktop) private var desktop
     @Environment(\.dynamicTypeSize) private var typeSize
+    @Environment(\.accessibilityReduceMotion) private var systemReduceMotion
+    @Environment(\.laaForceReduceMotion) private var forceReduceMotion
+    @Namespace private var searchGlass
+
+    private enum TrailingAction: Equatable {
+        case none, clear, dismiss
+    }
+
+    private var reduceMotion: Bool { systemReduceMotion || forceReduceMotion }
     private var isFocused: Bool { focus?.wrappedValue == true }
+    private var trailingAction: TrailingAction {
+        if !text.isEmpty { return .clear }
+        if showsDismissWhenFocused && isFocused { return .dismiss }
+        return .none
+    }
     /// Compact visual bar height (36pt iPhone matching Work inner tab bar, 28pt scaled Mac)
     /// while outer padding preserves the 44pt iPhone touch target (owner, 2026-12-07).
     private var visualHeight: CGFloat {
         desktop ? LAATabHeaderLayout.innerTabTrackHeightMac : LAATabHeaderLayout.innerTabTrackHeightIPhone
     }
 
-    var body: some View {
+    private var dropletTransition: AnyTransition {
+        if reduceMotion { return .opacity }
+        return .scale(scale: 0.84).combined(with: .opacity)
+    }
+
+    @ViewBuilder var body: some View {
+        if glass {
+            LAAGlassClusterScope(spacing: LAASpace.s8) {
+                bar
+            }
+        } else {
+            bar
+        }
+    }
+
+    private var bar: some View {
         let hitPad: CGFloat = desktop ? 0 : max(0, (LAASpacing.minimumTouchTarget - visualHeight) / 2)
-        HStack(spacing: LAASpacing.x2) {
+        return HStack(spacing: LAASpacing.x2) {
             Image(systemName: "magnifyingglass")
                 .laaTextStyle(.secondary)
                 .foregroundStyle(LAAColor.secondaryText)
                 .accessibilityHidden(true)
             field
-            if !text.isEmpty {
+            if trailingAction == .clear {
                 Button(action: clear) {
                     Image(systemName: "xmark.circle.fill")
                         .laaTextStyle(.secondary)
@@ -48,11 +77,12 @@ struct LAASearchField: View {
                         .frame(minWidth: visualHeight, minHeight: visualHeight)
                         .contentShape(Rectangle())
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(LAATactilePressButtonStyle())
                 .accessibilityLabel(Text(verbatim: LAACopy.searchClear))
                 .accessibilityIdentifier("\(identifier).clear")
                 .macTooltip(LAACopy.searchClear)
-            } else if showsDismissWhenFocused && isFocused {
+                .transition(dropletTransition)
+            } else if trailingAction == .dismiss {
                 Button(action: leaveField) {
                     Text(verbatim: "完了")
                         .laaTextStyle(.secondary)
@@ -62,18 +92,20 @@ struct LAASearchField: View {
                         .frame(minHeight: visualHeight)
                         .contentShape(Rectangle())
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(LAATactilePressButtonStyle())
                 .accessibilityLabel(Text(verbatim: "検索を閉じる"))
                 .accessibilityIdentifier("\(identifier).dismiss")
+                .transition(dropletTransition)
             }
         }
+        .animation(LAAGlassMotion.spring(.snappy, reduceMotion: reduceMotion), value: trailingAction)
         // Compact vertical profile matching Work's inner tab bar height; outer
         // transparent vertical padding preserves a full 44pt iPhone touch target.
         .padding(.leading, LAASpacing.x3)
         .padding(.trailing, LAASpacing.x1)
         .frame(minHeight: visualHeight)
         .frame(height: typeSize.isAccessibilitySize ? nil : visualHeight)
-        .modifier(LAASearchFieldFace(glass: glass))
+        .modifier(LAASearchFieldFace(glass: glass, namespace: searchGlass))
         .padding(.vertical, hitPad)
         .contentShape(Rectangle())
     }
@@ -99,7 +131,9 @@ struct LAASearchField: View {
     }
 
     private func clear() {
-        text = ""
+        LAAGlassMotion.perform(.snappy, reduceMotion: reduceMotion) {
+            text = ""
+        }
         leaveField()
     }
 
@@ -113,13 +147,16 @@ struct LAASearchField: View {
 
 private struct LAASearchFieldFace: ViewModifier {
     let glass: Bool
+    let namespace: Namespace.ID
+
     @ViewBuilder func body(content: Content) -> some View {
         if glass {
-            content.laaGlass(in: Capsule())
+            // laa-design:allow pill Interactive Liquid Glass search bar follows OS capsule geometry.
+            content.laaInteractiveGlass(in: Capsule(), interactive: true, glassID: "search.field", namespace: namespace)
         } else {
             let shape = RoundedRectangle(cornerRadius: LAAKit.LAARadius.button, style: .continuous)
             content.background(LAAColor.surface, in: shape)
-                .overlay(shape.stroke(LAAColor.separator, lineWidth: 1))
+                .overlay(shape.stroke(LAAColor.separator, lineWidth: LAAStroke.rule))
         }
     }
 }

@@ -182,20 +182,43 @@ private struct LAAComposerGlass<S: InsettableShape>: ViewModifier {
     let fill: Color?
     let interactive: Bool
     @Environment(\.laaBackgroundKind) private var kind
-    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+    @Environment(\.accessibilityReduceTransparency) private var systemReduceTransparency
+    @Environment(\.laaForceReduceTransparency) private var forceReduceTransparency
     @Environment(\.colorSchemeContrast) private var contrast
 
+    private var reduceTransparency: Bool { systemReduceTransparency || forceReduceTransparency }
+
     @ViewBuilder func body(content: Content) -> some View {
-        if #available(iOS 26.0, *), !reduceTransparency, kind != .photo {
-            let glass = Glass.regular.tint(fill)
-            content
-                .glassEffect(interactive ? glass.interactive() : glass, in: shape)
-                .overlay { if contrast == .increased { shape.strokeBorder(LAAColor.separator, lineWidth: 1) } }
+        if kind == .photo {
+            opaqueSurface(content)
+        } else if let fill {
+            if #available(iOS 26.0, *), !reduceTransparency {
+                let glass = Glass.regular.tint(fill)
+                content
+                    .glassEffect(interactive ? glass.interactive() : glass, in: shape)
+                    .overlay {
+                        if contrast == .increased {
+                            shape.strokeBorder(LAAColor.text, lineWidth: LAAStroke.rule)
+                                .allowsHitTesting(false)
+                                .accessibilityHidden(true)
+                        }
+                    }
+            } else {
+                opaqueSurface(content)
+            }
         } else {
-            content
-                .background(fill ?? LAAColor.surface, in: shape)
-                .overlay { shape.strokeBorder(LAAColor.separator, lineWidth: 1) }
+            content.laaInteractiveGlass(in: shape, interactive: interactive)
         }
+    }
+
+    private func opaqueSurface(_ content: Content) -> some View {
+        content
+            .background(fill ?? LAAColor.surface, in: shape)
+            .overlay {
+                shape.strokeBorder(contrast == .increased ? LAAColor.text : LAAColor.separator, lineWidth: LAAStroke.rule)
+                    .allowsHitTesting(false)
+                    .accessibilityHidden(true)
+            }
     }
 }
 
@@ -211,14 +234,12 @@ private struct LAAComposerPhotoSurface: ViewModifier {
 }
 
 /// One glass group for the composer, kept apart at rest: neighbouring
-/// controls must not melt into each other.
+/// controls must not melt into each other. Routed through `LAAGlassClusterScope`
+/// so composers hosted inside `LAAWorkingCluster` never nest a second glass
+/// container, while standalone composers still receive one outer container.
 private struct LAAComposerGlassGroup: ViewModifier {
-    @ViewBuilder func body(content: Content) -> some View {
-        if #available(iOS 26.0, *) {
-            GlassEffectContainer(spacing: 0) { content }
-        } else {
-            content
-        }
+    func body(content: Content) -> some View {
+        LAAGlassClusterScope(spacing: 0) { content }
     }
 }
 

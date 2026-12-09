@@ -363,7 +363,7 @@ struct LAAWorkSessionDetail: View {
                             .frame(minHeight: LAAConversationHeaderLayout.controlHeight)
                             .contentShape(Rectangle())
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(LAATactilePressButtonStyle())
                     .accessibilityLabel(Text(verbatim: session.name + "、" + LAAWorkPresentation.phase(session.phase)))
                     .accessibilityHint(Text(verbatim: "Show First Prompt"))
                     .accessibilityIdentifier("work.session.detail.title")
@@ -1405,8 +1405,10 @@ private struct LAAWorkSessionHeaderGlass: ViewModifier {
             .background {
                 if clear { LAAColor.surface }
             }
+            // laa-design:allow pill Session header pill clips photo backing to match its OS glass capsule.
             .clipShape(Capsule())
-            .laaGlassCapsule(interactive: false, tinted: false)
+            // laa-design:allow pill Session header pill uses OS Liquid Glass capsule geometry.
+            .laaInteractiveGlass(in: Capsule(), interactive: false)
     }
 }
 #endif

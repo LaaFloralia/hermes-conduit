@@ -10,9 +10,21 @@ struct LAAWorkSectionSelector: View {
     let decisions: Int
     @Environment(\.dynamicTypeSize) private var typeSize
     @Environment(\.laaDesktop) private var desktop
+    @Environment(\.accessibilityReduceMotion) private var systemReduceMotion
+    @Environment(\.laaForceReduceMotion) private var forceReduceMotion
+    @Environment(\.colorSchemeContrast) private var contrast
+    @Namespace private var workPill
     @State private var hovered: Section?
+    @State private var trackWidth: CGFloat = 0
+    @State private var dragX: CGFloat? = nil
+    @State private var dragHoverIndex: Int? = nil
+    @State private var suppressTap = false
+    @GestureState private var fingerDown = false
 
     static let sections: [Section] = Section.allCases
+    private static var trackSpace: String { "laa.work.section.track" }
+    private var reduceMotion: Bool { systemReduceMotion || forceReduceMotion }
+    private var isDragging: Bool { dragX != nil }
     private var hit: CGFloat { desktop ? LAAControl.Mac.hitArea * LAAType.platformScale : LAAControl.IPhone.hitArea }
     private var control: LAAControlSize { desktop ? LAAControl.Mac.secondary : LAAControl.IPhone.compact }
     private var iphoneTrackHeight: CGFloat { LAATabHeaderLayout.innerTabTrackHeightIPhone }
@@ -49,10 +61,22 @@ struct LAAWorkSectionSelector: View {
                         .scrollBounceBehavior(.basedOnSize, axes: .horizontal)
                         .onAppear { reader.scrollTo(selection, anchor: .center) }
                         .onChange(of: selection) { _, now in
-                            withAnimation(.snappy) { reader.scrollTo(now, anchor: .center) }
+                            LAAGlassMotion.perform(.snappy, reduceMotion: reduceMotion) {
+                                reader.scrollTo(now, anchor: .center)
+                            }
                         }
                     }
                 }
+            }
+        }
+        .sensoryFeedback(.selection, trigger: selection)
+        .sensoryFeedback(.selection, trigger: dragHoverIndex) { old, new in
+            old != nil && new != nil && old != new
+        }
+        .onChange(of: fingerDown) { _, down in
+            guard !down else { return }
+            Task { @MainActor in
+                if !fingerDown, dragX != nil { endSlide() }
             }
         }
         .accessibilityElement(children: .contain)
@@ -61,21 +85,35 @@ struct LAAWorkSectionSelector: View {
 
     private func row(_ sections: ArraySlice<Section>, equal: Bool) -> some View {
         let items = Array(sections)
-        return HStack(spacing: 0) {
+        let supportsSlide = useCapsuleTrack && equal && items.count > 1
+        let inset = CGFloat(LAASpace.s4)
+        let itemWidth = max(1, (trackWidth - 2 * inset) / CGFloat(max(items.count, 1)))
+        let activeSection: Section = (supportsSlide ? dragHoverIndex.flatMap { items.indices.contains($0) ? items[$0] : nil } : nil) ?? selection
+
+        let track = HStack(spacing: 0) {
             ForEach(Array(items.enumerated()), id: \.element) { index, section in
                 let selected = selection == section
+                let lit = activeSection == section
                 if !desktop && index > 0 {
                     Rectangle()
                         .fill(LAAColor.separator)
                         .frame(width: LAAStroke.rule, height: LAASpace.s12)
-                        .opacity(Self.showsDivider(before: index, in: items, selection: selection) ? 1 : 0)
+                        .opacity(Self.showsDivider(before: index, in: items, selection: activeSection) ? 1 : 0)
                         .accessibilityHidden(true)
                 }
-                Button { selection = section } label: {
+                Button {
+                    guard !suppressTap else {
+                        suppressTap = false
+                        return
+                    }
+                    LAAGlassMotion.perform(.snappy, reduceMotion: reduceMotion) {
+                        selection = section
+                    }
+                } label: {
                     HStack(spacing: LAASpace.s4) {
                         Text(verbatim: section.title)
-                            .laaFont(control.label, weight: selected ? .semibold : .medium)
-                            .foregroundStyle(selected ? LAAColor.link : LAAColor.text)
+                            .laaFont(control.label, weight: lit ? .semibold : .medium)
+                            .foregroundStyle(lit ? LAAColor.link : LAAColor.text)
                             .lineLimit(1)
                         LAANotificationBadge(count: count(section), size: .compact, separationRing: false)
                             .accessibilityHidden(true)
@@ -86,20 +124,24 @@ struct LAAWorkSectionSelector: View {
                                minHeight: useCapsuleTrack ? (iphoneTrackHeight - LAASpace.s8) : hit)
                         .background {
                             if selected && useCapsuleTrack {
-                                // laa-design:allow pill Selection inside the glass segmented bar follows the OS shape.
-                                Capsule()
-                                    .fill(LAAColor.selectionFill)
-                                    .overlay(
-                                        // laa-design:allow pill Matching subtle outline for crisp glass contrast.
-                                        Capsule().strokeBorder(LAAColor.link.opacity(0.28), lineWidth: LAAStroke.rule)
-                                    )
+                                if !(supportsSlide && isDragging) {
+                                    LAAGlassTravelingLens(id: "work.section.pill", in: workPill)
+                                }
                             } else if selected && !desktop {
-                                RoundedRectangle(cornerRadius: control.radius, style: .continuous)
+                                let shape = RoundedRectangle(cornerRadius: control.radius, style: .continuous)
+                                let pill = shape
                                     .fill(LAAColor.selectionFill)
                                     .overlay(
-                                        RoundedRectangle(cornerRadius: control.radius, style: .continuous)
-                                            .strokeBorder(LAAColor.link.opacity(0.28), lineWidth: LAAStroke.rule)
+                                        shape.strokeBorder(
+                                            contrast == .increased ? LAAColor.text : LAAColor.link.opacity(0.28),
+                                            lineWidth: LAAStroke.rule
+                                        )
                                     )
+                                if !reduceMotion {
+                                    pill.matchedGeometryEffect(id: "work.section.pill", in: workPill)
+                                } else {
+                                    pill
+                                }
                             } else if desktop && hovered == section && !selected {
                                 RoundedRectangle(cornerRadius: control.radius)
                                     .fill(LAAColor.subtleSurface)
@@ -127,7 +169,76 @@ struct LAAWorkSectionSelector: View {
         }
         .padding(.horizontal, LAASpace.s4)
         .frame(height: useCapsuleTrack ? iphoneTrackHeight : nil)
+        .background(alignment: .leading) {
+            if supportsSlide, let x = dragX, trackWidth > 2 * inset {
+                let center = LAAGlassTravelingLens.clampedCenterX(x, count: items.count, itemWidth: itemWidth, inset: inset)
+                LAAGlassTravelingLens(lifted: true)
+                    .frame(width: itemWidth, height: iphoneTrackHeight - LAASpace.s8)
+                    .offset(x: center - itemWidth / 2)
+                    .animation(LAAGlassMotion.follow(reduceMotion: reduceMotion), value: dragX)
+            }
+        }
         .modifier(LAAWorkSectionTrackModifier(desktop: desktop, capsule: useCapsuleTrack, radius: control.radius))
+
+        return applySlideIfNeeded(
+            track,
+            enabled: supportsSlide,
+            items: items,
+            itemWidth: itemWidth,
+            inset: inset
+        )
+    }
+
+    @ViewBuilder
+    private func applySlideIfNeeded<V: View>(
+        _ content: V,
+        enabled: Bool,
+        items: [Section],
+        itemWidth: CGFloat,
+        inset: CGFloat
+    ) -> some View {
+        if enabled {
+            content
+                .coordinateSpace(.named(Self.trackSpace))
+                .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width in
+                    if abs(width - trackWidth) >= 0.5 { trackWidth = width }
+                }
+                .simultaneousGesture(slideGesture(items: items, itemWidth: itemWidth, inset: inset))
+        } else {
+            content
+        }
+    }
+
+    private func slideGesture(items: [Section], itemWidth: CGFloat, inset: CGFloat) -> some Gesture {
+        DragGesture(minimumDistance: 6, coordinateSpace: .named(Self.trackSpace))
+            .updating($fingerDown) { _, down, _ in down = true }
+            .onChanged { value in
+                guard items.count > 1, trackWidth > 2 * inset else { return }
+                if dragX == nil, abs(value.translation.height) > abs(value.translation.width) {
+                    return
+                }
+                let x = value.location.x
+                let hover = LAAGlassTravelingLens.index(atX: x, count: items.count, itemWidth: itemWidth, inset: inset)
+                dragX = x
+                if hover != dragHoverIndex { dragHoverIndex = hover }
+            }
+            .onEnded { value in
+                guard dragX != nil else { return }
+                let targetIndex = LAAGlassTravelingLens.index(atX: value.location.x, count: items.count, itemWidth: itemWidth, inset: inset)
+                endSlide()
+                suppressTap = true
+                Task { @MainActor in suppressTap = false }
+                if items.indices.contains(targetIndex), items[targetIndex] != selection {
+                    LAAGlassMotion.perform(.snappy, reduceMotion: reduceMotion) {
+                        selection = items[targetIndex]
+                    }
+                }
+            }
+    }
+
+    private func endSlide() {
+        dragX = nil
+        dragHoverIndex = nil
     }
 
     private func count(_ section: Section) -> Int {
@@ -141,7 +252,7 @@ struct LAAWorkSectionSelector: View {
 }
 
 /// Applies Liquid Glass directly to the selector HStack on iPhone so iOS 26/27
-/// `GlassEffectContainer` renders segment labels and the selected pill crisply
+/// `LAAGlassClusterScope` renders segment labels and the traveling lens crisply
 /// above the glass layer instead of fogging them behind a `.background` glass slab.
 /// Matches `LAASegmentedControl` and `LAASearchField` capsule geometry on standard text sizes.
 private struct LAAWorkSectionTrackModifier: ViewModifier {
@@ -153,10 +264,13 @@ private struct LAAWorkSectionTrackModifier: ViewModifier {
         if desktop {
             content
         } else if capsule {
-            content.laaGlass(in: Capsule(), interactive: false, tinted: false)
+            // laa-design:allow pill Interactive Liquid Glass segmented bar follows OS capsule geometry.
+            content.laaInteractiveGlass(in: Capsule(), interactive: true)
         } else {
-            content.laaGlass(in: RoundedRectangle(cornerRadius: radius, style: .continuous),
-                             interactive: false, tinted: false)
+            content.laaInteractiveGlass(
+                in: RoundedRectangle(cornerRadius: radius, style: .continuous),
+                interactive: true
+            )
         }
     }
 }

@@ -146,7 +146,7 @@ struct LAAWorkHub: View {
                 }
             }
             .padding(.horizontal, LAASpacing.horizontal)
-            LAAGlassCluster(spacing: LAASpace.s12) {
+            LAAGlassClusterScope(spacing: LAASpace.s12) {
                 VStack(alignment: .leading, spacing: LAASpace.s12) {
                     LAAWorkSectionSelector(selection: Binding(get: { section }, set: select),
                                            decisions: decisions.count)

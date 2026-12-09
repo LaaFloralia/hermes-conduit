@@ -53,6 +53,7 @@ struct ComposerBar: View, Equatable {
     #if LAA_BUILD
     @EnvironmentObject private var employeeCalls: LAAEmployeeCallCoordinator
     @EnvironmentObject private var laaBridge: LAABridgeSession
+    @Environment(\.laaForceReduceMotion) private var laaForceReduceMotion
     #endif
     @State private var text = ""
     @State private var composerTextHeight = ComposerPasteTextView.minimumHeight
@@ -1768,8 +1769,16 @@ struct ComposerBar: View, Equatable {
             holdsDictation: dictationHoldsSendSlot
         )
         if #available(iOS 26.0, *) {
+#if LAA_BUILD
+            let still = reduceMotion || laaForceReduceMotion
+            let glassID: String? = still ? nil : "composer-action"
+            trailingControlButton(control, size: size)
+                .glassEffectID(glassID, in: glassNamespace)
+                .glassEffectTransition(still ? .materialize : .matchedGeometry)
+#else
             trailingControlButton(control, size: size)
                 .glassEffectID("composer-action", in: glassNamespace)
+#endif
         } else {
             trailingControlButton(control, size: size)
         }

@@ -514,7 +514,7 @@ struct LAAEmployeeHeader: View {
         Button { showDetails = true } label: {
             namePillLabel
         }
-        .buttonStyle(.plain)
+        .buttonStyle(LAATactilePressButtonStyle())
         .accessibilityLabel(Text(verbatim: LAACopy.staffIntroHeaderLabel(name)))
         .accessibilityIdentifier("laa.employee.header")
     }
@@ -553,7 +553,10 @@ struct LAAEmployeeHeaderGlass: ViewModifier {
             content
                 .padding(.horizontal, LAASpacing.x2)
                 .padding(.vertical, 5)
-                .conduitGlassControl(cornerRadius: LAARadius.control, tint: LAAColor.link.opacity(0.06), interactive: false)
+                .laaInteractiveGlass(
+                    in: RoundedRectangle(cornerRadius: LAARadius.control, style: .continuous),
+                    interactive: false
+                )
         }
     }
 }

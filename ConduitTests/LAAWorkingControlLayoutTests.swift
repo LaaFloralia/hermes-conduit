@@ -1,4 +1,5 @@
 #if LAA_BUILD && DEBUG
+import LAAKit
 import SwiftUI
 import UIKit
 import XCTest
@@ -133,6 +134,57 @@ final class LAAWorkingControlLayoutTests: XCTestCase {
         XCTAssertEqual(LAAWorkingControlMetrics.floatingRowHeight(children: 3, showsPill: true, showsJump: true),
                        LAAWorkingLayout(count: 3).hitExtent())
         #endif
+    }
+
+    func testWorkingPillAndJumpMetricsAndNonNestedGlassScopeContracts() throws {
+        XCTAssertEqual(LAAWorkingControlMetrics.mergeSpacing, 12)
+        XCTAssertEqual(LAAWorkingControlMetrics.jumpDiameter, LAAWorkingControlMetrics.pillHeight)
+        XCTAssertEqual(LAAWorkingControlMetrics.hitHeight, max(44, LAAWorkingControlMetrics.pillHeight))
+        XCTAssertEqual(LAAWorkingControlMetrics.cornerRadius, LAAWorkingControlMetrics.pillHeight / 2)
+        XCTAssertEqual(LAAWorkingControlMetrics.gapAboveComposer, 8 * LAAWorkingControlMetrics.scale)
+        XCTAssertNotNil(LAAGlassMotion.spring(.snappy, reduceMotion: false))
+        XCTAssertNil(LAAGlassMotion.spring(.snappy, reduceMotion: true))
+
+        // Verify LAAWorkingCluster + .laaComposerGlassGroup() (production Chat/Group composition)
+        // keeps pill/jump layout geometry intact without nested GlassEffectContainer crashes across
+        // normal and accessibility fallback environments.
+        let status = LAAWorkingStatus(word: "Thinking", startedAt: Date().addingTimeInterval(-15))
+        for (reduceTransparency, reduceMotion) in [(false, false), (true, false), (false, true), (true, true)] {
+            let view = LAAWorkingCluster(status: status, showsJump: true, jump: {}, openChildren: {}) {
+                Text(verbatim: "Draft")
+                    .frame(maxWidth: .infinity, minHeight: 44)
+                    .laaComposerGlass(in: LAAComposerShape.field, interactive: false)
+                    .laaComposerGlassGroup()
+            }
+            .environment(\.laaForceReduceTransparency, reduceTransparency)
+            .environment(\.laaForceReduceMotion, reduceMotion)
+            let host = UIHostingController(rootView: view)
+            let size = host.sizeThatFits(in: CGSize(width: 408, height: 400))
+            XCTAssertGreaterThanOrEqual(size.height, 44, "composer height preserved")
+            XCTAssertLessThanOrEqual(size.width, 408)
+        }
+
+        // Verify Work's shared LAAGlassClusterScope hosting LAAWorkSectionSelector + LAASearchField(glass: true)
+        // preserves compact track metrics and divider visibility contracts.
+        let sections = LAAWorkSectionSelector.sections
+        XCTAssertFalse(LAAWorkSectionSelector.showsDivider(before: 0, in: sections, selection: .projects))
+        XCTAssertFalse(LAAWorkSectionSelector.showsDivider(before: 1, in: sections, selection: .projects))
+        XCTAssertTrue(LAAWorkSectionSelector.showsDivider(before: 2, in: sections, selection: .projects))
+        XCTAssertTrue(LAAWorkSectionSelector.showsDivider(before: 3, in: sections, selection: .projects))
+
+        let workChrome = LAAGlassClusterScope(spacing: LAASpace.s12) {
+            VStack(spacing: LAASpace.s12) {
+                LAAWorkSectionSelector(selection: .constant(.projects), decisions: 2)
+                LAASearchField(placeholder: "Search", text: .constant("query"), identifier: "laa.work.search", glass: true)
+            }
+        }
+        let workHost = UIHostingController(rootView: workChrome)
+        let workSize = workHost.sizeThatFits(in: CGSize(width: 408, height: 240))
+        let expectedWorkHeight = LAATabHeaderLayout.innerTabTrackHeightIPhone
+            + LAASpace.s12
+            + max(LAASpacing.minimumTouchTarget, LAATabHeaderLayout.innerTabTrackHeightIPhone)
+        XCTAssertGreaterThanOrEqual(workSize.height, expectedWorkHeight - 0.5)
+        XCTAssertLessThanOrEqual(workSize.width, 408)
     }
 
     // MARK: Drawn width

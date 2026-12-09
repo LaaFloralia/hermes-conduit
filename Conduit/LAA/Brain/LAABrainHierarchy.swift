@@ -469,11 +469,12 @@ struct LAADocBackButton: View {
             .foregroundStyle(LAAColor.link)
             .padding(.horizontal, LAASpace.s12)
             .frame(minWidth: 64, minHeight: 38)
-            .laaGlass(in: Capsule(), interactive: !disabled)
+            // laa-design:allow pill Doc back button uses OS Liquid Glass capsule geometry.
+            .laaInteractiveGlass(in: Capsule(), interactive: !disabled)
             .frame(minWidth: 64, minHeight: LAASpacing.minimumTouchTarget)
             .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(LAATactilePressButtonStyle())
         .disabled(disabled)
         .accessibilityLabel(Text(verbatim: "Back"))
         .accessibilityIdentifier("laa.brain.back")

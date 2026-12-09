@@ -22,6 +22,10 @@ struct GroupRoomComposer: View {
     @EnvironmentObject private var appState: AppState
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+#if LAA_BUILD
+    @Environment(\.laaForceReduceMotion) private var laaForceReduceMotion
+    @Namespace private var glassNamespace
+#endif
     let members: [GroupMember]
 
     @State private var draft = ""
@@ -638,11 +642,31 @@ struct GroupRoomComposer: View {
     @ViewBuilder
     private func sendSlot(identifier: String = "room.composer.dictation.stop",
                           size: CGFloat = ComposerShared.controlSize) -> some View {
+#if LAA_BUILD
+        if #available(iOS 26.0, *) {
+            let still = reduceMotion || laaForceReduceMotion
+            let glassID: String? = still ? nil : "room.composer.send"
+            Group {
+                if dictationHoldsSendSlot {
+                    ComposerDictationStopButton(dictation: dictation, identifier: identifier)
+                } else {
+                    sendButton(size: size)
+                }
+            }
+            .glassEffectID(glassID, in: glassNamespace)
+            .glassEffectTransition(still ? .materialize : .matchedGeometry)
+        } else if dictationHoldsSendSlot {
+            ComposerDictationStopButton(dictation: dictation, identifier: identifier)
+        } else {
+            sendButton(size: size)
+        }
+#else
         if dictationHoldsSendSlot {
             ComposerDictationStopButton(dictation: dictation, identifier: identifier)
         } else {
             sendButton(size: size)
         }
+#endif
     }
 
     private func sendButton(size: CGFloat) -> some View {
@@ -656,7 +680,7 @@ struct GroupRoomComposer: View {
                 let metrics = LAAButtonMetrics.chromeIcon
                 ProgressView().controlSize(.small)
                     .frame(width: metrics.visual, height: metrics.visual)
-                    .laaGlass(in: Circle(), interactive: false)
+                    .laaInteractiveGlass(in: Circle(), interactive: false)
                     .frame(width: metrics.hit, height: metrics.hit)
             } else {
                 LAAGlassActionFace(systemImage: "arrow.up", role: .send, enabled: canSend)

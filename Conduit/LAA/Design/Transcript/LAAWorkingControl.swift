@@ -9,7 +9,7 @@ import UIKit
 /// run it grows into the large one, with up to three agent rows (shape, name,
 /// model) and `+N` for the rest. When the reader has scrolled up, a round
 /// jump button separates from it. Composer, capsule and jump button share one
-/// `GlassEffectContainer(spacing: 12)`, so the screen keeps one glass group
+/// `LAAGlassClusterScope(spacing: 12)`, so the screen keeps one glass group
 /// for its input cluster (C8).
 enum LAAWorkingControlMetrics {
     static var scale: CGFloat { LAAReadingStyle.platformScale }
@@ -277,15 +277,15 @@ struct LAAWorkingCluster<Composer: View>: View {
     var identifier = "chat.working"
     @ViewBuilder let composer: Composer
 
-    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.accessibilityReduceMotion) private var systemReduceMotion
+    @Environment(\.laaForceReduceMotion) private var forceReduceMotion
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @Namespace private var glass
 
+    private var reduceMotion: Bool { systemReduceMotion || forceReduceMotion }
+
     var body: some View {
-        if #available(iOS 26.0, *), !reduceTransparency {
-            GlassEffectContainer(spacing: LAAWorkingControlMetrics.mergeSpacing) { stack }
-        } else {
+        LAAGlassClusterScope(spacing: LAAWorkingControlMetrics.mergeSpacing) {
             stack
         }
     }
@@ -314,7 +314,7 @@ struct LAAWorkingCluster<Composer: View>: View {
                         HStack {
                             Spacer(minLength: 0)
                             if showsJump {
-                                LAAWorkingJumpButton(action: jump, identifier: identifier + ".jump")
+                                LAAWorkingJumpButton(action: jump, identifier: identifier + ".jump", glass: glass)
                                     .transition(transition)
                             }
                         }
@@ -326,18 +326,19 @@ struct LAAWorkingCluster<Composer: View>: View {
                 .frame(maxWidth: .infinity)
                 // The row's bottom sits 8 above the composer whatever its height.
                 .alignmentGuide(.top) { $0[.bottom] + LAAWorkingControlMetrics.gapAboveComposer }
-                .animation(.easeOut(duration: (status == nil || !showsJump) ? LAAWorkingControlMetrics.exit : LAAWorkingControlMetrics.enter),
-                           value: status == nil)
-                .animation(.easeOut(duration: showsJump ? LAAWorkingControlMetrics.enter : LAAWorkingControlMetrics.exit),
-                           value: showsJump)
+                .animation(LAAGlassMotion.spring(.snappy, reduceMotion: reduceMotion), value: status == nil)
+                .animation(LAAGlassMotion.spring(.snappy, reduceMotion: reduceMotion), value: showsJump)
             }
     }
 
-    /// Enter 220 ms, exit 120 ms; Reduce Motion fades only.
+    /// Snappy spring morph; Reduce Motion fades only.
     private var transition: AnyTransition {
         if reduceMotion { return .opacity }
-        return .asymmetric(insertion: .opacity.combined(with: .scale(scale: 0.92)).animation(.easeOut(duration: LAAWorkingControlMetrics.enter)),
-                           removal: .opacity.animation(.easeOut(duration: LAAWorkingControlMetrics.exit)))
+        let spring = LAAGlassMotion.spring(.snappy, reduceMotion: false)
+        return .asymmetric(
+            insertion: .opacity.combined(with: .scale(scale: 0.92)).animation(spring),
+            removal: .opacity.animation(spring)
+        )
     }
 }
 
@@ -353,7 +354,10 @@ struct LAAWorkingPill: View {
     var glass: Namespace.ID? = nil
 
     @Environment(\.dynamicTypeSize) private var typeSize
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.accessibilityReduceMotion) private var systemReduceMotion
+    @Environment(\.laaForceReduceMotion) private var forceReduceMotion
+
+    private var reduceMotion: Bool { systemReduceMotion || forceReduceMotion }
 
     private typealias Metrics = LAAWorkingControlMetrics
     private var layout: LAAWorkingLayout { LAAWorkingLayout(children: status.children) }
@@ -390,7 +394,7 @@ struct LAAWorkingPill: View {
         .onTapGesture { if layout.count > 0 { openChildren() } }
         .padding(.vertical, Metrics.hitInset)
         .contentShape(Rectangle())
-        .animation(reduceMotion ? nil : .snappy(duration: 0.24), value: layout)
+        .animation(LAAGlassMotion.spring(.snappy, reduceMotion: reduceMotion), value: layout)
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier(identifier)
     }
@@ -475,6 +479,7 @@ struct LAAWorkingPill: View {
 struct LAAWorkingJumpButton: View {
     let action: () -> Void
     var identifier = "chat.working.jump"
+    var glass: Namespace.ID? = nil
 
     var body: some View {
         Button(action: action) {
@@ -482,11 +487,11 @@ struct LAAWorkingJumpButton: View {
                 .font(.system(size: LAAWorkingControlMetrics.jumpIcon, weight: .regular))
                 .foregroundStyle(LAAColor.text)
                 .frame(width: LAAWorkingControlMetrics.jumpDiameter, height: LAAWorkingControlMetrics.jumpDiameter)
-                .laaFloatingGlass(in: Circle())
+                .laaFloatingGlass(in: Circle(), id: "jump", namespace: glass)
                 .frame(width: LAAWorkingControlMetrics.hitHeight, height: LAAWorkingControlMetrics.hitHeight)
                 .contentShape(Circle())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(LAATactilePressButtonStyle())
         .accessibilityLabel(Text(verbatim: LAAWorkingCopy.jumpToLatest))
         .accessibilityIdentifier(identifier)
     }
@@ -565,33 +570,21 @@ struct LAAShimmerTextModifier: ViewModifier {
     }
 }
 
-/// OS Liquid Glass for a floating control; Reduce Transparency and pre-glass
-/// systems get the opaque `surface` with a 1 px `rule`. With an ID in the
-/// cluster's namespace, the glass keeps its identity while its shape grows.
+/// OS Liquid Glass for a floating control, unified on `laaInteractiveGlass`.
+/// With an ID in the cluster's namespace, `glassEffectID` and `.glassEffectTransition`
+/// preserve glass identity across pill expand/collapse and jump-button morphing.
 private struct LAAFloatingGlass<S: Shape & InsettableShape>: ViewModifier {
     let shape: S
     var id: String? = nil
     var namespace: Namespace.ID? = nil
-    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
-    @Environment(\.colorSchemeContrast) private var contrast
 
-    @ViewBuilder func body(content: Content) -> some View {
-        if #available(iOS 26.0, *), !reduceTransparency {
-            if let id, let namespace {
-                content
-                    .glassEffect(.regular.interactive(), in: shape)
-                    .glassEffectID(id, in: namespace)
-                    .overlay { if contrast == .increased { shape.strokeBorder(LAAColor.text, lineWidth: 1) } }
-            } else {
-                content
-                    .glassEffect(.regular.interactive(), in: shape)
-                    .overlay { if contrast == .increased { shape.strokeBorder(LAAColor.text, lineWidth: 1) } }
-            }
-        } else {
-            content
-                .background(LAAColor.surface, in: shape)
-                .overlay { shape.strokeBorder(LAAColor.separator, lineWidth: 1) }
-        }
+    func body(content: Content) -> some View {
+        content.laaInteractiveGlass(
+            in: shape,
+            interactive: true,
+            glassID: id,
+            namespace: namespace
+        )
     }
 }
 
