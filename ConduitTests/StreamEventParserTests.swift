@@ -190,7 +190,8 @@ final class StreamEventParserTests: XCTestCase {
         }
 #if LAA_BUILD
         // English prose cannot classify a failure; only machine fields can.
-        XCTAssertEqual(message, "処理を完了できませんでした。実行済みの操作がないか確認してください。")
+        // The gateway's message is still shown verbatim as the reason.
+        XCTAssertEqual(message, "処理を完了できませんでした。実行済みの操作がないか確認してください。\n理由：Rate limited")
 #else
         XCTAssertEqual(message, "Rate limited")
 #endif

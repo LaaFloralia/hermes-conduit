@@ -1,20 +1,22 @@
-# xcodegen overlay for Xcode Cloud: the LAA build (project-laa.yml) plus one
-# shared scheme, HortensiaCloud, that the Xcode Cloud workflow runs. Xcode Cloud
-# reads only shared schemes, and the repo keeps *.xcodeproj out of git, so
+# xcodegen overlay for Xcode Cloud: the LAA build (project-laa.yml) plus the
+# shared schemes the Xcode Cloud workflows run. Xcode Cloud reads only shared
+# schemes, and the repo keeps *.xcodeproj out of git, so
 # ci_scripts/ci_post_clone.sh generates the project from this file after the
-# clone. The release scheme (`Conduit`, testflight.sh/mac-release.sh) is not
-# touched: this overlay only adds a scheme.
+# clone. The local release scheme (`Conduit`, testflight.sh/mac-release.sh) is
+# not touched: this overlay only adds schemes and the Watch UI test target.
 #
 #   xcodegen generate --spec project-cloud.yml
 #
-# The test action runs only the fixture snapshot suite that replaced
-# `laa-sim run snapshots` / `laa-sim shots` after the 2026-12-09 owner decision
-# (no iOS Simulator on the Mac mini). Every test here launches the app on the
-# fixture bridge; LAA_UI_TEST_REAL_BRIDGE and LAA_REAL_BRIDGE_TEST are never set
+# Owner policy (2026-12-09, hq/tools/APP-RELEASE.md "Xcode Cloud"): builds run
+# here (iOS archive, Mac Catalyst build); simulators run here only for an app's
+# first full test, a large-scale check after a major refactor, and screen
+# captures for PR videos and the website. Every UI test launches the app on
+# fixtures; LAA_UI_TEST_REAL_BRIDGE and LAA_REAL_BRIDGE_TEST are never set
 # (ci_post_clone.sh refuses to run when either is present).
 include:
   - path: project-laa.yml
 schemes:
+  # Builds (ARCHIVE iOS, BUILD Mac Catalyst) and the fixture snapshot test.
   HortensiaCloud:
     build:
       targets:
@@ -28,3 +30,50 @@ schemes:
           selectedTests:
             - LAATodayUITests/testTodayAppearanceSnapshots()
             - LAACloudScreensUITests/testTabScreens()
+    archive:
+      config: Release
+  # iPhone screen captures (one PNG per tab; automatic screen recordings kept).
+  HortensiaCapture:
+    build:
+      targets:
+        Conduit: all
+        ConduitUITests: [test]
+    test:
+      config: Debug
+      gatherCoverageData: false
+      captureScreenshotsAutomatically: true
+      deleteScreenshotsWhenEachTestSucceeds: false
+      targets:
+        - name: ConduitUITests
+          selectedTests:
+            - LAACloudScreensUITests/testTabScreens()
+  # Apple Watch screen captures on the Watch app's fixture lab mode.
+  HortensiaWatchCapture:
+    build:
+      targets:
+        ConduitWatch: all
+        ConduitWatchUITests: [test]
+    test:
+      config: Debug
+      gatherCoverageData: false
+      captureScreenshotsAutomatically: true
+      deleteScreenshotsWhenEachTestSucceeds: false
+      targets:
+        - name: ConduitWatchUITests
+          selectedTests:
+            - LAAWatchCloudScreensUITests/testWatchScreens()
+targets:
+  # The same Watch UI test target scripts/laa/lab/watch.py generates locally.
+  ConduitWatchUITests:
+    type: bundle.ui-testing
+    platform: watchOS
+    deploymentTarget: "10.0"
+    sources: [ConduitWatchUITests]
+    settings:
+      base:
+        GENERATE_INFOPLIST_FILE: YES
+        PRODUCT_BUNDLE_IDENTIFIER: com.laa-inc.laa.watchuitests
+        TARGETED_DEVICE_FAMILY: "4"
+        TEST_TARGET_NAME: ConduitWatch
+    dependencies:
+      - target: ConduitWatch

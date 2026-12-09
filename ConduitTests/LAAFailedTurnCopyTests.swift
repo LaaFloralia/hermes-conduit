@@ -37,5 +37,54 @@ final class LAAFailedTurnCopyTests: XCTestCase {
         }
         XCTAssertEqual(retained, prose)
     }
+
+    /// The typed notice stays first; the gateway's machine `error` field is
+    /// shown under it verbatim, so a guard's refusal says what to do next.
+    func testLiveFailureShowsGatewayReasonUnderNotice() {
+        let prose = "Something went wrong. Your message was not answered.\nDetails: x\nTry again."
+        func parse(_ type: String, _ payload: [String: Any]) -> StreamEvent? {
+            StreamEventParser.parse(params: AnyCodable.from(["type": type, "session_id": "fixture", "payload": payload]))
+        }
+        let guardText = "この会話にはローカルツールの履歴が含まれるため、非機密専用のColabモデルへ送信できません。Colabモデルを使う場合は新しい会話を開くか、Mac miniローカルの無検閲モデルを選んでください。"
+        let notice = ChatRuntimeFailure(.internal).localizedDescription
+        guard case .messageError(_, let shown) = parse("message.complete", [
+            "status": "error", "text": prose, "error": guardText, "recoverable": true,
+            "error_surface": ["layer": "provider", "code": "unknown", "retryable": true]
+        ]) else { return XCTFail("Expected the failure") }
+        XCTAssertEqual(shown, notice + "\n理由：" + guardText)
+        XCTAssertFalse(shown.contains("Your message was not answered"))
+
+        // Classification still reads machine fields only: a typed class keeps its notice.
+        guard case .messageError(_, let typed) = parse("message.complete", [
+            "status": "failed", "failure_class": "model_unavailable", "error": "404 model not found"
+        ]) else { return XCTFail("Expected the typed failure") }
+        XCTAssertEqual(typed, ChatRuntimeFailure(.modelUnavailable).localizedDescription + "\n理由：404 model not found")
+
+        // A nested provider object, collapsed whitespace, capped length.
+        let long = "Error code: 400\n\n  " + String(repeating: "a", count: 400)
+        guard case .messageError(_, let capped) = parse("message.complete", [
+            "status": "error", "error": ["message": long]
+        ]) else { return XCTFail("Expected the nested failure") }
+        let reason = capped.components(separatedBy: "\n理由：").last
+        XCTAssertEqual(reason?.count, HermesChatFailure.reasonLimit)
+        XCTAssertEqual(reason?.hasPrefix("Error code: 400 aaa"), true)
+        XCTAssertEqual(reason?.hasSuffix("…"), true)
+        XCTAssertEqual(capped.components(separatedBy: "\n").count, 2)
+
+        // An `error` event's message; an empty one adds nothing.
+        guard case .messageError(_, let refused) = parse("error", ["message": "Context injection refused."]) else {
+            return XCTFail("Expected the error event")
+        }
+        XCTAssertEqual(refused, notice + "\n理由：Context injection refused.")
+        guard case .messageError(_, let bare) = parse("error", ["message": "  \n "]) else {
+            return XCTFail("Expected the bare error event")
+        }
+        XCTAssertEqual(bare, notice)
+
+        // An interrupted turn stays an interruption, with no reason line.
+        guard case .messageInterrupted = parse("message.complete", ["status": "interrupted", "error": "stopped"]) else {
+            return XCTFail("Expected the interruption")
+        }
+    }
 }
 #endif

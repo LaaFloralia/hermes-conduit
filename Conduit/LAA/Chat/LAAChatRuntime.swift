@@ -774,6 +774,9 @@ enum LAAChatRuntimeCopy {
         }
     }
 
+    /// The gateway's own reason under a failure notice, verbatim.
+    static func failureReason(_ reason: String) -> String { "理由：\(reason)" }
+
     static func failureNotice(_ failure: ChatRuntimeFailure) -> String {
         switch failure.code {
         case .quotaExhausted:
