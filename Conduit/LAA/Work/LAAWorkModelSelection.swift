@@ -91,7 +91,6 @@ enum LAAWorkModelSelection {
     /// maker otherwise.
     static func sectionName(_ provider: String, first model: String?) -> String {
         switch provider {
-        case "dsh-venice": "Venice"
         case "dsh-refuseless": "Refuseless"
         case "hermes-claude-api", "claude-api", "pi-claude-api": "Claude API"
         case "pi-gemini-api": "Gemini API"
@@ -132,7 +131,7 @@ extension LAAWorkModelSelection {
         if metered(profile) || profile.manual == true || profile.onHold == true { return false }
         if profile.model.lowercased().hasPrefix("gemini-pro-orchestrator") { return false }
         let provider = profile.provider.lowercased()
-        if ["dsh", "dsh-refuseless", "dsh-venice", "deepseek", "pi", "pi-opencode-go", "opencode-go", "pi-refuseless", "pi-colab-llm", "pi-local"].contains(provider) { return false }
+        if ["dsh", "dsh-refuseless", "deepseek", "pi", "pi-opencode-go", "opencode-go", "pi-refuseless", "pi-colab-llm", "pi-local"].contains(provider) { return false }
         if let harness = profile.harness?.lowercased(),
            ["dsh", "dsh-worker", "dsh-orchestrator", "deepseek"].contains(harness) { return false }
         return true

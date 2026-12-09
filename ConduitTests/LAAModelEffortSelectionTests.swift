@@ -61,11 +61,11 @@ final class LAAModelEffortSelectionTests: XCTestCase {
                                                   ModelInfo(id: "claude-mythos-5-2", label: nil, reasoningCapable: true),
                                                   ModelInfo(id: "local-tts", label: "Voice", reasoningCapable: false)],
                          displayName: "Claude"),
-            ProviderInfo(name: "venice", models: [ModelInfo(id: "uncensored", label: "Uncensored", reasoningCapable: false)]),
+            ProviderInfo(name: "hidden-provider", models: [ModelInfo(id: "uncensored", label: "Uncensored", reasoningCapable: false)]),
         ]
         var hidden = ModelVisibility()
         hidden.hiddenModels = ["claude\u{1F}local-tts"]
-        hidden.hiddenProviders = ["venice"]
+        hidden.hiddenProviders = ["hidden-provider"]
         let choices = LAAChatModelCatalog.choices(providers, visibility: hidden,
                                                   runningModel: "claude-opus-5-5", runningProvider: "claude")
         XCTAssertEqual(choices.map(\.label), ["Opus 5.5", "Mythos 5.2"])
@@ -152,7 +152,7 @@ final class LAAModelEffortSelectionTests: XCTestCase {
     func testHermesRealListNarrowsToTheLineup() {
         let catalog = ["claude-opus-5-5", "claude-sonnet-5-5", "claude-haiku-5-5", "claude-mythos-5-2",
                        "gpt-6.2-sol", "gpt-6.1-terra", "gpt-6-luna", "gpt-6.2-astra",
-                       #"["opencode-go","deepseek-v4.1-flash"]"#, #"["venice","deepseek-v4-1-flash-1017-uncensored"]"#,
+                       #"["opencode-go","deepseek-v4.1-flash"]"#, #"["laa-dsh","deepseek-v4-1-flash-1017-uncensored"]"#,
                        "anthropic:claude-opus-5-5", "openai-api:gpt-6.2-sol", "gemini-4-neon", "gemini-4-hydrogen", "dots"]
         let lineup = LAAChatModelAllowList(keys: Set(catalog.map(LAAChatModelAllowList.key)))
         let rows: [(String, [String])] = [
@@ -184,7 +184,7 @@ final class LAAModelEffortSelectionTests: XCTestCase {
     /// What is sent stays Hermes' raw id.
     func testOlderCodexNamesLongContextAndUncensoredAreLeftOut() {
         let lineup = LAAChatModelAllowList(keys: Set(["gpt-6.2-sol", "gpt-6.2-sol-900k", "deepseek-v4.1-flash",
-                                                      #"["venice","deepseek-v4-1-flash-1017-uncensored"]"#,
+                                                      #"["laa-dsh","deepseek-v4-1-flash-1017-uncensored"]"#,
                                                       "claude-opus-5-5"].map(LAAChatModelAllowList.key)))
         let providers = [
             ProviderInfo(name: "openai-codex", models: ["gpt-6.2-sol", "gpt-6.2-sol-900k", "gpt-5.3-codex-spark", "gpt-5.4",

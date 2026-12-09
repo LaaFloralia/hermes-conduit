@@ -133,7 +133,7 @@ struct LAAHarness: Hashable, Identifiable {
     /// labelled so.
     static func metered(workProvider id: String) -> Bool {
         ["claude-api", "pi-openai-api", "pi-gemini-api", "pi-claude-api", "pi-refuseless",
-         "hermes-claude-api", "hermes-openai-api", "dsh-venice", "dsh-refuseless"]
+         "hermes-claude-api", "hermes-openai-api", "dsh-refuseless"]
             .contains(id.lowercased())
     }
 

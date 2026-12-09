@@ -230,7 +230,7 @@ final class LAAUsageWidgetTests: XCTestCase {
     }
 
     func testOnlyThePriorityProvidersAreListedInTheAppAndTheWidget() throws {
-        let items = try [unavailable("fal"), unavailable("venice"), unavailable("jev"), unavailable("google-cloud"),
+        let items = try [unavailable("fal"), unavailable("deepseek"), unavailable("jev"), unavailable("google-cloud"),
                          unavailable("google-flow"), unavailable("magnific", label: "Magnific"),
                          unavailable("antigravity"), unavailable("codex"), unavailable("claude"),
                          unavailable("google-ai-pro-ultra")]

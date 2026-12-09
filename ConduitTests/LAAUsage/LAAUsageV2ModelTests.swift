@@ -166,7 +166,7 @@ final class LAAUsageV2ModelTests: XCTestCase {
         XCTAssertEqual(LAAWidgetUsageBuilder.onHoldCardSlots.map(\.name),
                        ["Claude Ultra", "ChatGPT (Pi)", "OpenCode", "Claude API", "Refuseless"])
         XCTAssertEqual(LAAHeldServicesCopy.sectionTitle, "On Hold")
-        XCTAssertFalse(LAAWidgetUsageBuilder.slots.contains { ["liquid", "venice", "deepseek", "magnific"].contains($0.provider) })
+        XCTAssertFalse(LAAWidgetUsageBuilder.slots.contains { ["liquid", "deepseek", "magnific"].contains($0.provider) })
         XCTAssertFalse(WidgetUsageSnapshot.shownProviders.contains("magnific"))
         XCTAssertNil(LAAUsageGroup(id: "provider.magnific", label: "Magnific", items: []).serviceURL)
         XCTAssertFalse(LAAWidgetUsageBuilder.slots.contains { $0.name.contains("Gemini") || $0.name.contains("(laalabx)") })
@@ -348,7 +348,7 @@ final class LAAUsageV2ModelTests: XCTestCase {
          {"id":"provider.opencode-go.quota.weekly","label":"OpenCode","unit":"percent","amount":72,"available":true,"observedAt":785000000,"stale":false,"retained":false},
          {"id":"provider.claude.quota.weekly","label":"Claude","remainingPercent":12,"stale":false},
          {"id":"provider.magnific.credits","label":"Magnific","unit":"credits","amount":236025,"available":true,"observedAt":785000000,"stale":false,"retained":false,"granted":240000},
-         {"id":"provider.venice.balance","label":"Venice","unit":"usd","amount":9,"available":true,"observedAt":785000000,"stale":false,"retained":false}
+         {"id":"provider.deepseek.balance","label":"DeepSeek API","unit":"usd","amount":9,"available":true,"observedAt":785000000,"stale":false,"retained":false}
         ],"checkedAt":785000000}
         """
         let old = try JSONDecoder().decode(WidgetUsageSnapshot.self, from: Data(json.utf8))

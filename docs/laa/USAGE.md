@@ -13,7 +13,7 @@
 | GPT API・Claude APIの残高 | 請求画面で確かめた残高（HQ `catalog.verifiedMoney`、確認日時付き）。usage-metersが `balance` として渡す。両社とも残高のAPIを公開していない（2026-11-11確認：AnthropicのAdmin API・OpenAIのCosts APIは使用額だけ、ダッシュボードの請求経路はブラウザのセッション専用） | `not_auto`・数値なし。使用額で代用しない |
 | nanoGPT | 表示しない（2026-11-11に社長が解約）。proxyが行を送ってもBridgeは読まない | — |
 | Codex・GPT API | 表示しない（2026-11-28、GPT解約 D-42）。Bridgeの `USAGE_PROVIDERS` から外し、proxyが行を送っても読まない。以下のGPT API・OpenAIの記述は解約前の経路の記録 | — |
-| DeepSeek API・Venice・Liquid AI | 表示しない（2026-11-29 社長）。アプリの枠から外し、Bridgeも読まない | — |
+| DeepSeek API・Liquid AI | 表示しない（2026-11-29 社長）。アプリの枠から外し、Bridgeも読まない | — |
 | AI Ultra (Others)・AI Ultra 2 (Others) | HQ `harness/benefits.json` の `meters`（Ultra1）と `peers.ultra<N>.meters`（Ultra2以降、2026-12-09）。毎日06:00の定期取得 `laa-usage-daily` が書く → usage-meters の `google-ai-ultra-others`・`google-ai-ultra<N>-others` 行 → 同proxy（`source: benefits`）。API開発クレジット残・期限、Prepay残高、今月の使用額と月次上限、Flow・Flow Music・Colab・ストレージ | 項目ごとに `unavailable` と理由（本人認証が要る物は `auth_required`）。0で埋めない |
 | Claude API使用額 | Anthropic従来Cost API、今日・今月のUSD | Admin key未設定・認証失敗・取得失敗を区別 |
 | GPT API使用額 | OpenAI Costs API、今日・今月のUSD | 同上 |

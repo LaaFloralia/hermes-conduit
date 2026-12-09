@@ -23,7 +23,6 @@ final class LAAUsageViewSnapshotTests: XCTestCase {
         XCTAssertNil(LAAUsageGroup(id: "unknown", label: "Unknown", items: []).serviceURL)
         XCTAssertNil(LAAUsageGroup.billingURL(for: "provider.openai-api.balance"), "GPT API left on 2026-11-28 (D-42)")
         XCTAssertEqual(LAAUsageGroup.billingURL(for: "provider.claude-api.balance")?.host, "platform.claude.com")
-        XCTAssertNil(LAAUsageGroup.billingURL(for: "provider.venice.balance"))
         let state = LAAUsageState(widgetStore: nil)
         await state.refreshUsage { items }
         try capture(state: state, paired: true, style: .light, name: "usage-unavailable-reasons-light")
@@ -200,9 +199,6 @@ final class LAAUsageViewSnapshotTests: XCTestCase {
             "unit": "credits", "source": "codexbar-usage-proxy", "observedAt": observed, "availability": "available",
             "stale": stale, "estimated": false, "expired": false,
             "detail": ["freshUntil": freshUntil, "creditUnit": "AI credits", "grantedAmount": 240000]]
-        let venice: [String: Any] = ["id": "provider.venice.balance", "kind": "balance", "label": "Venice", "value": 14.5,
-            "unit": "usd", "source": "codexbar-usage-proxy", "observedAt": observed, "availability": "available",
-            "stale": stale, "estimated": false, "expired": false, "detail": ["freshUntil": freshUntil, "currency": "USD"]]
         let apiBalances: [[String: Any]] = [("openai-api", "GPT API", 21.8), ("claude-api", "Claude API", 42.5)].map { id, label, amount in
             ["id": "provider.\(id).balance", "kind": "balance", "label": label, "value": amount,
              "unit": "usd", "source": "codexbar-usage-proxy", "observedAt": observed, "availability": "available",
@@ -223,9 +219,9 @@ final class LAAUsageViewSnapshotTests: XCTestCase {
             "detail": ["freshUntil": freshUntil, "recordedCostUsd": 1.31, "recordedRequestCount": 50, "lastRecordedAt": observed,
                        "models": [["inputTokens": 123, "outputTokens": 0]]]]
         if costOnly { json = costs }
-        else if balanceOnly { json = [venice, balance] }
+        else if balanceOnly { json = [balance] }
         else if extrasOnly { json = [json[0]] }
-        else { json = [d1] + json + [venice, balance] + apiBalances + costs }
+        else { json = [d1] + json + [balance] + apiBalances + costs }
         return try JSONDecoder().decode([LAAUsageItem].self, from: JSONSerialization.data(withJSONObject: json))
     }
 
