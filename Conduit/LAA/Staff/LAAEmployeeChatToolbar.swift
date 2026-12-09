@@ -386,9 +386,10 @@ enum LAAConversationHeaderLayout {
     /// while staying strictly below the navigation control row. Scaled with the
     /// 3D (16 at 90 pt -> 15 at 82 pt) so the pill covers the same share of art.
     static let nameOverlap: CGFloat = 15
-    /// Pull-up for `compactMascotSize` (accessibility Dynamic Type): 13 at 76 -> 11 at 70,
-    /// the most that keeps the pill's top (70 - lift 14 - 11 = 45) below the 44 pt control row.
-    static let compactNameOverlap: CGFloat = 11
+    /// Pull-up for `compactMascotSize` (accessibility Dynamic Type): 12 at 70
+    /// (owner, req_23be15b3c9e3). The pill's top (70 - lift 14 - 12 = 44) meets
+    /// the 44 pt control row's bottom on iPhone without entering it (Mac: 50).
+    static let compactNameOverlap: CGFloat = 12
 
     static func nameOverlap(compact: Bool) -> CGFloat {
         compact ? compactNameOverlap : nameOverlap

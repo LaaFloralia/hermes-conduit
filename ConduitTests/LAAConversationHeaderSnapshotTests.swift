@@ -49,13 +49,18 @@ final class LAAConversationHeaderSnapshotTests: XCTestCase {
         #endif
     }
 
-    /// fup_373b92b7bb74 (owner, 2026-12-06): the name pill gently overlaps the
-    /// 3D mascot's lower edge via a shared `LAAConversationHeaderLayout`
-    /// constant, stays strictly below the 44pt Back/Call control row in both
-    /// regular and compact modes, and never reaches the mascot's face.
+    /// fup_373b92b7bb74 (owner, 2026-12-06) and req_23be15b3c9e3: the name pill
+    /// overlaps the 3D mascot's lower edge by 15 pt at 82 pt (12 pt at the
+    /// accessibility 70 pt) via a shared `LAAConversationHeaderLayout`
+    /// constant, never enters the 44pt Back/Call control row in regular or
+    /// compact mode, and never reaches the mascot's face.
     func testNameOverlapStaysBelowNavigationControlsAndBoundsMascot() {
         let regular = LAAConversationHeaderLayout.nameOverlap(compact: false)
         let compact = LAAConversationHeaderLayout.nameOverlap(compact: true)
+        XCTAssertEqual(LAAConversationHeaderLayout.mascotSize, 82)
+        XCTAssertEqual(LAAConversationHeaderLayout.compactMascotSize, 70)
+        XCTAssertEqual(regular, 15)
+        XCTAssertEqual(compact, 12)
         XCTAssertGreaterThan(regular, 0)
         XCTAssertGreaterThan(compact, 0)
         XCTAssertLessThan(compact, regular)
@@ -67,8 +72,27 @@ final class LAAConversationHeaderSnapshotTests: XCTestCase {
         let compactPillTop = LAAConversationHeaderLayout.compactMascotSize - lift - compact
         XCTAssertGreaterThan(regularPillTop, LAAConversationHeaderLayout.controlHeight,
                              "Regular name pill must stay below the Back/Call toolbar row")
-        XCTAssertGreaterThan(compactPillTop, LAAConversationHeaderLayout.controlHeight,
-                             "Compact name pill must stay below the Back/Call toolbar row")
+        XCTAssertGreaterThanOrEqual(compactPillTop, LAAConversationHeaderLayout.controlHeight,
+                                    "Compact name pill must not enter the Back/Call toolbar row")
+    }
+
+    /// req_63329dfc28ba a2/a7: every one of the nine All Staff members shows
+    /// exactly its `LAAStaff.role` (the single source), roles are present and
+    /// the roster has no duplicate member; an unresolved profile falls back to
+    /// the displayed staff's own role instead of a blank or another member's.
+    func testAllStaffHeaderRolesComeFromLAAStaffForAllNineMembers() {
+        XCTAssertEqual(LAAGroup.eligible.count, 9)
+        XCTAssertEqual(Set(LAAGroup.eligible).count, 9, "no duplicate staff in All Staff")
+        for staff in LAAGroup.eligible {
+            XCTAssertFalse(staff.role.isEmpty, "\(staff) has a role")
+            let title = LAAGroupHeader.headerTitle(isAllStaff: true, groupName: "All Staff",
+                                                   staff: staff, profile: LAAGroup.profile(staff))
+            XCTAssertEqual(title.role, staff.role)
+            let fallback = LAAGroupHeader.headerTitle(isAllStaff: true, groupName: "All Staff",
+                                                      staff: staff, profile: "laa-unknown-profile")
+            XCTAssertEqual(fallback.primary, LAAChatPerson.name(staff.name))
+            XCTAssertEqual(fallback.role, staff.role)
+        }
     }
 
     /// fup_373b92b7bb74 (owner, 2026-12-06): All Staff top 3D showcase defaults

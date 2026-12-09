@@ -258,7 +258,7 @@ final class LAAChatDesignTests: XCTestCase {
         XCTAssertEqual(LAAConversationHeaderLayout.mascotSize, 82)
         XCTAssertEqual(LAAConversationHeaderLayout.compactMascotSize, 70)
         XCTAssertEqual(LAAConversationHeaderLayout.nameOverlap(compact: false), 15)
-        XCTAssertEqual(LAAConversationHeaderLayout.nameOverlap(compact: true), 11)
+        XCTAssertEqual(LAAConversationHeaderLayout.nameOverlap(compact: true), 12)
         XCTAssertEqual(
             LAAGroupHeader.allStaffShowcaseProfiles,
             ["laa-monet", "laa-cio", "laa-design", "laa-cto"]
