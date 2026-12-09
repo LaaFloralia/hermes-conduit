@@ -35,7 +35,7 @@ const bad = [null, { ...image, fallback: 'google-ultra' }, { kind: 'image', aspe
   { ...upscale, provider: 'google-ultra' }, { ...upscale, sourceAssetId: undefined }, { ...upscale, target: undefined },
   { ...upscale, sourceAssetId: '../source' }, { ...upscale, target: '16k' }, { ...auto, aspect: null },
   { ...image, aspect: '4:3' }, // Not advertised by the current Studio schema.
-  ...['venice', 'minimax', 'gemini', 'gemini-image', 'muse', '', 'GOOGLE-ULTRA', null].map(provider => ({ ...image, provider })),
+  ...['retired-provider', 'minimax', 'gemini', 'gemini-image', 'muse', '', 'GOOGLE-ULTRA', null].map(provider => ({ ...image, provider })),
   { ...image, kind: 'audio' }, { ...image, aspect: '3:2' },
   ...[null, '', 'a', 'A-b', 'a_b', 'a'.repeat(64), 1].map(stylePack => ({ ...image, stylePack }))];
 

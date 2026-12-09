@@ -65,23 +65,23 @@ export function claudeMaxEnabledFromFile({ file = resolveModelsFile() } = {}) {
 // Claude Code and Pi on their API keys (`claude-api`, `pi-openai-api`) are the same harnesses on
 // a metered key; HQ's delegation entry runs them (personal_agent_bridge.mjs) when a manual Work
 // entrance names the exact route (2026-11-26, the harness selector).
-const WORK_HARNESSES = ['claude', 'pi', 'codex', 'dsh', 'dsh-venice', 'hermes-claude-api', 'hermes-openai-api', 'antigravity',
+const WORK_HARNESSES = ['claude', 'pi', 'codex', 'dsh', 'hermes-claude-api', 'hermes-openai-api', 'antigravity',
   'claude-api', 'pi-openai-api'];
 // Metered API routes: offered only by hand, with the route in the label, and marked `metered`
 // so a client can say so without keeping its own list.
 const PAID_ROUTES = { 'hermes-claude-api': { prefix: 'anthropic:', suffix: '（API）' },
-  'hermes-openai-api': { prefix: 'openai-api:', suffix: '（API）' }, 'dsh-venice': { prefix: '', suffix: '（Venice）' },
+  'hermes-openai-api': { prefix: 'openai-api:', suffix: '（API）' },
   'claude-api': { prefix: '', suffix: '（API）' }, 'pi-openai-api': { prefix: '', suffix: '（API）' },
   'pi-gemini-api': { prefix: '', suffix: '（API）' }, 'pi-claude-api': { prefix: '', suffix: '（API）' } };
 const RETIRED_PROVIDERS = new Set(['dsh-refuseless', 'pi-refuseless']);
-const MANUAL_API_ROUTES = new Set(['pi-gemini-api', 'pi-claude-api', 'claude-api', 'pi-openai-api', 'hermes-claude-api', 'hermes-openai-api', 'dsh-venice']);
+const MANUAL_API_ROUTES = new Set(['pi-gemini-api', 'pi-claude-api', 'claude-api', 'pi-openai-api', 'hermes-claude-api', 'hermes-openai-api']);
 const MANUAL_OPT_IN_ROUTES = new Set(['pi-opencode-go', 'pi-colab-llm', 'pi-local']);
 const UNCENSORED_ROUTES = new Set();
 const NON_CONFIDENTIAL_ROUTES = new Set(['dsh', 'pi-opencode-go', 'opencode-go', 'pi-colab-llm']);
 const NON_DEFAULT_PROVIDERS = new Set([...RETIRED_PROVIDERS, ...MANUAL_API_ROUTES, ...MANUAL_OPT_IN_ROUTES, 'pi', 'pi-local', 'dsh']);
 const ORCHESTRATOR_MODELS = new Set(['gemini-pro-orchestrator-neon']);
 // The model id a Work entrance and the launch body carry for a profile.
-const DSH_ROUTES = { dsh: 'opencode-go', 'dsh-venice': 'venice' };
+const DSH_ROUTES = { dsh: 'opencode-go' };
 const SUBSCRIPTION_PROVIDERS = new Set(['claude', 'pi', 'codex', 'antigravity', 'dsh']);
 function billingLabel(provider, model) {
   switch (provider) {
@@ -159,7 +159,7 @@ function entranceExists(table, profile, statuses = ['manual']) {
   return typeof modelId === 'string' && (table.entrances ?? []).some((entry) => {
     const route = workRoute(entry);
     return statuses.includes(entry.status) && route?.provider === profile.harness && expandModelId(table, route.model) === wire &&
-      (route.thinking === profile.effort || (['dsh-venice', 'dsh-refuseless', 'pi-refuseless', 'pi-opencode-go', 'pi-colab-llm', 'pi-local', 'pi-gemini-api', 'pi-claude-api', 'antigravity'].includes(profile.harness) && route.thinking == null));
+      (route.thinking === profile.effort || (['dsh-refuseless', 'pi-refuseless', 'pi-opencode-go', 'pi-colab-llm', 'pi-local', 'pi-gemini-api', 'pi-claude-api', 'antigravity'].includes(profile.harness) && route.thinking == null));
   });
 }
 

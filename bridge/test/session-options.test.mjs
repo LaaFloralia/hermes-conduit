@@ -174,25 +174,22 @@ test('named manual dispatch profiles expose Max and Ultra Code without replacing
   assert.equal(options.profiles.find(p => p.id === 'astra-max').model, 'gpt-6-astra');
 });
 
-test('manual Venice DSH keeps its wire route and is never an automatic choice', () => {
-  const venice = { ...table, profiles: { ...table.profiles,
-    'uncensored-high': { model: 'uncensored', harness: 'dsh-venice', effort: 'high', manual: true },
-    'uncensored-max': { model: 'uncensored', harness: 'dsh-venice', effort: 'max', manual: true },
+test('a removed DSH provider is never offered, even with a manual entrance naming it', () => {
+  const removed = { ...table, profiles: { ...table.profiles,
+    'uncensored-high': { model: 'uncensored', harness: 'dsh-removed', effort: 'high', manual: true },
+    'uncensored-max': { model: 'uncensored', harness: 'dsh-removed', effort: 'max', manual: true },
   }, models: { ...table.models, uncensored: { modelId: 'deepseek-uncensored', label: 'DeepSeek Uncensored' } },
   dispatch: { manual_profiles: ['uncensored-high', 'uncensored-max'] },
   entrances: [{ kind: 'paseo', status: 'manual', paseo: {
-    provider: 'dsh-venice', model: '["venice","{{id:uncensored}}"]', thinking: null,
+    provider: 'dsh-removed', model: '["removed","{{id:uncensored}}"]', thinking: null,
   } }] };
-  const options = sessionOptionsFrom(venice);
-  for (const id of venice.dispatch.manual_profiles) {
-    const p = options.profiles.find(p => p.id === id);
-    assert.equal(p.provider, 'dsh-venice');
-    assert.equal(p.model, '["venice","deepseek-uncensored"]');
-    assert.equal(p.fast, false);
+  const options = sessionOptionsFrom(removed);
+  for (const id of removed.dispatch.manual_profiles) {
+    assert.ok(!options.profiles.some(p => p.id === id));
+    assert.ok(!options.switchProfiles.some(p => p.id === id));
   }
+  assert.ok(!options.profiles.some(p => p.provider === 'dsh-removed'));
   assert.equal(options.defaultProfile, 'opus-high');
-  venice.entrances[0].status = 'stopped';
-  assert.ok(!sessionOptionsFrom(venice).profiles.some(p => p.provider === 'dsh-venice'));
 });
 
 test('HTTP launch catalog does not call provider discovery; full options still do', async (t) => {

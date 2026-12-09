@@ -59,7 +59,7 @@ const DEFAULT_MAX_BYTES = 512 * 1024;
 // Fixed order, so the list is stable between polls and between providers that
 // appear and disappear. Labels match the Console collector's code-owned names.
 // The owner's priority (2026-11-05): the quotas, then the API balances and
-// costs, the recorded Liquid usage, and Venice last. Jev, Google Cloud and Google Flow
+// costs, and the recorded Liquid usage last. Jev, Google Cloud and Google Flow
 // are retired: the proxy no longer reads them, and a cached row never brings
 // them back. nanoGPT left on 2026-11-11 (the owner cancelled the plan): a row
 // the proxy still sends is skipped like any other unknown provider.
@@ -93,8 +93,8 @@ export const USAGE_PROVIDERS = Object.freeze([
   { id: 'claude-api', label: 'Claude API', kind: 'balance' },
   { id: 'claude-api', label: 'Claude API', kind: 'cost', period: 'today' },
   { id: 'claude-api', label: 'Claude API', kind: 'cost', period: 'month' },
-  // DeepSeek API, Venice and Liquid AI left Usage on 2026-11-29 (owner); usage-meters
-  // still collects Venice and Liquid AI for the availability watch, and the Bridge skips them.
+  // DeepSeek API and Liquid AI left Usage on 2026-11-29 (owner); usage-meters
+  // still collects Liquid AI for the availability watch, and the Bridge skips it.
   { id: 'grok-bot', label: 'Grok Bot', kind: 'quota' },
   { id: 'refuseless', label: 'Refuseless', kind: 'balance' },
 ]);

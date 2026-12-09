@@ -84,7 +84,7 @@ export function inferIconKey(id, name) {
 
 export function inferCategory(id, name) {
   const hay = `${id ?? ''} ${name ?? ''}`.toLowerCase();
-  if (/(claude|openai|chatgpt|anthropic|google ai|gemini|opencode|devin|liquid|grok|venice|perplexity)/.test(hay)) return 'ai';
+  if (/(claude|openai|chatgpt|anthropic|google ai|gemini|opencode|devin|liquid|grok|perplexity)/.test(hay)) return 'ai';
   if (/(cloudflare|vercel|supabase|aws|icloud|google workspace|google drive|registrar|domain|ドメイン)/.test(hay)) return 'cloud';
   if (/(github|apple developer|linear|xcode|jetbrains|figma|adobe)/.test(hay)) return 'dev';
   if (/(youtube|spotify|netflix|music|tv|prime|x |twitter)/.test(hay)) return 'media';

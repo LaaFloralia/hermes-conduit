@@ -95,7 +95,7 @@ test('a live zero balance is real; retired providers are ignored', () => {
     { id: 'deepseek', source: 'live', available: true, updatedAt: '2026-10-29T04:58:00Z', currency: 'USD', amount: 0 },
     { id: 'liquid', kind: 'usage', source: 'local', available: true, updatedAt: '2026-10-29T04:58:00Z' },
     { id: 'fal', source: 'live', available: true, updatedAt: '2026-10-29T04:58:00Z', amount: 42 },
-    { id: 'venice', source: 'live', available: true, updatedAt: '2026-10-29T04:58:00Z', currency: 'USD', amount: 43, components: [{kind: 'DIEM', amount: 2}] },
+    { id: 'retired-provider', source: 'live', available: true, updatedAt: '2026-10-29T04:58:00Z', currency: 'USD', amount: 43 },
     { id: 'jev', source: 'live', available: true, updatedAt: '2026-10-29T04:58:00Z', currency: 'USD', amount: 45 },
     { id: 'google-cloud', source: 'live', available: true, updatedAt: '2026-10-29T04:58:00Z', amount: 46 },
     { id: 'google-flow', source: 'live', available: true, updatedAt: '2026-10-29T04:58:00Z', remaining: 47 },
@@ -103,8 +103,8 @@ test('a live zero balance is real; retired providers are ignored', () => {
   ]);
   assert.equal(byId(items, 'provider.refuseless.balance').value, 0);
   assert.equal(byId(items, 'provider.refuseless.balance').availability, 'available');
-  // DeepSeek API, Venice and Liquid AI left Usage on 2026-11-29.
-  for (const id of ['gemini', 'fal', 'jev', 'google-cloud', 'google-flow', 'deepseek', 'venice', 'liquid']) {
+  // DeepSeek API and Liquid AI left Usage on 2026-11-29; an unknown row is skipped the same way.
+  for (const id of ['gemini', 'fal', 'jev', 'google-cloud', 'google-flow', 'deepseek', 'retired-provider', 'liquid']) {
     assert.equal(items.some(item => item.id.startsWith(`provider.${id}.`)), false);
   }
 });
@@ -506,7 +506,7 @@ test('a confirmed balance carries the day its credit lapses, and is expired past
   assert.equal(byId(after, 'provider.claude-api.balance').expired, true);
 });
 
-test('Refuseless USD keeps its unit and priority, without Antigravity, nanoGPT, Venice, or removed Magnific', () => {
+test('Refuseless USD keeps its unit and priority, without Antigravity, nanoGPT, a removed provider, or removed Magnific', () => {
   const items = projection([
     { id: 'nanogpt', available: true, source: 'live', updatedAt: '2026-10-29T04:58:00Z',
       windows: [{ label: 'Weekly', remaining: 80, windowMinutes: 10080 }] },
@@ -515,7 +515,7 @@ test('Refuseless USD keeps its unit and priority, without Antigravity, nanoGPT, 
     { id: 'refuseless', kind: 'balance', available: true, source: 'live',
       updatedAt: '2026-10-29T04:58:00Z', amount: 14.5, currency: 'USD',
       components: [{ kind: 'balance', amount: 2 }] },
-    { id: 'venice', kind: 'balance', available: true, source: 'live',
+    { id: 'retired-provider', kind: 'balance', available: true, source: 'live',
       updatedAt: '2026-10-29T04:58:00Z', amount: 1, currency: 'USD' },
     { id: 'antigravity', available: true, updatedAt: '2026-10-29T04:58:00Z',
       windows: [{ label: 'Weekly', remaining: 90 }] },
@@ -524,7 +524,7 @@ test('Refuseless USD keeps its unit and priority, without Antigravity, nanoGPT, 
     ['opencode-go', 'claude', 'codex', 'google-ai-pro-ultra',
       'muse', 'claude-api', 'grok-bot', 'refuseless']);
   assert.equal(byId(items, 'provider.codex.quota').label, 'ChatGPT (Pi)');
-  assert.equal(items.some(item => item.id.startsWith('provider.venice.')), false);
+  assert.equal(items.some(item => item.id.startsWith('provider.retired-provider.')), false);
   assert.equal(items.some(item => item.id.startsWith('provider.antigravity.')), false);
   assert.equal(items.some(item => item.id.startsWith('provider.nanogpt.')), false);
   assert.equal(items.some(item => item.id.startsWith('provider.magnific.')), false);

@@ -56,7 +56,7 @@ const expected = new Map();
 for (const row of feed.providers) {
   if (!row || typeof row !== 'object') continue;
   // `clef` reports a text status, which no v1 item kind carries (README).
-  if (['clef', 'gemini', 'deepseek', 'refuseless', 'fal', 'venice'].includes(row.id)) continue;
+  if (['clef', 'gemini', 'deepseek', 'refuseless', 'fal'].includes(row.id)) continue;
   const current = receivedAt;
   const suffix = row.kind === 'quota' ? 'quota' : row.kind === 'unitCredits' ? 'credits'
     : row.kind === 'usage' ? 'usage' : 'balance';
