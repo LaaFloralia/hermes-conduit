@@ -578,10 +578,17 @@ private final class LocalLiveTurnScript {
     var submission: LocalLiveTurnRunner.Submission = .started(runtimeID: "rt-1")
     var redirectResult: VoiceRedirectResult = .redirected
     var busyReadFails = false
+    /// Whether the chat can hold words for its next turn (Hermes' Queue).
+    var canQueue = true
+    var queueResult: LocalLiveTurnRunner.Queued = .queued
     /// Runs while a correction is on its way to Hermes.
     var duringRedirect: (() -> Void)?
+    /// Runs while words are on their way to wait in the chat.
+    var duringQueue: (() -> Void)?
+    var followUpGrace: Duration = .seconds(3_600)
     private(set) var submitted: [String] = []
     private(set) var redirected: [String] = []
+    private(set) var queued: [String] = []
     private(set) var spoken: [String] = []
     private(set) var done: [String] = []
     private(set) var shown: [String] = []
@@ -604,11 +611,16 @@ private final class LocalLiveTurnScript {
                 self.duringRedirect?()
                 return self.redirectResult
             },
+            queue: canQueue ? { [unowned self] _, text in
+                self.queued.append(text)
+                self.duringQueue?()
+                return self.queueResult
+            } : nil,
             respondToApproval: { [unowned self] _, choice, _ in
                 self.approvalAnswers.append(choice)
                 return true
             }
-        ))
+        ), followUpGrace: followUpGrace)
         runner.onDelta = { [unowned self] id, text in self.spoken.append("\(id):\(text)") }
         runner.onDone = { [unowned self] id in self.done.append(id) }
         runner.onVisual = { [unowned self] markdown in
@@ -785,12 +797,15 @@ extension VoiceConversationControllerTests {
         let reason = AppLocalization.string("This chat is open in Hermes Desktop. Take it over to send from here.")
         XCTAssertEqual(LocalLiveTurnRunner.spokenFailure(for: VoiceAudioError.unavailable(reason)), reason)
         XCTAssertEqual(LocalLiveTurnRunner.spokenFailure(for: VoiceThreadBusyError()), LocalLiveTurnRunner.busyLine)
+        XCTAssertEqual(LocalLiveTurnRunner.spokenFailure(for: HermesClient.QueueUnsupportedError()), LocalLiveTurnRunner.busyLine,
+                       "a chat that can't hold the words for its next turn is busy all the same")
         XCTAssertEqual(LocalLiveTurnRunner.spokenFailure(for: URLError(.timedOut)), LocalLiveTurnRunner.failureLine)
     }
 
-    func testLocalLiveTurnWaitsForNoTypedTurnAndSaysTheChatIsBusy() async {
+    func testLocalLiveTurnSaysTheChatIsBusyWhenItsWordsCantWaitThere() async {
         let script = LocalLiveTurnScript()
         script.busy = true
+        script.canQueue = false
         let runner = script.makeRunner()
         runner.start(turnID: "t1", text: "Hi")
         await localLiveSettle(until: { !script.done.isEmpty })
@@ -894,6 +909,251 @@ extension VoiceConversationControllerTests {
         XCTAssertEqual(Array(script.spoken.suffix(2)), ["t2:Here's the table:\n", "t2:\(LocalLiveTurnRunner.errorLine)"],
                        "what the broken reply still held isn't said after the call's line")
         XCTAssertEqual(script.shown, [])
+    }
+}
+
+// MARK: - Turns that wait
+
+@MainActor
+extension VoiceConversationControllerTests {
+    func testLocalLiveTurnPastTheCorrectionsAStepTakesWaitsAsTheChatsNextTurn() async {
+        let script = LocalLiveTurnScript()
+        let runner = script.makeRunner()
+        runner.start(turnID: "t1", text: "今依頼一覧に来てる")
+        await localLiveSettle(until: { !script.submitted.isEmpty })
+        // The user goes on in short pieces: each goes into the running reply.
+        runner.start(turnID: "t2", text: "7件あると思うんですけど")
+        await localLiveSettle(until: { script.redirected.count == 1 && !runner.isCorrecting })
+        runner.start(turnID: "t3", text: "全部完了するようにっていう")
+        await localLiveSettle(until: { script.redirected.count == 2 && !runner.isCorrecting })
+        // One more and Hermes would end the turn (its redirect limit): the
+        // next words wait as the chat's next turn instead.
+        runner.start(turnID: "t4", text: "指示をしてたと思うんですけど")
+        await localLiveSettle(until: { script.queued.count == 1 })
+        XCTAssertEqual(script.redirected.count, LocalLiveTurnRunner.correctionsPerStep)
+        XCTAssertEqual(script.submitted.count, 1, "no second turn is started over the running one")
+        XCTAssertTrue(runner.isWaitingForTurn)
+
+        // The running reply is the user's own: it is said, and its end isn't
+        // the end of the turn that answers the queued words.
+        runner.observe(.messageDelta(sessionId: "rt-1", text: "はい、"))
+        runner.observe(.messageComplete(sessionId: "rt-1", messageId: "m1", content: "はい、", reasoning: nil))
+        XCTAssertEqual(script.spoken, ["t4:はい、"])
+        XCTAssertEqual(script.done, [])
+        XCTAssertFalse(script.spoken.contains { $0.contains(LocalLiveTurnRunner.queuedLine) },
+                       "nothing to explain while the user's own reply is said")
+
+        // Words spoken while they wait join them, never as a correction.
+        runner.start(turnID: "t5", text: "それって今どういう感じですか")
+        await localLiveSettle(until: { script.queued.count == 2 })
+        XCTAssertEqual(script.redirected.count, LocalLiveTurnRunner.correctionsPerStep)
+
+        // Hermes runs the queued words as its next turn: its reply answers t5.
+        runner.observe(.messageStart(sessionId: "rt-1"))
+        XCTAssertFalse(runner.isWaitingForTurn)
+        runner.observe(.messageDelta(sessionId: "rt-1", text: "実行中が1件です。"))
+        runner.observe(.messageComplete(sessionId: "rt-1", messageId: "m2", content: "実行中が1件です。", reasoning: nil))
+        XCTAssertEqual(script.spoken.last, "t5:実行中が1件です。")
+        XCTAssertEqual(script.done, ["t5"])
+        XCTAssertFalse(runner.isFollowingReply)
+    }
+
+    func testLocalLiveTurnCountsCorrectionsPerStepOfTheReply() async {
+        let script = LocalLiveTurnScript()
+        let runner = script.makeRunner()
+        runner.start(turnID: "t1", text: "Check my email")
+        await localLiveSettle(until: { !script.submitted.isEmpty })
+        runner.start(turnID: "t2", text: "only the work inbox")
+        await localLiveSettle(until: { script.redirected.count == 1 && !runner.isCorrecting })
+        runner.start(turnID: "t3", text: "from today")
+        await localLiveSettle(until: { script.redirected.count == 2 && !runner.isCorrecting })
+        // The model finished a step (it called a tool): Hermes counts again.
+        runner.observe(.toolStart(sessionId: "rt-1", toolName: "mail_search", toolInput: nil))
+        runner.start(turnID: "t4", text: "and unread")
+        await localLiveSettle(until: { script.redirected.count == 3 && !runner.isCorrecting })
+        XCTAssertEqual(script.queued, [])
+
+        // A correction Hermes queued itself isn't a restart.
+        script.redirectResult = .queued
+        runner.start(turnID: "t5", text: "only from Ada")
+        await localLiveSettle(until: { script.redirected.count == 4 && !runner.isCorrecting })
+        script.redirectResult = .redirected
+        runner.start(turnID: "t6", text: "this week")
+        await localLiveSettle(until: { script.redirected.count == 5 && !runner.isCorrecting })
+        XCTAssertEqual(script.queued, [])
+    }
+
+    func testLocalLiveTurnWaitsForATypedTurnAndAnswersAfterIt() async {
+        let script = LocalLiveTurnScript()
+        script.busy = true
+        let runner = script.makeRunner()
+        runner.start(turnID: "t1", text: "What's on today?")
+        await localLiveSettle(until: { !script.queued.isEmpty && !script.spoken.isEmpty })
+        XCTAssertEqual(script.submitted, [], "a turn already running in the chat is never steered")
+        XCTAssertEqual(script.redirected, [])
+        XCTAssertEqual(script.spoken, ["t1:\(LocalLiveTurnRunner.queuedLine)\n"], "the call says the words wait")
+        XCTAssertEqual(script.done, [], "the call stays on the turn for the reply")
+
+        // The typed turn is never said, and its end isn't the call's.
+        runner.observe(.messageDelta(sessionId: "rt-1", text: "Typed reply"))
+        runner.observe(.toolStart(sessionId: "rt-1", toolName: "terminal", toolInput: nil))
+        let approval = ApprovalActivity(sessionId: "rt-1", requestId: "req-typed", command: "rm -rf logs/old",
+                                        description: "Delete the old logs", choices: nil, allowPermanent: false,
+                                        smartDenied: false, status: .pending, choice: nil, error: nil)
+        runner.observe(.approval(sessionId: "rt-1", activity: approval))
+        runner.observe(.messageComplete(sessionId: "rt-1", messageId: "m1", content: "Typed reply", reasoning: nil))
+        XCTAssertEqual(script.spoken.count, 1)
+        XCTAssertEqual(script.done, [])
+        XCTAssertTrue(runner.isWaitingForTurn)
+
+        // More words while they wait join them: nothing goes into the typed
+        // turn, and the call doesn't say it again.
+        runner.start(turnID: "t2", text: "and the weather")
+        await localLiveSettle(until: { script.queued.count == 2 })
+        XCTAssertEqual(script.redirected, [])
+        XCTAssertEqual(script.spoken.count, 1)
+
+        // The words' turn starts: its reply is said and ends the call's turn.
+        runner.observe(.messageStart(sessionId: "rt-1"))
+        runner.observe(.messageDelta(sessionId: "rt-1", text: "Two meetings. Sunny."))
+        runner.observe(.messageComplete(sessionId: "rt-1", messageId: "m2", content: "Two meetings. Sunny.", reasoning: nil))
+        XCTAssertEqual(script.spoken.last, "t2:Two meetings. Sunny.")
+        XCTAssertEqual(script.done, ["t2"])
+        XCTAssertFalse(runner.isFollowingReply)
+    }
+
+    func testLocalLiveTurnWaitsForTheTurnItsWordsRunInWhateverEndsFirst() async {
+        // The typed turn ended before the words went: they start a turn,
+        // and a late end of the turn before it isn't theirs.
+        let script = LocalLiveTurnScript()
+        script.busy = true
+        script.queueResult = .started(runtimeID: "rt-1")
+        let runner = script.makeRunner()
+        runner.start(turnID: "t1", text: "Hi")
+        await localLiveSettle(until: { !script.queued.isEmpty })
+        await localLiveSettle(until: { false }, limit: .milliseconds(20))
+        XCTAssertEqual(script.spoken, [])
+        runner.observe(.messageComplete(sessionId: "rt-1", messageId: "m0", content: "Typed reply", reasoning: nil))
+        XCTAssertEqual(script.done, [])
+        runner.observe(.messageStart(sessionId: "rt-1"))
+        runner.observe(.messageComplete(sessionId: "rt-1", messageId: "m1", content: "Hello.", reasoning: nil))
+        XCTAssertEqual(script.spoken, ["t1:Hello."])
+        XCTAssertEqual(script.done, ["t1"])
+
+        // Another turn starts while the words are on their way: Hermes took
+        // them after it started, so it isn't theirs either.
+        let other = LocalLiveTurnScript()
+        other.busy = true
+        let second = other.makeRunner()
+        other.duringQueue = { second.observe(.messageStart(sessionId: "rt-1")) }
+        second.start(turnID: "t1", text: "Hi")
+        await localLiveSettle(until: { !other.queued.isEmpty && !other.spoken.isEmpty })
+        XCTAssertTrue(second.isWaitingForTurn)
+        second.observe(.messageDelta(sessionId: "rt-1", text: "Queued typed reply"))
+        second.observe(.messageComplete(sessionId: "rt-1", messageId: "m0", content: "Queued typed reply", reasoning: nil))
+        XCTAssertEqual(other.spoken, ["t1:\(LocalLiveTurnRunner.queuedLine)\n"])
+        second.observe(.messageStart(sessionId: "rt-1"))
+        second.observe(.messageComplete(sessionId: "rt-1", messageId: "m1", content: "Hello.", reasoning: nil))
+        XCTAssertEqual(other.spoken.last, "t1:Hello.")
+        XCTAssertEqual(other.done, ["t1"])
+    }
+
+    func testLocalLiveTurnFollowsWordsATurnGotAheadOf() async {
+        // The chat looked free, but a turn got there first: Hermes queued
+        // the words, and the call follows the turn that answers them.
+        let script = LocalLiveTurnScript()
+        script.submission = .queued(runtimeID: "rt-1")
+        let runner = script.makeRunner()
+        runner.start(turnID: "t1", text: "Hi")
+        await localLiveSettle(until: { !script.spoken.isEmpty })
+        XCTAssertEqual(script.spoken, ["t1:\(LocalLiveTurnRunner.queuedLine)\n"])
+        XCTAssertTrue(runner.isWaitingForTurn)
+        runner.observe(.messageComplete(sessionId: "rt-1", messageId: "m0", content: "Other reply", reasoning: nil))
+        runner.observe(.messageStart(sessionId: "rt-1"))
+        runner.observe(.messageComplete(sessionId: "rt-1", messageId: "m1", content: "Hello.", reasoning: nil))
+        XCTAssertEqual(script.spoken.last, "t1:Hello.")
+        XCTAssertEqual(script.done, ["t1"])
+    }
+
+    func testLocalLiveTurnFollowsTheTurnHermesRunsForACorrectionItCouldntFit() async {
+        let script = LocalLiveTurnScript()
+        let runner = script.makeRunner()
+        runner.start(turnID: "t1", text: "Check the requests")
+        await localLiveSettle(until: { !script.submitted.isEmpty })
+        runner.start(turnID: "t2", text: "the seven of them")
+        await localLiveSettle(until: { script.redirected.count == 1 && !runner.isCorrecting })
+        // Hermes gave up on the step after the correction: the turn fails, and
+        // Hermes runs the words it couldn't fit as a turn of its own.
+        runner.observe(.messageError(sessionId: "rt-1", message: "Your request was not processed."))
+        XCTAssertEqual(script.spoken, [], "nothing failed for the user: Hermes still answers")
+        XCTAssertTrue(runner.isWaitingForTurn)
+        runner.observe(.messageStart(sessionId: "rt-1"))
+        runner.observe(.messageDelta(sessionId: "rt-1", text: "Seven: one running."))
+        runner.observe(.messageComplete(sessionId: "rt-1", messageId: "m2", content: "Seven: one running.", reasoning: nil))
+        XCTAssertEqual(script.spoken, ["t2:Seven: one running."])
+        XCTAssertEqual(script.done, ["t2"])
+    }
+
+    func testLocalLiveTurnSaysACorrectedReplyFailedWhenNoTurnFollowsIt() async {
+        let script = LocalLiveTurnScript()
+        script.followUpGrace = .milliseconds(20)
+        let runner = script.makeRunner()
+        runner.start(turnID: "t1", text: "Check the requests")
+        await localLiveSettle(until: { !script.submitted.isEmpty })
+        runner.start(turnID: "t2", text: "the seven of them")
+        await localLiveSettle(until: { script.redirected.count == 1 && !runner.isCorrecting })
+        runner.observe(.messageError(sessionId: "rt-1", message: "Provider timeout"))
+        XCTAssertEqual(script.spoken, [])
+        await localLiveSettle(until: { !script.done.isEmpty })
+        XCTAssertEqual(script.spoken, ["t2:\(LocalLiveTurnRunner.errorLine)"])
+        XCTAssertFalse(runner.isFollowingReply)
+    }
+
+    func testLocalLiveTurnNeverSaysASilenceMarker() async {
+        let script = LocalLiveTurnScript()
+        let runner = script.makeRunner()
+        runner.start(turnID: "t1", text: "えーと")
+        await localLiveSettle(until: { script.submitted.count == 1 })
+        runner.observe(.messageDelta(sessionId: "rt-1", text: "NO"))
+        runner.observe(.messageDelta(sessionId: "rt-1", text: "_REPLY"))
+        XCTAssertEqual(script.spoken, [])
+        runner.observe(.messageComplete(sessionId: "rt-1", messageId: "m1", content: "NO_REPLY", reasoning: nil))
+        XCTAssertEqual(script.spoken, [], "the call stays quiet rather than reading the token out")
+        XCTAssertEqual(script.done, ["t1"])
+
+        runner.start(turnID: "t2", text: "あの")
+        await localLiveSettle(until: { script.submitted.count == 2 })
+        runner.observe(.messageComplete(sessionId: "rt-1", messageId: "m2", content: "[SILENT]", reasoning: nil))
+        XCTAssertEqual(script.spoken, [])
+        XCTAssertEqual(script.done, ["t1", "t2"])
+
+        // Words that only start like one are said once they can't be one.
+        runner.start(turnID: "t3", text: "Is it on?")
+        await localLiveSettle(until: { script.submitted.count == 3 })
+        runner.observe(.messageDelta(sessionId: "rt-1", text: "NO"))
+        XCTAssertEqual(script.spoken, [])
+        runner.observe(.messageDelta(sessionId: "rt-1", text: "T yet."))
+        XCTAssertEqual(script.spoken, ["t3:NOT yet."])
+        runner.observe(.messageComplete(sessionId: "rt-1", messageId: "m3", content: "NOT yet.", reasoning: nil))
+
+        // A short answer that could have been one is said when the reply ends.
+        runner.start(turnID: "t4", text: "Is it off?")
+        await localLiveSettle(until: { script.submitted.count == 4 })
+        runner.observe(.messageDelta(sessionId: "rt-1", text: "No."))
+        XCTAssertEqual(script.spoken, ["t3:NOT yet."])
+        runner.observe(.messageComplete(sessionId: "rt-1", messageId: "m4", content: "No.", reasoning: nil))
+        XCTAssertEqual(script.spoken.last, "t4:No.")
+        XCTAssertEqual(script.done, ["t1", "t2", "t3", "t4"])
+
+        XCTAssertTrue(LocalLiveTurnRunner.isSilenceMarker("*NO_REPLY*"))
+        XCTAssertTrue(LocalLiveTurnRunner.isSilenceMarker(" no  reply. "))
+        XCTAssertTrue(LocalLiveTurnRunner.isSilenceMarker("[silent]"))
+        XCTAssertTrue(LocalLiveTurnRunner.isSilenceMarker("静默"))
+        XCTAssertFalse(LocalLiveTurnRunner.isSilenceMarker("[SILENT"))
+        XCTAssertFalse(LocalLiveTurnRunner.isSilenceMarker("NO_REPLY is the token"))
+        XCTAssertFalse(LocalLiveTurnRunner.isSilenceMarker(""))
+        XCTAssertTrue(LocalLiveTurnRunner.couldBeSilenceMarker("[SIL"))
+        XCTAssertFalse(LocalLiveTurnRunner.couldBeSilenceMarker("はい"))
     }
 }
 

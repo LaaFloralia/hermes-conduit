@@ -10,8 +10,16 @@
 //  One turn at a time, as the plugin sends them. A turn that arrives while
 //  Hermes is still on the last one (the user spoke again) goes into that
 //  reply as a correction, which keeps its work so far, rather than starting
-//  a second turn the chat couldn't take. A cancelled turn only stops being
-//  spoken: Hermes' reply still lands in the chat.
+//  a second turn the chat couldn't take. Hermes restarts the reply's step
+//  for each correction and gives up on the turn past a few, so once a step
+//  took `correctionsPerStep` the next words wait as the chat's next turn
+//  (Hermes' Queue) instead, and the call follows that turn. Words spoken
+//  while the chat runs a turn that isn't the call's wait the same way, and
+//  the call says so rather than dropping them. A cancelled turn only stops
+//  being spoken: Hermes' reply still lands in the chat.
+//
+//  A reply that is only a silence marker (NO_REPLY, [SILENT]) is never
+//  said: the call stays quiet instead of reading the token out.
 //
 //  What the reply writes to be seen (a table, code, links) isn't spoken:
 //  unless Hermes showed it with `conduit_show`, it goes on the call's
@@ -32,9 +40,23 @@ final class LocalLiveTurnRunner {
     enum Submission: Equatable {
         /// Hermes started the turn on this runtime.
         case started(runtimeID: String)
+        /// A turn got to the chat first: Hermes runs the words as the turn
+        /// after it, which the call follows.
+        case queued(runtimeID: String)
         /// Hermes took the words without starting a turn for them; the call
         /// says `message` instead.
         case notStarted(message: String)
+    }
+
+    /// What Hermes did with words sent to wait for the turn running in the
+    /// chat (Hermes' Queue).
+    enum Queued: Equatable {
+        /// They run as the chat's next turn, once the running one ends.
+        case queued
+        /// Nothing ran there any more: they started a turn of their own.
+        case started(runtimeID: String)
+        /// Hermes put them into the running turn's reply instead.
+        case joined
     }
 
     struct Backend {
@@ -50,6 +72,10 @@ final class LocalLiveTurnRunner {
         var submit: @MainActor (_ chat: Chat, _ text: String) async throws -> Submission
         /// Puts `text` into the reply running on `runtimeID`.
         var redirect: @MainActor (_ runtimeID: String, _ text: String) async throws -> VoiceRedirectResult
+        /// Sends `text` as the chat's next spoken turn, to run after the
+        /// turn running there now (Hermes' Queue). Nil where words can't
+        /// wait in the chat: the call then says the chat is busy.
+        var queue: (@MainActor (_ chat: Chat, _ text: String) async throws -> Queued)? = nil
         /// Answers the one card waiting on the user when `text` is a plain
         /// yes or no to it; true when it did.
         var answerWaiting: @MainActor (_ text: String) async -> Bool = { _ in false }
@@ -99,8 +125,35 @@ final class LocalLiveTurnRunner {
         var waitingQuestion: ClarifyActivity?
         /// The profile of the chat it runs in.
         var profile: String?
+        /// Corrections Hermes took into it since its model last finished a
+        /// step (a tool call, interim words): Hermes restarts the step for
+        /// each and ends the turn past its limit.
+        var correctionsThisStep = 0
+        /// Its words wait to run as the chat's next turn: until that turn
+        /// starts, the turn running there isn't this reply, and its end
+        /// isn't this reply's.
+        var waitsForStart = false
+        /// While it waits: whether the running turn is the call's own reply,
+        /// which goes on being said. Another turn (typed, or from another
+        /// device) is never said.
+        var speaksRunning = false
+        /// The call already said its words wait, so more words joining them
+        /// don't say it again.
+        var saidQueued = false
+        /// It failed after corrections, and waits for the turn Hermes runs
+        /// for the words it couldn't fit: the user's own.
+        var awaitsFollowUp = false
     }
     private var reply: Reply?
+    /// Gives a reply that failed after corrections a moment to come back
+    /// as the turn Hermes runs for the words it couldn't fit.
+    private var graceTask: Task<Void, Never>?
+    private let followUpGrace: Duration
+    /// The open turn's reply so far, held while it could still be only a
+    /// silence marker ("NO" on the way to "NO_REPLY").
+    private var heldSilence = ""
+    /// The open turn's reply was said: nothing more is held back.
+    private var releasedSilence = false
     /// The open turn's words, with what's to be seen kept out.
     private var splitter = SpokenVisualSplitter()
     /// Hermes showed something with `conduit_show` while answering the
@@ -112,14 +165,24 @@ final class LocalLiveTurnRunner {
     /// Bumped by every new turn and reset, so older work stops at its next step.
     private var generation = 0
 
-    init(backend: Backend) {
+    init(backend: Backend, followUpGrace: Duration = .seconds(4)) {
         self.backend = backend
+        self.followUpGrace = followUpGrace
     }
+
+    /// Corrections one step of a reply takes before the user's next words
+    /// wait as the chat's next turn instead. Below Hermes' own limit (three
+    /// restarts since the model last answered), with room for a restart
+    /// Hermes makes itself.
+    static let correctionsPerStep = 2
 
     /// Whether a reply is still being followed (for tests and the trace).
     var isFollowingReply: Bool { reply != nil }
     /// Whether a correction is still on its way to Hermes (for tests).
     var isCorrecting: Bool { reply?.correcting == true }
+    /// Whether the followed reply's words wait for the chat's running turn
+    /// (for tests).
+    var isWaitingForTurn: Bool { reply?.waitsForStart == true }
 
     func start(turnID: String, text: String) {
         // The plugin cancels a turn before sending the next: whatever is
@@ -128,6 +191,7 @@ final class LocalLiveTurnRunner {
         splitter.reset()
         showedCard = false
         endedLine = true
+        resetSilenceHold()
         generation += 1
         let generation = generation
         // After the last turn's work: one send or correction at a time, in
@@ -169,9 +233,12 @@ final class LocalLiveTurnRunner {
         task = nil
         turn = nil
         reply = nil
+        graceTask?.cancel()
+        graceTask = nil
         splitter.reset()
         showedCard = false
         endedLine = true
+        resetSilenceHold()
     }
 
     private func run(turnID: String, text: String, generation: Int) async {
@@ -219,6 +286,15 @@ final class LocalLiveTurnRunner {
         var sentToken: UUID?
         do {
             if let running = reply {
+                // The words wait as the chat's next turn when the reply's step
+                // took all the corrections it can (one more and Hermes ends the
+                // turn), or when the reply is itself still waiting for a turn
+                // that isn't the call's: a correction would go into that turn.
+                if let queue = backend.queue,
+                   running.waitsForStart || running.correctionsThisStep >= Self.correctionsPerStep {
+                    try await wait(words, behind: running, queue: queue, turnID: turnID, generation: generation)
+                    return
+                }
                 reply?.correcting = true
                 reply?.skipsInterruption = true
                 let result: VoiceRedirectResult
@@ -234,7 +310,19 @@ final class LocalLiveTurnRunner {
             let chat = try await backend.resolveChat()
             guard generation == self.generation else { return }
             if try await backend.isBusy(chat) {
-                say(Self.busyLine, to: turnID, generation: generation)
+                // A turn that isn't the call's runs there, and is never
+                // steered: the words wait for it when the chat can hold them.
+                guard let queue = backend.queue else {
+                    say(Self.busyLine, to: turnID, generation: generation)
+                    return
+                }
+                guard generation == self.generation else { return }
+                var following = Reply(runtimeID: chat.runtimeID, profile: chat.profile)
+                following.waitsForStart = true
+                reply = following
+                sentToken = following.token
+                let outcome = try await queue(chat, words)
+                settleWaiting(outcome, for: following.token, ownAhead: false, turnID: turnID, generation: generation)
                 return
             }
             guard generation == self.generation else { return }
@@ -245,6 +333,13 @@ final class LocalLiveTurnRunner {
             switch try await backend.submit(chat, words) {
             case .started(let runtimeID):
                 if reply?.token == following.token, !runtimeID.isEmpty { reply?.runtimeID = runtimeID }
+            case .queued(let runtimeID):
+                // A turn got there first: the words' turn runs after it, and
+                // what that turn writes meanwhile isn't this reply.
+                guard reply?.token == following.token else { return }
+                if !runtimeID.isEmpty { reply?.runtimeID = runtimeID }
+                reply?.waitsForStart = true
+                settleWaiting(.queued, for: following.token, ownAhead: false, turnID: turnID, generation: generation)
             case .notStarted(let message):
                 if reply?.token == following.token { reply = nil }
                 say(message, to: turnID, generation: generation)
@@ -252,6 +347,78 @@ final class LocalLiveTurnRunner {
         } catch {
             if let sentToken, reply?.token == sentToken { reply = nil }
             say(Self.spokenFailure(for: error), to: turnID, generation: generation)
+        }
+    }
+
+    /// Sends the words to run as the chat's next turn, after the one the
+    /// followed reply waits on or is: the call follows that turn from then.
+    private func wait(
+        _ words: String,
+        behind running: Reply,
+        queue: @MainActor (_ chat: Chat, _ text: String) async throws -> Queued,
+        turnID: String,
+        generation: Int
+    ) async throws {
+        // The words are what the call waits for now: a failed reply's grace
+        // doesn't end it.
+        graceTask?.cancel()
+        graceTask = nil
+        if !running.waitsForStart {
+            // The call's own reply runs: it goes on being said, and its end
+            // isn't the end of the turn that answers these words.
+            reply?.waitsForStart = true
+            reply?.speaksRunning = true
+        }
+        let ownAhead = !running.waitsForStart || running.speaksRunning || running.awaitsFollowUp
+        do {
+            let outcome = try await queue(Chat(runtimeID: running.runtimeID, profile: running.profile), words)
+            settleWaiting(outcome, for: running.token, ownAhead: ownAhead, turnID: turnID, generation: generation)
+        } catch {
+            if reply?.token == running.token, !running.waitsForStart {
+                reply?.waitsForStart = false
+                reply?.speaksRunning = false
+            }
+            throw error
+        }
+    }
+
+    /// What Hermes did with words sent to wait in the chat, for the reply
+    /// `token` names. `ownAhead`: the turn they wait behind is the user's
+    /// own (the call's reply, or the words Hermes couldn't fit), which is
+    /// said; any other turn never is.
+    private func settleWaiting(_ outcome: Queued, for token: UUID, ownAhead: Bool, turnID: String, generation: Int) {
+        guard let current = reply, current.token == token else { return }
+        switch outcome {
+        case .queued:
+            if !current.waitsForStart {
+                // A turn started while the words were on their way, so
+                // Hermes took them after it started: theirs is the turn
+                // after it. The user's own is said meanwhile; another isn't.
+                if ownAhead {
+                    reply?.skipsCompletions += 1
+                } else {
+                    reply?.waitsForStart = true
+                    reply?.speaksRunning = false
+                }
+            }
+            // Said once, and never over the user's own reply.
+            guard !current.saidQueued, !ownAhead else { return }
+            reply?.saidQueued = true
+            acknowledge(Self.queuedLine, to: turnID, generation: generation)
+        case .started(let runtimeID):
+            // Nothing ran there: their turn is the next to start. Its start
+            // is still awaited, so the end of a turn before it can't end it.
+            if !runtimeID.isEmpty { reply?.runtimeID = runtimeID }
+        case .joined:
+            if ownAhead {
+                // Into the user's own reply, as a correction would have gone.
+                reply?.waitsForStart = false
+                reply?.speaksRunning = false
+                reply?.awaitsFollowUp = false
+            } else {
+                reply = nil
+                say(Self.joinedLine, to: turnID, generation: generation)
+            }
         }
     }
 
@@ -267,6 +434,7 @@ final class LocalLiveTurnRunner {
         case .redirected:
             // The running reply carries on with the new words; a completion
             // that came first was the cut-off reply's.
+            current.correctionsThisStep += 1
             reply = current
             return false
         case .queued:
@@ -285,7 +453,43 @@ final class LocalLiveTurnRunner {
     // MARK: Hermes' events
 
     func observe(_ event: StreamEvent) {
-        guard let current = reply else { return }
+        guard var current = reply else { return }
+        if current.waitsForStart {
+            if case .messageStart(let id) = event, id == current.runtimeID {
+                // A turn starts after the one the words waited on: theirs
+                // (Hermes runs queued words together, as one turn).
+                graceTask?.cancel()
+                graceTask = nil
+                settleHeldSilence()
+                current.waitsForStart = false
+                current.speaksRunning = false
+                current.awaitsFollowUp = false
+                current.skipsInterruption = false
+                current.skipsCompletions = 0
+                reply = current
+            } else if !current.speaksRunning {
+                // The turn running there isn't the call's: nothing of it is
+                // said, and its end isn't this reply's.
+                return
+            } else {
+                switch event {
+                case .messageComplete(let id, _, let content, _, _):
+                    // The call's own reply ended: said whole when it came
+                    // without deltas, and the turn goes on to the reply that
+                    // answers the queued words.
+                    guard id == current.runtimeID, !current.correcting,
+                          !VoiceBackgroundJobSupervisor.isInterruptionNotice(content),
+                          let turn, !turn.spoke, let content else { return }
+                    speak(content)
+                    return
+                case .messageInterrupted, .messageError:
+                    return
+                default:
+                    // The rest of the call's own reply: as always.
+                    break
+                }
+            }
+        }
         if case .toolStart(let id, let name, _, _) = event, id == current.runtimeID, name == PresentedCard.toolName {
             showedCard = true
         }
@@ -299,6 +503,14 @@ final class LocalLiveTurnRunner {
             // Writing again: whatever it waited on was answered.
             reply?.waitingApproval = nil
             reply?.waitingQuestion = nil
+            switch event {
+            case .messageStart, .messageInterim, .toolStart, .toolComplete:
+                // A new turn, or the model finished a step: Hermes counts
+                // the corrections it restarts for from here.
+                if !current.correcting { reply?.correctionsThisStep = 0 }
+            default:
+                break
+            }
         case .messageDelta(let id, let text):
             guard id == current.runtimeID else { return }
             // Until Hermes takes the correction, the words are the reply
@@ -331,6 +543,19 @@ final class LocalLiveTurnRunner {
             finishTurn()
         case .messageError(let id, _):
             guard id == current.runtimeID else { return }
+            if current.skipsCompletions > 0 {
+                // The reply the call's queued words wait behind failed: they
+                // still run next.
+                reply?.skipsCompletions -= 1
+                return
+            }
+            if current.correctionsThisStep > 0 || current.correcting {
+                // Corrections went into the step that failed: Hermes runs the
+                // words it couldn't fit as a turn of its own. The call waits
+                // a moment for it rather than saying the turn failed.
+                awaitFollowUp(current.token)
+                return
+            }
             reply = nil
             if let turn { say(Self.errorLine, to: turn.id, generation: generation) }
         case .approval(let id, let activity):
@@ -359,17 +584,69 @@ final class LocalLiveTurnRunner {
         }
     }
 
+    /// The followed reply failed after corrections: Hermes may run the words
+    /// it couldn't fit as a turn of its own (its pending correction). The
+    /// call follows that turn when it starts within the grace, and says the
+    /// reply failed when none does.
+    private func awaitFollowUp(_ token: UUID) {
+        reply?.waitsForStart = true
+        reply?.speaksRunning = false
+        reply?.awaitsFollowUp = true
+        // Nothing to tell the user while it waits.
+        reply?.saidQueued = true
+        reply?.correctionsThisStep = 0
+        graceTask?.cancel()
+        let grace = followUpGrace
+        graceTask = Task { @MainActor [weak self] in
+            try? await Task.sleep(for: grace)
+            guard !Task.isCancelled, let self, let current = self.reply,
+                  current.token == token, current.waitsForStart else { return }
+            self.graceTask = nil
+            self.reply = nil
+            if let turn = self.turn { self.say(Self.errorLine, to: turn.id, generation: self.generation) }
+        }
+    }
+
     // MARK: Speaking
 
-    /// Hermes' words, as they come.
+    /// Hermes' words, as they come. A reply that could still be only a
+    /// silence marker is held until it can't, and a marker is never said.
     private func speak(_ text: String) {
-        guard let current = turn, !text.isEmpty else { return }
+        guard turn != nil, !text.isEmpty else { return }
         turn?.spoke = true
+        guard !releasedSilence else {
+            feedSpoken(text)
+            return
+        }
+        heldSilence += text
+        guard !Self.couldBeSilenceMarker(heldSilence) else { return }
+        releasedSilence = true
+        let held = heldSilence
+        heldSilence = ""
+        feedSpoken(held)
+    }
+
+    private func feedSpoken(_ text: String) {
+        guard let current = turn else { return }
         let spoken = splitter.feed(text)
         if !spoken.isEmpty {
             endedLine = spoken.hasSuffix("\n")
             onDelta?(current.id, spoken)
         }
+    }
+
+    /// The reply held as a possible marker ended: said when it was words
+    /// after all ("NO." is an answer), dropped when it was the marker.
+    private func settleHeldSilence() {
+        let held = heldSilence
+        resetSilenceHold()
+        guard !held.isEmpty, !Self.isSilenceMarker(held) else { return }
+        feedSpoken(held)
+    }
+
+    private func resetSilenceHold() {
+        heldSilence = ""
+        releasedSilence = false
     }
 
     /// A line of the call's own instead of Hermes' reply.
@@ -379,8 +656,17 @@ final class LocalLiveTurnRunner {
         // What the reply still held ends with it: nothing of it follows the
         // call's line.
         splitter.reset()
+        resetSilenceHold()
         onDelta?(turnID, text)
         finish(turnID)
+    }
+
+    /// A line of the call's own ahead of Hermes' reply, which is said after
+    /// it on the same turn when it comes.
+    private func acknowledge(_ text: String, to turnID: String, generation: Int) {
+        guard generation == self.generation, turn?.id == turnID else { return }
+        onDelta?(turnID, text + "\n")
+        endedLine = true
     }
 
     private func finishTurn() {
@@ -390,6 +676,7 @@ final class LocalLiveTurnRunner {
 
     private func finish(_ turnID: String) {
         guard turn?.id == turnID else { return }
+        settleHeldSilence()
         let rest = splitter.finish()
         if !rest.isEmpty {
             endedLine = rest.hasSuffix("\n")
@@ -405,25 +692,105 @@ final class LocalLiveTurnRunner {
         onDone?(turnID)
     }
 
-    // Spoken to the user by their speech server.
+    // MARK: Silence markers
+
+    /// The bare replies Hermes means as "say nothing" (its
+    /// LIVE_GATEWAY_SILENT_MARKERS), compared upper-cased with runs of
+    /// space as one.
+    static let silenceMarkers: Set<String> = ["[SILENT]", "SILENT", "NO_REPLY", "NO REPLY", "[静默]", "静默", "[沉默]", "沉默"]
+    /// Longer than any marker could be, even with stray punctuation.
+    private static let silenceMarkerLengthCap = 64
+
+    /// Whether `text` is exactly a silence marker, as Hermes reads one:
+    /// stray punctuation at its edges (".NO_REPLY", "*NO_REPLY*") aside.
+    static func isSilenceMarker(_ text: String) -> Bool {
+        silenceCandidates(text).contains { silenceMarkers.contains($0) }
+    }
+
+    /// Whether `text`, so far, could still become a silence marker ("NO" on
+    /// the way to "NO_REPLY").
+    static func couldBeSilenceMarker(_ text: String) -> Bool {
+        silenceCandidates(text).contains { candidate in
+            !candidate.isEmpty && silenceMarkers.contains { $0.hasPrefix(candidate) }
+        }
+    }
+
+    private static func silenceCandidates(_ text: String) -> [String] {
+        let stripped = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !stripped.isEmpty, stripped.count <= silenceMarkerLengthCap else { return [] }
+        let depunctuated = strippingEdgePunctuation(stripped)
+        let forms = depunctuated == stripped ? [stripped] : [stripped, depunctuated]
+        return forms.map { $0.uppercased().split(whereSeparator: \.isWhitespace).joined(separator: " ") }
+    }
+
+    /// Brackets stay: "[SILENT" never becomes "SILENT".
+    private static func strippingEdgePunctuation(_ text: String) -> String {
+        func isEdge(_ character: Character) -> Bool {
+            character != "[" && character != "]"
+                && character.unicodeScalars.allSatisfy { CharacterSet.punctuationCharacters.contains($0) }
+        }
+        var rest = Substring(text)
+        while let first = rest.first, isEdge(first) { rest = rest.dropFirst() }
+        while let last = rest.last, isEdge(last) { rest = rest.dropLast() }
+        return rest.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    // MARK: Lines
+
+    // Spoken to the user by their speech server. A Hortensia staff call
+    // speaks them in the staff member's voice, in Japanese, without naming
+    // the runtime.
     static var busyLine: String {
-        AppLocalization.string("Hermes is still busy in this chat. Try again in a moment.")
+        #if LAA_BUILD
+        return "このチャットではまだ前の作業が続いています。少ししてからもう一度話しかけてください。"
+        #else
+        return AppLocalization.string("Hermes is still busy in this chat. Try again in a moment.")
+        #endif
+    }
+
+    /// Said when the user's words wait for a turn that isn't the call's;
+    /// the reply comes after it on the same turn.
+    static var queuedLine: String {
+        #if LAA_BUILD
+        return "前の作業が終わり次第、続けてお答えします。"
+        #else
+        return AppLocalization.string("Hermes is finishing something else in this chat. It will answer right after.")
+        #endif
+    }
+
+    /// Said when Hermes put words meant to wait into a turn that isn't the
+    /// call's.
+    static var joinedLine: String {
+        #if LAA_BUILD
+        return "進行中の作業に今のお話を加えました。結果はチャットに届きます。"
+        #else
+        return AppLocalization.string("Hermes added this to the reply already running in the chat.")
+        #endif
     }
 
     /// What the call says when a turn couldn't go to Hermes: the reason,
     /// when the send gave one (the chat is open in Hermes Desktop, #1061).
     static func spokenFailure(for error: Error) -> String {
-        if error is VoiceThreadBusyError { return busyLine }
+        // A chat that can't hold words for its next turn is busy all the same.
+        if error is VoiceThreadBusyError || error is HermesClient.QueueUnsupportedError { return busyLine }
         if case .unavailable(let reason)? = error as? VoiceAudioError, !reason.isEmpty { return reason }
         return failureLine
     }
 
     static var failureLine: String {
-        AppLocalization.string("Hermes couldn't take that just now.")
+        #if LAA_BUILD
+        return "今はうまく受け取れませんでした。もう一度お話しください。"
+        #else
+        return AppLocalization.string("Hermes couldn't take that just now.")
+        #endif
     }
 
     static var errorLine: String {
-        AppLocalization.string("Hermes ran into a problem with that.")
+        #if LAA_BUILD
+        return "うまく処理できませんでした。もう一度お話しください。"
+        #else
+        return AppLocalization.string("Hermes ran into a problem with that.")
+        #endif
     }
 
     static var onScreenLine: String {
@@ -439,6 +806,10 @@ final class LocalLiveTurnRunner {
     }
 
     static var needsInputLine: String {
-        AppLocalization.string("Hermes needs your answer in the chat before it can go on.")
+        #if LAA_BUILD
+        return "続けるには、チャットで回答してください。"
+        #else
+        return AppLocalization.string("Hermes needs your answer in the chat before it can go on.")
+        #endif
     }
 }

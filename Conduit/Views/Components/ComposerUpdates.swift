@@ -84,7 +84,7 @@ struct ComposerInputs: Equatable {
         }
         placeholder = appState.composerPlaceholder
         notice = appState.composerNotice
-        errorMessage = appState.errorMessage
+        errorMessage = appState.shownErrorMessage
         isConnected = appState.isConnected
         hasConnection = appState.connection != nil
         lastConnectionFailure = appState.lastConnectionFailure

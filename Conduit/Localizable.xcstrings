@@ -291371,6 +291371,88 @@
         }
       }
     },
+    "Hermes is finishing something else in this chat. It will answer right after.": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Hermes erledigt in diesem Chat gerade noch etwas anderes. Die Antwort kommt direkt danach."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Hermes está terminando otra cosa en este chat. Responderá justo después."
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Hermes termine autre chose dans cette discussion. Il répondra juste après."
+          }
+        },
+        "id": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Hermes sedang menyelesaikan hal lain di obrolan ini. Jawabannya menyusul setelah itu."
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Hermes sta finendo un'altra cosa in questa chat. Risponderà subito dopo."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Hermes はこのチャットで別の作業を終えるところです。終わり次第お答えします。"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Hermes가 이 채팅에서 다른 작업을 마무리하는 중입니다. 끝나는 대로 답변합니다."
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Hermes kończy coś innego w tym czacie. Odpowie zaraz potem."
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "O Hermes está terminando outra coisa nesta conversa. Ele responde logo em seguida."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Hermes заканчивает другое дело в этом чате. Ответ будет сразу после."
+          }
+        },
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Hermes bu sohbette başka bir işi bitiriyor. Hemen ardından yanıt verecek."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Hermes 正在完成这个聊天中的其他工作，完成后会立即回答。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Hermes 正在完成這個聊天中的其他工作，完成後會立即回答。"
+          }
+        }
+      }
+    },
     "Hermes couldn't take that just now.": {
       "localizations": {
         "de": {

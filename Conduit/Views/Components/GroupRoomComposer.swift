@@ -370,7 +370,7 @@ struct GroupRoomComposer: View {
         )
         // The session surface's error banner lives inside ChatView, which
         // this room surface replaces: room errors must render here.
-        if let error = composerError ?? appState.errorMessage, !error.isEmpty {
+        if let error = composerError ?? appState.shownErrorMessage, !error.isEmpty {
             HStack(alignment: .top, spacing: 8) {
                 Image(systemName: "exclamationmark.triangle.fill")
                 Text(error)

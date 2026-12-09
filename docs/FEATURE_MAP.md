@@ -247,14 +247,14 @@ the outcome text each model is told
 |---|---|---|
 | Gemini, Qwen, Grok, Local Live agent | `interrupt_job` with kind add: `session.steer` | kind change, or none: `session.redirect` |
 | GPT-Live | "Add to job N:": steer | "Job N:": redirect |
-| Local Live, Hermes turns | none | a correction redirects the running reply |
+| Local Live, Hermes turns | none | a correction redirects the running reply; past two corrections in one model step, or while the chat runs a turn that isn't the call's, the words wait as the chat's next spoken turn (Queue) and the call follows that turn |
 | Classic | speech while Hermes thinks, or over its acknowledgement, steers it | talking over the reply starts a new turn |
 | Watch | the relay's `interrupt_job` carries the kind; GPT-Live reads "Add to job N:" | as on the phone |
 
 **Code**
 - Gemini, Grok and Local Live agent: `Conduit/Voice/GeminiLive/GeminiLiveToolBridge.swift` (interrupt_job)
 - GPT-Live: `Conduit/Voice/GPTLive/GPTLiveDelegationBridge.swift` ("Job N:", "Add to job N:")
-- Local Live, Hermes turns: `Conduit/Voice/LocalLive/LocalLiveTurnRunner.swift`
+- Local Live, Hermes turns: `Conduit/Voice/LocalLive/LocalLiveTurnRunner.swift` (correctionsPerStep, wait, settleWaiting, awaitFollowUp, isSilenceMarker), `Conduit/Services/AppState.swift` (queueLiveVoiceTurn)
 - Classic: `Conduit/Services/AppState.swift` (steerForVoice), `Conduit/Voice/VoiceConversationController.swift` (isSteerAvailable), `Conduit/Voice/VoiceSpeechDetector.swift`
 - Jobs: `Conduit/Voice/VoiceBackgroundJobs.swift` (followUp, VoiceFollowUpOutcome)
 - Steer and redirect calls: `Conduit/Services/HermesClient.swift`
@@ -267,11 +267,12 @@ the outcome text each model is told
 - "Add" goes as `session.steer`; "change", hold and cancel go as `session.redirect`. No kind, or a refused steer, falls back to redirect. The same in every live mode (2026-10-21, #1157).
 - An unattached call with one running job and no job number follows up into that job; "New job:" starts another (2026-10-09, #472). Once the call has taken its first request's chat, a follow-up goes into that request while it runs, and "New job:" is the chat's next turn (Eric, 2026-10-25, #1252).
 - Steering in the chat never waits for an OK (2026-10-08, #451).
+- Local Live, Hermes turns (LAA, 2026-12-09, req_6fac9cf7a12e): Hermes restarts a reply's model step for each correction and fails the turn past three restarts since the model last answered, then runs the unapplied words as a turn without the voice route. So a step takes two corrections at most; the next words go as a queued spoken turn (`voice_turn`, so they keep the call's model), and the call follows that turn, saying the running reply meanwhile. Words spoken while the chat runs a turn that isn't the call's are never steered into it: they wait the same way, the call says so once, and only the turn that answers them is said. A reply that fails after a correction gets a short grace for the turn Hermes runs for the words it couldn't fit. A reply that is only a silence marker (NO_REPLY, [SILENT]) is never said.
 
 **Open gaps**
 - After a steer the model is still told Hermes "changes course now": steer and redirect both end as `.interrupted`, and the text has four copies, in `Conduit/Voice/GeminiLive/GeminiLiveToolBridge.swift`, `Conduit/Voice/GPTLive/GPTLiveDelegationBridge.swift`, `Shared/WatchVoice/WatchJobRelay.swift` and `Shared/WatchVoice/WatchBridgeDelegation.swift` (#1157).
 
-**Checked:** 2026-10-27, #1390 (Classic: speech over Hermes' acknowledgement steers); 2026-10-25, at #1252, for a call that took its first request's chat; Qwen in the siblings and the table, at #1182, carried in #1235; 2026-10-23, seeded from main at 64d53c3.
+**Checked:** 2026-12-09, laa/call-continuity-20261209 (Local Live, Hermes turns: corrections per step, queued spoken turns behind the call's reply or another turn, failed-correction grace, silence markers; `VoiceConversationControllerTests` Local Live turn tests); 2026-10-27, #1390 (Classic: speech over Hermes' acknowledgement steers); 2026-10-25, at #1252, for a call that took its first request's chat; Qwen in the siblings and the table, at #1182, carried in #1235; 2026-10-23, seeded from main at 64d53c3.
 
 ## Job results during calls
 
@@ -2724,13 +2725,16 @@ once instead of waiting out its backoff.
 **Siblings:** a socket that closed (handleDisconnect) · the network path
 changing · someone waiting by voice (a call's request, CarPlay back on
 screen) · CarPlay, locked, Watch and CallKit calls with the app in the
-background · a failed sync's retry · the backoff itself
+background · a failed sync's retry · the backoff itself · Repair Connection
+and the failure's red line (the composer, a group room's composer, the top
+of Chats) while the retries run
 
 **Code**
 - Reconnects: `Conduit/Services/AppState.swift` (handleDisconnect, scheduleReconnect, scheduleReconnectAfterFailedSync, networkPathChanged, reconnectNowForWaitingVoice, recoverTransportForCarPlayIfNeeded, handleCarPlaySceneWillEnterForeground, checkQuietTransportOffScreen, clientForVoiceRequest)
+- Repair while the retries run: `Conduit/Services/AppState.swift` (automaticReconnectArmed, connectionFailureIsSettling, showsConnectionRepair, shownErrorMessage), `Conduit/Services/ConnectionFailure.swift` (clearsOnItsOwn), `Conduit/Views/Components/ComposerBar.swift` (stateNotice), `Conduit/Views/Components/ComposerUpdates.swift`, `Conduit/Views/Components/GroupRoomComposer.swift`, `Conduit/Views/V2/V2ChatsView.swift` (connectionRepairCard)
 - A call's requests: `Conduit/Services/AppState.swift` (voiceBackgroundJobSupervisor's backend), `Conduit/Services/AppState+SpokenApprovals.swift` (respondToApprovalByVoice, respondToClarifyByVoice)
 - Network path: `Conduit/Services/PowerPolicy.swift` (pathSatisfied), `Conduit/Services/HermesClient.swift` (networkPathChanged, the ping of an open socket, checkLiveness)
-- Tests: `ConduitTests/ReconnectBackoffTests.swift`, `ConduitTests/CarPlayTransportRecoveryTests.swift`, `ConduitTests/HermesClientTests.swift` (the liveness check)
+- Tests: `ConduitTests/ReconnectBackoffTests.swift` (the Repair-while-retrying tests too), `ConduitTests/CarPlayTransportRecoveryTests.swift`, `ConduitTests/HermesClientTests.swift` (the liveness check)
 
 **Rulings**
 - A reconnect that skips the backoff needs a usable network path: without one no attempt can work, and the path coming back reconnects at once anyway. A drop mid-reply and someone waiting by voice both check it (#1060; #846 follow-up, #1191).
@@ -2744,11 +2748,12 @@ background · a failed sync's retry · the backoff itself
   最初の読み込み速度が遅い」; Mac timeline before: roster 3.24 s of 5.19 s to Chat ready). A cold launch, an empty
   roster or a new server still waits, so the resume decision keeps its evidence.
 - The LAA preserve-current socket path replays missed frames when a valid prior cursor and contiguous replay are available. Other reconnect flows retain durable reconciliation; see LAA employee chat connection and composer.
+- LAA ruling (2026-12-09, req_6fac9cf7a12e): a failed attempt the retries usually get past (the path dropped, stalled or had no name for a moment, the WebSocket open timed out, the dashboard was restarting: `clearsOnItsOwn`) settles while a retry is on its way (timer armed, readiness probe out, or connecting) with retries left (the three `isRecoveringConnection` counts) and a usable path: Repair Connection and the failure's red line wait, and the status says Reconnecting…. Owner: the iPhone chat showed a red 「接続を修復」 on failures that cleared on their own; the dashboard logs for 2026-12-07..09 show 63 of the iPhone's 327 WebSocket tickets never opened a socket, 54% of those reconnected on their own within 30 s and 86% within 2 minutes, while the dashboard answered in milliseconds (history page 5–18 ms, upgrade 1–11 ms, over Tailscale Serve too). A failure the user must fix (address, certificate, credentials, sign-in) shows Repair at once, and so does any failure once the retries give up, stop (Repair taken over or dismissed) or lose the path. Another error set meanwhile is never held back.
 
 **Open gaps**
 - `recoverTransportForCarPlayIfNeeded(immediately:)` still reconnects at once without a path check (CarPlay connecting only).
 
-**Checked:** 2026-11-25, laa/v2-chat (LAA preserve-current replay and durable fallback, source checked); 2026-11-14, 86b5e1b6 (laa/app-final): the LAA reconnect reads the roster beside the sync; 2026-10-27, #1382 (a call's request off screen checks a quiet socket first); 2026-10-25, at #1268; 2026-10-24, at #1191.
+**Checked:** 2026-12-09, laa/call-continuity-20261209 (Repair and the red line wait while the retries run; ReconnectBackoffTests); 2026-11-25, laa/v2-chat (LAA preserve-current replay and durable fallback, source checked); 2026-11-14, 86b5e1b6 (laa/app-final): the LAA reconnect reads the roster beside the sync; 2026-10-27, #1382 (a call's request off screen checks a quiet socket first); 2026-10-25, at #1268; 2026-10-24, at #1191.
 
 ## Native sign-in browser
 

@@ -5049,14 +5049,23 @@ final class AppState: ObservableObject {
             case .accepted:
                 return .started(runtimeID: chat.runtimeID)
             case .steered, .redirected:
-                return .notStarted(message: AppLocalization.string("Hermes added this to the reply already running in the chat."))
+                return .notStarted(message: LocalLiveTurnRunner.joinedLine)
             case .queued:
-                return .notStarted(message: AppLocalization.string("Hermes queued this in the chat. Its reply will appear there."))
+                // A turn got there first: the call follows the one that
+                // answers these words, after it.
+                return .queued(runtimeID: chat.runtimeID)
             }
         },
         redirect: { [weak self] runtimeID, text in
             guard let self else { return .notRunning }
             return try await self.redirectLiveVoiceFollowUp(sessionID: runtimeID, text: text)
+        },
+        // Words that wait for the turn running in the call's chat (a typed
+        // turn, or the call's own reply past the corrections a step takes):
+        // Hermes' Queue, as a spoken turn, which runs on the call's model.
+        queue: { [weak self] chat, text in
+            guard let self else { throw HermesError.notConnected }
+            return try await self.queueLiveVoiceTurn(chat, text: text)
         },
         // As in Classic voice: a yes or no to the one card waiting.
         answerWaiting: { [weak self] text in
@@ -6184,7 +6193,23 @@ final class AppState: ObservableObject {
     private var activeNotificationOpenAttemptID: UUID?
     private var activeAutomaticSyncOperation: AutomaticSyncOperation?
     private var activeAutomaticReconnectOperation: AutomaticReconnectOperation?
-    private var reconnectTask: ChatResumeReconnectCancellation?
+    private var reconnectTask: ChatResumeReconnectCancellation? {
+        didSet { noteAutomaticReconnectArmed() }
+    }
+    /// A backed-off cycle's readiness probe is out: the cycle has left its
+    /// timer but not yet started connecting.
+    private var reconnectProbeInFlight = false {
+        didSet { noteAutomaticReconnectArmed() }
+    }
+    /// An automatic reconnect is on its way: its timer armed or its
+    /// readiness probe out (a running attempt is `isConnecting`).
+    /// Published so Repair Connection appears the moment automatic
+    /// recovery stops (`connectionFailureIsSettling`).
+    @Published private(set) var automaticReconnectArmed = false
+    private func noteAutomaticReconnectArmed() {
+        let armed = reconnectTask != nil || reconnectProbeInFlight
+        if automaticReconnectArmed != armed { automaticReconnectArmed = armed }
+    }
     private let reconnectScheduler: ChatResumeReconnectScheduler
     private let reconnectExecutor: ChatResumeReconnectExecutor?
     private let chatResumeLifecycleOperations: ChatResumeLifecycleOperations
@@ -10325,6 +10350,28 @@ final class AppState: ObservableObject {
     /// work so far. A gateway without redirect gets a steer instead, which
     /// lands at the turn's next step. The open chat shows the words the way
     /// it shows a typed correction.
+    /// Sends a Local Live turn's words to run as its chat's next turn, after
+    /// the one running there (Hermes' Queue): spoken, so it runs on the call's
+    /// model. A chat on screen shows the words as Hermes takes them, as a
+    /// correction's are.
+    private func queueLiveVoiceTurn(_ chat: LocalLiveTurnRunner.Chat, text: String) async throws -> LocalLiveTurnRunner.Queued {
+        let client = try await clientForVoiceRequest()
+        let target = VoiceThreadTarget(runtimeSessionID: chat.runtimeID, storedSessionID: nil, title: "")
+        await reportTurnSurface(messageTurnSurface(spoken: true), runtimeSessionID: chat.runtimeID, text: text)?.value
+        let outcome = try await sendCallPromptTakingOver(
+            runtimeID: chat.runtimeID, otherSessionIDs: [], profile: chat.profile,
+            stillWanted: localLiveTurns.currentTurnCheck()
+        ) {
+            try await client.sendPrompt(chat.runtimeID, text: text, surface: AppState.spokenPromptSurface, voiceTurn: true, queued: true)
+        }
+        if isOpenChat(target) { appendLocalUserMessage(text) }
+        switch outcome {
+        case .queued: return .queued
+        case .accepted: return .started(runtimeID: chat.runtimeID)
+        case .steered, .redirected: return .joined
+        }
+    }
+
     private func redirectLiveVoiceFollowUp(sessionID: String, text: String) async throws -> VoiceRedirectResult {
         let client = try await clientForVoiceRequest()
         let target = VoiceThreadTarget(runtimeSessionID: sessionID, storedSessionID: nil, title: "")
@@ -14974,6 +15021,7 @@ final class AppState: ObservableObject {
             isConnected = false
             turnState = .reconnecting
             errorMessage = UserFacingError.message(for: error)
+            retriedFailureMessage = errorMessage
             // The typed classification is retained for Repair Connection's
             // seeding and routing; the raw error never reaches the UI.
             lastConnectionFailure = ConnectionFailureClassifier.classify(error)
@@ -15049,10 +15097,42 @@ final class AppState: ObservableObject {
     /// first automatic attempts are still quiet, and never uninvited. It
     /// stays between the retries that follow a surfaced failure. Offered by
     /// the composer and, in V2, at the top of Chats, where the app opens.
+    /// While a failure is settling (below), Repair waits for the automatic
+    /// retries instead (LAA, 2026-12-09).
     var showsConnectionRepair: Bool {
         connection != nil
             && !isConnected
             && (lastConnectionFailure != nil || !(errorMessage ?? "").isEmpty)
+            && !connectionFailureIsSettling
+    }
+
+    /// A failed attempt the automatic reconnects are still working
+    /// through: the path to the dashboard dropped or stalled, or the
+    /// dashboard was restarting, and a retry is on its way with retries
+    /// left (the three `isRecoveringConnection` counts). Most such failures
+    /// are gone by a retry — on the owner's iPhone, 54% of the WebSocket
+    /// opens that failed connected again on their own within 30 s and 86%
+    /// within two minutes (2026-12-07..09) — so Repair Connection and the
+    /// failure's red line wait, and the status says "Reconnecting…". A
+    /// failure only the user can fix (address, certificate, sign-in) never
+    /// waits, nor one after the retries give up or stop.
+    var connectionFailureIsSettling: Bool {
+        guard let failure = lastConnectionFailure, failure.clearsOnItsOwn,
+              connection != nil, !isConnected, networkPathUsable,
+              reconnectAttempts < 3 else { return false }
+        return isConnecting || automaticReconnectArmed
+    }
+
+    /// The words of the last failed attempt automatic recovery retries,
+    /// so `shownErrorMessage` holds back only those, never another error.
+    private var retriedFailureMessage: String?
+
+    /// `errorMessage` as the chat shows it: nil while the error only
+    /// reports an attempt that is settling.
+    var shownErrorMessage: String? {
+        guard let message = errorMessage, !message.isEmpty else { return nil }
+        if connectionFailureIsSettling, message == retriedFailureMessage { return nil }
+        return message
     }
 
     /// Entering Repair is an explicit user takeover of connection recovery:
@@ -20127,7 +20207,9 @@ final class AppState: ObservableObject {
             if incrementsBackoff, self.reconnectIsWatched,
                let probe = self.gatewayReadinessProbe,
                let baseURL = self.connection?.baseUrl {
+                self.reconnectProbeInFlight = true
                 let answered = await probe(baseURL)
+                self.reconnectProbeInFlight = false
                 guard self.reconnectCycleGeneration == generation,
                       self.reconnectTask == nil, !self.isConnected, !self.isConnecting,
                       self.connection?.baseUrl == baseURL, self.canRunTransportRecovery else { return }
@@ -20414,6 +20496,7 @@ final class AppState: ObservableObject {
                 turnState = .reconnecting
                 lastConnectionFailure = ConnectionFailureClassifier.classify(error)
                 errorMessage = AppLocalization.string("Failed to refresh the dashboard session: \(UserFacingError.message(for: error))")
+                retriedFailureMessage = errorMessage
                 scheduleReconnectAfterFailedSync()
             }
             return

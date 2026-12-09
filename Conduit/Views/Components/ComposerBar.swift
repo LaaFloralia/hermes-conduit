@@ -1394,7 +1394,7 @@ struct ComposerBar: View, Equatable {
     private var showsStateNotice: Bool {
         guard !appState.composerIsEnabled else { return false }
         guard appState.composerWaitsForChat else { return true }
-        return !(appState.errorMessage ?? "").isEmpty || showsRepairConnection
+        return appState.shownErrorMessage != nil || showsRepairConnection
     }
 
     private var showsRepairConnection: Bool {
@@ -1422,7 +1422,7 @@ struct ComposerBar: View, Equatable {
                 }
             }
 
-            if let error = appState.errorMessage, !error.isEmpty {
+            if let error = appState.shownErrorMessage {
                 Text(error)
                     .font(.caption)
                     .foregroundStyle(.red)

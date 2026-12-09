@@ -370,6 +370,23 @@ struct ConnectionFailurePresentation: Equatable {
 // MARK: - User-facing copy
 
 extension ConnectionFailure {
+    /// A failure an automatic retry usually gets past: the path to the
+    /// dashboard dropped, stalled or had no name for a moment (a phone
+    /// changing networks, a VPN coming back), or the dashboard was
+    /// restarting. A wrong address, a refused certificate, credentials or a
+    /// sign-in need the user (`AppState.connectionFailureIsSettling`).
+    var clearsOnItsOwn: Bool {
+        switch self {
+        case .hostNotFound, .unreachable, .connectionRefused, .timedOut, .offline,
+             .sessionTicketFailure, .dashboardUnavailable, .unexpectedServerResponse, .unknown:
+            return true
+        case .invalidAddress, .insecureTransport, .tlsUntrusted, .tlsBadDate, .tlsFailure,
+             .tlsHostnameMismatch, .tlsNotStandardsCompliant, .authenticationRejected, .rateLimited,
+             .loginRequired, .cloudflareTokenRejected, .signInPageFailed:
+            return false
+        }
+    }
+
     var userTitle: String {
         switch self {
         case .invalidAddress: return AppLocalization.string("Check the dashboard address")

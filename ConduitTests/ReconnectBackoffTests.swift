@@ -265,4 +265,123 @@ extension CarPlayTransportRecoveryTests {
         XCTAssertEqual(recorder.delays, [0.3])
         XCTAssertEqual(recorder.cancelled, 0)
     }
+
+    // MARK: - Repair waits for the retries (LAA, 2026-12-09)
+
+    /// Reconnects that really run (no executor stub), whose ticket mint
+    /// fails with `failure` every time.
+    private func makeFailingReconnectAppState(_ recorder: BackoffRecorder, failure: Error) -> AppState {
+        var operations = ChatResumeLifecycleOperations()
+        operations.mintTicket = { _ in throw failure }
+        let appState = AppState(
+            defaults: makeScratchDefaults("ReconnectBackoffTests-settling"),
+            loadSavedConnection: false,
+            reconnectScheduler: { delay, operation in
+                recorder.delays.append(delay)
+                recorder.operations.append(operation)
+                return { recorder.cancelled += 1 }
+            },
+            chatResumeLifecycleOperations: operations,
+            deviceConditionsUpdates: Empty().eraseToAnyPublisher()
+        )
+        appState.connection = HermesConnection(baseUrl: "https://example.com", ticket: "test-ticket")
+        appState.isConnected = false
+        appState.isConnecting = false
+        appState.showLogin = false
+        appState.activeSessionId = "settling-chat"
+        appState.reconnectJitter = { 1 }
+        appState.deviceConditions = { DeviceConditions() }
+        return appState
+    }
+
+    func testRepairWaitsWhileTheRetriesWorkThroughAFailureThatClearsOnItsOwn() async {
+        let recorder = BackoffRecorder()
+        let appState = makeFailingReconnectAppState(recorder, failure: URLError(.timedOut))
+
+        await appState.reconnectForRetry(purpose: .preserveCurrent)
+        XCTAssertEqual(appState.lastConnectionFailure, .timedOut)
+        XCTAssertNotNil(appState.errorMessage, "The failure is still recorded")
+        XCTAssertTrue(appState.automaticReconnectArmed)
+        XCTAssertTrue(appState.connectionFailureIsSettling)
+        XCTAssertTrue(appState.isRecoveringConnection, "The status says Reconnecting…")
+        XCTAssertFalse(appState.showsConnectionRepair, "No Repair while a retry is on its way")
+        XCTAssertNil(appState.shownErrorMessage, "Nor the red line")
+
+        // Two retries fail the same way: still settling.
+        for _ in 0..<2 { await recorder.operations.last?() }
+        XCTAssertEqual(recorder.operations.count, 3)
+        XCTAssertTrue(appState.connectionFailureIsSettling)
+        XCTAssertFalse(appState.showsConnectionRepair)
+
+        // The third retry fails: the retries have given up.
+        await recorder.operations.last?()
+        XCTAssertFalse(appState.connectionFailureIsSettling)
+        XCTAssertFalse(appState.isRecoveringConnection)
+        XCTAssertTrue(appState.showsConnectionRepair)
+        XCTAssertEqual(appState.shownErrorMessage, appState.errorMessage)
+        XCTAssertNotNil(appState.shownErrorMessage)
+    }
+
+    func testRepairShowsAtOnceForAFailureOnlyTheUserCanFix() async {
+        let recorder = BackoffRecorder()
+        let appState = makeFailingReconnectAppState(recorder, failure: URLError(.serverCertificateUntrusted))
+
+        await appState.reconnectForRetry(purpose: .preserveCurrent)
+        XCTAssertEqual(appState.lastConnectionFailure.map(\.clearsOnItsOwn), false)
+        XCTAssertTrue(appState.automaticReconnectArmed, "The retries still run")
+        XCTAssertFalse(appState.connectionFailureIsSettling)
+        XCTAssertTrue(appState.showsConnectionRepair)
+        XCTAssertEqual(appState.shownErrorMessage, appState.errorMessage)
+    }
+
+    func testRepairShowsOnceAutomaticRecoveryStops() async {
+        let recorder = BackoffRecorder()
+        let appState = makeFailingReconnectAppState(recorder, failure: URLError(.networkConnectionLost))
+
+        await appState.reconnectForRetry(purpose: .preserveCurrent)
+        XCTAssertFalse(appState.showsConnectionRepair)
+
+        // Repair taken over (or dismissed): no retry is on its way any more,
+        // so Repair stays reachable instead of hiding behind "Reconnecting…".
+        XCTAssertNotNil(appState.beginConnectionRepair())
+        XCTAssertEqual(recorder.cancelled, 1)
+        XCTAssertFalse(appState.automaticReconnectArmed)
+        XCTAssertFalse(appState.connectionFailureIsSettling)
+        XCTAssertTrue(appState.showsConnectionRepair)
+
+        // Without a network the retries can't run either.
+        let offline = makeFailingReconnectAppState(BackoffRecorder(), failure: URLError(.networkConnectionLost))
+        await offline.reconnectForRetry(purpose: .preserveCurrent)
+        offline.deviceConditionsChanged(DeviceConditions(pathSatisfied: false))
+        XCTAssertFalse(offline.connectionFailureIsSettling)
+        XCTAssertTrue(offline.showsConnectionRepair)
+    }
+
+    func testSettlingHoldsBackOnlyTheRetriedFailuresWords() async {
+        let recorder = BackoffRecorder()
+        let appState = makeFailingReconnectAppState(recorder, failure: URLError(.timedOut))
+        await appState.reconnectForRetry(purpose: .preserveCurrent)
+        XCTAssertNil(appState.shownErrorMessage)
+
+        let other = "Reconnect to Hermes to start voice."
+        appState.errorMessage = other
+        XCTAssertTrue(appState.connectionFailureIsSettling)
+        XCTAssertEqual(appState.shownErrorMessage, other, "Another error is never held back")
+    }
+
+    func testOnlyFailuresAnAutomaticRetryGetsPastSettle() {
+        let clears: [ConnectionFailure] = [
+            .hostNotFound, .unreachable, .connectionRefused, .timedOut, .offline,
+            .sessionTicketFailure, .dashboardUnavailable, .unexpectedServerResponse, .unknown
+        ]
+        let needsTheUser: [ConnectionFailure] = [
+            .invalidAddress, .insecureTransport, .tlsUntrusted, .tlsBadDate, .tlsFailure,
+            .tlsHostnameMismatch, .tlsNotStandardsCompliant, .authenticationRejected, .rateLimited,
+            .loginRequired, .cloudflareTokenRejected, .signInPageFailed
+        ]
+        for failure in clears { XCTAssertTrue(failure.clearsOnItsOwn, "\(failure)") }
+        for failure in needsTheUser { XCTAssertFalse(failure.clearsOnItsOwn, "\(failure)") }
+        // The socket's own open timeout is unclassified (.unknown): it settles.
+        XCTAssertEqual(ConnectionFailureClassifier.classify(HermesError.timeout("WebSocket connection")), .unknown)
+    }
 }
