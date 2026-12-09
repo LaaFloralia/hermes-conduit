@@ -762,7 +762,7 @@ final class PushNotificationService: ObservableObject {
 
     /// `applyRelayChange()` moves the registration when the configured
     /// relay changes.
-    private var relayURL: URL {
+    var relayURL: URL {
         Self.requestRelayURL(issuer: registration?.relayURL, configured: configuredRelayURL)
             ?? Self.unusableRelayURL
     }
@@ -1995,6 +1995,25 @@ final class PushNotificationService: ObservableObject {
     /// Giving up first would leave the host paired with no key handed over.
     static let pairTimeoutMilliseconds = 25_000
 
+    /// Posted when this device acquires a new relay installation ID (e.g. after
+    /// re-enabling notifications or moving relays) so connected dashboards can
+    /// immediately re-pair rejected/stale host profiles without manual tapping.
+    static let installationDidChangeNotification = Notification.Name("PushNotificationServiceInstallationDidChange")
+
+    /// Normalizes a relay URL to scheme + host + explicit port (stripping trailing slashes)
+    /// so dead external relays like `https://push.milim.dev` can be distinguished from the
+    /// active self-hosted relay reliably.
+    nonisolated static func normalizedRelayOrigin(_ raw: String?) -> String? {
+        guard let raw = raw?.trimmingCharacters(in: .whitespacesAndNewlines), !raw.isEmpty,
+              let url = URL(string: raw),
+              let scheme = url.scheme?.lowercased(),
+              let host = url.host?.lowercased(), !host.isEmpty else {
+            return nil
+        }
+        let port = url.port.map { ":\($0)" } ?? ""
+        return "\(scheme)://\(host)\(port)"
+    }
+
     /// Who a profile's notifications go to, from the plugin's
     /// `GET /e2e?profile=` answer.
     enum ProfilePairing: Equatable {
@@ -2002,10 +2021,13 @@ final class PushNotificationService: ObservableObject {
         case thisDevice
         /// Another iPhone, or this one before it re-registered.
         case otherDevice
+        /// Host's saved pairing was rejected (HTTP 401) by its relay and must be re-paired.
+        case rejected
     }
 
     static func profilePairing(status: [String: Any], installationID: String) -> ProfilePairing {
         guard status["paired"] as? Bool == true else { return .unpaired }
+        if status["relay_rejected"] as? Bool == true { return .rejected }
         return status["installation_id"] as? String == installationID ? .thisDevice : .otherDevice
     }
 
@@ -2929,6 +2951,11 @@ final class PushNotificationService: ObservableObject {
         registration?.locationToken = responseBody.installation.location != false ? locationToken : nil
         preferences = registration!.preferences
         persistRegistration()
+        NotificationCenter.default.post(
+            name: Self.installationDidChangeNotification,
+            object: self,
+            userInfo: ["installation_id": responseBody.installation.id]
+        )
         // A PushKit token that came while this was on its way goes next
         // (at first launch both arrive together), and so does a newer push
         // token.

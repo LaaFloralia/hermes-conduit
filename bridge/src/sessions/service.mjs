@@ -1738,12 +1738,16 @@ export function createSessionService({
     // Whether this pass may skip its look at the delegation path because the
     // wake-up was a journal write: that write is what the look would report.
     let journalFresh = false;
+    let pass = 0;
 
     for (;;) {
       if (!journalFresh) {
-        const observation = await observe(id, { force: true });
+        // Reuse the fresh observationTtlMs cache on the initial pass (often right after
+        // GET /v1/sessions/:id) and force-observe on subsequent long-poll wakeups.
+        const observation = await observe(id, { force: pass > 0 });
         if (!observation.available) resync = observation.code ?? 'delegation_unavailable';
       }
+      pass += 1;
       journalFresh = false;
       const page = sessionStore.readEvents(id, { afterSeq: startSeq, limit: pageLimit });
       // A down delegation path cannot produce new events; waiting would only

@@ -306,7 +306,8 @@ export function createDecisionStore({ dir, now = () => Date.now() }) {
   }
   return {
     file: file.file,
-    all: () => access(() => structuredClone(read().records)),
+    // `read()` already returns a fresh clone via `file.read()`, so no second structuredClone is needed.
+    all: () => access(() => read().records),
     expireAndReadOpen() {
       const due = (r) => r.status === 'open' && r.deadline !== null && Date.parse(r.deadline) <= now();
       const records = access(() => read().records);
@@ -316,7 +317,7 @@ export function createDecisionStore({ dir, now = () => Date.now() }) {
         return s.records;
       });
     },
-    get: (id) => access(() => structuredClone(find(read(), id))),
+    get: (id) => access(() => find(read(), id)),
     image(id, imgId, size) {
       if (!DECISION_ID.test(id) || !IMAGE_ID.test(imgId)) throw imageNotFound();
       return access(() => images.read(read().records.find((r) => r.id === id), imgId, size, now()));

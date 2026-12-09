@@ -61,7 +61,8 @@ final class NotificationService: UNNotificationServiceExtension {
         case .legacy:
             #if LAA_BUILD
             let stub = NotificationE2E.routingStub(userInfo)
-            decorated(content, sessionID: stub?["session_id"] as? String, profile: stub?["profile"] as? String, answers: false)
+            decorated(content, sessionID: stub?["session_id"] as? String, profile: stub?["profile"] as? String,
+                      profileName: stub?["profile_name"] as? String, answers: false)
             #else
             deliver(content)
             #endif
@@ -88,7 +89,8 @@ final class NotificationService: UNNotificationServiceExtension {
             }
             #if LAA_BUILD
             decorated(content, sessionID: verified.content["session_id"] as? String,
-                      profile: verified.content["profile"] as? String, answers: true)
+                      profile: verified.content["profile"] as? String,
+                      profileName: verified.content["profile_name"] as? String, answers: true)
             #else
             deliver(content)
             #endif
@@ -101,9 +103,10 @@ final class NotificationService: UNNotificationServiceExtension {
     /// sealed and verified; every other notification is delivered as it is.
     /// Either way it carries the speaking employee's mascot when there is
     /// one (LAANotificationStaffArt); an untrusted push never reaches here.
-    private func decorated(_ content: UNMutableNotificationContent, sessionID: String?, profile: String?, answers: Bool) {
+    private func decorated(_ content: UNMutableNotificationContent, sessionID: String?, profile: String?,
+                           profileName: String? = nil, answers: Bool) {
         let meta = LAANotificationMeta.parse(sessionID)
-        LAANotificationStaffArt.decorate(content, kind: meta?.kind, profile: profile, staffHint: meta?.staff)
+        LAANotificationStaffArt.decorate(content, kind: meta?.kind, profile: profile, staffHint: meta?.staff, profileName: profileName)
         LAAMonetReportLedger.note(kind: meta?.kind)
         LAANotificationActions.decorate(content, sessionID: sessionID, answers: answers) { [weak self] in self?.deliver(content) }
     }

@@ -1001,6 +1001,8 @@ export function decorateFollowup(item, { projectsById = null, sessionsById = nul
     linkedSessionIds: mergeLinkedSessionIds(item.linkedSessionIds, item.linkedSessionId),
     linkedRequestId: item.linkedRequestId ?? null,
     linkedSessionName: linkedSessionRecord?.name ?? null,
+    linkedSessionPhase: linkedSessionRecord?.phase ?? null,
+    linkedSessionUpdatedAt: linkedSessionRecord?.sourceUpdatedAt ?? linkedSessionRecord?.updatedAt ?? null,
     linkedModel: item.linkedModel ?? null,
     linkedEffort: item.linkedEffort ?? null,
     reportedDoneAt: item.reportedDoneAt ?? null,

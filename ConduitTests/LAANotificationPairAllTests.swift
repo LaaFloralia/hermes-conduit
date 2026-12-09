@@ -115,6 +115,50 @@ final class LAANotificationPairAllTests: XCTestCase {
         XCTAssertTrue(fake.events.isEmpty)
         XCTAssertFalse(model.isRunning)
     }
+
+    func testRelayRejectedAndWrongRelayTriggerAutoHealWhilePreservingHealthyOtherDevice() throws {
+        let expected = "https://push.laa-inc.com"
+        // Relay-rejected pairing on another/old installation must re-pair automatically.
+        let rejectedOther: [String: Any] = [
+            "ok": true, "paired": true, "installation_id": "dead-old-phone",
+            "relay_rejected": true, "relay_url": expected,
+        ]
+        XCTAssertFalse(try LAANotificationPairAll.shouldSkipAutoHeal(
+            rejectedOther, installationID: "new-phone", expectedRelayURL: expected))
+        XCTAssertFalse(try LAANotificationPairAll.alreadyPaired(
+            rejectedOther, installationID: "dead-old-phone", expectedRelayURL: expected))
+        XCTAssertEqual(PushNotificationService.profilePairing(status: rejectedOther, installationID: "new-phone"), .rejected)
+
+        // Obsolete external relay URL must also trigger auto-heal.
+        let wrongRelay: [String: Any] = [
+            "ok": true, "paired": true, "installation_id": "new-phone",
+            "relay_rejected": false, "relay_url": "https://push.milim.dev",
+        ]
+        XCTAssertFalse(try LAANotificationPairAll.shouldSkipAutoHeal(
+            wrongRelay, installationID: "new-phone", expectedRelayURL: expected))
+        XCTAssertFalse(try LAANotificationPairAll.alreadyPaired(
+            wrongRelay, installationID: "new-phone", expectedRelayURL: expected))
+
+        // Healthy non-rejected pairing on another device on the same relay is preserved during auto-heal.
+        let healthyOther: [String: Any] = [
+            "ok": true, "paired": true, "installation_id": "live-other-device",
+            "relay_rejected": false, "relay_url": expected,
+        ]
+        XCTAssertTrue(try LAANotificationPairAll.shouldSkipAutoHeal(
+            healthyOther, installationID: "new-phone", expectedRelayURL: expected))
+        XCTAssertFalse(try LAANotificationPairAll.alreadyPaired(
+            healthyOther, installationID: "new-phone", expectedRelayURL: expected))
+
+        // Healthy pairing on this device skips both manual and auto-heal.
+        let healthySelf: [String: Any] = [
+            "ok": true, "paired": true, "installation_id": "new-phone",
+            "relay_rejected": false, "relay_url": expected,
+        ]
+        XCTAssertTrue(try LAANotificationPairAll.shouldSkipAutoHeal(
+            healthySelf, installationID: "new-phone", expectedRelayURL: expected))
+        XCTAssertTrue(try LAANotificationPairAll.alreadyPaired(
+            healthySelf, installationID: "new-phone", expectedRelayURL: expected))
+    }
     #else
     func testOnlyAvailableInLAABuild() throws { throw XCTSkip("LAA build only") }
     #endif

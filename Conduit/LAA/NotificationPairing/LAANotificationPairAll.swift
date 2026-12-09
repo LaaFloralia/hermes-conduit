@@ -133,11 +133,42 @@ final class LAANotificationPairAll: ObservableObject {
         return names
     }
 
-    static func alreadyPaired(_ status: [String: Any], installationID: String) throws -> Bool {
+    static func alreadyPaired(
+        _ status: [String: Any],
+        installationID: String,
+        expectedRelayURL: String? = nil
+    ) throws -> Bool {
         guard status["ok"] as? Bool == true, let paired = status["paired"] as? Bool else { throw Failure.invalidStatus }
         guard paired else { return false }
+        if status["relay_rejected"] as? Bool == true { return false }
+        if let expected = PushNotificationService.normalizedRelayOrigin(expectedRelayURL),
+           let actualRelay = PushNotificationService.normalizedRelayOrigin(status["relay_url"] as? String),
+           actualRelay != expected {
+            return false
+        }
         guard let actual = status["installation_id"] as? String, !actual.isEmpty else { throw Failure.invalidStatus }
         return actual == installationID
+    }
+
+    /// Automatic background heal predicate: returns true when the profile is already healthy
+    /// (paired to this device, or paired cleanly to another live device on the same relay
+    /// without relay rejection). Returns false — triggering automatic re-pair — when the
+    /// profile is unpaired, rejected by the relay (401), or stuck on a different relay URL.
+    static func shouldSkipAutoHeal(
+        _ status: [String: Any],
+        installationID: String,
+        expectedRelayURL: String? = nil
+    ) throws -> Bool {
+        guard status["ok"] as? Bool == true, let paired = status["paired"] as? Bool else { throw Failure.invalidStatus }
+        guard paired else { return false }
+        if status["relay_rejected"] as? Bool == true { return false }
+        if let expected = PushNotificationService.normalizedRelayOrigin(expectedRelayURL),
+           let actualRelay = PushNotificationService.normalizedRelayOrigin(status["relay_url"] as? String),
+           actualRelay != expected {
+            return false
+        }
+        guard let actual = status["installation_id"] as? String, !actual.isEmpty else { throw Failure.invalidStatus }
+        return !actual.isEmpty
     }
 
     private static func reason(_ error: Error) -> String {
@@ -165,11 +196,15 @@ final class LAANotificationPairAll: ObservableObject {
 extension AppState {
     /// The roster and the pairing status come from the same captured dashboard
     /// and installation. An incomplete status is never treated as unpaired.
-    func laaNotificationPairSource() -> LAANotificationPairAll.Source? {
+    /// When `onlyUnpairedOrRejected` is true (used by automatic background healing),
+    /// healthy non-rejected pairings on another device on the same relay are preserved,
+    /// while unpaired, relay-rejected (401), and wrong-relay pairings are repaired.
+    func laaNotificationPairSource(onlyUnpairedOrRejected: Bool = false) -> LAANotificationPairAll.Source? {
         let notifications = PushNotificationService.shared
         guard notifications.isEnabled, !notifications.isProvisioningEncryption,
               let installationID = notifications.installationID,
               let dashboardID = activeDashboardID, let bridge = dashboardTicketBridge else { return nil }
+        let expectedRelay = notifications.relayURL.absoluteString
         let current: @MainActor () -> Bool = { [weak self] in
             guard let self else { return false }
             return self.activeDashboardID == dashboardID && self.dashboardTicketBridge === bridge
@@ -185,8 +220,10 @@ extension AppState {
             guard current() else { throw DashboardTicketBridgeError.notReady }
             let status = try await bridge.requestJSON(path: DashboardPath.withProfile(PushNotificationService.e2ePath, profile: profile))
             guard current() else { throw DashboardTicketBridgeError.notReady }
-            let already = try LAANotificationPairAll.alreadyPaired(status, installationID: installationID)
-            if already, let gatewayID = status["gateway_id"] as? String {
+            let already = onlyUnpairedOrRejected
+                ? try LAANotificationPairAll.shouldSkipAutoHeal(status, installationID: installationID, expectedRelayURL: expectedRelay)
+                : try LAANotificationPairAll.alreadyPaired(status, installationID: installationID, expectedRelayURL: expectedRelay)
+            if already, status["installation_id"] as? String == installationID, let gatewayID = status["gateway_id"] as? String {
                 self?.recordRelayGatewayID(gatewayID, for: dashboardID, profile: profile)
             }
             return already

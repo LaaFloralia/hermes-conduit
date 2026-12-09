@@ -1207,7 +1207,8 @@ struct LAAWorkSessionDetail: View {
         var consecutiveGaps = 0
         while !Task.isCancelled && !poll.isStopped {
             do {
-                var query = [URLQueryItem(name: "wait", value: "2"), URLQueryItem(name: "limit", value: "100")]
+                let pollStarted = ContinuousClock.now
+                var query = [URLQueryItem(name: "wait", value: "12"), URLQueryItem(name: "limit", value: "100")]
                 if let cursor { query.append(URLQueryItem(name: "cursor", value: cursor)) }
                 else if let afterSeq { query.append(URLQueryItem(name: "afterSeq", value: String(afterSeq))) }
                 let response: LAABridgeResponse<LAAWorkEventPage> = try await bridge.request(
@@ -1231,8 +1232,10 @@ struct LAAWorkSessionDetail: View {
                 } else {
                     await refreshSnapshot(changed ? .changed : .heartbeat)
                     if session?.observation?.available != false { notice = nil }
-                    // Archived/finished feeds may return empty immediately.
-                    if fresh.isEmpty { try await Task.sleep(for: .seconds(1)) }
+                    // Archived/finished feeds may return empty immediately; skip extra sleep after a full long-poll.
+                    if fresh.isEmpty && pollStarted.duration(to: .now) < .seconds(2) {
+                        try await Task.sleep(for: .seconds(1))
+                    }
                 }
             } catch is CancellationError { return }
             catch let error as LAABridgeHTTPError where error.status == 410 {

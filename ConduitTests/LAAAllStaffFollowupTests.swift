@@ -440,5 +440,30 @@ final class LAAAllStaffFollowupTests: XCTestCase {
             "VoiceOver still reads the in-progress count while no dot is shown"
         )
     }
+
+    func testLinkedSessionPhaseDecodingAndURL() throws {
+        let json = #"""
+        {
+          "id": "fup_aabbccddeeff",
+          "title": "テスト作業",
+          "instruction": "実行",
+          "status": "in_progress",
+          "linkedSessionId": "ses_0123456789abcdef",
+          "linkedSessionName": "設計セッション",
+          "linkedSessionPhase": "awaiting_decision",
+          "linkedSessionUpdatedAt": "2026-12-09T01:00:00.000Z"
+        }
+        """#
+        let item = try JSONDecoder().decode(LAAAllStaffFollowup.self, from: Data(json.utf8))
+        XCTAssertEqual(item.linkedSessionPhase, "awaiting_decision")
+        XCTAssertEqual(item.linkedSessionPhaseLabel, "Work判断待ち")
+        XCTAssertEqual(item.linkedSessionURL?.absoluteString, "laa://work/sessions/ses_0123456789abcdef")
+
+        let legacyJSON = #"{"id":"fup_112233445566","title":"旧形式","instruction":"x","status":"in_progress"}"#
+        let legacy = try JSONDecoder().decode(LAAAllStaffFollowup.self, from: Data(legacyJSON.utf8))
+        XCTAssertNil(legacy.linkedSessionPhase)
+        XCTAssertNil(legacy.linkedSessionPhaseLabel)
+        XCTAssertNil(legacy.linkedSessionURL)
+    }
 }
 #endif

@@ -14,6 +14,12 @@ extension AppState {
     /// neither the list nor a group room covering it. Nil when the plugin
     /// doesn't take reports.
     var chatOnScreenClaim: ChatOnScreen.Claim? {
+        #if LAA_BUILD && targetEnvironment(macCatalyst)
+        // On Mac Catalyst, `isSceneActive` remains true when the window is unfocused,
+        // hidden, or occluded behind other apps; never hold an on-screen claim that
+        // would suppress iPhone pushes when the Mac window is unattended.
+        guard LAAAppActivity.shared.isVisibleActive else { return nil }
+        #endif
         guard chatOnScreenSender != nil || ChatOnScreen.isTaken(by: notifierPlugin),
               isSceneActive, !showSidebar, activeRoomSurface == nil,
               let sessionID = activeSessionId, !sessionID.isEmpty,

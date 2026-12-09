@@ -315,25 +315,61 @@ extension AppState {
         }
         #endif
         let pairing = PushNotificationService.profilePairing(status: status, installationID: installationID)
-        if pairing == .thisDevice, let gatewayID = status["gateway_id"] as? String {
+        let relayMismatch: Bool = {
+            guard let expected = PushNotificationService.normalizedRelayOrigin(notifications.relayURL.absoluteString),
+                  let actual = PushNotificationService.normalizedRelayOrigin(status["relay_url"] as? String) else {
+                return false
+            }
+            return actual != expected
+        }()
+        if pairing == .thisDevice && !relayMismatch, let gatewayID = status["gateway_id"] as? String {
             // Pushes through this pairing come from the host on screen, even
             // when it was paired from another saved entry for it.
             recordRelayGatewayID(gatewayID, for: dashboardID, profile: profile)
-        } else if pairing != .thisDevice {
+        } else if pairing != .thisDevice || relayMismatch {
             // This host no longer pairs the profile with this iPhone: the id
             // recorded for it no longer counts. A status without the id says
             // nothing either way.
             forgetRelayGatewayID(for: dashboardID, profile: profile)
         }
-        guard pairing == .unpaired else { return }
-        do {
-            try await pairProfile(profile, bridge: bridge, dashboardID: dashboardID)
-        } catch DashboardTicketBridgeError.notReady {
-            // Another notification change was running: a later refresh tries
-            // again. Other failures wait for the next launch (or the button).
-            automaticPairingAttempts.remove(attempt)
-        } catch {}
+        if pairing == .unpaired || pairing == .rejected || relayMismatch {
+            do {
+                try await pairProfile(profile, bridge: bridge, dashboardID: dashboardID)
+            } catch DashboardTicketBridgeError.notReady {
+                // Another notification change was running: a later refresh tries
+                // again. Other failures wait for the next launch (or the button).
+                automaticPairingAttempts.remove(attempt)
+            } catch {}
+        }
+        #if LAA_BUILD
+        await laaAutoHealStaffPairingsIfNeeded(bridge: bridge, dashboardID: dashboardID, installationID: installationID)
+        #endif
     }
+
+    #if LAA_BUILD
+    /// Repairs any LAA staff profile (including `laa-monet` which carries All Staff,
+    /// Bridge, and Routine pushes) that is unpaired, rejected (HTTP 401) by its relay,
+    /// or still pointed at a stale external relay URL. Healthy non-rejected pairings on
+    /// another live device on the same relay are never overwritten.
+    private func laaAutoHealStaffPairingsIfNeeded(
+        bridge: DashboardTicketBridge,
+        dashboardID: UUID,
+        installationID: String
+    ) async {
+        guard bridge === dashboardTicketBridge, activeDashboardID == dashboardID else { return }
+        guard !LAANotificationPairAll.shared.isRunning else { return }
+        let healKey = "\(dashboardID.uuidString)|\(installationID)"
+        guard automaticHealAllAttempts.insert(healKey).inserted else { return }
+        guard let source = laaNotificationPairSource(onlyUnpairedOrRejected: true) else {
+            automaticHealAllAttempts.remove(healKey)
+            return
+        }
+        await LAANotificationPairAll.shared.run(source: source)
+        if LAANotificationPairAll.shared.hasFailures || LAANotificationPairAll.shared.error != nil {
+            automaticHealAllAttempts.remove(healKey)
+        }
+    }
+    #endif
 
     /// Pairs `profile` on the active dashboard with this iPhone (Settings >
     /// Notifications' button, and the automatic pairing above), then hands

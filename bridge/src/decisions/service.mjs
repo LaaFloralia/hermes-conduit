@@ -51,7 +51,13 @@ export function mayDeliverDecisionNotice(kind, link, store) {
   if (!classifyAudience({ kind, category: kind?.startsWith('decision.') ? 'owner' : undefined }).notify) return false;
   const id = /^laa-bridge:laa:\/\/work\/decisions\/(dec_[0-9a-f]{16})(?:#|$)/.exec(link)?.[1];
   if (!id) return !kind?.startsWith('decision.');
-  try { return store.get(id).category === 'owner'; }
+  try {
+    const record = store.get(id);
+    if (record.category !== 'owner') return false;
+    if (kind === 'decision.failed') return record.status === 'answered' && record.delivery?.state === 'failed';
+    if (kind === 'decision.new') return record.status === 'open';
+    return record.status === 'open' || (record.status === 'answered' && record.delivery?.state === 'failed');
+  }
   catch (e) {
     if (e instanceof BridgeError && e.status === 404) return false;
     throw e; // An unreadable store defers the push rather than dropping it.
@@ -271,7 +277,7 @@ export function createDecisionService({ store, sessionStore = null, sessions = n
   // store at once and refreshes in the background; older state still waits.
   // Owner answers and withdrawals are written to the store, so they show at once.
   const LIST_FRESH_MS = 5_000;
-  const LIST_STALE_MAX_MS = 30_000;
+  const LIST_STALE_MAX_MS = 120_000;
   let listSyncedAt = -Infinity;
   let listSyncing = null;
   function startListSync() {

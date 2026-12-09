@@ -846,7 +846,7 @@ test('onMonetEvent fires once for new monet session.returned events and createSu
   pipeline.onTransition({ previous: 'running', current: session });
   assert.equal(seen.length, 1);
 
-  // createSupervisorWaker invokes launchctl kickstart at most once per minIntervalMs.
+  // createSupervisorWaker invokes monet_supervisor.py fast-wake at most once per minIntervalMs.
   const spawned = [];
   const fakeSpawn = (cmd, args, opts) => {
     spawned.push({ cmd, args, opts });
@@ -858,9 +858,9 @@ test('onMonetEvent fires once for new monet session.returned events and createSu
   clock += 31_000;
   assert.equal(wake(ev1), true);
   assert.equal(spawned.length, 2);
-  assert.equal(spawned[0].cmd, 'launchctl');
-  assert.equal(spawned[0].args[0], 'kickstart');
-  assert.ok(spawned[0].args[1].endsWith('/com.laa.supervisor-tick'));
+  assert.equal(spawned[0].args[0], '-B');
+  assert.ok(spawned[0].args[1].endsWith('/monet_supervisor.py'));
+  assert.equal(spawned[0].args[2], 'fast-wake');
 });
 
 test('a package whose profile cannot take a session falls back once to neon-high; mythos packages are never rewritten', async (t) => {

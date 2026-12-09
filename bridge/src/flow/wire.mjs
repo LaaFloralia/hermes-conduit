@@ -3,6 +3,8 @@
 // and a starter for the timer. Kept here so the route table stays a few lines.
 
 import { spawn } from 'node:child_process';
+import { existsSync } from 'node:fs';
+import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { createMonetInbox } from '../monet/inbox.mjs';
 import { assignSessionProject } from '../sessions/projects.mjs';
@@ -14,26 +16,106 @@ import { createRunners } from './runners.mjs';
 import { createFlowStore } from './store.mjs';
 import { createVerifyRunner, gateEnabled } from '../verify/gate.mjs';
 
-export function createSupervisorWaker({ now = () => Date.now(), minIntervalMs = 30_000, spawnFn = spawn, log = null } = {}) {
+const DEFAULT_SUPERVISOR_SCRIPT = join(homedir(), 'hq/harness/monet_supervisor.py');
+const DEFAULT_PYTHON = existsSync('/opt/homebrew/bin/python3') ? '/opt/homebrew/bin/python3' : 'python3';
+
+// Event-driven lightweight Bridge supervision wake (`monet_supervisor.py fast-wake`):
+// runs only `run_bridge_supervision` (~300 ms) instead of kicking the full 25–50 s
+// `com.laa.supervisor-tick` launchd job (which silently no-ops whenever already running).
+// Debounces burst transitions into one spawn and coalesces arrivals while a pass is in flight.
+export function createSupervisorWaker({
+  now = () => Date.now(),
+  minIntervalMs = 5_000,
+  debounceMs = 0,
+  spawnFn = spawn,
+  supervisorScript = DEFAULT_SUPERVISOR_SCRIPT,
+  python = DEFAULT_PYTHON,
+  log = null,
+} = {}) {
   let lastKickAt = 0;
-  return (event) => {
+  let inFlight = false;
+  let pendingAfterExit = null;
+  let timer = null;
+  let closed = false;
+
+  function fire(event) {
+    if (closed) return false;
     const t = now();
+    if (inFlight) {
+      pendingAfterExit = event ?? pendingAfterExit ?? {};
+      return false;
+    }
     if (lastKickAt && t - lastKickAt < minIntervalMs) return false;
     lastKickAt = t;
     try {
-      const uid = typeof process.getuid === 'function' ? process.getuid() : 501;
-      const child = spawnFn('launchctl', ['kickstart', `gui/${uid}/com.laa.supervisor-tick`], {
+      const child = spawnFn(python, ['-B', supervisorScript, 'fast-wake'], {
         detached: true,
         stdio: 'ignore',
       });
-      child?.on?.('error', () => {});
+      if (child && typeof child.on === 'function') {
+        let tracked = false;
+        const onDone = () => {
+          if (!tracked) return;
+          tracked = false;
+          inFlight = false;
+          const queued = pendingAfterExit;
+          pendingAfterExit = null;
+          if (queued && !closed) {
+            const wait = Math.max(0, minIntervalMs - (now() - lastKickAt));
+            if (wait > 0) {
+              timer = setTimeout(() => { timer = null; fire(queued); }, wait);
+              timer.unref?.();
+            } else {
+              fire(queued);
+            }
+          }
+        };
+        if (typeof child.once === 'function') {
+          tracked = true;
+          inFlight = true;
+          child.once('exit', onDone);
+          child.once('error', onDone);
+        } else {
+          child.on('error', () => {});
+        }
+      }
       child?.unref?.();
-      try { log?.({ level: 'info', event: 'monet_supervisor_kicked', inboxEventId: event?.id ?? null, kind: event?.kind ?? null }); } catch {}
+      try { log?.({ level: 'info', event: 'monet_supervisor_kicked', mode: 'fast-wake', inboxEventId: event?.id ?? null, kind: event?.kind ?? null }); } catch {}
       return true;
     } catch {
+      inFlight = false;
       return false;
     }
+  }
+
+  const wake = (event) => {
+    if (closed) return false;
+    if (debounceMs > 0) {
+      if (timer) {
+        pendingAfterExit = event ?? pendingAfterExit;
+        return false;
+      }
+      const wait = lastKickAt ? Math.max(debounceMs, minIntervalMs - (now() - lastKickAt)) : debounceMs;
+      timer = setTimeout(() => {
+        timer = null;
+        const next = pendingAfterExit ?? event;
+        pendingAfterExit = null;
+        fire(next);
+      }, wait);
+      timer.unref?.();
+      return true;
+    }
+    return fire(event);
   };
+  wake.close = () => {
+    closed = true;
+    pendingAfterExit = null;
+    if (timer) {
+      clearTimeout(timer);
+      timer = null;
+    }
+  };
+  return wake;
 }
 
 export function createMonetFlow({ dir, now, options = {}, projects, sessionStore, sessions, decisionStore, decisions, findingStore, followupStore = null, reporter, tokenHash, log = null }) {
@@ -47,7 +129,9 @@ export function createMonetFlow({ dir, now, options = {}, projects, sessionStore
   attach: (input) => assignSessionProject({ projects, sessionStore, ...input }), ...(options.oneshot ? { oneshot: options.oneshot } : {}) });
   const onMonetEvent = options.onMonetEvent !== undefined
     ? options.onMonetEvent
-    : (options.live === true && process.platform === 'darwin' ? createSupervisorWaker({ now, log }) : null);
+    : (options.live === true && process.platform === 'darwin'
+      ? createSupervisorWaker({ now, debounceMs: 2_000, minIntervalMs: 5_000, log })
+      : null);
   // laa-verify runs acceptance checks before Monet is woken (production, or a test that passes its own gate).
   const verifyGate = options.verifyGate !== undefined
     ? options.verifyGate
@@ -57,12 +141,16 @@ export function createMonetFlow({ dir, now, options = {}, projects, sessionStore
     pipeline, inbox, flows, config,
     routes: flowRoutes({ pipeline, flows, inbox, tokenHash }),
     onTransition: (transition) => pipeline.onTransition(transition),
+    wakeSupervisor: (event) => (typeof onMonetEvent === 'function' ? onMonetEvent(event) : false),
     // The timer: scans the board and the findings, consumes what Bridge code handles and moves each open flow one step.
     start(registerCleanup) {
       const tick = () => { pipeline.tick().catch(() => {}); };
       const timer = setInterval(tick, config().tickMs);
       timer.unref();
-      registerCleanup?.(() => clearInterval(timer));
+      registerCleanup?.(() => {
+        clearInterval(timer);
+        onMonetEvent?.close?.();
+      });
       tick();
     },
   };

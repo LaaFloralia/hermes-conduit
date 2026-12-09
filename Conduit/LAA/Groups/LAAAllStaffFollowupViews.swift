@@ -747,7 +747,7 @@ private struct LAAAllStaffFollowupRow: View {
                     .padding(.leading, LAASpace.s16)
             }
 
-            if item.isApprovalLocked || showsDeliverableHint {
+            if item.isApprovalLocked || showsDeliverableHint || showsLiveSessionPhase {
                 HStack(spacing: LAASpacing.x2) {
                     if item.isApprovalLocked {
                         Label {
@@ -765,6 +765,15 @@ private struct LAAAllStaffFollowupRow: View {
                             .laaTextStyle(.note)
                             .monospacedDigit()
                             .foregroundStyle(LAAColor.link)
+                    } else if let phaseLabel = item.linkedSessionPhaseLabel {
+                        Label {
+                            Text(verbatim: phaseLabel)
+                        } icon: {
+                            Image(systemName: "terminal")
+                        }
+                        .laaTextStyle(.note)
+                        .foregroundStyle(liveSessionPhaseColor)
+                        .accessibilityIdentifier("laa.allStaff.followup.sessionPhase.\(item.id)")
                     }
                     Spacer(minLength: 0)
                     if let shortDate = LAAAllStaffFollowupAPI.formattedShortDate(item.historyTimestamp),
@@ -788,6 +797,19 @@ private struct LAAAllStaffFollowupRow: View {
 
     private var showsDeliverableHint: Bool {
         item.status == .completedPendingOwner && !item.humanDeliverables.isEmpty
+    }
+
+    private var showsLiveSessionPhase: Bool {
+        item.status.isOpenWork && item.linkedSessionPhaseLabel != nil
+    }
+
+    private var liveSessionPhaseColor: Color {
+        switch item.linkedSessionPhase {
+        case "awaiting_decision", "error", "blocked": return LAAColor.attention
+        case "awaiting_review": return LAAColor.caution
+        case "running", "starting", "created": return LAAColor.link
+        default: return LAAColor.secondaryText
+        }
     }
 
     private var statusDot: some View {
@@ -864,6 +886,10 @@ struct LAAAllStaffRequestDetailView: View {
                     VStack(alignment: .leading, spacing: LAASpacing.x6) {
                         headerSection(item)
                         summarySection(item)
+
+                        if let sessionURL = item.linkedSessionURL {
+                            linkedSessionSection(item, url: sessionURL)
+                        }
 
                         let deliverables = item.humanDeliverables
                         if !deliverables.isEmpty {
@@ -1052,6 +1078,56 @@ struct LAAAllStaffRequestDetailView: View {
             }
             .accessibilityIdentifier("laa.allStaff.followup.detail.summary")
         }
+    }
+
+    private func linkedSessionSection(_ item: LAAAllStaffFollowup, url: URL) -> some View {
+        Button {
+            openDeliverableURL(url)
+        } label: {
+            HStack(alignment: .center, spacing: LAASpacing.x3) {
+                Image(systemName: "terminal")
+                    .font(.system(size: LAAIconSize.row * LAAType.platformScale, weight: .regular))
+                    .foregroundStyle(LAAColor.link)
+                    .frame(width: LAASpace.s24, alignment: .center)
+                    .accessibilityHidden(true)
+
+                VStack(alignment: .leading, spacing: LAASpacing.x1) {
+                    Text(verbatim: "Work Sessionを開く")
+                        .laaTextStyle(.body)
+                        .fontWeight(.medium)
+                        .foregroundStyle(LAAColor.text)
+                    let subtitle = [item.linkedSessionName, item.linkedSessionPhaseLabel]
+                        .compactMap { $0?.trimmingCharacters(in: .whitespacesAndNewlines) }
+                        .filter { !$0.isEmpty }
+                        .joined(separator: " · ")
+                    if !subtitle.isEmpty {
+                        Text(verbatim: subtitle)
+                            .laaTextStyle(.note)
+                            .foregroundStyle(LAAColor.secondaryText)
+                            .lineLimit(2)
+                    }
+                }
+
+                Spacer(minLength: LAASpacing.x2)
+
+                Image(systemName: "arrow.up.right")
+                    .font(.system(size: LAAIconSize.inline * LAAType.platformScale, weight: .regular))
+                    .foregroundStyle(LAAColor.link)
+                    .accessibilityHidden(true)
+            }
+            .padding(.horizontal, LAASpacing.x3)
+            .padding(.vertical, LAASpacing.x3)
+            .frame(maxWidth: .infinity, minHeight: LAASpacing.minimumRowHeight, alignment: .leading)
+            .background(embeddedInSplit ? LAAColor.background : LAAColor.surface,
+                        in: RoundedRectangle(cornerRadius: LAARadius.card, style: .continuous))
+            .overlay(
+                RoundedRectangle(cornerRadius: LAARadius.card, style: .continuous)
+                    .strokeBorder(LAAColor.separator, lineWidth: LAAStroke.rule)
+            )
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityIdentifier("laa.allStaff.followup.detail.openSession")
     }
 
     private func deliverablesSection(_ deliverables: [LAAAllStaffDeliverable]) -> some View {

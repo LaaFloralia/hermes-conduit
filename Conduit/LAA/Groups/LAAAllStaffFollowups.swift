@@ -204,6 +204,8 @@ struct LAAAllStaffFollowup: Identifiable, Codable, Equatable, Hashable {
     var linkedSessionNames: [String]
     var linkedSessionId: String?
     var linkedSessionName: String?
+    var linkedSessionPhase: String?
+    var linkedSessionUpdatedAt: String?
     var linkedModel: String?
     var linkedEffort: String?
     var completionSummary: String?
@@ -230,7 +232,7 @@ struct LAAAllStaffFollowup: Identifiable, Codable, Equatable, Hashable {
         case id, title, summary, instruction, source, createdAt, updatedAt, trigger, target, status
         case requiresOwnerApproval, ownerApprovalBlocked, ownerApprovalLockSource, ownerApprovalReason
         case linkedProjectName, linkedRequirementTitle, linkedRequirementTitles, linkedSessionNames
-        case linkedSessionId, linkedSessionName, linkedModel, linkedEffort
+        case linkedSessionId, linkedSessionName, linkedSessionPhase, linkedSessionUpdatedAt, linkedModel, linkedEffort
         case completionSummary, verifiedArtifacts, reportedDoneAt, reportedDoneBy
         case ownerConfirmedAt, ownerConfirmedBy, reopenNote, reopenedAt
         case readyAt, triggeredAt, triggeredBy, completedAt, cancelledAt, triggerReason
@@ -258,6 +260,8 @@ struct LAAAllStaffFollowup: Identifiable, Codable, Equatable, Hashable {
         linkedSessionNames: [String] = [],
         linkedSessionId: String? = nil,
         linkedSessionName: String? = nil,
+        linkedSessionPhase: String? = nil,
+        linkedSessionUpdatedAt: String? = nil,
         linkedModel: String? = nil,
         linkedEffort: String? = nil,
         completionSummary: String? = nil,
@@ -300,6 +304,8 @@ struct LAAAllStaffFollowup: Identifiable, Codable, Equatable, Hashable {
         self.linkedSessionNames = linkedSessionNames
         self.linkedSessionId = linkedSessionId
         self.linkedSessionName = linkedSessionName
+        self.linkedSessionPhase = linkedSessionPhase
+        self.linkedSessionUpdatedAt = linkedSessionUpdatedAt
         self.linkedModel = linkedModel
         self.linkedEffort = linkedEffort
         self.completionSummary = completionSummary
@@ -345,6 +351,8 @@ struct LAAAllStaffFollowup: Identifiable, Codable, Equatable, Hashable {
         linkedSessionNames = (try? box.decodeIfPresent([String].self, forKey: .linkedSessionNames)) ?? []
         linkedSessionId = try? box.decodeIfPresent(String.self, forKey: .linkedSessionId)
         linkedSessionName = try? box.decodeIfPresent(String.self, forKey: .linkedSessionName)
+        linkedSessionPhase = try? box.decodeIfPresent(String.self, forKey: .linkedSessionPhase)
+        linkedSessionUpdatedAt = try? box.decodeIfPresent(String.self, forKey: .linkedSessionUpdatedAt)
         linkedModel = try? box.decodeIfPresent(String.self, forKey: .linkedModel)
         linkedEffort = try? box.decodeIfPresent(String.self, forKey: .linkedEffort)
         completionSummary = try? box.decodeIfPresent(String.self, forKey: .completionSummary)
@@ -370,6 +378,30 @@ struct LAAAllStaffFollowup: Identifiable, Codable, Equatable, Hashable {
 
     var isAwaitingAnswer: Bool {
         status == .inProgress && (reportState == "awaiting_answer" || kind == "question" || kind == "promise")
+    }
+
+    /// Validated Work Session deep link when this follow-up is backed by a Work Session.
+    var linkedSessionURL: URL? {
+        guard let raw = linkedSessionId?.trimmingCharacters(in: .whitespacesAndNewlines),
+              !raw.isEmpty,
+              raw.range(of: "^[A-Za-z0-9_-]{1,200}$", options: .regularExpression) != nil else { return nil }
+        return URL(string: "laa://work/sessions/\(raw)")
+    }
+
+    /// Concise Japanese status label for the live linked Work Session phase, if known.
+    var linkedSessionPhaseLabel: String? {
+        guard let phase = linkedSessionPhase?.trimmingCharacters(in: .whitespacesAndNewlines), !phase.isEmpty else {
+            return nil
+        }
+        switch phase {
+        case "running", "starting", "created": return "Work実行中"
+        case "awaiting_decision": return "Work判断待ち"
+        case "awaiting_review": return "Work照合待ち"
+        case "error", "blocked": return "Work要確認"
+        case "stopped", "stop_unconfirmed": return "Work停止中"
+        case "completed", "closed": return "Work完了"
+        default: return nil
+        }
     }
 
     var isQuietCompletion: Bool {

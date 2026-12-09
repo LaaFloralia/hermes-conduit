@@ -14,7 +14,7 @@ import { conflict, notFound } from '../errors.mjs';
 export const SESSION_SCHEMA = 1;
 export const SESSION_ID_PATTERN = /^ses_[0-9a-f]{16}$/;
 export const EVENT_RETENTION_MS = 24 * 60 * 60 * 1000;
-export const COMPACT_ARCHIVED_AFTER_MS = 7 * 24 * 60 * 60 * 1000;
+export const COMPACT_ARCHIVED_AFTER_MS = 24 * 60 * 60 * 1000;
 export const PRUNE_DELETED_AFTER_MS = 30 * 24 * 60 * 60 * 1000;
 const COMPACT_RESULT_MAX_CHARS = 512;
 

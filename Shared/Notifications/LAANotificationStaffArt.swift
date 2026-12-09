@@ -21,7 +21,18 @@ enum LAANotificationStaffArt {
     /// - Any other push (a chat reply, a routine's report) is the profile it
     ///   came from, when that profile is an LAA employee.
     /// Nil leaves the notification without an image.
-    static func staff(kind: String?, profile: String?, staffHint: String?) -> LAAStaff? {
+    /// Resolves a staff member from a display name or legacy alias (e.g. "Ada", "Shannon", "Sherlock", "Euler").
+    static func staff(named rawName: String?) -> LAAStaff? {
+        guard let trimmed = rawName?.trimmingCharacters(in: .whitespacesAndNewlines), !trimmed.isEmpty else { return nil }
+        let lower = trimmed.lowercased()
+        if lower == "sherlock" { return .cio }
+        if lower == "euler" { return .cos }
+        if let byProfile = LAAStaff(profile: lower) { return byProfile }
+        if let byRaw = LAAStaff(rawValue: lower) { return byRaw }
+        return LAAStaff.allCases.first { $0.name.lowercased() == lower }
+    }
+
+    static func staff(kind: String?, profile: String?, staffHint: String?, profileName: String? = nil) -> LAAStaff? {
         if let kind, !kind.isEmpty {
             if kind == "monet.proactive" || kind == "monet.report" {
                 return .monet
@@ -29,6 +40,9 @@ enum LAANotificationStaffArt {
             if kind == "staff.chat" || kind == "staff.message" {
                 if let hint = staffHint.flatMap(LAAStaff.init(profile:)) {
                     return hint
+                }
+                if let byName = staff(named: profileName) {
+                    return byName
                 }
                 if let fromProfile = profile.flatMap(LAAStaff.init(profile:)) {
                     return fromProfile
@@ -39,6 +53,11 @@ enum LAANotificationStaffArt {
                 return hint
             }
             return .monet
+        }
+        // Group chat replies (e.g. All Staff) ride on Monet's pairing (`profile = "laa-monet"`)
+        // with the actual speaking employee in `profile_name` (Ada, Iris, Shannon, ...).
+        if let byName = staff(named: profileName) {
+            return byName
         }
         guard let profile else { return nil }
         return LAAStaff(profile: profile)
@@ -78,9 +97,10 @@ enum LAANotificationStaffArt {
 
     /// Adds the mascot unless the notification already carries an image.
     static func decorate(_ content: UNMutableNotificationContent, kind: String?, profile: String?, staffHint: String?,
+                         profileName: String? = nil,
                          make: (LAAStaff) -> UNNotificationAttachment? = { LAANotificationStaffArt.attachment($0) }) {
         guard content.attachments.isEmpty,
-              let staff = staff(kind: kind, profile: profile, staffHint: staffHint),
+              let staff = staff(kind: kind, profile: profile, staffHint: staffHint, profileName: profileName),
               let attachment = make(staff) else { return }
         content.attachments = [attachment]
     }

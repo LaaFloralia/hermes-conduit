@@ -29,6 +29,7 @@ export function createReadCache({
   let failedAt = null;
   let lastError = null;
   let inflight = null;
+  let forceRefresh = false;
 
   function timed(promise, ms) {
     if (!(ms > 0)) return Promise.resolve(TIMED_OUT);
@@ -41,6 +42,7 @@ export function createReadCache({
 
   function refresh() {
     if (inflight) return inflight;
+    forceRefresh = false;
     const startedAt = now();
     const run = Promise.resolve().then(read).then((next) => {
       value = next;
@@ -75,8 +77,8 @@ export function createReadCache({
       if (outcome.error) throw outcome.error;
       return entry(false);
     }
-    if (freshMs > 0 && now() - fetchedAt < freshMs) return entry(false);
-    if (backoff()) { warm(); return entry(true, lastError); }
+    if (!forceRefresh && freshMs > 0 && now() - fetchedAt < freshMs) return entry(false);
+    if (!forceRefresh && backoff()) { warm(); return entry(true, lastError); }
     const outcome = await timed(outcomeOf(refresh()), waitMs);
     if (outcome === TIMED_OUT) { warm(); return entry(true, lastError); }
     if (outcome.error) {
@@ -88,7 +90,11 @@ export function createReadCache({
     return entry(false);
   }
 
-  return { get, warm, peek: () => (fetchedAt === null ? null : entry(false)) };
+  function invalidate() {
+    forceRefresh = true;
+  }
+
+  return { get, warm, invalidate, peek: () => (fetchedAt === null ? null : entry(false)) };
 }
 
 // For a read that already carries the caller's own validators (a conditional

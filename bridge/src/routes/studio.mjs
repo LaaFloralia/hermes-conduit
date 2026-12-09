@@ -83,11 +83,11 @@ function validateAnswer(action, record) {
 }
 
 export function studioRoutes({ store, backend = createStudioBackend(), now = () => Date.now(),
-  queueIntervalMs = 30_000, notify = null, atelierPollMs = 15_000, registerCleanup } = {}) {
+  queueIntervalMs = 30_000, notify = null, atelierPollMs = 15_000, snapshotFreshMs = 0, registerCleanup } = {}) {
   const queue = createStudioQueue({ store, backend, now, intervalMs: queueIntervalMs, registerCleanup });
   // Reads must not wait on a slow or absent Studio: the last good answer is
   // served with `fetchedAt`, and one refresh runs behind it.
-  const snapshots = createReadCache({ read: () => backend.snapshot(), waitMs: 3500, cooldownMs: 5000, now });
+  const snapshots = createReadCache({ read: () => backend.snapshot(), freshMs: snapshotFreshMs, waitMs: 3500, cooldownMs: 5000, now });
   const catalogs = createLastGood({ now });
   const iso = (ms) => new Date(ms).toISOString();
 
@@ -207,6 +207,7 @@ export function studioRoutes({ store, backend = createStudioBackend(), now = () 
     if (result.status !== 200 && result.status !== 201) {
       throw new BridgeError(502, 'studio_response_invalid', 'Studio returned an invalid review response');
     }
+    snapshots.invalidate();
     return result;
   }
   async function getRequest({ params, device }) {
@@ -222,12 +223,14 @@ export function studioRoutes({ store, backend = createStudioBackend(), now = () 
     try {
       const created = publicRecord(await backend.createRequest(body));
       observeAtelierRecords([created]);
+      snapshots.invalidate();
       return { status: 202, data: created };
     } catch (error) {
       if (error instanceof BridgeError && error.status === 409 && error.code === 'studio_work_busy') {
         try {
           const enqueued = queue.enqueue(body, device.id);
           observeAtelierRecords([enqueued]);
+          snapshots.invalidate();
           return { status: 202, data: enqueued };
         }
         catch (queueError) {
@@ -253,10 +256,15 @@ export function studioRoutes({ store, backend = createStudioBackend(), now = () 
     const body = validateAction(parseBody(rawBody));
     if (body.action === 'stop') {
       const stopped = queue.stop(body.id, device.id);
-      if (stopped) return { status: 200, data: stopped };
+      if (stopped) {
+        snapshots.invalidate();
+        return { status: 200, data: stopped };
+      }
     }
     if (body.action === 'answer') validateAnswer(body, await backend.getRequest(body.id));
-    return { status: 200, data: publicRecord(await backend.action(body)) };
+    const result = publicRecord(await backend.action(body));
+    snapshots.invalidate();
+    return { status: 200, data: result };
   }
   async function replayAction({ rawBody, device }) {
     const { id } = validateAction(parseBody(rawBody));

@@ -89,6 +89,7 @@ import { resolveBrainPolicyPath, resolveBrainRoot } from '../config.mjs';
 import { createSearchService } from '../search/service.mjs';
 import { createSearchRoutes } from './search.mjs';
 import { createStudioBackend } from '../studio/backend.mjs';
+import { createWorkPulseWriter } from '../sessions/work-pulse.mjs';
 
 export function businessRoutes({ store, now = () => Date.now(), options = {}, lane = null } = {}) {
   // A requirement completed anywhere (Monet, laa-verify, the owner) evaluates follow-up triggers
@@ -101,7 +102,10 @@ export function businessRoutes({ store, now = () => Date.now(), options = {}, la
       try {
         const projectsById = new Map(projectStore.list().map((project) => [project.id, project]));
         const sessionsById = new Map(sessionStore.all().map((session) => [session.id, session]));
-        followupStore.evaluate({ nowMs: now(), projectsById, sessionsById, completedSessionIds: [], verifiedSessionIds: verifiedSessionIds() });
+        const evaluation = followupStore.evaluate({ nowMs: now(), projectsById, sessionsById, completedSessionIds: [], verifiedSessionIds: verifiedSessionIds() });
+        if (evaluation?.transitions?.length) {
+          monetFlow?.wakeSupervisor?.({ id: evaluation.transitions[0]?.id ?? null, kind: 'followup.ready' });
+        }
       } catch { /* the periodic evaluate is the safety net */ }
     }, 500);
     followupTimer.unref?.();
@@ -124,7 +128,10 @@ export function businessRoutes({ store, now = () => Date.now(), options = {}, la
       const projectsById = new Map(projectStore.list().map((project) => [project.id, project]));
       const sessionsById = new Map(sessionStore.all().map((session) => [session.id, session]));
       const completedSessionIds = terminal ? [current.id, current.delegate?.sessionId].filter(Boolean) : [];
-      followupStore.evaluate({ nowMs: now(), projectsById, sessionsById, completedSessionIds, verifiedSessionIds: verifiedSessionIds() });
+      const evaluation = followupStore.evaluate({ nowMs: now(), projectsById, sessionsById, completedSessionIds, verifiedSessionIds: verifiedSessionIds() });
+      if (evaluation?.transitions?.length) {
+        monetFlow?.wakeSupervisor?.({ id: evaluation.transitions[0]?.id ?? null, kind: 'followup.ready' });
+      }
     } catch { /* Never let follow-up evaluation interfere with session transitions. */ }
   };
   const workspaceStore = createWorkspaceStore({ file: `${store.dir}/workspaces.json`, now });
@@ -150,6 +157,20 @@ export function businessRoutes({ store, now = () => Date.now(), options = {}, la
   if (sessionStore.all().some((row) => !row.projectId)) {
     projectStore.ensureDefault();
     sessionStore.backfillProjects(DEFAULT_PROJECT_ID);
+  }
+  if (sessionOptions.live === true && !lane) {
+    const workPulse = createWorkPulseWriter({
+      file: `${store.dir}/work-pulse.json`,
+      readSessions: () => sessionStore.all(),
+      refs: (kind, key) => refs.refFor(kind, key),
+      now,
+    });
+    const unsubPulse = sessionStore.subscribe(() => workPulse.schedule());
+    workPulse.writeNow({ force: true });
+    sessionOptions.registerCleanup?.(() => {
+      unsubPulse?.();
+      workPulse.close();
+    });
   }
   const daemon = sessionOptions.daemon ?? (sessionOptions.live ? daemonAdapter({ now }) : null);
   const sessionChoices = sessionOptions.options ?? sessionOptionsReader({ file: sessionOptions.modelsFile ?? resolveModelsFile(),
@@ -598,6 +619,7 @@ export function businessRoutes({ store, now = () => Date.now(), options = {}, la
         store,
         now,
         notify: options.studio?.notify ?? (liveReports ? notifyOwner : null),
+        snapshotFreshMs: sessionOptions.live === true ? 3000 : 0,
         registerCleanup: sessionOptions.registerCleanup,
         ...options.studio,
       }),

@@ -187,5 +187,24 @@ final class LAAChatDocLinkTests: XCTestCase {
         XCTAssertNil(LAAChatDocLinks.url(near: CGPoint(x: 50, y: -1), links: [(line, URL(string: "https://example.com")!)]),
                      "A web link keeps its own target")
     }
+
+    // MARK: Work deep links
+
+    func testWorkDeepLinksAreLinkifiedAndValidatedInChat() {
+        let bareSession = "進捗はこちら laa://work/sessions/ses_0123456789abcdef を確認。"
+        XCTAssertEqual(
+            LAAChatLinks.linkified(bareSession),
+            "進捗はこちら [`Work Session`](laa://work/sessions/ses_0123456789abcdef) を確認。"
+        )
+        let markdown = "詳細は [配信セッション](laa://work/sessions/ses_0123456789abcdef) と `laa://work/decisions/dec_0123456789abcdef`"
+        XCTAssertEqual(
+            LAAChatLinks.linkified(markdown),
+            "詳細は [配信セッション](laa://work/sessions/ses_0123456789abcdef) と [`判断ボード`](laa://work/decisions/dec_0123456789abcdef)"
+        )
+        let fenced = "```\nlaa://work/sessions/ses_0123456789abcdef\n```"
+        XCTAssertEqual(LAAChatLinks.linkified(fenced), fenced)
+        XCTAssertNil(LAAChatWorkLinks.url("laa://work/unknown/bad"))
+        XCTAssertNotNil(LAAChatWorkLinks.url("hortensia://work/projects/prj_0123456789ab"))
+    }
 }
 #endif

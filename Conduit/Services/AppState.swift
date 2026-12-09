@@ -2547,6 +2547,15 @@ final class AppState: ObservableObject {
     /// this launch, so a refused or failed pairing isn't retried on every
     /// connect.
     var automaticPairingAttempts: Set<String> = []
+    #if LAA_BUILD
+    /// `(dashboardID|installationID)` pairs already scanned for automatic LAA staff
+    /// notification healing (`LAANotificationPairAll` with `onlyUnpairedOrRejected: true`).
+    var automaticHealAllAttempts: Set<String> = []
+    #endif
+    private var pushInstallationSubscription: AnyCancellable?
+    #if LAA_BUILD && targetEnvironment(macCatalyst)
+    private var macActivityOnScreenSubscription: AnyCancellable?
+    #endif
     /// Bumped per plugin status request; the accepted one is the newest
     /// request whose answer landed, so an older answer never lands over a
     /// newer one, but still lands when a newer request failed.
@@ -7879,6 +7888,21 @@ final class AppState: ObservableObject {
             .sink { [weak self] conditions in
                 MainActor.assumeIsolated { self?.deviceConditionsChanged(conditions) }
             }
+        pushInstallationSubscription = NotificationCenter.default.publisher(for: PushNotificationService.installationDidChangeNotification)
+            .receive(on: RunLoop.main)
+            .sink { [weak self] _ in
+                MainActor.assumeIsolated {
+                    guard let self, let bridge = self.dashboardTicketBridge else { return }
+                    Task { await self.pairActiveProfileAutomatically(bridge: bridge) }
+                }
+            }
+        #if LAA_BUILD && targetEnvironment(macCatalyst)
+        macActivityOnScreenSubscription = LAAAppActivity.shared.$state
+            .removeDuplicates()
+            .sink { [weak self] _ in
+                MainActor.assumeIsolated { self?.updateChatOnScreen() }
+            }
+        #endif
         #if LAA_BUILD
         laaConfigureEmployeeOpenMetrics()
         launchInterval.end()
@@ -15336,6 +15360,9 @@ final class AppState: ObservableObject {
         stopFollowingGatewayRestart()
         stopFollowingNotifierPluginUpdate()
         automaticPairingAttempts.removeAll()
+        #if LAA_BUILD
+        automaticHealAllAttempts.removeAll()
+        #endif
         cancelScenePhaseAttempt()
         owedPostConnectBootstrap = nil
         lastConnectionFailure = nil

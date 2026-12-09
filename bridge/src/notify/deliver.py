@@ -41,11 +41,45 @@ try:
             except Exception:
                 delivered = False
         result = {'delivered': delivered}
+    elif hasattr(client, 'paired_devices') and hasattr(client, 'for_device'):
+        targets = client.paired_devices()
+        if not targets:
+            result = {'delivered': False, 'reason': 'not_paired'}
+        else:
+            delivered = False
+            reason = 'delivery_unavailable'
+            relay_rejected = getattr(client, 'RelayRejected', None)
+            for device, _state in targets:
+                try:
+                    with client.for_device(device):
+                        client.send_now(payload, timeout=15)
+                    delivered = True
+                except Exception as exc:
+                    if relay_rejected and isinstance(exc, relay_rejected):
+                        if getattr(exc, 'edge_blocked', False):
+                            reason = 'relay_blocked'
+                        elif getattr(exc, 'status', None) == 401:
+                            reason = 'relay_rejected_401'
+                        elif getattr(exc, 'status', None) == 403:
+                            reason = 'relay_rejected_403'
+            result = {'delivered': True} if delivered else {'delivered': False, 'reason': reason}
     elif client.load_state() is None:
         result = {'delivered': False, 'reason': 'not_paired'}
     else:
         client.send_now(payload, timeout=15)
         result = {'delivered': True}
-except Exception:
-    result = {'delivered': False, 'reason': 'delivery_unavailable'}
+except Exception as exc:
+    relay_rejected = getattr(locals().get('client'), 'RelayRejected', None)
+    if relay_rejected and isinstance(exc, relay_rejected):
+        if getattr(exc, 'edge_blocked', False):
+            reason = 'relay_blocked'
+        elif getattr(exc, 'status', None) == 401:
+            reason = 'relay_rejected_401'
+        elif getattr(exc, 'status', None) == 403:
+            reason = 'relay_rejected_403'
+        else:
+            reason = 'delivery_unavailable'
+    else:
+        reason = 'delivery_unavailable'
+    result = {'delivered': False, 'reason': reason}
 print(json.dumps(result))
