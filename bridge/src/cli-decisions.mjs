@@ -31,6 +31,7 @@ export const DECISIONS_USAGE = `laa-bridge decide — 判断ボード
   decide status <id|ref> [--json]
   decide images <id|ref> --out <absolute dir> [--json]   (writes the item's images, read-only on the board)
   decide withdraw <id|ref> --reason <t> [--json]
+  decide dismiss <id|ref> --reason <t> [--json]          (retires an answered decision whose delivery failed)
   decide escalate <id|ref> --kind <text> --reason <one line> [--json]
   decide answer <id|ref> (--option <1-based>|--note <text>) --by monet --reason <one or two lines> [--json]
   decide list [--audience owner|all] [--monet-log [--since <ISO>]] [--json]
@@ -46,9 +47,9 @@ export async function decisionsCommand(argv, flags, io = {}) {
     const [sub, given] = argv;
     if (!sub || sub === 'help') { write(DECISIONS_USAGE); return 0; }
     const allowed = { add: 'title summary option recommended impact deadline no-other agent name request-id image json', status: 'json', images: 'out json',
-      withdraw: 'reason json', escalate: 'kind reason json', answer: 'option note by reason json', list: 'audience monet-log since json', stats: 'since json' };
+      withdraw: 'reason json', dismiss: 'reason json', escalate: 'kind reason json', answer: 'option note by reason json', list: 'audience monet-log since json', stats: 'since json' };
     if (!Object.hasOwn(allowed, sub)) usage('unknown decide subcommand');
-    if (argv.length !== (['status', 'images', 'withdraw', 'escalate', 'answer'].includes(sub) ? 2 : 1)) usage('invalid positional arguments');
+    if (argv.length !== (['status', 'images', 'withdraw', 'dismiss', 'escalate', 'answer'].includes(sub) ? 2 : 1)) usage('invalid positional arguments');
     for (const flag of Object.keys(flags)) if (!allowed[sub].split(' ').includes(flag)) usage(`unknown flag --${flag}`);
     const requireFlag = (key) => { if (typeof flags[key] !== 'string' || !flags[key]) usage(`--${key} is required`); return flags[key]; };
     const dir = resolveStateDir();
@@ -86,9 +87,17 @@ export async function decisionsCommand(argv, flags, io = {}) {
         const split = value.indexOf('::');
         return { label: split < 0 ? value : value.slice(0, split), detail: split < 0 ? null : value.slice(split + 2), recommended: recommended === i + 1 };
       });
+      let agentArg = flags.agent ?? process.env.PASEO_AGENT_ID ?? null;
+      const agentAsRef = typeof agentArg === 'string' ? normalizeRefInput(agentArg) : null;
+      if (agentAsRef?.kind === 'session') {
+        try {
+          const holder = registry.resolve(agentAsRef.ref).holder?.key;
+          if (holder) agentArg = holder;
+        } catch { /* service.add rejects unresolved session refs */ }
+      }
       result = service.add({ title: flags.title, summary: flags.summary, options,
         impact: flags.impact, deadline: flags.deadline, allowOther: !flags['no-other'], requestId: flags['request-id'],
-        source: { paseoAgentId: flags.agent ?? process.env.PASEO_AGENT_ID ?? null, name: flags.name ?? null } }, imageInputs, { author: 'agent' });
+        source: { paseoAgentId: agentArg, name: flags.name ?? null } }, imageInputs, { author: 'agent' });
       result.decision = service.view(result.decision);
     } else if (sub === 'status') result = { decision: service.get(id) };
     else if (sub === 'images') {
@@ -105,6 +114,7 @@ export async function decisionsCommand(argv, flags, io = {}) {
       });
       result = { decision: { id: decision.id, title: decision.title }, images };
     } else if (sub === 'withdraw') result = { decision: service.withdraw(id, requireFlag('reason')) };
+    else if (sub === 'dismiss') result = service.dismiss({ id, deviceId: 'cli', body: { reason: requireFlag('reason') } });
     else if (sub === 'escalate') result = service.escalate(id, { kind: requireFlag('kind'), reason: requireFlag('reason') });
     else if (sub === 'answer') {
       if (requireFlag('by') !== 'monet') usage('--by must be monet');
@@ -126,6 +136,7 @@ export async function decisionsCommand(argv, flags, io = {}) {
     if (flags.json) write(`${JSON.stringify({ ok: true, ...result })}\n`);
     else if (sub === 'add') write(`判断ボードへ登録しました（${result.decision.ref ? `${result.decision.ref} · ` : ''}${result.decision.id}）。${result.decision.category === 'owner' ? '社長' : 'Monet'}の回答はこの会話に届きます。${result.superseded?.length ? '同じ件名の前の判断を置き換えました。' : ''}ここで手番を終えてください。\n`);
     else if (sub === 'escalate') write(`${result.decision.ref ? `${result.decision.ref} · ` : ''}${result.decision.id}  escalated  owner (${result.decision.ownerKind})${result.replayed ? '  (already escalated)' : ''}\n`);
+    else if (sub === 'dismiss') write(`${result.decision.ref ? `${result.decision.ref} · ` : ''}${result.decision.id}  dismissed  (${result.decision.delivery?.error ?? 'gone'})${result.replayed ? '  (already dismissed)' : ''}\n`);
     else if (sub === 'stats') for (const [key, count] of Object.entries(result)) write(`${key}: ${count}\n`);
     else if (flags['monet-log']) for (const r of result.items) write(`${r.time}  ${r.subject}  ${r.chosenOption}  ${r.reason}\n`);
     else if (sub === 'images') for (const r of result.images) write(`${r.option ? `option ${r.option}` : 'general'}  ${r.path}\n`);

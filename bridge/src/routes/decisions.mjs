@@ -30,5 +30,11 @@ export function createDecisionRoutes({ service }) {
       } },
     ...['answer', 'retry'].map((action) => ({ method: 'POST', pattern: new RegExp(`^/v1/decisions/(dec_[0-9a-f]{16})/${action}$`), auth: true, scope: 'sessions:write', idempotent: true,
       handler: async ({ params, device, rawBody }) => ({ status: 200, data: await service.answer({ id: params[0], deviceId: device.id, body: parseObjectBody(rawBody), retry: action === 'retry' }) }) })),
+    { method: 'POST', pattern: /^\/v1\/decisions\/(dec_[0-9a-f]{16})\/dismiss$/, auth: true, scope: 'sessions:write', idempotent: true,
+      handler: async ({ params, device, rawBody }) => {
+        const body = parseObjectBody(rawBody);
+        if (body.requestId == null) throw badRequest('decision_invalid', 'requestId must be text');
+        return { status: 200, data: service.dismiss({ id: params[0], deviceId: device.id, body }) };
+      } },
   ];
 }

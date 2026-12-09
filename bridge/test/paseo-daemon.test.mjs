@@ -1191,3 +1191,38 @@ test('non-paseo adapter force-sends on busy without delivery and retries immedia
     ['busy follow-up', true],
   ]);
 });
+
+test('daemon: Paseo-not-installed fallthrough maps to 404 not_found without dropping pooled connection; real outages remain 503 paseo_unavailable', async () => {
+  let connects = 0, closed = 0;
+  const rows = [{ id: 'real-agent', title: 'Live', status: 'idle', createdAt: '2026-12-10T00:00:00Z', updatedAt: '2026-12-10T00:00:00Z', labels: {} }];
+  const adapter = daemonAdapter({
+    connect: async () => {
+      connects += 1;
+      return {
+        isConnected: true,
+        close: async () => { closed += 1; },
+        fetchWorkspaces: async () => ({ entries: [] }),
+        fetchAgent: async ({ agentId }) => {
+          if (agentId === 'real-agent') return { agent: rows[0] };
+          if (agentId === 'down-agent') {
+            const err = new Error('LAA Work engine did not answer');
+            err.code = 'engine_unreachable';
+            throw err;
+          }
+          const err = new Error('Paseo is not installed');
+          err.code = 'paseo_unavailable';
+          throw err;
+        },
+      };
+    },
+    now: () => 1000,
+  });
+
+  assert.equal((await adapter.status('real-agent')).title, 'Live');
+  await assert.rejects(adapter.status('ses_c530a916a42ce810'), (e) => e.status === 404 && e.code === 'not_found');
+  assert.equal(connects, 1, 'definitive 404 must not drop the healthy pooled connection');
+  assert.equal(closed, 0);
+  assert.equal(await adapter.exists('ses_c530a916a42ce810'), false);
+  await assert.rejects(adapter.status('down-agent'), (e) => e.status === 503 && e.code === 'paseo_unavailable');
+  assert.equal(closed, 1, 'real transport/engine outage drops the suspect connection');
+});

@@ -1447,9 +1447,16 @@ final class AppState: ObservableObject {
     /// - `expiresAt` bounds the claim to one full compression budget: a lost
     ///   terminal edge must not keep "Compressing…" alive for the whole
     ///   connection.
+    enum ServerCompactionClaimSource: Equatable {
+        /// Auto/preflight compaction reported via gateway `status.update`.
+        case statusUpdate
+        /// Explicit `/compress` RPC continuing asynchronously in the background.
+        case manualPending
+    }
     private struct ServerCompactionClaim {
         let generation: Int
         let expiresAt: Date
+        let source: ServerCompactionClaimSource
     }
     private var serverCompactionClaims: [String: ServerCompactionClaim] = [:]
     /// Scheduled bounded-expiry tasks per claim runtime id; replaced on
@@ -30932,7 +30939,11 @@ final class AppState: ObservableObject {
 #if LAA_BUILD
         if result.chatPresentation?.status == .inProgress {
             if terminalServerCompactionGeneration(for: sessionID) == invocationGeneration {
-                establishServerCompactionClaim(sessionId: sessionID, generation: invocationGeneration)
+                establishServerCompactionClaim(
+                    sessionId: sessionID,
+                    generation: invocationGeneration,
+                    source: .manualPending
+                )
             }
             return .untouched
         }
@@ -30965,7 +30976,8 @@ final class AppState: ObservableObject {
             if terminalServerCompactionGeneration(for: sessionID) == invocationGeneration {
                 establishServerCompactionClaim(
                     sessionId: sessionID,
-                    generation: invocationGeneration
+                    generation: invocationGeneration,
+                    source: .manualPending
                 )
                 appendSlashOutput(
                     result.message ?? AppLocalization.string("Compression continues in the background; the transcript will refresh when it finishes."),
@@ -35860,13 +35872,18 @@ final class AppState: ObservableObject {
         case .compacting:
             // Upstream re-tags every `lifecycle` line mentioning compression
             // as `compacting`, including one-shot diagnostics (compression
-            // feasibility notices, "Session compressed N times") replayed at
-            // the start of a turn. Those are warnings, not a running
-            // compaction, and no `compacted` edge ever follows them.
-            if Self.isCompressionDiagnosticStatus(text) { return }
+            // feasibility notices, "Session compressed N times", abort/no-progress
+            // warnings). Those are diagnostics, not a running compaction, and
+            // no `compacted` edge ever follows them; if an earlier statusUpdate
+            // claim was set before an abort warning, release it cleanly.
+            if Self.isCompressionDiagnosticStatus(text) {
+                dropServerCompactionClaims(equivalentTo: sessionId, matching: .statusUpdate)
+                return
+            }
             establishServerCompactionClaim(
                 sessionId: sessionId,
-                generation: terminalServerCompactionGeneration(for: sessionId)
+                generation: terminalServerCompactionGeneration(for: sessionId),
+                source: .statusUpdate
             )
         case .compacted:
             // Equivalence-aware: a terminal edge addressed to any runtime
@@ -35874,6 +35891,9 @@ final class AppState: ObservableObject {
             clearServerCompactionClaim(sessionId: sessionId)
             applyCompactionCompleted(sessionId: sessionId)
         case .other:
+            if Self.isCompressionDiagnosticStatus(text) {
+                dropServerCompactionClaims(equivalentTo: sessionId, matching: .statusUpdate)
+            }
             break
         }
     }
@@ -35893,33 +35913,65 @@ final class AppState: ObservableObject {
     #endif
 
     /// Upstream one-shot compression diagnostics are warnings (`⚠`, possibly
-    /// after the agent's log prefix, e.g. "Session compressed N times") or
-    /// info notices (`ℹ`, the Codex auto-raise notice). Real compaction
-    /// progress lines lead with `🗜️`, `📦` or `💤` and never carry either.
+    /// after the agent's log prefix, e.g. "Session compressed N times"),
+    /// info notices (`ℹ`, the Codex auto-raise notice), or abort/no-progress
+    /// notices that never produce a `compacted` edge. Real compaction progress
+    /// lines lead with `🗜️`, `📦` or `💤` and never carry these phrases.
     static func isCompressionDiagnosticStatus(_ text: String?) -> Bool {
-        guard let body = text?.trimmingCharacters(in: .whitespacesAndNewlines) else { return false }
+        guard let body = text?.trimmingCharacters(in: .whitespacesAndNewlines), !body.isEmpty else { return false }
         // Compare scalars, not Characters: "⚠️" (with VS16) is a different
         // grapheme from a bare "⚠", so String.contains would miss it.
-        return body.unicodeScalars.contains("\u{26A0}") || body.unicodeScalars.first == "\u{2139}"
+        if body.unicodeScalars.contains("\u{26A0}") || body.unicodeScalars.first == "\u{2139}" {
+            return true
+        }
+        let lowered = body.lowercased()
+        let nonProgressPhrases = [
+            "compression aborted",
+            "compression made no progress",
+            "compression made insufficient progress",
+            "compression deferred",
+            "compression skipped",
+            "compression is currently blocked",
+            "cannot compress further",
+            "reclamation did not run",
+            "compaction complete",
+            "compression complete",
+        ]
+        return nonProgressPhrases.contains { lowered.contains($0) }
     }
 
     /// Compaction runs synchronously inside the agent loop, and a manual
     /// compression still running on the host holds the session's
-    /// compression lock, so the agent producing output for a conversation
-    /// proves its compaction (if any) is over. A `compacting` edge that never
-    /// gets its `compacted` partner (a misclassified status line, a skipped
-    /// idle pass) must not keep "Compressing…" up while the reply streams.
+    /// compression lock, so the agent producing output or turn progress proves
+    /// compaction (if any) is over. A `compacting` edge that never gets its
+    /// `compacted` partner (e.g. an aborted preflight pass with
+    /// `empty_post_handoff_window`, a misclassified status line, or an
+    /// interrupted/errored/finished turn) must not keep "Compressing" stuck
+    /// for the full compression timeout.
     private func releaseServerCompactionClaimOnAgentOutput(_ event: StreamEvent) {
         let sessionId: String
+        let statusUpdateOnly: Bool
         switch event {
         case .messageStart(let id):
-            sessionId = id
+            sessionId = id; statusUpdateOnly = false
         case .messageDelta(let id, _), .reasoningDelta(let id, _), .messageInterim(let id, _, _):
-            sessionId = id
+            sessionId = id; statusUpdateOnly = false
         case .messageComplete(let id, _, _, _, _):
-            sessionId = id
-        case .toolStart(let id, _, _, _):
-            sessionId = id
+            sessionId = id; statusUpdateOnly = false
+        case .toolStart(let id, _, _, _), .toolComplete(let id, _, _, _):
+            sessionId = id; statusUpdateOnly = false
+        case .thinkingStatus(let id, _), .clarify(let id, _), .approval(let id, _), .inputPrompt(let id, _):
+            sessionId = id; statusUpdateOnly = false
+        #if LAA_BUILD
+        case .laaGroupSpeaker(let id, _, _, _):
+            sessionId = id; statusUpdateOnly = false
+        #endif
+        case .messageInterrupted(let id), .messageError(let id, _):
+            sessionId = id; statusUpdateOnly = true
+        case .sessionBusy(let id, let busy) where !busy:
+            sessionId = id; statusUpdateOnly = true
+        case .sessionInfo(let id, let snapshot) where snapshot.running == false:
+            sessionId = id; statusUpdateOnly = true
         default:
             return
         }
@@ -35928,23 +35980,48 @@ final class AppState: ObservableObject {
         else { return }
         // Not terminal: the generation stays, so this is no compaction
         // completion signal for any pending-continuation bookkeeping.
-        dropServerCompactionClaims(equivalentTo: sessionId)
+        dropServerCompactionClaims(equivalentTo: sessionId, matching: statusUpdateOnly ? .statusUpdate : nil)
     }
 
-    /// Removes the live claim, its expiry tasks and its spinner entry for
-    /// every runtime alias of `sessionId`.
-    private func dropServerCompactionClaims(equivalentTo sessionId: String) {
-        for (taskKey, task) in serverCompactionClaimExpiryTasks
-        where composerSessionIDsAreEquivalent(taskKey, sessionId) {
-            task.cancel()
-            serverCompactionClaimExpiryTasks.removeValue(forKey: taskKey)
+    /// Removes matching live claims, their expiry tasks and their spinner entry
+    /// for every runtime alias of `sessionId`. When `source` is provided, only
+    /// claims of that source are dropped (so a turn-idle signal clears a stale
+    /// auto-compaction `status.update` without clearing an explicit background
+    /// `/compress` continuation).
+    private func dropServerCompactionClaims(
+        equivalentTo sessionId: String,
+        matching source: ServerCompactionClaimSource? = nil
+    ) {
+        let droppedKeys: Set<String>
+        if let source {
+            droppedKeys = Set(serverCompactionClaims.compactMap { key, claim in
+                composerSessionIDsAreEquivalent(key, sessionId) && claim.source == source ? key : nil
+            })
+            guard !droppedKeys.isEmpty else { return }
+        } else {
+            droppedKeys = Set(serverCompactionClaims.keys.filter {
+                composerSessionIDsAreEquivalent($0, sessionId)
+            })
         }
-        let cleared = serverCompactingSessionIDs.filter {
-            composerSessionIDsAreEquivalent($0, sessionId)
+        for key in droppedKeys {
+            serverCompactionClaims.removeValue(forKey: key)
+            serverCompactionClaimExpiryTasks.removeValue(forKey: key)?.cancel()
         }
-        if !cleared.isEmpty { serverCompactingSessionIDs.subtract(cleared) }
-        serverCompactionClaims = serverCompactionClaims.filter {
-            !composerSessionIDsAreEquivalent($0.key, sessionId)
+        if source == nil {
+            for (taskKey, task) in serverCompactionClaimExpiryTasks
+            where composerSessionIDsAreEquivalent(taskKey, sessionId) {
+                task.cancel()
+                serverCompactionClaimExpiryTasks.removeValue(forKey: taskKey)
+            }
+        }
+        let stillClaimed = serverCompactionClaims.contains {
+            composerSessionIDsAreEquivalent($0.key, sessionId)
+        }
+        if !stillClaimed {
+            let cleared = serverCompactingSessionIDs.filter {
+                composerSessionIDsAreEquivalent($0, sessionId)
+            }
+            if !cleared.isEmpty { serverCompactingSessionIDs.subtract(cleared) }
         }
     }
 
@@ -36000,16 +36077,23 @@ final class AppState: ObservableObject {
     func establishServerCompactionClaim(
         sessionId: String,
         generation: Int,
-        lifetime: TimeInterval = HermesClient.sessionCompressTimeout
+        lifetime: TimeInterval = HermesClient.sessionCompressTimeout,
+        source: ServerCompactionClaimSource = .statusUpdate
     ) {
         if !serverCompactingSessionIDs.contains(where: {
             composerSessionIDsAreEquivalent($0, sessionId)
         }) {
             serverCompactingSessionIDs.insert(sessionId)
         }
+        // Preserve `.manualPending` if an explicit `/compress` continuation is
+        // already tracked for this session so a follow-up `status.update`
+        // cannot downgrade it.
+        let effectiveSource: ServerCompactionClaimSource =
+            (serverCompactionClaims[sessionId]?.source == .manualPending) ? .manualPending : source
         serverCompactionClaims[sessionId] = ServerCompactionClaim(
             generation: generation,
-            expiresAt: Date().addingTimeInterval(lifetime)
+            expiresAt: Date().addingTimeInterval(lifetime),
+            source: effectiveSource
         )
         // Replace any prior expiry task for this conversation so repeated
         // compactions never accumulate sleeping tasks.

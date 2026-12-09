@@ -193,6 +193,15 @@ struct LAADecisionCardNote {
     let warning: String?
     let text: String?
     let action: LAADecisionCardNoteAction?
+    let secondaryAction: LAADecisionCardNoteAction?
+
+    init(warning: String?, text: String?, action: LAADecisionCardNoteAction?,
+         secondaryAction: LAADecisionCardNoteAction? = nil) {
+        self.warning = warning
+        self.text = text
+        self.action = action
+        self.secondaryAction = secondaryAction
+    }
 }
 
 /// Shared card view for Work › Decisions, Findings, Campaigns and Proposals (`SPEC.md` §A).
@@ -566,7 +575,22 @@ struct LAADecisionCard<Thumbnail: View, ContextMenuContent: View>: View {
 
     @ViewBuilder
     private func noteWithActionRow(note: Note, action: NoteAction) -> some View {
-        if isAccessibility {
+        if let secondary = note.secondaryAction {
+            VStack(alignment: .leading, spacing: LAASpace.s4 * scale) {
+                noteTextContent(note, allowMultiLine: true)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .contentShape(Rectangle())
+                    .onTapGesture(perform: open)
+                HStack(alignment: .center, spacing: LAASpace.s16 * scale) {
+                    if !isAccessibility { Spacer(minLength: 0) }
+                    secondaryActionButton(secondary)
+                        .fixedSize(horizontal: true, vertical: false)
+                    resendButton(action)
+                        .fixedSize(horizontal: true, vertical: false)
+                }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+        } else if isAccessibility {
             VStack(alignment: .leading, spacing: LAASpace.s4 * scale) {
                 noteTextContent(note)
                     .contentShape(Rectangle())
@@ -587,7 +611,7 @@ struct LAADecisionCard<Thumbnail: View, ContextMenuContent: View>: View {
     }
 
     @ViewBuilder
-    private func noteTextContent(_ note: Note) -> some View {
+    private func noteTextContent(_ note: Note, allowMultiLine: Bool = false) -> some View {
         if isAccessibility {
             VStack(alignment: .leading, spacing: LAASpace.s4 * scale) {
                 if let warning = note.warning, !warning.isEmpty {
@@ -603,7 +627,7 @@ struct LAADecisionCard<Thumbnail: View, ContextMenuContent: View>: View {
                 }
             }
         } else {
-            HStack(alignment: .center, spacing: LAASpace.s8 * scale) {
+            HStack(alignment: allowMultiLine ? .firstTextBaseline : .center, spacing: LAASpace.s8 * scale) {
                 if let warning = note.warning, !warning.isEmpty {
                     warningLabel(warning)
                         .fixedSize(horizontal: true, vertical: false)
@@ -613,7 +637,8 @@ struct LAADecisionCard<Thumbnail: View, ContextMenuContent: View>: View {
                         .laaTextStyle(.note)
                         .fontWeight(.regular)
                         .foregroundStyle(LAAColor.secondaryText)
-                        .lineLimit(1)
+                        .lineLimit(allowMultiLine ? 2 : 1)
+                        .multilineTextAlignment(.leading)
                 }
             }
         }
@@ -631,6 +656,20 @@ struct LAADecisionCard<Thumbnail: View, ContextMenuContent: View>: View {
                 .fontWeight(.semibold)
                 .foregroundStyle(LAAColor.attention)
         }
+    }
+
+    private func secondaryActionButton(_ action: NoteAction) -> some View {
+        Button(action: action.action) {
+            Text(verbatim: action.label)
+                .laaTextStyle(.secondary)
+                .underline()
+                .foregroundStyle(LAAColor.secondaryText)
+                .frame(minHeight: LAASpacing.minimumTouchTarget)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(LAADecisionPressStyle())
+        .disabled(action.disabled)
+        .accessibilityIdentifier(action.identifier)
     }
 
     private func resendButton(_ action: NoteAction) -> some View {

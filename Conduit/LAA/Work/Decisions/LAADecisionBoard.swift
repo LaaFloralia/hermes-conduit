@@ -251,8 +251,22 @@ import UserNotifications
         return await send(item, path: "/v1/decisions/\(item.id)/retry", key: key, bridge: bridge, body: Body(requestId: key.value))
     }
 
+    /// Retire an answered decision whose delivery failed so it leaves the board
+    /// cleanly while keeping the saved answer in Bridge history (2026-12-10).
+    func dismiss(_ item: LAADecision, bridge: LAABridgeSession) async -> Outcome {
+        struct Body: Encodable { let requestId: String }
+        if let current = await refreshRecord(item.id, bridge: bridge), current.delivery?.state != "failed" {
+            return Self.outcome(of: current, replacing: item, in: self)
+        }
+        let slot = "\(item.id):dismiss"
+        let key = requestIDs[slot] ?? LAABridgeIdempotencyKey()
+        requestIDs[slot] = key
+        return await send(item, path: "/v1/decisions/\(item.id)/dismiss", key: key, keySlot: slot, bridge: bridge, body: Body(requestId: key.value))
+    }
+
     private func send<B: Encodable>(_ item: LAADecision, path: String, key: LAABridgeIdempotencyKey,
-                                    bridge: LAABridgeSession, body: B) async -> Outcome {
+                                    keySlot: String? = nil, bridge: LAABridgeSession, body: B) async -> Outcome {
+        let slot = keySlot ?? item.id
         guard sendingIDs.insert(item.id).inserted else { return .failed("回答を送信中です。") }
         writeRevisions[item.id, default: 0] += 1
         defer {
@@ -262,7 +276,7 @@ import UserNotifications
         do {
             let data = try JSONEncoder().encode(body)
             let result: LAADecisionAnswerResult = try await LAAWorkHTTP.write(bridge, path: path, body: data, key: key)
-            requestIDs[item.id] = nil
+            requestIDs[slot] = nil
             return Self.outcome(of: result.decision, replacing: item, in: self)
         } catch let error as LAABridgeHTTPError {
             // A refusal the Bridge confirms means nothing was recorded; a new
@@ -271,22 +285,22 @@ import UserNotifications
                !path.hasSuffix("/answer") || !current.canOverturn {
                 // A failed record may predate an unknown retry. Keep that
                 // retry's key until its attempt or delivery is observed.
-                if path.hasSuffix("/answer") || ["pending", "stored", "delivered"].contains(current.delivery?.state ?? "")
+                if path.hasSuffix("/answer") || ["pending", "stored", "delivered", "gone"].contains(current.delivery?.state ?? "")
                     || (current.delivery?.attempts ?? 0) > (item.delivery?.attempts ?? 0) {
-                    requestIDs[item.id] = nil
+                    requestIDs[slot] = nil
                 }
                 return Self.outcome(of: current, replacing: item, in: self)
             }
-            if !LAAWorkHTTP.outcomeUnknown(error) { requestIDs[item.id] = nil }
+            if !LAAWorkHTTP.outcomeUnknown(error) { requestIDs[slot] = nil }
             return .failed(LAADecisionCopy.answerError(error))
         } catch {
             if let current = await refreshRecord(item.id, bridge: bridge), current.answer != nil,
                !path.hasSuffix("/answer") || !current.canOverturn {
                 // A failed record may predate an unknown retry. Keep that
                 // retry's key until its attempt or delivery is observed.
-                if path.hasSuffix("/answer") || ["pending", "stored", "delivered"].contains(current.delivery?.state ?? "")
+                if path.hasSuffix("/answer") || ["pending", "stored", "delivered", "gone"].contains(current.delivery?.state ?? "")
                     || (current.delivery?.attempts ?? 0) > (item.delivery?.attempts ?? 0) {
-                    requestIDs[item.id] = nil
+                    requestIDs[slot] = nil
                 }
                 return Self.outcome(of: current, replacing: item, in: self)
             }

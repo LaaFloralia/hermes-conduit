@@ -1121,7 +1121,13 @@ final class AppStateSessionCompressTests: XCTestCase {
             .messageDelta(sessionId: origin.id, text: "Hi"),
             .messageInterim(sessionId: origin.id, text: "Looking", alreadyStreamed: false),
             .toolStart(sessionId: origin.id, toolName: "terminal", toolInput: nil),
-            .messageComplete(sessionId: origin.id, messageId: nil, content: "Hi", reasoning: nil)
+            .toolComplete(sessionId: origin.id, toolName: "terminal", toolOutput: "ok"),
+            .thinkingStatus(sessionId: origin.id, text: "Thinking"),
+            .messageComplete(sessionId: origin.id, messageId: nil, content: "Hi", reasoning: nil),
+            .messageInterrupted(sessionId: origin.id),
+            .messageError(sessionId: origin.id, message: "error"),
+            .sessionBusy(sessionId: origin.id, busy: false),
+            .sessionInfo(sessionId: origin.id, snapshot: SessionRuntimeSnapshot(object: ["running": .bool(false)])),
         ]
         for event in events {
             harness.appState.handleStreamEvent(.statusUpdate(sessionId: origin.id, kind: .compacting, text: nil))
@@ -1129,6 +1135,19 @@ final class AppStateSessionCompressTests: XCTestCase {
             harness.appState.handleStreamEvent(event)
             XCTAssertFalse(harness.appState.isCompressingActiveSession, "\(event)")
         }
+
+        // Non-progress/abort compression diagnostics must not start or leave Compressing stuck.
+        harness.appState.handleStreamEvent(.statusUpdate(sessionId: origin.id, kind: .compacting, text: "📦 Preflight compression: ~102,233 tokens >= 100,000 threshold."))
+        XCTAssertTrue(harness.appState.isCompressingActiveSession)
+        harness.appState.handleStreamEvent(.statusUpdate(sessionId: origin.id, kind: .compacting, text: "Compression made no progress — skipping boundary rewrite."))
+        XCTAssertFalse(harness.appState.isCompressingActiveSession)
+
+        // Manual /compress pending continuations survive idle session.busy(false) until compacted or agent output.
+        harness.appState.establishServerCompactionClaim(sessionId: origin.id, generation: 0, source: .manualPending)
+        harness.appState.handleStreamEvent(.sessionBusy(sessionId: origin.id, busy: false))
+        XCTAssertTrue(harness.appState.isCompressingActiveSession, "Manual background /compress stays visible while idle")
+        harness.appState.handleStreamEvent(.statusUpdate(sessionId: origin.id, kind: .compacted, text: nil))
+        XCTAssertFalse(harness.appState.isCompressingActiveSession)
     }
 
     // MARK: - Compression identity

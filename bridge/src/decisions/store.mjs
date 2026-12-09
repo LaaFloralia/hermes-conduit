@@ -11,7 +11,7 @@ const WAIT_FIELDS = ['waiting', 'waitingSince', 'holds'];
 const POLICY_PATH = '/Users/laa/hq/harness/decision-policy.json';
 const DEFAULT_OWNER_BOARD_GUARD_KINDS = Object.freeze(['money', 'publish', 'deletion', 'legal']);
 const ORIGIN_PURPOSES = new Set(['design', 'verdict', 'unverified']);
-const GONE_ERRORS = new Set(['agent_archived', 'not_found']);
+const GONE_ERRORS = new Set(['agent_archived', 'not_found', 'invalid_target']);
 export function text(value, field, max, { optional = false } = {}) {
   if (value == null && optional) return null;
   if (typeof value !== 'string') throw badRequest('decision_invalid', `${field} must be text`);
@@ -388,6 +388,34 @@ export function createDecisionStore({ dir, now = () => Date.now() }) {
         if (r.status !== 'answered' || d?.state !== 'failed' || (messageId && d.messageId !== messageId)) return r;
         delete d.exhausted;
         Object.assign(d, { state: 'gone', error: reason, deliveredAt: null }); r.updatedAt = stamp(); return r; });
+    },
+    // Explicit dismissal of an answered decision whose delivery failed: keeps
+    // the recorded answer in history while retiring it off the board (2026-12-10).
+    dismiss(id, { deviceId = 'cli', requestId = null, reason = 'owner_dismissed' } = {}) {
+      const cleanDevice = text(deviceId, 'deviceId', 200);
+      const cleanReason = text(reason, 'reason', 80);
+      const cleanReq = requestId == null ? null : requestKey(requestId);
+      return mutate((s) => {
+        const r = find(s, id);
+        const key = cleanReq == null ? null : JSON.stringify([cleanDevice, cleanReq]);
+        const digest = cleanReq == null ? null : createHash('sha256').update(JSON.stringify(['dismiss', r.id, cleanReason])).digest('hex');
+        if (key && s.operations[key]) {
+          if (s.operations[key].digest !== digest) throw conflict('decision_request_conflict', 'requestId was used for a different action');
+          return { decision: r, replayed: true };
+        }
+        if (r.status === 'answered' && r.delivery?.state === 'gone') {
+          if (key) s.operations[key] = { id: r.id, digest };
+          return { decision: r, replayed: true };
+        }
+        if (r.status !== 'answered' || r.delivery?.state !== 'failed') {
+          throw conflict('decision_closed', 'only answered decisions with failed delivery can be dismissed');
+        }
+        delete r.delivery.exhausted;
+        Object.assign(r.delivery, { state: 'gone', error: cleanReason, deliveredAt: null });
+        r.updatedAt = stamp();
+        if (key) s.operations[key] = { id: r.id, digest };
+        return { decision: r, replayed: false };
+      });
     },
     reserve: (id, deviceId, body, retry = false) => mutate((s) => reserve(s, id, text(deviceId, 'deviceId', 200), body, retry)),
     reserveMonet: (id, body, reason) => mutate((s) => reserve(s, id, 'monet', body, false, proxyReason(reason))),

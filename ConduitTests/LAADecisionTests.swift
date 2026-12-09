@@ -686,5 +686,41 @@ final class LAADecisionTests: XCTestCase {
         XCTAssertTrue(board.items.isEmpty, "direct GET does not list a hidden Monet decision on the board")
         XCTAssertEqual(DecisionAnswerProtocol.paths, ["GET /v1/decisions/dec_0000000000000m99"])
     }
+
+    func testDismissRetiresFailedDeliveryAndUpdatesCopy() async throws {
+        let failed = LAADecision(
+            id: "dec_0000000000000f01", ref: "J1", status: "answered", title: "サインイン確認", summary: "",
+            options: [.init(label: "サインインする", recommended: true)],
+            answer: .init(optionIndex: 0, label: "サインインする", note: nil, answeredAt: "2026-12-09T10:45:42Z"),
+            delivery: .init(state: "failed", attempts: 5, deliveredAt: nil, error: "paseo_unavailable"),
+            category: "owner", audience: "owner"
+        )
+        XCTAssertEqual(LAADecisionCopy.deliveryError("invalid_target"), "依頼元の宛先IDが無効なため、届けられませんでした。")
+        XCTAssertEqual(LAADecisionCopy.deliveryError("owner_dismissed"), "一覧から外しました。回答は記録に残っています。")
+
+        DecisionAnswerProtocol.paths = []
+        DecisionAnswerProtocol.replies = [
+            (200, Data(#"{"data":{"kind":"board","id":"dec_0000000000000f01","ref":"J1","status":"answered","title":"サインイン確認","summary":"","options":[{"label":"サインインする","recommended":true}],"answer":{"optionIndex":0,"label":"サインインする","note":null,"answeredAt":"2026-12-09T10:45:42Z"},"delivery":{"state":"failed","attempts":5,"deliveredAt":null,"error":"paseo_unavailable"},"category":"owner","audience":"owner"},"requestId":"req_1"}"#.utf8)),
+            (200, Data(#"{"data":{"decision":{"kind":"board","id":"dec_0000000000000f01","ref":"J1","status":"answered","title":"サインイン確認","summary":"","options":[{"label":"サインインする","recommended":true}],"answer":{"optionIndex":0,"label":"サインインする","note":null,"answeredAt":"2026-12-09T10:45:42Z"},"delivery":{"state":"gone","attempts":5,"deliveredAt":null,"error":"owner_dismissed"},"category":"owner","audience":"owner"},"ownerBadgeCount":0},"requestId":"req_2"}"#.utf8)),
+        ]
+        let config = URLSessionConfiguration.ephemeral; config.protocolClasses = [DecisionAnswerProtocol.self]
+        let credentials = LAABridgeCredentials(baseURL: URL(string: "http://127.0.0.1:9")!, deviceID: UUID().uuidString, token: "fixture")
+        let bridge = LAABridgeSession(client: LAABridgeClient(session: URLSession(configuration: config)),
+                                      readCredentials: { credentials })
+        let board = LAADecisionBoard()
+        board.setForTesting([failed])
+        XCTAssertEqual(board.items.map(\.id), [failed.id])
+
+        let outcome = await board.dismiss(failed, bridge: bridge)
+        XCTAssertEqual(outcome, .gone("この判断を一覧から外しました。回答は記録に残っています。"))
+        XCTAssertEqual(DecisionAnswerProtocol.paths, [
+            "GET /v1/decisions/dec_0000000000000f01",
+            "POST /v1/decisions/dec_0000000000000f01/dismiss",
+        ])
+        XCTAssertTrue(board.items.isEmpty)
+        XCTAssertTrue(board.settled.isEmpty)
+        XCTAssertEqual(board.records[failed.id]?.delivery?.state, "gone")
+        XCTAssertEqual(board.records[failed.id]?.answer?.label, "サインインする")
+    }
 }
 #endif

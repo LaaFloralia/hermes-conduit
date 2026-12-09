@@ -349,8 +349,17 @@ enum LAADecisionCopy {
     static let notDelivered = "届いていません"
     /// Why a decision left the board on its own.
     static func gone(_ item: LAADecision) -> String {
-        item.status == "withdrawn" ? "この判断は取り下げられたため、一覧から外しました。"
-            : "依頼元の会話がもうないため、この判断は一覧から外しました。回答は記録に残っています。"
+        if item.status == "withdrawn" {
+            return "この判断は取り下げられたため、一覧から外しました。"
+        }
+        switch item.delivery?.error {
+        case "owner_dismissed":
+            return "この判断を一覧から外しました。回答は記録に残っています。"
+        case "invalid_target":
+            return "依頼元の宛先IDが無効だったため、この判断を一覧から外しました。回答は記録に残っています。"
+        default:
+            return "依頼元の会話がもうないため、この判断は一覧から外しました。回答は記録に残っています。"
+        }
     }
     /// An answer held for a busy conversation; nothing for the owner to do.
     static let waiting = "会話が空き次第、自動で届けます"
@@ -393,6 +402,8 @@ enum LAADecisionCopy {
         case "paseo_unavailable": return LAABridgeError.response(status: 503, code: "paseo_unavailable").japaneseText
         case "delivery_unconfirmed": return "送りましたが、会話が再開したことを確認できませんでした。"
         case "not_found": return "依頼元の会話が見つかりません。"
+        case "invalid_target": return "依頼元の宛先IDが無効なため、届けられませんでした。"
+        case "owner_dismissed": return "一覧から外しました。回答は記録に残っています。"
         case "delivery_wait_expired": return "依頼元の会話が長く処理中のままで、届けられませんでした。"
         default: return "依頼元の会話へ届けられませんでした。"
         }

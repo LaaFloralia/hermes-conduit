@@ -1261,4 +1261,176 @@ test('media link guard: rejects external Drive URLs, malformed deep links, folde
   const help = runCli(f.dir, ['help']);
   assert.equal(help.status, 0);
   assert.match(help.stdout, /hortensia:\/\/drive\?account=workspace&id=<id>&kind=file/);
+  assert.match(help.stdout, /decide dismiss <id\|ref>/);
+});
+
+test('add: resolves Bridge ses_... and session refs to delegate.sessionId and rejects unresolvable or bogus agent IDs', (t) => {
+  const realAgent = '01a2596d-4882-81e0-9ed1-b29bcf46c94d';
+  const realSes = daemonSessionID(realAgent);
+  const f = fixture(t);
+  const sessionStore = createSessionStore({ file: join(f.dir, 'sessions.json'), now: f.now });
+  // Populate sessions.json with one real session and one session lacking delegate.sessionId.
+  writeFileSync(sessionStore.file, JSON.stringify({
+    schema: 1,
+    sessions: [
+      { id: realSes, name: '全プロジェクト｜残要件', delegate: { sessionId: realAgent }, createdAt: '2026-12-09T00:00:00Z', updatedAt: '2026-12-09T00:00:00Z' },
+      { id: 'ses_deadbeef00000001', name: '壊れたセッション', delegate: {}, createdAt: '2026-12-09T00:00:00Z', updatedAt: '2026-12-09T00:00:00Z' },
+    ],
+  }));
+  const service = createDecisionService({ store: f.store, sessionStore, now: f.now, daemon: f.daemon, notify: null });
+
+  // Passing a Bridge session ID resolves to the real delegate.sessionId and keeps real sessionId/name.
+  const fromSes = service.add(request({ requestId: 'from-ses', source: { paseoAgentId: realSes, name: null } }), [], { author: 'agent' }).decision;
+  assert.equal(fromSes.source.paseoAgentId, realAgent);
+  assert.equal(fromSes.source.sessionId, realSes);
+  assert.equal(fromSes.source.name, '全プロジェクト｜残要件');
+
+  // Unresolvable Bridge session IDs, sessions without delegate.sessionId, non-agent Bridge IDs,
+  // whitespace, and unknown short prefixes (author: agent) are rejected cleanly.
+  for (const badAgent of ['ses_0000000000000000', 'ses_deadbeef00000001', 'dec_b11e5c47e55981be', 'prj_1234', 'J1', 'S99', 'bad agent', 'deadbeef']) {
+    assert.throws(
+      () => service.add(request({ requestId: `bad-${badAgent}`, source: { paseoAgentId: badAgent } }), [], { author: 'agent' }),
+      code('decision_invalid'),
+      badAgent,
+    );
+  }
+
+  // CLI resolves both `ses_...` and `S1` ref via refs.json into delegate.sessionId.
+  createRefService({ file: join(f.dir, 'refs.json') }).observe('session', [{ key: realSes, title: '全プロジェクト｜残要件', createdAt: '2026-12-09T00:00:00Z', external: {} }]);
+  const cliFromSes = runCli(f.dir, ['add', '--title', '対象セッション解決', '--summary', '確認します', '--option', '進める', '--option', '見送る', '--impact', '【必ず社長：本人認証】', '--agent', realSes, '--request-id', 'cli-ses', '--json']);
+  assert.equal(cliFromSes.status, 0, cliFromSes.stderr);
+  assert.equal(JSON.parse(cliFromSes.stdout).decision.source.paseoAgentId, realAgent);
+  assert.equal(JSON.parse(cliFromSes.stdout).decision.source.sessionId, realSes);
+
+  const cliFromRef = runCli(f.dir, ['add', '--title', '参照番号解決', '--summary', '確認します', '--option', '進める', '--option', '見送る', '--impact', '【必ず社長：本人認証】', '--agent', 'S1', '--request-id', 'cli-ref-ses', '--json']);
+  assert.equal(cliFromRef.status, 0, cliFromRef.stderr);
+  assert.equal(JSON.parse(cliFromRef.stdout).decision.source.paseoAgentId, realAgent);
+
+  const cliBad = runCli(f.dir, ['add', '--title', '不正宛先拒否', '--summary', '確認します', '--option', '進める', '--option', '見送る', '--impact', '【必ず社長：本人認証】', '--agent', 'ses_0000000000000000', '--request-id', 'cli-bad-ses', '--json']);
+  assert.equal(cliBad.status, 5);
+  assert.equal(JSON.parse(cliBad.stdout).error.code, 'decision_invalid');
+});
+
+test('legacy ses_... targets: deliver/reconcile resolve live sessions, retire invalid or archived ones, and preserve transient outages', async (t) => {
+  const liveAgent = '01a2596d-4882-81e0-9ed1-b29bcf46c94d';
+  const liveSes = daemonSessionID(liveAgent);
+  const archivedAgent = '01a2596d-4882-81e0-9ed1-b29bcf46c94e';
+  const archivedSes = daemonSessionID(archivedAgent);
+  const f = fixture(t);
+  const sentTo = [];
+  const daemon = {
+    status: async (id) => {
+      if (id === 'agent-down') throw new BridgeError(503, 'paseo_unavailable', 'engine unreachable');
+      if (id === archivedAgent) return { daemonStatus: 'idle', activeTurn: false, pending: [], archivedAt: '2026-12-09T00:00:00Z', updatedAt: '2026-12-09T00:00:00Z' };
+      if (id === liveAgent) return { daemonStatus: 'running', activeTurn: true, engine: 'laa-work', pending: [], archivedAt: null, updatedAt: '2026-12-09T00:00:00Z' };
+      throw new BridgeError(404, 'not_found', 'Paseo agent not found');
+    },
+    send: async (id, msg) => { sentTo.push({ id, msg }); return { queued: true }; },
+  };
+  const sessionStore = {
+    all: () => [
+      { id: liveSes, name: 'Live', delegate: { sessionId: liveAgent } },
+      { id: archivedSes, name: 'Archived', delegate: { sessionId: archivedAgent } },
+    ],
+  };
+  const service = createDecisionService({ store: f.store, sessionStore, now: f.now, daemon, notify: null });
+
+  // Seed legacy corrupted records directly in store (pre-fix state).
+  const legacyLive = f.store.add(request({ requestId: 'leg-live', source: { paseoAgentId: liveSes, sessionId: daemonSessionID(liveSes), name: null } })).decision;
+  const legacyArchived = f.store.add(request({ requestId: 'leg-arch', source: { paseoAgentId: archivedSes, sessionId: daemonSessionID(archivedSes), name: null } })).decision;
+  const legacyInvalid = f.store.add(request({ requestId: 'leg-bad', source: { paseoAgentId: 'ses_ffffffffffffffff', sessionId: daemonSessionID('ses_ffffffffffffffff'), name: null } })).decision;
+  const transientDown = f.store.add(request({ requestId: 'leg-down', source: { paseoAgentId: 'agent-down', sessionId: daemonSessionID('agent-down'), name: null } })).decision;
+
+  // Fail legacyArchived, legacyInvalid, and transientDown with old paseo_unavailable error.
+  for (const rec of [legacyArchived, legacyInvalid, transientDown]) {
+    const res = f.store.reserve(rec.id, 'phone', { requestId: `ans-${rec.id}`, optionIndex: 0 }).decision;
+    f.store.settle(rec.id, res.delivery.messageId, 'failed', 'paseo_unavailable');
+  }
+
+  // Reconcile retires legacyArchived (agent_archived via resolved delegate) and legacyInvalid (invalid_target),
+  // while leaving transientDown (real daemon outage) and legacyLive intact on the board.
+  const listed = (await service.list()).items;
+  assert.deepEqual(listed.map((r) => r.id).sort(), [legacyLive.id, transientDown.id].sort());
+  assert.equal(f.store.get(legacyArchived.id).delivery.state, 'gone');
+  assert.equal(f.store.get(legacyArchived.id).delivery.error, 'agent_archived');
+  assert.equal(f.store.get(legacyInvalid.id).delivery.state, 'gone');
+  assert.equal(f.store.get(legacyInvalid.id).delivery.error, 'invalid_target');
+  assert.equal(f.store.get(transientDown.id).delivery.state, 'failed');
+  assert.equal(f.store.get(transientDown.id).delivery.error, 'paseo_unavailable');
+
+  // Answering legacyLive delivers cleanly to the real delegate.sessionId.
+  const ans = await service.answer({ id: legacyLive.id, deviceId: 'phone', body: { requestId: 'ans-live', optionIndex: 0 } });
+  assert.equal(ans.decision.delivery.state, 'delivered');
+  assert.equal(sentTo.length, 1);
+  assert.equal(sentTo[0].id, liveAgent);
+});
+
+test('dismiss: HTTP and CLI safely retire answered failed-delivery decisions while preserving saved answers', async (t) => {
+  const f = fixture(t, { start: Date.now() - 60_000 });
+  const h = await startBridge({ decisions: { service: f.service }, refs: (stateDir) => createRefService({ file: join(stateDir, 'refs.json') }) });
+  t.after(() => h.close());
+  const reader = await h.token(['sessions:read']);
+  const writer = await h.token(['sessions:read', 'sessions:write']);
+
+  // Create an open item, a delivered item, and two failed-delivery items (one for HTTP, one for CLI).
+  const open = f.service.add(request({ requestId: 'd-open' })).decision;
+  const delivered = f.service.add(request({ requestId: 'd-deliv' })).decision;
+  await f.service.answer({ id: delivered.id, deviceId: 'phone', body: { requestId: 'a-deliv', optionIndex: 0 } });
+
+  const failHttp = f.service.add(request({ requestId: 'd-fail-http' })).decision;
+  const resHttp = f.store.reserve(failHttp.id, 'phone', { requestId: 'a-fail-http', optionIndex: 0 }).decision;
+  f.store.settle(failHttp.id, resHttp.delivery.messageId, 'failed', 'paseo_unavailable');
+
+  const failCli = f.service.add(request({ requestId: 'd-fail-cli' })).decision;
+  const resCli = f.store.reserve(failCli.id, 'phone', { requestId: 'a-fail-cli', optionIndex: 1 }).decision;
+  f.store.settle(failCli.id, resCli.delivery.messageId, 'failed', 'paseo_unavailable');
+
+  // Scope & validation checks on POST /v1/decisions/:id/dismiss.
+  assert.equal((await h.request(`/v1/decisions/${failHttp.id}/dismiss`, { method: 'POST', token: reader, key: 'k0', body: { requestId: 'k0' } })).status, 403);
+  assert.equal((await h.request(`/v1/decisions/${failHttp.id}/dismiss`, { method: 'POST', token: writer, key: 'k-miss', body: {} })).status, 400);
+  // Cannot dismiss open or already-delivered decisions.
+  assert.equal((await h.request(`/v1/decisions/${open.id}/dismiss`, { method: 'POST', token: writer, key: 'k-open', body: { requestId: 'k-open' } })).status, 409);
+  assert.equal((await h.request(`/v1/decisions/${delivered.id}/dismiss`, { method: 'POST', token: writer, key: 'k-deliv', body: { requestId: 'k-deliv' } })).status, 409);
+
+  // Dismiss via HTTP succeeds, preserves answer, removes from owner board, and replays idempotently.
+  const dismissed = await h.request(`/v1/decisions/${failHttp.id}/dismiss`, { method: 'POST', token: writer, key: 'k-dismiss', body: { requestId: 'k-dismiss' } });
+  assert.equal(dismissed.status, 200);
+  assert.equal(dismissed.body.data.decision.status, 'answered');
+  assert.equal(dismissed.body.data.decision.answer.label, '来週');
+  assert.equal(dismissed.body.data.decision.delivery.state, 'gone');
+  assert.equal(dismissed.body.data.decision.delivery.error, 'owner_dismissed');
+  assert.equal(dismissed.body.data.replayed, false);
+  assert.equal(dismissed.body.data.ownerBadgeCount, 1);
+
+  const replay = await h.request(`/v1/decisions/${failHttp.id}/dismiss`, { method: 'POST', token: writer, key: 'k-dismiss-2', body: { requestId: 'k-dismiss' } });
+  assert.equal(replay.status, 200);
+  assert.equal(replay.body.data.replayed, true);
+  assert.equal((await h.request(`/v1/decisions/${failHttp.id}/dismiss`, { method: 'POST', token: writer, key: 'k-conflict', body: { requestId: 'k-dismiss', reason: 'different' } })).status, 409);
+
+  // Dismissed item is gone from GET /v1/decisions and cannot be retried.
+  const boardAfterHttp = (await h.request('/v1/decisions', { token: reader })).body.data.items;
+  assert.ok(!boardAfterHttp.some((i) => i.id === failHttp.id));
+  assert.equal((await h.request(`/v1/decisions/${failHttp.id}/retry`, { method: 'POST', token: writer, key: 'k-retry', body: { requestId: 'k-retry' } })).status, 409);
+
+  // Dismiss via CLI works by ref (`J1`), is idempotent, and rejects open/delivered items with exit 4.
+  createRefService({ file: join(f.dir, 'refs.json') }).observe('decision', [{ key: failCli.id, title: failCli.title, createdAt: failCli.createdAt, external: {} }]);
+  const cliOpen = runCli(f.dir, ['dismiss', open.id, '--reason', 'not failed', '--json']);
+  assert.equal(cliOpen.status, 4);
+  assert.equal(JSON.parse(cliOpen.stdout).error.code, 'decision_closed');
+
+  const cliDismiss = runCli(f.dir, ['dismiss', 'J1', '--reason', 'resolved_invalid_target', '--json']);
+  assert.equal(cliDismiss.status, 0, cliDismiss.stderr);
+  const cliBody = JSON.parse(cliDismiss.stdout);
+  assert.equal(cliBody.decision.id, failCli.id);
+  assert.equal(cliBody.decision.delivery.state, 'gone');
+  assert.equal(cliBody.decision.delivery.error, 'resolved_invalid_target');
+  assert.equal(cliBody.decision.answer.label, '明日');
+  assert.equal(cliBody.replayed, false);
+
+  const cliReplay = runCli(f.dir, ['dismiss', failCli.id, '--reason', 'resolved_invalid_target', '--json']);
+  assert.equal(cliReplay.status, 0, cliReplay.stderr);
+  assert.equal(JSON.parse(cliReplay.stdout).replayed, true);
+
+  const cliList = JSON.parse(runCli(f.dir, ['list', '--json']).stdout).items;
+  assert.ok(!cliList.some((i) => i.id === failCli.id));
 });

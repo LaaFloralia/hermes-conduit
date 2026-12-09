@@ -800,7 +800,7 @@ const api = createLaneFixtureServer(async (req, res) => {
     if (req.headers['if-none-match'] === etag) { res.writeHead(304, { ETag: etag }); return res.end(); }
     return send(res, 200, { contentType: 'image/png', width: bytes.width, height: bytes.height, etag, data: bytes.data.toString('base64') }, { ETag: etag });
   }
-  const decisionMatch = path.match(/^\/v1\/decisions\/(dec_[0-9a-f]{16})(?:\/(answer|retry))?$/);
+  const decisionMatch = path.match(/^\/v1\/decisions\/(dec_[0-9a-f]{16})(?:\/(answer|retry|dismiss))?$/);
   if (decisionMatch) {
     const decision = [...decisions, ...showcaseDecisions].find((d) => d.id === decisionMatch[1]);
     if (!decision || decisionMode === 'unsupported') { res.writeHead(404); return res.end(); }
@@ -810,6 +810,25 @@ const api = createLaneFixtureServer(async (req, res) => {
     decisionPosts++;
     let raw = ''; for await (const chunk of req) raw += chunk;
     const body = raw ? JSON.parse(raw) : {};
+    if (decisionMatch[2] === 'dismiss') {
+      if (decision.status === 'answered' && decision.delivery?.state === 'gone') {
+        const { requestId: _, ...result } = decision;
+        return send(res, 200, { decision: result, replayed: true });
+      }
+      if (decision.status !== 'answered' || decision.delivery?.state !== 'failed') {
+        res.writeHead(409, { 'Content-Type': 'application/json' });
+        return res.end(JSON.stringify({ error: { code: 'decision_closed', message: 'not failed', retryable: false }, requestId: 'fixture' }));
+      }
+      decision.delivery = {
+        ...decision.delivery,
+        state: 'gone',
+        deliveredAt: null,
+        error: typeof body.reason === 'string' && body.reason.trim() ? body.reason.trim() : 'owner_dismissed',
+      };
+      decision.updatedAt = new Date().toISOString();
+      const { requestId: _, ...result } = decision;
+      return send(res, 200, { decision: result, replayed: false });
+    }
     if (decisionMatch[2] === 'answer') {
       if (noteLimit && [...(body.note ?? '')].length > noteLimit) {
         res.writeHead(400, { 'Content-Type': 'application/json' });

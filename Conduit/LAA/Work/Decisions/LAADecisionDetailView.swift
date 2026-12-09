@@ -23,6 +23,7 @@ struct LAADecisionDetailView: View {
     @State private var choice: Choice?
     @State private var note = ""
     @State private var sending = false
+    @State private var dismissing = false
     @State private var failure: String?
     @State private var undelivered: String?
     /// True when the answer just sent was stored instead of delivered.
@@ -465,6 +466,8 @@ struct LAADecisionDetailView: View {
         return item.canOverturn ? "Change Answer" : "Send"
     }
 
+    private var isBusy: Bool { sending || dismissing }
+
     private var actionBar: some View {
         VStack(spacing: LAASpacing.x2) {
             failureText
@@ -472,8 +475,11 @@ struct LAADecisionDetailView: View {
                 sendLabel(fullWidth: true)
             }
             .laaGlassButton(prominent: true)
-            .disabled(sending || !(retrying || canSend))
+            .disabled(isBusy || !(retrying || canSend))
             .accessibilityIdentifier("work.decision.send")
+            if retrying {
+                dismissButton
+            }
         }
         .padding(.horizontal, LAASpacing.horizontal)
         .padding(.top, LAASpacing.x3)
@@ -490,12 +496,28 @@ struct LAADecisionDetailView: View {
             failureText
             HStack(spacing: LAASpacing.x3) {
                 Spacer(minLength: 0)
+                if retrying {
+                    dismissButton
+                }
                 Button { Task { await send() } } label: { sendLabel(fullWidth: false) }
                     .laaGlassButton(prominent: true)
-                    .disabled(sending || !(retrying || canSend))
+                    .disabled(isBusy || !(retrying || canSend))
                     .accessibilityIdentifier("work.decision.send")
             }
         }
+    }
+
+    private var dismissButton: some View {
+        Button { Task { await dismiss() } } label: {
+            Text(verbatim: dismissing ? "Dismissing…" : "Dismiss")
+                .laaTextStyle(.body)
+                .underline()
+                .foregroundStyle(LAAColor.secondaryText)
+                .frame(minHeight: LAASpacing.minimumTouchTarget)
+        }
+        .buttonStyle(.plain)
+        .disabled(isBusy)
+        .accessibilityIdentifier("work.decision.dismiss")
     }
 
     @ViewBuilder private var failureText: some View {
@@ -528,7 +550,7 @@ struct LAADecisionDetailView: View {
     }
 
     private func send() async {
-        guard !sending else { return }
+        guard !isBusy else { return }
         sending = true; failure = nil
         defer { sending = false }
         if retrying {
@@ -540,8 +562,11 @@ struct LAADecisionDetailView: View {
             case .notDelivered(let reason):
                 if let updated = board.items.first(where: { $0.id == item.id }) { item = updated }
                 withAnimation { undelivered = reason }
-            case .failed(let message), .gone(let message):
+            case .failed(let message):
                 failure = message
+            case .gone(let message):
+                failure = message
+                if let record = board.records[item.id] { reconcile(record) }
             }
             return
         }
@@ -563,6 +588,27 @@ struct LAADecisionDetailView: View {
             if let updated = board.items.first(where: { $0.id == item.id }) { item = updated }
             withAnimation { undelivered = reason }
         case .failed(let message), .gone(let message):
+            failure = message
+        }
+    }
+
+    private func dismiss() async {
+        guard !isBusy, retrying else { return }
+        dismissing = true; failure = nil
+        defer { dismissing = false }
+        switch await board.dismiss(item, bridge: bridge) {
+        case .gone:
+            noteFocused = false
+            if let record = board.records[item.id] { reconcile(record) }
+            onFinished(true)
+        case .done:
+            noteFocused = false
+            if let record = board.records[item.id] { reconcile(record) }
+            withAnimation { stored = false; undelivered = nil }
+        case .notDelivered(let reason):
+            if let updated = board.items.first(where: { $0.id == item.id }) { item = updated }
+            withAnimation { undelivered = reason }
+        case .failed(let message):
             failure = message
         }
     }

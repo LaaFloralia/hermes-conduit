@@ -94,7 +94,19 @@ export function daemonAdapter({ connect = connectDaemon, now = () => Date.now(),
     }
   }
   async function agent(client, id) {
-    const a = (await client.fetchAgent({ agentId: id }))?.agent;
+    let fetched;
+    try {
+      fetched = await client.fetchAgent({ agentId: id });
+    } catch (error) {
+      // Router falls through to Paseo only after the live Work engine confirmed
+      // it does not hold `id` (and disk does not hold it). When Paseo is not
+      // installed, that is a definitive 404, not a transient daemon outage.
+      if (error?.code === 'paseo_unavailable' && /paseo is not installed/i.test(String(error?.message ?? ''))) {
+        throw new BridgeError(404, 'not_found', 'Paseo agent not found');
+      }
+      throw error;
+    }
+    const a = fetched?.agent;
     if (!a || a.id !== id) throw new BridgeError(404, 'not_found', 'Paseo agent not found');
     return a;
   }

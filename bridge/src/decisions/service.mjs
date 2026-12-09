@@ -144,8 +144,10 @@ export function createDecisionService({ store, sessionStore = null, sessions = n
   }
   function relatedFor(context, { sessionId, paseoAgentId = null, session = undefined }) {
     if (!context.index) return [];
-    const row = session ?? (sessionId && context.sessionsById.get(sessionId)) ?? context.sessionsByAgent.get(lowerId(paseoAgentId)) ?? null;
-    return relatedFollowupsFor(context.index, { sessionIds: [sessionId, row?.delegate?.sessionId, paseoAgentId], requestId: row?.requestId ?? null });
+    const row = session ?? (sessionId && context.sessionsById.get(sessionId))
+      ?? (paseoAgentId && context.sessionsById.get(paseoAgentId))
+      ?? context.sessionsByAgent.get(lowerId(paseoAgentId)) ?? null;
+    return relatedFollowupsFor(context.index, { sessionIds: [sessionId, row?.id, row?.delegate?.sessionId, paseoAgentId], requestId: row?.requestId ?? null });
   }
   const withRelated = (item, context, source) => ({ ...item, relatedFollowups: relatedFor(context, source) });
   function view(record) {
@@ -207,11 +209,40 @@ export function createDecisionService({ store, sessionStore = null, sessions = n
     return syncing;
   }
   // A decision whose asker is gone (archived or deleted conversation, a past
-  // deadline) leaves the board instead of asking the owner to resend into
-  // nothing (owner, 2026-11-14). Paseo being unreachable is not "gone".
-  const GONE = ['agent_archived', 'not_found'];
-  async function askerGone(source, confirmedDeleted) {
-    const agent = source.paseoAgentId;
+  // deadline, or a permanently invalid target) leaves the board instead of
+  // asking the owner to resend into nothing (owner, 2026-11-14 / 2026-12-10).
+  // Paseo being unreachable is not "gone".
+  const BRIDGE_SESSION_PREFIX_RE = /^ses_[0-9a-f]{8,}$/i;
+  const ANY_BRIDGE_SESSION_RE = /^ses_/i;
+  const INVALID_AGENT_ID_RE = /^(?:dec|prj|req|fup|flw|tsk|tpr|ble|ws|img)_|^[JSPTFR]\d+$|\s/i;
+  const GONE = ['agent_archived', 'not_found', 'invalid_target'];
+  const isBridgeSessionId = (id) => BRIDGE_SESSION_PREFIX_RE.test(id) || (sessionStore != null && ANY_BRIDGE_SESSION_RE.test(id));
+  function readAllSessions() {
+    try { return sessionStore?.all() ?? []; } catch { return []; }
+  }
+  // Resolve a stored target safely: legacy records that stored a Bridge session
+  // ID (`ses_...`) as `paseoAgentId` map to that session's real `delegate.sessionId`
+  // when present, or fail cleanly as `invalid_target` instead of `paseo_unavailable`.
+  function resolveTarget(source, allSessions = null) {
+    const raw = typeof source?.paseoAgentId === 'string' ? source.paseoAgentId.trim() : null;
+    if (!raw) return { agentId: null, sessionId: source?.sessionId ?? null, invalid: false, reason: null };
+    if (isBridgeSessionId(raw)) {
+      const rows = allSessions ?? readAllSessions();
+      const match = rows.find((r) => typeof r.id === 'string' && r.id.toLowerCase() === raw.toLowerCase());
+      if (match?.delegate?.sessionId) {
+        return { agentId: match.delegate.sessionId, sessionId: match.id, invalid: false, reason: null, legacyResolved: true };
+      }
+      return { agentId: null, sessionId: source?.sessionId ?? null, invalid: true, reason: 'invalid_target' };
+    }
+    if (INVALID_AGENT_ID_RE.test(raw)) {
+      return { agentId: null, sessionId: source?.sessionId ?? null, invalid: true, reason: 'invalid_target' };
+    }
+    return { agentId: raw, sessionId: source?.sessionId ?? null, invalid: false, reason: null };
+  }
+  async function askerGone(source, allSessions, confirmedDeleted) {
+    const target = resolveTarget(source, allSessions);
+    if (target.invalid) return target.reason;
+    const agent = target.agentId;
     if (!agent || !daemon) return null;
     try {
       const status = await daemon.status(agent);
@@ -219,15 +250,18 @@ export function createDecisionService({ store, sessionStore = null, sessions = n
     } catch (e) {
       // The router can transiently miss an agent. Require the session sync's
       // independently confirmed deletion of this exact session and delegate.
-      return e instanceof BridgeError && e.status === 404 && e.code === 'not_found' && confirmedDeleted(source) ? 'not_found' : null;
+      return e instanceof BridgeError && e.status === 404 && e.code === 'not_found' && confirmedDeleted(source, target) ? 'not_found' : null;
     }
   }
   async function reconcile() {
+    let cachedSessions;
+    const allSessions = () => (cachedSessions ??= readAllSessions());
     let deleted;
-    const confirmedDeleted = (source) => {
+    const confirmedDeleted = (source, target = null) => {
       try {
-        deleted ??= new Map((sessionStore?.all() ?? []).filter((r) => r.daemonDeletedAt).map((r) => [r.id, r.delegate?.sessionId]));
-        return deleted.get(source.sessionId) === source.paseoAgentId;
+        deleted ??= new Map(allSessions().filter((r) => r.daemonDeletedAt).map((r) => [r.id, r.delegate?.sessionId]));
+        return deleted.get(source.sessionId) === source.paseoAgentId
+          || Boolean(target?.sessionId && deleted.get(target.sessionId) === target.agentId);
       } catch { return false; }
     };
     const records = store.expireAndReadOpen();
@@ -248,9 +282,12 @@ export function createDecisionService({ store, sessionStore = null, sessions = n
       if (settled.has(r.id)) continue;
       const needsCheck = r.status === 'open'
         || (r.status === 'answered' && r.delivery?.state === 'failed' && !GONE.includes(r.delivery.error));
-      if (needsCheck && r.source?.paseoAgentId && daemon) {
-        const key = checkKey(r.source);
-        if (!goneChecks.has(key)) goneChecks.set(key, askerGone(r.source, confirmedDeleted));
+      if (needsCheck && r.source?.paseoAgentId) {
+        const rows = allSessions();
+        if (daemon || resolveTarget(r.source, rows).invalid) {
+          const key = checkKey(r.source);
+          if (!goneChecks.has(key)) goneChecks.set(key, askerGone(r.source, rows, confirmedDeleted));
+        }
       }
     }
     const goneResults = new Map();
@@ -343,14 +380,17 @@ export function createDecisionService({ store, sessionStore = null, sessions = n
       || Date.parse(b.createdAt) - Date.parse(a.createdAt));
     return { items, audience, monetQueue, fetchedAt: new Date(currentTime).toISOString() };
   }
-  const KNOWN = ['agent_archived', 'pending_decision_requires_reply', 'session_busy', 'paseo_unavailable', 'delivery_unconfirmed', 'not_found'];
+  const KNOWN = ['agent_archived', 'pending_decision_requires_reply', 'session_busy', 'paseo_unavailable', 'delivery_unconfirmed', 'not_found', 'invalid_target'];
   const failure = (e) => (KNOWN.includes(e?.code ?? e?.message) ? (e.code ?? e.message) : 'paseo_unavailable');
   async function deliver(record) {
     if (record.delivery.state !== 'pending' || record.delivery.waiting) return record;
     let error = null, queued = false;
     try {
-      if (!daemon) throw new Error('paseo_unavailable');
-      const before = await daemon.status(record.source.paseoAgentId);
+      const target = resolveTarget(record.source);
+      if (target.invalid) throw new BridgeError(404, 'invalid_target', 'decision target agent id is invalid');
+      const targetAgent = target.agentId;
+      if (!daemon || !targetAgent) throw new Error('paseo_unavailable');
+      const before = await daemon.status(targetAgent);
       if (before.archivedAt) throw new Error('agent_archived');
       if (before.pending?.length) throw new Error('pending_decision_requires_reply');
       const sentAt = now();
@@ -361,9 +401,9 @@ export function createDecisionService({ store, sessionStore = null, sessions = n
       // A Work engine session queues the answer behind its running turn (once per
       // message id) instead of refusing it, so a parent that never idles still
       // gets it at its next turn and the answer leaves the board (2026-11-26).
-      const sent = await daemon.send(record.source.paseoAgentId, { text: message, messageId: record.delivery.messageId, queue: true });
+      const sent = await daemon.send(targetAgent, { text: message, messageId: record.delivery.messageId, queue: true });
       queued = sent?.queued === true;
-      const after = queued ? null : await daemon.status(record.source.paseoAgentId);
+      const after = queued ? null : await daemon.status(targetAgent);
       if (!queued && !after.activeTurn && after.daemonStatus !== 'running' && !(Date.parse(after.updatedAt) > sentAt && Date.parse(after.updatedAt) > Date.parse(before.updatedAt))) throw new Error('delivery_unconfirmed');
     } catch (e) {
       error = failure(e);
@@ -388,6 +428,7 @@ export function createDecisionService({ store, sessionStore = null, sessions = n
       store.requeueBusy();
       store.requeueMonetFailed?.({ maxMs: limits.maxMs, maxHolds: limits.maxHolds });
       const waiting = store.all().filter((r) => isWaiting(r) && r.delivery.waiting);
+      const waitingSessions = waiting.length ? readAllSessions() : null;
       for (const key of nextCheck.keys()) if (!waiting.some((r) => r.delivery.messageId === key)) { nextCheck.delete(key); unavailableSince.delete(key); }
       let settled = false;
       for (const r of waiting) {
@@ -396,10 +437,12 @@ export function createDecisionService({ store, sessionStore = null, sessions = n
         if (waited > limits.maxMs) { fail('delivery_wait_expired', { exhausted: true }); continue; }
         if (now() < (nextCheck.get(key) ?? 0)) continue;
         nextCheck.set(key, now() + (waited < limits.fastForMs ? limits.fastMs : limits.slowMs));
+        const target = resolveTarget(r.source, waitingSessions);
+        if (target.invalid) { fail('invalid_target'); continue; }
         let status;
         try {
-          if (!daemon) throw new Error('paseo_unavailable');
-          status = await daemon.status(r.source.paseoAgentId);
+          if (!daemon || !target.agentId) throw new Error('paseo_unavailable');
+          status = await daemon.status(target.agentId);
           unavailableSince.delete(key);
         } catch (e) {
           const error = failure(e);
@@ -446,15 +489,41 @@ export function createDecisionService({ store, sessionStore = null, sessions = n
           assertNoOwnerCliOr1PasswordDump(body);
         }
       }
-      let agent = body.source?.paseoAgentId ?? null;
-      // A short id (the first 8 characters Paseo prints) is resolved to the
-      // single full id it names, or delivery later finds no conversation.
-      if (agent && /^[0-9a-f]{6,12}$/i.test(agent)) {
-        const matches = (sessionStore?.all() ?? []).map((r) => r.delegate?.sessionId).filter((id) => id?.toLowerCase().startsWith(agent.toLowerCase()));
-        if (new Set(matches).size === 1) agent = matches[0];
+      const rawAgent = typeof body.source?.paseoAgentId === 'string' ? body.source.paseoAgentId.trim() : body.source?.paseoAgentId;
+      let agent = rawAgent || null;
+      const allSessions = sessionStore ? readAllSessions() : [];
+      let session = null;
+      if (agent) {
+        if (typeof agent !== 'string') throw badRequest('decision_invalid', 'agent must be text');
+        if (isBridgeSessionId(agent)) {
+          // A Bridge session ID (`ses_...`) must map to its real Work agent ID;
+          // never store `ses_...` as paseoAgentId or hash it into a fake sessionId.
+          const matched = allSessions.find((r) => typeof r.id === 'string' && r.id.toLowerCase() === agent.toLowerCase());
+          if (!matched?.delegate?.sessionId) {
+            throw badRequest('decision_invalid', `agent "${agent}" is a Bridge session ID with no resolvable Work agent ID`);
+          }
+          session = matched;
+          agent = matched.delegate.sessionId;
+        } else if (INVALID_AGENT_ID_RE.test(agent)) {
+          throw badRequest('decision_invalid', `agent "${agent}" is not a valid Work agent ID`);
+        } else if (/^[0-9a-f]{6,12}$/i.test(agent)) {
+          // A short id (the first 8 characters Paseo prints) is resolved to the
+          // single full id it names, or delivery later finds no conversation.
+          const matchedRows = allSessions.filter((r) => r.delegate?.sessionId?.toLowerCase().startsWith(agent.toLowerCase()));
+          const uniqueIds = [...new Set(matchedRows.map((r) => r.delegate.sessionId))];
+          if (uniqueIds.length === 1) {
+            agent = uniqueIds[0];
+            session = matchedRows[0];
+          } else if (author === 'agent' && sessionStore != null) {
+            throw badRequest('decision_invalid', uniqueIds.length > 1
+              ? `agent prefix "${agent}" matches multiple Work sessions; pass the full ID`
+              : `agent prefix "${agent}" does not match any known Work session`);
+          }
+        } else {
+          session = allSessions.find((r) => r.delegate?.sessionId === agent) ?? null;
+        }
       }
-      const session = agent && sessionStore?.all().find((r) => r.delegate?.sessionId === agent);
-      const added = store.add({ ...body, source: { paseoAgentId: agent, sessionId: session?.id ?? (agent ? daemonSessionID(agent) : null), name: body.source?.name ?? session?.name ?? null } }, imageInputs);
+      const added = store.add({ ...body, source: { paseoAgentId: agent, sessionId: session?.id ?? (agent ? daemonSessionID(agent) : (body.source?.sessionId ?? null)), name: body.source?.name ?? session?.name ?? null } }, imageInputs);
       sessions?.invalidateSync?.();
       if (added.decision.category === 'owner') {
         void refreshBadge?.();
@@ -466,6 +535,15 @@ export function createDecisionService({ store, sessionStore = null, sessions = n
       const result = view(store.withdraw(id, reason));
       sessions?.invalidateSync?.();
       return result;
+    },
+    dismiss({ id, deviceId = 'cli', body = {} } = {}) {
+      const reason = body?.reason ?? (deviceId === 'cli' ? 'operator_dismissed' : 'owner_dismissed');
+      const result = store.dismiss(id, { deviceId, requestId: body?.requestId ?? null, reason });
+      if (!result.replayed) {
+        sessions?.invalidateSync?.();
+        void refreshBadge?.();
+      }
+      return { decision: view(result.decision), replayed: result.replayed, ownerBadgeCount: ownerBadgeCount(store.all()) };
     },
     escalate(id, { kind, reason } = {}) {
       const result = store.escalate(id, { kind, reason });

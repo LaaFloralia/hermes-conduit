@@ -25,6 +25,7 @@ struct LAADecisionBoardView: View {
     @State private var answeredMark: [String: Int] = [:]
     @State private var linkedOnly = Set<String>()
     @State private var retrying: String?
+    @State private var dismissing: String?
     @State private var retryFailure: [String: String] = [:]
     @State private var retried = 0
     @FocusState private var listFocused: Bool
@@ -292,7 +293,9 @@ struct LAADecisionBoardView: View {
             .accessibilityIdentifier("work.decisions.list")
         } detail: {
             if let item = selectedItem {
-                LAADecisionDetailView(item: item, board: board, drafts: drafts, onAnswered: remember) { _ in }
+                LAADecisionDetailView(item: item, board: board, drafts: drafts, onAnswered: remember) { removed in
+                    if removed { selectedID = nil }
+                }
                     // A retry that went through is a new record: the screen
                     // starts over, so no stale failure line can stay.
                     .id(item.id + ":" + (item.delivery?.state ?? "-"))
@@ -362,6 +365,7 @@ struct LAADecisionBoardView: View {
         Button { show(item) } label: { Text(verbatim: "Open") }
         if item.deliveryFailed {
             Button { Task { await retry(item) } } label: { Text(verbatim: "Resend") }
+            Button(role: .destructive) { Task { await dismiss(item) } } label: { Text(verbatim: "Dismiss") }
         }
     }
 
@@ -376,16 +380,26 @@ struct LAADecisionBoardView: View {
         if item.deliveryFailed {
             let reason = retryFailure[item.id] ?? LAADecisionCopy.deliveryError(item.delivery?.error)
             let isSending = retrying == item.id
+            let isDismissing = dismissing == item.id
+            let busy = retrying != nil || dismissing != nil
             return .init(
                 warning: LAADecisionCopy.notDelivered,
                 text: reason,
                 action: .init(
                     label: isSending ? "Sending…" : "Resend",
                     icon: isSending ? nil : .sync,
-                    disabled: retrying != nil,
+                    disabled: busy,
                     identifier: "work.decision.retry.\(item.id)"
                 ) {
                     Task { await retry(item) }
+                },
+                secondaryAction: .init(
+                    label: isDismissing ? "Dismissing…" : "Dismiss",
+                    icon: nil,
+                    disabled: busy,
+                    identifier: "work.decision.dismiss.\(item.id)"
+                ) {
+                    Task { await dismiss(item) }
                 }
             )
         }
@@ -553,6 +567,7 @@ struct LAADecisionBoardView: View {
     }
 
     private func retry(_ item: LAADecision) async {
+        guard retrying == nil, dismissing == nil else { return }
         retrying = item.id
         defer { retrying = nil }
         switch await board.retry(item, bridge: bridge) {
@@ -565,6 +580,25 @@ struct LAADecisionBoardView: View {
         case .gone:
             // The row already left the board; nothing is left to retry.
             retryFailure[item.id] = nil
+            if selectedID == item.id { selectedID = nil }
+        }
+    }
+
+    private func dismiss(_ item: LAADecision) async {
+        guard retrying == nil, dismissing == nil else { return }
+        dismissing = item.id
+        defer { dismissing = nil }
+        switch await board.dismiss(item, bridge: bridge) {
+        case .gone:
+            retryFailure[item.id] = nil
+            retried += 1
+            if selectedID == item.id { selectedID = nil }
+        case .done:
+            retryFailure[item.id] = nil
+            retried += 1
+            remember(board.records[item.id] ?? Self.delivered(item))
+        case .notDelivered(let reason), .failed(let reason):
+            retryFailure[item.id] = reason
         }
     }
 
