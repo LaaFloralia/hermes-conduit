@@ -112,6 +112,17 @@ function buildAdvisorProfileRuleLine({ profiles, defaultProfile, claudeMaxActive
   return `- "profile" is one of: ${profiles.join(', ')}. Default ${defaultProfile}. Parent package profiles stay strictly non-DSH (under temporary Gemini API override use pi-api-neon-high / pi-api-hydrogen-high; otherwise ordinary coding, wiring, UI implementation from an existing spec, verification, ops and large multi-part work -> ${defaultProfile} (default); neon-xhigh ONLY for visual design/Studio/image/motion, genuinely hard optimization or architecture, or when the owner asked for XHigh in words, and such a package must set "xhighReason" to one of ${XHIGH_REASONS.join(', ')} and name it in its title or purpose (the Bridge seat gate moves an unjustified neon-xhigh to ${defaultProfile}); ${simpleClause}, Japanese drafting -> ${draftingSeat}). Implementation parents may spawn child-only SWE-2.1 (swe-high) + DSH (deepseek-flash-high, LAA_DSH_TOOLS_PROFILE=worker, non-private tasks only; never dsh-refuseless, never DSH parents or flow packages, never retired seats).`;
 }
 
+// Owner 2026-12-09: a Gemini 4 Neon package is briefed by outcome (goal, owned scope, hard limits,
+// observable completion), not by a step list; limited seats keep explicit steps. Built from the
+// allowed profiles so a claudeMax=off prompt never names a Claude-subscription id. The Neon
+// autonomy line itself is added once by the HQ delegation layer (personal_agent_bridge.mjs).
+function buildPackagePromptStyleLine(profiles) {
+  const neon = profiles.filter((id) => /^(?:pi-api-)?neon-/.test(id));
+  if (!neon.length) return null;
+  const limited = profiles.filter((id) => /^(?:agy-opus-medium|opus-medium|hydrogen-|pi-api-hydrogen-)/.test(id));
+  return `- Package "prompt" by seat (owner 2026-12-09): for ${neon.join(' / ')} state the goal, owned scope, hard limits (safety, billing and laa-quota-gate, trading, secrets) and the observable completion and checks only; no step-by-step recipe or wording, the concrete design and steps are Neon's.${limited.length ? ` For ${limited.join(' / ')} and child-only SWE-2.1 / DSH work keep explicit ordered steps.` : ''} Every seat keeps its owned files, acceptance checks and the hand-off slip.`;
+}
+
 export function advisorTask({ flow, config }) {
   const { request, size, risk } = flow;
   const rawProfiles = config.implementation.allowedProfiles;
@@ -124,22 +135,24 @@ export function advisorTask({ flow, config }) {
   const defaultProfile = claudeMaxFlag || !isClaudeSubscriptionProfile(config.implementation.defaultProfile)
     ? config.implementation.defaultProfile
     : (profiles.includes('neon-high') ? 'neon-high' : profiles[0]);
-  const prompt = [
+  const withOwnerText = Boolean(request.ownerText && request.ownerText !== request.details);
+  const build = (parts) => [
     'You are the design adviser for one owner requirement. Produce the design that implementation sessions will be dispatched from. Read what you need (repositories, project rules, existing code) before deciding; do not implement, do not dispatch, do not edit files.',
     '',
     `REQUIREMENT TITLE (the owner's words, keep them as requirement 0's title): ${clip(request.title, 600)}`,
-    `DETAILS: ${block(clipBytes(request.details, 4500))}`,
-    request.ownerText && request.ownerText !== request.details ? `OWNER TEXT (verbatim): ${clipBytes(request.ownerText, 2000)}` : null,
+    `DETAILS: ${block(parts.details)}`,
+    withOwnerText ? `OWNER TEXT (verbatim): ${parts.ownerText}` : null,
     `SIZE: ${size}   RISK FLAGS: ${risk.length ? risk.join(', ') : 'none'}`,
     request.repo ? `TARGET: ${request.repo}` : null,
     '',
     'STAFF CONTRIBUTIONS (critically evaluate — NEVER rubber-stamp or concatenate staff opinions verbatim; deduplicate overlapping scope and record Adopted / Modified / Rejected with concrete trade-off rationale per returned role in "staffSynthesis"):',
-    clipBytes(staffDigest(flow), 3200),
+    parts.staff,
     '',
     'RULES',
     `- Split the work into 1–8 packages that can each be given to one implementation session. Each package names the files it owns; two packages never own the same file. Use "after" for real dependencies only.`,
     `- Staff opinion gate: when staff contributions are present, critically weigh each role's position/evidence/scope/risk/acceptance, drop duplicates, vague criteria, or unrequested scope creep, and emit one distinct "staffSynthesis" entry per returned role (decision: adopted | modified | rejected, rationale: concrete trade-off — never hollow rubber-stamps like "採用" or "OK"). Resolve stop/disagree conflicts explicitly (do not mark both opposing sides adopted) and never adopt UNVERIFIED/ungrounded claims without narrowing/verifying or rejecting them. Never concatenate staff bullets raw.`,
     buildAdvisorProfileRuleLine({ profiles, defaultProfile, claudeMaxActive }),
+    buildPackagePromptStyleLine(profiles),
     '- Every requirement carries 1–12 acceptance items (≤600 bytes each for "check"): an observable result (Japanese) plus "check", which must be EITHER one shell command that exits 0 from /Users/laa exactly when the item holds (absolute paths or `cd /abs/dir && ...`; no prose, no expected-output notes, no arrows; assert with `test`, `grep -q`, `!`; runs unattended via `/bin/sh` with a minimal env, no secrets, no SSH agent) OR a sentence starting with `LOOK:` describing what a person must inspect (or left empty / null).',
     '- ownerDecisions (2–6 options, one recommended) is ONLY for the four owner-only kinds — marked 【必ず社長：本人の物理操作】, 【必ず社長：本人認証】, 【必ず社長：実口座の売買開始】 or 【必ず社長：最終採用】 — or for a new billing/contract/external publish/irreversible deletion action marked with its kind (e.g. 【必ず社長：課金】, 【必ず社長：契約】, 【必ず社長：公開】, 【必ず社長：削除】). Every other choice (design, technical or audio-source selection, parameters, verification start, implementation approach) you must decide yourself from the staff contributions and best practice and record under risks or in the package prompt; do not raise it in ownerDecisions.',
     '- Trading: never design order placement, modification or live-account switches. Secrets: never put one in a prompt.',
@@ -149,6 +162,19 @@ export function advisorTask({ flow, config }) {
     designExample(profiles),
     '```',
   ].filter((line) => line !== null).join('\n');
+  let parts = { details: clipBytes(request.details, 4500), ownerText: withOwnerText ? clipBytes(request.ownerText, 2000) : '', staff: clipBytes(staffDigest(flow), 3200) };
+  let prompt = build(parts);
+  // The rules and the schema example are the contract: when the request, the owner's text and the
+  // staff digest together overflow the budget, shrink those three proportionally instead of
+  // letting the final clip cut the example and its closing fence.
+  const over = Buffer.byteLength(prompt) - PROMPT_BYTES;
+  if (over > 0) {
+    const sizes = Object.fromEntries(Object.entries(parts).map(([key, value]) => [key, Buffer.byteLength(value)]));
+    const total = sizes.details + sizes.ownerText + sizes.staff;
+    const keep = Math.max(0, total - over - 64) / Math.max(1, total);
+    parts = Object.fromEntries(Object.entries(parts).map(([key, value]) => [key, clipBytes(value, Math.floor(sizes[key] * keep))]));
+    prompt = build(parts);
+  }
   return {
     purpose: 'Design one owner requirement: requirements with acceptance criteria and implementation packages.',
     completion: `The reply ends with one valid ${DESIGN_SCHEMA} JSON block. Nothing is implemented or dispatched.`,
