@@ -453,6 +453,10 @@ enum LAAConditionalRead<Value> {
               parts[1] == "projects", parts[2].range(of: "^prj_[0-9a-f]{12}$", options: .regularExpression) != nil else { return nil }
         return parts[2]
     }
+    var taskTarget: String? {
+        guard let url else { return nil }
+        return LAALinearTaskRoute.issueID(from: url)
+    }
     /// `laa://work/decisions` (the board) or `laa://work/decisions/<id>`.
     var decisionsLink: Bool { url?.host == "work" && url?.pathComponents.dropFirst().first == "decisions" }
     var decisionTarget: String? {
