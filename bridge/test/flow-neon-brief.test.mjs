@@ -68,4 +68,23 @@ test('a Neon package brief keeps every ownership, safety, billing, acceptance an
   assert.equal(neon.returnTo, 'Monet through the Bridge inbox: finish your turn with the hand-off slip; do not message the owner.');
   assert.equal(isVagueAcceptance('問題なく動作する'), true, 'vague acceptance is still refused');
   assert.equal(isVagueAcceptance('件数が一覧の見出しに数字で出る'), false);
+  assert.ok(neon.prompt.includes('Work directly when you can; spawn subagents only when independent context, capability, or selective review justifies the split.'));
+});
+
+test('harness unhobbling guidance covers frontier high-effort seats without leaking Claude-subscription ids when claudeMax=off', () => {
+  const UNHOBBLE_PREFIX = '- Harness unhobbling (';
+  const unhobbleLine = (config) => advisorTask({ flow, config }).prompt.split('\n').find((line) => line.startsWith(UNHOBBLE_PREFIX));
+
+  const on = unhobbleLine(withProfiles(['neon-high', 'neon-xhigh', 'opus-medium', 'opus-high', 'opus-max', 'agy-opus-medium', 'agy-opus-high', 'hydrogen-high'], true));
+  assert.ok(on, 'unhobbling line emitted when frontier seats are allowed');
+  assert.ok(on.includes('neon-high / neon-xhigh / opus-high / opus-max / agy-opus-high'));
+  assert.ok(!on.includes('opus-medium') && !on.includes('hydrogen-high'), 'medium/limited seats excluded from frontier unhobbling list');
+  assert.ok(on.includes('avoid micro-step recipes, effort boosters'));
+
+  const offCfg = withProfiles(['neon-high', 'neon-xhigh', 'agy-opus-medium', 'agy-opus-high', 'hydrogen-high'], false);
+  const off = unhobbleLine(offCfg);
+  assert.ok(off.includes('neon-high / neon-xhigh / agy-opus-high'));
+  assert.equal(CLAUDE_SUB_ID_IN_TEXT.test(advisorTask({ flow, config: offCfg }).prompt), false);
+
+  assert.equal(unhobbleLine(withProfiles(['agy-opus-medium', 'hydrogen-high'], false)), undefined, 'no frontier seat, no frontier unhobbling line');
 });

@@ -60,7 +60,7 @@ function staffDigest(flow) {
     ? `[CONFLICT DETECTED: ${[
       conflicts.stopRoles.length ? `stop=${conflicts.stopRoles.join(',')}` : null,
       conflicts.disagreePairs.length ? `disagree=${conflicts.disagreePairs.map((p) => `${p.from}->${p.with ?? 'peer'}`).join(',')}` : null,
-    ].filter(Boolean).join('; ')} — you MUST resolve the trade-off explicitly; do NOT adopt all conflicting sides verbatim]`
+    ].filter(Boolean).join('; ')} — resolve the trade-off explicitly; do not adopt all conflicting sides verbatim]`
     : null;
   const body = rows.map((row) => {
     const ev = String(row.evidence ?? '').trim();
@@ -88,7 +88,7 @@ const designExample = (profiles) => JSON.stringify({
     acceptance: [{ id: 'a1', text: 'observable result (Japanese, ≤300 bytes)', check: 'one shell command that exits 0 when met (abs paths or cd /abs/dir && ...; no prose/arrows), or "LOOK: <what to inspect>" (≤600 bytes)' }] }],
   packages: [{ id: 'wp1', requirement: 0, title: '対象｜作業', profile: profiles.join(' | '), xhighReason: `only with neon-xhigh: ${XHIGH_REASONS.join(' | ')}`, repo: '/Users/laa/dev/<repo> or null', owns: ['path/**'], after: [],
     purpose: 'why this package exists', completion: 'the done condition', scope: 'inputs, what may and may not be touched',
-    verification: 'the checks the session must run before returning', prompt: 'the full task for the implementation session' }],
+    verification: 'the checks the session must run before returning', prompt: 'goal, essential context, hard limits, and done checks (ordered steps only for limited seats)' }],
   risks: ['…'], ownerDecisions: [{ title: '日本語', summary: '日本語', options: ['案A', '案B'], recommended: 0, impact: '【必ず社長：本人の物理操作】…' }],
 }, null, 1);
 
@@ -123,6 +123,16 @@ function buildPackagePromptStyleLine(profiles) {
   return `- Package "prompt" by seat (owner 2026-12-09): for ${neon.join(' / ')} state the goal, owned scope, hard limits (safety, billing and laa-quota-gate, trading, secrets) and the observable completion and checks only; no step-by-step recipe or wording, the concrete design and steps are Neon's.${limited.length ? ` For ${limited.join(' / ')} and child-only SWE-2.1 / DSH work keep explicit ordered steps.` : ''} Every seat keeps its owned files, acceptance checks and the hand-off slip.`;
 }
 
+// Unhobbling (2026-12-10): frontier high-effort models receive goals, reasons, hard boundaries,
+// and completion checks without micro-step recipes, effort boosters, reasoning scaffolds, or
+// forced sub-agent splits. Built strictly from `profiles` so claudeMax=off never names a
+// Claude-subscription id.
+function buildUnhobblingRuleLine(profiles) {
+  const frontier = profiles.filter((id) => /^(?:(?:pi-api-)?neon-|(?:agy-)?opus-(?:high|xhigh|max|ultracode)|mythos-)/.test(id));
+  if (!frontier.length) return null;
+  return `- Harness unhobbling (${frontier.join(' / ')}): avoid micro-step recipes, effort boosters (IMPORTANT/MUST/CRITICAL), scripted reasoning tags, forced sub-agent splits, or intermediate review loops; state goals, reasons, hard limits, and completion checks, letting seat effort drive rigor.`;
+}
+
 export function advisorTask({ flow, config }) {
   const { request, size, risk } = flow;
   const rawProfiles = config.implementation.allowedProfiles;
@@ -150,9 +160,10 @@ export function advisorTask({ flow, config }) {
     '',
     'RULES',
     `- Split the work into 1–8 packages that can each be given to one implementation session. Each package names the files it owns; two packages never own the same file. Use "after" for real dependencies only.`,
-    `- Staff opinion gate: when staff contributions are present, critically weigh each role's position/evidence/scope/risk/acceptance, drop duplicates, vague criteria, or unrequested scope creep, and emit one distinct "staffSynthesis" entry per returned role (decision: adopted | modified | rejected, rationale: concrete trade-off — never hollow rubber-stamps like "採用" or "OK"). Resolve stop/disagree conflicts explicitly (do not mark both opposing sides adopted) and never adopt UNVERIFIED/ungrounded claims without narrowing/verifying or rejecting them. Never concatenate staff bullets raw.`,
+    `- Staff opinion gate: when staff contributions are present, drop duplicates, vague criteria, or scope creep, and emit one distinct "staffSynthesis" entry per returned role (decision: adopted | modified | rejected, concrete trade-off rationale — no hollow "採用"/"OK"). Resolve stop/disagree conflicts explicitly (never mark both opposing sides adopted) and reject or narrow UNVERIFIED/ungrounded claims.`,
     buildAdvisorProfileRuleLine({ profiles, defaultProfile, claudeMaxActive }),
     buildPackagePromptStyleLine(profiles),
+    buildUnhobblingRuleLine(profiles),
     '- Every requirement carries 1–12 acceptance items (≤600 bytes each for "check"): an observable result (Japanese) plus "check", which must be EITHER one shell command that exits 0 from /Users/laa exactly when the item holds (absolute paths or `cd /abs/dir && ...`; no prose, no expected-output notes, no arrows; assert with `test`, `grep -q`, `!`; runs unattended via `/bin/sh` with a minimal env, no secrets, no SSH agent) OR a sentence starting with `LOOK:` describing what a person must inspect (or left empty / null).',
     '- ownerDecisions (2–6 options, one recommended) is ONLY for the four owner-only kinds — marked 【必ず社長：本人の物理操作】, 【必ず社長：本人認証】, 【必ず社長：実口座の売買開始】 or 【必ず社長：最終採用】 — or for a new billing/contract/external publish/irreversible deletion action marked with its kind (e.g. 【必ず社長：課金】, 【必ず社長：契約】, 【必ず社長：公開】, 【必ず社長：削除】). Every other choice (design, technical or audio-source selection, parameters, verification start, implementation approach) you must decide yourself from the staff contributions and best practice and record under risks or in the package prompt; do not raise it in ownerDecisions.',
     '- Trading: never design order placement, modification or live-account switches. Secrets: never put one in a prompt.',
@@ -237,6 +248,7 @@ export function packageTask({ pkg, design, requirement, decisions = [], knownFai
     `VERIFICATION YOU MUST RUN BEFORE RETURNING: ${block(pkg.verification || 'Run the acceptance checks you can run and state each outcome.')}`,
     '',
     'SEAT & DISPATCH POLICY (enforced by laa-quota-gate)',
+    '- Work directly when you can; spawn subagents only when independent context, capability, or selective review justifies the split.',
     claudeMaxActive
       ? '- Resolve child seats via `hq/harness/models.py --resolve <role>` and verify live headroom with `laa-quota-gate` before spawning (enforce Rule G and active concurrency caps; never spawn forbidden parent seats or retired providers). Read back provider, model, and effort of every start.'
       : '- Resolve child seats via `hq/harness/models.py --resolve <role>` and verify live headroom with `laa-quota-gate` before spawning (standing Antigravity / allowed pool seats only; never spawn forbidden parent seats or retired providers). Read back provider, model, and effort of every start.',
