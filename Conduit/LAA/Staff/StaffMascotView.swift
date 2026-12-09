@@ -138,10 +138,13 @@ final class StaffMascotTurner: ObservableObject {
     /// matches). Returns `.identity` when frame 0 already aligns within 1%.
     nonisolated static func turnCompensation(frame0: CGImage, matching still: LAAStaffArtBox) -> LAAStaffArtCompensation {
         guard let box = alphaBox(of: frame0), box.height > 0 else { return .identity }
+        // Tolerances are inclusive: a frame exactly at the limit (0.89 vs 0.885
+        // measures 0.0050000000000000044 in Double) counts as aligned.
+        let epsilon = 1e-9
         let heightDelta = abs(box.height - still.height) / max(still.height, 0.001)
         let bottomDelta = abs(box.bottom - still.bottom)
         let centerDelta = abs(box.centerX - still.centerX)
-        guard heightDelta > 0.01 || bottomDelta > 0.005 || centerDelta > 0.005 else {
+        guard heightDelta > 0.01 + epsilon || bottomDelta > 0.005 + epsilon || centerDelta > 0.005 + epsilon else {
             return .identity
         }
         let scale = min(1.25, max(0.85, still.height / box.height))
