@@ -26,9 +26,10 @@ final class LAAChatsUITests: XCTestCase {
         closeSelection(app, expected: "person:laa-monet")
         XCTAssertFalse(app.buttons["laa.chats.seeAll.employees"].exists)
         XCTAssertFalse(app.staticTexts["RECENT"].exists)
-        // Dots stays retired; restored contractor Soap (薬用石鹸) appears in the staff list.
+        // Dots stays retired; laa-soap (薬用石鹸) is backend-only for Astrantia's Muse
+        // (owner, 2026-12-07) and is not seated in Hortensia Chat.
         XCTAssertFalse(app.buttons["laa.chats.person.laa-monet-dots"].exists)
-        XCTAssertTrue(app.buttons["laa.chats.person.laa-soap"].exists)
+        XCTAssertFalse(app.buttons["laa.chats.person.laa-soap"].exists)
         for text in ["Monet（Dots）", "Monet · Dots"] {
             XCTAssertFalse(app.staticTexts[text].exists, text)
         }

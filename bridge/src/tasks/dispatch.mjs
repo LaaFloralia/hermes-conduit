@@ -15,14 +15,20 @@ const RETENTION = 30 * 86400_000;
 const BACKOFF = [60_000, 300_000, 900_000, 3600_000];
 const PHASES = ['owner', 'queued', 'started', 'failed', 'reported', 'completed'];
 const PARENT = 'paseo.parent-agent-id';
-// Soap (薬用石鹸) is restored as a dispatch contractor (派遣社員, 2026-12-07):
-// public/workpiece tasks only; private/secret payloads are rejected fail-closed before Linear/session writes.
+// Staff the owner can assign new tasks to. laa-soap (薬用石鹸) is backend-only for
+// Astrantia's Muse (owner, 2026-12-07 647c87e04), so it is not offered here.
 export const TASK_STAFF = Object.freeze({
   monet: { role: 'Monet', name: 'Monet' }, argus: { role: 'Argus', name: 'Argus' },
   cfo: { role: 'CFO', name: 'Morgan' }, cio: { role: 'CIO', name: 'Shannon' },
   cos: { role: 'COS', name: 'Merlin' }, cso: { role: 'CSO', name: 'Talos' }, cto: { role: 'CTO', name: 'Ada' },
+});
+// Legacy read alias: records stored while Soap was a contractor (2026-12-07) stay
+// readable and resumable with the public-only constraint; new assignment is refused.
+export const RETIRED_TASK_STAFF = Object.freeze({
   soap: { role: 'Soap', name: '薬用石鹸', contractor: true, publicOnly: true },
 });
+const staffEntry = (id) => (Object.hasOwn(TASK_STAFF, id) ? TASK_STAFF[id]
+  : Object.hasOwn(RETIRED_TASK_STAFF, id) ? RETIRED_TASK_STAFF[id] : undefined);
 const SOAP_PRIVATE_PATTERNS = [
   /op:\/\//i,
   /-----BEGIN [A-Z ]*PRIVATE KEY/i,
@@ -50,8 +56,8 @@ const digest = (v) => createHash('sha256').update(v).digest('hex');
 const unavailable = () => new BridgeError(503, 'task_runs_store_unavailable', 'タスクの実行記録を読み書きできません。', { retryable: true });
 const missing = () => new BridgeError(404, 'task_run_not_found', 'タスクの実行記録がありません。');
 const assigneeValid = (a) => object(a) && (a.kind === 'owner' ? Object.keys(a).length === 1
-  : a.kind === 'staff' && Object.hasOwn(TASK_STAFF, a.staff)
-    && (a.name === TASK_STAFF[a.staff].name || a.name === LEGACY_TASK_STAFF_NAMES[a.staff])
+  : a.kind === 'staff' && staffEntry(a.staff) !== undefined
+    && (a.name === staffEntry(a.staff).name || a.name === LEGACY_TASK_STAFF_NAMES[a.staff])
     && Object.keys(a).length === 3);
 const reportValid = (r) => r === null || (object(r) && bounded(r.summary, 600) && time(r.at));
 
@@ -68,7 +74,6 @@ export function taskAssignee(body = {}, options) {
   if (typeof body.profile !== 'string' || !options?.profiles?.some((p) => p.id === body.profile)) {
     throw badRequest('task_profile_invalid', 'choose a profile from session-options');
   }
-  if (TASK_STAFF[a.staff].publicOnly) assertPublicSoapTask(body);
   return { assignee: { kind: 'staff', staff: a.staff, name: TASK_STAFF[a.staff].name }, profile: body.profile };
 }
 
@@ -180,7 +185,7 @@ const profileLabel = (p) => `${p.label} · ${p.effort.slice(0, 1).toUpperCase()}
 const safeError = (e) => code(e?.code) ? e.code : 'task_dispatch_unavailable';
 
 export function taskSessionRequest(task, run, label, taskRef) {
-  const who = TASK_STAFF[run.assignee.staff];
+  const who = staffEntry(run.assignee.staff);
   return {
     requestId: `task-${run.taskId}`, profile: run.profile, workspaceId: 'home', mode: 'bypass', name: [...task.title].slice(0, 40).join(''),
     purpose: `社長のタスク ${taskRef ?? '番号未割当'}（${task.identifier}）「${task.title}」を完了させる`,
@@ -303,7 +308,7 @@ export function createTaskDispatchService({ store, tasks, sessions = null, sessi
   // The owner's own create request is the only brief a bypass-mode session
   // receives: an issue edit made in Linear before the pickup never reaches it.
   function accept({ task, deviceId, assignee, profile }) {
-    if (assignee?.kind === 'staff' && TASK_STAFF[assignee.staff]?.publicOnly) assertPublicSoapTask(task);
+    if (assignee?.kind === 'staff' && staffEntry(assignee.staff)?.publicOnly) assertPublicSoapTask(task);
     const r = store.record({ task, deviceId, assignee, profile });
     if (r.assignee.kind === 'staff') proposals?.suppressStaffTask(r.taskId);
     const p = r.assignee.kind === 'staff' && sessionOptions().profiles.find((v) => v.id === r.profile);

@@ -305,7 +305,7 @@ test('tasks report CLI persists into the same file and validates required flags'
   assert.notEqual(anonymous.status, 0); assert.equal(f.store.get(ID).report.summary, '検証済み');
 });
 
-test('soap contractor task dispatch enforces public-only inputs and embeds Muse 3-pillar rules', async (t) => {
+test('legacy soap task records stay readable and resumable with public-only rules; new soap assignment is refused', async (t) => {
   const f = fixture(t);
   const soapAssignee = { kind: 'staff', staff: 'soap', name: '薬用石鹸' };
   f.tasksById.set(ID, {
@@ -313,7 +313,11 @@ test('soap contractor task dispatch enforces public-only inputs and embeds Muse 
     description: '公開プロンプトで5秒実写クリップをMuse 1で生成する', priority: 2,
     dueDate: '2026-12-08', status: 'todo', updatedAt: f.stamp(), archivedAt: null,
   });
+  // A record stored while Soap was a contractor (2026-12-07) is still accepted on read.
   f.record(soapAssignee);
+  assert.deepEqual(f.store.get(ID).assignee, soapAssignee);
+  assert.throws(() => f.service.accept({ task: { ...f.tasksById.get(ID), id: '00000000-0000-4000-8000-0000000000aa', description: 'op://Private/token' }, deviceId: 'device-test', assignee: soapAssignee, profile: 'opus-medium' }),
+    { status: 400, code: 'task_soap_public_only' });
   await f.service.pickup(ID);
   const body = f.bodies[0];
   assert.match(body.prompt, /薬用石鹸（Soap）/);
@@ -327,6 +331,6 @@ test('soap contractor task dispatch enforces public-only inputs and embeds Muse 
     { title: 'メモ確認', description: 'Brain/Private/memo.md を要約', assignee: { kind: 'staff', staff: 'soap' }, profile: 'opus-medium' },
     { title: '口座確認', description: '口座番号を調べる', assignee: { kind: 'staff', staff: 'soap' }, profile: 'opus-medium' },
   ]) {
-    assert.throws(() => taskAssignee(secretBody, options), { status: 400, code: 'task_soap_public_only' });
+    assert.throws(() => taskAssignee(secretBody, options), { status: 400, code: 'task_assignee_invalid' });
   }
 });
