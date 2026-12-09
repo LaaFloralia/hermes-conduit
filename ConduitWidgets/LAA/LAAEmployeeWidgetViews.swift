@@ -444,30 +444,44 @@ struct LAAWidgetUsageColumn: View {
     enum ResetForm: CaseIterable { case full, short, hidden, tight }
 
     /// Every layout the column tries, in order: all the rows with each
-    /// form, then one row fewer, down to the two weekly rows.
-    static var candidates: [(rows: [LAAWidgetUsageBuilder.Row], form: ResetForm)] {
-        (0...LAAWidgetUsageBuilder.dropOrder.count).flatMap { dropped in
-            ResetForm.allCases.map { (rows(dropping: dropped), $0) }
+    /// form, then one row fewer, down to the weekly rows.
+    static func candidates(for usage: WidgetUsageSnapshot?) -> [(rows: [LAAWidgetUsageBuilder.Row], form: ResetForm)] {
+        let allRows = LAAWidgetUsageBuilder.widgetRows(for: usage)
+        let drops = LAAWidgetUsageBuilder.dropOrder(for: usage)
+        return (0...drops.count).flatMap { dropped in
+            let kept = rows(from: allRows, dropOrder: drops, dropping: dropped)
+            return ResetForm.allCases.map { (kept, $0) }
         }
     }
 
+    static var candidates: [(rows: [LAAWidgetUsageBuilder.Row], form: ResetForm)] {
+        candidates(for: nil)
+    }
+
     var body: some View {
-        let candidates = Self.candidates
+        let allRows = LAAWidgetUsageBuilder.widgetRows(for: entry.usage)
+        let candidates = Self.candidates(for: entry.usage)
         // The first layout whose natural width and height fit; the last,
-        // the two weekly rows with truncating names, when none does.
+        // the weekly rows with truncating names, when none does.
         ViewThatFits(in: [.horizontal, .vertical]) {
             // One flat list: ViewThatFits needs each candidate's id unique.
             ForEach(0..<candidates.count, id: \.self) { index in
-                usageList(rows: candidates[index].rows, reset: candidates[index].form)
+                usageList(rows: candidates[index].rows, totalCount: allRows.count, reset: candidates[index].form)
             }
         }
         .laaTheme(themeID)
     }
 
+    private static func rows(from allRows: [LAAWidgetUsageBuilder.Row], dropOrder: [String], dropping count: Int) -> [LAAWidgetUsageBuilder.Row] {
+        let gone = Set(dropOrder.prefix(count))
+        return allRows.filter { !gone.contains($0.id) }
+    }
+
     /// The rows left once `count` have given way, still in widget order.
-    static func rows(dropping count: Int) -> [LAAWidgetUsageBuilder.Row] {
-        let gone = Set(LAAWidgetUsageBuilder.dropOrder.prefix(count))
-        return LAAWidgetUsageBuilder.widgetRows.filter { !gone.contains($0.id) }
+    static func rows(dropping count: Int, for usage: WidgetUsageSnapshot? = nil) -> [LAAWidgetUsageBuilder.Row] {
+        rows(from: LAAWidgetUsageBuilder.widgetRows(for: usage),
+             dropOrder: LAAWidgetUsageBuilder.dropOrder(for: usage),
+             dropping: count)
     }
 
     /// Whether the row at `index` opens its provider's group: it alone
@@ -476,8 +490,8 @@ struct LAAWidgetUsageColumn: View {
         index == 0 || rows[index - 1].provider != rows[index].provider
     }
 
-    private func usageList(rows: [Row], reset form: ResetForm) -> some View {
-        let hidden = LAAWidgetUsageBuilder.widgetRows.count - rows.count
+    private func usageList(rows: [Row], totalCount: Int, reset form: ResetForm) -> some View {
+        let hidden = totalCount - rows.count
         return VStack(alignment: .leading, spacing: 0) {
             Spacer(minLength: 0)
             ForEach(Array(rows.enumerated()), id: \.element.id) { index, row in

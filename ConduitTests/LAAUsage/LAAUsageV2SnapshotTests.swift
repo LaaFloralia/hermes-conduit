@@ -85,6 +85,29 @@ final class LAAUsageV2SnapshotTests: XCTestCase {
         XCTAssertEqual(dropped.indices.map { LAAWidgetUsageColumn.opensProvider(dropped, at: $0) }, [true, false, true])
     }
 
+    func testMultiUltraMediumWidgetDrawsSymmetricWeeklyRowsAndNeverDropsWeekly() throws {
+        let multi = entry(try F.multiUltraItems())
+        let rows = LAAWidgetUsageBuilder.widgetRows(for: multi.usage)
+        XCTAssertEqual(rows.map(\.label), ["Claude Ultra 7d", "Claude Ultra Mythos", "AI Ultra 7d", "AI Ultra 2 7d"])
+        XCTAssertEqual(rows.indices.map { LAAWidgetUsageColumn.opensProvider(rows, at: $0) }, [true, false, true, true])
+        let dropped = LAAWidgetUsageColumn.rows(dropping: 1, for: multi.usage)
+        XCTAssertEqual(dropped.map(\.label), ["Claude Ultra 7d", "AI Ultra 7d", "AI Ultra 2 7d"])
+        XCTAssertEqual(dropped.indices.map { LAAWidgetUsageColumn.opensProvider(dropped, at: $0) }, [true, true, true])
+
+        for (size, tag) in [(CGSize(width: 377, height: 175), "377x175"), (Self.proMaxMedium, "364x170"), (Self.compactMedium, "329x155")] {
+            for type in [DynamicTypeSize.large, .xLarge, .xxLarge, .accessibility3] {
+                for style in [UIUserInterfaceStyle.light, .dark] {
+                    let name = "v2-multi-ultra-\(tag)-\(type)-\(style == .dark ? "dark" : "light")"
+                    let count = try XCTUnwrap(try render(multi, size: size, style: style, dynamicTypeSize: type, name: name).rows, name)
+                    XCTAssertGreaterThanOrEqual(count, 3, "all three weekly rows must stay visible: \(name)")
+                    if type == .large { XCTAssertEqual(count, 4, name) }
+                }
+            }
+        }
+        try render(multi, size: Self.proMaxMedium, style: .light, mode: .accented, name: "v2-multi-ultra-364x170-tinted")
+        try render(multi, size: Self.proMaxMedium, style: .dark, mode: .accented, name: "v2-multi-ultra-364x170-dark-tinted")
+    }
+
     /// The timeline has an entry at Fable's reset; from then the Fable row
     /// is unknown while the other Claude rows keep their numbers.
     func testTimelineHandlesFableResetAndExpiry() throws {
@@ -123,6 +146,8 @@ final class LAAUsageV2SnapshotTests: XCTestCase {
         defer { UserDefaults.standard.set(saved, forKey: key) }
         let cases: [(String, [LAAUsageItem], String)] = [
             ("normal", try F.items(), ""),
+            ("multi-ultra", try F.multiUltraItems(ultraActive: true, ultra2Active: false), ""),
+            ("multi-ultra2-active", try F.multiUltraItems(ultraActive: false, ultra2Active: true), ""),
             ("google-open", try F.items(), "provider.google-ai-pro"),
             ("muse-open", try F.items(), "provider.muse"),
             ("others-open", try F.items(), "others"),

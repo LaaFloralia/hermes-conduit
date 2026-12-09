@@ -313,18 +313,27 @@ final class LAAHarnessSelectionTests: XCTestCase {
                                                             canChangeModel: true, canSwitchProvider: true)?.id, "pi-api-opus-medium")
         // Antigravity account labels and mid-session cross-provider row display.
         XCTAssertEqual(LAAWorkSessionStyle.accountLabel("ultra"), "Ultra")
+        XCTAssertEqual(LAAWorkSessionStyle.accountLabel("ultra2"), "Ultra 2")
+        XCTAssertEqual(LAAWorkSessionStyle.accountLabel("ultra3"), "Ultra 3")
+        XCTAssertEqual(LAAWorkSessionStyle.accountLabel("ultra10"), "Ultra 10")
+        XCTAssertEqual(LAAWorkSessionStyle.accountLabel("  Ultra2 "), "Ultra 2")
+        XCTAssertEqual(LAAWorkSessionStyle.accountLabel("ultra1"), "ultra1")
+        XCTAssertEqual(LAAWorkSessionStyle.accountLabel("ultra0"), "ultra0")
+        XCTAssertEqual(LAAWorkSessionStyle.accountLabel("ultra02"), "ultra02")
         XCTAssertEqual(LAAWorkSessionStyle.accountLabel("sub2"), "Pro (Sub2)")
         XCTAssertNil(LAAWorkSessionStyle.accountLabel(nil))
+        XCTAssertNil(LAAWorkSessionStyle.accountLabel("   "))
         let switchedJSON = #"""
         {"id":"ses_switch","name":"切替テスト","requestId":"r","workspaceId":"w","profile":"deepseek-flash-high",
          "requested":{"provider":"dsh","model":"[\"opencode-go\",\"deepseek-v4.1-flash\"]","effort":"high"},
          "observed":{"provider":"antigravity","model":"gemini-4-neon","effort":"high"},
-         "account":"sub2","runtimeVerified":true,"phase":"idle",
+         "account":"ultra2","runtimeVerified":true,"phase":"idle",
          "createdAt":"2026-11-29T00:00:00Z","updatedAt":"2026-11-29T00:00:00Z",
          "events":{"lastSeq":1,"oldestSeq":1,"cursor":"c"},"observation":{"available":true,"code":null}}
         """#
         let switched = try JSONDecoder().decode(LAAWorkSession.self, from: Data(switchedJSON.utf8))
-        XCTAssertEqual(switched.account, "sub2")
+        XCTAssertEqual(switched.account, "ultra2")
+        XCTAssertEqual(LAAWorkSessionStyle.accountLabel(switched.account), "Ultra 2")
         XCTAssertEqual(LAAWorkSessionStyle.model(switched, options: options), "Gemini 4 Neon High")
     }
 }

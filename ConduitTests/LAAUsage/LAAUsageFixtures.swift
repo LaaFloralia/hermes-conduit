@@ -64,10 +64,50 @@ enum LAAUsageFixtures {
     }
 
     static func google(_ sub: String, active: Bool, fiveHour: Double?, weekly: Double?,
-                       available: Bool = true, thirdParty: Any? = nil) -> [String: Any] {
-        quota("google-ai-pro-\(sub)", label: "Google \(sub.capitalized)",
+                       available: Bool = true, thirdParty: Any? = nil, label: String? = nil) -> [String: Any] {
+        quota("google-ai-pro-\(sub)", label: label ?? "Google \(sub.capitalized)",
               windows: [window("5時間", fiveHour, minutes: 300, reset: 2 * 3600), window("週間", weekly, minutes: 10_080, reset: 3 * 86_400)],
               thirdParty: thirdParty, available: available, group: "google-ai-pro", active: active)
+    }
+
+    /// Multi-Ultra feed (2026-12-09): Claude Ultra + primary AI Ultra + AI Ultra 2
+    /// (and optional AI Ultra 3 / legacy pool accounts).
+    static func multiUltraRows(fable fableValue: Any? = fable(32.0),
+                               ultraActive: Bool = true,
+                               ultra2Active: Bool = false,
+                               ultra2Available: Bool = true,
+                               includeUltra3: Bool = false,
+                               includeLegacyPool: Bool = false) -> [[String: Any]] {
+        var list: [[String: Any]] = [
+            quota("claude", label: "Claude", windows: [window("Session", 80, minutes: 300, reset: 7200),
+                                                       window("Weekly", 49, minutes: 10_080, reset: 4 * 86_400)],
+                  fable: fableValue),
+            google("ultra", active: ultraActive, fiveHour: 91, weekly: 88,
+                   thirdParty: thirdParty(96.0, 92.5), label: "Gemini primary@example.com"),
+            google("ultra2", active: ultra2Active, fiveHour: ultra2Available ? 74 : nil, weekly: ultra2Available ? 62 : nil,
+                   available: ultra2Available, thirdParty: ultra2Available ? thirdParty(84.0, 79.5) : nil,
+                   label: "Gemini second@example.com"),
+        ]
+        if includeUltra3 {
+            list.append(google("ultra3", active: false, fiveHour: 55, weekly: 44,
+                               thirdParty: thirdParty(70.0, 65.0), label: "Gemini third@example.com"))
+        }
+        if includeLegacyPool {
+            list.append(google("sub2", active: false, fiveHour: 83, weekly: 75))
+            list.append(google("sub3", active: false, fiveHour: 20, weekly: 30))
+        }
+        return list
+    }
+
+    static func multiUltraItems(fable: Any? = fable(32.0),
+                                ultraActive: Bool = true,
+                                ultra2Active: Bool = false,
+                                ultra2Available: Bool = true,
+                                includeUltra3: Bool = false,
+                                includeLegacyPool: Bool = false) throws -> [LAAUsageItem] {
+        try decode(multiUltraRows(fable: fable, ultraActive: ultraActive, ultra2Active: ultra2Active,
+                                  ultra2Available: ultra2Available, includeUltra3: includeUltra3,
+                                  includeLegacyPool: includeLegacyPool))
     }
 
     /// Muse's weekly Free allowance as Bridge passes usage-meters' reading

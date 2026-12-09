@@ -300,13 +300,15 @@ struct LAAUsageView: View {
         .accessibilityIdentifier("laa.usage.group.\(id)")
     }
 
-    /// AI Ultra and Muse. AI Ultra's top rows are the Ultra account's own,
-    /// shown once; opened, it lists Pro1・Pro2・Pro3. Muse's are the account
-    /// in use; opened, its three accounts. 「Active」 marks the account in use.
+    /// AI Ultra (primary + sibling cards for ultra2, ultra3, ...) and Muse.
+    /// Primary AI Ultra shows `ultra` with its Active badge, age, 5h/7d/3p windows,
+    /// and a disclosure chevron only when legacy poolAccounts (`sub2`–`sub4`) exist.
+    /// Additional Ultra seats render immediately as sibling top-level cards.
     @ViewBuilder private func accountCard(_ slot: LAAWidgetUsageBuilder.Slot, accounts: [LAAUsageItem]) -> some View {
         let id = "provider.\(slot.provider)"
         let google = slot.provider == LAAWidgetUsageBuilder.googleGroup
         let listed = google ? LAAUsageCardModel.poolAccounts(accounts) : accounts
+        let extraUltras = google ? LAAUsageCardModel.additionalUltraAccounts(accounts) : []
         let expandable = !listed.isEmpty
         let open = expandable && isOpen(id)
         let shown = LAAUsageCardModel.displayedAccount(accounts, provider: slot.provider)
@@ -341,6 +343,20 @@ struct LAAUsageView: View {
                     }
                     .accessibilityElement(children: .contain)
                     .accessibilityIdentifier("laa.usage.account.\(account.id)")
+                }
+            }
+        }
+        if google {
+            ForEach(extraUltras) { extraUltra in
+                let cardProvider = LAAUsageCardModel.cardProviderID(for: extraUltra)
+                LAAUsageProviderCard(provider: cardProvider,
+                                     name: LAAUsageCardModel.accountName(extraUltra),
+                                     windows: LAAUsageCardModel.windows(provider: cardProvider, item: extraUltra, now: evaluatedAt),
+                                     note: age(extraUltra), now: evaluatedAt) {
+                    if extraUltra.active == true {
+                        Text(verbatim: LAACopy.Usage.inUse).laaTextStyle(.note).foregroundStyle(LAAColor.link)
+                            .accessibilityIdentifier("laa.usage.active.\(extraUltra.id)")
+                    }
                 }
             }
         }

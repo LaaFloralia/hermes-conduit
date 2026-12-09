@@ -268,5 +268,39 @@ final class LAAUsageWidgetTests: XCTestCase {
         XCTAssertEqual(LAAUsageLabel.window(try window("Session", 300)), "Session")
         XCTAssertEqual(LAAUsageLabel.window(try window("Claude/GPT", nil)), "Claude/GPT")
     }
+
+    func testMultiUltraSnapshotRoundTripAndUnavailableUltra2PreservesSymmetricLayout() throws {
+        let ultra1 = try item("google-ai-pro-ultra", label: "Gemini first@example.com",
+                              windows: [weekly(95, minutes: 300, label: "5時間"), weekly(88, label: "週間")],
+                              detail: ["freshUntil": "2026-10-31T00:10:00Z"])
+        let ultra2 = try item("google-ai-pro-ultra2", label: "Gemini second@example.com",
+                              windows: [weekly(70, minutes: 300, label: "5時間"), weekly(60, label: "週間")],
+                              detail: ["freshUntil": "2026-10-31T00:10:00Z"])
+        let claude = try item("claude", windows: [weekly(50)])
+        let snapshot = LAAWidgetUsageBuilder.make(items: [claude, ultra1, ultra2], receivedAt: now)
+        let decoded = try JSONDecoder().decode(WidgetUsageSnapshot.self, from: JSONEncoder().encode(snapshot))
+        XCTAssertEqual(decoded, snapshot)
+        XCTAssertEqual(LAAWidgetUsageBuilder.widgetMeters(decoded).map(\.id), [
+            "provider.claude.quota.weekly",
+            "provider.claude.quota.fable",
+            "provider.google-ai-pro.quota.weekly",
+            "provider.google-ai-pro-ultra2.quota.weekly",
+        ])
+        let text = String(decoding: try JSONEncoder().encode(decoded), as: UTF8.self)
+        XCTAssertFalse(text.contains("@"))
+        XCTAssertFalse(text.contains("Gemini"))
+
+        // When ultra2 is reported unavailable, it still keeps a missing meter so the widget stays symmetric.
+        let unavailUltra2 = try unavailable("google-ai-pro-ultra2", label: "Gemini second@example.com")
+        let partial = LAAWidgetUsageBuilder.make(items: [claude, ultra1, unavailUltra2], receivedAt: now)
+        let partialRows = LAAWidgetUsageBuilder.widgetMeters(partial)
+        XCTAssertEqual(partialRows.map(\.id), [
+            "provider.claude.quota.weekly",
+            "provider.claude.quota.fable",
+            "provider.google-ai-pro.quota.weekly",
+            "provider.google-ai-pro-ultra2.quota.weekly",
+        ])
+        XCTAssertEqual(partialRows.last?.available, false)
+    }
 }
 #endif

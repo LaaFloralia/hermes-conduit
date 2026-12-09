@@ -170,6 +170,134 @@ final class LAAUsageV2ModelTests: XCTestCase {
         XCTAssertEqual(appMarks, expected)
         XCTAssertEqual(LAAWidgetUsageBuilder.widgetRows.map { LAAUsageProviderMark.asset(for: $0.provider) },
                        ["LAAClaudeMark", "LAAClaudeMark", "LAAAntigravityMark", "LAAAntigravityMark"])
+        XCTAssertEqual(LAAUsageProviderMark.asset(for: "google-ai-pro-ultra2"), "LAAAntigravityMark")
+        XCTAssertEqual(LAAUsageProviderMark.asset(for: "google-ai-pro-ultra3"), "LAAAntigravityMark")
+    }
+
+    func testIDKeyedGoogleAccountNamingSortingAndMultiUltraSplitting() throws {
+        // ID-keyed parsing (never positional, never upstream label/email/Gemini).
+        XCTAssertEqual(LAAWidgetUsageBuilder.googleAccountName(forItemID: "provider.google-ai-pro-ultra.quota"), "AI Ultra")
+        XCTAssertEqual(LAAWidgetUsageBuilder.googleAccountName(forItemID: "provider.google-ai-pro-ultra2.quota"), "AI Ultra 2")
+        XCTAssertEqual(LAAWidgetUsageBuilder.googleAccountName(forItemID: "provider.google-ai-pro-ultra3.quota"), "AI Ultra 3")
+        XCTAssertEqual(LAAWidgetUsageBuilder.googleAccountName(forItemID: "provider.google-ai-pro-ultra10.quota"), "AI Ultra 10")
+        XCTAssertEqual(LAAWidgetUsageBuilder.googleAccountName(forItemID: "provider.google-ai-pro-sub2.quota"), "Pro1")
+        XCTAssertEqual(LAAWidgetUsageBuilder.googleAccountName(forItemID: "provider.google-ai-pro-sub3.quota"), "Pro2")
+        XCTAssertEqual(LAAWidgetUsageBuilder.googleAccountName(forItemID: "provider.google-ai-pro-sub4.quota"), "Pro3")
+        XCTAssertNil(LAAWidgetUsageBuilder.ultraSeatNumber(forAccountID: "ultra0"))
+        XCTAssertNil(LAAWidgetUsageBuilder.ultraSeatNumber(forAccountID: "ultra1"))
+        XCTAssertNil(LAAWidgetUsageBuilder.ultraSeatNumber(forAccountID: "ultra02"))
+        XCTAssertNil(LAAWidgetUsageBuilder.ultraSeatNumber(forAccountID: "sub2"))
+
+        // Deterministic sort order regardless of upstream array order.
+        let shuffled = try F.decode([
+            F.google("sub4", active: false, fiveHour: 10, weekly: 20, label: "Gemini sub4@example.com"),
+            F.google("ultra10", active: false, fiveHour: 40, weekly: 50, label: "Gemini u10@example.com"),
+            F.google("ultra2", active: true, fiveHour: 74, weekly: 62, label: "Gemini u2@example.com"),
+            F.google("sub2", active: false, fiveHour: 83, weekly: 75, label: "Gemini sub2@example.com"),
+            F.google("ultra", active: false, fiveHour: 91, weekly: 88, label: "Gemini u1@example.com"),
+            F.google("ultra3", active: false, fiveHour: 55, weekly: 44, label: "Gemini u3@example.com"),
+            F.google("sub3", active: false, fiveHour: 20, weekly: 30, label: "Gemini sub3@example.com"),
+        ])
+        let sorted = LAAUsageCardModel.accounts(shuffled)
+        XCTAssertEqual(sorted.map(\.id), [
+            "provider.google-ai-pro-ultra.quota",
+            "provider.google-ai-pro-ultra2.quota",
+            "provider.google-ai-pro-ultra3.quota",
+            "provider.google-ai-pro-ultra10.quota",
+            "provider.google-ai-pro-sub2.quota",
+            "provider.google-ai-pro-sub3.quota",
+            "provider.google-ai-pro-sub4.quota",
+        ])
+        let names = sorted.map(LAAUsageCardModel.accountName)
+        XCTAssertEqual(names, ["AI Ultra", "AI Ultra 2", "AI Ultra 3", "AI Ultra 10", "Pro1", "Pro2", "Pro3"])
+        XCTAssertFalse(names.contains { $0.contains("@") || $0.contains("Gemini") })
+        XCTAssertEqual(LAAUsageCardModel.ultraAccounts(sorted).map(\.id), [
+            "provider.google-ai-pro-ultra.quota",
+            "provider.google-ai-pro-ultra2.quota",
+            "provider.google-ai-pro-ultra3.quota",
+            "provider.google-ai-pro-ultra10.quota",
+        ])
+        XCTAssertEqual(LAAUsageCardModel.additionalUltraAccounts(sorted).map(\.id), [
+            "provider.google-ai-pro-ultra2.quota",
+            "provider.google-ai-pro-ultra3.quota",
+            "provider.google-ai-pro-ultra10.quota",
+        ])
+        XCTAssertEqual(LAAUsageCardModel.poolAccounts(sorted).map(LAAUsageCardModel.accountName), ["Pro1", "Pro2", "Pro3"])
+        XCTAssertEqual(LAAUsageCardModel.cardProviderID(for: sorted[0]), "google-ai-pro")
+        XCTAssertEqual(LAAUsageCardModel.cardProviderID(for: sorted[1]), "google-ai-pro-ultra2")
+
+        // Without legacy Pro rows, poolAccounts is empty so primary AI Ultra has no disclosure chevron.
+        let cleanMulti = LAAUsageCardModel.accounts(try F.multiUltraItems(ultraActive: false, ultra2Active: true))
+        XCTAssertTrue(LAAUsageCardModel.poolAccounts(cleanMulti).isEmpty)
+        XCTAssertEqual(LAAUsageCardModel.ultraAccounts(cleanMulti).map(LAAUsageCardModel.accountName), ["AI Ultra", "AI Ultra 2"])
+        XCTAssertEqual(LAAUsageCardModel.displayedAccount(cleanMulti, provider: "google-ai-pro")?.id,
+                       "provider.google-ai-pro-ultra.quota")
+        XCTAssertEqual(LAAUsageCardModel.displayedAccount(cleanMulti, provider: "google-ai-pro")?.active, false)
+        let extra = try XCTUnwrap(LAAUsageCardModel.additionalUltraAccounts(cleanMulti).first)
+        XCTAssertEqual(extra.id, "provider.google-ai-pro-ultra2.quota")
+        XCTAssertEqual(extra.active, true)
+        let extraWindows = LAAUsageCardModel.windows(provider: LAAUsageCardModel.cardProviderID(for: extra), item: extra, now: now)
+        XCTAssertEqual(extraWindows.map(\.label), ["5h", "7d", "Claude (3p) 5h", "Claude (3p) 7d"])
+        XCTAssertEqual(extraWindows.map(\.remainingPercent), [74, 62, 84, 79.5])
+
+        // Unavailable ultra2 renders unknown windows, never 0%.
+        let unavailMulti = LAAUsageCardModel.accounts(try F.multiUltraItems(ultra2Available: false))
+        let unavailExtra = try XCTUnwrap(LAAUsageCardModel.additionalUltraAccounts(unavailMulti).first)
+        let unavailWindows = LAAUsageCardModel.windows(provider: LAAUsageCardModel.cardProviderID(for: unavailExtra),
+                                                       item: unavailExtra, now: now)
+        XCTAssertEqual(unavailWindows.map(\.label), ["5h", "7d"])
+        XCTAssertEqual(unavailWindows.map(\.remainingPercent), [nil, nil])
+    }
+
+    func testMultiUltraWidgetLayoutAndScalability() throws {
+        // Two Ultra seats: snapshot keeps weekly meters first, builds 7d and 5h for both seats,
+        // and widgetRows(for:) renders symmetric weekly layout while dropOrder drops only Mythos.
+        let usage = LAAWidgetUsageBuilder.make(items: try F.multiUltraItems(), receivedAt: now)
+        XCTAssertEqual(usage.meters.map(\.id), [
+            "provider.claude.quota.weekly",
+            "provider.google-ai-pro.quota.weekly",
+            "provider.google-ai-pro-ultra2.quota.weekly",
+            "provider.claude.quota.fable",
+            "provider.google-ai-pro.quota.session",
+            "provider.google-ai-pro-ultra2.quota.session",
+        ])
+        XCTAssertEqual(usage.meters.map(\.label), [
+            "Claude Ultra 7d", "AI Ultra 7d", "AI Ultra 2 7d",
+            "Claude Ultra Mythos", "AI Ultra 5h", "AI Ultra 2 5h",
+        ])
+        let widgetRows = LAAWidgetUsageBuilder.widgetRows(for: usage)
+        XCTAssertEqual(widgetRows.map(\.label), ["Claude Ultra 7d", "Claude Ultra Mythos", "AI Ultra 7d", "AI Ultra 2 7d"])
+        XCTAssertEqual(widgetRows.map(\.provider), ["claude", "claude", "google-ai-pro", "google-ai-pro-ultra2"])
+        XCTAssertEqual(widgetRows.map { LAAUsageProviderMark.asset(for: $0.provider) },
+                       ["LAAClaudeMark", "LAAClaudeMark", "LAAAntigravityMark", "LAAAntigravityMark"])
+        XCTAssertEqual(LAAWidgetUsageBuilder.dropOrder(for: usage), ["provider.claude.quota.fable"])
+
+        let shown = LAAWidgetUsageBuilder.widgetMeters(usage)
+        XCTAssertEqual(shown.map(\.label), ["Claude Ultra 7d", "Claude Ultra Mythos", "AI Ultra 7d", "AI Ultra 2 7d"])
+        XCTAssertEqual(shown.map(\.remainingPercent), [49, 32, 88, 62])
+
+        // Encoded snapshot never leaks email addresses or "Gemini".
+        let encoded = String(decoding: try JSONEncoder().encode(usage), as: UTF8.self)
+        XCTAssertFalse(encoded.contains("@"))
+        XCTAssertFalse(encoded.contains("Gemini"))
+
+        // Offline outage retains ultra2's last-known reading.
+        let retained = LAAWidgetUsageBuilder.make(items: [], receivedAt: now.addingTimeInterval(300), previous: usage)
+        XCTAssertEqual(LAAWidgetUsageBuilder.widgetMeters(retained).map(\.id), [
+            "provider.claude.quota.weekly",
+            "provider.claude.quota.fable",
+            "provider.google-ai-pro.quota.weekly",
+            "provider.google-ai-pro-ultra2.quota.weekly",
+        ])
+        XCTAssertTrue(LAAWidgetUsageBuilder.widgetMeters(retained).allSatisfy(\.retained))
+
+        // Three Ultra seats scale dynamically without hardcoding.
+        let triple = LAAWidgetUsageBuilder.make(items: try F.multiUltraItems(includeUltra3: true), receivedAt: now)
+        XCTAssertEqual(LAAWidgetUsageBuilder.widgetRows(for: triple).map(\.label), [
+            "Claude Ultra 7d", "Claude Ultra Mythos", "AI Ultra 7d", "AI Ultra 2 7d", "AI Ultra 3 7d"
+        ])
+        XCTAssertEqual(LAAWidgetUsageBuilder.widgetMeters(triple).map(\.remainingPercent), [49, 32, 88, 62, 44])
+        XCTAssertEqual(LAAWidgetUsageBuilder.dropOrder(for: triple), ["provider.claude.quota.fable"])
     }
 
     func testAZeroFableStillLeavesOrdinaryClaudeAlone() throws {

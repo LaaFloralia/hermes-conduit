@@ -620,7 +620,15 @@ enum LAAWorkSessionStyle {
     static func accountLabel(_ raw: String?) -> String? {
         guard let raw = raw?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased(), !raw.isEmpty else { return nil }
         if raw == "ultra" { return "Ultra" }
-        if raw.hasPrefix("sub"), raw.count > 3, raw.dropFirst(3).allSatisfy(\.isNumber) {
+        if raw.hasPrefix("ultra") {
+            let suffix = raw.dropFirst("ultra".count)
+            if !suffix.isEmpty, suffix.first != "0",
+               suffix.allSatisfy({ $0.isASCII && $0.isNumber }),
+               let number = Int(suffix), number >= 2 {
+                return "Ultra \(number)"
+            }
+        }
+        if raw.hasPrefix("sub"), raw.count > 3, raw.dropFirst(3).allSatisfy({ $0.isASCII && $0.isNumber }) {
             return "Pro (Sub\(raw.dropFirst(3)))"
         }
         return raw

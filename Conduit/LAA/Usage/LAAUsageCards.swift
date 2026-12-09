@@ -42,32 +42,61 @@ enum LAAUsageCardModel {
         return nil
     }
 
-    /// A grouped service's accounts in display order: AI Ultra's Ultra
-    /// account then Pro1・Pro2・Pro3 (pool sub2・sub3・sub4); Muse's Muse1・
-    /// Muse2・Muse3 in id order.
+    /// A grouped service's accounts in deterministic display order:
+    /// Google Ultra seats (`ultra`, `ultra2`, `ultra3`, ...) numerically,
+    /// then legacy pool accounts (`sub2`, `sub3`, `sub4`), then any other by id.
     static func accounts(_ items: [LAAUsageItem], group: String = LAAWidgetUsageBuilder.googleGroup) -> [LAAUsageItem] {
-        let order = LAAWidgetUsageBuilder.googleAccounts.map(\.id)
-        func rank(_ item: LAAUsageItem) -> Int { order.firstIndex(of: item.id) ?? order.count }
-        return items.filter { $0.group == group && $0.kind == "quota" && $0.source == "codexbar-usage-proxy" }
-            .sorted { rank($0) != rank($1) ? rank($0) < rank($1) : $0.id < $1.id }
+        let filtered = items.filter { $0.group == group && $0.kind == "quota" && $0.source == "codexbar-usage-proxy" }
+        if group == LAAWidgetUsageBuilder.googleGroup {
+            return filtered.sorted {
+                LAAWidgetUsageBuilder.googleAccountSortKey(forItemID: $0.id) < LAAWidgetUsageBuilder.googleAccountSortKey(forItemID: $1.id)
+            }
+        }
+        return filtered.sorted { $0.id < $1.id }
     }
 
-    /// The account a card's top rows speak for: AI Ultra's own account
+    /// The account a card's top rows speak for: AI Ultra's primary `ultra` account
     /// (never a pool account), Muse's account in use.
     static func displayedAccount(_ accounts: [LAAUsageItem], provider: String) -> LAAUsageItem? {
         if provider == LAAWidgetUsageBuilder.googleGroup { return LAAWidgetUsageBuilder.ultraAccount(accounts) }
         return LAAWidgetUsageBuilder.activeAccount(accounts) ?? accounts.first
     }
 
-    /// The pool accounts listed when AI Ultra opens: Pro1・Pro2・Pro3.
-    static func poolAccounts(_ accounts: [LAAUsageItem]) -> [LAAUsageItem] {
-        accounts.filter { $0.id != LAAWidgetUsageBuilder.googleAccounts[0].id }
+    /// All Google AI Ultra accounts (`ultra`, `ultra2`, `ultra3`, ...) in seat order.
+    static func ultraAccounts(_ accounts: [LAAUsageItem]) -> [LAAUsageItem] {
+        accounts.filter(LAAWidgetUsageBuilder.isUltraAccount)
+            .sorted {
+                LAAWidgetUsageBuilder.googleAccountSortKey(forItemID: $0.id) < LAAWidgetUsageBuilder.googleAccountSortKey(forItemID: $1.id)
+            }
     }
 
-    /// The code-owned name: `AI Ultra`, `Pro1`…; never an address or the
-    /// feed's label for a Google account.
+    /// Additional Ultra accounts beyond primary `ultra` (`ultra2`, `ultra3`, ...),
+    /// rendered as top-level sibling cards beside the primary AI Ultra card.
+    static func additionalUltraAccounts(_ accounts: [LAAUsageItem]) -> [LAAUsageItem] {
+        ultraAccounts(accounts).filter { (LAAWidgetUsageBuilder.ultraSeatNumber(forItemID: $0.id) ?? 0) >= 2 }
+    }
+
+    /// Legacy non-Ultra pool accounts listed when AI Ultra opens: Pro1・Pro2・Pro3.
+    static func poolAccounts(_ accounts: [LAAUsageItem]) -> [LAAUsageItem] {
+        accounts.filter { !LAAWidgetUsageBuilder.isUltraAccount($0) }
+    }
+
+    /// Card provider identifier for a Google account item:
+    /// `ultra` -> `"google-ai-pro"`, `ultra2` -> `"google-ai-pro-ultra2"`.
+    static func cardProviderID(for item: LAAUsageItem) -> String {
+        if let seat = LAAWidgetUsageBuilder.ultraSeatNumber(forItemID: item.id) {
+            return LAAWidgetUsageBuilder.ultraProviderID(seat: seat)
+        }
+        if let aid = LAAWidgetUsageBuilder.googleAccountID(for: item.id) {
+            return "\(LAAWidgetUsageBuilder.googleGroup)-\(aid)"
+        }
+        return item.group ?? LAAWidgetUsageBuilder.googleGroup
+    }
+
+    /// The code-owned name keyed strictly by ID: `AI Ultra`, `AI Ultra 2`, `Pro1`…;
+    /// never an address, upstream feed label, or `"Gemini"` for a Google account.
     static func accountName(_ item: LAAUsageItem) -> String {
-        if let known = LAAWidgetUsageBuilder.googleAccounts.first(where: { $0.id == item.id }) { return known.name }
+        if let known = LAAWidgetUsageBuilder.googleAccountName(forItemID: item.id) { return known }
         if item.group == LAAWidgetUsageBuilder.googleGroup { return "Pro" }
         return item.label.isEmpty ? item.id : item.label
     }
@@ -110,7 +139,9 @@ enum LAAUsageCardModel {
         }
         let present = [LAAWidgetUsageBuilder.Period.fiveHour, .weekly].compactMap(window)
         var rows = present.isEmpty ? [unknown(.fiveHour), unknown(.weekly)] : present
-        if provider == LAAWidgetUsageBuilder.googleGroup, let item, usable {
+        let isGoogleProvider = provider == LAAWidgetUsageBuilder.googleGroup
+            || provider.hasPrefix("\(LAAWidgetUsageBuilder.googleGroup)-")
+        if isGoogleProvider, let item, usable {
             let tp = item.thirdPartyWindows(at: now)
             if !tp.isEmpty {
                 let byID = Dictionary(uniqueKeysWithValues: tp.compactMap { entry in entry.id.map { ($0, entry) } })

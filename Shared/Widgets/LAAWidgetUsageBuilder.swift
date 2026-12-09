@@ -69,14 +69,100 @@ enum LAAWidgetUsageBuilder {
     static var activeCardSlots: [Slot] { slots.filter { !$0.isOnHold } }
     static var onHoldCardSlots: [Slot] { slots.filter(\.isOnHold) }
 
-    /// The Google group's accounts in display order with their names: the
-    /// Ultra account, then the pool accounts sub2・sub3・sub4 as Pro1・Pro2・Pro3.
-    static let googleAccounts: [(id: String, name: String)] = [
-        ("provider.google-ai-pro-ultra.quota", aiUltraName),
-        ("provider.google-ai-pro-sub2.quota", "Pro1"),
-        ("provider.google-ai-pro-sub3.quota", "Pro2"),
-        ("provider.google-ai-pro-sub4.quota", "Pro3"),
-    ]
+    /// Primary Google AI Ultra item ID (`ultra`). Additional Ultra seats use
+    /// `provider.google-ai-pro-ultra<N>.quota` (`N >= 2`).
+    static let primaryUltraItemID = "provider.\(googleGroup)-ultra.quota"
+    private static let googleItemPrefix = "provider.\(googleGroup)-"
+    private static let googleItemSuffix = ".quota"
+
+    /// Extracts `<aid>` from `provider.google-ai-pro-<aid>.quota` without regex compilation.
+    static func googleAccountID(for itemID: String) -> String? {
+        guard itemID.hasPrefix(googleItemPrefix), itemID.hasSuffix(googleItemSuffix),
+              itemID.count > googleItemPrefix.count + googleItemSuffix.count else { return nil }
+        return String(itemID.dropFirst(googleItemPrefix.count).dropLast(googleItemSuffix.count))
+    }
+
+    /// Parses a Google account ID into its 1-based Ultra seat number:
+    /// `"ultra"` -> `1`, `"ultra<N>"` (`N >= 2`, ASCII digits without leading zero) -> `N`.
+    static func ultraSeatNumber(forAccountID accountID: String) -> Int? {
+        if accountID == "ultra" { return 1 }
+        guard accountID.hasPrefix("ultra") else { return nil }
+        let suffix = accountID.dropFirst("ultra".count)
+        guard !suffix.isEmpty, suffix.first != "0",
+              suffix.allSatisfy({ $0.isASCII && $0.isNumber }),
+              let number = Int(suffix), number >= 2 else { return nil }
+        return number
+    }
+
+    static func ultraSeatNumber(forItemID itemID: String) -> Int? {
+        guard let aid = googleAccountID(for: itemID) else { return nil }
+        return ultraSeatNumber(forAccountID: aid)
+    }
+
+    /// Maps a widget row / card provider ID to its 1-based Ultra seat number:
+    /// `"google-ai-pro"` -> `1`, `"google-ai-pro-ultra2"` -> `2`.
+    static func ultraSeatNumber(forWidgetProvider provider: String) -> Int? {
+        if provider == googleGroup { return 1 }
+        let prefix = "\(googleGroup)-"
+        guard provider.hasPrefix(prefix) else { return nil }
+        return ultraSeatNumber(forAccountID: String(provider.dropFirst(prefix.count)))
+    }
+
+    /// Extracts an additional Ultra seat (`>= 2`) from a `WidgetUsageMeter.id`
+    /// such as `"provider.google-ai-pro-ultra2.quota.weekly"`.
+    static func additionalUltraSeat(forMeterID meterID: String) -> Int? {
+        let prefix = "provider.\(googleGroup)-"
+        guard meterID.hasPrefix(prefix) else { return nil }
+        let rest = meterID.dropFirst(prefix.count)
+        guard let dot = rest.firstIndex(of: ".") else { return nil }
+        guard let seat = ultraSeatNumber(forAccountID: String(rest[..<dot])), seat >= 2 else { return nil }
+        return seat
+    }
+
+    static func isUltraAccount(_ item: LAAUsageItem) -> Bool {
+        item.kind == "quota" && ultraSeatNumber(forItemID: item.id) != nil
+    }
+
+    /// Card and widget provider ID for an Ultra seat: seat 1 keeps `"google-ai-pro"`
+    /// for existing snapshot/accessibility IDs; seat `N >= 2` uses `"google-ai-pro-ultra<N>"`.
+    static func ultraProviderID(seat: Int) -> String {
+        seat == 1 ? googleGroup : "\(googleGroup)-ultra\(seat)"
+    }
+
+    static func ultraDisplayName(seat: Int) -> String {
+        seat == 1 ? aiUltraName : "\(aiUltraName) \(seat)"
+    }
+
+    /// Code-owned display name keyed strictly by item ID. Never exposes upstream
+    /// feed labels, email addresses, or `"Gemini"`.
+    static func googleAccountName(forItemID itemID: String) -> String? {
+        guard let aid = googleAccountID(for: itemID) else { return nil }
+        if let seat = ultraSeatNumber(forAccountID: aid) {
+            return ultraDisplayName(seat: seat)
+        }
+        switch aid {
+        case "sub2": return "Pro1"
+        case "sub3": return "Pro2"
+        case "sub4": return "Pro3"
+        default: return nil
+        }
+    }
+
+    /// Deterministic sort key for Google accounts:
+    /// `ultra` (0), then `ultra2`, `ultra3`, ... numerically, then `sub2`/`sub3`/`sub4`,
+    /// then any other by item ID.
+    static func googleAccountSortKey(forItemID itemID: String) -> (Int, Int, String) {
+        guard let aid = googleAccountID(for: itemID) else { return (2, 0, itemID) }
+        if let seat = ultraSeatNumber(forAccountID: aid) {
+            return (0, seat == 1 ? 0 : seat, itemID)
+        }
+        switch aid {
+        case "sub2": return (1, 2, itemID)
+        case "sub3": return (1, 3, itemID)
+        case "sub4": return (1, 4, itemID)
+        default: return (2, 0, itemID)
+        }
+    }
 
         // MARK: The widget's five readings
 
@@ -129,17 +215,82 @@ enum LAAWidgetUsageBuilder {
     static let snapshotOrder: [Row] = widgetRows.filter { $0.period == .weekly }
         + widgetRows.filter { $0.period != .weekly }
 
+    /// Snapshot-aware widget rows: single-Ultra feeds keep `widgetRows` unchanged;
+    /// when `ultra2` (or future `ultra<N>`) is present, render the symmetric weekly
+    /// layout `Claude Ultra 7d / Mythos`, `AI Ultra 7d`, `AI Ultra 2 7d`, ...
+    static func widgetRows(for snapshot: WidgetUsageSnapshot?) -> [Row] {
+        let extraSeats = additionalUltraSeats(in: snapshot)
+        guard !extraSeats.isEmpty else { return widgetRows }
+        var rows: [Row] = [
+            Row(provider: "claude", name: claudeName, period: .weekly),
+            Row(provider: "claude", name: claudeName, period: .fable),
+            Row(provider: googleGroup, name: aiUltraName, period: .weekly),
+        ]
+        for seat in extraSeats {
+            rows.append(Row(provider: ultraProviderID(seat: seat), name: ultraDisplayName(seat: seat), period: .weekly))
+        }
+        return rows
+    }
+
+    /// Snapshot-aware drop order: single-Ultra drops `AI Ultra 5h`, then `Mythos`;
+    /// multi-Ultra drops only `Mythos` so all weekly rows (`Claude Ultra 7d`,
+    /// `AI Ultra 7d`, `AI Ultra 2 7d`, ...) never drop.
+    static func dropOrder(for snapshot: WidgetUsageSnapshot?) -> [String] {
+        guard !additionalUltraSeats(in: snapshot).isEmpty else { return dropOrder }
+        return [widgetRows[1].id]
+    }
+
+    static func additionalUltraSeats(in items: [LAAUsageItem]) -> [Int] {
+        Array(Set(items.compactMap { item -> Int? in
+            guard item.kind == "quota", let seat = ultraSeatNumber(forItemID: item.id), seat >= 2 else { return nil }
+            return seat
+        })).sorted()
+    }
+
+    static func additionalUltraSeats(in snapshot: WidgetUsageSnapshot?) -> [Int] {
+        guard let snapshot else { return [] }
+        return Array(Set(snapshot.meters.compactMap { additionalUltraSeat(forMeterID: $0.id) })).sorted()
+    }
+
+    private static func snapshotRows(extraUltraSeats: [Int]) -> [Row] {
+        guard !extraUltraSeats.isEmpty else { return snapshotOrder }
+        var weekly: [Row] = [
+            Row(provider: "claude", name: claudeName, period: .weekly),
+            Row(provider: googleGroup, name: aiUltraName, period: .weekly),
+        ]
+        var other: [Row] = [
+            Row(provider: "claude", name: claudeName, period: .fable),
+            Row(provider: googleGroup, name: aiUltraName, period: .fiveHour),
+        ]
+        for seat in extraUltraSeats {
+            let provider = ultraProviderID(seat: seat)
+            let name = ultraDisplayName(seat: seat)
+            weekly.append(Row(provider: provider, name: name, period: .weekly))
+            other.append(Row(provider: provider, name: name, period: .fiveHour))
+        }
+        return weekly + other
+    }
+
     /// The snapshot's meters the widget draws, in widget order. Rows saved by
     /// an older build that no longer have a place (OpenCode, the balances, a
     /// retired provider) never render; a missing row is unknown.
     static func widgetMeters(_ snapshot: WidgetUsageSnapshot?) -> [WidgetUsageMeter] {
         guard let snapshot else { return [] }
-        return widgetRows.compactMap { row in snapshot.meters.first { $0.id == row.id } }
+        return widgetRows(for: snapshot).compactMap { row in snapshot.meters.first { $0.id == row.id } }
     }
 
     static func make(items: [LAAUsageItem], receivedAt: Date = Date(), previous: WidgetUsageSnapshot? = nil) -> WidgetUsageSnapshot {
         let feed = items.filter { $0.source == "codexbar-usage-proxy" }
-        let meters = snapshotOrder.compactMap { row -> WidgetUsageMeter? in
+        let feedExtraSeats = additionalUltraSeats(in: feed)
+        let extraSeats: [Int]
+        if !feedExtraSeats.isEmpty {
+            extraSeats = feedExtraSeats
+        } else if feed.isEmpty {
+            extraSeats = additionalUltraSeats(in: previous)
+        } else {
+            extraSeats = []
+        }
+        let meters = snapshotRows(extraUltraSeats: extraSeats).compactMap { row -> WidgetUsageMeter? in
             let reading = meter(for: row, feed: feed, receivedAt: receivedAt)
             let prior = previous?.meters.first { $0.id == row.id && $0.hasRecordedValue(at: receivedAt) }
             switch reading {
@@ -174,10 +325,9 @@ enum LAAWidgetUsageBuilder {
 
     private static func meter(for row: Row, feed: [LAAUsageItem], receivedAt: Date) -> Reading {
         let item: LAAUsageItem
-        if row.provider == googleGroup {
-            // The Ultra account, as the card's top rows: the widget and the
-            // screen read the same item.
-            guard let ultra = ultraAccount(feed) else { return .unanswered(reported: false) }
+        if let seat = ultraSeatNumber(forWidgetProvider: row.provider) {
+            // Each Ultra seat reads its own quota item keyed by account ID.
+            guard let ultra = ultraAccount(feed, seat: seat) else { return .unanswered(reported: false) }
             item = ultra
         } else {
             guard let found = feed.first(where: { $0.id.hasPrefix("provider.\(row.provider).") && $0.kind == "quota" }) else {
@@ -205,9 +355,21 @@ enum LAAWidgetUsageBuilder {
                             resetsAt: LAAUsageItem.date(reset), receivedAt: receivedAt))
     }
 
-    /// The AI Ultra account's own quota item (never a pool account).
+    /// The primary AI Ultra account's own quota item (`ultra`, never a pool account).
     static func ultraAccount(_ items: [LAAUsageItem]) -> LAAUsageItem? {
-        items.first { $0.id == googleAccounts[0].id && $0.kind == "quota" }
+        ultraAccount(items, seat: 1)
+    }
+
+    /// The quota item for a specific 1-based Ultra seat (`1` -> `ultra`, `2` -> `ultra2`, ...).
+    static func ultraAccount(_ items: [LAAUsageItem], seat: Int) -> LAAUsageItem? {
+        let targetID = seat == 1 ? primaryUltraItemID : "provider.\(googleGroup)-ultra\(seat).quota"
+        return items.first { $0.id == targetID && $0.kind == "quota" }
+    }
+
+    /// All Google AI Ultra quota items sorted deterministically by seat number.
+    static func ultraAccounts(_ items: [LAAUsageItem]) -> [LAAUsageItem] {
+        items.filter(isUltraAccount)
+            .sorted { googleAccountSortKey(forItemID: $0.id) < googleAccountSortKey(forItemID: $1.id) }
     }
 
     /// A group's account in use: the one row the feed marks active.

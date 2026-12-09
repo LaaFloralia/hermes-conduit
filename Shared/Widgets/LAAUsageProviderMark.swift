@@ -11,12 +11,16 @@ struct LAAUsageProviderMark: View {
     var size: CGFloat = LAAComponentToken.ProviderCard.headerIcon
 
     static func asset(for provider: String) -> String? {
+        if provider == LAAWidgetUsageBuilder.googleGroup
+            || provider.hasPrefix("\(LAAWidgetUsageBuilder.googleGroup)-")
+            || provider == LAAWidgetUsageBuilder.benefitsGroup {
+            return "LAAAntigravityMark"
+        }
         switch provider {
-        case "claude", "claude-api": "LAAClaudeMark"
-        case "codex": "LAAOpenAIMark"
-        case LAAWidgetUsageBuilder.googleGroup, LAAWidgetUsageBuilder.benefitsGroup: "LAAAntigravityMark"
-        case "deepseek": "LAADeepSeekMark"
-        default: nil
+        case "claude", "claude-api": return "LAAClaudeMark"
+        case "codex": return "LAAOpenAIMark"
+        case "deepseek": return "LAADeepSeekMark"
+        default: return nil
         }
     }
 
