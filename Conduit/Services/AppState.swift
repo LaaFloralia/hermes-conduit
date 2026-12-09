@@ -2485,8 +2485,32 @@ final class AppState: ObservableObject {
     }
 
     private func laaRecordVisibleSettlement(runtimeID: String, hasContent: Bool) {
-        if hasContent { client?.chatRuntime.visible(runtimeID: runtimeID) }
+        if hasContent { laaMarkTurnVisible(runtimeID) }
         client?.chatRuntime.settled(runtimeID: runtimeID)
+    }
+
+    /// The open chat can be seen: the scene is active and neither the list
+    /// nor a group room covers it. A reply that lands behind the list is not
+    /// "visible" when it completes; before this, `t_first_visible_ms` was
+    /// stamped at completion and equalled `t_complete_ms` (findings 2026-12-09).
+    var laaChatUncovered: Bool {
+        #if targetEnvironment(macCatalyst)
+        guard LAAAppActivity.shared.isVisibleActive else { return false }
+        #endif
+        return isSceneActive && !showSidebar && activeRoomSurface == nil
+    }
+
+    /// Stamps the running turn's first visible text, only while uncovered.
+    func laaMarkTurnVisible(_ runtimeID: String?) {
+        guard laaChatUncovered else { return }
+        client?.chatRuntime.visible(runtimeID: runtimeID)
+    }
+
+    /// Called on every on-screen edge: a reply that streamed while covered
+    /// becomes visible when the chat is uncovered, not before.
+    func laaNoteChatOnScreenEdge() {
+        guard !streamingText.isEmpty || liveReasoningSegment?.content.isEmpty == false else { return }
+        laaMarkTurnVisible(activeSessionId)
     }
 
     private func laaResolveChatSubmitProbe(_ request: ChatSubmitRequest?, client: HermesClient,
@@ -37573,7 +37597,7 @@ final class AppState: ObservableObject {
         segment.content = reasoningBuffer
         liveReasoningSegment = segment
 #if LAA_BUILD
-        if !segment.content.isEmpty { client?.chatRuntime.visible(runtimeID: activeSessionId) }
+        if !segment.content.isEmpty { laaMarkTurnVisible(activeSessionId) }
 #endif
     }
 
@@ -40285,7 +40309,7 @@ final class AppState: ObservableObject {
             self.lastStreamingPublishDate = Date()
             self.streamingText = projectedText
 #if LAA_BUILD
-            if !projectedText.isEmpty { self.client?.chatRuntime.visible(runtimeID: self.activeSessionId) }
+            if !projectedText.isEmpty { self.laaMarkTurnVisible(self.activeSessionId) }
 #endif
             self.hasScheduledStreamingPublish = false
             self.streamingPublishTask = nil
@@ -40326,7 +40350,7 @@ final class AppState: ObservableObject {
         if !finalProjection.isEmpty {
             streamingText = finalProjection
 #if LAA_BUILD
-            client?.chatRuntime.visible(runtimeID: sessionId)
+            laaMarkTurnVisible(sessionId)
 #endif
         }
         pendingStreamingCompletion = PendingStreamingCompletion(
@@ -40586,7 +40610,7 @@ final class AppState: ObservableObject {
         messages.append(interim)
         interimRowID = id
 #if LAA_BUILD
-        if !content.isEmpty { client?.chatRuntime.visible(runtimeID: activeSessionId) }
+        if !content.isEmpty { laaMarkTurnVisible(activeSessionId) }
 #endif
     }
 

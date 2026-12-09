@@ -66,6 +66,12 @@ struct TurnMetrics: Codable, Sendable {
     let profile: String
     @NullMetric var model: String?
     @NullMetric var effort: String?
+    /// How the turn ended: `completed`, `failed`, or `recovered` (settled by a
+    /// reconnect without its own `message.complete`). A failed turn and a
+    /// text-less success otherwise read the same (`t_first_text_ms: null`).
+    @NullMetric var outcome: String?
+    /// A failed turn's typed code (`ChatRuntimeFailure.Code`), never its text.
+    @NullMetric var failure: String?
     var client: Client
     var runtime = Runtime()
 

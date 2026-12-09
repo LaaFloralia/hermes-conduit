@@ -13,6 +13,8 @@ import Foundation
         var terminal: Terminal?
         var toolCalls = 0
         var compactions = 0
+        /// Settled by a reconnect, not by its own terminal event.
+        var recovered = false
     }
     private enum Terminal {
         case completed(String?, String?)
@@ -104,10 +106,13 @@ import Foundation
         guard var turn = turns[id], turn.metrics.turn_id == turnID, turn.terminal == nil else { return }
         start(id, turn: &turn)
         turn.terminal = .completed(nil, nil)
+        turn.recovered = true
         turns[id] = turn
         finish(id)
     }
 
+    /// The turn's text was drawn where the owner can see it. Callers stamp
+    /// this only while the chat is uncovered (`AppState.laaMarkTurnVisible`).
     func visible(_ id: String) {
         guard var turn = turns[id], turn.started, turn.metrics.client.t_first_visible_ms == nil else { return }
         turn.metrics.client.t_first_visible_ms = elapsed(turn)
@@ -171,7 +176,13 @@ import Foundation
     }
 
     private func recordTerminal(_ id: String, turn: Turn, terminal: Terminal) {
-        let metrics = turn.metrics
+        var metrics = turn.metrics
+        switch terminal {
+        case .completed: metrics.outcome = turn.recovered ? "recovered" : "completed"
+        case .failed(let failure):
+            metrics.outcome = "failed"
+            metrics.failure = failure.code.rawValue
+        }
         emit(id, turn: turn) { stamp in
             switch terminal {
             case .completed(let text, let messageID): return .completed(stamp, text: text, messageID: messageID, metrics: metrics)

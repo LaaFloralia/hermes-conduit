@@ -57,6 +57,8 @@ import XCTest
         let end = try XCTUnwrap(metrics.client.t_settled_ms)
         XCTAssertLessThan(try XCTUnwrap(metrics.client.t_complete_ms), end)
         XCTAssertEqual(metrics.runtime.tool_calls, tools)
+        XCTAssertEqual(metrics.outcome, "completed", scenario)
+        XCTAssertNil(metrics.failure, scenario)
         if let receivedText = metrics.client.t_first_text_ms, scenario == "short" {
             XCTAssertLessThan(receivedText, try XCTUnwrap(metrics.client.t_first_visible_ms))
         }
@@ -102,6 +104,60 @@ import XCTest
             add(sample)
             print("R2_TURN_METRICS_SAMPLE \(String(decoding: data, as: UTF8.self))")
         }
+    }
+
+    /// A failed turn, a text-less success and a reconnect's settlement each
+    /// name how they ended; before, all three read `t_first_text_ms: null`.
+    func testTerminalOutcomeIsRecorded() throws {
+        var time: TimeInterval = 0
+        var receipts: [TurnMetrics] = []
+        let timeline = HermesChatTimeline(now: { time }, wall: { Date(timeIntervalSince1970: 1_795_559_400) }) { receipts.append($0) }
+        let identity: HermesChatTimeline.Identity = ("laa-monet", "gemini-4-neon", "google", "high")
+        func observe(_ id: String, _ type: String, _ payload: [String: Any]) {
+            let params = AnyCodable.from(["type": type, "session_id": id, "payload": payload])
+            _ = timeline.observe(id, wire: params.objectValue ?? [:], parsed: StreamEventParser.parse(params: params))
+        }
+        let silent = UUID(uuidString: "00000000-0000-4000-8000-000000000011")!
+        timeline.begin("silent", turnID: silent, identity: identity)
+        timeline.accept("silent", turnID: silent)
+        time += 1
+        observe("silent", "message.start", [:])
+        observe("silent", "message.complete", [:])
+        timeline.settled("silent")
+
+        let refused = UUID(uuidString: "00000000-0000-4000-8000-000000000012")!
+        let refusal: [String: Any] = ["message": "fixture refusal not for metrics"]
+        let expected = try XCTUnwrap(HermesChatFailure.terminal(type: "error", payload: AnyCodable.from(refusal).objectValue ?? [:]))
+        timeline.begin("refused", turnID: refused, identity: identity)
+        timeline.accept("refused", turnID: refused)
+        time += 1
+        observe("refused", "message.start", [:])
+        observe("refused", "error", refusal)
+        timeline.settled("refused")
+
+        let resumed = UUID(uuidString: "00000000-0000-4000-8000-000000000013")!
+        timeline.begin("resumed", turnID: resumed, identity: identity)
+        timeline.accept("resumed", turnID: resumed)
+        time += 1
+        timeline.recoveredSettlement("resumed", turnID: resumed)
+
+        let byTurn = Dictionary(uniqueKeysWithValues: receipts.map { ($0.turn_id, $0) })
+        XCTAssertEqual(receipts.count, 3)
+        XCTAssertEqual(byTurn[silent]?.outcome, "completed")
+        XCTAssertNil(byTurn[silent]?.client.t_first_text_ms)
+        XCTAssertNil(byTurn[silent]?.failure)
+        XCTAssertEqual(byTurn[refused]?.outcome, "failed")
+        XCTAssertEqual(byTurn[refused]?.failure, expected.code.rawValue)
+        XCTAssertNil(byTurn[refused]?.client.t_first_text_ms)
+        XCTAssertEqual(byTurn[resumed]?.outcome, "recovered")
+        XCTAssertNil(byTurn[resumed]?.failure)
+
+        // The journal row carries the code, never the gateway's text.
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.sortedKeys]
+        let row = String(decoding: try encoder.encode(try XCTUnwrap(byTurn[refused])), as: UTF8.self)
+        XCTAssertTrue(row.contains("\"outcome\":\"failed\""), row)
+        XCTAssertFalse(row.contains("fixture refusal"), row)
     }
 
     func testShort() async throws {
