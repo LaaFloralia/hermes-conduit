@@ -369,6 +369,7 @@ struct LAAWorkMessageForm: View {
             let factor = side / longest
             let size = CGSize(width: max(1, (pixels.width * factor).rounded()), height: max(1, (pixels.height * factor).rounded()))
             let resized = UIGraphicsImageRenderer(size: size, format: format).image { context in
+                // laa-design:allow hard-colour jpeg-upload-matte (JPEG has no alpha: the upload is flattened on white; never drawn as app UI)
                 UIColor.white.setFill()
                 context.fill(CGRect(origin: .zero, size: size))
                 image.draw(in: CGRect(origin: .zero, size: size))
