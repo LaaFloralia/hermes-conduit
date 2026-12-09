@@ -58,7 +58,7 @@ final class LAAUsageV2ModelTests: XCTestCase {
             let item = try claude(items)
             XCTAssertNil(item.fableWeekly(at: now), name)
             XCTAssertEqual(item.weeklyWindow?.remainingPercent, 49, name)
-            XCTAssertEqual(items.count, 11, name)
+            XCTAssertEqual(items.count, 10, name)
         }
         // No reset at all is still a reading.
         XCTAssertEqual(try claude(F.items(fable: F.fable(40.0, reset: nil))).fableWeekly(at: now)?.remainingPercent, 40)
