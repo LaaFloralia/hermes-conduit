@@ -9,14 +9,15 @@ import XCTest
 final class LAAUsageWidgetSnapshotTests: XCTestCase {
     func testOldWidgetSnapshotDoesNotDisplayRetiredProviders() {
         let now = Date()
-        let meters = ["fal", "venice", "jev", "google-cloud", "google-flow", "claude"].map { id in
+        let meters = ["fal", "venice", "jev", "google-cloud", "google-flow", "claude", "google-ai-pro"].map { id in
             WidgetUsageMeter(id: "provider.\(id).quota.weekly", label: id, unit: .percent, amount: 42,
                 observedAt: now, freshUntil: now.addingTimeInterval(600), resetsAt: nil, stale: false, retained: false)
         }
         let usage = WidgetUsageSnapshot(meters: meters, checkedAt: now)
         let snapshot = WidgetSnapshot(appLanguage: "en", currentWorkspaceID: nil, workspaces: []).withUsage(usage)
         let entry = LAAEmployeeWidgetEntry.make(employee: .monet, snapshot: snapshot, date: now)
-        XCTAssertEqual(entry.usage?.meters.map(\.id), ["provider.claude.quota.weekly"])
+        // Claude Ultra went On Hold (2026-12-09): only AI Ultra's row stays.
+        XCTAssertEqual(entry.usage?.meters.map(\.id), ["provider.google-ai-pro.quota.weekly"])
     }
 
     func testLateRenderingKeepsHistoricalNumberAndElapsedTime() {
@@ -189,7 +190,9 @@ final class LAAUsageWidgetSnapshotTests: XCTestCase {
         try JSONDecoder().decode([LAAUsageItem].self, from: Data(liveItemsJSON.utf8))
     }
 
-    static let ownerRows = ["Claude Ultra 7d", "Claude Ultra Mythos"]
+    /// The 2026-11-11 feed had no AI Ultra reading and Claude Ultra is On
+    /// Hold (2026-12-09): nothing in it reaches the widget.
+    static let ownerRows: [String] = []
     /// iPhone Pro Max and the smallest current iPhone, medium family.
     static let proMaxMedium = CGSize(width: 364, height: 170)
     static let compactMedium = CGSize(width: 329, height: 155)
@@ -199,9 +202,9 @@ final class LAAUsageWidgetSnapshotTests: XCTestCase {
         let entry = LAAEmployeeWidgetEntry.make(employee: .monet,
             snapshot: WidgetSnapshot(appLanguage: "ja", currentWorkspaceID: nil, workspaces: []).withUsage(usage),
             date: Self.liveNow)
-        // Claude reads; Fable and Google had no reading then (Codex left 2026-11-28, Claude 5h removed 2026-12-07).
+        // Google had no reading then (Codex left 2026-11-28, Claude Ultra On Hold 2026-12-09):
+        // the four AI Ultra rows are empty tracks.
         XCTAssertEqual(entry.usage?.meters.map(\.label), Self.ownerRows)
-        XCTAssertEqual(entry.usage?.meters.map(\.remainingPercent), [82, nil])
         for (size, tag) in [(Self.proMaxMedium, "364x170"), (Self.compactMedium, "329x155")] {
             for style in [UIUserInterfaceStyle.light, .dark] {
                 let name = "live-\(tag)-\(style == .dark ? "dark" : "light")"
@@ -277,15 +280,15 @@ final class LAAUsageWidgetSnapshotTests: XCTestCase {
             date: ownerNow)
     }
 
-    /// Claude Ultra and AI Ultra are both on the medium widget at every
-    /// text size up to its cap, on the Pro Max and the smallest iPhone, and
-    /// AI Ultra reads the Ultra account (the card's top rows), not a pool
-    /// account. With `LAA_WIDGET_SHOT_DIR` the renders are written there.
-    func testOwnerFeedShowsClaudeUltraAndAIUltraAtEveryTextSize() throws {
+    /// AI Ultra and AI Ultra 2 are on the medium widget at every text size up
+    /// to its cap, on the Pro Max and the smallest iPhone, and AI Ultra reads
+    /// the Ultra account (the card's top rows), not a pool account. Claude
+    /// Ultra is On Hold (2026-12-09) and has no row. With
+    /// `LAA_WIDGET_SHOT_DIR` the renders are written there.
+    func testOwnerFeedShowsBothUltraAccountsAtEveryTextSize() throws {
         let entry = try Self.ownerEntry()
-        XCTAssertEqual(entry.usage?.meters.map(\.label),
-                       ["Claude Ultra 7d", "Claude Ultra Mythos", "AI Ultra 5h", "AI Ultra 7d"])
-        XCTAssertEqual(entry.usage?.meters.map(\.remainingPercent), [10, 0, 99.3, 98.3])
+        XCTAssertEqual(entry.usage?.meters.map(\.label), ["AI Ultra 5h", "AI Ultra 7d"])
+        XCTAssertEqual(entry.usage?.meters.map(\.remainingPercent), [99.3, 98.3])
         // The owner's widget measured 377 × 175 pt on 2026-11-29's screenshot.
         for (size, tag) in [(CGSize(width: 377, height: 175), "377x175"), (Self.proMaxMedium, "364x170"), (Self.compactMedium, "329x155")] {
             for type in [DynamicTypeSize.large, .xLarge, .xxLarge, .accessibility3] {
@@ -303,10 +306,10 @@ final class LAAUsageWidgetSnapshotTests: XCTestCase {
         }
     }
 
-    /// Whatever layout wins, the two weekly rows are in it.
+    /// Whatever layout wins, both accounts' weekly rows are in it.
     func testWeeklyRowsNeverGiveWay() {
         let weekly = LAAWidgetUsageBuilder.widgetRows.filter { $0.period == .weekly }.map(\.id)
-        XCTAssertEqual(weekly, ["provider.claude.quota.weekly", "provider.google-ai-pro.quota.weekly"])
+        XCTAssertEqual(weekly, ["provider.google-ai-pro.quota.weekly", "provider.google-ai-pro-ultra2.quota.weekly"])
         for candidate in LAAWidgetUsageColumn.candidates {
             XCTAssertTrue(weekly.allSatisfy { id in candidate.rows.contains { $0.id == id } })
         }
@@ -328,7 +331,6 @@ final class LAAUsageWidgetSnapshotTests: XCTestCase {
             date: Self.ownerNow)
         let weekly = LAAWidgetUsageBuilder.widgetRows(for: entry.usage).filter { $0.period == .weekly }.map(\.id)
         XCTAssertEqual(weekly, [
-            "provider.claude.quota.weekly",
             "provider.google-ai-pro.quota.weekly",
             "provider.google-ai-pro-ultra2.quota.weekly",
         ])
@@ -340,7 +342,7 @@ final class LAAUsageWidgetSnapshotTests: XCTestCase {
                 for style in [UIUserInterfaceStyle.light, .dark] {
                     let name = "multi-ultra-medium-\(tag)-\(type)-\(style == .dark ? "dark" : "light")"
                     let rows = try XCTUnwrap(try render(entry, size: size, style: style, dynamicTypeSize: type, name: name).rows, name)
-                    XCTAssertGreaterThanOrEqual(rows, 3, name)
+                    XCTAssertTrue(rows == 4 || rows == 2, "the 5h rows give way together: \(name)")
                     if type == .large { XCTAssertEqual(rows, 4, name) }
                 }
             }
@@ -411,7 +413,8 @@ final class LAAUsageWidgetSnapshotTests: XCTestCase {
     private func peek(employee: LAAWidgetEmployee, family: WidgetFamily, size: CGSize, style: UIUserInterfaceStyle,
                       mode: WidgetRenderingMode = .fullColor, now: Date, showsBackground: Bool = true,
                       dynamicTypeSize: DynamicTypeSize = .large, name: String) throws -> Data {
-        let rows: [(String, Double)] = [("codex.quota.weekly", 66), ("claude.quota.session", 49), ("claude.quota.weekly", 49),
+        let rows: [(String, Double)] = [("codex.quota.weekly", 66), ("google-ai-pro-ultra2.quota.session", 49),
+                                        ("google-ai-pro-ultra2.quota.weekly", 49),
                                         ("google-ai-pro.quota.session", 83), ("google-ai-pro.quota.weekly", 18)]
         let meters = rows.map { id, amount in
             WidgetUsageMeter(id: "provider.\(id)", label: id, unit: .percent, amount: amount, observedAt: now,
@@ -512,8 +515,10 @@ final class LAAUsageWidgetSnapshotTests: XCTestCase {
         let rows: [(String, String, WidgetUsageMeter.Unit, Double)] = [
             ("codex.quota.weekly", "Codex Weekly", .percent, 35),
             ("opencode-go.quota.weekly", "OpenCode Weekly", .percent, 72),
-            ("claude.quota.weekly", "Claude Weekly", .percent, 12),
+            ("google-ai-pro.quota.weekly", "AI Ultra 7d", .percent, 12),
             ("venice.balance", "Venice", .usd, 14.5),
+            ("google-ai-pro-ultra2.quota.weekly", "AI Ultra 2 7d", .percent, 64),
+            ("google-ai-pro-ultra2.quota.session", "AI Ultra 2 5h", .percent, 81),
             ("magnific.credits", "Magnific", .credits, 236025),
             ("openai-api.balance", "GPT API", .usd, 4.5),
             ("claude-api.balance", "Claude API", .usd, 17.25),

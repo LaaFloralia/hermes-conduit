@@ -7,9 +7,11 @@ import WidgetKit
 enum LAAWidgetUsageBuilder {
     /// One ordered list for the app's Usage screen: every service is a card
     /// in this order (owner, 2026-11-29: no folded 「Others」 any more), then
-    /// Storage. Only Claude Ultra and AI Ultra reach the widget. Codex and
-    /// GPT API left on 2026-11-28 (D-42); DeepSeek API, Venice and Liquid AI
-    /// left the screen on 2026-11-29.
+    /// Storage, then the On Hold disclosure. Only AI Ultra's two accounts
+    /// (Ultra1 and Ultra2) reach the widget (owner, 2026-12-09); Claude Ultra
+    /// moved to On Hold and off the widget the same day. Codex and GPT API
+    /// left on 2026-11-28 (D-42); DeepSeek API, Venice and Liquid AI left the
+    /// screen on 2026-11-29.
     struct Slot {
         /// `accountGroup`: the rows whose `group` is `provider`, one per
         /// account, shown together. `benefits`: the AI Ultra subscription's
@@ -34,18 +36,22 @@ enum LAAWidgetUsageBuilder {
     }
 
     static let slots: [Slot] = [
-        Slot(provider: "claude", name: claudeName, reading: .weeklyQuota, showsInWidget: true),
-        // AI Ultra (owner, 2026-11-29): the Ultra account on top, then the
-        // pool's Pro1・Pro2・Pro3 when opened, with the Antigravity mark.
+        // AI Ultra (owner, 2026-11-29): the Ultra account on top, then
+        // AI Ultra 2 (2026-12-09) as its own card, with the Antigravity mark.
         Slot(provider: googleGroup, name: aiUltraName, reading: .accountGroup, showsInWidget: true),
         // The subscription's extras with a meter: the API development
         // credit, prepaid balance and month spend, Flow, Flow Music, Colab
-        // and storage (hq/harness/benefits.json through the feed).
+        // and storage (hq/harness/benefits.json through the feed), one card
+        // per Ultra account: AI Ultra (Others), then AI Ultra 2 (Others).
         Slot(provider: benefitsGroup, name: aiUltraOthersName, reading: .benefits, showsInWidget: false),
-        // ChatGPT subscription via Pi OAuth (On Hold / pending cancellation, 2026-12-05).
-        Slot(provider: "codex", name: chatGPTName, reading: .weeklyQuota, showsInWidget: false, isOnHold: true),
         // Unified Muse entry (owner, 2026-12-07): single consolidated weekly Free allowance card.
         Slot(provider: "muse", name: "Muse", reading: .weeklyQuota, showsInWidget: false),
+        // Claude Ultra (owner, 2026-12-09): On Hold and off the widget. The
+        // subscription stays in use through 2026-12-13; its card keeps
+        // reading 7d and Mythos inside the disclosure.
+        Slot(provider: "claude", name: claudeName, reading: .weeklyQuota, showsInWidget: false, isOnHold: true),
+        // ChatGPT subscription via Pi OAuth (On Hold / pending cancellation, 2026-12-05).
+        Slot(provider: "codex", name: chatGPTName, reading: .weeklyQuota, showsInWidget: false, isOnHold: true),
         // OpenCode Go (On Hold / pending cancellation, 2026-12-05).
         Slot(provider: "opencode-go", name: "OpenCode", reading: .weeklyQuota, showsInWidget: false, isOnHold: true),
         // Claude API moved to On Hold (owner, 2026-12-07).
@@ -133,6 +139,28 @@ enum LAAWidgetUsageBuilder {
         seat == 1 ? aiUltraName : "\(aiUltraName) \(seat)"
     }
 
+    /// The extras group for an Ultra seat: seat 1 keeps `google-ai-ultra-others`;
+    /// seat `N >= 2` is `google-ai-ultra<N>-others` (2026-12-09: AI Ultra 2 (Others)).
+    static func benefitsGroup(seat: Int) -> String {
+        seat == 1 ? benefitsGroup : "google-ai-ultra\(seat)-others"
+    }
+
+    /// `google-ai-ultra-others` -> `1`, `google-ai-ultra<N>-others` (`N >= 2`) -> `N`.
+    static func benefitsSeat(forGroup group: String) -> Int? {
+        let prefix = "google-ai-ultra", suffix = "-others"
+        guard group.hasPrefix(prefix), group.hasSuffix(suffix),
+              group.count >= prefix.count + suffix.count else { return nil }
+        let middle = group.dropFirst(prefix.count).dropLast(suffix.count)
+        if middle.isEmpty { return 1 }
+        guard middle.first != "0", middle.allSatisfy({ $0.isASCII && $0.isNumber }),
+              let seat = Int(middle), seat >= 2 else { return nil }
+        return seat
+    }
+
+    static func benefitsDisplayName(seat: Int) -> String {
+        seat == 1 ? aiUltraOthersName : "\(ultraDisplayName(seat: seat)) (Others)"
+    }
+
     /// Code-owned display name keyed strictly by item ID. Never exposes upstream
     /// feed labels, email addresses, or `"Gemini"`.
     static func googleAccountName(forItemID itemID: String) -> String? {
@@ -176,9 +204,9 @@ enum LAAWidgetUsageBuilder {
         var minutes: Double { self == .fiveHour ? 300 : 10_080 }
     }
 
-    /// One fixed widget row. Its meter id is stable across builds: the two
-    /// weekly ids are the ones the seven-row widget wrote, so a snapshot saved
-    /// before this build still fills Claude 7d.
+    /// One fixed widget row. Its meter id is stable across builds
+    /// (`provider.<provider>.quota.<session|weekly|fable>`), so a snapshot an
+    /// earlier build saved still fills the AI Ultra and AI Ultra 2 rows.
     struct Row: Equatable, Identifiable {
         let provider: String
         let name: String
@@ -196,48 +224,59 @@ enum LAAWidgetUsageBuilder {
     static let googleGroup = "google-ai-pro"
     static let benefitsGroup = "google-ai-ultra-others"
 
-    /// The widget's rows in the owner's order (updated 2026-12-07):
-    /// Claude Ultra 7d / Mythos (no 5h limit on Claude Ultra), AI Ultra 5h / 7d.
-    static let widgetRows: [Row] = [
-        Row(provider: "claude", name: claudeName, period: .weekly),
-        Row(provider: "claude", name: claudeName, period: .fable),
-        Row(provider: googleGroup, name: aiUltraName, period: .fiveHour),
-        Row(provider: googleGroup, name: aiUltraName, period: .weekly),
-    ]
+    /// The Ultra accounts the widget always lists (owner, 2026-12-09): Ultra1
+    /// and Ultra2, used in that order. A third account the feed reports
+    /// (`ultra3`, ...) is added after them.
+    static let widgetUltraSeats = [1, 2]
 
-    /// Which rows give way when the column has no room for all: AI Ultra's
-    /// five-hour reading, then Mythos. The two weekly rows never drop.
-    static let dropOrder: [String] = [widgetRows[2].id, widgetRows[1].id]
+    /// The widget's rows in the owner's order (2026-12-09): AI Ultra 5h / 7d,
+    /// AI Ultra 2 5h / 7d. Claude Ultra is On Hold and has no row.
+    static let widgetRows: [Row] = ultraRows(seats: widgetUltraSeats)
+
+    /// Which rows give way when the column has no room for all: the five-hour
+    /// readings, all at once so both accounts keep the same rows. The weekly
+    /// rows never drop.
+    static let dropOrder: [String] = widgetRows.filter { $0.period == .fiveHour }.map(\.id)
 
     /// The snapshot keeps the weekly readings first, so a reader that knows
     /// one row per provider (the previous widget binary during an update)
-    /// meets Claude's weekly value before anything else.
-    static let snapshotOrder: [Row] = widgetRows.filter { $0.period == .weekly }
-        + widgetRows.filter { $0.period != .weekly }
+    /// meets AI Ultra's weekly value before anything else.
+    static let snapshotOrder: [Row] = weeklyFirst(widgetRows)
 
-    /// Snapshot-aware widget rows: single-Ultra feeds keep `widgetRows` unchanged;
-    /// when `ultra2` (or future `ultra<N>`) is present, render the symmetric weekly
-    /// layout `Claude Ultra 7d / Mythos`, `AI Ultra 7d`, `AI Ultra 2 7d`, ...
-    static func widgetRows(for snapshot: WidgetUsageSnapshot?) -> [Row] {
-        let extraSeats = additionalUltraSeats(in: snapshot)
-        guard !extraSeats.isEmpty else { return widgetRows }
-        var rows: [Row] = [
-            Row(provider: "claude", name: claudeName, period: .weekly),
-            Row(provider: "claude", name: claudeName, period: .fable),
-            Row(provider: googleGroup, name: aiUltraName, period: .weekly),
-        ]
-        for seat in extraSeats {
-            rows.append(Row(provider: ultraProviderID(seat: seat), name: ultraDisplayName(seat: seat), period: .weekly))
+    /// An account's two rows, five-hour then weekly, side by side.
+    private static func ultraRows(seats: [Int]) -> [Row] {
+        seats.flatMap { seat in
+            [Period.fiveHour, .weekly].map { Row(provider: ultraProviderID(seat: seat), name: ultraDisplayName(seat: seat), period: $0) }
         }
-        return rows
     }
 
-    /// Snapshot-aware drop order: single-Ultra drops `AI Ultra 5h`, then `Mythos`;
-    /// multi-Ultra drops only `Mythos` so all weekly rows (`Claude Ultra 7d`,
-    /// `AI Ultra 7d`, `AI Ultra 2 7d`, ...) never drop.
+    private static func weeklyFirst(_ rows: [Row]) -> [Row] {
+        rows.filter { $0.period == .weekly } + rows.filter { $0.period != .weekly }
+    }
+
+    /// The seats the widget draws: Ultra1 and Ultra2 always, then any later
+    /// seat in numeric order.
+    private static func widgetSeats(adding seats: [Int]) -> [Int] {
+        widgetUltraSeats + seats.filter { !widgetUltraSeats.contains($0) }.sorted()
+    }
+
+    /// Snapshot-aware widget rows: `widgetRows`, plus 5h / 7d for each later
+    /// seat (`ultra3`, ...) the snapshot holds.
+    static func widgetRows(for snapshot: WidgetUsageSnapshot?) -> [Row] {
+        ultraRows(seats: widgetSeats(adding: additionalUltraSeats(in: snapshot)))
+    }
+
+    /// Snapshot-aware drop order: every drawn five-hour row, together.
     static func dropOrder(for snapshot: WidgetUsageSnapshot?) -> [String] {
-        guard !additionalUltraSeats(in: snapshot).isEmpty else { return dropOrder }
-        return [widgetRows[1].id]
+        dropSteps(for: snapshot).flatMap { $0 }
+    }
+
+    /// The rows that give way together, step by step. One step: the
+    /// five-hour readings of every account, so the column never shows one
+    /// account's 5h without the other's.
+    static func dropSteps(for snapshot: WidgetUsageSnapshot?) -> [[String]] {
+        let fiveHour = widgetRows(for: snapshot).filter { $0.period == .fiveHour }.map(\.id)
+        return fiveHour.isEmpty ? [] : [fiveHour]
     }
 
     static func additionalUltraSeats(in items: [LAAUsageItem]) -> [Int] {
@@ -253,27 +292,13 @@ enum LAAWidgetUsageBuilder {
     }
 
     private static func snapshotRows(extraUltraSeats: [Int]) -> [Row] {
-        guard !extraUltraSeats.isEmpty else { return snapshotOrder }
-        var weekly: [Row] = [
-            Row(provider: "claude", name: claudeName, period: .weekly),
-            Row(provider: googleGroup, name: aiUltraName, period: .weekly),
-        ]
-        var other: [Row] = [
-            Row(provider: "claude", name: claudeName, period: .fable),
-            Row(provider: googleGroup, name: aiUltraName, period: .fiveHour),
-        ]
-        for seat in extraUltraSeats {
-            let provider = ultraProviderID(seat: seat)
-            let name = ultraDisplayName(seat: seat)
-            weekly.append(Row(provider: provider, name: name, period: .weekly))
-            other.append(Row(provider: provider, name: name, period: .fiveHour))
-        }
-        return weekly + other
+        weeklyFirst(ultraRows(seats: widgetSeats(adding: extraUltraSeats)))
     }
 
     /// The snapshot's meters the widget draws, in widget order. Rows saved by
-    /// an older build that no longer have a place (OpenCode, the balances, a
-    /// retired provider) never render; a missing row is unknown.
+    /// an older build that no longer have a place (Claude Ultra since
+    /// 2026-12-09, OpenCode, the balances, a retired provider) never render;
+    /// a missing row is unknown.
     static func widgetMeters(_ snapshot: WidgetUsageSnapshot?) -> [WidgetUsageMeter] {
         guard let snapshot else { return [] }
         return widgetRows(for: snapshot).compactMap { row in snapshot.meters.first { $0.id == row.id } }

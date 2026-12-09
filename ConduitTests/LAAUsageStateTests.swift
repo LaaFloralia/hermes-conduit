@@ -11,7 +11,7 @@ final class LAAUsageStateTests: XCTestCase {
 
     private func quota(_ percentage: Int = 62) throws -> LAAUsageItem {
         try item("""
-        {"id":"provider.claude.quota","kind":"quota","label":"Claude","value":\(percentage),"unit":"percent",
+        {"id":"provider.google-ai-pro-ultra.quota","kind":"quota","label":"Claude","value":\(percentage),"unit":"percent",
          "source":"codexbar-usage-proxy","observedAt":"\(ISO8601DateFormatter().string(from: Date()))","availability":"available",
          "stale":false,"estimated":false,"expired":false,
          "detail":{"windows":[{"label":"Weekly","windowMinutes":10080,"remainingPercent":\(percentage),"resetsAt":"2099-11-02T00:00:00Z"}]}}
@@ -20,7 +20,7 @@ final class LAAUsageStateTests: XCTestCase {
 
     private func unavailable() throws -> LAAUsageItem {
         try item("""
-        {"id":"provider.claude.quota","kind":"quota","label":"Claude","value":null,"unit":"percent",
+        {"id":"provider.google-ai-pro-ultra.quota","kind":"quota","label":"Claude","value":null,"unit":"percent",
          "source":"codexbar-usage-proxy","observedAt":null,"availability":"unavailable","nullReason":"fetch_failed",
          "stale":false,"estimated":false,"expired":false}
         """)

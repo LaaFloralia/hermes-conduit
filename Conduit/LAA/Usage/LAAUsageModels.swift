@@ -4,20 +4,31 @@ import Foundation
 /// Work's Usage button is a gauge whose needle follows the tightest weekly
 /// quota on the Usage list, instead of the fixed 33% it once drew.
 enum LAAUsageGauge {
-    /// The smallest weekly share left (0...100) among the listed quotas, from
-    /// the last readings the app holds; nil before any reading.
+    /// The smallest weekly share left (0...100) among the active quotas, from
+    /// the last readings the app holds; nil before any reading. On Hold
+    /// services (Claude Ultra since 2026-12-09) never move the needle. The AI
+    /// Ultra accounts are one pool used in order (Ultra1 → Ultra2), so the
+    /// pool reads what its fullest account has left for the week.
     static func lowestWeeklyRemaining(_ items: [LAAUsageItem]) -> Double? {
-        let quotas = LAAWidgetUsageBuilder.slots
+        let quotas = LAAWidgetUsageBuilder.activeCardSlots
             .filter { $0.reading == .weeklyQuota && $0.provider != "muse" }
             .map { "provider.\($0.provider)." }
-        return items.compactMap { item -> Double? in
-            guard item.kind == "quota", item.availableValue != nil,
-                  quotas.contains(where: { item.id.hasPrefix($0) }) else { return nil }
-            // The general weekly window only: Fable (`detail.fableWeekly`,
-            // or a window marked scoped) never moves the needle.
-            guard let remaining = item.weeklyWindow?.remainingPercent, remaining.isFinite else { return nil }
-            return min(max(remaining, 0), 100)
-        }.min()
+        var readings = items.compactMap { item -> Double? in
+            guard quotas.contains(where: { item.id.hasPrefix($0) }) else { return nil }
+            return weekly(item)
+        }
+        if let pool = LAAWidgetUsageBuilder.ultraAccounts(items).compactMap(weekly).max() {
+            readings.append(pool)
+        }
+        return readings.min()
+    }
+
+    /// The general weekly window only: Fable (`detail.fableWeekly`, or a
+    /// window marked scoped) never moves the needle.
+    private static func weekly(_ item: LAAUsageItem) -> Double? {
+        guard item.kind == "quota", item.availableValue != nil,
+              let remaining = item.weeklyWindow?.remainingPercent, remaining.isFinite else { return nil }
+        return min(max(remaining, 0), 100)
     }
 
     /// The SF Symbols gauge nearest the reading; the 33% face before one exists.

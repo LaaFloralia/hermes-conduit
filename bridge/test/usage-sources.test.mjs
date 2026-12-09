@@ -773,6 +773,45 @@ test('A Muse reading taken around a job keeps its number for 24 hours while usag
   assert.equal(byId(usageItemsFromFeed(feed(quota), { now, receivedAt: now }), 'provider.opencode-go.quota').value, null);
 });
 
+test('each additional Ultra account gets its own AI Ultra N (Others) items after the primary, in N order', () => {
+  const now = Date.parse('2026-12-09T06:00:00Z');
+  const meters = (colab) => [
+    { key: 'api-credit', unit: 'jpy', status: 'not_configured', reason: 'no_billing_account' },
+    { key: 'flow', unit: 'credits', status: 'auth_required' },
+    { key: 'colab', amount: colab, unit: 'CU', fetchedAt: '2026-12-09T05:00:00Z', status: 'ok' },
+    { key: 'storage', amount: 2e7, unit: 'bytes', totalBytes: 3e13, fetchedAt: '2026-12-09T05:00:00Z', status: 'ok' },
+  ];
+  const feed = (providers) => ({ version: 1, fetchedAt: '2026-12-09T05:59:00Z', stale: false, providers });
+  const peer = (id, colab, kind = 'benefits') => ({ id, kind, source: 'benefits', meters: meters(colab) });
+  const items = usageItemsFromFeed(feed([
+    peer('google-ai-ultra10-others', 10),
+    peer('google-ai-ultra2-others', 2617.52),
+    { id: 'google-ai-ultra-others', kind: 'benefits', source: 'benefits', meters: meters(2582.75) },
+    peer('google-ai-ultra1-others', 1), peer('google-ai-ultra02-others', 2), peer('google-ai-ultra3-others', 3, 'quota'),
+  ]), { now });
+  const groups = [...new Set(items.filter((item) => /^google-ai-ultra\d*-others$/.test(item.group)).map((item) => item.group))];
+  assert.deepEqual(groups, ['google-ai-ultra-others', 'google-ai-ultra2-others', 'google-ai-ultra10-others']);
+  const peerItems = items.filter((item) => item.group === 'google-ai-ultra2-others');
+  assert.deepEqual(peerItems.map((item) => item.id.split('.')[2]), ['api-credit', 'flow', 'flow-music', 'colab', 'storage']);
+  for (const item of peerItems) {
+    assert.equal(item.groupName, 'AI Ultra 2 (Others)');
+    assert.ok(item.id.startsWith('provider.google-ai-ultra2-others.'));
+  }
+  assert.equal(byId(items, 'provider.google-ai-ultra2-others.colab').value, 2617.52);
+  assert.equal(byId(items, 'provider.google-ai-ultra-others.colab').value, 2582.75, 'the primary keeps its own reading');
+  assert.equal(byId(items, 'provider.google-ai-ultra2-others.storage').detail.totalBytes, 3e13);
+  assert.equal(byId(items, 'provider.google-ai-ultra2-others.api-credit').nullReason, 'not_configured');
+  assert.equal(byId(items, 'provider.google-ai-ultra2-others.api-credit').value, null, 'never a zero');
+  assert.equal(byId(items, 'provider.google-ai-ultra2-others.flow').nullReason, 'auth_required');
+  assert.equal(byId(items, 'provider.google-ai-ultra2-others.flow-music').nullReason, 'fetch_failed');
+  assert.equal(items.some((item) => /google-ai-ultra(1|02|3)-others/.test(item.id)), false, 'invalid or non-benefits peers add nothing');
+  // Absent peers add nothing; a duplicate peer row is rejected like any duplicate provider.
+  const single = usageItemsFromFeed(feed([]), { now });
+  assert.equal(single.some((item) => /google-ai-ultra\d+-others/.test(item.group ?? '')), false);
+  assert.throws(() => usageItemsFromFeed(feed([peer('google-ai-ultra2-others', 1), peer('google-ai-ultra2-others', 2)]), { now }),
+    (error) => error instanceof UsageFeedError && error.code === 'duplicate_provider');
+});
+
 test('AI Ultra (Others) maps code-owned benefit meters without prepaid/month-spend, applies monthly maximums, and never emits zero for unknown', () => {
   const now = Date.parse('2026-11-29T00:00:00Z');
   const feed = (meters) => ({ version: 1, fetchedAt: '2026-11-28T23:59:00Z', stale: false, providers: [

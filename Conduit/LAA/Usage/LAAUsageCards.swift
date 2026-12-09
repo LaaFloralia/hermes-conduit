@@ -222,12 +222,26 @@ enum LAAUsageCardModel {
         "colab": 2_000,
     ]
 
+    /// The Ultra seats whose extras the feed carries beyond the first
+    /// (`google-ai-ultra2-others`, ...), in seat order: one AI Ultra N (Others)
+    /// card each after AI Ultra (Others) (2026-12-09).
+    static func additionalBenefitSeats(_ items: [LAAUsageItem]) -> [Int] {
+        Array(Set(items.compactMap { item -> Int? in
+            guard item.source == "codexbar-usage-proxy", item.id.hasPrefix("provider.") else { return nil }
+            let group = item.id.dropFirst("provider.".count).split(separator: ".", maxSplits: 1).first.map(String.init) ?? ""
+            guard let seat = LAAWidgetUsageBuilder.benefitsSeat(forGroup: group), seat >= 2 else { return nil }
+            return seat
+        })).sorted()
+    }
+
     /// One row per benefit, known or not: every bar measures what remains relative
     /// to its monthly grant/cap (or free / total for storage). Readings older than 24h are flagged as stale.
-    static func benefits(_ items: [LAAUsageItem], now: Date) -> [LAAUsageCardWindow] {
+    /// `group` picks the Ultra account: `google-ai-ultra-others` or `google-ai-ultra<N>-others`.
+    static func benefits(_ items: [LAAUsageItem], now: Date,
+                         group: String = LAAWidgetUsageBuilder.benefitsGroup) -> [LAAUsageCardWindow] {
         benefitRows.map { row in
             let item = items.first {
-                $0.id == "provider.\(LAAWidgetUsageBuilder.benefitsGroup).\(row.key)" && $0.source == "codexbar-usage-proxy"
+                $0.id == "provider.\(group).\(row.key)" && $0.source == "codexbar-usage-proxy"
             }
             let lapsed = item?.isExpired(now: now) == true
             let value = lapsed ? nil : item?.availableValue

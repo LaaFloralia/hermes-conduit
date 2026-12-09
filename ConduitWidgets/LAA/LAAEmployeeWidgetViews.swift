@@ -34,8 +34,9 @@ struct LAAEmployeeWidgetEntry: TimelineEntry {
 
     static func make(employee: LAAWidgetEmployee, snapshot: WidgetSnapshot?, date: Date = Date(), freshnessAnchor: Date? = nil) -> Self {
         // Only the fixed rows render; a snapshot an older build saved is
-        // reprojected onto them (its Claude weekly row keeps its id), and
-        // anything without a place there (Codex since 2026-11-28) is dropped.
+        // reprojected onto them (its AI Ultra rows keep their ids), and
+        // anything without a place there (Codex since 2026-11-28, Claude
+        // Ultra since 2026-12-09) is dropped.
         let usage = snapshot?.usage.map { usage in
             WidgetUsageSnapshot(meters: LAAWidgetUsageBuilder.widgetMeters(usage), checkedAt: usage.checkedAt,
                                 hasOtherUsage: usage.hasOtherUsage ?? false)
@@ -401,10 +402,10 @@ struct LAAEmployeeWidgetView: View {
     }
 }
 
-/// The medium widget's Usage column: five readings in the owner's order
-/// (Claude Ultra 5h / 7d / Mythos, AI Ultra 5h / 7d). Each provider's mark stands
-/// once, in a gutter beside its first row; the rows below align under it
-/// without one. A row is the period (12, muted) and, right-aligned in two
+/// The medium widget's Usage column: the two AI Ultra accounts in the owner's
+/// order (2026-12-09: AI Ultra 5h / 7d, AI Ultra 2 5h / 7d, then any later
+/// account's). Each account's mark and name stand once, in a gutter beside its
+/// first row; the row below aligns under it without one. A row is the period (12, muted) and, right-aligned in two
 /// columns, the reset time (12, muted, tabular) and the value (widget-only
 /// 11pt tabular, % one step smaller and lighter at 9.5pt), over the 4pt square
 /// bar from the period's edge to the value's. Under 25% low quota is conveyed
@@ -412,8 +413,9 @@ struct LAAEmployeeWidgetView: View {
 /// numeric weight (also legible in monochrome/tinted mode) — no ▲ triangle
 /// (owner, 2026-12-05). Room runs short in this order: the reset time shortens,
 /// then goes, then the provider's name truncates, and only then do rows give
-/// way (five-hour readings, then Mythos). The two weekly rows never do: Claude
-/// Ultra and AI Ultra are on every widget (owner, 2026-11-29).
+/// way: every account's five-hour reading at once, so the accounts keep the
+/// same rows. The weekly rows never do: both Ultra accounts are on every
+/// widget (owner, 2026-12-09).
 struct LAAWidgetUsageColumn: View {
     /// Widget-only numeric typography scale (decoupled from main-app
     /// `LAAComponentToken.ProviderCard.windowValue` so app cards stay unchanged).
@@ -444,12 +446,12 @@ struct LAAWidgetUsageColumn: View {
     enum ResetForm: CaseIterable { case full, short, hidden, tight }
 
     /// Every layout the column tries, in order: all the rows with each
-    /// form, then one row fewer, down to the weekly rows.
+    /// form, then one drop step fewer, down to the weekly rows.
     static func candidates(for usage: WidgetUsageSnapshot?) -> [(rows: [LAAWidgetUsageBuilder.Row], form: ResetForm)] {
         let allRows = LAAWidgetUsageBuilder.widgetRows(for: usage)
-        let drops = LAAWidgetUsageBuilder.dropOrder(for: usage)
-        return (0...drops.count).flatMap { dropped in
-            let kept = rows(from: allRows, dropOrder: drops, dropping: dropped)
+        let steps = LAAWidgetUsageBuilder.dropSteps(for: usage)
+        return (0...steps.count).flatMap { dropped in
+            let kept = rows(from: allRows, dropSteps: steps, dropping: dropped)
             return ResetForm.allCases.map { (kept, $0) }
         }
     }
@@ -472,15 +474,15 @@ struct LAAWidgetUsageColumn: View {
         .laaTheme(themeID)
     }
 
-    private static func rows(from allRows: [LAAWidgetUsageBuilder.Row], dropOrder: [String], dropping count: Int) -> [LAAWidgetUsageBuilder.Row] {
-        let gone = Set(dropOrder.prefix(count))
+    private static func rows(from allRows: [LAAWidgetUsageBuilder.Row], dropSteps: [[String]], dropping count: Int) -> [LAAWidgetUsageBuilder.Row] {
+        let gone = Set(dropSteps.prefix(count).flatMap { $0 })
         return allRows.filter { !gone.contains($0.id) }
     }
 
-    /// The rows left once `count` have given way, still in widget order.
+    /// The rows left once `count` drop steps have given way, still in widget order.
     static func rows(dropping count: Int, for usage: WidgetUsageSnapshot? = nil) -> [LAAWidgetUsageBuilder.Row] {
         rows(from: LAAWidgetUsageBuilder.widgetRows(for: usage),
-             dropOrder: LAAWidgetUsageBuilder.dropOrder(for: usage),
+             dropSteps: LAAWidgetUsageBuilder.dropSteps(for: usage),
              dropping: count)
     }
 

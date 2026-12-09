@@ -27,6 +27,8 @@ export const USAGE_FEED_VERSION = 1;
 const GOOGLE_AI_PRO = Object.freeze({ id: 'google-ai-pro', name: 'Google AI' });
 const ULTRA_PRIMARY_ID = 'google-ai-pro-ultra';
 const ULTRA_PEER_RE = /^google-ai-pro-ultra([2-9]|[1-9]\d+)$/;
+// Each additional Ultra account's metered extras (2026-12-09: `ultra2` → AI Ultra 2 (Others)).
+const ULTRA_OTHERS_PEER_RE = /^google-ai-ultra([2-9]|[1-9]\d+)-others$/;
 const MUSE = Object.freeze({ id: 'muse', name: 'Muse' });
 const FABLE_ID = 'claude-weekly-scoped-fable';
 const WEEKLY_MINUTES = 10080;
@@ -110,6 +112,14 @@ const SHAPES = Object.freeze({
 // `google-ai-ultra-others` row with `meters`. Prepaid and monthly cap were removed on 2026-12-07;
 // Flow (25,000), Flow Music (30,000), and Colab (2,000 CU) expose canonical monthly maximums.
 export const BENEFITS = Object.freeze({ id: 'google-ai-ultra-others', name: 'AI Ultra (Others)' });
+// `google-ai-ultra<N>-others` (N >= 2): the same meters for each additional Ultra account, optional.
+export function benefitsPeerSpec(id) {
+  if (typeof id !== 'string') return null;
+  const match = ULTRA_OTHERS_PEER_RE.exec(id);
+  if (!match) return null;
+  const index = Number(match[1]);
+  return { index, id, name: `AI Ultra ${index} (Others)` };
+}
 const BENEFIT_METERS = Object.freeze([
   { key: 'api-credit', label: 'API credit', unit: 'jpy' },
   { key: 'flow', label: 'Flow', unit: 'credits', monthlyMax: 25_000 },
@@ -120,15 +130,15 @@ const BENEFIT_METERS = Object.freeze([
 ]);
 const BENEFIT_MAX_AGE_MS = 8 * 24 * 60 * 60 * 1000;
 
-function benefitItems(row, now) {
+function benefitItems(row, now, spec = BENEFITS) {
   const meters = new Map();
   for (const entry of Array.isArray(row?.meters) ? row.meters.slice(0, MAX_COMPONENTS) : []) {
     if (entry && typeof entry === 'object' && !Array.isArray(entry) && typeof entry.key === 'string') meters.set(entry.key, entry);
   }
   return BENEFIT_METERS.map((meter) => {
     const base = {
-      id: `provider.${BENEFITS.id}.${meter.key}`, kind: 'balance', label: meter.label, unit: meter.unit,
-      source: USAGE_SOURCE, group: BENEFITS.id, groupName: BENEFITS.name,
+      id: `provider.${spec.id}.${meter.key}`, kind: 'balance', label: meter.label, unit: meter.unit,
+      source: USAGE_SOURCE, group: spec.id, groupName: spec.name,
     };
     const entry = meters.get(meter.key);
     const amount = finiteNumber(entry?.amount);
@@ -582,8 +592,17 @@ export function usageItemsFromFeed(raw, { now = Date.now(), receivedAt = now, ob
   const museRows = [];
   const seenMuseIds = new Set();
   const ultraPeers = [];
+  const benefitPeers = new Map();
+  const seenBenefitPeers = new Set();
   for (const entry of raw.providers) {
     if (!entry || typeof entry !== 'object' || Array.isArray(entry)) throw new UsageFeedError('invalid_provider');
+    const benefitPeer = benefitsPeerSpec(entry.id);
+    if (benefitPeer) {
+      if (seenBenefitPeers.has(benefitPeer.id)) throw new UsageFeedError('duplicate_provider');
+      seenBenefitPeers.add(benefitPeer.id);
+      if (entry.kind === 'benefits') benefitPeers.set(benefitPeer.id, { spec: benefitPeer, row: entry });
+      continue;
+    }
     if (entry.id === MUSE.id || (typeof entry.id === 'string' && entry.id.startsWith('muse-'))) {
       if (seenMuseIds.has(entry.id)) throw new UsageFeedError('duplicate_provider');
       seenMuseIds.add(entry.id);
@@ -617,6 +636,9 @@ export function usageItemsFromFeed(raw, { now = Date.now(), receivedAt = now, ob
     ...orderedProviders
       .map((provider) => withActive(itemForProvider(provider), provider, byId.get(provider.id))),
     ...benefitItems(benefits, now),
+    ...[...benefitPeers.values()]
+      .sort((a, b) => a.spec.index - b.spec.index)
+      .flatMap(({ spec, row }) => benefitItems(row, now, spec)),
   ];
 
   function itemForProvider(provider) {

@@ -36,7 +36,7 @@ final class LAAWidgetUsageRefreshTests: XCTestCase {
 
     private func historical(_ store: WidgetSnapshotStore) throws -> WidgetUsageSnapshot {
         let observed = Date().addingTimeInterval(-1800)
-        let usage = WidgetUsageSnapshot(meters: [WidgetUsageMeter(id: "provider.claude.quota.weekly", label: "Claude", unit: .percent, amount: 42,
+        let usage = WidgetUsageSnapshot(meters: [WidgetUsageMeter(id: "provider.google-ai-pro.quota.weekly", label: "Claude", unit: .percent, amount: 42,
             observedAt: observed, freshUntil: observed.addingTimeInterval(600), resetsAt: nil, stale: false, retained: false)], checkedAt: observed)
         try store.writeUsage(usage)
         return usage
@@ -49,7 +49,7 @@ final class LAAWidgetUsageRefreshTests: XCTestCase {
                 XCTAssertEqual(request.value(forHTTPHeaderField: "Authorization"), "Bearer fixture-token-not-a-secret")
                 let observed = ISO8601DateFormatter().string(from: Date())
                 return (200, Data("""
-                {"data":{"items":[{"id":"provider.claude.quota","kind":"quota","label":"Claude","value":33,"unit":"percent","source":"codexbar-usage-proxy","observedAt":"\(observed)","availability":"available","stale":false,"expired":false,"estimated":false,"detail":{"windows":[{"label":"Weekly","remainingPercent":33,"windowMinutes":10080}]}}],"nextCursor":null}}
+                {"data":{"items":[{"id":"provider.google-ai-pro-ultra.quota","kind":"quota","label":"Claude","value":33,"unit":"percent","source":"codexbar-usage-proxy","observedAt":"\(observed)","availability":"available","stale":false,"expired":false,"estimated":false,"detail":{"windows":[{"label":"Weekly","remainingPercent":33,"windowMinutes":10080}]}}],"nextCursor":null}}
                 """.utf8))
             }
             let result = await LAAWidgetUsageRefresh.refresh(store: store, readConnection: { self.connection }, session: session())
@@ -66,7 +66,7 @@ final class LAAWidgetUsageRefreshTests: XCTestCase {
             UsageWidgetProtocol.respond = { _ in
                 let observed = ISO8601DateFormatter().string(from: Date().addingTimeInterval(-3600))
                 return (200, Data("""
-                {"data":{"items":[{"id":"provider.claude.quota","kind":"quota","label":"Claude","value":33,"unit":"percent","source":"codexbar-usage-proxy","observedAt":"\(observed)","availability":"available","stale":true,"expired":false,"estimated":false,"detail":{"windows":[{"label":"Weekly","remainingPercent":33,"windowMinutes":10080}]}}],"nextCursor":null}}
+                {"data":{"items":[{"id":"provider.google-ai-pro-ultra.quota","kind":"quota","label":"Claude","value":33,"unit":"percent","source":"codexbar-usage-proxy","observedAt":"\(observed)","availability":"available","stale":true,"expired":false,"estimated":false,"detail":{"windows":[{"label":"Weekly","remainingPercent":33,"windowMinutes":10080}]}}],"nextCursor":null}}
                 """.utf8))
             }
             let result = await LAAWidgetUsageRefresh.refresh(store: store, readConnection: { self.connection }, session: session())

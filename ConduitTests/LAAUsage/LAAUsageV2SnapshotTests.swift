@@ -25,8 +25,8 @@ final class LAAUsageV2SnapshotTests: XCTestCase {
     }
 
     func testMediumWidgetDrawsAllFourRows() throws {
-        let live = entry(try F.items())
-        XCTAssertEqual(live.usage?.meters.map(\.label), ["Claude Ultra 7d", "Claude Ultra Mythos", "AI Ultra 5h", "AI Ultra 7d"])
+        let live = entry(try F.multiUltraItems())
+        XCTAssertEqual(live.usage?.meters.map(\.label), ["AI Ultra 5h", "AI Ultra 7d", "AI Ultra 2 5h", "AI Ultra 2 7d"])
         for (size, tag) in [(Self.proMaxMedium, "364x170"), (Self.compactMedium, "329x155")] {
             for style in [UIUserInterfaceStyle.light, .dark] {
                 let name = "v2-widget-\(tag)-\(style == .dark ? "dark" : "light")"
@@ -34,21 +34,16 @@ final class LAAUsageV2SnapshotTests: XCTestCase {
             }
         }
         try render(live, size: Self.proMaxMedium, style: .light, mode: .accented, name: "v2-widget-364x170-tinted")
-        // Unknown Fable and a Google with no account in use keep their rows.
-        let unknown = entry(try F.items(fable: nil, googleActive: [:]))
+        // An unread Ultra2 and a Google with no account in use keep their rows.
+        let unknown = entry(try F.multiUltraItems(ultraActive: false, ultra2Available: false))
         for style in [UIUserInterfaceStyle.light, .dark] {
             let name = "v2-widget-unknown-329x155-\(style == .dark ? "dark" : "light")"
             XCTAssertEqual(try render(unknown, size: Self.compactMedium, style: style, name: name).rows, 4, name)
         }
         // Low shares: caution (18%) and critical (6%, 0%) bars across Light, Dark, and Tinted/Monochrome modes.
-        var lowRows = F.rows(fable: F.fable(0.0))
-        if var claudeDetail = lowRows[2]["detail"] as? [String: Any],
-           var windows = claudeDetail["windows"] as? [[String: Any]], windows.count >= 2 {
-            windows[0]["remainingPercent"] = 18.0
-            windows[1]["remainingPercent"] = 6.0
-            claudeDetail["windows"] = windows
-            lowRows[2]["detail"] = claudeDetail
-        }
+        var lowRows = F.multiUltraRows()
+        lowRows[1] = F.google("ultra", active: false, fiveHour: 18, weekly: 6)
+        lowRows[2] = F.google("ultra2", active: true, fiveHour: 0, weekly: 24)
         let low = entry(try F.decode(lowRows))
         for (size, tag) in [(Self.proMaxMedium, "364x170"), (Self.compactMedium, "329x155")] {
             for style in [UIUserInterfaceStyle.light, .dark] {
@@ -61,45 +56,46 @@ final class LAAUsageV2SnapshotTests: XCTestCase {
         XCTAssertEqual(try render(entry(nil), size: Self.compactMedium, style: .light, name: "v2-widget-empty-329x155").rows, 4)
     }
 
-    /// Larger text shortens and drops the reset time first; only then does a
-    /// row give way, the five-hour reading before Fable or Google's week.
+    /// Larger text shortens and drops the reset time first; only then do rows
+    /// give way: both accounts' five-hour readings together, never a week.
     func testLargerTextDropsFiveHourRowsFirst() throws {
-        let live = entry(try F.items())
+        let live = entry(try F.multiUltraItems())
         for (size, tag) in [(Self.proMaxMedium, "364x170"), (Self.compactMedium, "329x155")] {
             var previous = 4
             for type in [DynamicTypeSize.large, .xLarge, .xxLarge, .xxxLarge, .accessibility1, .accessibility3] {
                 let name = "v2-type-\(tag)-\(type)"
                 let rows = try XCTUnwrap(try render(live, size: size, style: .light, dynamicTypeSize: type, name: name).rows, name)
                 XCTAssertLessThanOrEqual(rows, previous, name)
-                XCTAssertGreaterThanOrEqual(rows, 1, name)
+                XCTAssertTrue(rows == 4 || rows == 2, "the 5h rows give way together: \(name)")
                 previous = rows
             }
             XCTAssertEqual(try render(live, size: size, style: .light, dynamicTypeSize: .large, name: "v2-type-\(tag)-default").rows, 4)
         }
-        XCTAssertEqual(LAAWidgetUsageColumn.rows(dropping: 1).map(\.label), ["Claude Ultra 7d", "Claude Ultra Mythos", "AI Ultra 7d"])
-        XCTAssertEqual(LAAWidgetUsageColumn.rows(dropping: 2).map(\.label), ["Claude Ultra 7d", "AI Ultra 7d"])
-        // The provider's mark stands on its first row only (owner, 2026-11-28).
+        XCTAssertEqual(LAAWidgetUsageColumn.rows(dropping: 1).map(\.label), ["AI Ultra 7d", "AI Ultra 2 7d"])
+        XCTAssertEqual(LAAWidgetUsageColumn.candidates.map { $0.rows.count }.max(), 4)
+        XCTAssertEqual(LAAWidgetUsageColumn.candidates.map { $0.rows.count }.min(), 2)
+        // The account's mark stands on its first row only (owner, 2026-11-28).
         let rows = LAAWidgetUsageBuilder.widgetRows
         XCTAssertEqual(rows.indices.map { LAAWidgetUsageColumn.opensProvider(rows, at: $0) }, [true, false, true, false])
         let dropped = LAAWidgetUsageColumn.rows(dropping: 1)
-        XCTAssertEqual(dropped.indices.map { LAAWidgetUsageColumn.opensProvider(dropped, at: $0) }, [true, false, true])
+        XCTAssertEqual(dropped.indices.map { LAAWidgetUsageColumn.opensProvider(dropped, at: $0) }, [true, true])
     }
 
     func testMultiUltraMediumWidgetDrawsSymmetricWeeklyRowsAndNeverDropsWeekly() throws {
         let multi = entry(try F.multiUltraItems())
         let rows = LAAWidgetUsageBuilder.widgetRows(for: multi.usage)
-        XCTAssertEqual(rows.map(\.label), ["Claude Ultra 7d", "Claude Ultra Mythos", "AI Ultra 7d", "AI Ultra 2 7d"])
-        XCTAssertEqual(rows.indices.map { LAAWidgetUsageColumn.opensProvider(rows, at: $0) }, [true, false, true, true])
+        XCTAssertEqual(rows.map(\.label), ["AI Ultra 5h", "AI Ultra 7d", "AI Ultra 2 5h", "AI Ultra 2 7d"])
+        XCTAssertEqual(rows.indices.map { LAAWidgetUsageColumn.opensProvider(rows, at: $0) }, [true, false, true, false])
         let dropped = LAAWidgetUsageColumn.rows(dropping: 1, for: multi.usage)
-        XCTAssertEqual(dropped.map(\.label), ["Claude Ultra 7d", "AI Ultra 7d", "AI Ultra 2 7d"])
-        XCTAssertEqual(dropped.indices.map { LAAWidgetUsageColumn.opensProvider(dropped, at: $0) }, [true, true, true])
+        XCTAssertEqual(dropped.map(\.label), ["AI Ultra 7d", "AI Ultra 2 7d"])
+        XCTAssertEqual(dropped.indices.map { LAAWidgetUsageColumn.opensProvider(dropped, at: $0) }, [true, true])
 
         for (size, tag) in [(CGSize(width: 377, height: 175), "377x175"), (Self.proMaxMedium, "364x170"), (Self.compactMedium, "329x155")] {
             for type in [DynamicTypeSize.large, .xLarge, .xxLarge, .accessibility3] {
                 for style in [UIUserInterfaceStyle.light, .dark] {
                     let name = "v2-multi-ultra-\(tag)-\(type)-\(style == .dark ? "dark" : "light")"
                     let count = try XCTUnwrap(try render(multi, size: size, style: style, dynamicTypeSize: type, name: name).rows, name)
-                    XCTAssertGreaterThanOrEqual(count, 3, "all three weekly rows must stay visible: \(name)")
+                    XCTAssertTrue(count == 4 || count == 2, "both weekly rows stay; the 5h rows go together: \(name)")
                     if type == .large { XCTAssertEqual(count, 4, name) }
                 }
             }
@@ -108,34 +104,34 @@ final class LAAUsageV2SnapshotTests: XCTestCase {
         try render(multi, size: Self.proMaxMedium, style: .dark, mode: .accented, name: "v2-multi-ultra-364x170-dark-tinted")
     }
 
-    /// The timeline has an entry at Fable's reset; from then the Fable row
-    /// is unknown while the other Claude rows keep their numbers.
-    func testTimelineHandlesFableResetAndExpiry() throws {
+    /// The timeline has an entry at AI Ultra's five-hour reset; from then the
+    /// 5h row is unknown while the weekly row keeps its number.
+    func testTimelineHandlesFiveHourResetAndExpiry() throws {
         // XCTest can construct all test cases long before this method runs.
         // Match the timeline's wall clock at execution, not discovery time.
         let age = Date().timeIntervalSince(now).rounded(.down)
         let timelineStart = now.addingTimeInterval(age)
-        let fableReset = timelineStart.addingTimeInterval(1800)
+        let fiveHourReset = timelineStart.addingTimeInterval(1800)
         let items = try F.decode([
-            F.quota("claude", label: "Claude", windows: [
-                F.window("Session", 80, minutes: 300, reset: age + 7200),
-                F.window("Weekly", 49, minutes: 10_080, reset: age + 4 * 86_400)
-            ], fable: F.fable(32.0, reset: age + 1800), observed: age - 60)
+            F.quota("google-ai-pro-ultra", label: "Google Ultra", windows: [
+                F.window("5時間", 80, minutes: 300, reset: age + 1800),
+                F.window("週間", 49, minutes: 10_080, reset: age + 4 * 86_400)
+            ], observed: age - 60, group: "google-ai-pro", active: true)
         ])
         let usage = LAAWidgetUsageBuilder.make(items: items, receivedAt: timelineStart)
         let snapshot = WidgetSnapshot(appLanguage: "ja", currentWorkspaceID: nil, workspaces: []).withUsage(usage)
         let timeline = LAAEmployeeTimelineProvider.makeTimeline(configuration: LAAEmployeeWidgetIntent(), snapshot: snapshot)
         let entries = timeline.entries
-        let atReset = try XCTUnwrap(entries.first { abs($0.date.timeIntervalSince(fableReset)) < 0.5 }, "an entry at Fable's reset")
-        let fable = atReset.usage?.meters.first { $0.id == "provider.claude.quota.fable" }
-        let weekly = atReset.usage?.meters.first { $0.id == "provider.claude.quota.weekly" }
-        XCTAssertNotNil(LAAWidgetUsageColumn.shown(fable, at: fableReset.addingTimeInterval(-1)))
-        XCTAssertNil(LAAWidgetUsageColumn.shown(fable, at: atReset.date))
+        let atReset = try XCTUnwrap(entries.first { abs($0.date.timeIntervalSince(fiveHourReset)) < 0.5 }, "an entry at the 5h reset")
+        let fiveHour = atReset.usage?.meters.first { $0.id == "provider.google-ai-pro.quota.session" }
+        let weekly = atReset.usage?.meters.first { $0.id == "provider.google-ai-pro.quota.weekly" }
+        XCTAssertNotNil(LAAWidgetUsageColumn.shown(fiveHour, at: fiveHourReset.addingTimeInterval(-1)))
+        XCTAssertNil(LAAWidgetUsageColumn.shown(fiveHour, at: atReset.date))
         XCTAssertEqual(LAAWidgetUsageColumn.shown(weekly, at: atReset.date)?.amount, 49)
         // The freshness deadline (observed + 10 minutes) also has an entry.
         let freshnessDeadline = timelineStart.addingTimeInterval(540)
         XCTAssertTrue(entries.contains { abs($0.date.timeIntervalSince(freshnessDeadline)) < 0.5 })
-        try render(atReset, size: Self.compactMedium, style: .light, name: "v2-widget-after-fable-reset", renderedAt: atReset.date)
+        try render(atReset, size: Self.compactMedium, style: .light, name: "v2-widget-after-5h-reset", renderedAt: atReset.date)
     }
 
     // MARK: App screen
@@ -148,6 +144,8 @@ final class LAAUsageV2SnapshotTests: XCTestCase {
             ("normal", try F.items(), ""),
             ("multi-ultra", try F.multiUltraItems(ultraActive: true, ultra2Active: false), ""),
             ("multi-ultra2-active", try F.multiUltraItems(ultraActive: false, ultra2Active: true), ""),
+            ("multi-ultra-others-open", try F.multiUltraItems() + F.decode(F.benefitRows(seat: 1) + F.benefitRows(seat: 2, flow: nil, apiCredit: nil)),
+             "provider.google-ai-ultra-others,provider.google-ai-ultra2-others"),
             ("google-open", try F.items(), "provider.google-ai-pro"),
             ("muse-open", try F.items(), "provider.muse"),
             ("others-open", try F.items(), "others"),
@@ -187,7 +185,7 @@ final class LAAUsageV2SnapshotTests: XCTestCase {
                 .environmentObject(bridge)
                 .environment(\.locale, Locale(identifier: "ja_JP"))
                 .preferredColorScheme(style == .dark ? .dark : .light)
-                let height: CGFloat = expanded ? 1680 : 1260
+                let height: CGFloat = expanded ? 1960 : 1260
                 try draw(screen, size: CGSize(width: 440, height: height), style: style, scale: 2,
                          name: "v2-usage-onhold-\(tag)", compact: true)
             }

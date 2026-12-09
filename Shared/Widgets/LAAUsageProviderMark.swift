@@ -13,7 +13,7 @@ struct LAAUsageProviderMark: View {
     static func asset(for provider: String) -> String? {
         if provider == LAAWidgetUsageBuilder.googleGroup
             || provider.hasPrefix("\(LAAWidgetUsageBuilder.googleGroup)-")
-            || provider == LAAWidgetUsageBuilder.benefitsGroup {
+            || LAAWidgetUsageBuilder.benefitsSeat(forGroup: provider) != nil {
             return "LAAAntigravityMark"
         }
         switch provider {

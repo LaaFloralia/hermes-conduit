@@ -60,7 +60,8 @@ struct LAAUsageView: View {
     @State private var showPairing = false
     @State private var evaluatedAt = Date()
     /// Cards the owner opened (`provider.google-ai-pro`, `provider.muse`,
-    /// `provider.google-ai-ultra-others`), kept across launches.
+    /// `provider.google-ai-ultra-others`, `provider.google-ai-ultra2-others`),
+    /// kept across launches.
     @AppStorage("laa.usage.expandedGroups") private var expandedGroups = ""
     /// Held/cancelling services disclosure at the bottom of Usage: always
     /// collapsed by default on open (owner, 2026-12-05).
@@ -230,8 +231,9 @@ struct LAAUsageView: View {
         withAnimation(.smooth(duration: 0.25)) { expandedGroups = open.sorted().joined(separator: ",") }
     }
 
-    /// Active service cards in one column; held/cancelling providers (GPT,
-    /// OpenCode, Refuseless) sit in the bottom collapsed `On Hold` disclosure.
+    /// Active service cards in one column; held/cancelling providers (Claude
+    /// Ultra, GPT, OpenCode, Claude API, Refuseless) sit in the bottom
+    /// collapsed `On Hold` disclosure.
     private var services: some View {
         VStack(alignment: .leading, spacing: 12) {
             if state.usage.value == nil && state.isRefreshing {
@@ -246,7 +248,8 @@ struct LAAUsageView: View {
     }
 
     /// Bottom-placed collapsed-by-default disclosure holding cancelling/held
-    /// services (ChatGPT (Pi), OpenCode, Refuseless) without cluttering active usage.
+    /// services (Claude Ultra, ChatGPT (Pi), OpenCode, Claude API, Refuseless)
+    /// without cluttering active usage.
     @ViewBuilder private var onHoldServices: some View {
         let heldSlots = LAAWidgetUsageBuilder.onHoldCardSlots
         if !heldSlots.isEmpty {
@@ -362,18 +365,27 @@ struct LAAUsageView: View {
         }
     }
 
-    /// AI Ultra (Others): closed, its header; opened, every metered extra
-    /// with its value, expiry and fetch time, 「未取得」 when unknown.
+    /// AI Ultra (Others), then AI Ultra 2 (Others) and any later account's
+    /// (2026-12-09): closed, the header; opened, every metered extra with its
+    /// value, expiry and fetch time, 「未取得」 when unknown.
     @ViewBuilder private func benefitsCard(_ slot: LAAWidgetUsageBuilder.Slot, items: [LAAUsageItem]) -> some View {
-        let id = "provider.\(slot.provider)"
+        benefitsCard(group: slot.provider, name: slot.name, items: items)
+        ForEach(LAAUsageCardModel.additionalBenefitSeats(items), id: \.self) { seat in
+            benefitsCard(group: LAAWidgetUsageBuilder.benefitsGroup(seat: seat),
+                         name: LAAWidgetUsageBuilder.benefitsDisplayName(seat: seat), items: items)
+        }
+    }
+
+    @ViewBuilder private func benefitsCard(group: String, name: String, items: [LAAUsageItem]) -> some View {
+        let id = "provider.\(group)"
         let open = isOpen(id)
-        let rows = LAAUsageCardModel.benefits(items, now: evaluatedAt)
+        let rows = LAAUsageCardModel.benefits(items, now: evaluatedAt, group: group)
         let known = rows.filter(\.isKnown).count
         let anyStale = rows.contains(where: \.isStale)
         let summary = anyStale ? "\(known)/\(rows.count) · \(LAACopy.Usage.stale)" : "\(known)/\(rows.count)"
-        LAAUsageProviderCard(provider: slot.provider, name: slot.name, windows: open ? rows : [],
+        LAAUsageProviderCard(provider: group, name: name, windows: open ? rows : [],
                              note: open ? nil : summary, noteIsStale: !open && anyStale, now: evaluatedAt) {
-            chevron(open: open, id: id, name: slot.name)
+            chevron(open: open, id: id, name: name)
         }
     }
 

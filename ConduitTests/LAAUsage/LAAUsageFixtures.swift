@@ -141,6 +141,30 @@ enum LAAUsageFixtures {
         ]
     }
 
+    /// AI Ultra (Others) items for one Ultra account as Bridge maps them
+    /// (`provider.google-ai-ultra[<N>]-others.<key>`); a nil value is unread.
+    static func benefitRows(seat: Int, flow: Double? = 18000, apiCredit: Double? = 17358.03,
+                            colab: Double? = nil) -> [[String: Any]] {
+        let group = seat == 1 ? "google-ai-ultra-others" : "google-ai-ultra\(seat)-others"
+        let name = seat == 1 ? "AI Ultra (Others)" : "AI Ultra \(seat) (Others)"
+        func row(_ key: String, _ value: Double?, unit: String, detail: [String: Any] = [:]) -> [String: Any] {
+            var item: [String: Any] = ["id": "provider.\(group).\(key)", "kind": "balance", "label": key,
+                "unit": unit, "source": "codexbar-usage-proxy", "observedAt": iso(-3600),
+                "availability": value == nil ? "unavailable" : "available", "stale": false, "estimated": false,
+                "expired": false, "group": group, "groupName": name, "detail": detail]
+            item["value"] = value ?? NSNull()
+            if value == nil { item["nullReason"] = "not_configured" }
+            return item
+        }
+        return [
+            row("api-credit", apiCredit, unit: "jpy", detail: ["grantedAmount": 17393]),
+            row("flow", flow, unit: "credits", detail: ["grantedAmount": 25000]),
+            row("flow-music", nil, unit: "credits"),
+            row("colab", colab ?? (seat == 1 ? 1500 : 2617.52), unit: "CU", detail: ["grantedAmount": 2000]),
+            row("storage", 2e10, unit: "bytes", detail: ["totalBytes": 3e13]),
+        ]
+    }
+
     static func decode(_ rows: [[String: Any]]) throws -> [LAAUsageItem] {
         try JSONDecoder().decode([LAAUsageItem].self, from: JSONSerialization.data(withJSONObject: rows))
     }

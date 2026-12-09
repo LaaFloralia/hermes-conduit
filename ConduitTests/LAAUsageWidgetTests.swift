@@ -50,9 +50,9 @@ final class LAAUsageWidgetTests: XCTestCase {
     }
 
     func testWeeklyWindowIsChosenOverALowerFiveHourWindow() throws {
-        let items = try [item("claude", windows: [weekly(5, minutes: 300, label: "Session"), weekly(80)])]
+        let items = try [item("google-ai-pro-ultra", windows: [weekly(5, minutes: 300, label: "Session"), weekly(80)])]
         let meter = try XCTUnwrap(LAAWidgetUsageBuilder.make(items: items, receivedAt: now).meters.first)
-        XCTAssertEqual(meter.label, "Claude Ultra 7d")
+        XCTAssertEqual(meter.label, "AI Ultra 7d")
         XCTAssertEqual(meter.amount, 80)
     }
 
@@ -62,11 +62,13 @@ final class LAAUsageWidgetTests: XCTestCase {
             item("google-cloud", kind: "balance", label: "Google Cloud", value: 5, unit: "usd"),
             item("google-flow", kind: "credits", label: "Google Flow", value: 0, unit: "credits"),
             item("nanogpt", label: "nanoGPT", windows: [weekly(80)]),
-            item("claude", windows: [weekly(20)]),
+            item("claude", windows: [weekly(30)]),
+            item("google-ai-pro-ultra", windows: [weekly(20)]),
         ]
-        // Only Claude's rows: its weekly reading and Fable unknown (Claude Ultra has no 5h limit).
+        // Only AI Ultra's rows: its weekly reading and 5h unknown. Claude Ultra
+        // is On Hold (2026-12-09) and has no row.
         XCTAssertEqual(LAAWidgetUsageBuilder.make(items: items, receivedAt: now).meters.map(\.label),
-                       ["Claude Ultra 7d", "Claude Ultra Mythos"])
+                       ["AI Ultra 7d", "AI Ultra 5h"])
         // nanoGPT was cancelled (2026-11-11): neither the feed nor a saved row brings it back.
         let saved = WidgetUsageSnapshot(meters: [
             WidgetUsageMeter(id: "provider.nanogpt.quota.weekly", label: "nanoGPT", unit: .percent, amount: 80,
@@ -77,15 +79,21 @@ final class LAAUsageWidgetTests: XCTestCase {
         XCTAssertNil(LAAUsageGroup.displayGroups(items).first { $0.id == "provider.nanogpt" })
     }
 
-    /// Work's gauge points at the tightest weekly quota, from the listed quotas only.
+    /// Work's gauge points at the tightest weekly quota among the active
+    /// services only (2026-12-09: AI Ultra). Its two accounts are one pool used
+    /// in order, so it reads the fuller account; On Hold services never count.
     func testTheWorkGaugeFollowsTheLowestWeeklyQuota() throws {
         let items = try [
             item("codex", windows: [weekly(12, minutes: 300, label: "Session"), weekly(64)]),
-            item("claude", windows: [weekly(48)]),
+            item("claude", windows: [weekly(8)]),
             item("nanogpt", windows: [weekly(3)]),
             item("magnific", kind: "credits", value: 5, unit: "credits"),
+            item("google-ai-pro-ultra", windows: [weekly(4)]),
+            item("google-ai-pro-ultra2", windows: [weekly(48)]),
         ]
         XCTAssertEqual(LAAUsageGauge.lowestWeeklyRemaining(items), 48)
+        XCTAssertEqual(LAAUsageGauge.lowestWeeklyRemaining(Array(items.prefix(5))), 4)
+        XCTAssertNil(LAAUsageGauge.lowestWeeklyRemaining(Array(items.prefix(4))), "On Hold Claude never moves the needle")
         XCTAssertNil(LAAUsageGauge.lowestWeeklyRemaining([]))
         XCTAssertEqual([nil, 0, 20, 48, 70, 100].map(LAAUsageGauge.symbol), [
             "gauge.with.dots.needle.33percent", "gauge.with.dots.needle.0percent", "gauge.with.dots.needle.33percent",
@@ -127,18 +135,18 @@ final class LAAUsageWidgetTests: XCTestCase {
 
     func testLastKnownValuesSurviveMissingRowsWithoutChangingTheirTime() throws {
         let original = LAAWidgetUsageBuilder.make(items: [
-            try item("claude", windows: [weekly(42)]),
+            try item("google-ai-pro-ultra", windows: [weekly(42)]),
         ], receivedAt: now)
         let later = now.addingTimeInterval(3600)
-        let retained = LAAWidgetUsageBuilder.make(items: [try unavailable("claude")], receivedAt: later, previous: original)
+        let retained = LAAWidgetUsageBuilder.make(items: [try unavailable("google-ai-pro-ultra")], receivedAt: later, previous: original)
         XCTAssertEqual(retained.meters.filter(\.available).map(\.amount), [42])
         XCTAssertEqual(retained.meters.filter(\.available).map(\.observedAt), [now])
         XCTAssertTrue(retained.meters.filter(\.available).allSatisfy { $0.hasRecordedValue(at: later) && $0.isPast(at: later) })
         XCTAssertEqual(retained.checkedAt, now)
-        let replaced = LAAWidgetUsageBuilder.make(items: [try item("claude", windows: [weekly(0)])], receivedAt: now, previous: retained)
-        let claude = replaced.meters.first { $0.id == "provider.claude.quota.weekly" }
-        XCTAssertEqual(claude?.amount, 0)
-        XCTAssertEqual(claude?.retained, false)
+        let replaced = LAAWidgetUsageBuilder.make(items: [try item("google-ai-pro-ultra", windows: [weekly(0)])], receivedAt: now, previous: retained)
+        let ultra = replaced.meters.first { $0.id == "provider.google-ai-pro.quota.weekly" }
+        XCTAssertEqual(ultra?.amount, 0)
+        XCTAssertEqual(ultra?.retained, false)
         let missing = WidgetUsageMeter.missing(id: "provider.claude.quota", label: "Claude Weekly")
         XCTAssertFalse(missing.hasRecordedValue(at: later))
     }
@@ -147,7 +155,7 @@ final class LAAUsageWidgetTests: XCTestCase {
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: directory) }
         let store = WidgetSnapshotStore(directory: directory)
-        let summary = LAAWidgetUsageBuilder.make(items: [try item("claude", windows: [weekly(42)])], receivedAt: now)
+        let summary = LAAWidgetUsageBuilder.make(items: [try item("google-ai-pro-ultra", windows: [weekly(42)])], receivedAt: now)
         XCTAssertTrue(try store.writeUsage(summary))
         let old = WidgetSnapshot(appLanguage: "en", currentWorkspaceID: nil, workspaces: [])
         XCTAssertTrue(try store.write(old))
@@ -189,14 +197,14 @@ final class LAAUsageWidgetTests: XCTestCase {
 
     func testSnapshotContainsOnlySummaryFields() throws {
         let summary = LAAWidgetUsageBuilder.make(items: [
-            try item("claude", windows: [weekly(42)]),
+            try item("google-ai-pro-ultra", windows: [weekly(42)]),
             try item("openai-api", kind: "balance", label: "GPT API", value: 21.8, unit: "usd"),
             try unavailable("claude-api", kind: "balance", label: "Claude API"),
         ], receivedAt: now)
         let encoded = try JSONEncoder().encode(summary)
         let json = try XCTUnwrap(JSONSerialization.jsonObject(with: encoded) as? [String: Any])
         let meters = try XCTUnwrap(json["meters"] as? [[String: Any]])
-        // Claude's two readings (7d and Mythos); the balances stay on the Usage screen.
+        // AI Ultra's two readings (7d and 5h); the balances stay on the Usage screen.
         XCTAssertEqual(meters.count, 2)
         for meter in meters {
             XCTAssertTrue(Set(meter.keys).isSubset(of: ["id", "label", "unit", "amount", "available", "observedAt",
@@ -224,7 +232,8 @@ final class LAAUsageWidgetTests: XCTestCase {
     func testOnlyThePriorityProvidersAreListedInTheAppAndTheWidget() throws {
         let items = try [unavailable("fal"), unavailable("venice"), unavailable("jev"), unavailable("google-cloud"),
                          unavailable("google-flow"), unavailable("magnific", label: "Magnific"),
-                         unavailable("antigravity"), unavailable("codex"), unavailable("claude")]
+                         unavailable("antigravity"), unavailable("codex"), unavailable("claude"),
+                         unavailable("google-ai-pro-ultra")]
         XCTAssertEqual(LAAUsageGroup.displayGroups(items).map(\.id), ["provider.claude", "provider.codex"])
         XCTAssertEqual(LAAUsageGroup.displayGroups(items).first?.label, "Claude Ultra")
         XCTAssertFalse(LAAUsageGroup.displayGroups(items).contains { $0.id == "provider.magnific" })
@@ -236,7 +245,7 @@ final class LAAUsageWidgetTests: XCTestCase {
         XCTAssertTrue(LAAUsageGroup.displayGroups([liquid]).isEmpty)
         XCTAssertEqual(LAAUsageGroup.displayGroups([try item("opencode-go", label: "OpenCode Go")]).map(\.label), ["OpenCode"])
         let widget = LAAWidgetUsageBuilder.make(items: items, receivedAt: now)
-        XCTAssertEqual(widget.meters.map(\.label), ["Claude Ultra 7d", "Claude Ultra Mythos"])
+        XCTAssertEqual(widget.meters.map(\.label), ["AI Ultra 7d", "AI Ultra 5h"])
         XCTAssertTrue(widget.meters.allSatisfy { !$0.available })
         XCTAssertEqual(LAAWidgetUsageBuilder.widgetMeters(widget).count, widget.meters.count)
         let retired = ["jev", "google-cloud", "google-flow", "fal", "antigravity", "codex", "magnific"]
@@ -265,7 +274,7 @@ final class LAAUsageWidgetTests: XCTestCase {
         XCTAssertEqual(LAAUsageLabel.window(try window("Weekly", 10_080)), "Weekly")
         XCTAssertEqual(LAAUsageLabel.window(try window("週次プール", nil)), "Weekly")
         XCTAssertEqual(LAAUsageLabel.window(try window("月間", 43_200)), "Monthly")
-        XCTAssertEqual(LAAUsageLabel.window(try window("Session", 300)), "Session")
+        XCTAssertEqual(LAAUsageLabel.window(try window("Session", 300)), "5h")
         XCTAssertEqual(LAAUsageLabel.window(try window("Claude/GPT", nil)), "Claude/GPT")
     }
 
@@ -281,9 +290,9 @@ final class LAAUsageWidgetTests: XCTestCase {
         let decoded = try JSONDecoder().decode(WidgetUsageSnapshot.self, from: JSONEncoder().encode(snapshot))
         XCTAssertEqual(decoded, snapshot)
         XCTAssertEqual(LAAWidgetUsageBuilder.widgetMeters(decoded).map(\.id), [
-            "provider.claude.quota.weekly",
-            "provider.claude.quota.fable",
+            "provider.google-ai-pro.quota.session",
             "provider.google-ai-pro.quota.weekly",
+            "provider.google-ai-pro-ultra2.quota.session",
             "provider.google-ai-pro-ultra2.quota.weekly",
         ])
         let text = String(decoding: try JSONEncoder().encode(decoded), as: UTF8.self)
@@ -295,12 +304,12 @@ final class LAAUsageWidgetTests: XCTestCase {
         let partial = LAAWidgetUsageBuilder.make(items: [claude, ultra1, unavailUltra2], receivedAt: now)
         let partialRows = LAAWidgetUsageBuilder.widgetMeters(partial)
         XCTAssertEqual(partialRows.map(\.id), [
-            "provider.claude.quota.weekly",
-            "provider.claude.quota.fable",
+            "provider.google-ai-pro.quota.session",
             "provider.google-ai-pro.quota.weekly",
+            "provider.google-ai-pro-ultra2.quota.session",
             "provider.google-ai-pro-ultra2.quota.weekly",
         ])
-        XCTAssertEqual(partialRows.last?.available, false)
+        XCTAssertEqual(partialRows.suffix(2).map(\.available), [false, false])
     }
 }
 #endif
