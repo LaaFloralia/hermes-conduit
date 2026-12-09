@@ -236,7 +236,7 @@ struct LAATodayView: View {
                         .fixedSize()
                     }
                 }
-                LAAGlassCluster(spacing: LAASpace.s12) {
+                LAAGlassClusterScope(spacing: LAASpace.s12) {
                     VStack(alignment: .leading, spacing: LAASpace.s12) {
                         LAATodaySectionSelector(selection: $section)
                         if section == .schedule {

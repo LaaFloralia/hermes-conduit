@@ -35,7 +35,16 @@ final class LAATodayCalendarTests: XCTestCase {
     }
 
     func testFloatingModeDockClearanceStaysAboveGlassTabBar() {
-        for safeBottom in [0.0, 34.0] {
+        XCTAssertEqual(LAATodayLayoutMetrics.modeDockVisualHeight, 40, accuracy: 0.01)
+        XCTAssertEqual(LAATodayLayoutMetrics.modeDockHeight, LAAControl.IPhone.hitArea, accuracy: 0.01)
+        XCTAssertEqual(LAATodayLayoutMetrics.modeDockBottomSpacing, LAASpace.s8, accuracy: 0.01)
+        XCTAssertEqual(LAATodayLayoutMetrics.modeDockTopSpacing, LAASpace.s8, accuracy: 0.01)
+
+        let expectedDockReserve = LAATodayLayoutMetrics.modeDockHeight
+            + LAATodayLayoutMetrics.modeDockTopSpacing
+            + LAATodayLayoutMetrics.modeDockBottomSpacing
+
+        for safeBottom in [0.0, 20.0, 34.0] {
             let tabBarOnly = LAAGlassTabBarLayout.contentClearance(safeBottom: safeBottom)
             let withDock = LAATodayLayoutMetrics.combinedBottomClearance(
                 safeBottom: safeBottom, barVisible: true, showsModeDock: true
@@ -43,12 +52,129 @@ final class LAATodayCalendarTests: XCTestCase {
             let withoutDock = LAATodayLayoutMetrics.combinedBottomClearance(
                 safeBottom: safeBottom, barVisible: true, showsModeDock: false
             )
+            let dockOnly = LAATodayLayoutMetrics.combinedBottomClearance(
+                safeBottom: safeBottom, barVisible: false, showsModeDock: true
+            )
             XCTAssertEqual(withoutDock, tabBarOnly, accuracy: 0.01)
+            XCTAssertEqual(dockOnly, expectedDockReserve, accuracy: 0.01)
+            XCTAssertEqual(withDock - withoutDock, expectedDockReserve, accuracy: 0.01)
             XCTAssertGreaterThan(withDock, tabBarOnly + LAATodayLayoutMetrics.modeDockHeight)
             XCTAssertEqual(
                 LAATodayLayoutMetrics.combinedBottomClearance(safeBottom: safeBottom, barVisible: false, showsModeDock: false),
                 0, accuracy: 0.01
             )
+        }
+    }
+
+    func testTodaySectionSelectorDividerAndTravelingLensIndexInvariants() {
+        let items = LAATodaySection.allCases
+        XCTAssertEqual(items.count, 4)
+
+        // Divider is hidden at index 0, out of bounds, and adjacent to the active segment.
+        XCTAssertFalse(LAATodaySectionSelector.showsDivider(before: 0, in: items, selection: .schedule))
+        XCTAssertFalse(LAATodaySectionSelector.showsDivider(before: 1, in: items, selection: .schedule))
+        XCTAssertTrue(LAATodaySectionSelector.showsDivider(before: 2, in: items, selection: .schedule))
+        XCTAssertTrue(LAATodaySectionSelector.showsDivider(before: 3, in: items, selection: .schedule))
+        XCTAssertFalse(LAATodaySectionSelector.showsDivider(before: 4, in: items, selection: .schedule))
+
+        XCTAssertFalse(LAATodaySectionSelector.showsDivider(before: 1, in: items, selection: .payments))
+        XCTAssertFalse(LAATodaySectionSelector.showsDivider(before: 2, in: items, selection: .payments))
+        XCTAssertTrue(LAATodaySectionSelector.showsDivider(before: 3, in: items, selection: .payments))
+
+        XCTAssertTrue(LAATodaySectionSelector.showsDivider(before: 1, in: items, selection: .routine))
+        XCTAssertFalse(LAATodaySectionSelector.showsDivider(before: 2, in: items, selection: .routine))
+        XCTAssertFalse(LAATodaySectionSelector.showsDivider(before: 3, in: items, selection: .routine))
+
+        XCTAssertTrue(LAATodaySectionSelector.showsDivider(before: 1, in: items, selection: .goals))
+        XCTAssertTrue(LAATodaySectionSelector.showsDivider(before: 2, in: items, selection: .goals))
+        XCTAssertFalse(LAATodaySectionSelector.showsDivider(before: 3, in: items, selection: .goals))
+
+        // Traveling lens track index mapping across 4 equal segments (392pt width, 4pt inset -> 96pt slots).
+        let width: CGFloat = 392
+        XCTAssertEqual(LAATodaySectionSelector.sectionIndex(atX: -10, trackWidth: width), 0)
+        XCTAssertEqual(LAATodaySectionSelector.sectionIndex(atX: 50, trackWidth: width), 0)
+        XCTAssertEqual(LAATodaySectionSelector.sectionIndex(atX: 120, trackWidth: width), 1)
+        XCTAssertEqual(LAATodaySectionSelector.sectionIndex(atX: 220, trackWidth: width), 2)
+        XCTAssertEqual(LAATodaySectionSelector.sectionIndex(atX: 350, trackWidth: width), 3)
+        XCTAssertEqual(LAATodaySectionSelector.sectionIndex(atX: 500, trackWidth: width), 3)
+        XCTAssertEqual(LAATodaySectionSelector.sectionIndex(atX: .nan, trackWidth: width), 0)
+        XCTAssertEqual(LAATodaySectionSelector.sectionIndex(atX: 50, trackWidth: 0), 0)
+    }
+
+    func testCalendarModeDockGlassEffectIDsAndTravelingLensSlotMath() {
+        let slots = LAATodayCalendarModeDock.DockGlassSlot.allCases
+        let ids = slots.map { LAATodayCalendarModeDock.glassEffectID(for: $0) }
+        XCTAssertEqual(Set(ids).count, slots.count)
+        XCTAssertEqual(LAATodayCalendarModeDock.glassEffectID(for: .agenda), "dock.agenda")
+        XCTAssertEqual(LAATodayCalendarModeDock.glassEffectID(for: .period), "dock.period")
+        XCTAssertEqual(LAATodayCalendarModeDock.glassEffectID(for: .today), "dock.today")
+
+        // iPhone D/W/M/Y geometry: 4 slots of 34pt, 2pt spacing, 4pt inset -> centers 21, 57, 93, 129.
+        let slotWidth: CGFloat = 34
+        let centers: [CGFloat] = [21, 57, 93, 129]
+        for (expectedIndex, center) in centers.enumerated() {
+            XCTAssertEqual(
+                LAATodayCalendarModeDock.periodSlotIndex(atX: center, slotWidth: slotWidth),
+                expectedIndex
+            )
+            XCTAssertEqual(
+                LAATodayCalendarModeDock.periodLensCenterX(atX: center, slotWidth: slotWidth),
+                center,
+                accuracy: 0.01
+            )
+        }
+        // Midpoint boundaries between slots sit at 39, 75, 111.
+        XCTAssertEqual(LAATodayCalendarModeDock.periodSlotIndex(atX: 38.9, slotWidth: slotWidth), 0)
+        XCTAssertEqual(LAATodayCalendarModeDock.periodSlotIndex(atX: 39.1, slotWidth: slotWidth), 1)
+        XCTAssertEqual(LAATodayCalendarModeDock.periodSlotIndex(atX: 75.1, slotWidth: slotWidth), 2)
+        XCTAssertEqual(LAATodayCalendarModeDock.periodSlotIndex(atX: 111.1, slotWidth: slotWidth), 3)
+
+        // Past-edge drags rubber-band asymptotically inside edgeGiveFraction of one slot step.
+        let step = slotWidth + LAATodayCalendarModeDock.periodSlotSpacing
+        let maxGive = step * LAAGlassTravelingLens.edgeGiveFraction
+        let leftEdge = LAATodayCalendarModeDock.periodLensCenterX(atX: -200, slotWidth: slotWidth)
+        let rightEdge = LAATodayCalendarModeDock.periodLensCenterX(atX: 500, slotWidth: slotWidth)
+        XCTAssertLessThan(leftEdge, centers[0])
+        XCTAssertGreaterThan(leftEdge, centers[0] - maxGive)
+        XCTAssertGreaterThan(rightEdge, centers[3])
+        XCTAssertLessThan(rightEdge, centers[3] + maxGive)
+    }
+
+    func testCalendarHeaderSwipeAndDesktopColumnChromeHelpers() {
+        // Horizontal week-swipe requires horizontal dominance and threshold > 36pt.
+        XCTAssertEqual(LAATodayCalendarHeaderCard.swipeStep(for: CGSize(width: -60, height: 10)), 1)
+        XCTAssertEqual(LAATodayCalendarHeaderCard.swipeStep(for: CGSize(width: 60, height: -8)), -1)
+        XCTAssertNil(LAATodayCalendarHeaderCard.swipeStep(for: CGSize(width: 24, height: 0)))
+        XCTAssertNil(LAATodayCalendarHeaderCard.swipeStep(for: CGSize(width: -50, height: 50)))
+
+        // Live drag visual offset clamps within bounds and collapses to 0 under Reduce Motion.
+        let damped = LAATodayCalendarHeaderCard.weekSwipeVisualOffset(
+            for: CGSize(width: 50, height: 0),
+            reduceMotion: false
+        )
+        XCTAssertEqual(damped, 50 * LAATodayCalendarHeaderCard.weekSwipeDampingFactor, accuracy: 0.01)
+        let clamped = LAATodayCalendarHeaderCard.weekSwipeVisualOffset(
+            for: CGSize(width: -400, height: 0),
+            reduceMotion: false
+        )
+        XCTAssertEqual(clamped, -LAATodayCalendarHeaderCard.weekSwipeMaxVisualOffset, accuracy: 0.01)
+        XCTAssertEqual(
+            LAATodayCalendarHeaderCard.weekSwipeVisualOffset(for: CGSize(width: 120, height: 0), reduceMotion: true),
+            0,
+            accuracy: 0.001
+        )
+        XCTAssertEqual(
+            LAATodayCalendarHeaderCard.weekSwipeVisualOffset(for: CGSize(width: 40, height: 60), reduceMotion: false),
+            0,
+            accuracy: 0.001
+        )
+
+        // Mac Day split keeps readable timeline and detail column budgets at 1280pt and 900pt.
+        let scale = LAAType.platformScale
+        for width in [CGFloat(900) * scale, CGFloat(1280) * scale] {
+            let timelineWidth = LAATodayDesktopView.timelineColumnWidth(available: width)
+            XCTAssertGreaterThanOrEqual(timelineWidth, 340 * scale)
+            XCTAssertGreaterThanOrEqual(width - timelineWidth, 280 * scale)
         }
     }
 

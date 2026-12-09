@@ -83,16 +83,27 @@ enum LAATodayLayoutMetrics {
     }
 }
 
-/// Responsive 3-tab internal switcher for Today (`予定` / `支払い` / `ルーティン`).
-/// Matches `LAAWorkSectionSelector` and `LAASegmentedControl` across iPhone (single Liquid Glass track)
-/// and Mac Catalyst (crisp underline bar with hover states).
+/// Responsive 4-tab internal switcher for Today (`Schedule` / `Payments` / `Routine` / `Goals`).
+/// Matches `LAAWorkSectionSelector` and `LAASegmentedControl` across iPhone (single interactive
+/// Liquid Glass track with `LAAGlassTravelingLens`) and Mac Catalyst (crisp underline bar with hover states).
 struct LAATodaySectionSelector: View {
     @Binding var selection: LAATodaySection
     @Environment(\.laaDesktop) private var desktop
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.accessibilityReduceMotion) private var systemReduceMotion
+    @Environment(\.laaForceReduceMotion) private var forceReduceMotion
     @Environment(\.dynamicTypeSize) private var typeSize
     @Namespace private var highlight
     @State private var hovered: LAATodaySection?
+    @State private var trackWidth: CGFloat = 0
+    @State private var dragX: CGFloat? = nil
+    @State private var dragHoverIndex: Int? = nil
+    @State private var suppressTap = false
+    @GestureState private var fingerDown = false
+
+    private static let trackSpace = "laa.today.section.track"
+
+    private var reduceMotion: Bool { systemReduceMotion || forceReduceMotion }
+    private var isDragging: Bool { !desktop && dragX != nil }
 
     private var hitHeight: CGFloat {
         desktop ? LAAControl.Mac.hitArea * LAAType.platformScale : LAAControl.IPhone.hitArea
@@ -107,47 +118,56 @@ struct LAATodaySectionSelector: View {
         return selection != items[index] && selection != items[index - 1]
     }
 
+    /// Maps a local X position inside the iPhone glass track to a section index.
+    static func sectionIndex(
+        atX x: CGFloat,
+        trackWidth: CGFloat,
+        count: Int = LAATodaySection.allCases.count,
+        inset: CGFloat = LAASpace.s4
+    ) -> Int {
+        guard count > 0, trackWidth > 2 * inset else { return 0 }
+        let itemWidth = (trackWidth - 2 * inset) / CGFloat(count)
+        return LAAGlassTravelingLens.index(atX: x, count: count, itemWidth: itemWidth, inset: inset)
+    }
+
     var body: some View {
         let items = LAATodaySection.allCases
+        let inset = CGFloat(LAASpace.s4)
+        let itemWidth = max(1, (trackWidth - 2 * inset) / CGFloat(max(items.count, 1)))
+        let activeSection = (isDragging ? dragHoverIndex.flatMap { items.indices.contains($0) ? items[$0] : nil } : nil) ?? selection
+
         HStack(spacing: 0) {
             ForEach(Array(items.enumerated()), id: \.element) { index, item in
                 let selected = selection == item
+                let lit = desktop ? selected : (activeSection == item)
                 if !desktop && index > 0 {
                     Rectangle()
                         .fill(LAAColor.separator)
                         .frame(width: LAAStroke.rule, height: LAASpace.s12)
-                        .opacity(Self.showsDivider(before: index, in: items, selection: selection) ? 1 : 0)
+                        .opacity(Self.showsDivider(before: index, in: items, selection: activeSection) ? 1 : 0)
                         .accessibilityHidden(true)
                 }
                 Button {
-                    if reduceMotion {
+                    guard !suppressTap else {
+                        suppressTap = false
+                        return
+                    }
+                    LAAGlassMotion.perform(.snappy, reduceMotion: reduceMotion) {
                         selection = item
-                    } else {
-                        withAnimation(.spring(response: LAAMotionToken.snappy.response,
-                                              dampingFraction: LAAMotionToken.snappy.damping)) {
-                            selection = item
-                        }
                     }
                 } label: {
                     Text(verbatim: item.title)
                         .laaTextStyle(.secondary)
-                        .fontWeight(selected ? .semibold : .medium)
-                        .foregroundStyle(selected ? LAAColor.link : LAAColor.text)
+                        .fontWeight(lit ? .semibold : .medium)
+                        .foregroundStyle(lit ? LAAColor.link : LAAColor.text)
                         .lineLimit(1)
                         .minimumScaleFactor(0.8)
                         .padding(.horizontal, desktop ? LAASpace.s12 : LAASpace.s8)
                         .frame(maxWidth: desktop ? nil : .infinity,
                                minHeight: desktop ? trackHeight : LAATabHeaderLayout.innerTabPillHeightIPhone)
                         .background {
-                            if selected && !desktop {
-                                // laa-design:allow pill Selection inside the glass segmented track follows the OS shape.
-                                Capsule()
-                                    .fill(LAAColor.selectionFill)
-                                    .overlay(
-                                        // laa-design:allow pill Matching subtle outline for crisp glass contrast.
-                                        Capsule().strokeBorder(LAAColor.link.opacity(0.28), lineWidth: LAAStroke.rule)
-                                    )
-                                    .matchedGeometryEffect(id: "today.section.pill", in: highlight)
+                            if selected && !desktop && !isDragging {
+                                LAAGlassTravelingLens(id: "today.section.pill", in: highlight)
                             } else if desktop && hovered == item && !selected {
                                 RoundedRectangle(cornerRadius: LAARadius.selection)
                                     .fill(LAAColor.subtleSurface)
@@ -175,16 +195,79 @@ struct LAATodaySectionSelector: View {
                 .accessibilityShowsLargeContentViewer { Text(verbatim: item.title) }
             }
         }
+        .animation(LAAGlassMotion.spring(.snappy, reduceMotion: reduceMotion), value: selection)
         .padding(.horizontal, LAASpace.s4)
         .frame(height: (!desktop && !typeSize.isAccessibilitySize) ? trackHeight : nil)
+        .background(alignment: .leading) {
+            if !desktop, let x = dragX, items.count > 1, trackWidth > 2 * inset {
+                let center = LAAGlassTravelingLens.clampedCenterX(
+                    x,
+                    count: items.count,
+                    itemWidth: itemWidth,
+                    inset: inset
+                )
+                LAAGlassTravelingLens(lifted: true)
+                    .frame(width: itemWidth, height: LAATabHeaderLayout.innerTabPillHeightIPhone)
+                    .offset(x: center - itemWidth / 2)
+                    .animation(LAAGlassMotion.follow(reduceMotion: reduceMotion), value: dragX)
+            }
+        }
         .modifier(LAATodaySectionTrackModifier(desktop: desktop))
+        .coordinateSpace(.named(Self.trackSpace))
+        .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width in
+            if abs(width - trackWidth) >= 0.5 { trackWidth = width }
+        }
+        .laaSwipeNavigationExcluded()
+        .simultaneousGesture(slideGesture(items: items, inset: inset))
+        .sensoryFeedback(.selection, trigger: selection)
+        .sensoryFeedback(.selection, trigger: dragHoverIndex) { old, new in
+            old != nil && new != nil && old != new
+        }
+        .onChange(of: fingerDown) { _, down in
+            guard !down else { return }
+            Task { @MainActor in
+                if !fingerDown, dragX != nil { endSlide() }
+            }
+        }
         .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("laa.today.section")
     }
+
+    private func slideGesture(items: [LAATodaySection], inset: CGFloat) -> some Gesture {
+        DragGesture(minimumDistance: 6, coordinateSpace: .named(Self.trackSpace))
+            .updating($fingerDown) { _, down, _ in down = true }
+            .onChanged { value in
+                guard !desktop, items.count > 1, trackWidth > 2 * inset else { return }
+                if dragX == nil, abs(value.translation.height) > abs(value.translation.width) {
+                    return
+                }
+                let x = value.location.x
+                let hover = Self.sectionIndex(atX: x, trackWidth: trackWidth, count: items.count, inset: inset)
+                dragX = x
+                if hover != dragHoverIndex { dragHoverIndex = hover }
+            }
+            .onEnded { value in
+                guard !desktop, dragX != nil else { return }
+                let targetIndex = Self.sectionIndex(atX: value.location.x, trackWidth: trackWidth, count: items.count, inset: inset)
+                endSlide()
+                suppressTap = true
+                Task { @MainActor in suppressTap = false }
+                if items.indices.contains(targetIndex), items[targetIndex] != selection {
+                    LAAGlassMotion.perform(.snappy, reduceMotion: reduceMotion) {
+                        selection = items[targetIndex]
+                    }
+                }
+            }
+    }
+
+    private func endSlide() {
+        dragX = nil
+        dragHoverIndex = nil
+    }
 }
 
-/// Applies Liquid Glass directly to the selector HStack on iPhone so iOS 26/27
+/// Applies interactive Liquid Glass directly to the selector HStack on iPhone so iOS 26/27
 /// `GlassEffectContainer` renders segment labels crisply above the glass layer.
 private struct LAATodaySectionTrackModifier: ViewModifier {
     let desktop: Bool
@@ -192,7 +275,8 @@ private struct LAATodaySectionTrackModifier: ViewModifier {
         if desktop {
             content
         } else {
-            content.laaGlassCapsule(interactive: false)
+            // laa-design:allow pill Interactive Liquid Glass Today section track follows OS capsule geometry.
+            content.laaInteractiveGlass(in: Capsule(), interactive: true)
         }
     }
 }

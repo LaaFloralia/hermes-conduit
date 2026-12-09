@@ -294,7 +294,8 @@ struct LAATodayRoutineView: View {
     @EnvironmentObject private var bridge: LAABridgeSession
     @Environment(\.laaDesktop) private var desktop
     @Environment(\.laaPalette) private var palette
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.accessibilityReduceMotion) private var systemReduceMotion
+    @Environment(\.laaForceReduceMotion) private var forceReduceMotion
     @ScaledMetric(relativeTo: .footnote) private var scaledMinBlockHeight: CGFloat = 44
     @Namespace private var tagHighlight
 
@@ -305,6 +306,9 @@ struct LAATodayRoutineView: View {
     @State private var showNewTagSheet = false
     @State private var renamingTag: LAAOwnerRoutineTag?
     @State private var measuredWidth: CGFloat = 0
+    @State private var addTagFeedback = 0
+
+    private var reduceMotion: Bool { systemReduceMotion || forceReduceMotion }
 
     private var effectiveSelectedID: String? {
         guard desktop else { return nil }
@@ -547,7 +551,7 @@ struct LAATodayRoutineView: View {
                         .accessibilityIdentifier("laa.today.routine.progress")
                 }
 
-                Menu {
+                LAAChromeIconMenu(icon: .more, label: LAACopy.Today.editTag, identifier: "laa.today.routine.tagMenu") {
                     ForEach(LAATodayRoutineFilter.allCases) { option in
                         Button {
                             store.filter = option
@@ -574,16 +578,7 @@ struct LAATodayRoutineView: View {
                             }
                         }
                     }
-                } label: {
-                    LAAIconImage(.more, size: LAAIconSize.inline * scale)
-                        .foregroundStyle(LAAColor.secondaryText)
-                        .frame(minWidth: desktop ? LAAControl.Mac.hitArea * scale : LAAControl.IPhone.hitArea,
-                               minHeight: desktop ? LAAControl.Mac.hitArea * scale : 32)
-                        .contentShape(Rectangle())
                 }
-                .buttonStyle(.plain)
-                .accessibilityLabel(Text(verbatim: LAACopy.Today.editTag))
-                .accessibilityIdentifier("laa.today.routine.tagMenu")
             }
             .frame(minHeight: 32 * scale)
 
@@ -593,6 +588,7 @@ struct LAATodayRoutineView: View {
                         tagChip(tag)
                     }
                     Button {
+                        addTagFeedback &+= 1
                         showNewTagSheet = true
                     } label: {
                         HStack(spacing: LAASpace.s4) {
@@ -611,9 +607,12 @@ struct LAATodayRoutineView: View {
                         .frame(minHeight: desktop ? LAAControl.Mac.hitArea * scale : LAAControl.IPhone.hitArea)
                         .contentShape(Rectangle())
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(LAATactilePressButtonStyle())
+                    .sensoryFeedback(.selection, trigger: addTagFeedback)
                     .accessibilityIdentifier("laa.today.routine.tag.add")
                 }
+                .animation(LAAGlassMotion.spring(.snappy, reduceMotion: reduceMotion), value: store.activeTagID)
+                .sensoryFeedback(.selection, trigger: store.activeTagID)
             }
         }
         .accessibilityElement(children: .contain)
@@ -623,14 +622,10 @@ struct LAATodayRoutineView: View {
     private func tagChip(_ tag: LAAOwnerRoutineTag) -> some View {
         let selected = store.activeTagID == tag.id
         let scale: CGFloat = desktop ? LAAType.platformScale : 1
+        let chipShape = RoundedRectangle(cornerRadius: LAARadius.selection, style: .continuous)
         return Button {
-            if reduceMotion {
+            LAAGlassMotion.perform(.snappy, reduceMotion: reduceMotion) {
                 store.selectTag(tag.id, bridge: bridge)
-            } else {
-                withAnimation(.spring(response: LAAMotionToken.snappy.response,
-                                      dampingFraction: LAAMotionToken.snappy.damping)) {
-                    store.selectTag(tag.id, bridge: bridge)
-                }
             }
         } label: {
             Text(verbatim: tag.name)
@@ -641,21 +636,24 @@ struct LAATodayRoutineView: View {
                 .frame(height: desktop ? 26 * scale : 28)
                 .background {
                     if selected {
-                        RoundedRectangle(cornerRadius: LAARadius.selection, style: .continuous)
-                            .fill(LAAColor.selectionFill)
-                            .matchedGeometryEffect(id: "routine.tag.selected", in: tagHighlight)
+                        if reduceMotion {
+                            chipShape.fill(LAAColor.selectionFill)
+                        } else {
+                            chipShape
+                                .fill(LAAColor.selectionFill)
+                                .matchedGeometryEffect(id: "routine.tag.selected", in: tagHighlight)
+                        }
                     }
                 }
                 .overlay {
                     if !selected {
-                        RoundedRectangle(cornerRadius: LAARadius.selection, style: .continuous)
-                            .strokeBorder(LAAColor.separator, lineWidth: LAAStroke.rule)
+                        chipShape.strokeBorder(LAAColor.separator, lineWidth: LAAStroke.rule)
                     }
                 }
                 .frame(minHeight: desktop ? LAAControl.Mac.hitArea * scale : LAAControl.IPhone.hitArea)
                 .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(LAATactilePressButtonStyle())
         .contextMenu {
             Button {
                 renamingTag = tag

@@ -8,16 +8,45 @@ import SwiftUI
 /// large date heading, unmistakable Today indicator / jump button, period steppers,
 /// and the 7-day rounded-squircle Week Strip with event dots.
 struct LAATodayCalendarHeaderCard: View {
+    static let weekSwipeMinimumDistance: CGFloat = 32
+    static let weekSwipeThreshold: CGFloat = 36
+    static let weekSwipeAxisDominance: CGFloat = 1.25
+    static let weekSwipeMaxVisualOffset: CGFloat = 28
+    static let weekSwipeDampingFactor: CGFloat = 0.28
+
     @ObservedObject var calendar: LAATodayCalendar
     let onMovePeriod: (Int) -> Void
     let onJumpToday: () -> Void
     let onSelectDate: (Date) -> Void
 
     @Environment(\.laaDesktop) private var desktop
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.accessibilityReduceMotion) private var systemReduceMotion
+    @Environment(\.laaForceReduceMotion) private var forceReduceMotion
     @ScaledMetric(relativeTo: .title2) private var largeDateSize: CGFloat = 24
     @ScaledMetric(relativeTo: .body) private var stripNumberSize: CGFloat = 16
     @Namespace private var dayHighlight
+    @State private var hoveredWeekDay: Date?
+    @State private var periodStepFeedback = 0
+    @State private var weekSwipeOffset: CGFloat = 0
+    @State private var weekSwipeDirection = 0
+    @GestureState private var weekDragging = false
+
+    private var reduceMotion: Bool { systemReduceMotion || forceReduceMotion }
+
+    /// Resolves a horizontal week-strip drag into `+1` (next period), `-1` (previous period), or `nil`.
+    static func swipeStep(for translation: CGSize) -> Int? {
+        guard abs(translation.width) > abs(translation.height) * weekSwipeAxisDominance else { return nil }
+        if translation.width < -weekSwipeThreshold { return 1 }
+        if translation.width > weekSwipeThreshold { return -1 }
+        return nil
+    }
+
+    /// Damped live horizontal offset while dragging the week strip (`0` under Reduce Motion).
+    static func weekSwipeVisualOffset(for translation: CGSize, reduceMotion: Bool) -> CGFloat {
+        guard !reduceMotion,
+              abs(translation.width) > abs(translation.height) * weekSwipeAxisDominance else { return 0 }
+        return min(weekSwipeMaxVisualOffset, max(-weekSwipeMaxVisualOffset, translation.width * weekSwipeDampingFactor))
+    }
 
     private var weekDays: [Date] {
         LAACalendarMode.weekDays(containing: calendar.selectedDate)
@@ -77,9 +106,22 @@ struct LAATodayCalendarHeaderCard: View {
         }
         .padding(.horizontal, LAASpace.s16)
         .padding(.vertical, LAASpace.s12)
-        .laaGlass(in: RoundedRectangle(cornerRadius: LAARadius.card, style: .continuous), interactive: false)
+        .laaInteractiveGlass(in: RoundedRectangle(cornerRadius: LAARadius.card, style: .continuous), interactive: false)
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("laa.today.calendar.header")
+    }
+
+    private var todayBadgeTransition: AnyTransition {
+        reduceMotion ? .opacity : .scale(scale: 0.92).combined(with: .opacity)
+    }
+
+    private var weekStripTransition: AnyTransition {
+        guard !reduceMotion, weekSwipeDirection != 0 else { return .opacity }
+        let forward = weekSwipeDirection > 0
+        return .asymmetric(
+            insertion: .move(edge: forward ? .trailing : .leading).combined(with: .opacity),
+            removal: .move(edge: forward ? .leading : .trailing).combined(with: .opacity)
+        )
     }
 
     private var headerRow: some View {
@@ -102,6 +144,28 @@ struct LAATodayCalendarHeaderCard: View {
 
             Spacer(minLength: LAASpace.s4)
 
+            todayIndicatorSlot
+
+            HStack(alignment: .center, spacing: 0) {
+                LAAChromeIconButton(icon: .back, label: "Previous", identifier: "laa.today.calendar.previous",
+                                    tint: LAAColor.text, onGlass: true) {
+                    stepPeriod(-1)
+                }
+                LAAGlassGroupDivider()
+                LAAChromeIconButton(systemName: "chevron.right", label: "Next", identifier: "laa.today.calendar.next",
+                                    tint: LAAColor.text, onGlass: true) {
+                    stepPeriod(1)
+                }
+            }
+            .fixedSize()
+            .sensoryFeedback(.selection, trigger: periodStepFeedback) { _, _ in !showsWeekStrip }
+        }
+    }
+
+    private var todayIndicatorSlot: some View {
+        let hitHeight = desktop ? LAAControl.Mac.hitArea : LAAControl.IPhone.hitArea
+        let badgeShape = RoundedRectangle(cornerRadius: LAARadius.medium, style: .continuous)
+        return ZStack(alignment: .trailing) {
             if isViewingToday {
                 HStack(spacing: LAASpace.s4) {
                     Circle()
@@ -115,73 +179,136 @@ struct LAATodayCalendarHeaderCard: View {
                 }
                 .padding(.horizontal, LAASpace.s8)
                 .padding(.vertical, LAASpace.s4)
-                .background(LAAColor.selectionFill, in: RoundedRectangle(cornerRadius: LAARadius.medium, style: .continuous))
+                .background {
+                    if reduceMotion {
+                        badgeShape.fill(LAAColor.selectionFill)
+                    } else {
+                        badgeShape
+                            .fill(LAAColor.selectionFill)
+                            .matchedGeometryEffect(id: "today.header.badge", in: dayHighlight)
+                    }
+                }
+                .frame(minHeight: hitHeight)
+                .fixedSize()
+                .transition(todayBadgeTransition)
                 .accessibilityIdentifier("laa.today.indicator.today")
             } else {
-                Button(action: onJumpToday) {
+                Button {
+                    triggerJumpToday()
+                } label: {
                     Text(verbatim: LAACopy.Today.todayBadge)
                         .laaTextStyle(.note)
                         .fontWeight(.semibold)
                         .foregroundStyle(LAAColor.filledButtonText)
                         .padding(.horizontal, LAASpace.s12)
                         .padding(.vertical, LAASpace.s4)
-                        .background(LAAColor.filledButton, in: RoundedRectangle(cornerRadius: LAARadius.medium, style: .continuous))
-                        .frame(minHeight: desktop ? LAAControl.Mac.hitArea : LAAControl.IPhone.hitArea)
+                        .background {
+                            if reduceMotion {
+                                badgeShape.fill(LAAColor.filledButton)
+                            } else {
+                                badgeShape
+                                    .fill(LAAColor.filledButton)
+                                    .matchedGeometryEffect(id: "today.header.badge", in: dayHighlight)
+                            }
+                        }
+                        .frame(minHeight: hitHeight)
                         .contentShape(Rectangle())
                 }
                 .buttonStyle(LAATactilePressButtonStyle())
+                .fixedSize()
+                .transition(todayBadgeTransition)
                 .accessibilityLabel(Text(verbatim: LAACopy.Today.jumpToToday))
                 .accessibilityIdentifier("laa.today.header.jumpToday")
             }
+        }
+        .fixedSize()
+        .animation(LAAGlassMotion.spring(.snappy, reduceMotion: reduceMotion), value: isViewingToday)
+    }
 
-            HStack(spacing: 0) {
-                LAAChromeIconButton(icon: .back, label: "Previous", identifier: "laa.today.calendar.previous",
-                                    tint: LAAColor.text, onGlass: true) {
-                    onMovePeriod(-1)
-                }
-                LAAChromeIconButton(systemName: "chevron.right", label: "Next", identifier: "laa.today.calendar.next",
-                                    tint: LAAColor.text, onGlass: true) {
-                    onMovePeriod(1)
-                }
-            }
-            .fixedSize()
+    private func stepPeriod(_ direction: Int) {
+        weekSwipeDirection = direction >= 0 ? 1 : -1
+        periodStepFeedback &+= 1
+        LAAGlassMotion.perform(.snappy, reduceMotion: reduceMotion) {
+            onMovePeriod(direction)
+        }
+    }
+
+    private func triggerJumpToday() {
+        weekSwipeDirection = 0
+        periodStepFeedback &+= 1
+        LAAGlassMotion.perform(.snappy, reduceMotion: reduceMotion) {
+            onJumpToday()
         }
     }
 
     private var weekStrip: some View {
         let cal = Calendar.current
         let days = weekDays
-        return HStack(spacing: LAASpace.s4) {
-            ForEach(days, id: \.timeIntervalSince1970) { day in
-                let selected = cal.isDate(day, inSameDayAs: calendar.selectedDate)
-                let today = cal.isDateInToday(day)
-                let hasEvents = dayHasEvents(day, calendar: cal)
-                weekStripCell(day: day, selected: selected, today: today, hasEvents: hasEvents)
+        let weekID = days.first.map { LAADateText.string($0, .dateFile) } ?? ""
+        let selectedDayID = LAADateText.string(calendar.selectedDate, .dateFile)
+        return ZStack {
+            HStack(spacing: LAASpace.s4) {
+                ForEach(days, id: \.timeIntervalSince1970) { day in
+                    let selected = cal.isDate(day, inSameDayAs: calendar.selectedDate)
+                    let today = cal.isDateInToday(day)
+                    let hasEvents = dayHasEvents(day, calendar: cal)
+                    weekStripCell(day: day, selected: selected, today: today, hasEvents: hasEvents)
+                }
             }
+            .id(weekID)
+            .transition(weekStripTransition)
+            .offset(x: reduceMotion ? 0 : weekSwipeOffset)
         }
+        .clipped()
+        .animation(LAAGlassMotion.spring(.snappy, reduceMotion: reduceMotion), value: selectedDayID)
+        .animation(LAAGlassMotion.spring(.snappy, reduceMotion: reduceMotion), value: weekID)
         .laaSwipeNavigationExcluded()
         .gesture(
-            DragGesture(minimumDistance: 32, coordinateSpace: .local)
+            DragGesture(minimumDistance: Self.weekSwipeMinimumDistance, coordinateSpace: .local)
+                .updating($weekDragging) { _, dragging, _ in dragging = true }
+                .onChanged { value in
+                    let offset = Self.weekSwipeVisualOffset(for: value.translation, reduceMotion: reduceMotion)
+                    if offset != weekSwipeOffset {
+                        if let animation = LAAGlassMotion.follow(reduceMotion: reduceMotion) {
+                            withAnimation(animation) { weekSwipeOffset = offset }
+                        } else {
+                            weekSwipeOffset = offset
+                        }
+                    }
+                }
                 .onEnded { value in
-                    guard abs(value.translation.width) > abs(value.translation.height) * 1.25 else { return }
-                    if value.translation.width < -36 { onMovePeriod(1) }
-                    else if value.translation.width > 36 { onMovePeriod(-1) }
+                    if let direction = Self.swipeStep(for: value.translation) {
+                        weekSwipeOffset = 0
+                        stepPeriod(direction)
+                    } else if weekSwipeOffset != 0 {
+                        LAAGlassMotion.perform(.snappy, reduceMotion: reduceMotion) {
+                            weekSwipeOffset = 0
+                        }
+                    }
                 }
         )
+        .onChange(of: weekDragging) { _, dragging in
+            guard !dragging, weekSwipeOffset != 0 else { return }
+            Task { @MainActor in
+                if !weekDragging, weekSwipeOffset != 0 {
+                    LAAGlassMotion.perform(.snappy, reduceMotion: reduceMotion) {
+                        weekSwipeOffset = 0
+                    }
+                }
+            }
+        }
+        .sensoryFeedback(.selection, trigger: calendar.selectedDate)
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("laa.today.weekstrip")
     }
 
     private func weekStripCell(day: Date, selected: Bool, today: Bool, hasEvents: Bool) -> some View {
         let dayID = LAADateText.string(day, .dateFile)
+        let isHovered = desktop && !selected && (hoveredWeekDay.map { Calendar.current.isDate($0, inSameDayAs: day) } ?? false)
+        let cellShape = RoundedRectangle(cornerRadius: LAARadius.selection, style: .continuous)
         return Button {
-            if reduceMotion {
+            LAAGlassMotion.perform(.snappy, reduceMotion: reduceMotion) {
                 onSelectDate(day)
-            } else {
-                withAnimation(.spring(response: LAAMotionToken.snappy.response,
-                                      dampingFraction: LAAMotionToken.snappy.damping)) {
-                    onSelectDate(day)
-                }
             }
         } label: {
             VStack(spacing: 3) {
@@ -207,23 +334,35 @@ struct LAATodayCalendarHeaderCard: View {
             .frame(maxWidth: .infinity)
             .background {
                 if selected {
-                    RoundedRectangle(cornerRadius: LAARadius.selection, style: .continuous)
-                        .fill(LAAColor.filledButton)
-                        .matchedGeometryEffect(id: "weekstrip.selected", in: dayHighlight)
+                    if reduceMotion {
+                        cellShape.fill(LAAColor.filledButton)
+                    } else {
+                        cellShape
+                            .fill(LAAColor.filledButton)
+                            .matchedGeometryEffect(id: "weekstrip.selected", in: dayHighlight)
+                    }
                 } else {
-                    RoundedRectangle(cornerRadius: LAARadius.selection, style: .continuous)
-                        .fill(today ? LAAColor.selectionFill : LAAColor.subtleSurface)
+                    cellShape.fill(today ? LAAColor.selectionFill : (isHovered ? LAAColor.selectionFill.opacity(0.55) : LAAColor.subtleSurface))
                 }
             }
             .overlay {
                 if today && !selected {
-                    RoundedRectangle(cornerRadius: LAARadius.selection, style: .continuous)
-                        .strokeBorder(LAAColor.link, lineWidth: 1.5)
+                    cellShape.strokeBorder(LAAColor.link, lineWidth: 1.5)
+                } else if isHovered {
+                    cellShape.strokeBorder(LAAColor.separator, lineWidth: LAAStroke.rule)
                 }
             }
             .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(LAATactilePressButtonStyle())
+        .onHover { inside in
+            guard desktop else { return }
+            if inside {
+                hoveredWeekDay = day
+            } else if hoveredWeekDay.map({ Calendar.current.isDate($0, inSameDayAs: day) }) == true {
+                hoveredWeekDay = nil
+            }
+        }
         .accessibilityAddTraits(selected ? .isSelected : [])
         .accessibilityLabel(Text(verbatim: LAADateText.string(day, .day) + (today ? " · " + LAACopy.Today.todayBadge : "")))
         .accessibilityIdentifier("laa.today.weekstrip.day.\(dayID)")
@@ -243,14 +382,66 @@ struct LAATodayCalendarHeaderCard: View {
 /// 3. Contextual `[Today]` jump capsule when navigated away from today
 /// Hosted in `.safeAreaInset(edge: .bottom)` so it always clears `LAAGlassTabBar`.
 struct LAATodayCalendarModeDock: View {
+    enum DockGlassSlot: String, CaseIterable, Sendable {
+        case agenda = "dock.agenda"
+        case period = "dock.period"
+        case today = "dock.today"
+    }
+
+    static let periodSlotSpacing: CGFloat = 2
+    private static let periodTrackSpace = "laa.calendar.mode.periodTrack"
+
+    /// Morph identity passed into `.laaInteractiveGlass(in:interactive:tinted:glassID:namespace:)`
+    /// (which attaches native iOS 26+ `.glassEffectID` and `.glassEffectTransition`).
+    static func glassEffectID(for slot: DockGlassSlot) -> String {
+        slot.rawValue
+    }
+
+    /// Maps a local X position inside the `[D | W | M | Y]` track to its segment index.
+    static func periodSlotIndex(
+        atX x: CGFloat,
+        slotWidth: CGFloat,
+        spacing: CGFloat = periodSlotSpacing,
+        inset: CGFloat = LAASpace.s4,
+        count: Int = LAACalendarMode.calendarModes.count
+    ) -> Int {
+        let step = slotWidth + spacing
+        let effectiveInset = inset - spacing / 2
+        return LAAGlassTravelingLens.index(atX: x, count: count, itemWidth: step, inset: effectiveInset)
+    }
+
+    /// Computes the rubber-banded horizontal center of the lifted clear-glass lens across `[D | W | M | Y]`.
+    static func periodLensCenterX(
+        atX x: CGFloat,
+        slotWidth: CGFloat,
+        spacing: CGFloat = periodSlotSpacing,
+        inset: CGFloat = LAASpace.s4,
+        count: Int = LAACalendarMode.calendarModes.count
+    ) -> CGFloat {
+        let step = slotWidth + spacing
+        let effectiveInset = inset - spacing / 2
+        return LAAGlassTravelingLens.clampedCenterX(x, count: count, itemWidth: step, inset: effectiveInset)
+    }
+
     @ObservedObject var calendar: LAATodayCalendar
     let onSelectMode: (LAACalendarMode) -> Void
     let onToggleAgenda: () -> Void
     let onJumpToday: () -> Void
 
     @Environment(\.laaDesktop) private var desktop
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.accessibilityReduceMotion) private var systemReduceMotion
+    @Environment(\.laaForceReduceMotion) private var forceReduceMotion
     @Namespace private var modeHighlight
+    @Namespace private var dockGlass
+
+    @State private var periodDragX: CGFloat? = nil
+    @State private var periodDragHoverIndex: Int? = nil
+    @State private var suppressPeriodTap = false
+    @State private var todayJumpFeedback = 0
+    @GestureState private var periodFingerDown = false
+
+    private var reduceMotion: Bool { systemReduceMotion || forceReduceMotion }
+    private var isSlidingPeriod: Bool { !desktop && periodDragX != nil }
 
     private var capsuleHeight: CGFloat {
         desktop ? 32 * LAAType.platformScale : LAATodayLayoutMetrics.modeDockVisualHeight
@@ -260,9 +451,13 @@ struct LAATodayCalendarModeDock: View {
         desktop ? LAAControl.Mac.hitArea * LAAType.platformScale : LAATodayLayoutMetrics.modeDockHeight
     }
 
+    private var periodSlotWidth: CGFloat {
+        desktop ? 30 * LAAType.platformScale : 34
+    }
+
     var body: some View {
         let isViewingToday = calendar.isViewingToday()
-        LAAGlassCluster(spacing: LAASpace.s8) {
+        LAAGlassClusterScope(spacing: LAASpace.s8) {
             HStack(spacing: LAASpace.s8) {
                 agendaToggleCapsule
                 periodModeCapsule
@@ -271,17 +466,16 @@ struct LAATodayCalendarModeDock: View {
                         .transition(reduceMotion ? .opacity : .scale(scale: 0.92).combined(with: .opacity))
                 }
             }
-            .animation(reduceMotion ? nil : .spring(response: LAAMotionToken.snappy.response,
-                                                    dampingFraction: LAAMotionToken.snappy.damping),
-                       value: isViewingToday)
+            .animation(LAAGlassMotion.spring(.snappy, reduceMotion: reduceMotion), value: isViewingToday)
         }
+        .sensoryFeedback(.selection, trigger: calendar.mode)
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("laa.today.calendar.dock")
     }
 
     private var agendaToggleCapsule: some View {
         let isList = calendar.mode == .list
-        return HStack(spacing: 2) {
+        return HStack(spacing: Self.periodSlotSpacing) {
             dockIconToggle(icon: .menu, label: "Agenda", identifier: "laa.calendar.mode.list", active: isList) {
                 if !isList { animate { onSelectMode(.list) } }
             }
@@ -289,9 +483,16 @@ struct LAATodayCalendarModeDock: View {
                 if isList { animate { onToggleAgenda() } }
             }
         }
+        .animation(LAAGlassMotion.spring(.snappy, reduceMotion: reduceMotion), value: isList)
         .padding(.horizontal, LAASpace.s4)
         .frame(height: capsuleHeight)
-        .laaGlassCapsule(interactive: true)
+        .laaInteractiveGlass(
+            // laa-design:allow pill Interactive Liquid Glass Agenda/Calendar toggle capsule follows OS glass capsule geometry.
+            in: Capsule(),
+            interactive: true,
+            glassID: Self.glassEffectID(for: .agenda),
+            namespace: dockGlass
+        )
     }
 
     private func dockIconToggle(icon: LAAIcon, label: String, identifier: String,
@@ -300,12 +501,11 @@ struct LAATodayCalendarModeDock: View {
             LAAIconImage(icon, size: desktop ? LAAIconSize.inline * LAAType.platformScale : LAAIconSize.row,
                          selected: active)
                 .foregroundStyle(active ? LAAColor.link : LAAColor.secondaryText)
-                .frame(width: desktop ? 30 * LAAType.platformScale : 34,
+                .frame(width: periodSlotWidth,
                        height: capsuleHeight - LAASpace.s8)
                 .background {
                     if active {
-                        // laa-design:allow pill Active toggle inside OS glass capsule follows CollectUI and OS shape.
-                        Capsule().fill(LAAColor.selectionFill)
+                        LAAGlassTravelingLens(id: "calendar.agenda.pill", in: modeHighlight)
                     }
                 }
                 .frame(minHeight: hitHeight)
@@ -318,24 +518,29 @@ struct LAATodayCalendarModeDock: View {
     }
 
     private var periodModeCapsule: some View {
-        HStack(spacing: 2) {
-            ForEach(LAACalendarMode.calendarModes) { mode in
+        let modes = LAACalendarMode.calendarModes
+        let slotWidth = periodSlotWidth
+        let pillHeight = capsuleHeight - LAASpace.s8
+        let activeMode = (isSlidingPeriod ? periodDragHoverIndex.flatMap { modes.indices.contains($0) ? modes[$0] : nil } : nil) ?? calendar.mode
+        return HStack(spacing: Self.periodSlotSpacing) {
+            ForEach(Array(modes.enumerated()), id: \.element.id) { _, mode in
                 let selected = calendar.mode == mode
+                let lit = activeMode == mode
                 Button {
+                    guard !suppressPeriodTap else {
+                        suppressPeriodTap = false
+                        return
+                    }
                     animate { onSelectMode(mode) }
                 } label: {
                     Text(verbatim: mode.shortLabel)
                         .laaTextStyle(.secondary)
-                        .fontWeight(selected ? .semibold : .medium)
-                        .foregroundStyle(selected ? LAAColor.link : LAAColor.text)
-                        .frame(width: desktop ? 30 * LAAType.platformScale : 34,
-                               height: capsuleHeight - LAASpace.s8)
+                        .fontWeight(lit ? .semibold : .medium)
+                        .foregroundStyle(lit ? LAAColor.link : LAAColor.text)
+                        .frame(width: slotWidth, height: pillHeight)
                         .background {
-                            if selected {
-                                // laa-design:allow pill Active D/W/M/Y segment inside OS glass capsule follows CollectUI and OS shape.
-                                Capsule()
-                                    .fill(LAAColor.selectionFill)
-                                    .matchedGeometryEffect(id: "calendar.mode.pill", in: modeHighlight)
+                            if selected && !isSlidingPeriod {
+                                LAAGlassTravelingLens(id: "calendar.mode.pill", in: modeHighlight)
                             }
                         }
                         .frame(minHeight: hitHeight)
@@ -347,15 +552,74 @@ struct LAATodayCalendarModeDock: View {
                 .accessibilityIdentifier("laa.calendar.mode." + mode.rawValue)
             }
         }
+        .animation(LAAGlassMotion.spring(.snappy, reduceMotion: reduceMotion), value: calendar.mode)
         .padding(.horizontal, LAASpace.s4)
         .frame(height: capsuleHeight)
-        .laaGlassCapsule(interactive: true)
+        .background(alignment: .leading) {
+            if !desktop, let x = periodDragX, modes.count > 1 {
+                let center = Self.periodLensCenterX(atX: x, slotWidth: slotWidth, count: modes.count)
+                LAAGlassTravelingLens(lifted: true)
+                    .frame(width: slotWidth, height: pillHeight)
+                    .offset(x: center - slotWidth / 2)
+                    .animation(LAAGlassMotion.follow(reduceMotion: reduceMotion), value: periodDragX)
+            }
+        }
+        .laaInteractiveGlass(
+            // laa-design:allow pill Interactive Liquid Glass D/W/M/Y period capsule follows OS glass capsule geometry.
+            in: Capsule(),
+            interactive: true,
+            glassID: Self.glassEffectID(for: .period),
+            namespace: dockGlass
+        )
+        .coordinateSpace(.named(Self.periodTrackSpace))
+        .laaSwipeNavigationExcluded()
+        .simultaneousGesture(periodSlideGesture(modes: modes, slotWidth: slotWidth))
+        .sensoryFeedback(.selection, trigger: periodDragHoverIndex) { old, new in
+            old != nil && new != nil && old != new
+        }
+        .onChange(of: periodFingerDown) { _, down in
+            guard !down else { return }
+            Task { @MainActor in
+                if !periodFingerDown, periodDragX != nil { endPeriodSlide() }
+            }
+        }
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("laa.calendar.mode")
     }
 
+    private func periodSlideGesture(modes: [LAACalendarMode], slotWidth: CGFloat) -> some Gesture {
+        DragGesture(minimumDistance: 6, coordinateSpace: .named(Self.periodTrackSpace))
+            .updating($periodFingerDown) { _, down, _ in down = true }
+            .onChanged { value in
+                guard !desktop, modes.count > 1 else { return }
+                if periodDragX == nil, abs(value.translation.height) > abs(value.translation.width) {
+                    return
+                }
+                let x = value.location.x
+                let hover = Self.periodSlotIndex(atX: x, slotWidth: slotWidth, count: modes.count)
+                periodDragX = x
+                if hover != periodDragHoverIndex { periodDragHoverIndex = hover }
+            }
+            .onEnded { value in
+                guard !desktop, periodDragX != nil else { return }
+                let targetIndex = Self.periodSlotIndex(atX: value.location.x, slotWidth: slotWidth, count: modes.count)
+                endPeriodSlide()
+                suppressPeriodTap = true
+                Task { @MainActor in suppressPeriodTap = false }
+                if modes.indices.contains(targetIndex), modes[targetIndex] != calendar.mode {
+                    animate { onSelectMode(modes[targetIndex]) }
+                }
+            }
+    }
+
+    private func endPeriodSlide() {
+        periodDragX = nil
+        periodDragHoverIndex = nil
+    }
+
     private var todayJumpCapsule: some View {
         Button {
+            todayJumpFeedback &+= 1
             animate { onJumpToday() }
         } label: {
             Text(verbatim: LAACopy.Today.jumpToToday)
@@ -364,24 +628,27 @@ struct LAATodayCalendarModeDock: View {
                 .foregroundStyle(LAAColor.link)
                 .padding(.horizontal, LAASpace.s16)
                 .frame(height: capsuleHeight)
-                .laaGlassCapsule(interactive: true, tinted: true)
+                .laaInteractiveGlass(
+                    // laa-design:allow pill Contextual Today jump droplet follows OS tinted Liquid Glass capsule geometry.
+                    in: Capsule(),
+                    interactive: true,
+                    tinted: true,
+                    glassID: Self.glassEffectID(for: .today),
+                    namespace: dockGlass
+                )
                 .frame(minHeight: hitHeight)
                 .contentShape(Rectangle())
         }
         .buttonStyle(LAATactilePressButtonStyle())
+        .sensoryFeedback(.selection, trigger: todayJumpFeedback) { _, _ in
+            calendar.mode != .day && calendar.mode != .list
+        }
         .accessibilityLabel(Text(verbatim: LAACopy.Today.jumpToToday))
         .accessibilityIdentifier("laa.calendar.mode.today")
     }
 
     private func animate(_ work: () -> Void) {
-        if reduceMotion {
-            work()
-        } else {
-            withAnimation(.spring(response: LAAMotionToken.snappy.response,
-                                  dampingFraction: LAAMotionToken.snappy.damping)) {
-                work()
-            }
-        }
+        LAAGlassMotion.perform(.snappy, reduceMotion: reduceMotion, work)
     }
 }
 

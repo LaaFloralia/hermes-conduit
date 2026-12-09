@@ -21,9 +21,13 @@ struct LAATodayDesktopView: View {
     let openBrain: () -> Void
 
     @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.accessibilityReduceMotion) private var systemReduceMotion
+    @Environment(\.laaForceReduceMotion) private var forceReduceMotion
     @State private var hoveredEventID: String?
     @State private var hoveredDay: Date?
     @FocusState private var listFocused: Bool
+
+    private var reduceMotion: Bool { systemReduceMotion || forceReduceMotion }
 
     private var selectedEvent: LAACalendarEvent? {
         guard let selectedEventID else { return nil }
@@ -201,46 +205,58 @@ struct LAATodayDesktopView: View {
                     .foregroundStyle(LAAColor.secondaryText)
             }
 
-            if !isViewingToday {
-                Button {
-                    calendar.jumpToToday()
-                    selectedEventID = nil
-                } label: {
-                    Text(verbatim: LAACopy.Today.todayBadge)
-                        .laaTextStyle(.note)
-                        .fontWeight(.semibold)
-                        .foregroundStyle(LAAColor.link)
-                        .padding(.horizontal, LAASpace.s8)
-                        .frame(minHeight: LAAControl.Mac.hitArea * scale)
-                        .contentShape(Rectangle())
+            LAAGlassClusterScope(spacing: LAASpace.s8) {
+                HStack(alignment: .center, spacing: LAASpace.s8 * scale) {
+                    if !isViewingToday {
+                        Button {
+                            LAAGlassMotion.perform(.snappy, reduceMotion: reduceMotion) {
+                                calendar.jumpToToday()
+                                selectedEventID = nil
+                            }
+                        } label: {
+                            Text(verbatim: LAACopy.Today.todayBadge)
+                                .laaTextStyle(.note)
+                                .fontWeight(.semibold)
+                                .foregroundStyle(LAAColor.link)
+                                .padding(.horizontal, LAASpace.s8)
+                                .frame(minHeight: LAAControl.Mac.hitArea * scale)
+                                .contentShape(Rectangle())
+                        }
+                        .buttonStyle(LAATactilePressButtonStyle())
+                        .transition(reduceMotion ? .opacity : .scale(scale: 0.92).combined(with: .opacity))
+                        .accessibilityIdentifier("laa.today.header.jumpToday")
+                    }
+
+                    LAAGlassButtonGroup {
+                        LAAChromeIconButton(icon: .back, label: "Previous", identifier: "laa.today.calendar.previous",
+                                            tint: LAAColor.secondaryText, onGlass: true) {
+                            LAAGlassMotion.perform(.snappy, reduceMotion: reduceMotion) {
+                                moveDay(-1)
+                            }
+                        }
+                        LAAGlassGroupDivider()
+                        LAAChromeIconButton(systemName: "chevron.right", label: "Next", identifier: "laa.today.calendar.next",
+                                            tint: LAAColor.secondaryText, onGlass: true) {
+                            LAAGlassMotion.perform(.snappy, reduceMotion: reduceMotion) {
+                                moveDay(1)
+                            }
+                        }
+                    }
+
+                    Spacer(minLength: LAASpace.s8)
+
+                    LAATodayCalendarModeDock(
+                        calendar: calendar,
+                        onSelectMode: { mode in calendar.selectMode(mode) },
+                        onToggleAgenda: { calendar.toggleAgendaList() },
+                        onJumpToday: {
+                            calendar.jumpToToday()
+                            selectedEventID = nil
+                        }
+                    )
                 }
-                .buttonStyle(.plain)
-                .accessibilityIdentifier("laa.today.header.jumpToday")
+                .animation(LAAGlassMotion.spring(.snappy, reduceMotion: reduceMotion), value: isViewingToday)
             }
-
-            HStack(spacing: 0) {
-                LAAChromeIconButton(icon: .back, label: "Previous", identifier: "laa.today.calendar.previous",
-                                    tint: LAAColor.secondaryText, onGlass: false) {
-                    moveDay(-1)
-                }
-                LAAChromeIconButton(systemName: "chevron.right", label: "Next", identifier: "laa.today.calendar.next",
-                                    tint: LAAColor.secondaryText, onGlass: false) {
-                    moveDay(1)
-                }
-            }
-            .fixedSize()
-
-            Spacer(minLength: LAASpace.s8)
-
-            LAATodayCalendarModeDock(
-                calendar: calendar,
-                onSelectMode: { mode in calendar.selectMode(mode) },
-                onToggleAgenda: { calendar.toggleAgendaList() },
-                onJumpToday: {
-                    calendar.jumpToToday()
-                    selectedEventID = nil
-                }
-            )
         }
         .frame(minHeight: 32 * scale)
     }
