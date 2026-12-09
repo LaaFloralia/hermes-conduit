@@ -25,6 +25,8 @@ import {
 
 export const USAGE_FEED_VERSION = 1;
 const GOOGLE_AI_PRO = Object.freeze({ id: 'google-ai-pro', name: 'Google AI' });
+const ULTRA_PRIMARY_ID = 'google-ai-pro-ultra';
+const ULTRA_PEER_RE = /^google-ai-pro-ultra([2-9]|[1-9]\d+)$/;
 const MUSE = Object.freeze({ id: 'muse', name: 'Muse' });
 const FABLE_ID = 'claude-weekly-scoped-fable';
 const WEEKLY_MINUTES = 10080;
@@ -69,9 +71,11 @@ export const USAGE_PROVIDERS = Object.freeze([
   { id: 'claude', label: 'Claude', kind: 'quota' },
   // ChatGPT subscription via Pi OAuth (2026-12-02): served under upstream id `codex`.
   { id: 'codex', label: 'ChatGPT (Pi)', kind: 'quota' },
-  // Google AI Ultra + Pro Sub2-4 (2026-11-28 22:15 owner): Pro accounts are used first at Session
-  // start until each plan ends, then auto-dropped by laa-agy-pool (`optional: true` omits ended rows).
-  { id: 'google-ai-pro-ultra', label: 'Google AI Ultra', kind: 'quota', group: GOOGLE_AI_PRO.id, groupName: GOOGLE_AI_PRO.name },
+  // Google AI Ultra + dynamic Ultra<N> peers (N >= 2) + optional Pro Sub2-4:
+  // Additional Ultra rows (`google-ai-pro-ultra2`, `ultra3`, ...) are inserted dynamically in
+  // numeric order right after `google-ai-pro-ultra` with code-owned labels (`optional: true`).
+  // Pro Sub2-4 stay `optional: true` and auto-omit now that their plans ended on 2026-12-05.
+  { id: ULTRA_PRIMARY_ID, label: 'Google AI Ultra', kind: 'quota', group: GOOGLE_AI_PRO.id, groupName: GOOGLE_AI_PRO.name },
   ...['sub2', 'sub3', 'sub4'].map((id) => ({
     id: `google-ai-pro-${id}`,
     label: `Google Sub${id.slice(3)}`,
@@ -544,6 +548,24 @@ function validateFeed(raw, now, receivedAt) {
   return fetchedAt;
 }
 
+function ultraPeerSpec(id) {
+  if (typeof id !== 'string') return null;
+  const match = ULTRA_PEER_RE.exec(id);
+  if (!match) return null;
+  const index = Number(match[1]);
+  return {
+    index,
+    provider: {
+      id,
+      label: `Google AI Ultra ${index}`,
+      kind: 'quota',
+      group: GOOGLE_AI_PRO.id,
+      groupName: GOOGLE_AI_PRO.name,
+      optional: true,
+    },
+  };
+}
+
 function selectUnifiedMuseRow(rows) {
   if (!rows.length) return null;
   return rows.find((r) => r.active === true && r.available === true)
@@ -559,6 +581,7 @@ export function usageItemsFromFeed(raw, { now = Date.now(), receivedAt = now, ob
   const byId = new Map();
   const museRows = [];
   const seenMuseIds = new Set();
+  const ultraPeers = [];
   for (const entry of raw.providers) {
     if (!entry || typeof entry !== 'object' || Array.isArray(entry)) throw new UsageFeedError('invalid_provider');
     if (entry.id === MUSE.id || (typeof entry.id === 'string' && entry.id.startsWith('muse-'))) {
@@ -567,18 +590,31 @@ export function usageItemsFromFeed(raw, { now = Date.now(), receivedAt = now, ob
       museRows.push(entry);
       continue;
     }
-    const provider = USAGE_PROVIDERS.find((candidate) => candidate.id === entry.id);
+    let provider = USAGE_PROVIDERS.find((candidate) => candidate.id === entry.id);
+    let peer = null;
+    if (!provider) {
+      peer = ultraPeerSpec(entry.id);
+      provider = peer?.provider;
+    }
     if (!provider) continue;
     if (byId.has(provider.id)) throw new UsageFeedError('duplicate_provider');
     byId.set(provider.id, entry);
+    if (peer) ultraPeers.push(peer);
   }
   const unifiedMuse = selectUnifiedMuseRow(museRows);
   if (unifiedMuse) byId.set(MUSE.id, unifiedMuse);
+  ultraPeers.sort((a, b) => a.index - b.index);
+  const orderedProviders = [];
+  for (const provider of USAGE_PROVIDERS) {
+    if (!provider.optional || byId.has(provider.id)) orderedProviders.push(provider);
+    if (provider.id === ULTRA_PRIMARY_ID) {
+      for (const peer of ultraPeers) orderedProviders.push(peer.provider);
+    }
+  }
   const autoLimit = Math.min(autoStaleMs, 10 * 60 * 1000);
   const benefits = raw.providers.find((entry) => entry?.id === BENEFITS.id && entry?.kind === 'benefits');
   return [
-    ...USAGE_PROVIDERS
-      .filter((provider) => !provider.optional || byId.has(provider.id))
+    ...orderedProviders
       .map((provider) => withActive(itemForProvider(provider), provider, byId.get(provider.id))),
     ...benefitItems(benefits, now),
   ];

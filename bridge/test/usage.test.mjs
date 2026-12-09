@@ -499,3 +499,87 @@ test('usage passes validated thirdPartyWindows only on google-ai-pro accounts', 
   const claude = items.find((i) => i.id === 'provider.claude.quota');
   assert.equal(claude.detail.thirdPartyWindows, undefined);
 });
+
+test('multi-Ultra peers stream in numeric order over /v1/usage with code-owned labels and independent active/3p', async (t) => {
+  const payload = feed();
+  payload.providers.push(
+    {
+      id: 'google-ai-pro-ultra10', name: 'leak10@example.com', group: 'google-ai-pro', groupName: 'Custom',
+      kind: 'quota', source: 'agy-usage', available: true, active: false, updatedAt: '2026-10-29T04:49:20Z',
+      windows: [{ label: '週間', remaining: 55, resetsAt: '2026-11-02T00:00:00Z', windowMinutes: 10080 }],
+    },
+    {
+      id: 'google-ai-pro-ultra3', name: 'leak3@example.com', group: 'google-ai-pro', groupName: 'Custom',
+      kind: 'quota', source: 'agy-usage', available: false, active: false, reason: 'auth_required', updatedAt: null,
+    },
+    {
+      id: 'google-ai-pro-ultra', name: 'primary@example.com', group: 'google-ai-pro', groupName: 'Custom',
+      kind: 'quota', source: 'agy-usage', available: true, active: false, active3p: true, updatedAt: '2026-10-29T04:49:20Z',
+      windows: [
+        { label: '5時間', remaining: 40, resetsAt: '2026-10-29T09:00:00Z', windowMinutes: 300 },
+        { label: '週間', remaining: 70, resetsAt: '2026-11-02T00:00:00Z', windowMinutes: 10080 },
+      ],
+      thirdPartyWindows: [
+        { id: '3p-5h', label: 'Claude (3p) 5h', remaining: 90, resetsAt: null, windowMinutes: 300 },
+        { id: '3p-weekly', label: 'Claude (3p) 7d', remaining: 95, resetsAt: '2026-11-03T00:00:00Z', windowMinutes: 10080 },
+      ],
+    },
+    {
+      id: 'google-ai-pro-ultra2', name: 'ultra2@example.com', group: 'google-ai-pro', groupName: 'Custom',
+      kind: 'quota', source: 'agy-usage', available: true, active: true, active3p: false, updatedAt: '2026-10-29T04:49:21Z',
+      windows: [
+        { label: '5時間', remaining: 100, resetsAt: '2026-10-29T09:00:00Z', windowMinutes: 300 },
+        { label: '週間', remaining: 88, resetsAt: '2026-11-02T00:00:00Z', windowMinutes: 10080 },
+      ],
+      thirdPartyWindows: [
+        { id: '3p-5h', label: 'Claude (3p) 5h', remaining: 75, resetsAt: null, windowMinutes: 300 },
+      ],
+    },
+    // Invalid peer suffixes must be ignored cleanly.
+    { id: 'google-ai-pro-ultra1', kind: 'quota', source: 'agy-usage', available: true, updatedAt: '2026-10-29T04:49:20Z', windows: [{ label: '週間', remaining: 10, windowMinutes: 10080 }] },
+    { id: 'google-ai-pro-ultra02', kind: 'quota', source: 'agy-usage', available: true, updatedAt: '2026-10-29T04:49:20Z', windows: [{ label: '週間', remaining: 10, windowMinutes: 10080 }] },
+  );
+  const api = await bridgeWithFeed(payload);
+  t.after(() => api.close());
+  const token = await api.token(usageRead.scopes);
+  const res = await api.request('/v1/usage', { token });
+  assert.equal(res.status, 200);
+  const items = res.body.data.items;
+  for (const item of items) assertItemShape(item, 'multi-ultra');
+
+  const google = items.filter((item) => item.group === 'google-ai-pro');
+  assert.deepEqual(google.map((item) => [item.id, item.label, item.groupName, item.availability, item.value, item.active]), [
+    ['provider.google-ai-pro-ultra.quota', 'Google AI Ultra', 'Google AI', 'available', 40, false],
+    ['provider.google-ai-pro-ultra2.quota', 'Google AI Ultra 2', 'Google AI', 'available', 88, true],
+    ['provider.google-ai-pro-ultra3.quota', 'Google AI Ultra 3', 'Google AI', 'unavailable', null, false],
+    ['provider.google-ai-pro-ultra10.quota', 'Google AI Ultra 10', 'Google AI', 'available', 55, false],
+  ]);
+  assert.equal(google[0].detail.active3p, true);
+  assert.equal(google[0].detail.thirdPartyWindows.length, 2);
+  assert.equal(google[1].detail.active3p, false);
+  assert.deepEqual(google[1].detail.thirdPartyWindows, [
+    { id: '3p-5h', label: 'Claude (3p) 5h', windowMinutes: 300, remainingPercent: 75, resetsAt: null },
+  ]);
+  assert.equal(google[2].nullReason, 'auth_required');
+  assert.equal(google[2].detail, undefined);
+  assert.equal(JSON.stringify(google).includes('@example.com'), false);
+  assert.equal(items.some((i) => i.id.includes('ultra1.') || i.id.includes('ultra02.')), false);
+  // Confirm business/ultra.mjs primary prefix does not match ultra2+.
+  assert.equal(google[1].id.startsWith('provider.google-ai-pro-ultra.'), false);
+});
+
+test('single-Ultra HTTP feed stays backward compatible with no synthetic ultra2 row', async (t) => {
+  const payload = feed();
+  payload.providers.push({
+    id: 'google-ai-pro-ultra', name: 'Google AI Ultra', group: 'google-ai-pro', groupName: 'Google AI',
+    kind: 'quota', source: 'agy-usage', available: true, active: true, updatedAt: '2026-10-29T04:49:20Z',
+    windows: [{ label: '週間', remaining: 91, resetsAt: '2026-11-02T00:00:00Z', windowMinutes: 10080 }],
+  });
+  const api = await bridgeWithFeed(payload);
+  t.after(() => api.close());
+  const token = await api.token(usageRead.scopes);
+  const res = await api.request('/v1/usage', { token });
+  assert.equal(res.status, 200);
+  const google = res.body.data.items.filter((item) => item.group === 'google-ai-pro');
+  assert.deepEqual(google.map((item) => item.id), ['provider.google-ai-pro-ultra.quota']);
+});

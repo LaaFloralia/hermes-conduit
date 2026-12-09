@@ -579,6 +579,119 @@ test('Google AI Ultra keeps its windows and active mark; Pro Sub2-4 ride along a
   assert.equal(byId(foreign, 'provider.google-ai-pro-ultra.quota').availability, 'unavailable');
 });
 
+test('multi-Ultra peers project in numeric order with independent active, 3p, freshness, reset, sanitization, and duplicate rejection', () => {
+  const now = Date.parse('2026-12-09T05:00:00Z');
+  const row = (id, extra) => ({
+    id, name: `${id}@private.example`, group: 'google-ai-pro', groupName: 'Upstream',
+    kind: 'quota', source: 'agy-usage', updatedAt: '2026-12-09T04:58:00Z',
+    freshUntil: '2026-12-09T05:05:00Z', ...extra,
+  });
+  const baseFeed = (providers) => ({ version: 1, fetchedAt: '2026-12-09T04:59:00Z', providers });
+
+  // Numeric ordering: ultra -> ultra2 -> ultra3 -> ultra10 -> optional sub2 -> muse
+  const items = usageItemsFromFeed(baseFeed([
+    row('google-ai-pro-ultra10', { available: true, active: false, windows: [{ label: '週間', remaining: 30, resetsAt: '2026-12-15T00:00:00Z', windowMinutes: 10080 }] }),
+    row('google-ai-pro-ultra3', { available: true, active: false, windows: [{ label: '週間', remaining: 60, resetsAt: '2026-12-15T00:00:00Z', windowMinutes: 10080 }] }),
+    row('google-ai-pro-sub2', { available: true, active: false, windows: [{ label: '週間', remaining: 10, resetsAt: '2026-12-15T00:00:00Z', windowMinutes: 10080 }] }),
+    row('google-ai-pro-ultra2', {
+      available: true, active: true, active3p: true,
+      windows: [
+        { label: '5時間', remaining: 85, resetsAt: '2026-12-09T08:00:00Z', windowMinutes: 300 },
+        { label: '週間', remaining: 92, resetsAt: '2026-12-15T00:00:00Z', windowMinutes: 10080 },
+      ],
+      thirdPartyWindows: [
+        { id: '3p-5h', label: '3p5', remaining: 77, resetsAt: null, windowMinutes: 300 },
+        { id: '3p-weekly', label: '3p7', remaining: 81, resetsAt: '2026-12-16T00:00:00Z', windowMinutes: 10080 },
+      ],
+    }),
+    row('google-ai-pro-ultra', {
+      available: true, active: false, active3p: false,
+      windows: [
+        { label: '5時間', remaining: 20, resetsAt: '2026-12-09T08:00:00Z', windowMinutes: 300 },
+        { label: '週間', remaining: 50, resetsAt: '2026-12-15T00:00:00Z', windowMinutes: 10080 },
+      ],
+      thirdPartyWindows: [
+        { id: '3p-weekly', label: '3p7', remaining: 40, resetsAt: '2026-12-16T00:00:00Z', windowMinutes: 10080 },
+      ],
+    }),
+    // Invalid peer ids are skipped cleanly.
+    row('google-ai-pro-ultra0', { available: true, windows: [{ label: '週間', remaining: 50, windowMinutes: 10080 }] }),
+    row('google-ai-pro-ultra1', { available: true, windows: [{ label: '週間', remaining: 50, windowMinutes: 10080 }] }),
+    row('google-ai-pro-ultra02', { available: true, windows: [{ label: '週間', remaining: 50, windowMinutes: 10080 }] }),
+    row('google-ai-pro-ultra2x', { available: true, windows: [{ label: '週間', remaining: 50, windowMinutes: 10080 }] }),
+  ]), { now, receivedAt: now });
+
+  const google = items.filter((item) => item.group === 'google-ai-pro');
+  assert.deepEqual(google.map((item) => [item.id, item.label, item.groupName, item.value, item.active]), [
+    ['provider.google-ai-pro-ultra.quota', 'Google AI Ultra', 'Google AI', 20, false],
+    ['provider.google-ai-pro-ultra2.quota', 'Google AI Ultra 2', 'Google AI', 85, true],
+    ['provider.google-ai-pro-ultra3.quota', 'Google AI Ultra 3', 'Google AI', 60, false],
+    ['provider.google-ai-pro-ultra10.quota', 'Google AI Ultra 10', 'Google AI', 30, false],
+    ['provider.google-ai-pro-sub2.quota', 'Google Sub2', 'Google AI', 10, false],
+  ]);
+  assert.equal(google[0].detail.active3p, false);
+  assert.equal(google[0].detail.thirdPartyWindows.length, 1);
+  assert.equal(google[1].detail.active3p, true);
+  assert.equal(google[1].detail.thirdPartyWindows.length, 2);
+  assert.equal(JSON.stringify(google).includes('@private.example'), false);
+  // Confirm order relative to neighbors: right after codex, right before muse.
+  const providerIds = items.map((item) => item.id);
+  assert.equal(providerIds.indexOf('provider.google-ai-pro-ultra2.quota'), providerIds.indexOf('provider.google-ai-pro-ultra.quota') + 1);
+  assert.ok(providerIds.indexOf('provider.google-ai-pro-ultra10.quota') < providerIds.indexOf('provider.muse.quota'));
+  // Confirm no prefix collision with business/ultra.mjs (`provider.google-ai-pro-ultra.`).
+  assert.equal('provider.google-ai-pro-ultra2.quota'.startsWith('provider.google-ai-pro-ultra.'), false);
+
+  // Unavailable / auth_required / sanitized raw error on ultra2
+  const authItems = usageItemsFromFeed(baseFeed([
+    row('google-ai-pro-ultra', { available: true, active: true, windows: [{ label: '週間', remaining: 80, windowMinutes: 10080 }] }),
+    row('google-ai-pro-ultra2', { available: false, active: false, reason: 'auth_required', updatedAt: null }),
+  ]), { now, receivedAt: now });
+  const authUltra2 = byId(authItems, 'provider.google-ai-pro-ultra2.quota');
+  assert.deepEqual([authUltra2.availability, authUltra2.value, authUltra2.nullReason, authUltra2.active, authUltra2.label],
+    ['unavailable', null, 'auth_required', false, 'Google AI Ultra 2']);
+
+  for (const rawReason of ['Bearer sk-secret user@example.com /Users/laa', 'needs_owner_login']) {
+    const sanitized = usageItemsFromFeed(baseFeed([
+      row('google-ai-pro-ultra', { available: true, active: true, windows: [{ label: '週間', remaining: 80, windowMinutes: 10080 }] }),
+      row('google-ai-pro-ultra2', { available: false, active: false, reason: rawReason, updatedAt: null }),
+    ]), { now, receivedAt: now });
+    const u2 = byId(sanitized, 'provider.google-ai-pro-ultra2.quota');
+    assert.equal(u2.availability, 'unavailable');
+    assert.equal(u2.nullReason, 'fetch_failed');
+    assert.equal(JSON.stringify(u2).includes('sk-secret'), false);
+    assert.equal(JSON.stringify(u2).includes('user@example.com'), false);
+  }
+
+  // Independent 10-minute freshness & reset expiry: stale or expired ultra2 does not break fresh ultra.
+  const staleUltra2 = usageItemsFromFeed(baseFeed([
+    row('google-ai-pro-ultra', { available: true, active: true, windows: [{ label: '週間', remaining: 80, resetsAt: '2026-12-15T00:00:00Z', windowMinutes: 10080 }] }),
+    row('google-ai-pro-ultra2', { available: true, active: false, updatedAt: '2026-12-09T04:49:00Z', windows: [{ label: '週間', remaining: 90, resetsAt: '2026-12-15T00:00:00Z', windowMinutes: 10080 }] }),
+  ]), { now, receivedAt: now });
+  assert.equal(byId(staleUltra2, 'provider.google-ai-pro-ultra.quota').value, 80);
+  assert.equal(byId(staleUltra2, 'provider.google-ai-pro-ultra2.quota').availability, 'unavailable');
+  assert.equal(byId(staleUltra2, 'provider.google-ai-pro-ultra2.quota').value, null);
+
+  const expiredResetUltra2 = usageItemsFromFeed(baseFeed([
+    row('google-ai-pro-ultra', { available: true, active: true, windows: [{ label: '週間', remaining: 80, resetsAt: '2026-12-15T00:00:00Z', windowMinutes: 10080 }] }),
+    row('google-ai-pro-ultra2', { available: true, active: false, windows: [{ label: '5時間', remaining: 90, resetsAt: '2026-12-09T05:00:00Z', windowMinutes: 300 }] }),
+  ]), { now, receivedAt: now });
+  assert.equal(byId(expiredResetUltra2, 'provider.google-ai-pro-ultra.quota').value, 80);
+  assert.equal(byId(expiredResetUltra2, 'provider.google-ai-pro-ultra2.quota').availability, 'unavailable');
+  assert.equal(byId(expiredResetUltra2, 'provider.google-ai-pro-ultra2.quota').value, null);
+
+  // Duplicate ultra2 is strictly rejected.
+  assert.throws(() => usageItemsFromFeed(baseFeed([
+    row('google-ai-pro-ultra2', { available: true, windows: [{ label: '週間', remaining: 80, windowMinutes: 10080 }] }),
+    row('google-ai-pro-ultra2', { available: true, windows: [{ label: '週間', remaining: 70, windowMinutes: 10080 }] }),
+  ]), { now, receivedAt: now }), (err) => err instanceof UsageFeedError && err.code === 'duplicate_provider');
+
+  // Single-Ultra backward compatibility (no ultra2, ended sub2-4 omitted).
+  const single = usageItemsFromFeed(baseFeed([
+    row('google-ai-pro-ultra', { available: true, active: true, windows: [{ label: '週間', remaining: 80, windowMinutes: 10080 }] }),
+  ]), { now, receivedAt: now });
+  assert.deepEqual(single.filter((i) => i.group === 'google-ai-pro').map((i) => i.id), ['provider.google-ai-pro-ultra.quota']);
+});
+
 test('Claude Ultra omits 5h window (300m) while preserving weekly and Fable windows', () => {
   const items = projection([{
     id: 'claude',
