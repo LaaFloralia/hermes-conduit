@@ -126,7 +126,7 @@ private final class StudioFixtureProtocol: URLProtocol {
                 "providers": [
                     ["id": "google-ultra", "label": "Google Ultra", "kinds": ["image", "video"], "readiness": "unknown", "checkedAt": "2026-12-03T00:00:00Z"],
                     ["id": "colab-ultra", "label": "Colab Ultra", "kinds": ["video"], "readiness": "blocked", "note": "Lease in use", "checkedAt": "2026-12-03T00:00:00Z"],
-                    ["id": "venice", "label": "Unsafe fixture", "kinds": ["image"], "readiness": "ready", "checkedAt": "2026-12-03T00:00:00Z"]
+                    ["id": "unsafe-fixture", "label": "Unsafe fixture", "kinds": ["image"], "readiness": "ready", "checkedAt": "2026-12-03T00:00:00Z"]
                 ], "stylePacks": [["id": "paper-light", "name": "Paper light", "kinds": ["image"]]]]
             let snapshot: [String: Any] = ["online": true, "accepting": true, "contract": 2, "projects": [], "principles": [], "requests": [], "atelier": atelier]
             body = try! JSONSerialization.data(withJSONObject: ["data": snapshot, "requestId": "fixture"])
@@ -250,7 +250,7 @@ private final class StudioFixtureProtocol: URLProtocol {
         let video = LAAAtelierGenerate(kind: "video", provider: "google-ultra", aspect: "9:16")
         precondition(capability.permits(image) && capability.permits(video))
         precondition(!capability.permits(.init(kind: "video", provider: "colab-ultra", aspect: "16:9")))
-        precondition(!capability.permits(.init(kind: "image", provider: "venice", aspect: "16:9")))
+        precondition(!capability.permits(.init(kind: "image", provider: "unsafe-fixture", aspect: "16:9")))
         precondition(!capability.permits(.init(kind: "video", provider: "google-ultra", aspect: "16:9", stylePack: "paper-light")))
         let samples = try [image, video].enumerated().map { index, generate in
             let prefix = index == 0 ? "abe14fea" : "12345678"

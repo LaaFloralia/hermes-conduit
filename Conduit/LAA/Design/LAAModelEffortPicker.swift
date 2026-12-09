@@ -806,8 +806,6 @@ enum LAAModelFilter {
                 .replacingOccurrences(of: "custom:", with: "")
         } ?? ""
         return normalizedProvider == "laa-monet-uncensored"
-            || normalizedProvider == "venice"
-            || normalizedProvider == "laa-venice"
             || normalizedProvider.contains("refuseless")
             || normalizedProvider.contains("uncensored")
     }

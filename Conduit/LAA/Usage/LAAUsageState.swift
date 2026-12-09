@@ -351,8 +351,8 @@ struct LAAUsageGroup: Identifiable {
     }
 
     /// Follow the ordered Usage slots: the Claude and Google cards, then the
-    /// additional providers, ending with Refuseless (DeepSeek API, Venice and
-    /// Liquid AI left on 2026-11-29). Retired
+    /// additional providers, ending with Refuseless (DeepSeek API and Liquid
+    /// AI left on 2026-11-29). Retired
     /// providers (Jev, Google Cloud, Google Flow, nanoGPT, and since
     /// 2026-11-28 Codex and GPT API, D-42) are never listed.
     static func displayGroups(_ items: [LAAUsageItem]) -> [LAAUsageGroup] {

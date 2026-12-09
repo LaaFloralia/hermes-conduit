@@ -10,8 +10,8 @@ enum LAAWidgetUsageBuilder {
     /// Storage, then the On Hold disclosure. Only AI Ultra's two accounts
     /// (Ultra1 and Ultra2) reach the widget (owner, 2026-12-09); Claude Ultra
     /// moved to On Hold and off the widget the same day. Codex and GPT API
-    /// left on 2026-11-28 (D-42); DeepSeek API, Venice and Liquid AI left the
-    /// screen on 2026-11-29.
+    /// left on 2026-11-28 (D-42); DeepSeek API and Liquid AI left the screen
+    /// on 2026-11-29.
     struct Slot {
         /// `accountGroup`: the rows whose `group` is `provider`, one per
         /// account, shown together. `benefits`: the AI Ultra subscription's

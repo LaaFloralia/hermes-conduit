@@ -135,9 +135,6 @@ enum LAAUsageFixtures {
             muse("Muse1", active: true, weekly: 94),
             muse("Muse2", active: false, weekly: nil, available: false),
             muse("Muse3", active: false, weekly: nil, available: false, reason: "auth_required"),
-            ["id": "provider.venice.balance", "kind": "balance", "label": "Venice", "value": 0, "unit": "usd",
-             "source": "codexbar-usage-proxy", "observedAt": iso(-60), "availability": "available",
-             "stale": false, "estimated": false, "expired": false, "detail": ["currency": "USD", "freshUntil": iso(540)]],
         ]
     }
 

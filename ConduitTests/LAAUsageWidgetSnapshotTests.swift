@@ -9,7 +9,7 @@ import XCTest
 final class LAAUsageWidgetSnapshotTests: XCTestCase {
     func testOldWidgetSnapshotDoesNotDisplayRetiredProviders() {
         let now = Date()
-        let meters = ["fal", "venice", "jev", "google-cloud", "google-flow", "claude", "google-ai-pro"].map { id in
+        let meters = ["fal", "deepseek", "jev", "google-cloud", "google-flow", "claude", "google-ai-pro"].map { id in
             WidgetUsageMeter(id: "provider.\(id).quota.weekly", label: id, unit: .percent, amount: 42,
                 observedAt: now, freshUntil: now.addingTimeInterval(600), resetsAt: nil, stale: false, retained: false)
         }
@@ -181,8 +181,7 @@ final class LAAUsageWidgetSnapshotTests: XCTestCase {
     {"id":"provider.openai-api.cost-month","kind":"cost","label":"GPT API","value":1.203968,"unit":"usd","source":"codexbar-usage-proxy","observedAt":"2026-11-11T22:41:32Z","availability":"available","stale":false,"estimated":false,"expired":false,"detail":{"sourceLag":"undisclosed","periodTimezone":"UTC","freshUntil":"2026-11-11T22:51:32.000Z"}},
     {"id":"provider.claude-api.balance","kind":"balance","label":"Claude API","value":-0.19,"unit":"usd","source":"codexbar-usage-proxy","observedAt":"2026-11-05T14:24:00Z","availability":"available","stale":false,"estimated":false,"expired":false,"detail":{"sourceKind":"verified","currency":"USD"}},
     {"id":"provider.claude-api.cost-month","kind":"cost","label":"Claude API","value":82.7940326,"unit":"usd","source":"codexbar-usage-proxy","observedAt":"2026-11-11T22:41:32Z","availability":"available","stale":false,"estimated":false,"expired":false,"detail":{"sourceLag":"typical-5m","periodTimezone":"UTC","freshUntil":"2026-11-11T22:51:32.000Z"}},
-    {"id":"provider.liquid.usage","kind":"usage","label":"Liquid AI","value":123,"unit":"tokens","source":"codexbar-usage-proxy","observedAt":"2026-11-11T22:41:32Z","availability":"available","stale":false,"estimated":false,"expired":false,"detail":{"recordedCostUsd":1.31}},
-    {"id":"provider.venice.balance","kind":"balance","label":"Venice","value":10.27082039,"unit":"usd","source":"codexbar-usage-proxy","observedAt":"2026-11-11T22:41:39Z","availability":"available","stale":false,"estimated":false,"expired":false,"detail":{"currency":"USD","grantedAmount":20,"freshUntil":"2026-11-11T22:51:39.000Z"}}
+    {"id":"provider.liquid.usage","kind":"usage","label":"Liquid AI","value":123,"unit":"tokens","source":"codexbar-usage-proxy","observedAt":"2026-11-11T22:41:32Z","availability":"available","stale":false,"estimated":false,"expired":false,"detail":{"recordedCostUsd":1.31}}
     ]
     """
 
@@ -516,7 +515,6 @@ final class LAAUsageWidgetSnapshotTests: XCTestCase {
             ("codex.quota.weekly", "Codex Weekly", .percent, 35),
             ("opencode-go.quota.weekly", "OpenCode Weekly", .percent, 72),
             ("google-ai-pro.quota.weekly", "AI Ultra 7d", .percent, 12),
-            ("venice.balance", "Venice", .usd, 14.5),
             ("google-ai-pro-ultra2.quota.weekly", "AI Ultra 2 7d", .percent, 64),
             ("google-ai-pro-ultra2.quota.session", "AI Ultra 2 5h", .percent, 81),
             ("magnific.credits", "Magnific", .credits, 236025),

@@ -277,7 +277,7 @@ struct WidgetUsageMeter: Codable, Equatable, Identifiable {
 struct WidgetUsageSnapshot: Codable, Equatable {
     /// The owner's display order and labels are fixed in the app; the widget
     /// only ever shows these providers.
-    static let shownProviders: Set<String> = ["opencode-go", "claude", "venice", "claude-api", "liquid"]
+    static let shownProviders: Set<String> = ["opencode-go", "claude", "claude-api", "liquid"]
 
     let meters: [WidgetUsageMeter]
     let checkedAt: Date?
@@ -290,14 +290,14 @@ struct WidgetUsageSnapshot: Codable, Equatable {
 
     /// Rows saved by an older build keep their bytes but never render: a retired
     /// provider (Jev, Google Cloud, Google Flow, fal, Codex, GPT API) is dropped
-    /// here. Venice shows its balance only, and so does Claude API: a snapshot still
-    /// holding their monthly spend is dropped instead of drawn as a balance.
+    /// here. Claude API shows its balance only: a snapshot still holding its
+    /// monthly spend is dropped instead of drawn as a balance.
     var displayableMeters: [WidgetUsageMeter] {
         meters.filter { meter in
             let parts = meter.id.split(separator: ".")
             guard parts.count >= 2, Self.shownProviders.contains(String(parts[1])) else { return false }
             let provider = String(parts[1])
-            if ["venice", "claude-api"].contains(provider) { return meter.id == "provider.\(provider).balance" }
+            if provider == "claude-api" { return meter.id == "provider.\(provider).balance" }
             return true
         }
     }
