@@ -140,18 +140,20 @@ private struct LAABrainHighlight: View {
     }
 
     var body: some View {
+        // One parse per render: `prefix` and the highlight split used to run
+        // twice and compile the mark pattern on every render.
+        let line = prefix
         HStack(alignment: .top, spacing: LAASpacing.x2) {
-            if let symbol = prefix.symbol { Text(verbatim: symbol).foregroundStyle(LAAColor.secondaryText) }
-            Text(attributed).laaTextStyle(.body).font(heading ? .title2.bold() : nil).textSelection(.enabled)
+            if let symbol = line.symbol { Text(verbatim: symbol).foregroundStyle(LAAColor.secondaryText) }
+            Text(Self.attributed(line.text)).laaTextStyle(.body).font(heading ? .title2.bold() : nil).textSelection(.enabled)
                 .frame(maxWidth: .infinity, alignment: .leading)
         }
     }
 
-    private var attributed: AttributedString {
-        let pattern = #"==([^=\n]+)=="#
-        let text = prefix.text
-        guard let regex = try? NSRegularExpression(pattern: pattern) else { return AttributedString(text) }
-        let matches = regex.matches(in: text, range: NSRange(text.startIndex..., in: text))
+    private static let markPattern = try! NSRegularExpression(pattern: #"==([^=\n]+)=="#)
+
+    private static func attributed(_ text: String) -> AttributedString {
+        let matches = markPattern.matches(in: text, range: NSRange(text.startIndex..., in: text))
         var output = AttributedString()
         var position = text.startIndex
         func fragment(_ text: String) -> AttributedString {

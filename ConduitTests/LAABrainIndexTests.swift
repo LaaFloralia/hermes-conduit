@@ -39,6 +39,31 @@ final class LAABrainIndexTests: XCTestCase {
         XCTAssertTrue(removed.search("現在").isEmpty)
     }
 
+    /// The link and tag patterns are compiled once and shared by every index,
+    /// including indexes built side by side on detached tasks.
+    func testSharedPatternsKeepLinksAndTagsAcrossConcurrentBuilds() async {
+        let files = [file("Start.md"), file("Next.md"), file("Docs/Guide.md")]
+        let texts = ["Start.md": "---\ntags:\n  - 計画\n  - \"#引用\"\n  - bad tag\n---\n[[Next]] と [手順](Docs/Guide.md) と ![図](Docs/Guide.md) #草案 a#no",
+                     "Next.md": "戻る [[Start]]",
+                     "Docs/Guide.md": "本文"]
+        let read: @Sendable (String) throws -> String = { path in
+            guard let text = texts[path] else { throw NSError(domain: "fixture", code: 1) }
+            return text
+        }
+        let built = await withTaskGroup(of: LAABrainIndex.self) { group -> [LAABrainIndex] in
+            for _ in 0..<4 { group.addTask { LAABrainIndex(files: files, read: read) } }
+            var rows: [LAABrainIndex] = []
+            for await index in group { rows.append(index) }
+            return rows
+        }
+        XCTAssertEqual(built.count, 4)
+        for index in built {
+            XCTAssertEqual(Set(index.tags), ["計画", "引用", "草案"])
+            XCTAssertEqual(index.outgoing(from: "Start.md", files: files).map(\.path), ["Docs/Guide.md", "Next.md"])
+            XCTAssertEqual(index.backlinks(to: "Start.md", files: files).map(\.path), ["Next.md"])
+        }
+    }
+
     func testPinsPersistSeparatelyForEachFolderAndMac() throws {
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent("brain-pins-" + UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: directory) }

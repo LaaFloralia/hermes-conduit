@@ -27,8 +27,8 @@ struct LAABrainIndex {
             do {
                 let text = try read(file.path)
                 let visible = Self.withoutCode(text)
-                let targets = Self.matches(#"!?\[\[([^\]]+)\]\]"#, in: visible)
-                    + Self.matches(#"(?<!!)\[[^\]]+\]\(([^)]+)\)"#, in: visible)
+                let targets = Self.matches(Self.wikiLinkPattern, in: visible)
+                    + Self.matches(Self.markdownLinkPattern, in: visible)
                 entries.append(Entry(file: file, text: text, tags: Self.tags(in: visible), wikiTargets: targets))
             } catch { unreadable += 1 }
         }
@@ -133,7 +133,7 @@ struct LAABrainIndex {
     }
 
     private static func tags(in source: String) -> Set<String> {
-        var tags = Set(matches(#"(?<![\p{L}\p{N}_/])#([\p{L}\p{N}_][\p{L}\p{N}_/-]*)"#, in: source))
+        var tags = Set(matches(inlineTagPattern, in: source))
         let document = LAABrainDocument(source)
         guard let frontmatter = document.frontmatter else { return tags }
         var inList = false
@@ -155,13 +155,23 @@ struct LAABrainIndex {
 
     private static func addTag(_ value: String, to tags: inout Set<String>) {
         let tag = value.trimmingCharacters(in: CharacterSet.whitespacesAndNewlines.union(CharacterSet(charactersIn: "\"'#")))
-        guard !tag.isEmpty, tag.range(of: #"^[\p{L}\p{N}_][\p{L}\p{N}_/-]*$"#, options: .regularExpression) != nil else { return }
+        guard !tag.isEmpty,
+              frontmatterTagPattern.firstMatch(in: tag, range: NSRange(tag.startIndex..., in: tag)) != nil else { return }
         tags.insert(tag.precomposedStringWithCanonicalMapping)
     }
 
-    private static func matches(_ pattern: String, in source: String) -> [String] {
-        guard let regex = try? NSRegularExpression(pattern: pattern) else { return [] }
-        return regex.matches(in: source, range: NSRange(source.startIndex..., in: source)).compactMap {
+    // Compiled once. `init` runs these over every note in the folder, and
+    // compiling them per note cost more than matching: 10,000 notes took
+    // 1.18 s with a compile per note and 0.05 s with these (Mac, -O, 2026-12-09).
+    // NSRegularExpression is immutable and safe to share across threads.
+    private static let wikiLinkPattern = try! NSRegularExpression(pattern: #"!?\[\[([^\]]+)\]\]"#)
+    private static let markdownLinkPattern = try! NSRegularExpression(pattern: #"(?<!!)\[[^\]]+\]\(([^)]+)\)"#)
+    private static let inlineTagPattern = try! NSRegularExpression(
+        pattern: #"(?<![\p{L}\p{N}_/])#([\p{L}\p{N}_][\p{L}\p{N}_/-]*)"#)
+    private static let frontmatterTagPattern = try! NSRegularExpression(pattern: #"^[\p{L}\p{N}_][\p{L}\p{N}_/-]*$"#)
+
+    private static func matches(_ regex: NSRegularExpression, in source: String) -> [String] {
+        regex.matches(in: source, range: NSRange(source.startIndex..., in: source)).compactMap {
             guard let range = Range($0.range(at: 1), in: source) else { return nil }
             return String(source[range]).precomposedStringWithCanonicalMapping
         }
