@@ -875,7 +875,7 @@ struct LAAStudioHomeView: View {
             let result = try await LAAStudioData.snapshot(bridge)
             guard authorization == currentPresentation, !Task.isCancelled else { return }
             atelier.observe(result)
-            if snapshot != result {
+            if !result.sameContent(as: snapshot) {
                 if snapshot?.projects != result.projects || snapshot?.requests != result.requests { snapshotRevision += 1 }
                 snapshot = result
                 #if DEBUG
@@ -902,6 +902,7 @@ struct LAAStudioHomeView: View {
     }
 
     private func checkReviews(_ snapshot: LAAStudioSnapshot, authorization: PresentationKey, force: Bool) async {
+        let before = reviewed
         for project in LAAStudioPresentation.awaitingReview(snapshot) {
             let key = project.id + "-" + String(project.revision)
             if !force, let checked = reviewChecks[key], Date().timeIntervalSince(checked) < 60 { continue }
@@ -914,7 +915,10 @@ struct LAAStudioHomeView: View {
                 } else { reviewed.removeValue(forKey: project.id) }
             }
         }
-        if authorization == currentPresentation { LAAStudioCache.save(reviewed, scope: authorization.scope, item: "reviewed") }
+        // Write only on a change: this runs on every poll, mostly with nothing awaiting review.
+        if authorization == currentPresentation, reviewed != before {
+            LAAStudioCache.save(reviewed, scope: authorization.scope, item: "reviewed")
+        }
     }
 }
 

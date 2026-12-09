@@ -90,6 +90,27 @@ final class LAAStudioTests: XCTestCase {
         XCTAssertNil(LAAStudioCache.loadSnapshot(scope: "mac-a/device-a", directory: directory))
     }
 
+    func testPollStampsAloneDoNotCountAsANewSnapshot() throws {
+        let base = try LAAStudioData.sample("normal")
+        var reread = base
+        reread.fetchedAt = "2026-12-09T04:00:08.000Z"
+        reread.lastSeen = "2026-12-09T04:00:07.000Z"
+        XCTAssertNotEqual(reread, base)
+        XCTAssertTrue(reread.sameContent(as: base))
+        XCTAssertFalse(reread.sameContent(as: nil))
+        var stale = reread
+        stale.stale = true
+        XCTAssertFalse(stale.sameContent(as: base), "a stale flag still changes what Studio shows")
+        let fewer = LAAStudioSnapshot(online: base.online, accepting: base.accepting, lastSeen: base.lastSeen,
+                                      projects: Array(base.projects.dropFirst()), principles: base.principles,
+                                      requests: base.requests, contract: base.contract, atelier: base.atelier)
+        XCTAssertFalse(fewer.sameContent(as: base))
+        let offline = LAAStudioSnapshot(online: !base.online, accepting: base.accepting, lastSeen: base.lastSeen,
+                                        projects: base.projects, principles: base.principles,
+                                        requests: base.requests, contract: base.contract, atelier: base.atelier)
+        XCTAssertFalse(offline.sameContent(as: base))
+    }
+
     func testKindAndReferencesTravelInTheExactRetryPayload() throws {
         var draft = LAAStudioDraft()
         draft.requestID = requestID; draft.title = "試験"; draft.prompt = "1枚作る"

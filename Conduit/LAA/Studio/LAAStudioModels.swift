@@ -4,7 +4,7 @@ import Foundation
 struct LAAStudioSnapshot: Codable, Equatable {
     let online: Bool
     let accepting: Bool
-    let lastSeen: String?
+    var lastSeen: String?
     let projects: [LAAStudioProject]
     let principles: [LAAStudioPrinciple]
     let requests: [LAAStudioRecord]
@@ -15,6 +15,17 @@ struct LAAStudioSnapshot: Codable, Equatable {
     var atelierChecksAreCached: Bool { stale == true || !online }
     var supportsV2: Bool { (contract ?? 1) >= 2 }
     var supportsAtelier: Bool { atelier?.version == 1 }
+
+    /// Equal apart from the Bridge's per-read stamps: `fetchedAt` changes on every
+    /// read and `lastSeen` on every Studio heartbeat, and no screen shows either.
+    /// Comparing them made each 8 s poll re-render Studio and rewrite the ~700 KB
+    /// snapshot cache (2.1 GB of writes a day on the Mac mini, 2612082347).
+    func sameContent(as other: LAAStudioSnapshot?) -> Bool {
+        guard var other else { return false }
+        other.fetchedAt = fetchedAt
+        other.lastSeen = lastSeen
+        return other == self
+    }
 
     func atelierRequest(id: String, prompt: String, generate: LAAAtelierGenerate) -> LAAStudioRequest? {
         guard let atelier, permitsAtelier(generate), UUID(uuidString: id) != nil,
