@@ -2506,13 +2506,6 @@ final class AppState: ObservableObject {
         client?.chatRuntime.visible(runtimeID: runtimeID)
     }
 
-    /// Called on every on-screen edge: a reply that streamed while covered
-    /// becomes visible when the chat is uncovered, not before.
-    func laaNoteChatOnScreenEdge() {
-        guard !streamingText.isEmpty || liveReasoningSegment?.content.isEmpty == false else { return }
-        laaMarkTurnVisible(activeSessionId)
-    }
-
     private func laaResolveChatSubmitProbe(_ request: ChatSubmitRequest?, client: HermesClient,
                                            resolution: AmbiguousPromptResolution, error: Error) {
         guard let request else { return }

@@ -33,9 +33,6 @@ extension AppState {
     func updateChatOnScreen() {
         // The suggestion row follows the same edges (AppState+Predictive.swift).
         updatePredictiveScreen()
-        #if LAA_BUILD
-        laaNoteChatOnScreenEdge()
-        #endif
         for action in chatOnScreenTracker.update(wanted: chatOnScreenClaim, turnRunning: turnState.isRunning) {
             switch action {
             case .startRenewing(let claim):
