@@ -50,7 +50,7 @@ enum StreamEventParser {
 #if LAA_BUILD
             if let failure = HermesChatFailure.terminal(type: type, payload: payload ?? [:]) {
                 if failure.code == .interrupted { return .messageInterrupted(sessionId: sessionId) }
-                return .messageError(sessionId: sessionId, message: failure.localizedDescription)
+                return .messageError(sessionId: sessionId, message: HermesChatFailure.notice(failure, type: type, payload: payload ?? [:]))
             }
 #endif
             let messageId = payload?["message_id"]?.stringValue
@@ -112,7 +112,8 @@ enum StreamEventParser {
 
         case "error":
 #if LAA_BUILD
-            return .messageError(sessionId: sessionId, message: HermesChatFailure.failure(payload ?? [:]).localizedDescription)
+            return .messageError(sessionId: sessionId, message: HermesChatFailure.notice(
+                HermesChatFailure.failure(payload ?? [:]), type: type, payload: payload ?? [:]))
 #else
             return .messageError(sessionId: sessionId, message: payload?["message"]?.stringValue ?? AppLocalization.string("Hermes reported an error."))
 #endif

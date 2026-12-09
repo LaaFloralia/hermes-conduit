@@ -90,6 +90,39 @@ enum HermesChatFailure {
         return .init(fallback, retryAt: retryAt)
     }
 
+    /// What the owner reads for a failed turn: the typed notice, then the
+    /// gateway's own reason on a line of its own. The reason is only shown,
+    /// never classified; it comes from the machine `error` field of a failed
+    /// `message.complete` (the provider's or a guard's message, as
+    /// prompt_turn.py sets it) or the `message` of an `error` event, never
+    /// from the assistant `text` (which holds the English boilerplate that
+    /// the notice replaces). A guard's refusal ("open a new conversation")
+    /// is the step the owner has to take; without it the same send failed
+    /// five times in a row (Colab chat, 2026-12-08/09).
+    static func notice(_ failure: ChatRuntimeFailure, type: String, payload: [String: AnyCodable]) -> String {
+        let base = failure.localizedDescription
+        guard failure.code != .interrupted, let reason = reason(type: type, payload: payload), reason != base else { return base }
+        return base + "\n" + LAAChatRuntimeCopy.failureReason(reason)
+    }
+
+    static let reasonLimit = 240
+
+    static func reason(type: String, payload: [String: AnyCodable]) -> String? {
+        let raw: String?
+        switch type {
+        case "error":
+            raw = payload["message"]?.stringValue
+                ?? payload["error"]?.stringValue
+                ?? payload["error"]?.objectValue?["message"]?.stringValue
+        default:
+            raw = payload["error"]?.stringValue
+                ?? payload["error"]?.objectValue?["message"]?.stringValue
+        }
+        let flat = (raw ?? "").split(whereSeparator: \.isWhitespace).joined(separator: " ")
+        guard !flat.isEmpty else { return nil }
+        return flat.count > reasonLimit ? String(flat.prefix(reasonLimit - 1)) + "…" : flat
+    }
+
     private static func parseDate(_ value: AnyCodable?) -> Date? {
         if let raw = value?.doubleValue, raw.isFinite, raw > 0 {
             return Date(timeIntervalSince1970: raw > 100_000_000_000 ? raw / 1_000 : raw)
