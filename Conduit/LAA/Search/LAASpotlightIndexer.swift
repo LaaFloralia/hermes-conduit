@@ -157,8 +157,9 @@ enum LAASpotlightIndexer {
         ])
 
         guard bridge.status == .paired else { return }
-        guard let envelope: LAASpotlightSyncEnvelope = try? await bridge.read("/v1/search/spotlight?limit=150") else { return }
-        let grouped = Dictionary(grouping: envelope.data.items, by: \.domain)
+        // `bridge.read` already unwraps the Bridge's `{data, requestId}` envelope.
+        guard let payload: LAASpotlightSyncPayload = try? await bridge.read("/v1/search/spotlight?limit=150") else { return }
+        let grouped = Dictionary(grouping: payload.items, by: \.domain)
         syncBatches([
             (domain: LAASearchDomain.session.wireValue, items: grouped[.session] ?? []),
             (domain: LAASearchDomain.task.wireValue, items: grouped[.task] ?? []),
@@ -184,12 +185,8 @@ enum LAASpotlightIndexer {
     }
 }
 
-private struct LAASpotlightSyncPayload: Decodable {
+struct LAASpotlightSyncPayload: Decodable {
     let items: [LAASearchResultItem]
-}
-
-private struct LAASpotlightSyncEnvelope: Decodable {
-    let data: LAASpotlightSyncPayload
 }
 
 /// The small local mirror AppIntents queries read. Entity ids stay the item's

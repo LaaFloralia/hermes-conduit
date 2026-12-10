@@ -95,8 +95,4 @@ struct LAASearchPayload: Codable, Equatable {
     let degradedDomains: [String]
     let alstroemeriaUrl: String?
 }
-
-struct LAASearchEnvelope: Codable, Equatable {
-    let data: LAASearchPayload
-}
 #endif

@@ -3,6 +3,20 @@ import CoreSpotlight
 import XCTest
 @testable import Conduit
 
+private final class SearchEnvelopeProtocol: URLProtocol {
+    nonisolated(unsafe) static var replies: [String: Data] = [:]
+    override class func canInit(with request: URLRequest) -> Bool { true }
+    override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
+    override func startLoading() {
+        let body = Self.replies[request.url?.path ?? ""]
+        client?.urlProtocol(self, didReceive: HTTPURLResponse(url: request.url!, statusCode: body == nil ? 404 : 200, httpVersion: nil,
+                                                              headerFields: ["Content-Type": "application/json"])!,
+                            cacheStoragePolicy: .notAllowed)
+        client?.urlProtocol(self, didLoad: body ?? Data()); client?.urlProtocolDidFinishLoading(self)
+    }
+    override func stopLoading() {}
+}
+
 final class LAASearchTests: XCTestCase {
     func testJapaneseNormalizationAndTokenization() {
         XCTAssertEqual(LAASearchNormalizer.normalize(" ＳＥＲＶＥＲ　ぱすわーどー "), "server パスワードー")
@@ -46,13 +60,29 @@ final class LAASearchTests: XCTestCase {
         XCTAssertNotEqual(LAASearchDomain.driveWorkspace, .driveUltra)
     }
 
-    func testSearchPayloadDecodesBridgeEnvelope() throws {
-        let json = """
-        {"data":{"query":"検索","normalizedQuery":"検索","tookMs":4,"groups":[{"domain":"session","label":"Session","total":1,"items":[{"id":"session:s","domain":"session","title":"t","subtitle":"sub","snippet":"snip","ref":"S4","link":"laa://work/sessions/s","updatedAt":null,"localOnly":false,"restricted":false,"score":3.0}]}],"degradedDomains":["drive_ultra"],"alstroemeriaUrl":null}}
-        """
-        let envelope = try JSONDecoder().decode(LAASearchEnvelope.self, from: Data(json.utf8))
-        XCTAssertEqual(envelope.data.groups.first?.items.first?.ref, "S4")
-        XCTAssertEqual(envelope.data.degradedDomains, ["drive_ultra"])
+    /// The Bridge wraps every reply as `{data, requestId}` and `LAABridgeClient`
+    /// unwraps it, so search and Spotlight read their payloads directly. Before
+    /// 2026-12-10 both expected a second `data` level, so every remote search
+    /// silently fell back to local results and every Spotlight sync failed with
+    /// `keyNotFound(data.data)`.
+    func testSearchAndSpotlightPayloadsDecodeThroughBridgeClient() async throws {
+        let search = #"{"data":{"query":"検索","normalizedQuery":"検索","tookMs":4,"groups":[{"domain":"session","label":"Session","total":1,"items":[{"id":"session:s","domain":"session","title":"t","subtitle":"sub","snippet":"snip","ref":"S4","link":"laa://work/sessions/s","updatedAt":null,"localOnly":false,"restricted":false,"score":3.0}]}],"degradedDomains":["drive_ultra"],"alstroemeriaUrl":null},"requestId":"req_1"}"#
+        let spotlight = #"{"data":{"items":[{"id":"task:t","domain":"task","title":"task","subtitle":"Linear","snippet":"","ref":"T12","link":"laa://work/tasks/t","updatedAt":"2026-12-10T01:00:00.000Z","localOnly":false,"restricted":false,"score":0,"_mtimeMs":1,"_sizeBytes":2},{"id":"doc:d","domain":"doc","title":"doc","subtitle":"Memory/d.md","snippet":"","ref":null,"link":"laa://brain/d","updatedAt":null,"localOnly":true,"restricted":false,"score":0}],"updatedAt":"2026-12-10T01:00:00.000Z"},"requestId":"req_2"}"#
+        SearchEnvelopeProtocol.replies = ["/v1/search": Data(search.utf8), "/v1/search/spotlight": Data(spotlight.utf8)]
+        let config = URLSessionConfiguration.ephemeral
+        config.protocolClasses = [SearchEnvelopeProtocol.self]
+        let session = URLSession(configuration: config)
+        defer { session.invalidateAndCancel() }
+        let client = LAABridgeClient(session: session)
+        let credentials = LAABridgeCredentials(baseURL: URL(string: "http://127.0.0.1:9")!, deviceID: "test", token: "fixture")
+
+        let payload: LAASearchPayload = try await client.get("/v1/search?q=%E6%A4%9C%E7%B4%A2&limit=5", credentials: credentials)
+        XCTAssertEqual(payload.groups.first?.items.first?.ref, "S4")
+        XCTAssertEqual(payload.degradedDomains, ["drive_ultra"])
+
+        let sync: LAASpotlightSyncPayload = try await client.get("/v1/search/spotlight?limit=150", credentials: credentials)
+        XCTAssertEqual(sync.items.map(\.domain), [.task, .doc])
+        XCTAssertTrue(sync.items[1].localOnly)
     }
 
     func testSpotlightAttributesHideLocalOnlyBody() {

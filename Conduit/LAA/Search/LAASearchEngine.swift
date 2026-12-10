@@ -60,9 +60,9 @@ import Foundation
         if let selectedDomain { queryItems.append(URLQueryItem(name: "domains", value: selectedDomain.wireValue)) }
         components.queryItems = queryItems
         do {
-            let envelope: LAASearchEnvelope = try await bridge.read(components.string ?? "/v1/search")
+            // `bridge.read` already unwraps the Bridge's `{data, requestId}` envelope.
+            let payload: LAASearchPayload = try await bridge.read(components.string ?? "/v1/search")
             guard expected == generation else { return }
-            let payload = envelope.data
             groups = merge(local: local, remote: payload.groups)
             degradedDomains = payload.degradedDomains
             alstroemeriaURL = payload.alstroemeriaUrl.flatMap(URL.init(string:))
