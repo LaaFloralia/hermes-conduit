@@ -144,8 +144,8 @@ YAML
     fi
     [ -d "$archive" ] || fail 'archive did not produce an xcarchive'
     : > "$work/.archive-complete"
-    # Emit B1 commit build receipt (best-effort; never blocks release).
-    if [ -f /Users/laa/hq/harness/app_gate.py ] && [ "$commit" != unknown ]; then
+    # Emit B1 commit build receipt for signed release archives only (never unsigned --archive-only).
+    if [ "$archive_only" -eq 0 ] && [ -f /Users/laa/hq/harness/app_gate.py ] && [ "$commit" != unknown ]; then
         dirty_flag=()
         [ "$tree_status" = clean ] || dirty_flag=(--dirty)
         /usr/bin/python3 /Users/laa/hq/harness/app_gate.py receipt hortensia \
