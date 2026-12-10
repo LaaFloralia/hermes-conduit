@@ -5120,11 +5120,11 @@ Unified cross-domain search, per-surface search fields, Spotlight indexing, and 
 - Workspace Drive (`drive_workspace`) and Ultra Drive 30TB (`drive_ultra`) remain separated in domains, UI filter chips, result groups, deep links, and offline caches (hq/tools/STORAGE.md).
 - Brain local-only notes (`!zone.jev`) never leak body snippets into Core Spotlight or `IndexedEntity` caches (`contentDescription = nil`), restricted Brain areas require `includeRestricted=1` + `brain:owner`, Triteleia/Journal (`/Users/laa/dev/journal`) is never indexed, and one master Settings toggle clears all Spotlight items and AppEntities immediately when disabled.
 - Tool/feature/model/schedule/skill search lives in Alstroemeria; unified search renders only an external link card when configured via `LAA_ALSTROEMERIA_URL` and never duplicates that index.
-- Remote search (`GET /v1/search`) the Spotlight sync (`GET /v1/search/spotlight`) and the HQ doc reader (`GET /v1/search/doc`) decode `LAASearchPayload` / `LAASpotlightSyncPayload` / `LAASearchHQDocPayload` directly: `LAABridgeClient` already unwraps the Bridge `{data, requestId}` envelope, so the client never adds a second `data` level (2026-12-10: the nested wrapper made every remote search fall back to local results and every Spotlight sync and HQ doc open fail with `keyNotFound(data.data)`; `LAASearchTests.testSearchAndSpotlightPayloadsDecodeThroughBridgeClient` decodes the real wire shape through the client).
+- Remote search (`GET /v1/search`), the Spotlight sync (`GET /v1/search/spotlight`) and the HQ doc reader (`GET /v1/search/doc`) decode `LAASearchPayload` / `LAASpotlightSyncPayload` / `LAASearchHQDocPayload` directly: `LAABridgeClient` already unwraps the Bridge `{data, requestId}` envelope, so the client never adds a second `data` level (2026-12-10: the nested wrapper made every remote search fall back to local results and every Spotlight sync and HQ doc open fail with `keyNotFound(data.data)`; `LAASearchTests.testSearchAndSpotlightPayloadsDecodeThroughBridgeClient` decodes the real wire shape through the client).
 
 **Open gaps**
 - Live calendar and Studio search results populate once those cached adapters return a warm snapshot; cold first fetches do not block search past the latency budget.
 - Core Spotlight continuation relies on `CSSearchableItemActionType` handling at runtime on iOS/macOS; Xcode Catalyst unit/snapshot tests verify attributes, clearing, and deep-link routing in-process.
 
-**Checked:** 2026-12-10, 97f4ad62d (laa/search-hqdoc-envelope-20261210)
+**Checked:** 2026-12-10, e4c2a56c3 (laa/search-hqdoc-envelope-20261210)
 
