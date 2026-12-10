@@ -369,5 +369,38 @@ final class LAAUsageStateTests: XCTestCase {
         XCTAssertFalse(LAAUsageFreshness.isStale(reading, at: now))
         XCTAssertTrue(LAAUsageFreshness.extraNeedsAttention(reading, at: now))
     }
+
+    func testRefreshedGoogleGroupPrunesRetiredLegacyPoolSeatsWithoutLosingOfflineRetention() async throws {
+        let nowIso = ISO8601DateFormatter().string(from: Date())
+        func googleSeat(_ id: String, value: Int, active: Bool) throws -> LAAUsageItem {
+            try item("""
+            {"id":"provider.google-ai-pro-\(id).quota","kind":"quota","label":"Google \(id)","value":\(value),"unit":"percent",
+             "source":"codexbar-usage-proxy","observedAt":"\(nowIso)","availability":"available",
+             "stale":false,"estimated":false,"expired":false,"group":"google-ai-pro","active":\(active),
+             "detail":{"windows":[{"label":"Weekly","windowMinutes":10080,"remainingPercent":\(value),"resetsAt":"2099-11-02T00:00:00Z"}]}}
+            """)
+        }
+        let state = LAAUsageState(widgetStore: nil)
+        let t0 = Date(timeIntervalSince1970: 100)
+        let t1 = Date(timeIntervalSince1970: 200)
+        let t2 = Date(timeIntervalSince1970: 300)
+        let ultra = try googleSeat("ultra", value: 2, active: false)
+        let sub2 = try googleSeat("sub2", value: 80, active: false)
+        let sub3 = try googleSeat("sub3", value: 60, active: false)
+        await state.refreshUsage({ [ultra, sub2, sub3] }, now: { t0 })
+        XCTAssertEqual(state.usage.value?.count, 3)
+
+        // Fresh response for google-ai-pro with active ultra + ultra2 retires omitted sub2/sub3.
+        let ultra2 = try googleSeat("ultra2", value: 78, active: true)
+        await state.refreshUsage({ [ultra, ultra2] }, now: { t1 })
+        XCTAssertEqual(Set(state.usage.value?.map(\.id) ?? []),
+                       Set(["provider.google-ai-pro-ultra.quota", "provider.google-ai-pro-ultra2.quota"]))
+
+        // Full outage (empty feed) still retains both active Ultra seats.
+        await state.refreshUsage({ [] }, now: { t2 })
+        XCTAssertEqual(Set(state.usage.value?.map(\.id) ?? []),
+                       Set(["provider.google-ai-pro-ultra.quota", "provider.google-ai-pro-ultra2.quota"]))
+        XCTAssertTrue((state.usage.value ?? []).allSatisfy { $0.retainedReason == "fetch_failed" })
+    }
 }
 #endif

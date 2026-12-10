@@ -25,7 +25,7 @@ enum LAAWorkModelSelection {
         }
         var nonConfidential: Bool {
             profiles.contains { $0.nonConfidential == true }
-                || ["dsh", "pi-opencode-go", "opencode-go", "pi-colab-llm"].contains(provider.lowercased())
+                || ["dsh", "pi-opencode-go", "opencode-go", "pi-colab-llm", "pi-google"].contains(provider.lowercased())
         }
         var nonCommercial: Bool {
             profiles.contains { $0.nonCommercial == true }
@@ -93,6 +93,7 @@ enum LAAWorkModelSelection {
         switch provider {
         case "dsh-refuseless": "Refuseless"
         case "hermes-claude-api", "claude-api", "pi-claude-api": "Claude API"
+        case "pi-google": "Gemini（Pi・非機密専用）"
         case "pi-gemini-api": "Gemini API"
         case "hermes-openai-api", "pi-openai-api": "GPT API"
         case "antigravity", "antigravity-pro": "Gemini"
@@ -131,7 +132,7 @@ extension LAAWorkModelSelection {
         if metered(profile) || profile.manual == true || profile.onHold == true { return false }
         if profile.model.lowercased().hasPrefix("gemini-pro-orchestrator") { return false }
         let provider = profile.provider.lowercased()
-        if ["dsh", "dsh-refuseless", "deepseek", "pi", "pi-opencode-go", "opencode-go", "pi-refuseless", "pi-colab-llm", "pi-local"].contains(provider) { return false }
+        if ["dsh", "dsh-refuseless", "deepseek", "pi", "pi-google", "pi-opencode-go", "opencode-go", "pi-refuseless", "pi-colab-llm", "pi-local"].contains(provider) { return false }
         if let harness = profile.harness?.lowercased(),
            ["dsh", "dsh-worker", "dsh-orchestrator", "deepseek"].contains(harness) { return false }
         return true

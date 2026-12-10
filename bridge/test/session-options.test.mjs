@@ -245,11 +245,12 @@ test('provider discovery coalesces cold calls, refreshes stale rows and backs of
   assert.equal(calls, 2);
 });
 
-test('new sessions forward explicit Max and Colab uncensored profile keys unchanged while rejecting retired profiles', async (t) => {
+test('new sessions forward explicit Max, Colab uncensored, and Pi Google profile keys unchanged while rejecting retired profiles', async (t) => {
   const calls = [];
   const requested = {
     'mythos-max': { provider: 'claude', model: 'claude-mythos-5-2', effort: 'max' },
     'pi-colab-qwen4-ja-high': { provider: 'pi-colab-llm', model: 'laa-colab-open-llm-qwen4-ja', effort: 'high' },
+    'pi-neon-high': { provider: 'pi-google', model: 'gemini-4-neon', effort: 'high' },
   };
   const bridge = await startBridge({ sessions: { adapter: {
     create: async ({ profile }) => {
@@ -637,4 +638,62 @@ test('on_hold pools emit onHold:true, retired Refuseless is excluded, and local 
   assert.equal(piChatByModel['gpt-6.2-sol'].onHold, true);
   assert.equal(piChatByModel['minimax-m4'].onHold, true);
   assert.equal(piChatByModel['kimi-k3.1-pro-abliterated'], undefined);
+});
+
+test('Pi Google AI Ultra seats (pi-google) are session-only manual nonConfidential choices with Unpaid Terms notice', () => {
+  const piGoogleTable = {
+    profiles: {
+      'neon-high': { model: 'gemini-4-neon', harness: 'antigravity', effort: 'high' },
+      'pi-neon-high': { model: 'gemini-4-neon', harness: 'pi-google', effort: 'high', manual: true, gate: false },
+      'pi-neon-xhigh': { model: 'gemini-4-neon', harness: 'pi-google', effort: 'xhigh', manual: true, gate: false },
+      'pi-hydrogen-high': { model: 'gemini-4-hydrogen', harness: 'pi-google', effort: 'high', manual: true, gate: false },
+    },
+    models: {
+      'gemini-4-neon': { label: 'Gemini 4 Neon', modelId: 'gemini-4-neon' },
+      'gemini-4-hydrogen': { label: 'Gemini 4 Hydrogen', modelId: 'gemini-4-hydrogen' },
+    },
+    entrances: [
+      { kind: 'work', status: 'active', work: { provider: 'antigravity', model: 'gemini-4-neon', thinking: null } },
+      { kind: 'work', status: 'manual', work: { provider: 'pi-google', model: 'gemini-4-neon', thinking: null } },
+      { kind: 'work', status: 'manual', work: { provider: 'pi-google', model: 'gemini-4-hydrogen', thinking: null } },
+    ],
+    picker: {
+      defaultProfile: 'neon-high',
+      harnesses: [
+        { id: 'antigravity', name: 'Antigravity', order: 0 },
+        { id: 'pi', name: 'Pi', order: 1 },
+      ],
+      models: [
+        { harnessId: 'antigravity', model: 'gemini-4-neon', profiles: ['neon-high'], defaultEffort: 'high', surfaces: ['session', 'chat'] },
+        { harnessId: 'pi', model: 'gemini-4-neon', profiles: ['pi-neon-high', 'pi-neon-xhigh'], defaultEffort: 'high', surfaces: ['session'] },
+        { harnessId: 'pi', model: 'gemini-4-hydrogen', profiles: ['pi-hydrogen-high'], defaultEffort: 'high', surfaces: ['session'] },
+      ],
+    },
+  };
+  const ready = sessionOptionsFrom(piGoogleTable, (provider) => provider === 'pi-google' ? { id: 'pi-google', available: true, reason: null } : null);
+  const piGoogleModels = ready.models.filter((m) => m.provider === 'pi-google');
+  assert.deepEqual(piGoogleModels.map((m) => m.model).sort(), ['gemini-4-hydrogen', 'gemini-4-neon']);
+  for (const m of piGoogleModels) {
+    assert.equal(m.manual, true);
+    assert.equal(m.nonConfidential, true);
+    assert.equal(m.metered, undefined);
+    assert.deepEqual(m.surfaces, ['session']);
+    assert.match(m.billing, /非機密専用/);
+  }
+  const neonPi = piGoogleModels.find((m) => m.model === 'gemini-4-neon');
+  assert.deepEqual(neonPi.efforts, ['high', 'xhigh']);
+  assert.deepEqual(neonPi.profiles, ['pi-neon-high', 'pi-neon-xhigh']);
+  // Never exposed in Staff Chat and never the default profile.
+  assert.equal(ready.chat.models.some((m) => m.provider === 'pi-google'), false);
+  assert.notEqual(ready.defaultProfile, 'pi-neon-high');
+
+  const unauth = sessionOptionsFrom(piGoogleTable, (provider) => (
+    provider === 'pi-google'
+      ? { id: 'pi-google', available: false, reason: 'Googleサインイン待ち', reasonShort: 'Googleのサインイン待ち' }
+      : null
+  ));
+  const piNeon = unauth.profiles.find((p) => p.id === 'pi-neon-high');
+  assert.equal(piNeon.available, false);
+  assert.equal(piNeon.nonConfidential, true);
+  assert.match(piNeon.label, /Googleのサインイン待ち/);
 });

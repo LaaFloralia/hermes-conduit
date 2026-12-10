@@ -91,6 +91,8 @@ struct LAAUsageItem: Codable, Identifiable {
         let fableWeekly: Lenient<ScopedWindow>?
         /// Antigravity 3p (Claude & GPT shared) 5h and 7d windows on Google AI rows.
         let thirdPartyWindows: Lenient<[ScopedWindow]>?
+        /// Whether this Google AI Ultra seat is currently selected for Antigravity 3p routing.
+        let active3p: Bool?
     }
     static let fableWindowID = "claude-weekly-scoped-fable"
     static let thirdPartyFiveHourID = "3p-5h"
