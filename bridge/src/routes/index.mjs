@@ -632,6 +632,7 @@ export function businessRoutes({ store, now = () => Date.now(), options = {}, la
       refs,
       sessionOptions: sessionChoices,
       daemon,
+      now,
     }),
     {
       method: 'GET',

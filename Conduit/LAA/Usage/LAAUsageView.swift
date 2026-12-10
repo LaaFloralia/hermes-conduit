@@ -64,6 +64,10 @@ struct LAAUsageView: View {
     /// `provider.google-ai-ultra-others`, `provider.google-ai-ultra2-others`),
     /// kept across launches.
     @AppStorage("laa.usage.expandedGroups") private var expandedGroups = ""
+    /// AI Ultra (Others) cards the owner closed. These cards open by default so
+    /// Flow, Flow Music and Colab of every Ultra account are on screen at once
+    /// (owner 2026-12-11: 「flowとかUltra2はusageにない」 — closed, they read as missing).
+    @AppStorage("laa.usage.collapsedGroups") private var collapsedGroups = ""
     /// Held/cancelling services disclosure at the bottom of Usage: always
     /// collapsed by default on open (owner, 2026-12-05).
     @State private var showOnHold: Bool
@@ -232,6 +236,15 @@ struct LAAUsageView: View {
         withAnimation(.smooth(duration: 0.25)) { expandedGroups = open.sorted().joined(separator: ",") }
     }
 
+    private func isBenefitsOpen(_ id: String) -> Bool {
+        LAAUsageCardModel.benefitsOpen(id, collapsed: collapsedGroups)
+    }
+
+    private func toggleBenefits(_ id: String) {
+        let next = LAAUsageCardModel.toggledBenefits(id, collapsed: collapsedGroups)
+        withAnimation(.smooth(duration: 0.25)) { collapsedGroups = next }
+    }
+
     /// Active service cards in one column; held/cancelling providers (Claude
     /// Ultra, GPT, OpenCode, Claude API, Refuseless) sit in the bottom
     /// collapsed `On Hold` disclosure.
@@ -290,8 +303,8 @@ struct LAAUsageView: View {
         }
     }
 
-    private func chevron(open: Bool, id: String, name: String) -> some View {
-        Button { toggle(id) } label: {
+    private func chevron(open: Bool, id: String, name: String, action: ((String) -> Void)? = nil) -> some View {
+        Button { (action ?? toggle)(id) } label: {
             Image(systemName: "chevron.down")
                 .laaTextStyle(.note).fontWeight(.semibold).foregroundStyle(LAAColor.secondaryText)
                 .rotationEffect(.degrees(open ? 180 : 0))
@@ -388,8 +401,8 @@ struct LAAUsageView: View {
     }
 
     /// AI Ultra (Others), then AI Ultra 2 (Others) and any later account's
-    /// (2026-12-09): closed, the header; opened, every metered extra with its
-    /// value, expiry and fetch time, 「未取得」 when unknown.
+    /// (2026-12-09): open by default (2026-12-11), every metered extra with its
+    /// value, expiry and fetch time, 「未取得」 and why when unknown; closed, the header.
     @ViewBuilder private func benefitsCard(_ slot: LAAWidgetUsageBuilder.Slot, items: [LAAUsageItem]) -> some View {
         benefitsCard(group: slot.provider, name: slot.name, items: items)
         ForEach(LAAUsageCardModel.additionalBenefitSeats(items), id: \.self) { seat in
@@ -400,14 +413,14 @@ struct LAAUsageView: View {
 
     @ViewBuilder private func benefitsCard(group: String, name: String, items: [LAAUsageItem]) -> some View {
         let id = "provider.\(group)"
-        let open = isOpen(id)
+        let open = isBenefitsOpen(id)
         let rows = LAAUsageCardModel.benefits(items, now: evaluatedAt, group: group)
         let known = rows.filter(\.isKnown).count
         let anyStale = rows.contains(where: \.isStale)
         let summary = anyStale ? "\(known)/\(rows.count) · \(LAACopy.Usage.stale)" : "\(known)/\(rows.count)"
         LAAUsageProviderCard(provider: group, name: name, windows: open ? rows : [],
                              note: open ? nil : summary, noteIsStale: !open && anyStale, now: evaluatedAt) {
-            chevron(open: open, id: id, name: name)
+            chevron(open: open, id: id, name: name, action: toggleBenefits)
         }
     }
 

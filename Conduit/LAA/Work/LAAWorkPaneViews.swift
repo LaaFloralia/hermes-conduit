@@ -383,9 +383,11 @@ private struct LAAWorkPaneHeader: View {
                         }
                         if let mismatch = LAAWorkSessionStyle.mismatch(session, options: options) {
                             Text(verbatim: "  ")
-                            Image(systemName: "triangle.fill").laaTextStyle(.note)
-                                .imageScale(.small)
+                            // Same mark as the transcript's mismatch line (12 pt note, semibold):
+                            // `.imageScale(.small)` drew it at about 6 pt (iPhone findings 2026-11).
+                            Image(systemName: "triangle.fill").laaTextStyle(.note).fontWeight(.semibold)
                                 .foregroundStyle(LAAColor.attention)
+                                .accessibilityHidden(true)
                             Text(verbatim: " 依頼 " + mismatch.requested)
                                 .foregroundStyle(LAAColor.secondaryText)
                                 .lineLimit(1).fixedSize()

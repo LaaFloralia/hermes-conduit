@@ -20688,6 +20688,12 @@ final class AppState: ObservableObject {
         connectionTimeline?.record(label, since: startedAt, error: error)
         persistConnectionTimeline()
         HermesCallTrace.shared.note("Connection: \(label)", since: startedAt, error: error)
+        // Persistent, bounded and host-free (fnd_2baf75665c790c92): survives the next launch.
+        let conditions = deviceConditions()
+        ConnectionDiagnosticsRing.shared.note(
+            label: label, since: startedAt, error: error,
+            path: !conditions.pathSatisfied ? "offline" : conditions.expensivePath ? "metered" : "unmetered",
+            lowPower: conditions.lowPowerMode)
     }
 
     private func mintChatResumeTicket(for connection: HermesConnection) async throws -> String {

@@ -5,6 +5,8 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { etagForJson, ifNoneMatchMatches } from '../src/routes/etag.mjs';
+import { SESSION_ETAG_BUCKET_MS } from '../src/routes/sessions.mjs';
+import { encodeEventCursor, parseEventCursor } from '../src/sessions/cursor.mjs';
 import { startBridge } from './helpers.mjs';
 
 test('etag helper handles weak tags, strong tags, comma lists, and wildcards', () => {
@@ -132,6 +134,62 @@ test('GET /v1/sessions, /v1/sessions/:id, and /conversation support ETag / 304',
   assert.equal(conv2.status, 200);
   assert.equal(conv2.body.data.items.length, 2);
   assert.notEqual(conv2.headers.get('etag'), convTag1);
+});
+
+test('GET /v1/sessions answers 304 when only the per-read event cursor changed (fnd_88ef440de326c92c)', async (t) => {
+  // The real service stamps every view's events.cursor with the read time, so the raw
+  // body differs on every poll; the list and detail must still revalidate as 304.
+  let clock = Date.parse('2026-12-11T00:05:00Z');
+  let phase = 'idle';
+  const record = { id: 'ses_00000000000000aa', name: 'Poll', workspaceId: 'ws_1', profile: 'neon-high',
+    createdAt: '2026-12-11T00:00:00Z', updatedAt: '2026-12-11T00:00:00Z' };
+  const view = (r) => ({ ...r, phase, events: { lastSeq: 3, oldestSeq: 1,
+    cursor: encodeEventCursor({ sessionId: r.id, seq: 3, now: clock }) } });
+  const fakeSessions = {
+    async listSessions() { return { items: [record], nextCursor: null }; },
+    views(items) { return items.map(view); },
+    view,
+    visibleRecords() { return [record]; },
+    async getSession() { return { session: record, observation: { available: true, code: null } }; },
+  };
+  const api = await startBridge({ now: () => clock, sessions: { service: fakeSessions } });
+  t.after(() => api.close());
+  const token = await api.token(['sessions:read']);
+
+  const first = await api.request('/v1/sessions', { token });
+  assert.equal(first.status, 200);
+  const tag = first.headers.get('etag');
+  const cursor = first.body.data.items[0].events.cursor;
+  clock += 5_000;
+  const again = await api.request('/v1/sessions', { token });
+  assert.equal(again.status, 200);
+  assert.notEqual(again.body.data.items[0].events.cursor, cursor, 'the body cursor still moves with each read');
+  assert.equal(again.headers.get('etag'), tag, 'but the ETag does not');
+  clock += 5_000;
+  const polled = await api.request('/v1/sessions', { token, headers: { 'if-none-match': tag } });
+  assert.equal(polled.status, 304, '200 -> 304 on an unchanged poll');
+  assert.equal(polled.body, null);
+
+  const detail = await api.request(`/v1/sessions/${record.id}`, { token });
+  assert.equal(detail.status, 200);
+  clock += 5_000;
+  assert.equal((await api.request(`/v1/sessions/${record.id}`, { token,
+    headers: { 'if-none-match': detail.headers.get('etag') } })).status, 304);
+
+  // A real change still answers 200 with a new tag.
+  phase = 'running';
+  const changed = await api.request('/v1/sessions', { token, headers: { 'if-none-match': tag } });
+  assert.equal(changed.status, 200);
+  assert.notEqual(changed.headers.get('etag'), tag);
+
+  // Within the hour the cached cursor stays valid; past the hour a fresh 200 reissues it,
+  // so a 304-kept cursor is never near the 24-hour retention.
+  const fresh = changed.headers.get('etag');
+  clock += SESSION_ETAG_BUCKET_MS;
+  const nextHour = await api.request('/v1/sessions', { token, headers: { 'if-none-match': fresh } });
+  assert.equal(nextHour.status, 200);
+  const reissued = nextHour.body.data.items[0].events.cursor;
+  assert.equal(parseEventCursor(reissued, { sessionId: record.id, now: clock, retentionMs: 24 * 3_600_000 }), 3);
 });
 
 test('GET /v1/decisions returns ETag and 304 when unchanged', async (t) => {

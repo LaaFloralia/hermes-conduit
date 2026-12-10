@@ -1725,6 +1725,11 @@ final class HermesClient: ObservableObject {
                 // healthy new connection disconnected and fail its in-flight
                 // RPCs. didOpen/didClose/failSocketOpen guard the same way.
                 guard self.socket === socket else { break }
+                if !closedIntentionally {
+                    // The close code and a typed category only (fnd_2baf75665c790c92).
+                    ConnectionDiagnosticsRing.shared.record(step: "socket_receive_failed", error: error,
+                                                            close: socket.closeCode.rawValue)
+                }
                 isConnected = false
                 stopKeepalive()
                 // No response can ever arrive on a dead socket; failing the

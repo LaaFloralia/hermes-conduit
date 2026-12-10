@@ -312,9 +312,47 @@ def write_group_note(home, text, key, speaker, for_failure=False, *, chat_of=rou
         sleep(NOTE_RETRY_S)
 
 
+NOTIFY_SHADOW_LOG = Path.home() / '.local/state/laa-jev/notify-compress-shadow.jsonl'
+JEV_ROOT = '/Users/laa/dev/laa-jev'
+
+
+def shadow_notify_compress(*, for_failure=False, decider=None, log_path=None, now=time.time):
+    """Advisory D1 notify-compress shadow record, parity with the HQ owner-note shadow.
+
+    Synthetic features only (kind/age/severity; never the report text, job name or profile).
+    Record-only (d1-purposes.json `notify-compress`: mode shadow, mayGate false): the result is
+    appended to the shadow log and never read back, so delivered text and pushes are unchanged.
+    """
+    events = [{'kind': 'routine', 'age': 0, 'severity': 1 if for_failure else 0}]
+    try:
+        if JEV_ROOT not in sys.path:
+            sys.path.insert(0, JEV_ROOT)
+        from d1_harness.checkpoints import compress_notify
+        cp = compress_notify(events, decider=decider)
+        entry = {'at': int(now()), 'purpose': cp.purpose, 'mode': cp.mode, 'mayGate': cp.may_gate,
+                 'kind': 'routine', 'suggestion': (cp.suggestions or {}).get('grouping'), 'reason': cp.reason,
+                 'origin': 'bridge-routine'}
+    except Exception as exc:  # noqa: BLE001 - a shadow never blocks delivery
+        entry = {'at': int(now()), 'purpose': 'notify-compress', 'mode': 'shadow', 'mayGate': False,
+                 'kind': 'routine', 'suggestion': None, 'reason': type(exc).__name__, 'origin': 'bridge-routine'}
+    # Whatever the checkpoint says, the record stays a shadow.
+    entry['mode'], entry['mayGate'] = 'shadow', False
+    try:
+        path = Path(log_path) if log_path is not None else NOTIFY_SHADOW_LOG
+        path.parent.mkdir(parents=True, exist_ok=True)
+        with path.open('a', encoding='utf-8') as fh:
+            fh.write(json.dumps(entry, ensure_ascii=False) + '\n')
+    except OSError:
+        pass
+    return entry
+
+
 def store_report(job, content, profile, *, write_note, send, receipt_path, muted=False,
-                 for_failure=False, fix=open_fix, now=time.time):
-    """Show one run's report in 定期実行 once, as the staff member's; retries never duplicate it."""
+                 for_failure=False, fix=open_fix, now=time.time, shadow=None):
+    """Show one run's report in 定期実行 once, as the staff member's; retries never duplicate it.
+
+    `shadow` (optional) records the notify-compress shadow for a first delivery; its result and
+    any error are ignored, so the note and push are the same with or without it."""
     if not handles(profile):
         raise ValueError('unsupported routine owner')
     execution = job.get('execution_id')
@@ -343,6 +381,11 @@ def store_report(job, content, profile, *, write_note, send, receipt_path, muted
             return receipt
         chat = write_note(text, f"conduit-cron:{job['id']}:{execution}")
         previous = db.execute('SELECT sent_at FROM notifications WHERE event_id=?', (event_id,)).fetchone()
+        if previous is None and shadow is not None:
+            try:
+                shadow(for_failure=for_failure)
+            except Exception:  # noqa: BLE001 - record-only; never alters or blocks the delivery
+                pass
         if previous is None:
             if not muted:
                 job_title = clean_job_name(job.get('name') or job['id'])
@@ -456,7 +499,8 @@ def show(job, content, profile, *, for_failure=False):
 
         store_report(view, content, profile, write_note=write_note, send=send,
                      receipt_path=root / 'conduit-routine-notifications.db',
-                     muted=CronStore(running).is_muted(job['id']), for_failure=for_failure)
+                     muted=CronStore(running).is_muted(job['id']), for_failure=for_failure,
+                     shadow=shadow_notify_compress if os.environ.get('LAA_ROUTINE_NOTIFY_SHADOW', '1') != '0' else None)
         for key in ('_bot_chat_delivery_receipts', '_notification_all_targets_suppressed'):
             if key in view:
                 job[key] = view[key]

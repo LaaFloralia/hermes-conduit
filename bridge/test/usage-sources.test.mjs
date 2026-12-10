@@ -773,6 +773,27 @@ test('A Muse reading taken around a job keeps its number for 24 hours while usag
   assert.equal(byId(usageItemsFromFeed(feed(quota), { now, receivedAt: now }), 'provider.opencode-go.quota').value, null);
 });
 
+test('an unread benefit meter carries only a code-owned reason code, never a number or free text', () => {
+  const now = Date.parse('2026-12-10T06:00:00Z');
+  const meters = [
+    { key: 'flow', unit: 'credits', status: 'auth_required', reason: 'flow_terms_pending' },
+    { key: 'flow-music', unit: 'credits', status: 'not_configured', reason: 'music_single_session' },
+    { key: 'api-credit', unit: 'jpy', status: 'not_configured', reason: 'no_billing_account' },
+    { key: 'colab', unit: 'CU', status: 'fetch_failed', reason: 'Bearer abc /Users/x' },
+    { key: 'storage', amount: 2e7, unit: 'bytes', totalBytes: 3e13, fetchedAt: '2026-12-10T05:00:00Z', status: 'ok', reason: 'flow_terms_pending' },
+  ];
+  const items = usageItemsFromFeed({ version: 1, fetchedAt: '2026-12-10T05:59:00Z', stale: false,
+    providers: [{ id: 'google-ai-ultra2-others', kind: 'benefits', source: 'benefits', meters }] }, { now });
+  const flow = byId(items, 'provider.google-ai-ultra2-others.flow');
+  assert.equal(flow.nullReason, 'auth_required');
+  assert.equal(flow.value, null);
+  assert.deepEqual(flow.detail, { reasonCode: 'flow_terms_pending' });
+  assert.deepEqual(byId(items, 'provider.google-ai-ultra2-others.flow-music').detail, { reasonCode: 'music_single_session' });
+  assert.equal(byId(items, 'provider.google-ai-ultra2-others.api-credit').detail, undefined, 'an unknown reason is dropped');
+  assert.equal(byId(items, 'provider.google-ai-ultra2-others.colab').detail, undefined, 'free text never travels');
+  assert.equal(byId(items, 'provider.google-ai-ultra2-others.storage').detail.reasonCode, undefined, 'an ok reading has no reason');
+});
+
 test('each additional Ultra account gets its own AI Ultra N (Others) items after the primary, in N order', () => {
   const now = Date.parse('2026-12-09T06:00:00Z');
   const meters = (colab) => [

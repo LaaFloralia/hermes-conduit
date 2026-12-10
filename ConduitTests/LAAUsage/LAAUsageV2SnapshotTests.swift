@@ -140,6 +140,11 @@ final class LAAUsageV2SnapshotTests: XCTestCase {
         let key = "laa.usage.expandedGroups"
         let saved = UserDefaults.standard.object(forKey: key)
         defer { UserDefaults.standard.set(saved, forKey: key) }
+        // AI Ultra (Others) cards open by default (2026-12-11); none closed here.
+        let collapsedKey = "laa.usage.collapsedGroups"
+        let savedCollapsed = UserDefaults.standard.object(forKey: collapsedKey)
+        defer { UserDefaults.standard.set(savedCollapsed, forKey: collapsedKey) }
+        UserDefaults.standard.set("", forKey: collapsedKey)
         let cases: [(String, [LAAUsageItem], String)] = [
             ("normal", try F.items(), ""),
             ("multi-ultra", try F.multiUltraItems(ultraActive: true, ultra2Active: false), ""),

@@ -108,6 +108,7 @@ struct LAAWorkSessionsSection: View {
                     .padding(.horizontal, LAASpacing.horizontal)
                     .padding(.bottom, LAASpacing.x8)
             }
+            .modifier(LAAWorkListBottomEdge())
             .refreshable { await onRefresh?() }
         } else {
             listBody
@@ -1056,6 +1057,20 @@ enum LAAWorkSwipe {
             target = 0
         }
         return .rest(target)
+    }
+}
+/// iPhone findings 2026-11 (Sessions list at rest): the rows that run under
+/// the floating glass tab bar read as cut through. iOS 26's soft bottom scroll
+/// edge fades them under the bar, as the Chat transcript does under its
+/// composer; the tab root's `laaTabBarClearance` still lets the last row
+/// scroll clear of the glass.
+struct LAAWorkListBottomEdge: ViewModifier {
+    func body(content: Content) -> some View {
+        if #available(iOS 26.0, *) {
+            content.scrollEdgeEffectStyle(.soft, for: .bottom)
+        } else {
+            content
+        }
     }
 }
 #endif

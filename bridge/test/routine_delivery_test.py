@@ -125,6 +125,41 @@ class RoutineDeliveryTests(unittest.TestCase):
         (runs / 'job-a.json').write_text(json.dumps({'at': 0.0, 'model': 'x'}))
         self.assertIsNone(delivery.record_work_run(self.root, {'id': 'job-a', 'execution_id': 'e1'}, runs=runs, now=lambda: 5000.0))
 
+    def test_notify_compress_shadow_records_once_and_never_changes_delivery(self):
+        calls = []
+        def shadow(**kwargs):
+            calls.append(kwargs)
+            return {'suggestion': 'drop', 'mayGate': True}
+        def run(shadow_fn, run_id, db):
+            notes, sent = [], []
+            receipt = delivery.store_report({'id': 'job-s', 'name': 'Daily', 'execution_id': run_id}, 'result',
+                                            'laa-cos', write_note=lambda b, k: notes.append(b) or 'chat',
+                                            send=sent.append, receipt_path=self.root / db,
+                                            fix=self.fix, now=lambda: 1000.0, shadow=shadow_fn)
+            return receipt, notes, sent
+        plain = run(None, 'r1', 'plain.db')
+        shadowed = run(shadow, 'r1', 'shadow.db')
+        self.assertEqual(plain[1], shadowed[1], 'the shadow never alters the delivered text')
+        self.assertEqual([e['body'] for e in plain[2]], [e['body'] for e in shadowed[2]])
+        self.assertEqual(shadowed[0]['status'], 'shown')
+        self.assertEqual(calls, [{'for_failure': False}])
+        def broken(**kwargs):
+            raise RuntimeError('d1 down')
+        self.assertEqual(run(broken, 'r2', 'broken.db')[0]['status'], 'shown', 'a failing shadow never blocks delivery')
+
+    def test_notify_compress_shadow_entry_is_synthetic_and_record_only(self):
+        log = self.root / 'shadow.jsonl'
+        seen = []
+        def decider(payload):
+            seen.append(payload)
+            raise RuntimeError('offline')
+        entry = delivery.shadow_notify_compress(for_failure=True, decider=decider, log_path=log, now=lambda: 5)
+        self.assertEqual((entry['purpose'], entry['mode'], entry['mayGate'], entry['kind']),
+                         ('notify-compress', 'shadow', False, 'routine'))
+        line = json.loads(log.read_text().strip().splitlines()[-1])
+        self.assertEqual(line['mode'], 'shadow')
+        self.assertNotIn('result', log.read_text())
+
     def test_unknown_profile_is_refused(self):
         with self.assertRaises(ValueError):
             self.report(profile='laa-soap')

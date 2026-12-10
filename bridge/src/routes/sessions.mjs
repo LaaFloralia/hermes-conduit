@@ -12,10 +12,29 @@
 // client re-reads instead of assuming it saw everything.
 
 import { sessionRefItem } from '../refs/items.mjs';
-import { conditionalJson } from './etag.mjs';
+import { conditionalJson, etagForJson } from './etag.mjs';
 import { parseObjectBody } from './state-file.mjs';
 
-export function createSessionRoutes({ sessions, sessionOptions, refs = null, daemon = null }) {
+// Each view's `events.cursor` stamps its issue time, so the raw body differs on
+// every read and `GET /v1/sessions` never answered 304 (fnd_88ef440de326c92c:
+// 179/179 polls 200). The ETag hashes the body without the cursors (their seq
+// stays in `events.lastSeq`) plus the hour, so an unchanged list revalidates as
+// 304 while a cached cursor is never more than about an hour older than a fresh
+// one, far inside the 24-hour cursor retention.
+export const SESSION_ETAG_BUCKET_MS = 60 * 60 * 1000;
+
+function withoutCursor(view) {
+  if (!view || typeof view !== 'object' || !view.events || typeof view.events !== 'object') return view;
+  const { cursor: _cursor, ...events } = view.events;
+  return { ...view, events };
+}
+
+export function sessionsEtag(data, nowMs) {
+  const stable = Array.isArray(data?.items) ? { ...data, items: data.items.map(withoutCursor) } : withoutCursor(data);
+  return etagForJson({ body: stable, bucket: Math.floor(nowMs / SESSION_ETAG_BUCKET_MS) });
+}
+
+export function createSessionRoutes({ sessions, sessionOptions, refs = null, daemon = null, now = () => Date.now() }) {
   function refItem(record) {
     return sessionRefItem(record, refs?.refFor);
   }
@@ -50,11 +69,12 @@ export function createSessionRoutes({ sessions, sessionOptions, refs = null, dae
       scope: url.searchParams.get('scope'),
     });
     observeVisible();
-    return conditionalJson(req, {
+    const data = {
       items: sessions.views(page.items).map(decorate),
       nextCursor: page.nextCursor,
       ...(page.engine ? { engine: page.engine } : {}),
-    });
+    };
+    return conditionalJson(req, data, { etag: sessionsEtag(data, now()) });
   }
 
   async function create({ device, rawBody }) {
@@ -65,10 +85,11 @@ export function createSessionRoutes({ sessions, sessionOptions, refs = null, dae
 
   async function detail({ req, params }) {
     const result = await sessions.getSession(params[0]);
-    return conditionalJson(req, {
+    const data = {
       ...decorate(sessions.view(result.session)),
       observation: result.observation,
-    });
+    };
+    return conditionalJson(req, data, { etag: sessionsEtag(data, now()) });
   }
 
   async function send({ req, params, rawBody }) {

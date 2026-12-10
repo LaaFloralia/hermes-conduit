@@ -1,5 +1,8 @@
 // Standing subscription matrix. Worker/adviser columns are recommendations,
 // not permission to spawn; the parent transport and quota rules still apply.
+import { appendFileSync, mkdirSync } from 'node:fs';
+import { homedir } from 'node:os';
+import { dirname, join } from 'node:path';
 import { BridgeError } from '../errors.mjs';
 import {
   claudeMaxEnabled,
@@ -193,25 +196,53 @@ async function d1Grade(input) {
   return decide(input);
 }
 
-export async function raiseGrade(floor, { decider, timeoutMs = 1500 } = {}) {
+const FLOW_GRADE_SHADOW_LOG = join(homedir(), '.local/state/laa-jev/flow-grade-shadow.jsonl');
+
+function recordFlowGradeShadow(entry) {
+  if (process.env.NODE_TEST_CONTEXT) return;
+  try {
+    mkdirSync(dirname(FLOW_GRADE_SHADOW_LOG), { recursive: true });
+    appendFileSync(FLOW_GRADE_SHADOW_LOG, `${JSON.stringify(entry)}\n`);
+  } catch { /* record-only: a lost line never affects routing */ }
+}
+
+// D1 flow-grade is record-only shadow (hq/harness/d1-purposes.json: mode shadow, recordOnly,
+// mayGate false, "never raise tiers"). Even with LAA_BRIDGE_D1_FLOW_GRADE=1 the deterministic
+// floor is returned unchanged; D1's suggestion only goes to the shadow log (synthetic features).
+export async function raiseGrade(floor, { decider, timeoutMs = 1500, record = recordFlowGradeShadow, now = Date.now } = {}) {
   const send = decider ?? (process.env.LAA_BRIDGE_D1_FLOW_GRADE === '1' && !process.env.NODE_TEST_CONTEXT ? d1Grade : null);
   if (!send) return floor;
   let timer;
+  const started = now();
+  let suggestion = { tier: null, risk: null, reason: 'no_answer' };
   try {
     const decision = await Promise.race([
       Promise.resolve().then(() => send({ purpose: 'flow-grade', state: { ...floor }, questions: FLOW_GRADE_QUESTIONS,
         dataClass: 'synthetic', timeoutMs: Math.max(1, timeoutMs - 50), deadlineMs: Math.max(1, timeoutMs - 100) })),
       new Promise((resolve) => { timer = setTimeout(resolve, timeoutMs); }),
     ]);
-    if (decision?.provider !== 'd1' || decision.model !== 'd1.2-ultra') return floor;
-    const valid = (item) => typeof item?.confidence === 'number' && item.confidence >= 0.85 && item.confidence <= 1;
-    const { tier, risk } = decision.answers ?? {};
-    const hint = valid(tier) ? TIERS.indexOf(tier.choice) : -1;
-    if (hint < 0 || !valid(risk) || (risk.choice !== 'none' && !Object.hasOwn(riskSignals, risk.choice))) return floor;
-    const add = risk.choice === 'none' ? null : risk.choice;
-    return { ...floor, tier: TIERS[Math.max(TIERS.indexOf(floor.tier), hint, add ? 2 : 0)],
-      risk: add ? [...new Set([...floor.risk, add])] : floor.risk };
-  } catch { return floor; } finally { clearTimeout(timer); }
+    if (decision === undefined) suggestion = { tier: null, risk: null, reason: 'timeout' };
+    else if (decision?.provider !== 'd1' || decision.model !== 'd1.2-ultra') suggestion = { tier: null, risk: null, reason: 'provider_mismatch' };
+    else {
+      const valid = (item) => typeof item?.confidence === 'number' && item.confidence >= 0.85 && item.confidence <= 1;
+      const { tier, risk } = decision.answers ?? {};
+      const hint = valid(tier) ? TIERS.indexOf(tier.choice) : -1;
+      if (hint < 0 || !valid(risk) || (risk.choice !== 'none' && !Object.hasOwn(riskSignals, risk.choice))) {
+        suggestion = { tier: null, risk: null, reason: 'low_confidence' };
+      } else {
+        const add = risk.choice === 'none' ? null : risk.choice;
+        suggestion = { tier: TIERS[Math.max(TIERS.indexOf(floor.tier), hint, add ? 2 : 0)], risk: add, reason: 'ok' };
+      }
+    }
+  } catch {
+    suggestion = { tier: null, risk: null, reason: 'error' };
+  } finally { clearTimeout(timer); }
+  try {
+    record({ at: Math.floor(now() / 1000), purpose: 'flow-grade', mode: 'shadow', recordOnly: true, mayGate: false,
+      applied: false, floorTier: floor.tier, floorRisk: [...(floor.risk ?? [])],
+      suggestedTier: suggestion.tier, suggestedRisk: suggestion.risk, reason: suggestion.reason, ms: Math.max(0, now() - started) });
+  } catch { /* record-only */ }
+  return floor;
 }
 
 const STANDING_ALL_RE = /^(?:(?:neon|hydrogen|opus|sonnet)-(?:low|medium|high|xhigh)|agy-opus-(?:medium|high)|mythos-high)$/;

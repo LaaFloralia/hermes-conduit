@@ -103,11 +103,41 @@ test('deterministic grading distinguishes risk floor, multi-surface and domain; 
     assert.doesNotMatch(JSON.stringify(input), /SECRET_PROJECT/);
     return answer();
   } }), floor);
-  const raised = await raiseGrade(floor, { decider: async () => answer({ tier: 'Critical', risk: 'money' }) });
-  assert.deepEqual([raised.tier, raised.risk], ['Critical', ['auth', 'money']]);
-  for (const decider of [async () => answer({ tier: 'Critical', confidence: .84 }), async () => answer({ tier: 'Critical', model: 'bad' }),
-    async () => { throw new Error('unavailable'); }, () => new Promise(() => {})]) {
-    assert.deepEqual(await raiseGrade(floor, { decider, timeoutMs: 15 }), floor);
+  // flow-grade is record-only shadow (d1-purposes.json): a confident D1 answer is logged, never applied.
+  const records = [];
+  const kept = await raiseGrade(floor, { decider: async () => answer({ tier: 'Critical', risk: 'money' }), record: (e) => records.push(e) });
+  assert.deepEqual(kept, floor);
+  assert.equal(kept, floor, 'the deterministic floor object is returned as is');
+  assert.equal(records.length, 1);
+  assert.deepEqual({ ...records[0], at: 0, ms: 0 }, { at: 0, ms: 0, purpose: 'flow-grade', mode: 'shadow', recordOnly: true,
+    mayGate: false, applied: false, floorTier: 'Hard', floorRisk: ['auth'], suggestedTier: 'Critical', suggestedRisk: 'money', reason: 'ok' });
+  assert.doesNotMatch(JSON.stringify(records), /SECRET_PROJECT|credential/);
+  for (const [decider, reason] of [[async () => answer({ tier: 'Critical', confidence: .84 }), 'low_confidence'],
+    [async () => answer({ tier: 'Critical', model: 'bad' }), 'provider_mismatch'],
+    [async () => { throw new Error('unavailable'); }, 'error'], [() => new Promise(() => {}), 'timeout']]) {
+    const seen = [];
+    assert.deepEqual(await raiseGrade(floor, { decider, timeoutMs: 15, record: (e) => seen.push(e) }), floor);
+    assert.equal(seen[0].reason, reason);
+    assert.equal(seen[0].suggestedTier, null);
+  }
+  // A failing recorder never changes the route either.
+  assert.deepEqual(await raiseGrade(floor, { decider: async () => answer({ tier: 'Critical' }), record: () => { throw new Error('disk'); } }), floor);
+});
+
+test('LAA_BRIDGE_D1_FLOW_GRADE=1 never overrides tier or risk (record-only shadow)', async () => {
+  const saved = process.env.LAA_BRIDGE_D1_FLOW_GRADE;
+  process.env.LAA_BRIDGE_D1_FLOW_GRADE = '1';
+  try {
+    const floor = gradeSession({ prompt: 'patch x.swift' });
+    const records = [];
+    const result = await raiseGrade(floor, { record: (e) => records.push(e),
+      decider: async () => ({ provider: 'd1', model: 'd1.2-ultra',
+        answers: { tier: { choice: 'Critical', confidence: 1 }, risk: { choice: 'trade', confidence: 1 } } }) });
+    assert.deepEqual([result.tier, result.risk], ['S', []]);
+    assert.equal(records[0].suggestedTier, 'Critical');
+    assert.equal(records[0].applied, false);
+  } finally {
+    if (saved === undefined) delete process.env.LAA_BRIDGE_D1_FLOW_GRADE; else process.env.LAA_BRIDGE_D1_FLOW_GRADE = saved;
   }
 });
 

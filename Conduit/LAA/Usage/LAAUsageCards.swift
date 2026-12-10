@@ -241,6 +241,39 @@ enum LAAUsageCardModel {
         "colab": 2_000,
     ]
 
+    /// AI Ultra (Others) cards open by default (2026-12-11): a card is closed
+    /// only when the owner closed it (`collapsed`, comma-separated card ids).
+    static func benefitsOpen(_ id: String, collapsed: String) -> Bool {
+        !collapsed.split(separator: ",").contains { $0 == id }
+    }
+
+    /// The `collapsed` list after the owner taps a benefits card's chevron.
+    static func toggledBenefits(_ id: String, collapsed: String) -> String {
+        var closed = Set(collapsed.split(separator: ",").map(String.init))
+        if closed.contains(id) { closed.remove(id) } else { closed.insert(id) }
+        return closed.sorted().joined(separator: ",")
+    }
+
+    /// Why an unread extra is empty, in plain Japanese under its 「Unknown」
+    /// (owner 2026-12-11: 「flowとかUltra2はusageにない」). Bridge's reason code
+    /// first, then the feed's null reason; nil for a plain fetch failure.
+    static func unreadHint(_ item: LAAUsageItem?) -> String? {
+        guard let item, item.availableValue == nil else { return nil }
+        switch item.detail?.reasonCode {
+        case "flow_terms_pending": return "Flowの利用規約に未同意（このアカウントで同意後に計測）"
+        case "music_single_session": return "AI Ultra側で計測（ブラウザで1アカウントのみ）"
+        case "prepaid_not_enabled": return "前払い未設定"
+        case "console_signed_out": return "ログアウト中"
+        default: break
+        }
+        switch item.nullReason {
+        case "auth_required": return "要ログイン"
+        case "not_configured": return "未設定"
+        case "freshness_unknown": return "8日以上未更新"
+        default: return nil
+        }
+    }
+
     /// The Ultra seats whose extras the feed carries beyond the first
     /// (`google-ai-ultra2-others`, ...), in seat order: one AI Ultra N (Others)
     /// card each after AI Ultra (Others) (2026-12-09).
@@ -290,7 +323,7 @@ enum LAAUsageCardModel {
             let stale = text != nil && isStaleReading(item, now: now)
             let ageNote = text == nil ? nil : fetched(item, now: now).map { stale ? LAACopy.Usage.stale + " · " + $0 : $0 }
             let notes = [lapsed ? LAACopy.Usage.lapsed : LAAUsageValueText.expiry(item?.detail?.expiresOnUtc),
-                         ageNote].compactMap { $0 }
+                         ageNote, text == nil && !lapsed ? unreadHint(item) : nil].compactMap { $0 }
             return LAAUsageCardWindow(id: row.key, label: row.label, remainingPercent: nil, resetsAt: nil,
                                       amount: text, amountFraction: text == nil ? nil : fraction,
                                       note: notes.isEmpty ? nil : notes.joined(separator: " · "),
@@ -475,7 +508,9 @@ struct LAAUsageWindowCell: View {
 
     private var accessibilityValue: String {
         if let amount = window.amount { return window.note.map { amount + ", " + $0 } ?? amount }
-        guard let value = window.remainingPercent else { return LAAWidgetUsageBuilder.notFetched }
+        guard let value = window.remainingPercent else {
+            return window.note.map { LAAWidgetUsageBuilder.notFetched + ", " + $0 } ?? LAAWidgetUsageBuilder.notFetched
+        }
         let text = LAAEmployeeUsageText.percent(value)
         return window.resetsAt.map { text + ", Reset " + LAAUsageResetText.full($0, now: now) } ?? text
     }

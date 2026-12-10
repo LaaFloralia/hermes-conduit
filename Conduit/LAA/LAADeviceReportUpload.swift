@@ -20,12 +20,35 @@ enum LAADeviceReportUpload {
 
     @MainActor static func start() {
         MetricKitReports.shared.sendDiagnostics(with: send)
+        sendConnectionRing()
         guard observer == nil else { return }
         // Not paired yet, or offline at launch: try again when the app is opened.
         observer = NotificationCenter.default.addObserver(
             forName: UIApplication.didBecomeActiveNotification, object: nil, queue: .main
         ) { _ in
             MetricKitReports.shared.sendDiagnostics(with: send)
+            Task { @MainActor in sendConnectionRing() }
+        }
+    }
+
+    @MainActor private static var lastRingAttempt: TimeInterval?
+    static let ringInterval: TimeInterval = 6 * 3600
+
+    /// The chat socket's last 64 connection steps (`ConnectionDiagnosticsRing`,
+    /// host-free, no bodies), at most once per six hours, so the Bridge's
+    /// device reports can explain tickets that never reached the socket.
+    @MainActor static func sendConnectionRing(now: TimeInterval = ProcessInfo.processInfo.systemUptime) {
+        guard lastRingAttempt.map({ ringInterval <= now - $0 }) ?? true else { return }
+#if DEBUG
+        guard !LAALabNetworkPolicy.current.isActive,
+              ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] == nil else { return }
+#endif
+        lastRingAttempt = now
+        Task.detached(priority: .utility) {
+            guard let body = ConnectionDiagnosticsRing.shared.uploadBody() else { return }
+            if !(await send(name: "metrics-ws-ring-v1.json", json: body)) {
+                await MainActor.run { lastRingAttempt = now - ringInterval + 300 }
+            }
         }
     }
 

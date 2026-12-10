@@ -141,3 +141,45 @@ extension DashboardTicketBridgeTests {
         bridge.invalidate()
     }
 }
+
+extension ConnectionFailureTests {
+    /// fnd_2baf75665c790c92: the WS ring keeps the last 64 transport steps
+    /// across instances (a relaunch), host-free and body-free.
+    func testConnectionDiagnosticsRingIsBoundedPersistentAndHostFree() throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let ring = ConnectionDiagnosticsRing(directory: directory)
+        let start = Date(timeIntervalSince1970: 1_800_000_000)
+        ring.note(label: "Ticket", since: start, error: nil, path: "metered", lowPower: false,
+                  at: start.addingTimeInterval(0.42))
+        ring.note(label: "Chat list", since: nil, error: nil, path: "metered", lowPower: false)
+        ring.note(label: "Socket open", since: start, error: HermesError.timeout("secret.example ticket=abc"),
+                  path: "unmetered", lowPower: true, at: start.addingTimeInterval(8.5))
+        ring.record(step: "socket_receive_failed", error: URLError(.networkConnectionLost), close: 1006)
+        for index in 0..<70 { ring.record(step: "reconnect", close: index) }
+        let rows = ring.snapshot()
+        XCTAssertEqual(rows.count, ConnectionDiagnosticsRing.capacity)
+        XCTAssertEqual(rows.last?.close, 69, "the newest step is kept, the oldest dropped")
+        XCTAssertFalse(rows.contains { $0.step == "Chat list" || $0.step == "chat_list" }, "non-transport steps stay out")
+
+        let reread = ConnectionDiagnosticsRing(directory: directory).snapshot()
+        XCTAssertEqual(reread, rows, "a new instance (a relaunch) reads the same ring from disk")
+
+        let early = ConnectionDiagnosticsRing(directory: FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString))
+        early.note(label: "Ticket", since: start, error: nil, path: "metered", lowPower: false, at: start.addingTimeInterval(0.42))
+        early.note(label: "Socket open", since: start, error: HermesError.timeout("secret.example ticket=abc"),
+                   path: "unmetered", lowPower: true, at: start.addingTimeInterval(8.5))
+        let pair = early.snapshot()
+        XCTAssertEqual(pair.map(\.step), ["ticket", "socket_open"])
+        XCTAssertEqual(pair[0].ms, 420)
+        XCTAssertTrue(pair[0].ok)
+        XCTAssertEqual(pair[1].ms, 8500)
+        XCTAssertEqual(pair[1].error, "timed out")
+        XCTAssertEqual(pair[1].lowPower, true)
+        let body = try XCTUnwrap(early.uploadBody())
+        let text = String(decoding: body, as: UTF8.self)
+        XCTAssertTrue(text.contains("\"schema\":1"))
+        XCTAssertFalse(text.contains("secret.example"))
+        XCTAssertFalse(text.contains("ticket="))
+    }
+}

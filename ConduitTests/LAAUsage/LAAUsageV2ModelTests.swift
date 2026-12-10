@@ -581,6 +581,35 @@ final class LAAUsageV2ModelTests: XCTestCase {
         XCTAssertTrue(LAAUsageCardModel.additionalBenefitSeats(try F.decode(F.benefitRows(seat: 1))).isEmpty)
     }
 
+    /// Owner 2026-12-11 (「flowとかUltra2はusageにない」): every AI Ultra (Others)
+    /// card opens by default so Flow and Colab of both accounts are on screen,
+    /// and an unread Flow says why (Bridge's code-owned reason) under 「Unknown」.
+    func testOthersCardsOpenByDefaultAndUnreadFlowSaysWhy() throws {
+        let ultra1 = "provider.google-ai-ultra-others", ultra2 = "provider.google-ai-ultra2-others"
+        XCTAssertTrue(LAAUsageCardModel.benefitsOpen(ultra1, collapsed: ""))
+        XCTAssertTrue(LAAUsageCardModel.benefitsOpen(ultra2, collapsed: ""))
+        let closed = LAAUsageCardModel.toggledBenefits(ultra2, collapsed: "")
+        XCTAssertEqual(closed, ultra2)
+        XCTAssertFalse(LAAUsageCardModel.benefitsOpen(ultra2, collapsed: closed))
+        XCTAssertTrue(LAAUsageCardModel.benefitsOpen(ultra1, collapsed: closed), "closing one card leaves the other open")
+        XCTAssertEqual(LAAUsageCardModel.toggledBenefits(ultra2, collapsed: closed), "")
+
+        var rows = F.benefitRows(seat: 2, flow: nil, apiCredit: 15921)
+        rows[1]["nullReason"] = "auth_required"
+        rows[1]["detail"] = ["reasonCode": "flow_terms_pending"]
+        rows[2]["detail"] = ["reasonCode": "music_single_session"]
+        let items = try F.decode(F.benefitRows(seat: 1) + rows)
+        XCTAssertEqual(items.first { $0.id == "provider.google-ai-ultra2-others.flow" }?.detail?.reasonCode, "flow_terms_pending")
+        let second = LAAUsageCardModel.benefits(items, now: now, group: "google-ai-ultra2-others")
+        XCTAssertNil(second[1].amount, "an unread Flow is unknown, never 0")
+        XCTAssertEqual(second[1].note, "Flowの利用規約に未同意（このアカウントで同意後に計測）")
+        XCTAssertEqual(second[2].note, "AI Ultra側で計測（ブラウザで1アカウントのみ）")
+        let first = LAAUsageCardModel.benefits(items, now: now)
+        XCTAssertEqual(first[1].amount, "18,000 / 25,000 credits")
+        XCTAssertEqual(first[2].note, "未設定", "without a reason code the null reason speaks")
+        XCTAssertFalse(first[1].note?.contains("未同意") ?? false, "a read value carries no hint")
+    }
+
     /// Muse (2026-11-26): the three Free accounts the harness switches
     /// between, each with its weekly allowance; an unread or signed-out
     /// account reads unknown, never 0, and the widget keeps its six rows.

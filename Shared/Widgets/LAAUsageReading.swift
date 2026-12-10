@@ -93,6 +93,9 @@ struct LAAUsageItem: Codable, Identifiable {
         let thirdPartyWindows: Lenient<[ScopedWindow]>?
         /// Whether this Google AI Ultra seat is currently selected for Antigravity 3p routing.
         let active3p: Bool?
+        /// Why an unread AI Ultra (Others) meter is empty, from Bridge's code-owned
+        /// allowlist (`flow_terms_pending`, `music_single_session`, ...). Absent from older Bridges.
+        var reasonCode: String? = nil
     }
     static let fableWindowID = "claude-weekly-scoped-fable"
     static let thirdPartyFiveHourID = "3p-5h"

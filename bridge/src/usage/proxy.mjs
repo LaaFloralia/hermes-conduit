@@ -129,6 +129,12 @@ const BENEFIT_METERS = Object.freeze([
   { key: 'storage', label: 'Storage', unit: 'bytes' },
 ]);
 const BENEFIT_MAX_AGE_MS = 8 * 24 * 60 * 60 * 1000;
+// Code-owned reason codes usage-meters may attach to an unread meter (benefits.json `reason`).
+// Only these travel, as `detail.reasonCode` (a string, never a number), so the app can say
+// why a meter is empty (2026-12-11: Ultra 2's Flow waits on its terms, Flow Music is read on Ultra 1).
+export const BENEFIT_REASON_CODES = Object.freeze([
+  'flow_terms_pending', 'music_single_session', 'prepaid_not_enabled', 'console_signed_out',
+]);
 
 function benefitItems(row, now, spec = BENEFITS) {
   const meters = new Map();
@@ -145,7 +151,9 @@ function benefitItems(row, now, spec = BENEFITS) {
     const fetchedAt = isoTime(entry?.fetchedAt);
     if (!entry || entry.status !== 'ok' || amount === null || fetchedAt === null || entry.unit !== (meter.feedUnit ?? meter.unit)) {
       const reason = ['auth_required', 'not_configured'].includes(entry?.status) ? entry.status : 'fetch_failed';
-      return unavailableItem({ ...base, reason });
+      const item = unavailableItem({ ...base, reason });
+      if (entry?.status !== 'ok' && BENEFIT_REASON_CODES.includes(entry?.reason)) item.detail = { reasonCode: entry.reason };
+      return item;
     }
     const at = Date.parse(fetchedAt);
     if (at > now + 120_000) return unavailableItem({ ...base, reason: 'fetch_failed' });
