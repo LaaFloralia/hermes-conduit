@@ -243,20 +243,20 @@ test('checks run without credentials, PATH order includes HOME/.local/bin, and r
   assert.deepEqual(env.PATH.split(':'), [
     '/Users/x/.local/bin',
     '/custom/bin',
-    '/usr/bin',
-    '/bin',
     '/opt/homebrew/bin',
     '/usr/local/bin',
+    '/usr/bin',
+    '/bin',
     '/usr/sbin',
     '/sbin',
   ]);
-  // Without HOME set, no bogus ~/.local/bin is prepended.
+  // Without HOME set, no bogus ~/.local/bin is prepended, and Homebrew stays ahead of /usr/bin.
   const noHomeEnv = minimalEnv({ PATH: '/usr/bin:/bin' });
   assert.deepEqual(noHomeEnv.PATH.split(':'), [
-    '/usr/bin',
-    '/bin',
     '/opt/homebrew/bin',
     '/usr/local/bin',
+    '/usr/bin',
+    '/bin',
     '/usr/sbin',
     '/sbin',
   ]);

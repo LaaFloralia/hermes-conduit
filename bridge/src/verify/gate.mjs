@@ -40,11 +40,15 @@ const ENV_ALLOW = ['PATH', 'HOME', 'USER', 'LOGNAME', 'SHELL', 'LANG', 'LC_ALL',
 export function minimalEnv(source = process.env) {
   const out = {};
   for (const key of ENV_ALLOW) if (typeof source[key] === 'string') out[key] = source[key];
+  const sysBins = new Set(['/usr/bin', '/bin', '/usr/sbin', '/sbin']);
+  const caller = out.PATH ? out.PATH.split(':').filter(Boolean) : [];
+  const custom = caller.filter((p) => !sysBins.has(p));
   const parts = [
     ...(out.HOME ? [`${out.HOME.replace(/\/+$/, '')}/.local/bin`] : []),
-    ...(out.PATH ? out.PATH.split(':') : []),
+    ...custom,
     '/opt/homebrew/bin',
     '/usr/local/bin',
+    ...caller,
     '/usr/bin',
     '/bin',
     '/usr/sbin',

@@ -248,7 +248,7 @@ export function isRunnableCommand(text, { env = process.env, cwd = process.cwd()
   if (SHELL_BUILTIN_SET.has(firstWord)) return true;
   if (firstWord.includes('/')) return isExecutableRegularFile(firstWord, { cwd, env });
   const homeBin = `${env?.HOME || homedir()}/.local/bin`;
-  const searchPath = [...extraPaths, homeBin, env?.PATH, '/opt/homebrew/bin', '/usr/local/bin', '/usr/bin', '/bin', '/usr/sbin', '/sbin'].filter(Boolean).join(':');
+  const searchPath = [...extraPaths, homeBin, '/opt/homebrew/bin', '/usr/local/bin', env?.PATH, '/usr/bin', '/bin', '/usr/sbin', '/sbin'].filter(Boolean).join(':');
   const res = run('/bin/sh', ['-c', 'command -v -- "$1"', '_', firstWord], {
     cwd,
     env: { ...env, PATH: searchPath },
