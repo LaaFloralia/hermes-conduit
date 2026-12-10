@@ -113,5 +113,31 @@ final class LAAWorkDesktopTests: XCTestCase {
         XCTAssertEqual(LAAWorkDesktopList.sessionsCacheTarget(archived: false), "list")
         XCTAssertEqual(LAAWorkDesktopList.sessionsCacheTarget(archived: true), "archived")
     }
+
+    func testMatchingSessionFindsDirectIDAndDelegateSessionID() throws {
+        let firstJSON: [String: Any] = [
+            "id": "ses_0123456789abcdef",
+            "name": "First",
+            "nameSource": "owner",
+            "requestId": "req-1",
+            "delegateSessionId": "del_abc",
+            "workspaceId": "ws_test",
+            "profile": "test",
+            "requested": [:],
+            "observed": NSNull(),
+            "phase": "idle",
+            "createdAt": "2026-11-29T00:00:00Z",
+            "updatedAt": "2026-11-29T00:00:00Z",
+            "favorite": false,
+            "events": ["lastSeq": 1, "oldestSeq": 1, "cursor": "c"]
+        ]
+        let second = try decodeSession("ses_fedcba9876543210", name: "Second")
+        let first = try JSONDecoder().decode(LAAWorkSession.self, from: JSONSerialization.data(withJSONObject: firstJSON))
+        let sessions = [first, second]
+
+        XCTAssertEqual(LAAWorkDesktopList.matchingSession(for: "ses_fedcba9876543210", in: sessions)?.id, "ses_fedcba9876543210")
+        XCTAssertEqual(LAAWorkDesktopList.matchingSession(for: "del_abc", in: sessions)?.id, "ses_0123456789abcdef")
+        XCTAssertNil(LAAWorkDesktopList.matchingSession(for: "missing", in: sessions))
+    }
 }
 #endif

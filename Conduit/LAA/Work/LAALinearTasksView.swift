@@ -15,6 +15,8 @@ struct LAALinearTasksView: View {
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @ObservedObject private var taskRoute = LAALinearTaskRoute.shared
+    @ObservedObject private var searchRouter = LAASearchRouter.shared
+    @ObservedObject private var linkRequest = LAAWorkLinkRequest.shared
     @ObservedObject var drafts: ComposerDraftStore
     /// The Work hub's search on the phone; the Mac column keeps its own field.
     var query = ""
@@ -43,6 +45,7 @@ struct LAALinearTasksView: View {
     @State private var desktopSelection: DesktopSelection?
     @State private var desktopSearch = ""
     @State private var reloadID = 0
+    @State private var pendingTaskTarget: String?
     /// The rows whose boxes are ticked. Picking writes nothing; the batch
     /// bar's button completes them.
     @State private var picks = LAATaskPicks()
@@ -121,6 +124,21 @@ struct LAALinearTasksView: View {
                 desktopSelection = .task(first)
             }
         }
+        .onChange(of: searchRouter.pendingTaskID, initial: true) { _, id in
+            guard let id, !id.isEmpty else { return }
+            searchRouter.pendingTaskID = nil
+            pendingTaskTarget = id
+            resolvePendingTaskTarget()
+        }
+        .onChange(of: linkRequest.generation, initial: true) { _, _ in
+            guard let url = linkRequest.claim("work.linear.tasks"),
+                  let id = LAALinearTaskRoute.issueID(from: url) else { return }
+            pendingTaskTarget = id
+            resolvePendingTaskTarget()
+        }
+        .onChange(of: items) { _, _ in resolvePendingTaskTarget() }
+        .onChange(of: loaded) { _, _ in resolvePendingTaskTarget() }
+        .onChange(of: loading) { _, _ in resolvePendingTaskTarget() }
         // A filter, a search, a fold or a completion that takes a picked row
         // off the screen also unpicks it.
         .onChange(of: visibleIDs) { _, ids in
@@ -282,6 +300,44 @@ struct LAALinearTasksView: View {
     private func open(_ row: LAATaskRowModel) {
         if laaDesktop { desktopSelection = .task(row.id); listFocused = true }
         else if !row.task.isArchived { detail = row.task }
+    }
+
+    private func resolvePendingTaskTarget() {
+        guard let target = pendingTaskTarget, !target.isEmpty else { return }
+        if let match = LAATaskBoard.matchingTask(for: target, in: items) {
+            pendingTaskTarget = nil
+            if match.isArchived && !archivedOnly { archivedOnly = true }
+            if !match.isArchived && !filter.matches(match) { filterRaw = LAALinearTaskFilter.related.rawValue }
+            if quick != .all { quick = .all }
+            if laaDesktop && !desktopSearch.isEmpty { desktopSearch = "" }
+            let resolvedBoard = LAATaskBoard(LAATaskBoard.Inputs(
+                items: items,
+                archived: match.isArchived ? true : archivedOnly,
+                filter: filter,
+                quick: .all,
+                query: laaDesktop ? "" : query,
+                grouping: grouping,
+                day: LAADateText.string(Date(), .dateFile)
+            ))
+            if let section = resolvedBoard.sections.first(where: { $0.rows.contains(where: { $0.id == match.id }) }),
+               folded.contains(section.id) {
+                var next = folded
+                next.remove(section.id)
+                setFolded(next, keeping: resolvedBoard.sections.map(\.id))
+            }
+            if laaDesktop {
+                desktopSelection = .task(match.id)
+                listFocused = true
+            } else if !match.isArchived {
+                detail = match
+            } else {
+                taskRoute.target = .init(id: match.identifier.isEmpty ? match.id : match.identifier)
+            }
+            return
+        }
+        guard loaded && !loading else { return }
+        pendingTaskTarget = nil
+        taskRoute.target = .init(id: target)
     }
 
     @ViewBuilder private var messages: some View {

@@ -147,5 +147,70 @@ final class LAASearchTests: XCTestCase {
         XCTAssertTrue(router.handle(url: URL(string: "laa://drive?account=ultra&id=d1&kind=file")!, appState: nil) { tabs.append($0) })
         XCTAssertEqual(tabs.last, .source)
     }
+
+    func testKeyboardSelectionAndOpenTarget() {
+        let items = [
+            LAASearchResultItem(id: "s1", domain: .session, title: "First", subtitle: "", snippet: "", ref: "S1", link: "laa://work/sessions/s1", updatedAt: nil, localOnly: false, restricted: false, score: 10),
+            LAASearchResultItem(id: "t1", domain: .task, title: "Second", subtitle: "", snippet: "", ref: "T1", link: "laa://work/tasks/t1", updatedAt: nil, localOnly: false, restricted: false, score: 9),
+        ]
+        XCTAssertNil(LAASearchKeyboard.nextSelection(current: nil, in: [], delta: 1))
+        XCTAssertEqual(LAASearchKeyboard.nextSelection(current: nil, in: items, delta: 1), "s1")
+        XCTAssertEqual(LAASearchKeyboard.nextSelection(current: nil, in: items, delta: -1), "t1")
+        XCTAssertEqual(LAASearchKeyboard.nextSelection(current: "s1", in: items, delta: 1), "t1")
+        XCTAssertEqual(LAASearchKeyboard.nextSelection(current: "t1", in: items, delta: 1), "t1")
+        XCTAssertEqual(LAASearchKeyboard.nextSelection(current: "s1", in: items, delta: -1), "s1")
+
+        XCTAssertNil(LAASearchKeyboard.itemToOpen(selectedID: nil, in: items, allowFirstFallback: false))
+        XCTAssertEqual(LAASearchKeyboard.itemToOpen(selectedID: nil, in: items, allowFirstFallback: true)?.id, "s1")
+        XCTAssertEqual(LAASearchKeyboard.itemToOpen(selectedID: "t1", in: items, allowFirstFallback: true)?.id, "t1")
+        XCTAssertNil(LAASearchKeyboard.itemToOpen(selectedID: "missing", in: items, allowFirstFallback: false))
+    }
+
+    @MainActor
+    func testWorkLinkRequestParsesTaskTarget() {
+        let request = LAAWorkLinkRequest()
+        XCTAssertNil(request.taskTarget)
+        XCTAssertTrue(request.open(URL(string: "laa://work/tasks/LAA-42")!))
+        XCTAssertEqual(request.taskTarget, "LAA-42")
+        XCTAssertTrue(request.open(URL(string: "laa://work/sessions/ses_0123456789abcdef")!))
+        XCTAssertNil(request.taskTarget)
+    }
+
+    func testTaskBoardMatchingTaskMatchesIDAndCaseInsensitiveIdentifier() {
+        let tasks = [
+            LAALinearTask(id: "uuid-1", identifier: "LAA-10", title: "Alpha", description: nil, dueDate: nil, priority: 2, status: "started", stateName: "In Progress", updatedAt: "2026-12-09T00:00:00Z"),
+            LAALinearTask(id: "uuid-2", identifier: "LAA-20", title: "Beta", description: nil, dueDate: nil, priority: 3, status: "unstarted", stateName: "Todo", updatedAt: "2026-12-09T00:00:00Z"),
+        ]
+        XCTAssertEqual(LAATaskBoard.matchingTask(for: "uuid-2", in: tasks)?.id, "uuid-2")
+        XCTAssertEqual(LAATaskBoard.matchingTask(for: "laa-10", in: tasks)?.id, "uuid-1")
+        XCTAssertNil(LAATaskBoard.matchingTask(for: "missing", in: tasks))
+        XCTAssertNil(LAATaskBoard.matchingTask(for: "   ", in: tasks))
+    }
+
+    @MainActor
+    func testStudioTargetResolutionMatchesProjectsAndRequests() throws {
+        let json = """
+        {
+          "online": true,
+          "accepting": true,
+          "projects": [
+            {"id": "proj-1", "title": "Deck", "revision": 1, "pages": [], "assets": null, "syncedAt": null, "driveUrl": null, "deliveredRevision": null}
+          ],
+          "principles": [],
+          "requests": [
+            {"request": {"id": "req-1", "projectId": "proj-1", "expectedRevision": 1, "prompt": "Make deck", "create": null, "principle": null}, "status": "completed", "bootId": null, "updatedAt": "2026-12-09T00:00:00Z", "report": null}
+          ]
+        }
+        """
+        let snapshot = try JSONDecoder().decode(LAAStudioSnapshot.self, from: Data(json.utf8))
+        let localRecord = LAAStudioRecord(
+            request: .init(id: "req-local", projectId: "proj-1", expectedRevision: 1, prompt: "Local", create: nil, principle: nil),
+            status: "queued", bootId: nil, updatedAt: "2026-12-09T00:00:00Z", report: nil
+        )
+        XCTAssertEqual(LAAStudioHomeView.resolveStudioTarget("proj-1", snapshot: snapshot, localRecords: [:]), .work("proj-1"))
+        XCTAssertEqual(LAAStudioHomeView.resolveStudioTarget("req-1", snapshot: snapshot, localRecords: [:]), .request("req-1"))
+        XCTAssertEqual(LAAStudioHomeView.resolveStudioTarget("req-local", snapshot: snapshot, localRecords: ["req-local": localRecord]), .request("req-local"))
+        XCTAssertNil(LAAStudioHomeView.resolveStudioTarget("unknown", snapshot: snapshot, localRecords: [:]))
+    }
 }
 #endif
