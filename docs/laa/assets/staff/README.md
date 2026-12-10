@@ -4,8 +4,8 @@
 
 各社員フォルダには次がある。
 
-- `<id>-research-512.mov`：リサーチ・参照閲覧・ツール実行用のDots風512²ループ（Magnific Kling 2.6）。HEVCアルファ hvc1、24fps、約4秒。
-- `<id>-thinking-512.mov`：思考中（thinking）用のDots風512²ループ（Magnific Kling 2.6）。HEVCアルファ hvc1、24fps、約4秒。
+- `<id>-research-512.mov`：リサーチ・参照閲覧・ツール実行用のDots風512²ループ（既存10体は旧Magnific Kling 2.6生成。Magnificは2026-12-05廃止済みのため新規・更新は Google AI Ultra Flow / Colab-B Wan 2.2 経路で生成）。HEVCアルファ hvc1、24fps、約4秒。
+- `<id>-thinking-512.mov`：思考中（thinking）用のDots風512²ループ（新規・更新は Google AI Ultra Flow / Colab-B Wan 2.2 経路）。HEVCアルファ hvc1、24fps、約4秒。
 - `<id>-idle-768.mov`：通話・大きな表示用の768²待機ループ。HEVCアルファ hvc1、24fps、約4秒。
 - `<id>-idle-512.mov`：小さな表示用の512²待機ループ。継ぎ目を1コマ目へ完全に戻し、HEVCのGOPを両端のI-frameに合わせた修正版。
 - `<id>-turn.heic`：360度、60コマ、768²、アルファ付き（`cto-turn.heic` は既存ニードルフェルト3Dを維持。Blender試作はJ1判断で不採用）。
@@ -27,6 +27,7 @@
 | cto | Ada | 青緑のクッション | 386 KB | 431 KB | 519 KB | 303 KB | 209 KB | 1022 KB | 採用済み |
 | researcher | Fermi | 濃紺アーカイブ洋書 | 276 KB | 299 KB | 848 KB | 390 KB | 244 KB | 929 KB | 採用済み |
 | design | Iris | 梅渋色アンフォラ壺＋木製ピン | 287 KB | 398 KB | 465 KB | 253 KB | 252 KB | 883 KB | 採用済み |
+| reviewer | Veritas | 候補3案を判断ボード提示中（A推奨: 苔色の検品分銅 / B: 青磁灰の検品ルーペ / C: 深松色の封蝋検印） | — | — | — | — | — | — | 社長確認待ち（`dec_49ef3d65e69531db`・承認までモノグラム表示） |
 | soap | 薬用石鹸 | 白いフェルト石鹸と泡 | — | — | — | 353 KB | 122 KB | 557 KB | 会話専用の既存素材 |
 
 - `<id>-turn.heic` はKling 2.6の周回動画から作った（背面はAIの推定。MonetとTalosの裏の飾りも生成物）。Monet（無検閲）は2026-11-08採用素材。

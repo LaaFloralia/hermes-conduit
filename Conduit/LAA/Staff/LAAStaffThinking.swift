@@ -301,6 +301,7 @@ enum LAAStaffThinkingFixture {
         member("cso", "Talos", "むう…", ["じぃー…", "ふむ、念入りに", "じっくり、どっしり"]),
         member("researcher", "Fermi", "ぱらぱら…", ["桁を測り中", "原典をたどり中", "脚注を確認中"]),
         member("design", "Iris", "さらさら…", ["余白を眺め中", "引き算を考え中", "並べて見比べ中"]),
+        member("reviewer", "Veritas", "証拠を照合中…", ["受入条件を検品中…", "残件を切り分け中…", "知見を定着中…"]),
     ]
     // laa-design:staff-voice end
 

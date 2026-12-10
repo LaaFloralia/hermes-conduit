@@ -92,6 +92,7 @@ struct LAAStaffThinkingView: View {
 
     @State private var assets = StaffAssets()
     @State private var stillImage: UIImage?
+    @State private var loadedProfile: String?
 
     @StateObject private var primaryLoop = StaffAvatarLoop()
     @StateObject private var secondaryLoop = StaffAvatarLoop()
@@ -162,6 +163,7 @@ struct LAAStaffThinkingView: View {
             guard !Task.isCancelled else { return }
             assets = result.assets
             stillImage = result.image
+            loadedProfile = profile
             syncPlayback()
         }
         .onAppear { visible = true; syncPlayback() }
@@ -174,10 +176,12 @@ struct LAAStaffThinkingView: View {
             if let hit = LAAStaffStillCache.cached(profile: nextProfile) {
                 assets = hit.assets
                 stillImage = hit.image
+                loadedProfile = nextProfile
                 syncPlayback()
             } else {
                 assets = StaffAssets()
                 stillImage = nil
+                loadedProfile = nil
             }
         }
         .onReceive(NotificationCenter.default.publisher(for: .NSProcessInfoPowerStateDidChange)) { _ in
@@ -203,8 +207,19 @@ struct LAAStaffThinkingView: View {
                 .padding(size * 0.20)
                 .background(LAAColors.surface)
                 .clipShape(Circle())
-        } else if LAAStaff(profile: profile) != nil {
-            Color.clear
+        } else if let staff = LAAStaff(profile: profile) {
+            if loadedProfile == profile {
+                Circle()
+                    .fill(LAAColors.surface)
+                    .overlay(Circle().strokeBorder(LAAColor.separator, lineWidth: 1))
+                    .overlay(
+                        Text(verbatim: String(staff.name.prefix(1)))
+                            .font(.system(size: max(11, size * 0.42), weight: .semibold))
+                            .foregroundStyle(LAAColors.teal)
+                    )
+            } else {
+                Color.clear
+            }
         } else {
             ProfileAvatarView(profile: profile, displayName: name, url: fallbackURL, size: size)
         }
@@ -552,18 +567,31 @@ struct LAAStaffStill: View {
     let staff: LAAStaff
     var size: CGFloat = 18
     @State private var image: UIImage?
+    @State private var loaded = false
 
     var body: some View {
         Group {
             if let image {
                 Image(uiImage: image).resizable().interpolation(.high).scaledToFit()
+            } else if loaded {
+                Circle()
+                    .fill(LAAColor.subtleSurface)
+                    .overlay(
+                        Text(verbatim: String(staff.name.prefix(1)))
+                            .font(.system(size: max(8, size * 0.5), weight: .semibold))
+                            .foregroundStyle(LAAColors.teal)
+                    )
             } else {
                 Circle().fill(LAAColor.subtleSurface)
             }
         }
         .frame(width: size, height: size)
         .accessibilityHidden(true)
-        .task(id: staff) { image = await LAAStaffStillCache.load(profile: "laa-\(staff.rawValue)").image }
+        .task(id: staff) {
+            loaded = false
+            image = await LAAStaffStillCache.load(profile: "laa-\(staff.rawValue)").image
+            loaded = true
+        }
     }
 }
 #endif
