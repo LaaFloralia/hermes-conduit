@@ -837,7 +837,7 @@ App Store build · the Bridge API, Brain and Usage data contracts · Work's week
 
 ## LAA Work tab
 
-The LAA build's Work hub contains the owner's Linear tasks, sessions, projects, routines and read-only skills, each with the short number the owner says in chat (`T12` task, `S4` session, `P2` project, `R7` routine, `K3` skill). AI usage is opened from Settings.
+The LAA build's Work hub contains the owner's Linear tasks, sessions and projects, each with the short number the owner says in chat (`T12` task, `S4` session, `P2` project). Routines (`R7`) and skills (`K3`) are listed with their numbers only in Alstroemeria › Digital (one home per feature, 2026-12-10; HQ HARNESS「アプリ間の表示の置き場」). AI usage is opened from Settings.
 
 Short numbers (refs) give each task, session, project, routine and skill a spoken alias (`T12`, `S5`, `P3`, `R2`, `K7`). The Bridge owns the registry, decorates list and detail responses with `ref` and resolves `GET /v1/refs/{ref}`; the `laa-bridge ref`/`refs` CLI reads the same file while the server is down. Ref display, VoiceOver and search in the app are a separate LAA app task. Scheduled runs (the `laa-cron` label HQ's paseo_job.py puts on each run) and the agents they start stay out of the session lists, short numbers and notices, while the jobs themselves run on (owner, 2026-11-09); `scope=all` and `requestId` still read them.
 
@@ -853,7 +853,7 @@ On the Mac (Catalyst only; the phone keeps one session per screen), Work › Ses
 store · the session and project API · the owner-task API · Console job observations
 
 **Code**
-- Work UI and request journal: `Conduit/LAA/Today/LAAWorkHub.swift`, `Conduit/LAA/Work/LAALinearTasksView.swift`, `Conduit/LAA/Work/LAALinearTask.swift`, `Conduit/LAA/Work/LAATaskRun.swift` (execution record, status labels, filters, create body, completion and the batch of picked tasks), `Conduit/LAA/Work/LAATaskBoard.swift` (genres, groupings, quick filters, due words, the section value, the picks), `Conduit/LAA/Work/LAATaskRows.swift` (select box, row, section header, controls, the batch bar), `Conduit/LAA/Staff/StaffAvatarView.swift` (`LAAStaffStill`), `Conduit/LAA/Work/LAAWorkCatalogView.swift`, `Conduit/LAA/Work/LAAWorkView.swift`,
+- Work UI and request journal: `Conduit/LAA/Today/LAAWorkHub.swift`, `Conduit/LAA/Work/LAALinearTasksView.swift`, `Conduit/LAA/Work/LAALinearTask.swift`, `Conduit/LAA/Work/LAATaskRun.swift` (execution record, status labels, filters, create body, completion and the batch of picked tasks), `Conduit/LAA/Work/LAATaskBoard.swift` (genres, groupings, quick filters, due words, the section value, the picks), `Conduit/LAA/Work/LAATaskRows.swift` (select box, row, section header, controls, the batch bar), `Conduit/LAA/Staff/StaffAvatarView.swift` (`LAAStaffStill`), `Conduit/LAA/Work/LAAWorkView.swift`,
   `Conduit/LAA/Work/LAAWorkRef.swift` (short numbers, label and the one search rule),
   `Conduit/LAA/Work/LAAWorkListPicker.swift` (the list pulldown Sessions and Tasks start with),
   `Conduit/LAA/Work/LAAWorkStatusMark.swift` (done, error, waiting and running marks for sessions and routines),
@@ -2918,7 +2918,7 @@ Where the LAA build shows which employee is speaking outside a chat: the
 notification's mascot, the in-app call card, the Watch's Monet widget and
 the Mac's staff panel beside an employee chat (HO-08, HO-15, HO-06, HO-26).
 
-**Siblings:** the notification service extension (Bridge kinds and other pushes) · the turn card (Live Activity for a running turn) · the in-app call screen and its return bar (LAA staff avatars and in-app calls) · the phone-use card (unchanged) · the Watch's Talk complication and control · the Watch context the iPhone shares (Watch padlock in Notifications) · the Work tab's decision badge · the Mac chat section (The open chat in the list beside it) · the Work routines list (same `GET /v1/routines`) · the Bridge's notification metadata and routine rows (`bridge/src/notify/index.mjs`, `bridge/src/routes/routines.mjs`, unchanged here)
+**Siblings:** the notification service extension (Bridge kinds and other pushes) · the turn card (Live Activity for a running turn) · the in-app call screen and its return bar (LAA staff avatars and in-app calls) · the phone-use card (unchanged) · the Watch's Talk complication and control · the Watch context the iPhone shares (Watch padlock in Notifications) · the Work tab's decision badge · the Mac chat section (The open chat in the list beside it) · the Bridge's notification metadata (`bridge/src/notify/index.mjs`, unchanged here)
 
 **Code**
 - Notification mascot: `Shared/Notifications/LAANotificationStaffArt.swift`, `ConduitNotificationService/NotificationService.swift` (decorated), `Shared/LAANotificationMeta.swift` (`st`), `scripts/laa/watch-staff-avatars.sh`, `project-laa.yml`
@@ -2932,7 +2932,7 @@ the Mac's staff panel beside an employee chat (HO-08, HO-15, HO-06, HO-26).
 - The extension keeps only the time of Monet's last report in the notification App Group, never its words.
 - The call card follows the call screen's state (connecting, listening, thinking, speaking, muted) with the employee's mascot and name and the time since it connected; it ends with the call. Updates are coalesced to one a second. State words are short Japanese (LAACopy), like the phone-use card. Nothing on the Mac (HO-15).
 - The Watch's Monet widget shows Monet's mascot and one line: decisions waiting, the time of a report under six hours old, else 話しかける. The values travel in the existing application context and reach the widget as a relevant intent, so the Smart Stack raises it while they matter; there is no App Group on the Watch, so a widget a person placed on a face shows the resting line (HO-06).
-- The Mac panel shows only the selected employee's mascot, role, the open chat's model, its last activity and the routines filed under the employee; it collapses to one control, and a group room or a non-employee chat has none (HO-26, HO-11).
+- The Mac panel shows only the selected employee's mascot, role, the open chat's model and its last activity; it collapses to one control, and a group room or a non-employee chat has none (HO-26, HO-11). The employee's routines are listed in Alstroemeria › Digital › Routines, not here (one home per feature, 2026-12-10).
 
 **Open gaps**
 - The Bridge sends no asking employee on a decision (`st`) and no `ownerRole` on a routine yet, so decisions show Monet and the Mac panel lists only chat-delivered routines (`destination`) until it does.
@@ -5008,12 +5008,12 @@ on the engine the Mac chooses (Local Live, or Gemini Live once it is on). This i
 
 ## LAA Work v3 integration (2026-11-11)
 
-Work presents Projects, Sessions, Decisions, Campaigns, Tasks and Routines and opens on Projects (owner, 2026-11-23: opening a project shows its requirements, done and under way, with its Sessions; Work opened on Sessions from 2026-11-11, with projects behind 「プロジェクトを管理」 in the Sessions menu, which is gone). Decisions is the board's own section with its count on the segment, and existing answer sheets handle replies. Sessions can still be grouped by project; a project row opens `LAAWorkProjectHome` on the phone and the Mac's list and detail (`LAAWorkDesktopProjectsView`), with rename, instructions, archive and restore. A new project is the Projects section's own first button; Sessions' + makes a Session only. Skills live in Settings, Usage opens from the Work gauge. Session tools are not listed; a running session ends with one thinking.../Compacting... line (LAA Work session presentation); cached transcripts remain visible during refresh. iPhone and Mac retain their list/detail routes and existing task/session mutations.
+Work presents Projects, Sessions, Decisions (with Campaigns) and Tasks and opens on Projects (owner, 2026-11-23: opening a project shows its requirements, done and under way, with its Sessions; Work opened on Sessions from 2026-11-11, with projects behind 「プロジェクトを管理」 in the Sessions menu, which is gone). Decisions is the board's own section with its count on the segment, and existing answer sheets handle replies. Sessions can still be grouped by project; a project row opens `LAAWorkProjectHome` on the phone and the Mac's list and detail (`LAAWorkDesktopProjectsView`), with rename, instructions, archive and restore. A new project is the Projects section's own first button; Sessions' + makes a Session only. Skills and routines are listed in Alstroemeria › Digital, not in Hortensia (2026-12-10); Usage opens from the Work gauge. Session tools are not listed; a running session ends with one thinking.../Compacting... line (LAA Work session presentation); cached transcripts remain visible during refresh. iPhone and Mac retain their list/detail routes and existing task/session mutations.
 
-**Siblings:** Work on iPhone and Mac · Settings Skills · Usage · decision sheets · session tools
+**Siblings:** Work on iPhone and Mac · Usage · decision sheets · session tools
 
 **Code**
-- `Conduit/LAA/Today/LAAWorkHub.swift`, `Conduit/LAA/Usage/LAAUsageModels.swift` (`LAAUsageGauge`), `Conduit/LAA/Work/Decisions/LAADecisionBoardView.swift`, `Conduit/LAA/Work/LAAWorkSessionParts.swift`, `Conduit/LAA/Settings/LAASkillsSettingsRow.swift`
+- `Conduit/LAA/Today/LAAWorkHub.swift`, `Conduit/LAA/Usage/LAAUsageModels.swift` (`LAAUsageGauge`), `Conduit/LAA/Work/Decisions/LAADecisionBoardView.swift`, `Conduit/LAA/Work/LAAWorkSessionParts.swift`
 
 **Rulings**
 - Nothing sits between the title and the section switcher: the three-decision summary above the sections is gone,

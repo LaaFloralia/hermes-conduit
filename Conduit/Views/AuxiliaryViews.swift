@@ -1451,8 +1451,6 @@ private struct SettingsHome: View {
                 LAAListDivider()
                 laaLink(.notifications, icon: "bell", title: "通知", identifier: "settings.notifications")
                 LAAListDivider()
-                LAAListRow { LAASkillsSettingsRow().frame(maxWidth: .infinity, alignment: .leading) }.buttonStyle(LAAListRowStyle())
-                LAAListDivider()
                 LAAListRow { LAASearchSettingsRow().frame(maxWidth: .infinity, alignment: .leading) }
                 LAAListDivider()
                 laaLink(.laaPredictive, icon: "text.cursor", title: "入力候補", identifier: "settings.predictive")

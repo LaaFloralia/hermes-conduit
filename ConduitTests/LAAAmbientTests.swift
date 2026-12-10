@@ -640,64 +640,20 @@ final class LAAAmbientTests: XCTestCase {
 
     // MARK: Mac staff panel
 
-    func testPanelFiltersRoutinesByStaff() {
-        let byDestination = LAAStaffRoutineRow(id: "a", name: "A", destination: "Shannonのチャット")
-        let byLegacyDestination = LAAStaffRoutineRow(id: "a2", name: "A2", destination: "Sherlockのチャット")
-        let byRole = LAAStaffRoutineRow(id: "b", name: "B", destination: "定期実行", ownerRole: "CIO")
-        let otherRole = LAAStaffRoutineRow(id: "c", name: "C", destination: "Shannonのチャット", ownerRole: "cto")
-        let monet = LAAStaffRoutineRow(id: "d", name: "D", destination: "Monetのチャット")
-        let scheduled = LAAStaffRoutineRow(id: "e", name: "E", destination: "定期実行")
-        XCTAssertTrue(LAAStaffAmbientPanelModel.belongs(byDestination, to: .cio))
-        XCTAssertTrue(LAAStaffAmbientPanelModel.belongs(byLegacyDestination, to: .cio))
-        XCTAssertTrue(LAAStaffAmbientPanelModel.belongs(byRole, to: .cio))
-        XCTAssertFalse(LAAStaffAmbientPanelModel.belongs(otherRole, to: .cio), "a role the Bridge names wins over the destination")
-        XCTAssertFalse(LAAStaffAmbientPanelModel.belongs(scheduled, to: .cio))
-        XCTAssertTrue(LAAStaffAmbientPanelModel.belongs(monet, to: .monet))
-        XCTAssertTrue(LAAStaffAmbientPanelModel.belongs(LAAStaffRoutineRow(id: "f", name: "F", receiverRole: "monet"), to: .monetUncensored))
-    }
-
-    func testPanelModelOrdersRoutinesAndMarksState() throws {
+    /// One home per feature (2026-12-10): the panel shows who the employee
+    /// is and what the open chat runs on; routines live in Alstroemeria.
+    func testPanelModelShowsIdentityModelAndActivityOnly() throws {
         let now = Date(timeIntervalSince1970: 1_800_000_000)
-        let iso = ISO8601DateFormatter()
-        let rows = [
-            LAAStaffRoutineRow(id: "late", name: "週次", schedule: "毎週", nextRunAt: iso.string(from: now.addingTimeInterval(86400 * 3)), state: "scheduled", destination: "Shannonのチャット"),
-            LAAStaffRoutineRow(id: "soon", name: "朝", nextRunAt: iso.string(from: now.addingTimeInterval(600)), state: "running", destination: "Shannonのチャット"),
-            LAAStaffRoutineRow(id: "broken", name: "壊れた", schedule: "毎日 18:00", state: "error", destination: "Shannonのチャット"),
-            LAAStaffRoutineRow(id: "paused", name: "停止", state: "paused", destination: "Shannonのチャット"),
-            LAAStaffRoutineRow(id: "other", name: "他", destination: "Adaのチャット"),
-        ]
-        let model = try XCTUnwrap(LAAStaffAmbientPanelModel.make(profile: "laa-cio", routines: rows, model: "gpt-6.1-sol",
+        let model = try XCTUnwrap(LAAStaffAmbientPanelModel.make(profile: "laa-cio", model: "gpt-6.1-sol",
                                                                  lastActivity: now.addingTimeInterval(-120), now: now))
         XCTAssertEqual(model.name, "Shannon")
         XCTAssertEqual(model.role, "市場・情報", "the canonical role (aeb55d923), not the title")
         XCTAssertEqual(model.model, "GPT 6.1 Sol")
         XCTAssertNotNil(model.lastActivity)
-        guard case .loaded(let list) = model.routines else { return XCTFail("routines") }
-        XCTAssertEqual(list.map(\.id), ["soon", "late", "broken", "paused"])
-        XCTAssertEqual(list.map(\.mark), [.normal, .normal, .attention, .unknown])
-        XCTAssertTrue(list[0].detail.hasPrefix("次回 "))
-        XCTAssertEqual(list[2].detail, "毎日 18:00")
-
-        XCTAssertEqual(LAAStaffAmbientPanelModel.make(profile: "laa-cio", routines: nil, model: nil, lastActivity: nil)?.routines, .loading)
-        let failed = LAAStaffAmbientPanelModel.make(profile: "laa-cio", routines: nil, failed: true, model: "  ", lastActivity: nil)
-        XCTAssertEqual(failed?.routines, .unavailable)
-        XCTAssertNil(failed?.model, "an empty model reads as unknown")
-        XCTAssertNil(failed?.lastActivity)
-        XCTAssertNil(LAAStaffAmbientPanelModel.make(profile: "default", routines: [], model: nil, lastActivity: nil))
-    }
-
-    func testRoutineTimeReadsBothISOFormsWithSharedFormatters() {
-        let plain = LAAWorkRoutineTime.date("2026-12-07T09:00:00Z")
-        let fractional = LAAWorkRoutineTime.date("2026-12-07T09:00:00.250Z")
-        XCTAssertEqual(plain, Date(timeIntervalSince1970: 1_796_634_000))
-        XCTAssertEqual(fractional, Date(timeIntervalSince1970: 1_796_634_000.25))
-        XCTAssertNil(LAAWorkRoutineTime.date("not a time"))
-        XCTAssertNil(LAAWorkRoutineTime.date(nil))
-        XCTAssertEqual(LAAWorkRoutineTime.next("not a time"), "時刻未確認")
-        let now = Date(timeIntervalSince1970: 1_796_634_000)
-        XCTAssertEqual(LAAWorkRoutineTime.next("2026-12-07T09:00:00Z", now: now),
-                       LAAWorkRoutineTime.next(now, now: now))
-        XCTAssertTrue(LAAWorkRoutineTime.next(now, now: now).hasPrefix("今日 "))
+        let unknown = LAAStaffAmbientPanelModel.make(profile: "laa-cio", model: "  ", lastActivity: nil)
+        XCTAssertNil(unknown?.model, "an empty model reads as unknown")
+        XCTAssertNil(unknown?.lastActivity)
+        XCTAssertNil(LAAStaffAmbientPanelModel.make(profile: "default", model: nil, lastActivity: nil))
     }
 }
 

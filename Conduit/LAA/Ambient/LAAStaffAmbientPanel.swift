@@ -132,13 +132,8 @@ struct LAAStaffAmbientPanel: View {
     let profile: String
     let collapse: () -> Void
 
-    @EnvironmentObject private var bridge: LAABridgeSession
-    @State private var rows: [LAAStaffRoutineRow]?
-    @State private var failed = false
-
     private var model: LAAStaffAmbientPanelModel? {
-        LAAStaffAmbientPanelModel.make(profile: profile, routines: rows, failed: failed,
-                                       model: inputs.model, lastActivity: inputs.lastActivity)
+        LAAStaffAmbientPanelModel.make(profile: profile, model: inputs.model, lastActivity: inputs.lastActivity)
     }
 
     var body: some View {
@@ -148,7 +143,6 @@ struct LAAStaffAmbientPanel: View {
         .scrollIndicators(.never)
         .background(LAAColor.background)
         .accessibilityIdentifier("laa.mac.staffPanel")
-        .task(id: "\(profile)|\(bridge.revision)") { await load() }
     }
 
     private func content(_ model: LAAStaffAmbientPanelModel) -> some View {
@@ -182,11 +176,6 @@ struct LAAStaffAmbientPanel: View {
                 infoRow("Last Activity", model.lastActivity)
             }
             .padding(.top, LAASpacing.x6)
-            // The Work tab's name for them, in the app's section header.
-            LAASectionHeader("Routines")
-                .padding(.top, LAASpacing.x8)
-                .padding(.bottom, LAASpacing.x2)
-            routines(model.routines)
         }
         .padding(.horizontal, LAASpacing.x6)
         .padding(.bottom, LAASpacing.x8)
@@ -210,104 +199,17 @@ struct LAAStaffAmbientPanel: View {
         .overlay(alignment: .bottom) { Rectangle().fill(LAAColor.separator).frame(height: 1) }
         .accessibilityElement(children: .combine)
     }
-
-    @ViewBuilder
-    private func routines(_ state: LAAStaffAmbientPanelModel.Routines) -> some View {
-        switch state {
-        case .loading:
-            ProgressView().controlSize(.small).frame(minHeight: 32 * s)
-        case .unavailable:
-            routineMarkOnly
-        case .loaded(let list) where list.isEmpty:
-            routineMarkOnly
-        case .loaded(let list):
-            VStack(alignment: .leading, spacing: LAASpace.s8) {
-                ForEach(list) { routine in
-                    let cardShape = RoundedRectangle(cornerRadius: LAARadius.button, style: .continuous)
-                    HStack(alignment: .firstTextBaseline, spacing: LAASpacing.x2) {
-                        Text(verbatim: routine.mark.rawValue)
-                            .laaTextStyle(.note)
-                            .foregroundStyle(routine.mark == .attention ? LAAColor.attention : LAAColor.link)
-                            .accessibilityHidden(true)
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text(verbatim: routine.title)
-                                .laaTextStyle(.secondary).fontWeight(.medium)
-                                .foregroundStyle(LAAColor.text)
-                                .lineLimit(2)
-                            if !routine.detail.isEmpty {
-                                Text(verbatim: routine.detail)
-                                    .laaTextStyle(.note)
-                                    .foregroundStyle(LAAColor.secondaryText)
-                                    .lineLimit(1)
-                            }
-                        }
-                        Spacer(minLength: 0)
-                    }
-                    .padding(.horizontal, LAASpace.s12)
-                    .padding(.vertical, LAASpace.s12)
-                    .frame(maxWidth: .infinity, minHeight: 48 * s, alignment: .leading)
-                    .background(LAAColor.surface, in: cardShape)
-                    .overlay(cardShape.strokeBorder(LAAColor.separator, lineWidth: LAAStroke.rule))
-                    .accessibilityElement(children: .combine)
-                }
-            }
-        }
-    }
-
-    /// No routines, or none could be read: the open mark on its ruled row.
-    private var routineMarkOnly: some View {
-        Text(verbatim: LAAStaffAmbientPanelModel.Mark.unknown.rawValue)
-            .laaTextStyle(.note)
-            .foregroundStyle(LAAColor.secondaryText)
-            .frame(maxWidth: .infinity, minHeight: 32 * s, alignment: .leading)
-            .overlay(alignment: .bottom) { Rectangle().fill(LAAColor.separator).frame(height: 1) }
-            .accessibilityLabel(Text(verbatim: "Routines"))
-    }
-
-    private func load() async {
-        #if DEBUG
-        if LAAStaffAmbientFixture.enabled { rows = LAAStaffAmbientFixture.routines; failed = false; return }
-        #endif
-        guard bridge.status == .paired else { rows = nil; failed = true; return }
-        do {
-            let page: LAAWorkPage<LAAStaffRoutineRow> = try await bridge.read("/v1/routines")
-            guard !Task.isCancelled else { return }
-            rows = page.items
-            failed = false
-        } catch is CancellationError {
-        } catch {
-            rows = nil
-            failed = true
-        }
-    }
 }
 
 #if DEBUG
-/// `-LAA_STAFF_PANEL_FIXTURE`: the panel for Shannon with fixed routines and
-/// model, beside the Mac chat fixture, so it can be photographed without a
+/// `-LAA_STAFF_PANEL_FIXTURE`: the panel for Shannon with a fixed model,
+/// beside the Mac chat fixture, so it can be photographed without a
 /// Bridge or Hermes.
 enum LAAStaffAmbientFixture {
     static var enabled: Bool { ProcessInfo.processInfo.arguments.contains("-LAA_STAFF_PANEL_FIXTURE") }
 
     static var inputs: LAAStaffAmbientInputs {
         LAAStaffAmbientInputs(profile: "laa-cio", model: "gpt-6.1-sol", lastActivity: Date().addingTimeInterval(-18 * 60))
-    }
-
-    static var routines: [LAAStaffRoutineRow] {
-        let iso = ISO8601DateFormatter()
-        let now = Date()
-        return [
-            LAAStaffRoutineRow(id: "r1", name: "朝の市況メモ", schedule: "毎日 7:30",
-                               nextRunAt: iso.string(from: now.addingTimeInterval(3 * 3600)), state: "scheduled",
-                               destination: "Shannonのチャット"),
-            LAAStaffRoutineRow(id: "r2", name: "週次の情報整理", schedule: "毎週 月 9:00",
-                               nextRunAt: iso.string(from: now.addingTimeInterval(2 * 86400)), state: "scheduled",
-                               destination: "Shannonのチャット"),
-            LAAStaffRoutineRow(id: "r3", name: "決算カレンダーの確認", schedule: "毎日 18:00", state: "error",
-                               destination: "Shannonのチャット"),
-            LAAStaffRoutineRow(id: "r4", name: "Monetの朝の報告", schedule: "毎日 8:00", state: "scheduled",
-                               destination: "Monetのチャット"),
-        ]
     }
 }
 #endif

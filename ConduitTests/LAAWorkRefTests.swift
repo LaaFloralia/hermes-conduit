@@ -80,12 +80,6 @@ final class LAAWorkRefTests: XCTestCase {
         XCTAssertNil(try decode(base, LAAWorkRoutine.self).ref)
     }
 
-    func testSkillDecodesTheRefAndToleratesItsAbsence() throws {
-        let base: [String: Any] = ["id": "k", "name": "weekly-report", "description": "", "source": "Claude"]
-        XCTAssertEqual(try decode(base.merging(["ref": "K1"]) { $1 }, LAAWorkSkill.self).ref, "K1")
-        XCTAssertNil(try decode(base, LAAWorkSkill.self).ref)
-    }
-
     /// The phone and the Mac must not disagree about what a search finds.
     func testDesktopAndPhoneShareOneMatcher() {
         XCTAssertTrue(LAAWorkRef.matches("s2", ref: "S2", text: ["判断待ち"]))

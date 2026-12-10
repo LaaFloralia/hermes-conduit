@@ -40,11 +40,7 @@ final class LAAWorkRefUITests: XCTestCase {
         for _ in 0..<3 where !app.buttons["work.section.sessions"].isHittable {
             app.navigationBars.buttons.firstMatch.tap()
         }
-        if value == "skills" {
-            LAASettingsSkillsUI.open(in: app)
-        } else {
-            LAAWorkSectionUI.open(value, in: app)
-        }
+        LAAWorkSectionUI.open(value, in: app)
     }
 
     private func searchField(_ app: XCUIApplication) -> XCUIElement {
@@ -100,12 +96,6 @@ final class LAAWorkRefUITests: XCTestCase {
         XCTAssertTrue(app.staticTexts["work.ref.P1"].exists)
         app.navigationBars.buttons.firstMatch.tap()
 
-        // Skills: the row and the skill's detail.
-        section(app, "skills")
-        XCTAssertTrue(app.staticTexts["work.ref.K1"].waitForExistence(timeout: 15))
-        app.buttons.containing(.staticText, identifier: "weekly-report").firstMatch.tap()
-        XCTAssertTrue(app.descendants(matching: .any)["work.skill.detail"].firstMatch.waitForExistence(timeout: 10))
-        XCTAssertTrue(app.staticTexts["K1"].exists)
     }
 
     func testLargestTextKeepsTheTaskReferenceOnOneLine() throws {

@@ -114,18 +114,9 @@ final class LAAWorkLinearUITests: XCTestCase {
         }
     }
 
-    func testSkillDetailOpens() throws {
-        let app = try launch()
-        selectSection(app, "skills")
-        let skill = app.buttons.containing(.staticText, identifier: "weekly-report").firstMatch
-        XCTAssertTrue(skill.waitForExistence(timeout: 10)); skill.tap()
-        XCTAssertTrue(app.staticTexts["社長の指定内容に沿って現職の週報を入力します。"].waitForExistence(timeout: 5))
-        app.navigationBars.buttons.firstMatch.tap()
-    }
-
     private func capture(_ appearance: String) throws {
         let app = try launch(appearance)
-        for section in ["tasks", "sessions", "projects", "skills"] {
+        for section in ["tasks", "sessions", "projects"] {
             selectSection(app, section)
             switch section {
             case "sessions", "projects":
@@ -133,7 +124,7 @@ final class LAAWorkLinearUITests: XCTestCase {
             case "tasks":
                 XCTAssertTrue(taskRow(app, "次の打ち合わせを確認する").waitForExistence(timeout: 10))
             default:
-                XCTAssertTrue(app.buttons.containing(.staticText, identifier: "weekly-report").firstMatch.waitForExistence(timeout: 10))
+                break
             }
             let shot = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
             shot.name = "work-\(section)-\(appearance)"; shot.lifetime = .keepAlways; add(shot)
@@ -150,14 +141,6 @@ final class LAAWorkLinearUITests: XCTestCase {
                 attach("work-archive-\(appearance)")
                 app.buttons["work.tasks.quick"].tap()
                 app.buttons["work.tasks.quick.all"].tap()
-            } else if section == "skills" {
-                app.buttons.containing(.staticText, identifier: "weekly-report").firstMatch.tap()
-                XCTAssertTrue(app.staticTexts["社長の指定内容に沿って現職の週報を入力します。"].waitForExistence(timeout: 5))
-                attach("work-skill-detail-\(appearance)")
-                app.navigationBars.buttons.firstMatch.tap()
-                app.navigationBars.buttons.firstMatch.tap()
-                XCTAssertFalse(app.buttons["settings.ai-usage"].exists)
-                app.buttons["laa.settings.done"].tap()
             }
         }
         // Usage has one entry, in the Work toolbar, since 5babcbac.
@@ -194,12 +177,7 @@ final class LAAWorkLinearUITests: XCTestCase {
         app.buttons.matching(NSPredicate(format: "label CONTAINS %@", title)).firstMatch
     }
     private func selectSection(_ app: XCUIApplication, _ section: String) {
-        if section == "skills" {
-            // Skills moved into Settings (2b5760d5).
-            LAASettingsSkillsUI.open(in: app)
-        } else {
-            LAAWorkSectionUI.open(section, in: app)
-        }
+        LAAWorkSectionUI.open(section, in: app)
     }
     private func attach(_ name: String) {
         let shot = XCTAttachment(screenshot: XCUIScreen.main.screenshot())

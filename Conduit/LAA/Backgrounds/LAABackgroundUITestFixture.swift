@@ -305,38 +305,6 @@ final class LAABackgroundFixture: ObservableObject {
         ]
     }
 
-    static func routineRowsFixture(profile: String, now: TimeInterval = Date().timeIntervalSince1970) -> [LAAStaffRoutineRow] {
-        let iso = ISO8601DateFormatter()
-        let key = LAAStaff(profile: profile).map(LAAStaffAmbientPanelModel.roleKey) ?? "monet"
-        let staff = LAAStaffRoutineRow.StaffRef(id: key, name: LAAStaff(profile: profile)?.name ?? "Monet")
-        let base = Date(timeIntervalSince1970: now)
-        func ts(_ offsetHours: Double) -> String { iso.string(from: base.addingTimeInterval(offsetHours * 3600)) }
-        return [
-            LAAStaffRoutineRow(
-                id: "job:hermes-personal-mail", name: "\(staff.name)｜朝の確認", displayName: "朝の確認",
-                schedule: "毎日 07:00 JST", nextRunAt: ts(16), lastRunAt: ts(-2), state: "scheduled",
-                destination: "\(staff.name)のチャット", ref: "R1", staff: staff, triggerKind: "scheduled", delivery: "chat",
-                recentRuns: [.init(runId: "run-01", startedAt: ts(-2), finishedAt: ts(-1.9), result: "ok", model: "gemini-4-neon", effort: "high")]
-            ),
-            LAAStaffRoutineRow(
-                id: "job:fixture-afternoon", name: "\(staff.name)｜午後の確認", displayName: "午後の確認",
-                schedule: "毎日 16:00 JST", nextRunAt: ts(3), lastRunAt: nil, state: "scheduled",
-                destination: "\(staff.name)のチャット", ref: "R2", staff: staff, triggerKind: "scheduled", delivery: "chat",
-                recentRuns: [.init(runId: "run-02", startedAt: ts(-24), finishedAt: ts(-23.9), result: "silent")]
-            ),
-            LAAStaffRoutineRow(
-                id: "job:work-followup", name: "Work完了の単一報告", displayName: "Work完了の確認・報告",
-                schedule: "2分ごと", nextRunAt: ts(0.03), lastRunAt: ts(-0.02), state: "scheduled",
-                destination: "\(staff.name)のチャット", ref: "R3", staff: staff, triggerKind: "scheduled", delivery: "local"
-            ),
-            LAAStaffRoutineRow(
-                id: "job:knowledge-inbox", name: "夜間知識収集", displayName: "社員知識の夜間収集",
-                schedule: "停止中", state: "paused", destination: "\(staff.name)のチャット", ref: "R4",
-                staff: staff, triggerKind: "scheduled", delivery: "local"
-            ),
-        ]
-    }
-
     static let docLinksReply = """
     調査結果は Brain/Inbox/Harness調査.md#結論 にまとめました。
     配信手順は `HQ/tools/APP-RELEASE.md`、過去の決定は [決定の索引](Brain/Memory/decisions.md) です。
