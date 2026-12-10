@@ -972,7 +972,7 @@ test('multilineText preserves line breaks in summary, option detail, and impact,
   assert.equal(saved.impact, '【必ず社長：本人認証】影響1行目\n影響2行目\n\n影響3行目');
   assert.equal(f.store.get(saved.id).summary, '一行目\n・項目A\n\n・項目B');
 
-  // Reject raw PC CLI commands and unverified Chrome login prompts on owner-required agent decisions.
+  // Reject raw PC CLI commands and solvable Chrome login / 2FA / SMS / passkey prompts on owner-required agent decisions.
   for (const bad of [
     { summary: '次の手順を実行してください: node /Users/laa/script.mjs' },
     { summary: 'ターミナルで実行してください: launchctl kickstart gui/501/com.laa.bridge' },
@@ -980,6 +980,11 @@ test('multilineText preserves line breaks in summary, option detail, and impact,
     { summary: '端末で実行して git status を確認してください' },
     { summary: 'op://Private/token を確認してください' },
     { summary: 'Chrome でログインしてください。' },
+    { summary: 'Chrome でログインしてください（SMS認証コードの入力が必要なため）。' },
+    { summary: 'Chrome でログインしてください（パスキー必須）。' },
+    { summary: 'SMS認証コードを入力して2FAを通過してください。' },
+    { summary: 'メール確認コードを入力してください。' },
+    { summary: 'TOTPコードを入力してログインしてください。' },
   ]) {
     assert.throws(
       () => f.service.add(request({ requestId: `bad-${Math.random()}`, ...bad }), [], { author: 'agent' }),
@@ -988,12 +993,19 @@ test('multilineText preserves line breaks in summary, option detail, and impact,
     );
   }
 
-  // Allow Chrome login when a verified physical blocker is explicitly stated.
-  const allowedPhysical = f.service.add(request({
-    requestId: 'ok-physical',
-    summary: 'Chrome でログインしてください（SMS認証コードの入力が必要なため）。',
-  }), [], { author: 'agent' }).decision;
-  assert.equal(allowedPhysical.category, 'owner');
+  // Allow Chrome login / 2FA when a truly non-delegable physical/biometric/vault blocker is explicitly stated.
+  for (const okSummary of [
+    'Chrome でログインしてください（物理セキュリティキーのタッチが必要なため）。',
+    'Chrome でログインしてください（生体認証のみ対応・パスワード代替なし）。',
+    '本人確認書類の提出と顔認証が必要です。',
+    'Chrome でログインしてください（iPhone外SMSへの送信のみで端末未登録）。',
+  ]) {
+    const allowedPhysical = f.service.add(request({
+      requestId: `ok-physical-${Math.random()}`,
+      summary: okSummary,
+    }), [], { author: 'agent' }).decision;
+    assert.equal(allowedPhysical.category, 'owner');
+  }
 });
 
 test('settled flow withdraws its open decisions: the rules, the badge and the board pass', async (t) => {

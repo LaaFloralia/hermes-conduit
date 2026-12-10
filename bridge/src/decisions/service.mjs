@@ -10,7 +10,8 @@ import { createJsonFile } from '../routes/state-file.mjs';
 
 const RAW_PC_CLI_RE = /\bnode\s+\/Users\/\S+|(?:^|[\s`"'(])(?:bash|sh|zsh|launchctl|npm|pnpm|git|curl)\s+(?:[-./A-Za-z0-9_]+\S*)|(?:^|[\s`"'(])op\s+(?:run|read|item|signin|whoami)\b|op:\/\/[^\s]+|(?:端末|ターミナル)(?:で|から)実行/imu;
 const CHROME_LOGIN_RE = /(?:Chrome|ブラウザ)\s*(?:で|に|から|の)?.{0,24}(?:ログイン|サインイン|再ログイン)|(?:ログイン|サインイン|再ログイン).{0,24}(?:Chrome|ブラウザ)/iu;
-const PHYSICAL_BLOCKER_RE = /(?:物理2FA|SMS|生体認証|パスキー必須|個人保管庫|1Password非対応)/u;
+const SOLVABLE_AUTH_PROMPT_RE = /(?:SMS(?:認証|確認)?コード|メール(?:認証|確認)?コード|(?:確認|認証)コード(?:を|の)?(?:入力|取得|送付|読み取り)|ワンタイム(?:パスワード|コード)|TOTP|2FA(?:コード)?(?:を|の)?(?:入力|承認|通過)|プッシュ通知(?:を|の)?承認)/iu;
+const PHYSICAL_BLOCKER_RE = /(?:物理2FA|物理セキュリティキー|ハードウェアキー|生体認証|顔認証|本人確認書類|KYC|音声通話認証|電話(?:通話|着信)認証|個人保管庫|1Password非対応|1Password(?:アカウント|マスター)パスワード|iPhone外の?SMS|SMS未登録端末|外部端末パスキー|iPhone(?:未到達|使用中拒否))/u;
 
 export function assertNoOwnerCliOr1PasswordDump(body) {
   const combined = [
@@ -23,9 +24,9 @@ export function assertNoOwnerCliOr1PasswordDump(body) {
     throw new BridgeError(422, 'decision_pc_command_forbidden',
       '社長の判断にPC上のCLIコマンドやターミナル実行手順・1Password参照を含めないでください。');
   }
-  if (CHROME_LOGIN_RE.test(combined) && !PHYSICAL_BLOCKER_RE.test(combined)) {
+  if ((CHROME_LOGIN_RE.test(combined) || SOLVABLE_AUTH_PROMPT_RE.test(combined)) && !PHYSICAL_BLOCKER_RE.test(combined)) {
     throw new BridgeError(422, 'decision_pc_command_forbidden',
-      'Chromeログインを社長へ依頼する場合は、1Password Agentsで代行できない物理的理由（物理2FA・SMS・生体認証・パスキー必須・個人保管庫・1Password非対応）を明記してください。');
+      'Chromeログインや2FA・SMS・確認コード・TOTP・プッシュ承認は1Password Agents（laa-op-browser-fill/laa-op-otp/laa-admin ui）・laa-mail-code・laa-phoneで自律突破してください。社長へ依頼する場合は代行できない物理的理由（物理セキュリティキー・生体認証・本人確認書類・音声通話認証・個人保管庫・1Password非対応・1Passwordアカウントパスワード・iPhone外SMS・外部端末パスキー等）を明記してください。');
   }
 }
 

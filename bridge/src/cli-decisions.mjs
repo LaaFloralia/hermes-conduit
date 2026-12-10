@@ -23,8 +23,8 @@ export const DECISIONS_USAGE = `laa-bridge decide — 判断ボード
              (Monet answers delegable kinds, design/name choices, and scope alone).
              --summary, option <detail>, and --impact preserve line breaks (\\n; 3+ newlines collapse to \\n\\n).
              For owner-required items, NEVER include PC CLI commands (node /Users/..., bash/sh/launchctl/npm/git/curl,
-             端末で実行, op://) or unverified Chrome login prompts without a physical blocker
-             (物理2FA/SMS/生体認証/パスキー必須/個人保管庫/1Password非対応).
+             端末で実行, op://) or solvable Chrome login / 2FA / SMS / email-code / TOTP / push prompts without a
+             non-delegable blocker (物理セキュリティキー/生体認証/本人確認書類/音声通話認証/個人保管庫/1Password非対応/1Passwordアカウントパスワード/iPhone外SMS/外部端末パスキー).
              For owner-required video/media review items, include a direct Hortensia Drive file link
              (hortensia://drive?account=workspace&id=<id>&kind=file; no drive.google.com, omitted/unknown account, folder-only, or local paths).
              Asking again with the same --title from the same conversation replaces the open item.
