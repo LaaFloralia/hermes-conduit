@@ -30,6 +30,8 @@ schemes:
           selectedTests:
             - LAATodayUITests/testTodayAppearanceSnapshots()
             - LAACloudScreensUITests/testTabScreens()
+            # Fixture-only iOS check of the All Staff header (selected staff name + role, switch); excluded on Catalyst.
+            - LAAChatsUITests/testAllStaffHeaderDisplaysSelectedStaffNameAndRoleAndUpdatesOnSwitch()
     archive:
       config: Release
   # iPhone screen captures (one PNG per tab; automatic screen recordings kept).
