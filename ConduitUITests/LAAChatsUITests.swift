@@ -127,7 +127,10 @@ final class LAAChatsUITests: XCTestCase {
         let app = XCUIApplication()
         app.launchArguments = ["-LAA_UI_TEST_BACKGROUND", "-LAA_V2_CHAT_FIXTURE", "simple", "-LAA_CAPTURE_SURFACE", "chat",
                                "-LAA_CAPTURE_KIND", "paper", "-LAA_FIXTURE_PUSH_CHAT", "-LAA_FIXTURE_CALLABLE",
-                               "-LAA_FIXTURE_ALL_STAFF_CHROME", "-laa.allStaff.headerShowcaseProfile.v2", "laa-cio"]
+                               "-LAA_FIXTURE_ALL_STAFF_CHROME"]
+        // No `-laa.allStaff.headerShowcaseProfile.v2` launch argument: the
+        // argument domain would shadow the header's write on a switch. The
+        // fixture resets the key, so the header opens on the default Shannon.
         app.launchInLab()
 
         let header = app.buttons["laa.group.header"]
@@ -140,6 +143,10 @@ final class LAAChatsUITests: XCTestCase {
         XCTAssertTrue(call.waitForExistence(timeout: 10))
         XCTAssertLessThanOrEqual(header.frame.intersection(call.frame).width, 1)
 
+        // Which view a touch at the trailing switch reaches (DEBUG probe).
+        let probe = app.descendants(matching: .any)["fixture.header.hit"]
+        let hitBeforeTap = probe.waitForExistence(timeout: 5) ? probe.label : "no probe"
+
         let next = app.buttons["laa.group.header.next"]
         XCTAssertTrue(next.waitForExistence(timeout: 10))
         next.tap()
@@ -148,7 +155,8 @@ final class LAAChatsUITests: XCTestCase {
         let irisPredicate = NSPredicate(format: "label CONTAINS %@ AND label CONTAINS %@", "Iris", "Design")
         let expectation = XCTNSPredicateExpectation(predicate: irisPredicate, object: updated)
         XCTAssertEqual(XCTWaiter.wait(for: [expectation], timeout: 5), .completed,
-                       "Expected header to update to Iris (Design) after switch, got: \(updated.label)")
+                       "Expected header to update to Iris (Design) after switch, got: \(updated.label); "
+                       + "hit at switch: \(hitBeforeTap)")
     }
 
     private func assertCircle(_ app: XCUIApplication, id: String, file: StaticString = #filePath, line: UInt = #line) {

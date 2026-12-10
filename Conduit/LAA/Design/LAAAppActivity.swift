@@ -17,6 +17,14 @@ struct LAAAppActivityState: Equatable, Sendable {
     var isVisibleActive: Bool {
         appActive && !appHidden && !windowOccluded
     }
+
+    /// True while some window can be seen, focused or not: the app is not hidden and not
+    /// every tracked window is covered or miniaturized. Reads that keep what is on screen
+    /// current (the chat list's poll, `sessions.changed`) follow this rather than
+    /// `isVisibleActive`, so a list left beside another app still updates (2026-12-10).
+    var isOnScreen: Bool {
+        !appHidden && !windowOccluded
+    }
 }
 
 /// Shared observer publishing `isVisibleActive` so continuous animations, Metal orbs,

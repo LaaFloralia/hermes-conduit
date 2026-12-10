@@ -471,14 +471,7 @@ struct LAAAssetsView: View {
     }
 
     private var connection: some View {
-        VStack(alignment: .leading, spacing: LAASpacing.x3) {
-            Text(verbatim: bridge.status == .keychainError ? LAABridgeError.keychain.japaneseText :
-                 bridge.status == .revoked || bridge.status == .unauthorized ? LAABridgeError.revoked.japaneseText : LAACopy.bridgeNotPairedBody)
-            if bridge.status != .keychainError {
-                Button { showPairing = true } label: { Text(verbatim: LAACopy.Brain.connect) }
-                    .laaGlassButton(prominent: true).accessibilityIdentifier("laa.assets.pair")
-            }
-        }.laaTextStyle(.body).foregroundStyle(LAAColor.text)
+        LAABridgeConnectPrompt(identifier: "laa.assets.pair") { showPairing = true }
     }
 }
 #endif
