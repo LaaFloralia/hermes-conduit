@@ -225,8 +225,11 @@ extension LAAGroupsTests {
     func testPromotedResearcherAndDesignAreEligibleAndMentionLinked() throws {
         XCTAssertTrue(LAAGroup.eligible.contains(.researcher))
         XCTAssertTrue(LAAGroup.eligible.contains(.design))
+        XCTAssertTrue(LAAGroup.eligible.contains(.reviewer))
         XCTAssertEqual(LAAGroup.validatedSpeaker("laa-researcher"), "laa-researcher")
         XCTAssertEqual(LAAGroup.validatedSpeaker("laa-design"), "laa-design")
+        XCTAssertEqual(LAAGroup.validatedSpeaker("laa-reviewer"), "laa-reviewer")
+        XCTAssertFalse(LAAStaff.reviewer.supportsCalls)
         XCTAssertNotNil(WidgetLaunchLink(
             action: .employeeChat,
             workspace: WidgetWorkspaceID(dashboardID: UUID(), profile: "laa-researcher"),

@@ -24,7 +24,7 @@ const MAX_DELIVERABLES = 20;
 const ACCEPTANCE_STATES = new Set(['open', 'passed', 'failed']);
 const ACCEPTANCE_ORIGINS = new Set(['owner', 'ai']);
 export const REQUEST_ID_PATTERN = /^[A-Za-z0-9._:-]{1,200}$/;
-export const isVerifier = (value) => value === 'monet' || (typeof value === 'string' && SESSION_ID_PATTERN.test(value));
+export const isVerifier = (value) => value === 'monet' || value === 'reviewer' || (typeof value === 'string' && SESSION_ID_PATTERN.test(value));
 // laa-verify's mechanical gate. Only Bridge code (author `bridge`) may record it; no request body can.
 export const CODE_VERIFIER = 'code:laa-verify';
 export const isRecordedVerifier = (value) => isVerifier(value) || value === CODE_VERIFIER;
@@ -156,7 +156,7 @@ function verification(next, body, iso, author) {
   }
   const okVerifier = verifierFor(author);
   if (body.verifiedBy !== undefined && body.verifiedBy !== null && !okVerifier(body.verifiedBy)) {
-    throw new BridgeError(422, 'requirement_verifier_invalid', 'verifiedBy must be monet or a Bridge session ID');
+    throw new BridgeError(422, 'requirement_verifier_invalid', 'verifiedBy must be monet, reviewer or a Bridge session ID');
   }
   if (agent && body.status === 'completed' && (!okVerifier(body.verifiedBy) || !validVerificationNote(body.note))) {
     throw new BridgeError(422, 'requirement_verification_required', 'completed requires verifiedBy and note');

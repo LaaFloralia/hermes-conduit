@@ -217,6 +217,7 @@ final class LAAChatDesignTests: XCTestCase {
             ("laa-cto", "Dev / Infra"),
             ("laa-researcher", "調査・検証"),
             ("laa-design", "Design"),
+            ("laa-reviewer", "独立レビュー"),
         ]
         for (profile, role) in expectedRoles {
             XCTAssertEqual(LAAChatPerson.role(profile: profile), role, "role mismatch for \(profile)")

@@ -29,13 +29,13 @@ struct LAAGroup: Identifiable, Equatable, Hashable, Codable {
     static let contextLimit = 2000
     /// Who can be in a group: Monet and all active roster staff. The uncensored
     /// Monet never is, and no group's data reaches it.
-    static let eligible: [LAAStaff] = [.monet, .argus, .cfo, .cio, .cos, .cso, .cto, .researcher, .design]
-    /// Closed 9-staff allowlist of valid group speaker profiles.
+    static let eligible: [LAAStaff] = [.monet, .argus, .cfo, .cio, .cos, .cso, .cto, .researcher, .design, .reviewer]
+    /// Closed 10-staff allowlist of valid group speaker profiles.
     static let eligibleProfiles: Set<String> = Set(eligible.map(profile))
 
     static func profile(_ staff: LAAStaff) -> String { "laa-\(staff.rawValue)" }
 
-    /// Returns the normalized profile when `speaker` is in the closed 9-staff
+    /// Returns the normalized profile when `speaker` is in the closed 10-staff
     /// allowlist, else nil.
     static func validatedSpeaker(_ speaker: String?) -> String? {
         guard let speaker else { return nil }

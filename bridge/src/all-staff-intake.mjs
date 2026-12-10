@@ -39,7 +39,7 @@ const PROMISE_VERB = '(?:報告|ご報告|お知らせ|お伝え|共有|連絡|�
 const PROMISE_P1 = new RegExp(`${PROMISE_LATER}[^。\\n]{0,40}${PROMISE_VERB}(?:いた)?(?:し(?:ます|ましょう)|致します|する|できます|に上がります|差し上げます)`, 'u');
 const PROMISE_P2 = new RegExp(`(?:確認|調査|照合|検証|調べ)(?:して|し|て|のうえ|の上|した上で|したうえで)[^。\\n]{0,24}${PROMISE_VERB}(?:いた)?(?:します|致します)`, 'u');
 const PROMISE_IMPERATIVE_NEG = new RegExp(`${PROMISE_VERB}(?:して)?(?:ください|下さい|お願い)`, 'u');
-const STAFF_MENTION_RE = /(?:^|[\s、。・「(（])@(?:Ada|Iris|Merlin|Euler|Talos|Argus|Fermi|Sherlock|Shannon|Morgan|laa-(?:cto|cfo|cio|cos|cso|argus|researcher|design))\b/i;
+const STAFF_MENTION_RE = /(?:^|[\s、。・「(（])@(?:Ada|Iris|Merlin|Euler|Talos|Argus|Fermi|Sherlock|Shannon|Morgan|Veritas|laa-(?:cto|cfo|cio|cos|cso|argus|researcher|design|reviewer))\b/i;
 
 // Deterministic owner-confirmation detector (zero LLM): matches Monet All Staff replies
 // that end waiting for the owner's confirmation, approval, or option choice, while

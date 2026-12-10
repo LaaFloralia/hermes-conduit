@@ -11,7 +11,7 @@ import { createSessionStore } from '../src/sessions/store.mjs';
 const matrix = {
   architecture: ['agy-opus-medium', 'agy-opus-medium', 'neon-high', 'neon-xhigh', 'neon-xhigh'],
   implementation: ['agy-opus-medium', 'agy-opus-medium', 'neon-high', 'neon-xhigh', 'neon-xhigh'],
-  design: ['neon-xhigh', 'neon-xhigh', 'neon-xhigh', 'neon-xhigh', 'neon-xhigh'],
+  design: ['agy-opus-medium', 'neon-high', 'neon-high', 'neon-xhigh', 'neon-xhigh'],
   japanese: ['hydrogen-low', 'hydrogen-high', 'neon-high', 'neon-xhigh', 'neon-xhigh'],
   research: ['hydrogen-medium', 'neon-medium', 'neon-high', 'neon-xhigh', 'neon-xhigh'],
   security: ['sonnet-medium', 'agy-opus-medium', 'neon-high', 'neon-xhigh', 'neon-xhigh'],
@@ -36,16 +36,17 @@ test('all 35 standing cells match the 2026-12-06 matrix, preserve visual lanes, 
       assert.ok(isStandingProfile(plan.profile));
       assert.ok(!plan.fallback || isStandingProfile(plan.fallback));
       assert.ok(!plan.advisor || isStandingProfile(plan.advisor));
-      if (domain === 'design') assert.equal(plan.fallback, null);
+      if (domain === 'design' && tier !== 'S') assert.equal(plan.fallback, null);
       return plan.profile;
     }), expected);
     assert.deepEqual(TIERS.map((tier) => planRoute({ domain, tier }).advisor), advisorMatrix[domain]);
   }
-  // Visual children: opus-high under Claude, neon-xhigh under Google, fallback null.
+  // Visual children follow difficulty tier: S/M/L -> opus-medium / neon-high; Hard/Critical -> opus-high / neon-xhigh.
   for (const tier of TIERS) {
-    assert.deepEqual(planRoute({ tier, domain: 'design' }, { isChild: true, parentProvider: 'claude' }), { profile: 'opus-high', fallback: null, worker: null, advisor: null });
+    const hardVisual = TIERS.indexOf(tier) >= 3;
+    assert.deepEqual(planRoute({ tier, domain: 'design' }, { isChild: true, parentProvider: 'claude' }), { profile: hardVisual ? 'opus-high' : 'opus-medium', fallback: null, worker: null, advisor: null });
     for (const parentProvider of ['antigravity', 'laa-agy']) {
-      assert.deepEqual(planRoute({ tier, domain: 'design' }, { isChild: true, parentProvider }), { profile: 'neon-xhigh', fallback: null, worker: null, advisor: null });
+      assert.deepEqual(planRoute({ tier, domain: 'design' }, { isChild: true, parentProvider }), { profile: hardVisual ? 'neon-xhigh' : 'neon-high', fallback: null, worker: null, advisor: null });
     }
   }
   // Non-visual children: Opus Medium (Hard+ -> High) under Claude; agy-opus -> opus fallback under Google.
@@ -189,6 +190,21 @@ test('Opus parents are asked for on Antigravity 3p first; guard sentences do not
   const guarded = gradeSession({ prompt: 'Fix the sort in list.mjs.\nDo not change other conversations or bypass a pause, stop, authentication, or human decision requirement.\n秘密の出力は禁止。' });
   assert.deepEqual([guarded.tier, guarded.risk], ['S', []]);
   assert.equal(gradeSession({ prompt: 'Rotate the relay credential in relay.mjs' }).tier, 'Hard');
+  // Ordinary UI tweaks (even across 4 Swift files or mentioning billing UI) never get neon-xhigh automatically.
+  const uiMulti = gradeSession({ prompt: 'Hortensiaのカード・メーター・タブの見た目を微調整する (Card.swift Meter.swift Tab.swift Row.swift)' });
+  assert.equal(uiMulti.domain, 'design');
+  assert.equal(uiMulti.tier, 'L');
+  assert.equal(planRoute(uiMulti).profile, 'neon-high');
+  assert.equal(planRoute(uiMulti, { isChild: true, parentProvider: 'antigravity' }).profile, 'neon-high');
+  const uiBilling = gradeSession({ prompt: 'デザイン：課金画面のボタン余白を少し直す' });
+  assert.equal(uiBilling.domain, 'design');
+  assert.equal(uiBilling.tier, 'S');
+  assert.equal(planRoute(uiBilling).profile, 'agy-opus-medium');
+  // Explicit major brand / 3D / PR video design still escalates to Hard -> neon-xhigh.
+  const uiMajor = gradeSession({ prompt: 'LAA全社リブランディングと3Dキービジュアルの方向づけ' });
+  assert.equal(uiMajor.domain, 'design');
+  assert.equal(uiMajor.tier, 'Hard');
+  assert.equal(planRoute(uiMajor).profile, 'neon-xhigh');
   const offered = (id) => ({ id, provider: id.startsWith('agy-') ? 'antigravity' : 'claude' });
   const open = await admitRoute(planRoute({ tier: 'S', domain: 'implementation' }), { check: async () => ({ decision: 'allow' }), offered, quotaError: quotaBlockedError });
   assert.equal(open.offered.id, 'agy-opus-medium');

@@ -82,9 +82,9 @@
     "comment": "Every root session's return lands in the inbox. A verification turn is spent on sessions linked to a requirement or flow, on errors of such sessions, and on origins listed in verifyOrigins; the rest is recorded for the digest."
   },
   "verifier": {
-    "profile": "laa-monet",
+    "profile": "laa-reviewer",
     "route": "neon-high",
-    "fallbackRoute": "opus-medium"
+    "fallbackRoute": "agy-opus-high"
   },
   "guards": {
     "failureIndex": {

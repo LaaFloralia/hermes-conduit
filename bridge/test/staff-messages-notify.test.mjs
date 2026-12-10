@@ -167,10 +167,11 @@ test('staff-messages: initializes cursor at current time without replaying histo
   assert.equal(sent.length, 3);
 });
 
-test('staff-messages: fallback staff includes laa-researcher (Fermi) and laa-design (Iris)', () => {
+test('staff-messages: fallback staff includes laa-researcher (Fermi), laa-design (Iris), and laa-reviewer (Veritas)', () => {
   const fallback = loadStaffProfiles('/nonexistent-roster-for-test.yaml');
-  assert.deepEqual(fallback.slice(-2), [
+  assert.deepEqual(fallback.slice(-3), [
     { profile: 'laa-researcher', name: 'Fermi' },
     { profile: 'laa-design', name: 'Iris' },
+    { profile: 'laa-reviewer', name: 'Veritas' },
   ]);
 });

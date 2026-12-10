@@ -141,7 +141,7 @@ test('claudeMax=on: snapshots for prompt profile rules, package rules, flow conf
     'agy-opus-medium', 'agy-opus-high', 'sonnet-high', 'sonnet-medium',
     'hydrogen-high', 'hydrogen-medium',
   ]);
-  assert.equal(cfg.verifier.fallbackRoute, 'opus-medium');
+  assert.equal(cfg.verifier.fallbackRoute, 'agy-opus-high');
 
   const flow = { id: 'flw_snap', size: 'M', risk: [], request: { title: 'テスト要件', details: '詳細', repo: null }, staff: [] };
   const adv = advisorTask({ flow, config: cfg });
@@ -244,7 +244,7 @@ test('claudeMax=off: auto-router never emits Claude-subscription profiles, resol
     profile: 'agy-opus-medium', fallback: 'hydrogen-high', worker: null, advisor: null,
   });
   assert.deepEqual(planRoute({ domain: 'design', tier: 'L' }, { claudeMax: false, registry: offRegistry }), {
-    profile: 'neon-xhigh', fallback: null, worker: 'agy-opus-medium', advisor: 'neon-xhigh',
+    profile: 'neon-high', fallback: null, worker: 'agy-opus-medium', advisor: 'neon-xhigh',
   });
   assert.deepEqual(planRoute({ domain: 'implementation', tier: 'Hard' }, { claudeMax: false, registry: offRegistry }), {
     profile: 'neon-xhigh', fallback: 'hydrogen-high', worker: 'W3', advisor: 'neon-xhigh',
@@ -260,6 +260,9 @@ test('claudeMax=off: auto-router never emits Claude-subscription profiles, resol
     profile: 'agy-opus-high', fallback: 'neon-high', worker: null, advisor: null,
   });
   assert.deepEqual(planRoute({ domain: 'design', tier: 'L' }, { isChild: true, parentProvider: 'antigravity', claudeMax: false, registry: offRegistry }), {
+    profile: 'neon-high', fallback: null, worker: null, advisor: null,
+  });
+  assert.deepEqual(planRoute({ domain: 'design', tier: 'Hard' }, { isChild: true, parentProvider: 'antigravity', claudeMax: false, registry: offRegistry }), {
     profile: 'neon-xhigh', fallback: null, worker: null, advisor: null,
   });
 
@@ -336,7 +339,7 @@ test('claudeMax=off: flow config loader, seat gate, and prompts contain zero Cla
     'neon-high', 'neon-xhigh', 'agy-opus-medium', 'agy-opus-high', 'hydrogen-high', 'hydrogen-medium',
   ]);
   assert.equal(cfgOff.verifier.route, 'neon-high');
-  assert.equal(cfgOff.verifier.fallbackRoute, 'agy-opus-medium');
+  assert.equal(cfgOff.verifier.fallbackRoute, 'agy-opus-high');
   assert.equal(CLAUDE_SUB_ID_IN_TEXT.test(JSON.stringify(cfgOff)), false, 'loaded flow config must contain zero Claude-subscription ids');
 
   // Round-trip through validateFlowConfig works (CONFIG_KEYS accepts claudeMax).

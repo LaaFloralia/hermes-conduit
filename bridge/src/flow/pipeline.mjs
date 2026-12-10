@@ -572,8 +572,8 @@ export function createFlowPipeline({ flows, inbox, requirements, projects, sessi
     const synthesized = advisor.state !== 'done';
     const packages = design.packages.map((item) => {
       // The seat gate (routing.mjs) settles the adviser's profile before anything is stored.
-      const seat = routePackageProfile(item, { request: flow.request, allowedProfiles: cfg.implementation.allowedProfiles,
-        apiOverride: apiOverrideRoutes(cfg), synthesized, claudeMax: cfg.claudeMax });
+      const seat = routePackageProfile(item, { request: flow.request, size: flow.size ?? flow.request?.size ?? null,
+        allowedProfiles: cfg.implementation.allowedProfiles, apiOverride: apiOverrideRoutes(cfg), synthesized, claudeMax: cfg.claudeMax });
       return {
         id: item.id, requirementId: ids[item.requirement], title: item.title, profile: seat.profile, requestedProfile: item.requestedProfile ?? null,
         ...(seat.rule ? { profileRouting: { from: seat.from, to: seat.profile, rule: seat.rule, at: stamp() } } : {}),
@@ -937,8 +937,9 @@ export function createFlowPipeline({ flows, inbox, requirements, projects, sessi
         const reqRow = requirements.get(current.projectId, ready.requirementId);
         assertOwnerApprovalUnlocked(reqRow);
         // Queued packages designed before the seat gate existed get the same rule at dispatch.
-        const seat = routePackageProfile(ready, { request: current.request, allowedProfiles: cfg.implementation.allowedProfiles,
-          apiOverride: apiOverrideRoutes(cfg), synthesized: current.design?.source === 'synthesized', claudeMax: cfg.claudeMax });
+        const seat = routePackageProfile(ready, { request: current.request, size: current.size ?? current.request?.size ?? null,
+          allowedProfiles: cfg.implementation.allowedProfiles, apiOverride: apiOverrideRoutes(cfg),
+          synthesized: current.design?.source === 'synthesized', claudeMax: cfg.claudeMax });
         if (seat.rule) {
           flows.setPackage(flow.id, ready.id, (draft) => Object.assign(draft, { profile: seat.profile,
             profileRouting: { from: seat.from, to: seat.profile, rule: seat.rule, at: stamp() } }));
@@ -1681,12 +1682,14 @@ export function createFlowPipeline({ flows, inbox, requirements, projects, sessi
     }
 
     if (isSession && effective === 'verified') {
+      const verifierActor = verdict.by === 'reviewer' ? 'reviewer' : 'monet';
       if (requirement) {
         const acceptance = merged();
         // With several packages on one requirement, only the last one's verdict completes it.
         const others = flow && pkg ? flow.packages.filter((item) => item.requirementId === pkg.requirementId && item.id !== pkg.id && !PACKAGE_DONE.includes(item.state)) : [];
         const complete = others.length === 0;
-        const body = { ...(requirement.acceptance ? { acceptance } : {}), ...(complete ? { status: 'completed', verifiedBy: 'monet', note: verdict.note } : {}) };
+        const body = { ...(requirement.acceptance ? { acceptance } : {}), ...(complete ? { status: 'completed', verifiedBy: verifierActor, note: verdict.note } : {}) };
+        // The Bridge flow pipeline is the authorized DESIGN_AUTHORS writer ('monet'); preserve `verifiedBy: verifierActor`.
         if (Object.keys(body).length) requirements.update(projectId, requirement.id, body, 'monet');
         result.requirement = complete ? 'completed' : 'in_progress';
       }

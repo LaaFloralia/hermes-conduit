@@ -13,7 +13,7 @@ export const ROUTE_POLICY = 'bridge-subscriptions-v1';
 const routes = {
   architecture: ['O1/-/-', 'O1/W1/N2', 'N2/W2/O2', 'N3/W3/A1', 'N3/W3/A1'],
   implementation: ['O1/-/-', 'O1/W1/-', 'N2/W2/O2', 'N3/W3/A1', 'N3/W3/A1'],
-  design: ['N3/-/-', 'N3/O1/-', 'N3/O1/A1', 'N3/O1/A1', 'N3/O1/A1'],
+  design: ['O1/-/-', 'N2/O1/-', 'N2/O1/A1', 'N3/O1/A1', 'N3/O1/A1'],
   japanese: ['H0/-/-', 'H2/W1/-', 'N2/W2/O1', 'N3/W2/A1', 'N3/W3/A1'],
   research: ['H1/-/-', 'N1/W1/-', 'N2/W2/O1', 'N3/W3/A1', 'N3/W3/A1'],
   security: ['S1/-/-', 'O1/W1/N2', 'N2/W2/O2', 'N3/W3/A1', 'N3/W3/A1'],
@@ -101,7 +101,7 @@ const GUARD_SENTENCE = /(?:^|(?<=[.。\n]))\s*(?:do not|don't|never|must not)\b[
 const withoutGuards = (value) => value.replace(GUARD_SENTENCE, ' ');
 const domainSignals = {
   security: /security|threat|credential|permission|セキュリティ|権限|認証|脆弱性/iu,
-  design: /visual|design (?:a |the )?(?:logo|layout|ui)|branding|typography|logo|illustration|見た目|デザイン|ロゴ|配色/iu,
+  design: /visual|design (?:a |the )?(?:logo|layout|ui)|branding|typography|logo|illustration|見た目|デザイン|ロゴ|配色|ブランド|キービジュアル|\b3d\b/iu,
   architecture: /architecture|architectural|data model|system design|設計|アーキテクチャ/iu,
   implementation: /code|implement|test|bug|refactor|build|\.swift\b|\.mjs\b|\.py\b|実装|修正|不具合|テスト/iu,
   research: /research|investigat|compare|citations?|調査|比較|出典|文献|分析/iu,
@@ -124,8 +124,14 @@ export function gradeSession({ prompt, purpose, completion, scope, requirement, 
   const migration = /\b(?:migrat\w+|cross[- ]repo|multi[- ]repo)\b|移行/iu.test(text);
   const ambiguous = /\b(?:ambiguous|unclear|investigate|end.to.end)\b|未確定|曖昧/iu.test(text);
   const risk = Object.keys(riskSignals).filter((key) => riskSignals[key].test(text));
+  const majorDesign = domain === 'design' && /ブランド刷新|全社リブランディング|キービジュアル|PR動画|受賞作品|\b(?:rebrand|3d|key[- ]?visual)\b/iu.test(text);
   const score = Math.min(4, Number(surfaces > 1) + Number(surfaces > 3) + Number(migration) + Number(ambiguous || risk.includes('delete')));
-  const tier = TIERS[Math.max(score, risk.length ? 3 : 0, /multi[- ]system outage|全体障害/iu.test(text) || (risk.includes('delete') && surfaces > 3) ? 4 : 0)];
+  // Risk words keep the Hard (3) floor for non-design domains (preserving A1 adviser + N3 on security/auth/money/delete
+  // implementation), while ordinary design/UI tweaks stay at their scope score unless major-brand/3D markers apply.
+  const riskFloor = risk.length ? (domain === 'design' ? 0 : 3) : 0;
+  const designFloor = majorDesign ? 3 : 0;
+  const criticalFloor = /multi[- ]system outage|全体障害/iu.test(text) || (risk.includes('delete') && surfaces > 3) ? 4 : 0;
+  const tier = TIERS[Math.max(score, riskFloor, designFloor, criticalFloor)];
   return { tier, domain, risk, surfaces: Math.min(surfaces, 9), migration, ambiguous };
 }
 
@@ -143,7 +149,10 @@ export function planRoute({ tier, domain }, { isChild = false, parentProvider, r
     const nativeGoogle = ['antigravity', 'laa-agy'].includes(parentProvider);
     const visual = domain === 'design';
     if ((!nativeClaude && !nativeGoogle) || role === 'advisor') return { hold: 'child_transport_unavailable' };
-    if (visual) return { profile: nativeClaude ? seats.o2 : 'neon-xhigh', fallback: null, worker: null, advisor: null };
+    if (visual) {
+      const hardVisual = TIERS.indexOf(tier) >= 3;
+      return { profile: nativeClaude ? (hardVisual ? seats.o2 : seats.o1) : (hardVisual ? 'neon-xhigh' : 'neon-high'), fallback: null, worker: null, advisor: null };
+    }
     const hard = TIERS.indexOf(tier) >= 3;
     if (nativeClaude) return { profile: hard ? seats.o2 : seats.o1, fallback: null, worker: null, advisor: null };
     if (!resolved.claudeMax) {
@@ -200,7 +209,7 @@ export async function raiseGrade(floor, { decider, timeoutMs = 1500 } = {}) {
     const hint = valid(tier) ? TIERS.indexOf(tier.choice) : -1;
     if (hint < 0 || !valid(risk) || (risk.choice !== 'none' && !Object.hasOwn(riskSignals, risk.choice))) return floor;
     const add = risk.choice === 'none' ? null : risk.choice;
-    return { ...floor, tier: TIERS[Math.max(TIERS.indexOf(floor.tier), hint, add ? 3 : 0)],
+    return { ...floor, tier: TIERS[Math.max(TIERS.indexOf(floor.tier), hint, add ? 2 : 0)],
       risk: add ? [...new Set([...floor.risk, add])] : floor.risk };
   } catch { return floor; } finally { clearTimeout(timer); }
 }

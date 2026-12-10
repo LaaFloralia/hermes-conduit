@@ -9,7 +9,7 @@ import UIKit
 
 /// Profile IDs are stable; display names can be changed on the host.
 enum LAAStaff: String, CaseIterable {
-    case monet, monetUncensored = "monet-uncensored", argus, cfo, cio, cos, cso, cto, researcher, design
+    case monet, monetUncensored = "monet-uncensored", argus, cfo, cio, cos, cso, cto, researcher, design, reviewer
 
     init?(profile: String) {
         let profile = profile.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
@@ -35,7 +35,7 @@ enum LAAStaff: String, CaseIterable {
     var placement: Placement {
         switch self {
         case .monet, .monetUncensored: return .monet
-        case .argus, .cfo, .cio, .cos, .cso, .cto, .researcher, .design: return .employee
+        case .argus, .cfo, .cio, .cos, .cso, .cto, .researcher, .design, .reviewer: return .employee
         }
     }
 
@@ -43,8 +43,9 @@ enum LAAStaff: String, CaseIterable {
     static func members(of placement: Placement) -> [LAAStaff] { allCases.filter { $0.placement == placement } }
 
     /// In-app calls (Haru Live / Local Live / Gemini Live): supported by all seated staff
-    /// and the isolated Monet（無検閲） channel.
-    var supportsCalls: Bool { true }
+    /// with a voice line and the isolated Monet（無検閲） channel. Reviewer (Veritas) starts
+    /// text-only until voice/mascot selection is confirmed by the owner.
+    var supportsCalls: Bool { self != .reviewer }
 
     var name: String {
         switch self {
@@ -58,6 +59,7 @@ enum LAAStaff: String, CaseIterable {
         case .cto: return "Ada"
         case .researcher: return "Fermi"
         case .design: return "Iris"
+        case .reviewer: return "Veritas"
         }
     }
 
@@ -75,6 +77,7 @@ enum LAAStaff: String, CaseIterable {
         case .cto: return "Dev / Infra"
         case .researcher: return "調査・検証"
         case .design: return "Design"
+        case .reviewer: return "独立レビュー"
         }
     }
 
@@ -90,6 +93,7 @@ enum LAAStaff: String, CaseIterable {
         case .cto: return ["CTO", "開発・インフラ"]
         case .researcher: return ["Researcher", "Research"]
         case .design: return ["Design Lead", "デザイン"]
+        case .reviewer: return ["Reviewer", "Review", "レビュー"]
         }
     }
 }

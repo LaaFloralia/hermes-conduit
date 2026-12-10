@@ -105,7 +105,7 @@ test('config: Neon XHigh, Opus Max/High, and Neon High advise (Mythos manual-onl
   ]);
   assert.ok(!config.implementation.allowedProfiles.some((p) => /^(?:deepseek|dsh|pi-api|pi-gemini-api|pi-claude-api|gpt|codex|swe)/.test(p)));
   assert.equal(config.verifier.route, 'neon-high');
-  assert.equal(config.verifier.fallbackRoute, 'opus-medium');
+  assert.equal(config.verifier.fallbackRoute, 'agy-opus-high');
   assert.equal(needsAdvisor(config, { size: 'S', risk: [] }), false);
   assert.equal(needsAdvisor(config, { size: 'S', risk: ['money'] }), true);
   assert.equal(needsAdvisor(config, { size: 'M', risk: [] }), true);

@@ -343,7 +343,7 @@ const VERDICTS = new Set(['verified', 'rework', 'needs_owner', 'not_mine', 'note
 // Monet's verdict on one inbox event. Thrown codes are short and safe to show.
 export function parseVerdict(raw) {
   if (!raw || typeof raw !== 'object' || Array.isArray(raw) || !VERDICTS.has(raw.verdict)) throw new Error('verdict_invalid');
-  if (Object.keys(raw).some((key) => !['verdict', 'acceptance', 'note', 'followup', 'decision', 'report', 'stages', 'notifyOwner', 'deliverables'].includes(key))) throw new Error('verdict_field_unknown');
+  if (Object.keys(raw).some((key) => !['verdict', 'acceptance', 'note', 'followup', 'decision', 'report', 'stages', 'notifyOwner', 'deliverables', 'by', 'residualDisposition', 'ownerReport', 'knowledge'].includes(key))) throw new Error('verdict_field_unknown');
   const note = raw.note == null ? null : String(raw.note);
   if (note !== null && (!note.trim() || [...note].length > 200 || /[\r\n\u2028\u2029\0]/u.test(note))) throw new Error('verdict_note_invalid');
   const acceptance = (raw.acceptance ?? []).map((item) => {
@@ -414,6 +414,34 @@ export function parseVerdict(raw) {
     if (!Array.isArray(raw.deliverables) || raw.deliverables.length > 5) throw new Error('verdict_deliverables_invalid');
     deliverables = raw.deliverables.map((item) => str(item, 'verdict_deliverable', 512));
   }
+  let by = null;
+  if (raw.by !== undefined && raw.by !== null) {
+    if (!['monet', 'reviewer'].includes(raw.by)) throw new Error('verdict_by_invalid');
+    by = raw.by;
+  }
+  let residualDisposition = null;
+  if (raw.residualDisposition !== undefined && raw.residualDisposition !== null) {
+    if (!Array.isArray(raw.residualDisposition) || raw.residualDisposition.length > 12) throw new Error('verdict_residual_disposition_invalid');
+    residualDisposition = raw.residualDisposition.map((entry) => {
+      if (!entry || typeof entry !== 'object' || Array.isArray(entry)) throw new Error('verdict_residual_disposition_invalid');
+      const action = entry.action;
+      if (!['finding', 'requirement', 'rework', 'decision', 'drop'].includes(action)) throw new Error('verdict_residual_disposition_invalid');
+      return {
+        item: str(entry.item, 'verdict_residual_item', 300),
+        action,
+        ...(entry.ref != null ? { ref: str(entry.ref, 'verdict_residual_ref', 200) } : {}),
+      };
+    });
+  }
+  let ownerReport = null;
+  if (raw.ownerReport !== undefined && raw.ownerReport !== null) {
+    ownerReport = str(raw.ownerReport, 'verdict_owner_report', 1200);
+  }
+  let knowledge = null;
+  if (raw.knowledge !== undefined && raw.knowledge !== null) {
+    if (!Array.isArray(raw.knowledge) || raw.knowledge.length > 10) throw new Error('verdict_knowledge_invalid');
+    knowledge = raw.knowledge.map((item) => str(item, 'verdict_knowledge_item', 400));
+  }
   // Three short lines for the single report to the owner; optional, used on the last verdict.
   const report = raw.report == null ? null : Object.fromEntries(['result', 'verification', 'residual'].map((key) => [key, clip(String(raw.report?.[key] ?? '').replace(/\s+/gu, ' ').trim(), 200)]));
   return {
@@ -426,5 +454,9 @@ export function parseVerdict(raw) {
     ...(stages ? { stages } : {}),
     ...(notifyOwner ? { notifyOwner: true } : {}),
     ...(deliverables && deliverables.length ? { deliverables } : {}),
+    ...(by ? { by } : {}),
+    ...(residualDisposition && residualDisposition.length ? { residualDisposition } : {}),
+    ...(ownerReport ? { ownerReport } : {}),
+    ...(knowledge && knowledge.length ? { knowledge } : {}),
   };
 }

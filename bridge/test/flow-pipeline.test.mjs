@@ -1745,3 +1745,31 @@ test('auto-archive gate on inbox verified ack: blocks partial, residual, open re
   await returnAndVerify(sidComplete, SLIP);
   assert.ok(h.calls.archive.includes(sidComplete), 'true complete session must be allowed to auto-archive');
 });
+
+test('Veritas (verdict.by="reviewer") completes a flow requirement with verifiedBy="reviewer" and archives without 403', async (t) => {
+  const h = harness(t);
+  const { flow } = await h.start({ requestId: 'veritas-by-reviewer-1' });
+  await h.settle();
+  await h.settle();
+  const running = h.flows.get(flow.id);
+  const pkg = running.packages[0];
+  assert.ok(pkg.sessionId);
+  h.returns(pkg.sessionId, `実装しました。\n${SLIP}`);
+  const claimed = await h.pipeline.claim({ caller: MONET });
+  assert.equal(claimed.events.length, 1);
+  const [turn] = claimed.events;
+  const reqBefore = h.requirementsOf()[0];
+  const passedAcc = (reqBefore.acceptance ?? []).map((a) => ({ id: a.id, status: 'passed', note: '実物照合OK' }));
+  const out = await h.pipeline.applyVerdict(turn.id, {
+    verdict: 'verified',
+    by: 'reviewer',
+    note: 'Veritas独立レビューで受入条件を全項目照合済み',
+    acceptance: passedAcc,
+  }, { caller: MONET });
+  assert.equal(out.requirement, 'completed');
+  const reqAfter = h.requirementsOf()[0];
+  assert.equal(reqAfter.status, 'completed');
+  assert.equal(reqAfter.verifiedBy, 'reviewer');
+  assert.equal(h.flows.get(flow.id).packages[0].state, 'verified');
+  assert.ok(h.calls.archive.includes(pkg.sessionId));
+});

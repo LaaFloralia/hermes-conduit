@@ -26,6 +26,7 @@ const FALLBACK_STAFF = Object.freeze([
   { profile: 'laa-argus', name: 'Argus' },
   { profile: 'laa-researcher', name: 'Fermi' },
   { profile: 'laa-design', name: 'Iris' },
+  { profile: 'laa-reviewer', name: 'Veritas' },
 ]);
 const SILENT_CONTENT = /^(?:NO_REPLY|HEARTBEAT_OK|SILENT|\[silent\]|\[System:|\[Cron job)/iu;
 const EXCLUDED_DISPLAY_KINDS = new Set(['internal_notification', 'failed_turn', 'silent', 'hidden']);

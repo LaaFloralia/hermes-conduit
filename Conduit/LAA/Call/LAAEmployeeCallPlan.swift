@@ -182,6 +182,7 @@ extension LAAStaff {
         case .cto: return "Puck"
         case .researcher: return "Sadaltager"
         case .design: return "Aoede"
+        case .reviewer: return nil
         }
     }
 

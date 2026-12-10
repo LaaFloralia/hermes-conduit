@@ -80,4 +80,9 @@ test('seat gate: opus-max stays on heavy/hard/owner-explicit packages and downgr
   assert.equal(route({ title: 'Bridge｜並行制御アーキテクチャ再設計', profile: 'opus-max' }).profile, 'opus-max');
   assert.equal(route({ title: 'HQ文書｜文言整理', profile: 'opus-max' }).profile, 'agy-opus-high');
   assert.equal(route({ title: 'HQ文書｜文言整理', profile: 'opus-max' }, { request: { title: '文書整理', ownerText: 'Opus Maxでやって' } }).profile, 'opus-max');
+  // Size clamp applies to BOTH neon-xhigh and opus-max at S/M unless owner explicitly asked.
+  assert.equal(route({ title: 'HP｜デザイン刷新', profile: 'neon-xhigh' }, { size: 'S' }).profile, 'agy-opus-medium');
+  assert.equal(route({ title: 'HP｜デザイン刷新', profile: 'neon-xhigh' }, { size: 'M' }).profile, 'neon-high');
+  assert.equal(route({ title: 'Bridge｜並行制御アーキテクチャ再設計', profile: 'opus-max' }, { size: 'S' }).profile, 'agy-opus-medium');
+  assert.equal(route({ title: 'Bridge｜並行制御アーキテクチャ再設計', profile: 'opus-max' }, { size: 'M' }).profile, 'agy-opus-high');
 });

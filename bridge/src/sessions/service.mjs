@@ -372,6 +372,45 @@ export function createSessionService({
 
     let effectiveProfile = automatic ? offered.id : profile;
     let quotaSubstitution = admission?.substitution ?? null;
+    // Difficulty seat-gate for agent-initiated, non-flow, unpinned launches (parents AND children) that ask for
+    // top-tier seats (neon-xhigh / opus-max): downgrade S/M (and ordinary non-Hard design L) unless the owner's own
+    // requirement text explicitly asked for XHigh/Max (never trust agent-authored body.name / prompt).
+    if (!automatic && !owner && !flow && !pinned && (effectiveProfile === 'neon-xhigh' || effectiveProfile === 'opus-max')) {
+      const ownerAuthoredText = requirement?.source === 'owner'
+        ? `${requirement?.title ?? ''}\n${requirement?.details ?? ''}`
+        : '';
+      const explicitTop = /x\s?high|エックスハイ|\bopus[- ]?max\b/iu.test(ownerAuthoredText);
+      if (!explicitTop) {
+        const g = gradeSession({ ...body, prompt, requirement, files });
+        const tierIdx = ['S', 'M', 'L', 'Hard', 'Critical'].indexOf(g.tier);
+        const capBelowTop = tierIdx >= 0 && (tierIdx < 2 || (tierIdx === 2 && g.domain === 'design'));
+        if (capBelowTop) {
+          const claudeChild = parent !== null && parentProvider === 'claude';
+          const downgradedId = claudeChild
+            ? (tierIdx === 0
+              ? (standingOffered('opus-medium') ? 'opus-medium' : 'opus-high')
+              : (standingOffered('opus-high') ? 'opus-high' : 'opus-medium'))
+            : tierIdx === 0
+              ? (standingOffered('agy-opus-medium') ? 'agy-opus-medium' : standingOffered('hydrogen-high') ? 'hydrogen-high' : 'neon-high')
+              : (effectiveProfile === 'opus-max'
+                ? (standingOffered('agy-opus-high') ? 'agy-opus-high' : standingOffered('opus-high') ? 'opus-high' : 'neon-high')
+                : 'neon-high');
+          const downgradedOffered = standingOffered(downgradedId) ?? lookup(downgradedId);
+          if (downgradedOffered && downgradedOffered.id !== effectiveProfile) {
+            quotaSubstitution = {
+              requestedProfile: effectiveProfile,
+              resolvedProfile: downgradedOffered.id,
+              reason: 'xhigh_downgraded_by_difficulty',
+              detail: `difficulty tier ${g.tier} (${g.domain}) capped below ${effectiveProfile}`,
+              resetsAt: null,
+            };
+            effectiveProfile = downgradedOffered.id;
+            offered = downgradedOffered;
+            profile = effectiveProfile;
+          }
+        }
+      }
+    }
     if (!automatic && !isColabLlm && !isLocalUncensored) {
       const verdict = await check(profile);
       if (verdict?.decision !== 'allow') {

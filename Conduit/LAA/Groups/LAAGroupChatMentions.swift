@@ -44,6 +44,7 @@ enum LAAGroupChatMentions {
             .argus: "#0E7490",
             .researcher: "#6D28D9",
             .design: "#BE185D",
+            .reviewer: "#4D7C0F",
         ]
         var result: [String: CustomAccentColor] = [:]
         for (staff, hex) in hexes {
@@ -83,7 +84,7 @@ enum LAAGroupChatMentions {
     /// (`Argus（トレードデスク）`, `Iris（デザイン・見た目確認）`, `Ada(CTO)`), so the
     /// parenthetical role text is replaced inline by that staff member's 3D icon.
     private static let staffParentheticalRegex = try? NSRegularExpression(
-        pattern: #"(?<![A-Za-z0-9_@])(Monet|Argus|Morgan|Shannon|Euler|Sherlock|Merlin|Talos|Ada|Fermi|Iris)\s*[（(]([^）)\n]{1,32})[）)]"#,
+        pattern: #"(?<![A-Za-z0-9_@])(Monet|Argus|Morgan|Shannon|Euler|Sherlock|Merlin|Talos|Ada|Fermi|Iris|Veritas)\s*[（(]([^）)\n]{1,32})[）)]"#,
         options: [.caseInsensitive]
     )
 
@@ -91,7 +92,7 @@ enum LAAGroupChatMentions {
     /// live/legacy metadata is missing (`Argus（トレードデスク）です。`,
     /// `Iris（デザイン・見た目確認）です。`, `[Argus（トレードデスク）の発言]`).
     private static let openingSpeakerIntroRegex = try? NSRegularExpression(
-        pattern: #"^\s*(?:\[)?(Monet|Argus|Morgan|Shannon|Euler|Sherlock|Merlin|Talos|Ada|Fermi|Iris)\s*[（(]([^）)\n]{1,32})[）)]\s*(?:です(?:[。、！!\s]|$)|の発言\])"#,
+        pattern: #"^\s*(?:\[)?(Monet|Argus|Morgan|Shannon|Euler|Sherlock|Merlin|Talos|Ada|Fermi|Iris|Veritas)\s*[（(]([^）)\n]{1,32})[）)]\s*(?:です(?:[。、！!\s]|$)|の発言\])"#,
         options: [.caseInsensitive]
     )
 

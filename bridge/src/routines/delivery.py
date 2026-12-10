@@ -25,11 +25,11 @@ import time
 
 STAFF = {'laa-monet': 'Monet', 'laa-cos': 'Merlin', 'laa-cto': 'Ada', 'laa-cfo': 'Morgan',
          'laa-cio': 'Shannon', 'laa-cso': 'Talos', 'laa-argus': 'Argus',
-         'laa-researcher': 'Fermi', 'laa-design': 'Iris'}
+         'laa-researcher': 'Fermi', 'laa-design': 'Iris', 'laa-reviewer': 'Veritas'}
 # laa-agent files Linear issues for these roles only.
 FIX_ROLE = {'laa-monet': 'COS', 'laa-cos': 'COS', 'laa-cto': 'CTO', 'laa-cfo': 'CFO',
             'laa-cio': 'CIO', 'laa-cso': 'CTO', 'laa-argus': 'CIO',
-            'laa-researcher': 'CIO', 'laa-design': 'Monet'}
+            'laa-researcher': 'CIO', 'laa-design': 'Monet', 'laa-reviewer': 'Monet'}
 FAILURE_MARKS = ('[CRON_FAILURE]', '障害:', '障害：')
 CODE = re.compile(r'\b([A-Za-z][A-Za-z0-9]*(?:_[A-Za-z0-9]+)+)\b')  # snake_case or UPPER_SNAKE reason codes
 LAA_AGENT = Path.home() / '.local/bin/laa-agent'
@@ -67,8 +67,8 @@ BOILERPLATE_LINE_RE = re.compile(
 TABLE_SEP_RE = re.compile(r'^\|?(?:\s*:?-{2,}:?\s*\|)+\s*:?-{2,}:?\s*\|?$')
 RULE_LINE_RE = re.compile(r'^[-=*_─━]{3,}\s*$')
 REDUNDANT_NAME_PREFIXES = (
-    'Monet｜', 'Euler｜', 'Merlin｜', 'Ada｜', 'Morgan｜', 'Shannon｜', 'Sherlock｜', 'Talos｜', 'Argus｜',
-    'Monet:', 'Euler:', 'Merlin:', 'Ada:', 'Morgan:', 'Shannon:', 'Sherlock:', 'Talos:', 'Argus:',
+    'Monet｜', 'Euler｜', 'Merlin｜', 'Ada｜', 'Morgan｜', 'Shannon｜', 'Sherlock｜', 'Talos｜', 'Argus｜', 'Veritas｜',
+    'Monet:', 'Euler:', 'Merlin:', 'Ada:', 'Morgan:', 'Shannon:', 'Sherlock:', 'Talos:', 'Argus:', 'Veritas:',
     '現職業務｜', 'Studio｜', 'キャンペーン・助成金｜', 'LAA完成 v2｜',
 )
 SCHEDULE_SUFFIX_RE = re.compile(

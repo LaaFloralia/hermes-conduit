@@ -12,14 +12,14 @@ final class LAAStaffPlacementTests: XCTestCase {
 
     func testEveryPersonHasOnePlaceInTheListsOrder() {
         XCTAssertEqual(LAAStaff.members(of: .monet), [.monet, .monetUncensored])
-        XCTAssertEqual(LAAStaff.members(of: .employee), [.argus, .cfo, .cio, .cos, .cso, .cto, .researcher, .design])
+        XCTAssertEqual(LAAStaff.members(of: .employee), [.argus, .cfo, .cio, .cos, .cso, .cto, .researcher, .design, .reviewer])
         XCTAssertEqual(LAAStaff.Placement.allCases.flatMap(LAAStaff.members(of:)).count, LAAStaff.allCases.count)
 
         let people = LAAStaff.allCases.map { person($0) }
         XCTAssertEqual(LAAChatsPlacement.monet(people)?.staff, .monet)
         XCTAssertEqual(LAAChatsPlacement.monetVariants(people).map(\.staff), [.monetUncensored],
                        "Dots left Monet's variants; the uncensored Monet stays")
-        XCTAssertEqual(LAAChatsPlacement.people(people, in: .employee).map(\.staff), [.argus, .cfo, .cio, .cos, .cso, .cto, .researcher, .design])
+        XCTAssertEqual(LAAChatsPlacement.people(people, in: .employee).map(\.staff), [.argus, .cfo, .cio, .cos, .cso, .cto, .researcher, .design, .reviewer])
         XCTAssertEqual(LAAStaff.Placement.allCases, [.monet, .employee])
     }
 
@@ -31,10 +31,10 @@ final class LAAStaffPlacementTests: XCTestCase {
             + [LAAChatsPerson(profile: "laa-monet-dots", name: "Monet（Dots）", role: "", available: true),
                LAAChatsPerson(profile: "laa-soap", name: "薬用石鹸", role: "", available: true)]
         XCTAssertEqual(LAAChatsPlacement.staff(people).map(\.staff),
-                       [.monet, .design, .researcher, .cto, .cso, .cos, .cio, .cfo, .argus, .monetUncensored])
+                       [.monet, .reviewer, .design, .researcher, .cto, .cso, .cos, .cio, .cfo, .argus, .monetUncensored])
         let ordered = LAAStaff.allCases.map { person($0) }
         XCTAssertEqual(LAAChatsPlacement.staff(ordered).map(\.staff),
-                       [.monet, .argus, .cfo, .cio, .cos, .cso, .cto, .researcher, .design, .monetUncensored])
+                       [.monet, .argus, .cfo, .cio, .cos, .cso, .cto, .researcher, .design, .reviewer, .monetUncensored])
     }
 
     /// The profile IDs decide the place (Hermes names no group). Soap is removed
@@ -58,7 +58,7 @@ final class LAAStaffPlacementTests: XCTestCase {
     @MainActor func testTheGroupPickerUsesTheSamePlacement() {
         XCTAssertEqual(LAAGroupCandidates.sections.map(\.title),
                        [LAACopy.groupSelectEmployees, LAACopy.chatsEmployees])
-        XCTAssertEqual(LAAGroupCandidates.all, [.monet, .argus, .cfo, .cio, .cos, .cso, .cto, .researcher, .design])
+        XCTAssertEqual(LAAGroupCandidates.all, [.monet, .argus, .cfo, .cio, .cos, .cso, .cto, .researcher, .design, .reviewer])
         XCTAssertFalse(LAAGroupCandidates.all.contains(.monetUncensored))
     }
 
