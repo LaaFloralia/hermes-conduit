@@ -217,6 +217,8 @@ struct LAATodayView: View {
     // MARK: - iPhone Layout
 
     /// SPEC.md section D: 24pt margin on 440pt iPhone, 16pt margin on screens narrower than 430pt (390pt).
+    /// Only the D views (Schedule Day, Routine) use it; the tab header chrome stays on the shared
+    /// `LAASpacing.horizontal` so the title and selector sit where every other tab puts them.
     private var phoneHorizontalMargin: CGFloat {
         phoneContainerWidth >= 430 ? LAASpace.s24 : LAASpace.s16
     }
@@ -250,7 +252,7 @@ struct LAATodayView: View {
                     }
                 }
             }
-            .padding(.horizontal, phoneHorizontalMargin)
+            .padding(.horizontal, LAASpacing.horizontal)
             .padding(.top, LAATabHeaderLayout.topInsetIPhone)
 
             // Active internal tab body flows cleanly underneath the top glass surface
