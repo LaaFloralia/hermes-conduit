@@ -18,7 +18,7 @@ import {
   unavailableCpu,
   unavailableMemory,
 } from '../src/usage/host.mjs';
-import { UsageFeedError, usageItemsFromFeed } from '../src/usage/proxy.mjs';
+import { UsageFeedError, unavailableUsageItems, usageItemsFromFeed } from '../src/usage/proxy.mjs';
 
 const NOW = Date.parse('2026-10-29T05:00:00Z');
 const FIXTURE_DIR = new URL('../../docs/laa/fixtures/usage/', import.meta.url);
@@ -520,10 +520,11 @@ test('Refuseless USD keeps its unit and priority, without Antigravity, nanoGPT, 
     { id: 'antigravity', available: true, updatedAt: '2026-10-29T04:58:00Z',
       windows: [{ label: 'Weekly', remaining: 90 }] },
   ]);
-  assert.deepEqual([...new Set(items.map(item => item.id.split('.')[1]))].slice(0, 8),
-    ['opencode-go', 'claude', 'codex', 'google-ai-pro-ultra',
+  assert.deepEqual([...new Set(items.map(item => item.id.split('.')[1]))].slice(0, 7),
+    ['opencode-go', 'claude', 'google-ai-pro-ultra',
       'muse', 'claude-api', 'grok-bot', 'refuseless']);
-  assert.equal(byId(items, 'provider.codex.quota').label, 'ChatGPT (Pi)');
+  // ChatGPT (Pi) has no row in this feed: an On Hold service that does not read is left out (2026-12-11).
+  assert.equal(items.some(item => item.id.startsWith('provider.codex.')), false);
   assert.equal(items.some(item => item.id.startsWith('provider.retired-provider.')), false);
   assert.equal(items.some(item => item.id.startsWith('provider.antigravity.')), false);
   assert.equal(items.some(item => item.id.startsWith('provider.nanogpt.')), false);
@@ -867,4 +868,64 @@ test('AI Ultra (Others) maps code-owned benefit meters without prepaid/month-spe
   assert.equal(items.some((item) => item.id.endsWith('.prepaid') || item.id.endsWith('.month-spend')), false);
   const none = usageItemsFromFeed({ version: 1, fetchedAt: '2026-11-28T23:59:00Z', providers: [] }, { now });
   assert.equal(none.filter((item) => item.group === 'google-ai-ultra-others' && item.value === null).length, 5);
+});
+
+test('On Hold and retired services appear only while they read; never as a permanent unread row (2026-12-11)', () => {
+  const unread = projection([
+    { id: 'codex', name: 'Codex', available: false, reason: 'fetch_failed', updatedAt: null },
+    { id: 'refuseless', name: 'Refuseless', available: false, reason: 'not_configured', updatedAt: null, source: 'live' },
+  ]);
+  assert.equal(unread.some(item => item.id.startsWith('provider.codex.')), false);
+  assert.equal(unread.some(item => item.id.startsWith('provider.refuseless.')), false);
+  const reading = projection([
+    { id: 'codex', available: true, source: 'live', updatedAt: '2026-10-29T04:58:00Z',
+      windows: [{ label: 'Weekly', remaining: 80, windowMinutes: 10080, resetsAt: '2026-11-02T00:00:00Z' }] },
+  ]);
+  assert.equal(byId(reading, 'provider.codex.quota').label, 'ChatGPT (Pi)');
+  assert.equal(byId(reading, 'provider.codex.quota').value, 80);
+  assert.equal(unavailableUsageItems().some(item => /^provider\.(codex|refuseless)\./.test(item.id)), false,
+    'an unreachable feed does not list them either');
+});
+
+test('Web Gemini 5h and 7d sit inside each AI Ultra (N) (Others) card as percent-remaining quotas (2026-12-11)', () => {
+  const web = (checkedAt, fiveRemaining, fiveReset) => ({ checkedAt, windows: [
+    { id: '5h', windowMinutes: 300, remaining: fiveRemaining, ...(fiveReset ? { resetsAt: fiveReset } : {}) },
+    { id: 'weekly', windowMinutes: 10080, remaining: 100, resetsAt: '2026-11-01T01:25:00Z' },
+  ] });
+  const items = projection([
+    { id: 'google-ai-ultra-others', kind: 'benefits', available: true, meters: [],
+      geminiWeb: web('2026-10-29T04:30:00Z', 99, '2026-10-29T07:25:00Z') },
+    { id: 'google-ai-ultra2-others', kind: 'benefits', available: true, meters: [],
+      geminiWeb: web('2026-10-29T04:31:00Z', 63) },
+  ]);
+  const five = byId(items, 'provider.google-ai-ultra-others.gemini-web-5h');
+  assert.deepEqual([five.kind, five.unit, five.value, five.label, five.group, five.availability, five.observedAt],
+    ['quota', 'percent', 99, 'Gemini Web 5h', 'google-ai-ultra-others', 'available', '2026-10-29T04:30:00Z']);
+  assert.deepEqual(five.detail, { sourceKind: 'gemini-web',
+    windows: [{ label: '5h', remainingPercent: 99, resetsAt: '2026-10-29T07:25:00Z', windowMinutes: 300 }] });
+  const weekly = byId(items, 'provider.google-ai-ultra-others.gemini-web-weekly');
+  assert.deepEqual([weekly.label, weekly.value, weekly.detail.windows[0].windowMinutes], ['Gemini Web 7d', 100, 10080]);
+  const second = byId(items, 'provider.google-ai-ultra2-others.gemini-web-5h');
+  assert.deepEqual([second.value, second.groupName, second.detail.windows[0].resetsAt], [63, 'AI Ultra 2 (Others)', null]);
+});
+
+test('a Web Gemini reading past its window age or its reset waits for the next read, never a stale number', () => {
+  const card = (geminiWeb) => projection([{ id: 'google-ai-ultra-others', kind: 'benefits', available: true, meters: [], geminiWeb }]);
+  const old = card({ checkedAt: '2026-10-29T01:30:00Z', windows: [
+    { id: '5h', windowMinutes: 300, remaining: 99 }, { id: 'weekly', windowMinutes: 10080, remaining: 100 }] });
+  const five = byId(old, 'provider.google-ai-ultra-others.gemini-web-5h');
+  assert.deepEqual([five.availability, five.value, five.nullReason, five.detail], ['unavailable', null, 'freshness_unknown',
+    { reasonCode: 'gemini_web_refresh_pending' }]);
+  assert.equal(byId(old, 'provider.google-ai-ultra-others.gemini-web-weekly').availability, 'available', 'a 7d reading keeps 26h');
+  const reset = card({ checkedAt: '2026-10-29T04:30:00Z', windows: [
+    { id: '5h', windowMinutes: 300, remaining: 10, resetsAt: '2026-10-29T04:45:00Z' }] });
+  assert.equal(byId(reset, 'provider.google-ai-ultra-others.gemini-web-5h').detail.reasonCode, 'gemini_web_refresh_pending');
+  const unread = card({ checkedAt: '2026-10-29T04:30:00Z', windows: [{ id: '5h', windowMinutes: 300 },
+    { id: 'weekly', windowMinutes: 300, remaining: 5 }] });
+  for (const key of ['gemini-web-5h', 'gemini-web-weekly']) {
+    assert.equal(byId(unread, `provider.google-ai-ultra-others.${key}`).nullReason, 'fetch_failed');
+  }
+  const none = card(undefined);
+  assert.equal(none.some(item => item.id.includes('gemini-web')), false, 'a card without geminiWeb adds no row');
+  assert.equal(unavailableUsageItems().some(item => item.id.includes('gemini-web')), false);
 });

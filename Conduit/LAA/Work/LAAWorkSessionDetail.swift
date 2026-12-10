@@ -19,6 +19,17 @@ private struct LAAWorkScrollHeightReader: ViewModifier {
     }
 }
 
+/// How a Session transcript selects text, the same way Chat does (2026-12-11).
+/// Before, every Markdown paragraph and list item of a reply was its own text
+/// view and the page mounted no cross-block selection chrome: a drag over
+/// several lines crossed views, the coordinator took the selection and
+/// dismissed the native menu, and with no pill to copy it the owner's copy
+/// reached only one view's range, so the lines in the other views dropped out.
+enum LAAWorkTranscriptSelection {
+    /// A reply's consecutive paragraphs, headings and lists share one text view.
+    static let joinsProseRuns = true
+}
+
 private struct LAAWorkContentHeightKey: PreferenceKey {
     static var defaultValue: CGFloat = 0
     static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) {
@@ -314,6 +325,14 @@ struct LAAWorkSessionDetail: View {
                 legacyScroll
             }
         }
+        // Selection parity with Chat (owner, 2026-12-11: 「Sessionのチャット内容を
+        // 複数行選択してコピーしようとすると、2行目が消える」). A reply's prose
+        // blocks share one text view, so a selection over several lines stays
+        // a native one; a selection that still crosses blocks (code, tables,
+        // quotes) is copied by the coordinator's pill, which only this
+        // screen-level root draws.
+        .environment(\.markdownJoinsProseRuns, LAAWorkTranscriptSelection.joinsProseRuns)
+        .overlay { MarkdownSelectionChromeRoot() }
         .background(GeometryReader { proxy in
             Color.clear
                 .onAppear { viewportHeight = proxy.size.height }

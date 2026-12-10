@@ -17,8 +17,11 @@ struct LAAUsageCardWindow: Equatable, Identifiable {
     var amountFraction: Double? = nil
     /// The line under the bar for an amount (expiry, fetch time).
     var note: String? = nil
-    /// True when the reading is older than 24h so the UI highlights it as stale.
+    /// True when a daily reading missed its next run (`staleReadingAge`) so the UI highlights it.
     var isStale: Bool = false
+    /// What an unknown value says in place of 「未取得」 when the reason is known
+    /// (「規約同意待ち」, 「更新待ち」…); nil keeps 「未取得」 for a plain failed read.
+    var unreadLabel: String? = nil
 
     /// Known value: a window's share or an amount's text.
     var isKnown: Bool { remainingPercent != nil || amount != nil }
@@ -193,8 +196,10 @@ enum LAAUsageCardModel {
 
     // MARK: Amount cards
 
-    /// Readings older than 24 hours are highlighted as stale on amount/benefit cards.
-    static let staleReadingAge: TimeInterval = 86_400
+    /// Daily readings (06:00 JST, retried up to three times half an hour apart) are stale once
+    /// they miss the next day's run: 30 hours, not 24, so a reading taken at 06:38 is not
+    /// called stale before the next morning's run lands (owner 2026-12-11: 「Stale」が残る).
+    static let staleReadingAge: TimeInterval = 30 * 3600
 
     static func isStaleReading(_ item: LAAUsageItem?, now: Date) -> Bool {
         guard let item, item.availableValue != nil, let observed = LAAUsageItem.date(item.observedAt) else { return false }
@@ -264,6 +269,7 @@ enum LAAUsageCardModel {
         case "music_single_session": return "AI Ultra側で計測（ブラウザで1アカウントのみ）"
         case "prepaid_not_enabled": return "前払い未設定"
         case "console_signed_out": return "ログアウト中"
+        case "gemini_web_refresh_pending": return geminiWebRefreshHint
         default: break
         }
         switch item.nullReason {
@@ -271,6 +277,69 @@ enum LAAUsageCardModel {
         case "not_configured": return "未設定"
         case "freshness_unknown": return "8日以上未更新"
         default: return nil
+        }
+    }
+
+    /// The short word an unknown value shows instead of 「未取得」 when Bridge or the
+    /// feed says why (owner 2026-12-11: 「未取得」が残る); nil for a plain failed read.
+    static func unreadLabel(_ item: LAAUsageItem?) -> String? {
+        guard let item, item.availableValue == nil else { return nil }
+        switch item.detail?.reasonCode {
+        case "flow_terms_pending": return "規約同意待ち"
+        case "music_single_session": return "Ultra 1で計測"
+        case "prepaid_not_enabled": return "前払い未設定"
+        case "console_signed_out": return "要ログイン"
+        case "gemini_web_refresh_pending": return "更新待ち"
+        default: break
+        }
+        switch item.nullReason {
+        case "auth_required": return "要ログイン"
+        case "not_configured": return "未設定"
+        case "freshness_unknown": return "更新待ち"
+        default: return nil
+        }
+    }
+
+    /// Why a Web Gemini window has no number: its reading is past the window's age or reset,
+    /// and the usage routine reads it again within the hour.
+    static let geminiWebRefreshHint = "リセット後の再取得待ち（1時間以内に更新）"
+
+    /// Web Gemini (2026-12-11): the Gemini app's Task meter of the card's Ultra account,
+    /// 5-hour window and weekly cap, as Bridge's `gemini-web-*` quota items.
+    static let geminiWebRows: [(key: String, label: String)] = [
+        ("gemini-web-5h", "Gemini Web 5h"),
+        ("gemini-web-weekly", "Gemini Web 7d"),
+    ]
+
+    /// The card's Web Gemini rows, only those the feed carries: remaining percent with
+    /// the reset the page named, or the reason it waits (never a stale number, never 0).
+    static func geminiWeb(_ items: [LAAUsageItem], now: Date,
+                          group: String = LAAWidgetUsageBuilder.benefitsGroup) -> [LAAUsageCardWindow] {
+        geminiWebRows.compactMap { row in
+            guard let item = items.first(where: {
+                $0.id == "provider.\(group).\(row.key)" && $0.source == "codexbar-usage-proxy"
+            }) else { return nil }
+            let window = item.ordinaryWindows.first
+            let reset = LAAUsageItem.date(window?.resetsAt)
+            let current = reset.map { now < $0 } ?? true
+            if item.availability == "available", current,
+               let remaining = window?.remainingPercent ?? item.value, remaining.isFinite, (0...100).contains(remaining) {
+                let checked = LAAUsageItem.date(item.observedAt).map { LAAUsageAge.text($0, at: now) }
+                return LAAUsageCardWindow(id: row.key, label: row.label, remainingPercent: remaining, resetsAt: reset,
+                                          note: reset == nil ? checked : nil)
+            }
+            // A window whose reset passed since Bridge's last read waits like Bridge's own refresh code.
+            return LAAUsageCardWindow(id: row.key, label: row.label, remainingPercent: nil, resetsAt: nil,
+                                      note: unreadHint(item) ?? (current ? nil : geminiWebRefreshHint),
+                                      unreadLabel: unreadLabel(item) ?? (current ? nil : "更新待ち"))
+        }
+    }
+
+    /// On Hold cards stand only while the feed lists their service: ChatGPT (Pi) and
+    /// Refuseless no longer read (2026-12-11), and Bridge leaves them out until they do.
+    static func listedOnHoldSlots(_ items: [LAAUsageItem]) -> [LAAWidgetUsageBuilder.Slot] {
+        LAAWidgetUsageBuilder.onHoldCardSlots.filter { slot in
+            items.contains { $0.id.hasPrefix("provider.\(slot.provider).") && $0.source == "codexbar-usage-proxy" }
         }
     }
 
@@ -287,7 +356,7 @@ enum LAAUsageCardModel {
     }
 
     /// One row per benefit, known or not: every bar measures what remains relative
-    /// to its monthly grant/cap (or free / total for storage). Readings older than 24h are flagged as stale.
+    /// to its monthly grant/cap (or free / total for storage). A reading that missed its next daily run (30h) is flagged as stale.
     /// `group` picks the Ultra account: `google-ai-ultra-others` or `google-ai-ultra<N>-others`.
     static func benefits(_ items: [LAAUsageItem], now: Date,
                          group: String = LAAWidgetUsageBuilder.benefitsGroup) -> [LAAUsageCardWindow] {
@@ -327,8 +396,8 @@ enum LAAUsageCardModel {
             return LAAUsageCardWindow(id: row.key, label: row.label, remainingPercent: nil, resetsAt: nil,
                                       amount: text, amountFraction: text == nil ? nil : fraction,
                                       note: notes.isEmpty ? nil : notes.joined(separator: " · "),
-                                      isStale: stale)
-        }
+                                      isStale: stale, unreadLabel: text == nil && !lapsed ? unreadLabel(item) : nil)
+        } + geminiWeb(items, now: now, group: group)
     }
 }
 
@@ -476,7 +545,7 @@ struct LAAUsageWindowCell: View {
                     Text(verbatim: LAAEmployeeUsageText.percent(remaining))
                         .laaFont(tokens.windowValue, weight: .medium).monospacedDigit().foregroundStyle(valueColor)
                 } else {
-                    Text(verbatim: LAAWidgetUsageBuilder.notFetched)
+                    Text(verbatim: window.unreadLabel ?? LAAWidgetUsageBuilder.notFetched)
                         .laaFont(tokens.windowLabel).foregroundStyle(LAAColor.secondaryText)
                 }
             }
@@ -509,7 +578,8 @@ struct LAAUsageWindowCell: View {
     private var accessibilityValue: String {
         if let amount = window.amount { return window.note.map { amount + ", " + $0 } ?? amount }
         guard let value = window.remainingPercent else {
-            return window.note.map { LAAWidgetUsageBuilder.notFetched + ", " + $0 } ?? LAAWidgetUsageBuilder.notFetched
+            let unknown = window.unreadLabel ?? LAAWidgetUsageBuilder.notFetched
+            return window.note.map { unknown + ", " + $0 } ?? unknown
         }
         let text = LAAEmployeeUsageText.percent(value)
         return window.resetsAt.map { text + ", Reset " + LAAUsageResetText.full($0, now: now) } ?? text

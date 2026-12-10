@@ -263,11 +263,13 @@ struct LAAUsageView: View {
 
     /// Bottom-placed collapsed-by-default disclosure holding cancelling/held
     /// services (Claude Ultra, ChatGPT (Pi), OpenCode, Claude API, Refuseless)
-    /// without cluttering active usage.
+    /// without cluttering active usage. A held service the feed no longer
+    /// lists (ChatGPT (Pi) and Refuseless stopped reading, 2026-12-11) has no
+    /// card: it would only ever say 「未取得」.
     @ViewBuilder private var onHoldServices: some View {
-        let heldSlots = LAAWidgetUsageBuilder.onHoldCardSlots
+        let items = state.usage.value ?? []
+        let heldSlots = LAAUsageCardModel.listedOnHoldSlots(items)
         if !heldSlots.isEmpty {
-            let items = state.usage.value ?? []
             VStack(alignment: .leading, spacing: 12) {
                 LAAOnHoldDisclosureRow(
                     count: heldSlots.count,
@@ -402,7 +404,9 @@ struct LAAUsageView: View {
 
     /// AI Ultra (Others), then AI Ultra 2 (Others) and any later account's
     /// (2026-12-09): open by default (2026-12-11), every metered extra with its
-    /// value, expiry and fetch time, 「未取得」 and why when unknown; closed, the header.
+    /// value, expiry and fetch time, then the account's Web Gemini 5h and 7d
+    /// (2026-12-11); an unknown value names why (「規約同意待ち」…) and falls
+    /// back to 「未取得」 only for a plain failed read; closed, the header.
     @ViewBuilder private func benefitsCard(_ slot: LAAWidgetUsageBuilder.Slot, items: [LAAUsageItem]) -> some View {
         benefitsCard(group: slot.provider, name: slot.name, items: items)
         ForEach(LAAUsageCardModel.additionalBenefitSeats(items), id: \.self) { seat in

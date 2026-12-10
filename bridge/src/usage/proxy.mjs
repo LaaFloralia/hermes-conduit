@@ -71,8 +71,10 @@ const DEFAULT_MAX_BYTES = 512 * 1024;
 export const USAGE_PROVIDERS = Object.freeze([
   { id: 'opencode-go', label: 'OpenCode', kind: 'quota' },
   { id: 'claude', label: 'Claude', kind: 'quota' },
-  // ChatGPT subscription via Pi OAuth (2026-12-02): served under upstream id `codex`.
-  { id: 'codex', label: 'ChatGPT (Pi)', kind: 'quota' },
+  // ChatGPT subscription via Pi OAuth (2026-12-02): served under upstream id `codex`. On Hold
+  // (2026-12-05) and CodexBar has no fetch strategy for it any more ("No available fetch strategy
+  // for codex", 2026-12-11), so it appears only while its row actually reads (`hideUnlessAvailable`).
+  { id: 'codex', label: 'ChatGPT (Pi)', kind: 'quota', optional: true, hideUnlessAvailable: true },
   // Google AI Ultra + dynamic Ultra<N> peers (N >= 2) + optional Pro Sub2-4:
   // Additional Ultra rows (`google-ai-pro-ultra2`, `ultra3`, ...) are inserted dynamically in
   // numeric order right after `google-ai-pro-ultra` with code-owned labels (`optional: true`).
@@ -96,7 +98,9 @@ export const USAGE_PROVIDERS = Object.freeze([
   // DeepSeek API and Liquid AI left Usage on 2026-11-29 (owner); usage-meters
   // still collects Liquid AI for the availability watch, and the Bridge skips it.
   { id: 'grok-bot', label: 'Grok Bot', kind: 'quota' },
-  { id: 'refuseless', label: 'Refuseless', kind: 'balance' },
+  // Refuseless was retired on 2026-12-07 (API key deleted; usage-meters reports `not_configured`):
+  // shown only if it reads again, never as a permanent 「未取得」 row (owner, 2026-12-11).
+  { id: 'refuseless', label: 'Refuseless', kind: 'balance', optional: true, hideUnlessAvailable: true },
 ]);
 
 const SHAPES = Object.freeze({
@@ -134,9 +138,60 @@ const BENEFIT_MAX_AGE_MS = 8 * 24 * 60 * 60 * 1000;
 // why a meter is empty (2026-12-11: Ultra 2's Flow waits on its terms, Flow Music is read on Ultra 1).
 export const BENEFIT_REASON_CODES = Object.freeze([
   'flow_terms_pending', 'music_single_session', 'prepaid_not_enabled', 'console_signed_out',
+  'gemini_web_refresh_pending',
+]);
+// Web Gemini (2026-12-11): the Gemini app's Task meter of each Ultra account, carried by usage-meters
+// as the card's `geminiWeb` (laa-gemini-task's usage.json, re-read hourly and after each reset by the
+// usage routine). Each window is its own percent-remaining quota item inside the AI Ultra (N) (Others)
+// card. A reading older than its window allows, or past the reset it named, is not shown as a number:
+// it waits for the next read (`gemini_web_refresh_pending`). A card without `geminiWeb` gets no item.
+export const GEMINI_WEB_WINDOWS = Object.freeze([
+  { id: '5h', key: 'gemini-web-5h', label: 'Gemini Web 5h', windowLabel: '5h', minutes: 300, maxAgeMs: 3 * 60 * 60 * 1000 },
+  { id: 'weekly', key: 'gemini-web-weekly', label: 'Gemini Web 7d', windowLabel: '7d', minutes: WEEKLY_MINUTES,
+    maxAgeMs: 26 * 60 * 60 * 1000 },
 ]);
 
+function geminiWebItems(row, now, spec) {
+  const web = row?.geminiWeb;
+  if (!web || typeof web !== 'object' || Array.isArray(web)) return [];
+  const checkedAt = isoTime(web.checkedAt);
+  const windows = new Map();
+  for (const entry of Array.isArray(web.windows) ? web.windows.slice(0, GEMINI_WEB_WINDOWS.length * 2) : []) {
+    if (entry && typeof entry === 'object' && !Array.isArray(entry) && typeof entry.id === 'string') windows.set(entry.id, entry);
+  }
+  return GEMINI_WEB_WINDOWS.map((spec2) => {
+    const base = {
+      id: `provider.${spec.id}.${spec2.key}`, kind: 'quota', label: spec2.label, unit: 'percent',
+      source: USAGE_SOURCE, group: spec.id, groupName: spec.name,
+    };
+    const entry = windows.get(spec2.id);
+    const remaining = finiteNumber(entry?.remaining, { max: 100 });
+    if (checkedAt === null || !entry || entry.windowMinutes !== spec2.minutes || remaining === null) {
+      return unavailableItem({ ...base, reason: 'fetch_failed' });
+    }
+    const at = Date.parse(checkedAt);
+    if (at > now + 120_000) return unavailableItem({ ...base, reason: 'fetch_failed' });
+    const resetsAt = entry.resetsAt == null ? null : isoTime(entry.resetsAt);
+    if (now - at >= spec2.maxAgeMs || (resetsAt !== null && Date.parse(resetsAt) <= now)) {
+      const item = unavailableItem({ ...base, reason: 'freshness_unknown' });
+      item.detail = { reasonCode: 'gemini_web_refresh_pending' };
+      return item;
+    }
+    return availableItem({
+      ...base, value: remaining, observedAt: checkedAt, stale: false, expired: false,
+      detail: {
+        sourceKind: 'gemini-web',
+        windows: [{ label: spec2.windowLabel, remainingPercent: remaining, resetsAt, windowMinutes: spec2.minutes }],
+      },
+    });
+  });
+}
+
 function benefitItems(row, now, spec = BENEFITS) {
+  return [...benefitMeterItems(row, now, spec), ...geminiWebItems(row, now, spec)];
+}
+
+function benefitMeterItems(row, now, spec = BENEFITS) {
   const meters = new Map();
   for (const entry of Array.isArray(row?.meters) ? row.meters.slice(0, MAX_COMPONENTS) : []) {
     if (entry && typeof entry === 'object' && !Array.isArray(entry) && typeof entry.key === 'string') meters.set(entry.key, entry);
@@ -633,7 +688,10 @@ export function usageItemsFromFeed(raw, { now = Date.now(), receivedAt = now, ob
   ultraPeers.sort((a, b) => a.index - b.index);
   const orderedProviders = [];
   for (const provider of USAGE_PROVIDERS) {
-    if (!provider.optional || byId.has(provider.id)) orderedProviders.push(provider);
+    const listed = provider.hideUnlessAvailable
+      ? byId.get(provider.id)?.available === true
+      : !provider.optional || byId.has(provider.id);
+    if (listed) orderedProviders.push(provider);
     if (provider.id === ULTRA_PRIMARY_ID) {
       for (const peer of ultraPeers) orderedProviders.push(peer.provider);
     }

@@ -445,7 +445,7 @@ final class LAAUsageV2ModelTests: XCTestCase {
             row("flow", 18000, unit: "credits", detail: ["grantedAmount": 25000]),
             row("flow-music", nil, unit: "credits"),
             ["id": "provider.google-ai-ultra-others.colab", "kind": "balance", "label": "colab",
-             "unit": "CU", "source": "codexbar-usage-proxy", "observedAt": F.iso(-90_000),
+             "unit": "CU", "source": "codexbar-usage-proxy", "observedAt": F.iso(-110_000),
              "availability": "available", "stale": false, "estimated": false, "expired": false,
              "group": "google-ai-ultra-others", "groupName": "AI Ultra (Others)", "value": 1500, "detail": ["grantedAmount": 2000]],
             ["id": "provider.google-ai-ultra-others.prepaid", "kind": "balance", "label": "prepaid",
@@ -464,7 +464,7 @@ final class LAAUsageV2ModelTests: XCTestCase {
         XCTAssertEqual(try XCTUnwrap(rows[1].fraction), 18000.0 / 25000.0, accuracy: 0.0001)
         XCTAssertEqual(rows[3].amount, "1,500 / 2,000 CU")
         XCTAssertEqual(try XCTUnwrap(rows[3].fraction), 1500.0 / 2000.0, accuracy: 0.0001)
-        XCTAssertTrue(rows[3].isStale, "readings older than 24h must stand out as stale")
+        XCTAssertTrue(rows[3].isStale, "a daily reading that missed the next run (30h) stands out as stale")
         XCTAssertEqual(rows[3].note, "Stale · 1d Ago")
         XCTAssertEqual(LAACapacityBytes.text(30e12), "30 TB", "Google One sells decimal terabytes")
         XCTAssertEqual(LAACapacityBytes.text(0.52e9), "520 MB")
@@ -608,6 +608,82 @@ final class LAAUsageV2ModelTests: XCTestCase {
         XCTAssertEqual(first[1].amount, "18,000 / 25,000 credits")
         XCTAssertEqual(first[2].note, "未設定", "without a reason code the null reason speaks")
         XCTAssertFalse(first[1].note?.contains("未同意") ?? false, "a read value carries no hint")
+    }
+
+    /// Owner 2026-12-11 (「Stale」「未取得」が残る): a reading taken after 06:00 is not
+    /// stale before the next morning's run, and an unread extra with a known reason says it.
+    func testDailyReadingsStayCurrentUntilTheNextRunAndUnreadValuesNameTheirReason() throws {
+        var rows = F.benefitRows(seat: 2, flow: nil)
+        rows[0]["observedAt"] = F.iso(-25 * 3600)  // read 06:38 yesterday, today's run is due
+        rows[1]["nullReason"] = "auth_required"
+        rows[1]["detail"] = ["reasonCode": "flow_terms_pending"]
+        rows[2]["detail"] = ["reasonCode": "music_single_session"]
+        let second = LAAUsageCardModel.benefits(try F.decode(rows), now: now, group: "google-ai-ultra2-others")
+        XCTAssertFalse(second[0].isStale)
+        XCTAssertFalse(second[0].note?.contains(LAACopy.Usage.stale) ?? false)
+        XCTAssertEqual(second[1].unreadLabel, "規約同意待ち")
+        XCTAssertEqual(second[2].unreadLabel, "Ultra 1で計測")
+        XCTAssertNil(second[0].unreadLabel, "a read value has no unread label")
+        let plain = LAAUsageCardModel.benefits(try F.decode(F.benefitRows(seat: 1)), now: now)
+        XCTAssertEqual(plain[2].unreadLabel, "未設定")
+        XCTAssertEqual(LAAUsageCardModel.unreadLabel(try F.decode([F.benefitRows(seat: 1)[2].merging(
+            ["nullReason": "fetch_failed"]) { $1 }]).first), nil, "a plain failed read keeps 「未取得」")
+    }
+
+    /// Web Gemini (2026-12-11): each AI Ultra (N) (Others) card ends with its own
+    /// account's Gemini app Task meter, 5h and 7d, remaining with the reset time.
+    func testWebGeminiRowsSitInEachUltraOthersCard() throws {
+        func web(_ seat: Int, _ key: String, _ value: Double?, reset: TimeInterval?, reason: String? = nil) -> [String: Any] {
+            let group = seat == 1 ? "google-ai-ultra-others" : "google-ai-ultra\(seat)-others"
+            var item: [String: Any] = ["id": "provider.\(group).\(key)", "kind": "quota", "label": key, "unit": "percent",
+                "source": "codexbar-usage-proxy", "observedAt": value == nil ? NSNull() : F.iso(-600),
+                "availability": value == nil ? "unavailable" : "available", "stale": false, "estimated": false,
+                "expired": false, "group": group, "groupName": "x", "value": value ?? NSNull()]
+            if let value {
+                item["detail"] = ["sourceKind": "gemini-web", "windows": [["label": key.hasSuffix("5h") ? "5h" : "7d",
+                    "remainingPercent": value, "resetsAt": reset.map { F.iso($0) } ?? NSNull(),
+                    "windowMinutes": key.hasSuffix("5h") ? 300 : 10080]]]
+            } else {
+                item["nullReason"] = "freshness_unknown"
+                item["detail"] = ["reasonCode": reason ?? NSNull()]
+            }
+            return item
+        }
+        let items = try F.decode(F.benefitRows(seat: 1) + F.benefitRows(seat: 2) + [
+            web(1, "gemini-web-5h", 99, reset: 3600), web(1, "gemini-web-weekly", 100, reset: 2 * 86_400),
+            web(2, "gemini-web-5h", nil, reset: nil, reason: "gemini_web_refresh_pending"),
+            web(2, "gemini-web-weekly", 63, reset: -60),
+        ])
+        let first = LAAUsageCardModel.benefits(items, now: now)
+        XCTAssertEqual(first.map(\.label), ["API credit", "Flow", "Flow Music", "Colab", "Storage", "Gemini Web 5h", "Gemini Web 7d"])
+        XCTAssertEqual(first[5].remainingPercent, 99)
+        XCTAssertEqual(first[5].resetsAt, LAAUsageItem.date(F.iso(3600)))
+        XCTAssertEqual(first[6].remainingPercent, 100)
+        let second = LAAUsageCardModel.benefits(items, now: now, group: "google-ai-ultra2-others")
+        XCTAssertNil(second[5].remainingPercent, "a reading waiting for its refresh is never a stale number")
+        XCTAssertEqual(second[5].unreadLabel, "更新待ち")
+        XCTAssertEqual(second[5].note, LAAUsageCardModel.geminiWebRefreshHint)
+        XCTAssertNil(second[6].remainingPercent, "a window whose reset passed since the read waits too")
+        XCTAssertEqual(second[6].unreadLabel, "更新待ち")
+        let without = LAAUsageCardModel.benefits(try F.decode(F.benefitRows(seat: 1)), now: now)
+        XCTAssertEqual(without.count, 5, "a feed without Web Gemini adds no 「未取得」 rows")
+    }
+
+    /// ChatGPT (Pi) and Refuseless stopped reading (2026-12-11): their On Hold cards
+    /// stand only while the feed lists them, never as a permanent 「未取得」.
+    func testOnHoldCardsStandOnlyWhileTheFeedListsThem() throws {
+        let items = try F.items()
+        let listed = LAAUsageCardModel.listedOnHoldSlots(items).map(\.provider)
+        for provider in listed {
+            XCTAssertTrue(items.contains { $0.id.hasPrefix("provider.\(provider).") }, provider)
+        }
+        let withoutHeld = items.filter { !$0.id.hasPrefix("provider.codex.") && !$0.id.hasPrefix("provider.refuseless.") }
+        let shown = LAAUsageCardModel.listedOnHoldSlots(withoutHeld).map(\.provider)
+        XCTAssertFalse(shown.contains("codex"))
+        XCTAssertFalse(shown.contains("refuseless"))
+        XCTAssertEqual(shown, LAAWidgetUsageBuilder.onHoldCardSlots.map(\.provider).filter { provider in
+            withoutHeld.contains { $0.id.hasPrefix("provider.\(provider).") }
+        })
     }
 
     /// Muse (2026-11-26): the three Free accounts the harness switches
