@@ -46,7 +46,8 @@ if [ "${LAA_TF_BUILD_PHASE:-}" != 1 ]; then
   mkdir -p "$lock_dir"
   result_file="$(mktemp "$lock_dir/laa-ios-result.XXXXXX")"
   trap 'rm -f "$result_file"' EXIT
-  LAA_BUILD_PRIORITY=release LAA_BUILD_LABEL=hortensia-testflight \
+  # Release archives + exports need ~4 GiB headroom above the 84 GiB safety line.
+  LAA_BUILD_PRIORITY=release LAA_BUILD_LABEL=hortensia-testflight LAA_BUILD_MIN_START_GIB="${LAA_BUILD_MIN_START_GIB:-88}" \
     /usr/bin/python3 /Users/laa/hq/harness/lock_run.py "$lock_dir/laa-ios.lock" 5400 \
     /bin/bash "$slot" /usr/bin/python3 "$storage" guard \
     /usr/bin/env LAA_TF_BUILD_PHASE=1 LAA_TF_RESULT_FILE="$result_file" /bin/bash "$repo/scripts/laa/testflight.sh" "$@"

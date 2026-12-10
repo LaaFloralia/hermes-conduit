@@ -9,7 +9,12 @@ the clip). Output goes to <workdir>/out/<id>. See docs/laa/DESIGN.md.
 """
 import glob, json, math, os, shutil, subprocess, sys
 
-KEY = {"green": ("0x09AD4B", 0.13, 0.05, "green"), "cfo": ("0x0AA0EA", 0.13, 0.05, "blue"), "cto": ("0xC32984", 0.12, 0.05, None)}
+KEY = {
+    "green": ("0x09AD4B", 0.13, 0.05, "green"),
+    "cfo": ("0x0AA0EA", 0.13, 0.05, "blue"),
+    "cto": ("0xC32984", 0.12, 0.05, None),
+    "reviewer": ("0xC32984", 0.12, 0.05, None),
+}
 FADE = 10
 INSET = 466  # the mascot is drawn this wide inside 512 so the moving silhouette stays within the app circle
 PAD = (512 - INSET) // 2

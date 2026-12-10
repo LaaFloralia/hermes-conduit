@@ -56,7 +56,7 @@ final class LAAEmployeeCallPlanTests: XCTestCase {
         let voices = Set(GeminiLiveVoice.all.map(\.name))
         let callable = LAAStaff.allCases.filter { $0.supportsCalls }
         let geminiEligible = callable.filter { $0 != .monetUncensored }
-        XCTAssertEqual(geminiEligible.count, 9, "Monet + 8 employees support Gemini Live")
+        XCTAssertEqual(geminiEligible.count, 10, "Monet + 9 employees support Gemini Live")
         let gemini = try geminiEligible.map {
             try XCTUnwrap(LAAEmployeeCallPlan.make(profile: "laa-\($0.rawValue)", engine: .geminiLive, savedVoice: nil))
         }

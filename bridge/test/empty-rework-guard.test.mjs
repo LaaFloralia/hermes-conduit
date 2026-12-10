@@ -167,6 +167,8 @@ test('pipeline: capacity-queued and empty-return sessions never increment pkg.re
       assert.equal(res.applied, 'empty_retry');
       assert.equal(flows.get(flow.id).packages[0].rework, 0);
       assert.equal(flows.get(flow.id).packages[0].emptyRetries, i);
+      assert.match(calls.send.at(-1).text, /ORIGINAL BRIEF:/);
+      assert.match(calls.send.at(-1).text, /never directly under \/tmp/);
     } else {
       assert.equal(res.applied, 'stopped');
       assert.equal(res.stopReason, 'empty_output_exhausted');

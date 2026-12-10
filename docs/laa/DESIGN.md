@@ -57,12 +57,20 @@ iOS 26以降は標準 `TabView`・`toolbar` のシステム表現を優先する
 | 順序 | 表示名 | 主な内容 | アイコン |
 |---|---|---|---|
 | 1 | Chats | Monet、社員、グループ、最近 | `bubble.left.and.bubble.right` |
-| 2 | Work | Projects、Sessions、Decisions、Tasks、Routines（開くとProjects） | `checklist` |
+| 2 | Work | Projects、Sessions、Decisions、Tasks（開くとProjects） | `checklist` |
 | 3 | Doc | Recent、Folders、Tags、検索 | `doc.text` |
 | 4 | Assets | Drive、Inspiration、Studio | `photo.on.rectangle` |
 | 5 | Usage | サービスごとのAI利用枠・残高 | `gauge.medium` |
 
 ナビゲーションと操作ラベルは英語。会話本文や日本語の説明は自然な日本語でよい。内部の `source` など既存識別子・保存済みリンクは表示名の変更だけで壊さない。
+
+#### 機能の置き場（1機能1か所、2026-12-10）
+
+HortensiaとAlstroemeriaで同じ一覧を二重に持たない。Hortensiaは日々の操作・編集・受信、Alstroemeriaは仕組みの一覧（台帳）を持つ。正本の表はHQ `tools/HARNESS.md`「アプリ間の表示の置き場」。
+
+- 社員の定期実行（R番号の一覧・時刻・担当・状態）はAlstroemeria › Digital › Routines。Hortensiaは結果の受信だけ（Chatの `定期実行` グループと通知）。Macの社員パネルと旧Work › Routinesには出さない。
+- 社員のスキル（K番号の一覧）はAlstroemeria › Digital › Skills。HortensiaのSettingsには出さない。
+- AI利用枠・残高・容量のメーターはHortensia › Usage。社長の習慣（Routine）と目標（Goals）の編集はHortensia › Plan、Alstroemeria › Realは読むだけ。
 
 ### モデルと推論のプルダウン（2026-11-12、社長の指摘）
 
@@ -118,7 +126,7 @@ CallKitの純正画面には任意の3D・動画を置けない。アプリ内�
 
 | 画面 | 構成と操作 | データがない場合 |
 |---|---|---|
-| Work | `Projects / Sessions / Decisions / Campaigns / Tasks / Routines` を切り替え（既定はProjects。2026-11-23 社長）、進行中と判断待ちを分ける。行には題名、種別、実際の担当を表示 | 0件、未接続、取得失敗を分ける。担当や状態を推測しない |
+| Work | `Projects / Sessions / Decisions / Tasks` を切り替え（既定はProjects。2026-11-23 社長。CampaignsはDecisionsの題のプルダウン、定期実行の一覧はAlstroemeria）、進行中と判断待ちを分ける。行には題名、種別、実際の担当を表示 | 0件、未接続、取得失敗を分ける。担当や状態を推測しない |
 | Doc | `Recent / Folders / Tags`、検索、文書行、フォルダ。本文は紙色の面。編集はMarkdownのまま、見出し・箇条書き・番号・チェック・引用・表を整形して表示し、上部のLiquid Glassの書式メニューで切り替える（2026-11-06 社長指示。タブ表示名はDoc、内部名と保管庫は`brain`のまま） | 0件・未接続・競合を分け、競合は両版への導線を示す |
 | Assets | `Drive / Inspiration / Studio`、検索、種類フィルター、画像・文書の一覧 | 未接続・取得失敗・未対応形式を区別し、開けない理由を示す |
 

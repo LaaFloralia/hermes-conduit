@@ -746,22 +746,23 @@ final class HaruLiveVoiceTests: XCTestCase {
         XCTAssertFalse(LAAHaruCopy.noticeBody(promoted: true).contains("Brain"))
         XCTAssertFalse(LAAHaruCopy.noticeBody(promoted: false).contains("Brain"))
 
-        // Voice slot readiness count (e.g. 10/10 including monet-uncensored, or 9/9 for legacy 9-slot lists)
-        let staffIds = ["monet", "monet-uncensored", "argus", "cfo", "cio", "cos", "cso", "cto", "researcher", "design"]
-        let allTen: [HaruVoiceSlotInfo] = [
+        // Voice slot readiness count (e.g. 11/11 including monet-uncensored and reviewer, or 10/10 for legacy 10-slot lists)
+        let staffIds = ["monet", "monet-uncensored", "argus", "cfo", "cio", "cos", "cso", "cto", "researcher", "design", "reviewer"]
+        let allEleven: [HaruVoiceSlotInfo] = [
             HaruVoiceSlotInfo(staff: "default", mode: "synthetic", ready: true, durationSec: nil, nonConfidentialAck: true, updatedAtUtc: nil)
         ] + staffIds.map {
             HaruVoiceSlotInfo(staff: $0, mode: "custom_slot", ready: true, durationSec: 15.0, nonConfidentialAck: true, updatedAtUtc: nil)
         }
-        XCTAssertEqual(LAAHaruCopy.voiceSlotReadinessSummary(slots: allTen), "10/10")
-        let legacyNine: [HaruVoiceSlotInfo] = allTen.filter { $0.staff != "monet-uncensored" }
-        XCTAssertEqual(LAAHaruCopy.voiceSlotReadinessSummary(slots: legacyNine), "9/9")
+        XCTAssertEqual(LAAHaruCopy.voiceSlotReadinessSummary(slots: allEleven), "11/11")
+        let legacyTen: [HaruVoiceSlotInfo] = allEleven.filter { $0.staff != "monet-uncensored" }
+        XCTAssertEqual(LAAHaruCopy.voiceSlotReadinessSummary(slots: legacyTen), "10/10")
         let oneReady: [HaruVoiceSlotInfo] = staffIds.enumerated().map { idx, id in
             HaruVoiceSlotInfo(staff: id, mode: idx == 0 ? "custom_slot" : "synthetic", ready: true, durationSec: nil, nonConfidentialAck: true, updatedAtUtc: nil)
         }
-        XCTAssertEqual(LAAHaruCopy.voiceSlotReadinessSummary(slots: oneReady), "1/10")
-        XCTAssertEqual(LAAHaruCopy.voiceSlotReadinessSummary(slots: nil), "0/10")
+        XCTAssertEqual(LAAHaruCopy.voiceSlotReadinessSummary(slots: oneReady), "1/11")
+        XCTAssertEqual(LAAHaruCopy.voiceSlotReadinessSummary(slots: nil), "0/11")
         XCTAssertEqual(HaruLiveProtocol.normalizedVoiceSlot("laa-monet-uncensored"), "monet-uncensored")
+        XCTAssertEqual(HaruLiveProtocol.normalizedVoiceSlot("laa-reviewer"), "reviewer")
 
         // Settings states: starting, ready, stopped, cuCap
         let stoppedState = LAAHaruSettingsState.resolve(

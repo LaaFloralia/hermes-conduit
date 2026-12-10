@@ -245,11 +245,11 @@ test('provider discovery coalesces cold calls, refreshes stale rows and backs of
   assert.equal(calls, 2);
 });
 
-test('new sessions forward explicit Max and local uncensored profile keys unchanged while rejecting retired Refuseless', async (t) => {
+test('new sessions forward explicit Max and Colab uncensored profile keys unchanged while rejecting retired profiles', async (t) => {
   const calls = [];
   const requested = {
     'mythos-max': { provider: 'claude', model: 'claude-mythos-5-2', effort: 'max' },
-    'pi-local-uncensored-9b-high': { provider: 'pi-local', model: 'qwen3.5-abliterated:9b', effort: 'high' },
+    'pi-colab-qwen4-ja-high': { provider: 'pi-colab-llm', model: 'laa-colab-open-llm-qwen4-ja', effort: 'high' },
   };
   const bridge = await startBridge({ sessions: { adapter: {
     create: async ({ profile }) => {
@@ -268,10 +268,12 @@ test('new sessions forward explicit Max and local uncensored profile keys unchan
     assert.deepEqual(result.body.data.requested, { profile, ...requested[profile] });
   }
   assert.deepEqual(calls, Object.keys(requested));
-  const retiredRes = await bridge.request('/v1/sessions', { token, method: 'POST', key: 'launch-refuseless', body: {
-    requestId: 'launch-refuseless', profile: 'pi-kimi-abliterated-high', prompt: 'fixture only', mode: 'bypass',
-  } });
-  assert.equal(retiredRes.status, 400);
+  for (const retired of ['pi-kimi-abliterated-high', 'pi-local-uncensored-9b-high']) {
+    const retiredRes = await bridge.request('/v1/sessions', { token, method: 'POST', key: `launch-${retired}`, body: {
+      requestId: `launch-${retired}`, profile: retired, prompt: 'fixture only', mode: 'bypass',
+    } });
+    assert.equal(retiredRes.status, 400);
+  }
 });
 
 test('Monet (Dots) is not a Work choice: it did not answer a live turn (2026-11-23)', () => {

@@ -208,6 +208,8 @@ if [ -n "$local_spec" ]; then
     rm -f "$local_spec"
     local_spec=""
 fi
+# Release archives + exports need ~4 GiB headroom above the 84 GiB safety line.
+export LAA_BUILD_MIN_START_GIB="${LAA_BUILD_MIN_START_GIB:-88}"
 external_run="$(/usr/bin/python3 "$storage" create laa-mac)"
 archive="$external_run/LAA.xcarchive"
 printf 'External archive: %s\n' "$archive"

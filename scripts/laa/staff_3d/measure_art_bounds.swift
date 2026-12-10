@@ -67,6 +67,7 @@ let orderedStaff: [String] = [
     "cto",
     "researcher",
     "design",
+    "reviewer",
 ]
 
 let alphaThreshold: UInt8 = 24

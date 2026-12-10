@@ -594,7 +594,7 @@ final class LAAWorkTests: XCTestCase {
     /// board stays a section beside Sessions, not a card above them.
     func testWorkSectionsInTheReadingOrder() {
         XCTAssertEqual(LAAWorkHub.Section.allCases.map(\.rawValue),
-                       ["projects", "sessions", "decisions", "campaigns", "tasks"])
+                       ["projects", "sessions", "decisions", "tasks"])
         XCTAssertEqual(LAAWorkHub.Section.allCases.first, .projects)
         XCTAssertFalse(LAAWorkHub.Section.decisions.searchable)
     }

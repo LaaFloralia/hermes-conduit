@@ -1599,10 +1599,18 @@ export function createFlowPipeline({ flows, inbox, requirements, projects, sessi
         const prevEmptyRetries = pkg?.emptyRetries ?? 0;
         if (!pkg || prevEmptyRetries < MAX_EMPTY_RETRIES) {
           const beganAt = stamp();
+          const baseFollowup = verdict.followup || 'Your previous turn produced no visible assistant reply or Handoff Slip. Continue the assigned task, verify real artifacts, and return a complete Handoff Slip (RESULT, REQUEST, CHANGED, VERIFIED, RESIDUAL, NEEDS_OWNER).';
+          const briefParts = pkg ? [
+            pkg.title ? `TASK: ${pkg.title}` : null,
+            pkg.prompt ? `ORIGINAL BRIEF:\n${chars(pkg.prompt, 4000)}` : null,
+            pkg.completion ? `DONE CONDITION: ${chars(pkg.completion, 600)}` : null,
+            'HYGIENE: Stage any temporary files inside /Users/laa/work/<task>-<YYYYMMDD>/ (never directly under /tmp) and clean them up before returning.',
+          ].filter(Boolean) : [];
+          const retryText = briefParts.length ? `${baseFollowup}\n\n${briefParts.join('\n\n')}` : baseFollowup;
           await runners.send({
             sessionId: session.id,
             messageId: `${event.id}:empty-retry:${prevEmptyRetries + 1}`,
-            text: verdict.followup || 'Your previous turn produced no visible assistant reply or Handoff Slip. Continue the assigned task, verify real artifacts, and return a complete Handoff Slip (RESULT, REQUEST, CHANGED, VERIFIED, RESIDUAL, NEEDS_OWNER).',
+            text: retryText,
           });
           if (pkg) {
             flows.setPackage(flow.id, pkg.id, (draft) => Object.assign(draft, {
@@ -1767,9 +1775,18 @@ export function createFlowPipeline({ flows, inbox, requirements, projects, sessi
       if (!flow.packages.length || !flow.packages.every((item) => PACKAGE_DONE.includes(item.state))) continue;
       const rows = requirements.list(flow.projectId).filter((item) => flow.requirementIds.includes(item.id));
       if (!rows.length || !rows.every(isVerified)) continue;
+      const reportRequestId = rows.find((item) => item.requestId === flow.requestId)?.requestId
+        ?? rows.find((item) => typeof item.requestId === 'string' && item.requestId)?.requestId
+        ?? flow.requestId;
       let outcome;
-      try { outcome = await reporter({ caller, projectId: flow.projectId, requestId: flow.requestId }); } catch (error) { outcome = { sent: false, reason: codeOf(error) }; }
-      const done = outcome.sent || outcome.queued || ['duplicate', 'muted'].includes(outcome.reason);
+      try { outcome = await reporter({ caller, projectId: flow.projectId, requestId: reportRequestId }); } catch (error) { outcome = { sent: false, reason: codeOf(error) }; }
+      const flowHasOwnOpenDecision = (flow.decisions ?? []).some((d) => {
+        const rec = decisionStore.get?.(d.id);
+        return rec ? rec.status === 'open' : d.status === 'open';
+      });
+      const done = outcome.sent || outcome.queued
+        || ['duplicate', 'muted', 'no_requirements'].includes(outcome.reason)
+        || (outcome.reason === 'decision_pending' && !flowHasOwnOpenDecision);
       if (done) {
         const waived = flow.packages.filter((item) => item.state === 'waived');
         const waivedResidual = waived.map((item) => `${item.id}（免除: ${item.waiveNote ?? item.note ?? '理由記載なし'}）`).join(' / ');
