@@ -18,6 +18,7 @@ const PARENT_LABEL = 'paseo.parent-agent-id';
 // A workspace is tidied only once its last conversation has been archived for
 // this long, so a quick unarchive-and-continue does not lose it.
 const TIDY_IDLE_MS = 10 * 60 * 1000;
+const isWaitingCapacity = (a) => a?.status === 'waiting_capacity' && !a?.activeTurn;
 const isBusy = (a) => Boolean(a.activeTurn || a.pendingPermissions?.length) || !['idle', 'closed', 'error'].includes(a.status);
 
 export function daemonAdapter({ connect = connectDaemon, now = () => Date.now(), idleCloseMs = 30_000 } = {}) {
@@ -423,11 +424,12 @@ export function daemonAdapter({ connect = connectDaemon, now = () => Date.now(),
       if (fastValue(after.features) !== value) throw new BridgeError(409, 'fast_not_applied', 'Paseo did not apply the Fast change');
       return statusOf(c, after);
     }),
-    send: (id, { text, messageId, images, origin = null, queue = false, force = true }) => call(async (c) => {
+    send: (id, { text, messageId, images, origin = null, source = null, queue = false, force = true }) => call(async (c) => {
       let a = await agent(c, id);
       if (a.archivedAt) throw conflict('agent_archived', 'restore the session before sending');
       if (a.pendingPermissions?.length) throw conflict('pending_decision_requires_reply', 'answer the pending decision first');
-      let busy = isBusy(a);
+      const waitingCapacity = isWaitingCapacity(a);
+      let busy = waitingCapacity ? false : isBusy(a);
       if (busy && force) {
         await c.cancelAgent(id);
         const delays = [15, 30, 60, 100, 150];
@@ -447,13 +449,15 @@ export function daemonAdapter({ connect = connectDaemon, now = () => Date.now(),
       }
       try {
         // Explicit steering preserves or interrupts the active turn according to `force`.
-        // The daemon owns exactly-once message acceptance for this stable client message id.
+        // When the session is waiting_capacity (no active turn), send directly without cancelling
+        // so owner-signed messages jump ahead via engine #drain owner-jump.
         const accepted = await c.sendMessage(id, text, {
           messageId,
           activeTurnBehavior: 'steer',
           images,
-          ...(force ? { interrupt: true } : {}),
+          ...(force && !waitingCapacity ? { interrupt: true } : {}),
           ...(origin ? { origin } : {}),
+          ...(source ? { source } : {}),
         });
         return { queued: Boolean(accepted?.queued ?? (busy && !force)) };
       } catch (error) {
@@ -470,10 +474,11 @@ export function daemonAdapter({ connect = connectDaemon, now = () => Date.now(),
         if (before.archivedAt) throw conflict('agent_archived', 'restore the session before sending');
         if (before.pendingPermissions?.length) throw conflict('pending_decision_requires_reply', 'answer the pending decision first');
       }
-      await c.cancelAgent(id);
+      const cancelled = await c.cancelAgent(id);
       const a = await agent(c, id);
       if (a.activeTurn || !['idle', 'closed', 'error'].includes(a.status)) throw conflict('stop_unconfirmed', 'Paseo has not finished stopping');
-      return { daemonStatus: a.status };
+      const dropped = Array.isArray(cancelled?.dropped) ? cancelled.dropped : [];
+      return { daemonStatus: a.status, ...(dropped.length ? { dropped } : {}) };
     }),
     decision: (id) => call(async (c) => {
       const pending = (await agent(c, id)).pendingPermissions ?? [];
@@ -552,6 +557,7 @@ function normalizeWaiting(w) {
     detail: typeof w.detail === 'string' && w.detail ? w.detail : null,
     since: typeof w.since === 'string' && w.since ? w.since : null,
     position: Number.isInteger(w.position) ? w.position : null,
+    ...(typeof w.source === 'string' && w.source ? { source: w.source } : {}),
   };
 }
 
@@ -561,7 +567,7 @@ export function snapshot(a, now) {
   const observed = { provider: a.provider, model: runningModel(a), effort };
   const waiting = normalizeWaiting(a.waiting);
   const queued = Number.isInteger(a.queued) && a.queued > 0 ? a.queued : 0;
-  const capacityQueued = Boolean(waiting) || (a.status === 'idle' && !a.activeTurn && queued > 0);
+  const capacityQueued = a.status === 'waiting_capacity' || Boolean(waiting) || (a.status === 'idle' && !a.activeTurn && queued > 0);
   return { title: a.title, daemonStatus: a.status, activeTurn: Boolean(a.activeTurn), archivedAt: a.archivedAt ?? null, engine: a.engine ?? null,
     waiting, queued,
     // The harness the session actually runs on (LAA Work's `harness`: a provider whose new sessions
@@ -575,7 +581,7 @@ export function snapshot(a, now) {
         : null,
     phase: pending.length ? 'awaiting_decision'
       : a.status === 'error' ? 'error'
-      : capacityQueued ? 'running'
+      : capacityQueued ? 'waiting_capacity'
       : a.status === 'idle' && !a.activeTurn ? 'awaiting_review'
       : a.status,
     pending,

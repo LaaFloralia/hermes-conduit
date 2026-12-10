@@ -18,7 +18,7 @@ struct LAAStudioHomeView: View {
         case principles = "Principles", references = "References", catalog = "Catalog", review = "Review"
         var id: String { rawValue }
     }
-    private enum Detail: Hashable, Identifiable {
+    enum Detail: Hashable, Identifiable {
         case piece(String), work(String), request(String), create, rules, library(Library)
         var id: Self { self }
     }
@@ -40,6 +40,7 @@ struct LAAStudioHomeView: View {
     }
 
     @EnvironmentObject private var bridge: LAABridgeSession
+    @ObservedObject private var searchRouter = LAASearchRouter.shared
     @Environment(\.laaDesktop) private var desktop
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.laaTabBarVisible) private var tabBarVisible
@@ -72,6 +73,8 @@ struct LAAStudioHomeView: View {
     @State private var reviewChecks: [String: Date] = [:]
     @Binding var section: Section
     @State private var detail: Detail?
+    @State private var pendingSectionDetail: Detail?
+    @State private var hasLoadedLiveSnapshot = false
     @State private var libraryPage: Library?
     @State private var preview: LAAAtelierWorkItem?
     @FocusState private var promptFocused: Bool
@@ -172,13 +175,27 @@ struct LAAStudioHomeView: View {
         }
         .onChange(of: section) { _, item in
             promptFocused = false
-            detail = item == .atelier ? latest.map { .piece($0.id) } : nil
+            if let pending = pendingSectionDetail {
+                detail = pending
+                pendingSectionDetail = nil
+            } else {
+                detail = item == .atelier ? latest.map { .piece($0.id) } : nil
+            }
             if desktop && item == .atelier { recentFocused = true }
         }
         .onChange(of: requestedLibraryID) { _, id in
             guard let id, let target = Library.allCases.first(where: { $0.rawValue.lowercased() == id.lowercased() }) else { return }
             requestedLibraryID = nil
             open(target)
+        }
+        .onChange(of: searchRouter.pendingStudioID, initial: true) { _, _ in
+            resolvePendingStudioTarget()
+        }
+        .onChange(of: snapshotRevision) { _, _ in
+            resolvePendingStudioTarget()
+        }
+        .onChange(of: hasLoadedLiveSnapshot) { _, _ in
+            resolvePendingStudioTarget()
         }
         .onReceive(NotificationCenter.default.publisher(for: .laaStudioChanged)) { notice in
             guard canDisplay else { return }
@@ -796,10 +813,48 @@ struct LAAStudioHomeView: View {
 
     private func clearDisplay() {
         snapshot = nil; submitted = nil; snapshotRevision += 1
+        hasLoadedLiveSnapshot = false
+        pendingSectionDetail = nil
         cachedPieces = []; sourceWorks = []; piecesByID = [:]; reviewed = [:]; reviewChecks = [:]
         detail = nil; phoneDetail = nil; libraryPage = nil; preview = nil; retryJob = nil
         dismissedJobIDs = []
         confirmDiscardReceipt = false; promptFocused = false; recentFocused = false
+    }
+
+    static func resolveStudioTarget(
+        _ id: String,
+        snapshot: LAAStudioSnapshot,
+        localRecords: [String: LAAStudioRecord]
+    ) -> Detail? {
+        let trimmed = id.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return nil }
+        if snapshot.projects.contains(where: { $0.id == trimmed }) {
+            return .work(trimmed)
+        }
+        if localRecords[trimmed] != nil || snapshot.requests.contains(where: { $0.id == trimmed }) {
+            return .request(trimmed)
+        }
+        return nil
+    }
+
+    private func resolvePendingStudioTarget() {
+        guard canDisplay, let id = searchRouter.pendingStudioID, !id.isEmpty, let snapshot else { return }
+        if let target = Self.resolveStudioTarget(id, snapshot: snapshot, localRecords: atelier.localRecords) {
+            searchRouter.pendingStudioID = nil
+            if desktop {
+                if section != .works {
+                    pendingSectionDetail = target
+                    section = .works
+                } else {
+                    detail = target
+                }
+            } else {
+                section = .works
+                phoneDetail = target
+            }
+        } else if hasLoadedLiveSnapshot {
+            searchRouter.pendingStudioID = nil
+        }
     }
 
     private func updatePresentation(_ key: PresentationKey) {
@@ -871,6 +926,7 @@ struct LAAStudioHomeView: View {
         do {
             let result = try await LAAStudioData.snapshot(bridge)
             guard authorization == currentPresentation, !Task.isCancelled else { return }
+            hasLoadedLiveSnapshot = true
             atelier.observe(result)
             if !result.sameContent(as: snapshot) {
                 if snapshot?.projects != result.projects || snapshot?.requests != result.requests { snapshotRevision += 1 }

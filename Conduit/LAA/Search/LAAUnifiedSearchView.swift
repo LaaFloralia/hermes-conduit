@@ -9,6 +9,8 @@ struct LAAUnifiedSearchView: View {
     @ObservedObject private var router = LAASearchRouter.shared
     @StateObject private var engine: LAASearchEngine
     @State private var selectedItemID: String?
+    @FocusState private var searchFocused: Bool
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     private let onOpenURL: ((URL) -> Void)?
     private let onSelectTab: ((LAATab) -> Void)?
     private let isFixture: Bool
@@ -49,7 +51,9 @@ struct LAAUnifiedSearchView: View {
                 LAACloseButton(label: LAASearchCopy.cancel) { router.isPresented = false }
                     .accessibilityIdentifier("unifiedSearch.close")
             }
-            LAASearchField(placeholder: LAASearchCopy.placeholder, text: $engine.query, identifier: "unifiedSearch.field", glass: true)
+            LAASearchField(placeholder: LAASearchCopy.placeholder, text: $engine.query,
+                           identifier: "unifiedSearch.field", focus: $searchFocused, glass: true)
+                .onSubmit { _ = openSubmitted() }
                 .padding(.horizontal, LAASpacing.x1)
             domainChips
             content
@@ -68,9 +72,19 @@ struct LAAUnifiedSearchView: View {
         }
         .onAppear {
             guard !isFixture else { return }
+            searchFocused = true
+            Task { @MainActor in
+                await Task.yield()
+                searchFocused = true
+            }
             if engine.query.isEmpty, !router.initialQuery.isEmpty { engine.query = router.initialQuery }
             if engine.selectedDomain == nil { engine.selectedDomain = router.initialDomain }
             engine.search(appState: appState, bridge: bridge)
+        }
+        .onChange(of: engine.groups) { _, _ in
+            if let current = selectedItemID, !allFlatItems.contains(where: { $0.id == current }) {
+                selectedItemID = nil
+            }
         }
         .onChange(of: engine.query) { _, _ in
             guard !isFixture else { return }
@@ -184,26 +198,34 @@ struct LAAUnifiedSearchView: View {
     }
 
     private var resultScroll: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: LAASpacing.x5) {
-                if engine.state == .offline {
-                    notice(text: "\(LAASearchCopy.offline) — \(LAASearchCopy.offlineHint)", systemImage: "wifi.slash")
+        ScrollViewReader { proxy in
+            ScrollView {
+                VStack(alignment: .leading, spacing: LAASpacing.x5) {
+                    if engine.state == .offline {
+                        notice(text: "\(LAASearchCopy.offline) — \(LAASearchCopy.offlineHint)", systemImage: "wifi.slash")
+                    }
+                    if case .error(let message) = engine.state {
+                        errorCard(message: message)
+                    }
+                    if !engine.degradedDomains.isEmpty {
+                        notice(text: "\(LAASearchCopy.degraded): \(engine.degradedDomains.joined(separator: ", "))", systemImage: "exclamationmark.circle")
+                    }
+                    if engine.state == .noResults {
+                        statusCard(title: LAASearchCopy.noResults, detail: LAASearchCopy.noResultsHint, systemImage: "magnifyingglass")
+                    }
+                    ForEach(engine.groups) { group in
+                        groupView(group)
+                    }
+                    alstroemeriaCard
                 }
-                if case .error(let message) = engine.state {
-                    errorCard(message: message)
-                }
-                if !engine.degradedDomains.isEmpty {
-                    notice(text: "\(LAASearchCopy.degraded): \(engine.degradedDomains.joined(separator: ", "))", systemImage: "exclamationmark.circle")
-                }
-                if engine.state == .noResults {
-                    statusCard(title: LAASearchCopy.noResults, detail: LAASearchCopy.noResultsHint, systemImage: "magnifyingglass")
-                }
-                ForEach(engine.groups) { group in
-                    groupView(group)
-                }
-                alstroemeriaCard
+                .padding(.bottom, LAASpacing.x6)
             }
-            .padding(.bottom, LAASpacing.x6)
+            .onChange(of: selectedItemID) { _, id in
+                guard let id else { return }
+                withAnimation(reduceMotion ? nil : .snappy(duration: 0.15)) {
+                    proxy.scrollTo(id, anchor: .center)
+                }
+            }
         }
         .accessibilityIdentifier("unifiedSearch.results")
     }
@@ -224,6 +246,7 @@ struct LAAUnifiedSearchView: View {
                         resultRow(item)
                     }
                     .buttonStyle(.plain)
+                    .id(item.id)
                     .accessibilityIdentifier("unifiedSearch.result.\(item.id)")
                     if index + 1 < group.items.count { separator }
                 }
@@ -377,22 +400,45 @@ struct LAAUnifiedSearchView: View {
     }
 
     private func moveSelection(by delta: Int) -> KeyPress.Result {
-        let flat = allFlatItems
-        guard !flat.isEmpty else { return .ignored }
-        guard let current = selectedItemID, let idx = flat.firstIndex(where: { $0.id == current }) else {
-            selectedItemID = delta >= 0 ? flat.first?.id : flat.last?.id
-            return .handled
+        guard let next = LAASearchKeyboard.nextSelection(current: selectedItemID, in: allFlatItems, delta: delta) else {
+            return .ignored
         }
-        let next = max(0, min(flat.count - 1, idx + delta))
-        selectedItemID = flat[next].id
+        selectedItemID = next
         return .handled
     }
 
     private func openSelected() -> KeyPress.Result {
-        let flat = allFlatItems
-        guard let current = selectedItemID, let item = flat.first(where: { $0.id == current }) else { return .ignored }
+        guard let item = LAASearchKeyboard.itemToOpen(selectedID: selectedItemID, in: allFlatItems, allowFirstFallback: false) else {
+            return .ignored
+        }
         open(item)
         return .handled
+    }
+
+    private func openSubmitted() -> KeyPress.Result {
+        guard let item = LAASearchKeyboard.itemToOpen(selectedID: selectedItemID, in: allFlatItems, allowFirstFallback: true) else {
+            return .ignored
+        }
+        open(item)
+        return .handled
+    }
+}
+
+enum LAASearchKeyboard {
+    static func nextSelection(current: String?, in items: [LAASearchResultItem], delta: Int) -> String? {
+        guard !items.isEmpty else { return nil }
+        guard let current, let idx = items.firstIndex(where: { $0.id == current }) else {
+            return delta >= 0 ? items.first?.id : items.last?.id
+        }
+        let next = max(0, min(items.count - 1, idx + delta))
+        return items[next].id
+    }
+
+    static func itemToOpen(selectedID: String?, in items: [LAASearchResultItem], allowFirstFallback: Bool) -> LAASearchResultItem? {
+        if let selectedID, let selected = items.first(where: { $0.id == selectedID }) {
+            return selected
+        }
+        return allowFirstFallback ? items.first : nil
     }
 }
 

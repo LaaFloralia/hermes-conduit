@@ -319,7 +319,8 @@ struct LAABrainView: View {
                                       guard desktopNotes.indices.contains(index) else { return }
                                       desktopSelection = LAABrainReference(file: desktopNotes[index], includeInbox: includeInbox)
                                   },
-                                  open: {}) {
+                                  open: {},
+                                  clear: { desktopSelection = nil }) {
                     VStack(alignment: .leading, spacing: LAASpacing.x4) {
                         #if !targetEnvironment(macCatalyst)
                         sourceSelector

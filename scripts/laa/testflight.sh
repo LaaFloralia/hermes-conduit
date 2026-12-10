@@ -39,10 +39,17 @@ storage=/Users/laa/hq/harness/build_storage.py
 slot=/Users/laa/hq/harness/build-slot.sh
 jobs="${LAA_XCODE_JOBS:-4}"
 case "$jobs" in [1-9]) ;; *) printf 'error: LAA_XCODE_JOBS must be 1-9\n' >&2; exit 2;; esac
+clean_dd="${LAA_RELEASE_CLEAN:-0}"
+for arg in "$@"; do
+  case "$arg" in
+    --clean) clean_dd=1 ;;
+    *) echo "usage: $0 [--clean]" >&2; exit 2 ;;
+  esac
+done
 # Serialize this app's upload, but release both locks while Apple processes it.
 # The next build number is chosen only after the preceding upload has finished.
 if [ "${LAA_TF_BUILD_PHASE:-}" != 1 ]; then
-  lock_dir="$HOME/.local/state/laa-release-locks"
+  lock_dir="${LAA_RELEASE_LOCK_DIR:-$HOME/.local/state/laa-release-locks}"
   mkdir -p "$lock_dir"
   result_file="$(mktemp "$lock_dir/laa-ios-result.XXXXXX")"
   trap 'rm -f "$result_file"' EXIT
@@ -50,7 +57,7 @@ if [ "${LAA_TF_BUILD_PHASE:-}" != 1 ]; then
   LAA_BUILD_PRIORITY=release LAA_BUILD_LABEL=hortensia-testflight LAA_BUILD_MIN_START_GIB="${LAA_BUILD_MIN_START_GIB:-88}" \
     /usr/bin/python3 /Users/laa/hq/harness/lock_run.py "$lock_dir/laa-ios.lock" 5400 \
     /bin/bash "$slot" /usr/bin/python3 "$storage" guard \
-    /usr/bin/env LAA_TF_BUILD_PHASE=1 LAA_TF_RESULT_FILE="$result_file" /bin/bash "$repo/scripts/laa/testflight.sh" "$@"
+    /usr/bin/env LAA_TF_BUILD_PHASE=1 LAA_TF_RESULT_FILE="$result_file" LAA_RELEASE_CLEAN="$clean_dd" /bin/bash "$repo/scripts/laa/testflight.sh" "$@"
   build_number="$(cat "$result_file")"
   case "$build_number" in ''|*[!0-9]*) echo 'error: build number was not returned' >&2; exit 1;; esac
   if [ "${LAA_EXPORT_DESTINATION:-upload}" = upload ]; then
@@ -93,7 +100,9 @@ cleanup() {
   [ -z "$local_spec" ] || rm -f "$local_spec" || cleanup_failed=1
   [ -z "$package" ] || rm -rf "$package" || cleanup_failed=1
   [ -z "$options" ] || rm -f "$options" || cleanup_failed=1
-  [ "$derived_touched" -eq 0 ] || rm -rf "$work/DerivedData" || cleanup_failed=1
+  if [ "$derived_touched" -eq 1 ] && [ -n "${work:-}" ] && [ -d "$work/DerivedData" ]; then
+    rm -rf "$work/DerivedData" || cleanup_failed=1
+  fi
   if [ "$archive_started" -eq 1 ] && [ "$archive_complete" -eq 0 ]; then
     rm -rf "$archive" || cleanup_failed=1
   fi
@@ -204,6 +213,21 @@ fi
 # sha256 3e3a8946f27510133e3feed04d05fa23505bbe366e977620503bfc7986c2b78f —
 # and the project links that copy instead. Unset, SwiftPM resolves the
 # package as usual, which is what CI does.
+# Auto-use cached WebRTC XCFramework on /Volumes/LAA-Build when present (B7).
+if [ -z "${LAA_WEBRTC_XCFRAMEWORK:-}" ] && [ "${LAA_WEBRTC_AUTO_CACHE:-1}" != 0 ]; then
+  _default_webrtc="/Volumes/LAA-Build/Caches/hortensia-packages/artifacts/webrtc/WebRTC/WebRTC.xcframework"
+  if [ -f "$_default_webrtc/Info.plist" ]; then
+    LAA_WEBRTC_XCFRAMEWORK="$_default_webrtc"
+  fi
+fi
+
+# Persistent release DerivedData (B7) — wipe only on --clean / LAA_RELEASE_CLEAN=1.
+derived_data="${LAA_RELEASE_DERIVED_DATA:-$HOME/Library/Caches/laa-build/release-dd/hortensia-ios}"
+if [ "${clean_dd:-0}" = 1 ]; then
+  rm -rf "$derived_data"
+fi
+mkdir -p "$derived_data"
+
 spec=project-laa.yml
 if [ -n "${LAA_WEBRTC_XCFRAMEWORK:-}" ]; then
   [ -d "$LAA_WEBRTC_XCFRAMEWORK" ] || fail "LAA_WEBRTC_XCFRAMEWORK is not a directory: $LAA_WEBRTC_XCFRAMEWORK"
@@ -254,12 +278,11 @@ fi
 # the archive that follows finds the packages already checked out.
 if [ -z "${LAA_WEBRTC_XCFRAMEWORK:-}" ]; then
   echo "Resolving Swift packages (no credentials consulted)..."
-  derived_touched=1
   if ! env -u ASC_KEY xcodebuild -resolvePackageDependencies -jobs "$jobs" \
       -project Conduit.xcodeproj \
       -scheme Conduit \
       -scmProvider system \
-      -derivedDataPath "$work/DerivedData" > "$work/resolve.log" 2>&1; then
+      -derivedDataPath "$derived_data" > "$work/resolve.log" 2>&1; then
     grep -E "error:|could not|failed" "$work/resolve.log" | head -n 10 || true
     fail "Swift package resolution failed; see $work/resolve.log (nothing prompted for a password)"
   fi
@@ -285,14 +308,13 @@ extra=()
 #    and makes the profiles the archive needs.
 echo "Archiving Release for generic iOS..."
 log="$work/archive.log"
-derived_touched=1
 if ! env -u ASC_KEY xcodebuild archive -jobs "$jobs" -hideShellScriptEnvironment \
     -project Conduit.xcodeproj \
     -scheme Conduit \
     -configuration Release \
     -destination 'generic/platform=iOS' \
     -archivePath "$archive" \
-    -derivedDataPath "$work/DerivedData" \
+    -derivedDataPath "$derived_data" \
     "${auth[@]}" \
     DEVELOPMENT_TEAM="$team" \
     CURRENT_PROJECT_VERSION="$build_number" \
@@ -303,6 +325,13 @@ if ! env -u ASC_KEY xcodebuild archive -jobs "$jobs" -hideShellScriptEnvironment
 fi
 [ -d "$archive" ] || fail "xcodebuild reported success but left no $archive"
 archive_complete=1
+if [ -f /Users/laa/hq/harness/app_gate.py ] && commit_sha="$(git -C "$repo" rev-parse HEAD 2>/dev/null)"; then
+  dirty_flag=()
+  [ -z "$(git -C "$repo" status --porcelain 2>/dev/null)" ] || dirty_flag=(--dirty)
+  /usr/bin/python3 /Users/laa/hq/harness/app_gate.py receipt hortensia \
+    --commit "$commit_sha" --platform ios --scheme Conduit --archive "$archive" \
+    ${dirty_flag[@]+"${dirty_flag[@]}"} >/dev/null 2>&1 || true
+fi
 echo "Archived: $archive"
 echo "  version $(plutil -extract ApplicationProperties.CFBundleShortVersionString raw -o - "$archive/Info.plist" 2>/dev/null || echo '?')" \
      "build $(plutil -extract ApplicationProperties.CFBundleVersion raw -o - "$archive/Info.plist" 2>/dev/null || echo '?')"

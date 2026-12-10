@@ -477,7 +477,7 @@ export function createBridge({
           deviceId: device.id,
           key: idempotencyKey,
           httpStatus: result.status,
-          response: result.data,
+          response: result.idempotencyData ?? result.data,
           now: now(),
         }));
       }

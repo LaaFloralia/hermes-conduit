@@ -125,6 +125,10 @@ enum LAAWorkDesktopList {
     static func sessionsCacheTarget(archived: Bool) -> String {
         archived ? "archived" : "list"
     }
+
+    static func matchingSession(for target: String, in sessions: [LAAWorkSession]) -> LAAWorkSession? {
+        sessions.first(where: { $0.id == target }) ?? sessions.first(where: { $0.delegateSessionId == target })
+    }
 }
 
 /// Keeps pointer hover state local to each row so moving the cursor across a
@@ -148,6 +152,7 @@ struct LAAWorkDesktopSessionsView: View {
     @Environment(\.scenePhase) private var scenePhase
     @ObservedObject var drafts: ComposerDraftStore
     @ObservedObject private var sessionCache = LAAWorkSessionCache.shared
+    @ObservedObject private var linkRequest = LAAWorkLinkRequest.shared
     let refreshID: Int
     var createID = 0
     var onCreateConsumed: () -> Void = {}
@@ -322,19 +327,10 @@ struct LAAWorkDesktopSessionsView: View {
         .accessibilityIdentifier("work.desktop.sessions")
         .laaWorkArchivePrompt($archivePrompt)
         #if targetEnvironment(macCatalyst)
-        .onAppear {
-            guard !panesRestored else { return }
-            panesRestored = true
-            panes = LAAWorkPaneLayout.decoded(storedPanes)
-            #if DEBUG
-            // `-laa-work-panes S2,S3:v,S5` opens those sessions side by side
-            // (`:v` stacks a pane under the previous one), for the window
-            // shots without driving the mouse.
-            if let preset = LAAWorkPanePreset.launched { panes = preset }
-            #endif
-        }
+        .onAppear { ensurePanesRestored() }
         .onChange(of: panes) { _, value in storedPanes = value.encoded }
         #endif
+        .task(id: linkRequest.generation) { await openLinkedSession() }
         // Edit is a modal form; opening a session stays in the pane beside the list.
         .sheet(item: $editingProject, onDismiss: { reloadID += 1 }) { project in
             LAAWorkProjectEditor(project: project, canEditInstructions: true, drafts: drafts).environmentObject(bridge)
@@ -463,8 +459,72 @@ struct LAAWorkDesktopSessionsView: View {
         }
     }
 
+    private func ensurePanesRestored() {
+        #if targetEnvironment(macCatalyst)
+        guard !panesRestored else { return }
+        panesRestored = true
+        panes = LAAWorkPaneLayout.decoded(storedPanes)
+        #if DEBUG
+        // `-laa-work-panes S2,S3:v,S5` opens those sessions side by side
+        // (`:v` stacks a pane under the previous one), for the window
+        // shots without driving the mouse.
+        if let preset = LAAWorkPanePreset.launched { panes = preset }
+        #endif
+        #endif
+    }
+
+    @MainActor private func openResolvedSession(_ id: String, archived: Bool) {
+        ensurePanesRestored()
+        #if targetEnvironment(macCatalyst)
+        knownIDs.insert(id)
+        #endif
+        if showArchived != archived { showArchived = archived }
+        if searching { search = "" }
+        select(id)
+        scrollTargetID = id
+    }
+
+    @MainActor private func openLinkedSession() async {
+        guard let target = linkRequest.sessionTarget,
+              linkRequest.claim("work.desktop.sessions") != nil else { return }
+        if let known = LAAWorkDesktopList.matchingSession(for: target, in: sessions) {
+            openResolvedSession(known.id, archived: known.isArchived)
+            return
+        }
+        if let id = linkRequest.sessionID {
+            openResolvedSession(id, archived: showArchived)
+            guard bridge.status == .paired else { return }
+            if let row: LAAWorkSession = try? await bridge.read("/v1/sessions/\(id)"), !Task.isCancelled {
+                if row.isArchived != showArchived {
+                    showArchived = row.isArchived
+                }
+                scrollTargetID = row.id
+            }
+            return
+        }
+        guard bridge.status == .paired else { return }
+        do {
+            let rows: [LAAWorkSession] = try await LAAWorkPaging.all(
+                bridge, "/v1/sessions", query: [URLQueryItem(name: "scope", value: "all")]
+            )
+            guard !Task.isCancelled else { return }
+            guard let row = LAAWorkDesktopList.matchingSession(for: target, in: rows) else {
+                failure = "リンク先の会話を確認できません。"
+                return
+            }
+            openResolvedSession(row.id, archived: row.isArchived)
+        } catch is CancellationError {
+            return
+        } catch {
+            if !Task.isCancelled {
+                failure = "リンク先の会話を読み取れません。再接続して確認してください。"
+            }
+        }
+    }
+
     @MainActor private func load() async {
         guard bridge.status == .paired else { return }
+        ensurePanesRestored()
         let archived = showArchived
         let sessionsTarget = LAAWorkDesktopList.sessionsCacheTarget(archived: archived)
         let projectsTarget = "projects:list"

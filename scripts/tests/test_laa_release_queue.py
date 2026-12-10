@@ -36,7 +36,9 @@ fi
             log = root / 'timeline'
             home = root / 'home'
             home.mkdir()
-            common = dict(os.environ, HOME=str(home), PATH=f'{node.parent}:/usr/bin:/bin',
+            common = {k: v for k, v in os.environ.items() if not k.startswith(('LAA_TF_', 'LAA_BUILD_', 'LAA_RELEASE_'))}
+            common.update(HOME=str(home), PATH=f'{node.parent}:/usr/bin:/bin',
+                          LAA_RELEASE_LOCK_DIR=str(root / 'release-locks'),
                           TEST_SLOT=str(root / 'slot.lock'), TEST_LOG=str(log),
                           LAA_BRIDGE_URL='https://bridge.fixture.ts.net:8445',
                           LAA_RELAY_PUBLIC_URL='https://relay.example.test:9443')

@@ -13,6 +13,8 @@ struct LAAWorkDecision: Codable {
 }
 struct LAAWorkSessionDecision: View {
     @EnvironmentObject private var bridge: LAABridgeSession
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.laaForceReduceMotion) private var laaForceReduceMotion
     let sessionID: String
     @ObservedObject var drafts: ComposerDraftStore
     let onReply: () -> Void
@@ -146,7 +148,17 @@ struct LAAWorkSessionDecision: View {
             failure = "前の回答の結果が未確認です。内容を更新して、消化されたか確認してください。"; return
         }
         guard let data = try? JSONEncoder().encode(payload), let submission = LAAWorkDrafts.reserve(drafts, key: key, text: decision, body: data, idempotency: LAABridgeIdempotencyKey()) else {
+            Haptics.error()
             failure = "回答を端末へ保存できません。"; return
+        }
+        if decision == "answer" {
+            #if !targetEnvironment(macCatalyst)
+            UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
+            #endif
+            LAASendEffect.trigger(id: submission.id, reduceMotion: reduceMotion || laaForceReduceMotion)
+            Haptics.medium()
+        } else {
+            Haptics.light()
         }
         Task { await perform(submission) }
     }

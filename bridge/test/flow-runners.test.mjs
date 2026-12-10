@@ -300,4 +300,5 @@ test('internal flow: true allows unlisted subscription profile neon-medium via r
   });
   await runner.send({ sessionId: 'ses_1111111111111111', messageId: 'm-wire', text: 'rework' });
   assert.equal(seenSends[0].body.delivery, 'now');
+  assert.equal(seenSends[0].source, 'flow');
 });

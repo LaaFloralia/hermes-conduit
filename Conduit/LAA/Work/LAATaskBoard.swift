@@ -356,6 +356,13 @@ struct LAATaskBoard: Equatable {
         return lhs.updatedAt > rhs.updatedAt
     }
 
+    static func matchingTask(for target: String, in items: [LAALinearTask]) -> LAALinearTask? {
+        let trimmed = target.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return nil }
+        return items.first { $0.id == trimmed }
+            ?? items.first { $0.identifier.caseInsensitiveCompare(trimmed) == .orderedSame }
+    }
+
     static func group(_ rows: [LAATaskRowModel], by grouping: LAATaskGrouping) -> [LAATaskSection] {
         switch grouping {
         case .genre:

@@ -39,7 +39,7 @@ import { settleLocalImages } from './local-images.mjs';
 import { daemonSessionID, snapshot } from './daemon.mjs';
 import { collectPinnedSets, hasPinnedInTree, isPinnedLabel } from './pin-guard.mjs';
 import { pendingChanged } from './store.mjs';
-import { KEEP_SENT, MAX_ATTEMPTS, MAX_QUEUED, nextQueued, outboxEntries, queuedEntries, readiness } from './outbox.mjs';
+import { KEEP_SENT, MAX_ATTEMPTS, MAX_QUEUED, nextQueued, outboxEntries, queuedEntries, readiness as outboxReadiness } from './outbox.mjs';
 import { fastAvailable, fastValue } from './features.mjs';
 import { attributeReplies, foldModelLog, lastModelChange, markOwnerChange } from './model-log.mjs';
 import { quickReply } from './quick-reply.mjs';
@@ -54,6 +54,26 @@ import { admitRoute, gradeSession, raiseGrade, planRoute, isStandingProfile, ROU
 // Kept exported from here for callers and tests that read a feature list
 // without the service; the shapes themselves live in features.mjs.
 export { fastValue } from './features.mjs';
+
+// D5: map `waiting_capacity` (and capacity-held snapshots with no active turn) to `'waiting'`
+// rather than `'working'`, so the composer stays enabled for owner-jump without interrupting.
+export function sessionReadiness(status) {
+  if (!status || typeof status !== 'object') return 'unknown';
+  if (status.phase === 'awaiting_decision'
+    || (Array.isArray(status.pending) && status.pending.length > 0)
+    || (status.pending && typeof status.pending === 'object' && Number(status.pending.count) > 0)) {
+    return 'decision';
+  }
+  if (status.activeTurn === true) return 'working';
+  const state = typeof status.daemonStatus === 'string' ? status.daemonStatus.toLowerCase() : '';
+  if (state === 'waiting_capacity'
+    || status.phase === 'waiting_capacity'
+    || (Boolean(status.waiting) && state !== 'running' && state !== 'initializing')) {
+    return 'waiting';
+  }
+  return outboxReadiness(status);
+}
+export { sessionReadiness as readiness };
 
 export const CHILD_NAME_PREFIX = '子｜';
 const REQUEST_ID_PATTERN = /^[A-Za-z0-9._:-]{1,200}$/;
@@ -288,7 +308,7 @@ export function createSessionService({
       for (const sid of Array.isArray(requirement.sessionIds) ? requirement.sessionIds : []) {
         const activeRow = sessionStore.get(sid);
         if (!activeRow || activeRow.archivedAt || activeRow.daemonArchivedAt || activeRow.daemonDeletedAt) continue;
-        if (['created', 'running', 'starting', 'awaiting_decision'].includes(activeRow.phase)
+        if (['created', 'running', 'starting', 'waiting_capacity', 'awaiting_decision'].includes(activeRow.phase)
           && activeRow.daemonStatus !== 'idle' && activeRow.daemonStatus !== 'closed') {
           throw conflict('requirement_session_active', `requirement ${requirement.id} already has active session ${activeRow.id}`, {
             details: { requirementId: requirement.id, sessionId: activeRow.id, phase: activeRow.phase },
@@ -1061,7 +1081,7 @@ export function createSessionService({
     return record;
   }
 
-  function enqueue(id, { messageId, text, reason = null, status }) {
+  function enqueue(id, { messageId, text, reason = null, source = null, status }) {
     const current = requireFollowUpTarget(id, status);
     if (!outboxHas(current, messageId) && queuedEntries(current).length >= MAX_QUEUED) {
       throw new BridgeError(429, 'queue_full', `the session already holds ${MAX_QUEUED} unsent messages; let the current turn finish`);
@@ -1076,6 +1096,7 @@ export function createSessionService({
         queuedAt: new Date(now()).toISOString(),
         attempts: 0,
         ...(reason ? { reason } : {}),
+        ...(source ? { source } : {}),
       });
       return [{
         type: 'session.message.queued',
@@ -1193,10 +1214,18 @@ export function createSessionService({
     }
     const owned = ownerMessages.get(entry.id) === sha(entry.text);
     const origin = owned ? signWorkOrigin({ agentId: activeRecord.delegate.sessionId, messageId: entry.id, text: entry.text }) : null;
+    const source = typeof entry.source === 'string' && entry.source ? entry.source : (owned ? 'bridge' : null);
     if (daemon) {
-      await daemon.send(activeRecord.delegate.sessionId, { text: entry.text, messageId: entry.id, images: stagedImages(activeRecord.id, entry.id), origin, force });
+      await daemon.send(activeRecord.delegate.sessionId, {
+        text: entry.text,
+        messageId: entry.id,
+        images: stagedImages(activeRecord.id, entry.id),
+        origin,
+        ...(source ? { source } : {}),
+        force,
+      });
     } else {
-      await adapter.send({ requestId: activeRecord.delegate.requestId, messageId: entry.id, text: entry.text, ...(origin ? { ownerSignature: origin } : {}), force, interrupt: force });
+      await adapter.send({ requestId: activeRecord.delegate.requestId, messageId: entry.id, text: entry.text, ...(origin ? { ownerSignature: origin } : {}), ...(source ? { source } : {}), force, interrupt: force });
     }
     ownerMessages.delete(entry.id);
   }
@@ -1238,7 +1267,8 @@ export function createSessionService({
         } catch {
           return;
         }
-        if (!observation.available || readiness(observation.status) !== 'ready') return;
+        const ready = sessionReadiness(observation.status);
+        if (!observation.available || (ready !== 'ready' && ready !== 'waiting')) return;
         const current = sessionStore.get(id);
         if (followUpBlock(current, observation.status)) return;
         // The row may have been withdrawn while the status was read.
@@ -1301,8 +1331,8 @@ export function createSessionService({
   /// turn is then interrupted (or delivered with immediate interrupt on adapters
   /// that handle interruption in `send`) and marked sent at once. The stable
   /// message id keeps a retry from delivering it twice.
-  async function sendNow(id, { messageId, text }) {
-    let session = enqueue(id, { messageId, text, reason: 'interrupt' });
+  async function sendNow(id, { messageId, text, source = null }) {
+    let session = enqueue(id, { messageId, text, reason: 'interrupt', source });
     if (daemon || typeof adapter?.interrupt === 'function') {
       try {
         await interruptSession(id, { protectDecision: true });
@@ -1319,7 +1349,7 @@ export function createSessionService({
     }
     const current = requireFollowUpTarget(id);
     try {
-      await deliver(current, { id: messageId, text }, { force: true });
+      await deliver(current, { id: messageId, text, source }, { force: true });
     } catch (err) {
       const code = err instanceof BridgeError ? err.code : 'send_failed';
       if (code === 'pending_decision_requires_reply') {
@@ -1336,13 +1366,14 @@ export function createSessionService({
     return { session, queued: false };
   }
 
-  async function sendMessage({ id, body = {}, key, owner = false }) {
+  async function sendMessage({ id, body = {}, key, owner = false, source = null }) {
     switcher.assertUnlocked(id);
     const record = requireFollowUpTarget(id);
     const text = asText(body.message ?? body.text, 'message', { verbatim: true });
     const messageId = body.messageId === undefined || body.messageId === null
       ? `msg_${sha(`${id}|${key ?? ''}`).slice(0, 24)}`
       : asText(body.messageId, 'messageId', { max: 200 });
+    const effectiveSource = typeof source === 'string' && source ? source : (owner ? 'bridge' : null);
 
     // Force-send default: omitted, "now", and legacy "queue" all interrupt and
     // deliver immediately when no human decision gate is pending.
@@ -1366,23 +1397,24 @@ export function createSessionService({
         entry.attempts = 0;
         entry.reason = 'retry';
         entry.queuedAt = new Date(now()).toISOString();
+        if (effectiveSource) entry.source = effectiveSource;
         delete entry.error;
         return [{ type: 'session.message.queued', payload: { messageId, chars: count(entry.text ?? ''), reason: 'retry' } }];
       });
       const before = await observe(id, { force: true, flush: false }).catch((err) => ({ available: false, code: err instanceof BridgeError ? err.code : 'delegation_failed' }));
       if (before.code === 'not_found') throw notFound('session not found');
       const current = requireFollowUpTarget(id, before.status);
-      const state = readiness(before.status);
+      const state = sessionReadiness(before.status);
       if (state === 'decision' || (daemon && before.available === false && ENGINE_DOWN.has(before.code))) {
         queuedSessions.add(id);
         return { session: updated?.record ?? requireSession(id), queued: true };
       }
       if (state === 'working') {
         queuedSessions.add(id);
-        return sendNow(id, { messageId, text });
+        return sendNow(id, { messageId, text, source: effectiveSource });
       }
       try {
-        await deliver(current, { id: messageId, text }, { force: true });
+        await deliver(current, { id: messageId, text, source: effectiveSource }, { force: true });
       } catch (err) {
         if (err instanceof BridgeError && err.code === 'pending_decision_requires_reply') {
           queuedSessions.add(id);
@@ -1391,7 +1423,7 @@ export function createSessionService({
         }
         if (err instanceof BridgeError && err.code === 'session_busy') {
           queuedSessions.add(id);
-          return sendNow(id, { messageId, text });
+          return sendNow(id, { messageId, text, source: effectiveSource });
         }
         if (daemon && err instanceof BridgeError && err.code === 'paseo_unavailable') {
           queuedSessions.add(id);
@@ -1408,39 +1440,39 @@ export function createSessionService({
     const current = requireFollowUpTarget(id, before.status);
     if (before.code === 'not_found') throw notFound('session not found');
     const canHoldForDecision = owner || delivery === 'queue';
-    const state = readiness(before.status);
+    const state = sessionReadiness(before.status);
     if (state === 'decision') {
-      if (canHoldForDecision) return { session: enqueue(id, { messageId, text }), queued: true };
+      if (canHoldForDecision) return { session: enqueue(id, { messageId, text, source: effectiveSource }), queued: true };
       throw conflict('pending_decision_requires_reply', 'answer the pending decision first');
     }
     if (state === 'working') {
-      return sendNow(id, { messageId, text });
+      return sendNow(id, { messageId, text, source: effectiveSource });
     }
     // The Work engine is down or draining (a restart): hold the message on the
     // Mac and deliver it when the engine answers, instead of a 503 that left
     // it nowhere (2026-11-28 restart loop). The engine dedupes message ids.
     if (daemon && before.available === false && ENGINE_DOWN.has(before.code)) {
-      return { session: enqueue(id, { messageId, text, reason: 'engine_unreachable' }), queued: true };
+      return { session: enqueue(id, { messageId, text, reason: 'engine_unreachable', source: effectiveSource }), queued: true };
     }
 
     try {
-      await deliver(current, { id: messageId, text }, { force: true });
+      await deliver(current, { id: messageId, text, source: effectiveSource }, { force: true });
     } catch (err) {
       // A decision appeared after the preflight. Hold the text, never answer it.
       if (err instanceof BridgeError && err.code === 'pending_decision_requires_reply') {
         const observed = await observe(id, { force: true }).catch(() => null);
         if (canHoldForDecision) {
           if (observed?.code === 'not_found') throw notFound('session not found');
-          return { session: enqueue(id, { messageId, text, status: observed?.status }), queued: true };
+          return { session: enqueue(id, { messageId, text, source: effectiveSource, status: observed?.status }), queued: true };
         }
         throw err;
       }
       // The turn started between the read and the send: interrupt and deliver immediately.
       if (err instanceof BridgeError && err.code === 'session_busy') {
-        return sendNow(id, { messageId, text });
+        return sendNow(id, { messageId, text, source: effectiveSource });
       }
       if (daemon && err instanceof BridgeError && err.code === 'paseo_unavailable') {
-        return { session: enqueue(id, { messageId, text, reason: 'engine_unreachable' }), queued: true };
+        return { session: enqueue(id, { messageId, text, reason: 'engine_unreachable', source: effectiveSource }), queued: true };
       }
       throw err;
     }
@@ -1636,14 +1668,23 @@ export function createSessionService({
     const result = daemon
       ? await daemon.stop(record.delegate.sessionId, { protectDecision })
       : await adapter.interrupt({ requestId: record.delegate.requestId, protectDecision });
+    const dropped = Array.isArray(result?.dropped) ? result.dropped : [];
     const updated = sessionStore.update(id, (current) => {
       current.daemonStatus = result?.daemonStatus ?? current.daemonStatus;
       current.phase = 'awaiting_review';
-      return [{ type: 'session.interrupted', payload: { daemonStatus: current.daemonStatus } }];
+      current.waiting = null;
+      current.queued = 0;
+      return [{
+        type: 'session.interrupted',
+        payload: {
+          daemonStatus: current.daemonStatus,
+          ...(dropped.length ? { dropped: dropped.map((item) => ({ messageId: item?.messageId ?? null, owner: item?.owner === true })) } : {}),
+        },
+      }];
     });
     observations.delete(id);
     invalidateSync();
-    return { session: updated.record };
+    return { session: dropped.length ? { ...updated.record, dropped } : updated.record, dropped };
   }
 
   async function stopSession(id) {
@@ -1908,7 +1949,8 @@ export function createSessionService({
     // A turn that just ended releases the owner's held follow-up now, on the
     // read the app is already making, instead of on the next timer tick. The
     // guard inside flushQueue keeps a nested read from draining twice.
-    if (flush && result.available && queuedSessions.has(id) && readiness(result.status) === 'ready') {
+    const ready = result.available ? sessionReadiness(result.status) : null;
+    if (flush && result.available && queuedSessions.has(id) && (ready === 'ready' || ready === 'waiting')) {
       void flushQueue(id).catch(() => {});
     }
     return result;
@@ -2061,6 +2103,10 @@ export function createSessionService({
       modelSwitch: record.modelSwitch ? { phase: record.modelSwitch.phase, target: record.modelSwitch.target } : null,
       phase: record.phase,
       daemonStatus: record.daemonStatus ?? null,
+      waiting: record.waiting ?? null,
+      queued: Number.isInteger(record.queued) && record.queued > 0 ? record.queued : 0,
+      readiness: sessionReadiness(record),
+      ...(Array.isArray(record.dropped) ? { dropped: record.dropped } : {}),
       version: record.version,
       delegateSessionId: record.delegate?.sessionId ?? null,
       resumedFrom: record.resumedFrom ?? null,
@@ -2430,12 +2476,13 @@ function mapPhase(status) {
     case 'stopped': return 'stopped';
     case 'stop_unconfirmed': return 'stop_unconfirmed';
     case 'awaiting_decision': return 'awaiting_decision';
+    case 'waiting_capacity': return 'waiting_capacity';
     case 'error': return 'error';
     case 'closed': return 'closed';
     case 'awaiting_review':
-      return (status.waiting || (status.daemonStatus === 'idle' && Number(status.queued) > 0)) ? 'running' : 'awaiting_review';
+      return (status.waiting || status.daemonStatus === 'waiting_capacity' || (status.daemonStatus === 'idle' && Number(status.queued) > 0)) ? 'waiting_capacity' : 'awaiting_review';
     default:
-      if (status.waiting || (status.daemonStatus === 'idle' && Number(status.queued) > 0)) return 'running';
+      if (status.waiting || status.daemonStatus === 'waiting_capacity' || (status.daemonStatus === 'idle' && Number(status.queued) > 0)) return 'waiting_capacity';
       return status.daemonStatus === 'idle' ? 'awaiting_review' : 'running';
   }
 }

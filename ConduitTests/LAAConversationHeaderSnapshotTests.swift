@@ -76,13 +76,13 @@ final class LAAConversationHeaderSnapshotTests: XCTestCase {
                                     "Compact name pill must not enter the Back/Call toolbar row")
     }
 
-    /// req_63329dfc28ba a2/a7: every one of the nine All Staff members shows
+    /// req_63329dfc28ba a2/a7: every one of the All Staff members (including Veritas) shows
     /// exactly its `LAAStaff.role` (the single source), roles are present and
     /// the roster has no duplicate member; an unresolved profile falls back to
     /// the displayed staff's own role instead of a blank or another member's.
     func testAllStaffHeaderRolesComeFromLAAStaffForAllNineMembers() {
-        XCTAssertEqual(LAAGroup.eligible.count, 9)
-        XCTAssertEqual(Set(LAAGroup.eligible).count, 9, "no duplicate staff in All Staff")
+        XCTAssertEqual(LAAGroup.eligible.count, 10)
+        XCTAssertEqual(Set(LAAGroup.eligible).count, 10, "no duplicate staff in All Staff")
         for staff in LAAGroup.eligible {
             XCTAssertFalse(staff.role.isEmpty, "\(staff) has a role")
             let title = LAAGroupHeader.headerTitle(isAllStaff: true, groupName: "All Staff",

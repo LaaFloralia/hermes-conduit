@@ -54,7 +54,14 @@ private func laaProcessStartDate() -> Date {
 }
 #endif
 
-final class ConduitAppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCenterDelegate {
+final class ConduitAppDelegate: UIResponder, UIApplicationDelegate, UNUserNotificationCenterDelegate {
+    #if LAA_BUILD && targetEnvironment(macCatalyst)
+    override func buildMenu(with builder: UIMenuBuilder) {
+        super.buildMenu(with: builder)
+        LAAMacMenuBuilder.prune(builder)
+    }
+    #endif
+
     func application(_ application: UIApplication, didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]? = nil) -> Bool {
         #if LAA_BUILD && targetEnvironment(macCatalyst)
         // Before the first window: AppKit builds the Window menu's tab items

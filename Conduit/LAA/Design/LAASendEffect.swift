@@ -43,6 +43,7 @@ struct LAASendEffect: UIViewRepresentable {
         reduceMotion: Bool = UIAccessibility.isReduceMotionEnabled,
         style: LAASendEffectStyle = .current,
         window: UIWindow? = nil,
+        origin: CGPoint? = nil,
         lowPower: Bool = ProcessInfo.processInfo.isLowPowerModeEnabled
     ) -> Bool {
         let request = Request(id: id)
@@ -51,6 +52,7 @@ struct LAASendEffect: UIViewRepresentable {
             reduceMotion: reduceMotion,
             style: style,
             window: window,
+            origin: origin,
             lowPower: lowPower
         )
     }
@@ -242,6 +244,7 @@ final class LAASendEffectCoordinator: NSObject, CAAnimationDelegate {
         reduceMotion: Bool,
         style: LAASendEffectStyle = .current,
         window explicitWindow: UIWindow? = nil,
+        origin explicitOrigin: CGPoint? = nil,
         color: UIColor = UIColor(LAAColor.link),
         now: CFTimeInterval = CACurrentMediaTime(),
         lowPower: Bool = ProcessInfo.processInfo.isLowPowerModeEnabled
@@ -254,6 +257,9 @@ final class LAASendEffectCoordinator: NSObject, CAAnimationDelegate {
             clearBurst()
             pendingToken &+= 1
             let token = pendingToken
+            // While the software keyboard is open, the Send button sits above
+            // the keyboard and will settle to the bottom-right corner after
+            // dismissal, so never lock onto the pre-dismiss Y coordinate.
             pendingBurst = PendingBurst(
                 token: token,
                 window: targetWindow,
@@ -286,6 +292,7 @@ final class LAASendEffectCoordinator: NSObject, CAAnimationDelegate {
             color: color,
             reduceMotion: reduceMotion,
             style: style,
+            origin: explicitOrigin,
             lowPower: lowPower
         )
         return true
@@ -299,6 +306,7 @@ final class LAASendEffectCoordinator: NSObject, CAAnimationDelegate {
         color: UIColor,
         reduceMotion: Bool,
         style: LAASendEffectStyle = .current,
+        origin explicitOrigin: CGPoint? = nil,
         lowPower: Bool = ProcessInfo.processInfo.isLowPowerModeEnabled
     ) {
         clearBurst()
@@ -311,6 +319,7 @@ final class LAASendEffectCoordinator: NSObject, CAAnimationDelegate {
             color: color,
             reduceMotion: reduceMotion,
             style: style,
+            origin: explicitOrigin,
             lowPower: lowPower,
             delegate: self,
             token: token
@@ -454,6 +463,7 @@ final class LAASendEffectView: UIView, CAAnimationDelegate {
         color: UIColor,
         reduceMotion: Bool,
         style: LAASendEffectStyle,
+        origin explicitOrigin: CGPoint? = nil,
         lowPower: Bool,
         delegate: CAAnimationDelegate,
         token: UInt64 = 0
@@ -468,7 +478,7 @@ final class LAASendEffectView: UIView, CAAnimationDelegate {
         func at(_ time: CFTimeInterval) -> NSNumber { NSNumber(value: min(1, max(0, time / total))) }
 
         let size = CGSize(width: max(120, viewportSize.width), height: max(120, viewportSize.height))
-        let origin = style.origin(in: size, safeAreaInsets: safeAreaInsets)
+        let origin = style.resolvedOrigin(explicit: explicitOrigin, in: size, safeAreaInsets: safeAreaInsets)
         let reach = style.effectiveReach(in: size)
 
         let root = CALayer()
