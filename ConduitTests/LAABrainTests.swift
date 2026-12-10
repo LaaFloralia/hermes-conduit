@@ -189,6 +189,13 @@ final class LAABrainTests: XCTestCase {
         XCTAssertEqual(LAABrainHierarchy.backTitle(for: "Brain/Company"), "Brain")
         XCTAssertEqual(LAABrainHierarchy.backTitle(for: "Brain/Company/Sub"), "Company")
 
+        XCTAssertEqual(LAABrainHierarchy.backLabel("Doc"), "Doc")
+        XCTAssertEqual(LAABrainHierarchy.backLabel("Knowledge"), "Knowledge")
+        XCTAssertEqual(LAABrainHierarchy.backLabel("  "), "Doc")
+        XCTAssertEqual(LAABrainHierarchy.backLabel("123456789012"), "123456789012")
+        XCTAssertEqual(LAABrainHierarchy.backLabel("1234567890123"), "12345678901…")
+        XCTAssertEqual(LAABrainHierarchy.backLabel("社長の判断と学びの記録帳その二"), "社長の判断と学びの記録…")
+
         XCTAssertEqual(LAABrainHierarchy.backTitle(for: [LAABrainRoute]()), "Doc")
         XCTAssertEqual(LAABrainHierarchy.backTitle(for: [.note(LAABrainReference(path: "Brain/daily journal/2026-12/2026-12-02.md", includeInbox: true))]), "Doc")
         XCTAssertEqual(LAABrainHierarchy.backTitle(for: [.folder("Brain"), .note(LAABrainReference(path: "Brain/Start.md", includeInbox: true))]), "Brain")

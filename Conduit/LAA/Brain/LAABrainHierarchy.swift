@@ -202,6 +202,17 @@ enum LAABrainHierarchy {
         return rootFolderName(named: "Inbox", in: folderPaths) ?? "Inbox"
     }
 
+    /// The Doc back pill's label. The iPhone navigation bar gives a leading
+    /// toolbar item only a narrow width, which cut "Doc" down to "…" on device
+    /// (2026-12-11), so the pill keeps its label whole and a long parent name is
+    /// shortened here instead.
+    static func backLabel(_ title: String, limit: Int = 12) -> String {
+        let trimmed = title.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return "Doc" }
+        guard trimmed.count > limit else { return trimmed }
+        return String(trimmed.prefix(max(1, limit - 1))) + "…"
+    }
+
     static func backTitle(for folder: String) -> String {
         let parts = folder.split(separator: "/").map(String.init)
         guard parts.count > 1 else { return "Doc" }
@@ -460,11 +471,11 @@ struct LAADocBackButton: View {
             HStack(spacing: LAASpace.s4) {
                 Image(systemName: "chevron.left")
                     .font(.system(size: 16, weight: .semibold))
-                Text(verbatim: title)
+                Text(verbatim: LAABrainHierarchy.backLabel(title))
                     .laaTextStyle(.body)
                     .fontWeight(.medium)
                     .lineLimit(1)
-                    .truncationMode(.tail)
+                    .fixedSize(horizontal: true, vertical: false)
             }
             .foregroundStyle(LAAColor.link)
             .padding(.horizontal, LAASpace.s12)
