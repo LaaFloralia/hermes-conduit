@@ -192,6 +192,48 @@ test('GET /v1/sessions answers 304 when only the per-read event cursor changed (
   assert.equal(parseEventCursor(reissued, { sessionId: record.id, now: clock, retentionMs: 24 * 3_600_000 }), 3);
 });
 
+test('GET /v1/sessions answers 304 when only the sync stamp observedAt moved (Mac findings 2026-12-11)', async (t) => {
+  // The visible-row sync re-stamps observedAt on most passes; the Mac's five-second
+  // list poll must still revalidate, while a visible change still answers 200.
+  const clock = Date.parse('2026-12-11T00:05:00Z');
+  let seen = '2026-12-11T00:00:00.000Z';
+  let phase = 'idle';
+  const record = { id: 'ses_00000000000000bb', name: 'Stamp', workspaceId: 'ws_1', profile: 'neon-high',
+    createdAt: '2026-12-11T00:00:00Z', updatedAt: '2026-12-11T00:00:00Z' };
+  const view = (r) => ({ ...r, phase, observedAt: seen, events: { lastSeq: 2, oldestSeq: 1, cursor: 'c' } });
+  const fakeSessions = {
+    async listSessions() { return { items: [record], nextCursor: null }; },
+    views(items) { return items.map(view); },
+    view,
+    visibleRecords() { return [record]; },
+    async getSession() { return { session: record, observation: { available: true, status: { phase }, observedAt: seen } }; },
+  };
+  const api = await startBridge({ now: () => clock, sessions: { service: fakeSessions } });
+  t.after(() => api.close());
+  const token = await api.token(['sessions:read']);
+
+  const first = await api.request('/v1/sessions', { token });
+  assert.equal(first.status, 200);
+  const tag = first.headers.get('etag');
+  const detail = await api.request(`/v1/sessions/${record.id}`, { token });
+  const detailTag = detail.headers.get('etag');
+
+  seen = '2026-12-11T00:00:05.000Z';
+  const polled = await api.request('/v1/sessions', { token, headers: { 'if-none-match': tag } });
+  assert.equal(polled.status, 304, 'a re-stamped observedAt alone is not a change');
+  assert.equal((await api.request(`/v1/sessions/${record.id}`, { token,
+    headers: { 'if-none-match': detailTag } })).status, 304);
+  const body = await api.request('/v1/sessions', { token });
+  assert.equal(body.body.data.items[0].observedAt, seen, 'the body still carries the stamp');
+
+  phase = 'running';
+  const changed = await api.request('/v1/sessions', { token, headers: { 'if-none-match': tag } });
+  assert.equal(changed.status, 200);
+  assert.notEqual(changed.headers.get('etag'), tag);
+  assert.equal((await api.request(`/v1/sessions/${record.id}`, { token,
+    headers: { 'if-none-match': detailTag } })).status, 200);
+});
+
 test('GET /v1/decisions returns ETag and 304 when unchanged', async (t) => {
   let rows = [];
   const api = await startBridge({

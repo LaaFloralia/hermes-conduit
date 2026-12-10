@@ -23,14 +23,28 @@ import { parseObjectBody } from './state-file.mjs';
 // one, far inside the 24-hour cursor retention.
 export const SESSION_ETAG_BUCKET_MS = 60 * 60 * 1000;
 
-function withoutCursor(view) {
-  if (!view || typeof view !== 'object' || !view.events || typeof view.events !== 'object') return view;
-  const { cursor: _cursor, ...events } = view.events;
-  return { ...view, events };
+// `observedAt` is the Bridge's own stamp of when it last asked the engine about
+// a session, not a change in the session: the visible-row sync re-stamps a few
+// rows on most passes, so even with the cursors out the list still answered
+// 200 on 25 of 47 five-second samples (2026-12-11; the Mac mini's Work list
+// read about 1,500 list pages an hour, every one 200, on a 12 GB MetricKit
+// download day). No client shows it; the body keeps it, only the tag drops it.
+function withoutPollStamps(view) {
+  if (!view || typeof view !== 'object') return view;
+  const { observedAt: _observedAt, ...rest } = view;
+  if (rest.events && typeof rest.events === 'object') {
+    const { cursor: _cursor, ...events } = rest.events;
+    rest.events = events;
+  }
+  if (rest.observation && typeof rest.observation === 'object') {
+    const { observedAt: _seen, ...observation } = rest.observation;
+    rest.observation = observation;
+  }
+  return rest;
 }
 
 export function sessionsEtag(data, nowMs) {
-  const stable = Array.isArray(data?.items) ? { ...data, items: data.items.map(withoutCursor) } : withoutCursor(data);
+  const stable = Array.isArray(data?.items) ? { ...data, items: data.items.map(withoutPollStamps) } : withoutPollStamps(data);
   return etagForJson({ body: stable, bucket: Math.floor(nowMs / SESSION_ETAG_BUCKET_MS) });
 }
 
