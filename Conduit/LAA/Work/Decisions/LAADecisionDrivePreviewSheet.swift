@@ -104,50 +104,10 @@ struct LAADecisionDrivePreviewSheet: View {
         static let retry = "再試行"
         static let preparingVideo = "動画を準備しています…"
         static let preparingFile = "ファイルを準備しています…"
-        static let accessErrorHeading = "ファイルを開けません"
-        static let accessErrorDetail = "ファイルが見つからないか、このアカウントでの閲覧権限がありません。"
-        static let folderErrorDetail = "このリンクはフォルダを指しています。Driveで開いて中身を確認してください。"
-        static let networkErrorHeading = "通信エラー"
-        static let bridgeOfflineDetail = "Mac miniのBridgeに未接続のためファイルを開けません。接続を確認して再試行してください。"
     }
 
-    private enum FailureKind: Equatable {
-        case accessOrMissing(String)
-        case networkOrOther(String)
-
-        var icon: LAAIcon {
-            switch self {
-            case .accessOrMissing: .caution
-            case .networkOrOther: .critical
-            }
-        }
-
-        var iconColor: Color {
-            switch self {
-            case .accessOrMissing: LAAColor.attention
-            case .networkOrOther: LAAColor.critical
-            }
-        }
-
-        var heading: String {
-            switch self {
-            case .accessOrMissing: Copy.accessErrorHeading
-            case .networkOrOther: Copy.networkErrorHeading
-            }
-        }
-
-        var detail: String {
-            switch self {
-            case .accessOrMissing(let message), .networkOrOther(let message): message
-            }
-        }
-    }
-
-    private enum Phase {
-        case loading
-        case playable(account: LAADriveAccountID, item: LAADriveListingItem)
-        case failed(FailureKind)
-    }
+    private typealias FailureKind = LAADecisionDrivePreviewFailure
+    private typealias Phase = LAADecisionDrivePreviewPhase
 
     @EnvironmentObject private var bridge: LAABridgeSession
     @Environment(\.dismiss) private var dismiss
@@ -312,48 +272,124 @@ struct LAADecisionDrivePreviewSheet: View {
     @MainActor
     private func load() async {
         phase = .loading
-        guard LAADriveData.available(bridge) else {
-            phase = .failed(.networkOrOther(Copy.bridgeOfflineDetail))
-            return
-        }
-        do {
-            let resolution = try await LAADriveDeepLinkResolver.resolve(
-                target.link,
-                includeFileAncestors: false,
-                fetchMetadata: { id, account in
-                    try await LAADriveData.listingMetadata(id, account: account, bridge: bridge)
-                },
-                fetchListing: { query in
-                    try await LAADriveData.listingPage(query, bridge: bridge)
-                }
-            )
-            try Task.checkCancellation()
-            switch resolution {
-            case .file(let account, _, let listingItem):
-                phase = .playable(account: account, item: listingItem)
-            case .folder, .root:
-                phase = .failed(.accessOrMissing(Copy.folderErrorDetail))
+        let next = await LAADecisionDrivePreviewLoader.phase(
+            for: target.link,
+            bridgeAvailable: LAADriveData.available(bridge),
+            fetchMetadata: { id, account in
+                try await LAADriveData.listingMetadata(id, account: account, bridge: bridge)
+            },
+            fetchListing: { query in
+                try await LAADriveData.listingPage(query, bridge: bridge)
             }
-        } catch is CancellationError {
-            return
-        } catch {
-            phase = .failed(Self.classifyError(error))
+        )
+        guard let next, !Task.isCancelled else { return }
+        phase = next
+    }
+}
+
+/// Failure shown by `LAADecisionDrivePreviewSheet`: access/missing (403/404,
+/// Drive access codes, folder links) versus network, Bridge-offline or other errors.
+enum LAADecisionDrivePreviewFailure: Equatable {
+    case accessOrMissing(String)
+    case networkOrOther(String)
+
+    var icon: LAAIcon {
+        switch self {
+        case .accessOrMissing: .caution
+        case .networkOrOther: .critical
         }
     }
 
-    private static func classifyError(_ error: Error) -> FailureKind {
-        if let http = error as? LAABridgeHTTPError {
-            let accessCodes: Set<String> = [
-                "drive_not_found",
-                "drive_access_denied",
-                "drive_account_mismatch",
-                "insufficient_scope",
-                "not_found",
-                "forbidden",
-            ]
-            if http.status == 403 || http.status == 404 || http.code.map(accessCodes.contains) == true {
-                return .accessOrMissing(Copy.accessErrorDetail)
-            }
+    var iconColor: Color {
+        switch self {
+        case .accessOrMissing: LAAColor.attention
+        case .networkOrOther: LAAColor.critical
+        }
+    }
+
+    var heading: String {
+        switch self {
+        case .accessOrMissing: LAADecisionDrivePreviewLoader.Copy.accessErrorHeading
+        case .networkOrOther: LAADecisionDrivePreviewLoader.Copy.networkErrorHeading
+        }
+    }
+
+    var detail: String {
+        switch self {
+        case .accessOrMissing(let message), .networkOrOther(let message): message
+        }
+    }
+}
+
+enum LAADecisionDrivePreviewPhase: Equatable {
+    case loading
+    case playable(account: LAADriveAccountID, item: LAADriveListingItem)
+    case failed(LAADecisionDrivePreviewFailure)
+}
+
+/// The decision Drive preview's state mapping, kept out of the view so the
+/// error paths are unit-tested offline (ConduitTests/LAADecisionDrivePreviewLoaderTests).
+enum LAADecisionDrivePreviewLoader {
+    enum Copy {
+        static let accessErrorHeading = "ファイルを開けません"
+        static let accessErrorDetail = "ファイルが見つからないか、このアカウントでの閲覧権限がありません。"
+        static let folderErrorDetail = "このリンクはフォルダを指しています。Driveで開いて中身を確認してください。"
+        static let networkErrorHeading = "通信エラー"
+        static let bridgeOfflineDetail = "Mac miniのBridgeに未接続のためファイルを開けません。接続を確認して再試行してください。"
+    }
+
+    static let accessCodes: Set<String> = [
+        "drive_not_found",
+        "drive_access_denied",
+        "drive_account_mismatch",
+        "insufficient_scope",
+        "not_found",
+        "forbidden",
+    ]
+
+    /// Resolves `link` into the sheet's next phase. Returns `nil` when the load
+    /// was cancelled (the sheet keeps its current phase).
+    @MainActor
+    static func phase(
+        for link: LAADriveDeepLink,
+        bridgeAvailable: Bool,
+        fetchMetadata: (String, LAADriveAccountID) async throws -> LAADriveListingItem,
+        fetchListing: (LAADriveBrowseQuery) async throws -> LAADriveListingPage
+    ) async -> LAADecisionDrivePreviewPhase? {
+        guard bridgeAvailable else {
+            return .failed(.networkOrOther(Copy.bridgeOfflineDetail))
+        }
+        do {
+            let resolution = try await LAADriveDeepLinkResolver.resolve(
+                link,
+                includeFileAncestors: false,
+                fetchMetadata: fetchMetadata,
+                fetchListing: fetchListing
+            )
+            try Task.checkCancellation()
+            return phase(for: resolution)
+        } catch is CancellationError {
+            return nil
+        } catch {
+            return .failed(classifyError(error))
+        }
+    }
+
+    @MainActor
+    static func phase(for resolution: LAADriveDeepLinkResolver.Resolution) -> LAADecisionDrivePreviewPhase {
+        switch resolution {
+        case .file(let account, _, let listingItem):
+            .playable(account: account, item: listingItem)
+        case .folder, .root:
+            .failed(.accessOrMissing(Copy.folderErrorDetail))
+        }
+    }
+
+    @MainActor
+    static func classifyError(_ error: Error) -> LAADecisionDrivePreviewFailure {
+        if let http = error as? LAABridgeHTTPError,
+           http.status == 403 || http.status == 404 || http.code.map(accessCodes.contains) == true {
+            return .accessOrMissing(Copy.accessErrorDetail)
         }
         return .networkOrOther(LAADrivePresentation.message(error))
     }

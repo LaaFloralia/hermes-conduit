@@ -21,17 +21,28 @@ schemes:
     build:
       targets:
         Conduit: all
+        ConduitTests: [test]
         ConduitUITests: [test]
     test:
       config: Debug
       gatherCoverageData: false
       targets:
+        # Offline unit tests the Mac mini gate cannot run (laa-app-gate skips
+        # Catalyst unit tests): Chat list search/preview, the decision Drive
+        # preview's error mapping, and the Day timeline's scroll anchors.
+        - name: ConduitTests
+          selectedTests:
+            - LAAChatsTests
+            - LAADecisionDrivePreviewLoaderTests
+            - LAATodayTimelineScrollAnchorTests
         - name: ConduitUITests
           selectedTests:
             - LAATodayUITests/testTodayAppearanceSnapshots()
             - LAACloudScreensUITests/testTabScreens()
             # Fixture-only iOS check of the All Staff header (selected staff name + role, switch); excluded on Catalyst.
             - LAAChatsUITests/testAllStaffHeaderDisplaysSelectedStaffNameAndRoleAndUpdatesOnSwitch()
+            # Chat roster routes; laa-soap and laa-monet-dots stay hidden (owner, 2026-12-07).
+            - LAAChatsUITests/testEmployeeGroupAndNewChatRoutes()
     archive:
       config: Release
   # iPhone screen captures (one PNG per tab; automatic screen recordings kept).

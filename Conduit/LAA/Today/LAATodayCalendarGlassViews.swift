@@ -860,21 +860,30 @@ struct LAATimelineMetaRowLayout: Layout {
 }
 
 /// Invisible hour-height anchors matching `scale` so `ScrollViewReader.scrollTo` lands on the true stretched Y.
+/// Each anchor starts `topInset` above its hour rule: the gutter label is centred on the rule, so an anchor
+/// at the rule itself put the label's top half above the clip edge (Iris P2: `05:00` sliced under All Day).
 struct LAATodayTimelineScrollAnchors: View {
     let scale: LAATodayTimelineScale
     let prefix: String
 
+    /// Y (in canvas coordinates) where `scrollTo(prefix + hour, anchor: .top)` puts the viewport's top edge.
+    static func anchorTop(hour: Int, scale: LAATodayTimelineScale) -> Double {
+        max(0, scale.y(for: Double(hour * 60)) - scale.topInset)
+    }
+
     var body: some View {
         VStack(spacing: 0) {
-            Color.clear.frame(height: max(0, CGFloat(scale.topInset)))
+            let first = Self.anchorTop(hour: 0, scale: scale)
+            Color.clear.frame(height: max(0, CGFloat(first)))
             ForEach(0..<24, id: \.self) { hour in
-                let y0 = scale.y(for: Double(hour * 60))
-                let y1 = scale.y(for: Double((hour + 1) * 60))
+                let y0 = Self.anchorTop(hour: hour, scale: scale)
+                let y1 = Self.anchorTop(hour: hour + 1, scale: scale)
                 Color.clear
                     .frame(height: max(0, CGFloat(y1 - y0)))
                     .id("\(prefix)\(hour)")
             }
-            Color.clear.frame(height: max(0, CGFloat(scale.bottomInset)))
+            let used = Self.anchorTop(hour: 24, scale: scale)
+            Color.clear.frame(height: max(0, CGFloat(scale.totalHeight - used)))
         }
         .allowsHitTesting(false)
         .accessibilityHidden(true)
