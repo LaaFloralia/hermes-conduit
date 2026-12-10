@@ -94,6 +94,10 @@ struct LAAStaffArtMetrics: Equatable, Sendable {
             still: LAAStaffArtBox(height: 0.751953, centerX: 0.500000, bottom: 0.884766),
             thinking: LAAStaffArtBox(height: 0.707031, centerX: 0.499512, bottom: 0.865234)
         ),
+        "reviewer": LAAStaffArtMetrics(
+            still: LAAStaffArtBox(height: 0.701172, centerX: 0.500977, bottom: 0.859375),
+            thinking: LAAStaffArtBox(height: 0.706055, centerX: 0.500489, bottom: 0.859375)
+        ),
     ]
 
     static func metrics(for rawValue: String) -> LAAStaffArtMetrics? {

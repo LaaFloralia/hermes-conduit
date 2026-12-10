@@ -43,9 +43,9 @@ enum LAAStaff: String, CaseIterable {
     static func members(of placement: Placement) -> [LAAStaff] { allCases.filter { $0.placement == placement } }
 
     /// In-app calls (Haru Live / Local Live / Gemini Live): supported by all seated staff
-    /// with a voice line and the isolated Monet（無検閲） channel. Reviewer (Veritas) starts
-    /// text-only until voice/mascot selection is confirmed by the owner.
-    var supportsCalls: Bool { self != .reviewer }
+    /// (including Veritas / `laa-reviewer` after J8 `dec_49ef3d65e69531db`) and the isolated
+    /// Monet（無検閲） channel.
+    var supportsCalls: Bool { true }
 
     var name: String {
         switch self {

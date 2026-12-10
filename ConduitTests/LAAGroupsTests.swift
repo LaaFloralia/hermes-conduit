@@ -229,7 +229,7 @@ extension LAAGroupsTests {
         XCTAssertEqual(LAAGroup.validatedSpeaker("laa-researcher"), "laa-researcher")
         XCTAssertEqual(LAAGroup.validatedSpeaker("laa-design"), "laa-design")
         XCTAssertEqual(LAAGroup.validatedSpeaker("laa-reviewer"), "laa-reviewer")
-        XCTAssertFalse(LAAStaff.reviewer.supportsCalls)
+        XCTAssertTrue(LAAStaff.reviewer.supportsCalls)
         XCTAssertNotNil(WidgetLaunchLink(
             action: .employeeChat,
             workspace: WidgetWorkspaceID(dashboardID: UUID(), profile: "laa-researcher"),

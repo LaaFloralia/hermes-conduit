@@ -191,12 +191,13 @@ final class LAAAmbientTests: XCTestCase {
     }
 
     func testWidgetStillForProfilesAndTurnLinks() {
-        XCTAssertEqual(LAAWidgetStaffArt.known, Set(LAAStaff.allCases.map(\.rawValue)))
+        XCTAssertEqual(LAAWidgetStaffArt.known, Set(LAAStaff.allCases.map(\.rawValue)).union(["soap"]))
         XCTAssertEqual(LAAWidgetStaffArt.imageName(profile: "laa-monet"), "LAAStaffAvatar-monet")
         XCTAssertEqual(LAAWidgetStaffArt.imageName(profile: "laa-monet-dots"), "LAAStaffAvatar-monet")
         XCTAssertEqual(LAAWidgetStaffArt.imageName(profile: "LAA-Soap"), "LAAStaffAvatar-soap")
         XCTAssertEqual(LAAWidgetStaffArt.imageName(profile: "laa-researcher"), "LAAStaffAvatar-researcher")
         XCTAssertEqual(LAAWidgetStaffArt.imageName(profile: "laa-design"), "LAAStaffAvatar-design")
+        XCTAssertEqual(LAAWidgetStaffArt.imageName(profile: "laa-reviewer"), "LAAStaffAvatar-reviewer")
         XCTAssertNil(LAAWidgetStaffArt.imageName(profile: "default"))
         XCTAssertNil(LAAWidgetStaffArt.imageName(profile: nil))
         XCTAssertNil(LAAWidgetStaffArt.imageName(profile: "laa-nobody"))
@@ -213,6 +214,7 @@ final class LAAAmbientTests: XCTestCase {
         }
         XCTAssertNotNil(UIImage(named: "LAAStaffAvatar-researcher", in: bundle, with: nil))
         XCTAssertNotNil(UIImage(named: "LAAStaffAvatar-design", in: bundle, with: nil))
+        XCTAssertNotNil(UIImage(named: "LAAStaffAvatar-reviewer", in: bundle, with: nil))
     }
 
     func testActiveCallHelperIgnoresLingeringFailedSheet() {

@@ -16,7 +16,7 @@ let root = URL(fileURLWithPath: CommandLine.arguments[1])
 let outDir = URL(fileURLWithPath: CommandLine.arguments[2])
 let render = CommandLine.arguments.count > 3 && CommandLine.arguments[3] == "render"
 let only = CommandLine.arguments.count > 4 ? Set(CommandLine.arguments[4].split(separator: ",").map(String.init)) : nil
-let staff = ["monet", "monet-uncensored", "argus", "cfo", "cio", "cos", "cso", "cto", "researcher", "design"]
+let staff = ["monet", "monet-uncensored", "argus", "cfo", "cio", "cos", "cso", "cto", "researcher", "design", "reviewer"]
 let N = 512
 
 struct Frame { var bytes: [UInt8] } // BGRA premultiplied, N*N*4, top-down

@@ -10,7 +10,7 @@ import ActivityKit
 enum LAAWidgetStaffArt {
     static let known: Set<String> = [
         "monet", "monet-uncensored", "argus", "cfo", "cio", "cos", "cso", "cto",
-        "researcher", "design", "soap",
+        "researcher", "design", "reviewer", "soap",
     ]
 
     static func imageName(profile: String?) -> String? {
