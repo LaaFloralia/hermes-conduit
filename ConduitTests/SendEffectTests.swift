@@ -342,5 +342,85 @@ final class SendEffectTests: XCTestCase {
             }
         }
     }
+
+    /// Work Session send buttons on Mac Catalyst (centered column or split panes)
+    /// pass their live window-space center; `resolvedOrigin` anchors directly there
+    /// while falling back to the settled bottom-right corner for nil/invalid inputs.
+    func testResolvedOriginAnchorsToExplicitMacButtonAndFallsBackWhenInvalid() {
+        let style = LAASendEffectStyle.current
+        let mac = CGSize(width: 1280, height: 851)
+        let defaultOrigin = style.origin(in: mac, safeAreaInsets: .zero)
+
+        let splitPaneButton = CGPoint(x: 612, y: 792)
+        XCTAssertEqual(
+            style.resolvedOrigin(explicit: splitPaneButton, in: mac, safeAreaInsets: .zero),
+            splitPaneButton,
+            "Valid Mac split-pane Send button center is preserved"
+        )
+
+        XCTAssertEqual(
+            style.resolvedOrigin(explicit: nil, in: mac, safeAreaInsets: .zero),
+            defaultOrigin
+        )
+        XCTAssertEqual(
+            style.resolvedOrigin(explicit: CGPoint(x: -10, y: 500), in: mac, safeAreaInsets: .zero),
+            defaultOrigin,
+            "Out-of-bounds negative X falls back to bottom-right"
+        )
+        XCTAssertEqual(
+            style.resolvedOrigin(explicit: CGPoint(x: 1500, y: 500), in: mac, safeAreaInsets: .zero),
+            defaultOrigin,
+            "Out-of-bounds trailing X falls back to bottom-right"
+        )
+        XCTAssertEqual(
+            style.resolvedOrigin(explicit: CGPoint(x: CGFloat.nan, y: 500), in: mac, safeAreaInsets: .zero),
+            defaultOrigin,
+            "Non-finite coordinates fall back cleanly"
+        )
+    }
+
+    /// Explicit origin anchors immediately when no software keyboard is open
+    /// (Mac Catalyst), while an open iPhone software keyboard still delays until
+    /// after `keyboardDidHide` and settles at the bottom-right Send button corner.
+    func testCoordinatorUsesExplicitOriginWithoutKeyboardAndSettledBottomRightAfterKeyboardDismiss() {
+        let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 1280, height: 851))
+        window.isHidden = false
+        let coordinator = LAASendEffectCoordinator.shared
+        coordinator.keyboardOcclusionOverride = 0
+
+        let paneSendCenter = CGPoint(x: 640, y: 790)
+        XCTAssertTrue(LAASendEffect.trigger(
+            id: UUID(),
+            reduceMotion: false,
+            window: window,
+            origin: paneSendCenter,
+            lowPower: false
+        ))
+        XCTAssertEqual(coordinator.lastOrigin, paneSendCenter, "Mac pane Send ignites from its actual Send button")
+
+        coordinator.clearBurst()
+        let phoneWindow = UIWindow(frame: CGRect(x: 0, y: 0, width: 440, height: 956))
+        phoneWindow.isHidden = false
+        coordinator.keyboardOcclusionOverride = 336
+        coordinator.postKeyboardDismissDelayOverride = 0.05
+        coordinator.keyboardHideFallbackDelayOverride = 1.0
+
+        // Passing a pre-dismiss above-keyboard point must NOT leave the burst mid-screen.
+        let preDismissCenter = CGPoint(x: 400, y: 540)
+        XCTAssertTrue(LAASendEffect.trigger(
+            id: UUID(),
+            reduceMotion: false,
+            window: phoneWindow,
+            origin: preDismissCenter,
+            lowPower: false
+        ))
+        XCTAssertTrue(coordinator.hasPendingBurst)
+        coordinator.keyboardOcclusionOverride = 0
+        coordinator.handleKeyboardDidHide()
+        RunLoop.current.run(until: Date(timeIntervalSinceNow: 0.12))
+        XCTAssertFalse(coordinator.hasPendingBurst)
+        XCTAssertNotNil(coordinator.activeBurst)
+        XCTAssertGreaterThan(coordinator.lastOrigin.y, 880, "Post-keyboard-dismiss burst anchors at settled bottom-right Send button")
+    }
 }
 #endif

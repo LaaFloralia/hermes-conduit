@@ -213,6 +213,31 @@ struct LAASendEffectStyle {
         return CGPoint(x: x, y: y)
     }
 
+    /// Resolves the ignition anchor: uses an explicit window-space Send button
+    /// center (for Mac Catalyst centered columns or split panes) when valid and
+    /// inside the viewport, otherwise falls back to the settled bottom-right
+    /// `origin(in:safeAreaInsets:)` anchor.
+    func resolvedOrigin(
+        explicit: CGPoint?,
+        in viewportSize: CGSize,
+        safeAreaInsets: UIEdgeInsets = .zero
+    ) -> CGPoint {
+        guard let explicit,
+              explicit.x.isFinite, explicit.y.isFinite,
+              explicit.x > 0, explicit.y > 0,
+              explicit.x < viewportSize.width, explicit.y < viewportSize.height else {
+            return origin(in: viewportSize, safeAreaInsets: safeAreaInsets)
+        }
+        let minX = min(viewportSize.width * 0.5, max(48, safeAreaInsets.left + 48))
+        let maxX = max(minX, viewportSize.width - safeAreaInsets.right - 20)
+        let minY = min(viewportSize.height * 0.5, safeAreaInsets.top + 60)
+        let maxY = max(minY, viewportSize.height - max(safeAreaInsets.bottom, 12) - 12)
+        return CGPoint(
+            x: min(maxX, max(minX, explicit.x)),
+            y: min(maxY, max(minY, explicit.y))
+        )
+    }
+
     /// Effective outward permeation reach scaled cleanly to viewport dimensions.
     func effectiveReach(in viewportSize: CGSize) -> CGFloat {
         let span = min(viewportSize.width, viewportSize.height)

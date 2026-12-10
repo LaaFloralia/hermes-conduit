@@ -31,12 +31,15 @@ struct LAAWorkMessageForm: View {
 
     @EnvironmentObject private var bridge: LAABridgeSession
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.laaForceReduceMotion) private var laaForceReduceMotion
+    @Namespace private var glassNamespace
     @ObservedObject var drafts: ComposerDraftStore
     @ObservedObject private var submissions = LAAWorkSessionSubmissionCoordinator.shared
     let sessionID: String
     let readiness: Readiness
     let onCheckState: () -> Void
     let onDecision: () -> Void
+    private var effectiveReduceMotion: Bool { reduceMotion || laaForceReduceMotion }
     private var mode: Mode { readiness.mode }
     private var canStart: Bool { readiness.canSend && (mode != .resume || attachments.isEmpty) }
     /// The model · Fast pills, from the session's controls: the follow-up row
@@ -53,6 +56,8 @@ struct LAAWorkMessageForm: View {
     let onSent: ((String, [Attachment]) -> Void)?
     let onSuccess: (LAAWorkSession) -> Void
     @State private var focusRequest = 0
+    @State private var dismissFocusRequest = 0
+    @State private var sendButtonOrigin: CGPoint?
     @State private var text = ""
     @State private var attachments: [Attachment] = []
     @State private var photo: PhotosPickerItem?
@@ -127,17 +132,21 @@ struct LAAWorkMessageForm: View {
             LAAComposerControlsRow(spacing: LAASpacing.x2) {
                 photoButton
                 settingsRow
-                HStack(spacing: LAASpacing.x2) {
+                HStack(spacing: LAAButtonMetrics.clusterSpacing) {
                     if let interrupt { interrupt }
                     sendButton
                 }
+                .animation(LAAGlassMotion.spring(.snappy, reduceMotion: effectiveReduceMotion), value: interrupt != nil)
             }
         } else {
             HStack(spacing: LAASpacing.x2) {
                 photoButton
                 Spacer(minLength: LAASpacing.x2)
-                if let interrupt { interrupt }
-                sendButton
+                HStack(spacing: LAAButtonMetrics.clusterSpacing) {
+                    if let interrupt { interrupt }
+                    sendButton
+                }
+                .animation(LAAGlassMotion.spring(.snappy, reduceMotion: effectiveReduceMotion), value: interrupt != nil)
             }
         }
     }
@@ -153,12 +162,29 @@ struct LAAWorkMessageForm: View {
 
     /// The shared glass button; its colour stays as it was before anything
     /// was typed (owner, 2026-11-12), and it is only disabled when it cannot send.
+    /// Carries the same Liquid Glass morph identity, press spring, and state
+    /// transition as Chat's Send button.
     private var sendButton: some View {
-        LAAGlassActionButton(systemImage: "arrow.up", label: LAACopy.WorkTab.send, role: .send,
-                             enabled: canSubmit, identifier: "\(composerPrefix).send", action: { submit() })
-            // Keep the AX target on the button rather than any host
-            // overlay that can extend into the keyboard during a cached reopen.
-            .contentShape(.accessibility, Rectangle())
+        LAAGlassActionButton(
+            systemImage: "arrow.up",
+            label: LAACopy.WorkTab.send,
+            role: .send,
+            enabled: canSubmit,
+            identifier: "\(composerPrefix).send",
+            glassID: effectiveReduceMotion ? nil : "\(composerPrefix).send",
+            namespace: glassNamespace,
+            action: { submit() }
+        )
+        .animation(ConduitMotion.transition, value: canSubmit)
+        .onGeometryChange(for: CGPoint.self) { proxy in
+            let frame = proxy.frame(in: .global)
+            return CGPoint(x: frame.midX, y: frame.midY)
+        } action: { center in
+            sendButtonOrigin = center
+        }
+        // Keep the AX target on the button rather than any host
+        // overlay that can extend into the keyboard during a cached reopen.
+        .contentShape(.accessibility, Rectangle())
     }
 
     /// Attached pictures stay above the field as thumbnails (owner,
@@ -264,7 +290,8 @@ struct LAAWorkMessageForm: View {
                             submitLabel: mode == .resume ? LAACopy.WorkTab.startSuccessor : LAACopy.WorkTab.send,
                             accessibilityPrefix: mode == .resume ? "work.resume.composer" : "work.composer",
                             onImage: mode == .followUp ? addImage : nil,
-                            compact: mode == .followUp, focusRequest: focusRequest)
+                            compact: mode == .followUp, focusRequest: focusRequest,
+                            dismissFocusRequest: dismissFocusRequest)
             if mode == .followUp { actionRow }
             if let actionNotice {
                 Text(verbatim: actionNotice).laaTextStyle(.secondary).foregroundStyle(LAAColor.attention)
@@ -408,6 +435,24 @@ struct LAAWorkMessageForm: View {
         }
     }
 
+    /// Collapse the submitted draft in the same animated transaction as keyboard
+    /// dismissal, matching Chat's `ComposerBar.collapseSubmittedDraft`.
+    private func collapseSubmittedDraft() {
+        dismissFocusRequest &+= 1
+        let updates = {
+            revision &+= 1
+            text = ""
+            attachments = []
+        }
+        if effectiveReduceMotion {
+            updates()
+        } else {
+            withAnimation(ConduitMotion.response) {
+                updates()
+            }
+        }
+    }
+
     private func submit() {
         guard let key = draftKey, canSubmit else { return }
         error = nil; held = nil; refusedForDecision = false
@@ -425,12 +470,17 @@ struct LAAWorkMessageForm: View {
         guard let data = try? encoder.encode(payload),
               let item = LAAWorkDrafts.reserve(drafts, key: key, text: message, body: data,
                                                idempotency: idempotency, attachments: attachments) else {
+            Haptics.error()
             error = "送信前に下書きと要求IDを保存できませんでした。"; return
         }
-        revision &+= 1
-        text = ""
-        attachments = []
-        LAASendEffect.trigger(id: item.id, reduceMotion: reduceMotion)
+        collapseSubmittedDraft()
+        #if targetEnvironment(macCatalyst)
+        let effectOrigin = sendButtonOrigin
+        #else
+        let effectOrigin: CGPoint? = nil
+        #endif
+        LAASendEffect.trigger(id: item.id, reduceMotion: effectiveReduceMotion, origin: effectOrigin)
+        Haptics.medium()
         Task { await perform(item) }
     }
 
@@ -470,14 +520,17 @@ struct LAAWorkMessageForm: View {
             }
             refusedForDecision = failure.code == "pending_decision_requires_reply"
             error = refusedForDecision ? LAACopy.WorkTab.followUpDecisionDraft : message
+            Haptics.error()
             if ["pending_decision_requires_reply", "session_stopped", "stop_unconfirmed"].contains(failure.code ?? "") {
                 onCheckState()
             }
         case .unconfirmed(_, let message):
             refusedForDecision = false
             error = message
+            Haptics.error()
         case .localFailure(let message):
             error = message
+            Haptics.error()
         }
     }
 }

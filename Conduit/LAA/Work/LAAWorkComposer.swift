@@ -22,7 +22,13 @@ struct LAAWorkComposer: View {
     var compact = false
     /// Bumped to put the cursor in the field (after a quote is inserted).
     var focusRequest = 0
+    /// Bumped on submission to dismiss the software keyboard and collapse any
+    /// manual height drag in the same animated transaction as Chat's composer.
+    var dismissFocusRequest = 0
 
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.laaForceReduceMotion) private var laaForceReduceMotion
+    @Namespace private var glassNamespace
     @State private var focus = false
     /// The height the owner dragged the compact field to; nil follows the text.
     @State private var manualHeight: CGFloat?
@@ -36,6 +42,8 @@ struct LAAWorkComposer: View {
     /// Return sends, Shift-Return starts a new line, and Return while the IME
     /// still holds marked text confirms the conversion instead (2026-11-23).
     @AppStorage(ComposerReturnKey.preferenceKey) private var returnKeySends = ComposerReturnKey.sendsByDefault
+
+    private var effectiveReduceMotion: Bool { reduceMotion || laaForceReduceMotion }
 
     /// How tall the owner may drag the compact field: roomy for a long
     /// instruction, short enough that the conversation keeps a few turns.
@@ -73,10 +81,19 @@ struct LAAWorkComposer: View {
                 canSubmitFromReturn: canSubmit, onSubmitFromReturn: { submitFromReturn(closingEditor: true) },
                 attachments: { EmptyView() }, dictateButton: { EmptyView() },
                 actionButton: {
-                    LAAWorkSubmitButton(label: submitLabel, enabled: canSubmit, identifier: nil) {
+                    LAAGlassActionButton(
+                        systemImage: "arrow.up",
+                        label: submitLabel,
+                        role: .send,
+                        enabled: canSubmit,
+                        identifier: nil,
+                        glassID: effectiveReduceMotion ? nil : "\(accessibilityPrefix).fullEditor.send",
+                        namespace: glassNamespace
+                    ) {
                         fullEditor = false
                         onSubmit()
                     }
+                    .animation(ConduitMotion.transition, value: canSubmit)
                 }
             ).tint(LAAColor.link)
         }
@@ -142,6 +159,18 @@ struct LAAWorkComposer: View {
             if compact { resizeHandle }
         }
         .onChange(of: focusRequest) { _, _ in focus = true }
+        .onChange(of: dismissFocusRequest) { _, _ in
+            #if !targetEnvironment(macCatalyst)
+            focus = false
+            #endif
+            if manualHeight != nil {
+                if effectiveReduceMotion {
+                    manualHeight = nil
+                } else {
+                    withAnimation(ConduitMotion.response) { manualHeight = nil }
+                }
+            }
+        }
     }
 
     /// A short grabber on the field's top edge. Up makes the field taller, down
@@ -185,8 +214,17 @@ struct LAAWorkComposer: View {
     private var sendRow: some View {
         HStack {
             Spacer()
-            LAAWorkSubmitButton(label: submitLabel, enabled: canSubmit,
-                                identifier: "\(accessibilityPrefix).send", action: onSubmit)
+            LAAGlassActionButton(
+                systemImage: "arrow.up",
+                label: submitLabel,
+                role: .send,
+                enabled: canSubmit,
+                identifier: "\(accessibilityPrefix).send",
+                glassID: effectiveReduceMotion ? nil : "\(accessibilityPrefix).send",
+                namespace: glassNamespace,
+                action: onSubmit
+            )
+            .animation(ConduitMotion.transition, value: canSubmit)
         }
     }
 
@@ -204,22 +242,6 @@ struct LAAWorkComposer: View {
             .accessibilityIdentifier("\(accessibilityPrefix).expand")
     }
 
-}
-
-private struct LAAWorkSubmitButton: View {
-    let label: String
-    let enabled: Bool
-    let identifier: String?
-    let action: () -> Void
-
-    var body: some View {
-        Button(action: action) {
-            Text(verbatim: label)
-        }
-        .buttonStyle(.laaPrimary)
-        .disabled(!enabled)
-        .accessibilityIdentifier(identifier ?? "")
-    }
 }
 
 /// A separate file using Task 08's durable store. The existing submission

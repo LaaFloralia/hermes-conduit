@@ -1333,8 +1333,10 @@ struct LAAWorkSessionDetail: View {
         guard let key = stopKey, let body = "{}".data(using: .utf8),
               let item = LAAWorkDrafts.reserve(drafts, key: key, text: "中断要求", body: body,
                                                idempotency: LAABridgeIdempotencyKey()) else {
+            Haptics.error()
             failure = "中断要求を端末に安全に記録できませんでした。"; return
         }
+        Haptics.warning()
         Task { await performStop(item) }
     }
 
