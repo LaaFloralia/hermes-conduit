@@ -32,16 +32,23 @@ struct LAAMacKeyboardList<Content: View>: View {
     let selectedIndex: Int?
     let move: (Int) -> Void
     let open: () -> Void
+    var clear: (() -> Void)? = nil
     @ViewBuilder var content: () -> Content
     @FocusState private var focused: Bool
 
     var body: some View {
         content()
             .focusable()
+            .focusEffectDisabled()
             .focused($focused)
             .onKeyPress(.upArrow) { moveSelection(-1); return .handled }
             .onKeyPress(.downArrow) { moveSelection(1); return .handled }
             .onKeyPress(.return) { guard selectedIndex != nil else { return .ignored }; open(); return .handled }
+            .onKeyPress(.escape) {
+                guard selectedIndex != nil, let clear else { return .ignored }
+                clear()
+                return .handled
+            }
     }
 
     private func moveSelection(_ delta: Int) {

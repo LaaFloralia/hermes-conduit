@@ -641,6 +641,7 @@ final class LAATodayCalendarTests: XCTestCase {
                     .environmentObject(LAABridgeSession(statusForTesting: .paired))
                     .environment(\.laaDesktop, false)
                     .environment(\.locale, Locale(identifier: "ja_JP"))
+                    .environment(\.laaPalette, LAAPalette(theme: LAAThemeSets.set(id: nil), dark: style == .dark, increasedContrast: false))
                     .preferredColorScheme(style == .dark ? .dark : .light))
                 let window = UIWindow(windowScene: scene)
                 window.frame = CGRect(x: 0, y: 0, width: 440 + insets.left + insets.right, height: 956)

@@ -58,7 +58,7 @@ final class LAAMacCatalystTests: XCTestCase {
     func testListColumnGivesWayOnNarrowWindows() {
         let ideal = LAADesktopMetrics.listIdealWidth
         XCTAssertEqual(LAADesktopMetrics.listWidth(ideal, available: 1412), ideal)
-        XCTAssertEqual(LAADesktopMetrics.listWidth(ideal, available: 1080), 324)
+        XCTAssertEqual(LAADesktopMetrics.listWidth(ideal, available: 1080), LAADesktopMetrics.listMinWidth)
         XCTAssertEqual(LAADesktopMetrics.listWidth(ideal, available: 919), LAADesktopMetrics.listMinWidth)
         XCTAssertEqual(LAADesktopMetrics.listWidth(440, available: 2000), 440)
     }

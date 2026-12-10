@@ -49,7 +49,7 @@ done
 # Serialize this app's upload, but release both locks while Apple processes it.
 # The next build number is chosen only after the preceding upload has finished.
 if [ "${LAA_TF_BUILD_PHASE:-}" != 1 ]; then
-  lock_dir="$HOME/.local/state/laa-release-locks"
+  lock_dir="${LAA_RELEASE_LOCK_DIR:-$HOME/.local/state/laa-release-locks}"
   mkdir -p "$lock_dir"
   result_file="$(mktemp "$lock_dir/laa-ios-result.XXXXXX")"
   trap 'rm -f "$result_file"' EXIT
