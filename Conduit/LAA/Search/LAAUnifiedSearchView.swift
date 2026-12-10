@@ -400,11 +400,7 @@ private struct LAASearchHQDocTarget: Identifiable {
     let id: String
 }
 
-private struct LAASearchHQDocResponse: Decodable {
-    let data: LAASearchHQDocPayload
-}
-
-private struct LAASearchHQDocPayload: Decodable {
+struct LAASearchHQDocPayload: Decodable {
     let id: String
     let path: String
     let title: String
@@ -460,8 +456,8 @@ private struct LAASearchHQDocView: View {
         components.path = "/v1/search/doc"
         components.queryItems = [URLQueryItem(name: "id", value: docID)]
         do {
-            let envelope: LAASearchHQDocResponse = try await bridge.read(components.string ?? "/v1/search/doc")
-            doc = envelope.data
+            // `bridge.read` already unwraps the Bridge's `{data, requestId}` envelope.
+            doc = try await bridge.read(components.string ?? "/v1/search/doc") as LAASearchHQDocPayload
         } catch {
             failed = true
         }
