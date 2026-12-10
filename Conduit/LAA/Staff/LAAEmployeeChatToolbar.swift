@@ -278,12 +278,22 @@ extension LAAGroup {
     static var allStaffChromeFixture: LAAGroup? {
         #if DEBUG
         if ProcessInfo.processInfo.arguments.contains("-LAA_FIXTURE_ALL_STAFF_CHROME") {
+            _ = resetAllStaffShowcaseForFixture
             return .init(id: LAAGroup.allStaffID, kind: .allStaff, name: "All Staff", members: LAAGroup.eligible.map(LAAGroup.profile),
                          main: LAAGroup.monet, context: "", sessionID: "fixture-chat")
         }
         #endif
         return nil
     }
+
+    #if DEBUG
+    /// The fixture always opens on the default showcase (Shannon). A launch
+    /// argument would pin the key in the argument domain, where the header's
+    /// own write on a switch could never be read back.
+    private static let resetAllStaffShowcaseForFixture: Void = {
+        UserDefaults.standard.removeObject(forKey: LAAGroupHeader.allStaffShowcaseStorageKey)
+    }()
+    #endif
 }
 
 extension AppState {

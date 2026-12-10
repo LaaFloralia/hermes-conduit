@@ -127,7 +127,10 @@ final class LAAChatsUITests: XCTestCase {
         let app = XCUIApplication()
         app.launchArguments = ["-LAA_UI_TEST_BACKGROUND", "-LAA_V2_CHAT_FIXTURE", "simple", "-LAA_CAPTURE_SURFACE", "chat",
                                "-LAA_CAPTURE_KIND", "paper", "-LAA_FIXTURE_PUSH_CHAT", "-LAA_FIXTURE_CALLABLE",
-                               "-LAA_FIXTURE_ALL_STAFF_CHROME", "-laa.allStaff.headerShowcaseProfile.v2", "laa-cio"]
+                               "-LAA_FIXTURE_ALL_STAFF_CHROME"]
+        // No `-laa.allStaff.headerShowcaseProfile.v2` launch argument: the
+        // argument domain would shadow the header's write on a switch. The
+        // fixture resets the key, so the header opens on the default Shannon.
         app.launchInLab()
 
         let header = app.buttons["laa.group.header"]
