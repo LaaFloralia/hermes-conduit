@@ -8,7 +8,7 @@ import { badRequest, conflict, notFound } from './errors.mjs';
 import { createDecisionStore } from './decisions/store.mjs';
 import { isWaiting } from './decisions/service.mjs';
 import { createProjectRoutes, createProjectStore } from './routes/projects.mjs';
-import { assertOwnerApprovalUnlocked, REQUIREMENT_ID, projectRequirements } from './routes/project-requirements.mjs';
+import { assertOwnerApprovalUnlocked, REQUIREMENT_ID, openRequirementsSummary, projectRequirements } from './routes/project-requirements.mjs';
 import { sessionOptionsReader } from './sessions/options.mjs';
 import { composePrompt } from './sessions/service.mjs';
 import { createSessionStore, SESSION_ID_PATTERN } from './sessions/store.mjs';
@@ -16,6 +16,7 @@ import { assignSessionProject, projectSessionViews, resolveProject } from './ses
 
 export const PROJECTS_USAGE = `laa-bridge projects assign <project name|id> <Work agent UUID|Bridge session ID>
   laa-bridge projects list|get [project] [--json]
+  laa-bridge projects open [--all] [--json]  open requirements (withdrawn and completed excluded; --all adds archived projects)
   laa-bridge projects lock <project name|id> <req_id> [--reason <text>] [--json]
   laa-bridge projects approve <project name|id> <req_id> --owner-instruction <text> [--unlock] [--json]  trusted Monet runner only
   laa-bridge projects unlock <project name|id> <req_id> --owner-instruction <text> [--json]  trusted Monet runner only
@@ -75,6 +76,19 @@ export async function projectsCommand(positional, flags, { stateDir = resolveSta
         ownerInstruction: flags['owner-instruction'],
       });
       console.log(JSON.stringify({ ok: true, data }));
+      return 0;
+    }
+    if (command === 'open') {
+      if (target !== undefined || Object.keys(flags).some((flag) => !['all', 'json'].includes(flag))) {
+        throw badRequest('project_operation_invalid', PROJECTS_USAGE);
+      }
+      const projects = createProjectStore({ file: join(stateDir, 'projects.json') });
+      const summary = openRequirementsSummary(projects.list(), { includeArchived: flags.all === true });
+      if (flags.json) console.log(JSON.stringify({ ok: true, data: summary }));
+      else {
+        console.log(`open ${summary.open} (withdrawn excluded ${summary.withdrawnExcluded})`);
+        for (const row of summary.items) console.log(`${row.projectName ?? row.projectId}\t${row.id}\t${row.status}\t${row.title}`);
+      }
       return 0;
     }
     const sessionStore = createSessionStore({ file: join(stateDir, 'sessions.json') });

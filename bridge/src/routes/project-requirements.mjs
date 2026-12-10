@@ -273,6 +273,37 @@ export function projectRequirements(project) {
   return (project.requirements ?? []).filter((item) => !item.withdrawnAt).sort((a, b) => a.order - b.order);
 }
 
+// A withdrawal sets `withdrawnAt` and keeps the stored `status` as history, so a raw
+// `status !== 'completed'` count includes withdrawn rows (50 raw vs 16 open on 2026-12-10).
+// Every open count reads this one predicate.
+export function isOpenRequirement(item) {
+  return Boolean(item) && typeof item === 'object' && !item.withdrawnAt && item.status !== 'completed';
+}
+
+// Open requirements across projects (archived projects excluded unless asked), plus how
+// many non-completed rows were left out as withdrawn, so a raw count can be reconciled.
+export function openRequirementsSummary(projects, { includeArchived = false } = {}) {
+  const items = [];
+  const byStatus = {};
+  let withdrawnExcluded = 0;
+  for (const project of projects ?? []) {
+    if (!project || (project.archivedAt && !includeArchived)) continue;
+    for (const item of projectRequirementsRaw(project)) {
+      if (item.status === 'completed') continue;
+      if (item.withdrawnAt) { withdrawnExcluded += 1; continue; }
+      byStatus[item.status] = (byStatus[item.status] ?? 0) + 1;
+      items.push({ projectId: project.id, projectName: project.name ?? null, id: item.id, title: item.title ?? '', status: item.status,
+        sessionIds: item.sessionIds ?? [], flowId: item.flowId ?? null, updatedAt: item.updatedAt ?? null });
+    }
+  }
+  return { open: items.length, byStatus, withdrawnExcluded, items };
+}
+
+function projectRequirementsRaw(project) {
+  return (Array.isArray(project.requirements) ? project.requirements : []).filter((item) => item && typeof item === 'object')
+    .sort((a, b) => (a.order ?? 0) - (b.order ?? 0));
+}
+
 function text(raw, field, bytes, optional) {
   if (optional && raw === null) return null;
   if (typeof raw !== 'string' || raw.includes('\0') || Buffer.byteLength(raw) > bytes || (!optional && !raw.trim())) {

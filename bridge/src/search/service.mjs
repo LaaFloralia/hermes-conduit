@@ -241,7 +241,7 @@ export function createSearchService({
     }
     for (const row of await readArray(readProjects)) {
       const id = row.id ?? row.projectId;
-      const requirements = arrayOf(row.requirements).map((req) => clean([req.title, req.text, req.details]));
+      const requirements = arrayOf(row.requirements).filter((req) => !req?.withdrawnAt).map((req) => clean([req.title, req.text, req.details]));
       docs.push(workDocument({
         domain: 'project', kind: 'project', id,
         title: row.name ?? row.title,
