@@ -708,4 +708,65 @@ extension View {
         #endif
     }
 }
+
+// MARK: - UI-test hit probe
+
+#if DEBUG && canImport(UIKit)
+/// UI-test probe (`-LAA_FIXTURE_ALL_STAFF_CHROME`, DEBUG only): reports which
+/// UIKit views a touch at the view's trailing part reaches, from the window.
+private final class LAAFixtureHitProbeView: UIView {
+    override func didMoveToWindow() {
+        super.didMoveToWindow()
+        guard window != nil else { return }
+        isAccessibilityElement = true
+        accessibilityIdentifier = "fixture.header.hit"
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1) { [weak self] in self?.probe() }
+    }
+
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        probe()
+    }
+
+    private func probe() {
+        guard let window else { return }
+        let frame = convert(bounds, to: nil)
+        let point = CGPoint(x: frame.maxX - frame.width * 0.12, y: frame.midY)
+        var names: [String] = []
+        var cursor = window.hitTest(point, with: nil)
+        while let view = cursor, names.count < 6 {
+            names.append(String(describing: type(of: view)).prefix(80).description)
+            cursor = view.superview
+        }
+        accessibilityLabel = "\(Int(point.x)),\(Int(point.y)): " + (names.isEmpty ? "nil" : names.joined(separator: " < "))
+    }
+}
+
+private struct LAAFixtureHitProbe: UIViewRepresentable {
+    func makeUIView(context: Context) -> UIView {
+        let view = LAAFixtureHitProbeView()
+        view.backgroundColor = .clear
+        view.isUserInteractionEnabled = false
+        return view
+    }
+
+    func updateUIView(_ uiView: UIView, context: Context) {}
+}
+#endif
+
+extension View {
+    /// DEBUG UI-test fixture only: see `LAAFixtureHitProbeView`.
+    @ViewBuilder
+    func laaFixtureHitProbe() -> some View {
+        #if DEBUG && canImport(UIKit)
+        if ProcessInfo.processInfo.arguments.contains("-LAA_FIXTURE_ALL_STAFF_CHROME") {
+            background { LAAFixtureHitProbe() }
+        } else {
+            self
+        }
+        #else
+        self
+        #endif
+    }
+}
 #endif

@@ -258,6 +258,8 @@ struct LAAGroupHeader: View {
         .frame(minWidth: mascotSize * 1.75, minHeight: mascotSize)
         .contentShape(Rectangle())
         .laaSwipeNavigationExcluded()
+        // DEBUG UI-test fixture only: which view a touch on the stage reaches.
+        .laaFixtureHitProbe()
         .gesture(
             DragGesture(minimumDistance: 12)
                 .onChanged { value in
@@ -328,6 +330,75 @@ struct LAAGroupHeader: View {
         .fixedSize(horizontal: false, vertical: true)
         .modifier(LAAEmployeeHeaderGlass(clear: clearGlass))
         .contentShape(RoundedRectangle(cornerRadius: clearGlass ? LAARadius.card : LAARadius.control, style: .continuous))
+    }
+}
+
+/// The heading's carousel rises into the navigation bar's row, and the bar
+/// takes every touch there, so the stage's own buttons never got a tap
+/// (req_63329dfc28ba: the bar's hitTest returned NavigationBarContentView,
+/// and below the bar the transcript's scroll view, never the stage). This
+/// sits in the bar's principal slot over the stage and does what the stage's
+/// buttons do: the side mascots switch, and on All Staff the center does
+/// what its tap does there (the next member). Only touches: VoiceOver keeps
+/// the stage's labelled buttons, so this stays out of accessibility.
+struct LAAGroupHeaderSwitchTargets: View {
+    let group: LAAGroup
+    @ObservedObject private var groups = LAAGroupsStore.shared
+    @Environment(\.laaDesktop) private var laaDesktop
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+    @AppStorage(LAAGroupHeader.allStaffShowcaseStorageKey)
+    private var storedShowcaseProfile = LAAGroupHeader.defaultAllStaffShowcaseProfile
+
+    // The stage's own geometry (LAAGroupHeader.carouselStage, not compact:
+    // a compact heading takes its own row below the bar).
+    private var mascotSize: CGFloat { LAAConversationHeaderLayout.mascotSize }
+    private var stageWidth: CGFloat { mascotSize * 1.75 }
+    private var sideWidth: CGFloat { (stageWidth - mascotSize) / 2 }
+
+    var body: some View {
+        // Where the heading has its own row (Mac, accessibility text) the
+        // stage is not under the bar.
+        if !laaDesktop, !dynamicTypeSize.isAccessibilitySize {
+            HStack(spacing: 0) {
+                target(offset: hasPrevious ? -1 : nil).frame(width: sideWidth)
+                target(offset: group.isAllStaff ? 1 : nil).frame(width: mascotSize)
+                target(offset: 1).frame(width: sideWidth)
+            }
+            .frame(width: stageWidth, height: LAAConversationHeaderLayout.controlHeight)
+            .contentShape(Rectangle())
+            .gesture(
+                DragGesture(minimumDistance: 12).onEnded { value in
+                    let width = value.predictedEndTranslation.width
+                    if width <= -24 { move(1) } else if width >= 24 { move(-1) }
+                }
+            )
+            .accessibilityHidden(true)
+        }
+    }
+
+    private var hasPrevious: Bool { group.isAllStaff || group.memberStaff.count >= 3 }
+
+    @ViewBuilder private func target(offset: Int?) -> some View {
+        if let offset {
+            Color.clear
+                .contentShape(Rectangle())
+                .onTapGesture { move(offset) }
+        } else {
+            Color.clear
+        }
+    }
+
+    private func move(_ offset: Int) {
+        if group.isAllStaff {
+            let next = LAAGroupHeader.nextShowcaseProfile(from: storedShowcaseProfile, offset: offset)
+            Haptics.selection()
+            withAnimation(.spring(response: 0.28, dampingFraction: 0.82)) { storedShowcaseProfile = next }
+            return
+        }
+        guard let next = LAAGroupAddresseeSelection.profile(movingFrom: groups.addressee(in: group),
+                                                           offset: offset, in: group) else { return }
+        Haptics.selection()
+        withAnimation(.spring(response: 0.28, dampingFraction: 0.82)) { groups.pick(next, in: group) }
     }
 }
 
