@@ -9,7 +9,7 @@ import { dirname } from 'node:path';
 
 const ENGINE_RELOAD_WAIT_SHORT = 'エンジン反映待ち';
 const ENGINE_RELOAD_WAIT_REASON = '稼働中のWorkエンジンに未反映のため、エンジン再起動後に利用できます';
-const WORK_DYNAMIC_PROVIDERS = new Set(['pi-local', 'pi-colab-llm', 'pi-opencode-go', 'pi-claude-api', 'pi-gemini-api']);
+const WORK_DYNAMIC_PROVIDERS = new Set(['pi-local', 'pi-colab-llm', 'pi-opencode-go', 'pi-claude-api', 'pi-gemini-api', 'pi-google']);
 
 export function providerAvailability({ bin, ttlMs = 30_000, timeoutMs = 10_000, run = execFile, now = Date.now } = {}) {
   let byId = new Map();

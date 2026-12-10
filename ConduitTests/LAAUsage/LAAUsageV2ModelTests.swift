@@ -255,6 +255,23 @@ final class LAAUsageV2ModelTests: XCTestCase {
         let extra = try XCTUnwrap(LAAUsageCardModel.additionalUltraAccounts(cleanMulti).first)
         XCTAssertEqual(extra.id, "provider.google-ai-pro-ultra2.quota")
         XCTAssertEqual(extra.active, true)
+        XCTAssertEqual(LAAUsageCardModel.ultraPriorityLabel(for: cleanMulti[0], in: cleanMulti), "#1")
+        XCTAssertEqual(LAAUsageCardModel.ultraPriorityLabel(for: extra, in: cleanMulti), "#2")
+        XCTAssertEqual(LAAUsageCardModel.activeStatusLabel(for: cleanMulti[0]), nil)
+        XCTAssertEqual(LAAUsageCardModel.activeStatusLabel(for: extra), "Active")
+
+        // Single Ultra seat omits priority number; active3p surfaces "3p Active" only when Gemini uses another seat.
+        let singleUltra = try F.decode([F.google("ultra", active: true, fiveHour: 90, weekly: 80)])
+        XCTAssertNil(LAAUsageCardModel.ultraPriorityLabel(for: singleUltra.first, in: singleUltra))
+        XCTAssertEqual(LAAUsageCardModel.activeStatusLabel(for: singleUltra.first), "Active")
+        var splitRow = F.google("ultra", active: false, fiveHour: 90, weekly: 80)
+        var splitDetail = try XCTUnwrap(splitRow["detail"] as? [String: Any])
+        splitDetail["active3p"] = true
+        splitRow["detail"] = splitDetail
+        let splitUltra = try XCTUnwrap(try F.decode([splitRow]).first)
+        XCTAssertEqual(splitUltra.detail?.active3p, true)
+        XCTAssertEqual(LAAUsageCardModel.activeStatusLabel(for: splitUltra), "3p Active")
+
         let extraWindows = LAAUsageCardModel.windows(provider: LAAUsageCardModel.cardProviderID(for: extra), item: extra, now: now)
         XCTAssertEqual(extraWindows.map(\.label), ["5h", "7d", "Claude (3p) 5h", "Claude (3p) 7d"])
         XCTAssertEqual(extraWindows.map(\.remainingPercent), [74, 62, 84, 79.5])

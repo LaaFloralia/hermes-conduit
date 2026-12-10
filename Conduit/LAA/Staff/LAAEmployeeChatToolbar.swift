@@ -35,13 +35,7 @@ struct LAAEmployeeChatToolbar: ToolbarContent {
     // A group's call button picks whom to call (LAAGroupCallMenu); it is
     // always there, dimmed with the reason when no call can start.
     private var toolbarGroup: LAAGroup? {
-        #if DEBUG
-        if ProcessInfo.processInfo.arguments.contains("-LAA_FIXTURE_ALL_STAFF_CHROME") {
-            return .init(id: LAAGroup.allStaffID, kind: .allStaff, name: "All Staff", members: LAAGroup.eligible.map(LAAGroup.profile),
-                         main: LAAGroup.monet, context: "", sessionID: "fixture-chat")
-        }
-        #endif
-        return appState.laaActiveGroup
+        LAAGroup.allStaffChromeFixture ?? appState.laaActiveGroup
     }
 
     @ToolbarContentBuilder var body: some ToolbarContent {
@@ -141,7 +135,7 @@ struct LAAEmployeeConversationHeader: View {
     /// A group's heading (LAAGroupHeader) in a group conversation, else the
     /// employee's.
     @ViewBuilder private var header: some View {
-        if let group = appState.laaActiveGroup {
+        if let group = LAAGroup.allStaffChromeFixture ?? appState.laaActiveGroup {
             LAAGroupHeader(group: group, avatarURL: appState.profileAvatarURL(for: group.main),
                            status: status, activity: effectiveBusy ? .lively : .resting,
                            motionState: motionState, activeSpeaker: activeGroupSpeaker,
@@ -274,6 +268,21 @@ enum LAAConnectionWait {
         case .dashboardUnavailable, .unexpectedServerResponse: return "Macの会話サービスが応答しません"
         default: return slowMac
         }
+    }
+}
+
+extension LAAGroup {
+    /// UI-test fixture (`-LAA_FIXTURE_ALL_STAFF_CHROME`, DEBUG only): the All Staff
+    /// group for both the toolbar call menu and the conversation header, so a
+    /// fixture chat shows the group heading instead of the employee's.
+    static var allStaffChromeFixture: LAAGroup? {
+        #if DEBUG
+        if ProcessInfo.processInfo.arguments.contains("-LAA_FIXTURE_ALL_STAFF_CHROME") {
+            return .init(id: LAAGroup.allStaffID, kind: .allStaff, name: "All Staff", members: LAAGroup.eligible.map(LAAGroup.profile),
+                         main: LAAGroup.monet, context: "", sessionID: "fixture-chat")
+        }
+        #endif
+        return nil
     }
 }
 

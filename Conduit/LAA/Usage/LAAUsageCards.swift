@@ -101,6 +101,25 @@ enum LAAUsageCardModel {
         return item.label.isEmpty ? item.id : item.label
     }
 
+    /// Routing priority label (`#1`, `#2`, ...) for Google AI Ultra accounts
+    /// when multiple Ultra seats are present; nil for a single-seat setup.
+    static func ultraPriorityLabel(for item: LAAUsageItem?, in accounts: [LAAUsageItem]) -> String? {
+        guard let item else { return nil }
+        let ultras = ultraAccounts(accounts)
+        guard ultras.count > 1, let index = ultras.firstIndex(where: { $0.id == item.id }) else { return nil }
+        return "#\(index + 1)"
+    }
+
+    /// Active routing status label for a Google AI Ultra account.
+    /// Reports `"Active"` when Gemini routes through this seat, or `"3p Active"`
+    /// when only Antigravity 3p routes through this seat while Gemini uses another.
+    static func activeStatusLabel(for item: LAAUsageItem?) -> String? {
+        guard let item else { return nil }
+        if item.active == true { return LAACopy.Usage.inUse }
+        if item.detail?.active3p == true { return LAACopy.Usage.inUse3p }
+        return nil
+    }
+
     /// The windows a card draws. Codex and Google show the 5h and 7d windows
     /// their reading has (both, unknown, when there is none); Claude always
     /// shows 5h and 7d, then Mythos on the next row; Muse has only its weekly

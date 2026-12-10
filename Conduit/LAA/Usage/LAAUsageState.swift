@@ -283,9 +283,16 @@ final class LAAUsageState: ObservableObject {
                     ? (prior?.freshnessAnchor ?? finished) : finished
             }
             // Missing rows keep their last known reading; retired providers
-            // are still filtered by the code-owned display slots.
+            // are still filtered by the code-owned display slots. When a dynamic
+            // account group (such as `google-ai-pro`) returns fresh available seats,
+            // omitted seats from that same group are retired rather than fetch-failed.
+            let refreshedGroups = Set(items.compactMap { $0.availableValue != nil ? $0.group : nil })
             let ids = Set(items.map(\.id))
-            items += (usage.value ?? []).filter { !ids.contains($0.id) && $0.availableValue != nil }.map {
+            items += (usage.value ?? []).filter { prior in
+                guard !ids.contains(prior.id), prior.availableValue != nil else { return false }
+                if let group = prior.group, refreshedGroups.contains(group) { return false }
+                return true
+            }.map {
                 var retained = $0; retained.retainedReason = "fetch_failed"; return retained
             }
             usage.apply(.success(items), at: finished)

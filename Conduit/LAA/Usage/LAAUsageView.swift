@@ -10,6 +10,7 @@ extension LAACopy {
         static let stale = "Stale"
         static let lowestWeekly = "Lowest weekly allowance"
         static let inUse = "Active"
+        static let inUse3p = "3p Active"
         static let expanded = "Expanded"
         static let collapsed = "Collapsed"
         static let accounts = "Accounts"
@@ -317,12 +318,12 @@ struct LAAUsageView: View {
         let shown = LAAUsageCardModel.displayedAccount(accounts, provider: slot.provider)
         let note: String? = google ? shown.flatMap(age)
             : shown.map { account in LAAUsageCardModel.accountName(account) + (age(account).map { " · " + $0 } ?? "") }
+        let primaryPriority = google ? LAAUsageCardModel.ultraPriorityLabel(for: shown, in: accounts) : nil
         LAAUsageProviderCard(provider: slot.provider, name: slot.name,
                              windows: LAAUsageCardModel.windows(provider: slot.provider, item: shown, now: evaluatedAt),
                              note: note, now: evaluatedAt) {
-            if google, shown?.active == true {
-                Text(verbatim: LAACopy.Usage.inUse).laaTextStyle(.note).foregroundStyle(LAAColor.link)
-                    .accessibilityIdentifier("laa.usage.active.\(shown?.id ?? "")")
+            if google {
+                ultraHeaderAccessory(item: shown, priority: primaryPriority)
             }
             if expandable { chevron(open: open, id: id, name: slot.name + " " + LAACopy.Usage.accounts) }
         } extra: {
@@ -333,8 +334,8 @@ struct LAAUsageView: View {
                         HStack(spacing: LAASpacing.x2) {
                             Text(verbatim: LAAUsageCardModel.accountName(account))
                                 .laaTextStyle(.body).fontWeight(.medium).foregroundStyle(LAAColor.text)
-                            if account.active == true {
-                                Text(verbatim: LAACopy.Usage.inUse).laaTextStyle(.note).foregroundStyle(LAAColor.link)
+                            if let status = LAAUsageCardModel.activeStatusLabel(for: account) {
+                                activeStatusBadge(status, itemID: account.id)
                             }
                             Spacer(minLength: 0)
                             if let age = age(account) {
@@ -352,17 +353,38 @@ struct LAAUsageView: View {
         if google {
             ForEach(extraUltras) { extraUltra in
                 let cardProvider = LAAUsageCardModel.cardProviderID(for: extraUltra)
+                let extraPriority = LAAUsageCardModel.ultraPriorityLabel(for: extraUltra, in: accounts)
                 LAAUsageProviderCard(provider: cardProvider,
                                      name: LAAUsageCardModel.accountName(extraUltra),
                                      windows: LAAUsageCardModel.windows(provider: cardProvider, item: extraUltra, now: evaluatedAt),
                                      note: age(extraUltra), now: evaluatedAt) {
-                    if extraUltra.active == true {
-                        Text(verbatim: LAACopy.Usage.inUse).laaTextStyle(.note).foregroundStyle(LAAColor.link)
-                            .accessibilityIdentifier("laa.usage.active.\(extraUltra.id)")
-                    }
+                    ultraHeaderAccessory(item: extraUltra, priority: extraPriority)
                 }
             }
         }
+    }
+
+    @ViewBuilder private func ultraHeaderAccessory(item: LAAUsageItem?, priority: String?) -> some View {
+        HStack(spacing: LAASpace.s8) {
+            if let priority, let item {
+                Text(verbatim: priority)
+                    .laaTextStyle(.note).monospacedDigit()
+                    .foregroundStyle(LAAColor.secondaryText)
+                    .accessibilityIdentifier("laa.usage.priority.\(item.id)")
+            }
+            if let item, let status = LAAUsageCardModel.activeStatusLabel(for: item) {
+                activeStatusBadge(status, itemID: item.id)
+            }
+        }
+    }
+
+    private func activeStatusBadge(_ status: String, itemID: String) -> some View {
+        HStack(spacing: LAASpace.s4) {
+            Circle().fill(LAAColor.link).frame(width: 6, height: 6).accessibilityHidden(true)
+            Text(verbatim: status).laaTextStyle(.note).fontWeight(.medium).foregroundStyle(LAAColor.link)
+        }
+        .accessibilityElement(children: .combine)
+        .accessibilityIdentifier("laa.usage.active.\(itemID)")
     }
 
     /// AI Ultra (Others), then AI Ultra 2 (Others) and any later account's
