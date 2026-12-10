@@ -46,7 +46,7 @@ struct LAAChatsContent: View {
         !groups.isEmpty || !staff.isEmpty
     }
 
-    private let columnInset = LAASpace.s16 + LAASpace.s4
+    private let columnInset = LAASpacing.horizontal
     private var trailingInset: CGFloat { columnInset + (laaDesktop ? LAASpace.s8 : 0) }
 
     var body: some View {

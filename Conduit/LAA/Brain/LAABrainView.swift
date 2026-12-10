@@ -310,8 +310,8 @@ struct LAABrainView: View {
     private var desktopList: some View {
         VStack(alignment: .leading, spacing: 0) {
             heading
-            .padding(.horizontal, LAASpacing.x4)
-            .padding(.top, LAASpacing.x4)
+            .padding(.horizontal, LAASpacing.horizontal)
+            .padding(.top, LAATabHeaderLayout.topInsetMac)
             ScrollView {
                 LAAMacKeyboardList(count: desktopNotes.count,
                                   selectedIndex: desktopNotes.firstIndex { $0.path == desktopSelection?.path },

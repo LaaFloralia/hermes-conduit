@@ -110,7 +110,7 @@ struct LAATodayDesktopView: View {
             HStack(spacing: 0) {
                 VStack(alignment: .leading, spacing: LAASpace.s12) {
                     VStack(alignment: .leading, spacing: LAASpace.s12) {
-                        LAAScreenHeader(title: LAACopy.tabTitle(.today), identifier: "laa.today.title")
+                        LAATabHeaderRow(title: LAACopy.tabTitle(.today), identifier: "laa.today.title")
                         LAATodaySectionSelector(selection: $section)
                         compactDayHeaderBar(scale: scale)
                         if let message = calendar.errorMessage {
@@ -123,7 +123,7 @@ struct LAATodayDesktopView: View {
                         }
                     }
                     .padding(.horizontal, LAASpacing.horizontal)
-                    .padding(.top, LAASpace.s12)
+                    .padding(.top, LAATabHeaderLayout.topInsetMac)
 
                     if calendar.isLoading && !calendar.loaded {
                         LAALoadingDots()
@@ -270,11 +270,12 @@ struct LAATodayDesktopView: View {
 
     private var desktopTopHeader: some View {
         VStack(alignment: .leading, spacing: LAASpace.s12) {
-            LAAScreenHeader(title: LAACopy.tabTitle(.today), identifier: "laa.today.title")
+            LAATabHeaderRow(title: LAACopy.tabTitle(.today), identifier: "laa.today.title")
             LAATodaySectionSelector(selection: $section)
         }
         .padding(.horizontal, LAASpacing.horizontal)
-        .padding(.vertical, LAASpace.s12)
+        .padding(.top, LAATabHeaderLayout.topInsetMac)
+        .padding(.bottom, LAASpace.s12)
     }
 
     private var scheduleSplit: some View {
@@ -327,7 +328,7 @@ struct LAATodayDesktopView: View {
 
     private var controls: some View {
         VStack(alignment: .leading, spacing: LAASpace.s12) {
-            LAAScreenHeader(title: LAACopy.tabTitle(.today), identifier: "laa.today.title")
+            LAATabHeaderRow(title: LAACopy.tabTitle(.today), identifier: "laa.today.title")
             LAATodaySectionSelector(selection: $section)
 
             LAATodayCalendarHeaderCard(
@@ -362,7 +363,9 @@ struct LAATodayDesktopView: View {
                     .laaTextStyle(.secondary).foregroundStyle(LAAColor.attention)
             }
         }
-        .padding(LAASpacing.horizontal)
+        .padding(.horizontal, LAASpacing.horizontal)
+        .padding(.top, LAATabHeaderLayout.topInsetMac)
+        .padding(.bottom, LAASpacing.horizontal)
     }
 
     private var unpairedInlinePrompt: some View {
