@@ -970,15 +970,7 @@ struct LAABrainView: View {
     }
 
     private var connectionView: some View {
-        VStack(alignment: .leading, spacing: LAASpacing.x3) {
-            Text(verbatim: bridge.status == .keychainError ? LAABridgeError.keychain.japaneseText :
-                 bridge.status == .revoked || bridge.status == .unauthorized ?
-                 "この端末の接続が無効になりました。新しいコードで接続してください。" : LAACopy.bridgeNotPairedBody)
-            if bridge.status != .keychainError {
-                Button { showPairing = true } label: { Text(verbatim: LAACopy.Brain.connect) }
-                    .buttonStyle(.laaPrimary).accessibilityIdentifier("laa.bridge.openPairing")
-            }
-        }.laaTextStyle(.body).foregroundStyle(LAAColor.text)
+        LAABridgeConnectPrompt(identifier: "laa.bridge.openPairing") { showPairing = true }
     }
 
     @ViewBuilder private var galleryBrowser: some View {

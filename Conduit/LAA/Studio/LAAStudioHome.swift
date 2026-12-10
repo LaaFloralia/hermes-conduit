@@ -352,12 +352,9 @@ struct LAAStudioHomeView: View {
                     .padding(.vertical, LAASpacing.x2)
                 }
                 if !LAAStudioData.available(bridge) {
-                    VStack(alignment: .leading, spacing: LAASpacing.x3) {
-                        Text(verbatim: bridge.studioAuthorizationRevoked ? LAACopy.Studio.permission : "Macに接続してください")
-                            .foregroundStyle(LAAColor.secondaryText)
-                        Button(String("Connect")) { pairing = true }.laaButton(.primary)
-                            .accessibilityIdentifier("laa.studio.pair")
-                    }.padding(LAASpacing.horizontal)
+                    LAABridgeConnectPrompt(permissionMessage: bridge.studioAuthorizationRevoked ? LAACopy.Studio.permission : nil,
+                                           identifier: "laa.studio.pair") { pairing = true }
+                        .padding(LAASpacing.horizontal)
                     Spacer(minLength: 0)
                 } else if canDisplay, let snapshot {
                     if atelier.storageFailure { receiptRecovery }

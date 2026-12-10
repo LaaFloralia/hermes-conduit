@@ -307,6 +307,26 @@ final class LAATabModelTests: XCTestCase {
         XCTAssertEqual(LAACopy.bridgeNotPairedBody, "Macに接続してください")
     }
 
+    /// Doc, Drive and Astrantia share one connection notice: the link's
+    /// status picks the text, a Keychain read error offers a re-read instead
+    /// of a pairing, and the pairing button always reads `Connect to Mac`.
+    func testBridgeConnectPromptFollowsTheLinkStatus() {
+        typealias Prompt = LAABridgeConnectPromptContent
+        let unpaired = Prompt.make(status: .unpaired)
+        XCTAssertEqual(unpaired, Prompt(message: "Macに接続してください", action: .pair, buttonTitle: "Connect to Mac"))
+        XCTAssertEqual(Prompt.make(status: .revoked),
+                       Prompt(message: LAABridgeError.revoked.japaneseText, action: .pair, buttonTitle: "Connect to Mac"))
+        XCTAssertEqual(Prompt.make(status: .unauthorized).action, .pair)
+        XCTAssertNotEqual(Prompt.make(status: .unauthorized).message, LAACopy.bridgeNotPairedBody)
+        XCTAssertEqual(Prompt.make(status: .keychainError),
+                       Prompt(message: LAABridgeError.keychain.japaneseText, action: .retryCredentials, buttonTitle: "もう一度読み込む"))
+        // Astrantia's permission text applies only to a paired device.
+        let permission = "この端末にはAstrantiaの権限がありません。"
+        XCTAssertEqual(Prompt.make(status: .paired, permissionMessage: permission).message, permission)
+        XCTAssertEqual(Prompt.make(status: .revoked, permissionMessage: permission).message, LAABridgeError.revoked.japaneseText)
+        XCTAssertEqual(Prompt.make(status: .keychainError, permissionMessage: permission).action, .retryCredentials)
+    }
+
     func testBuiltAppHasHortensiaNameAndPermissionCopy() throws {
         let info = try XCTUnwrap(Bundle.main.infoDictionary)
         XCTAssertEqual(info["CFBundleDisplayName"] as? String, "Hortensia")

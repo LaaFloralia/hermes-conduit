@@ -32,7 +32,6 @@ extension LAACopy {
         static let frontmatter = "Info"
         static let back = "Back"
         static let retry = "Retry"
-        static let connect = "Connect to Mac"
         static let chooseFolder = "フォルダを選ぶ"
         static let changeFolder = "Change Destination"
         static let useMac = "Use Mac"
