@@ -418,8 +418,79 @@ final class LAAMacCatalystTests: XCTestCase {
         activity.removeTrackedWindow(id: ObjectIdentifier(w1))
         XCTAssertTrue(activity.isVisibleActive, "No occluded windows remain")
 
+        // On screen means visible, focused or not: reads keep a list beside
+        // another app current, and stop only when nothing can be seen.
+        var state = LAAAppActivityState(appActive: false)
+        XCTAssertFalse(state.isVisibleActive)
+        XCTAssertTrue(state.isOnScreen, "Unfocused but visible stays on screen")
+        state.windowOccluded = true
+        XCTAssertFalse(state.isOnScreen)
+        state = LAAAppActivityState(appActive: true, appHidden: true)
+        XCTAssertFalse(state.isOnScreen)
+
         XCTAssertGreaterThanOrEqual(LAAShimmerTextModifier.standardFrameInterval, 1.0 / 30.0)
         XCTAssertGreaterThanOrEqual(LAAShimmerTextModifier.lowPowerFrameInterval, LAAShimmerTextModifier.standardFrameInterval)
+    }
+
+    private final class OffScreenReads {
+        var probes = 0
+        var loads = 0
+    }
+
+    /// A hidden Mac app (or every window covered) reads neither the live
+    /// registry nor the catalog, even for `sessions.changed`; the held change
+    /// is read as soon as a window shows again (2026-12-10 Mac mini profile:
+    /// a fully covered window re-read 1,487 rows every ~5 s).
+    func testOffScreenMacWindowPausesChatListReadsAndCatchesUpOnReturn() async {
+        let activity = LAAAppActivity.shared
+        activity.handleUnhide()
+        defer { activity.handleUnhide() }
+        let suite = "LAAMacCatalystTests.offScreen.\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suite)!
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let reads = OffScreenReads()
+        let appState = AppState(
+            defaults: defaults,
+            loadSavedConnection: false,
+            sessionCatalogLoader: { _ in
+                reads.loads += 1
+                return []
+            },
+            chatResumeLifecycleOperations: ChatResumeLifecycleOperations(
+                probeActiveSessions: { _ in
+                    reads.probes += 1
+                    return []
+                }
+            )
+        )
+        appState.client = HermesClient(
+            connection: HermesConnection(baseUrl: "https://hermes.test", ticket: "ticket"),
+            profile: "default"
+        )
+        appState.isConnected = true
+        let now = Date(timeIntervalSince1970: 2_000_000)
+        appState.chatSyncNow = { now }
+        appState.deviceConditions = { DeviceConditions() }
+
+        activity.handleHide()
+        appState.laaMacOnScreenChanged(false)
+        XCTAssertFalse(appState.laaMacWindowOnScreen)
+        await appState.chatListPollTick()
+        appState.handleStreamEvent(.sessionsChanged)
+        appState.chatListBecameActive()
+        await appState.openChatSyncTick()
+        await appState.leaveCatalogRefreshTask?.value
+        XCTAssertEqual(reads.probes, 0, "No registry read while no window shows")
+        XCTAssertEqual(reads.loads, 0, "No catalog read while no window shows")
+
+        activity.handleUnhide()
+        XCTAssertTrue(appState.laaMacWindowOnScreen)
+        appState.laaMacOnScreenChanged(true)
+        await appState.leaveCatalogRefreshTask?.value
+        XCTAssertEqual(reads.loads, 1, "The held sessions.changed is read on return")
+
+        await appState.chatListPollTick()
+        XCTAssertEqual(reads.probes, 1, "The list's poll reads the registry again")
     }
 }
 #endif

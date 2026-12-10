@@ -143,6 +143,10 @@ final class LAAChatsUITests: XCTestCase {
         XCTAssertTrue(call.waitForExistence(timeout: 10))
         XCTAssertLessThanOrEqual(header.frame.intersection(call.frame).width, 1)
 
+        // Which view a touch at the trailing switch reaches (DEBUG probe).
+        let probe = app.descendants(matching: .any)["fixture.header.hit"]
+        let hitBeforeTap = probe.waitForExistence(timeout: 5) ? probe.label : "no probe"
+
         let next = app.buttons["laa.group.header.next"]
         XCTAssertTrue(next.waitForExistence(timeout: 10))
         next.tap()
@@ -151,7 +155,8 @@ final class LAAChatsUITests: XCTestCase {
         let irisPredicate = NSPredicate(format: "label CONTAINS %@ AND label CONTAINS %@", "Iris", "Design")
         let expectation = XCTNSPredicateExpectation(predicate: irisPredicate, object: updated)
         XCTAssertEqual(XCTWaiter.wait(for: [expectation], timeout: 5), .completed,
-                       "Expected header to update to Iris (Design) after switch, got: \(updated.label)")
+                       "Expected header to update to Iris (Design) after switch, got: \(updated.label); "
+                       + "hit at switch: \(hitBeforeTap)")
     }
 
     private func assertCircle(_ app: XCUIApplication, id: String, file: StaticString = #filePath, line: UInt = #line) {

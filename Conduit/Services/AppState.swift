@@ -2579,6 +2579,8 @@ final class AppState: ObservableObject {
     private var pushInstallationSubscription: AnyCancellable?
     #if LAA_BUILD && targetEnvironment(macCatalyst)
     private var macActivityOnScreenSubscription: AnyCancellable?
+    /// The last `LAAAppActivityState.isOnScreen` this state acted on.
+    private var laaMacLastOnScreen = true
     #endif
     /// Bumped per plugin status request; the accepted one is the newest
     /// request whose answer landed, so an older answer never lands over a
@@ -7946,10 +7948,18 @@ final class AppState: ObservableObject {
                 }
             }
         #if LAA_BUILD && targetEnvironment(macCatalyst)
+        // `@Published` sends from willSet, while `LAAAppActivity.shared.state`
+        // still holds the old value; hop to the next main-queue turn so the
+        // readers below (`chatOnScreenClaim`, `laaMacWindowOnScreen`) see the
+        // new one.
         macActivityOnScreenSubscription = LAAAppActivity.shared.$state
             .removeDuplicates()
-            .sink { [weak self] _ in
-                MainActor.assumeIsolated { self?.updateChatOnScreen() }
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self] state in
+                MainActor.assumeIsolated {
+                    self?.updateChatOnScreen()
+                    self?.laaMacOnScreenChanged(state.isOnScreen)
+                }
             }
         #endif
         #if LAA_BUILD
@@ -22787,6 +22797,35 @@ final class AppState: ObservableObject {
         }
     }
 
+    /// Whether a window of this app can be seen. Always true off Mac. On Mac
+    /// Catalyst `isSceneActive` stays true while the app is hidden or every
+    /// window is covered or miniaturized, so the list's poll and each
+    /// `sessions.changed` re-read the whole catalog (1,487 rows in about
+    /// eight pages, every ~5 s) with nobody looking (2026-12-10 Mac mini
+    /// profile). Unfocused but visible still counts as on screen.
+    var laaMacWindowOnScreen: Bool {
+        #if LAA_BUILD && targetEnvironment(macCatalyst)
+        return LAAAppActivity.shared.state.isOnScreen
+        #else
+        return true
+        #endif
+    }
+
+    #if LAA_BUILD && targetEnvironment(macCatalyst)
+    /// A Mac window showed again or went out of sight. Coming back, the
+    /// list's poll and the open chat's check start over at once, and a
+    /// `sessions.changed` held meanwhile is read.
+    func laaMacOnScreenChanged(_ onScreen: Bool) {
+        guard onScreen != laaMacLastOnScreen else { return }
+        laaMacLastOnScreen = onScreen
+        sessionCatalogLog.notice("Mac window \(onScreen ? "visible" : "out of sight", privacy: .public): chat list reads \(onScreen ? "resume" : "pause", privacy: .public)")
+        guard onScreen else { return }
+        noteChatListInteraction()
+        openChatSync.resetIdlePace()
+        readPendingCatalogChange()
+    }
+    #endif
+
     /// Something happened that the list should catch up with soon: the
     /// next poll comes at once, then at the shortest interval.
     func noteChatListInteraction() {
@@ -22806,13 +22845,13 @@ final class AppState: ObservableObject {
     @discardableResult
     func chatListPollTick() async -> TimeInterval {
         // Off screen (voice or CarPlay keep the app running) nothing reads.
-        guard isSceneActive, isConnected else {
+        guard isSceneActive, laaMacWindowOnScreen, isConnected else {
             return PollCadence.stretched(chatListPollPacer.backoff.interval, by: deviceConditions())
         }
         let registryRead = await refreshLiveSessionStatuses()
         // Left the screen, or the poll stopped, while the registry read was
         // on its way: nothing more reads.
-        guard isSceneActive, !Task.isCancelled else {
+        guard isSceneActive, laaMacWindowOnScreen, !Task.isCancelled else {
             return PollCadence.stretched(chatListPollPacer.backoff.interval, by: deviceConditions())
         }
         var registry: Set<String>?
@@ -22857,6 +22896,7 @@ final class AppState: ObservableObject {
     /// read again. (A return from the background also syncs the chat, which
     /// reads the catalog too; an overlay dip doesn't.)
     func chatListBecameActive() {
+        guard laaMacWindowOnScreen else { return }
         if chatListCatalogFreshness.shouldRead(olderThan: ChatListCatalogFreshness.sceneActiveInterval, now: chatSyncNow()) {
             refreshCatalogAfterLeavingChat(reportingFailure: false)
         }
@@ -22912,6 +22952,9 @@ final class AppState: ObservableObject {
     /// nothing for 20 s, or an idle chat, is checked against the registry;
     /// a snapshot the list read in the last 5 s is reused.
     func openChatSyncTick() async {
+        // A Mac window nobody can see keeps the chat's state as it was; the
+        // check catches up when it shows again (laaMacOnScreenChanged).
+        guard laaMacWindowOnScreen else { return }
         guard isSceneActive, isConnected, let client,
               client !== activeListUnsupportedClient,
               let local = openChatLocalTurn() else {
@@ -23064,7 +23107,9 @@ final class AppState: ObservableObject {
     /// spacing is read when the wait is over; one held back by a turn, at
     /// the open chat's or the list's next check.
     func readPendingCatalogChange() {
-        guard isSceneActive, isConnected else { return }
+        // Held while no Mac window shows: the change stays pending in
+        // `catalogChangeSignal` and is read when one does.
+        guard isSceneActive, laaMacWindowOnScreen, isConnected else { return }
         let now = chatSyncNow()
         if catalogChangeSignal.takeRead(now: now, turnRunningHere: turnState.isRunning) {
             refreshCatalogAfterLeavingChat(reportingFailure: false)

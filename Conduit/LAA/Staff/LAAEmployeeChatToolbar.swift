@@ -48,6 +48,11 @@ struct LAAEmployeeChatToolbar: ToolbarContent {
         }
         LAAChromeToolbarItem(placement: .topBarTrailing) { LAAConversationBackgroundButton() }
         #else
+        // A group heading's carousel sits under the bar's center: the bar
+        // takes the touches there, so its switch targets live in the bar.
+        if let group = toolbarGroup {
+            LAAChromeToolbarItem(placement: .principal) { LAAGroupHeaderSwitchTargets(group: group) }
+        }
         // Single hidden-background slot keeps adjacent 36 pt circles 8 pt apart instead of UIKit's ~24 pt inter-slot gap.
         LAAChromeToolbarItem(placement: .topBarTrailing) {
             HStack(spacing: LAAButtonMetrics.clusterSpacing) {
