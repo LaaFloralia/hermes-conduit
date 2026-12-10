@@ -264,6 +264,23 @@ final class LAAModelEffortSnapshotTests: XCTestCase {
         }
     }
 
+    /// New Session's pinned Liquid Glass Start (owner, 2026-12-10) in each
+    /// state: ready, not ready, starting, and a refused start with its reason.
+    func testLauncherStartBarStatesLightAndDark() throws {
+        let board = VStack(spacing: LAASpacing.x5) {
+            LAAWorkLaunchStartBar(error: nil, phase: nil, enabled: true) {}
+            LAAWorkLaunchStartBar(error: nil, phase: nil, enabled: false) {}
+            LAAWorkLaunchStartBar(error: nil, phase: .submitting, enabled: false) {}
+            LAAWorkLaunchStartBar(error: "利用枠を使い切っています。別のモデルを選んでください。", phase: nil, enabled: true) {}
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .background(LAAColor.background.ignoresSafeArea())
+        for style in [UIUserInterfaceStyle.light, .dark] {
+            let suffix = style == .dark ? "dark" : "light"
+            try capture(board, style: style, name: "launcher-start-bar-\(suffix)")
+        }
+    }
+
     /// The new-session sheet with an unconfirmed launch on top (owner, 2026-12-07):
     /// the card offers 「破棄」 beside the retry. The fixture Bridge address is a
     /// closed local port, so the sheet-open lookup fails and the card stays.

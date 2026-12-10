@@ -23,7 +23,10 @@ enum LAAWorkModelPreferences {
 
 /// New session: structured with the same editorial Form grammar as
 /// `LAAWorkProjectEditor` (grouped sections, surface rows, clean dividers,
-/// generous 180pt request canvas, and bottom submit button). Every Session is
+/// generous 180pt request canvas). Start floats as a Liquid Glass bar pinned
+/// above the bottom edge and the keyboard, so it is reachable without
+/// scrolling (owner, 2026-12-10), and a confirmed start closes the sheet by
+/// itself; only a failed start keeps it open with the reason beside Start. Every Session is
 /// started inside a project (owner, 2026-11-23), always runs in /Users/laa,
 /// and defaults to bypass mode unless switched off.
 struct LAAWorkSessionLauncher: View {
@@ -61,6 +64,9 @@ struct LAAWorkSessionLauncher: View {
     @State private var starting = false
     @State private var error: String?
     @State private var creatingProject = false
+    @State private var closing = LAAWorkLauncherClosing()
+    /// A confirmed session held until the full editor has finished closing.
+    @State private var createdWhileEditorClosing: LAAWorkSession?
     @AppStorage(LAAWorkSessionProjects.lastKey) private var lastProject = ""
     @AppStorage(LAAWorkModelPreferences.favoritesKey) private var favoritesRaw = "[]"
     @AppStorage(LAAWorkModelPreferences.lastKey) private var lastRaw = ""
@@ -123,33 +129,14 @@ struct LAAWorkSessionLauncher: View {
     var body: some View {
         NavigationStack {
             Form {
-                if let error {
-                    Label { Text(verbatim: error) } icon: { Image(systemName: "exclamationmark.triangle.fill") }
-                        .laaTextStyle(.secondary)
-                        .foregroundStyle(LAAColor.attention)
-                }
-                if let activePhase {
-                    Section {
-                        HStack(spacing: LAASpacing.x2) {
-                            ProgressView().controlSize(.small)
-                            Text(verbatim: activePhase == .reconciling ? "Macの記録を確認しています..." : "セッションを開始しています...")
-                        }
-                        .laaTextStyle(.secondary)
-                        .foregroundStyle(LAAColor.secondaryText)
-                        .accessibilityIdentifier("work.launch.progress")
-                    }
-                }
                 if !pendingRequests.isEmpty {
                     pendingSection
                 }
                 projectSection
                 modelSection
                 requestSection
-                Button(LAAWorkPresentation.japanese("開始")) { start() }
-                    .fontWeight(.semibold)
-                    .disabled(!canStart)
-                    .accessibilityIdentifier("work.launch.composer.send")
             }
+            .safeAreaInset(edge: .bottom, spacing: 0) { startBar }
             .scrollContentBackground(.hidden)
             .background(LAAColor.background)
             .listRowBackground(LAAColor.surface)
@@ -168,7 +155,8 @@ struct LAAWorkSessionLauncher: View {
         .sheet(isPresented: $creatingProject, onDismiss: { Task { await adoptCreatedProject() } }) {
             LAAWorkProjectEditor(project: nil, canEditInstructions: true, drafts: drafts).environmentObject(bridge)
         }
-        .sheet(isPresented: $fullEditor, onDismiss: { revision &+= 1 }) {
+        .onChange(of: fullEditor) { _, open in if open { closing.editorOpened() } }
+        .sheet(isPresented: $fullEditor, onDismiss: fullEditorDismissed) {
             ComposerFullEditor(
                 text: $prompt,
                 placeholder: "Request",
@@ -211,6 +199,19 @@ struct LAAWorkSessionLauncher: View {
                 _ = await submissions.reconcilePersistedLaunches(key: key, drafts: drafts, transport: .live(bridge))
             }
         }
+    }
+
+    /// Start, pinned under the form above the bottom edge (and the keyboard):
+    /// one full-width tinted Liquid Glass button, the sheet's single primary
+    /// action. Progress and a failed start's reason sit right above it, where
+    /// the owner's finger already is, instead of at the top of a scrolled form.
+    private var startBar: some View {
+        LAAWorkLaunchStartBar(
+            error: error,
+            phase: activePhase,
+            enabled: canStart,
+            action: start
+        )
     }
 
     /// Project selector row styled to match `LAAWorkProjectEditor`'s top section.
@@ -587,6 +588,29 @@ struct LAAWorkSessionLauncher: View {
         applyCreateOutcome(outcome)
     }
 
+    /// The sheet closes itself, then the presenter opens the new session; both
+    /// wait while the full editor is still closing, because UIKit drops a
+    /// dismissal asked for mid-transition and the launcher stayed open.
+    @MainActor private func finishCreated(_ result: LAAWorkSession) {
+        if fullEditor { closing.editorOpened(); fullEditor = false }
+        if closing.requestClose() {
+            dismiss()
+            onCreated(result)
+        } else {
+            createdWhileEditorClosing = result
+        }
+    }
+
+    private func fullEditorDismissed() {
+        revision &+= 1
+        guard closing.editorDismissed() else { return }
+        dismiss()
+        if let created = createdWhileEditorClosing {
+            createdWhileEditorClosing = nil
+            onCreated(created)
+        }
+    }
+
     @MainActor private func discard(_ item: ComposerDraftStore.Submission) {
         if !submissions.discardLaunch(item, drafts: drafts) { error = "開始要求を破棄できませんでした。" }
     }
@@ -595,7 +619,7 @@ struct LAAWorkSessionLauncher: View {
         switch outcome {
         case .confirmed(let result, _):
             error = nil
-            onCreated(result)
+            finishCreated(result)
         case .rejected(_, let message, let restoredDraft):
             if restoredDraft, let draftKey = self.key {
                 revision &+= 1; prompt = drafts.draft(for: draftKey).text
@@ -606,6 +630,95 @@ struct LAAWorkSessionLauncher: View {
         case .localFailure(let message):
             error = message
         }
+    }
+}
+
+/// When the New Session sheet may close itself after a confirmed start. The
+/// full editor is a sheet on top of it; asking UIKit to close the launcher
+/// while that sheet is still animating away is dropped, which left the
+/// launcher open after a start from the full editor. So a close requested
+/// then waits for the editor's `onDismiss`, and the sheet closes only once.
+struct LAAWorkLauncherClosing: Equatable {
+    private(set) var editorOnScreen = false
+    private(set) var waitingForEditor = false
+    private(set) var closed = false
+
+    mutating func editorOpened() { editorOnScreen = true }
+
+    /// True: dismiss the launcher now.
+    mutating func requestClose() -> Bool {
+        guard !closed else { return false }
+        if editorOnScreen { waitingForEditor = true; return false }
+        closed = true
+        return true
+    }
+
+    /// The full editor finished closing. True: dismiss the launcher now.
+    mutating func editorDismissed() -> Bool {
+        editorOnScreen = false
+        guard waitingForEditor else { return false }
+        waitingForEditor = false
+        return requestClose()
+    }
+}
+
+/// The New Session sheet's pinned Start: a full-width tinted Liquid Glass
+/// glass (DESIGN.md: a floating control, the screen's one tinted primary;
+/// `control.primary` height and label) with the form flowing under it.
+/// While a start is in flight it stays at full strength with a spinner and
+/// ignores taps; a failed start's reason sits on an opaque card above it.
+struct LAAWorkLaunchStartBar: View {
+    let error: String?
+    let phase: LAAWorkSubmissionPhase?
+    let enabled: Bool
+    let action: () -> Void
+
+    static func title(for phase: LAAWorkSubmissionPhase?) -> String {
+        switch phase {
+        case .submitting: "開始しています…"
+        case .reconciling: "Macの記録を確認しています…"
+        case nil: LAAWorkPresentation.japanese("開始")
+        }
+    }
+
+    var body: some View {
+        let size = LAAPlatform.current == .mac ? LAAControl.Mac.primary : LAAControl.IPhone.primary
+        let busy = phase != nil
+        VStack(spacing: LAASpacing.x2) {
+            if let error {
+                Label { Text(verbatim: error) } icon: { Image(systemName: "exclamationmark.triangle.fill") }
+                    .laaTextStyle(.secondary)
+                    .foregroundStyle(LAAColor.attention)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.horizontal, LAASpacing.x3)
+                    .padding(.vertical, LAASpacing.x2)
+                    .background(LAAColor.surface, in: RoundedRectangle(cornerRadius: LAARadius.card, style: .continuous))
+                    .accessibilityIdentifier("work.launch.error")
+            }
+            Button(action: action) {
+                HStack(spacing: LAASpacing.x2) {
+                    if busy {
+                        ProgressView().controlSize(.small).tint(LAAColor.link)
+                    }
+                    Text(verbatim: Self.title(for: phase))
+                }
+                .laaFont(size.label, weight: .semibold)
+                .lineLimit(1)
+                .foregroundStyle(LAAColor.link)
+                .padding(.horizontal, size.paddingH)
+                .frame(maxWidth: .infinity, minHeight: size.height)
+                .contentShape(RoundedRectangle(cornerRadius: size.radius, style: .continuous))
+                .laaInteractiveGlass(in: RoundedRectangle(cornerRadius: size.radius, style: .continuous), tinted: true)
+            }
+            .buttonStyle(LAATactilePressButtonStyle())
+            .disabled(!enabled && !busy)
+            .allowsHitTesting(!busy)
+            .accessibilityLabel(Text(verbatim: Self.title(for: phase)))
+            .accessibilityIdentifier("work.launch.composer.send")
+        }
+        .padding(.horizontal, LAASpacing.horizontal)
+        .padding(.top, LAASpacing.x2)
+        .padding(.bottom, LAASpacing.x3)
     }
 }
 #endif
