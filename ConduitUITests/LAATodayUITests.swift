@@ -108,5 +108,38 @@ final class LAATodayUITests: XCTestCase {
 
         XCTAssertFalse(app.activityIndicators.firstMatch.exists)
     }
+    /// Iris P2 (2026-12-09): at 06:44 the Day timeline opens on `hour-5`; the `05:00` gutter
+    /// label must sit wholly inside the scroll viewport, not sliced under the All Day rule.
+    func testDayTimelineFirstHourLabelIsNotClippedAtScrollTop() {
+        for appearance in ["light", "dark"] {
+            let app = XCUIApplication()
+            app.launchEnvironment["CONDUIT_UITEST"] = "1"
+            app.launchArguments += ["-laa-tab", "today", "-LAA_UI_TEST_ISOLATED_BRIDGE", "-LAA_UI_TEST_TODAY_FIXTURE",
+                                    "-laa-today-now", "06:44",
+                                    "-conduit.themePreference", appearance, "-AppleLanguages", "(ja)", "-AppleLocale", "ja_JP"]
+            app.launchInLab()
+            let scroll = app.scrollViews["laa.today.timeline.scroll"]
+            XCTAssertTrue(scroll.waitForExistence(timeout: 30), appearance)
+            let label = app.staticTexts["05:00"]
+            XCTAssertTrue(label.waitForExistence(timeout: 10), appearance)
+            // Let the onAppear scrollTo settle: wait until the label stops moving.
+            var last = label.frame.minY
+            for _ in 0..<15 {
+                RunLoop.current.run(until: Date().addingTimeInterval(0.2))
+                let now = label.frame.minY
+                if abs(now - last) < 0.5 { break }
+                last = now
+            }
+            XCTAssertGreaterThanOrEqual(label.frame.minY, scroll.frame.minY - 0.5,
+                                        "05:00 top \(label.frame.minY) is above the viewport top \(scroll.frame.minY) (\(appearance))")
+            XCTAssertLessThan(label.frame.minY - scroll.frame.minY, 40,
+                              "05:00 should be the first visible hour at 06:44 (\(appearance))")
+            let shot = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
+            shot.name = "today-day-0644-\(appearance)-iphone16promax"
+            shot.lifetime = .keepAlways
+            add(shot)
+            app.terminate()
+        }
+    }
 }
 #endif

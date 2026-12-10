@@ -1274,6 +1274,7 @@ struct LAATodayDayTimelineView: View {
                     }
                 }
                 .scrollIndicators(desktop ? .automatic : .hidden)
+                .accessibilityIdentifier("laa.today.timeline.scroll")
                 .onAppear {
                     let referenceNow = LAATodayClock.now()
                     let target = LAATodayTimelineLayout.defaultScrollHour(events: events, now: referenceNow, on: day)

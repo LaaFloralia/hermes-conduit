@@ -38,6 +38,8 @@ schemes:
         - name: ConduitUITests
           selectedTests:
             - LAATodayUITests/testTodayAppearanceSnapshots()
+            # Day timeline 05:00 label inside the viewport at 06:44 (Iris P2).
+            - LAATodayUITests/testDayTimelineFirstHourLabelIsNotClippedAtScrollTop()
             - LAACloudScreensUITests/testTabScreens()
             # Fixture-only iOS check of the All Staff header (selected staff name + role, switch); excluded on Catalyst.
             - LAAChatsUITests/testAllStaffHeaderDisplaysSelectedStaffNameAndRoleAndUpdatesOnSwitch()
