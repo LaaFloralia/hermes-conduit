@@ -4454,7 +4454,8 @@ signals) · not needed: Bots (a bot's chats live in the bot's own list), CarPlay
 and the widget's pickers (no status), and no Settings caption or doc names it
 
 **Code**
-- Status: `Conduit/Services/AppState.swift` (sessionLiveStatus, refreshLiveSessionStatuses, recordActiveListEvidence, chatListPollTick), `Conduit/Services/SessionLiveStatusIndex.swift`, `Conduit/Services/PowerPolicy.swift` (ChatListPollPacer)
+- Status: `Conduit/Services/AppState.swift` (sessionLiveStatus, refreshLiveSessionStatuses, recordActiveListEvidence, chatListPollTick, readPendingCatalogChange, laaMacWindowOnScreen, laaMacOnScreenChanged), `Conduit/Services/SessionLiveStatusIndex.swift`, `Conduit/Services/PowerPolicy.swift` (ChatListPollPacer)
+- Mac window visibility: `Conduit/LAA/Design/LAAAppActivity.swift` (`LAAAppActivityState.isOnScreen`), `ConduitTests/LAAMacCatalystTests.swift` (testOffScreenMacWindowPausesChatListReadsAndCatchesUpOnReturn)
 - Rows: `Conduit/Views/V2/V2SessionRow.swift` (V2SessionStatus, v2RowStatus), `Conduit/Views/V2/V2ChatsView.swift` (the poll's task, showsLiveRows, nestSummary, V2ProjectRow), `Conduit/Views/V2/V2ProjectPage.swift`, `Conduit/Views/SidebarView.swift`
 - What the list column shows: `Conduit/Views/V2/V2Shell.swift` (V2SplitLayout.showsChatRows)
 - Tests: `ConduitTests/AppStateChatResumeTests.swift` (testOpenChatLiveStatusPrecedence, testAnotherProfilesRowInAllFollowsTheRegistry), `ConduitTests/V2SplitLayoutTests.swift` (testV2ListColumnKeepsLiveRowsBesideTheChat)
@@ -4463,12 +4464,13 @@ and the widget's pickers (no status), and no Settings caption or doc names it
 - The open chat's own turn decides its Running once known; Needs approval from the registry outranks it (#454).
 - The dashboard's registry lists every profile's live chats (checked on Hermes 0.22.5, with or without a `profile` param), so another profile's row in All reads it too. A chat left running for one in another profile keeps Running, as one in the same profile does (2026-10-27, #1369, issue #1353).
 - The registry is read while the list or a project's page is on screen. Beside the open chat on a wide window both stay on screen, so the poll keeps running there; one column, a chat pushed over them stops it (2026-10-27, #1369, issue #1353).
+- LAA Mac: the scene stays active while the app is hidden or every window is covered or miniaturized, so "on screen" also needs a visible window (`LAAAppActivityState.isOnScreen`; unfocused but visible still counts). Without one, the list's poll, the open chat's check and `sessions.changed` read nothing; the change stays pending and is read, with the poll and check starting over, as soon as a window shows (2026-12-10: a fully covered window re-read the 1,487-row catalog every ~5 s).
 
 **Open gaps**
 - Rows carry no profile, so a running chat in one profile lights a row of another with the same stored id (a profile copied with its chats) while that turn runs.
 - After a send, the registry can read the turn as not started yet, and the next read comes 4 s later: a chat left within those seconds goes without Running until then.
 
-**Checked:** 2026-10-27, #1369.
+**Checked:** 2026-12-10, laa/mac-offscreen-poll-20261210 (Mac off-screen read pause); 2026-10-27, #1369.
 
 ## Feature map rules
 
