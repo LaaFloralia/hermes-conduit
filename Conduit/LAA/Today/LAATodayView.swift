@@ -320,12 +320,21 @@ struct LAATodayView: View {
                 LAALoadingDots()
             }
             if let message = calendar.errorMessage {
-                VStack(alignment: .leading, spacing: LAASpace.s8) {
-                    LAAInlineFailure(reason: message) { Task { await refresh() } }
-                        .accessibilityIdentifier("laa.today.error")
+                // Unpaired: one row whose action is pairing. Retry cannot succeed
+                // without a pairing, and the old second row pushed the timeline down.
+                Group {
                     if bridge.status != .paired {
-                        Button { showPairing = true } label: { Text(verbatim: LAACopy.pairingTitle) }
-                            .laaButton(.secondary)
+                        HStack(alignment: .firstTextBaseline, spacing: LAASpace.s8) {
+                            Text(verbatim: message).laaTextStyle(.secondary).foregroundStyle(LAAColor.attention)
+                                .accessibilityIdentifier("laa.today.error")
+                            Spacer(minLength: 0)
+                            Button { showPairing = true } label: { Text(verbatim: LAACopy.pairingTitle) }
+                                .laaButton(.text).fixedSize()
+                                .accessibilityIdentifier("laa.today.connect")
+                        }
+                    } else {
+                        LAAInlineFailure(reason: message) { Task { await refresh() } }
+                            .accessibilityIdentifier("laa.today.error")
                     }
                 }
                 .padding(.horizontal, LAASpacing.horizontal)
