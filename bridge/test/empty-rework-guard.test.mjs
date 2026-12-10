@@ -33,7 +33,7 @@ function dirFor(t) {
   return dir;
 }
 
-test('daemon snapshot & sessionEvent: capacity-queued idle sessions stay running and never emit session.returned', () => {
+test('daemon snapshot & sessionEvent: capacity-queued idle sessions stay waiting_capacity and never emit session.returned', () => {
   const queuedAgent = {
     id: '01a24bc6-756f-8b48-b4b7-71a745cb9787',
     title: 'Queued task',
@@ -47,7 +47,7 @@ test('daemon snapshot & sessionEvent: capacity-queued idle sessions stay running
     updatedAt: '2026-12-06T19:30:04.122Z',
   };
   const snap = snapshot(queuedAgent, T0);
-  assert.equal(snap.phase, 'running');
+  assert.equal(snap.phase, 'waiting_capacity');
   assert.equal(snap.queued, 1);
   assert.equal(snap.waiting.reason, 'slots_full');
   assert.equal(snap.waiting.position, 38);

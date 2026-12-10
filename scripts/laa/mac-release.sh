@@ -11,27 +11,22 @@ set +x
 cd "$(dirname "$0")/../.."
 repo="$PWD"
 archive_only=0
-if [ "${1:-}" = --archive-only ] && [ "$#" -eq 1 ]; then
-    archive_only=1
-elif [ "$#" -ne 0 ]; then
-    printf 'usage: %s [--archive-only]\n' "$0" >&2
-    exit 2
-fi
+clean_dd="${LAA_RELEASE_CLEAN:-0}"
+for arg in "$@"; do
+    case "$arg" in
+        --archive-only) archive_only=1 ;;
+        --clean) clean_dd=1 ;;
+        *)
+            printf 'usage: %s [--archive-only] [--clean]\n' "$0" >&2
+            exit 2
+            ;;
+    esac
+done
 if [ "$archive_only" -eq 0 ]; then
     : "${LAA_BRIDGE_URL:?LAA_BRIDGE_URL must be set in the private release environment}"
     : "${LAA_RELAY_PUBLIC_URL:?LAA_RELAY_PUBLIC_URL must be set in the private release environment}"
 fi
-# Generation and archiving share Conduit.xcodeproj with the iPhone release.
-if [ "${LAA_MAC_RELEASE_IN_SLOT:-}" != 1 ]; then
-    if [ "$archive_only" -eq 1 ]; then
-        export LAA_BUILD_PRIORITY=unsigned LAA_BUILD_LABEL=hortensia-mac-archive
-    else
-        export LAA_BUILD_PRIORITY=release LAA_BUILD_LABEL=hortensia-mac-release
-    fi
-    exec /bin/bash /Users/laa/hq/harness/build-slot.sh \
-        /usr/bin/env LAA_MAC_RELEASE_IN_SLOT=1 /bin/bash "$repo/scripts/laa/mac-release.sh" "$@"
-fi
-if [ "$archive_only" -eq 0 ] && [ "${LAA_MAC_KEYCHAIN_ACTIVE:-}" != 1 ]; then
+if [ "$archive_only" -eq 0 ] && [ "${LAA_MAC_KEYCHAIN_ACTIVE:-}" != 1 ] && [ "${LAA_MAC_BUILD_PHASE:-}" != 1 ]; then
     exec /usr/bin/python3 "$repo/scripts/laa/mac-signing-keychain.py" "$repo/scripts/laa/mac-release.sh" "$@"
 fi
 export DEVELOPER_DIR="${DEVELOPER_DIR:-/Applications/Xcode.app/Contents/Developer}"
@@ -55,39 +50,180 @@ command -v xcodegen >/dev/null || fail 'xcodegen is required'
 command -v python3 >/dev/null || fail 'python3 is required'
 team="${LAA_TEAM_ID:-PAW258GB42}"
 [ "$team" = PAW258GB42 ] || fail 'LAA_TEAM_ID must be PAW258GB42'
+storage=/Users/laa/hq/harness/build_storage.py
+slot=/Users/laa/hq/harness/build-slot.sh
+derived_data="${LAA_RELEASE_DERIVED_DATA:-$HOME/Library/Caches/laa-build/release-dd/hortensia-mac}"
+
+# Build + Developer ID export sub-phase: runs under build-slot.sh so the shared
+# Mac mini build slot is released immediately before notarization (--wait) and DMG.
+if [ "${LAA_MAC_BUILD_PHASE:-}" = 1 ]; then
+    build_number="${LAA_MAC_BUILD_NUMBER:?missing LAA_MAC_BUILD_NUMBER}"
+    work="${LAA_MAC_WORK:?missing LAA_MAC_WORK}"
+    key_path="${LAA_MAC_KEY_PATH:-}"
+    commit="${LAA_MAC_COMMIT:-unknown}"
+    tree_status="${LAA_MAC_TREE_STATUS:-unknown}"
+    local_spec=""
+    build_cleanup() {
+        local rc=$?
+        trap - EXIT INT TERM
+        [ -z "$local_spec" ] || rm -f "$local_spec" || true
+        exit "$rc"
+    }
+    trap build_cleanup EXIT
+    trap 'exit 130' INT
+    trap 'exit 143' TERM
+
+    auth=()
+    if [ "$archive_only" -eq 0 ]; then
+        [ -n "$key_path" ] && [ -s "$key_path" ] && [ -n "${ASC_KEY_ID:-}" ] && [ -n "${ASC_ISSUER_ID:-}" ] \
+            || fail 'ASC_KEY_ID, ASC_ISSUER_ID and key_path are required'
+        auth=(-allowProvisioningUpdates -allowProvisioningDeviceRegistration -authenticationKeyPath "$key_path" -authenticationKeyID "$ASC_KEY_ID" -authenticationKeyIssuerID "$ASC_ISSUER_ID")
+    fi
+
+    # Auto-use cached WebRTC XCFramework on /Volumes/LAA-Build when present (B7).
+    if [ -z "${LAA_WEBRTC_XCFRAMEWORK:-}" ] && [ "${LAA_WEBRTC_AUTO_CACHE:-1}" != 0 ]; then
+        _default_webrtc="/Volumes/LAA-Build/Caches/hortensia-packages/artifacts/webrtc/WebRTC/WebRTC.xcframework"
+        if [ -f "$_default_webrtc/Info.plist" ]; then
+            LAA_WEBRTC_XCFRAMEWORK="$_default_webrtc"
+        fi
+    fi
+
+    # xcodegen resolves a spec's `type: folder` resources against the spec's own
+    # directory (not the include), so the WebRTC overlay stays at the repo root and
+    # names project-laa.yml without a path. Under build/ the resource paths shift.
+    spec=project-laa.yml
+    if [ -n "${LAA_WEBRTC_XCFRAMEWORK:-}" ]; then
+        [ -f "$LAA_WEBRTC_XCFRAMEWORK/Info.plist" ] || fail 'LAA_WEBRTC_XCFRAMEWORK must name the pinned xcframework'
+        package="$work/WebRTC-local"
+        mkdir -p "$package"
+        ln -s "$(cd "$LAA_WEBRTC_XCFRAMEWORK" && pwd)" "$package/WebRTC.xcframework"
+        cat > "$package/Package.swift" <<'SWIFT'
+// swift-tools-version:5.9
+import PackageDescription
+let package = Package(name: "WebRTC", platforms: [.iOS(.v17)], products: [.library(name: "WebRTC", targets: ["WebRTC"])], targets: [.binaryTarget(name: "WebRTC", path: "WebRTC.xcframework")])
+SWIFT
+        spec_candidate="$repo/project-laa-local-$build_number-$$.yml"
+        [ ! -e "$spec_candidate" ] && [ ! -L "$spec_candidate" ] || fail 'temporary project spec already exists'
+        local_spec="$spec_candidate"
+        spec="$local_spec"
+        cat > "$local_spec" <<YAML
+include:
+  - path: project-laa.yml
+packages:
+  WebRTC:REPLACE:
+    path: $package
+YAML
+    fi
+    xcodegen generate --spec "$spec" --project "$repo" >/dev/null
+    if [ -n "$local_spec" ]; then
+        rm -f "$local_spec"
+        local_spec=""
+    fi
+
+    # Persistent release DerivedData (B7) — wipe only on --clean / LAA_RELEASE_CLEAN=1.
+    if [ "$clean_dd" = 1 ]; then
+        rm -rf "$derived_data"
+    fi
+    mkdir -p "$derived_data"
+
+    # Release archives + exports need ~4 GiB headroom above the 84 GiB safety line.
+    export LAA_BUILD_MIN_START_GIB="${LAA_BUILD_MIN_START_GIB:-88}"
+    external_run="$(/usr/bin/python3 "$storage" create laa-mac)"
+    printf '%s\n' "$external_run" > "$work/external-run.path"
+    archive="$external_run/LAA.xcarchive"
+    printf 'External archive: %s\n' "$archive"
+    signing=()
+    [ "$archive_only" -eq 1 ] && signing=(CODE_SIGNING_ALLOWED=NO)
+    printf 'Archiving universal Mac Catalyst build %s...\n' "$build_number"
+    if ! /usr/bin/python3 "$storage" guard xcodebuild archive -hideShellScriptEnvironment -project Conduit.xcodeproj -scheme Conduit -configuration Release \
+        -destination 'generic/platform=macOS,variant=Mac Catalyst' -archivePath "$archive" -derivedDataPath "$derived_data" \
+        -jobs "$jobs" -packageAuthorizationProvider netrc ${auth[@]+"${auth[@]}"} DEVELOPMENT_TEAM="$team" \
+        CURRENT_PROJECT_VERSION="$build_number" 'ARCHS=arm64 x86_64' ONLY_ACTIVE_ARCH=NO \
+        ${signing[@]+"${signing[@]}"} 2>&1 | redact_signing_names > "$work/archive.log"; then
+        fail "archive failed; see $work/archive.log"
+    fi
+    [ -d "$archive" ] || fail 'archive did not produce an xcarchive'
+    : > "$work/.archive-complete"
+    # Emit B1 commit build receipt (best-effort; never blocks release).
+    if [ -f /Users/laa/hq/harness/app_gate.py ] && [ "$commit" != unknown ]; then
+        dirty_flag=()
+        [ "$tree_status" = clean ] || dirty_flag=(--dirty)
+        /usr/bin/python3 /Users/laa/hq/harness/app_gate.py receipt hortensia \
+            --commit "$commit" --platform macos --scheme Conduit --archive "$archive" \
+            ${dirty_flag[@]+"${dirty_flag[@]}"} >/dev/null 2>&1 || true
+    fi
+    # Keep this build's dSYMs in $work: the diagnostics the app sends carry a binary
+    # UUID and an offset into __TEXT only, and the archive's workspace is temporary.
+    python3 "$repo/scripts/laa/keep-dsym.py" "$archive" --platform mac --build "$build_number" \
+        || echo "warning: no dSYM was kept; a crash report from build $build_number cannot be symbolised" >&2
+    app="$archive/Products/Applications/Hortensia.app"
+    [ -d "$app" ] || app="$archive/Products/Applications/LAA.app"
+    [ -d "$app" ] || fail 'archive did not produce LAA.app or Hortensia.app'
+    check_args=()
+    [ "$archive_only" -eq 1 ] || check_args+=(--require-endpoints)
+    python3 "$repo/scripts/laa/check-brand-bundle.py" "$app" ${check_args[@]+"${check_args[@]}"} \
+        || fail 'LAA bundle inspection failed'
+    date_bundles=()
+    while IFS= read -r bundle; do date_bundles+=("$bundle"); done \
+        < <(find "$app" -type d \( -name '*.app' -o -name '*.appex' \))
+    "$repo/scripts/laa/check-weak-date-ops.sh" "${date_bundles[@]}" || fail 'weak Date comparison check failed'
+    if [ "$archive_only" -eq 1 ]; then
+        executable="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleExecutable' "$app/Contents/Info.plist")"
+        for architecture in arm64 x86_64; do
+            /usr/bin/lipo -verify_arch "$architecture" "$app/Contents/MacOS/$executable" || fail 'application is not universal'
+        done
+        printf 'Unsigned archive (build verification only, not for distribution): %s\n' "$archive"
+        exit 0
+    fi
+
+    # Manual Developer ID export (inside build-slot so Conduit.xcodeproj & xcodebuild stay serialized).
+    certificate_serial() {
+        /usr/bin/security find-certificate -c "Developer ID Application" -p "$1" 2>/dev/null \
+            | /usr/bin/openssl x509 -noout -serial 2>/dev/null \
+            | /usr/bin/sed -n 's/^serial=//p' \
+            | /usr/bin/head -n 1 || true
+    }
+    keychain_list="$(/usr/bin/security list-keychains -d user 2>/dev/null | /usr/bin/sed -n 's/^[[:space:]]*"\(.*\)"$/\1/p')"
+    serial=""
+    while IFS= read -r keychain; do
+        [ -n "$keychain" ] || continue
+        serial="$(certificate_serial "$keychain")"
+        [ -z "$serial" ] || break
+    done <<< "$keychain_list"
+    [ -n "$serial" ] || fail 'no Developer ID Application certificate in the keychain search list'
+    profile_json="$work/profiles.json"
+    ASC_KEY_PATH="$key_path" ASC_KEY_ID="$ASC_KEY_ID" ASC_ISSUER_ID="$ASC_ISSUER_ID" \
+        /usr/bin/python3 "$repo/scripts/laa/mac-profiles.py" "$profile_json" --serial "$serial" \
+        || fail 'could not prepare the Developer ID provisioning profiles'
+    /usr/bin/python3 - "$profile_json" "$work/ExportOptions.plist" "$team" <<'PY' || fail 'could not write ExportOptions.plist'
+import json, plistlib, sys
+profiles = json.load(open(sys.argv[1], encoding="utf-8"))
+plistlib.dump({
+    "method": "developer-id",
+    "destination": "export",
+    "teamID": sys.argv[3],
+    "signingStyle": "manual",
+    "signingCertificate": "Developer ID Application",
+    "provisioningProfiles": {bundle: entry["uuid"] for bundle, entry in profiles.items()},
+    "manageAppVersionAndBuildNumber": False,
+}, open(sys.argv[2], "wb"))
+PY
+    printf 'Exporting Developer ID application...\n'
+    if ! /usr/bin/python3 "$storage" guard xcodebuild -exportArchive -jobs "$jobs" -archivePath "$archive" -exportPath "$work/export" \
+        -exportOptionsPlist "$work/ExportOptions.plist" 2>&1 | redact_signing_names > "$work/export.log"; then
+        fail "export failed; see $work/export.log"
+    fi
+    app="$work/export/LAA.app"
+    [ -d "$app" ] || app="$work/export/Hortensia.app"
+    [ -d "$app" ] || fail 'export did not produce LAA.app or Hortensia.app'
+    executable="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleExecutable' "$app/Contents/Info.plist")"
+    for architecture in arm64 x86_64; do
+        /usr/bin/lipo -verify_arch "$architecture" "$app/Contents/MacOS/$executable" || fail 'application is not universal'
+    done
+    exit 0
+fi
 build_number="${CURRENT_PROJECT_VERSION:-$(date -u +%y%m%d%H%M)}"
 case "$build_number" in ''|*[!0-9]*) fail 'CURRENT_PROJECT_VERSION must contain digits only';; esac
-# A Mac build must never number below one already placed: the swap keeps the
-# old app as a rollback copy, and a higher-numbered copy wins version checks.
-# Like testflight.sh, reserve numbers on this Mac; the floor also counts the
-# builds this checkout keeps and the LAA apps in /Applications (the placed app
-# and its rollback copies), which a build made elsewhere may have put there.
-last_number_file="${LAA_MAC_LAST_NUMBER_FILE:-$HOME/.local/state/laa-release-locks/laa-mac-last-number}"
-applications_dir="${LAA_MAC_APPLICATIONS_DIR:-/Applications}"
-previous=""
-if [ -f "$last_number_file" ]; then
-  previous="$(cat "$last_number_file")"
-  case "$previous" in ''|*[!0-9]*) fail 'last Mac build number is invalid';; esac
-fi
-raise_floor() {
-  case "$1" in ''|*[!0-9]*) return 0;; esac
-  if [ -z "$previous" ] || [ "$1" -gt "$previous" ]; then previous="$1"; fi
-}
-for kept in "$repo"/build/laa/mac/*/; do
-  raise_floor "$(basename "$kept")"
-done
-for placed in "$applications_dir"/LAA.app "$applications_dir"/.laa-rollback-*.app; do
-  [ -f "$placed/Contents/Info.plist" ] || continue
-  [ "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$placed/Contents/Info.plist" 2>/dev/null)" = com.laa-inc.laa ] || continue
-  raise_floor "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleVersion' "$placed/Contents/Info.plist" 2>/dev/null)"
-done
-if [ -n "$previous" ] && [ "$previous" -ge "$build_number" ]; then
-  [ -z "${CURRENT_PROJECT_VERSION:-}" ] || fail 'CURRENT_PROJECT_VERSION must exceed the last Mac build number reserved on this Mac'
-  build_number=$((10#$previous + 1))
-fi
-mkdir -p "$(dirname "$last_number_file")"
-printf '%s\n' "$build_number" > "$last_number_file"
-work="$repo/build/laa/mac/$build_number"
 mkdir -p "$repo/build/laa/mac"
 lock="$repo/build/laa/mac/.lock"
 storage=/Users/laa/hq/harness/build_storage.py
@@ -96,8 +232,9 @@ key_root=""
 local_spec=""
 external_run=""
 archive=""
-dmg="$work/LAA-$build_number.dmg"
-sha_file="$work/LAA-$build_number.sha256"
+work=""
+dmg=""
+sha_file=""
 archive_complete=0
 dmg_complete=0
 sha_complete=0
@@ -107,6 +244,13 @@ cleanup() {
     local result=$? cleanup_failed=0 redaction_failed=0 identity_redacted=no
     trap - EXIT INT TERM
     if [ "$work_created" -eq 1 ]; then
+        if [ -z "$external_run" ] && [ -f "$work/external-run.path" ]; then
+            external_run="$(cat "$work/external-run.path" 2>/dev/null || true)"
+            [ -z "$external_run" ] || archive="$external_run/LAA.xcarchive"
+        fi
+        if [ "$archive_complete" -eq 0 ] && [ -f "$work/.archive-complete" ]; then
+            archive_complete=1
+        fi
         [ -z "$key_root" ] || rm -rf "$key_root" || cleanup_failed=1
         [ -z "$local_spec" ] || rm -f "$local_spec" || cleanup_failed=1
         # Embedded profiles and certificates necessarily retain the identity.
@@ -124,7 +268,8 @@ cleanup() {
         printf 'signing-identity-redacted=%s\n' "$identity_redacted" >> "$work/build-info.log" || cleanup_failed=1
         [ -z "$external_run" ] || rm -rf "$external_run/DerivedData" || cleanup_failed=1
         rm -rf "$work/WebRTC-local" "$work/dmg-root" "$work/export" "$work/app-certs" || cleanup_failed=1
-        rm -f "$work/LAA.zip" "$work/profiles.json" "$work/ExportOptions.plist" "$work/notary-stderr.tmp" || cleanup_failed=1
+        rm -f "$work/LAA.zip" "$work/profiles.json" "$work/ExportOptions.plist" "$work/notary-stderr.tmp" \
+            "$work/external-run.path" "$work/.archive-complete" || cleanup_failed=1
         [ -z "$archive" ] || [ "$archive_complete" -eq 1 ] || rm -rf "$archive" || cleanup_failed=1
         [ -z "$external_run" ] || rmdir "$external_run" 2>/dev/null || true
         [ "$dmg_complete" -eq 1 ] || rm -f "$dmg" || cleanup_failed=1
@@ -149,6 +294,41 @@ trap 'exit 130' INT
 trap 'exit 143' TERM
 mkdir "$lock" 2>/dev/null || fail 'another Mac release is running or the release lock cannot be acquired'
 lock_acquired=1
+if [ "$archive_only" -eq 0 ]; then
+    # A Mac build must never number below one already placed: the swap keeps the
+    # old app as a rollback copy, and a higher-numbered copy wins version checks.
+    # Like testflight.sh, reserve numbers on this Mac; the floor also counts the
+    # builds this checkout keeps and the LAA apps in /Applications (the placed app
+    # and its rollback copies), which a build made elsewhere may have put there.
+    last_number_file="${LAA_MAC_LAST_NUMBER_FILE:-$HOME/.local/state/laa-release-locks/laa-mac-last-number}"
+    applications_dir="${LAA_MAC_APPLICATIONS_DIR:-/Applications}"
+    previous=""
+    if [ -f "$last_number_file" ]; then
+      previous="$(cat "$last_number_file")"
+      case "$previous" in ''|*[!0-9]*) fail 'last Mac build number is invalid';; esac
+    fi
+    raise_floor() {
+      case "$1" in ''|*[!0-9]*) return 0;; esac
+      if [ -z "$previous" ] || [ "$1" -gt "$previous" ]; then previous="$1"; fi
+    }
+    for kept in "$repo"/build/laa/mac/*/; do
+      raise_floor "$(basename "$kept")"
+    done
+    for placed in "$applications_dir"/LAA.app "$applications_dir"/.laa-rollback-*.app; do
+      [ -f "$placed/Contents/Info.plist" ] || continue
+      [ "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$placed/Contents/Info.plist" 2>/dev/null)" = com.laa-inc.laa ] || continue
+      raise_floor "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleVersion' "$placed/Contents/Info.plist" 2>/dev/null)"
+    done
+    if [ -n "$previous" ] && [ "$previous" -ge "$build_number" ]; then
+      [ -z "${CURRENT_PROJECT_VERSION:-}" ] || fail 'CURRENT_PROJECT_VERSION must exceed the last Mac build number reserved on this Mac'
+      build_number=$((10#$previous + 1))
+    fi
+    mkdir -p "$(dirname "$last_number_file")"
+    printf '%s\n' "$build_number" > "$last_number_file"
+fi
+work="$repo/build/laa/mac/$build_number"
+dmg="$work/LAA-$build_number.dmg"
+sha_file="$work/LAA-$build_number.sha256"
 mkdir "$work" 2>/dev/null || fail "build folder already exists or could not be created: $work"
 work_created=1
 commit="$(git rev-parse HEAD 2>/dev/null)" || { commit=unknown; printf 'warning: git commit could not be recorded\n' >&2; }
@@ -161,7 +341,6 @@ fi
 {
     printf 'commit=%s\nworking-tree=%s\n' "$commit" "$tree_status"
 } > "$work/build-info.log"
-auth=()
 if [ "$archive_only" -eq 0 ]; then
     [ -n "${ASC_KEY:-}" ] && [ -n "${ASC_KEY_ID:-}" ] && [ -n "${ASC_ISSUER_ID:-}" ] || fail 'ASC_KEY, ASC_KEY_ID and ASC_ISSUER_ID are required'
     mkdir -p "$HOME/.config/laa/tmp-secrets"
@@ -172,132 +351,43 @@ if [ "$archive_only" -eq 0 ]; then
     (umask 077; printf '%s\n' "$ASC_KEY" > "$key_path")
     unset ASC_KEY
     [ -s "$key_path" ] || fail 'the API key file is empty'
-    auth=(-allowProvisioningUpdates -allowProvisioningDeviceRegistration -authenticationKeyPath "$key_path" -authenticationKeyID "$ASC_KEY_ID" -authenticationKeyIssuerID "$ASC_ISSUER_ID")
 else
     unset ASC_KEY ASC_KEY_ID ASC_ISSUER_ID LAA_DEVID_P12_B64 LAA_DEVID_P12_PASSWORD
 fi
 
-# xcodegen resolves a spec's `type: folder` resources against the spec's own
-# directory (not the include), so the WebRTC overlay stays at the repo root and
-# names project-laa.yml without a path. Under build/ the resource paths shift.
-spec=project-laa.yml
-if [ -n "${LAA_WEBRTC_XCFRAMEWORK:-}" ]; then
-    [ -f "$LAA_WEBRTC_XCFRAMEWORK/Info.plist" ] || fail 'LAA_WEBRTC_XCFRAMEWORK must name the pinned xcframework'
-    package="$work/WebRTC-local"
-    mkdir -p "$package"
-    ln -s "$(cd "$LAA_WEBRTC_XCFRAMEWORK" && pwd)" "$package/WebRTC.xcframework"
-    cat > "$package/Package.swift" <<'SWIFT'
-// swift-tools-version:5.9
-import PackageDescription
-let package = Package(name: "WebRTC", platforms: [.iOS(.v17)], products: [.library(name: "WebRTC", targets: ["WebRTC"])], targets: [.binaryTarget(name: "WebRTC", path: "WebRTC.xcframework")])
-SWIFT
-    spec_candidate="$repo/project-laa-local-$build_number-$$.yml"
-    [ ! -e "$spec_candidate" ] && [ ! -L "$spec_candidate" ] || fail 'temporary project spec already exists'
-    local_spec="$spec_candidate"
-    spec="$local_spec"
-    cat > "$local_spec" <<YAML
-include:
-  - path: project-laa.yml
-packages:
-  WebRTC:REPLACE:
-    path: $package
-YAML
-fi
-xcodegen generate --spec "$spec" --project "$repo" >/dev/null
-if [ -n "$local_spec" ]; then
-    rm -f "$local_spec"
-    local_spec=""
-fi
-# Release archives + exports need ~4 GiB headroom above the 84 GiB safety line.
-export LAA_BUILD_MIN_START_GIB="${LAA_BUILD_MIN_START_GIB:-88}"
-external_run="$(/usr/bin/python3 "$storage" create laa-mac)"
-archive="$external_run/LAA.xcarchive"
-printf 'External archive: %s\n' "$archive"
-signing=()
-[ "$archive_only" -eq 1 ] && signing=(CODE_SIGNING_ALLOWED=NO)
-printf 'Archiving universal Mac Catalyst build %s...\n' "$build_number"
-if ! /usr/bin/python3 "$storage" guard xcodebuild archive -hideShellScriptEnvironment -project Conduit.xcodeproj -scheme Conduit -configuration Release \
-    -destination 'generic/platform=macOS,variant=Mac Catalyst' -archivePath "$archive" -derivedDataPath "$external_run/DerivedData" \
-    -jobs "$jobs" -packageAuthorizationProvider netrc ${auth[@]+"${auth[@]}"} DEVELOPMENT_TEAM="$team" \
-    CURRENT_PROJECT_VERSION="$build_number" 'ARCHS=arm64 x86_64' ONLY_ACTIVE_ARCH=NO \
-    ${signing[@]+"${signing[@]}"} 2>&1 | redact_signing_names > "$work/archive.log"; then
-    fail "archive failed; see $work/archive.log"
-fi
-[ -d "$archive" ] || fail 'archive did not produce an xcarchive'
-archive_complete=1
-# Keep this build's dSYMs in $work: the diagnostics the app sends carry a binary
-# UUID and an offset into __TEXT only, and the archive's workspace is temporary
-# (2026-11-29: the Catalyst SIGTRAP reports through 2611280911 had no dSYM left
-# to symbolise).
-python3 "$repo/scripts/laa/keep-dsym.py" "$archive" --platform mac --build "$build_number" \
-    || echo "warning: no dSYM was kept; a crash report from build $build_number cannot be symbolised" >&2
-app="$archive/Products/Applications/Hortensia.app"
-[ -d "$app" ] || app="$archive/Products/Applications/LAA.app"
-[ -d "$app" ] || fail 'archive did not produce LAA.app or Hortensia.app'
-check_args=()
-[ "$archive_only" -eq 1 ] || check_args+=(--require-endpoints)
-python3 "$repo/scripts/laa/check-brand-bundle.py" "$app" ${check_args[@]+"${check_args[@]}"} \
-    || fail 'LAA bundle inspection failed'
-date_bundles=()
-while IFS= read -r bundle; do date_bundles+=("$bundle"); done \
-    < <(find "$app" -type d \( -name '*.app' -o -name '*.appex' \))
-"$repo/scripts/laa/check-weak-date-ops.sh" "${date_bundles[@]}" || fail 'weak Date comparison check failed'
+# Acquire the shared build slot ONLY for xcodegen + archive + Developer ID export;
+# release it before Apple notarization (--wait) and DMG creation so other builds proceed.
 if [ "$archive_only" -eq 1 ]; then
-    executable="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleExecutable' "$app/Contents/Info.plist")"
-    for architecture in arm64 x86_64; do
-        /usr/bin/lipo -verify_arch "$architecture" "$app/Contents/MacOS/$executable" || fail 'application is not universal'
-    done
-    printf 'Unsigned archive (build verification only, not for distribution): %s\n' "$archive"
-    exit 0
+    slot_priority=unsigned
+    slot_label=hortensia-mac-archive
+else
+    slot_priority=release
+    slot_label=hortensia-mac-release
 fi
+LAA_BUILD_PRIORITY="$slot_priority" LAA_BUILD_LABEL="$slot_label" \
+    /bin/bash "$slot" \
+    /usr/bin/env \
+        LAA_MAC_BUILD_PHASE=1 \
+        LAA_MAC_BUILD_NUMBER="$build_number" \
+        LAA_MAC_WORK="$work" \
+        LAA_MAC_KEY_PATH="$key_path" \
+        LAA_MAC_COMMIT="$commit" \
+        LAA_MAC_TREE_STATUS="$tree_status" \
+        LAA_RELEASE_CLEAN="$clean_dd" \
+        LAA_RELEASE_DERIVED_DATA="$derived_data" \
+        /bin/bash "$repo/scripts/laa/mac-release.sh" "$@"
 
-# Manual Developer ID export: automatic signing with the API key goes to Apple's
-# cloud-managed certificate and fails with "Cloud signing permission error".
-# The identity comes from the temporary keychain; the profiles must name the
-# same certificate, so read its serial from that keychain (never hardcode it).
-certificate_serial() {
-    /usr/bin/security find-certificate -c "Developer ID Application" -p "$1" 2>/dev/null \
-        | /usr/bin/openssl x509 -noout -serial 2>/dev/null \
-        | /usr/bin/sed -n 's/^serial=//p' \
-        | /usr/bin/head -n 1 || true
-}
-keychain_list="$(/usr/bin/security list-keychains -d user 2>/dev/null | /usr/bin/sed -n 's/^[[:space:]]*"\(.*\)"$/\1/p')"
-serial=""
-while IFS= read -r keychain; do
-    [ -n "$keychain" ] || continue
-    serial="$(certificate_serial "$keychain")"
-    [ -z "$serial" ] || break
-done <<< "$keychain_list"
-[ -n "$serial" ] || fail 'no Developer ID Application certificate in the keychain search list'
-profile_json="$work/profiles.json"
-ASC_KEY_PATH="$key_path" ASC_KEY_ID="$ASC_KEY_ID" ASC_ISSUER_ID="$ASC_ISSUER_ID" \
-    /usr/bin/python3 "$repo/scripts/laa/mac-profiles.py" "$profile_json" --serial "$serial" \
-    || fail 'could not prepare the Developer ID provisioning profiles'
-/usr/bin/python3 - "$profile_json" "$work/ExportOptions.plist" "$team" <<'PY' || fail 'could not write ExportOptions.plist'
-import json, plistlib, sys
-profiles = json.load(open(sys.argv[1], encoding="utf-8"))
-plistlib.dump({
-    "method": "developer-id",
-    "destination": "export",
-    "teamID": sys.argv[3],
-    "signingStyle": "manual",
-    "signingCertificate": "Developer ID Application",
-    "provisioningProfiles": {bundle: entry["uuid"] for bundle, entry in profiles.items()},
-    "manageAppVersionAndBuildNumber": False,
-}, open(sys.argv[2], "wb"))
-PY
-printf 'Exporting Developer ID application...\n'
-if ! /usr/bin/python3 "$storage" guard xcodebuild -exportArchive -jobs "$jobs" -archivePath "$archive" -exportPath "$work/export" \
-    -exportOptionsPlist "$work/ExportOptions.plist" 2>&1 | redact_signing_names > "$work/export.log"; then
-    fail "export failed; see $work/export.log"
+if [ -f "$work/external-run.path" ]; then
+    external_run="$(cat "$work/external-run.path")"
+    archive="$external_run/LAA.xcarchive"
+fi
+[ -f "$work/.archive-complete" ] && archive_complete=1
+if [ "$archive_only" -eq 1 ]; then
+    exit 0
 fi
 app="$work/export/LAA.app"
 [ -d "$app" ] || app="$work/export/Hortensia.app"
 [ -d "$app" ] || fail 'export did not produce LAA.app or Hortensia.app'
-executable="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleExecutable' "$app/Contents/Info.plist")"
-for architecture in arm64 x86_64; do
-    /usr/bin/lipo -verify_arch "$architecture" "$app/Contents/MacOS/$executable" || fail 'application is not universal'
-done
 ditto -c -k --keepParent "$app" "$work/LAA.zip"
 notarize() {
     local input="$1" result="$2" response status submission log submit_status=0

@@ -92,7 +92,7 @@ export function createRunners({ config, sessions, attach = null, oneshot = runHe
       }
     },
     async send({ sessionId, messageId, text }) {
-      return sessions.sendMessage({ id: sessionId, body: { message: text, messageId, delivery: 'now' } });
+      return sessions.sendMessage({ id: sessionId, source: 'flow', body: { message: text, messageId, delivery: 'now' } });
     },
     async stop(sessionId) {
       return sessions.stopSession(sessionId);
