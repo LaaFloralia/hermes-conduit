@@ -9,8 +9,8 @@ import ActivityKit
 /// app; any other profile has none and the card keeps its status disc.
 enum LAAWidgetStaffArt {
     static let known: Set<String> = [
-        "monet", "monet-uncensored", "argus", "cfo", "cio", "cos", "cso", "cto",
-        "researcher", "design", "reviewer", "soap",
+        "monet", "monet-uncensored", "cmo", "cfo", "cpo", "cto", "clo", "cso",
+        "design", "researcher", "reviewer", "argus", "cro", "soap",
     ]
 
     static func imageName(profile: String?) -> String? {

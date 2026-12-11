@@ -23,13 +23,13 @@ import subprocess
 import sys
 import time
 
-STAFF = {'laa-monet': 'Monet', 'laa-cos': 'Merlin', 'laa-cto': 'Ada', 'laa-cfo': 'Morgan',
-         'laa-cio': 'Shannon', 'laa-cso': 'Talos', 'laa-argus': 'Argus',
-         'laa-researcher': 'Fermi', 'laa-design': 'Iris', 'laa-reviewer': 'Veritas'}
+STAFF = {'laa-monet': 'Monet', 'laa-cmo': 'CMO仮', 'laa-cfo': 'Morgan', 'laa-cpo': 'CPO仮',
+         'laa-cto': 'Ada', 'laa-clo': 'CLO仮', 'laa-cso': 'Talos', 'laa-design': 'Iris',
+         'laa-researcher': 'Fermi', 'laa-reviewer': 'Veritas', 'laa-argus': 'Argus', 'laa-cro': 'Shannon'}
 # laa-agent files Linear issues for these roles only.
-FIX_ROLE = {'laa-monet': 'COS', 'laa-cos': 'COS', 'laa-cto': 'CTO', 'laa-cfo': 'CFO',
-            'laa-cio': 'CIO', 'laa-cso': 'CTO', 'laa-argus': 'CIO',
-            'laa-researcher': 'CIO', 'laa-design': 'Monet', 'laa-reviewer': 'Monet'}
+FIX_ROLE = {'laa-monet': 'COS', 'laa-cmo': 'CMO', 'laa-cfo': 'CFO', 'laa-cpo': 'COS',
+            'laa-cto': 'CTO', 'laa-clo': 'COS', 'laa-cso': 'CTO', 'laa-design': 'Monet',
+            'laa-researcher': 'CIO', 'laa-reviewer': 'Monet', 'laa-argus': 'CIO', 'laa-cro': 'CIO'}
 FAILURE_MARKS = ('[CRON_FAILURE]', '障害:', '障害：')
 CODE = re.compile(r'\b([A-Za-z][A-Za-z0-9]*(?:_[A-Za-z0-9]+)+)\b')  # snake_case or UPPER_SNAKE reason codes
 LAA_AGENT = Path.home() / '.local/bin/laa-agent'

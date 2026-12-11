@@ -79,7 +79,7 @@ struct LAAGroupHeader: View {
     /// completely decoupled from the bottom `@mention` addressee selector.
     static let allStaffShowcaseProfiles: [String] = [
         LAAGroup.monet,             // Monet
-        LAAGroup.profile(.cio),     // Shannon
+        LAAGroup.profile(.cro),     // Shannon
         LAAGroup.profile(.design),  // Iris
         LAAGroup.profile(.cto),     // Ada
     ]
@@ -87,13 +87,13 @@ struct LAAGroupHeader: View {
     /// Default All Staff top 3D showcase character (owner, 2026-12-06: fup_373b92b7bb74).
     /// Presentation-only; All Staff chairing and message addressee routing stay
     /// on Monet (`LAAGroup.main` / `LAAGroupsStore.addressee(in:)`).
-    static let defaultAllStaffShowcaseProfile: String = LAAGroup.profile(.cio)
+    static let defaultAllStaffShowcaseProfile: String = LAAGroup.profile(.cro)
 
     /// Legacy `@AppStorage` key that defaulted to Monet prior to 2026-12-06.
     static let legacyAllStaffShowcaseStorageKey = "laa.allStaff.headerShowcaseProfile"
 
     /// Versioned `@AppStorage` key (v2) so existing devices with `"laa-monet"`
-    /// persisted under the legacy key land cleanly on Shannon (`laa-cio`).
+    /// persisted under the legacy key land cleanly on Shannon (`laa-cro`).
     static let allStaffShowcaseStorageKey = "laa.allStaff.headerShowcaseProfile.v2"
 
     static func normalizedShowcaseProfile(_ profile: String) -> String {

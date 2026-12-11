@@ -27,10 +27,10 @@ struct LAAGroup: Identifiable, Equatable, Hashable, Codable {
     static let monet = "laa-monet"
     static let nameLimit = 40
     static let contextLimit = 2000
-    /// Who can be in a group: Monet and all active roster staff. The uncensored
+    /// Who can be in a group: Monet and all active C-Suite staff. The uncensored
     /// Monet never is, and no group's data reaches it.
-    static let eligible: [LAAStaff] = [.monet, .argus, .cfo, .cio, .cos, .cso, .cto, .researcher, .design, .reviewer]
-    /// Closed 10-staff allowlist of valid group speaker profiles.
+    static let eligible: [LAAStaff] = [.monet, .cmo, .cfo, .cpo, .cto, .clo, .cso, .design, .researcher, .reviewer, .argus, .cro]
+    /// Closed 12-staff allowlist of valid group speaker profiles.
     static let eligibleProfiles: Set<String> = Set(eligible.map(profile))
 
     static func profile(_ staff: LAAStaff) -> String { "laa-\(staff.rawValue)" }

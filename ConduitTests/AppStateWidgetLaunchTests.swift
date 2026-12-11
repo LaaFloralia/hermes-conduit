@@ -461,7 +461,7 @@ final class AppStateWidgetLaunchTests: XCTestCase {
         defer { defaults.removePersistentDomain(forName: suite) }
         let current = dashboard("Current", id: "00000000-0000-0000-0000-0000000000af")
         let appState = makeAppState(defaults: defaults, active: current, dashboards: [current])
-        appState.profiles = ["default", "laa-monet", "laa-cfo", "laa-cio"]
+        appState.profiles = ["default", "laa-monet", "laa-cfo", "laa-cro"]
         var own = session("own")
         own.isUnread = true
         var archived = session("archived")
@@ -479,7 +479,7 @@ final class AppStateWidgetLaunchTests: XCTestCase {
             dashboardID: current.id, sessions: [monet, cfo, unknown], isLoaded: true
         )
 
-        let requested: Set<String> = ["default", "laa-monet", "laa-cfo", "laa-cio"]
+        let requested: Set<String> = ["default", "laa-monet", "laa-cfo", "laa-cro"]
         XCTAssertEqual(appState.unreadChatCounts(profiles: requested), ["default": 2, "laa-monet": 1, "laa-cfo": 0])
         appState.allProfilesCatalog.dashboardID = UUID()
         XCTAssertEqual(appState.unreadChatCounts(profiles: requested), ["default": 1])

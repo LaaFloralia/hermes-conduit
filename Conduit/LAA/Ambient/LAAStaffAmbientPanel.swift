@@ -209,7 +209,7 @@ enum LAAStaffAmbientFixture {
     static var enabled: Bool { ProcessInfo.processInfo.arguments.contains("-LAA_STAFF_PANEL_FIXTURE") }
 
     static var inputs: LAAStaffAmbientInputs {
-        LAAStaffAmbientInputs(profile: "laa-cio", model: "gpt-6.1-sol", lastActivity: Date().addingTimeInterval(-18 * 60))
+        LAAStaffAmbientInputs(profile: "laa-cro", model: "gpt-6.1-sol", lastActivity: Date().addingTimeInterval(-18 * 60))
     }
 }
 #endif

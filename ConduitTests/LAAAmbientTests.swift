@@ -31,7 +31,7 @@ final class LAAAmbientTests: XCTestCase {
 
     func testOtherPushesUseTheirProfile() {
         // A routine's report and a chat reply come from the job's profile.
-        XCTAssertEqual(LAANotificationStaffArt.staff(kind: nil, profile: "laa-cio", staffHint: nil), .cio)
+        XCTAssertEqual(LAANotificationStaffArt.staff(kind: nil, profile: "laa-cro", staffHint: nil), .cro)
         XCTAssertEqual(LAANotificationStaffArt.staff(kind: "", profile: " LAA-CTO ", staffHint: nil), .cto)
         XCTAssertNil(LAANotificationStaffArt.staff(kind: nil, profile: "default", staffHint: nil))
         XCTAssertNil(LAANotificationStaffArt.staff(kind: nil, profile: nil, staffHint: nil))
@@ -51,7 +51,7 @@ final class LAAAmbientTests: XCTestCase {
         let repo = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
         let staffRoot = repo.appendingPathComponent("docs/laa/assets/staff")
         try XCTSkipUnless(FileManager.default.fileExists(atPath: staffRoot.path), "repository not reachable from the simulator")
-        for staff in LAAStaff.allCases {
+        for staff in LAAStaff.allCases where staff.hasAdoptedMascotAssets {
             let name = LAANotificationStaffArt.resourceName(staff)
             XCTAssertTrue(FileManager.default.fileExists(atPath: staffRoot.appendingPathComponent("\(name)/\(name)-avatar-512.png").path), name)
         }
@@ -646,13 +646,13 @@ final class LAAAmbientTests: XCTestCase {
     /// is and what the open chat runs on; routines live in Alstroemeria.
     func testPanelModelShowsIdentityModelAndActivityOnly() throws {
         let now = Date(timeIntervalSince1970: 1_800_000_000)
-        let model = try XCTUnwrap(LAAStaffAmbientPanelModel.make(profile: "laa-cio", model: "gpt-6.1-sol",
+        let model = try XCTUnwrap(LAAStaffAmbientPanelModel.make(profile: "laa-cro", model: "gpt-6.1-sol",
                                                                  lastActivity: now.addingTimeInterval(-120), now: now))
         XCTAssertEqual(model.name, "Shannon")
-        XCTAssertEqual(model.role, "市場・情報", "the canonical role (aeb55d923), not the title")
+        XCTAssertEqual(model.role, "市場リスク・検証", "the canonical role, not the title")
         XCTAssertEqual(model.model, "GPT 6.1 Sol")
         XCTAssertNotNil(model.lastActivity)
-        let unknown = LAAStaffAmbientPanelModel.make(profile: "laa-cio", model: "  ", lastActivity: nil)
+        let unknown = LAAStaffAmbientPanelModel.make(profile: "laa-cro", model: "  ", lastActivity: nil)
         XCTAssertNil(unknown?.model, "an empty model reads as unknown")
         XCTAssertNil(unknown?.lastActivity)
         XCTAssertNil(LAAStaffAmbientPanelModel.make(profile: "default", model: nil, lastActivity: nil))

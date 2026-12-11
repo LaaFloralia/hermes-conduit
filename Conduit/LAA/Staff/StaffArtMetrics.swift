@@ -70,13 +70,9 @@ struct LAAStaffArtMetrics: Equatable, Sendable {
             still: LAAStaffArtBox(height: 0.587891, centerX: 0.500977, bottom: 0.808594),
             thinking: LAAStaffArtBox(height: 0.594726, centerX: 0.500000, bottom: 0.812500)
         ),
-        "cio": LAAStaffArtMetrics(
+        "cro": LAAStaffArtMetrics(
             still: LAAStaffArtBox(height: 0.806641, centerX: 0.500977, bottom: 0.917969),
             thinking: LAAStaffArtBox(height: 0.816406, centerX: 0.500976, bottom: 0.923828)
-        ),
-        "cos": LAAStaffArtMetrics(
-            still: LAAStaffArtBox(height: 0.761719, centerX: 0.500977, bottom: 0.896484),
-            thinking: LAAStaffArtBox(height: 0.688476, centerX: 0.493164, bottom: 0.861328)
         ),
         "cso": LAAStaffArtMetrics(
             still: LAAStaffArtBox(height: 0.734375, centerX: 0.500000, bottom: 0.882813),

@@ -174,15 +174,17 @@ extension LAAStaff {
         switch self {
         case .monet: return "Leda"
         case .monetUncensored: return nil
-        case .argus: return "Charon"
+        case .cmo: return "Laomedeia"
         case .cfo: return "Schedar"
-        case .cio: return "Iapetus"
-        case .cos: return "Sulafat"
-        case .cso: return "Orus"
+        case .cpo: return "Zephyr"
         case .cto: return "Puck"
-        case .researcher: return "Sadaltager"
+        case .clo: return "Gacrux"
+        case .cso: return "Orus"
         case .design: return "Aoede"
+        case .researcher: return "Sadaltager"
         case .reviewer: return "Erinome"
+        case .argus: return "Charon"
+        case .cro: return "Iapetus"
         }
     }
 

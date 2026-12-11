@@ -49,15 +49,15 @@ final class LAAGroupSpeakerHeaderTests: XCTestCase {
         return cache.targets
     }
 
-    // MARK: - Closed 10-staff allowlist & anti-spoofing
+    // MARK: - Closed 12-staff allowlist & anti-spoofing
 
     func testClosedSevenStaffAllowlistAcceptsAllEligibleAndRejectsOthers() {
         let expected: Set<String> = [
-            "laa-monet", "laa-argus", "laa-cfo", "laa-cio", "laa-cos", "laa-cso", "laa-cto",
-            "laa-researcher", "laa-design", "laa-reviewer",
+            "laa-monet", "laa-cmo", "laa-cfo", "laa-cpo", "laa-cto", "laa-clo", "laa-cso",
+            "laa-design", "laa-researcher", "laa-reviewer", "laa-argus", "laa-cro",
         ]
         XCTAssertEqual(LAAGroup.eligibleProfiles, expected)
-        XCTAssertEqual(LAAGroup.eligibleProfiles.count, 10)
+        XCTAssertEqual(LAAGroup.eligibleProfiles.count, 12)
 
         for profile in expected {
             XCTAssertEqual(LAAGroup.validatedSpeaker(profile), profile)
@@ -506,12 +506,15 @@ final class LAAGroupSpeakerHeaderTests: XCTestCase {
     // MARK: - Local cached avatars for all 7 staff
 
     func testAllSevenStaffAvatarsResolveFromLocalCache() {
-        for staff in LAAGroup.eligible {
+        for staff in LAAGroup.eligible where staff.hasAdoptedMascotAssets {
             let profile = LAAGroup.profile(staff)
             XCTAssertNotNil(
                 LAAChatsAvatarCache.image(profile: profile),
                 "Bundled local avatar must resolve via LAAChatsAvatarCache for \(profile)"
             )
+        }
+        for provisional in [LAAStaff.cmo, .cpo, .clo] {
+            XCTAssertNil(LAAChatsAvatarCache.image(profile: LAAGroup.profile(provisional)))
         }
         // Non-staff / spoofed profiles must never resolve an avatar.
         XCTAssertNil(LAAChatsAvatarCache.image(profile: "laa-fake"))

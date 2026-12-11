@@ -290,19 +290,21 @@ extension View {
 /// and SOUL personas; emoji-free per VQ-01). Debug only; the shipped app
 /// reads them dynamically from the Bridge (`GET /v1/staff`).
 enum LAAStaffThinkingFixture {
-    // Synced with hq/roles/roster.yaml thinking (all 10 seated staff).
+    // Synced with hq/roles/roster.yaml thinking (all 12 seated C-Suite staff).
     // laa-design:staff-voice begin hq/roles/roster.yaml thinking (Debug fixture)
     static let staff: [LAAStaffMember] = [
         member("monet", "Monet", "解析中…", ["演算処理中…", "最適解を照合中…", "事象を精査中…"]),
-        member("cto", "Ada", "構造を観測中…", ["最短経路を算出中…", "変数を切り分け中…", "破綻点を検証中…"]),
+        member("cmo", "CMO仮", "輪郭を紡ぎ中…", ["伝わり方を吟味中…", "根拠を束ね中…", "余韻を整え中…"]),
         member("cfo", "Morgan", "帳尻を拝見中…", ["明細を照らし中…", "配分を調合中…", "差異を見極め中…"]),
-        member("cos", "Merlin", "筋書きを俯瞰中…", ["先の手を読み中…", "絡まりをほどき中…", "段取りを紡ぎ中…"]),
-        member("cio", "Shannon", "照準を合わせ中…", ["時点を捕捉中…", "誤差を計測中…", "逆材料を索敵中…"]),
-        member("argus", "Argus", "間合いを静観中…", ["無効条件を査定中…", "引き金を保留中…", "見送り筋を吟味中…"]),
+        member("cpo", "CPO仮", "芯を見定め中…", ["不要を削ぎ落とし中…", "順序を組み立て中…", "完了条件を絞り込み中…"]),
+        member("cto", "Ada", "構造を観測中…", ["最短経路を算出中…", "変数を切り分け中…", "破綻点を検証中…"]),
+        member("clo", "CLO仮", "条文を精読中…", ["境界を照らし中…", "規約の抜けを点検中…", "権利関係を整理中…"]),
         member("cso", "Talos", "脆い所を値踏み中…", ["抜け道を検分中…", "権限の隙を睨み中…", "境界を締め上げ中…"]),
-        member("researcher", "Fermi", "原典を味わい中…", ["反証の種を探索中…", "脚注まで漁り中…", "根拠を紐解き中…"]),
         member("design", "Iris", "実物を取材中…", ["余白を採寸中…", "手触りを検品中…", "構図を引き算中…"]),
+        member("researcher", "Fermi", "原典を味わい中…", ["反証の種を探索中…", "脚注まで漁り中…", "根拠を紐解き中…"]),
         member("reviewer", "Veritas", "証拠を照合中…", ["受入条件を検品中…", "残件を切り分け中…", "知見を定着中…"]),
+        member("argus", "Argus", "間合いを静観中…", ["無効条件を査定中…", "引き金を保留中…", "見送り筋を吟味中…"]),
+        member("cro", "Shannon", "照準を合わせ中…", ["時点を捕捉中…", "誤差を計測中…", "逆材料を索敵中…"]),
     ]
     // laa-design:staff-voice end
 

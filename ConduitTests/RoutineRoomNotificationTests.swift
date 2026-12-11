@@ -27,8 +27,8 @@ final class RoutineRoomNotificationTests: XCTestCase {
             authorityGatewayID: "test", authorityEpoch: 1, revision: 1,
             createdAt: 0, updatedAt: 0, disbandedAt: nil, latestSeq: 900)
         let report = GroupEvent(roomID: room.roomID, seq: 42, eventID: eventID,
-            kind: "message.member", actor: GroupActor(kind: "member", id: "laa-cio",
-            profile: "laa-cio", displayName: "Shannon", connectionID: nil),
+            kind: "message.member", actor: GroupActor(kind: "member", id: "laa-cro",
+            profile: "laa-cro", displayName: "Shannon", connectionID: nil),
             authorityEpoch: 1, payload: ["text": AnyCodable(jsonObject: "## Daily\n担当: Shannon · model\n\nSaved report")], createdAt: 0)
         var starts: [Int] = []
         let operations = GroupChatLifecycleOperations(
@@ -59,7 +59,7 @@ final class RoutineRoomNotificationTests: XCTestCase {
             state.client = HermesClient(connection: connection, profile: "default")
             state.isConnected = true
             let profile = state.activeProfile
-            let target = ConduitNotificationTarget(profile: "laa-cio",
+            let target = ConduitNotificationTarget(profile: "laa-cro",
                 sessionId: "laa-routine:laa-routines:42:" + eventID,
                 dashboardID: dashboard.id, type: "response.ready")
             let outcome = await state.openNotificationTargetOutcome(target)

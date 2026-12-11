@@ -274,7 +274,7 @@ final class LAAUsageWidgetSnapshotTests: XCTestCase {
     static func ownerEntry() throws -> LAAEmployeeWidgetEntry {
         let items = try JSONDecoder().decode([LAAUsageItem].self, from: Data(ownerItemsJSON.utf8))
         let usage = LAAWidgetUsageBuilder.make(items: items, receivedAt: ownerNow)
-        return LAAEmployeeWidgetEntry.make(employee: .cio,
+        return LAAEmployeeWidgetEntry.make(employee: .cro,
             snapshot: WidgetSnapshot(appLanguage: "ja", currentWorkspaceID: nil, workspaces: []).withUsage(usage),
             date: ownerNow)
     }
@@ -301,7 +301,7 @@ final class LAAUsageWidgetSnapshotTests: XCTestCase {
         }
         try render(entry, size: Self.proMaxMedium, style: .dark, mode: .accented, name: "owner-medium-364x170-tinted")
         for (label, family, size) in Self.peekSizes where family != .systemMedium {
-            try peek(employee: .cio, family: family, size: size, style: .dark, now: Self.ownerNow, name: "owner-\(label)")
+            try peek(employee: .cro, family: family, size: size, style: .dark, now: Self.ownerNow, name: "owner-\(label)")
         }
     }
 

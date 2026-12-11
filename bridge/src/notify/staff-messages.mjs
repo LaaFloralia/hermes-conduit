@@ -1,5 +1,5 @@
 // Polls staff Hermes profile SQLite transcripts (read-only) for profiles not
-// paired to the local Hortensia relay (e.g. laa-cto, laa-cos, laa-cso on
+// paired to the local Hortensia relay (e.g. laa-cto, laa-cpo, laa-cso on
 // push.milim.dev) and dispatches owner-facing staff.message pushes via
 // Bridge's single notifyOwner egress.
 
@@ -18,15 +18,17 @@ const DEFAULT_LOCAL_RELAYS = Object.freeze([
   'localhost',
 ]);
 const FALLBACK_STAFF = Object.freeze([
-  { profile: 'laa-cto', name: 'Ada' },
-  { profile: 'laa-cos', name: 'Merlin' },
-  { profile: 'laa-cso', name: 'Talos' },
+  { profile: 'laa-cmo', name: 'CMO仮' },
   { profile: 'laa-cfo', name: 'Morgan' },
-  { profile: 'laa-cio', name: 'Shannon' },
-  { profile: 'laa-argus', name: 'Argus' },
-  { profile: 'laa-researcher', name: 'Fermi' },
+  { profile: 'laa-cpo', name: 'CPO仮' },
+  { profile: 'laa-cto', name: 'Ada' },
+  { profile: 'laa-clo', name: 'CLO仮' },
+  { profile: 'laa-cso', name: 'Talos' },
   { profile: 'laa-design', name: 'Iris' },
+  { profile: 'laa-researcher', name: 'Fermi' },
   { profile: 'laa-reviewer', name: 'Veritas' },
+  { profile: 'laa-argus', name: 'Argus' },
+  { profile: 'laa-cro', name: 'Shannon' },
 ]);
 const SILENT_CONTENT = /^(?:NO_REPLY|HEARTBEAT_OK|SILENT|\[silent\]|\[System:|\[Cron job)/iu;
 const EXCLUDED_DISPLAY_KINDS = new Set(['internal_notification', 'failed_turn', 'silent', 'hidden']);

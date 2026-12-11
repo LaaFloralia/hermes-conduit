@@ -45,13 +45,15 @@ const RULES = [
   { id: 'cfo', risk: ['money'], words: /費用|課金|料金|契約|解約|請求|支払|税|会計|予算|サブスク|定額|freee|billing|cost|price/iu },
   { id: 'argus', risk: ['trade'], words: /トレード|売買|注文|口座|建玉|損切|MT5|チャート|Journal|trading|order|position/iu },
   { id: 'cso', risk: ['auth', 'external_send', 'delete'], words: /秘密|認証|権限|公開|送信|削除|消去|セキュリティ|パスワード|トークン|鍵|secret|token|auth|permission|publish/iu },
+  { id: 'cpo', risk: [], words: /順番|優先|進捗|段取り|整理|依存|滞留|期限|backlog|手順|運用|企画|要件/iu },
+  { id: 'cmo', risk: [], words: /広報|発信|sns|note|magnolia|ブランド成長|マーケ|記事/iu },
+  { id: 'clo', risk: [], words: /法務|契約|知財|著作権|ライセンス|規約|tos|プライバシー|compliance|legal/iu },
   { id: 'design', risk: [], words: /デザイン|審美|見た目|配色|ロゴ|タイポグラフィ|design|typograph|visual|layout|brand/iu },
   { id: 'researcher', risk: [], words: /反証|出典|一次資料|文献|調査|research|evidence|citation|literature|falsif/iu },
-  { id: 'cio', risk: [], words: /調査|比較|リサーチ|市場|動向|出典|競合|research|survey|benchmark/iu },
-  { id: 'cos', risk: [], words: /順番|優先|進捗|段取り|整理|依存|滞留|期限|backlog|手順|運用/iu },
+  { id: 'cro', risk: [], words: /市場|動向|指標|金利|ルール監視|triteleia|macro/iu },
 ];
 // Filled in this order when the rules name too few: feasibility first, then ordering.
-const FILL = ['cto', 'cos', 'cso', 'cio'];
+const FILL = ['cto', 'cpo', 'cso', 'cro'];
 
 export function pickStaff({ request, size = 'M', risk = [], roster = [], max = 4, min = 2 }) {
   const members = new Map(roster.filter((role) => role.seat === 'member').map((role) => [role.id, role]));

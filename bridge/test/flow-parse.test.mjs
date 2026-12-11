@@ -151,10 +151,10 @@ roles:
     name: Morgan
     company: { seat: member, work: [judgment], lens: "費用・資金への影響" }
     confidential: true
-  - id: cos
-    name: Euler
-    company: { seat: member, work: [simple, bulk], lens: "依存の順番・滞留・完了の証拠" }
-  - id: cio
+  - id: cpo
+    name: CPO仮
+    company: { seat: member, work: [normal_parent], lens: "依存の順番・滞留・完了の証拠" }
+  - id: cro
     name: Shannon
     company: { seat: member, work: [x_research], lens: "外部環境の事実" }
   - id: argus
@@ -170,12 +170,12 @@ roles:
 
 test('staffing: members only, chosen by risk and wording, the same request always the same staff', () => {
   const roster = parseRoster(ROSTER);
-  assert.deepEqual(roster.map((role) => role.id), ['monet', 'cto', 'cfo', 'cos', 'cio', 'argus', 'cso', 'researcher']);
+  assert.deepEqual(roster.map((role) => role.id), ['monet', 'cto', 'cfo', 'cpo', 'cro', 'argus', 'cso', 'researcher']);
   assert.equal(roster.find((role) => role.id === 'cto').lens, '実現性・保守の重さ・失敗時の挙動');
   assert.equal(roster.find((role) => role.id === 'cfo').confidential, true);
   const pick = (request, extra = {}) => pickStaff({ request, roster, ...extra });
   const app = pick({ title: 'Work一覧に件数を出す', details: 'アプリの画面を直す', repo: '/Users/laa/dev/hermes-conduit' });
-  assert.deepEqual(app.map((row) => row.role), ['cto', 'cos']);
+  assert.deepEqual(app.map((row) => row.role), ['cto', 'cpo']);
   assert.equal(app[0].profile, 'laa-cto');
   const money = pick({ title: '定額プランを見直す', details: null }, { risk: ['money', 'trade', 'auth'], size: 'L' });
   assert.deepEqual(money.map((row) => row.role), ['cfo', 'argus', 'cso']);
@@ -184,7 +184,7 @@ test('staffing: members only, chosen by risk and wording, the same request alway
   const many = pick({ title: 'コードを直し、費用を調査して比較し、権限と順番を整理、売買の記録も', details: null }, { size: 'L' });
   assert.equal(many.length, 4);
   assert.ok(!many.some((row) => ['monet', 'researcher'].includes(row.role)));
-  assert.deepEqual(pick({ title: 'お礼の文面', details: null }, { size: 'S' }).map((row) => row.role), ['cto', 'cos']);
+  assert.deepEqual(pick({ title: 'お礼の文面', details: null }, { size: 'S' }).map((row) => row.role), ['cto', 'cpo']);
   assert.deepEqual(pick({ title: 'コードを直す', details: null }), pick({ title: 'コードを直す', details: null }));
   assert.deepEqual(pickStaff({ request: { title: 'x' }, roster: [] }), []);
 });

@@ -19,9 +19,18 @@ const PARENT = 'paseo.parent-agent-id';
 // Staff the owner can assign new tasks to. laa-soap (薬用石鹸) is backend-only for
 // Astrantia's Muse (owner, 2026-12-07 647c87e04), so it is not offered here.
 export const TASK_STAFF = Object.freeze({
-  monet: { role: 'Monet', name: 'Monet' }, argus: { role: 'Argus', name: 'Argus' },
-  cfo: { role: 'CFO', name: 'Morgan' }, cio: { role: 'CIO', name: 'Shannon' },
-  cos: { role: 'COS', name: 'Merlin' }, cso: { role: 'CSO', name: 'Talos' }, cto: { role: 'CTO', name: 'Ada' },
+  monet: { role: 'COO', dir: 'Monet', name: 'Monet' },
+  cmo: { role: 'CMO', dir: 'CMO', name: 'CMO仮' },
+  cfo: { role: 'CFO', dir: 'CFO', name: 'Morgan' },
+  cpo: { role: 'CPO', dir: 'CPO', name: 'CPO仮' },
+  cto: { role: 'CTO', dir: 'CTO', name: 'Ada' },
+  clo: { role: 'CLO', dir: 'CLO', name: 'CLO仮' },
+  cso: { role: 'CISO', dir: 'CSO', name: 'Talos' },
+  design: { role: 'CDO', dir: 'Design', name: 'Iris' },
+  researcher: { role: 'CKO', dir: 'Researcher', name: 'Fermi' },
+  reviewer: { role: 'CQO', dir: 'Reviewer', name: 'Veritas' },
+  argus: { role: 'CIO', dir: 'Argus', name: 'Argus' },
+  cro: { role: 'CRO', dir: 'CRO', name: 'Shannon' },
 });
 // Legacy read alias: records stored while Soap was a contractor (2026-12-07) stay
 // readable and resumable with the public-only constraint; new assignment is refused.
@@ -194,7 +203,7 @@ export function taskSessionRequest(task, run, label, taskRef) {
     scope: 'このタスクの目的に必要な範囲。AGENTS.mdの継続承認の範囲で自律して進め、社長へ戻すのは【自律実行と社長へ戻す時】の条件の時だけ。その時は判断ボード（laa-bridge decide add）へ1件登録して手番を終える。会話をアーカイブしない（社長が完了を押すと片付く）',
     returnTo: 'LAAアプリのタスク一覧（laa-bridge tasks report）',
     prompt: ['LAAの作業。cwdは /Users/laa。最初に /Users/laa/AGENTS.md と関係する PROJECT-RULES.md を読む。社長がLAAアプリで作成したタスクを、Monetが社長の代理として引き受けた。/Users/laa/hq/roles/Monet/SOUL.md の「社長のタスクを引き受けた時」に従い、社長に頼らず完了まで進める。',
-      ...(run.assignee.staff === 'monet' ? [] : [`担当は ${who.name}（${who.role}）。/Users/laa/hq/roles/${who.role}/SOUL.md と /Users/laa/hq/roles/PROTOCOL.md を読み、その社員として動く。`]),
+      ...(run.assignee.staff === 'monet' ? [] : [`担当は ${who.name}（${who.role}）。/Users/laa/hq/roles/${who.dir ?? who.role}/SOUL.md と /Users/laa/hq/roles/PROTOCOL.md を読み、その社員として動く。`]),
       ...(who.publicOnly ? ['【派遣社員・薬用石鹸（Muse 1）制約】公開情報・制作物・一般作業のみを扱う。秘密・1Password・認証・口座・私的メモ・Brain非公開領域は一切Museへ送らず、必要なら即中断してMonetへ返す。Muse 1（laa-muse）は1件ずつ直列実行し、送信未確認（send_uncertain）時は自動再送しない。動画・BGM・画像・音声制作は /Users/laa/hq/tools/MEDIA-PIPELINE-3PILLAR.md の3本柱（Muse 1 + Google AI Ultra + Local）に従い、成果物と版はStudioで管理する。'] : []),
       `モデル: ${label}（この設定を保つ。分担は hq/guide/models.md）`,
       `タスク番号: ${taskRef ?? '未割当'}（${task.identifier}）\n課題ID: ${run.taskId}\n社長がLAAアプリで作成した時の本文（後からLinearで変わっても、この控えが正）\n題名: ${task.title}\n説明:\n${task.description || '（説明なし）'}\n期限: ${task.dueDate ?? '未設定'}\n優先度: ${task.priority}`].join('\n\n'),

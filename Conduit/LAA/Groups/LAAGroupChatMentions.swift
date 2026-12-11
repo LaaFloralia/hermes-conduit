@@ -16,8 +16,7 @@ enum LAAGroupChatMentions {
         group.memberStaff.map { staff in
             let profile = LAAGroup.profile(staff)
             var previous: [String] = [staff.role] + staff.legacyRoleAliases
-            if staff == .cio { previous.append("Sherlock") }
-            if staff == .cos { previous.append("Euler") }
+            if staff == .cro { previous.append("Sherlock") }
             return GroupMember(
                 memberID: profile,
                 profile: profile,
@@ -36,15 +35,17 @@ enum LAAGroupChatMentions {
         let hexes: [LAAStaff: String] = [
             .monet: "#7A4BB8",
             .monetUncensored: "#9333EA",
-            .cto: "#2563EB",
+            .cmo: "#9D174D",
             .cfo: "#0D7A5F",
-            .cio: "#B45309",
-            .cos: "#4338CA",
+            .cpo: "#4338CA",
+            .cto: "#2563EB",
+            .clo: "#57534E",
             .cso: "#B91C1C",
-            .argus: "#0E7490",
-            .researcher: "#6D28D9",
             .design: "#BE185D",
+            .researcher: "#6D28D9",
             .reviewer: "#4D7C0F",
+            .argus: "#0E7490",
+            .cro: "#B45309",
         ]
         var result: [String: CustomAccentColor] = [:]
         for (staff, hex) in hexes {
@@ -84,7 +85,7 @@ enum LAAGroupChatMentions {
     /// (`Argus（トレードデスク）`, `Iris（デザイン・見た目確認）`, `Ada(CTO)`), so the
     /// parenthetical role text is replaced inline by that staff member's 3D icon.
     private static let staffParentheticalRegex = try? NSRegularExpression(
-        pattern: #"(?<![A-Za-z0-9_@])(Monet|Argus|Morgan|Shannon|Euler|Sherlock|Merlin|Talos|Ada|Fermi|Iris|Veritas)\s*[（(]([^）)\n]{1,32})[）)]"#,
+        pattern: #"(?<![A-Za-z0-9_@])(Monet|CMO仮|Morgan|CPO仮|Ada|CLO仮|Talos|Iris|Fermi|Veritas|Argus|Shannon|Sherlock)\s*[（(]([^）)\n]{1,32})[）)]"#,
         options: [.caseInsensitive]
     )
 
@@ -92,7 +93,7 @@ enum LAAGroupChatMentions {
     /// live/legacy metadata is missing (`Argus（トレードデスク）です。`,
     /// `Iris（デザイン・見た目確認）です。`, `[Argus（トレードデスク）の発言]`).
     private static let openingSpeakerIntroRegex = try? NSRegularExpression(
-        pattern: #"^\s*(?:\[)?(Monet|Argus|Morgan|Shannon|Euler|Sherlock|Merlin|Talos|Ada|Fermi|Iris|Veritas)\s*[（(]([^）)\n]{1,32})[）)]\s*(?:です(?:[。、！!\s]|$)|の発言\])"#,
+        pattern: #"^\s*(?:\[)?(Monet|CMO仮|Morgan|CPO仮|Ada|CLO仮|Talos|Iris|Fermi|Veritas|Argus|Shannon|Sherlock)\s*[（(]([^）)\n]{1,32})[）)]\s*(?:です(?:[。、！!\s]|$)|の発言\])"#,
         options: [.caseInsensitive]
     )
 
@@ -107,9 +108,10 @@ enum LAAGroupChatMentions {
     private static let roleKeywords: [String] = [
         "トレード", "デスク", "デザイン", "見た目", "秘書", "統括", "アドバイザー",
         "リサーチ", "調査", "検証", "反証", "セキュリティ", "防御", "開発", "インフラ",
-        "会計", "税務", "資金", "市場", "情報", "業務", "進行", "進捗", "head trader", "trader",
+        "会計", "税務", "資金", "市場", "情報", "リスク", "マーケ", "広報", "企画", "要件",
+        "法務", "知財", "契約", "品質", "レビュー", "head trader", "trader",
         "trade", "trading", "design", "research", "secretary", "security", "dev", "infra",
-        "cto", "cfo", "cio", "cos", "cso", "argus", "monet",
+        "coo", "cmo", "cfo", "cpo", "cto", "clo", "ciso", "cso", "cdo", "cko", "cqo", "cio", "cro", "argus", "monet",
     ]
 
     static func looksLikeRoleLabel(_ raw: String) -> Bool {
@@ -132,8 +134,7 @@ enum LAAGroupChatMentions {
         let roleText = String(prefix[roleRange])
         guard looksLikeRoleLabel(roleText) else { return nil }
         let name = String(prefix[nameRange])
-        let legacy: LAAStaff? = name.localizedCaseInsensitiveCompare("Sherlock") == .orderedSame ? .cio
-            : (name.localizedCaseInsensitiveCompare("Merlin") == .orderedSame ? .cos : nil)
+        let legacy: LAAStaff? = name.localizedCaseInsensitiveCompare("Sherlock") == .orderedSame ? .cro : nil
         guard let staff = legacy ?? LAAGroup.eligible.first(where: {
             LAAChatPerson.name($0.name).localizedCaseInsensitiveCompare(name) == .orderedSame
         }) else {

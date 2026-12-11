@@ -37,9 +37,9 @@ class LAACallPolicyTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             profile(root, "laa-cto", {"enabled": True, "when_asked": True, "decides": True, "alerts": False})
-            profile(root, "laa-cos", {"enabled": True, "when_asked": True, "decides": False, "alerts": True})
+            profile(root, "laa-cpo", {"enabled": True, "when_asked": True, "decides": False, "alerts": True})
             result = policy.check(root)
-            self.assertEqual(result["violations"], [{"profile": "laa-cos", "setting": "alerts"},
+            self.assertEqual(result["violations"], [{"profile": "laa-cpo", "setting": "alerts"},
                                                     {"profile": "laa-cto", "setting": "decides"}])
             self.assertEqual(policy.main(["--profiles-dir", tmp]), 1)
 
@@ -47,9 +47,9 @@ class LAACallPolicyTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             profile(root, "laa-cfo", raw="{not json")
-            profile(root, "laa-cio", raw=json.dumps({"v": 1}))
+            profile(root, "laa-cro", raw=json.dumps({"v": 1}))
             result = policy.check(root)
-            self.assertEqual(result["unreadable"], ["laa-cfo", "laa-cio"])
+            self.assertEqual(result["unreadable"], ["laa-cfo", "laa-cro"])
             self.assertEqual(policy.main(["--profiles-dir", tmp]), 2)
 
     def test_the_check_writes_nothing(self):

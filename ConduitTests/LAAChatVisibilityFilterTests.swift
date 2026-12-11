@@ -326,7 +326,7 @@ final class LAAChatVisibilityFilterTests: XCTestCase {
 
         XCTAssertEqual(LAANotificationStaffArt.staff(kind: "staff.chat", profile: "laa-monet", staffHint: "laa-cto"), .cto)
         XCTAssertEqual(LAANotificationStaffArt.staff(kind: "staff.chat", profile: "laa-cfo", staffHint: nil), .cfo)
-        XCTAssertEqual(LAANotificationStaffArt.staff(kind: "staff.message", profile: "laa-cio", staffHint: nil), .cio)
+        XCTAssertEqual(LAANotificationStaffArt.staff(kind: "staff.message", profile: "laa-cro", staffHint: nil), .cro)
         XCTAssertEqual(LAANotificationStaffArt.staff(kind: "staff.message", profile: nil, staffHint: "laa-argus"), .argus)
         XCTAssertNil(LAANotificationStaffArt.staff(kind: "staff.chat", profile: nil, staffHint: nil))
 

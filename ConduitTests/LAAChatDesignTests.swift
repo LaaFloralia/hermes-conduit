@@ -209,15 +209,17 @@ final class LAAChatDesignTests: XCTestCase {
         // 1. Single-source clear role labels for all 9 staff
         let expectedRoles: [(String, String)] = [
             ("laa-monet", "秘書・統括"),
-            ("laa-argus", "トレード"),
+            ("laa-cmo", "マーケ・広報"),
             ("laa-cfo", "会計・税務"),
-            ("laa-cio", "市場・情報"),
-            ("laa-cos", "業務・進行"),
-            ("laa-cso", "Security"),
+            ("laa-cpo", "企画・要件"),
             ("laa-cto", "Dev / Infra"),
-            ("laa-researcher", "調査・検証"),
+            ("laa-clo", "法務・知財"),
+            ("laa-cso", "Security"),
             ("laa-design", "Design"),
+            ("laa-researcher", "調査・検証"),
             ("laa-reviewer", "独立レビュー"),
+            ("laa-argus", "トレード"),
+            ("laa-cro", "市場リスク・検証"),
         ]
         for (profile, role) in expectedRoles {
             XCTAssertEqual(LAAChatPerson.role(profile: profile), role, "role mismatch for \(profile)")
@@ -230,22 +232,22 @@ final class LAAChatDesignTests: XCTestCase {
             id: LAAGroup.allStaffID,
             kind: .allStaff,
             name: "All Staff",
-            members: ["laa-monet", "laa-cio", "laa-design", "laa-cto", "laa-cos", "laa-cfo", "laa-argus", "laa-cso", "laa-researcher"],
+            members: ["laa-monet", "laa-cro", "laa-design", "laa-cto", "laa-cpo", "laa-cfo", "laa-argus", "laa-cso", "laa-researcher", "laa-cmo", "laa-clo", "laa-reviewer"],
             main: "laa-monet",
             context: "",
             sessionID: "ses-all-staff-mention-test"
         )
-        let mentionMarkdown = LAAGroupChatMentions.linkingMarkdown("@Merlin と @Ada に確認を依頼しました。", group: mentionGroup)
+        let mentionMarkdown = LAAGroupChatMentions.linkingMarkdown("@Shannon と @Ada に確認を依頼しました。", group: mentionGroup)
         let rendered = try XCTUnwrap(MarkdownSelectionFormatter.attributedText(
             for: MarkdownParser.parse(mentionMarkdown),
             foregroundStyle: LAAColor.text, usesAccentSurface: false, newestCharacterOpacities: [],
             usesLAARichContentStyle: true
         ))
-        let merlinRange = (rendered.string as NSString).range(of: "@Merlin")
-        XCTAssertNotEqual(merlinRange.location, NSNotFound)
-        XCTAssertNil(rendered.attribute(.backgroundColor, at: merlinRange.location, effectiveRange: nil),
+        let shannonRange = (rendered.string as NSString).range(of: "@Shannon")
+        XCTAssertNotEqual(shannonRange.location, NSNotFound)
+        XCTAssertNil(rendered.attribute(.backgroundColor, at: shannonRange.location, effectiveRange: nil),
                      "@mention must not draw a forced square background box in SelectableTextView")
-        XCTAssertNotNil(rendered.attribute(.foregroundColor, at: merlinRange.location, effectiveRange: nil))
+        XCTAssertNotNil(rendered.attribute(.foregroundColor, at: shannonRange.location, effectiveRange: nil))
 
         let verbatim = OwnerVerbatimText.attributed(mentionMarkdown, font: font, color: UIColor(LAAColor.text))
         let adaRange = (verbatim.string as NSString).range(of: "@Ada")
@@ -255,34 +257,34 @@ final class LAAChatDesignTests: XCTestCase {
         XCTAssertNotNil(verbatim.attribute(.foregroundColor, at: adaRange.location, effectiveRange: nil))
 
         // 3. Top 3D mascot one step smaller (82pt, owner 2026-12-06), proportional
-        // name-pill overlap, and decoupled 4-member All Staff showcase defaulting to Shannon (laa-cio)
+        // name-pill overlap, and decoupled 4-member All Staff showcase defaulting to Shannon (laa-cro)
         XCTAssertEqual(LAAConversationHeaderLayout.mascotSize, 82)
         XCTAssertEqual(LAAConversationHeaderLayout.compactMascotSize, 70)
         XCTAssertEqual(LAAConversationHeaderLayout.nameOverlap(compact: false), 15)
         XCTAssertEqual(LAAConversationHeaderLayout.nameOverlap(compact: true), 12)
         XCTAssertEqual(
             LAAGroupHeader.allStaffShowcaseProfiles,
-            ["laa-monet", "laa-cio", "laa-design", "laa-cto"]
+            ["laa-monet", "laa-cro", "laa-design", "laa-cto"]
         )
-        XCTAssertEqual(LAAGroupHeader.defaultAllStaffShowcaseProfile, "laa-cio")
+        XCTAssertEqual(LAAGroupHeader.defaultAllStaffShowcaseProfile, "laa-cro")
         XCTAssertEqual(LAAGroupHeader.legacyAllStaffShowcaseStorageKey, "laa.allStaff.headerShowcaseProfile")
         XCTAssertEqual(LAAGroupHeader.allStaffShowcaseStorageKey, "laa.allStaff.headerShowcaseProfile.v2")
-        XCTAssertEqual(LAAGroupHeader.nextShowcaseProfile(from: "laa-monet", offset: 1), "laa-cio")
-        XCTAssertEqual(LAAGroupHeader.nextShowcaseProfile(from: "laa-cio", offset: 1), "laa-design")
-        XCTAssertEqual(LAAGroupHeader.nextShowcaseProfile(from: "laa-cio", offset: -1), "laa-monet")
+        XCTAssertEqual(LAAGroupHeader.nextShowcaseProfile(from: "laa-monet", offset: 1), "laa-cro")
+        XCTAssertEqual(LAAGroupHeader.nextShowcaseProfile(from: "laa-cro", offset: 1), "laa-design")
+        XCTAssertEqual(LAAGroupHeader.nextShowcaseProfile(from: "laa-cro", offset: -1), "laa-monet")
         XCTAssertEqual(LAAGroupHeader.nextShowcaseProfile(from: "laa-cto", offset: 1), "laa-monet")
-        XCTAssertEqual(LAAGroupHeader.normalizedShowcaseProfile("laa-argus"), "laa-cio")
+        XCTAssertEqual(LAAGroupHeader.normalizedShowcaseProfile("laa-argus"), "laa-cro")
         XCTAssertEqual(LAAGroupHeader.normalizedShowcaseProfile("  LAA-DESIGN "), "laa-design")
 
-        // Existing devices with stale "laa-monet" under the legacy key land on Shannon (laa-cio)
+        // Existing devices with stale "laa-monet" under the legacy key land on Shannon (laa-cro)
         // while All Staff chair & default addressee routing remain Monet (laa-monet).
         let legacyShowcaseDefaults = makeScratchDefaults("AllStaffLegacyShowcase")
         legacyShowcaseDefaults.set(LAAGroup.monet, forKey: LAAGroupHeader.legacyAllStaffShowcaseStorageKey)
-        XCTAssertEqual(LAAGroupHeader.resolvedShowcaseProfile(in: legacyShowcaseDefaults), "laa-cio")
+        XCTAssertEqual(LAAGroupHeader.resolvedShowcaseProfile(in: legacyShowcaseDefaults), "laa-cro")
         legacyShowcaseDefaults.set("laa-cto", forKey: LAAGroupHeader.allStaffShowcaseStorageKey)
         XCTAssertEqual(LAAGroupHeader.resolvedShowcaseProfile(in: legacyShowcaseDefaults), "laa-cto")
         legacyShowcaseDefaults.set("laa-argus", forKey: LAAGroupHeader.allStaffShowcaseStorageKey)
-        XCTAssertEqual(LAAGroupHeader.resolvedShowcaseProfile(in: legacyShowcaseDefaults), "laa-cio")
+        XCTAssertEqual(LAAGroupHeader.resolvedShowcaseProfile(in: legacyShowcaseDefaults), "laa-cro")
         LAAGroupsStore.shared.resetAddressee(mentionGroup)
         XCTAssertEqual(mentionGroup.main, LAAGroup.monet)
         XCTAssertEqual(mentionGroup.defaultAddressee, LAAGroup.monet)
@@ -413,7 +415,7 @@ final class LAAChatDesignTests: XCTestCase {
             id: LAAGroup.allStaffID,
             kind: .allStaff,
             name: "All Staff",
-            members: ["laa-monet", "laa-cio", "laa-design", "laa-cto", "laa-cos", "laa-cfo", "laa-argus", "laa-cso", "laa-researcher"],
+            members: ["laa-monet", "laa-cro", "laa-design", "laa-cto", "laa-cpo", "laa-cfo", "laa-argus", "laa-cso", "laa-researcher", "laa-cmo", "laa-clo", "laa-reviewer"],
             main: "laa-monet",
             context: "",
             sessionID: "ses-all-staff-snap"
@@ -447,7 +449,7 @@ final class LAAChatDesignTests: XCTestCase {
                                 Text(verbatim: LAAChatPerson.role(profile: "laa-monet") ?? "")
                                     .laaTextStyle(.note).foregroundStyle(LAAColor.secondaryText)
                             }
-                            MarkdownText(source: LAAGroupChatMentions.linkingMarkdown("了解しました。@Merlin に報告漏れゼロ化の検証を、@Ada にInstantのモデル選択統合を、@Iris にAll Staff UIの仕上げを依頼します。", group: allStaff))
+                            MarkdownText(source: LAAGroupChatMentions.linkingMarkdown("了解しました。@Shannon に市場リスクの確認を、@Ada にInstantのモデル選択統合を、@Iris にAll Staff UIの仕上げを依頼します。", group: allStaff))
                                 .environment(\.laaRichContentStyle, true)
                             HStack {
                                 Text(verbatim: "21:40").laaTextStyle(.note).foregroundStyle(LAAColor.secondaryText)

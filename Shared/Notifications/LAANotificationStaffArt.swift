@@ -21,12 +21,11 @@ enum LAANotificationStaffArt {
     /// - Any other push (a chat reply, a routine's report) is the profile it
     ///   came from, when that profile is an LAA employee.
     /// Nil leaves the notification without an image.
-    /// Resolves a staff member from a display name or legacy alias (e.g. "Ada", "Shannon", "Sherlock", "Euler").
+    /// Resolves a staff member from a display name or legacy alias (e.g. "Ada", "Shannon", "Sherlock").
     static func staff(named rawName: String?) -> LAAStaff? {
         guard let trimmed = rawName?.trimmingCharacters(in: .whitespacesAndNewlines), !trimmed.isEmpty else { return nil }
         let lower = trimmed.lowercased()
-        if lower == "sherlock" { return .cio }
-        if lower == "euler" { return .cos }
+        if lower == "sherlock" { return .cro }
         if let byProfile = LAAStaff(profile: lower) { return byProfile }
         if let byRaw = LAAStaff(rawValue: lower) { return byRaw }
         return LAAStaff.allCases.first { $0.name.lowercased() == lower }

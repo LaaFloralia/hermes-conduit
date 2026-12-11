@@ -55,7 +55,7 @@ test('staff one-shot, session start with the brief, reply read-back, rework mess
   const dir = mkdtempSync(join(tmpdir(), 'flow-runners-'));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   const now = () => Date.now();
-  writeFileSync(join(dir, 'roster.yaml'), 'roles:\n  - id: cto\n    name: Ada\n    company: { seat: member, work: [implementation], lens: "実現性" }\n  - id: cos\n    name: Euler\n    company: { seat: member, work: [simple], lens: "順番" }\n');
+  writeFileSync(join(dir, 'roster.yaml'), 'roles:\n  - id: cto\n    name: Ada\n    company: { seat: member, work: [implementation], lens: "実現性" }\n  - id: cpo\n    name: CPO仮\n    company: { seat: member, work: [normal_parent], lens: "順番" }\n');
   writeFileSync(join(dir, 'flow.json'), JSON.stringify({ retryMs: 0, staff: { rosterFile: join(dir, 'roster.yaml'), hermesBin: process.execPath } }));
   const projects = createProjectStore({ file: join(dir, 'projects.json'), now });
   const iso = new Date().toISOString();
@@ -83,7 +83,7 @@ test('staff one-shot, session start with the brief, reply read-back, rework mess
   await settle(); await settle(); await settle();
 
   // Staff: one hermes one-shot per chosen role, on that role's own profile.
-  assert.deepEqual(oneshots.map((call) => call.profile), ['laa-cto', 'laa-cos']);
+  assert.deepEqual(oneshots.map((call) => call.profile), ['laa-cto', 'laa-cpo']);
   assert.ok(oneshots[0].prompt.includes('Work一覧に件数を出す') && oneshots[0].timeoutMs > 0);
   let current = flow.flows.get(started.flow.id);
   assert.deepEqual(current.staff.map((row) => [row.state, row.scope]), [['done', '一覧の見出しだけ'], ['done', '一覧の見出しだけ']]);

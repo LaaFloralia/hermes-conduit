@@ -17,7 +17,7 @@ final class LAABackgroundFixture: ObservableObject {
             GroupMember(memberID: "laa-cto", profile: "laa-cto", handle: "ada", displayName: "Ada", target: nil, extra: [:]),
         ]
         if chaired {
-            members.append(GroupMember(memberID: "laa-cos", profile: "laa-cos", handle: "merlin", displayName: "Merlin", target: nil, extra: [:]))
+            members.append(GroupMember(memberID: "laa-cpo", profile: "laa-cpo", handle: "cpo", displayName: "CPO仮", target: nil, extra: [:]))
         }
         let room = GroupRoom(roomID: "fixture-room", name: LAALabCaptureFixture.expanded("企画チーム"), members: members,
                              authorityGatewayID: "fixture", authorityEpoch: 1, revision: 1,
@@ -73,7 +73,7 @@ final class LAABackgroundFixture: ObservableObject {
             let lines = [
                 ("laa-monet", "agenda", "構成と順番について意見を集めます。"),
                 ("laa-cto", "staff", "POSITION: Start with a one-page outline."),
-                ("laa-cos", "staff", "POSITION: Collect the supporting figures first."),
+                ("laa-cpo", "staff", "POSITION: Collect the supporting figures first."),
                 ("laa-monet", "conclusion", "資料は1ページにまとめます。先に数値をそろえ、構成案と一緒に確認します。"),
             ]
             events = [seed] + lines.enumerated().map { index, line in

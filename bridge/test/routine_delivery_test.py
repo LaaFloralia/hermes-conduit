@@ -25,7 +25,7 @@ class RoutineDeliveryTests(unittest.TestCase):
         self.fixes.append((profile, job['id'], signature))
         return 'BUS-900'
 
-    def report(self, run='run-1', text='result', profile='laa-cos', job='job-a', muted=False, for_failure=False):
+    def report(self, run='run-1', text='result', profile='laa-cpo', job='job-a', muted=False, for_failure=False):
         def write_note(body, key):
             self.notes.append((profile, body, key))
             return f'chat-{profile}'
@@ -101,12 +101,12 @@ class RoutineDeliveryTests(unittest.TestCase):
         self.assertEqual(self.sent, [])
 
     def test_digest_has_one_entry_per_staff(self):
-        self.report(run='a', profile='laa-cos')
-        self.report(run='b', profile='laa-cos', job='job-b', text='障害: signed_out')
+        self.report(run='a', profile='laa-cpo')
+        self.report(run='b', profile='laa-cpo', job='job-b', text='障害: signed_out')
         self.report(run='c', profile='laa-cso')
         staff = delivery.digest(self.root / 'n.db', 0)
-        self.assertEqual(staff['laa-cos']['runs'], 2)
-        self.assertEqual(staff['laa-cos']['failures'][0]['signature'], 'signed_out')
+        self.assertEqual(staff['laa-cpo']['runs'], 2)
+        self.assertEqual(staff['laa-cpo']['failures'][0]['signature'], 'signed_out')
         self.assertEqual(staff['laa-cso']['runs'], 1)
 
     def test_work_run_model_lands_on_the_hermes_run_once(self):
@@ -114,7 +114,7 @@ class RoutineDeliveryTests(unittest.TestCase):
         runs.mkdir(); (home / 'cron').mkdir(parents=True)
         (runs / 'job-a.json').write_text(json.dumps({'at': 990.0, 'model': 'gpt-6.2-sol', 'provider': 'codex',
                                                      'effort': 'high', 'verified': True, 'requestId': 'r1'}))
-        job = {'id': 'job-a', 'execution_id': 'e1', 'deliver': 'bot-chat:laa-cos'}
+        job = {'id': 'job-a', 'execution_id': 'e1', 'deliver': 'bot-chat:laa-cpo'}
         line = delivery.record_work_run(home, job, runs=runs, now=lambda: 1000.0)
         self.assertEqual((line['execution_id'], line['model'], line['reasoning_effort']), ('e1', 'gpt-6.2-sol', 'high'))
         self.assertIsNone(delivery.record_work_run(home, {**job, 'execution_id': 'e2'}, runs=runs, now=lambda: 1000.0))
@@ -133,7 +133,7 @@ class RoutineDeliveryTests(unittest.TestCase):
         def run(shadow_fn, run_id, db):
             notes, sent = [], []
             receipt = delivery.store_report({'id': 'job-s', 'name': 'Daily', 'execution_id': run_id}, 'result',
-                                            'laa-cos', write_note=lambda b, k: notes.append(b) or 'chat',
+                                            'laa-cpo', write_note=lambda b, k: notes.append(b) or 'chat',
                                             send=sent.append, receipt_path=self.root / db,
                                             fix=self.fix, now=lambda: 1000.0, shadow=shadow_fn)
             return receipt, notes, sent

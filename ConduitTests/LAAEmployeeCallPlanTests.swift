@@ -56,7 +56,7 @@ final class LAAEmployeeCallPlanTests: XCTestCase {
         let voices = Set(GeminiLiveVoice.all.map(\.name))
         let callable = LAAStaff.allCases.filter { $0.supportsCalls }
         let geminiEligible = callable.filter { $0 != .monetUncensored }
-        XCTAssertEqual(geminiEligible.count, 10, "Monet + 9 employees support Gemini Live")
+        XCTAssertEqual(geminiEligible.count, 12, "Monet + 11 employees support Gemini Live")
         let gemini = try geminiEligible.map {
             try XCTUnwrap(LAAEmployeeCallPlan.make(profile: "laa-\($0.rawValue)", engine: .geminiLive, savedVoice: nil))
         }
@@ -160,9 +160,9 @@ final class LAAEmployeeCallPlanTests: XCTestCase {
         XCTAssertEqual(defaultPlan.engine, .localLive)
         XCTAssertEqual(defaultPlan.route, .engine(.localLive))
 
-        // (e) All 9 normal staff (monet + 8 employees) keep unchanged routing (Haru promoted + Gemini fallback).
-        let normalStaff: [LAAStaff] = [.monet, .argus, .cfo, .cio, .cos, .cso, .cto, .researcher, .design]
-        XCTAssertEqual(normalStaff.count, 9)
+        // (e) All 12 C-Suite staff (monet + 11 employees) keep unchanged routing (Haru promoted + Gemini fallback).
+        let normalStaff: [LAAStaff] = [.monet, .cmo, .cfo, .cpo, .cto, .clo, .cso, .design, .researcher, .reviewer, .argus, .cro]
+        XCTAssertEqual(normalStaff.count, 12)
         for staff in normalStaff {
             let profile = "laa-\(staff.rawValue)"
             XCTAssertFalse(allEnabled.isHaruExcluded(profile: profile), "\(profile) should remain Haru-eligible")

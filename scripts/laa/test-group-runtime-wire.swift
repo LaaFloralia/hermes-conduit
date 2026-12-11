@@ -86,7 +86,7 @@ import Foundation
                     ]
                 ],
                 [
-                    "profile": "laa-cio",
+                    "profile": "laa-cro",
                     "runtime": [
                         "provider": "   ",
                         "model": "",
@@ -114,7 +114,7 @@ import Foundation
                     "model": "gpt-6.2-sol",
                     "effort": "high"
                 ],
-                "laa-cio": [
+                "laa-cro": [
                     "provider": "",
                     "model": " ",
                     "effort": ""
@@ -133,7 +133,7 @@ import Foundation
                "canonical staff[] wins over legacy top-level runtime for same profile")
         expect(runtimes["laa-cto"] == .init(provider: "laa-pi", model: "gpt-6.2-sol", effort: "high"),
                "legacy top-level runtime fills profile absent from staff[]")
-        expect(runtimes["laa-cio"] == nil, "all-empty runtime dropped")
+        expect(runtimes["laa-cro"] == nil, "all-empty runtime dropped")
         expect(runtimes["laa-cso"] == nil, "null runtime dropped")
     }
 

@@ -9,7 +9,7 @@ import UIKit
 
 /// Profile IDs are stable; display names can be changed on the host.
 enum LAAStaff: String, CaseIterable {
-    case monet, monetUncensored = "monet-uncensored", argus, cfo, cio, cos, cso, cto, researcher, design, reviewer
+    case monet, monetUncensored = "monet-uncensored", cmo, cfo, cpo, cto, clo, cso, design, researcher, reviewer, argus, cro
 
     init?(profile: String) {
         let profile = profile.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
@@ -35,7 +35,17 @@ enum LAAStaff: String, CaseIterable {
     var placement: Placement {
         switch self {
         case .monet, .monetUncensored: return .monet
-        case .argus, .cfo, .cio, .cos, .cso, .cto, .researcher, .design, .reviewer: return .employee
+        case .cmo, .cfo, .cpo, .cto, .clo, .cso, .design, .researcher, .reviewer, .argus, .cro: return .employee
+        }
+    }
+
+    /// Whether this role has finalized bundled 3D mascot motion/turn assets
+    /// (`docs/laa/assets/staff/<rawValue>/`). Provisional roles (`cmo`, `cpo`,
+    /// `clo`) use monogram placeholders until owner final adoption.
+    var hasAdoptedMascotAssets: Bool {
+        switch self {
+        case .cmo, .cpo, .clo: return false
+        case .monet, .monetUncensored, .cfo, .cto, .cso, .design, .researcher, .reviewer, .argus, .cro: return true
         }
     }
 
@@ -51,15 +61,17 @@ enum LAAStaff: String, CaseIterable {
         switch self {
         case .monet: return "Monet"
         case .monetUncensored: return "Monet（無検閲）"
-        case .argus: return "Argus"
+        case .cmo: return "CMO仮"
         case .cfo: return "Morgan"
-        case .cio: return "Shannon"
-        case .cos: return "Merlin"
-        case .cso: return "Talos"
+        case .cpo: return "CPO仮"
         case .cto: return "Ada"
-        case .researcher: return "Fermi"
+        case .clo: return "CLO仮"
+        case .cso: return "Talos"
         case .design: return "Iris"
+        case .researcher: return "Fermi"
         case .reviewer: return "Veritas"
+        case .argus: return "Argus"
+        case .cro: return "Shannon"
         }
     }
 
@@ -69,31 +81,35 @@ enum LAAStaff: String, CaseIterable {
         switch self {
         case .monet: return "秘書・統括"
         case .monetUncensored: return "秘書・統括"
-        case .argus: return "トレード"
+        case .cmo: return "マーケ・広報"
         case .cfo: return "会計・税務"
-        case .cio: return "市場・情報"
-        case .cos: return "業務・進行"
-        case .cso: return "Security"
+        case .cpo: return "企画・要件"
         case .cto: return "Dev / Infra"
-        case .researcher: return "調査・検証"
+        case .clo: return "法務・知財"
+        case .cso: return "Security"
         case .design: return "Design"
+        case .researcher: return "調査・検証"
         case .reviewer: return "独立レビュー"
+        case .argus: return "トレード"
+        case .cro: return "市場リスク・検証"
         }
     }
 
     /// Former acronyms/titles preserved for `@mention` resolution and search.
     var legacyRoleAliases: [String] {
         switch self {
-        case .monet, .monetUncensored: return ["Secretary", "社長秘書・総合アドバイザー"]
-        case .argus: return ["Head Trader", "Trade"]
+        case .monet, .monetUncensored: return ["COO", "Secretary", "社長秘書・総合アドバイザー"]
+        case .cmo: return ["CMO", "マーケティング"]
         case .cfo: return ["CFO"]
-        case .cio: return ["CIO"]
-        case .cos: return ["COS"]
-        case .cso: return ["CSO", "セキュリティ"]
+        case .cpo: return ["CPO", "プロダクト企画"]
         case .cto: return ["CTO", "開発・インフラ"]
-        case .researcher: return ["Researcher", "Research"]
-        case .design: return ["Design Lead", "デザイン"]
-        case .reviewer: return ["Reviewer", "Review", "レビュー"]
+        case .clo: return ["CLO", "法務・契約"]
+        case .cso: return ["CISO", "CSO", "セキュリティ"]
+        case .design: return ["CDO", "Design Lead", "デザイン"]
+        case .researcher: return ["CKO", "Researcher", "Research"]
+        case .reviewer: return ["CQO", "Reviewer", "Review", "レビュー"]
+        case .argus: return ["CIO", "Head Trader", "Trade"]
+        case .cro: return ["CRO", "市場・情報"]
         }
     }
 }

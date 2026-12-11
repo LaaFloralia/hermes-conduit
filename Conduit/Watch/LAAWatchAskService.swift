@@ -9,9 +9,10 @@ enum LAAWatchAskRouting {
         // シエル: the secretary's name before she became Monet (2026-11-08).
         "Monet": ["モネット", "モネ", "シエル", "Ciel"], "Argus": ["アーガス"],
         "Morgan": ["モーガン"],
-        // Sherlock/Euler: legacy CIO/COS display names kept as voice/text routing aliases.
-        "Shannon": ["シャノン", "Sherlock", "シャーロック"], "Merlin": ["マーリン", "Euler", "オイラー"],
-        "Talos": ["タロス"], "Ada": ["エイダ"]
+        // Sherlock: legacy CIO display name kept as voice/text routing alias for Shannon (CRO).
+        "Shannon": ["シャノン", "Sherlock", "シャーロック"],
+        "Talos": ["タロス"], "Ada": ["エイダ"],
+        "Fermi": ["フェルミ"], "Iris": ["イリス"], "Veritas": ["ヴェリタス"]
     ]
 
     static func route(_ text: String, profile: String?) -> (profile: String, text: String)? {

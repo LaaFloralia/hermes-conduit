@@ -61,10 +61,10 @@ final class LAAStaffCallTests: XCTestCase {
     }
 
     func testStaffProfilesAndUnknownProfile() {
-        let expected: [String: String] = ["monet": "Monet", "argus": "Argus", "cfo": "Morgan",
-                                          "cio": "Shannon", "cos": "Merlin",
-                                          "cso": "Talos", "cto": "Ada", "researcher": "Fermi",
-                                          "design": "Iris", "reviewer": "Veritas",
+        let expected: [String: String] = ["monet": "Monet", "cmo": "CMO仮", "cfo": "Morgan",
+                                          "cpo": "CPO仮", "cto": "Ada", "clo": "CLO仮",
+                                          "cso": "Talos", "design": "Iris", "researcher": "Fermi",
+                                          "reviewer": "Veritas", "argus": "Argus", "cro": "Shannon",
                                           "monet-uncensored": "Monet（無検閲）"]
         for (id, name) in expected {
             XCTAssertEqual(LAAStaff(profile: "laa-\(id)")?.name, name)
@@ -72,7 +72,7 @@ final class LAAStaffCallTests: XCTestCase {
         XCTAssertNil(LAAStaff(profile: "default"))
         XCTAssertNil(LAAStaff(profile: "laa-other"))
         // Retired / backend-only profiles stay hidden from Chat.
-        for retired in ["laa-ciel", "laa-ciel-uncensored", "laa-cmo", "laa-monet-dots", "laa-duet", "laa-soap"] {
+        for retired in ["laa-ciel", "laa-ciel-uncensored", "laa-cos", "laa-cio", "laa-monet-dots", "laa-duet", "laa-soap"] {
             XCTAssertNil(LAAStaff(profile: retired))
         }
     }
@@ -480,12 +480,16 @@ final class LAAStaffCallTests: XCTestCase {
     }
 
     func testAdoptedStaffAssetsAreInTheAppBundle() {
-        for staff in LAAStaff.allCases {
+        for staff in LAAStaff.allCases where staff.hasAdoptedMascotAssets {
             let assets = StaffAssetResolver.bundled.resolve(profile: "laa-\(staff.rawValue)")
             XCTAssertNotNil(assets.avatar, "Missing avatar for \(staff.rawValue)")
             XCTAssertNotNil(assets.hero, "Missing hero for \(staff.rawValue)")
             XCTAssertNotNil(assets.loop, "Missing loop for \(staff.rawValue)")
             XCTAssertNotNil(assets.turn, "Missing turn for \(staff.rawValue)")
+        }
+        for provisional in [LAAStaff.cmo, .cpo, .clo] {
+            let assets = StaffAssetResolver.bundled.resolve(profile: "laa-\(provisional.rawValue)")
+            XCTAssertNil(assets.turn, "Provisional \(provisional.rawValue) has no 3D turn asset before adoption")
         }
         XCTAssertNotNil(StaffAssetResolver.bundled.resolve(profile: "default").defaultMark)
     }
@@ -496,7 +500,7 @@ final class LAAStaffCallTests: XCTestCase {
     }
 
     func testEveryMascotTurnsThroughItsWholeSetOfTransparentFrames() throws {
-        for staff in LAAStaff.allCases {
+        for staff in LAAStaff.allCases where staff.hasAdoptedMascotAssets {
             let url = try XCTUnwrap(StaffAssetResolver.bundled.resolve(profile: "laa-\(staff.rawValue)").turn)
             let source = try XCTUnwrap(CGImageSourceCreateWithURL(url as CFURL, nil))
             XCTAssertEqual(CGImageSourceGetCount(source), 60, staff.rawValue)
@@ -512,7 +516,7 @@ final class LAAStaffCallTests: XCTestCase {
     /// AVFoundation composites HEVC alpha as premultiplied; straight colour
     /// shows as a white rim around the mascot on a light background.
     func testEveryLoopIsPremultiplied() async throws {
-        for staff in LAAStaff.allCases {
+        for staff in LAAStaff.allCases where staff.hasAdoptedMascotAssets {
             let url = try XCTUnwrap(StaffAssetResolver.bundled.resolve(profile: "laa-\(staff.rawValue)").loop)
             let asset = AVURLAsset(url: url)
             let tracks = try await asset.loadTracks(withMediaType: .video)

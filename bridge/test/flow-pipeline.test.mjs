@@ -29,9 +29,9 @@ const ROSTER = `roles:
   - id: cto
     name: Ada
     company: { seat: member, work: [implementation], lens: "実現性" }
-  - id: cos
-    name: Euler
-    company: { seat: member, work: [simple], lens: "順番" }
+  - id: cpo
+    name: CPO仮
+    company: { seat: member, work: [normal_parent], lens: "順番" }
   - id: cfo
     name: Morgan
     company: { seat: member, work: [judgment], lens: "費用" }
@@ -42,7 +42,7 @@ const designReply = (over = {}) => `設計しました。\n\`\`\`json\n${JSON.st
   staffSynthesis: [
     { role: 'cfo', decision: 'adopted', rationale: '費用影響なしを確認して採用' },
     { role: 'cto', decision: 'adopted', rationale: 'BridgeとUIの責務分離を採用' },
-    { role: 'cos', decision: 'modified', rationale: '既存依頼との重複を除き依存順を確定' },
+    { role: 'cpo', decision: 'modified', rationale: '既存依頼との重複を除き依存順を確定' },
   ],
   requirements: [{ title: '件数を出す', details: '一覧の見出しに件数', acceptance: [{ id: 'a1', text: '見出しに件数が出る', check: '一覧を開く' }, { id: 'a2', text: 'テストが通る', check: 'node --test' }] }],
   packages: [
@@ -136,14 +136,14 @@ test('S without risk: staff expand, no adviser, one session, verified, one repor
   assert.deepEqual(flow.requirementIds, [requirement.id]);
 
   await h.settle();
-  assert.deepEqual(h.calls.staff.map((call) => call.role), ['cto', 'cos']);
+  assert.deepEqual(h.calls.staff.map((call) => call.role), ['cto', 'cpo']);
   let current = h.flows.get(flow.id);
-  assert.deepEqual(current.staff.map((row) => [row.role, row.state]), [['cto', 'done'], ['cos', 'done']]);
+  assert.deepEqual(current.staff.map((row) => [row.role, row.state]), [['cto', 'done'], ['cpo', 'done']]);
   assert.deepEqual(current.advisor, { profile: null, sessionId: null, state: 'skipped', reason: 'size_S' });
   // Each consulted role contributed scope, risk and acceptance; the acceptance became the requirement's.
   assert.equal(current.staff[0].scope, 'ctoの範囲');
-  assert.deepEqual(h.requirementsOf()[0].acceptance.map((item) => [item.id, item.text, item.status]), [['a1', 'ctoが確認できる', 'open'], ['a2', 'cosが確認できる', 'open']]);
-  assert.deepEqual(h.requirementsOf()[0].design.staff, ['cto', 'cos']);
+  assert.deepEqual(h.requirementsOf()[0].acceptance.map((item) => [item.id, item.text, item.status]), [['a1', 'ctoが確認できる', 'open'], ['a2', 'cpoが確認できる', 'open']]);
+  assert.deepEqual(h.requirementsOf()[0].design.staff, ['cto', 'cpo']);
   assert.equal(h.requirementsOf()[0].design.advisedBy, null);
 
   await h.settle();
@@ -1354,7 +1354,7 @@ test('staffSynthesis gate: advisor omitting staffSynthesis when staff contribute
   h.returns(advisorSid, designReply({
     staffSynthesis: [
       { role: 'cto', decision: 'adopted', rationale: 'Bridge分離を採用' },
-      { role: 'cos', decision: 'rejected', rationale: '別件重複のため除外' },
+      { role: 'cpo', decision: 'rejected', rationale: '別件重複のため除外' },
     ],
   }));
   await h.settle();
@@ -1405,7 +1405,7 @@ test('opinion synthesis end-to-end: S-size staff conflict escalates to advisor, 
   h.returns(advisorSid, designReply({
     staffSynthesis: [
       { role: 'cto', decision: 'adopted', rationale: '互換性維持の懸念をそのまま採用' },
-      { role: 'cos', decision: 'adopted', rationale: '全置換案もそのまま採用する' },
+      { role: 'cpo', decision: 'adopted', rationale: '全置換案もそのまま採用する' },
     ],
   }));
   await h.settle();
@@ -1419,7 +1419,7 @@ test('opinion synthesis end-to-end: S-size staff conflict escalates to advisor, 
   h.returns(advisorSid, designReply({
     staffSynthesis: [
       { role: 'cto', decision: 'adopted', rationale: '既存API互換を守るため任意フィールド追加を採用' },
-      { role: 'cos', decision: 'rejected', rationale: '根拠がUNVERIFIEDかつ破壊的変更になるため全置換案を却下' },
+      { role: 'cpo', decision: 'rejected', rationale: '根拠がUNVERIFIEDかつ破壊的変更になるため全置換案を却下' },
     ],
     requirements: [{
       title: 'Work一覧に件数を出す',
@@ -1434,7 +1434,7 @@ test('opinion synthesis end-to-end: S-size staff conflict escalates to advisor, 
   const designed = h.flows.get(flow.id);
   assert.equal(designed.advisor.state, 'done');
   assert.equal(designed.design.staffSynthesis.length, 2);
-  assert.equal(designed.design.staffSynthesis.find((e) => e.role === 'cos').decision, 'rejected');
+  assert.equal(designed.design.staffSynthesis.find((e) => e.role === 'cpo').decision, 'rejected');
   const [req] = h.requirementsOf();
   assert.equal(req.design.staffSynthesis.length, 2);
   assert.equal(req.acceptance.length, 2);

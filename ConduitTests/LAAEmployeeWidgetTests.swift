@@ -8,8 +8,10 @@ final class LAAEmployeeWidgetTests: XCTestCase {
 
     func testEveryEmployeeHasTheSpecifiedProfileAndArtwork() {
         let expected = [
-            "monet": "Monet", "monet-uncensored": "Monet（無検閲）", "argus": "Argus", "cfo": "Morgan", "cio": "Shannon",
-            "cos": "Merlin", "cto": "Ada", "cso": "Talos"
+            "monet": "Monet", "monet-uncensored": "Monet（無検閲）", "cmo": "CMO仮", "cfo": "Morgan",
+            "cpo": "CPO仮", "cto": "Ada", "clo": "CLO仮", "cso": "Talos",
+            "design": "Iris", "researcher": "Fermi", "reviewer": "Veritas",
+            "argus": "Argus", "cro": "Shannon"
         ]
         XCTAssertEqual(LAAWidgetEmployee.allCases.count, expected.count)
         XCTAssertEqual(LAAWidgetEmployee.defaultEmployee, .monet)
@@ -20,7 +22,7 @@ final class LAAEmployeeWidgetTests: XCTestCase {
             XCTAssertEqual(employee.heroImage, "LAAEmployee-\(employee.rawValue)-hero")
         }
         XCTAssertNil(LAAWidgetEmployee.forProfile("laa-unknown"))
-        for retired in ["laa-ciel", "laa-ciel-uncensored", "laa-cmo"] {
+        for retired in ["laa-ciel", "laa-ciel-uncensored", "laa-cos", "laa-cio"] {
             XCTAssertNil(LAAWidgetEmployee.forProfile(retired))
             XCTAssertNil(LAAWidgetEmployee(rawValue: String(retired.dropFirst(4))))
         }

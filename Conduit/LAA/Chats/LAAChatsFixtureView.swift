@@ -48,7 +48,7 @@ struct LAAChatsFixtureView: View {
                              lastMessage: "朝の点検：異常はありません。",
                              lastMessageAt: Date().addingTimeInterval(-3_600)),
             LAAChatsGroupRow(group: LAAGroup(id: "team", kind: .custom, name: LAALabCaptureFixture.expanded("LAA team"),
-                                             members: ["laa-monet", "laa-cos", "laa-cto"], main: "laa-cto",
+                                             members: ["laa-monet", "laa-cpo", "laa-cto"], main: "laa-cto",
                                              context: "", sessionID: "fixture-team"),
                              // A reply that is only Drive links, read through the production preview.
                              lastMessage: LAAChatsPreview.groupExcerpt(role: .assistant, text: Self.driveReply, speaker: "laa-cto"),

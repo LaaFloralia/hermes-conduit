@@ -81,8 +81,8 @@ final class LAAConversationHeaderSnapshotTests: XCTestCase {
     /// the roster has no duplicate member; an unresolved profile falls back to
     /// the displayed staff's own role instead of a blank or another member's.
     func testAllStaffHeaderRolesComeFromLAAStaffForAllNineMembers() {
-        XCTAssertEqual(LAAGroup.eligible.count, 10)
-        XCTAssertEqual(Set(LAAGroup.eligible).count, 10, "no duplicate staff in All Staff")
+        XCTAssertEqual(LAAGroup.eligible.count, 12)
+        XCTAssertEqual(Set(LAAGroup.eligible).count, 12, "no duplicate staff in All Staff")
         for staff in LAAGroup.eligible {
             XCTAssertFalse(staff.role.isEmpty, "\(staff) has a role")
             let title = LAAGroupHeader.headerTitle(isAllStaff: true, groupName: "All Staff",
@@ -96,23 +96,23 @@ final class LAAConversationHeaderSnapshotTests: XCTestCase {
     }
 
     /// fup_373b92b7bb74 (owner, 2026-12-06): All Staff top 3D showcase defaults
-    /// to Shannon (`laa-cio`) even on existing devices with stale `laa-monet`
+    /// to Shannon (`laa-cro`) even on existing devices with stale `laa-monet`
     /// stored under the legacy key, preserves the closed 4-member allowlist,
     /// and never changes All Staff's Monet chair/addressee routing.
     func testAllStaffDefaultShowcaseMigratesLegacyMonetToShannonWithoutChangingChair() {
         let defaults = makeScratchDefaults("AllStaffShannonMigration")
         defaults.set(LAAGroup.monet, forKey: LAAGroupHeader.legacyAllStaffShowcaseStorageKey)
 
-        XCTAssertEqual(LAAGroupHeader.allStaffShowcaseProfiles, ["laa-monet", "laa-cio", "laa-design", "laa-cto"])
-        XCTAssertEqual(LAAGroupHeader.defaultAllStaffShowcaseProfile, "laa-cio")
-        XCTAssertEqual(LAAGroupHeader.resolvedShowcaseProfile(in: defaults), "laa-cio")
-        XCTAssertEqual(LAAGroupHeader.normalizedShowcaseProfile("laa-argus"), "laa-cio")
-        XCTAssertEqual(LAAGroupHeader.normalizedShowcaseProfile(""), "laa-cio")
+        XCTAssertEqual(LAAGroupHeader.allStaffShowcaseProfiles, ["laa-monet", "laa-cro", "laa-design", "laa-cto"])
+        XCTAssertEqual(LAAGroupHeader.defaultAllStaffShowcaseProfile, "laa-cro")
+        XCTAssertEqual(LAAGroupHeader.resolvedShowcaseProfile(in: defaults), "laa-cro")
+        XCTAssertEqual(LAAGroupHeader.normalizedShowcaseProfile("laa-argus"), "laa-cro")
+        XCTAssertEqual(LAAGroupHeader.normalizedShowcaseProfile(""), "laa-cro")
 
         defaults.set("laa-design", forKey: LAAGroupHeader.allStaffShowcaseStorageKey)
         XCTAssertEqual(LAAGroupHeader.resolvedShowcaseProfile(in: defaults), "laa-design")
         defaults.set("laa-cfo", forKey: LAAGroupHeader.allStaffShowcaseStorageKey)
-        XCTAssertEqual(LAAGroupHeader.resolvedShowcaseProfile(in: defaults), "laa-cio")
+        XCTAssertEqual(LAAGroupHeader.resolvedShowcaseProfile(in: defaults), "laa-cro")
 
         let allStaff = LAAGroup(id: LAAGroup.allStaffID, kind: .allStaff, name: "All Staff",
                                 members: LAAGroup.eligible.map(LAAGroup.profile), main: LAAGroup.monet,
@@ -143,10 +143,10 @@ final class LAAConversationHeaderSnapshotTests: XCTestCase {
             XCTAssertEqual(a11y.value, "\(LAAChatPerson.name(staff.name)) · \(staff.role)")
         }
 
-        let shannon = LAAGroupHeader.headerTitle(isAllStaff: true, groupName: "All Staff", staff: .cio)
-        XCTAssertEqual(shannon, LAAGroupHeader.HeaderTitle(primary: "Shannon", role: "市場・情報"))
+        let shannon = LAAGroupHeader.headerTitle(isAllStaff: true, groupName: "All Staff", staff: .cro)
+        XCTAssertEqual(shannon, LAAGroupHeader.HeaderTitle(primary: "Shannon", role: "市場リスク・検証"))
 
-        let nextProfile = LAAGroupHeader.nextShowcaseProfile(from: "laa-cio", offset: 1)
+        let nextProfile = LAAGroupHeader.nextShowcaseProfile(from: "laa-cro", offset: 1)
         let nextStaff = LAAStaff(profile: nextProfile)!
         let switched = LAAGroupHeader.headerTitle(isAllStaff: true, groupName: "All Staff",
                                                   staff: nextStaff, profile: nextProfile)
@@ -164,7 +164,7 @@ final class LAAConversationHeaderSnapshotTests: XCTestCase {
         XCTAssertEqual(customA11y.value, "@Ada · 3人")
 
         let onCallA11y = LAAGroupHeader.accessibilitySummary(isAllStaff: true, groupName: "All Staff",
-                                                             staff: .cio, statusLine: "On Call")
+                                                             staff: .cro, statusLine: "On Call")
         XCTAssertEqual(onCallA11y.value, "On Call")
     }
 

@@ -18,31 +18,35 @@ extension LAACopy {
     static func staffMotto(_ staff: LAAStaff) -> String {
         switch staff {
         case .monet, .monetUncensored: return "社長の相談相手として、計画から実行までを支える"
-        case .argus: return "条件とリスクから判断を支える"
+        case .cmo: return "読者価値と一次証跡からブランドを育てる"
         case .cfo: return "差異を説明できる数字を返す"
-        case .cio: return "時点と比較条件の揃った市場材料を渡す"
-        case .cos: return "次に動く人と条件を明らかにする"
-        case .cso: return "再現できる所見と対処を返す"
+        case .cpo: return "何を作るかと削る非対象、完了条件を定める"
         case .cto: return "小さく直し、動作と反映を証明する"
-        case .researcher: return "一次情報と反証から判断を支える"
+        case .clo: return "一次条文と規約から契約と知財を守る"
+        case .cso: return "再現できる所見と対処を返す"
         case .design: return "一目で伝わる見た目へ引き算で整える"
+        case .researcher: return "一次情報と反証から判断を支える"
         case .reviewer: return "証拠と受入条件から品質と成長を守る"
+        case .argus: return "条件とリスクから投資判断を支える"
+        case .cro: return "時点と根拠を揃えて市場環境とルールを守る"
         }
     }
 
     static func staffDuty(_ staff: LAAStaff) -> String {
         switch staff {
         case .monet, .monetUncensored:
-            return "予定・タスク、健康・習慣・学習、裁量トレードと事業、発信・デザインを支えます。社員と実作業をまとめる窓口です。"
-        case .argus: return "裁量トレードの環境認識・計画案・振り返りと、自動売買の研究の状況を伝えます。"
+            return "予定・タスク、健康・習慣・学習、各部門の統括を支えます。Hortensia専任の窓口です。"
+        case .cmo: return "Magnolia、SNS・記事発信、ブランド成長と反応計測の企画・運用を担います。"
         case .cfo: return "LAAの会計・資金と、社長個人の取引損益を照合します。"
-        case .cio: return "金利・ドル・指標・ニュースなど、チャートの外の材料を届けます。"
-        case .cos: return "案件の依存・実績・次の行動を整理し、止まっている仕事を動かします。"
+        case .cpo: return "プロダクト企画、要件定義、優先順位と観測可能な受入条件を定めます。"
+        case .cto: return "開発・インフラ・LAA Kitの実装と不具合修正を行い、動作と反映を証明します。"
+        case .clo: return "契約・利用規約・プライバシー・知財・著作権・ライセンス境界を審査します。"
         case .cso: return "許可された対象の脆弱性・設定・秘密の露出・過大な権限を点検します。"
-        case .cto: return "開発・インフラの不具合を再現し、最小の変更で直します。"
-        case .researcher: return "調査対象の一次情報・出典・反証を監査し、判断に使える確認済みの材料を返します。"
-        case .design: return "デザインの方向づけと納品前の見た目を確認し、余白・階層・ブランドとの一致を返します。"
-        case .reviewer: return "完了Sessionの実物を独立検証し、改善の自律判断・社員連携・知見還元・Alstroemeria整合・アーカイブまで担います。"
+        case .design: return "Astrantiaの運用とデザイン方向づけ、余白・階層・ブランド一致を監査します。"
+        case .researcher: return "Alstroemeriaと社内正本の整理、一次情報・出典・反証監査を担います。"
+        case .reviewer: return "完了Sessionの実物を独立検証し、改善の自律判断・知見還元・アーカイブまで担います。"
+        case .argus: return "Gazaniaの投資判断と24時間分析・実行監視、取引環境の計画を支えます。"
+        case .cro: return "Triteleiaで市場環境リスク、外部指標の時点整合、ルール逸脱の検証記録を守ります。"
         }
     }
 }
