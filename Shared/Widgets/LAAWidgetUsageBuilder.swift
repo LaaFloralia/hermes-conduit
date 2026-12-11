@@ -39,6 +39,9 @@ enum LAAWidgetUsageBuilder {
         // AI Ultra (owner, 2026-11-29): the Ultra account on top, then
         // AI Ultra 2 (2026-12-09) as its own card, with the Antigravity mark.
         Slot(provider: googleGroup, name: aiUltraName, reading: .accountGroup, showsInWidget: true),
+        // ChatGPT Pro subscription (owner, 2026-12-12): restored to active Usage & Widget
+        // alongside AI Ultra, reading weekly Pro quota via CodexBar OAuth.
+        Slot(provider: "codex", name: chatGPTName, reading: .weeklyQuota, showsInWidget: true, isOnHold: false),
         // The subscription's extras with a meter: the API development
         // credit, prepaid balance and month spend, Flow, Flow Music, Colab
         // and storage (hq/harness/benefits.json through the feed), one card
@@ -50,8 +53,6 @@ enum LAAWidgetUsageBuilder {
         // subscription stays in use through 2026-12-13; its card keeps
         // reading 7d and Mythos inside the disclosure.
         Slot(provider: "claude", name: claudeName, reading: .weeklyQuota, showsInWidget: false, isOnHold: true),
-        // ChatGPT subscription via Pi OAuth (On Hold / pending cancellation, 2026-12-05).
-        Slot(provider: "codex", name: chatGPTName, reading: .weeklyQuota, showsInWidget: false, isOnHold: true),
         // OpenCode Go (On Hold / pending cancellation, 2026-12-05).
         Slot(provider: "opencode-go", name: "OpenCode", reading: .weeklyQuota, showsInWidget: false, isOnHold: true),
         // Claude API moved to On Hold (owner, 2026-12-07).
@@ -63,7 +64,7 @@ enum LAAWidgetUsageBuilder {
     /// The subscription meters' names (owner, 2026-11-29): no account name
     /// and no 「Gemini」 anywhere on the screen or the widget.
     static let claudeName = "Claude Ultra"
-    static let chatGPTName = "ChatGPT (Pi)"
+    static let chatGPTName = "ChatGPT Pro"
     static let aiUltraName = "AI Ultra"
     static let aiUltraOthersName = "AI Ultra (Others)"
     /// What a reading with no usable value says, on the cards and the
@@ -229,9 +230,14 @@ enum LAAWidgetUsageBuilder {
     /// (`ultra3`, ...) is added after them.
     static let widgetUltraSeats = [1, 2]
 
-    /// The widget's rows in the owner's order (2026-12-09): AI Ultra 5h / 7d,
-    /// AI Ultra 2 5h / 7d. Claude Ultra is On Hold and has no row.
-    static let widgetRows: [Row] = ultraRows(seats: widgetUltraSeats)
+    /// ChatGPT Pro's weekly reading on the widget (owner, 2026-12-12).
+    static let chatGPTRows: [Row] = [
+        Row(provider: "codex", name: chatGPTName, period: .weekly),
+    ]
+
+    /// The widget's rows in the owner's order (2026-12-12): AI Ultra 5h / 7d,
+    /// AI Ultra 2 5h / 7d, ChatGPT Pro 7d. Claude Ultra stays On Hold.
+    static let widgetRows: [Row] = ultraRows(seats: widgetUltraSeats) + chatGPTRows
 
     /// Which rows give way when the column has no room for all: the five-hour
     /// readings, all at once so both accounts keep the same rows. The weekly
@@ -261,9 +267,9 @@ enum LAAWidgetUsageBuilder {
     }
 
     /// Snapshot-aware widget rows: `widgetRows`, plus 5h / 7d for each later
-    /// seat (`ultra3`, ...) the snapshot holds.
+    /// seat (`ultra3`, ...) the snapshot holds, followed by ChatGPT Pro 7d.
     static func widgetRows(for snapshot: WidgetUsageSnapshot?) -> [Row] {
-        ultraRows(seats: widgetSeats(adding: additionalUltraSeats(in: snapshot)))
+        ultraRows(seats: widgetSeats(adding: additionalUltraSeats(in: snapshot))) + chatGPTRows
     }
 
     /// Snapshot-aware drop order: every drawn five-hour row, together.
@@ -292,7 +298,7 @@ enum LAAWidgetUsageBuilder {
     }
 
     private static func snapshotRows(extraUltraSeats: [Int]) -> [Row] {
-        weeklyFirst(ultraRows(seats: widgetSeats(adding: extraUltraSeats)))
+        weeklyFirst(ultraRows(seats: widgetSeats(adding: extraUltraSeats)) + chatGPTRows)
     }
 
     /// The snapshot's meters the widget draws, in widget order. Rows saved by

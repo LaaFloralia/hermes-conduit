@@ -71,10 +71,8 @@ const DEFAULT_MAX_BYTES = 512 * 1024;
 export const USAGE_PROVIDERS = Object.freeze([
   { id: 'opencode-go', label: 'OpenCode', kind: 'quota' },
   { id: 'claude', label: 'Claude', kind: 'quota' },
-  // ChatGPT subscription via Pi OAuth (2026-12-02): served under upstream id `codex`. On Hold
-  // (2026-12-05) and CodexBar has no fetch strategy for it any more ("No available fetch strategy
-  // for codex", 2026-12-11), so it appears only while its row actually reads (`hideUnlessAvailable`).
-  { id: 'codex', label: 'ChatGPT (Pi)', kind: 'quota', optional: true, hideUnlessAvailable: true },
+  // ChatGPT Pro subscription via Pi / CodexBar OAuth (2026-12-12 owner restored to active Usage & Widget).
+  { id: 'codex', label: 'ChatGPT Pro', kind: 'quota' },
   // Google AI Ultra + dynamic Ultra<N> peers (N >= 2) + optional Pro Sub2-4:
   // Additional Ultra rows (`google-ai-pro-ultra2`, `ultra3`, ...) are inserted dynamically in
   // numeric order right after `google-ai-pro-ultra` with code-owned labels (`optional: true`).

@@ -66,37 +66,37 @@ final class LAAUsageV2SnapshotTests: XCTestCase {
                 let name = "v2-type-\(tag)-\(type)"
                 let rows = try XCTUnwrap(try render(live, size: size, style: .light, dynamicTypeSize: type, name: name).rows, name)
                 XCTAssertLessThanOrEqual(rows, previous, name)
-                XCTAssertTrue(rows == 4 || rows == 2, "the 5h rows give way together: \(name)")
+                XCTAssertTrue(rows == 5 || rows == 3, "the 5h rows give way together: \(name)")
                 previous = rows
             }
-            XCTAssertEqual(try render(live, size: size, style: .light, dynamicTypeSize: .large, name: "v2-type-\(tag)-default").rows, 4)
+            XCTAssertEqual(try render(live, size: size, style: .light, dynamicTypeSize: .large, name: "v2-type-\(tag)-default").rows, 5)
         }
-        XCTAssertEqual(LAAWidgetUsageColumn.rows(dropping: 1).map(\.label), ["AI Ultra 7d", "AI Ultra 2 7d"])
-        XCTAssertEqual(LAAWidgetUsageColumn.candidates.map { $0.rows.count }.max(), 4)
-        XCTAssertEqual(LAAWidgetUsageColumn.candidates.map { $0.rows.count }.min(), 2)
+        XCTAssertEqual(LAAWidgetUsageColumn.rows(dropping: 1).map(\.label), ["AI Ultra 7d", "AI Ultra 2 7d", "ChatGPT Pro 7d"])
+        XCTAssertEqual(LAAWidgetUsageColumn.candidates.map { $0.rows.count }.max(), 5)
+        XCTAssertEqual(LAAWidgetUsageColumn.candidates.map { $0.rows.count }.min(), 3)
         // The account's mark stands on its first row only (owner, 2026-11-28).
         let rows = LAAWidgetUsageBuilder.widgetRows
-        XCTAssertEqual(rows.indices.map { LAAWidgetUsageColumn.opensProvider(rows, at: $0) }, [true, false, true, false])
+        XCTAssertEqual(rows.indices.map { LAAWidgetUsageColumn.opensProvider(rows, at: $0) }, [true, false, true, false, true])
         let dropped = LAAWidgetUsageColumn.rows(dropping: 1)
-        XCTAssertEqual(dropped.indices.map { LAAWidgetUsageColumn.opensProvider(dropped, at: $0) }, [true, true])
+        XCTAssertEqual(dropped.indices.map { LAAWidgetUsageColumn.opensProvider(dropped, at: $0) }, [true, true, true])
     }
 
     func testMultiUltraMediumWidgetDrawsSymmetricWeeklyRowsAndNeverDropsWeekly() throws {
         let multi = entry(try F.multiUltraItems())
         let rows = LAAWidgetUsageBuilder.widgetRows(for: multi.usage)
-        XCTAssertEqual(rows.map(\.label), ["AI Ultra 5h", "AI Ultra 7d", "AI Ultra 2 5h", "AI Ultra 2 7d"])
-        XCTAssertEqual(rows.indices.map { LAAWidgetUsageColumn.opensProvider(rows, at: $0) }, [true, false, true, false])
+        XCTAssertEqual(rows.map(\.label), ["AI Ultra 5h", "AI Ultra 7d", "AI Ultra 2 5h", "AI Ultra 2 7d", "ChatGPT Pro 7d"])
+        XCTAssertEqual(rows.indices.map { LAAWidgetUsageColumn.opensProvider(rows, at: $0) }, [true, false, true, false, true])
         let dropped = LAAWidgetUsageColumn.rows(dropping: 1, for: multi.usage)
-        XCTAssertEqual(dropped.map(\.label), ["AI Ultra 7d", "AI Ultra 2 7d"])
-        XCTAssertEqual(dropped.indices.map { LAAWidgetUsageColumn.opensProvider(dropped, at: $0) }, [true, true])
+        XCTAssertEqual(dropped.map(\.label), ["AI Ultra 7d", "AI Ultra 2 7d", "ChatGPT Pro 7d"])
+        XCTAssertEqual(dropped.indices.map { LAAWidgetUsageColumn.opensProvider(dropped, at: $0) }, [true, true, true])
 
         for (size, tag) in [(CGSize(width: 377, height: 175), "377x175"), (Self.proMaxMedium, "364x170"), (Self.compactMedium, "329x155")] {
             for type in [DynamicTypeSize.large, .xLarge, .xxLarge, .accessibility3] {
                 for style in [UIUserInterfaceStyle.light, .dark] {
                     let name = "v2-multi-ultra-\(tag)-\(type)-\(style == .dark ? "dark" : "light")"
                     let count = try XCTUnwrap(try render(multi, size: size, style: style, dynamicTypeSize: type, name: name).rows, name)
-                    XCTAssertTrue(count == 4 || count == 2, "both weekly rows stay; the 5h rows go together: \(name)")
-                    if type == .large { XCTAssertEqual(count, 4, name) }
+                    XCTAssertTrue(count == 5 || count == 3, "all weekly rows stay; the 5h rows go together: \(name)")
+                    if type == .large { XCTAssertEqual(count, 5, name) }
                 }
             }
         }

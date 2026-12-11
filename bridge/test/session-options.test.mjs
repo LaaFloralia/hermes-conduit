@@ -467,27 +467,29 @@ test('Claude Code and Pi API routes are manual, metered choices behind an exact 
   assert.ok(!sessionOptionsFrom(auto).profiles.some((p) => p.id === 'opus-api-high'));
 });
 
-test('restored ChatGPT subscription GPT models (Astra/Sol/Terra) publish under Pi harness for Session and Chat', async () => {
+test('restored ChatGPT Pro subscription GPT models (GPT-6.3 Astra/6.2 Astra/6.2 Sol/6.1 Terra) publish under Pi harness for Session and Chat as active', async () => {
   const { readFileSync } = await import('node:fs');
   const liveTable = JSON.parse(readFileSync('/Users/laa/hq/harness/models.json', 'utf8'));
   const options = sessionOptionsFrom(liveTable);
   const piGptModels = options.models.filter((m) => m.provider === 'pi');
   assert.deepEqual(
-    piGptModels.map((m) => [m.harnessId, m.model, m.billing, m.metered ?? false]),
+    piGptModels.map((m) => [m.harnessId, m.model, m.billing, m.metered ?? false, m.onHold]),
     [
-      ['pi', 'gpt-6.2-astra', 'ChatGPT 定額 · Pi', false],
-      ['pi', 'gpt-6.2-sol', 'ChatGPT 定額 · Pi', false],
-      ['pi', 'gpt-6.1-terra', 'ChatGPT 定額 · Pi', false],
+      ['pi', 'gpt-6.3-astra', 'ChatGPT Pro 定額 · Pi', false, false],
+      ['pi', 'gpt-6.2-astra', 'ChatGPT Pro 定額 · Pi', false, false],
+      ['pi', 'gpt-6.2-sol', 'ChatGPT Pro 定額 · Pi', false, false],
+      ['pi', 'gpt-6.1-terra', 'ChatGPT Pro 定額 · Pi', false, false],
     ],
   );
   assert.ok(!options.models.some((m) => m.provider === 'codex' || m.model === 'gpt-6-luna'));
   const chatPiGpt = options.chat.models.filter((m) => m.provider === 'pi');
   assert.deepEqual(
-    chatPiGpt.map((m) => [m.chatProvider, m.chatModel]),
+    chatPiGpt.map((m) => [m.chatProvider, m.chatModel, m.onHold]),
     [
-      ['laa-pi', 'gpt-6.2-astra'],
-      ['laa-pi', 'gpt-6.2-sol'],
-      ['laa-pi', 'gpt-6.1-terra'],
+      ['laa-pi', 'gpt-6.3-astra', false],
+      ['laa-pi', 'gpt-6.2-astra', false],
+      ['laa-pi', 'gpt-6.2-sol', false],
+      ['laa-pi', 'gpt-6.1-terra', false],
     ],
   );
 });

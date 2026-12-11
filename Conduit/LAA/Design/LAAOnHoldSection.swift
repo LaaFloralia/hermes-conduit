@@ -10,13 +10,12 @@ enum LAAHeldServicesCopy {
 }
 
 /// Canonical held-service classification shared across Usage and Chat/Session
-/// model pickers (OpenCode, Refuseless, GPT — pending cancellation).
-/// Active local (Mac mini `pi-local`) and Colab (`pi-colab-llm`) Pi tiers are
-/// never classified as On Hold.
+/// model pickers (OpenCode, Refuseless — pending cancellation).
+/// Active ChatGPT Pro (`pi` / `codex`), Mac mini local (`pi-local`) and Colab
+/// (`pi-colab-llm`) Pi tiers are never classified as On Hold.
 enum LAAOnHoldPolicy {
     /// Usage card provider IDs placed inside the bottom collapsed `On Hold` section.
     static let heldUsageProviders: Set<String> = [
-        "codex",
         "opencode-go",
         "claude-api",
         "refuseless",
@@ -27,7 +26,7 @@ enum LAAOnHoldPolicy {
     }
 
     /// True when a Chat or Session model choice belongs in the bottom collapsed
-    /// `On Hold` disclosure (OpenCode, Refuseless, or GPT).
+    /// `On Hold` disclosure (OpenCode, Refuseless, or legacy non-Pi Codex).
     static func isHeldModel(
         explicitFlag: Bool? = nil,
         provider: String?,
@@ -43,8 +42,9 @@ enum LAAOnHoldPolicy {
             .replacingOccurrences(of: "custom:", with: "")
         let normalizedModel = model.map(LAAModelFilter.normalizeKey) ?? ""
 
-        // Active Mac mini local (regular + uncensored) & Colab Pi routes are never On Hold.
-        if cleanProvider == "pi-local"
+        // Active ChatGPT Pro (Pi), Mac mini local (regular + uncensored) & Colab Pi routes are never On Hold.
+        if cleanProvider == "pi"
+            || cleanProvider == "pi-local"
             || cleanProvider == "local"
             || cleanProvider == "laa-monet-uncensored"
             || cleanProvider == "pi-colab-llm"
@@ -56,10 +56,9 @@ enum LAAOnHoldPolicy {
             return false
         }
 
-        // Held providers: ChatGPT subscription (pi/codex), OpenCode Go, legacy Refuseless.
+        // Held providers: legacy direct codex, OpenCode Go, legacy Refuseless.
         if harness?.kind == .dshOrchestrator
             || [
-                "pi",
                 "codex",
                 "openai-codex",
                 "pi-opencode-go",
@@ -72,11 +71,9 @@ enum LAAOnHoldPolicy {
             return true
         }
 
-        // Chat `laa-pi` hosts both active (API, local, Colab) and held (GPT, OpenCode, Refuseless) models.
+        // Chat `laa-pi` hosts both active (GPT Pro, Google, API, Colab) and held (OpenCode, Refuseless) models.
         if cleanProvider == "laa-pi" {
-            if normalizedModel.hasPrefix("gpt-6")
-                || normalizedModel.hasPrefix("gpt-5")
-                || normalizedModel == "deepseek-v4-1-flash"
+            if normalizedModel == "deepseek-v4-1-flash"
                 || normalizedModel == "minimax-m4"
                 || normalizedModel.hasPrefix("kimi-k3-1-pro-abliterated")
                 || normalizedModel.hasPrefix("deepseek-v4-1-flash-abliterated") {

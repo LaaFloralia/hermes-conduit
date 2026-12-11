@@ -542,10 +542,10 @@ final class LAAModelEffortSelectionTests: XCTestCase {
             .limitedTime
         )
 
-        // Pi + ChatGPT OAuth subscription models are On Hold (pending cancellation, 2026-12-05) for both Work and Chat.
+        // Pi + ChatGPT Pro OAuth subscription models are active in Pi (2026-12-12) for both Work and Chat.
         let piWorkHarness = try XCTUnwrap(LAAHarness.work("pi"))
         let piChatHarness = LAAHarness.chat(provider: "laa-pi")
-        for gptModel in ["gpt-6.2-astra", "gpt-6.2-sol", "gpt-6.1-terra"] {
+        for gptModel in ["gpt-6.3-astra", "gpt-6.2-astra", "gpt-6.2-sol", "gpt-6.1-terra"] {
             XCTAssertEqual(
                 LAAModelPickerCategorizer.category(
                     harness: piWorkHarness,
@@ -553,7 +553,7 @@ final class LAAModelEffortSelectionTests: XCTestCase {
                     provider: "pi",
                     metered: false
                 ),
-                .onHold
+                .piAndApi
             )
             XCTAssertEqual(
                 LAAModelPickerCategorizer.category(
@@ -562,15 +562,16 @@ final class LAAModelEffortSelectionTests: XCTestCase {
                     provider: "laa-pi",
                     metered: false
                 ),
-                .onHold
+                .piAndApi
             )
         }
 
-        // Chat allowlist filters laa-pi to ChatGPT subscription routes while Usage cards include ChatGPT (Pi).
+        // Chat allowlist filters laa-pi to ChatGPT Pro subscription routes while Usage & Widget include ChatGPT Pro.
         let chatAllow = LAAChatModelAllowList(
-            keys: ["claude-opus-5-5", "gpt-6-2-astra", "gpt-6-2-sol", "gpt-6-1-terra"],
-            providerModels: ["laa-pi": ["gpt-6-2-astra", "gpt-6-2-sol", "gpt-6-1-terra"]]
+            keys: ["claude-opus-5-5", "gpt-6-3-astra", "gpt-6-2-astra", "gpt-6-2-sol", "gpt-6-1-terra"],
+            providerModels: ["laa-pi": ["gpt-6-3-astra", "gpt-6-2-astra", "gpt-6-2-sol", "gpt-6-1-terra"]]
         )
+        XCTAssertTrue(chatAllow.allows("gpt-6.3-astra", provider: "laa-pi"))
         XCTAssertTrue(chatAllow.allows("gpt-6.2-astra", provider: "laa-pi"))
         XCTAssertTrue(chatAllow.allows("gpt-6.2-sol", provider: "laa-pi"))
         XCTAssertTrue(chatAllow.allows("gpt-6.1-terra", provider: "laa-pi"))
@@ -589,8 +590,8 @@ final class LAAModelEffortSelectionTests: XCTestCase {
         XCTAssertTrue(chatScopedAllow.allows("gemini-4-neon", provider: "laa-agy"))
         XCTAssertFalse(chatScopedAllow.allows("swe-2.1"))
         XCTAssertFalse(chatScopedAllow.allows("swe-2.1", provider: "devin"))
-        XCTAssertTrue(LAAWidgetUsageBuilder.cardSlots.contains { $0.provider == "codex" && $0.name == "ChatGPT (Pi)" })
-        XCTAssertFalse(LAAWidgetUsageBuilder.widgetSlots.contains { $0.provider == "codex" })
+        XCTAssertTrue(LAAWidgetUsageBuilder.cardSlots.contains { $0.provider == "codex" && $0.name == "ChatGPT Pro" && !$0.isOnHold })
+        XCTAssertTrue(LAAWidgetUsageBuilder.widgetSlots.contains { $0.provider == "codex" && $0.name == "ChatGPT Pro" })
     }
 
     func testSessionHarnessResolutionAndUncensoredDistinction() throws {
@@ -777,8 +778,8 @@ final class LAAModelEffortSelectionTests: XCTestCase {
         let activeItems = snapshot.categories.flatMap(\.items)
         let allItems = activeItems + snapshot.onHoldItems
         XCTAssertEqual(allItems.count, 17)
-        XCTAssertEqual(activeItems.count, 12, "12 active models stay in the primary categories")
-        XCTAssertEqual(snapshot.onHoldItems.count, 5, "OpenCode and GPT models fold into bottom On Hold (Refuseless retired)")
+        XCTAssertEqual(activeItems.count, 15, "15 active models (including Pi ChatGPT Pro GPT-6.2 Astra/Sol/Terra) stay in primary categories")
+        XCTAssertEqual(snapshot.onHoldItems.count, 2, "Only OpenCode Go models fold into bottom On Hold (GPT Pro active, Refuseless retired)")
         // 3. Every staff picker item (especially Staff Neon on laa-agy) displays Hermes icon — matching post-selection capsule
         for item in allItems {
             XCTAssertEqual(item.harness.kind, .hermes, "Staff picker item \(item.id) must display Hermes icon")
@@ -798,12 +799,15 @@ final class LAAModelEffortSelectionTests: XCTestCase {
         XCTAssertEqual(categoryByID["hermes|laa-agy\u{1F}gemini-4-neon"], LAAModelPickerCategory.Kind.mainSubscription.rawValue)
         XCTAssertEqual(categoryByID["hermes|laa-agy\u{1F}claude-opus-5-5"], LAAModelPickerCategory.Kind.mainSubscription.rawValue)
         XCTAssertEqual(categoryByID["hermes|laa-pi\u{1F}claude-opus-5-5"], LAAModelPickerCategory.Kind.piAndApi.rawValue)
+        XCTAssertEqual(categoryByID["hermes|laa-pi\u{1F}gpt-6.2-astra"], LAAModelPickerCategory.Kind.piAndApi.rawValue)
+        XCTAssertEqual(categoryByID["hermes|laa-pi\u{1F}gpt-6.2-sol"], LAAModelPickerCategory.Kind.piAndApi.rawValue)
+        XCTAssertEqual(categoryByID["hermes|laa-pi\u{1F}gpt-6.1-terra"], LAAModelPickerCategory.Kind.piAndApi.rawValue)
         XCTAssertEqual(categoryByID["hermes|laa-pi\u{1F}laa-colab-open-llm"], LAAModelPickerCategory.Kind.uncensoredLocal.rawValue)
         XCTAssertEqual(categoryByID["hermes|laa-devin\u{1F}swe-2-1-medium"], LAAModelPickerCategory.Kind.limitedTime.rawValue)
         let onHoldIDs = Set(snapshot.onHoldItems.map(\.id))
-        XCTAssertTrue(onHoldIDs.contains("hermes|laa-pi\u{1F}gpt-6.2-astra"))
-        XCTAssertTrue(onHoldIDs.contains("hermes|laa-pi\u{1F}gpt-6.2-sol"))
-        XCTAssertTrue(onHoldIDs.contains("hermes|laa-pi\u{1F}gpt-6.1-terra"))
+        XCTAssertFalse(onHoldIDs.contains("hermes|laa-pi\u{1F}gpt-6.2-astra"))
+        XCTAssertFalse(onHoldIDs.contains("hermes|laa-pi\u{1F}gpt-6.2-sol"))
+        XCTAssertFalse(onHoldIDs.contains("hermes|laa-pi\u{1F}gpt-6.1-terra"))
         XCTAssertTrue(onHoldIDs.contains("hermes|laa-pi\u{1F}deepseek-v4.1-flash"))
         XCTAssertTrue(onHoldIDs.contains("hermes|laa-pi\u{1F}minimax-m4"))
         XCTAssertFalse(onHoldIDs.contains("hermes|laa-pi\u{1F}kimi-k3.1-pro-abliterated"))

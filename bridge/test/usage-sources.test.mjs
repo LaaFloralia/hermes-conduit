@@ -520,11 +520,11 @@ test('Refuseless USD keeps its unit and priority, without Antigravity, nanoGPT, 
     { id: 'antigravity', available: true, updatedAt: '2026-10-29T04:58:00Z',
       windows: [{ label: 'Weekly', remaining: 90 }] },
   ]);
-  assert.deepEqual([...new Set(items.map(item => item.id.split('.')[1]))].slice(0, 7),
-    ['opencode-go', 'claude', 'google-ai-pro-ultra',
+  assert.deepEqual([...new Set(items.map(item => item.id.split('.')[1]))].slice(0, 8),
+    ['opencode-go', 'claude', 'codex', 'google-ai-pro-ultra',
       'muse', 'claude-api', 'grok-bot', 'refuseless']);
-  // ChatGPT (Pi) has no row in this feed: an On Hold service that does not read is left out (2026-12-11).
-  assert.equal(items.some(item => item.id.startsWith('provider.codex.')), false);
+  // ChatGPT Pro (`codex`) is active again (2026-12-12) and always keeps its slot in the feed.
+  assert.equal(items.some(item => item.id === 'provider.codex.quota'), true);
   assert.equal(items.some(item => item.id.startsWith('provider.retired-provider.')), false);
   assert.equal(items.some(item => item.id.startsWith('provider.antigravity.')), false);
   assert.equal(items.some(item => item.id.startsWith('provider.nanogpt.')), false);
@@ -870,21 +870,24 @@ test('AI Ultra (Others) maps code-owned benefit meters without prepaid/month-spe
   assert.equal(none.filter((item) => item.group === 'google-ai-ultra-others' && item.value === null).length, 5);
 });
 
-test('On Hold and retired services appear only while they read; never as a permanent unread row (2026-12-11)', () => {
+test('Active ChatGPT Pro stays listed while retired Refuseless appears only when reading (2026-12-12)', () => {
   const unread = projection([
     { id: 'codex', name: 'Codex', available: false, reason: 'fetch_failed', updatedAt: null },
     { id: 'refuseless', name: 'Refuseless', available: false, reason: 'not_configured', updatedAt: null, source: 'live' },
   ]);
-  assert.equal(unread.some(item => item.id.startsWith('provider.codex.')), false);
+  assert.equal(byId(unread, 'provider.codex.quota').label, 'ChatGPT Pro');
+  assert.equal(byId(unread, 'provider.codex.quota').availability, 'unavailable');
   assert.equal(unread.some(item => item.id.startsWith('provider.refuseless.')), false);
   const reading = projection([
     { id: 'codex', available: true, source: 'live', updatedAt: '2026-10-29T04:58:00Z',
       windows: [{ label: 'Weekly', remaining: 80, windowMinutes: 10080, resetsAt: '2026-11-02T00:00:00Z' }] },
   ]);
-  assert.equal(byId(reading, 'provider.codex.quota').label, 'ChatGPT (Pi)');
+  assert.equal(byId(reading, 'provider.codex.quota').label, 'ChatGPT Pro');
   assert.equal(byId(reading, 'provider.codex.quota').value, 80);
-  assert.equal(unavailableUsageItems().some(item => /^provider\.(codex|refuseless)\./.test(item.id)), false,
-    'an unreachable feed does not list them either');
+  assert.equal(unavailableUsageItems().some(item => item.id === 'provider.codex.quota'), true,
+    'active ChatGPT Pro keeps an unavailable placeholder when the feed is unreachable');
+  assert.equal(unavailableUsageItems().some(item => item.id.startsWith('provider.refuseless.')), false,
+    'retired Refuseless does not appear when the feed is unreachable');
 });
 
 test('Web Gemini 5h and 7d sit inside each AI Ultra (N) (Others) card as percent-remaining quotas (2026-12-11)', () => {

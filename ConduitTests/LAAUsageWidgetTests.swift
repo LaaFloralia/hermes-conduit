@@ -93,7 +93,8 @@ final class LAAUsageWidgetTests: XCTestCase {
         ]
         XCTAssertEqual(LAAUsageGauge.lowestWeeklyRemaining(items), 48)
         XCTAssertEqual(LAAUsageGauge.lowestWeeklyRemaining(Array(items.prefix(5))), 4)
-        XCTAssertNil(LAAUsageGauge.lowestWeeklyRemaining(Array(items.prefix(4))), "On Hold Claude never moves the needle")
+        XCTAssertEqual(LAAUsageGauge.lowestWeeklyRemaining(Array(items.prefix(4))), 64, "Active ChatGPT Pro moves the needle")
+        XCTAssertNil(LAAUsageGauge.lowestWeeklyRemaining(Array(items.dropFirst().prefix(3))), "On Hold Claude never moves the needle")
         XCTAssertNil(LAAUsageGauge.lowestWeeklyRemaining([]))
         XCTAssertEqual([nil, 0, 20, 48, 70, 100].map(LAAUsageGauge.symbol), [
             "gauge.with.dots.needle.33percent", "gauge.with.dots.needle.0percent", "gauge.with.dots.needle.33percent",
@@ -234,8 +235,8 @@ final class LAAUsageWidgetTests: XCTestCase {
                          unavailable("google-flow"), unavailable("magnific", label: "Magnific"),
                          unavailable("antigravity"), unavailable("codex"), unavailable("claude"),
                          unavailable("google-ai-pro-ultra")]
-        XCTAssertEqual(LAAUsageGroup.displayGroups(items).map(\.id), ["provider.claude", "provider.codex"])
-        XCTAssertEqual(LAAUsageGroup.displayGroups(items).first?.label, "Claude Ultra")
+        XCTAssertEqual(LAAUsageGroup.displayGroups(items).map(\.id), ["provider.codex", "provider.claude"])
+        XCTAssertEqual(LAAUsageGroup.displayGroups(items).first?.label, "ChatGPT Pro")
         XCTAssertFalse(LAAUsageGroup.displayGroups(items).contains { $0.id == "provider.magnific" })
         let refuseless = try item("refuseless", kind: "balance", label: "Refuseless", value: 30, unit: "usd")
         XCTAssertEqual(LAAUsageGroup.displayGroups([refuseless]).map(\.label), ["Refuseless"])
@@ -245,10 +246,10 @@ final class LAAUsageWidgetTests: XCTestCase {
         XCTAssertTrue(LAAUsageGroup.displayGroups([liquid]).isEmpty)
         XCTAssertEqual(LAAUsageGroup.displayGroups([try item("opencode-go", label: "OpenCode Go")]).map(\.label), ["OpenCode"])
         let widget = LAAWidgetUsageBuilder.make(items: items, receivedAt: now)
-        XCTAssertEqual(widget.meters.map(\.label), ["AI Ultra 7d", "AI Ultra 5h"])
+        XCTAssertEqual(widget.meters.map(\.label), ["AI Ultra 7d", "ChatGPT Pro 7d", "AI Ultra 5h"])
         XCTAssertTrue(widget.meters.allSatisfy { !$0.available })
         XCTAssertEqual(LAAWidgetUsageBuilder.widgetMeters(widget).count, widget.meters.count)
-        let retired = ["jev", "google-cloud", "google-flow", "fal", "antigravity", "codex", "magnific"]
+        let retired = ["jev", "google-cloud", "google-flow", "fal", "antigravity", "magnific"]
         XCTAssertFalse(widget.meters.contains { meter in retired.contains { meter.id.contains($0) } })
     }
 

@@ -130,7 +130,7 @@ final class LAAUsageV2ModelTests: XCTestCase {
         // Ultra2 keeps its rows before the feed reports it: unknown, never 0%.
         let ultra1Only = LAAWidgetUsageBuilder.make(items: try F.items(), receivedAt: now)
         XCTAssertEqual(LAAWidgetUsageBuilder.widgetRows(for: ultra1Only).map(\.label),
-                       ["AI Ultra 5h", "AI Ultra 7d", "AI Ultra 2 5h", "AI Ultra 2 7d"])
+                       ["AI Ultra 5h", "AI Ultra 7d", "AI Ultra 2 5h", "AI Ultra 2 7d", "ChatGPT Pro 7d"])
         XCTAssertEqual(LAAWidgetUsageBuilder.widgetMeters(ultra1Only).map(\.label), ["AI Ultra 5h", "AI Ultra 7d"])
     }
 
@@ -151,27 +151,27 @@ final class LAAUsageV2ModelTests: XCTestCase {
         XCTAssertFalse(slot.showsInWidget)
     }
 
-    /// Owner, 2026-11-29 / 2026-12-05 / 2026-12-09: every active service is a
-    /// card; held providers (Claude Ultra, ChatGPT (Pi), OpenCode, Claude API,
-    /// Refuseless) fold into the bottom collapsed `On Hold` disclosure;
-    /// retired providers stay gone. Only AI Ultra reaches the widget.
+    /// Owner, 2026-11-29 / 2026-12-05 / 2026-12-09 / 2026-12-12: every active service is a
+    /// card (AI Ultra, ChatGPT Pro, AI Ultra (Others), Muse); held providers (Claude Ultra,
+    /// OpenCode, Claude API, Refuseless) fold into the bottom collapsed `On Hold` disclosure;
+    /// retired providers stay gone. AI Ultra and ChatGPT Pro reach the widget.
     func testEveryServiceIsACardAndTheRetiredOnesAreGone() {
-        XCTAssertEqual(LAAWidgetUsageBuilder.widgetSlots.map(\.provider), ["google-ai-pro"])
+        XCTAssertEqual(LAAWidgetUsageBuilder.widgetSlots.map(\.provider), ["google-ai-pro", "codex"])
         XCTAssertEqual(LAAWidgetUsageBuilder.cardSlots.map(\.name),
-                       ["AI Ultra", "AI Ultra (Others)", "Muse", "Claude Ultra", "ChatGPT (Pi)", "OpenCode", "Claude API", "Refuseless"])
+                       ["AI Ultra", "ChatGPT Pro", "AI Ultra (Others)", "Muse", "Claude Ultra", "OpenCode", "Claude API", "Refuseless"])
         XCTAssertEqual(LAAWidgetUsageBuilder.activeCardSlots.map(\.name),
-                       ["AI Ultra", "AI Ultra (Others)", "Muse"])
+                       ["AI Ultra", "ChatGPT Pro", "AI Ultra (Others)", "Muse"])
         XCTAssertEqual(LAAWidgetUsageBuilder.onHoldCardSlots.map(\.provider),
-                       ["claude", "codex", "opencode-go", "claude-api", "refuseless"])
+                       ["claude", "opencode-go", "claude-api", "refuseless"])
         XCTAssertEqual(LAAWidgetUsageBuilder.onHoldCardSlots.map(\.name),
-                       ["Claude Ultra", "ChatGPT (Pi)", "OpenCode", "Claude API", "Refuseless"])
+                       ["Claude Ultra", "OpenCode", "Claude API", "Refuseless"])
         XCTAssertEqual(LAAHeldServicesCopy.sectionTitle, "On Hold")
         XCTAssertFalse(LAAWidgetUsageBuilder.slots.contains { ["liquid", "deepseek", "magnific"].contains($0.provider) })
         XCTAssertFalse(WidgetUsageSnapshot.shownProviders.contains("magnific"))
         XCTAssertNil(LAAUsageGroup(id: "provider.magnific", label: "Magnific", items: []).serviceURL)
         XCTAssertFalse(LAAWidgetUsageBuilder.slots.contains { $0.name.contains("Gemini") || $0.name.contains("(laalabx)") })
         XCTAssertEqual(LAAWidgetUsageBuilder.widgetRows.map(\.label),
-                       ["AI Ultra 5h", "AI Ultra 7d", "AI Ultra 2 5h", "AI Ultra 2 7d"])
+                       ["AI Ultra 5h", "AI Ultra 7d", "AI Ultra 2 5h", "AI Ultra 2 7d", "ChatGPT Pro 7d"])
         XCTAssertEqual(LAAWidgetUsageBuilder.dropOrder,
                        ["provider.google-ai-pro.quota.session", "provider.google-ai-pro-ultra2.quota.session"])
         XCTAssertEqual(LAAWidgetUsageBuilder.dropSteps(for: nil), [LAAWidgetUsageBuilder.dropOrder],
@@ -186,7 +186,7 @@ final class LAAUsageV2ModelTests: XCTestCase {
         }
         XCTAssertEqual(appMarks, expected)
         XCTAssertEqual(LAAWidgetUsageBuilder.widgetRows.map { LAAUsageProviderMark.asset(for: $0.provider) },
-                       ["LAAAntigravityMark", "LAAAntigravityMark", "LAAAntigravityMark", "LAAAntigravityMark"])
+                       ["LAAAntigravityMark", "LAAAntigravityMark", "LAAAntigravityMark", "LAAAntigravityMark", "LAAOpenAIMark"])
         XCTAssertEqual(LAAUsageProviderMark.asset(for: "google-ai-pro-ultra2"), "LAAAntigravityMark")
         XCTAssertEqual(LAAUsageProviderMark.asset(for: "google-ai-pro-ultra3"), "LAAAntigravityMark")
         XCTAssertEqual(LAAUsageProviderMark.asset(for: "google-ai-ultra2-others"), "LAAAntigravityMark")
@@ -292,8 +292,8 @@ final class LAAUsageV2ModelTests: XCTestCase {
         let usage = LAAWidgetUsageBuilder.make(items: try F.multiUltraItems(), receivedAt: now)
         XCTAssertEqual(usage.meters.map(\.label), ["AI Ultra 7d", "AI Ultra 2 7d", "AI Ultra 5h", "AI Ultra 2 5h"])
         let widgetRows = LAAWidgetUsageBuilder.widgetRows(for: usage)
-        XCTAssertEqual(widgetRows.map(\.label), ["AI Ultra 5h", "AI Ultra 7d", "AI Ultra 2 5h", "AI Ultra 2 7d"])
-        XCTAssertEqual(widgetRows.map(\.provider), ["google-ai-pro", "google-ai-pro", "google-ai-pro-ultra2", "google-ai-pro-ultra2"])
+        XCTAssertEqual(widgetRows.map(\.label), ["AI Ultra 5h", "AI Ultra 7d", "AI Ultra 2 5h", "AI Ultra 2 7d", "ChatGPT Pro 7d"])
+        XCTAssertEqual(widgetRows.map(\.provider), ["google-ai-pro", "google-ai-pro", "google-ai-pro-ultra2", "google-ai-pro-ultra2", "codex"])
         XCTAssertEqual(LAAWidgetUsageBuilder.dropSteps(for: usage),
                        [["provider.google-ai-pro.quota.session", "provider.google-ai-pro-ultra2.quota.session"]])
 
@@ -318,7 +318,7 @@ final class LAAUsageV2ModelTests: XCTestCase {
         // A third Ultra seat joins after the first two without hardcoding.
         let triple = LAAWidgetUsageBuilder.make(items: try F.multiUltraItems(includeUltra3: true), receivedAt: now)
         XCTAssertEqual(LAAWidgetUsageBuilder.widgetRows(for: triple).map(\.label), [
-            "AI Ultra 5h", "AI Ultra 7d", "AI Ultra 2 5h", "AI Ultra 2 7d", "AI Ultra 3 5h", "AI Ultra 3 7d"
+            "AI Ultra 5h", "AI Ultra 7d", "AI Ultra 2 5h", "AI Ultra 2 7d", "AI Ultra 3 5h", "AI Ultra 3 7d", "ChatGPT Pro 7d"
         ])
         XCTAssertEqual(LAAWidgetUsageBuilder.widgetMeters(triple).map(\.remainingPercent), [91, 88, 74, 62, 55, 44])
         XCTAssertEqual(LAAWidgetUsageBuilder.dropOrder(for: triple), [

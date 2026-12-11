@@ -294,8 +294,8 @@ final class LAAUsageWidgetSnapshotTests: XCTestCase {
                 for style in [UIUserInterfaceStyle.light, .dark] {
                     let name = "owner-medium-\(tag)-\(type)-\(style == .dark ? "dark" : "light")"
                     let rows = try XCTUnwrap(try render(entry, size: size, style: style, dynamicTypeSize: type, name: name).rows, name)
-                    XCTAssertGreaterThanOrEqual(rows, 2, name)
-                    if type == .large { XCTAssertEqual(rows, 4, name) }
+                    XCTAssertGreaterThanOrEqual(rows, 3, name)
+                    if type == .large { XCTAssertEqual(rows, 5, name) }
                 }
             }
         }
@@ -305,10 +305,14 @@ final class LAAUsageWidgetSnapshotTests: XCTestCase {
         }
     }
 
-    /// Whatever layout wins, both accounts' weekly rows are in it.
+    /// Whatever layout wins, all active weekly rows (AI Ultra, AI Ultra 2, ChatGPT Pro) are in it.
     func testWeeklyRowsNeverGiveWay() {
         let weekly = LAAWidgetUsageBuilder.widgetRows.filter { $0.period == .weekly }.map(\.id)
-        XCTAssertEqual(weekly, ["provider.google-ai-pro.quota.weekly", "provider.google-ai-pro-ultra2.quota.weekly"])
+        XCTAssertEqual(weekly, [
+            "provider.google-ai-pro.quota.weekly",
+            "provider.google-ai-pro-ultra2.quota.weekly",
+            "provider.codex.quota.weekly",
+        ])
         for candidate in LAAWidgetUsageColumn.candidates {
             XCTAssertTrue(weekly.allSatisfy { id in candidate.rows.contains { $0.id == id } })
         }
@@ -319,6 +323,7 @@ final class LAAUsageWidgetSnapshotTests: XCTestCase {
         let multiItemsJSON = """
         [
         {"id":"provider.claude.quota","kind":"quota","label":"Claude","value":49,"unit":"percent","source":"codexbar-usage-proxy","observedAt":"2026-11-28T21:37:19Z","availability":"available","stale":false,"estimated":false,"expired":false,"detail":{"windows":[{"label":"Session","remainingPercent":80,"resetsAt":null,"windowMinutes":300},{"label":"Weekly","remainingPercent":49,"resetsAt":"2026-12-02T09:00:00Z","windowMinutes":10080}],"fableWeekly":{"id":"claude-weekly-scoped-fable","label":"Fable","windowMinutes":10080,"remainingPercent":32,"resetsAt":"2026-12-02T09:00:00Z"},"freshUntil":"2026-11-28T21:47:19Z"}},
+        {"id":"provider.codex.quota","kind":"quota","label":"ChatGPT Pro","value":92,"unit":"percent","source":"codexbar-usage-proxy","observedAt":"2026-11-28T21:34:02Z","availability":"available","stale":false,"estimated":false,"expired":false,"detail":{"windows":[{"label":"Weekly","remainingPercent":92,"resetsAt":"2026-12-05T11:23:43Z","windowMinutes":10080}],"freshUntil":"2026-11-28T21:44:02Z"}},
         {"id":"provider.google-ai-pro-ultra.quota","kind":"quota","label":"Google AI Ultra","value":88,"unit":"percent","source":"codexbar-usage-proxy","observedAt":"2026-11-28T21:34:02Z","availability":"available","stale":false,"estimated":false,"expired":false,"group":"google-ai-pro","groupName":"Google AI","active":true,"detail":{"windows":[{"label":"5時間","remainingPercent":91,"resetsAt":"2026-11-29T02:26:52Z","windowMinutes":300},{"label":"週間","remainingPercent":88,"resetsAt":"2026-12-05T11:23:43Z","windowMinutes":10080}],"freshUntil":"2026-11-28T21:44:02Z"}},
         {"id":"provider.google-ai-pro-ultra2.quota","kind":"quota","label":"Google AI Ultra 2","value":62,"unit":"percent","source":"codexbar-usage-proxy","observedAt":"2026-11-28T21:34:02Z","availability":"available","stale":false,"estimated":false,"expired":false,"group":"google-ai-pro","groupName":"Google AI","active":false,"detail":{"windows":[{"label":"5時間","remainingPercent":74,"resetsAt":"2026-11-29T02:26:52Z","windowMinutes":300},{"label":"週間","remainingPercent":62,"resetsAt":"2026-12-05T11:23:43Z","windowMinutes":10080}],"freshUntil":"2026-11-28T21:44:02Z"}}
         ]
@@ -332,6 +337,7 @@ final class LAAUsageWidgetSnapshotTests: XCTestCase {
         XCTAssertEqual(weekly, [
             "provider.google-ai-pro.quota.weekly",
             "provider.google-ai-pro-ultra2.quota.weekly",
+            "provider.codex.quota.weekly",
         ])
         for candidate in LAAWidgetUsageColumn.candidates(for: entry.usage) {
             XCTAssertTrue(weekly.allSatisfy { id in candidate.rows.contains { $0.id == id } })
@@ -341,8 +347,8 @@ final class LAAUsageWidgetSnapshotTests: XCTestCase {
                 for style in [UIUserInterfaceStyle.light, .dark] {
                     let name = "multi-ultra-medium-\(tag)-\(type)-\(style == .dark ? "dark" : "light")"
                     let rows = try XCTUnwrap(try render(entry, size: size, style: style, dynamicTypeSize: type, name: name).rows, name)
-                    XCTAssertTrue(rows == 4 || rows == 2, "the 5h rows give way together: \(name)")
-                    if type == .large { XCTAssertEqual(rows, 4, name) }
+                    XCTAssertTrue(rows == 5 || rows == 3, "the 5h rows give way together: \(name)")
+                    if type == .large { XCTAssertEqual(rows, 5, name) }
                 }
             }
         }

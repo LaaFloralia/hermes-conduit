@@ -104,6 +104,10 @@ usage-meters の `/widget` は `{id: "google-ai-ultra-others", kind: "benefits",
 - **日次値のStale**: 06:00の日次取得は毎日少しずつ時刻がずれるため、24時間では翌朝の取得前に誤ってStaleになった。次の取得を逃した値（30時間超）だけをStaleにする。
 - **未取得の理由**: 値の無い行は「未取得」の代わりに理由の短語を出す（`flow_terms_pending` 規約同意待ち、`music_single_session` Ultra 1で計測、`prepaid_not_enabled` 前払い未設定、`console_signed_out`・`auth_required` 要ログイン、`not_configured` 未設定、`freshness_unknown` 更新待ち）。理由の無い取得失敗だけ「未取得」。
 
+### 2026-12-12 仕様改定（ChatGPT Pro 正式復帰・Usage／Widget追加、社長）
+
+- **ChatGPT Pro → アクティブ復帰**: `usage-meters` の `codex` ソースを `oauth`（`~/.codex/auth.json` 経由で `wham/usage` の週間枠を取得）へ切替え、Bridge `USAGE_PROVIDERS` の `codex` を `ChatGPT Pro`（常時表示）として復元。Usage画面ではアクティブ領域（AI Ultra・AI Ultra 2 の直後）に `ChatGPT Pro` カード（OpenAIマーク・7d枠）を表示し、中サイズEmployeeウィジェットには `AI Ultra 5h / 7d`・`AI Ultra 2 5h / 7d` に続けて `ChatGPT Pro 7d`（`provider.codex.quota.weekly`）の計5行を表示する（狭い時は両Ultraの5h行を同時に外し、全7d行を維持）。WorkのUsage計器もアクティブなChatGPT Pro週間枠を含める。
+
 ## 5. 認証境界
 
 | 経路 | 方式 |

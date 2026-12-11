@@ -102,7 +102,7 @@ const SUBSCRIPTION_PROVIDERS = new Set(['claude', 'pi', 'codex', 'antigravity', 
 function billingLabel(provider, model, { mandatoryPiGoogle = false } = {}) {
   switch (provider) {
     case 'claude': return 'Claude 定額';
-    case 'pi': return 'ChatGPT 定額 · Pi';
+    case 'pi': return 'ChatGPT Pro 定額 · Pi';
     case 'antigravity': return ['claude-opus-5-5', 'claude-sonnet-5-5', 'gpt-oss-120b'].includes(model)
       ? 'Pro優先 → Ultra · Claude & GPT別枠'
       : ORCHESTRATOR_MODELS.has(model)
@@ -247,7 +247,7 @@ function pickerOptions(table, availability) {
         ...(uncensored ? { uncensored: true } : declaredUncensored === false ? { uncensored: false } : {}),
         ...(declaredNonCommercial ? { nonCommercial: true } : {}),
         ...(nonConfidential ? { nonConfidential: true } : {}),
-        ...(onHold ? { onHold: true } : {}),
+        ...(onHold ? { onHold: true } : provider === 'pi' ? { onHold: false } : {}),
         ...(metered ? { manual: true, metered: true } : (provider === 'dsh' || manualOptIn || profile.manual === true || isOrchestrator) ? { manual: true, metered: false } : {}) },
       availability?.(provider) ?? null));
       efforts.add(effort);
@@ -276,7 +276,7 @@ function pickerOptions(table, availability) {
       ...(anyUncensored ? { uncensored: true } : declaredUncensored === false ? { uncensored: false } : {}),
       ...(anyNonCommercial ? { nonCommercial: true } : {}),
       ...(anyNonConfidential ? { nonConfidential: true } : {}),
-      ...(anyOnHold ? { onHold: true } : {}),
+      ...(anyOnHold ? { onHold: true } : first.provider === 'pi' ? { onHold: false } : {}),
       ...(anyMetered ? { metered: true, manual: true } : allManual ? { manual: true } : {}),
       efforts: [...efforts], defaultEffort, profiles: choices.map((choice) => choice.id), surfaces });
     const { provider } = first;
@@ -300,7 +300,7 @@ function pickerOptions(table, availability) {
         ...(anyUncensored ? { uncensored: true } : declaredUncensored === false ? { uncensored: false } : {}),
         ...(anyNonCommercial ? { nonCommercial: true } : {}),
         ...(anyNonConfidential ? { nonConfidential: true } : {}),
-        ...(anyOnHold ? { onHold: true } : {}),
+        ...(anyOnHold ? { onHold: true } : first.provider === 'pi' ? { onHold: false } : {}),
         ...(anyMetered ? { metered: true, manual: true } : allManual ? { manual: true } : {}) });
     }
   }
