@@ -87,25 +87,21 @@ test('verdict: each kind carries what applying it needs', () => {
   assert.deepEqual(parseVerdict({ verdict: 'noted', report: { result: '完了  です', verification: 'x' } }).report, { result: '完了 です', verification: 'x', residual: '' });
 });
 
-test('config: Neon XHigh, Opus Max/High, and Neon High advise (Mythos manual-only disabled); implementation allows R3 seats only', () => {
+test('config: Neon XHigh and Neon High advise (Opus retired, Mythos manual-only disabled); implementation allows R3 Gemini seats only', () => {
   const config = loadFlowConfig({ file: '/nonexistent/requirement-flow.json', apiOverride: false });
   assert.deepEqual(config.advisorProfiles.map((item) => [item.profile, item.enabled]), [
-    ['neon-xhigh', true], ['opus-max', true], ['opus-high', true], ['neon-high', true], ['mythos-high', false],
+    ['neon-xhigh', true], ['neon-high', true], ['mythos-high', false],
   ]);
   assert.equal(pickAdvisor(config), 'neon-xhigh');
-  assert.equal(pickAdvisor(config, { after: 'neon-xhigh' }), 'opus-max');
-  assert.equal(pickAdvisor(config, { after: 'opus-max' }), 'opus-high');
-  assert.equal(pickAdvisor(config, { after: 'opus-high' }), 'neon-high');
+  assert.equal(pickAdvisor(config, { after: 'neon-xhigh' }), 'neon-high');
   assert.equal(pickAdvisor(config, { after: 'neon-high' }), null);
   assert.equal(config.implementation.defaultProfile, 'neon-high');
   assert.deepEqual(config.implementation.allowedProfiles, [
-    'neon-high', 'neon-xhigh', 'opus-medium', 'opus-high', 'opus-max',
-    'agy-opus-medium', 'agy-opus-high', 'sonnet-high', 'sonnet-medium',
-    'hydrogen-high', 'hydrogen-medium',
+    'neon-high', 'neon-xhigh', 'hydrogen-high', 'hydrogen-medium',
   ]);
-  assert.ok(!config.implementation.allowedProfiles.some((p) => /^(?:deepseek|dsh|pi-api|pi-gemini-api|pi-claude-api|gpt|codex|swe)/.test(p)));
+  assert.ok(!config.implementation.allowedProfiles.some((p) => /^(?:deepseek|dsh|pi-api|pi-gemini-api|pi-claude-api|gpt|codex|swe|opus|agy-opus|sonnet)/.test(p)));
   assert.equal(config.verifier.route, 'neon-high');
-  assert.equal(config.verifier.fallbackRoute, 'agy-opus-high');
+  assert.equal(config.verifier.fallbackRoute, 'hydrogen-high');
   assert.equal(needsAdvisor(config, { size: 'S', risk: [] }), false);
   assert.equal(needsAdvisor(config, { size: 'S', risk: ['money'] }), true);
   assert.equal(needsAdvisor(config, { size: 'M', risk: [] }), true);
@@ -203,14 +199,14 @@ test('prompts: the confidential member gets the title only; briefs carry the han
   const big = { ...flow, request: { ...flow.request, details: 'あ'.repeat(2700), ownerText: 'い'.repeat(2700) } };
   const advisor = advisorTask({ flow: big, config });
   assert.ok(Buffer.byteLength(advisor.prompt) <= 16_384);
-  assert.ok(advisor.prompt.includes('laa.design.v1') && advisor.prompt.includes('neon-high, neon-xhigh, opus-medium, opus-high, opus-max, agy-opus-medium, agy-opus-high, sonnet-high, sonnet-medium, hydrogen-high, hydrogen-medium'));
+  assert.ok(advisor.prompt.includes('laa.design.v1') && advisor.prompt.includes('neon-high, neon-xhigh, hydrogen-high, hydrogen-medium'));
   assert.ok(advisor.prompt.includes('staffSynthesis') && advisor.prompt.includes('NEVER rubber-stamp or concatenate staff opinions verbatim'));
   assert.ok(advisor.prompt.includes('UI implementation from an existing spec, verification, ops and large multi-part work -> neon-high (default)'));
   assert.ok(advisor.prompt.includes('neon-xhigh ONLY for visual design/Studio/image/motion, genuinely hard optimization or architecture, or when the owner asked for XHigh in words'));
   assert.ok(advisor.prompt.includes('"xhighReason" to one of visual-design, hard-optimization, owner-explicit'));
-  assert.ok(advisor.prompt.includes('simple/light (docs, ledger, records, settings, renames, small well-specified fixes) -> agy-opus-medium, agy-opus-high when the task needs care (always the agy-opus-* id, never opus-*'));
+  assert.ok(advisor.prompt.includes('simple/light (docs, ledger, records, settings, renames, small well-specified fixes) -> hydrogen-high'));
   assert.ok(advisor.prompt.includes('Japanese drafting -> hydrogen-high'));
-  assert.ok(advisor.prompt.includes('mythos-high only when the design states why the package is non-confidential hard design or important design direction (manual seat, CVP boundary, no substitute)'));
+  assert.ok(advisor.prompt.includes('mythos-high only when explicitly requested as a manual single-shot adviser on non-confidential high-stakes design/architecture (CVP boundary, no substitute)'));
   assert.ok(advisor.prompt.includes('child-only SWE-2.1 (swe-high) + DSH (deepseek-flash-high'));
   assert.ok(!/sol-|astra|\bgpt\b/i.test(advisor.prompt));
   for (const needle of [

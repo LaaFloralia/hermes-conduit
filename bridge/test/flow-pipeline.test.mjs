@@ -151,11 +151,11 @@ test('S without risk: staff expand, no adviser, one session, verified, one repor
   assert.equal(current.state, 'verifying');
   assert.equal(h.calls.start.length, 1);
   const [launch] = h.calls.start;
-  // A small flow skips the adviser and is light by definition: the seat gate starts it on Antigravity 3p Opus.
-  const expectedDefault = geminiApiOverrideActive() ? 'pi-api-neon-high' : 'agy-opus-medium';
+  // A small flow skips the adviser and is light by definition: the seat gate starts it on Hydrogen High (Opus retired).
+  const expectedDefault = geminiApiOverrideActive() ? 'pi-api-neon-high' : 'hydrogen-high';
   assert.equal(launch.requestId, `${flow.id}:wp1`);
   assert.equal(launch.profile, expectedDefault);
-  if (!geminiApiOverrideActive()) assert.deepEqual(current.packages[0].profileRouting && { ...current.packages[0].profileRouting, at: null }, { from: 'neon-high', to: 'agy-opus-medium', rule: 'small_flow_to_opus', at: null });
+  if (!geminiApiOverrideActive()) assert.deepEqual(current.packages[0].profileRouting && { ...current.packages[0].profileRouting, at: null }, { from: 'neon-high', to: 'hydrogen-high', rule: 'small_flow_to_hydrogen', at: null });
   assert.equal(launch.requirementId, requirement.id);
   assert.match(launch.name, /^実装｜/);
   for (const part of ['TASK:', 'OWNED FILES', 'DONE CONDITION:', 'ACCEPTANCE ITEMS', 'VERIFICATION YOU MUST RUN', 'RESULT / REQUEST / CHANGED / VERIFIED / RESIDUAL / NEEDS_OWNER / MEMORY', 'ctoが確認できる']) assert.ok(launch.task.prompt.includes(part), part);
@@ -259,11 +259,9 @@ test('M: Neon XHigh advises in a session, auto-archives on design, packages run 
   assert.deepEqual(requirement.acceptance.map((item) => item.id), ['a1', 'a2']);
   assert.equal(requirement.design.advisedBy, expectedAdvisor);
   assert.equal(requirement.design.staffSynthesis.length, 3);
-  // A non-allowed or Devin profile named by the design falls back to the configured parent.
+  // A non-allowed, retired Opus, or Devin profile named by the design falls back to the configured parent.
   const expectedDefault = geminiApiOverrideActive() ? 'pi-api-neon-high' : 'neon-high';
-  // The adviser's opus-medium is asked for on Antigravity 3p first (the gate substitutes the Claude plan when 3p is closed).
-  const expectedOpus = geminiApiOverrideActive() ? 'opus-medium' : 'agy-opus-medium';
-  assert.deepEqual(current.packages.map((item) => [item.id, item.profile, item.requestedProfile, item.state]), [['wp1', expectedOpus, 'opus-medium', 'running'], ['wp2', expectedDefault, 'swe-high', 'waiting']]);
+  assert.deepEqual(current.packages.map((item) => [item.id, item.profile, item.requestedProfile, item.state]), [['wp1', expectedDefault, 'opus-medium', 'running'], ['wp2', expectedDefault, 'swe-high', 'waiting']]);
   assert.equal(current.state, 'dispatching');
 
   // wp2 waits for wp1's verdict.
@@ -357,7 +355,7 @@ test('an adviser that cannot take a session: the next enabled one is used; Neon 
 test('a quota-blocked package defers until the gate retryAt instead of the generic retry clock', async (t) => {
   const h = harness(t);
   const retryAt = new Date(T0 + 60_000).toISOString();
-  for (const profile of ['pi-api-neon-high', 'neon-high', 'agy-opus-medium']) h.failStart.set(profile, { code: 'quota_exhausted', retryAt });
+  for (const profile of ['pi-api-neon-high', 'neon-high', 'hydrogen-high']) h.failStart.set(profile, { code: 'quota_exhausted', retryAt });
   const { flow } = await h.start();
   await h.settle();
   let current = h.flows.get(flow.id);
@@ -368,7 +366,7 @@ test('a quota-blocked package defers until the gate retryAt instead of the gener
   await h.pipeline.tick();
   assert.equal(h.calls.start.length, starts);
   h.clock.now += 31_000;
-  for (const profile of ['pi-api-neon-high', 'neon-high', 'agy-opus-medium']) h.failStart.delete(profile);
+  for (const profile of ['pi-api-neon-high', 'neon-high', 'hydrogen-high']) h.failStart.delete(profile);
   await h.pipeline.tick();
   await h.pipeline.idle();
   assert.equal(h.calls.start.length, starts + 1);
@@ -872,26 +870,31 @@ test('a package whose profile cannot take a session falls back once to neon-high
   });
 
   // 1) Ordinary package rewritten to default (neon-high) once on model_choice_invalid.
-  const h = harness(t, { config: { implementation: { allowedProfiles: ['neon-high', 'opus-medium', 'mythos-high'], defaultProfile: 'neon-high' } } });
-  h.failStart.set('opus-medium', 'model_choice_invalid');
+  const h = harness(t, { config: { implementation: { allowedProfiles: ['neon-high', 'hydrogen-high', 'mythos-high'], defaultProfile: 'neon-high' } } });
+  h.failStart.set('hydrogen-high', 'model_choice_invalid');
   const { flow } = await h.start({ size: 'M' });
   await h.settle(); await h.settle();
   const adviser = h.flows.get(flow.id).advisor.sessionId;
-  h.returns(adviser, designReply());
+  h.returns(adviser, designReply({
+    packages: [
+      { id: 'wp1', requirement: 0, title: 'Bridge｜件数を返す', profile: 'hydrogen-high', repo: '/Users/laa/dev/hermes-conduit', owns: ['bridge/src/x.mjs'], after: [], purpose: 'p1', completion: 'c1', scope: 's1', prompt: 'do wp1' },
+      { id: 'wp2', requirement: 0, title: 'アプリ｜件数を表示', profile: 'swe-high', repo: null, owns: ['Conduit/x.swift'], after: ['wp1'], purpose: 'p2', completion: 'c2', scope: 's2', prompt: 'do wp2' },
+    ],
+  }));
   await h.settle(); await h.settle(); await h.settle();
   const current = h.flows.get(flow.id);
   const wp1 = current.packages.find((item) => item.id === 'wp1');
   assert.equal(wp1.profile, 'neon-high');
-  assert.deepEqual([wp1.profileFallback.from, wp1.profileFallback.code], ['opus-medium', 'model_choice_invalid']);
+  assert.deepEqual([wp1.profileFallback.from, wp1.profileFallback.code], ['hydrogen-high', 'model_choice_invalid']);
   assert.equal(wp1.state, 'running');
   assert.notEqual(current.state, 'failed');
-  assert.deepEqual(h.calls.start.filter((call) => call.requestId === `${flow.id}:wp1`).map((call) => call.profile), ['opus-medium', 'neon-high']);
+  assert.deepEqual(h.calls.start.filter((call) => call.requestId === `${flow.id}:wp1`).map((call) => call.profile), ['hydrogen-high', 'neon-high']);
 
   // 2) Mythos package is never rewritten on model_choice_invalid or profile_unsupported: the flow fails and reports it.
   for (const code of ['model_choice_invalid', 'profile_unsupported']) {
     const mh = harness(t, { config: {
-      advisorProfiles: [{ profile: 'opus-high', enabled: true }],
-      implementation: { allowedProfiles: ['neon-high', 'opus-medium', 'mythos-high'], defaultProfile: 'neon-high' },
+      advisorProfiles: [{ profile: 'neon-xhigh', enabled: true }],
+      implementation: { allowedProfiles: ['neon-high', 'hydrogen-high', 'mythos-high'], defaultProfile: 'neon-high' },
     } });
     mh.failStart.set('mythos-high', code);
     const { flow: mflow } = await mh.start({ requestId: `r-mythos-${code}`, size: 'M', dryStaff: true });

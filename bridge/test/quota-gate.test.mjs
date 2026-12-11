@@ -234,16 +234,29 @@ test('agy-opus cascade: AGY 3p closed substitutes Claude subscription Opus at ma
   assert.equal(rg.profile, 'opus-high');
   assert.notEqual(rg.substitution.provider, 'antigravity');
 
-  const { service, calls } = makeService({ dir, quotaGate: ({ profile }) => ({
+  // Service blocks substitution onto retired Claude Opus profiles (Opus retired 2026-12-11)
+  // and honors substitution onto standing Gemini profiles instead.
+  const { service: blockedService } = makeService({ dir, quotaGate: ({ profile }) => ({
     decision: 'substitute', profile: 'opus-medium', requestedProfile: profile, reason: 'agy_3p_marks_wait', detail: '3p closed',
     resetsAt: '2026-12-06T00:04:42Z',
     substitution: { requestedProfile: profile, resolvedProfile: 'opus-medium', provider: 'claude', model: 'claude-opus-5-5', effort: 'medium',
       reason: 'agy_3p_marks_wait', detail: '3p closed', resetsAt: '2026-12-06T00:04:42Z' },
   }) });
+  await assert.rejects(
+    blockedService.createSession({ deviceId: 'dev-1', body: { requestId: 'req-opus-blocked', profile: 'agy-opus-medium', prompt: 'light task' } }),
+    { status: 409, code: 'quota_exhausted' },
+  );
+
+  const { service, calls } = makeService({ dir, quotaGate: ({ profile }) => ({
+    decision: 'substitute', profile: 'neon-high', requestedProfile: profile, reason: 'opus_retired', detail: 'opus retired -> neon-high',
+    resetsAt: null,
+    substitution: { requestedProfile: profile, resolvedProfile: 'neon-high', provider: 'antigravity', model: 'gemini-4-neon', effort: 'high',
+      reason: 'opus_retired', detail: 'opus retired -> neon-high', resetsAt: null },
+  }) });
   const created = await service.createSession({ deviceId: 'dev-1', body: { requestId: 'req-opus-1', profile: 'agy-opus-medium', prompt: 'light task' } });
-  assert.equal(created.session.profile, 'opus-medium');
+  assert.equal(created.session.profile, 'neon-high');
   assert.equal(created.session.quotaSubstitution.requestedProfile, 'agy-opus-medium');
-  assert.equal(calls[0].profile, 'opus-medium');
+  assert.equal(calls[0].profile, 'neon-high');
 });
 
 test('adapter maps quota_exhausted and quota_blocked to 409 retryable quota_exhausted', () => {

@@ -255,7 +255,7 @@ test('pipeline integration: multiStageVerify hands back laa-verify stage1 pass, 
   writeFileSync(join(dir, 'override.json'), JSON.stringify({
     retryMs: 0,
     staff: { rosterFile: join(dir, 'roster.yaml') },
-    verifier: { profile: 'laa-monet', route: 'neon-high', fallbackRoute: 'opus-medium' },
+    verifier: { profile: 'laa-monet', route: 'neon-high', fallbackRoute: 'hydrogen-high' },
     guards: { failureIndex: { enabled: true }, multiStageVerify: { enabled: true } },
   }));
   const config = () => loadFlowConfig({ file: join(dir, 'override.json'), apiOverride: false });
@@ -322,12 +322,13 @@ test('pipeline integration: multiStageVerify hands back laa-verify stage1 pass, 
   assert.notEqual(projectRequirements(projects.get(P))[0].status, 'completed');
   const [turn1] = (await pipeline.claim({ caller: MONET })).events;
   assert.equal(turn1.packet.verification.state, 'stage1_passed');
-  // A small flow starts on Antigravity 3p Opus (seat gate), so the cross-family verifier is Neon High.
+  // A small flow starts on Hydrogen High (google), and Opus is retired so both verifier routes are Gemini (same-family deterministic check required).
   assert.equal(turn1.packet.multiStageVerify.selection.route, 'neon-high');
+  assert.equal(turn1.packet.multiStageVerify.selection.independent, false);
   assert.ok(turn1.prompt.includes('MULTI-STAGE VERIFICATION'));
   assert.ok(!turn1.prompt.includes('downgrades to rework'));
   assert.ok(turn1.prompt.includes('元の問い項目1: 出力に件数を含める'));
-  assert.ok(turn1.prompt.includes('neon-high'));
+  assert.ok(turn1.prompt.includes('stage3.deterministicCheck=true'));
 
   // Attempt verified without Stage 2/3 -> rejected back to Monet (422 verification_stages_missing)
   // WITHOUT sending a rework to the worker, incrementing pkg.rework, updating requirement, or recording failure index!
@@ -341,7 +342,6 @@ test('pipeline integration: multiStageVerify hands back laa-verify stage1 pass, 
       && err?.code === 'verification_stages_missing'
       && err.message.includes('stage2_original_question_match')
       && err.message.includes('stage3_independent_lineage')
-      && err.message.includes('neon-high')
       && err.message.includes('resubmit the same event with stages')
       && err.message.includes('if stage1 is laa_verify_failed choose rework with a concrete followup or needs_owner')
       && Array.isArray(err.details?.missing)
@@ -357,14 +357,14 @@ test('pipeline integration: multiStageVerify hands back laa-verify stage1 pass, 
   assert.equal(pipeline.failureIndex.list().length, 0, 'missing stages must NOT record anything in failure index');
   assert.notEqual(projectRequirements(projects.get(P))[0].status, 'completed');
 
-  // Monet resubmits the same claimed event with Stage 2 & Stage 3 recorded -> verified accepted!
+  // Monet resubmits the same claimed event with Stage 2 & Stage 3 (same-family deterministic check) recorded -> verified accepted!
   const okRes = await pipeline.applyVerdict(turn1.id, {
     verdict: 'verified',
-    note: '3段の検証を完了',
+    note: '3段の検証を完了（同系のため決定論コマンド試験で照合）',
     acceptance: [{ id: 'a1', status: 'passed', note: '合格' }],
     stages: {
       stage2: { status: 'passed', checkedItems: ['元の問い項目1: 出力に件数を含める', '元の問い項目2: 既存APIを壊さない'], evidence: '実ファイルと実行結果を確認' },
-      stage3: { status: 'passed', verifierRoute: 'neon-high' },
+      stage3: { status: 'passed', verifierRoute: 'neon-high', deterministicCheck: true, command: 'node --test' },
     },
   }, { caller: MONET });
   assert.equal(okRes.applied, 'verified');

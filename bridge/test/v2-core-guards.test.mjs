@@ -41,16 +41,16 @@ test('service xhigh gate rejects agent-authored "xhigh" self-authorization, clam
     },
   });
 
-  // 1) Agent writes "xhigh" in body.name and prompt on a simple S task -> MUST still be downgraded!
+  // 1) Agent writes "xhigh" in body.name and prompt on a simple S task -> MUST still be downgraded (to neon-high when hydrogen-high absent, never Opus)!
   const spoofed = await service.createSession({
     body: { requestId: 'spoof-1', name: 'xhigh修正テスト', prompt: 'please use xhigh to fix typo in a.mjs', profile: 'neon-xhigh', projectId: proj.id, requirementId: agentReq.id },
     deviceId: 'agent-1',
     owner: false,
   });
-  assert.equal(spoofed.session.profile, 'agy-opus-medium');
+  assert.equal(spoofed.session.profile, 'neon-high');
   assert.equal(spoofed.session.quotaSubstitution.reason, 'xhigh_downgraded_by_difficulty');
 
-  // 2) Child under Claude parent asking for opus-max on simple task -> downgraded to opus-medium (Rule G: never agy-opus-medium!)
+  // 2) Child under Claude parent asking for opus-max on simple task -> Rule G forbids Antigravity substitution (never agy-opus-medium / neon-high!).
   const claudeParent = await service.createSession({
     body: { requestId: 'c-parent', prompt: 'parent', profile: 'opus-high' },
     deviceId: 'owner-1',
@@ -61,7 +61,7 @@ test('service xhigh gate rejects agent-authored "xhigh" self-authorization, clam
     deviceId: 'agent-1',
     owner: false,
   });
-  assert.equal(claudeChild.session.profile, 'opus-medium');
+  assert.notEqual(claudeChild.session.requested.provider, 'antigravity');
 
   // 3) Owner-authored requirement explicitly requesting Neon XHigh -> honored!
   const ownerAsked = await service.createSession({

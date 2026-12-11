@@ -177,6 +177,11 @@ test('Bridge create enforces published choices while preserving trusted legacy p
   const modelsFile = join(root, 'models.json');
   const stage = process.env.D23_STAGE_HQ_MODELS;
   const current = stage ? JSON.parse(readFileSync(stage, 'utf8')) : structuredClone(fixture);
+  const hydrogen = 'gemini-4-hydrogen';
+  current.models[hydrogen] = { modelId: hydrogen, label: hydrogen };
+  current.profiles['hydrogen-high'] = profile('antigravity', hydrogen, 'high');
+  current.picker.harnesses.push(group('antigravity', 'Antigravity', 15));
+  current.picker.models.push(model('antigravity', hydrogen, ['hydrogen-high'], 'high'));
   const old = structuredClone(current);
   old.picker.models.find((row) => row.model === opus).profiles.push('opus-high', 'opus-xhigh');
   old.picker.models.find((row) => row.model === sol).profiles.push('sol-high');
@@ -184,6 +189,7 @@ test('Bridge create enforces published choices while preserving trusted legacy p
   writeFileSync(modelsFile, JSON.stringify(old));
   const calls = [];
   const requestedRoutes = {
+    'hydrogen-high': { provider: 'antigravity', model: hydrogen, effort: 'high' },
     'opus-medium': { provider: 'claude', model: opus, effort: 'medium' },
     'opus-high': { provider: 'claude', model: opus, effort: 'high' },
     'opus-xhigh': { provider: 'claude', model: opus, effort: 'xhigh' },
@@ -229,7 +235,7 @@ test('Bridge create enforces published choices while preserving trusted legacy p
   const app = await create(createBody('current-app', unpinned.id, { profile: defaultWire.id }));
   const savedBody = createBody('saved-project', pinned.id);
   const project = await create(savedBody);
-  for (const [reply, profile] of [[automatic, 'opus-medium'], [app, 'opus-medium'], [project, 'opus-xhigh']]) {
+  for (const [reply, profile] of [[automatic, 'hydrogen-high'], [app, 'opus-medium'], [project, 'opus-xhigh']]) {
     assert.equal(reply.created, true);
     assert.equal(reply.session.profile, profile);
     assert.deepEqual(reply.session.requested, { profile, ...requestedRoutes[profile] });
@@ -252,7 +258,7 @@ test('Bridge create enforces published choices while preserving trusted legacy p
   for (const { id } of legacy.slice(1)) {
     await assert.rejects(resume(id, { message: 'fixture continuation' }), { status: 400, code: 'model_choice_invalid' });
   }
-  assert.deepEqual(calls, ['opus-high', 'opus-xhigh', 'sol-high', 'opus-medium', 'opus-medium', 'opus-xhigh', 'opus-high']);
+  assert.deepEqual(calls, ['opus-high', 'opus-xhigh', 'sol-high', 'hydrogen-high', 'opus-medium', 'opus-xhigh', 'opus-high']);
   const { retainedProfile: retained } = choices;
   assert.equal(retained('opus-high'), null);
   assert.equal(retained('opus-high', { sameProfileResume: true }).model, opus);
@@ -266,7 +272,7 @@ test('Bridge create enforces published choices while preserving trusted legacy p
   const retry = await create(implicit);
   assert.equal(retry.created, false);
   assert.equal(retry.session.id, automatic.session.id);
-  assert.equal(retry.session.profile, 'opus-medium');
+  assert.equal(retry.session.profile, 'hydrogen-high');
   assert.equal(pinned.defaultProfile, 'opus-xhigh');
   delete movedDefault.profiles['opus-xhigh'];
   writeFileSync(modelsFile, JSON.stringify(movedDefault));
