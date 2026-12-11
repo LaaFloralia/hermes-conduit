@@ -285,30 +285,31 @@ extension View {
 }
 
 #if DEBUG
-/// `-LAA_FIXTURE_STAFF_THINKING`: the words of the owner's table
-/// (D-01, 2026-11-26) with emoji stripped for refined visual calm (VQ-01).
-/// Debug only; the shipped app reads them from the Bridge.
+/// `-LAA_FIXTURE_STAFF_THINKING`: canonical thinking words synced with
+/// `hq/roles/roster.yaml` (all 10 seated staff, aligned with voice clones
+/// and SOUL personas; emoji-free per VQ-01). Debug only; the shipped app
+/// reads them dynamically from the Bridge (`GET /v1/staff`).
 enum LAAStaffThinkingFixture {
-    // Copied from hq/roles/roster.yaml (emoji stripped per VQ-01).
+    // Synced with hq/roles/roster.yaml thinking (all 10 seated staff).
     // laa-design:staff-voice begin hq/roles/roster.yaml thinking (Debug fixture)
     static let staff: [LAAStaffMember] = [
         member("monet", "Monet", "解析中…", ["演算処理中…", "最適解を照合中…", "事象を精査中…"]),
-        member("cto", "Ada", "かちゃかちゃ…", ["むむ、仕組みは…", "ロジックこねこね", "ひらめき待ち"]),
-        member("cfo", "Morgan", "ふむ…", ["むむ、釣り合いは…", "数字と相談中", "そろばん、ぱちぱち"]),
-        member("cos", "Merlin", "さてさて…", ["段取りこねこね", "あれとこれを、くるくる", "むむ、ひと工夫"]),
-        member("cio", "Shannon", "はてさて…", ["おや、むむ…", "点と点を、じーっ", "ふむ、もしや…"]),
-        member("argus", "Argus", "じーっ…", ["あわてず、じっくり", "ふむ、見定め中", "静かに思案中"]),
-        member("cso", "Talos", "むう…", ["じぃー…", "ふむ、念入りに", "じっくり、どっしり"]),
-        member("researcher", "Fermi", "ぱらぱら…", ["桁を測り中", "原典をたどり中", "脚注を確認中"]),
-        member("design", "Iris", "さらさら…", ["余白を眺め中", "引き算を考え中", "並べて見比べ中"]),
+        member("cto", "Ada", "構造を観測中…", ["最短経路を算出中…", "変数を切り分け中…", "破綻点を検証中…"]),
+        member("cfo", "Morgan", "帳尻を拝見中…", ["明細を照らし中…", "配分を調合中…", "差異を見極め中…"]),
+        member("cos", "Merlin", "筋書きを俯瞰中…", ["先の手を読み中…", "絡まりをほどき中…", "段取りを紡ぎ中…"]),
+        member("cio", "Shannon", "照準を合わせ中…", ["時点を捕捉中…", "誤差を計測中…", "逆材料を索敵中…"]),
+        member("argus", "Argus", "間合いを静観中…", ["無効条件を査定中…", "引き金を保留中…", "見送り筋を吟味中…"]),
+        member("cso", "Talos", "脆い所を値踏み中…", ["抜け道を検分中…", "権限の隙を睨み中…", "境界を締め上げ中…"]),
+        member("researcher", "Fermi", "原典を味わい中…", ["反証の種を探索中…", "脚注まで漁り中…", "根拠を紐解き中…"]),
+        member("design", "Iris", "実物を取材中…", ["余白を採寸中…", "手触りを検品中…", "構図を引き算中…"]),
         member("reviewer", "Veritas", "証拠を照合中…", ["受入条件を検品中…", "残件を切り分け中…", "知見を定着中…"]),
     ]
     // laa-design:staff-voice end
 
-    /// Prepared emoji-free roster words for Fermi & Iris once VQ-03 test coverage lands.
+    /// Canonical emoji-free roster words for Fermi & Iris (synced with hq/roles/roster.yaml).
     static let pendingSpecialistWords: [String: LAAThinkingWords] = [
-        "researcher": LAAThinkingWords(base: "ぱらぱら…", alt: ["桁を測り中", "原典をたどり中", "脚注を確認中"])!,
-        "design": LAAThinkingWords(base: "さらさら…", alt: ["余白を眺め中", "引き算を考え中", "並べて見比べ中"])!,
+        "researcher": LAAThinkingWords(base: "原典を味わい中…", alt: ["反証の種を探索中…", "脚注まで漁り中…", "根拠を紐解き中…"])!,
+        "design": LAAThinkingWords(base: "実物を取材中…", alt: ["余白を採寸中…", "手触りを検品中…", "構図を引き算中…"])!,
     ]
 
     private static func member(_ id: String, _ name: String, _ base: String, _ alt: [String]) -> LAAStaffMember {

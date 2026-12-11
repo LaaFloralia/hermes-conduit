@@ -170,6 +170,31 @@ final class LAAStaffThinkingTests: XCTestCase {
         XCTAssertEqual(words.word(profile: "laa-monet"), monetWord, "Ada's reply ending does not end Monet's wait")
     }
 
+    func testFixtureMatchesCanonicalRosterAndDropsObsoleteCuteWords() {
+        let expectedBaseByID: [String: String] = [
+            "monet": "解析中…",
+            "cto": "構造を観測中…",
+            "cfo": "帳尻を拝見中…",
+            "cos": "筋書きを俯瞰中…",
+            "cio": "照準を合わせ中…",
+            "argus": "間合いを静観中…",
+            "cso": "脆い所を値踏み中…",
+            "researcher": "原典を味わい中…",
+            "design": "実物を取材中…",
+            "reviewer": "証拠を照合中…",
+        ]
+        XCTAssertEqual(LAAStaffThinkingFixture.staff.count, expectedBaseByID.count)
+        let obsolete = ["かちゃかちゃ…", "ロジックこねこね", "そろばん、ぱちぱち", "さてさて…", "はてさて…", "じーっ…", "むう…", "ぱらぱら…", "さらさら…"]
+        for member in LAAStaffThinkingFixture.staff {
+            let thinking = try? XCTUnwrap(member.thinking)
+            XCTAssertEqual(thinking?.base, expectedBaseByID[member.id], "Canonical base word for \(member.id)")
+            let allWords = [thinking?.base ?? ""] + (thinking?.alt ?? [])
+            for old in obsolete {
+                XCTAssertFalse(allWords.contains(old), "\(member.id) must not retain obsolete thinking word \(old)")
+            }
+        }
+    }
+
     func testThinkingWithoutWordsAndWorkingWhileAToolRuns() {
         let words = store()
         let fermi = LAAStaffThinkingFixture.staff.first { $0.id == "researcher" }?.thinking
@@ -186,7 +211,7 @@ final class LAAStaffThinkingTests: XCTestCase {
         XCTAssertEqual(LAAChatWorking.status(isBusy: true, startedAt: start, toolRunning: false, agents: [],
                                              profile: "laa-monet", words: words)?.word, monet.base)
         XCTAssertEqual(LAAChatWorking.status(isBusy: true, startedAt: start, toolRunning: true, agents: [],
-                                             profile: "laa-monet", words: words)?.word, "作業中", "A tool keeps its progress word")
+                                             profile: "laa-monet", words: words)?.word, LAAChatWorking.toolRunning, "A tool keeps its progress word")
         XCTAssertEqual(LAAChatWorking.status(isBusy: true, startedAt: start, toolRunning: false, agents: [],
                                              profile: "laa-monet", words: words)?.word, monet.base,
                        "After the tool, the same wait's word")

@@ -23,7 +23,8 @@ final class LAAChatRuntimeTests: XCTestCase {
         report(["model": .string("deepseek-v4.1-flash"), "provider": .string("laa-dsh"),
                 "reasoning_effort": .string("high"), "running": .bool(false)], for: "a", into: &runtime)
         XCTAssertEqual(runtime.shown(for: ["a"]),
-                       .init(model: "deepseek-v4.1-flash", provider: "laa-dsh", effort: "high"))
+                       .init(model: "deepseek-v4.1-flash", provider: "laa-dsh", effort: "high",
+                             modelReported: true, effortReported: true))
     }
 
     /// Hermes sends `"reasoning_effort": ""` when the agent has no level of
@@ -32,14 +33,17 @@ final class LAAChatRuntimeTests: XCTestCase {
         var runtime = LAAChatRuntime()
         report(["model": .string("claude-opus-5-5"), "provider": .string("claude"),
                 "reasoning_effort": .string("")], for: "a", into: &runtime)
-        XCTAssertEqual(runtime.shown(for: ["a"]), .init(model: "claude-opus-5-5", provider: "claude", effort: nil))
+        XCTAssertEqual(runtime.shown(for: ["a"]),
+                       .init(model: "claude-opus-5-5", provider: "claude", effort: nil,
+                             modelReported: true, effortReported: true))
     }
 
     /// A dormant chat's info carries neither.
     func testNeitherReportedShowsUnknownForBoth() {
         var runtime = LAAChatRuntime()
         report(["model": .string(""), "provider": .string(""), "reasoning_effort": .string("")], for: "a", into: &runtime)
-        XCTAssertEqual(runtime.shown(for: ["a"]), .init(model: nil, provider: nil, effort: nil))
+        XCTAssertEqual(runtime.shown(for: ["a"]),
+                       .init(model: nil, provider: nil, effort: nil, modelReported: true, effortReported: true))
         var silent = LAAChatRuntime()
         report(["running": .bool(true)], for: "a", into: &silent)
         XCTAssertEqual(silent.shown(for: ["a"]), .init(model: nil, provider: nil, effort: nil))
@@ -58,7 +62,8 @@ final class LAAChatRuntimeTests: XCTestCase {
         // A status without the model keeps the model and takes the effort.
         report(["reasoning_effort": .string("xhigh")], for: "ada", into: &runtime)
         XCTAssertEqual(runtime.shown(for: ["ada"]),
-                       .init(model: "deepseek-v4.1-flash", provider: "laa-dsh", effort: "xhigh"))
+                       .init(model: "deepseek-v4.1-flash", provider: "laa-dsh", effort: "xhigh",
+                             modelReported: true, effortReported: true))
         // Known by any of the chat's ids (runtime and stored).
         XCTAssertEqual(runtime.shown(for: ["stored-ada", "ada"]).effort, "xhigh")
     }

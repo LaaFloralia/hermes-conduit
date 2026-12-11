@@ -353,7 +353,7 @@ private struct LAATranscriptOwnerBubble: ViewModifier {
             .padding(.vertical, LAATranscriptMetrics.ownerBubblePaddingV)
             .foregroundStyle(LAAColor.text)
         if #available(iOS 26.0, *), bubble == .glass, !reduceTransparency {
-            GlassEffectContainer {
+            LAAGlassClusterScope {
                 padded.glassEffect(LAABubbleGlass.glass(own: false, dark: colorScheme == .dark), in: shape)
             }
         } else {
