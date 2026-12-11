@@ -1440,7 +1440,7 @@ test('opinion synthesis end-to-end: S-size staff conflict escalates to advisor, 
   assert.equal(req.acceptance.length, 2);
   await h.settle();
   const wp1Start = h.calls.start.find((call) => call.requestId === `${flow.id}:wp1`);
-  assert.ok(wp1Start?.task?.prompt.includes('cos [rejected]: 根拠がUNVERIFIEDかつ破壊的変更になるため全置換案を却下'));
+  assert.ok(wp1Start?.task?.prompt.includes('cpo [rejected]: 根拠がUNVERIFIEDかつ破壊的変更になるため全置換案を却下'));
 });
 
 test('verify gate: startGate passes package/flow repo as cwd; advisory and check_unrunnable hand back without rework; mixed failures keep rework path', async (t) => {
