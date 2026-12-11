@@ -7,6 +7,10 @@ import UniformTypeIdentifiers
 /// reference files, with sessions started inside the project.
 struct LAAWorkProjectsSection: View {
     @EnvironmentObject private var bridge: LAABridgeSession
+    @Environment(\.scenePhase) private var scenePhase
+    @Environment(\.laaDesktop) private var laaDesktop
+    @Environment(\.laaWindowOnScreen) private var windowOnScreen
+    @Environment(\.laaTabActive) private var tabActive
     @ObservedObject var drafts: ComposerDraftStore
     let refreshID: Int
     /// The Work hub's search on the phone.
@@ -44,9 +48,20 @@ struct LAAWorkProjectsSection: View {
     @State private var archivePrompt: LAAWorkArchivePrompt?
     @State private var opened: LAAWorkProject?
     @State private var openRow: String?
+    @State private var restoredCacheScope: String?
     /// The meters' ends rest at 0 until the list first shows rows, then slide
     /// to their values once ("メーターが着く"); re-reads and scrolling do not replay it.
     @State private var metersArrived = false
+
+    private var shouldPoll: Bool {
+        LAAAppActivityState.shouldPoll(
+            scenePhase: scenePhase,
+            isOnScreen: windowOnScreen,
+            desktop: laaDesktop,
+            tabActive: tabActive,
+            covered: opened != nil
+        )
+    }
 
     var body: some View {
         container
@@ -79,10 +94,20 @@ struct LAAWorkProjectsSection: View {
                 failure = (error as? LAABridgeError)?.japaneseText ?? "プロジェクトを開けませんでした。"
             }
         }
-        // Re-read like the session list (every five seconds while shown), so
-        // a requirement Monet finishes moves the row's count without a pull.
-        .task(id: "\(bridge.revision)-\(refreshID)-\(editorID)-\(showArchived)") {
-            restoreCache(archived: showArchived)
+        // Re-read like the session list (every five seconds while active and visible),
+        // so a requirement Monet finishes moves the row's count without a pull.
+        // Pauses when backgrounded, when another iPhone tab is selected, or while a
+        // pushed project detail covers the list.
+        .task(id: "\(bridge.revision)-\(refreshID)-\(editorID)-\(showArchived)-\(shouldPoll)") {
+            let scope = "\(bridge.deviceID ?? "")|\(showArchived)"
+            if restoredCacheScope != scope {
+                restoreCache(archived: showArchived)
+                restoredCacheScope = scope
+            }
+            guard shouldPoll else { return }
+            if !showArchived && !sessions.isEmpty {
+                LAAWorkPrefetcher.shared.prefetch(sessions: sessions, bridge: bridge, drafts: drafts)
+            }
             await load()
             while !Task.isCancelled {
                 do { try await Task.sleep(for: LAAWorkProjectHome.interval) } catch { return }
@@ -184,7 +209,6 @@ struct LAAWorkProjectsSection: View {
         if !archived, sessions.isEmpty,
            let cachedSessions = LAAWorkSessionCache.read([LAAWorkSession].self, store: drafts, device: bridge.deviceID, target: "list") {
             sessions = cachedSessions
-            LAAWorkPrefetcher.shared.prefetch(sessions: cachedSessions, bridge: bridge, drafts: drafts)
         }
     }
 

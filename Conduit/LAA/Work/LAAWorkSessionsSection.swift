@@ -6,6 +6,10 @@ import SwiftUI
 /// stay folded under it until opened.
 struct LAAWorkSessionsSection: View {
     @EnvironmentObject private var bridge: LAABridgeSession
+    @Environment(\.scenePhase) private var scenePhase
+    @Environment(\.laaDesktop) private var laaDesktop
+    @Environment(\.laaWindowOnScreen) private var windowOnScreen
+    @Environment(\.laaTabActive) private var tabActive
     @ObservedObject var drafts: ComposerDraftStore
     @ObservedObject private var sessionCache = LAAWorkSessionCache.shared
     let refreshID: Int
@@ -43,6 +47,15 @@ struct LAAWorkSessionsSection: View {
         showArchived ? LAACopy.WorkTab.archived : projectOrder ? LAACopy.WorkTab.byProject : LAACopy.WorkTab.newest
     }
     private var searching: Bool { !searchText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+    private var shouldPoll: Bool {
+        LAAAppActivityState.shouldPoll(
+            scenePhase: scenePhase,
+            isOnScreen: windowOnScreen,
+            desktop: laaDesktop,
+            tabActive: tabActive,
+            covered: opened != nil || linkedSessionID != nil || projectHome != nil
+        )
+    }
 
     var body: some View {
         container
@@ -78,7 +91,7 @@ struct LAAWorkSessionsSection: View {
             }
             .environmentObject(bridge)
         }
-        .task(id: "\(bridge.revision)-\(refreshID)") {
+        .task(id: "\(bridge.revision)-\(refreshID)-\(shouldPoll)") {
             let target = showArchived ? "archived" : "list"
             if sessions.isEmpty {
                 let cached = LAAWorkSessionCache.read([LAAWorkSession].self, store: drafts, device: bridge.deviceID, target: target) ?? []
@@ -86,11 +99,14 @@ struct LAAWorkSessionsSection: View {
                     sessions = cached
                     hasLoaded = true
                 }
-                LAAWorkPrefetcher.shared.prefetch(sessions: sessions, bridge: bridge, drafts: drafts, archived: showArchived)
             }
             if projects.isEmpty {
                 let cachedProjects = LAAWorkSessionCache.read([LAAWorkProject].self, store: drafts, device: bridge.deviceID, target: "projects:list") ?? []
                 if !cachedProjects.isEmpty { projects = cachedProjects }
+            }
+            guard shouldPoll else { return }
+            if !sessions.isEmpty {
+                LAAWorkPrefetcher.shared.prefetch(sessions: sessions, bridge: bridge, drafts: drafts, archived: showArchived)
             }
             LAAPerfSignpost.shared.attach(bridge: bridge)
             await load()

@@ -300,6 +300,7 @@ struct LAAAppShell: View {
         TabView(selection: $selectedTab) {
             chatsTab
                 .environment(\.laaTabBarScope, .chats)
+                .environment(\.laaTabActive, selectedTab == .chats)
                 .toolbar(.hidden, for: .tabBar)
                 .tag(LAATab.chats)
             ForEach(LAATab.destinations.filter { $0 != .chats }) { tab in
@@ -414,28 +415,31 @@ private struct LAANonChatTab: View, Equatable {
     }
 
     var body: some View {
-        if tab == .brain {
-            LAABrainView(onRequestSettings: onRequestSettings)
-        } else {
-            NavigationStack {
-                Group {
-                    if tab == .today {
-                        LAATodayView(openBrain: { selectedTab = .brain }, onRequestSettings: onRequestSettings,
-                                     initialEventID: eventID, initialCalendarID: calendarID)
-                            .id(generation)
-                    } else if tab == .studio {
-                        LAAAssetsView(onRequestSettings: onRequestSettings, isActive: isActive)
-                    } else if tab == .usage {
-                        LAAUsageView(state: usageState)
-                    } else if tab == .work {
-                        LAAWorkHub(onRequestSettings: onRequestSettings)
-                    } else {
-                        LAAAssetsView(onRequestSettings: onRequestSettings, initialSection: .drive)
+        Group {
+            if tab == .brain {
+                LAABrainView(onRequestSettings: onRequestSettings)
+            } else {
+                NavigationStack {
+                    Group {
+                        if tab == .today {
+                            LAATodayView(openBrain: { selectedTab = .brain }, onRequestSettings: onRequestSettings,
+                                         initialEventID: eventID, initialCalendarID: calendarID)
+                                .id(generation)
+                        } else if tab == .studio {
+                            LAAAssetsView(onRequestSettings: onRequestSettings, isActive: isActive)
+                        } else if tab == .usage {
+                            LAAUsageView(state: usageState)
+                        } else if tab == .work {
+                            LAAWorkHub(onRequestSettings: onRequestSettings)
+                        } else {
+                            LAAAssetsView(onRequestSettings: onRequestSettings, initialSection: .drive)
+                        }
                     }
+                    .laaInteractivePopEnabled()
                 }
-                .laaInteractivePopEnabled()
             }
         }
+        .environment(\.laaTabActive, isActive)
     }
 }
 

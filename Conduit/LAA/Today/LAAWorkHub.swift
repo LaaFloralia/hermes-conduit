@@ -40,6 +40,7 @@ struct LAAWorkHub: View {
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.laaDesktop) private var laaDesktop
     @Environment(\.laaWindowOnScreen) private var windowOnScreen
+    @Environment(\.laaTabActive) private var tabActive
     @Environment(\.laaBehindSettingsCard) private var behindSettingsCard
     @ObservedObject private var linkRequest = LAAWorkLinkRequest.shared
     @StateObject private var storage = LAAWorkHubStorage()
@@ -222,9 +223,9 @@ struct LAAWorkHub: View {
             }
         }
         .onChange(of: bridge.revision) { _, _ in campaigns.reset(); proposals.reset() }
-        .task(id: "board|\(bridge.revision)|\(LAAAppActivityState.shouldPoll(scenePhase: scenePhase, isOnScreen: windowOnScreen, desktop: laaDesktop))|\(section)|\(decisionSection)") {
+        .task(id: "board|\(bridge.revision)|\(shouldPollBoard)|\(section)|\(decisionSection)") {
             let reads = Self.boardReads(section: section, page: decisionSection)
-            guard LAAAppActivityState.shouldPoll(scenePhase: scenePhase, isOnScreen: windowOnScreen, desktop: laaDesktop),
+            guard shouldPollBoard,
                   reads.campaigns || reads.proposals else { return }
             if section == .decisions && campaigns.phase == .idle {
                 await campaigns.refreshIfStale(bridge)
@@ -250,6 +251,15 @@ struct LAAWorkHub: View {
             .environmentObject(bridge)
             .presentationDragIndicator(.visible)
         }
+    }
+
+    private var shouldPollBoard: Bool {
+        LAAAppActivityState.shouldPoll(
+            scenePhase: scenePhase,
+            isOnScreen: windowOnScreen,
+            desktop: laaDesktop,
+            tabActive: tabActive
+        )
     }
 
     private var usageButton: some View {

@@ -32,8 +32,18 @@ struct LAAAppActivityState: Equatable, Sendable {
     /// `.inactive`, while a hidden, miniaturized, or fully occluded window keeps
     /// reporting `.active`; gating on `scenePhase != .background && isOnScreen`
     /// keeps side-by-side Mac windows current and stops off-screen Bridge traffic.
-    /// On iOS (`desktop == false`), `scenePhase == .active` is preserved unchanged.
-    static func shouldPoll(scenePhase: ScenePhase, isOnScreen: Bool, desktop: Bool) -> Bool {
+    /// On iOS (`desktop == false`), `TabView` keeps every visited tab resident in
+    /// memory, so periodic polling also requires `tabActive` and `!covered`
+    /// (not covered by a pushed detail screen on the same stack) in addition to
+    /// `scenePhase == .active`.
+    static func shouldPoll(
+        scenePhase: ScenePhase,
+        isOnScreen: Bool,
+        desktop: Bool,
+        tabActive: Bool = true,
+        covered: Bool = false
+    ) -> Bool {
+        guard tabActive, !covered else { return false }
         if desktop {
             return scenePhase != .background && isOnScreen
         }
@@ -188,6 +198,11 @@ extension EnvironmentValues {
     /// True while at least one Mac window can be seen on screen (unfocused counts;
     /// hidden, miniaturized, or fully occluded does not). Always true on iOS.
     @Entry var laaWindowOnScreen = true
+
+    /// True while this screen's enclosing iPhone tab is the selected tab.
+    /// Defaults to `true` on Mac Catalyst (where sidebar tabs unmount inactive
+    /// destinations) and in standalone sheets or previews.
+    @Entry var laaTabActive = true
 }
 
 private struct LAAWindowOnScreenModifier: ViewModifier {

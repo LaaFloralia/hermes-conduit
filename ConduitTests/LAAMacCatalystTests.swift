@@ -593,13 +593,22 @@ final class LAAMacCatalystTests: XCTestCase {
         XCTAssertFalse(LAAAppActivityState.shouldPoll(scenePhase: .inactive, isOnScreen: true, desktop: false))
         XCTAssertFalse(LAAAppActivityState.shouldPoll(scenePhase: .background, isOnScreen: true, desktop: false))
 
+        // iOS resident tabs and pushed navigation destinations pause polling when another tab
+        // is selected or a pushed detail screen covers the list.
+        XCTAssertTrue(LAAAppActivityState.shouldPoll(scenePhase: .active, isOnScreen: true, desktop: false, tabActive: true, covered: false))
+        XCTAssertFalse(LAAAppActivityState.shouldPoll(scenePhase: .active, isOnScreen: true, desktop: false, tabActive: false, covered: false))
+        XCTAssertFalse(LAAAppActivityState.shouldPoll(scenePhase: .active, isOnScreen: true, desktop: false, tabActive: true, covered: true))
+        XCTAssertFalse(LAAAppActivityState.shouldPoll(scenePhase: .active, isOnScreen: true, desktop: true, tabActive: false, covered: false))
+        XCTAssertFalse(LAAAppActivityState.shouldPoll(scenePhase: .active, isOnScreen: true, desktop: true, tabActive: true, covered: true))
+
         // Decision Dock badge sync slows down when off-screen instead of polling every 15s.
         XCTAssertEqual(LAADecisionBadgeSync.pollInterval(onScreen: true), LAADecisionBadgeSync.activePollInterval)
         XCTAssertEqual(LAADecisionBadgeSync.pollInterval(onScreen: false), LAADecisionBadgeSync.offScreenPollInterval)
         XCTAssertGreaterThan(LAADecisionBadgeSync.offScreenPollInterval, LAADecisionBadgeSync.activePollInterval)
 
-        // Default EnvironmentValues keeps iOS and unconfigured previews on-screen.
+        // Default EnvironmentValues keeps iOS and unconfigured previews on-screen and active.
         XCTAssertTrue(EnvironmentValues().laaWindowOnScreen)
+        XCTAssertTrue(EnvironmentValues().laaTabActive)
     }
 }
 #endif
