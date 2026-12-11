@@ -443,8 +443,14 @@ final class LAAMacCatalystTests: XCTestCase {
     /// a fully covered window re-read 1,487 rows every ~5 s).
     func testOffScreenMacWindowPausesChatListReadsAndCatchesUpOnReturn() async {
         let activity = LAAAppActivity.shared
+        let visibleSentinel = NSObject()
         activity.handleUnhide()
-        defer { activity.handleUnhide() }
+        activity.updateWindowVisibility(id: ObjectIdentifier(visibleSentinel), visible: true)
+        defer {
+            activity.removeTrackedWindow(id: ObjectIdentifier(visibleSentinel))
+            activity.handleUnhide()
+            activity.syncFromAppKit()
+        }
         let suite = "LAAMacCatalystTests.offScreen.\(UUID().uuidString)"
         let defaults = UserDefaults(suiteName: suite)!
         defer { defaults.removePersistentDomain(forName: suite) }
@@ -609,6 +615,136 @@ final class LAAMacCatalystTests: XCTestCase {
         // Default EnvironmentValues keeps iOS and unconfigured previews on-screen and active.
         XCTAssertTrue(EnvironmentValues().laaWindowOnScreen)
         XCTAssertTrue(EnvironmentValues().laaTabActive)
+    }
+
+    @MainActor
+    func testAppActivityMacBackgroundLaunchSeedsInactiveAndOccludedFromAppKitSnapshot() {
+        let center = NotificationCenter()
+        let mainWindow = NSObject()
+        let settingsWindow = NSObject()
+        let helperWindow = NSObject()
+
+        var snapshot = LAAMacAppKitSnapshot(
+            isActive: false,
+            isHidden: false,
+            windows: [
+                LAAMacWindowSnapshot(
+                    id: ObjectIdentifier(mainWindow),
+                    isVisible: true,
+                    isMiniaturized: false,
+                    isOcclusionVisible: false,
+                    isContentWindow: true
+                ),
+                // Non-content helper window reporting occlusion visible must never poison occlusion.
+                LAAMacWindowSnapshot(
+                    id: ObjectIdentifier(helperWindow),
+                    isVisible: true,
+                    isMiniaturized: false,
+                    isOcclusionVisible: true,
+                    isContentWindow: false
+                ),
+            ]
+        )
+
+        let activity = LAAAppActivity(
+            notificationCenter: center,
+            initialActive: nil,
+            macSnapshotProvider: { snapshot }
+        )
+        XCTAssertFalse(activity.isVisibleActive, "Background open -g launch starts inactive when NSApplication.isActive is false")
+        XCTAssertFalse(activity.isOnScreen, "Background launch behind another app starts occluded")
+
+        // UIKit startup activation notifications on Mac Catalyst must NOT clobber AppKit's inactive/occluded truth.
+        center.post(name: UIApplication.didBecomeActiveNotification, object: nil)
+        center.post(name: UIScene.didActivateNotification, object: nil)
+        center.post(name: UIWindow.didBecomeVisibleNotification, object: nil)
+        center.post(name: Notification.Name("NSApplicationDidFinishLaunchingNotification"), object: nil)
+        XCTAssertFalse(activity.isVisibleActive, "UIKit activation must not promote background Catalyst app to visible-active")
+        XCTAssertFalse(activity.isOnScreen, "UIKit activation must not clear AppKit occlusion")
+
+        // Uncovering window side-by-side (still unfocused): polling resumes, video/animations stay paused.
+        snapshot = LAAMacAppKitSnapshot(
+            isActive: false,
+            isHidden: false,
+            windows: [
+                LAAMacWindowSnapshot(
+                    id: ObjectIdentifier(mainWindow),
+                    isVisible: true,
+                    isMiniaturized: false,
+                    isOcclusionVisible: true,
+                    isContentWindow: true
+                ),
+            ]
+        )
+        center.post(name: Notification.Name("NSWindowDidChangeOcclusionStateNotification"), object: mainWindow)
+        XCTAssertFalse(activity.isVisibleActive, "Unfocused visible window keeps animations/video paused")
+        XCTAssertTrue(activity.isOnScreen, "Unfocused visible side-by-side window stays on-screen for polling")
+
+        // Focusing app resumes both animations/video and polling.
+        snapshot = LAAMacAppKitSnapshot(
+            isActive: true,
+            isHidden: false,
+            windows: snapshot.windows
+        )
+        center.post(name: Notification.Name("NSApplicationDidBecomeActiveNotification"), object: nil)
+        XCTAssertTrue(activity.isVisibleActive)
+        XCTAssertTrue(activity.isOnScreen)
+
+        // Miniaturizing the only window marks off-screen even when isVisible becomes false.
+        snapshot = LAAMacAppKitSnapshot(
+            isActive: true,
+            isHidden: false,
+            windows: [
+                LAAMacWindowSnapshot(
+                    id: ObjectIdentifier(mainWindow),
+                    isVisible: false,
+                    isMiniaturized: true,
+                    isOcclusionVisible: false,
+                    isContentWindow: true
+                ),
+            ]
+        )
+        center.post(name: Notification.Name("NSWindowDidMiniaturizeNotification"), object: mainWindow)
+        XCTAssertFalse(activity.isVisibleActive, "Miniaturized window pauses animations/video")
+        XCTAssertFalse(activity.isOnScreen, "Miniaturized window pauses polling")
+
+        // Two windows (main occluded, settings visible): closing settings while it is still
+        // present in NSApp.windows (willClose timing) immediately drops back to occluded.
+        snapshot = LAAMacAppKitSnapshot(
+            isActive: false,
+            isHidden: false,
+            windows: [
+                LAAMacWindowSnapshot(
+                    id: ObjectIdentifier(mainWindow),
+                    isVisible: true,
+                    isMiniaturized: false,
+                    isOcclusionVisible: false,
+                    isContentWindow: true
+                ),
+                LAAMacWindowSnapshot(
+                    id: ObjectIdentifier(settingsWindow),
+                    isVisible: true,
+                    isMiniaturized: false,
+                    isOcclusionVisible: true,
+                    isContentWindow: true
+                ),
+            ]
+        )
+        center.post(name: Notification.Name("NSWindowDidChangeOcclusionStateNotification"), object: settingsWindow)
+        XCTAssertTrue(activity.isOnScreen, "Visible secondary window keeps app on-screen")
+
+        center.post(name: Notification.Name("NSWindowWillCloseNotification"), object: settingsWindow)
+        XCTAssertFalse(activity.isOnScreen, "NSWindowWillClose excludes the closing window before AppKit removes it")
+    }
+
+    @MainActor
+    func testReadMacAppKitSnapshotInspectsLiveNSApplicationOnCatalyst() {
+        let snapshot = LAAAppActivity.readMacAppKitSnapshot()
+        XCTAssertNotNil(snapshot, "Mac Catalyst runtime should expose NSApplication snapshot via ObjC runtime")
+        if let snapshot {
+            let contentWindows = snapshot.windows.filter { $0.isContentWindow && ($0.isVisible || $0.isMiniaturized) }
+            XCTAssertFalse(contentWindows.isEmpty, "Live Catalyst test host should report at least one content window")
+        }
     }
 }
 #endif

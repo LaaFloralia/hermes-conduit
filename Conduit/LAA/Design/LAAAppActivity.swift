@@ -51,6 +51,24 @@ struct LAAAppActivityState: Equatable, Sendable {
     }
 }
 
+#if targetEnvironment(macCatalyst)
+/// Snapshot of an AppKit `NSWindow` queried via ObjC runtime on Mac Catalyst.
+struct LAAMacWindowSnapshot: Equatable, Sendable {
+    let id: ObjectIdentifier
+    let isVisible: Bool
+    let isMiniaturized: Bool
+    let isOcclusionVisible: Bool
+    let isContentWindow: Bool
+}
+
+/// Snapshot of AppKit's `NSApplication` active/hidden state and windows on Mac Catalyst.
+struct LAAMacAppKitSnapshot: Equatable, Sendable {
+    let isActive: Bool
+    let isHidden: Bool
+    let windows: [LAAMacWindowSnapshot]
+}
+#endif
+
 /// Shared observer publishing `isVisibleActive` so continuous animations, Metal orbs,
 /// and looping staff avatar videos pause immediately when unfocused, hidden, or occluded.
 @MainActor
@@ -59,6 +77,8 @@ final class LAAAppActivity: ObservableObject {
 
     /// AppKit's `NSWindow.OcclusionState.visible` raw bit (`1 << 1`).
     static let macOcclusionVisibleBit: UInt = 1 << 1
+    /// AppKit's `NSWindow.StyleMask.titled` raw bit (`1 << 0`).
+    static let macTitledStyleBit: UInt = 1 << 0
 
     @Published private(set) var state: LAAAppActivityState
     var isVisibleActive: Bool { state.isVisibleActive }
@@ -67,24 +87,52 @@ final class LAAAppActivity: ObservableObject {
     private var trackedWindowsVisible: [ObjectIdentifier: Bool] = [:]
     private var tokens: [NSObjectProtocol] = []
     private let notificationCenter: NotificationCenter
+    #if targetEnvironment(macCatalyst)
+    private let macSnapshotProvider: (() -> LAAMacAppKitSnapshot?)?
+    private var deferredSyncTask: Task<Void, Never>?
+    #endif
 
+    #if targetEnvironment(macCatalyst)
+    init(
+        notificationCenter: NotificationCenter = .default,
+        initialActive: Bool? = nil,
+        macSnapshotProvider: (() -> LAAMacAppKitSnapshot?)? = nil
+    ) {
+        self.notificationCenter = notificationCenter
+        if let initialActive {
+            self.macSnapshotProvider = macSnapshotProvider
+            self.state = LAAAppActivityState(appActive: initialActive)
+            if let snapshot = macSnapshotProvider?() {
+                applyMacSnapshot(snapshot)
+            }
+        } else {
+            let provider = macSnapshotProvider ?? { LAAAppActivity.readMacAppKitSnapshot() }
+            self.macSnapshotProvider = provider
+            if let snapshot = provider() {
+                self.state = LAAAppActivityState(appActive: snapshot.isActive, appHidden: snapshot.isHidden)
+                applyMacSnapshot(snapshot)
+            } else {
+                self.state = LAAAppActivityState(appActive: UIApplication.shared.applicationState == .active)
+            }
+        }
+        registerObservers()
+        if initialActive == nil, self.macSnapshotProvider != nil, trackedWindowsVisible.isEmpty {
+            scheduleDeferredAppKitSync()
+        }
+    }
+    #else
     init(notificationCenter: NotificationCenter = .default, initialActive: Bool? = nil) {
         self.notificationCenter = notificationCenter
-        let startActive: Bool
-        if let initialActive {
-            startActive = initialActive
-        } else {
-            #if targetEnvironment(macCatalyst)
-            startActive = UIApplication.shared.applicationState == .active
-            #else
-            startActive = UIApplication.shared.applicationState != .background
-            #endif
-        }
+        let startActive = initialActive ?? (UIApplication.shared.applicationState != .background)
         self.state = LAAAppActivityState(appActive: startActive)
         registerObservers()
     }
+    #endif
 
     deinit {
+        #if targetEnvironment(macCatalyst)
+        deferredSyncTask?.cancel()
+        #endif
         for token in tokens {
             notificationCenter.removeObserver(token)
         }
@@ -101,22 +149,59 @@ final class LAAAppActivity: ObservableObject {
             MainActor.assumeIsolated { self?.handleEnterBackground() }
         }
 
-        tokens.append(notificationCenter.addObserver(forName: UIApplication.didBecomeActiveNotification, object: nil, queue: .main, using: onActive))
+        #if targetEnvironment(macCatalyst)
+        // On Mac Catalyst, UIKit posts `UIApplication.didBecomeActiveNotification` and
+        // `UIScene.didActivateNotification` during background (`open -g`) startup even when
+        // `NSApplication.shared.isActive == false` and the window is occluded behind another app.
+        // Never blindly promote `appActive = true` from UIKit activation; reconcile with AppKit.
+        let onUIKitLifecycle: @Sendable (Notification) -> Void = { [weak self] _ in
+            MainActor.assumeIsolated {
+                guard let self else { return }
+                if self.macSnapshotProvider != nil {
+                    self.syncFromAppKit()
+                    self.scheduleDeferredAppKitSync()
+                }
+            }
+        }
+        tokens.append(notificationCenter.addObserver(forName: UIApplication.didBecomeActiveNotification, object: nil, queue: .main, using: onUIKitLifecycle))
+        tokens.append(notificationCenter.addObserver(forName: UIScene.didActivateNotification, object: nil, queue: .main, using: onUIKitLifecycle))
+        tokens.append(notificationCenter.addObserver(forName: UIWindow.didBecomeVisibleNotification, object: nil, queue: .main, using: onUIKitLifecycle))
+        tokens.append(notificationCenter.addObserver(forName: Notification.Name("NSApplicationDidFinishLaunchingNotification"), object: nil, queue: .main, using: onUIKitLifecycle))
         tokens.append(notificationCenter.addObserver(forName: UIApplication.willResignActiveNotification, object: nil, queue: .main, using: onInactive))
         tokens.append(notificationCenter.addObserver(forName: UIApplication.didEnterBackgroundNotification, object: nil, queue: .main, using: onBackground))
 
-        #if targetEnvironment(macCatalyst)
-        tokens.append(notificationCenter.addObserver(forName: Notification.Name("NSApplicationDidBecomeActiveNotification"), object: nil, queue: .main, using: onActive))
-        tokens.append(notificationCenter.addObserver(forName: Notification.Name("NSApplicationDidResignActiveNotification"), object: nil, queue: .main, using: onInactive))
+        tokens.append(notificationCenter.addObserver(forName: Notification.Name("NSApplicationDidBecomeActiveNotification"), object: nil, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated {
+                guard let self else { return }
+                self.handleBecomeActive()
+                self.syncWindowOcclusionFromAppKit()
+            }
+        })
+        tokens.append(notificationCenter.addObserver(forName: Notification.Name("NSApplicationDidResignActiveNotification"), object: nil, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated {
+                guard let self else { return }
+                self.handleResignActive()
+                self.syncWindowOcclusionFromAppKit()
+            }
+        })
         tokens.append(notificationCenter.addObserver(forName: Notification.Name("NSApplicationDidHideNotification"), object: nil, queue: .main) { [weak self] _ in
             MainActor.assumeIsolated { self?.handleHide() }
         })
         tokens.append(notificationCenter.addObserver(forName: Notification.Name("NSApplicationDidUnhideNotification"), object: nil, queue: .main) { [weak self] _ in
-            MainActor.assumeIsolated { self?.handleUnhide() }
+            MainActor.assumeIsolated {
+                guard let self else { return }
+                self.handleUnhide()
+                self.syncWindowOcclusionFromAppKit()
+            }
         })
         tokens.append(notificationCenter.addObserver(forName: Notification.Name("NSWindowDidChangeOcclusionStateNotification"), object: nil, queue: .main) { [weak self] note in
             MainActor.assumeIsolated {
-                guard let self, let window = note.object as? NSObject else { return }
+                guard let self else { return }
+                if self.macSnapshotProvider != nil {
+                    self.syncFromAppKit()
+                    return
+                }
+                guard let window = note.object as? NSObject else { return }
                 let selector = NSSelectorFromString("occlusionState")
                 guard window.responds(to: selector),
                       let raw = (window.value(forKey: "occlusionState") as? NSNumber)?.uintValue else { return }
@@ -126,24 +211,152 @@ final class LAAAppActivity: ObservableObject {
         })
         tokens.append(notificationCenter.addObserver(forName: Notification.Name("NSWindowDidMiniaturizeNotification"), object: nil, queue: .main) { [weak self] note in
             MainActor.assumeIsolated {
-                guard let self, let window = note.object as AnyObject? else { return }
-                self.updateWindowVisibility(id: ObjectIdentifier(window), visible: false)
+                guard let self else { return }
+                if self.macSnapshotProvider != nil {
+                    self.syncFromAppKit()
+                } else if let window = note.object as AnyObject? {
+                    self.updateWindowVisibility(id: ObjectIdentifier(window), visible: false)
+                }
             }
         })
         tokens.append(notificationCenter.addObserver(forName: Notification.Name("NSWindowDidDeminiaturizeNotification"), object: nil, queue: .main) { [weak self] note in
             MainActor.assumeIsolated {
-                guard let self, let window = note.object as AnyObject? else { return }
-                self.updateWindowVisibility(id: ObjectIdentifier(window), visible: true)
+                guard let self else { return }
+                if self.macSnapshotProvider != nil {
+                    self.syncFromAppKit()
+                } else if let window = note.object as AnyObject? {
+                    self.updateWindowVisibility(id: ObjectIdentifier(window), visible: true)
+                }
             }
         })
         tokens.append(notificationCenter.addObserver(forName: Notification.Name("NSWindowWillCloseNotification"), object: nil, queue: .main) { [weak self] note in
             MainActor.assumeIsolated {
                 guard let self, let window = note.object as AnyObject? else { return }
-                self.removeTrackedWindow(id: ObjectIdentifier(window))
+                if self.macSnapshotProvider != nil {
+                    self.syncFromAppKit(excludingWindowID: ObjectIdentifier(window))
+                } else {
+                    self.removeTrackedWindow(id: ObjectIdentifier(window))
+                }
             }
         })
+        #else
+        tokens.append(notificationCenter.addObserver(forName: UIApplication.didBecomeActiveNotification, object: nil, queue: .main, using: onActive))
+        tokens.append(notificationCenter.addObserver(forName: UIApplication.willResignActiveNotification, object: nil, queue: .main, using: onInactive))
+        tokens.append(notificationCenter.addObserver(forName: UIApplication.didEnterBackgroundNotification, object: nil, queue: .main, using: onBackground))
         #endif
     }
+
+    #if targetEnvironment(macCatalyst)
+    /// Reconciles `state` and `trackedWindowsVisible` with AppKit's authoritative
+    /// `NSApplication` active/hidden state and content-window occlusion states.
+    func syncFromAppKit(excludingWindowID: ObjectIdentifier? = nil) {
+        guard let snapshot = macSnapshotProvider?() else { return }
+        applyMacSnapshot(snapshot, excludingWindowID: excludingWindowID)
+    }
+
+    /// Refreshes only window occlusion from AppKit without overriding an in-flight
+    /// `NSApplicationDidBecomeActive` / `DidResignActive` / `DidUnhide` transition.
+    private func syncWindowOcclusionFromAppKit() {
+        guard let snapshot = macSnapshotProvider?() else { return }
+        let relevant = snapshot.windows.filter { $0.isContentWindow && ($0.isVisible || $0.isMiniaturized) }
+        trackedWindowsVisible = Dictionary(
+            uniqueKeysWithValues: relevant.map { ($0.id, $0.isVisible && !$0.isMiniaturized && $0.isOcclusionVisible) }
+        )
+        recomputeWindowOcclusion()
+    }
+
+    func applyMacSnapshot(_ snapshot: LAAMacAppKitSnapshot, excludingWindowID: ObjectIdentifier? = nil) {
+        let relevant = snapshot.windows.filter {
+            $0.id != excludingWindowID && $0.isContentWindow && ($0.isVisible || $0.isMiniaturized)
+        }
+        trackedWindowsVisible = Dictionary(
+            uniqueKeysWithValues: relevant.map { ($0.id, $0.isVisible && !$0.isMiniaturized && $0.isOcclusionVisible) }
+        )
+        let occluded = !trackedWindowsVisible.isEmpty && !trackedWindowsVisible.values.contains(true)
+        let next = LAAAppActivityState(
+            appActive: snapshot.isActive,
+            appHidden: snapshot.isHidden,
+            windowOccluded: occluded
+        )
+        if next != state { state = next }
+    }
+
+    /// Coalesced one-shot re-check after window creation/visibility because macOS
+    /// WindowServer computes initial `occlusionState` asynchronously after `open -g`
+    /// orders a window behind another app.
+    private func scheduleDeferredAppKitSync() {
+        deferredSyncTask?.cancel()
+        deferredSyncTask = Task { @MainActor [weak self] in
+            do {
+                try await Task.sleep(for: .milliseconds(200))
+            } catch {
+                return
+            }
+            self?.syncFromAppKit()
+        }
+    }
+
+    /// Queries AppKit's `NSApplication.sharedApplication` and its `windows` via ObjC runtime
+    /// (`responds(to:)` + `method(for:)`) so Mac Catalyst never relies on KVC-throwing keys.
+    static func readMacAppKitSnapshot() -> LAAMacAppKitSnapshot? {
+        guard let appClass = NSClassFromString("NSApplication") as? NSObject.Type else { return nil }
+        let sharedSel = NSSelectorFromString("sharedApplication")
+        guard appClass.responds(to: sharedSel),
+              let app = appClass.perform(sharedSel)?.takeUnretainedValue() as? NSObject else {
+            return nil
+        }
+        let isActive = objcBool(app, "isActive") ?? (UIApplication.shared.applicationState == .active)
+        let isHidden = objcBool(app, "isHidden") ?? false
+        let rawWindows = objcObjectArray(app, "windows") ?? []
+        let windows = rawWindows.map { win -> LAAMacWindowSnapshot in
+            let isVisible = objcBool(win, "isVisible") ?? false
+            let isMiniaturized = objcBool(win, "isMiniaturized") ?? false
+            let occlusionRaw = objcUInt(win, "occlusionState") ?? 0
+            let isOcclusionVisible = (occlusionRaw & macOcclusionVisibleBit) != 0
+            let level = objcInt(win, "level") ?? 0
+            let styleMask = objcUInt(win, "styleMask") ?? 0
+            let isContentWindow = level == 0 && ((styleMask & macTitledStyleBit) != 0 || isMiniaturized)
+            return LAAMacWindowSnapshot(
+                id: ObjectIdentifier(win),
+                isVisible: isVisible,
+                isMiniaturized: isMiniaturized,
+                isOcclusionVisible: isOcclusionVisible,
+                isContentWindow: isContentWindow
+            )
+        }
+        return LAAMacAppKitSnapshot(isActive: isActive, isHidden: isHidden, windows: windows)
+    }
+
+    private static func objcBool(_ object: NSObject, _ selectorName: String) -> Bool? {
+        let sel = NSSelectorFromString(selectorName)
+        guard object.responds(to: sel), let imp = object.method(for: sel) else { return nil }
+        typealias Getter = @convention(c) (AnyObject, Selector) -> Bool
+        return unsafeBitCast(imp, to: Getter.self)(object, sel)
+    }
+
+    private static func objcInt(_ object: NSObject, _ selectorName: String) -> Int? {
+        let sel = NSSelectorFromString(selectorName)
+        guard object.responds(to: sel), let imp = object.method(for: sel) else { return nil }
+        typealias Getter = @convention(c) (AnyObject, Selector) -> Int
+        return unsafeBitCast(imp, to: Getter.self)(object, sel)
+    }
+
+    private static func objcUInt(_ object: NSObject, _ selectorName: String) -> UInt? {
+        let sel = NSSelectorFromString(selectorName)
+        guard object.responds(to: sel), let imp = object.method(for: sel) else { return nil }
+        typealias Getter = @convention(c) (AnyObject, Selector) -> UInt
+        return unsafeBitCast(imp, to: Getter.self)(object, sel)
+    }
+
+    private static func objcObjectArray(_ object: NSObject, _ selectorName: String) -> [NSObject]? {
+        let sel = NSSelectorFromString(selectorName)
+        guard object.responds(to: sel),
+              let result = object.perform(sel)?.takeUnretainedValue() as? [NSObject] else {
+            return nil
+        }
+        return result
+    }
+    #endif
 
     func handleBecomeActive() {
         var next = state
