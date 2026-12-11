@@ -58,7 +58,14 @@ function fixture(t) {
     },
     async status() { return { phase: 'awaiting_review', daemonStatus: 'idle', pending: [] }; },
   };
-  const underlying = createSessionService({ sessionStore, adapter, notify: null, now, homeCwd: '/Users/laa', findWorkspace: () => null });
+  const underlying = createSessionService({
+    sessionStore, adapter, notify: null, now, homeCwd: '/Users/laa', findWorkspace: () => null,
+    choices: () => {
+      const list = (profiles?.profiles ?? []).map((p) => ({ provider: 'claude', model: p.id, ...p }));
+      return { profiles: list, switchProfiles: list };
+    },
+    quotaGate: async () => ({ decision: 'allow' }),
+  });
   const sessions = { ...underlying,
     createSession(input) { bodies.push(structuredClone(input.body)); return underlying.createSession(input); },
     async updateSession(input) { fail(input.body.archived ? 'archive' : 'unpin'); return underlying.updateSession(input); },

@@ -301,7 +301,7 @@ struct LAAChatProjectView: View {
                         .laaTextStyle(.note)
                         .foregroundStyle(LAAColor.secondaryText)
 
-                        Button(instructionsSaving ? "保存中…" : "保存") {
+                        Button(instructionsSaving ? AppLocalization.string("保存中…") : AppLocalization.string("保存")) {
                             Task { await saveInstructions(project) }
                         }
                         .laaTextStyle(.note)
@@ -702,7 +702,7 @@ struct LAAChatProjectEditor: View {
                     Button(LAACopy.cancel) { dismiss() }
                 }
                 ToolbarItem(placement: .confirmationAction) {
-                    Button(saving ? "保存中…" : "保存") {
+                    Button(saving ? AppLocalization.string("保存中…") : AppLocalization.string("保存")) {
                         Task { await save() }
                     }
                     .disabled(saving || name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)

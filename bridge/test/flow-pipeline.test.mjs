@@ -50,7 +50,7 @@ const designReply = (over = {}) => `設計しました。\n\`\`\`json\n${JSON.st
     { id: 'wp2', requirement: 0, title: 'アプリ｜件数を表示', profile: 'swe-high', repo: null, owns: ['Conduit/x.swift'], after: ['wp1'], purpose: 'p2', completion: 'c2', scope: 's2', prompt: 'do wp2' },
   ], risks: [], ownerDecisions: [], ...over })}\n\`\`\``;
 
-function harness(t, { config: over = {}, staff = null, reporterFails = false, followupStore = null, log = null } = {}) {
+function harness(t, { config: over = {}, claudeMax, staff = null, reporterFails = false, followupStore = null, log = null } = {}) {
   const dir = mkdtempSync(join(tmpdir(), 'flow-pipeline-'));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   const clock = { now: T0 };
@@ -58,7 +58,7 @@ function harness(t, { config: over = {}, staff = null, reporterFails = false, fo
   const iso = () => new Date(clock.now).toISOString();
   writeFileSync(join(dir, 'roster.yaml'), ROSTER);
   writeFileSync(join(dir, 'override.json'), JSON.stringify({ retryMs: 0, staff: { rosterFile: join(dir, 'roster.yaml') }, ...over }));
-  const config = () => loadFlowConfig({ file: join(dir, 'override.json') });
+  const config = () => loadFlowConfig({ file: join(dir, 'override.json'), ...(claudeMax !== undefined ? { claudeMax } : {}) });
   assert.deepEqual(config().problems, []);
   const projects = createProjectStore({ file: join(dir, 'projects.json'), now });
   projects.mutate((all) => { all[P] = { id: P, name: '案件A', nameSource: 'owner', version: 1, createdAt: iso(), updatedAt: iso(), requirements: [] }; });
@@ -335,7 +335,7 @@ test('a step that fails twice with the same error stops; a different error start
 });
 
 test('an adviser that cannot take a session: the next enabled one is used; Neon stays off until it is switched on', async (t) => {
-  const withFallback = harness(t, { config: { advisorProfiles: [{ profile: 'mythos-high', enabled: true }, { profile: 'neon-high', enabled: false, reason: 'waiting for contract' }, { profile: 'opus-high', enabled: true }] } });
+  const withFallback = harness(t, { claudeMax: true, config: { advisorProfiles: [{ profile: 'mythos-high', enabled: true }, { profile: 'neon-high', enabled: false, reason: 'waiting for contract' }, { profile: 'opus-high', enabled: true }] } });
   withFallback.failStart.set('mythos-high', 'model_choice_invalid');
   const { flow } = await withFallback.start({ size: 'M', dryStaff: true });
   await withFallback.settle(); await withFallback.settle(); await withFallback.settle();
@@ -343,7 +343,7 @@ test('an adviser that cannot take a session: the next enabled one is used; Neon 
   assert.equal(withFallback.flows.get(flow.id).advisor.profile, 'opus-high');
   assert.ok(!withFallback.calls.start.some((call) => call.profile === 'neon-high'));
 
-  const alone = harness(t, { config: { advisorProfiles: [{ profile: 'mythos-high', enabled: true }, { profile: 'neon-high', enabled: false, reason: 'disabled for single-adviser test' }] } });
+  const alone = harness(t, { claudeMax: true, config: { advisorProfiles: [{ profile: 'mythos-high', enabled: true }, { profile: 'neon-high', enabled: false, reason: 'disabled for single-adviser test' }] } });
   alone.failStart.set('mythos-high', 'model_choice_invalid');
   const lone = await alone.start({ size: 'M', dryStaff: true });
   await alone.settle(); await alone.settle();
@@ -870,7 +870,7 @@ test('a package whose profile cannot take a session falls back once to neon-high
   });
 
   // 1) Ordinary package rewritten to default (neon-high) once on model_choice_invalid.
-  const h = harness(t, { config: { implementation: { allowedProfiles: ['neon-high', 'hydrogen-high', 'mythos-high'], defaultProfile: 'neon-high' } } });
+  const h = harness(t, { claudeMax: true, config: { implementation: { allowedProfiles: ['neon-high', 'hydrogen-high', 'mythos-high'], defaultProfile: 'neon-high' } } });
   h.failStart.set('hydrogen-high', 'model_choice_invalid');
   const { flow } = await h.start({ size: 'M' });
   await h.settle(); await h.settle();
@@ -892,7 +892,7 @@ test('a package whose profile cannot take a session falls back once to neon-high
 
   // 2) Mythos package is never rewritten on model_choice_invalid or profile_unsupported: the flow fails and reports it.
   for (const code of ['model_choice_invalid', 'profile_unsupported']) {
-    const mh = harness(t, { config: {
+    const mh = harness(t, { claudeMax: true, config: {
       advisorProfiles: [{ profile: 'neon-xhigh', enabled: true }],
       implementation: { allowedProfiles: ['neon-high', 'hydrogen-high', 'mythos-high'], defaultProfile: 'neon-high' },
     } });
@@ -1563,7 +1563,7 @@ test('verify gate: startGate passes package/flow repo as cwd; advisory and check
   assert.ok(claimedUnrun1.prompt.includes('unrunhash0000001'));
   await pipeline.applyVerdict(claimedUnrun1.id, { verdict: 'noted', note: '環境確認中' }, { caller: MONET });
 
-  // Second unrunnable occurrence (exit=126) -> still no rework, summed causeCount=2 -> opens 1 aggregated Findings card.
+  // Second unrunnable occurrence (exit=126) -> still no rework, records in failureIndex without opening Findings card (retired 2026-12-12).
   nextEvidence = () => ({
     verdict: 'rework',
     contentHash: 'unrunhash0000002',
@@ -1579,8 +1579,7 @@ test('verify gate: startGate passes package/flow repo as cwd; advisory and check
   assert.equal(h.calls.send.length, 0);
   assert.equal(h.flows.get(flow.id).packages[0].rework, 0);
   assert.equal(pipeline.failureIndex.list().length, 2);
-  assert.equal(findingStore.all().length, 1);
-  assert.equal(findingStore.all()[0].requestId, 'flow-failure-proposal:verify-env');
+  assert.equal(findingStore.all().length, 0);
   const [claimedUnrun2] = (await pipeline.claim({ caller: MONET, ids: [evUnrun2.id] })).events;
   await pipeline.applyVerdict(claimedUnrun2.id, { verdict: 'noted', note: '次へ進む' }, { caller: MONET });
 

@@ -4,7 +4,7 @@ import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 import { homedir, tmpdir } from 'node:os';
 import { geminiApiOverrideActive, mapGeminiApiProfile } from '../src/sessions/gemini-api-override.mjs';
-import { sessionOptionsFrom } from '../src/sessions/options.mjs';
+import { piGoogleMandatory, sessionOptionsFrom } from '../src/sessions/options.mjs';
 import { createSessionService } from '../src/sessions/service.mjs';
 import { createSessionStore } from '../src/sessions/store.mjs';
 import { validateFlowConfig } from '../src/flow/config.mjs';
@@ -33,7 +33,7 @@ test('sessionOptionsFrom selects pi-api-neon-high as defaultProfile during tempo
     assert.equal(opts.defaultProfile, 'pi-api-neon-high');
     process.env.LAA_GEMINI_API_OVERRIDE = '0';
     const normal = sessionOptionsFrom(table);
-    assert.equal(normal.defaultProfile, table.picker.defaultProfile);
+    assert.equal(normal.defaultProfile, piGoogleMandatory(table) ? 'pi-neon-high' : table.picker.defaultProfile);
   } finally {
     if (prev === undefined) delete process.env.LAA_GEMINI_API_OVERRIDE;
     else process.env.LAA_GEMINI_API_OVERRIDE = prev;
@@ -53,7 +53,7 @@ test('validateFlowConfig maps Neon/Hydrogen/3p to Pi Gemini API during override 
     },
     verifier: { profile: 'laa-monet', route: 'neon-high', fallbackRoute: 'opus-medium' },
   };
-  const cfg = validateFlowConfig(raw, { apiOverride: true });
+  const cfg = validateFlowConfig(raw, { apiOverride: true, claudeMax: true });
   assert.equal(cfg.advisorProfiles[1].profile, 'pi-api-neon-high');
   assert.equal(cfg.implementation.defaultProfile, 'pi-api-hydrogen-high');
   assert.deepEqual(cfg.implementation.allowedProfiles, ['pi-api-hydrogen-high', 'pi-api-neon-high']);

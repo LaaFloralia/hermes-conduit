@@ -55,7 +55,11 @@ async function boot(t, requestId) {
   const f = fixture();
   const bridge = await startBridge({
     workspace: { roots: ['/tmp'] },
-    sessions: { adapter: f.adapter, daemon: f.daemon, pollMs: 2500 },
+    sessions: {
+      adapter: f.adapter, daemon: f.daemon, pollMs: 2500,
+      options: () => ({ profiles: [{ id: 'opus-medium', provider: 'claude', model: 'm', effort: 'high' }] }),
+      quotaGate: async () => ({ decision: 'allow' }),
+    },
   });
   t.after(() => bridge.close());
   const token = await bridge.token();

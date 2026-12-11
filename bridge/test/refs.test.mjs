@@ -274,7 +274,11 @@ test('projects and sessions carry refs from creation, and archiving releases the
   };
   const bridge = await startBridge({
     workspace: { roots: [dir], gitRun: async () => '' },
-    sessions: { adapter, pollMs: 25 },
+    sessions: {
+      adapter, pollMs: 25,
+      options: () => ({ profiles: [{ id: 'opus-medium', provider: 'claude', model: 'claude-sonnet-5-5', effort: 'high' }] }),
+      quotaGate: async () => ({ decision: 'allow' }),
+    },
     refs: (stateDir) => createRefService({ file: join(stateDir, 'refs.json') }),
   });
   t.after(() => bridge.close());

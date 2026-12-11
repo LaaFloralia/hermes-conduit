@@ -88,7 +88,7 @@ test('verdict: each kind carries what applying it needs', () => {
 });
 
 test('config: Neon XHigh and Neon High advise (Opus retired, Mythos manual-only disabled); implementation allows R3 Gemini seats only', () => {
-  const config = loadFlowConfig({ file: '/nonexistent/requirement-flow.json', apiOverride: false });
+  const config = loadFlowConfig({ file: '/nonexistent/requirement-flow.json', apiOverride: false, claudeMax: true });
   assert.deepEqual(config.advisorProfiles.map((item) => [item.profile, item.enabled]), [
     ['neon-xhigh', true], ['neon-high', true], ['mythos-high', false],
   ]);
@@ -195,7 +195,7 @@ test('prompts: the confidential member gets the title only; briefs carry the han
   assert.ok(!cfo.includes('12,345'));
   assert.ok(cfo.includes('定額を見直す') && cfo.includes('ACCEPTANCE:'));
   assert.ok(staffPrompt({ member: { role: 'cto', name: 'Ada', lens: '実現性', titleOnly: false }, flow }).includes('12,345'));
-  const config = loadFlowConfig({ file: '/nonexistent', apiOverride: false });
+  const config = loadFlowConfig({ file: '/nonexistent', apiOverride: false, claudeMax: true });
   const big = { ...flow, request: { ...flow.request, details: 'あ'.repeat(2700), ownerText: 'い'.repeat(2700) } };
   const advisor = advisorTask({ flow: big, config });
   assert.ok(Buffer.byteLength(advisor.prompt) <= 16_384);
@@ -245,7 +245,7 @@ test('prompts: the confidential member gets the title only; briefs carry the han
   assert.ok(!brief.prompt.includes('2026-12-08'));
   assert.ok(!brief.prompt.includes('CVP boundary'));
   const mythosBrief = packageTask({ pkg: { id: 'wp2', profile: 'mythos-high', title: '設計｜重要デザイン', prompt: 'design direction', repo: '/Users/laa/dev/hermes-conduit', owns: ['docs/x.md'], after: [], purpose: 'p', completion: 'c', scope: 's', verification: 'check' },
-    design: { summary: '要約' }, requirement: { title: '重要デザイン', acceptance: [{ id: 'a1', text: '方向性が決まる', check: '実物を見る' }] }, decisions: [] });
+    design: { summary: '要約' }, requirement: { title: '重要デザイン', acceptance: [{ id: 'a1', text: '方向性が決まる', check: '実物を見る' }] }, decisions: [], claudeMax: true });
   for (const needle of ['CVP boundary', 'quota closed = stop and report without switching model', 'pixels come from Studio/Astrantia routes and the real export is inspected']) {
     assert.ok(mythosBrief.prompt.includes(needle), needle);
   }

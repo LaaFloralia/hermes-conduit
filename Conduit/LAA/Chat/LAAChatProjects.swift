@@ -12,8 +12,8 @@ struct LAAChatProject: Identifiable, Codable, Hashable {
 
         var title: String {
             switch self {
-            case .chat: return "Chat"
-            case .task: return "Task / VM"
+            case .chat: return AppLocalization.string("Chat")
+            case .task: return AppLocalization.string("Task / VM")
             }
         }
 
@@ -39,9 +39,9 @@ struct LAAChatProject: Identifiable, Codable, Hashable {
 
         var title: String {
             switch self {
-            case .carbon: return "4 Carbon"
-            case .neon: return "4 Neon"
-            case .hydrogen: return "4 Hydrogen"
+            case .carbon: return AppLocalization.string("4 Carbon")
+            case .neon: return AppLocalization.string("4 Neon")
+            case .hydrogen: return AppLocalization.string("4 Hydrogen")
             }
         }
 
@@ -65,9 +65,9 @@ struct LAAChatProject: Identifiable, Codable, Hashable {
 
         var title: String {
             switch self {
-            case .high: return "高（最大思考）"
-            case .standard: return "標準"
-            case .low: return "低（高速）"
+            case .high: return AppLocalization.string("高（最大思考）")
+            case .standard: return AppLocalization.string("標準")
+            case .low: return AppLocalization.string("低（高速）")
             }
         }
 
@@ -210,11 +210,11 @@ enum LAAChatProjectError: LocalizedError, Equatable {
         case .confidentialBlocked(let msg, _): return msg
         case .ultraLimitReached(let msg, let resets):
             if let resets, !resets.isEmpty {
-                return "\(msg)（リセット予定: \(resets)）"
+                return AppLocalization.string("\(msg)（リセット予定: \(resets)）")
             }
             return msg
         case .offline:
-            return "Mac mini の Bridge に接続すると Gemini Web Projects が使えます。"
+            return AppLocalization.string("Mac mini の Bridge に接続すると Gemini Web Projects が使えます。")
         case .server(let msg):
             return msg
         }

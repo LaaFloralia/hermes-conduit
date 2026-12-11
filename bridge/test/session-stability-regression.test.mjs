@@ -277,6 +277,8 @@ test('410 event_history_gap and cursor_expired carry recovery details for single
     workspace: { roots: [root], gitRun: async () => '' },
     sessions: {
       adapter,
+      options: () => ({ profiles: [{ id: 'opus-medium', provider: 'claude', model: 'claude-opus-5-5', effort: 'medium' }] }),
+      quotaGate: async () => ({ decision: 'allow' }),
       eventRetentionMs: 1_000,
       observationTtlMs: 0,
       pollMs: 25,

@@ -149,7 +149,11 @@ test('C-5: agent fields reject English and handoffs; owner text remains verbatim
   await assert.rejects(notify({ ...payload, author: 'agent', title: '事故の通知' }), { code: 'owner_surface_language', status: 422 });
   assert.equal((await notify({ ...payload, author: 'owner' })).delivered, true);
   const sessionStore = createSessionStore({ file: join(h.stateDir, 'lint-sessions.json') });
-  const service = createSessionService({ sessionStore, daemon: fixtureDaemon([]), daemonMode: false, adapter: {}, notify: noop });
+  const service = createSessionService({
+    sessionStore, daemon: fixtureDaemon([]), daemonMode: false, adapter: {}, notify: noop,
+    choices: () => ({ profiles: [{ id: 'opus-medium', provider: 'claude', model: 'claude-opus-5-5', effort: 'medium' }] }),
+    quotaGate: async () => ({ decision: 'allow' }),
+  });
   const raw = 'RESULT: internal\n\nRaw assistant text — keep UTF-8\n';
   await assert.rejects(service.createSession({ deviceId: 'automation', body: { requestId: 'agent-lint', profile: 'opus-medium', name: 'Agent title', prompt: raw }, owner: false }), { code: 'owner_surface_language', status: 422 });
   const history = await readConversation('lang-test-agent', async () => ({

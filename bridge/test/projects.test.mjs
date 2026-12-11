@@ -680,9 +680,13 @@ test('project detail bounds active sessions, pages the archive, and revalidates 
 
 test('legacy session creation and retry keep one project; the local CLI can attach Work and its children', async t => {
   let launches = 0;
-  const api = await startBridge({ sessions: { adapter: {
-    create: async () => ({ sessionId: `delegate-${++launches}`, requested: { model: 'test-model' } }), status: async () => ({}),
-  } } });
+  const api = await startBridge({ sessions: {
+    adapter: {
+      create: async () => ({ sessionId: `delegate-${++launches}`, requested: { model: 'test-model' } }), status: async () => ({}),
+    },
+    options: () => ({ profiles: [{ id: 'opus-medium', provider: 'claude', model: 'test-model', effort: 'medium' }] }),
+    quotaGate: async () => ({ decision: 'allow' }),
+  } });
   t.after(() => api.close());
   const token = await api.token();
   const p = (await createProject(api, token, { name: 'Release' })).body.data;
