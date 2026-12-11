@@ -137,7 +137,7 @@ export function planRoute({ tier, domain }, { isChild = false, parentProvider, r
     return { hold: parent === 'C' ? 'routine_code_only' : 'routine_parent_review', worker: null, advisor: null };
   }
   if (isChild) {
-    const nativeGoogle = ['antigravity', 'laa-agy'].includes(parentProvider);
+    const nativeGoogle = ['antigravity', 'laa-agy', 'pi-google', 'laa-pi'].includes(parentProvider);
     const visual = domain === 'design';
     // Rule G: Claude/DSH parents cannot auto-spawn Antigravity children (and Claude Opus/Sonnet are retired).
     if (!nativeGoogle || role === 'advisor') return { hold: 'child_transport_unavailable' };

@@ -398,3 +398,16 @@ test('mandatory Pi-Google-first forces pinned neon-high to pi-neon-high and fall
   assert.equal(s2.session.profile, 'neon-high');
   assert.equal(launched.at(-1), 'neon-high');
 });
+
+test('planRoute treats pi-google and laa-pi parents as native Google for child dispatch', () => {
+  for (const parentProvider of ['pi-google', 'laa-pi', 'antigravity', 'laa-agy']) {
+    const child = planRoute({ tier: 'M', domain: 'implementation' }, { isChild: true, parentProvider });
+    assert.equal(child.hold, undefined, `parentProvider=${parentProvider} should not hold child`);
+    assert.equal(child.profile, 'hydrogen-high', `parentProvider=${parentProvider}`);
+    const visualHard = planRoute({ tier: 'Hard', domain: 'design' }, { isChild: true, parentProvider });
+    assert.equal(visualHard.hold, undefined, `parentProvider=${parentProvider} visual`);
+    assert.equal(visualHard.profile, 'neon-xhigh', `parentProvider=${parentProvider} visual`);
+  }
+  const claudeChild = planRoute({ tier: 'M', domain: 'implementation' }, { isChild: true, parentProvider: 'claude' });
+  assert.equal(claudeChild.hold, 'child_transport_unavailable');
+});
