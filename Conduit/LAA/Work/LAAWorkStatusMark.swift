@@ -1,6 +1,8 @@
 #if LAA_BUILD
-import SwiftUI
 import LAAKit
+import QuartzCore
+import SwiftUI
+import UIKit
 
 /// What a session row says about its last state, read at a glance:
 /// a filled teal check is done, a filled red mark is an error, a plum ▲
@@ -77,13 +79,34 @@ enum LAAWorkStatus: Equatable {
 struct LAAWorkStatusMark: View {
     let status: LAAWorkStatus
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.scenePhase) private var scenePhase
+    @Environment(\.colorScheme) private var colorScheme
+    @ObservedObject private var appActivity = LAAAppActivity.shared
     @ScaledMetric(relativeTo: .footnote) private var size: CGFloat = 16
-    @State private var pulse = false
 
     init(phase: String) { status = LAAWorkStatus.session(phase) }
     init(status: LAAWorkStatus) { self.status = status }
 
+    static func shouldAnimate(
+        status: LAAWorkStatus,
+        reduceMotion: Bool,
+        sceneActive: Bool,
+        visibleActive: Bool
+    ) -> Bool {
+        status == .running && !reduceMotion && sceneActive && visibleActive
+    }
+
+    private var shouldPulse: Bool {
+        Self.shouldAnimate(
+            status: status,
+            reduceMotion: reduceMotion,
+            sceneActive: scenePhase == .active,
+            visibleActive: appActivity.isVisibleActive
+        )
+    }
+
     var body: some View {
+        let _ = colorScheme
         ZStack {
             if let symbol = status.symbol {
                 // Filled marks draw their glyph in the surface colour, so the
@@ -97,18 +120,119 @@ struct LAAWorkStatusMark: View {
             } else {
                 Circle().fill(status.color.opacity(0.2)).frame(width: size, height: size)
                     .overlay {
-                        Circle().fill(status.color).frame(width: size * 0.5, height: size * 0.5)
-                            .opacity(pulse && !reduceMotion ? 0.35 : 1)
-                    }
-                    .onAppear {
-                        guard !reduceMotion else { return }
-                        withAnimation(.easeInOut(duration: 1).repeatForever(autoreverses: true)) { pulse = true }
+                        LAAPulsingDotRepresentable(
+                            color: status.color,
+                            isAnimating: shouldPulse
+                        )
+                        .frame(width: size * 0.5, height: size * 0.5)
                     }
             }
         }
         .frame(width: size + 4, height: size + 4)
         .accessibilityElement()
         .accessibilityLabel(Text(verbatim: status.label))
+    }
+}
+
+private struct LAAPulsingDotRepresentable: UIViewRepresentable {
+    let color: Color
+    let isAnimating: Bool
+
+    func makeUIView(context: Context) -> LAAPulsingDotUIView {
+        let view = LAAPulsingDotUIView()
+        view.configure(color: UIColor(color), isAnimating: isAnimating)
+        return view
+    }
+
+    func updateUIView(_ uiView: LAAPulsingDotUIView, context: Context) {
+        uiView.configure(color: UIColor(color), isAnimating: isAnimating)
+    }
+}
+
+@MainActor
+final class LAAPulsingDotUIView: UIView {
+    static let pulseAnimationKey = "laa.workStatusMark.pulse"
+
+    let dotLayer = CAShapeLayer()
+    private var dotColor: UIColor = .clear
+    private var isAnimating = false
+    private var lastLayoutBounds: CGRect = .zero
+
+    var hasActivePulseAnimation: Bool {
+        dotLayer.animation(forKey: Self.pulseAnimationKey) != nil
+    }
+
+    override init(frame: CGRect) {
+        super.init(frame: frame)
+        isOpaque = false
+        backgroundColor = .clear
+        isUserInteractionEnabled = false
+        isAccessibilityElement = false
+        dotLayer.opacity = 1.0
+        layer.addSublayer(dotLayer)
+        registerForTraitChanges([UITraitUserInterfaceStyle.self]) { (self: Self, _) in
+            self.updateAppearance()
+        }
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) {
+        fatalError("init(coder:) has not been implemented")
+    }
+
+    func configure(color: UIColor, isAnimating: Bool) {
+        self.dotColor = color
+        self.isAnimating = isAnimating
+        updateAppearance()
+        syncAnimation()
+    }
+
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        updateGeometry()
+        updateAppearance()
+    }
+
+    override func didMoveToWindow() {
+        super.didMoveToWindow()
+        syncAnimation()
+    }
+
+    private func updateGeometry() {
+        guard bounds != lastLayoutBounds else { return }
+        lastLayoutBounds = bounds
+
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        defer { CATransaction.commit() }
+
+        dotLayer.frame = bounds
+        dotLayer.path = bounds.isEmpty ? nil : UIBezierPath(ovalIn: bounds).cgPath
+    }
+
+    private func updateAppearance() {
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        defer { CATransaction.commit() }
+        dotLayer.fillColor = dotColor.resolvedColor(with: traitCollection).cgColor
+    }
+
+    private func syncAnimation() {
+        let shouldRun = isAnimating && window != nil
+        if shouldRun {
+            guard dotLayer.animation(forKey: Self.pulseAnimationKey) == nil else { return }
+            let pulse = CABasicAnimation(keyPath: "opacity")
+            pulse.fromValue = 1.0
+            pulse.toValue = 0.35
+            pulse.duration = 1.0
+            pulse.autoreverses = true
+            pulse.repeatCount = .infinity
+            pulse.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
+            pulse.isRemovedOnCompletion = false
+            dotLayer.add(pulse, forKey: Self.pulseAnimationKey)
+        } else {
+            dotLayer.removeAnimation(forKey: Self.pulseAnimationKey)
+        }
     }
 }
 #endif

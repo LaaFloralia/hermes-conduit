@@ -528,5 +528,55 @@ final class LAAMacCatalystTests: XCTestCase {
         )
         XCTAssertFalse(allows)
     }
+
+    func testRimReflectionAndWorkStatusPauseWhenInactiveOrReduceMotion() {
+        XCTAssertTrue(LAAGlassRimReflection.shouldAnimate(reduceMotion: false, sceneActive: true, visibleActive: true))
+        XCTAssertFalse(LAAGlassRimReflection.shouldAnimate(reduceMotion: true, sceneActive: true, visibleActive: true))
+        XCTAssertFalse(LAAGlassRimReflection.shouldAnimate(reduceMotion: false, sceneActive: false, visibleActive: true))
+        XCTAssertFalse(LAAGlassRimReflection.shouldAnimate(reduceMotion: false, sceneActive: true, visibleActive: false))
+        XCTAssertEqual(LAAGlassRimReflection.litArcs.count, 2)
+
+        XCTAssertTrue(LAAWorkStatusMark.shouldAnimate(status: .running, reduceMotion: false, sceneActive: true, visibleActive: true))
+        XCTAssertFalse(LAAWorkStatusMark.shouldAnimate(status: .running, reduceMotion: false, sceneActive: true, visibleActive: false))
+        XCTAssertFalse(LAAWorkStatusMark.shouldAnimate(status: .running, reduceMotion: true, sceneActive: true, visibleActive: true))
+        XCTAssertFalse(LAAWorkStatusMark.shouldAnimate(status: .waiting, reduceMotion: false, sceneActive: true, visibleActive: true))
+    }
+
+    func testRimGlintAndWorkPulseLayersAttachAndRemoveCoreAnimationWithLifecycle() {
+        let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 120, height: 120))
+
+        let glint = LAAGlassRimGlintUIView(frame: CGRect(x: 0, y: 0, width: 28, height: 28))
+        glint.configure(peakColor: .white, lineWidth: 1, period: LAAGlassRimReflection.period, isAnimating: true)
+        glint.layoutIfNeeded()
+        XCTAssertNotNil(glint.arcLayer.path, "Glint arcs build a non-empty path after layout")
+        XCTAssertFalse(glint.hasActiveRotationAnimation, "Detached view does not attach a Core Animation")
+
+        window.addSubview(glint)
+        XCTAssertTrue(glint.hasActiveRotationAnimation, "Attached active view rotates via CABasicAnimation")
+
+        glint.configure(peakColor: .white, lineWidth: 1, period: LAAGlassRimReflection.period, isAnimating: false)
+        XCTAssertFalse(glint.hasActiveRotationAnimation, "Inactive/unfocused state removes rotation animation")
+
+        glint.configure(peakColor: .white, lineWidth: 1, period: LAAGlassRimReflection.period, isAnimating: true)
+        XCTAssertTrue(glint.hasActiveRotationAnimation, "Returning active restores rotation animation")
+
+        glint.removeFromSuperview()
+        XCTAssertFalse(glint.hasActiveRotationAnimation, "Removing from window stops rotation animation")
+
+        let dot = LAAPulsingDotUIView(frame: CGRect(x: 0, y: 0, width: 8, height: 8))
+        dot.configure(color: .systemTeal, isAnimating: true)
+        dot.layoutIfNeeded()
+        XCTAssertNotNil(dot.dotLayer.path)
+        XCTAssertFalse(dot.hasActivePulseAnimation)
+
+        window.addSubview(dot)
+        XCTAssertTrue(dot.hasActivePulseAnimation)
+
+        dot.configure(color: .systemTeal, isAnimating: false)
+        XCTAssertFalse(dot.hasActivePulseAnimation)
+
+        dot.removeFromSuperview()
+        XCTAssertFalse(dot.hasActivePulseAnimation)
+    }
 }
 #endif
