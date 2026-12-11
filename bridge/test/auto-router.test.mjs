@@ -244,3 +244,33 @@ test('Simple tasks route to Hydrogen High with Hydrogen Medium fallback; guard s
   assert.equal(closed.offered.id, 'hydrogen-medium');
   assert.equal(closed.substitution.reason, 'agy_gemini_exhausted');
 });
+
+test('Pi Google primary routing admits google_route_pi_primary substitution and flags confidential sessions', async () => {
+  const { isStandingProfile, isConfidentialSession } = await import('../src/sessions/auto-router.mjs');
+  const piReg = { availability: { piGoogle: { enabled: true }, claudeMax: { enabled: true } }, dispatch: { googleRoute: { parent: 'pi-google', child: 'pi-google', routine: 'pi-google' } } };
+  const agyReg = { availability: { piGoogle: { enabled: true }, claudeMax: { enabled: true } }, dispatch: { googleRoute: { parent: 'antigravity', child: 'antigravity', routine: 'antigravity' } } };
+  assert.equal(isStandingProfile('pi-neon-high', { registry: piReg }), true);
+  assert.equal(isStandingProfile('pi-neon-xhigh', { registry: piReg }), true);
+  assert.equal(isStandingProfile('pi-hydrogen-high', { registry: piReg }), true);
+  assert.equal(isStandingProfile('pi-neon-high', { registry: agyReg }), false);
+
+  assert.equal(isConfidentialSession({ prompt: 'Update /Users/laa/Brain/Memory/decisions.md' }), true);
+  assert.equal(isConfidentialSession({ scope: 'hq/owner/profile.md' }), true);
+  assert.equal(isConfidentialSession({ purpose: 'Monthly CFO tax reconciliation (確定申告)' }), true);
+  assert.equal(isConfidentialSession({ prompt: 'Refactor bridge routing. Never touch Brain/ or credentials.' }), false);
+
+  const offered = (id) => ({ id, provider: id.startsWith('pi-') ? 'pi-google' : 'antigravity' });
+  const piPlan = planRoute({ tier: 'M', domain: 'implementation' });
+  const admitted = await admitRoute(piPlan, {
+    offered,
+    quotaError: quotaBlockedError,
+    check: async () => ({
+      decision: 'substitute',
+      profile: 'pi-hydrogen-high',
+      reason: 'google_route_pi_primary',
+      raw: { schema: 'laa.quota-gate.v1' },
+    }),
+  });
+  assert.equal(admitted.offered.id, 'pi-hydrogen-high');
+  assert.equal(admitted.substitution.reason, 'google_route_pi_primary');
+});

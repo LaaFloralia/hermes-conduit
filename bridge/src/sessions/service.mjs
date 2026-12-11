@@ -49,7 +49,7 @@ import { createModelSwitcher, joinedHistory, actsFreely } from './model-switch.m
 import { geminiApiOverrideActive, mapGeminiApiProfile } from './gemini-api-override.mjs';
 import { checkQuotaGate, quotaBlockedError } from './quota-gate.mjs';
 import { sessionOptionsReader } from './options.mjs';
-import { admitRoute, gradeSession, raiseGrade, planRoute, isStandingProfile, ROUTE_POLICY } from './auto-router.mjs';
+import { admitRoute, gradeSession, raiseGrade, planRoute, isStandingProfile, isPiGooglePrimary, isConfidentialSession, ROUTE_POLICY } from './auto-router.mjs';
 
 // Kept exported from here for callers and tests that read a feature list
 // without the service; the shapes themselves live in features.mjs.
@@ -336,13 +336,20 @@ export function createSessionService({
     const parentAgentId = parent?.delegate?.sessionId;
     const floor = automatic || parent ? gradeSession({ ...body, prompt, requirement, files }) : null;
     const role = launchRole === 'advisor' ? 'advisor' : parent ? (floor.domain === 'implementation' ? 'coding-child' : 'child') : 'parent';
+    const confidential = isConfidentialSession({ body, prompt, purpose: body.purpose, scope: body.scope, requirement, project, workspace });
     const check = (profile) => typeof quotaGate === 'function' ? quotaGate({ profile, role, isChild: parent !== null,
+      ...(confidential ? { confidential: true } : {}),
       ...(parent ? { parentProvider, parentAgentId } : {}) }) : { decision: 'block', reason: 'gate_unavailable' };
     const options = launchChoices();
     const claudeMax = typeof choices.claudeMax === 'function' ? choices.claudeMax() : undefined;
     const registry = typeof choices.registry === 'function' ? choices.registry() : undefined;
     const lookup = (id) => options.profiles.find((item) => item.id === id) ?? options.switchProfiles?.find((item) => item.id === id);
-    const standingProviders = claudeMax === false ? ['antigravity'] : ['claude', 'antigravity'];
+    const piGooglePrimary = isPiGooglePrimary(registry);
+    const standingProviders = [
+      ...(claudeMax === false ? [] : ['claude']),
+      'antigravity',
+      ...(piGooglePrimary ? ['pi-google'] : []),
+    ];
     const standingOffered = (id) => {
       const item = isStandingProfile(id, { claudeMax, registry }) ? lookup(id) : null;
       return item?.available !== false && standingProviders.includes(item?.provider) ? item : null;
@@ -430,7 +437,7 @@ export function createSessionService({
     if (!automatic && !isColabLlm && !isLocalUncensored) {
       const verdict = await check(profile);
       if (verdict?.decision !== 'allow') {
-        const subOffered = verdict?.decision === 'substitute' && !pinned && !parent && verdict.profile !== profile
+        const subOffered = verdict?.decision === 'substitute' && !pinned && (!parent || verdict.reason === 'google_route_pi_primary') && verdict.profile !== profile
           ? standingOffered(verdict.profile) : null;
         if (!subOffered) throw quotaBlockedError(verdict ?? { reason: 'invalid_verdict' });
         effectiveProfile = subOffered.id;

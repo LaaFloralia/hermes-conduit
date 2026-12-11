@@ -221,10 +221,38 @@ export async function raiseGrade(floor, { decider, timeoutMs = 1500, record = re
 
 const STANDING_ALL_RE = /^(?:(?:neon|hydrogen)-(?:low|medium|high|xhigh)|mythos-high)$/;
 const STANDING_CLAUDE_OFF_RE = /^(?:(?:neon|hydrogen)-(?:low|medium|high|xhigh))$/;
+const STANDING_PI_GOOGLE_RE = /^pi-(?:neon-(?:high|xhigh)|hydrogen-high)$/;
+const CONFIDENTIAL_PATH_RE = /(?:^|[\s/'"`])(?:Brain\/|hq\/owner\b|hq\/roles\/CFO\b|cfo\/|dev\/journal\b|dev\/trading-bot\b|1password\b|op:\/\/)/i;
+const CONFIDENTIAL_TOPIC_RE = /\b(?:mt5|triteleia|gazania|freee|kaonavi|king of time|credential|passkey)\b|確定申告|税務|会計|決算|口座監視|実口座|個人資産|社長メモ/iu;
+
+export function isPiGooglePrimary(registry) {
+  if (!registry || typeof registry !== 'object') return false;
+  if (registry?.availability?.piGoogle?.enabled !== true) return false;
+  const gr = registry?.dispatch?.googleRoute ?? {};
+  return gr.parent === 'pi-google' || gr.child === 'pi-google';
+}
+
+export function isConfidentialSession({ body = {}, prompt = '', purpose = '', scope = '', requirement = null, project = null, workspace = null } = {}) {
+  if (body?.confidential === true) return true;
+  if (typeof workspace?.path === 'string' && CONFIDENTIAL_PATH_RE.test(workspace.path)) return true;
+  const text = withoutGuards([
+    project?.name,
+    requirement?.title,
+    requirement?.details,
+    body?.name,
+    purpose,
+    scope,
+  ].filter((x) => typeof x === 'string' && x.trim()).join('\n'));
+  if (CONFIDENTIAL_PATH_RE.test(text) || CONFIDENTIAL_TOPIC_RE.test(text)) return true;
+  const plain = withoutGuards(typeof prompt === 'string' ? prompt : '');
+  return CONFIDENTIAL_PATH_RE.test(plain);
+}
+
 export function isStandingProfile(id, opts = {}) {
   if (typeof id !== 'string') return false;
-  const { claudeMax } = resolveRegistryAndSwitch(opts);
-  return (claudeMax ? STANDING_ALL_RE : STANDING_CLAUDE_OFF_RE).test(id);
+  const { claudeMax, registry } = resolveRegistryAndSwitch(opts);
+  if ((claudeMax ? STANDING_ALL_RE : STANDING_CLAUDE_OFF_RE).test(id)) return true;
+  return isPiGooglePrimary(registry) && STANDING_PI_GOOGLE_RE.test(id);
 }
 const EXHAUSTION = new Set(['agy_gemini_exhausted', 'agy_3p_exhausted', 'claude_below_reserve', 'claude_hold_active']);
 const receivedQuotaSignal = (v) => v?.raw?.schema === 'laa.quota-gate.v1' && EXHAUSTION.has(v.reason);
@@ -242,6 +270,20 @@ export async function admitRoute(plan, { check, offered, quotaError }) {
   }
   const verdict = await check(plan.profile);
   if (verdict?.decision === 'allow') return { offered: first };
+  if (verdict?.decision === 'substitute' && verdict.reason === 'google_route_pi_primary' && verdict.profile && verdict.profile !== plan.profile) {
+    const sub = offered(verdict.profile);
+    if (sub) {
+      return {
+        offered: sub,
+        substitution: verdict.substitution ?? {
+          requestedProfile: plan.profile,
+          resolvedProfile: verdict.profile,
+          reason: verdict.reason ?? null,
+          resetsAt: verdict.resetsAt ?? null,
+        },
+      };
+    }
+  }
   if (!plan.fallback || !receivedQuotaSignal(verdict) || !offered(plan.fallback)) throw quotaError(verdict ?? {});
   const alternate = await check(plan.fallback);
   if (alternate?.decision !== 'allow') throw quotaError(alternate ?? {});
