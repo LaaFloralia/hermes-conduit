@@ -428,7 +428,12 @@ struct LAAWorkDesktopSessionsView: View {
             }
             Button {
                 if session.isArchived { Task { await update(session, archived: false) } }
-                else { archivePrompt = .session(session) { Task { await update(session, archived: true) } } }
+                else {
+                    let pinnedInTree = LAAWorkArchivePrompt.hasPinnedInTree(session, in: sessions)
+                    archivePrompt = .session(session, pinnedInTree: pinnedInTree) {
+                        Task { await update(session, archived: true, unpinForArchive: pinnedInTree ? true : nil) }
+                    }
+                }
             } label: {
                 Label { Text(verbatim: session.isArchived ? LAACopy.WorkTab.unarchive : LAACopy.WorkTab.archive) } icon: { Image(systemName: "archivebox") }
             }
@@ -605,9 +610,9 @@ struct LAAWorkDesktopSessionsView: View {
         }
     }
 
-    @MainActor private func update(_ session: LAAWorkSession, favorite: Bool? = nil, archived: Bool? = nil) async {
-        struct Change: Encodable { let favorite: Bool?; let archived: Bool? }
-        guard let body = try? JSONEncoder().encode(Change(favorite: favorite, archived: archived)) else { return }
+    @MainActor private func update(_ session: LAAWorkSession, favorite: Bool? = nil, archived: Bool? = nil, unpinForArchive: Bool? = nil) async {
+        struct Change: Encodable { let favorite: Bool?; let archived: Bool?; let unpinForArchive: Bool? }
+        guard let body = try? JSONEncoder().encode(Change(favorite: favorite, archived: archived, unpinForArchive: unpinForArchive)) else { return }
         do {
             let updated: LAAWorkSession = try await LAAWorkHTTP.write(bridge, path: "/v1/sessions/\(session.id)", body: body,
                                                                      key: LAABridgeIdempotencyKey(), method: "PATCH")
@@ -617,6 +622,12 @@ struct LAAWorkDesktopSessionsView: View {
             // Archiving takes the children along.
             if archived != nil { reloadID += 1 }
         } catch let error as LAABridgeHTTPError {
+            if archived == true, unpinForArchive != true, LAAWorkArchivePrompt.isPinnedRefusal(error) {
+                archivePrompt = .pinnedRetry(session) {
+                    Task { await update(session, archived: true, unpinForArchive: true) }
+                }
+                return
+            }
             // A refused archive changes nothing; say why in full.
             if archived == true { archivePrompt = .refused(error); return }
             failure = LAAWorkHTTP.message(error)

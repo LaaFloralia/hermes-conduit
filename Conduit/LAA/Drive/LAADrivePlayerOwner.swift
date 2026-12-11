@@ -14,12 +14,17 @@ final class LAADrivePlayerOwner: NSObject, ObservableObject, @preconcurrency AVP
     private var subscriptions: Set<AnyCancellable> = []
     private var visible = false
     private var pictureInPicture = false
+    private(set) var isFullScreen = false
     private var invalidated = false
     var canRetry: Bool { !invalidated }
     private var accessTask: Task<Void, Never>?
+    private var fullScreenExitCleanupTask: Task<Void, Never>?
+    let fullScreenExitCleanupDelay: Duration
     private static var pictureInPictureOwners: [ObjectIdentifier: LAADrivePlayerOwner] = [:]
+    private static var fullScreenOwners: [ObjectIdentifier: LAADrivePlayerOwner] = [:]
 
-    init(item: LAADriveItem, account: LAADriveAccountID = .workspace, bridge: LAABridgeSession, studioPath: String?, autoPlay: Bool, localURL: URL? = nil) {
+    init(item: LAADriveItem, account: LAADriveAccountID = .workspace, bridge: LAABridgeSession, studioPath: String?, autoPlay: Bool, localURL: URL? = nil, fullScreenExitCleanupDelay: Duration = .milliseconds(250)) {
+        self.fullScreenExitCleanupDelay = fullScreenExitCleanupDelay
         let source = LAADrivePlayer(item: item, account: account, bridge: bridge, studioPath: studioPath, localURL: localURL)
         let audio = LAADriveAudioLease()
         let contentID = studioPath ?? (account == .workspace ? item.id : "\(account.rawValue):\(item.id)")
@@ -58,12 +63,14 @@ final class LAADrivePlayerOwner: NSObject, ObservableObject, @preconcurrency AVP
     func appear() {
         guard !invalidated else { return }
         visible = true
+        fullScreenExitCleanupTask?.cancel()
+        fullScreenExitCleanupTask = nil
         playback.start(autoPlay: autoPlay)
     }
 
     func disappear() {
         visible = false
-        if !pictureInPicture { stop() }
+        if !pictureInPicture && !isFullScreen { stop() }
     }
 
     /// A saved file can continue in PiP after its screen disappears. The
@@ -89,14 +96,75 @@ final class LAADrivePlayerOwner: NSObject, ObservableObject, @preconcurrency AVP
 
     func invalidate(_ message: String) {
         invalidated = true
+        isFullScreen = false
+        Self.fullScreenOwners.removeValue(forKey: ObjectIdentifier(self))
         playback.reportFailure(message)
         stop()
     }
 
     private func stop() {
+        fullScreenExitCleanupTask?.cancel()
+        fullScreenExitCleanupTask = nil
         accessTask?.cancel()
         accessTask = nil
         playback.stop()
+    }
+
+    func beginFullScreenPresentation() {
+        guard !invalidated else { return }
+        fullScreenExitCleanupTask?.cancel()
+        fullScreenExitCleanupTask = nil
+        isFullScreen = true
+        Self.fullScreenOwners[ObjectIdentifier(self)] = self
+    }
+
+    func completeFullScreenPresentation(cancelled: Bool) {
+        guard cancelled else { return }
+        isFullScreen = false
+        Self.fullScreenOwners.removeValue(forKey: ObjectIdentifier(self))
+        if !visible && !pictureInPicture { stop() }
+    }
+
+    func completeFullScreenDismissal(cancelled: Bool) {
+        guard !cancelled else { return }
+        isFullScreen = false
+        Self.fullScreenOwners.removeValue(forKey: ObjectIdentifier(self))
+        // On iOS, the fullscreen dismissal transition coordinator can fire its
+        // completion block one or two run-loop turns before SwiftUI delivers
+        // `.onAppear` to the inline player view. Defer teardown briefly so a
+        // normal return to inline keeps playback alive seamlessly, while a real
+        // dismissal still stops cleanly.
+        guard !visible && !pictureInPicture else { return }
+        fullScreenExitCleanupTask?.cancel()
+        let delay = fullScreenExitCleanupDelay
+        fullScreenExitCleanupTask = Task { @MainActor [weak self] in
+            do { try await Task.sleep(for: delay) } catch { return }
+            guard let self, !Task.isCancelled, !self.visible, !self.isFullScreen, !self.pictureInPicture else { return }
+            self.stop()
+        }
+    }
+
+    func playerViewController(
+        _ playerViewController: AVPlayerViewController,
+        willBeginFullScreenPresentationWithAnimationCoordinator coordinator: any UIViewControllerTransitionCoordinator
+    ) {
+        beginFullScreenPresentation()
+        coordinator.animate(alongsideTransition: nil) { [weak self] context in
+            Task { @MainActor in
+                self?.completeFullScreenPresentation(cancelled: context.isCancelled)
+            }
+        }
+    }
+
+    func playerViewController(
+        _ playerViewController: AVPlayerViewController,
+        willEndFullScreenPresentationWithAnimationCoordinator coordinator: any UIViewControllerTransitionCoordinator
+    ) {
+        coordinator.animate(alongsideTransition: nil) { [weak self] context in
+            Task { @MainActor in
+                self?.completeFullScreenDismissal(cancelled: context.isCancelled)
+            }
+        }
     }
 
     func playerViewControllerWillStartPictureInPicture(_ playerViewController: AVPlayerViewController) {
@@ -115,12 +183,12 @@ final class LAADrivePlayerOwner: NSObject, ObservableObject, @preconcurrency AVP
 
     func playerViewController(_ playerViewController: AVPlayerViewController,
                               restoreUserInterfaceForPictureInPictureStopWithCompletionHandler completionHandler: @escaping (Bool) -> Void) {
-        completionHandler(visible)
+        completionHandler(visible || isFullScreen)
     }
 
     private func finishPictureInPicture() {
         pictureInPicture = false
-        if !visible { stop() }
+        if !visible && !isFullScreen { stop() }
         Self.pictureInPictureOwners.removeValue(forKey: ObjectIdentifier(self))
     }
 }

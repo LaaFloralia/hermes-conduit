@@ -116,9 +116,9 @@ export function createSessionRoutes({ sessions, sessionOptions, refs = null, dae
     return { status: 202, data: { ...decorate(sessions.view(result.session)), queued: result.queued === true } };
   }
 
-  async function update({ params, rawBody }) {
+  async function update({ device, params, rawBody }) {
     const body = parseObjectBody(rawBody);
-    const result = await sessions.updateSession({ id: params[0], body });
+    const result = await sessions.updateSession({ id: params[0], body, owner: Boolean(device) });
     // Archive takes the children with it and restore brings one row back:
     // re-read the complete visible set so both are released/assigned now.
     if (body.archived !== undefined) observeVisible();

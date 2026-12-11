@@ -355,7 +355,10 @@ struct LAAWorkSessionsSection: View {
     /// Archiving asks first; bringing a session back does not.
     private func toggleArchive(_ session: LAAWorkSession) {
         if session.isArchived { Task { await update(session, archived: false) }; return }
-        archivePrompt = .session(session) { Task { await update(session, archived: true) } }
+        let pinnedInTree = LAAWorkArchivePrompt.hasPinnedInTree(session, in: sessions)
+        archivePrompt = .session(session, pinnedInTree: pinnedInTree) {
+            Task { await update(session, archived: true, unpinForArchive: pinnedInTree ? true : nil) }
+        }
     }
 
     /// Moves the Session (and its children, on the Bridge) to another project.
@@ -371,10 +374,10 @@ struct LAAWorkSessionsSection: View {
         }
     }
 
-    @MainActor private func update(_ session: LAAWorkSession, favorite: Bool? = nil, archived: Bool? = nil) async {
+    @MainActor private func update(_ session: LAAWorkSession, favorite: Bool? = nil, archived: Bool? = nil, unpinForArchive: Bool? = nil) async {
         openRow = nil
-        struct Change: Encodable { let favorite: Bool?; let archived: Bool? }
-        guard let body = try? JSONEncoder().encode(Change(favorite: favorite, archived: archived)) else { return }
+        struct Change: Encodable { let favorite: Bool?; let archived: Bool?; let unpinForArchive: Bool? }
+        guard let body = try? JSONEncoder().encode(Change(favorite: favorite, archived: archived, unpinForArchive: unpinForArchive)) else { return }
         do {
             let updated: LAAWorkSession = try await LAAWorkHTTP.write(bridge, path: "/v1/sessions/\(session.id)", body: body,
                                                                      key: LAABridgeIdempotencyKey(), method: "PATCH")
@@ -386,6 +389,14 @@ struct LAAWorkSessionsSection: View {
             // Archiving takes the children along.
             if archived != nil { await load() }
         } catch let error as LAABridgeHTTPError {
+            // If a session or descendant was pinned on another device since the
+            // list loaded, ask once to confirm unpinning and archiving atomically.
+            if archived == true, unpinForArchive != true, LAAWorkArchivePrompt.isPinnedRefusal(error) {
+                archivePrompt = .pinnedRetry(session) {
+                    Task { await update(session, archived: true, unpinForArchive: true) }
+                }
+                return
+            }
             // A refused archive changes nothing: the row stays, and the
             // reason is said in full rather than in the one-line banner.
             if archived == true { archivePrompt = .refused(error); return }

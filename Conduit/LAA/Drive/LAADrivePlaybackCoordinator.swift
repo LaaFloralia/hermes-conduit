@@ -307,13 +307,13 @@ final class LAADrivePlaybackCoordinator: ObservableObject {
     }
 
     private func scheduleBufferRampIfNeeded(for item: AVPlayerItem) {
-        guard startsBufferedPlayback, bufferRampTask == nil, item.preferredForwardBufferDuration < 12 else { return }
+        guard startsBufferedPlayback, bufferRampTask == nil, item.preferredForwardBufferDuration < 20 else { return }
         let expectedGeneration = generation
         bufferRampTask = Task { @MainActor [weak self, weak item] in
-            do { try await Task.sleep(for: .milliseconds(2500)) } catch { return }
+            do { try await Task.sleep(for: .milliseconds(1000)) } catch { return }
             guard let self, let item, self.active, self.generation == expectedGeneration,
                   self.player.currentItem === item, self.state == .playing, self.failure == nil else { return }
-            item.preferredForwardBufferDuration = 12
+            item.preferredForwardBufferDuration = 20
             self.bufferRampTask = nil
         }
     }
@@ -371,7 +371,7 @@ final class LAADrivePlaybackCoordinator: ObservableObject {
         // prediction. Keep automatic waiting enabled so an empty buffer retains
         // playback intent; a native pause always cancels that waiting state.
         let position = player.currentTime().seconds
-        let minBuffered = min(0.35, max(0.1, item.duration.seconds - position))
+        let minBuffered = min(0.25, max(0.1, item.duration.seconds - position))
         guard position.isFinite, item.loadedTimeRanges.contains(where: { value in
             let range = value.timeRangeValue
             let start = range.start.seconds, end = CMTimeRangeGetEnd(range).seconds

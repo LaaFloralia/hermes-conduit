@@ -6,6 +6,8 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { startBridge } from './helpers.mjs';
 import { daemonAdapter, daemonSessionID } from '../src/sessions/daemon.mjs';
+import { PIN_LABEL } from '../src/sessions/pin-guard.mjs';
+import { BridgeError } from '../src/errors.mjs';
 import { createSessionService } from '../src/sessions/service.mjs';
 import { createSessionStore } from '../src/sessions/store.mjs';
 import { buildLifecycleContextMap, sessionDisposition } from '../src/sessions/lifecycle.mjs';
@@ -240,4 +242,184 @@ test('Bridge HTTP followup report-done/confirm and PATCH /v1/sessions/:id NEVER 
   assert.equal(after.body.data.archivedAt, null);
   assert.equal(after.body.data.favorite, true);
   assert.deepEqual(archivedViaDaemon, []);
+});
+
+test('owner-confirmed unpinForArchive archives pinned sessions while automated callers stay blocked', async (t) => {
+  const dir = mkdtempSync(join(tmpdir(), 'laa-pin-owner-archive-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const store = createSessionStore({ file: join(dir, 'sessions.json') });
+
+  const daemonAgents = [
+    { id: 'ag-home', title: '純正メモ｜LAA実装照合', workspaceId: 'lws_shared_home', status: 'idle', archivedAt: null, labels: { [PIN_LABEL]: 'true' } },
+    { id: 'ag-ded', title: 'Pinned Dedicated', workspaceId: 'lws_ded0000000000001', status: 'idle', archivedAt: null, labels: { [PIN_LABEL]: 'true' } },
+    { id: 'ag-running', title: 'Pinned Running', workspaceId: 'lws_run0000000000001', status: 'running', archivedAt: null, labels: { [PIN_LABEL]: 'true' } },
+    { id: 'ag-shared-a', title: 'Pinned Shared A', workspaceId: 'lws_shr0000000000001', status: 'idle', archivedAt: null, labels: { [PIN_LABEL]: 'true' } },
+    { id: 'ag-shared-b', title: 'Pinned Shared B', workspaceId: 'lws_shr0000000000001', status: 'idle', archivedAt: null, labels: { [PIN_LABEL]: 'true' } },
+  ];
+  const daemonWorkspaces = [
+    { id: 'lws_shared_home', workspaceKind: 'local', pinnedAt: null, archivedAt: null },
+    { id: 'lws_ded0000000000001', workspaceKind: 'local', pinnedAt: '2026-12-10T00:00:00.000Z', archivedAt: null },
+    { id: 'lws_run0000000000001', workspaceKind: 'local', pinnedAt: '2026-12-10T00:00:00.000Z', archivedAt: null },
+    { id: 'lws_shr0000000000001', workspaceKind: 'local', pinnedAt: '2026-12-10T00:00:00.000Z', archivedAt: null },
+  ];
+  const unpinnedWorkspaces = [];
+  const archivedWorkspaces = [];
+  const archivedAgents = [];
+  const labelUpdates = [];
+
+  const fakeClient = {
+    close: async () => {},
+    fetchAgent: async ({ agentId }) => ({ agent: daemonAgents.find((row) => row.id === agentId) }),
+    fetchAgents: async () => ({ entries: daemonAgents.map((agent) => ({ agent })), pageInfo: { nextCursor: null } }),
+    fetchWorkspaces: async () => ({ entries: daemonWorkspaces.filter((w) => !w.archived) }),
+    updateAgent: async (id, patch) => {
+      labelUpdates.push({ id, patch });
+      const a = daemonAgents.find((row) => row.id === id);
+      if (a && patch?.labels) {
+        a.labels = { ...(a.labels ?? {}) };
+        for (const [k, v] of Object.entries(patch.labels)) {
+          if (v === null) delete a.labels[k];
+          else a.labels[k] = String(v);
+        }
+      }
+      return { agent: a };
+    },
+    setWorkspacePinned: async (wsId, pinned) => {
+      if (!pinned) unpinnedWorkspaces.push(wsId);
+      const w = daemonWorkspaces.find((row) => row.id === wsId);
+      if (w) w.pinnedAt = pinned ? new Date().toISOString() : null;
+      return { pinnedAt: w?.pinnedAt ?? null };
+    },
+    archiveAgent: async (id) => {
+      archivedAgents.push(id);
+      const a = daemonAgents.find((row) => row.id === id);
+      if (a) a.archivedAt = new Date().toISOString();
+    },
+    archiveWorkspace: async (wsId) => {
+      archivedWorkspaces.push(wsId);
+      const w = daemonWorkspaces.find((row) => row.id === wsId);
+      if (w) w.archived = true;
+      return { error: null };
+    },
+  };
+
+  const daemon = daemonAdapter({ connect: async () => fakeClient });
+  const service = createSessionService({
+    sessionStore: store,
+    outbox: { enqueue: () => {}, ack: () => {} },
+    workspaces: [{ id: 'home', name: 'Home', cwd: '/Users/laa' }],
+    daemon,
+    run: async () => {},
+  });
+
+  const iso = new Date().toISOString();
+  const seed = (id, workspaceId, agentId, name) => store.create({
+    record: {
+      id, requestId: `req-${id}`, projectId: null, workspaceId, cwd: '/Users/laa',
+      name, profile: 'neon-high', phase: 'idle', daemonStatus: 'idle',
+      favorite: true, labels: { [PIN_LABEL]: 'true' },
+      archivedAt: null, daemonArchivedAt: null, daemonDeletedAt: null,
+      delegate: { sessionId: agentId }, createdBy: null, createdAt: iso, updatedAt: iso,
+    },
+  });
+
+  const homeId = 'ses_pin_home_owner_1';
+  const dedId = 'ses_pin_ded_owner_1';
+  const runId = 'ses_pin_run_owner_1';
+  const sharedA = 'ses_pin_shared_a_1';
+  const sharedB = 'ses_pin_shared_b_1';
+  seed(homeId, 'home', 'ag-home', '純正メモ｜LAA実装照合');
+  seed(dedId, 'lws_ded0000000000001', 'ag-ded', 'Pinned Dedicated');
+  seed(runId, 'lws_run0000000000001', 'ag-running', 'Pinned Running');
+  seed(sharedA, 'lws_shr0000000000001', 'ag-shared-a', 'Pinned Shared A');
+  seed(sharedB, 'lws_shr0000000000001', 'ag-shared-b', 'Pinned Shared B');
+
+  // 1. Automated caller (owner: false) is STILL 100% blocked even with unpinForArchive: true.
+  await assert.rejects(
+    () => service.updateSession({ id: homeId, body: { archived: true, unpinForArchive: true }, owner: false }),
+    (err) => err instanceof BridgeError && err.status === 409 && err.code === 'session_pinned',
+  );
+  assert.equal(store.get(homeId).favorite, true);
+  assert.equal(store.get(homeId).archivedAt, null);
+
+  // 2. unpinForArchive without archived: true is rejected with 400 payload_invalid.
+  await assert.rejects(
+    () => service.updateSession({ id: homeId, body: { unpinForArchive: true, favorite: false }, owner: true }),
+    (err) => err instanceof BridgeError && err.status === 400 && err.code === 'payload_invalid',
+  );
+
+  // 3. Running pinned session fails with 409 session_running BEFORE unpinning anything!
+  await assert.rejects(
+    () => service.updateSession({ id: runId, body: { archived: true, unpinForArchive: true }, owner: true }),
+    (err) => err instanceof BridgeError && err.status === 409 && err.code === 'session_running',
+  );
+  assert.equal(store.get(runId).favorite, true);
+  assert.equal(store.get(runId).archivedAt, null);
+  assert.equal(daemonAgents.find((a) => a.id === 'ag-running').labels[PIN_LABEL], 'true');
+  assert.ok(daemonWorkspaces.find((w) => w.id === 'lws_run0000000000001').pinnedAt != null);
+
+  // 4. Shared pinned workspace with another pinned session outside the tree is refused!
+  await assert.rejects(
+    () => service.updateSession({ id: sharedA, body: { archived: true, unpinForArchive: true }, owner: true }),
+    (err) => err instanceof BridgeError && err.status === 409 && err.code === 'session_pinned',
+  );
+  assert.equal(store.get(sharedA).favorite, true);
+  assert.equal(store.get(sharedB).favorite, true);
+
+  // 5. Owner-confirmed unpinForArchive succeeds on home-workspace pinned session (like 純正メモ｜LAA実装照合).
+  const homeResult = await service.updateSession({ id: homeId, body: { archived: true, unpinForArchive: true }, owner: true });
+  assert.equal(homeResult.session.favorite, false);
+  assert.ok(homeResult.session.archivedAt);
+  assert.ok(archivedAgents.includes('ag-home'));
+  assert.equal(daemonAgents.find((a) => a.id === 'ag-home').labels[PIN_LABEL], undefined);
+
+  // 6. Owner-confirmed unpinForArchive succeeds on dedicated pinned workspace: unpins & archives workspace too.
+  const dedResult = await service.updateSession({ id: dedId, body: { archived: true, unpinForArchive: true }, owner: true });
+  assert.equal(dedResult.session.favorite, false);
+  assert.ok(dedResult.session.archivedAt);
+  assert.ok(archivedAgents.includes('ag-ded'));
+  assert.ok(unpinnedWorkspaces.includes('lws_ded0000000000001'));
+  assert.ok(archivedWorkspaces.includes('lws_ded0000000000001'));
+});
+
+test('HTTP PATCH /v1/sessions/:id with owner unpinForArchive: true archives pinned session cleanly', async (t) => {
+  const archivedViaDaemon = [];
+  const bridge = await startBridge({
+    sessions: {
+      daemon: {
+        list: async () => [],
+        workspacePins: async () => [],
+        exists: async () => true,
+        setAgentPinned: async () => ({}),
+        archive: async (ids, opts) => {
+          assert.ok(opts?.allowUnpinAgentIds instanceof Set && opts.allowUnpinAgentIds.has('01a25f79-bee8-8074-9cb1-6de8fee2d647'));
+          archivedViaDaemon.push(...(Array.isArray(ids) ? ids : [ids]));
+        },
+      },
+    },
+  });
+  t.after(() => bridge.close());
+
+  const ownerToken = await bridge.token(['sessions:read', 'sessions:write']);
+  const seeded = createSessionStore({ file: join(bridge.stateDir, 'sessions.json') });
+  const iso = new Date().toISOString();
+  seeded.create({
+    record: {
+      id: 'ses_bfa46fba35b5bdf9', requestId: 'notes-pin-test', projectId: null, workspaceId: 'home', cwd: '/Users/laa',
+      name: '純正メモ｜LAA実装照合', profile: 'neon-high', phase: 'idle', daemonStatus: 'idle',
+      favorite: true, archivedAt: null, daemonArchivedAt: null, daemonDeletedAt: null,
+      delegate: { sessionId: '01a25f79-bee8-8074-9cb1-6de8fee2d647' },
+      createdBy: null, createdAt: iso, updatedAt: iso,
+    },
+  });
+  await bridge.restart();
+
+  const patchConfirmed = await bridge.request('/v1/sessions/ses_bfa46fba35b5bdf9', {
+    method: 'PATCH', token: ownerToken, key: 'pin-owner-confirm-1',
+    body: { archived: true, unpinForArchive: true },
+  });
+  assert.equal(patchConfirmed.status, 200);
+  assert.equal(patchConfirmed.body.data.favorite, false);
+  assert.ok(patchConfirmed.body.data.archivedAt);
+  assert.deepEqual(archivedViaDaemon, ['01a25f79-bee8-8074-9cb1-6de8fee2d647']);
 });

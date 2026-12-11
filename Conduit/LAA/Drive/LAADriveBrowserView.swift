@@ -251,6 +251,7 @@ struct LAADriveBrowserView: View {
             }
         }
         .onChange(of: controller.items) { _, items in
+            LAADriveStreamGrantCache.shared.prefetchVideos(items.map(\.item), account: account, bridge: bridge, limit: 3)
             guard fileType == .all, search.isEmpty else { return }
             availableKinds = Set(items.lazy.filter { !$0.item.isFolder }.map {
                 if $0.item.mimeType.hasPrefix("video/") { return .video }

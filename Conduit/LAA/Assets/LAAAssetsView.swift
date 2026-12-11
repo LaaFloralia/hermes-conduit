@@ -245,6 +245,9 @@ struct LAAAssetsView: View {
             }
         }, errorMessage: LAADrivePresentation.message, open: { entry, images in
             let currentAccount = driveAccount
+            if entry.item.isMedia {
+                LAADriveStreamGrantCache.shared.prefetch(id: entry.item.id, account: currentAccount, bridge: bridge)
+            }
             let poster = LAADriveDecodedThumbnails.value(entry: entry, revision: bridge.revision, account: currentAccount)
             if laaDesktop {
                 desktopSelected = .init(account: currentAccount, entry: entry, images: images, poster: poster)

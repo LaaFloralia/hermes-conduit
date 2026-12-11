@@ -133,14 +133,27 @@ final class LAADriveStreamGrantCache: @unchecked Sendable {
     /// Fire-and-forget grant warmup from UI surfaces that know a Drive media ID
     /// before mounting `LAADrivePlayer`.
     @MainActor
-    func prefetch(id: String, account: LAADriveAccountID, bridge: LAABridgeSession) {
+    func prefetch(id: String, account: LAADriveAccountID, bridge: LAABridgeSession, priority: TaskPriority = .userInitiated) {
         guard LAADriveData.available(bridge) else { return }
         let key = Key(revision: bridge.revision, account: account, id: id)
         if grant(for: key) != nil { return }
-        Task(priority: .userInitiated) {
+        Task(priority: priority) {
             _ = try? await self.grantOrFetch(for: key) {
                 try await bridge.driveStreamGrant(id: id, account: account)
             }
+        }
+    }
+
+    /// Proactively warms direct stream grants for the first few visible videos in
+    /// a folder listing so tapping a video skips the 400-950 ms Bridge grant RTT.
+    @MainActor
+    func prefetchVideos(_ items: [LAADriveItem], account: LAADriveAccountID, bridge: LAABridgeSession, limit: Int = 3) {
+        guard LAADriveData.available(bridge), limit > 0 else { return }
+        var count = 0
+        for item in items where item.isMedia && item.downloadable == true && (item.size ?? 0) > 0 {
+            prefetch(id: item.id, account: account, bridge: bridge, priority: .utility)
+            count += 1
+            if count >= limit { break }
         }
     }
 
@@ -500,15 +513,23 @@ final class LAADriveByteRangeCache: @unchecked Sendable {
 enum LAADriveDirectStream {
     /// Minimum coalesced range window for small AVFoundation header/tail probes.
     static let probeWindowBytes: Int64 = 512 * 1024
+    /// Initial head warmup window fetched on open (`0..<4 MiB`) so startup
+    /// delivers both `moov` and the first seconds of video in a single Google
+    /// Drive TTFB without a second round-trip at 512 KiB.
+    static let initialWarmupBytes: Int64 = 4 * 1024 * 1024
+    /// Continuation read-ahead window prefetched when AVFoundation pauses a
+    /// `toEnd` request after filling its forward buffer.
+    static let continuationReadAheadBytes: Int64 = 4 * 1024 * 1024
     /// Maximum head prefix cached per video for instant re-probes and re-opens.
-    static let headCacheLimit: Int64 = 2 * 1024 * 1024
+    static let headCacheLimit: Int64 = 4 * 1024 * 1024
     /// Tail window cached for non-faststart MP4 `moov` atoms.
     static let tailCacheLimit: Int64 = 512 * 1024
-    /// Ranges larger than 2 MiB use a paired 2-stream sliding window (empirically
-    /// doubles Google Drive throughput without hitting >2-stream throttling).
+    /// Ranges larger than 2 MiB use a 4-slot progressive sliding pipeline.
     static let parallelThresholdBytes: Int64 = 2 * 1024 * 1024
-    /// Per-segment byte size for paired 2-stream downloads (bounds lookahead RAM to <= 2 MiB).
+    /// Per-segment byte size for parallel downloads.
     static let parallelChunkBytes: Int64 = 2 * 1024 * 1024
+    /// Concurrent progressive segment slots kept in flight for large ranges.
+    static let parallelConcurrency: Int = 4
 
     /// No cache, no cookies: the token travels only in this request's header.
     static let session: URLSession = {
@@ -517,7 +538,7 @@ enum LAADriveDirectStream {
         configuration.urlCache = nil
         configuration.httpCookieStorage = nil
         configuration.httpShouldSetCookies = false
-        configuration.httpMaximumConnectionsPerHost = 6
+        configuration.httpMaximumConnectionsPerHost = 8
         configuration.waitsForConnectivity = false
         configuration.timeoutIntervalForRequest = 30
         return URLSession(configuration: configuration)
@@ -589,108 +610,200 @@ enum LAADriveDirectStream {
         }
     }
 
+    private final class ProgressiveSegment: @unchecked Sendable {
+        let start: Int64
+        let end: Int64
+        private let lock = NSLock()
+        private var chunks: [Data] = []
+        private var completed = false
+        private var failure: Error?
+        private var waiter: CheckedContinuation<Void, Never>?
+        private var task: Task<Void, Never>?
+
+        init(start: Int64, end: Int64) {
+            self.start = start
+            self.end = end
+        }
+
+        func startTask(_ body: @escaping @Sendable (ProgressiveSegment) async -> Void) {
+            let created = Task(priority: .userInitiated) {
+                await body(self)
+            }
+            lock.withLock { task = created }
+        }
+
+        func cancel() {
+            let (running, cont): (Task<Void, Never>?, CheckedContinuation<Void, Never>?) = lock.withLock {
+                completed = true
+                let t = task
+                task = nil
+                let w = waiter
+                waiter = nil
+                return (t, w)
+            }
+            running?.cancel()
+            cont?.resume()
+        }
+
+        func push(_ data: Data) {
+            guard !data.isEmpty else { return }
+            let cont: CheckedContinuation<Void, Never>? = lock.withLock {
+                guard !completed else { return nil }
+                chunks.append(data)
+                let w = waiter
+                waiter = nil
+                return w
+            }
+            cont?.resume()
+        }
+
+        func finish(error: Error? = nil) {
+            let cont: CheckedContinuation<Void, Never>? = lock.withLock {
+                guard !completed else { return nil }
+                completed = true
+                if failure == nil { failure = error }
+                let w = waiter
+                waiter = nil
+                return w
+            }
+            cont?.resume()
+        }
+
+        func drain(deliver: (Data) -> Void) async throws -> Int64 {
+            var delivered: Int64 = 0
+            while true {
+                if Task.isCancelled {
+                    cancel()
+                    return delivered
+                }
+                enum Step {
+                    case chunks([Data])
+                    case wait
+                    case done(Error?)
+                }
+                let step: Step = lock.withLock {
+                    if !chunks.isEmpty {
+                        let batch = chunks
+                        chunks.removeAll(keepingCapacity: true)
+                        return .chunks(batch)
+                    }
+                    if completed {
+                        return .done(failure)
+                    }
+                    return .wait
+                }
+                switch step {
+                case .chunks(let batch):
+                    for chunk in batch {
+                        if Task.isCancelled {
+                            cancel()
+                            return delivered
+                        }
+                        delivered += Int64(chunk.count)
+                        deliver(chunk)
+                    }
+                case .done(let error):
+                    if let error { throw error }
+                    return delivered
+                case .wait:
+                    await withTaskCancellationHandler {
+                        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+                            let resumeNow: Bool = lock.withLock {
+                                if !chunks.isEmpty || completed || Task.isCancelled { return true }
+                                waiter = cont
+                                return false
+                            }
+                            if resumeNow { cont.resume() }
+                        }
+                    } onCancel: {
+                        self.cancel()
+                    }
+                }
+            }
+        }
+    }
+
     /// Streams bytes `from..<to` of the grant's media into `deliver`, in order.
     /// Runs completely off the main actor; returns early without throwing on cancellation.
-    /// Ranges above `parallelThresholdBytes` use a continuous 2-slot sliding pipeline:
-    /// segment 0 streams progressively while segment 1 downloads concurrently; as soon as
-    /// each segment finishes, the next segment launches immediately before draining the
-    /// buffered segment, eliminating the stop-and-wait RTT stall every 4 MiB while
-    /// keeping lookahead RAM bounded to <= 2 MiB.
+    /// Ranges above `parallelThresholdBytes` use a 4-slot progressive sliding pipeline:
+    /// every segment streams progressively as packets arrive (zero full-chunk blocking),
+    /// and optional `onSegmentChunk` writes lookahead bytes straight into the byte-range
+    /// cache as they arrive so AVFoundation cancellations never waste downloaded bytes.
     static func stream(grant: LAADriveStreamGrant, from: Int64, to: Int64,
-                       session: URLSession = Self.session, deliver: (Data) -> Void) async throws {
+                       session: URLSession = Self.session,
+                       maxConcurrency: Int = Self.parallelConcurrency,
+                       onSegmentChunk: (@Sendable (Int64, Data) -> Void)? = nil,
+                       deliver: (Data) -> Void) async throws {
         guard from >= 0, from < to, to <= grant.size else { throw LAADriveDirectError.unavailable }
         if to - from <= parallelThresholdBytes {
-            try await streamSingle(grant: grant, from: from, to: to, session: session, deliver: deliver)
+            var cursor = from
+            try await streamSingle(grant: grant, from: from, to: to, session: session) { chunk in
+                let chunkStart = cursor
+                cursor += Int64(chunk.count)
+                onSegmentChunk?(chunkStart, chunk)
+                deliver(chunk)
+            }
             return
         }
 
         let chunkSize = parallelChunkBytes
-        let firstEnd = min(to, from + chunkSize)
-        var nextStart = firstEnd
-        var inflight: (start: Int64, end: Int64, task: Task<Data, Error>)? = nil
+        let slots = max(1, maxConcurrency)
+        var nextStart = from
+        var window: [ProgressiveSegment] = []
+        window.reserveCapacity(slots)
 
-        func launchNext() -> (start: Int64, end: Int64, task: Task<Data, Error>)? {
+        func launchNext() -> ProgressiveSegment? {
             guard nextStart < to, !Task.isCancelled else { return nil }
             let segStart = nextStart
             let segEnd = min(to, segStart + chunkSize)
             nextStart = segEnd
-            let task = Task(priority: .userInitiated) {
-                try await downloadSegment(grant: grant, from: segStart, to: segEnd, session: session)
-            }
-            return (segStart, segEnd, task)
-        }
-
-        inflight = launchNext()
-        defer { inflight?.task.cancel() }
-
-        // Stream segment 0 progressively for immediate first-byte delivery while segment 1 prefetches.
-        var deliveredFirst: Int64 = 0
-        do {
-            try await withTaskCancellationHandler {
-                try await streamSingle(grant: grant, from: from, to: firstEnd, session: session) { chunk in
-                    deliveredFirst += Int64(chunk.count)
-                    deliver(chunk)
+            let seg = ProgressiveSegment(start: segStart, end: segEnd)
+            seg.startTask { target in
+                var segCursor = segStart
+                do {
+                    try await streamSingle(grant: grant, from: segStart, to: segEnd, session: session) { chunk in
+                        let offset = segCursor
+                        segCursor += Int64(chunk.count)
+                        onSegmentChunk?(offset, chunk)
+                        target.push(chunk)
+                    }
+                    target.finish()
+                } catch {
+                    target.finish(error: error)
                 }
-            } onCancel: {
-                inflight?.task.cancel()
             }
-        } catch {
-            inflight?.task.cancel()
-            throw error
+            return seg
         }
-        if Task.isCancelled { return }
-        guard from + deliveredFirst >= firstEnd else { return }
 
-        // Continuous 2-slot sliding loop: the instant one segment finishes, launch the
-        // next segment BEFORE awaiting the already-running segment so 2 HTTP ranges stay
-        // saturated end-to-end with zero stop-and-wait RTT gaps.
-        while let current = inflight {
-            if Task.isCancelled { current.task.cancel(); return }
-            let upcoming = launchNext()
-            let buffered: Data
+        for _ in 0..<slots {
+            guard let seg = launchNext() else { break }
+            window.append(seg)
+        }
+        defer {
+            for seg in window { seg.cancel() }
+        }
+
+        while !window.isEmpty {
+            if Task.isCancelled { return }
+            let current = window.removeFirst()
+            let delivered: Int64
             do {
-                buffered = try await withTaskCancellationHandler {
-                    try await current.task.value
+                delivered = try await withTaskCancellationHandler {
+                    try await current.drain(deliver: deliver)
                 } onCancel: {
-                    current.task.cancel()
-                    upcoming?.task.cancel()
+                    current.cancel()
                 }
             } catch {
-                upcoming?.task.cancel()
+                current.cancel()
                 throw error
             }
-            if Task.isCancelled {
-                upcoming?.task.cancel()
-                return
+            if Task.isCancelled { return }
+            let expectedCount = current.end - current.start
+            guard delivered >= expectedCount else { return }
+            if let next = launchNext() {
+                window.append(next)
             }
-
-            let expectedCount = Int(current.end - current.start)
-            var sliceOffset = 0
-            let sliceStep = 128 * 1024
-            while sliceOffset < buffered.count {
-                if Task.isCancelled {
-                    upcoming?.task.cancel()
-                    return
-                }
-                let sliceEnd = min(buffered.count, sliceOffset + sliceStep)
-                deliver(buffered.subdata(in: sliceOffset..<sliceEnd))
-                sliceOffset = sliceEnd
-            }
-            guard buffered.count >= expectedCount else {
-                upcoming?.task.cancel()
-                return
-            }
-            inflight = upcoming
         }
-    }
-
-    private static func downloadSegment(grant: LAADriveStreamGrant, from: Int64, to: Int64, session: URLSession) async throws -> Data {
-        var collected = Data()
-        collected.reserveCapacity(Int(to - from))
-        try await streamSingle(grant: grant, from: from, to: to, session: session) { chunk in
-            collected.append(chunk)
-        }
-        return collected
     }
 
     private static func streamSingle(grant: LAADriveStreamGrant, from: Int64, to: Int64,
@@ -700,6 +813,7 @@ enum LAADriveDirectStream {
         request.setValue("Bearer \(grant.token)", forHTTPHeaderField: "Authorization")
         request.setValue("bytes=\(from)-\(to - 1)", forHTTPHeaderField: "Range")
         request.setValue("identity", forHTTPHeaderField: "Accept-Encoding")
+        request.assumesHTTP3Capable = true
         let events = AsyncThrowingStream<Event, Error> { continuation in
             let loader = Loader(continuation, requestedLength: to - from)
             let task = session.dataTask(with: request)

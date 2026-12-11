@@ -332,6 +332,10 @@ struct LAADrivePreviewView: View {
                         }
                     }
                 }
+                .task(id: "\(account.rawValue):\(currentMedia.id)") {
+                    let siblings = media.filter { $0.id != currentMedia.id }
+                    LAADriveStreamGrantCache.shared.prefetchVideos(siblings, account: account, bridge: bridge, limit: 2)
+                }
             } else if item.isImage, images.count > 1 {
                 LAADriveImagePager(items: images, initialID: item.id, account: account)
             } else if let data {

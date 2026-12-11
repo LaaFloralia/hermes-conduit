@@ -80,6 +80,7 @@ enum LAAWorkHTTP {
         case "session_stopped": return "停止済みまたは停止確認中です。停止が確認できた後、後継セッションを開始できます。"
         case "session_busy": return "セッションは実行中です。完了してから追加指示を送れます。"
         case "session_running": return "実行中または判断待ちのセッションがあります。止めてからアーカイブしてください。"
+        case "session_pinned": return "ピン留め中のセッションはそのままアーカイブできません。ピン留めを解除してアーカイブしてください。"
         case "message_limit_reached": return "このセッションは追加指示の上限に達しました。"
         case "message_id_conflict": return "送信IDが別の内容と衝突しました。ログと送信状況を確認してください。"
         case "model_effort_mismatch": return "要求したモデル・推論設定と実際の状態が一致しません。実行状況を確認してください。"

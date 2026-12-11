@@ -229,9 +229,11 @@ export function daemonAdapter({ connect = connectDaemon, now = () => Date.now(),
     /// Archive these agents in Paseo. Paseo interrupts a running turn and
     /// closes labelled children with their parent, so a tree with anything at
     /// work is refused whole. A pinned session or a session in a pinned workspace
-    /// is unconditionally refused and NEVER unpinned automatically. A workspace
-    /// left empty goes too (only if unpinned and non-worktree).
-    archive: (ids, { protectedWorkspaceIds = null, protectedAgentIds = null } = {}) => call(async (c) => {
+    /// is unconditionally refused unless the owner explicitly confirmed unpinning
+    /// and archiving this exact tree (`allowUnpinAgentIds`). Even then, running
+    /// checks run BEFORE any pin is cleared, and workspaces shared with another
+    /// pinned session outside the tree are never unpinned or archived.
+    archive: (ids, { protectedWorkspaceIds = null, protectedAgentIds = null, allowUnpinAgentIds = null } = {}) => call(async (c) => {
       const agents = await directory(c);
       const workspaces = await activeWorkspaces(c);
       const pinnedWorkspaceIds = new Set(workspaces
@@ -248,14 +250,45 @@ export function daemonAdapter({ connect = connectDaemon, now = () => Date.now(),
         }
       }
       const rows = agents.filter((a) => tree.has(a.id));
+      const allowUnpin = allowUnpinAgentIds instanceof Set && allowUnpinAgentIds.size > 0
+        && ids.length > 0 && ids.every((id) => allowUnpinAgentIds.has(id));
       for (const a of rows) {
-        if (isPinnedLabel(a.labels)
-          || protectedAgentIds?.has(a.id)
-          || (a.workspaceId && (pinnedWorkspaceIds.has(a.workspaceId) || protectedWorkspaceIds?.has(a.workspaceId)))) {
-          throw conflict('session_pinned', 'a pinned session in this tree cannot be archived; unpin it explicitly first');
+        if (!allowUnpin) {
+          if (isPinnedLabel(a.labels)
+            || protectedAgentIds?.has(a.id)
+            || (a.workspaceId && (pinnedWorkspaceIds.has(a.workspaceId) || protectedWorkspaceIds?.has(a.workspaceId)))) {
+            throw conflict('session_pinned', 'a pinned session in this tree cannot be archived; unpin it explicitly first');
+          }
+          continue;
+        }
+        if (a.workspaceId && protectedWorkspaceIds?.has(a.workspaceId)) {
+          throw conflict('session_pinned', 'another pinned session outside this tree shares the workspace');
+        }
+        if (a.workspaceId) {
+          const otherPinnedInWorkspace = agents.some((other) => other.workspaceId === a.workspaceId
+            && !tree.has(other.id) && !other.archivedAt
+            && (isPinnedLabel(other.labels) || protectedAgentIds?.has(other.id)));
+          if (otherPinnedInWorkspace) {
+            throw conflict('session_pinned', 'another pinned session outside this tree shares the workspace');
+          }
         }
       }
       if (rows.some((a) => !a.archivedAt && isBusy(a))) throw conflict('session_running', 'a session in this tree is still running');
+      if (allowUnpin) {
+        for (const a of rows) {
+          if (isPinnedLabel(a.labels) && typeof c.updateAgent === 'function') {
+            await c.updateAgent(a.id, { labels: { [PIN_LABEL]: null } });
+          }
+        }
+        const workspacesToUnpin = new Set(rows.map((a) => a.workspaceId).filter((wsId) => wsId && pinnedWorkspaceIds.has(wsId)));
+        for (const wsId of workspacesToUnpin) {
+          const otherActiveInWorkspace = agents.some((other) => other.workspaceId === wsId && !tree.has(other.id) && !other.archivedAt);
+          if (!otherActiveInWorkspace && typeof c.setWorkspacePinned === 'function') {
+            await c.setWorkspacePinned(wsId, false);
+            pinnedWorkspaceIds.delete(wsId);
+          }
+        }
+      }
       for (const a of rows) {
         if (!a.archivedAt && !(await agent(c, a.id)).archivedAt) await c.archiveAgent(a.id);
       }
@@ -264,8 +297,8 @@ export function daemonAdapter({ connect = connectDaemon, now = () => Date.now(),
       for (const entry of await activeWorkspaces(c)) {
         const wsId = entry?.id ?? entry?.workspace?.id;
         if (typeof wsId !== 'string' || !emptied.has(wsId) || entry.workspaceKind === 'worktree') continue;
-        // Unconditional invariant: never unpin and never archive a pinned workspace.
-        if ((entry?.pinnedAt ?? entry?.workspace?.pinnedAt) != null || protectedWorkspaceIds?.has(wsId)) continue;
+        // Unconditional invariant: never archive a workspace that is still pinned.
+        if ((entry?.pinnedAt ?? entry?.workspace?.pinnedAt) != null || pinnedWorkspaceIds.has(wsId) || protectedWorkspaceIds?.has(wsId)) continue;
         const result = await c.archiveWorkspace(wsId);
         if (result?.error) throw new Error(result.error);
       }

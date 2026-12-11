@@ -184,6 +184,7 @@ private final class LAADriveStreamEngine: @unchecked Sendable {
 
     private var headPrefetchTask: Task<Void, Never>?
     private var headPrefetchActive = false
+    private var headPrefetchEnd: Int64 = LAADriveDirectStream.initialWarmupBytes
     private var headPrefetchGeneration: UInt64 = 0
     private var headWaiters: [UUID: CheckedContinuation<Void, Never>] = [:]
 
@@ -192,6 +193,14 @@ private final class LAADriveStreamEngine: @unchecked Sendable {
     private var tailPrefetchRange: Range<Int64>?
     private var tailPrefetchGeneration: UInt64 = 0
     private var tailWaiters: [UUID: CheckedContinuation<Void, Never>] = [:]
+
+    private var continuationPrefetchTask: Task<Void, Never>?
+    private var continuationPrefetchActive = false
+    private var continuationPrefetchRange: Range<Int64>?
+    private var continuationPrefetchGeneration: UInt64 = 0
+    private var continuationWaiters: [UUID: CheckedContinuation<Void, Never>] = [:]
+
+    private var closed = false
 
     init(item: LAADriveItem, account: LAADriveAccountID, bridge: LAABridgeSession, studioPath: String?) {
         self.item = item
@@ -205,11 +214,13 @@ private final class LAADriveStreamEngine: @unchecked Sendable {
         LAADriveByteRangeCache.Key(account: account, id: item.id, version: version ?? "session:\(sessionCacheNonce)")
     }
 
-    func cancelWarmup() {
-        let (headTask, headConts, tailTask, tailConts): (
+    func cancelWarmup(closing: Bool = true) {
+        let (headTask, headConts, tailTask, tailConts, contTask, contWaiters): (
+            Task<Void, Never>?, [CheckedContinuation<Void, Never>],
             Task<Void, Never>?, [CheckedContinuation<Void, Never>],
             Task<Void, Never>?, [CheckedContinuation<Void, Never>]
         ) = lock.withLock {
+            if closing { closed = true }
             headPrefetchGeneration &+= 1
             headPrefetchActive = false
             let ht = headPrefetchTask
@@ -224,20 +235,31 @@ private final class LAADriveStreamEngine: @unchecked Sendable {
             tailPrefetchTask = nil
             let tc = Array(tailWaiters.values)
             tailWaiters.removeAll()
-            return (ht, hc, tt, tc)
+
+            continuationPrefetchGeneration &+= 1
+            continuationPrefetchActive = false
+            continuationPrefetchRange = nil
+            let ct = continuationPrefetchTask
+            continuationPrefetchTask = nil
+            let cw = Array(continuationWaiters.values)
+            continuationWaiters.removeAll()
+            return (ht, hc, tt, tc, ct, cw)
         }
         headTask?.cancel()
         tailTask?.cancel()
+        contTask?.cancel()
         for cont in headConts { cont.resume() }
         for cont in tailConts { cont.resume() }
+        for cont in contWaiters { cont.resume() }
     }
 
     /// Resets sticky refusal/circuit-breaker latches and stale cached grant on explicit Retry.
     func resetForRetry(bridgeRevision: Int) {
-        cancelWarmup()
+        cancelWarmup(closing: false)
         let cacheKey = LAADriveStreamGrantCache.Key(revision: bridgeRevision, account: account, id: item.id)
         LAADriveStreamGrantCache.shared.invalidate(cacheKey)
         lock.withLock {
+            closed = false
             directPermanentRefusal = false
             directBlockedUntil = nil
             directFailures = 0
@@ -249,9 +271,11 @@ private final class LAADriveStreamEngine: @unchecked Sendable {
     func startDirectWarmup() {
         guard studioPath == nil else { return }
         let (oldHead, gen): (Task<Void, Never>?, UInt64) = lock.withLock {
+            closed = false
             let old = headPrefetchTask
             headPrefetchGeneration &+= 1
             headPrefetchActive = true
+            headPrefetchEnd = LAADriveDirectStream.initialWarmupBytes
             return (old, headPrefetchGeneration)
         }
         oldHead?.cancel()
@@ -260,10 +284,14 @@ private final class LAADriveStreamEngine: @unchecked Sendable {
             guard let self, let grant = await self.directPlaybackGrant(), !Task.isCancelled else { return }
             let version = grant.version ?? self.lock.withLock { self.resolvedVersion }
             let key = self.byteCacheKey(version: version)
-            let headEnd = min(grant.size, LAADriveDirectStream.probeWindowBytes)
+            let headEnd = min(grant.size, LAADriveDirectStream.initialWarmupBytes)
             guard headEnd > 0 else { return }
+            self.lock.withLock {
+                if self.headPrefetchGeneration == gen { self.headPrefetchEnd = headEnd }
+            }
 
-            if let cachedHead = LAADriveByteRangeCache.shared.read(key: key, offset: 0, maxLength: Int(headEnd)) {
+            if let cachedHead = LAADriveByteRangeCache.shared.read(key: key, offset: 0, maxLength: Int(headEnd)),
+               Int64(cachedHead.count) >= headEnd {
                 self.maybeStartTailMoovPrefetch(headData: cachedHead, grant: grant, cacheKey: key)
                 return
             }
@@ -272,7 +300,18 @@ private final class LAADriveStreamEngine: @unchecked Sendable {
             var headSample = Data()
             headSample.reserveCapacity(min(Int(headEnd), 64 * 1024))
             var inspectedTail = false
-            try? await LAADriveDirectStream.stream(grant: grant, from: 0, to: headEnd) { [weak self] chunk in
+            // Warm `0..<4 MiB` with 2-way concurrency so `0..<2 MiB` gets full
+            // first-byte priority for instant TTFF while `2..<4 MiB` prefetches
+            // concurrently with zero second-request TTFB gap.
+            try? await LAADriveDirectStream.stream(
+                grant: grant,
+                from: 0,
+                to: headEnd,
+                maxConcurrency: 2,
+                onSegmentChunk: { segStart, segChunk in
+                    LAADriveByteRangeCache.shared.store(key: key, start: segStart, data: segChunk, fileSize: grant.size)
+                }
+            ) { [weak self] chunk in
                 guard let self else { return }
                 LAADriveByteRangeCache.shared.store(key: key, start: cursor, data: chunk, fileSize: grant.size)
                 cursor += Int64(chunk.count)
@@ -305,23 +344,34 @@ private final class LAADriveStreamEngine: @unchecked Sendable {
 
     private func maybeStartTailMoovPrefetch(layout: LAAMP4Layout, grant: LAADriveStreamGrant, cacheKey: LAADriveByteRangeCache.Key) {
         guard case .tailMoov(let moovOffset, let moovLength) = layout, moovLength > 0 else { return }
-        let moovEnd = min(grant.size, moovOffset + moovLength)
-        guard moovOffset < moovEnd else { return }
-        if LAADriveByteRangeCache.shared.read(key: cacheKey, offset: moovOffset, maxLength: 1) != nil { return }
+        // AVFoundation aligns tail reads down to 4 KiB/8 KiB boundaries before `moov`
+        // (e.g. requesting 8,323,072 when `moov` starts at 8,330,009). Aligning down
+        // to at least 64 KiB before EOF turns the tail probe into a 0 ms cache hit.
+        let alignedStart = max(0, min(moovOffset, grant.size - 64 * 1024) & ~Int64(4095))
+        let tailEnd = min(grant.size, max(moovOffset + moovLength, alignedStart + LAADriveDirectStream.probeWindowBytes))
+        guard alignedStart < tailEnd else { return }
+        if LAADriveByteRangeCache.shared.read(key: cacheKey, offset: alignedStart, maxLength: 1) != nil { return }
 
         let (oldTail, gen): (Task<Void, Never>?, UInt64) = lock.withLock {
             let old = tailPrefetchTask
             tailPrefetchGeneration &+= 1
             tailPrefetchActive = true
-            tailPrefetchRange = moovOffset..<moovEnd
+            tailPrefetchRange = alignedStart..<tailEnd
             return (old, tailPrefetchGeneration)
         }
         oldTail?.cancel()
         let task = Task(priority: .userInitiated) { [weak self] in
             defer { self?.finishTailPrefetch(generation: gen) }
             guard let self, !Task.isCancelled else { return }
-            var cursor = moovOffset
-            try? await LAADriveDirectStream.stream(grant: grant, from: moovOffset, to: moovEnd) { [weak self] chunk in
+            var cursor = alignedStart
+            try? await LAADriveDirectStream.stream(
+                grant: grant,
+                from: alignedStart,
+                to: tailEnd,
+                onSegmentChunk: { segStart, segChunk in
+                    LAADriveByteRangeCache.shared.store(key: cacheKey, start: segStart, data: segChunk, fileSize: grant.size)
+                }
+            ) { [weak self] chunk in
                 guard let self else { return }
                 LAADriveByteRangeCache.shared.store(key: cacheKey, start: cursor, data: chunk, fileSize: grant.size)
                 cursor += Int64(chunk.count)
@@ -331,6 +381,96 @@ private final class LAADriveStreamEngine: @unchecked Sendable {
         lock.withLock {
             if tailPrefetchGeneration == gen { tailPrefetchTask = task } else { task.cancel() }
         }
+    }
+
+    /// Keeps a bounded 4 MiB continuation window warming when AVFoundation cancels a
+    /// `toEnd` request after filling its forward buffer, eliminating the ~1s Google
+    /// Drive TTFB stall when AVFoundation opens its next sequential read.
+    private func startContinuationPrefetch(from startOffset: Int64, grant: LAADriveStreamGrant, cacheKey: LAADriveByteRangeCache.Key) {
+        let prefetchEnd = min(grant.size, startOffset + LAADriveDirectStream.continuationReadAheadBytes)
+        guard startOffset > 0, startOffset < prefetchEnd else { return }
+        if LAADriveByteRangeCache.shared.read(key: cacheKey, offset: startOffset, maxLength: 64 * 1024) != nil { return }
+        let (shouldStart, oldTask, gen): (Bool, Task<Void, Never>?, UInt64) = lock.withLock {
+            guard !closed else { return (false, nil, 0) }
+            if continuationPrefetchActive, let existing = continuationPrefetchRange,
+               startOffset >= existing.lowerBound && startOffset < existing.upperBound {
+                return (false, nil, 0)
+            }
+            let old = continuationPrefetchTask
+            continuationPrefetchGeneration &+= 1
+            continuationPrefetchActive = true
+            continuationPrefetchRange = startOffset..<prefetchEnd
+            return (true, old, continuationPrefetchGeneration)
+        }
+        guard shouldStart else { return }
+        oldTask?.cancel()
+        let task = Task(priority: .utility) { [weak self] in
+            defer { self?.finishContinuationPrefetch(generation: gen) }
+            guard let self, !Task.isCancelled else { return }
+            var cursor = startOffset
+            try? await LAADriveDirectStream.stream(
+                grant: grant,
+                from: startOffset,
+                to: prefetchEnd,
+                maxConcurrency: 2,
+                onSegmentChunk: { segStart, segChunk in
+                    LAADriveByteRangeCache.shared.store(key: cacheKey, start: segStart, data: segChunk, fileSize: grant.size)
+                }
+            ) { [weak self] chunk in
+                guard let self else { return }
+                LAADriveByteRangeCache.shared.store(key: cacheKey, start: cursor, data: chunk, fileSize: grant.size)
+                cursor += Int64(chunk.count)
+                self.notifyContinuationProgress()
+            }
+        }
+        lock.withLock {
+            if !closed && continuationPrefetchGeneration == gen { continuationPrefetchTask = task } else { task.cancel() }
+        }
+    }
+
+    private func finishContinuationPrefetch(generation: UInt64) {
+        let waiters: [CheckedContinuation<Void, Never>] = lock.withLock {
+            guard continuationPrefetchGeneration == generation else { return [] }
+            continuationPrefetchActive = false
+            continuationPrefetchRange = nil
+            let pending = Array(continuationWaiters.values)
+            continuationWaiters.removeAll()
+            return pending
+        }
+        for cont in waiters { cont.resume() }
+    }
+
+    private func notifyContinuationProgress() {
+        let waiters: [CheckedContinuation<Void, Never>] = lock.withLock {
+            guard !continuationWaiters.isEmpty else { return [] }
+            let pending = Array(continuationWaiters.values)
+            continuationWaiters.removeAll()
+            return pending
+        }
+        for cont in waiters { cont.resume() }
+    }
+
+    private func waitForContinuationProgress() async throws {
+        try Task.checkCancellation()
+        let active = lock.withLock { continuationPrefetchActive }
+        guard active else { return }
+        let waiterID = UUID()
+        try await withTaskCancellationHandler {
+            await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+                let shouldResumeNow: Bool = lock.withLock {
+                    if !continuationPrefetchActive || Task.isCancelled { return true }
+                    continuationWaiters[waiterID] = cont
+                    return false
+                }
+                if shouldResumeNow { cont.resume() }
+            }
+        } onCancel: {
+            let cont: CheckedContinuation<Void, Never>? = lock.withLock {
+                continuationWaiters.removeValue(forKey: waiterID)
+            }
+            cont?.resume()
+        }
+        try Task.checkCancellation()
     }
 
     private func finishHeadPrefetch(generation: UInt64) {
@@ -542,8 +682,8 @@ private final class LAADriveStreamEngine: @unchecked Sendable {
             }
             guard offset < end else { return }
 
-            // 2. Join in-flight head warmup (`0..<512 KiB`) without duplicate downloads.
-            while offset < LAADriveDirectStream.probeWindowBytes, lock.withLock({ headPrefetchActive }) {
+            // 2. Join in-flight head warmup (`0..<4 MiB`) without duplicate downloads.
+            while lock.withLock({ headPrefetchActive && offset < headPrefetchEnd }) {
                 let remaining = Int(min(Int64(512 * 1024), end - offset))
                 if let hit = LAADriveByteRangeCache.shared.read(key: cacheKey, offset: offset, maxLength: remaining) {
                     handle.respond(hit)
@@ -567,6 +707,20 @@ private final class LAADriveStreamEngine: @unchecked Sendable {
                     continue
                 }
                 try await waitForTailProgress()
+            }
+
+            // 4. Join in-flight continuation read-ahead without duplicate downloads.
+            while let contRange = lock.withLock({ continuationPrefetchActive ? continuationPrefetchRange : nil }),
+                  offset >= contRange.lowerBound && offset < contRange.upperBound {
+                let remaining = Int(min(Int64(512 * 1024), end - offset))
+                if let hit = LAADriveByteRangeCache.shared.read(key: cacheKey, offset: offset, maxLength: remaining) {
+                    handle.respond(hit)
+                    offset += Int64(hit.count)
+                    servedFromCache = true
+                    if offset >= end { return }
+                    continue
+                }
+                try await waitForContinuationProgress()
             }
 
             while offset < end {
@@ -596,11 +750,18 @@ private final class LAADriveStreamEngine: @unchecked Sendable {
 
             do {
                 var cursor = startOffset
-                try await LAADriveDirectStream.stream(grant: grant, from: startOffset, to: fetchEnd) { chunk in
+                try await LAADriveDirectStream.stream(
+                    grant: grant,
+                    from: startOffset,
+                    to: fetchEnd,
+                    onSegmentChunk: { segStart, segChunk in
+                        // Write through all 4 concurrent lookahead segments into RAM cache as
+                        // chunks arrive so AVFoundation cancellations never waste downloaded bytes.
+                        LAADriveByteRangeCache.shared.store(key: cacheKey, start: segStart, data: segChunk, fileSize: grant.size)
+                    }
+                ) { chunk in
                     let chunkStart = cursor
                     cursor += Int64(chunk.count)
-                    // Cache head, tail, probe windows, and sliding mid-video playback segments (32 MiB/file LRU).
-                    LAADriveByteRangeCache.shared.store(key: cacheKey, start: chunkStart, data: chunk, fileSize: grant.size)
                     if chunkStart < end {
                         let room = Int(end - chunkStart)
                         let slice = chunk.count > room ? Data(chunk.prefix(room)) : chunk
@@ -611,6 +772,9 @@ private final class LAADriveStreamEngine: @unchecked Sendable {
                     }
                 }
                 offset = startOffset + deliveredInPass
+                if Task.isCancelled, dataRequest.requestsAllDataToEndOfResource, offset > 0, offset < grant.size {
+                    startContinuationPrefetch(from: offset, grant: grant, cacheKey: cacheKey)
+                }
             } catch LAADriveDirectError.unauthorized where !refreshed {
                 offset = startOffset + deliveredInPass
                 refreshed = true
@@ -629,6 +793,12 @@ private final class LAADriveStreamEngine: @unchecked Sendable {
                 let backoffMs = stalls == 1 ? 150 : (stalls == 2 ? 400 : 800)
                 try await Task.sleep(for: .milliseconds(backoffMs))
                 continue
+            } catch is CancellationError {
+                offset = startOffset + deliveredInPass
+                if dataRequest.requestsAllDataToEndOfResource, offset > 0, offset < grant.size {
+                    startContinuationPrefetch(from: offset, grant: grant, cacheKey: cacheKey)
+                }
+                throw CancellationError()
             } catch {
                 offset = startOffset + deliveredInPass
                 throw error

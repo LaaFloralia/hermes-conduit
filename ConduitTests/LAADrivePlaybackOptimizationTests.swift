@@ -226,6 +226,108 @@ final class LAADrivePlaybackOptimizationTests: XCTestCase {
         XCTAssertEqual(resetCalls, 1)
         XCTAssertEqual(openCalls, 2)
     }
+
+    @MainActor
+    func testFullScreenPresentationPreservesPlaybackAcrossInlineDisappearAndRestoresCleanly() async throws {
+        let bridge = LAABridgeSession()
+        let itemData = Data("""
+        {"id":"fullscreen-video-1","name":"cinema.mp4","mimeType":"video/mp4","kind":"file","size":4096,"version":"1","downloadable":true}
+        """.utf8)
+        let item = try JSONDecoder().decode(LAADriveItem.self, from: itemData)
+        let owner = LAADrivePlayerOwner(
+            item: item,
+            account: .workspace,
+            bridge: bridge,
+            studioPath: nil,
+            autoPlay: false,
+            fullScreenExitCleanupDelay: .milliseconds(60)
+        )
+        defer { owner.disappear() }
+
+        owner.appear()
+        XCTAssertNotNil(owner.source.player.currentItem)
+        XCTAssertFalse(owner.isFullScreen)
+
+        // Tapping maximize on iPhone notifies willBeginFullScreenPresentation BEFORE SwiftUI fires .onDisappear.
+        owner.beginFullScreenPresentation()
+        XCTAssertTrue(owner.isFullScreen)
+        owner.disappear()
+        // Playback MUST survive inline disappear while presented fullscreen!
+        XCTAssertNotNil(owner.source.player.currentItem)
+
+        // Cancelled interactive dismissal keeps fullscreen active and playback intact.
+        owner.completeFullScreenDismissal(cancelled: true)
+        XCTAssertTrue(owner.isFullScreen)
+        XCTAssertNotNil(owner.source.player.currentItem)
+
+        // Normal return to inline: dismissal completes, then SwiftUI delivers .onAppear shortly after.
+        owner.completeFullScreenDismissal(cancelled: false)
+        XCTAssertFalse(owner.isFullScreen)
+        XCTAssertNotNil(owner.source.player.currentItem)
+        owner.appear()
+        try await Task.sleep(for: .milliseconds(100))
+        // Returning to inline cancels deferred teardown and keeps the same player item alive.
+        XCTAssertNotNil(owner.source.player.currentItem)
+
+        // Entering fullscreen again and dismissing while the inline view never reappears tears down cleanly.
+        owner.beginFullScreenPresentation()
+        owner.disappear()
+        XCTAssertNotNil(owner.source.player.currentItem)
+        owner.completeFullScreenDismissal(cancelled: false)
+        try await Task.sleep(for: .milliseconds(120))
+        XCTAssertNil(owner.source.player.currentItem)
+    }
+
+    func testProgressiveFourSlotPipelineWritesThroughLookaheadChunksToCache() async throws {
+        let totalSize = 8 * 1024 * 1024 + 512 * 1024
+        var payload = Data(count: totalSize)
+        payload.withUnsafeMutableBytes { raw in
+            let bytes = raw.bindMemory(to: UInt8.self)
+            for i in 0..<totalSize { bytes[i] = UInt8((i &* 31 &+ (i >> 11)) & 0xFF) }
+        }
+        SlidingRangeURLProtocol.configure(payload: payload)
+
+        let config = URLSessionConfiguration.ephemeral
+        config.protocolClasses = [SlidingRangeURLProtocol.self]
+        let session = URLSession(configuration: config)
+        defer { session.invalidateAndCancel() }
+
+        let grant = LAADriveStreamGrant(
+            url: try XCTUnwrap(URL(string: "https://www.googleapis.com/drive/v3/files/wt-test?alt=media")),
+            token: "test-token",
+            expiresIn: 3600,
+            size: Int64(totalSize),
+            mimeType: "video/mp4",
+            version: "v2"
+        )
+
+        let writeThroughBytes = AtomicInt64()
+        var received = Data()
+        received.reserveCapacity(totalSize)
+        try await LAADriveDirectStream.stream(
+            grant: grant,
+            from: 0,
+            to: Int64(totalSize),
+            session: session,
+            maxConcurrency: 4,
+            onSegmentChunk: { _, chunk in
+                writeThroughBytes.add(Int64(chunk.count))
+            }
+        ) { chunk in
+            received.append(chunk)
+        }
+
+        XCTAssertEqual(received, payload)
+        XCTAssertEqual(writeThroughBytes.value, Int64(totalSize))
+        XCTAssertEqual(SlidingRangeURLProtocol.recordedRanges.count, 5)
+    }
+}
+
+private final class AtomicInt64: @unchecked Sendable {
+    private let lock = NSLock()
+    private var total: Int64 = 0
+    func add(_ delta: Int64) { lock.withLock { total += delta } }
+    var value: Int64 { lock.withLock { total } }
 }
 
 private final class AtomicCounter: @unchecked Sendable {

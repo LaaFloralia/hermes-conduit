@@ -51,5 +51,32 @@ final class LAAWorkSwipeTests: XCTestCase {
         XCTAssertTrue(text.contains("そのまま残っています"))
         XCTAssertNil(LAAWorkArchivePrompt.refused(running).archive)
     }
+
+    func testPinnedSessionArchivePromptAndTreeDetection() throws {
+        let decoder = JSONDecoder()
+        let parentJSON = #"{"id":"ses_parent","name":"純正メモ｜LAA実装照合","workspaceId":"home","profile":"neon-high","phase":"idle","favorite":true}"#.data(using: .utf8)!
+        let plainParentJSON = #"{"id":"ses_plain","name":"Parent","workspaceId":"home","profile":"neon-high","phase":"idle","favorite":false}"#.data(using: .utf8)!
+        let pinnedChildJSON = #"{"id":"ses_child","parentId":"ses_plain","name":"Child","workspaceId":"home","profile":"neon-high","phase":"idle","favorite":true}"#.data(using: .utf8)!
+        let pinnedParent = try decoder.decode(LAAWorkSession.self, from: parentJSON)
+        let plainParent = try decoder.decode(LAAWorkSession.self, from: plainParentJSON)
+        let pinnedChild = try decoder.decode(LAAWorkSession.self, from: pinnedChildJSON)
+
+        XCTAssertTrue(LAAWorkArchivePrompt.hasPinnedInTree(pinnedParent, in: [pinnedParent]))
+        XCTAssertTrue(LAAWorkArchivePrompt.hasPinnedInTree(plainParent, in: [plainParent, pinnedChild]))
+        XCTAssertFalse(LAAWorkArchivePrompt.hasPinnedInTree(plainParent, in: [plainParent]))
+
+        let pinnedPrompt = LAAWorkArchivePrompt.session(pinnedParent, pinnedInTree: true) {}
+        XCTAssertEqual(pinnedPrompt.confirmLabel, LAAWorkArchivePrompt.unpinConfirmTitle)
+        XCTAssertTrue(pinnedPrompt.message.contains("ピン留め"))
+        XCTAssertNotNil(pinnedPrompt.archive)
+
+        let plainPrompt = LAAWorkArchivePrompt.session(plainParent, pinnedInTree: false) {}
+        XCTAssertEqual(plainPrompt.confirmLabel, LAAWorkArchivePrompt.confirmTitle)
+
+        let pinnedErr = LAABridgeHTTPError(status: 409, code: "session_pinned", message: nil, retryable: false,
+                                           details: nil, requestId: nil, currentETag: nil)
+        XCTAssertTrue(LAAWorkArchivePrompt.isPinnedRefusal(pinnedErr))
+        XCTAssertTrue(LAAWorkArchivePrompt.refusal(pinnedErr).contains("ピン留め"))
+    }
 }
 #endif
