@@ -265,6 +265,12 @@ if (!flags.help && command && !['help', '--help', 'version'].includes(command)) 
   } catch (err) { fail(`${err.code ?? 'lane_config_unsafe'}: ${err.message}`); }
 }
 
+// Short-lived CLI invocations must mirror writes synchronously into bridge.db
+// before process exit; only `serve` keeps the default async coalescing window.
+if (!flags.help && command && command !== 'serve' && !process.env.LAA_BRIDGE_DB_MIRROR_DELAY_MS) {
+  process.env.LAA_BRIDGE_DB_MIRROR_DELAY_MS = '0';
+}
+
 // Help must exit before any subcommand can issue credentials or mutate state.
 if (flags.help) {
   process.stdout.write(USAGE);

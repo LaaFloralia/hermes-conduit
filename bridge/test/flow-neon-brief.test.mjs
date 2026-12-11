@@ -16,23 +16,23 @@ const withProfiles = (allowedProfiles, claudeMax) => ({ ...base, claudeMax, advi
   implementation: { ...base.implementation, defaultProfile: allowedProfiles[0], allowedProfiles } });
 
 test('the adviser briefs neon-* packages by outcome and keeps explicit steps for limited seats', () => {
-  const on = styleLine(withProfiles(['neon-high', 'neon-xhigh', 'opus-medium', 'opus-high', 'agy-opus-medium', 'hydrogen-high', 'hydrogen-medium'], true));
+  const on = styleLine(withProfiles(['neon-high', 'neon-xhigh', 'hydrogen-high', 'hydrogen-medium'], true));
   assert.ok(on.includes('for neon-high / neon-xhigh state the goal, owned scope, hard limits (safety, billing and laa-quota-gate, trading, secrets) and the observable completion and checks only'));
   assert.ok(on.includes('no step-by-step recipe or wording'));
-  assert.ok(on.includes('For opus-medium / agy-opus-medium / hydrogen-high / hydrogen-medium and child-only SWE-2.1 / DSH work keep explicit ordered steps.'));
-  assert.ok(!on.includes('opus-high'), 'only limited seats are told to keep step lists');
+  assert.ok(on.includes('For hydrogen-high / hydrogen-medium and child-only SWE-2.1 / DSH work keep explicit ordered steps.'));
+  assert.ok(!on.includes('opus-'), 'retired opus profiles excluded');
   assert.ok(on.endsWith('Every seat keeps its owned files, acceptance checks and the hand-off slip.'));
 
-  const off = withProfiles(['neon-high', 'neon-xhigh', 'agy-opus-medium', 'agy-opus-high', 'hydrogen-high', 'hydrogen-medium'], false);
+  const off = withProfiles(['neon-high', 'neon-xhigh', 'hydrogen-high', 'hydrogen-medium'], false);
   const offLine = styleLine(off);
-  assert.ok(offLine.includes('For agy-opus-medium / hydrogen-high / hydrogen-medium and child-only'));
+  assert.ok(offLine.includes('For hydrogen-high / hydrogen-medium and child-only'));
   assert.equal(CLAUDE_SUB_ID_IN_TEXT.test(advisorTask({ flow, config: off }).prompt), false);
 
   const override = styleLine(withProfiles(['pi-api-neon-high', 'pi-api-hydrogen-high'], false));
   assert.ok(override.includes('for pi-api-neon-high state the goal'));
   assert.ok(override.includes('For pi-api-hydrogen-high and child-only SWE-2.1 / DSH work keep explicit ordered steps.'));
 
-  assert.equal(styleLine(withProfiles(['hydrogen-high', 'agy-opus-medium'], false)), undefined, 'no Neon seat, no Neon rule');
+  assert.equal(styleLine(withProfiles(['hydrogen-high'], false)), undefined, 'no Neon seat, no Neon rule');
 });
 
 test('a maximal request and staff digest never clip the adviser contract or its closing fence', () => {
@@ -71,20 +71,20 @@ test('a Neon package brief keeps every ownership, safety, billing, acceptance an
   assert.ok(neon.prompt.includes('Work directly when you can; spawn subagents only when independent context, capability, or selective review justifies the split.'));
 });
 
-test('harness unhobbling guidance covers frontier high-effort seats without leaking Claude-subscription ids when claudeMax=off', () => {
+test('harness unhobbling guidance covers frontier high-effort seats without leaking Claude-subscription or Opus ids', () => {
   const UNHOBBLE_PREFIX = '- Harness unhobbling (';
   const unhobbleLine = (config) => advisorTask({ flow, config }).prompt.split('\n').find((line) => line.startsWith(UNHOBBLE_PREFIX));
 
-  const on = unhobbleLine(withProfiles(['neon-high', 'neon-xhigh', 'opus-medium', 'opus-high', 'opus-max', 'agy-opus-medium', 'agy-opus-high', 'hydrogen-high'], true));
+  const on = unhobbleLine(withProfiles(['neon-high', 'neon-xhigh', 'hydrogen-high'], true));
   assert.ok(on, 'unhobbling line emitted when frontier seats are allowed');
-  assert.ok(on.includes('neon-high / neon-xhigh / opus-high / opus-max / agy-opus-high'));
-  assert.ok(!on.includes('opus-medium') && !on.includes('hydrogen-high'), 'medium/limited seats excluded from frontier unhobbling list');
+  assert.ok(on.includes('neon-high / neon-xhigh'));
+  assert.ok(!on.includes('opus-') && !on.includes('hydrogen-high'), 'retired Opus and limited seats excluded from frontier unhobbling list');
   assert.ok(on.includes('avoid micro-step recipes, effort boosters'));
 
-  const offCfg = withProfiles(['neon-high', 'neon-xhigh', 'agy-opus-medium', 'agy-opus-high', 'hydrogen-high'], false);
+  const offCfg = withProfiles(['neon-high', 'neon-xhigh', 'hydrogen-high'], false);
   const off = unhobbleLine(offCfg);
-  assert.ok(off.includes('neon-high / neon-xhigh / agy-opus-high'));
+  assert.ok(off.includes('neon-high / neon-xhigh'));
   assert.equal(CLAUDE_SUB_ID_IN_TEXT.test(advisorTask({ flow, config: offCfg }).prompt), false);
 
-  assert.equal(unhobbleLine(withProfiles(['agy-opus-medium', 'hydrogen-high'], false)), undefined, 'no frontier seat, no frontier unhobbling line');
+  assert.equal(unhobbleLine(withProfiles(['hydrogen-high'], false)), undefined, 'no frontier seat, no frontier unhobbling line');
 });

@@ -25,13 +25,13 @@ const matrix = [
   ['neon-xhigh', 'HP｜鯉の金魚すくい風ミニゲーム（刷新ブランチへ合流）', 'neon-xhigh', null],
   ['neon-xhigh', 'PR動画v4｜原版の背景色付き文字を復元し4Kマスター・配信用を書き出して比較QA', 'neon-xhigh', null],
   ['neon-xhigh', 'Haru-122B｜Drive＋Colab＋Cloudflare低遅延最適化構成', 'neon-xhigh', null],
-  // simple/light -> Opus on Antigravity 3p first
-  ['neon-high', 'HQモデル正本｜Opus 5.5 Highサブ主力化', 'agy-opus-medium', 'light_to_opus'],
-  ['neon-high', 'HQ文書・Brain｜新モデル方針の置換とMythos境界の明記', 'agy-opus-medium', 'light_to_opus'],
-  ['opus-high', 'hq監督｜All Staff自動投稿の遮断と正本同期', 'agy-opus-high', 'agy_3p_first'],
-  ['opus-high', 'Hortensia Work｜プロジェクト行の進捗メーター', 'agy-opus-high', 'agy_3p_first'],
-  ['opus-medium', '統合｜人間取引ガードの実機読取検証・台帳・記録', 'agy-opus-medium', 'agy_3p_first'],
-  ['agy-opus-medium', 'Hortensia Work｜タスク一覧の不要箇所削除とジャンル語の更新', 'agy-opus-medium', null],
+  // simple/light -> Hydrogen High; legacy Opus/Sonnet -> Neon/Hydrogen (Opus retired 2026-12-11)
+  ['neon-high', 'HQモデル正本｜Opus 5.5 Highサブ主力化', 'hydrogen-high', 'light_to_hydrogen'],
+  ['neon-high', 'HQ文書・Brain｜新モデル方針の置換とMythos境界の明記', 'hydrogen-high', 'light_to_hydrogen'],
+  ['opus-high', 'hq監督｜All Staff自動投稿の遮断と正本同期', 'neon-high', 'opus_retired'],
+  ['opus-high', 'Hortensia Work｜プロジェクト行の進捗メーター', 'neon-high', 'opus_retired'],
+  ['opus-medium', '統合｜人間取引ガードの実機読取検証・台帳・記録', 'hydrogen-high', 'opus_retired'],
+  ['agy-opus-medium', 'Hortensia Work｜タスク一覧の不要箇所削除とジャンル語の更新', 'hydrogen-high', 'opus_retired'],
   // manual / special seats are never touched
   ['mythos-high', 'Hortensia｜UI刷新のデザイン仕様とデザイン基準の例外', 'mythos-high', null],
   ['hydrogen-high', '社員音声｜Drive原本から30秒以下の9参照を切り出しUltra Driveへ鏡像', 'hydrogen-high', null],
@@ -58,11 +58,11 @@ test('seat gate: stands aside for override, Mythos, dispatch fallbacks and unkno
   assert.equal(route({ title: 'HQ文書｜記録', profile: 'pi-api-neon-high' }).rule, null);
   assert.equal(route({ title: 'HQ文書｜記録', profile: 'neon-high' }, { apiOverride: true }).rule, null);
   assert.equal(route({ title: 'Bridge｜統合', profile: 'neon-xhigh', profileFallback: { from: 'agy-opus-high' } }).rule, null);
-  assert.equal(route({ title: 'HQ文書｜記録', profile: 'opus-high' }, { allowedProfiles: ['opus-high', 'neon-high'] }).rule, null, 'agy not allowed');
+  assert.deepEqual(route({ title: 'HQ文書｜記録', profile: 'opus-high' }, { allowedProfiles: ['neon-high', 'hydrogen-high'] }), { profile: 'neon-high', rule: 'opus_retired', from: 'opus-high' });
 });
 
-test('seat gate: a flow too small for the adviser starts on agy-opus-medium unless visual or hard', () => {
-  assert.equal(route({ title: 'Local Live通話｜9名別音声切替の修正', profile: 'neon-high' }, { synthesized: true }).profile, 'agy-opus-medium');
+test('seat gate: a flow too small for the adviser starts on hydrogen-high unless visual or hard', () => {
+  assert.equal(route({ title: 'Local Live通話｜9名別音声切替の修正', profile: 'neon-high' }, { synthesized: true }).profile, 'hydrogen-high');
   assert.equal(route({ title: 'Hortensia Chat｜3Dアイコン上部引き上げ', profile: 'neon-high' }, { synthesized: true }).profile, 'neon-high');
   assert.equal(route({ title: '起動の低遅延最適化', profile: 'neon-high' }, { synthesized: true }).profile, 'neon-high');
   assert.equal(isLightPackage({ title: 'Bridge｜統合と配信の台帳' }), false);
@@ -76,13 +76,12 @@ test('parseDesign keeps a valid xhighReason and drops an unknown one', () => {
   assert.equal(parseDesign(block('because'), { allowedProfiles: ALLOWED, defaultProfile: 'neon-high' }).design.packages[0].xhighReason, undefined);
 });
 
-test('seat gate: opus-max stays on heavy/hard/owner-explicit packages and downgrades light packages to agy-opus-high', () => {
-  assert.equal(route({ title: 'Bridge｜並行制御アーキテクチャ再設計', profile: 'opus-max' }).profile, 'opus-max');
-  assert.equal(route({ title: 'HQ文書｜文言整理', profile: 'opus-max' }).profile, 'agy-opus-high');
-  assert.equal(route({ title: 'HQ文書｜文言整理', profile: 'opus-max' }, { request: { title: '文書整理', ownerText: 'Opus Maxでやって' } }).profile, 'opus-max');
-  // Size clamp applies to BOTH neon-xhigh and opus-max at S/M unless owner explicitly asked.
-  assert.equal(route({ title: 'HP｜デザイン刷新', profile: 'neon-xhigh' }, { size: 'S' }).profile, 'agy-opus-medium');
+test('seat gate: retired opus-max remaps to Neon/Hydrogen and size clamp applies to neon-xhigh at S/M', () => {
+  assert.equal(route({ title: 'Bridge｜並行制御アーキテクチャ再設計', profile: 'opus-max' }).profile, 'neon-xhigh');
+  assert.equal(route({ title: 'HQ文書｜文言整理', profile: 'opus-max' }).profile, 'neon-high');
+  // Size clamp applies to neon-xhigh at S/M unless owner explicitly asked.
+  assert.equal(route({ title: 'HP｜デザイン刷新', profile: 'neon-xhigh' }, { size: 'S' }).profile, 'hydrogen-high');
   assert.equal(route({ title: 'HP｜デザイン刷新', profile: 'neon-xhigh' }, { size: 'M' }).profile, 'neon-high');
-  assert.equal(route({ title: 'Bridge｜並行制御アーキテクチャ再設計', profile: 'opus-max' }, { size: 'S' }).profile, 'agy-opus-medium');
-  assert.equal(route({ title: 'Bridge｜並行制御アーキテクチャ再設計', profile: 'opus-max' }, { size: 'M' }).profile, 'agy-opus-high');
+  assert.equal(route({ title: 'Bridge｜並行制御アーキテクチャ再設計', profile: 'opus-max' }, { size: 'S' }).profile, 'hydrogen-high');
+  assert.equal(route({ title: 'Bridge｜並行制御アーキテクチャ再設計', profile: 'opus-max' }, { size: 'M' }).profile, 'neon-high');
 });

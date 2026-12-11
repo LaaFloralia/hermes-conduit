@@ -58,6 +58,7 @@ export const FOLLOWUPS_USAGE = `laa-bridge followups list [--status <csv>] [--al
       (every verbatim owner item still needs its own --check; use --quiet for routine request completions without an All Staff chat post; questions/promises require a chat reply)
   laa-bridge followups debt [--due] [--json]
   laa-bridge followups sweep [--json]
+  laa-bridge followups link-projects [--json]   (backfill unlinked active request follow-ups into Projects)
   laa-bridge followups intake pending [--min-age <seconds>] [--since <iso>] [--json]
   laa-bridge followups intake baseline --since <iso> [--json]   (messages before it are not surfaced again)
   laa-bridge followups intake show <message_uid> [--json]
@@ -242,6 +243,163 @@ function printErr(error, json, out, errOut) {
     errOut(`laa-bridge followups: ${error?.message ?? 'error'}\n`);
   }
   return error?.status === 404 ? 3 : error?.status === 403 ? 4 : error?.status === 409 ? 5 : 1;
+}
+
+function clipUtf8Bytes(value, maxBytes) {
+  const cleaned = String(value ?? '').replace(/\0/g, '').trim();
+  if (!cleaned) return '';
+  if (Buffer.byteLength(cleaned) <= maxBytes) return cleaned;
+  const ellipsis = '…';
+  const budget = Math.max(1, maxBytes - Buffer.byteLength(ellipsis));
+  let out = '';
+  let used = 0;
+  for (const ch of cleaned) {
+    const b = Buffer.byteLength(ch);
+    if (used + b > budget) break;
+    out += ch;
+    used += b;
+  }
+  return `${out.trimEnd()}${ellipsis}`;
+}
+
+function pickProjectForFollowup(activeProjects, text) {
+  const s = String(text ?? '');
+  const rules = [
+    [/Hortensia|アプリ|タブ|チャット|通話|ウィジェット|TestFlight|Liquid Glass/i, 'Hortensia'],
+    [/Studio|Astrantia|動画|PR動画|アニメ|3D|インスピ|デザイン|画像生成/i, 'Studio'],
+    [/Gazania|Trading|トレード|XAUUSD|MT5/i, 'Trading'],
+    [/Journal|Triteleia|日誌/i, 'Journal'],
+    [/Console|Alstroemeria|コンソール/i, 'Console'],
+    [/Campanula|キーボード/i, 'Campanula'],
+    [/iPhone|iPad|MacBook|端末操作/i, '端末操作'],
+    [/スキル|skill/i, '共通スキル'],
+    [/Magnolia/i, 'Magnolia'],
+    [/ハーネス|Harness|Hermes|Colab|Ultra|Gemini|Cloudflare|定期|Session|判断ボード|mekiki/i, 'ハーネス'],
+  ];
+  for (const [re, name] of rules) {
+    if (re.test(s)) {
+      const hit = activeProjects.find((p) => p.name === name);
+      if (hit) return hit;
+    }
+  }
+  return activeProjects.find((p) => p.name === 'ハーネス')
+    ?? activeProjects.find((p) => p.id === 'prj_000000000000')
+    ?? activeProjects[0];
+}
+
+// 2026-12-10 owner directive: unify all All Staff owner requests directly into Projects
+// (依頼一覧 retired from UI; Projects is the single source of truth).
+// Per-item error isolation ensures a single failing project never aborts durable intake records.
+export function linkFollowupsToProjects({
+  items,
+  store,
+  stateDir,
+  lightContext,
+  getLightContext,
+  now,
+  errOut = () => {},
+}) {
+  const projectLinks = [];
+  const projectLinkErrors = [];
+  const skippedWithdrawn = [];
+  const activeProjects = [...(lightContext?.projectsById?.values?.() ?? [])].filter((p) => p && !p.archivedAt);
+  if (activeProjects.length === 0) return { projectLinks, projectLinkErrors, skippedWithdrawn };
+
+  const intakeProjectStore = createProjectStore({ file: join(stateDir, 'projects.json'), now });
+  const sessionsById = lightContext?.sessionsById ?? new Map();
+  const isoNow = new Date(now()).toISOString();
+
+  for (const item of items) {
+    if (!item || item.kind !== 'request' || item.target?.projectId) continue;
+    const rawTitle = String(item.title ?? item.instruction ?? '').trim();
+    const rawInstr = String(item.instruction ?? item.title ?? '').trim() || rawTitle;
+    if (!rawTitle) continue;
+    const targetProj = pickProjectForFollowup(activeProjects, `${rawTitle} ${rawInstr}`);
+    if (!targetProj) continue;
+    const ownerRef = item.ownerItems?.[0];
+    const reqKey = ownerRef ? `allstaff:${ownerRef.messageUid}:${ownerRef.itemIndex}` : `allstaff:${item.id}`;
+
+    let linkedReqId = null;
+    let withdrawnReqId = null;
+    try {
+      intakeProjectStore.mutate((all) => {
+        const proj = all?.[targetProj.id];
+        if (!proj) return;
+        proj.requirements ??= [];
+        // Check RAW requirements (including withdrawn) so an owner-withdrawn requestId is never resurrected.
+        const rawMatch = proj.requirements.find((r) => r && r.requestId === reqKey);
+        if (rawMatch) {
+          if (rawMatch.withdrawnAt) {
+            withdrawnReqId = rawMatch.id;
+          } else {
+            linkedReqId = rawMatch.id;
+          }
+          return;
+        }
+        const approvalPending = item.requiresOwnerApproval === true && item.ownerApprovalState !== 'approved';
+        const linkedSid = item.linkedSessionId && sessionsById.get(item.linkedSessionId)?.projectId === targetProj.id
+          ? item.linkedSessionId
+          : null;
+        const reqStatus = !approvalPending && item.status === 'in_progress' ? 'in_progress' : 'not_started';
+        const body = {
+          title: clipUtf8Bytes(rawTitle, 600),
+          details: clipUtf8Bytes(rawInstr, 8192),
+          source: 'owner',
+          status: reqStatus,
+          requestId: reqKey,
+          sessionIds: !approvalPending && linkedSid ? [linkedSid] : [],
+          acceptance: [{ id: 'ac_1', text: clipUtf8Bytes(rawInstr, 300), status: 'open', origin: 'owner' }],
+          reason: 'All Staff 社長依頼を Projects へ自動登録',
+          ...(approvalPending ? {
+            requiresOwnerApproval: true,
+            ownerApprovalState: 'pending',
+            ...(item.approvalReason ? { approvalReason: clipUtf8Bytes(item.approvalReason, 600) } : {}),
+          } : {}),
+        };
+        const beforeLen = proj.requirements.length;
+        changeRequirement(proj, {
+          action: 'add',
+          body,
+          iso: isoNow,
+          belongs: (sid) => sessionsById.get(sid)?.projectId === targetProj.id,
+          author: 'monet',
+        });
+        const added = proj.requirements.length > beforeLen ? proj.requirements.at(-1) : null;
+        if (added) {
+          proj.version = (proj.version ?? 1) + 1;
+          proj.updatedAt = isoNow;
+          linkedReqId = added.id;
+        }
+      });
+    } catch (error) {
+      const code = error?.code ?? 'project_link_failed';
+      const message = error?.message ?? String(error);
+      projectLinkErrors.push({ followupId: item.id, projectId: targetProj.id, code, message });
+      errOut(`[followups] project link failed (${item.id} -> ${targetProj.id}): ${code}: ${message}\n`);
+      continue;
+    }
+
+    if (withdrawnReqId) {
+      skippedWithdrawn.push({ followupId: item.id, projectId: targetProj.id, requirementId: withdrawnReqId, requestId: reqKey });
+      continue;
+    }
+
+    if (linkedReqId) {
+      try {
+        store.update(item.id, { target: { projectId: targetProj.id, requirementId: linkedReqId } }, {
+          callerKind: 'monet',
+          projectsById: getLightContext().projectsById,
+        });
+        projectLinks.push({ followupId: item.id, projectId: targetProj.id, requirementId: linkedReqId });
+      } catch (error) {
+        const code = error?.code ?? 'followup_backlink_failed';
+        const message = error?.message ?? String(error);
+        projectLinkErrors.push({ followupId: item.id, projectId: targetProj.id, requirementId: linkedReqId, code, message });
+        errOut(`[followups] back-link failed (${item.id} -> ${targetProj.id}/${linkedReqId}): ${code}: ${message}\n`);
+      }
+    }
+  }
+  return { projectLinks, projectLinkErrors, skippedWithdrawn };
 }
 
 export async function followupsCommand(
@@ -609,130 +767,59 @@ export async function followupsCommand(
             linkedSessionId: flags['linked-session'],
             projectsById: lightContext.projectsById,
           });
-          // 2026-12-10 owner directive: unify all All Staff owner requests directly into Projects
-          // (依頼一覧 retired from UI; Projects is the single source of truth).
-          const clipUtf8Bytes = (value, maxBytes) => {
-            const cleaned = String(value ?? '').replace(/\0/g, '').trim();
-            if (!cleaned) return '';
-            if (Buffer.byteLength(cleaned) <= maxBytes) return cleaned;
-            const ellipsis = '…';
-            const budget = Math.max(1, maxBytes - Buffer.byteLength(ellipsis));
-            let out = '';
-            let used = 0;
-            for (const ch of cleaned) {
-              const b = Buffer.byteLength(ch);
-              if (used + b > budget) break;
-              out += ch;
-              used += b;
-            }
-            return `${out.trimEnd()}${ellipsis}`;
-          };
-          const projectLinks = [];
-          const activeProjects = [...(lightContext.projectsById?.values?.() ?? [])].filter((p) => p && !p.archivedAt);
-          if (activeProjects.length > 0) {
-            const intakeProjectStore = createProjectStore({ file: join(stateDir, 'projects.json'), now });
-            const sessionsById = lightContext.sessionsById ?? new Map();
-            const pickProject = (text) => {
-              const s = String(text ?? '');
-              const rules = [
-                [/Hortensia|アプリ|タブ|チャット|通話|ウィジェット|TestFlight|Liquid Glass/i, 'Hortensia'],
-                [/Studio|Astrantia|動画|PR動画|アニメ|3D|インスピ|デザイン|画像生成/i, 'Studio'],
-                [/Gazania|Trading|トレード|XAUUSD|MT5/i, 'Trading'],
-                [/Journal|Triteleia|日誌/i, 'Journal'],
-                [/Console|Alstroemeria|コンソール/i, 'Console'],
-                [/Campanula|キーボード/i, 'Campanula'],
-                [/iPhone|iPad|MacBook|端末操作/i, '端末操作'],
-                [/スキル|skill/i, '共通スキル'],
-                [/Magnolia/i, 'Magnolia'],
-                [/ハーネス|Harness|Hermes|Colab|Ultra|Gemini|Cloudflare|定期|Session|判断ボード|mekiki/i, 'ハーネス'],
-              ];
-              for (const [re, name] of rules) {
-                if (re.test(s)) {
-                  const hit = activeProjects.find((p) => p.name === name);
-                  if (hit) return hit;
-                }
-              }
-              return activeProjects.find((p) => p.name === 'ハーネス')
-                ?? activeProjects.find((p) => p.id === 'prj_000000000000')
-                ?? activeProjects[0];
-            };
-            const isoNow = new Date(now()).toISOString();
-            for (const createdItem of result.created) {
-              if (createdItem.kind !== 'request' || createdItem.target?.projectId) continue;
-              const rawTitle = String(createdItem.title ?? createdItem.instruction ?? '').trim();
-              const rawInstr = String(createdItem.instruction ?? createdItem.title ?? '').trim() || rawTitle;
-              if (!rawTitle) continue;
-              const targetProj = pickProject(`${rawTitle} ${rawInstr}`);
-              if (!targetProj) continue;
-              const ownerRef = createdItem.ownerItems?.[0];
-              const reqKey = ownerRef ? `allstaff:${ownerRef.messageUid}:${ownerRef.itemIndex}` : `allstaff:${createdItem.id}`;
-              let linkedReqId = null;
-              intakeProjectStore.mutate((all) => {
-                const proj = all?.[targetProj.id];
-                if (!proj) return;
-                proj.requirements ??= [];
-                const existing = proj.requirements.find((r) => r && !r.withdrawnAt && r.requestId === reqKey);
-                if (existing) {
-                  linkedReqId = existing.id;
-                  return;
-                }
-                const approvalPending = createdItem.requiresOwnerApproval === true && createdItem.ownerApprovalState !== 'approved';
-                const linkedSid = createdItem.linkedSessionId && sessionsById.get(createdItem.linkedSessionId)?.projectId === targetProj.id
-                  ? createdItem.linkedSessionId
-                  : null;
-                const reqStatus = !approvalPending && createdItem.status === 'in_progress' ? 'in_progress' : 'not_started';
-                const body = {
-                  title: clipUtf8Bytes(rawTitle, 600),
-                  details: clipUtf8Bytes(rawInstr, 8192),
-                  source: 'owner',
-                  status: reqStatus,
-                  requestId: reqKey,
-                  sessionIds: !approvalPending && linkedSid ? [linkedSid] : [],
-                  acceptance: [{ id: 'ac_1', text: clipUtf8Bytes(rawInstr, 300), status: 'open', origin: 'owner' }],
-                  reason: 'All Staff 社長依頼を Projects へ自動登録',
-                  ...(approvalPending ? {
-                    requiresOwnerApproval: true,
-                    ownerApprovalState: 'pending',
-                    ...(createdItem.approvalReason ? { approvalReason: clipUtf8Bytes(createdItem.approvalReason, 600) } : {}),
-                  } : {}),
-                };
-                const beforeLen = proj.requirements.length;
-                changeRequirement(proj, {
-                  action: 'add',
-                  body,
-                  iso: isoNow,
-                  belongs: (sid) => sessionsById.get(sid)?.projectId === targetProj.id,
-                  author: 'monet',
-                });
-                const added = proj.requirements.length > beforeLen ? proj.requirements.at(-1) : null;
-                if (added) {
-                  proj.version = (proj.version ?? 1) + 1;
-                  proj.updatedAt = isoNow;
-                  linkedReqId = added.id;
-                }
-              });
-              if (linkedReqId) {
-                try {
-                  store.update(createdItem.id, { target: { projectId: targetProj.id, requirementId: linkedReqId } }, {
-                    callerKind: 'monet',
-                    projectsById: getLightContext().projectsById,
-                  });
-                  projectLinks.push({ followupId: createdItem.id, projectId: targetProj.id, requirementId: linkedReqId });
-                } catch {
-                  // Best-effort back-link; requirement is already durable in Projects.
-                }
-              }
-            }
-          }
+          const seenIds = new Set(result.created.map((item) => item.id));
+          const pendingUnlinked = store.all().filter((item) => (
+            item
+            && !seenIds.has(item.id)
+            && item.kind === 'request'
+            && !item.target?.projectId
+            && ACTIVE_FOLLOWUP_STATUSES.includes(item.status)
+          ));
+          const { projectLinks, projectLinkErrors, skippedWithdrawn } = linkFollowupsToProjects({
+            items: [...result.created, ...pendingUnlinked],
+            store,
+            stateDir,
+            lightContext,
+            getLightContext,
+            now,
+            errOut,
+          });
           const freshContext = getLightContext();
           return printOk({
             record: result.record,
             created: result.created.map((item) => decorateFollowup(store.get(item.id) ?? item, freshContext)),
             linked: result.linked.map((item) => decorateFollowup(item, freshContext)),
             projectLinks,
+            ...(projectLinkErrors.length ? { projectLinkErrors } : {}),
+            ...(skippedWithdrawn.length ? { skippedWithdrawn } : {}),
           }, json, out);
         }
         throw badRequest('followup_operation_invalid', FOLLOWUPS_USAGE);
+      }
+
+      case 'link-projects': {
+        const lightContext = getLightContext();
+        const candidates = store.all().filter((item) => (
+          item
+          && item.kind === 'request'
+          && !item.target?.projectId
+          && ACTIVE_FOLLOWUP_STATUSES.includes(item.status)
+        ));
+        const { projectLinks, projectLinkErrors, skippedWithdrawn } = linkFollowupsToProjects({
+          items: candidates,
+          store,
+          stateDir,
+          lightContext,
+          getLightContext,
+          now,
+          errOut,
+        });
+        return printOk({
+          scanned: candidates.length,
+          projectLinks,
+          projectLinkErrors,
+          skippedWithdrawn,
+        }, json, out);
       }
 
       case 'cancel': {

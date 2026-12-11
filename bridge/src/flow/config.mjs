@@ -126,8 +126,7 @@ export function validateFlowConfig(raw, { apiOverride = geminiApiOverrideActive(
       if (field === 'route') {
         verifier.route = defaultProfile;
       } else {
-        const alt = allowedProfiles.find((p) => p === 'agy-opus-medium' || p === 'agy-opus-high')
-          ?? allowedProfiles.find((p) => p === 'hydrogen-high');
+        const alt = allowedProfiles.find((p) => p === 'hydrogen-high') ?? allowedProfiles[0];
         if (alt) verifier.fallbackRoute = alt;
         else delete verifier.fallbackRoute;
       }

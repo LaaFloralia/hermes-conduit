@@ -407,15 +407,11 @@ export function createSessionService({
         if (capBelowTop) {
           const claudeChild = parent !== null && parentProvider === 'claude';
           const downgradedId = claudeChild
-            ? (tierIdx === 0
-              ? (standingOffered('opus-medium') ? 'opus-medium' : 'opus-high')
-              : (standingOffered('opus-high') ? 'opus-high' : 'opus-medium'))
+            ? null
             : tierIdx === 0
-              ? (standingOffered('agy-opus-medium') ? 'agy-opus-medium' : standingOffered('hydrogen-high') ? 'hydrogen-high' : 'neon-high')
-              : (effectiveProfile === 'opus-max'
-                ? (standingOffered('agy-opus-high') ? 'agy-opus-high' : standingOffered('opus-high') ? 'opus-high' : 'neon-high')
-                : 'neon-high');
-          const downgradedOffered = standingOffered(downgradedId) ?? lookup(downgradedId);
+              ? (standingOffered('hydrogen-high') ? 'hydrogen-high' : 'neon-high')
+              : 'neon-high';
+          const downgradedOffered = downgradedId ? (standingOffered(downgradedId) ?? lookup(downgradedId)) : null;
           if (downgradedOffered && downgradedOffered.id !== effectiveProfile) {
             quotaSubstitution = {
               requestedProfile: effectiveProfile,

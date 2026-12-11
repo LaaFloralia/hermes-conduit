@@ -1,31 +1,21 @@
 {
   "schema": "laa.requirement-flow.v1",
-  "comment": "Requirement flow routing. The Bridge ships this file as its defaults; hq/harness/requirement-flow.json (or LAA_BRIDGE_FLOW_CONFIG) overrides key by key. Changing the adviser or an implementation model is an edit here, not a code change. When hq/harness/models.json sets availability.claudeMax.enabled to false, config.mjs filters out Claude-subscription profiles (opus-*, sonnet-*, mythos-*) automatically. An entry with enabled:false is never used and must carry the reason.",
+  "comment": "Requirement flow routing (Opus-free standing routing, owner 2026-12-11). The Bridge ships this file as its defaults; hq/harness/requirement-flow.json (or LAA_BRIDGE_FLOW_CONFIG) overrides key by key. Changing the adviser or an implementation model is an edit here, not a code change. Claude Opus/Sonnet are retired from active routing; Claude Mythos 5.2 High (mythos-high) is kept strictly as a manual high-stakes CVP-clean adviser (enabled:false, never auto-spawned). An entry with enabled:false is never used and must carry the reason.",
   "advisorProfiles": [
     {
       "profile": "neon-xhigh",
       "enabled": true,
-      "note": "Primary read-only design adviser (Google AI Ultra via Antigravity, Gemini 4 Neon XHigh; 2026-12-06 owner directive)."
-    },
-    {
-      "profile": "opus-max",
-      "enabled": true,
-      "note": "Claude-side heavy fallback design adviser (Claude subscription Opus 5.5 Max via laa-quota-gate)."
-    },
-    {
-      "profile": "opus-high",
-      "enabled": true,
-      "note": "Claude-side fallback design adviser (Opus 5.5 High)."
+      "note": "Primary read-only design adviser (Google AI Ultra via Antigravity, Gemini 4 Neon XHigh)."
     },
     {
       "profile": "neon-high",
       "enabled": true,
-      "note": "Cross-family fallback design adviser (Google AI Ultra via Antigravity, Neon High)."
+      "note": "Fallback design adviser and standing default parent (Google AI Ultra via Antigravity, Gemini 4 Neon High)."
     },
     {
       "profile": "mythos-high",
       "enabled": false,
-      "reason": "manual_only_hard_adviser: 2026-12-06 owner directive forbids auto-spawning Mythos on every M/L flow; use strictly for explicit manual hard-adviser calls (CVP boundary, immediate auto-archive)."
+      "reason": "manual_only_hard_adviser: strictly manual lightweight hard-adviser only (CVP boundary, immediate auto-archive, never auto-spawned on M/L flows)."
     }
   ],
   "advisorWhen": {
@@ -44,17 +34,10 @@
     "allowedProfiles": [
       "neon-high",
       "neon-xhigh",
-      "opus-medium",
-      "opus-high",
-      "opus-max",
-      "agy-opus-medium",
-      "agy-opus-high",
-      "sonnet-high",
-      "sonnet-medium",
       "hydrogen-high",
       "hydrogen-medium"
     ],
-    "comment": "2026-12-06 revised (owner 20:31 JST): default parent Gemini 4 Neon High (neon-high; neon-orchestrator forbidden); heavy/design/architecture/adviser seats use neon-xhigh and opus-max (via laa-quota-gate); simple/light parents use Opus (agy-opus-medium -> opus-medium via laa-quota-gate, High when needed); Claude Mythos 5.2 High (mythos-high) is strictly manual-only lightweight hard-adviser (never auto-spawned on M/L flows, CVP boundary, no substitute, auto-archived immediately after reply); children default to Opus Medium (agy-opus-medium -> opus-medium -> Hydrogen under Neon parents; opus-medium under Claude parents, Rule G); GPT, Devin, DeepSeek/OpenCode Go, Colab and metered API stay out of automatic routing; all launches require quota preflight."
+    "comment": "2026-12-11 owner directive (Opus retired from active routing): default parent Gemini 4 Neon High (neon-high; neon-orchestrator forbidden); heavy/design/architecture/optimization/adviser seats use neon-xhigh; simple/light/drafting/subagent packages use Gemini 4 Hydrogen High/Medium (hydrogen-high / hydrogen-medium); Claude Mythos 5.2 High (mythos-high) is strictly manual-only lightweight hard-adviser (never auto-spawned on M/L flows, CVP boundary, no substitute, auto-archived immediately after reply); Claude Opus/Sonnet, GPT, Devin, DeepSeek/OpenCode Go, Colab and metered API stay out of automatic routing; all launches require quota preflight."
   },
   "session": {
     "mode": "bypass"
@@ -84,7 +67,7 @@
   "verifier": {
     "profile": "laa-reviewer",
     "route": "neon-high",
-    "fallbackRoute": "agy-opus-high"
+    "fallbackRoute": "hydrogen-high"
   },
   "guards": {
     "failureIndex": {

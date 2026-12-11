@@ -93,23 +93,14 @@ const designExample = (profiles) => JSON.stringify({
 }, null, 1);
 
 function buildAdvisorProfileRuleLine({ profiles, defaultProfile, claudeMaxActive }) {
-  if (claudeMaxActive) {
-    return `- "profile" is one of: ${profiles.join(', ')}. Default ${defaultProfile}. Parent package profiles stay strictly non-DSH (under temporary Gemini API override use pi-api-neon-high / pi-api-hydrogen-high; otherwise ordinary coding, wiring, UI implementation from an existing spec, verification, ops and large multi-part work -> neon-high (default); neon-xhigh ONLY for visual design/Studio/image/motion, genuinely hard optimization or architecture, or when the owner asked for XHigh in words, and such a package must set "xhighReason" to one of ${XHIGH_REASONS.join(', ')} and name it in its title or purpose (the Bridge seat gate moves an unjustified neon-xhigh to neon-high); heavy Claude-side architecture/implementation -> opus-max (via laa-quota-gate); simple/light (docs, ledger, records, settings, renames, small well-specified fixes) -> agy-opus-medium, agy-opus-high when the task needs care (always the agy-opus-* id, never opus-*: laa-quota-gate substitutes opus-medium / opus-high only when Antigravity 3p is closed, Hydrogen only when both are closed), Japanese drafting -> hydrogen-high, mythos-high only when the design states why the package is non-confidential hard design or important design direction (manual seat, CVP boundary, no substitute)). Implementation parents may spawn child-only SWE-2.1 (swe-high) + DSH (deepseek-flash-high, LAA_DSH_TOOLS_PROFILE=worker, non-private tasks only; never dsh-refuseless, never DSH parents or flow packages, never retired seats).`;
-  }
-  const hasAgyOpus = profiles.includes('agy-opus-medium') || profiles.includes('agy-opus-high');
-  const simpleSeat = profiles.includes('agy-opus-medium')
-    ? 'agy-opus-medium'
-    : (profiles.includes('hydrogen-high') ? 'hydrogen-high' : defaultProfile);
-  const careSeat = profiles.includes('agy-opus-high')
-    ? 'agy-opus-high'
-    : (profiles.includes('neon-high') ? 'neon-high' : defaultProfile);
+  const simpleSeat = profiles.includes('hydrogen-high') ? 'hydrogen-high' : (profiles.includes('hydrogen-medium') ? 'hydrogen-medium' : defaultProfile);
   const draftingSeat = profiles.includes('hydrogen-high')
     ? 'hydrogen-high'
     : (profiles.includes('hydrogen-medium') ? 'hydrogen-medium' : defaultProfile);
-  const simpleClause = hasAgyOpus
-    ? `simple/light (docs, ledger, records, settings, renames, small well-specified fixes) -> ${simpleSeat}, ${careSeat} when the task needs care (laa-quota-gate substitutes Hydrogen when Antigravity 3p is closed)`
-    : `simple/light (docs, ledger, records, settings, renames, small well-specified fixes) -> ${simpleSeat}, ${careSeat} when the task needs care`;
-  return `- "profile" is one of: ${profiles.join(', ')}. Default ${defaultProfile}. Parent package profiles stay strictly non-DSH (under temporary Gemini API override use pi-api-neon-high / pi-api-hydrogen-high; otherwise ordinary coding, wiring, UI implementation from an existing spec, verification, ops and large multi-part work -> ${defaultProfile} (default); neon-xhigh ONLY for visual design/Studio/image/motion, genuinely hard optimization or architecture, or when the owner asked for XHigh in words, and such a package must set "xhighReason" to one of ${XHIGH_REASONS.join(', ')} and name it in its title or purpose (the Bridge seat gate moves an unjustified neon-xhigh to ${defaultProfile}); ${simpleClause}, Japanese drafting -> ${draftingSeat}). Implementation parents may spawn child-only SWE-2.1 (swe-high) + DSH (deepseek-flash-high, LAA_DSH_TOOLS_PROFILE=worker, non-private tasks only; never dsh-refuseless, never DSH parents or flow packages, never retired seats).`;
+  const mythosClause = claudeMaxActive
+    ? ', mythos-high only when explicitly requested as a manual single-shot adviser on non-confidential high-stakes design/architecture (CVP boundary, no substitute)'
+    : '';
+  return `- "profile" is one of: ${profiles.join(', ')}. Default ${defaultProfile}. Parent package profiles stay strictly non-DSH and Gemini-only (under temporary Gemini API override use pi-api-neon-high / pi-api-hydrogen-high; otherwise ordinary coding, wiring, UI implementation from an existing spec, verification, ops and large multi-part work -> ${defaultProfile} (default); neon-xhigh ONLY for visual design/Studio/image/motion, genuinely hard optimization or architecture, or when the owner asked for XHigh in words, and such a package must set "xhighReason" to one of ${XHIGH_REASONS.join(', ')} and name it in its title or purpose (the Bridge seat gate moves an unjustified neon-xhigh to ${defaultProfile}); simple/light (docs, ledger, records, settings, renames, small well-specified fixes) -> ${simpleSeat}, Japanese drafting -> ${draftingSeat}${mythosClause}). Implementation parents may spawn child-only SWE-2.1 (swe-high) + DSH (deepseek-flash-high, LAA_DSH_TOOLS_PROFILE=worker, non-private tasks only; never dsh-refuseless, never DSH parents or flow packages, never retired seats).`;
 }
 
 // Owner 2026-12-09: a Gemini 4 Neon package is briefed by outcome (goal, owned scope, hard limits,
@@ -119,7 +110,7 @@ function buildAdvisorProfileRuleLine({ profiles, defaultProfile, claudeMaxActive
 function buildPackagePromptStyleLine(profiles) {
   const neon = profiles.filter((id) => /^(?:pi-api-)?neon-/.test(id));
   if (!neon.length) return null;
-  const limited = profiles.filter((id) => /^(?:agy-opus-medium|opus-medium|hydrogen-|pi-api-hydrogen-)/.test(id));
+  const limited = profiles.filter((id) => /^(?:hydrogen-|pi-api-hydrogen-)/.test(id));
   return `- Package "prompt" by seat (owner 2026-12-09): for ${neon.join(' / ')} state the goal, owned scope, hard limits (safety, billing and laa-quota-gate, trading, secrets) and the observable completion and checks only; no step-by-step recipe or wording, the concrete design and steps are Neon's.${limited.length ? ` For ${limited.join(' / ')} and child-only SWE-2.1 / DSH work keep explicit ordered steps.` : ''} Every seat keeps its owned files, acceptance checks and the hand-off slip.`;
 }
 
@@ -128,7 +119,7 @@ function buildPackagePromptStyleLine(profiles) {
 // forced sub-agent splits. Built strictly from `profiles` so claudeMax=off never names a
 // Claude-subscription id.
 function buildUnhobblingRuleLine(profiles) {
-  const frontier = profiles.filter((id) => /^(?:(?:pi-api-)?neon-|(?:agy-)?opus-(?:high|xhigh|max|ultracode)|mythos-)/.test(id));
+  const frontier = profiles.filter((id) => /^(?:(?:pi-api-)?neon-|mythos-)/.test(id));
   if (!frontier.length) return null;
   return `- Harness unhobbling (${frontier.join(' / ')}): avoid micro-step recipes, effort boosters (IMPORTANT/MUST/CRITICAL), scripted reasoning tags, forced sub-agent splits, or intermediate review loops; state goals, reasons, hard limits, and completion checks, letting seat effort drive rigor.`;
 }

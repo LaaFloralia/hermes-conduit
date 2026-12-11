@@ -124,29 +124,28 @@ function makeRegistry({ claudeMax = true, keepPickerClaudeRows = false, includeA
   };
 }
 
-test('claudeMax=on: snapshots for prompt profile rules, package rules, flow config, and routing match pre-change output exactly', () => {
+test('claudeMax=on (Opus retired, Mythos manual adviser): flow config, routing, and prompts stay Opus-free', () => {
   const liveTable = JSON.parse(readFileSync('/Users/laa/hq/harness/models.json', 'utf8'));
   assert.equal(claudeMaxEnabled(liveTable), true);
   const opts = sessionOptionsFrom(liveTable);
   assert.equal(opts.defaultProfile, 'neon-high');
-  assert.ok(opts.profiles.some((p) => p.id === 'opus-medium'));
-  assert.ok(opts.profiles.some((p) => p.id === 'agy-opus-medium'));
+  assert.ok(opts.profiles.some((p) => p.id === 'mythos-high'));
 
   const cfg = loadFlowConfig({ file: '/Users/laa/hq/harness/requirement-flow.json', apiOverride: false, claudeMax: true });
   assert.equal(cfg.claudeMax, true);
   assert.equal(pickAdvisor(cfg), 'neon-xhigh');
-  assert.equal(pickAdvisor(cfg, { after: 'neon-xhigh' }), 'opus-max');
+  assert.equal(pickAdvisor(cfg, { after: 'neon-xhigh' }), 'neon-high');
   assert.deepEqual(cfg.implementation.allowedProfiles, [
-    'neon-high', 'neon-xhigh', 'opus-medium', 'opus-high', 'opus-max',
-    'agy-opus-medium', 'agy-opus-high', 'sonnet-high', 'sonnet-medium',
-    'hydrogen-high', 'hydrogen-medium',
+    'neon-high', 'neon-xhigh', 'hydrogen-high', 'hydrogen-medium',
   ]);
-  assert.equal(cfg.verifier.fallbackRoute, 'agy-opus-high');
+  assert.equal(cfg.verifier.fallbackRoute, 'hydrogen-high');
 
   const flow = { id: 'flw_snap', size: 'M', risk: [], request: { title: 'テスト要件', details: '詳細', repo: null }, staff: [] };
   const adv = advisorTask({ flow, config: cfg });
   const ruleLine = adv.prompt.split('\n').find((line) => line.startsWith('- "profile" is one of:'));
-  assert.equal(ruleLine, ON_PROFILE_RULE_SNAPSHOT);
+  assert.ok(ruleLine.includes('neon-high, neon-xhigh, hydrogen-high, hydrogen-medium'));
+  assert.ok(!/\b(?:agy-)?opus-(?:low|medium|high|xhigh|max)\b/.test(ruleLine));
+  assert.ok(ruleLine.includes('mythos-high'));
 
   const brief = packageTask({
     pkg: { id: 'wp1', profile: 'neon-high', title: 'テスト', prompt: 'do', repo: null, owns: [], after: [], purpose: 'p', completion: 'c', scope: 's', verification: 'v' },
@@ -158,9 +157,9 @@ test('claudeMax=on: snapshots for prompt profile rules, package rules, flow conf
   assert.ok(!brief.prompt.includes('dec_329268062cd96875'));
   assert.ok(!brief.prompt.includes('2026-12-08'));
 
-  assert.deepEqual(planRoute({ domain: 'architecture', tier: 'S' }, { claudeMax: true }), { profile: 'agy-opus-medium', fallback: 'opus-medium', worker: null, advisor: null });
-  assert.deepEqual(planRoute({ domain: 'security', tier: 'S' }, { claudeMax: true }), { profile: 'sonnet-medium', fallback: 'hydrogen-medium', worker: null, advisor: null });
-  assert.deepEqual(planRoute({ domain: 'implementation', tier: 'Hard' }, { claudeMax: true }), { profile: 'neon-xhigh', fallback: 'opus-high', worker: 'W3', advisor: 'mythos-high' });
+  assert.deepEqual(planRoute({ domain: 'architecture', tier: 'S' }, { claudeMax: true }), { profile: 'hydrogen-high', fallback: 'hydrogen-medium', worker: null, advisor: null });
+  assert.deepEqual(planRoute({ domain: 'security', tier: 'S' }, { claudeMax: true }), { profile: 'hydrogen-medium', fallback: null, worker: null, advisor: null });
+  assert.deepEqual(planRoute({ domain: 'implementation', tier: 'Hard' }, { claudeMax: true }), { profile: 'neon-xhigh', fallback: 'hydrogen-high', worker: 'W3', advisor: 'mythos-high' });
   assert.deepEqual(routePackageProfile({ title: 'Bridge｜テスト', profile: 'neon-xhigh' }, { allowedProfiles: cfg.implementation.allowedProfiles, claudeMax: true }), { profile: 'neon-high', rule: 'xhigh_unjustified', from: 'neon-xhigh' });
 });
 
@@ -212,16 +211,16 @@ test('claudeMax=off: sessionOptionsFrom and retainedProfile exclude all Claude-s
   assert.ok(res.body.data.profiles.some((p) => p.id === 'agy-opus-medium'));
 });
 
-test('claudeMax=off: auto-router never emits Claude-subscription profiles, resolves advisers to neon-xhigh, and falls back agy-opus -> Hydrogen', async (t) => {
+test('claudeMax=off: auto-router never emits Claude-subscription or Opus profiles, resolves advisers to neon-xhigh, and stays Neon/Hydrogen', async (t) => {
   const dir = mkdtempSync(join(tmpdir(), 'claude-off-router-'));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   const offRegistry = makeRegistry({ claudeMax: false });
   const domains = ['architecture', 'implementation', 'design', 'japanese', 'research', 'security', 'routine'];
 
-  for (const id of ['opus-medium', 'opus-high', 'opus-max', 'sonnet-medium', 'sonnet-high', 'mythos-high']) {
+  for (const id of ['opus-medium', 'opus-high', 'opus-max', 'sonnet-medium', 'sonnet-high', 'mythos-high', 'agy-opus-medium', 'agy-opus-high']) {
     assert.equal(isStandingProfile(id, { claudeMax: false }), false, `${id} must not be standing when off`);
   }
-  for (const id of ['neon-high', 'neon-xhigh', 'hydrogen-medium', 'hydrogen-high', 'agy-opus-medium', 'agy-opus-high']) {
+  for (const id of ['neon-high', 'neon-xhigh', 'hydrogen-medium', 'hydrogen-high']) {
     assert.equal(isStandingProfile(id, { claudeMax: false }), true, `${id} stays standing when off`);
   }
 
@@ -239,25 +238,25 @@ test('claudeMax=off: auto-router never emits Claude-subscription profiles, resol
     }
   }
 
-  // Simple implementation/architecture start on agy-opus-medium with Hydrogen fallback.
+  // Simple implementation/architecture start on hydrogen-high with hydrogen-medium fallback.
   assert.deepEqual(planRoute({ domain: 'implementation', tier: 'S' }, { claudeMax: false, registry: offRegistry }), {
-    profile: 'agy-opus-medium', fallback: 'hydrogen-high', worker: null, advisor: null,
+    profile: 'hydrogen-high', fallback: 'hydrogen-medium', worker: null, advisor: null,
   });
   assert.deepEqual(planRoute({ domain: 'design', tier: 'L' }, { claudeMax: false, registry: offRegistry }), {
-    profile: 'neon-high', fallback: null, worker: 'agy-opus-medium', advisor: 'neon-xhigh',
+    profile: 'neon-high', fallback: null, worker: 'hydrogen-high', advisor: 'neon-xhigh',
   });
   assert.deepEqual(planRoute({ domain: 'implementation', tier: 'Hard' }, { claudeMax: false, registry: offRegistry }), {
     profile: 'neon-xhigh', fallback: 'hydrogen-high', worker: 'W3', advisor: 'neon-xhigh',
   });
-  assert.equal(planRoute({ domain: 'security', tier: 'S' }, { claudeMax: false, registry: offRegistry }).profile, 'hydrogen-high');
+  assert.equal(planRoute({ domain: 'security', tier: 'S' }, { claudeMax: false, registry: offRegistry }).profile, 'hydrogen-medium');
 
-  // Children: Claude parent holds; Google parent uses agy-opus -> Hydrogen / Neon, design -> neon-xhigh.
+  // Children: Claude parent holds; Google parent uses Hydrogen/Neon, design -> neon-high/neon-xhigh.
   assert.equal(planRoute({ domain: 'implementation', tier: 'M' }, { isChild: true, parentProvider: 'claude', claudeMax: false }).hold, 'child_transport_unavailable');
   assert.deepEqual(planRoute({ domain: 'implementation', tier: 'M' }, { isChild: true, parentProvider: 'antigravity', claudeMax: false, registry: offRegistry }), {
-    profile: 'agy-opus-medium', fallback: 'hydrogen-high', worker: null, advisor: null,
+    profile: 'hydrogen-high', fallback: 'hydrogen-medium', worker: null, advisor: null,
   });
   assert.deepEqual(planRoute({ domain: 'implementation', tier: 'Hard' }, { isChild: true, parentProvider: 'laa-agy', claudeMax: false, registry: offRegistry }), {
-    profile: 'agy-opus-high', fallback: 'neon-high', worker: null, advisor: null,
+    profile: 'neon-high', fallback: 'hydrogen-high', worker: null, advisor: null,
   });
   assert.deepEqual(planRoute({ domain: 'design', tier: 'L' }, { isChild: true, parentProvider: 'antigravity', claudeMax: false, registry: offRegistry }), {
     profile: 'neon-high', fallback: null, worker: null, advisor: null,
@@ -266,26 +265,25 @@ test('claudeMax=off: auto-router never emits Claude-subscription profiles, resol
     profile: 'neon-xhigh', fallback: null, worker: null, advisor: null,
   });
 
-  // admitRoute: when 3p is exhausted or unoffered, simple task falls back to hydrogen-high.
+  // admitRoute: when hydrogen-high is blocked or unoffered, falls back to hydrogen-medium.
   const raw = { schema: 'laa.quota-gate.v1' };
   const simplePlan = planRoute({ domain: 'implementation', tier: 'S' }, { claudeMax: false, registry: offRegistry });
   const exhausted = await admitRoute(simplePlan, {
     offered: (id) => ({ id, provider: 'antigravity' }),
     quotaError: quotaBlockedError,
-    check: async (id) => (id === 'agy-opus-medium' ? { decision: 'block', reason: 'agy_3p_exhausted', raw } : { decision: 'allow' }),
+    check: async (id) => (id === 'hydrogen-high' ? { decision: 'block', reason: 'agy_gemini_exhausted', raw } : { decision: 'allow' }),
   });
-  assert.equal(exhausted.offered.id, 'hydrogen-high');
-  assert.equal(exhausted.substitution.reason, 'agy_3p_exhausted');
+  assert.equal(exhausted.offered.id, 'hydrogen-medium');
+  assert.equal(exhausted.substitution.reason, 'agy_gemini_exhausted');
 
-  const no3p = await admitRoute(simplePlan, {
-    offered: (id) => (id === 'hydrogen-high' ? { id, provider: 'antigravity' } : null),
+  const noHigh = await admitRoute(simplePlan, {
+    offered: (id) => (id === 'hydrogen-medium' ? { id, provider: 'antigravity' } : null),
     quotaError: quotaBlockedError,
     check: async () => ({ decision: 'allow' }),
   });
-  assert.equal(no3p.offered.id, 'hydrogen-high');
-  assert.equal(no3p.substitution.reason, 'agy_3p_not_offered');
+  assert.equal(noHigh.offered.id, 'hydrogen-medium');
 
-  // End-to-end session service with switch-off modelsFile: auto-routes to agy-opus-medium, rejects opus-medium.
+  // End-to-end session service with switch-off modelsFile: auto-routes to hydrogen-high, rejects opus-medium.
   const modelsFile = join(dir, 'models-off.json');
   writeFileSync(modelsFile, JSON.stringify(offRegistry));
   const choices = sessionOptionsReader({ file: modelsFile });
@@ -299,12 +297,12 @@ test('claudeMax=off: auto-router never emits Claude-subscription profiles, resol
       supportsParent: true,
       create: async (req) => {
         launched.push(req.profile);
-        return { sessionId: `work-${launched.length}`, requested: { profile: req.profile, provider: 'antigravity', model: 'claude-opus-5-5', effort: 'medium' } };
+        return { sessionId: `work-${launched.length}`, requested: { profile: req.profile, provider: 'antigravity', model: 'gemini-4-hydrogen', effort: 'high' } };
       },
     },
   });
   const auto = await service.createSession({ body: { requestId: 'auto-1', prompt: 'patch x.mjs' }, deviceId: 'owner', owner: true });
-  assert.equal(auto.session.profile, 'agy-opus-medium');
+  assert.equal(auto.session.profile, 'hydrogen-high');
   assert.equal(auto.session.autoRoute.advisor, null);
   await assert.rejects(
     service.createSession({ body: { requestId: 'explicit-opus', profile: 'opus-medium', prompt: 'hi' }, deviceId: 'owner', owner: true }),
@@ -316,13 +314,12 @@ test('claudeMax=off: auto-router never emits Claude-subscription profiles, resol
   );
 });
 
-test('claudeMax=off: flow config loader, seat gate, and prompts contain zero Claude-subscription profiles', (t) => {
+test('claudeMax=off: flow config loader, seat gate, and prompts contain zero Claude-subscription or Opus profiles', (t) => {
   const dir = mkdtempSync(join(tmpdir(), 'claude-off-flow-'));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   const modelsFile = join(dir, 'models.json');
   const flowOverride = join(dir, 'requirement-flow.json');
 
-  // Write switch-off registry fixture AND leave override with live HQ requirement-flow.json (still listing Claude seats).
   writeFileSync(modelsFile, JSON.stringify(makeRegistry({ claudeMax: false })));
   writeFileSync(flowOverride, readFileSync('/Users/laa/hq/harness/requirement-flow.json', 'utf8'));
 
@@ -336,10 +333,10 @@ test('claudeMax=off: flow config loader, seat gate, and prompts contain zero Cla
   ]);
   assert.equal(cfgOff.implementation.defaultProfile, 'neon-high');
   assert.deepEqual(cfgOff.implementation.allowedProfiles, [
-    'neon-high', 'neon-xhigh', 'agy-opus-medium', 'agy-opus-high', 'hydrogen-high', 'hydrogen-medium',
+    'neon-high', 'neon-xhigh', 'hydrogen-high', 'hydrogen-medium',
   ]);
   assert.equal(cfgOff.verifier.route, 'neon-high');
-  assert.equal(cfgOff.verifier.fallbackRoute, 'agy-opus-high');
+  assert.equal(cfgOff.verifier.fallbackRoute, 'hydrogen-high');
   assert.equal(CLAUDE_SUB_ID_IN_TEXT.test(JSON.stringify(cfgOff)), false, 'loaded flow config must contain zero Claude-subscription ids');
 
   // Round-trip through validateFlowConfig works (CONFIG_KEYS accepts claudeMax).
@@ -352,7 +349,7 @@ test('claudeMax=off: flow config loader, seat gate, and prompts contain zero Cla
   writeFileSync(modelsToggle, JSON.stringify(makeRegistry({ claudeMax: true })));
   const reader = flowConfigReader({ file: flowOverride, modelsFile: modelsToggle });
   assert.equal(reader().claudeMax, true);
-  assert.ok(reader().implementation.allowedProfiles.includes('opus-medium'));
+  assert.ok(!reader().implementation.allowedProfiles.includes('opus-medium'));
   writeFileSync(modelsToggle, JSON.stringify(makeRegistry({ claudeMax: false })));
   const future = new Date(Date.now() + 5000);
   utimesSync(modelsToggle, future, future);
@@ -360,9 +357,7 @@ test('claudeMax=off: flow config loader, seat gate, and prompts contain zero Cla
   assert.equal(reloaded.claudeMax, false);
   assert.equal(CLAUDE_SUB_ID_IN_TEXT.test(JSON.stringify(reloaded)), false);
 
-  // Seat gate under claudeMax=off: unjustified neon-xhigh -> neon-high stays unchanged;
-  // simple packages -> agy-opus-medium, or hydrogen-high when 3p is not allowed;
-  // any legacy Claude-subscription profile is rewritten off Claude.
+  // Seat gate under claudeMax=off: unjustified neon-xhigh -> neon-high; simple -> hydrogen-high; legacy Opus -> Neon/Hydrogen.
   const offAllowed = cfgOff.implementation.allowedProfiles;
   const offNo3p = ['neon-high', 'neon-xhigh', 'hydrogen-high', 'hydrogen-medium'];
   assert.deepEqual(routePackageProfile({ title: 'Bridge｜実装と検証', profile: 'neon-xhigh' }, { allowedProfiles: offAllowed, claudeMax: false }), {
@@ -370,9 +365,6 @@ test('claudeMax=off: flow config loader, seat gate, and prompts contain zero Cla
   });
   assert.equal(routePackageProfile({ title: 'HP｜ブランド配色デザイン刷新', profile: 'neon-xhigh' }, { allowedProfiles: offAllowed, claudeMax: false }).profile, 'neon-xhigh');
   assert.deepEqual(routePackageProfile({ title: 'HQ文書｜記録整理', profile: 'neon-high' }, { allowedProfiles: offAllowed, claudeMax: false }), {
-    profile: 'agy-opus-medium', rule: 'light_to_opus', from: 'neon-high',
-  });
-  assert.deepEqual(routePackageProfile({ title: 'HQ文書｜記録整理', profile: 'neon-high' }, { allowedProfiles: offNo3p, claudeMax: false }), {
     profile: 'hydrogen-high', rule: 'light_to_hydrogen', from: 'neon-high',
   });
   assert.deepEqual(routePackageProfile({ title: '小さい修正', profile: 'neon-high' }, { allowedProfiles: offNo3p, synthesized: true, claudeMax: false }), {
@@ -380,10 +372,10 @@ test('claudeMax=off: flow config loader, seat gate, and prompts contain zero Cla
   });
   for (const [from, expected] of [
     ['mythos-high', 'neon-xhigh'],
-    ['opus-max', 'agy-opus-high'],
-    ['opus-high', 'agy-opus-high'],
-    ['opus-medium', 'agy-opus-medium'],
-    ['sonnet-medium', 'agy-opus-medium'],
+    ['opus-max', 'neon-high'],
+    ['opus-high', 'neon-high'],
+    ['opus-medium', 'hydrogen-high'],
+    ['sonnet-medium', 'hydrogen-high'],
   ]) {
     const out = routePackageProfile({ title: 'HQ文書｜整理', profile: from }, { allowedProfiles: offAllowed, claudeMax: false });
     assert.equal(out.profile, expected, `off seat gate for ${from}`);
@@ -391,19 +383,14 @@ test('claudeMax=off: flow config loader, seat gate, and prompts contain zero Cla
   }
   assert.equal(routePackageProfile({ title: 'HQ文書｜整理', profile: 'opus-medium' }, { allowedProfiles: offNo3p, claudeMax: false }).profile, 'hydrogen-high');
 
-  // Flow prompts under claudeMax=off: zero Claude-subscription ids in advisorTask and packageTask.
+  // Flow prompts under claudeMax=off: zero Claude-subscription or Opus ids in advisorTask and packageTask.
   const flow = { id: 'flw_off', size: 'M', risk: [], request: { title: 'テスト要件', details: '詳細', repo: null }, staff: [] };
   const advOff = advisorTask({ flow, config: cfgOff });
   assert.equal(CLAUDE_SUB_ID_IN_TEXT.test(advOff.prompt), false, `advisorTask off prompt leaked Claude id:\n${advOff.prompt}`);
-  assert.ok(advOff.prompt.includes('neon-high, neon-xhigh, agy-opus-medium, agy-opus-high, hydrogen-high, hydrogen-medium'));
+  assert.ok(advOff.prompt.includes('neon-high, neon-xhigh, hydrogen-high, hydrogen-medium'));
   assert.ok(advOff.prompt.includes('the Bridge seat gate moves an unjustified neon-xhigh to neon-high'));
-  assert.ok(advOff.prompt.includes('laa-quota-gate substitutes Hydrogen when Antigravity 3p is closed'));
-
-  const cfgOffNo3p = { ...cfgOff, implementation: { defaultProfile: 'neon-high', allowedProfiles: offNo3p } };
-  const advOffNo3p = advisorTask({ flow, config: cfgOffNo3p });
-  assert.equal(CLAUDE_SUB_ID_IN_TEXT.test(advOffNo3p.prompt), false);
-  assert.ok(!advOffNo3p.prompt.includes('agy-opus-'));
-  assert.ok(advOffNo3p.prompt.includes('hydrogen-high'));
+  assert.ok(!advOff.prompt.includes('agy-opus-'));
+  assert.ok(advOff.prompt.includes('hydrogen-high'));
 
   const briefOff = packageTask({
     pkg: { id: 'wp1', profile: 'neon-high', title: 'テスト', prompt: 'do', repo: null, owns: [], after: [], purpose: 'p', completion: 'c', scope: 's', verification: 'v' },

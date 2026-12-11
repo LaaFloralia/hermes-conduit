@@ -26,8 +26,8 @@ const OWNER_XHIGH = /x\s?high|エックスハイ/iu;
 const LIGHT = /文書|ドキュメント|記録|台帳|一覧|棚卸|整理|文言|改名|リンク|メモ|静穏|正本|置換|明記|README|\b(?:docs?|follow-?ups?|triage|config)\b|設定/iu;
 const HEAVY = /実装|移行|統合|配信|実機|基盤|ランタイム|リファクタ|ガード|パイプライン|自動|監査|検証|アプリ|UI|画面|ゲーム|ビルド|音声|通話|\b(?:runtime|refactor|build|implement\w*)\b/iu;
 
-const AGY_FIRST = Object.freeze({ 'opus-medium': 'agy-opus-medium', 'opus-high': 'agy-opus-high' });
 const OWNER_OPUS_MAX = /opus[\s-]*max|オパス[\s・]*マックス/iu;
+const RETIRED_OPUS_OR_SONNET_RE = /^(?:agy-)?(?:opus|sonnet)-/i;
 
 const text = (...parts) => parts.filter((part) => typeof part === 'string' && part).join('\n');
 
@@ -74,40 +74,30 @@ export function routePackageProfile(pkg, { request = {}, size = null, allowedPro
     : claudeMaxEnabledFromFile(modelsFile ? { file: modelsFile } : undefined);
   if (apiOverride || from.startsWith('pi-') || pkg.profileFallback) return keep;
   if (claudeMaxActive && from.startsWith('mythos-')) return keep;
-  const allowed = (id) => (claudeMaxActive || !isClaudeSubscriptionProfile(id))
+  const allowed = (id) => !RETIRED_OPUS_OR_SONNET_RE.test(id)
+    && (claudeMaxActive || !isClaudeSubscriptionProfile(id))
     && (!Array.isArray(allowedProfiles) || allowedProfiles.includes(id));
   const firstAllowed = (...candidates) => candidates.find((id) => allowed(id)) ?? null;
   const move = (profile, rule) => (profile && allowed(profile) && profile !== from ? { profile, rule, from } : keep);
   const normSize = typeof size === 'string' ? size.trim().toUpperCase() : null;
   const ownerXhigh = ownerAskedXhigh(request);
-  const simpleTarget = claudeMaxActive ? firstAllowed('agy-opus-medium', 'hydrogen-high', 'neon-high') : firstAllowed('agy-opus-medium', 'hydrogen-high', 'hydrogen-medium', 'neon-high');
-  if (!claudeMaxActive && isClaudeSubscriptionProfile(from)) {
-    if (from.startsWith('mythos-')) {
-      return move(firstAllowed('neon-xhigh', 'neon-high', 'hydrogen-high'), 'claude_max_off');
-    }
-    if (from === 'opus-max') {
-      const reason = opusMaxJustified(pkg, request);
-      if (reason) return move(firstAllowed('neon-xhigh', 'agy-opus-high', 'neon-high', 'hydrogen-high'), 'claude_max_off');
-      const target = firstAllowed('agy-opus-high', 'neon-high', 'hydrogen-high');
-      return move(target, target === 'agy-opus-high' ? 'opus_max_unjustified' : 'claude_max_off');
-    }
-    if (from === 'opus-high') {
-      const target = firstAllowed('agy-opus-high', 'neon-high', 'hydrogen-high');
-      return move(target, target === 'agy-opus-high' ? 'agy_3p_first' : 'claude_max_off');
-    }
-    if (from === 'opus-medium') {
-      const target = firstAllowed('agy-opus-medium', 'hydrogen-high', 'hydrogen-medium', 'neon-high');
-      return move(target, target === 'agy-opus-medium' ? 'agy_3p_first' : 'claude_max_off');
-    }
-    const target = firstAllowed('agy-opus-medium', 'hydrogen-high', 'hydrogen-medium', 'neon-high');
-    return move(target, 'claude_max_off');
+  const simpleTarget = firstAllowed('hydrogen-high', 'hydrogen-medium', 'neon-high');
+  if (!claudeMaxActive && from.startsWith('mythos-')) {
+    return move(firstAllowed('neon-xhigh', 'neon-high', 'hydrogen-high'), 'claude_max_off');
   }
-  if (AGY_FIRST[from]) return move(AGY_FIRST[from], 'agy_3p_first');
-  if (from === 'opus-max') {
-    if (!ownerXhigh && normSize === 'S') return move(simpleTarget, 'small_size_caps_opus_max');
-    if (!ownerXhigh && normSize === 'M') return move(firstAllowed('agy-opus-high', 'neon-high', 'opus-high', 'hydrogen-high'), 'medium_size_caps_opus_max');
-    const reason = opusMaxJustified(pkg, request);
-    return reason ? { ...keep, reason } : move('agy-opus-high', 'opus_max_unjustified');
+  // Owner 2026-12-11: Claude Opus/Sonnet (direct and Antigravity 3p) are retired from active flow routing.
+  if (RETIRED_OPUS_OR_SONNET_RE.test(from)) {
+    const retireRule = claudeMaxActive ? 'opus_retired' : 'claude_max_off';
+    if (from === 'opus-max') {
+      if (!ownerXhigh && normSize === 'S') return move(simpleTarget, retireRule);
+      if (!ownerXhigh && normSize === 'M') return move(firstAllowed('neon-high', 'hydrogen-high'), retireRule);
+      const reason = opusMaxJustified(pkg, request);
+      return move(reason ? firstAllowed('neon-xhigh', 'neon-high', 'hydrogen-high') : firstAllowed('neon-high', 'hydrogen-high'), retireRule);
+    }
+    if (from === 'opus-high' || from === 'agy-opus-high' || from === 'sonnet-high' || from === 'agy-sonnet-high') {
+      return move(firstAllowed('neon-high', 'hydrogen-high'), retireRule);
+    }
+    return move(simpleTarget, retireRule);
   }
   if (from === 'neon-xhigh') {
     if (!ownerXhigh && normSize === 'S') return move(simpleTarget, 'small_size_caps_xhigh');
@@ -117,13 +107,13 @@ export function routePackageProfile(pkg, { request = {}, size = null, allowedPro
   }
   if (from === 'neon-high') {
     if (!ownerXhigh && normSize === 'S' && !HEAVY.test(pkg.title ?? '')) {
-      return move(simpleTarget, simpleTarget === 'agy-opus-medium' ? 'small_flow_to_opus' : 'small_flow_to_hydrogen');
+      return move(simpleTarget, 'small_flow_to_hydrogen');
     }
     if (synthesized && !VISUAL.test(pkg.title ?? '') && !HARD.test(pkg.title ?? '') && !ownerXhigh) {
-      return move(simpleTarget, simpleTarget === 'agy-opus-medium' ? 'small_flow_to_opus' : 'small_flow_to_hydrogen');
+      return move(simpleTarget, 'small_flow_to_hydrogen');
     }
     if (isLightPackage(pkg)) {
-      return move(simpleTarget, simpleTarget === 'agy-opus-medium' ? 'light_to_opus' : 'light_to_hydrogen');
+      return move(simpleTarget, 'light_to_hydrogen');
     }
   }
   return keep;

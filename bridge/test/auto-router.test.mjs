@@ -9,54 +9,53 @@ import { createSessionService } from '../src/sessions/service.mjs';
 import { createSessionStore } from '../src/sessions/store.mjs';
 
 const matrix = {
-  architecture: ['agy-opus-medium', 'agy-opus-medium', 'neon-high', 'neon-xhigh', 'neon-xhigh'],
-  implementation: ['agy-opus-medium', 'agy-opus-medium', 'neon-high', 'neon-xhigh', 'neon-xhigh'],
-  design: ['agy-opus-medium', 'neon-high', 'neon-high', 'neon-xhigh', 'neon-xhigh'],
+  architecture: ['hydrogen-high', 'hydrogen-high', 'neon-high', 'neon-xhigh', 'neon-xhigh'],
+  implementation: ['hydrogen-high', 'hydrogen-high', 'neon-high', 'neon-xhigh', 'neon-xhigh'],
+  design: ['hydrogen-high', 'neon-high', 'neon-high', 'neon-xhigh', 'neon-xhigh'],
   japanese: ['hydrogen-low', 'hydrogen-high', 'neon-high', 'neon-xhigh', 'neon-xhigh'],
   research: ['hydrogen-medium', 'neon-medium', 'neon-high', 'neon-xhigh', 'neon-xhigh'],
-  security: ['sonnet-medium', 'agy-opus-medium', 'neon-high', 'neon-xhigh', 'neon-xhigh'],
+  security: ['hydrogen-medium', 'hydrogen-high', 'neon-high', 'neon-xhigh', 'neon-xhigh'],
   routine: ['routine_code_only', 'hydrogen-medium', 'hydrogen-high', 'routine_parent_review', 'routine_parent_review'],
 };
 
 const advisorMatrix = {
-  architecture: [null, 'neon-high', 'opus-high', 'mythos-high', 'mythos-high'],
-  implementation: [null, null, 'opus-high', 'mythos-high', 'mythos-high'],
+  architecture: [null, 'neon-high', 'neon-xhigh', 'mythos-high', 'mythos-high'],
+  implementation: [null, null, 'neon-xhigh', 'mythos-high', 'mythos-high'],
   design: [null, null, 'mythos-high', 'mythos-high', 'mythos-high'],
-  japanese: [null, null, 'opus-medium', 'mythos-high', 'mythos-high'],
-  research: [null, null, 'opus-medium', 'mythos-high', 'mythos-high'],
-  security: [null, 'neon-high', 'opus-high', 'mythos-high', 'mythos-high'],
+  japanese: [null, null, 'neon-xhigh', 'mythos-high', 'mythos-high'],
+  research: [null, null, 'neon-xhigh', 'mythos-high', 'mythos-high'],
+  security: [null, 'neon-high', 'neon-xhigh', 'mythos-high', 'mythos-high'],
   routine: [null, null, null, null, null],
 };
 
-test('all 35 standing cells match the 2026-12-06 matrix, preserve visual lanes, and hold run-like complex routines', () => {
+test('all 35 standing cells match the 2026-12-11 Opus-free matrix, preserve visual lanes, and hold run-like complex routines', () => {
   for (const [domain, expected] of Object.entries(matrix)) {
     assert.deepEqual(TIERS.map((tier) => {
       const plan = planRoute({ domain, tier });
       if (plan.hold) return plan.hold;
       assert.ok(isStandingProfile(plan.profile));
       assert.ok(!plan.fallback || isStandingProfile(plan.fallback));
-      assert.ok(!plan.advisor || isStandingProfile(plan.advisor));
+      assert.ok(!plan.advisor || isStandingProfile(plan.advisor) || plan.advisor === 'mythos-high');
       if (domain === 'design' && tier !== 'S') assert.equal(plan.fallback, null);
       return plan.profile;
     }), expected);
     assert.deepEqual(TIERS.map((tier) => planRoute({ domain, tier }).advisor), advisorMatrix[domain]);
   }
-  // Visual children follow difficulty tier: S/M/L -> opus-medium / neon-high; Hard/Critical -> opus-high / neon-xhigh.
+  // Children under Claude parent hold (Opus retired + Rule G); children under Antigravity stay on Neon/Hydrogen.
   for (const tier of TIERS) {
     const hardVisual = TIERS.indexOf(tier) >= 3;
-    assert.deepEqual(planRoute({ tier, domain: 'design' }, { isChild: true, parentProvider: 'claude' }), { profile: hardVisual ? 'opus-high' : 'opus-medium', fallback: null, worker: null, advisor: null });
+    assert.equal(planRoute({ tier, domain: 'design' }, { isChild: true, parentProvider: 'claude' }).hold, 'child_transport_unavailable');
     for (const parentProvider of ['antigravity', 'laa-agy']) {
       assert.deepEqual(planRoute({ tier, domain: 'design' }, { isChild: true, parentProvider }), { profile: hardVisual ? 'neon-xhigh' : 'neon-high', fallback: null, worker: null, advisor: null });
     }
   }
-  // Non-visual children: Opus Medium (Hard+ -> High) under Claude; agy-opus -> opus fallback under Google.
   for (const tier of ['S', 'M', 'L']) {
-    assert.deepEqual(planRoute({ tier, domain: 'implementation' }, { isChild: true, parentProvider: 'claude' }), { profile: 'opus-medium', fallback: null, worker: null, advisor: null });
-    assert.deepEqual(planRoute({ tier, domain: 'implementation' }, { isChild: true, parentProvider: 'antigravity' }), { profile: 'agy-opus-medium', fallback: 'opus-medium', worker: null, advisor: null });
+    assert.equal(planRoute({ tier, domain: 'implementation' }, { isChild: true, parentProvider: 'claude' }).hold, 'child_transport_unavailable');
+    assert.deepEqual(planRoute({ tier, domain: 'implementation' }, { isChild: true, parentProvider: 'antigravity' }), { profile: 'hydrogen-high', fallback: 'hydrogen-medium', worker: null, advisor: null });
   }
   for (const tier of ['Hard', 'Critical']) {
-    assert.deepEqual(planRoute({ tier, domain: 'implementation' }, { isChild: true, parentProvider: 'claude' }), { profile: 'opus-high', fallback: null, worker: null, advisor: null });
-    assert.deepEqual(planRoute({ tier, domain: 'implementation' }, { isChild: true, parentProvider: 'laa-agy' }), { profile: 'agy-opus-high', fallback: 'opus-high', worker: null, advisor: null });
+    assert.equal(planRoute({ tier, domain: 'implementation' }, { isChild: true, parentProvider: 'claude' }).hold, 'child_transport_unavailable');
+    assert.deepEqual(planRoute({ tier, domain: 'implementation' }, { isChild: true, parentProvider: 'laa-agy' }), { profile: 'neon-high', fallback: 'hydrogen-high', worker: null, advisor: null });
   }
   assert.equal(planRoute({ tier: 'L', domain: 'implementation' }, { isChild: true, parentProvider: 'claude', role: 'advisor' }).hold, 'child_transport_unavailable');
   assert.equal(planRoute({ tier: 'L', domain: 'design' }, { isChild: true, parentProvider: 'antigravity', role: 'advisor' }).hold, 'child_transport_unavailable');
@@ -141,7 +140,7 @@ test('LAA_BRIDGE_D1_FLOW_GRADE=1 never overrides tier or risk (record-only shado
   }
 });
 
-test('one cross-subscription fallback checks the alternate independently; refusal, unknown and timeout never fall through', async () => {
+test('one fallback checks the alternate independently; refusal, unknown and timeout never fall through', async () => {
   const plan = planRoute({ tier: 'Hard', domain: 'implementation' });
   const offered = (id) => ({ id });
   const raw = { schema: 'laa.quota-gate.v1' };
@@ -150,8 +149,8 @@ test('one cross-subscription fallback checks the alternate independently; refusa
     seen.push(id);
     return id === plan.profile ? { decision: 'substitute', profile: 'pi-api-neon-high', reason: 'agy_gemini_exhausted', raw } : { decision: 'allow' };
   } });
-  assert.deepEqual(seen, ['neon-xhigh', 'opus-high']);
-  assert.equal(alternate.offered.id, 'opus-high');
+  assert.deepEqual(seen, ['neon-xhigh', 'hydrogen-high']);
+  assert.equal(alternate.offered.id, 'hydrogen-high');
   assert.equal(alternate.substitution.requestedProfile, 'neon-xhigh');
   for (const reason of ['rule_g_violation', 'invalid_json', 'timeout_or_error', 'agy_gemini_unreadable', 'provider_refusal']) {
     const checked = [];
@@ -162,17 +161,17 @@ test('one cross-subscription fallback checks the alternate independently; refusa
     assert.deepEqual(checked, ['neon-xhigh']);
   }
 
-  // Google-parent non-visual child takes the Claude-subscription fallback on agy_3p_exhausted.
-  for (const [tier, primary, fb] of [['M', 'agy-opus-medium', 'opus-medium'], ['Hard', 'agy-opus-high', 'opus-high']]) {
+  // Google-parent non-visual child uses Hydrogen/Neon fallback (never Claude Opus).
+  for (const [tier, primary, fb] of [['M', 'hydrogen-high', 'hydrogen-medium'], ['Hard', 'neon-high', 'hydrogen-high']]) {
     const childPlan = planRoute({ tier, domain: 'implementation' }, { isChild: true, parentProvider: 'antigravity' });
     const childSeen = [];
     const sub = await admitRoute(childPlan, { offered, quotaError: quotaBlockedError, check: async (id) => {
       childSeen.push(id);
-      return id === primary ? { decision: 'substitute', profile: fb, reason: 'agy_3p_exhausted', raw } : { decision: 'allow' };
+      return id === primary ? { decision: 'substitute', profile: fb, reason: 'agy_gemini_exhausted', raw } : { decision: 'allow' };
     } });
     assert.deepEqual(childSeen, [primary, fb]);
     assert.equal(sub.offered.id, fb);
-    assert.deepEqual(sub.substitution, { requestedProfile: primary, resolvedProfile: fb, reason: 'agy_3p_exhausted', resetsAt: null });
+    assert.deepEqual(sub.substitution, { requestedProfile: primary, resolvedProfile: fb, reason: 'agy_gemini_exhausted', resetsAt: null });
   }
 });
 
@@ -198,10 +197,11 @@ test('intake honors explicit pins and stored parent identity; automatic retry re
   });
   const create = (body) => service.createSession({ body: { prompt: 'patch x.mjs', ...body }, deviceId: 'test-owner', owner: true });
   const unpinned = await create({ requestId: 'first' });
-  // agy-opus-medium is preferred; this Mac offers only the Claude plan, so the same model is admitted there.
-  assert.equal(unpinned.session.profile, 'opus-medium');
+  // hydrogen-high is preferred for S implementation; when only hydrogen-medium is offered, fallback admits hydrogen-medium.
+  assert.equal(unpinned.session.profile, 'hydrogen-medium');
   assert.equal(unpinned.session.autoRoute.tier, 'S');
-  assert.deepEqual(unpinned.session.quotaSubstitution, { requestedProfile: 'agy-opus-medium', resolvedProfile: 'opus-medium', reason: 'agy_3p_not_offered', resetsAt: null });
+  assert.equal(unpinned.session.quotaSubstitution.requestedProfile, 'hydrogen-high');
+  assert.equal(unpinned.session.quotaSubstitution.resolvedProfile, 'hydrogen-medium');
   assert.equal((await create({ requestId: 'first' })).created, false);
   await assert.rejects(create({ requestId: 'first', profile: 'opus-medium' }), { code: 'request_id_conflict' });
   const parent = await create({ requestId: 'project-parent', projectId: pin.id });
@@ -215,8 +215,8 @@ test('intake honors explicit pins and stored parent identity; automatic retry re
   assert.equal(launched.at(-1).parentAgentId, 'work-2');
 });
 
-test('Opus parents are asked for on Antigravity 3p first; guard sentences do not raise the tier', async () => {
-  assert.deepEqual(planRoute({ tier: 'S', domain: 'implementation' }), { profile: 'agy-opus-medium', fallback: 'opus-medium', worker: null, advisor: null });
+test('Simple tasks route to Hydrogen High with Hydrogen Medium fallback; guard sentences do not raise the tier', async () => {
+  assert.deepEqual(planRoute({ tier: 'S', domain: 'implementation' }), { profile: 'hydrogen-high', fallback: 'hydrogen-medium', worker: null, advisor: null });
   const guarded = gradeSession({ prompt: 'Fix the sort in list.mjs.\nDo not change other conversations or bypass a pause, stop, authentication, or human decision requirement.\n秘密の出力は禁止。' });
   assert.deepEqual([guarded.tier, guarded.risk], ['S', []]);
   assert.equal(gradeSession({ prompt: 'Rotate the relay credential in relay.mjs' }).tier, 'Hard');
@@ -229,18 +229,18 @@ test('Opus parents are asked for on Antigravity 3p first; guard sentences do not
   const uiBilling = gradeSession({ prompt: 'デザイン：課金画面のボタン余白を少し直す' });
   assert.equal(uiBilling.domain, 'design');
   assert.equal(uiBilling.tier, 'S');
-  assert.equal(planRoute(uiBilling).profile, 'agy-opus-medium');
+  assert.equal(planRoute(uiBilling).profile, 'hydrogen-high');
   // Explicit major brand / 3D / PR video design still escalates to Hard -> neon-xhigh.
   const uiMajor = gradeSession({ prompt: 'LAA全社リブランディングと3Dキービジュアルの方向づけ' });
   assert.equal(uiMajor.domain, 'design');
   assert.equal(uiMajor.tier, 'Hard');
   assert.equal(planRoute(uiMajor).profile, 'neon-xhigh');
-  const offered = (id) => ({ id, provider: id.startsWith('agy-') ? 'antigravity' : 'claude' });
+  const offered = (id) => ({ id, provider: 'antigravity' });
   const open = await admitRoute(planRoute({ tier: 'S', domain: 'implementation' }), { check: async () => ({ decision: 'allow' }), offered, quotaError: quotaBlockedError });
-  assert.equal(open.offered.id, 'agy-opus-medium');
+  assert.equal(open.offered.id, 'hydrogen-high');
   assert.equal(open.substitution, undefined);
   const closed = await admitRoute(planRoute({ tier: 'S', domain: 'implementation' }), { offered, quotaError: quotaBlockedError,
-    check: async (id) => (id.startsWith('agy-') ? { decision: 'block', reason: 'agy_3p_exhausted', raw: { schema: 'laa.quota-gate.v1' } } : { decision: 'allow' }) });
-  assert.equal(closed.offered.id, 'opus-medium');
-  assert.equal(closed.substitution.reason, 'agy_3p_exhausted');
+    check: async (id) => (id === 'hydrogen-high' ? { decision: 'block', reason: 'agy_gemini_exhausted', raw: { schema: 'laa.quota-gate.v1' } } : { decision: 'allow' }) });
+  assert.equal(closed.offered.id, 'hydrogen-medium');
+  assert.equal(closed.substitution.reason, 'agy_gemini_exhausted');
 });

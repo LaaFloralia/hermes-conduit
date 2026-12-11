@@ -4,7 +4,7 @@ import { assertOwnerSurface } from '../owner-surface.mjs';
 import { SESSION_ID_PATTERN } from '../sessions/store.mjs';
 
 export const REQUIREMENT_ID = /^req_[0-9a-f]{12}$/;
-const MAX_REQUIREMENTS = 200;
+export const MAX_OPEN_REQUIREMENTS = 200;
 const MAX_SESSIONS = 30;
 const STATES = new Set(['not_started', 'in_progress', 'awaiting_decision', 'completed']);
 const SOURCES = new Set(['owner', 'ai']);
@@ -353,8 +353,9 @@ export function changeRequirement(project, { action, id, body, iso, belongs, aut
   if (action === 'add') {
     fields(body, ['title', 'details', 'source', 'status', 'sessionIds', 'reason', ...VERIFY_FIELDS, ...DESIGN_FIELDS, ...APPROVAL_FIELDS]);
     if (!SOURCES.has(body.source)) throw badRequest('payload_invalid', 'source must be owner or ai');
-    if ((project.requirements ?? []).length >= MAX_REQUIREMENTS) {
-      throw conflict('requirement_limit', `a project holds up to ${MAX_REQUIREMENTS} requirements including withdrawals`);
+    const nextStatus = body.status === undefined ? 'not_started' : status(body.status);
+    if (nextStatus !== 'completed' && active.filter(isOpenRequirement).length >= MAX_OPEN_REQUIREMENTS) {
+      throw conflict('requirement_limit', `a project holds up to ${MAX_OPEN_REQUIREMENTS} open requirements`);
     }
     const next = {};
     verification(next, body, iso, author);
@@ -362,7 +363,6 @@ export function changeRequirement(project, { action, id, body, iso, belongs, aut
     approvalFields(null, next, body, iso, author);
     assertAcceptancePassed(next.acceptance, body.status, author, next.flowId ?? null);
     if (author === 'agent' && body.reason !== undefined) assertOwnerSurface(body.reason, 'reason');
-    const nextStatus = body.status === undefined ? 'not_started' : status(body.status);
     const nextSessions = body.sessionIds === undefined ? [] : sessionIds(body.sessionIds, belongs);
     const draft = {
       id: `req_${randomBytes(6).toString('hex')}`,
