@@ -1151,8 +1151,8 @@ this repo, that a decision about looks carries pictures (RUNTIME 「判断ボー
   `Conduit/LAA/Work/Decisions/LAADecisionBoardView.swift`, `Conduit/LAA/Work/Decisions/LAADecisionDetailView.swift`,
   `Conduit/LAA/Work/Decisions/LAADecisionCelebration.swift`, `Conduit/LAA/Work/Decisions/LAAToolProposalModels.swift`,
   `Conduit/LAA/Work/Decisions/LAAToolProposalBoard.swift`, `Conduit/LAA/Work/Decisions/LAAToolProposalBoardView.swift`,
-  `Conduit/LAA/Work/Decisions/LAAToolProposalDetailView.swift`; the shared card and Mac list/detail of the four decision-family lists:
-  `Conduit/LAA/Work/Decisions/LAADecisionCard.swift`; findings: `Conduit/LAA/Work/Decisions/LAAFindingBoardView.swift`; summary formatting:
+  `Conduit/LAA/Work/Decisions/LAAToolProposalDetailView.swift`; the shared card and Mac list/detail of the three decision-family lists (Findings retired 2026-12-12):
+  `Conduit/LAA/Work/Decisions/LAADecisionCard.swift`; summary formatting:
   `Conduit/LAA/Work/Decisions/LAADecisionFormattedBody.swift`; pictures and the viewer:
   `Conduit/LAA/Work/Decisions/LAADecisionImages.swift`; links: `Conduit/LAA/Work/Decisions/LAADecisionLinks.swift`; hub section and segment count: `Conduit/LAA/Today/LAAWorkHub.swift`;
   links `laa://work/decisions[/<id>|/proposals[/<id>]]`: `Conduit/LAA/Work/LAAWorkSessionCache.swift`; native questions reuse
@@ -1167,7 +1167,7 @@ this repo, that a decision about looks carries pictures (RUNTIME 「判断ボー
   contract: `bridge/README.md`, `docs/laa/BRIDGE.md`; design: `docs/laa/DESIGN.md`
 - Tests: `ConduitTests/LAADecisionTests.swift`, `ConduitTests/LAAStopgapTests.swift`, `ConduitTests/LAADecisionSnapshotTests.swift`,
   `ConduitTests/LAADecisionMediaTests.swift`, `ConduitTests/LAADecisionFormattingTests.swift`, `ConduitTests/LAAToolProposalBoardTests.swift`,
-  `ConduitTests/LAAFindingTests.swift`, `ConduitUITests/LAADecisionUITests.swift`,
+  `ConduitUITests/LAADecisionUITests.swift`,
   `scripts/laa/work-ui-fixture.mjs` (`/decisions/images`; `WORK_FIXTURE_DECISIONS=showcase|showcase-settled|showcase-delivery`), `bridge/test/decisions.test.mjs`, `bridge/test/flow-pipeline.test.mjs`,
   `bridge/test/tool-proposals.test.mjs`, `bridge/test/business.test.mjs`
 
