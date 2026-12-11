@@ -341,13 +341,18 @@ export function daemonAdapter({ connect = connectDaemon, now = () => Date.now(),
       const featureValues = ['claude', 'claude-api'].includes(target.provider) ? { fast_mode: false }
         : isPiProvider(target.provider) ? {}
         : target.provider === 'codex' ? { service_tier: 'default' } : { auto_accept: true };
+      const priorConfidential = before.labels?.['laa.confidential'];
+      const priorRole = before.labels?.['laa.role'];
       const created = await c.createAgent({ agentId: id, provider: target.provider, model: target.model,
         thinkingOptionId: target.effort, cwd: source.cwd, workspaceId: source.workspaceId,
         ...(source.parentAgentId ? { callerAgentId: source.parentAgentId } : {}),
+        ...(priorConfidential ? { confidential: true } : {}),
         ...(modeId ? { modeId } : {}), featureValues, title: source.title,
         initialPrompt: prompt, idempotencyKey: `bridge-model-${id}`,
         labels: { ...(source.parentAgentId ? { [PARENT_LABEL]: source.parentAgentId } : {}),
           ...(isPinnedLabel(before.labels) ? { [PIN_LABEL]: before.labels[PIN_LABEL] } : {}),
+          ...(priorConfidential ? { 'laa.confidential': priorConfidential } : {}),
+          ...(priorRole ? { 'laa.role': priorRole } : {}),
           'laa.bridge.model-continuation': source.id } });
       const after = await agent(c, created.id ?? id);
       if (after.id !== id || after.workspaceId !== source.workspaceId || after.cwd !== source.cwd

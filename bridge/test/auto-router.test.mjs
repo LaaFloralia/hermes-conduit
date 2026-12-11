@@ -274,3 +274,66 @@ test('Pi Google primary routing admits google_route_pi_primary substitution and 
   assert.equal(admitted.offered.id, 'pi-hydrogen-high');
   assert.equal(admitted.substitution.reason, 'google_route_pi_primary');
 });
+
+test('Bridge service and personalAgentAdapter propagate confidential flag and advisor role downstream', async (t) => {
+  const { personalAgentAdapter } = await import('../src/sessions/adapter.mjs');
+  const cliPayloads = [];
+  const pa = personalAgentAdapter({
+    bin: '/fake/laa-personal-agent',
+    run: async ({ input }) => {
+      cliPayloads.push(input);
+      return { stdout: JSON.stringify({ ok: true, sessionId: 'ag-conf-1', requested: { provider: 'antigravity', model: 'gemini-4-neon', effort: 'high' } }), stderr: '' };
+    },
+  });
+  await pa.create({
+    requestId: 'req-conf',
+    profile: 'neon-high',
+    cwd: '/Users/laa',
+    task: { purpose: 'CFO', completion: 'done', scope: 'cfo/', returnTo: 'owner', prompt: 'Check freee close' },
+    title: 'CFO｜締め',
+    confidential: true,
+    role: 'advisor',
+  });
+  assert.equal(cliPayloads.at(-1).confidential, true);
+  assert.equal(cliPayloads.at(-1).role, 'advisor');
+
+  await pa.create({
+    requestId: 'req-plain',
+    profile: 'pi-neon-high',
+    cwd: '/Users/laa',
+    task: { purpose: 'code', completion: 'done', scope: 'dev/', returnTo: 'owner', prompt: 'Fix test' },
+    title: 'Dev｜修正',
+  });
+  assert.equal('confidential' in cliPayloads.at(-1), false);
+  assert.equal('role' in cliPayloads.at(-1), false);
+
+  // End-to-end through createSession: confidential session passes confidential: true to both quotaGate and adapter.create.
+  const dir = mkdtempSync(join(tmpdir(), 'auto-route-conf-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const profiles = [
+    { id: 'neon-high', provider: 'antigravity', model: 'gemini-4-neon', effort: 'high' },
+    { id: 'neon-xhigh', provider: 'antigravity', model: 'gemini-4-neon', effort: 'xhigh' },
+  ];
+  const checked = [];
+  const launched = [];
+  const service = createSessionService({
+    homeCwd: dir,
+    sessionStore: createSessionStore({ file: join(dir, 'sessions.json') }),
+    choices: () => ({ profiles, switchProfiles: profiles }),
+    quotaGate: async (req) => { checked.push(req); return { decision: 'allow', profile: req.profile }; },
+    adapter: {
+      supportsParent: true,
+      create: async (args) => {
+        launched.push(args);
+        return { sessionId: `work-${launched.length}`, requested: { ...profiles.find((p) => p.id === args.profile), profile: args.profile } };
+      },
+    },
+  });
+  await service.createSession({ body: { requestId: 'conf-session-1', profile: 'neon-high', prompt: 'Update /Users/laa/Brain/Memory/decisions.md' }, deviceId: 'test-owner', owner: true });
+  assert.equal(checked.at(-1).confidential, true);
+  assert.equal(launched.at(-1).confidential, true);
+
+  await service.createSession({ body: { requestId: 'adv-session-1', profile: 'neon-xhigh', prompt: 'Review architecture' }, deviceId: 'test-owner', owner: true, launchRole: 'advisor' });
+  assert.equal(checked.at(-1).role, 'advisor');
+  assert.equal(launched.at(-1).role, 'advisor');
+});
