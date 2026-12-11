@@ -173,6 +173,7 @@ enum LAAChatsRowID {
     static func person(_ profile: String) -> String { "person.\(profile)" }
     static func group(_ groupID: String) -> String { "group.\(groupID)" }
     static func room(_ roomID: String) -> String { "room.\(roomID)" }
+    static func project(_ projectID: String) -> String { "project.\(projectID)" }
 }
 
 /// The Mac's list column: which row stays highlighted, and the keyboard
@@ -182,14 +183,20 @@ struct LAAChatsListSelection: Equatable {
     var roomID: String? = nil
     /// The LAA group whose conversation is open (it is one of Monet's).
     var groupID: String? = nil
+    /// The non-confidential Gemini Web Chat Project open in the detail pane.
+    var projectID: String? = nil
     var focusSearch = 0
     var reload = 0
     var newChat = 0
 
-    var isEmpty: Bool { profile == nil && roomID == nil && groupID == nil }
+    var isEmpty: Bool { profile == nil && roomID == nil && groupID == nil && projectID == nil }
 
     /// Whether `rowID` identifies the currently open detail.
     func matches(rowID: String) -> Bool {
+        if rowID.hasPrefix("project.") {
+            return projectID == String(rowID.dropFirst("project.".count))
+        }
+        if projectID != nil { return false }
         if rowID.hasPrefix("person.") {
             return roomID == nil && groupID == nil && profile == String(rowID.dropFirst("person.".count))
         }
@@ -273,6 +280,10 @@ enum LAAChatsSearch {
 
     static func room(_ room: GroupRoom, matches query: String) -> Bool {
         matches(query, [room.name] + room.members.flatMap { [$0.displayName, $0.profile, $0.handle] })
+    }
+
+    static func project(_ project: LAAChatProject, matches query: String) -> Bool {
+        matches(query, [project.name, project.instructions, project.modeSummary, project.previewText])
     }
 
     /// Groups are the only source that loads; an empty search waits for it.

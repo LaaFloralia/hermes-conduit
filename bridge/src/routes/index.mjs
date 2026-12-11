@@ -49,6 +49,8 @@ import { createOwnerTaskStore } from '../tasks/owner-store.mjs';
 import { createOwnerTaskService } from '../tasks/owner-service.mjs';
 import { brainRoutes } from './brain.mjs';
 import { usageRoutes } from './usage.mjs';
+import { createGeminiWebService } from '../gemini-web/service.mjs';
+import { geminiWebRoutes } from './gemini-web.mjs';
 import { laneUsageRoutes } from '../lane/usage.mjs';
 import { studioRoutes } from './studio.mjs';
 import { createGoogleCalendar } from '../calendar/google.mjs';
@@ -659,6 +661,12 @@ export function businessRoutes({ store, now = () => Date.now(), options = {}, la
     ...(lane ? laneUsageRoutes(lane, store.dir, now) : []),
     ...(!lane ? [
       ...builtUsageRoutes,
+      ...geminiWebRoutes(
+        options.geminiWeb?.service ?? createGeminiWebService({
+          stateDir: store.dir,
+          ...(options.geminiWeb ?? {}),
+        }),
+      ),
       ...studioRoutes({
         store,
         now,

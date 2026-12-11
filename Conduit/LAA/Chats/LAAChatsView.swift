@@ -12,6 +12,8 @@ struct LAAChatsView: View {
     /// The Mac's list column asks for a highlighted row and forwards the
     /// menu bar's search, reload and new-chat requests. The phone passes none.
     var selection: LAAChatsListSelection? = nil
+    var sharedProjectStore: LAAChatProjectStore? = nil
+    var onOpenProject: ((LAAChatProject) -> Void)? = nil
     var showsGlassTabBar = false
     var onOpenUsage: (() -> Void)? = nil
     var onOpenSearch: (() -> Void)? = nil
@@ -20,10 +22,15 @@ struct LAAChatsView: View {
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.laaSettingsAction) private var settings
     @State private var showingGroupEditor = false
+    @State private var showingProjectEditor = false
+    @State private var openedProjectID: String?
+    @State private var ownedProjectStore = LAAChatProjectStore()
     /// Kept previews: a staff profile's latest chat by profile, and Monet's
     /// conversations (its 1:1 and every group) by session id.
     @State private var cachedPreviews: [String: OfflineCachedMessage] = [:]
     @State private var previewDashboard: UUID?
+
+    private var projectStore: LAAChatProjectStore { sharedProjectStore ?? ownedProjectStore }
 
     private struct PreviewRequest: Hashable {
         let dashboard: UUID?
@@ -171,7 +178,11 @@ struct LAAChatsView: View {
         .task(id: previewRequest) { await refreshLocalPreviews(previewRequest) }
         // The model lineup Chat's menus offer comes from Work's catalog
         // (LAAChatModelAllowList); read it when the list is first shown.
-        .task(id: bridge.revision) { await LAAChatModelAllowList.refresh(bridge) }
+        .task(id: bridge.revision) {
+            await LAAChatModelAllowList.refresh(bridge)
+            projectStore.attach(bridge: bridge)
+            await projectStore.refresh()
+        }
     }
 
     private var liveContent: some View {
@@ -187,6 +198,14 @@ struct LAAChatsView: View {
             _ = appState.routeWidgetLaunchURL(link.url)
         }, openGroup: { group in
             appState.laaOpenGroup(group)
+        }, projects: projectStore.projects, ultra1Status: projectStore.ultra1, openProject: { project in
+            if let onOpenProject {
+                onOpenProject(project)
+            } else {
+                openedProjectID = project.id
+            }
+        }, newProject: {
+            showingProjectEditor = true
         }, newChat: {
             appState.startNewChat()
         }, newGroup: {
@@ -199,9 +218,22 @@ struct LAAChatsView: View {
             if shown { appState.noteChatListInteraction() }
         })
         .laaTabBarClearance(showsGlassTabBar)
+        .navigationDestination(item: $openedProjectID) { projectID in
+            LAAChatProjectView(projectID: projectID, store: projectStore)
+                .laaHidesTabBar()
+        }
         .sheet(isPresented: $showingGroupEditor) {
             LAAGroupEditor(group: nil) { showingGroupEditor = false }
                 .environmentObject(appState)
+        }
+        .sheet(isPresented: $showingProjectEditor) {
+            LAAChatProjectEditor(store: projectStore) { created in
+                if let onOpenProject {
+                    onOpenProject(created)
+                } else {
+                    openedProjectID = created.id
+                }
+            }
         }
         .task(id: "\(appState.activeDashboardID?.uuidString ?? "-")|\(appState.activeProfile)|\(appState.isConnected)|\(appState.turnState == .synchronizing)|\(shown)") {
             guard shown else { return }
@@ -233,16 +265,20 @@ struct LAAChatsView: View {
     }
 
     private func refresh() async {
+        projectStore.attach(bridge: bridge)
+        async let projectsRefresh: Void = projectStore.refresh()
         // Pulling the offline list tries to connect again; the task keyed on
         // isConnected reloads everything once it succeeds.
         guard appState.isConnected else {
             if !appState.isConnecting { await appState.reconnect() }
+            await projectsRefresh
             return
         }
         await appState.loadSessions(forceRefresh: true)
         await appState.refreshBotRoster()
         await loadGroups()
         if appState.isAllProfilesChatsOn { appState.refreshAllProfilesCatalog() }
+        await projectsRefresh
     }
 
     /// The groups section's one read: All Staff, 定期実行 and the owner's

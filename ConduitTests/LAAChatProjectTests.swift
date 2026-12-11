@@ -1,0 +1,250 @@
+#if LAA_BUILD
+import XCTest
+@testable import Conduit
+
+@MainActor
+final class LAAChatProjectTests: XCTestCase {
+    private actor MockTransport: LAAChatProjectTransport {
+        var projects: [LAAChatProject] = [
+            LAAChatProject(
+                id: "instant",
+                name: "Instant",
+                instructions: "",
+                surface: .chat,
+                model: .carbon,
+                thinking: .high,
+                accountId: "ultra1",
+                nonConfidentialOnly: true,
+                geminiThreadUrl: nil,
+                createdAt: "2026-12-12T00:00:00Z",
+                updatedAt: "2026-12-12T00:00:00Z",
+                messages: [],
+                pendingTurn: nil
+            )
+        ]
+        var ultra1 = LAAUltraAccountStatus(
+            accountId: "ultra1",
+            role: "interactive_chat_project",
+            priority: "interactive",
+            budgetPct: 90,
+            autoFailover: false,
+            plan: "ULTRA",
+            checkedAt: "2026-12-12T00:00:00Z",
+            fresh: true,
+            fiveHour: .init(usedPercent: 3, resets: "05:25", resetsAt: nil),
+            weekly: .init(usedPercent: 1, resets: "12/13", resetsAt: nil),
+            preLimitReached: false
+        )
+        var blockNextSendError: Error?
+
+        func setBlockError(_ err: Error?) { blockNextSendError = err }
+
+        func list() async throws -> LAAChatProjectListPayload {
+            LAAChatProjectListPayload(projects: projects, ultra1: ultra1, autoFailover: false, nonConfidentialOnly: true)
+        }
+
+        func get(id: String) async throws -> LAAChatProjectDetailPayload {
+            guard let idx = projects.firstIndex(where: { $0.id == id }) else {
+                throw LAAChatProjectError.server("not found")
+            }
+            if let pending = projects[idx].pendingTurn, pending.isActive {
+                // Simulate worker completion on poll
+                projects[idx].messages.append(LAAChatProject.Message(
+                    id: "msg_reply",
+                    role: .assistant,
+                    text: "Carbon atomic number is 6.",
+                    createdAt: "2026-12-12T00:00:10Z",
+                    surface: pending.surface,
+                    model: pending.model,
+                    thinking: pending.thinking,
+                    accountId: "ultra1",
+                    threadUrl: "https://gemini.google.com/u/1/app/1234567890abcdef",
+                    unverified: true,
+                    writebackAllowed: false
+                ))
+                projects[idx].geminiThreadUrl = "https://gemini.google.com/u/1/app/1234567890abcdef"
+                projects[idx].pendingTurn = nil
+            }
+            return LAAChatProjectDetailPayload(project: projects[idx], ultra1: ultra1)
+        }
+
+        func create(name: String, instructions: String, surface: LAAChatProject.Surface,
+                    model: LAAChatProject.Model, thinking: LAAChatProject.ThinkingLevel?) async throws -> LAAChatProjectDetailPayload {
+            let p = LAAChatProject(
+                id: "cp_test1",
+                name: name,
+                instructions: instructions,
+                surface: surface,
+                model: model,
+                thinking: surface == .chat ? thinking : nil,
+                accountId: "ultra1",
+                nonConfidentialOnly: true,
+                geminiThreadUrl: nil,
+                createdAt: "2026-12-12T00:01:00Z",
+                updatedAt: "2026-12-12T00:01:00Z",
+                messages: [],
+                pendingTurn: nil
+            )
+            projects.append(p)
+            return LAAChatProjectDetailPayload(project: p, ultra1: ultra1)
+        }
+
+        func update(id: String, name: String?, instructions: String?, surface: LAAChatProject.Surface?,
+                    model: LAAChatProject.Model?, thinking: LAAChatProject.ThinkingLevel?) async throws -> LAAChatProjectDetailPayload {
+            guard let idx = projects.firstIndex(where: { $0.id == id }) else {
+                throw LAAChatProjectError.server("not found")
+            }
+            if let name { projects[idx].name = name }
+            if let instructions { projects[idx].instructions = instructions }
+            if let surface {
+                if projects[idx].surface != surface { projects[idx].geminiThreadUrl = nil }
+                projects[idx].surface = surface
+            }
+            if let model { projects[idx].model = model }
+            projects[idx].thinking = projects[idx].surface == .chat ? (thinking ?? projects[idx].thinking) : nil
+            return LAAChatProjectDetailPayload(project: projects[idx], ultra1: ultra1)
+        }
+
+        func delete(id: String) async throws {
+            projects.removeAll { $0.id == id }
+        }
+
+        func sendMessage(id: String, text: String, surface: LAAChatProject.Surface,
+                         model: LAAChatProject.Model, thinking: LAAChatProject.ThinkingLevel?) async throws -> LAAChatProjectDetailPayload {
+            if let err = blockNextSendError {
+                blockNextSendError = nil
+                throw err
+            }
+            guard let idx = projects.firstIndex(where: { $0.id == id }) else {
+                throw LAAChatProjectError.server("not found")
+            }
+            projects[idx].messages.append(LAAChatProject.Message(
+                id: "msg_user",
+                role: .user,
+                text: text,
+                createdAt: "2026-12-12T00:00:05Z",
+                surface: surface,
+                model: model,
+                thinking: thinking,
+                accountId: "ultra1",
+                threadUrl: nil,
+                unverified: nil,
+                writebackAllowed: nil
+            ))
+            projects[idx].pendingTurn = LAAChatProject.PendingTurn(
+                turnId: "turn_1",
+                jobId: "job_1",
+                userMessageId: "msg_user",
+                status: "queued",
+                surface: surface,
+                model: model,
+                thinking: thinking,
+                accountId: "ultra1",
+                threadUrl: nil,
+                createdAt: "2026-12-12T00:00:05Z",
+                updatedAt: "2026-12-12T00:00:05Z",
+                error: nil,
+                message: nil,
+                resetsAt: nil
+            )
+            return LAAChatProjectDetailPayload(project: projects[idx], ultra1: ultra1)
+        }
+
+        func resetThread(id: String, clearMessages: Bool) async throws -> LAAChatProjectDetailPayload {
+            guard let idx = projects.firstIndex(where: { $0.id == id }) else {
+                throw LAAChatProjectError.server("not found")
+            }
+            projects[idx].geminiThreadUrl = nil
+            if clearMessages { projects[idx].messages = [] }
+            return LAAChatProjectDetailPayload(project: projects[idx], ultra1: ultra1)
+        }
+
+        func dismissPending(id: String) async throws -> LAAChatProjectDismissPayload {
+            guard let idx = projects.firstIndex(where: { $0.id == id }) else {
+                throw LAAChatProjectError.server("not found")
+            }
+            projects[idx].pendingTurn = nil
+            return LAAChatProjectDismissPayload(project: projects[idx], draftText: "Restored draft", ultra1: ultra1)
+        }
+    }
+
+    func testRefreshSendAndAsyncCollectLifecycle() async throws {
+        let transport = MockTransport()
+        let store = LAAChatProjectStore(transport: transport, cacheURL: nil)
+        await store.refresh()
+        XCTAssertEqual(store.projects.count, 1)
+        XCTAssertEqual(store.projects.first?.id, "instant")
+        XCTAssertEqual(store.ultra1?.compactBadgeText, "Ultra1 5h 3%")
+
+        let queued = try await store.sendMessage(
+            id: "instant",
+            text: "Atomic number of carbon?",
+            surface: .chat,
+            model: .carbon,
+            thinking: .high
+        )
+        XCTAssertEqual(queued.pendingTurn?.status, "queued")
+        XCTAssertTrue(queued.pendingTurn?.isActive == true)
+
+        let completed = await store.refreshProject(id: "instant")
+        XCTAssertNil(completed?.pendingTurn)
+        XCTAssertEqual(completed?.messages.count, 2)
+        XCTAssertEqual(completed?.messages.last?.unverified, true)
+        XCTAssertEqual(completed?.messages.last?.writebackAllowed, false)
+        XCTAssertEqual(completed?.geminiThreadUrl, "https://gemini.google.com/u/1/app/1234567890abcdef")
+    }
+
+    func testConfidentialityBlockAndUltra1LimitErrorSurfacing() async {
+        let transport = MockTransport()
+        let store = LAAChatProjectStore(transport: transport, cacheURL: nil)
+        await store.refresh()
+
+        await transport.setBlockError(LAAChatProjectError.confidentialBlocked(message: "Blocked", findings: ["brain"]))
+        do {
+            _ = try await store.sendMessage(id: "instant", text: "Brain/note", surface: .chat, model: .carbon, thinking: .high)
+            XCTFail("Expected confidentialBlocked")
+        } catch let err as LAAChatProjectError {
+            XCTAssertEqual(err, .confidentialBlocked(message: "Blocked", findings: ["brain"]))
+        } catch {
+            XCTFail("Unexpected error: \(error)")
+        }
+
+        await transport.setBlockError(LAAChatProjectError.ultraLimitReached(message: "Ultra1 90%", resets: "05:25"))
+        do {
+            _ = try await store.sendMessage(id: "instant", text: "Public prompt", surface: .task, model: .carbon, thinking: nil)
+            XCTFail("Expected ultraLimitReached")
+        } catch let err as LAAChatProjectError {
+            XCTAssertTrue(err.localizedDescription.contains("05:25"))
+        } catch {
+            XCTFail("Unexpected error: \(error)")
+        }
+    }
+
+    func testSelectionAndSearchIncludeProjects() {
+        let project = LAAChatProject(
+            id: "cp_oss",
+            name: "OSS Benchmark",
+            instructions: "Public comparison only",
+            surface: .task,
+            model: .carbon,
+            thinking: nil,
+            accountId: "ultra1",
+            nonConfidentialOnly: true,
+            geminiThreadUrl: nil,
+            createdAt: "2026-12-12T00:00:00Z",
+            updatedAt: "2026-12-12T00:00:00Z",
+            messages: [],
+            pendingTurn: nil
+        )
+        XCTAssertEqual(project.modeSummary, "Task VM · Carbon")
+        XCTAssertTrue(LAAChatsSearch.project(project, matches: "benchmark"))
+        XCTAssertTrue(LAAChatsSearch.project(project, matches: "Task VM"))
+        XCTAssertFalse(LAAChatsSearch.project(project, matches: "unrelated"))
+
+        let sel = LAAChatsListSelection(projectID: "cp_oss")
+        XCTAssertTrue(sel.matches(rowID: LAAChatsRowID.project("cp_oss")))
+        XCTAssertFalse(sel.matches(rowID: LAAChatsRowID.group("all-staff")))
+        XCTAssertFalse(sel.isEmpty)
+    }
+}
+#endif

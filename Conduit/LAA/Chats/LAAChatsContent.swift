@@ -19,6 +19,10 @@ struct LAAChatsContent: View {
     /// Legacy hosted rooms are no longer listed; kept for older callers.
     var openRoom: (GroupRoom) -> Void = { _ in }
     var openGroup: (LAAGroup) -> Void = { _ in }
+    var projects: [LAAChatProject] = []
+    var ultra1Status: LAAUltraAccountStatus? = nil
+    var openProject: (LAAChatProject) -> Void = { _ in }
+    var newProject: (() -> Void)? = nil
     var newChat: () -> Void
     var newGroup: () -> Void
     var openSettings: () -> Void
@@ -42,8 +46,11 @@ struct LAAChatsContent: View {
     private var staff: [LAAChatsPerson] {
         LAAChatsPlacement.staff(snapshot.people).filter { LAAChatsSearch.person($0, matches: query) }
     }
+    private var filteredProjects: [LAAChatProject] {
+        projects.filter { LAAChatsSearch.project($0, matches: query) }
+    }
     private var hasResults: Bool {
-        !groups.isEmpty || !staff.isEmpty
+        !groups.isEmpty || !staff.isEmpty || !filteredProjects.isEmpty
     }
 
     private let columnInset = LAASpacing.horizontal
@@ -98,6 +105,9 @@ struct LAAChatsContent: View {
                 } else {
                     if !searching || !groups.isEmpty { groupSection }
                     if !searching || !staff.isEmpty { staffSection }
+                    if (!searching && (newProject != nil || !projects.isEmpty)) || !filteredProjects.isEmpty {
+                        projectSection
+                    }
                     if searching { searchIncomplete }
                 }
             }
@@ -144,6 +154,7 @@ struct LAAChatsContent: View {
     private var rowIDs: [String] {
         var ids: [String] = groups.map { LAAChatsRowID.group($0.id) }
         ids += staff.filter(\.available).map { LAAChatsRowID.person($0.profile) }
+        ids += filteredProjects.map { LAAChatsRowID.project($0.id) }
         return ids
     }
 
@@ -151,7 +162,7 @@ struct LAAChatsContent: View {
         selection?.matches(rowID: id) ?? false
     }
 
-    /// The group or person a row id names, in the rows shown now.
+    /// The group, person, or project a row id names, in the rows shown now.
     private func rowTarget(_ id: String) -> LAAChatsRowTarget? {
         if id.hasPrefix("group.") {
             let groupID = String(id.dropFirst("group.".count))
@@ -160,6 +171,10 @@ struct LAAChatsContent: View {
         if id.hasPrefix("person.") {
             let profile = String(id.dropFirst("person.".count))
             return staff.first { $0.profile == profile }.map(LAAChatsRowTarget.person)
+        }
+        if id.hasPrefix("project.") {
+            let projectID = String(id.dropFirst("project.".count))
+            return filteredProjects.first { $0.id == projectID }.map(LAAChatsRowTarget.project)
         }
         return nil
     }
@@ -171,6 +186,7 @@ struct LAAChatsContent: View {
         switch target {
         case .group(let group): openGroup(group)
         case .person(let person): openPerson(person)
+        case .project(let project): openProject(project)
         }
         return .handled
     }
@@ -316,6 +332,87 @@ struct LAAChatsContent: View {
         .onHover(perform: hover(id))
         .padding(.horizontal, -columnInset)
         .id(id)
+    }
+
+    // MARK: Gemini Web Projects (Non-confidential only, Ultra1)
+
+    private var projectSection: some View {
+        VStack(alignment: .leading, spacing: LAASpacing.x2) {
+            HStack(alignment: .firstTextBaseline, spacing: LAASpace.s8) {
+                sectionHeader(LAACopy.chatsProjects)
+                Text(verbatim: LAAChatProjectCopy.sectionCaption)
+                    .laaTextStyle(.note)
+                    .foregroundStyle(LAAColor.secondaryText)
+                Spacer(minLength: 0)
+                if let ultra1 = ultra1Status, let badge = ultra1.compactBadgeText {
+                    Text(verbatim: badge)
+                        .font(.system(.caption, design: .monospaced))
+                        .foregroundStyle(ultra1.preLimitReached ? LAAColor.caution : LAAColor.secondaryText)
+                }
+                if let newProject {
+                    Button(action: newProject) {
+                        Image(systemName: "plus")
+                            .font(.subheadline.weight(.medium))
+                            .foregroundStyle(LAAColor.link)
+                            .frame(minWidth: LAASpacing.minimumTouchTarget, minHeight: LAASpacing.minimumTouchTarget)
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel(Text(verbatim: LAACopy.chatsNewProject))
+                    .accessibilityIdentifier("laa.chatProject.new")
+                }
+            }
+            if filteredProjects.isEmpty {
+                note(LAACopy.chatsNoProjects)
+            } else {
+                VStack(spacing: 0) {
+                    ForEach(filteredProjects) { project in
+                        let id = LAAChatsRowID.project(project.id)
+                        Button { openProject(project) } label: {
+                            rowInsets(projectRow(project, selected: isSelected(id)))
+                        }
+                        .buttonStyle(LAAListRowStyle())
+                        .accessibilityAddTraits(isSelected(id) ? .isSelected : [])
+                        .accessibilityIdentifier("laa.chats.project.\(project.id)")
+                        .background { rowChrome(id) }
+                        .focused($focusedRow, equals: id)
+                        .onHover(perform: hover(id))
+                        .padding(.horizontal, -columnInset)
+                        .id(id)
+                    }
+                }
+            }
+        }
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("laa.chats.projects")
+    }
+
+    private func projectRow(_ project: LAAChatProject, selected: Bool) -> some View {
+        HStack(spacing: LAASpace.s12) {
+            LAAModelMark(model: project.model.markIdentifier, provider: "gemini", size: 36)
+            VStack(alignment: .leading, spacing: LAASpace.s4) {
+                HStack(spacing: LAASpace.s8) {
+                    Text(verbatim: project.name)
+                        .laaTextStyle(.rowTitle)
+                        .foregroundStyle(LAAColor.text)
+                        .lineLimit(1)
+                    Text(verbatim: project.modeSummary)
+                        .laaTextStyle(.note)
+                        .foregroundStyle(LAAColor.secondaryText)
+                        .lineLimit(1)
+                    Spacer(minLength: 0)
+                    if project.pendingTurn?.isActive == true {
+                        LAALoadingDots()
+                    }
+                }
+                Text(verbatim: project.previewText)
+                    .laaTextStyle(.secondary)
+                    .foregroundStyle(LAAColor.secondaryText)
+                    .lineLimit(1)
+            }
+        }
+        .padding(.vertical, LAASpace.s12)
+        .frame(minHeight: LAASpacing.minimumTouchTarget)
     }
 
     private func personRow(_ person: LAAChatsPerson, selected: Bool = false) -> some View {
@@ -485,6 +582,7 @@ enum LAAChatsAvatarCache {
 private enum LAAChatsRowTarget {
     case group(LAAGroup)
     case person(LAAChatsPerson)
+    case project(LAAChatProject)
 }
 
 /// A name and its role on one line. The role shows whole or not at all: a

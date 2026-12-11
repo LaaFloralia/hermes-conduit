@@ -641,11 +641,11 @@ final class LAAUsageV2ModelTests: XCTestCase {
                 "expired": false, "group": group, "groupName": "x", "value": value ?? NSNull()]
             if let value {
                 item["detail"] = ["sourceKind": "gemini-web", "windows": [["label": key.hasSuffix("5h") ? "5h" : "7d",
-                    "remainingPercent": value, "resetsAt": reset.map { F.iso($0) } ?? NSNull(),
+                    "remainingPercent": value, "resetsAt": reset.map { F.iso($0) as Any } ?? NSNull(),
                     "windowMinutes": key.hasSuffix("5h") ? 300 : 10080]]]
             } else {
                 item["nullReason"] = "freshness_unknown"
-                item["detail"] = ["reasonCode": reason ?? NSNull()]
+                item["detail"] = ["reasonCode": (reason as Any?) ?? NSNull()]
             }
             return item
         }
