@@ -225,10 +225,18 @@ extension View {
     @ViewBuilder
     func laaMacSectionCommands(_ commands: LAAMacSectionCommands, enabled: Bool = true) -> some View {
         #if targetEnvironment(macCatalyst)
-        if enabled {
-            modifier(LAAMacSectionCommandsModifier(commands: commands))
-        } else {
-            self
+        // Publish from a zero-sized background sibling so toggling `enabled`
+        // (e.g. switching Astrantia between Atelier/Works and Drive, or
+        // opening a sheet) removes the `focusedSceneValue` writer cleanly
+        // without changing `self`'s structural identity or overwriting a
+        // child publisher with `nil`.
+        background {
+            if enabled {
+                Color.clear
+                    .frame(width: 0, height: 0)
+                    .modifier(LAAMacSectionCommandsModifier(commands: commands))
+                    .accessibilityHidden(true)
+            }
         }
         #else
         self

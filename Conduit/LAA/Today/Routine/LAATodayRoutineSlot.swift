@@ -318,6 +318,24 @@ struct LAATodayRoutineView: View {
         return store.visibleItems.first?.id
     }
 
+    nonisolated static func macCommands(
+        paired: Bool,
+        canCreate: Bool,
+        loading: Bool,
+        create: @escaping () -> Void,
+        reload: @escaping () -> Void
+    ) -> LAAMacSectionCommands {
+        LAAMacSectionCommands(
+            newTitle: LAACopy.Today.addRoutine,
+            newShortcut: "n",
+            newModifiers: [.command, .shift],
+            canCreate: paired && canCreate,
+            create: create,
+            canReload: paired && !loading,
+            reload: reload
+        )
+    }
+
     var body: some View {
         Group {
             if desktop {
@@ -330,6 +348,13 @@ struct LAATodayRoutineView: View {
                             .frame(width: primaryWidth)
                             .frame(maxHeight: .infinity, alignment: .topLeading)
                             .background(LAAColor.background)
+                            .laaMacSectionCommands(Self.macCommands(
+                                paired: bridge.status == .paired,
+                                canCreate: store.canCreate,
+                                loading: store.isLoading,
+                                create: { showCreateSheet = true },
+                                reload: { Task { await store.refresh(bridge: bridge) } }
+                            ))
 
                         Rectangle()
                             .fill(LAAColor.separator)

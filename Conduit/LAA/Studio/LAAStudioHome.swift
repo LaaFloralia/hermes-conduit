@@ -119,6 +119,10 @@ struct LAAStudioHomeView: View {
         self.driveDesktopDetail = driveDesktopDetail
     }
 
+    nonisolated static func publishesMacCommands(for section: Section) -> Bool {
+        section != .drive
+    }
+
     nonisolated static func macCommands(available: Bool, loading: Bool, supportsAtelier: Bool = false,
                                         focusPrompt: @escaping () -> Void = {},
                                         reload: @escaping () -> Void) -> LAAMacSectionCommands {
@@ -226,7 +230,7 @@ struct LAAStudioHomeView: View {
         .laaMacSectionCommands(Self.macCommands(available: canDisplay, loading: loading,
                                                supportsAtelier: snapshot?.supportsAtelier == true, focusPrompt: focusPrompt) {
             Task { await load(refreshReviews: true) }
-        })
+        }, enabled: Self.publishesMacCommands(for: section))
         .onChange(of: latest?.id, initial: true) { previous, id in
             if section == .atelier && (detail == nil && previous == nil || detail == previous.map(Detail.piece)) {
                 detail = id.map(Detail.piece)

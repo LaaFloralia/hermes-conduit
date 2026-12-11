@@ -428,6 +428,18 @@ final class LAAStudioTests: XCTestCase {
         XCTAssertFalse(offline.canReload)
     }
 
+    func testStudioCommandsYieldToDriveSectionAndUnpairedDriveNeverLeaksNewChat() {
+        XCTAssertTrue(LAAStudioHomeView.publishesMacCommands(for: .atelier))
+        XCTAssertTrue(LAAStudioHomeView.publishesMacCommands(for: .works))
+        XCTAssertFalse(LAAStudioHomeView.publishesMacCommands(for: .drive))
+
+        let unpaired = LAAAssetsView.unpairedDriveMacCommands()
+        XCTAssertEqual(unpaired.newTitle, AppLocalization.string("Upload Files"))
+        XCTAssertFalse(unpaired.canCreate)
+        XCTAssertFalse(unpaired.canSearch)
+        XCTAssertFalse(unpaired.canReload)
+    }
+
     @MainActor
     func testAtelierSessionPrefersReadyEngineOverBlockedOrUnknownDefault() {
         let session = LAAAtelierSession()

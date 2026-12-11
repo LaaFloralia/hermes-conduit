@@ -746,5 +746,63 @@ final class LAAMacCatalystTests: XCTestCase {
             XCTAssertFalse(contentWindows.isEmpty, "Live Catalyst test host should report at least one content window")
         }
     }
+
+    func testPlanPaymentsAndRoutineMacSectionCommandsMatchScheduleAndGoals() {
+        var createdPayments = 0
+        var reloadedPayments = 0
+        let payments = LAATodayPaymentsView.macCommands(
+            paired: true,
+            canCreate: true,
+            loading: false,
+            create: { createdPayments += 1 },
+            reload: { reloadedPayments += 1 }
+        )
+        XCTAssertEqual(payments.newTitle, LAACopy.Today.addPayment)
+        XCTAssertEqual(payments.newShortcut, "n")
+        XCTAssertEqual(payments.newModifiers, [.command, .shift])
+        XCTAssertTrue(payments.canCreate)
+        XCTAssertFalse(payments.canSearch)
+        XCTAssertTrue(payments.canReload)
+        payments.create()
+        payments.reload()
+        XCTAssertEqual(createdPayments, 1)
+        XCTAssertEqual(reloadedPayments, 1)
+
+        let paymentsLoading = LAATodayPaymentsView.macCommands(paired: true, canCreate: true, loading: true, create: {}, reload: {})
+        XCTAssertTrue(paymentsLoading.canCreate)
+        XCTAssertFalse(paymentsLoading.canReload)
+
+        let paymentsOffline = LAATodayPaymentsView.macCommands(paired: false, canCreate: true, loading: false, create: {}, reload: {})
+        XCTAssertFalse(paymentsOffline.canCreate)
+        XCTAssertFalse(paymentsOffline.canReload)
+
+        var createdRoutine = 0
+        var reloadedRoutine = 0
+        let routine = LAATodayRoutineView.macCommands(
+            paired: true,
+            canCreate: true,
+            loading: false,
+            create: { createdRoutine += 1 },
+            reload: { reloadedRoutine += 1 }
+        )
+        XCTAssertEqual(routine.newTitle, LAACopy.Today.addRoutine)
+        XCTAssertEqual(routine.newShortcut, "n")
+        XCTAssertEqual(routine.newModifiers, [.command, .shift])
+        XCTAssertTrue(routine.canCreate)
+        XCTAssertFalse(routine.canSearch)
+        XCTAssertTrue(routine.canReload)
+        routine.create()
+        routine.reload()
+        XCTAssertEqual(createdRoutine, 1)
+        XCTAssertEqual(reloadedRoutine, 1)
+
+        let routineLoading = LAATodayRoutineView.macCommands(paired: true, canCreate: true, loading: true, create: {}, reload: {})
+        XCTAssertTrue(routineLoading.canCreate)
+        XCTAssertFalse(routineLoading.canReload)
+
+        let routineOffline = LAATodayRoutineView.macCommands(paired: false, canCreate: true, loading: false, create: {}, reload: {})
+        XCTAssertFalse(routineOffline.canCreate)
+        XCTAssertFalse(routineOffline.canReload)
+    }
 }
 #endif

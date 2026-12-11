@@ -256,6 +256,24 @@ struct LAATodayPaymentsView: View {
     private let weekdayLabels = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"]
     private let gridColumns = Array(repeating: GridItem(.flexible(), spacing: LAASpace.s8), count: 7)
 
+    nonisolated static func macCommands(
+        paired: Bool,
+        canCreate: Bool,
+        loading: Bool,
+        create: @escaping () -> Void,
+        reload: @escaping () -> Void
+    ) -> LAAMacSectionCommands {
+        LAAMacSectionCommands(
+            newTitle: LAACopy.Today.addPayment,
+            newShortcut: "n",
+            newModifiers: [.command, .shift],
+            canCreate: paired && canCreate,
+            create: create,
+            canReload: paired && !loading,
+            reload: reload
+        )
+    }
+
     var body: some View {
         Group {
             if desktop {
@@ -266,6 +284,13 @@ struct LAATodayPaymentsView: View {
                             .padding(.vertical, LAASpace.s16)
                     }
                     .background(LAAColor.background)
+                    .laaMacSectionCommands(Self.macCommands(
+                        paired: bridge.status == .paired,
+                        canCreate: store.canCreate,
+                        loading: store.isLoading,
+                        create: { showCreateSheet = true },
+                        reload: { Task { await store.refresh(bridge: bridge) } }
+                    ))
                 } detail: {
                     desktopDetailPane
                 }

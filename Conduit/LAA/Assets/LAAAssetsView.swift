@@ -171,11 +171,25 @@ struct LAAAssetsView: View {
         }
     }
 
+    /// Fallback Mac menu commands when Drive is open without `LAADriveBrowserView`
+    /// (unpaired or unauthorized Bridge). When Drive is available, `LAADriveBrowserView`
+    /// is the sole `laaMacSectionCommands` publisher so `⌘F` Search, `⌘R` Reload, and
+    /// `Upload Files` never collide across nested `focusedSceneValue` writers.
+    nonisolated static func unpairedDriveMacCommands() -> LAAMacSectionCommands {
+        LAAMacSectionCommands(
+            newTitle: AppLocalization.string("Upload Files"),
+            canCreate: false,
+            canSearch: false,
+            canReload: false
+        )
+    }
+
     private var driveBody: some View {
-        ScrollView {
+        let driveAvailable = LAADriveData.available(bridge)
+        return ScrollView {
             VStack(alignment: .leading, spacing: LAASpacing.x4) {
                 deepLinkStatus
-                if LAADriveData.available(bridge) {
+                if driveAvailable {
                     driveBrowser
                     folderStatus
                 } else { connection }
@@ -188,7 +202,7 @@ struct LAAAssetsView: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("laa.atelier.screen.drive")
-        .laaMacSectionCommands(.init(canReload: LAADriveData.available(bridge), reload: { driveRevision &+= 1 }))
+        .laaMacSectionCommands(Self.unpairedDriveMacCommands(), enabled: !driveAvailable)
     }
 
     @ViewBuilder private var folderStatus: some View {
