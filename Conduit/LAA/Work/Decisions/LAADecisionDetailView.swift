@@ -10,6 +10,7 @@ struct LAADecisionDetailView: View {
     @EnvironmentObject private var bridge: LAABridgeSession
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.laaDesktop) private var laaDesktop
+    @Environment(\.laaWindowOnScreen) private var windowOnScreen
     @Environment(\.displayScale) private var displayScale
     @ObservedObject var board: LAADecisionBoard
     @ObservedObject var drafts: ComposerDraftStore
@@ -80,8 +81,9 @@ struct LAADecisionDetailView: View {
                 }
             }
         }
-        .task(id: "\(item.id)|\(scenePhase == .active)") {
-            guard item.kind == .board, scenePhase == .active else { return }
+        .task(id: "\(item.id)|\(LAAAppActivityState.shouldPoll(scenePhase: scenePhase, isOnScreen: windowOnScreen, desktop: laaDesktop))") {
+            guard item.kind == .board,
+                  LAAAppActivityState.shouldPoll(scenePhase: scenePhase, isOnScreen: windowOnScreen, desktop: laaDesktop) else { return }
             while !Task.isCancelled {
                 if let record = await board.refreshRecord(item.id, bridge: bridge) { reconcile(record) }
                 guard item.delivery?.state != "delivered", item.delivery?.state != "stored",

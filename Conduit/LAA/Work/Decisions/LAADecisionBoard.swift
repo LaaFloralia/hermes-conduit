@@ -392,8 +392,16 @@ import UserNotifications
 /// Shell-owned so the badge and board share one read and the same local writes,
 /// including when the Work tab is not visible.
 struct LAADecisionBadgeSync: ViewModifier {
+    static let activePollInterval: Duration = .seconds(15)
+    static let offScreenPollInterval: Duration = .seconds(60)
+
+    nonisolated static func pollInterval(onScreen: Bool) -> Duration {
+        onScreen ? activePollInterval : offScreenPollInterval
+    }
+
     @ObservedObject var bridge: LAABridgeSession
     let active: Bool
+    @Environment(\.laaWindowOnScreen) private var windowOnScreen
     @StateObject private var board = LAADecisionBoard()
     @StateObject private var drafts = LAAWorkDrafts.makeStore(asyncLoad: true)
     @State private var device: String?
@@ -410,7 +418,7 @@ struct LAADecisionBadgeSync: ViewModifier {
 
     func body(content: Content) -> some View {
         content.environmentObject(board)
-            .task(id: "\(bridge.revision)|\(active)") {
+            .task(id: "\(bridge.revision)|\(active)|\(windowOnScreen)") {
                 if device != bridge.deviceID {
                     device = bridge.deviceID
                     board.reset()
@@ -421,9 +429,15 @@ struct LAADecisionBadgeSync: ViewModifier {
                     }
                 }
                 guard active, bridge.status == .paired else { return }
+                let interval = Self.pollInterval(onScreen: windowOnScreen)
+                // Avoid an immediate read burst when a Mac window is hidden or covered;
+                // keep the Dock badge fresh at the slower off-screen cadence instead.
+                if !windowOnScreen && board.phase != .idle {
+                    do { try await Task.sleep(for: interval) } catch { return }
+                }
                 while !Task.isCancelled {
                     await board.load(bridge)
-                    do { try await Task.sleep(for: .seconds(15)) } catch { return }
+                    do { try await Task.sleep(for: interval) } catch { return }
                 }
             }
             .onChange(of: board.lastLoadStart) { _, _ in

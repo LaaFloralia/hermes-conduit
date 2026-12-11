@@ -390,6 +390,18 @@ final class LAAStudioTests: XCTestCase {
         XCTAssertFalse(inactive.shouldPoll)
         XCTAssertNotEqual(active, inactive)
         XCTAssertNotEqual(active, nextRevision)
+
+        // Mac pauses when hidden/occluded or backgrounded, stays live unfocused-visible.
+        XCTAssertTrue(LAAStudioPollKey.isForeground(isActive: true, desktop: true, scenePhase: .active, isOnScreen: true))
+        XCTAssertTrue(LAAStudioPollKey.isForeground(isActive: true, desktop: true, scenePhase: .inactive, isOnScreen: true))
+        XCTAssertFalse(LAAStudioPollKey.isForeground(isActive: true, desktop: true, scenePhase: .active, isOnScreen: false))
+        XCTAssertFalse(LAAStudioPollKey.isForeground(isActive: true, desktop: true, scenePhase: .inactive, isOnScreen: false))
+        XCTAssertFalse(LAAStudioPollKey.isForeground(isActive: true, desktop: true, scenePhase: .background, isOnScreen: true))
+        XCTAssertFalse(LAAStudioPollKey.isForeground(isActive: false, desktop: true, scenePhase: .active, isOnScreen: true))
+        // iOS requires scenePhase == .active unless fixtureActive is set.
+        XCTAssertTrue(LAAStudioPollKey.isForeground(isActive: true, desktop: false, scenePhase: .active, isOnScreen: true))
+        XCTAssertFalse(LAAStudioPollKey.isForeground(isActive: true, desktop: false, scenePhase: .inactive, isOnScreen: true))
+        XCTAssertTrue(LAAStudioPollKey.isForeground(isActive: true, desktop: false, scenePhase: .inactive, isOnScreen: false, fixtureActive: true))
     }
 
     func testMacCommandsEnableReloadOnlyWhenAvailableAndIdle() {

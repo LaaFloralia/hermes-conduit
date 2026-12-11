@@ -13,6 +13,8 @@ import UniformTypeIdentifiers
 struct LAAWorkProjectHome: View {
     @EnvironmentObject private var bridge: LAABridgeSession
     @Environment(\.laaDesktop) private var laaDesktop
+    @Environment(\.scenePhase) private var scenePhase
+    @Environment(\.laaWindowOnScreen) private var windowOnScreen
     @ObservedObject var drafts: ComposerDraftStore
     @State private var project: LAAWorkProject
     @State private var detail: LAAWorkProjectSnapshot?
@@ -112,8 +114,9 @@ struct LAAWorkProjectHome: View {
         .fileImporter(isPresented: $showImporter, allowedContentTypes: [.item], allowsMultipleSelection: true) { result in
             Task { await upload(result) }
         }
-        .task(id: bridge.revision) {
+        .task(id: "\(bridge.revision)-\(LAAAppActivityState.shouldPoll(scenePhase: scenePhase, isOnScreen: windowOnScreen, desktop: laaDesktop))") {
             restoreCache()
+            guard LAAAppActivityState.shouldPoll(scenePhase: scenePhase, isOnScreen: windowOnScreen, desktop: laaDesktop) else { return }
             await load()
             while !Task.isCancelled {
                 do { try await Task.sleep(for: Self.interval) } catch { return }

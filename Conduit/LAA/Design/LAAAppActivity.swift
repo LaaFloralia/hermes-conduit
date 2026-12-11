@@ -1,6 +1,7 @@
 #if LAA_BUILD
 import Combine
 import Foundation
+import SwiftUI
 import UIKit
 
 /// Pure foreground/visibility state for continuous animations and looping avatar video.
@@ -20,10 +21,23 @@ struct LAAAppActivityState: Equatable, Sendable {
 
     /// True while some window can be seen, focused or not: the app is not hidden and not
     /// every tracked window is covered or miniaturized. Reads that keep what is on screen
-    /// current (the chat list's poll, `sessions.changed`) follow this rather than
-    /// `isVisibleActive`, so a list left beside another app still updates (2026-12-10).
+    /// current (the chat list's poll, `sessions.changed`, Work and Studio polls) follow this
+    /// rather than `isVisibleActive`, so a list left beside another app still updates (2026-12-10).
     var isOnScreen: Bool {
         !appHidden && !windowOccluded
+    }
+
+    /// Whether a view's periodic refresh or long-poll loop should run.
+    /// On Mac Catalyst (`desktop == true`), an unfocused visible window may report
+    /// `.inactive`, while a hidden, miniaturized, or fully occluded window keeps
+    /// reporting `.active`; gating on `scenePhase != .background && isOnScreen`
+    /// keeps side-by-side Mac windows current and stops off-screen Bridge traffic.
+    /// On iOS (`desktop == false`), `scenePhase == .active` is preserved unchanged.
+    static func shouldPoll(scenePhase: ScenePhase, isOnScreen: Bool, desktop: Bool) -> Bool {
+        if desktop {
+            return scenePhase != .background && isOnScreen
+        }
+        return scenePhase == .active
     }
 }
 
@@ -38,6 +52,7 @@ final class LAAAppActivity: ObservableObject {
 
     @Published private(set) var state: LAAAppActivityState
     var isVisibleActive: Bool { state.isVisibleActive }
+    var isOnScreen: Bool { state.isOnScreen }
 
     private var trackedWindowsVisible: [ObjectIdentifier: Bool] = [:]
     private var tokens: [NSObjectProtocol] = []
@@ -166,6 +181,38 @@ final class LAAAppActivity: ObservableObject {
         var next = state
         next.windowOccluded = occluded
         if next != state { state = next }
+    }
+}
+
+extension EnvironmentValues {
+    /// True while at least one Mac window can be seen on screen (unfocused counts;
+    /// hidden, miniaturized, or fully occluded does not). Always true on iOS.
+    @Entry var laaWindowOnScreen = true
+}
+
+private struct LAAWindowOnScreenModifier: ViewModifier {
+    @State private var isOnScreen = LAAAppActivity.shared.isOnScreen
+
+    func body(content: Content) -> some View {
+        content
+            .environment(\.laaWindowOnScreen, isOnScreen)
+            .onReceive(
+                LAAAppActivity.shared.$state
+                    .map(\.isOnScreen)
+                    .removeDuplicates()
+            ) { visible in
+                if isOnScreen != visible {
+                    isOnScreen = visible
+                }
+            }
+    }
+}
+
+extension View {
+    /// Publishes `LAAAppActivityState.isOnScreen` down the environment without
+    /// invalidating child views on focus-only switches (Cmd-Tab while visible).
+    func laaTrackWindowOnScreen() -> some View {
+        modifier(LAAWindowOnScreenModifier())
     }
 }
 #endif

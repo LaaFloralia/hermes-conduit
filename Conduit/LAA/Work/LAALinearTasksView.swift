@@ -13,6 +13,7 @@ struct LAALinearTasksView: View {
     @EnvironmentObject private var bridge: LAABridgeSession
     @Environment(\.laaDesktop) private var laaDesktop
     @Environment(\.scenePhase) private var scenePhase
+    @Environment(\.laaWindowOnScreen) private var windowOnScreen
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @ObservedObject private var taskRoute = LAALinearTaskRoute.shared
     @ObservedObject private var searchRouter = LAASearchRouter.shared
@@ -152,12 +153,15 @@ struct LAALinearTasksView: View {
             editor = Editor(id: UUID().uuidString.lowercased(), task: nil)
             onCreateConsumed()
         }
-        .task(id: "\(bridge.revision)-\(reloadID)-\(scenePhase == .active)-\(archivedOnly)") {
+        .task(id: "\(bridge.revision)-\(reloadID)-\(LAAAppActivityState.shouldPoll(scenePhase: scenePhase, isOnScreen: windowOnScreen, desktop: laaDesktop))-\(archivedOnly)") {
+            let canPoll = LAAAppActivityState.shouldPoll(scenePhase: scenePhase, isOnScreen: windowOnScreen, desktop: laaDesktop)
+            guard canPoll else { return }
             await load()
             // Only a task a staff member is still working on changes quickly;
             // leave the list quiet otherwise. The task ends with the view, so
-            // another Work section or the background stops the loop.
-            guard !archivedOnly, scenePhase == .active else { return }
+            // another Work section, an off-screen Mac window, or the background
+            // stops the loop.
+            guard !archivedOnly else { return }
             while !Task.isCancelled {
                 do { try await Task.sleep(for: .seconds(15)) } catch { return }
                 guard !Task.isCancelled, items.contains(where: { $0.isOpen && $0.isAgentActive }) else { continue }

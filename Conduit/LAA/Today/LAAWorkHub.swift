@@ -43,6 +43,7 @@ struct LAAWorkHub: View {
     @EnvironmentObject private var bridge: LAABridgeSession
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.laaDesktop) private var laaDesktop
+    @Environment(\.laaWindowOnScreen) private var windowOnScreen
     @Environment(\.laaBehindSettingsCard) private var behindSettingsCard
     @ObservedObject private var linkRequest = LAAWorkLinkRequest.shared
     @StateObject private var storage = LAAWorkHubStorage()
@@ -227,9 +228,10 @@ struct LAAWorkHub: View {
             }
         }
         .onChange(of: bridge.revision) { _, _ in campaigns.reset(); findings.reset(); proposals.reset() }
-        .task(id: "board|\(bridge.revision)|\(scenePhase == .active)|\(section)|\(decisionSection)") {
+        .task(id: "board|\(bridge.revision)|\(LAAAppActivityState.shouldPoll(scenePhase: scenePhase, isOnScreen: windowOnScreen, desktop: laaDesktop))|\(section)|\(decisionSection)") {
             let reads = Self.boardReads(section: section, page: decisionSection)
-            guard scenePhase == .active, reads.findings || reads.campaigns || reads.proposals else { return }
+            guard LAAAppActivityState.shouldPoll(scenePhase: scenePhase, isOnScreen: windowOnScreen, desktop: laaDesktop),
+                  reads.findings || reads.campaigns || reads.proposals else { return }
             if section == .decisions && campaigns.phase == .idle {
                 await campaigns.refreshIfStale(bridge)
             }

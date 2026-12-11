@@ -117,9 +117,10 @@ enum LAAWorkDesktopList {
     }
 
     /// On Mac Catalyst an unfocused visible window reports `.inactive`, so
-    /// periodic polling continues there and pauses only when `.background`.
-    static func shouldPoll(scenePhase: ScenePhase) -> Bool {
-        scenePhase != .background
+    /// periodic polling continues there while pausing when `.background` or
+    /// when every Mac window is hidden, miniaturized, or fully occluded.
+    static func shouldPoll(scenePhase: ScenePhase, isOnScreen: Bool = true) -> Bool {
+        LAAAppActivityState.shouldPoll(scenePhase: scenePhase, isOnScreen: isOnScreen, desktop: true)
     }
 
     static func sessionsCacheTarget(archived: Bool) -> String {
@@ -150,6 +151,7 @@ private struct LAAWorkDesktopRowBackground: ViewModifier {
 struct LAAWorkDesktopSessionsView: View {
     @EnvironmentObject private var bridge: LAABridgeSession
     @Environment(\.scenePhase) private var scenePhase
+    @Environment(\.laaWindowOnScreen) private var windowOnScreen
     @ObservedObject var drafts: ComposerDraftStore
     @ObservedObject private var sessionCache = LAAWorkSessionCache.shared
     @ObservedObject private var linkRequest = LAAWorkLinkRequest.shared
@@ -345,7 +347,7 @@ struct LAAWorkDesktopSessionsView: View {
             .environmentObject(bridge)
             .laaSheetSize(.form)
         }
-        .task(id: "\(bridge.revision)-\(refreshID)-\(reloadID)-\(showArchived)-\(scenePhase == .background)") {
+        .task(id: "\(bridge.revision)-\(refreshID)-\(reloadID)-\(showArchived)-\(LAAWorkDesktopList.shouldPoll(scenePhase: scenePhase, isOnScreen: windowOnScreen))") {
             let targetArchived = showArchived
             if loadedArchived != targetArchived {
                 let cached = LAAWorkSessionCache.read(
@@ -363,7 +365,7 @@ struct LAAWorkDesktopSessionsView: View {
                let cachedProjects = LAAWorkSessionCache.read([LAAWorkProject].self, store: drafts, device: bridge.deviceID, target: "projects:list") {
                 projects = cachedProjects
             }
-            guard LAAWorkDesktopList.shouldPoll(scenePhase: scenePhase) else { return }
+            guard LAAWorkDesktopList.shouldPoll(scenePhase: scenePhase, isOnScreen: windowOnScreen) else { return }
             await load()
             // The phone's list re-reads every five seconds. Without the same
             // here a row kept its old state, model and time for as long as
@@ -629,6 +631,7 @@ struct LAAWorkDesktopSessionsView: View {
 struct LAAWorkDesktopProjectsView: View {
     @EnvironmentObject private var bridge: LAABridgeSession
     @Environment(\.scenePhase) private var scenePhase
+    @Environment(\.laaWindowOnScreen) private var windowOnScreen
     @ObservedObject var drafts: ComposerDraftStore
     let refreshID: Int
     @Binding var linkedProject: String?
@@ -654,6 +657,7 @@ struct LAAWorkDesktopProjectsView: View {
     @State private var showNew = false
     @State private var reloadID = 0
     @State private var showArchived = false
+    @State private var loadedArchived: Bool?
     @State private var archivePrompt: LAAWorkArchivePrompt?
     /// The meters' ends rest at 0 until the list first shows rows, then slide
     /// to their values once ("メーターが着く"); scrolling and re-reads do not replay it.
@@ -806,9 +810,13 @@ struct LAAWorkDesktopProjectsView: View {
         }
         // The phone's interval: the Mac list had no re-read of its own
         // (PROJECT-RULES: both lists are checked).
-        .task(id: "\(bridge.revision)-\(refreshID)-\(reloadID)-\(showArchived)-\(scenePhase == .background)") {
-            restoreProjectsCache(archived: showArchived)
-            guard LAAWorkDesktopList.shouldPoll(scenePhase: scenePhase) else { return }
+        .task(id: "\(bridge.revision)-\(refreshID)-\(reloadID)-\(showArchived)-\(LAAWorkDesktopList.shouldPoll(scenePhase: scenePhase, isOnScreen: windowOnScreen))") {
+            let targetArchived = showArchived
+            if loadedArchived != targetArchived {
+                restoreProjectsCache(archived: targetArchived)
+                loadedArchived = targetArchived
+            }
+            guard LAAWorkDesktopList.shouldPoll(scenePhase: scenePhase, isOnScreen: windowOnScreen) else { return }
             await load()
             while !Task.isCancelled {
                 do { try await Task.sleep(for: LAAWorkProjectHome.interval) } catch { return }

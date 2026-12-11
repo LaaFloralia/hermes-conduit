@@ -240,6 +240,7 @@ struct LAAWorkSessionDetail: View {
     @State private var observationEpoch = 0
     @State private var appliedObservationEpoch = 0
     @Environment(\.scenePhase) private var scenePhase
+    @Environment(\.laaWindowOnScreen) private var windowOnScreen
     @State private var transcriptVisible = false
     @State private var poll = LAAWorkTranscriptPoll()
     @State private var snapshotInFlight = false
@@ -465,7 +466,7 @@ struct LAAWorkSessionDetail: View {
             }
             .onDisappear { transcriptVisible = false }
             .task(id: observationKey) {
-                guard transcriptVisible, scenePhase == .active else { return }
+                guard canObserve else { return }
                 await observe()
             }
             .task {
@@ -502,11 +503,15 @@ struct LAAWorkSessionDetail: View {
         }
     }
 
+    private var canObserve: Bool {
+        transcriptVisible && LAAAppActivityState.shouldPoll(scenePhase: scenePhase, isOnScreen: windowOnScreen, desktop: laaDesktop)
+    }
+
     /// What restarts the observation. Built outside `body`: inside the long
     /// modifier chain the interpolation did not type-check in time.
     private var observationKey: String {
         let parts: [String] = [String(describing: bridge.revision), id, String(observationEpoch),
-                               String(describing: scenePhase), String(transcriptVisible)]
+                               String(canObserve)]
         return parts.joined(separator: "-")
     }
 
@@ -894,7 +899,7 @@ struct LAAWorkSessionDetail: View {
         _ trigger: LAAWorkTranscriptPoll.Trigger = .user,
         force: Bool = false
     ) async -> Bool {
-        guard !Task.isCancelled, transcriptVisible, scenePhase == .active else { return session != nil }
+        guard !Task.isCancelled, canObserve else { return session != nil }
         if snapshotInFlight {
             // A forced resync (e.g. after 410 event_history_gap) must wait briefly
             // for the in-flight snapshot instead of silently keeping stale oldestSeq.

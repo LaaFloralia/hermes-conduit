@@ -10,6 +10,18 @@ struct LAAStudioPollKey: Equatable {
     let revision: Int
     let active: Bool
     var shouldPoll: Bool { active }
+
+    static func isForeground(
+        isActive: Bool,
+        desktop: Bool,
+        scenePhase: ScenePhase,
+        isOnScreen: Bool,
+        fixtureActive: Bool = false
+    ) -> Bool {
+        guard isActive else { return false }
+        if fixtureActive { return true }
+        return LAAAppActivityState.shouldPoll(scenePhase: scenePhase, isOnScreen: isOnScreen, desktop: desktop)
+    }
 }
 
 struct LAAStudioHomeView: View {
@@ -43,6 +55,7 @@ struct LAAStudioHomeView: View {
     @ObservedObject private var searchRouter = LAASearchRouter.shared
     @Environment(\.laaDesktop) private var desktop
     @Environment(\.scenePhase) private var scenePhase
+    @Environment(\.laaWindowOnScreen) private var windowOnScreen
     @Environment(\.laaTabBarVisible) private var tabBarVisible
     let isActive: Bool
     let atelier: LAAAtelierSession
@@ -126,14 +139,21 @@ struct LAAStudioHomeView: View {
     private var galleryKey: GalleryKey { .init(snapshot: snapshotRevision, records: atelier.recordsRevision) }
 
     var body: some View {
-        // Catalyst may first report .inactive; the mounted section is enough
-        // to start read-only polling. iPhone suspends the task offscreen.
+        // Catalyst may first report .inactive; poll while a Mac window is on
+        // screen and pause when hidden, miniaturized, or fully occluded.
+        // iPhone suspends the task offscreen.
         #if DEBUG
         let fixtureActive = LAAStudioData.snapshotFixture != nil
         #else
         let fixtureActive = false
         #endif
-        let foreground = isActive && (desktop || scenePhase == .active || fixtureActive)
+        let foreground = LAAStudioPollKey.isForeground(
+            isActive: isActive,
+            desktop: desktop,
+            scenePhase: scenePhase,
+            isOnScreen: windowOnScreen,
+            fixtureActive: fixtureActive
+        )
         let authorization = currentPresentation
         let pollKey = LAAStudioPollKey(revision: bridge.revision, active: foreground && authorization.authorized)
         let jobID = atelier.storageFailure || atelier.knownMissing ? activeJob?.id : atelier.pendingID ?? activeJob?.id

@@ -81,6 +81,7 @@ struct LAAMacShell: View {
             .background(LAAColor.background.ignoresSafeArea())
             .laaSettingsAction(onRequestSettings)
             .environment(\.laaDesktop, true)
+            .laaTrackWindowOnScreen()
             .laaOwnerAvatarSync(bridge, active: scenePhase == .active)
             .laaStaffThinkingSync(bridge, active: scenePhase == .active)
             .task(id: "\(bridge.revision)|\(scenePhase == .active)") {

@@ -578,5 +578,28 @@ final class LAAMacCatalystTests: XCTestCase {
         dot.removeFromSuperview()
         XCTAssertFalse(dot.hasActivePulseAnimation)
     }
+
+    func testShouldPollGatesMacOffScreenWindowsAndPreservesSideBySideAndIOS() {
+        // Mac desktop: active or unfocused-visible continues polling; hidden/occluded or background stops.
+        XCTAssertTrue(LAAAppActivityState.shouldPoll(scenePhase: .active, isOnScreen: true, desktop: true))
+        XCTAssertTrue(LAAAppActivityState.shouldPoll(scenePhase: .inactive, isOnScreen: true, desktop: true))
+        XCTAssertFalse(LAAAppActivityState.shouldPoll(scenePhase: .active, isOnScreen: false, desktop: true))
+        XCTAssertFalse(LAAAppActivityState.shouldPoll(scenePhase: .inactive, isOnScreen: false, desktop: true))
+        XCTAssertFalse(LAAAppActivityState.shouldPoll(scenePhase: .background, isOnScreen: true, desktop: true))
+        XCTAssertFalse(LAAAppActivityState.shouldPoll(scenePhase: .background, isOnScreen: false, desktop: true))
+
+        // iOS: preserves strict scenePhase == .active behavior.
+        XCTAssertTrue(LAAAppActivityState.shouldPoll(scenePhase: .active, isOnScreen: true, desktop: false))
+        XCTAssertFalse(LAAAppActivityState.shouldPoll(scenePhase: .inactive, isOnScreen: true, desktop: false))
+        XCTAssertFalse(LAAAppActivityState.shouldPoll(scenePhase: .background, isOnScreen: true, desktop: false))
+
+        // Decision Dock badge sync slows down when off-screen instead of polling every 15s.
+        XCTAssertEqual(LAADecisionBadgeSync.pollInterval(onScreen: true), LAADecisionBadgeSync.activePollInterval)
+        XCTAssertEqual(LAADecisionBadgeSync.pollInterval(onScreen: false), LAADecisionBadgeSync.offScreenPollInterval)
+        XCTAssertGreaterThan(LAADecisionBadgeSync.offScreenPollInterval, LAADecisionBadgeSync.activePollInterval)
+
+        // Default EnvironmentValues keeps iOS and unconfigured previews on-screen.
+        XCTAssertTrue(EnvironmentValues().laaWindowOnScreen)
+    }
 }
 #endif

@@ -110,6 +110,11 @@ final class LAAWorkDesktopTests: XCTestCase {
         XCTAssertTrue(LAAWorkDesktopList.shouldPoll(scenePhase: .active))
         XCTAssertTrue(LAAWorkDesktopList.shouldPoll(scenePhase: .inactive))
         XCTAssertFalse(LAAWorkDesktopList.shouldPoll(scenePhase: .background))
+        XCTAssertTrue(LAAWorkDesktopList.shouldPoll(scenePhase: .active, isOnScreen: true))
+        XCTAssertTrue(LAAWorkDesktopList.shouldPoll(scenePhase: .inactive, isOnScreen: true))
+        XCTAssertFalse(LAAWorkDesktopList.shouldPoll(scenePhase: .active, isOnScreen: false))
+        XCTAssertFalse(LAAWorkDesktopList.shouldPoll(scenePhase: .inactive, isOnScreen: false))
+        XCTAssertFalse(LAAWorkDesktopList.shouldPoll(scenePhase: .background, isOnScreen: false))
         XCTAssertEqual(LAAWorkDesktopList.sessionsCacheTarget(archived: false), "list")
         XCTAssertEqual(LAAWorkDesktopList.sessionsCacheTarget(archived: true), "archived")
     }
