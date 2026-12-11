@@ -226,10 +226,17 @@ const CONFIDENTIAL_PATH_RE = /(?:^|[\s/'"`])(?:Brain\/|hq\/owner\b|hq\/roles\/CF
 const CONFIDENTIAL_TOPIC_RE = /\b(?:mt5|triteleia|gazania|freee|kaonavi|king of time|credential|passkey)\b|確定申告|税務|会計|決算|口座監視|実口座|個人資産|社長メモ/iu;
 
 export function isPiGooglePrimary(registry) {
-  if (!registry || typeof registry !== 'object') return false;
-  if (registry?.availability?.piGoogle?.enabled !== true) return false;
-  const gr = registry?.dispatch?.googleRoute ?? {};
-  return gr.parent === 'pi-google' || gr.child === 'pi-google';
+  const reg = registry === undefined ? resolveRegistryAndSwitch({}).registry : registry;
+  if (!reg || typeof reg !== 'object') return false;
+  if (reg?.availability?.piGoogle?.enabled !== true) return false;
+  const gr = reg?.dispatch?.googleRoute ?? {};
+  return gr.mandatoryAllRoutes === true || gr.parent === 'pi-google' || gr.child === 'pi-google';
+}
+
+export function isPiGoogleMandatory(registry) {
+  const reg = registry === undefined ? resolveRegistryAndSwitch({}).registry : registry;
+  return reg?.availability?.piGoogle?.enabled === true
+    && reg?.dispatch?.googleRoute?.mandatoryAllRoutes === true;
 }
 
 export function isConfidentialSession({ body = {}, prompt = '', purpose = '', scope = '', requirement = null, project = null, workspace = null } = {}) {
@@ -270,7 +277,9 @@ export async function admitRoute(plan, { check, offered, quotaError }) {
   }
   const verdict = await check(plan.profile);
   if (verdict?.decision === 'allow') return { offered: first };
-  if (verdict?.decision === 'substitute' && verdict.reason === 'google_route_pi_primary' && verdict.profile && verdict.profile !== plan.profile) {
+  if (verdict?.decision === 'substitute'
+    && (verdict.reason === 'google_route_pi_primary' || verdict.reason === 'pi_google_exhausted' || verdict.reason === 'pi_google_closed')
+    && verdict.profile && verdict.profile !== plan.profile) {
     const sub = offered(verdict.profile);
     if (sub) {
       return {

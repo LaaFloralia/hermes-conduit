@@ -49,7 +49,7 @@ import { createModelSwitcher, joinedHistory, actsFreely } from './model-switch.m
 import { geminiApiOverrideActive, mapGeminiApiProfile } from './gemini-api-override.mjs';
 import { checkQuotaGate, quotaBlockedError } from './quota-gate.mjs';
 import { sessionOptionsReader } from './options.mjs';
-import { admitRoute, gradeSession, raiseGrade, planRoute, isStandingProfile, isPiGooglePrimary, isConfidentialSession, ROUTE_POLICY } from './auto-router.mjs';
+import { admitRoute, gradeSession, raiseGrade, planRoute, isStandingProfile, isPiGooglePrimary, isPiGoogleMandatory, isConfidentialSession, ROUTE_POLICY } from './auto-router.mjs';
 
 // Kept exported from here for callers and tests that read a feature list
 // without the service; the shapes themselves live in features.mjs.
@@ -345,6 +345,7 @@ export function createSessionService({
     const registry = typeof choices.registry === 'function' ? choices.registry() : undefined;
     const lookup = (id) => options.profiles.find((item) => item.id === id) ?? options.switchProfiles?.find((item) => item.id === id);
     const piGooglePrimary = isPiGooglePrimary(registry);
+    const piGoogleMandatory = isPiGoogleMandatory(registry);
     const standingProviders = [
       ...(claudeMax === false ? [] : ['claude']),
       'antigravity',
@@ -434,10 +435,18 @@ export function createSessionService({
         }
       }
     }
-    if (!automatic && !isColabLlm && !isLocalUncensored) {
+    const isOwnerManualAgyOpus = owner && body.profile != null && !parent && !flow
+      && offered.provider === 'antigravity' && offered.model === 'claude-opus-5-5' && offered.manual === true;
+    if (!automatic && !isColabLlm && !isLocalUncensored && !isOwnerManualAgyOpus) {
       const verdict = await check(profile);
       if (verdict?.decision !== 'allow') {
-        const subOffered = verdict?.decision === 'substitute' && !pinned && (!parent || verdict.reason === 'google_route_pi_primary') && verdict.profile !== profile
+        const piRouteSub = verdict?.decision === 'substitute' && verdict.reason === 'google_route_pi_primary'
+          && (piGoogleMandatory || !pinned);
+        const piExhaustedAgyFallback = verdict?.decision === 'substitute'
+          && offered.provider === 'pi-google' && verdict.resolved?.provider === 'antigravity';
+        const subOffered = verdict?.decision === 'substitute'
+          && (piRouteSub || piExhaustedAgyFallback || (!pinned && !parent))
+          && verdict.profile !== profile
           ? standingOffered(verdict.profile) : null;
         if (!subOffered) throw quotaBlockedError(verdict ?? { reason: 'invalid_verdict' });
         effectiveProfile = subOffered.id;

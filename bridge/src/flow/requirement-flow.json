@@ -1,21 +1,21 @@
 {
   "schema": "laa.requirement-flow.v1",
-  "comment": "Requirement flow routing (Opus-free standing routing, owner 2026-12-11). The Bridge ships this file as its defaults; hq/harness/requirement-flow.json (or LAA_BRIDGE_FLOW_CONFIG) overrides key by key. Changing the adviser or an implementation model is an edit here, not a code change. Claude Opus/Sonnet are retired from active routing; Claude Mythos 5.2 High (mythos-high) is kept strictly as a manual high-stakes CVP-clean adviser (enabled:false, never auto-spawned). An entry with enabled:false is never used and must carry the reason.",
+  "comment": "Requirement flow routing (mandatory Pi-Google-first 2026-12-11 fup_675d6eef7740 / req_81fb0a8ef3b0; Devin removed & non-Antigravity-Opus Claude on hold 2026-12-12 req_43a7b3687314). The Bridge ships this file as its defaults; hq/harness/requirement-flow.json (or LAA_BRIDGE_FLOW_CONFIG) overrides key by key. ALL Google routes resolve through Pi Google AI Ultra first (Antigravity fallback only on Pi exhaustion).",
   "advisorProfiles": [
     {
       "profile": "neon-xhigh",
       "enabled": true,
-      "note": "Primary read-only design adviser (Google AI Ultra via Antigravity, Gemini 4 Neon XHigh)."
+      "note": "Primary read-only design adviser (Pi Google AI Ultra first -> pi-neon-xhigh; Antigravity fallback on Pi exhaustion)."
     },
     {
       "profile": "neon-high",
       "enabled": true,
-      "note": "Fallback design adviser and standing default parent (Google AI Ultra via Antigravity, Gemini 4 Neon High)."
+      "note": "Fallback design adviser and standing default parent (Pi Google AI Ultra first -> pi-neon-high; Antigravity fallback on Pi exhaustion)."
     },
     {
       "profile": "mythos-high",
       "enabled": false,
-      "reason": "manual_only_hard_adviser: strictly manual lightweight hard-adviser only (CVP boundary, immediate auto-archive, never auto-spawned on M/L flows)."
+      "reason": "on_hold (owner 2026-12-12 00:16 JST req_43a7b3687314): all Claude models except Antigravity Opus moved to On Hold; adviser uses Neon XHigh via Pi Google first."
     }
   ],
   "advisorWhen": {
@@ -37,7 +37,7 @@
       "hydrogen-high",
       "hydrogen-medium"
     ],
-    "comment": "2026-12-11 owner directive (Opus retired from active routing): default parent Gemini 4 Neon High (neon-high; neon-orchestrator forbidden); heavy/design/architecture/optimization/adviser seats use neon-xhigh; simple/light/drafting/subagent packages use Gemini 4 Hydrogen High/Medium (hydrogen-high / hydrogen-medium); Claude Mythos 5.2 High (mythos-high) is strictly manual-only lightweight hard-adviser (never auto-spawned on M/L flows, CVP boundary, no substitute, auto-archived immediately after reply); Claude Opus/Sonnet, GPT, Devin, DeepSeek/OpenCode Go, Colab and metered API stay out of automatic routing; all launches require quota preflight."
+    "comment": "2026-12-11/12 owner directives: mandatory Pi Google AI Ultra first (Antigravity fallback only on Pi exhaustion); Devin removed; non-agy-Opus Claude on hold. Default parent Gemini 4 Neon High (neon-high -> pi-neon-high); heavy/design/architecture/optimization/adviser seats use neon-xhigh -> pi-neon-xhigh; light/simple/drafting/subagent packages use Gemini 4 Hydrogen High/Medium (hydrogen-high -> pi-hydrogen-high); Claude Opus/Sonnet/Mythos, GPT, Devin, DeepSeek/OpenCode Go, Colab and metered API stay out of automatic routing; all launches require quota preflight."
   },
   "session": {
     "mode": "bypass"

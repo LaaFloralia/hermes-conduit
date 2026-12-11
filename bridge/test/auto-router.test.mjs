@@ -19,12 +19,12 @@ const matrix = {
 };
 
 const advisorMatrix = {
-  architecture: [null, 'neon-high', 'neon-xhigh', 'mythos-high', 'mythos-high'],
-  implementation: [null, null, 'neon-xhigh', 'mythos-high', 'mythos-high'],
-  design: [null, null, 'mythos-high', 'mythos-high', 'mythos-high'],
-  japanese: [null, null, 'neon-xhigh', 'mythos-high', 'mythos-high'],
-  research: [null, null, 'neon-xhigh', 'mythos-high', 'mythos-high'],
-  security: [null, 'neon-high', 'neon-xhigh', 'mythos-high', 'mythos-high'],
+  architecture: [null, 'neon-high', 'neon-xhigh', 'neon-xhigh', 'neon-xhigh'],
+  implementation: [null, null, 'neon-xhigh', 'neon-xhigh', 'neon-xhigh'],
+  design: [null, null, 'neon-xhigh', 'neon-xhigh', 'neon-xhigh'],
+  japanese: [null, null, 'neon-xhigh', 'neon-xhigh', 'neon-xhigh'],
+  research: [null, null, 'neon-xhigh', 'neon-xhigh', 'neon-xhigh'],
+  security: [null, 'neon-high', 'neon-xhigh', 'neon-xhigh', 'neon-xhigh'],
   routine: [null, null, null, null, null],
 };
 
@@ -336,4 +336,65 @@ test('Bridge service and personalAgentAdapter propagate confidential flag and ad
   await service.createSession({ body: { requestId: 'adv-session-1', profile: 'neon-xhigh', prompt: 'Review architecture' }, deviceId: 'test-owner', owner: true, launchRole: 'advisor' });
   assert.equal(checked.at(-1).role, 'advisor');
   assert.equal(launched.at(-1).role, 'advisor');
+});
+
+test('mandatory Pi-Google-first forces pinned neon-high to pi-neon-high and falls back pi-neon-high to neon-high only on Pi exhaustion', async (t) => {
+  const dir = mkdtempSync(join(tmpdir(), 'auto-route-pi-mandatory-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const profiles = [
+    { id: 'pi-neon-high', provider: 'pi-google', model: 'gemini-4-neon', effort: 'high', manual: true },
+    { id: 'neon-high', provider: 'antigravity', model: 'gemini-4-neon', effort: 'high' },
+  ];
+  const launched = [];
+  let piExhausted = false;
+  const service = createSessionService({
+    homeCwd: dir,
+    sessionStore: createSessionStore({ file: join(dir, 'sessions.json') }),
+    choices: () => ({ profiles, switchProfiles: profiles }),
+    quotaGate: async (req) => {
+      if (!piExhausted && req.profile === 'neon-high') {
+        return {
+          decision: 'substitute',
+          profile: 'pi-neon-high',
+          reason: 'google_route_pi_primary',
+          resolved: { provider: 'pi-google', model: 'gemini-4-neon', effort: 'high', profile: 'pi-neon-high' },
+        };
+      }
+      if (piExhausted && req.profile === 'pi-neon-high') {
+        return {
+          decision: 'substitute',
+          profile: 'neon-high',
+          reason: 'pi_google_exhausted',
+          resolved: { provider: 'antigravity', model: 'gemini-4-neon', effort: 'high', profile: 'neon-high' },
+        };
+      }
+      return { decision: 'allow', profile: req.profile };
+    },
+    adapter: {
+      supportsParent: true,
+      create: async (args) => {
+        launched.push(args.profile);
+        return { sessionId: `work-${launched.length}`, requested: { ...profiles.find((p) => p.id === args.profile), profile: args.profile } };
+      },
+    },
+  });
+
+  // Even a pinned / owner-specified neon-high (like hermes-conduit fup_*) must route to pi-neon-high while Pi is open.
+  const s1 = await service.createSession({
+    body: { requestId: 'fup_pi_primary', profile: 'neon-high', prompt: 'Update /Users/laa/hq/tools/inventory.yaml' },
+    deviceId: 'test-owner',
+    owner: true,
+  });
+  assert.equal(s1.session.profile, 'pi-neon-high');
+  assert.equal(launched.at(-1), 'pi-neon-high');
+
+  // Once both Pi Google seats are exhausted, pi-neon-high falls back seamlessly to Antigravity neon-high.
+  piExhausted = true;
+  const s2 = await service.createSession({
+    body: { requestId: 'fup_pi_exhausted', profile: 'pi-neon-high', prompt: 'Continue task' },
+    deviceId: 'test-owner',
+    owner: true,
+  });
+  assert.equal(s2.session.profile, 'neon-high');
+  assert.equal(launched.at(-1), 'neon-high');
 });

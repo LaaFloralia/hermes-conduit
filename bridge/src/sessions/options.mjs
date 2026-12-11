@@ -34,10 +34,26 @@ export function claudeMaxEnabled(table) {
   return true;
 }
 
+export function piGoogleMandatory(table) {
+  return table?.availability?.piGoogle?.enabled === true
+    && table?.dispatch?.googleRoute?.mandatoryAllRoutes === true;
+}
+
 function disabledClaudeHarnesses(table) {
-  if (claudeMaxEnabled(table)) return new Set();
-  const harnesses = table?.availability?.claudeMax?.harnesses;
-  return new Set(Array.isArray(harnesses) && harnesses.length ? harnesses : ['claude']);
+  const disabled = new Set();
+  if (!claudeMaxEnabled(table)) {
+    const harnesses = table?.availability?.claudeMax?.harnesses;
+    for (const h of (Array.isArray(harnesses) && harnesses.length ? harnesses : ['claude'])) {
+      disabled.add(h);
+    }
+  }
+  if (table?.availability?.piClaudeApi?.enabled === false) {
+    const harnesses = table?.availability?.piClaudeApi?.harnesses;
+    for (const h of (Array.isArray(harnesses) && harnesses.length ? harnesses : ['pi-claude-api'])) {
+      disabled.add(h);
+    }
+  }
+  return disabled;
 }
 
 let registryCache = { file: null, mtimeMs: -1, table: null };
@@ -83,7 +99,7 @@ const ORCHESTRATOR_MODELS = new Set(['gemini-pro-orchestrator-neon']);
 // The model id a Work entrance and the launch body carry for a profile.
 const DSH_ROUTES = { dsh: 'opencode-go' };
 const SUBSCRIPTION_PROVIDERS = new Set(['claude', 'pi', 'codex', 'antigravity', 'dsh']);
-function billingLabel(provider, model) {
+function billingLabel(provider, model, { mandatoryPiGoogle = false } = {}) {
   switch (provider) {
     case 'claude': return 'Claude 定額';
     case 'pi': return 'ChatGPT 定額 · Pi';
@@ -92,7 +108,9 @@ function billingLabel(provider, model) {
       : ORCHESTRATOR_MODELS.has(model)
         ? 'Pro優先 → Ultra · 手動専用（内蔵Orchestrator）'
         : 'Pro優先 → Ultra · 開始時固定';
-    case 'pi-google': return 'Google AI Ultra · Pi（非機密専用・学習対象規約・7日再認証）';
+    case 'pi-google': return mandatoryPiGoogle
+      ? 'Google AI Ultra · Pi（最優先・Ultra1→Ultra2自動ローテ・枯渇時Antigravityへ）'
+      : 'Google AI Ultra · Pi（非機密専用・学習対象規約・7日再認証）';
     case 'pi-gemini-api': return 'Gemini API（月上限解除・自動チャージOFF）';
     case 'pi-claude-api': return 'Claude APIクレジット（12-13期限）';
     case 'dsh': return 'OpenCode Go 定額 · DSH Worker';
@@ -101,7 +119,7 @@ function billingLabel(provider, model) {
       if (model === 'colab-qwen4-35b-a3b-ja-fixed' || model === 'laa-colab-open-llm-qwen4-ja') {
         return 'Colab A100/L4 · Pi（非商用専用 CC-BY-NC-4.0・非機密専用・無検閲）';
       }
-      if (model === 'colab-qwen4-35b-a3b' || model === 'laa-colab-open-llm-qwen4') {
+      if (model === 'colab-qwen4-35b-a3b-abliterated' || model === 'colab-qwen4-35b-a3b' || model === 'laa-colab-open-llm-qwen4-huihui' || model === 'laa-colab-open-llm-qwen4') {
         return 'Colab A100/L4 · Pi（Apache-2.0・公開データ専用・無検閲）';
       }
       if (model === 'colab-qwen4-35b-a3b-std' || model === 'laa-colab-open-llm-qwen4-std') {
@@ -169,6 +187,7 @@ function entranceExists(table, profile, statuses = ['manual']) {
 function pickerOptions(table, availability) {
   const picker = table.picker;
   const claudeMax = claudeMaxEnabled(table);
+  const mandatoryPiGoogle = piGoogleMandatory(table);
   const disabledHarnesses = disabledClaudeHarnesses(table);
   const harnesses = (Array.isArray(picker?.harnesses) ? picker.harnesses : [])
     .filter((row) => typeof row?.id === 'string' && typeof row.name === 'string' && Number.isFinite(row.order))
@@ -219,8 +238,8 @@ function pickerOptions(table, availability) {
       if (isOrchestrator && provider !== 'antigravity') continue;
       if ((metered || manualOptIn) && !(profile.manual === true && entranceExists(table, profile, ['manual']))) continue;
       if (agy3p && !entranceExists(table, profile, profile.manual === true ? ['manual', 'active'] : ['active'])) continue;
-      const billing = billingLabel(provider, model);
-      const nonConfidential = NON_CONFIDENTIAL_ROUTES.has(provider);
+      const billing = billingLabel(provider, model, { mandatoryPiGoogle });
+      const nonConfidential = NON_CONFIDENTIAL_ROUTES.has(provider) && !(mandatoryPiGoogle && provider === 'pi-google');
       const onHold = table.pools?.[profile.pool]?.status === 'on_hold';
       choices.push(withAvailability({ id, label: table.models[model].label ?? modelId, provider,
         model: wire, effort, fast: fastSupported(provider, modelId),
@@ -291,7 +310,9 @@ function pickerOptions(table, availability) {
   const effectiveDefault = validDefault
     ? (apiOverride && profiles.has('pi-api-neon-high') && profiles.get('pi-api-neon-high')?.available !== false
       ? 'pi-api-neon-high'
-      : defaultProfile)
+      : (mandatoryPiGoogle && profiles.has('pi-neon-high') && profiles.get('pi-neon-high')?.available !== false
+        ? 'pi-neon-high'
+        : defaultProfile))
     : null;
   return { profiles: published, switchProfiles: published,
     defaultProfile: effectiveDefault, defaultMode: 'bypass',

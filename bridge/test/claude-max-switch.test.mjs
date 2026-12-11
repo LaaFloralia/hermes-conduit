@@ -124,12 +124,19 @@ function makeRegistry({ claudeMax = true, keepPickerClaudeRows = false, includeA
   };
 }
 
-test('claudeMax=on (Opus retired, Mythos manual adviser): flow config, routing, and prompts stay Opus-free', () => {
+test('live HQ models.json (non-agy-Opus Claude on hold, mandatory Pi Google first, Devin removed, 4 Colab models): flow config, routing, and picker invariants', () => {
   const liveTable = JSON.parse(readFileSync('/Users/laa/hq/harness/models.json', 'utf8'));
-  assert.equal(claudeMaxEnabled(liveTable), true);
+  assert.equal(claudeMaxEnabled(liveTable), false);
   const opts = sessionOptionsFrom(liveTable);
-  assert.equal(opts.defaultProfile, 'neon-high');
-  assert.ok(opts.profiles.some((p) => p.id === 'mythos-high'));
+  assert.equal(opts.defaultProfile, 'pi-neon-high');
+  assert.ok(!opts.profiles.some((p) => p.provider === 'devin'));
+  assert.ok(!opts.harnesses.some((h) => h.id === 'devin' || h.id === 'claude'));
+  assert.ok(!opts.profiles.some((p) => p.provider === 'claude' || p.provider === 'pi-claude-api'));
+  assert.ok(!opts.profiles.some((p) => p.id.startsWith('agy-sonnet-')));
+  assert.ok(opts.profiles.some((p) => p.id === 'agy-opus-high'));
+  for (const colabId of ['pi-colab-qwen4-ja-medium', 'pi-colab-qwen4-huihui-medium', 'pi-colab-qwen4-std-medium', 'pi-colab-llm-medium']) {
+    assert.ok(opts.profiles.some((p) => p.id === colabId), `missing Colab picker profile ${colabId}`);
+  }
 
   const cfg = loadFlowConfig({ file: '/Users/laa/hq/harness/requirement-flow.json', apiOverride: false, claudeMax: true });
   assert.equal(cfg.claudeMax, true);
@@ -159,7 +166,7 @@ test('claudeMax=on (Opus retired, Mythos manual adviser): flow config, routing, 
 
   assert.deepEqual(planRoute({ domain: 'architecture', tier: 'S' }, { claudeMax: true }), { profile: 'hydrogen-high', fallback: 'hydrogen-medium', worker: null, advisor: null });
   assert.deepEqual(planRoute({ domain: 'security', tier: 'S' }, { claudeMax: true }), { profile: 'hydrogen-medium', fallback: null, worker: null, advisor: null });
-  assert.deepEqual(planRoute({ domain: 'implementation', tier: 'Hard' }, { claudeMax: true }), { profile: 'neon-xhigh', fallback: 'hydrogen-high', worker: 'W3', advisor: 'mythos-high' });
+  assert.deepEqual(planRoute({ domain: 'implementation', tier: 'Hard' }, { claudeMax: true }), { profile: 'neon-xhigh', fallback: 'hydrogen-high', worker: 'W3', advisor: 'neon-xhigh' });
   assert.deepEqual(routePackageProfile({ title: 'Bridge｜テスト', profile: 'neon-xhigh' }, { allowedProfiles: cfg.implementation.allowedProfiles, claudeMax: true }), { profile: 'neon-high', rule: 'xhigh_unjustified', from: 'neon-xhigh' });
 });
 
@@ -420,7 +427,10 @@ test('claudeMax=off: cloned real HQ models.json with claudeMax=false yields zero
   writeFileSync(modelsFile, JSON.stringify(off));
 
   const opts = sessionOptionsFrom(off);
-  assert.equal(opts.defaultProfile, 'neon-high');
+  assert.equal(opts.defaultProfile, 'pi-neon-high');
+  const offNoPiMandatory = structuredClone(off);
+  offNoPiMandatory.dispatch.googleRoute.mandatoryAllRoutes = false;
+  assert.equal(sessionOptionsFrom(offNoPiMandatory).defaultProfile, 'neon-high');
   assert.ok(!opts.profiles.some((p) => p.provider === 'claude' || isClaudeSubscriptionProfile(p.id, off)));
   assert.ok(!opts.harnesses.some((h) => h.id === 'claude'));
   assert.ok(!opts.chat.models.some((m) => m.provider === 'claude'));

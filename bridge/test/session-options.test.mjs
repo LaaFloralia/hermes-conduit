@@ -245,11 +245,12 @@ test('provider discovery coalesces cold calls, refreshes stale rows and backs of
   assert.equal(calls, 2);
 });
 
-test('new sessions forward explicit Max, Colab uncensored, and Pi Google profile keys unchanged while rejecting retired profiles', async (t) => {
+test('new sessions forward explicit Colab (all 4) and Pi Google profile keys unchanged while rejecting retired/on-hold profiles', async (t) => {
   const calls = [];
   const requested = {
-    'mythos-max': { provider: 'claude', model: 'claude-mythos-5-2', effort: 'max' },
     'pi-colab-qwen4-ja-high': { provider: 'pi-colab-llm', model: 'laa-colab-open-llm-qwen4-ja', effort: 'high' },
+    'pi-colab-qwen4-huihui-high': { provider: 'pi-colab-llm', model: 'laa-colab-open-llm-qwen4-huihui', effort: 'high' },
+    'pi-colab-qwen4-std-high': { provider: 'pi-colab-llm', model: 'laa-colab-open-llm-qwen4-std', effort: 'high' },
     'pi-neon-high': { provider: 'pi-google', model: 'gemini-4-neon', effort: 'high' },
   };
   const bridge = await startBridge({ sessions: { adapter: {
@@ -269,11 +270,11 @@ test('new sessions forward explicit Max, Colab uncensored, and Pi Google profile
     assert.deepEqual(result.body.data.requested, { profile, ...requested[profile] });
   }
   assert.deepEqual(calls, Object.keys(requested));
-  for (const retired of ['pi-kimi-abliterated-high', 'pi-local-uncensored-9b-high']) {
-    const retiredRes = await bridge.request('/v1/sessions', { token, method: 'POST', key: `launch-${retired}`, body: {
-      requestId: `launch-${retired}`, profile: retired, prompt: 'fixture only', mode: 'bypass',
+  for (const rejected of ['pi-kimi-abliterated-high', 'pi-local-uncensored-9b-high', 'mythos-max', 'swe-high', 'pi-claude-opus-high', 'agy-sonnet-high']) {
+    const rejectedRes = await bridge.request('/v1/sessions', { token, method: 'POST', key: `launch-${rejected}`, body: {
+      requestId: `launch-${rejected}`, profile: rejected, prompt: 'fixture only', mode: 'bypass',
     } });
-    assert.equal(retiredRes.status, 400);
+    assert.equal(rejectedRes.status, 400, `expected 400 for ${rejected}`);
   }
 });
 

@@ -4,7 +4,7 @@ import { isLightPackage, ownerAskedXhigh, routePackageProfile } from '../src/flo
 import { parseDesign } from '../src/flow/parse.mjs';
 
 const ALLOWED = ['neon-high', 'neon-xhigh', 'opus-medium', 'opus-high', 'opus-max', 'mythos-high', 'agy-opus-medium', 'agy-opus-high', 'sonnet-high', 'sonnet-medium', 'hydrogen-high', 'hydrogen-medium'];
-const route = (pkg, extra = {}) => routePackageProfile(pkg, { allowedProfiles: ALLOWED, request: { title: '要件' }, ...extra });
+const route = (pkg, extra = {}) => routePackageProfile(pkg, { allowedProfiles: ALLOWED, request: { title: '要件' }, claudeMax: true, ...extra });
 
 // Titles and adviser picks taken from flows designed on 2026-12-05/06 (flw_12b06abcec8d, flw_8473727babf4,
 // flw_82dde88c685b, flw_d49f5ff24829, flw_65ca78d002c9, flw_96122c2a3b2f), before -> after.
