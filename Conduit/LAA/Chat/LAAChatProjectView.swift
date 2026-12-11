@@ -10,6 +10,10 @@ struct LAAChatProjectView: View {
     @Environment(\.openURL) private var openURL
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.laaForceReduceMotion) private var laaForceReduceMotion
+    @Environment(\.scenePhase) private var scenePhase
+    @Environment(\.laaDesktop) private var laaDesktop
+    @Environment(\.laaWindowOnScreen) private var windowOnScreen
+    @Environment(\.laaTabActive) private var tabActive
 
     let projectID: String
     var store: LAAChatProjectStore
@@ -32,6 +36,21 @@ struct LAAChatProjectView: View {
     private var project: LAAChatProject? { store.project(id: projectID) }
     private var activePending: LAAChatProject.PendingTurn? { project?.pendingTurn }
     private var effectiveReduceMotion: Bool { reduceMotion || laaForceReduceMotion }
+
+    private var shouldPoll: Bool {
+        LAAAppActivityState.shouldPoll(
+            scenePhase: scenePhase,
+            isOnScreen: windowOnScreen,
+            desktop: laaDesktop,
+            tabActive: tabActive,
+            covered: editing
+        )
+    }
+
+    private var pendingPollTaskID: String {
+        let jobID = activePending?.isActive == true ? (activePending?.jobId ?? "") : ""
+        return "\(projectID)|\(jobID)|\(shouldPoll)"
+    }
 
     var body: some View {
         Group {
@@ -70,11 +89,11 @@ struct LAAChatProjectView: View {
                 syncControls(from: fresh)
             }
         }
-        .task(id: activePending?.isActive == true ? activePending?.jobId : nil) {
-            guard activePending?.isActive == true else { return }
+        .task(id: pendingPollTaskID) {
+            guard shouldPoll, activePending?.isActive == true else { return }
             while !Task.isCancelled {
-                try? await Task.sleep(for: .seconds(3))
-                guard !Task.isCancelled else { break }
+                do { try await Task.sleep(for: .seconds(3)) } catch { return }
+                guard !Task.isCancelled else { return }
                 let updated = await store.refreshProject(id: projectID)
                 if updated?.pendingTurn?.isActive != true { break }
             }
@@ -233,9 +252,10 @@ struct LAAChatProjectView: View {
         }
         .foregroundStyle(LAAColor.text)
         .padding(.horizontal, LAASpace.s12)
-        .frame(minHeight: 34)
+        .frame(minHeight: LAASpacing.minimumTouchTarget)
         .background(LAAColor.subtleSurface, in: RoundedRectangle(cornerRadius: LAARadius.medium))
         .overlay(RoundedRectangle(cornerRadius: LAARadius.medium).strokeBorder(LAAColor.separator, lineWidth: LAAStroke.rule))
+        .contentShape(RoundedRectangle(cornerRadius: LAARadius.medium))
     }
 
     private var guardStrip: some View {
@@ -336,6 +356,7 @@ struct LAAChatProjectView: View {
                 .padding(.horizontal, LAASpace.s16)
                 .padding(.vertical, LAASpace.s16)
             }
+            .scrollDismissesKeyboard(.interactively)
             .onChange(of: project.messages.count) { _, _ in
                 if let last = project.messages.last {
                     withAnimation(effectiveReduceMotion ? nil : .easeOut(duration: 0.2)) {

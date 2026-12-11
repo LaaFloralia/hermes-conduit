@@ -55,7 +55,8 @@ struct LAAChatsView: View {
         return [listing.direct[LAAGroup.monet]].compactMap { $0 } + listing.groups.map(\.sessionID)
     }
 
-    private var shown: Bool { shell.isTabActive && !shell.isRootCovered }
+    private var isRootCovered: Bool { shell.isRootCovered || openedProjectID != nil }
+    private var shown: Bool { shell.isTabActive && !isRootCovered }
 
     private var snapshot: LAAChatsSnapshot {
         let open = openRow
@@ -218,6 +219,7 @@ struct LAAChatsView: View {
             if shown { appState.noteChatListInteraction() }
         })
         .laaTabBarClearance(showsGlassTabBar)
+        .transformEnvironment(\.v2Shell) { $0.isRootCovered = $0.isRootCovered || openedProjectID != nil }
         .navigationDestination(item: $openedProjectID) { projectID in
             LAAChatProjectView(projectID: projectID, store: projectStore)
                 .laaHidesTabBar()
