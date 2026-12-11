@@ -152,7 +152,7 @@ roles:
     company: { seat: member, work: [judgment], lens: "費用・資金への影響" }
     confidential: true
   - id: cpo
-    name: CPO仮
+    name: Kepler
     company: { seat: member, work: [normal_parent], lens: "依存の順番・滞留・完了の証拠" }
   - id: cro
     name: Shannon

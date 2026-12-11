@@ -506,15 +506,12 @@ final class LAAGroupSpeakerHeaderTests: XCTestCase {
     // MARK: - Local cached avatars for all 7 staff
 
     func testAllSevenStaffAvatarsResolveFromLocalCache() {
-        for staff in LAAGroup.eligible where staff.hasAdoptedMascotAssets {
+        for staff in LAAGroup.eligible {
             let profile = LAAGroup.profile(staff)
             XCTAssertNotNil(
                 LAAChatsAvatarCache.image(profile: profile),
                 "Bundled local avatar must resolve via LAAChatsAvatarCache for \(profile)"
             )
-        }
-        for provisional in [LAAStaff.cmo, .cpo, .clo] {
-            XCTAssertNil(LAAChatsAvatarCache.image(profile: LAAGroup.profile(provisional)))
         }
         // Non-staff / spoofed profiles must never resolve an avatar.
         XCTAssertNil(LAAChatsAvatarCache.image(profile: "laa-fake"))

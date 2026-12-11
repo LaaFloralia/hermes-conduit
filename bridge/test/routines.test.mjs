@@ -129,18 +129,18 @@ test('new routine fields are bounded and malformed data cannot leak through', ()
 });
 
 test('destinations only use explicitly configured chat roles and preserve unknown receivers', () => {
-  assert.equal(routineDestination({ notificationMode: 'chat', receiverRole: 'CPO', ownerRole: 'Monet' }), 'CPO仮のチャット');
+  assert.equal(routineDestination({ notificationMode: 'chat', receiverRole: 'CPO', ownerRole: 'Monet' }), 'Keplerのチャット');
   assert.equal(routineDestination({ notificationMode: 'chat', ownerRole: 'monet', deliver: 'local' }), 'Monetのチャット');
   assert.equal(routineDestination({ notificationMode: 'email', ownerRole: 'monet' }), null);
   assert.equal(routineDestination({ notificationMode: 'chat', receiverRole: 'unknown', ownerRole: 'monet' }), null);
   assert.equal(routineDestination({ notificationMode: 'chat', ownerRole: 'constructor' }), null);
   assert.equal(routineDestination({ notificationMode: 'chat', receiverRole: 'cpo', triggerKind: 'scheduled' }), '定期実行');
-  assert.equal(routineDestination({ delivery: 'chat', receiverRole: 'cpo', triggerKind: 'scheduled' }), 'CPO仮のチャット');
+  assert.equal(routineDestination({ delivery: 'chat', receiverRole: 'cpo', triggerKind: 'scheduled' }), 'Keplerのチャット');
   assert.equal(routineDestination({ delivery: 'chat', ownerRole: 'cpo' }), null);
   // Legacy Console staff display names normalize cleanly to canonical Shannon without dropping the row.
   assert.equal(routineDestination({ delivery: 'chat', staff: { id: 'cro', name: 'Sherlock' }, triggerKind: 'scheduled' }), 'Shannonのチャット');
   for (const delivery of ['local', 'none']) {
-    assert.equal(routineDestination({ delivery, staff: { id: 'cpo', name: 'CPO仮' }, notificationMode: 'chat' }), null);
+    assert.equal(routineDestination({ delivery, staff: { id: 'cpo', name: 'Kepler' }, notificationMode: 'chat' }), null);
   }
 });
 
@@ -317,7 +317,7 @@ test('routines project clean Japanese displayName, bounded matchNames, and prese
   const { routineDisplayName, routineMatchNames } = await import('../src/routes/routines.mjs');
   const jobs = [
     { id: 'job:hermes-personal-mail', name: 'Monet｜朝のブリーフ（メール・予定・判断ボード・社長タスク）', staff: { id: 'monet', name: 'Monet' }, delivery: 'chat', triggerKind: 'scheduled', reading: { enabled: true } },
-    { id: 'job:current-work-slack', name: '現職業務｜業務Slack（T022FD5NWQN）のメンション確認', staff: { id: 'cpo', name: 'CPO仮' }, delivery: 'chat', triggerKind: 'scheduled', reading: { enabled: true } },
+    { id: 'job:current-work-slack', name: '現職業務｜業務Slack（T022FD5NWQN）のメンション確認', staff: { id: 'cpo', name: 'Kepler' }, delivery: 'chat', triggerKind: 'scheduled', reading: { enabled: true } },
     { id: 'job:custom-unmapped', name: 'Shannon｜週次チェック（custom-slug-1）', staff: { id: 'cro', name: 'Shannon' }, delivery: 'chat', triggerKind: 'scheduled', reading: { enabled: true } },
   ];
   assert.equal(routineDisplayName(jobs[0]), '朝のブリーフ（メール・予定・判断）');

@@ -8,8 +8,8 @@ final class LAAEmployeeWidgetTests: XCTestCase {
 
     func testEveryEmployeeHasTheSpecifiedProfileAndArtwork() {
         let expected = [
-            "monet": "Monet", "monet-uncensored": "Monet（無検閲）", "cmo": "CMO仮", "cfo": "Morgan",
-            "cpo": "CPO仮", "cto": "Ada", "clo": "CLO仮", "cso": "Talos",
+            "monet": "Monet", "monet-uncensored": "Monet（無検閲）", "cmo": "Flora", "cfo": "Morgan",
+            "cpo": "Kepler", "cto": "Ada", "clo": "Solon", "cso": "Talos",
             "design": "Iris", "researcher": "Fermi", "reviewer": "Veritas",
             "argus": "Argus", "cro": "Shannon"
         ]

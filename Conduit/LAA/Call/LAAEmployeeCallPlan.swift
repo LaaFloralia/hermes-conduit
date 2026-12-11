@@ -176,9 +176,9 @@ extension LAAStaff {
         case .monetUncensored: return nil
         case .cmo: return "Laomedeia"
         case .cfo: return "Schedar"
-        case .cpo: return "Zephyr"
+        case .cpo: return "Achird"
         case .cto: return "Puck"
-        case .clo: return "Gacrux"
+        case .clo: return "Rasalgethi"
         case .cso: return "Orus"
         case .design: return "Aoede"
         case .researcher: return "Sadaltager"

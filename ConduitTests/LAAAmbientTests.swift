@@ -51,7 +51,7 @@ final class LAAAmbientTests: XCTestCase {
         let repo = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
         let staffRoot = repo.appendingPathComponent("docs/laa/assets/staff")
         try XCTSkipUnless(FileManager.default.fileExists(atPath: staffRoot.path), "repository not reachable from the simulator")
-        for staff in LAAStaff.allCases where staff.hasAdoptedMascotAssets {
+        for staff in LAAStaff.allCases {
             let name = LAANotificationStaffArt.resourceName(staff)
             XCTAssertTrue(FileManager.default.fileExists(atPath: staffRoot.appendingPathComponent("\(name)/\(name)-avatar-512.png").path), name)
         }

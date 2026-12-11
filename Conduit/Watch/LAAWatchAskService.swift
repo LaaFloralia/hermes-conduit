@@ -12,7 +12,8 @@ enum LAAWatchAskRouting {
         // Sherlock: legacy CIO display name kept as voice/text routing alias for Shannon (CRO).
         "Shannon": ["シャノン", "Sherlock", "シャーロック"],
         "Talos": ["タロス"], "Ada": ["エイダ"],
-        "Fermi": ["フェルミ"], "Iris": ["イリス"], "Veritas": ["ヴェリタス"]
+        "Fermi": ["フェルミ"], "Iris": ["イリス"], "Veritas": ["ヴェリタス"],
+        "Flora": ["フローラ"], "Kepler": ["ケプラー"], "Solon": ["ソロン"]
     ]
 
     static func route(_ text: String, profile: String?) -> (profile: String, text: String)? {

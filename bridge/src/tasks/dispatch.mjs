@@ -20,11 +20,11 @@ const PARENT = 'paseo.parent-agent-id';
 // Astrantia's Muse (owner, 2026-12-07 647c87e04), so it is not offered here.
 export const TASK_STAFF = Object.freeze({
   monet: { role: 'COO', dir: 'Monet', name: 'Monet' },
-  cmo: { role: 'CMO', dir: 'CMO', name: 'CMO仮' },
+  cmo: { role: 'CMO', dir: 'CMO', name: 'Flora' },
   cfo: { role: 'CFO', dir: 'CFO', name: 'Morgan' },
-  cpo: { role: 'CPO', dir: 'CPO', name: 'CPO仮' },
+  cpo: { role: 'CPO', dir: 'CPO', name: 'Kepler' },
   cto: { role: 'CTO', dir: 'CTO', name: 'Ada' },
-  clo: { role: 'CLO', dir: 'CLO', name: 'CLO仮' },
+  clo: { role: 'CLO', dir: 'CLO', name: 'Solon' },
   cso: { role: 'CISO', dir: 'CSO', name: 'Talos' },
   design: { role: 'CDO', dir: 'Design', name: 'Iris' },
   researcher: { role: 'CKO', dir: 'Researcher', name: 'Fermi' },

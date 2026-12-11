@@ -61,8 +61,8 @@ final class LAAStaffCallTests: XCTestCase {
     }
 
     func testStaffProfilesAndUnknownProfile() {
-        let expected: [String: String] = ["monet": "Monet", "cmo": "CMO仮", "cfo": "Morgan",
-                                          "cpo": "CPO仮", "cto": "Ada", "clo": "CLO仮",
+        let expected: [String: String] = ["monet": "Monet", "cmo": "Flora", "cfo": "Morgan",
+                                          "cpo": "Kepler", "cto": "Ada", "clo": "Solon",
                                           "cso": "Talos", "design": "Iris", "researcher": "Fermi",
                                           "reviewer": "Veritas", "argus": "Argus", "cro": "Shannon",
                                           "monet-uncensored": "Monet（無検閲）"]
@@ -480,16 +480,14 @@ final class LAAStaffCallTests: XCTestCase {
     }
 
     func testAdoptedStaffAssetsAreInTheAppBundle() {
-        for staff in LAAStaff.allCases where staff.hasAdoptedMascotAssets {
+        for staff in LAAStaff.allCases {
             let assets = StaffAssetResolver.bundled.resolve(profile: "laa-\(staff.rawValue)")
             XCTAssertNotNil(assets.avatar, "Missing avatar for \(staff.rawValue)")
             XCTAssertNotNil(assets.hero, "Missing hero for \(staff.rawValue)")
-            XCTAssertNotNil(assets.loop, "Missing loop for \(staff.rawValue)")
-            XCTAssertNotNil(assets.turn, "Missing turn for \(staff.rawValue)")
-        }
-        for provisional in [LAAStaff.cmo, .cpo, .clo] {
-            let assets = StaffAssetResolver.bundled.resolve(profile: "laa-\(provisional.rawValue)")
-            XCTAssertNil(assets.turn, "Provisional \(provisional.rawValue) has no 3D turn asset before adoption")
+            if staff.hasAdoptedMascotAssets {
+                XCTAssertNotNil(assets.loop, "Missing loop for \(staff.rawValue)")
+                XCTAssertNotNil(assets.turn, "Missing turn for \(staff.rawValue)")
+            }
         }
         XCTAssertNotNil(StaffAssetResolver.bundled.resolve(profile: "default").defaultMark)
     }

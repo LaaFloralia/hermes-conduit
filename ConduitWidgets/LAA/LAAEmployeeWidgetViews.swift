@@ -11,8 +11,8 @@ private final class LAAWidgetTestResources {}
 extension LAAWidgetEmployee: AppEnum {
     static let typeDisplayRepresentation = TypeDisplayRepresentation(name: "Employee")
     static let caseDisplayRepresentations: [Self: DisplayRepresentation] = [
-        .monet: "Monet", .monetUncensored: "Monet（無検閲）", .cmo: "CMO仮", .cfo: "Morgan", .cpo: "CPO仮",
-        .cto: "Ada", .clo: "CLO仮", .cso: "Talos", .design: "Iris", .researcher: "Fermi",
+        .monet: "Monet", .monetUncensored: "Monet（無検閲）", .cmo: "Flora", .cfo: "Morgan", .cpo: "Kepler",
+        .cto: "Ada", .clo: "Solon", .cso: "Talos", .design: "Iris", .researcher: "Fermi",
         .reviewer: "Veritas", .argus: "Argus", .cro: "Shannon"
     ]
 }

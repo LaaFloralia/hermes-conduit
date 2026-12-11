@@ -5,8 +5,8 @@ import Foundation
 /// fallback stripping for unmapped/transcript names.
 enum LAARoutineDisplayName {
     private static let redundantPrefixes = [
-        "Monet｜", "CMO仮｜", "CPO仮｜", "CLO仮｜", "Ada｜", "Morgan｜", "Shannon｜", "Sherlock｜", "Talos｜", "Argus｜", "Fermi｜", "Iris｜", "Veritas｜", "Euler｜", "Merlin｜",
-        "Monet:", "CMO仮:", "CPO仮:", "CLO仮:", "Ada:", "Morgan:", "Shannon:", "Sherlock:", "Talos:", "Argus:", "Fermi:", "Iris:", "Veritas:", "Euler:", "Merlin:",
+        "Monet｜", "Flora｜", "Kepler｜", "Solon｜", "Ada｜", "Morgan｜", "Shannon｜", "Sherlock｜", "Talos｜", "Argus｜", "Fermi｜", "Iris｜", "Veritas｜", "Euler｜", "Merlin｜",
+        "Monet:", "Flora:", "Kepler:", "Solon:", "Ada:", "Morgan:", "Shannon:", "Sherlock:", "Talos:", "Argus:", "Fermi:", "Iris:", "Veritas:", "Euler:", "Merlin:",
         "現職業務｜", "Studio｜", "キャンペーン・助成金｜", "LAA完成 v2｜", "Pokémon GO：", "Pokémon GO:"
     ]
 

@@ -83,7 +83,7 @@ test('staff-messages: initializes cursor at current time without replaying histo
   const sent = [];
   const staffProfiles = [
     { profile: 'laa-cto', name: 'Ada' },
-    { profile: 'laa-cpo', name: 'CPO仮' },
+    { profile: 'laa-cpo', name: 'Kepler' },
     { profile: 'laa-cso', name: 'Talos' },
     { profile: 'laa-cfo', name: 'Morgan' },
     { profile: 'laa-monet', name: 'Monet' },
@@ -146,7 +146,7 @@ test('staff-messages: initializes cursor at current time without replaying histo
     meta: n.meta,
   })), [
     { kind: 'staff.message', title: 'Ada', deepLink: 'laa://chat/laa-cto', meta: { staff: 'laa-cto', sessionId: 'ses_cto_chat' } },
-    { kind: 'staff.message', title: 'CPO仮', deepLink: 'laa://chat/laa-cpo', meta: { staff: 'laa-cpo', sessionId: 'ses_cpo_chat' } },
+    { kind: 'staff.message', title: 'Kepler', deepLink: 'laa://chat/laa-cpo', meta: { staff: 'laa-cpo', sessionId: 'ses_cpo_chat' } },
     { kind: 'staff.message', title: 'Talos', deepLink: 'laa://chat/laa-cso', meta: { staff: 'laa-cso', sessionId: 'ses_cso_chat' } },
   ]);
   assert.equal(sent[0].dedupeKey, `staff.msg:laa-cto:ses_cto_chat:${msgCto}`);
@@ -171,9 +171,9 @@ test('staff-messages: fallback staff includes all 11 non-Monet C-Suite members',
   const fallback = loadStaffProfiles('/nonexistent-roster-for-test.yaml');
   assert.equal(fallback.length, 11);
   for (const expected of [
-    { profile: 'laa-cmo', name: 'CMO仮' },
-    { profile: 'laa-cpo', name: 'CPO仮' },
-    { profile: 'laa-clo', name: 'CLO仮' },
+    { profile: 'laa-cmo', name: 'Flora' },
+    { profile: 'laa-cpo', name: 'Kepler' },
+    { profile: 'laa-clo', name: 'Solon' },
     { profile: 'laa-cro', name: 'Shannon' },
     { profile: 'laa-researcher', name: 'Fermi' },
     { profile: 'laa-design', name: 'Iris' },
