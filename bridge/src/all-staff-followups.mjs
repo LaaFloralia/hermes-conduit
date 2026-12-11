@@ -132,6 +132,7 @@ const MIN_EVIDENCE_CHARS = 8;
 const MAX_INTAKE_RECORDS = 2000;
 const MAX_PROMISE_RECORDS = 2000;
 const MAX_CONFIRMATION_RECORDS = 2000;
+const MAX_ADOPTION_RECORDS = 2000;
 const MAX_INTAKE_TEXT_BYTES = 8192;
 const INTAKE_ACTIONS = Object.freeze(['new', 'link', 'none', 'answer', 'ask']);
 const DEBT_STALE_WRITE_MS = 10 * 60 * 1000;
@@ -2165,12 +2166,14 @@ export function createAllStaffFollowupStore({
         if (!doc.intake || typeof doc.intake !== 'object' || Array.isArray(doc.intake)) doc.intake = {};
         if (!doc.promises || typeof doc.promises !== 'object' || Array.isArray(doc.promises)) doc.promises = {};
         if (!doc.confirmations || typeof doc.confirmations !== 'object' || Array.isArray(doc.confirmations)) doc.confirmations = {};
+        if (!doc.adoptions || typeof doc.adoptions !== 'object' || Array.isArray(doc.adoptions)) doc.adoptions = {};
 
         const plan = detectReportDebt({
           items: doc.items,
           intake: doc.intake,
           promises: doc.promises,
           confirmations: doc.confirmations,
+          adoptions: doc.adoptions,
           ownerMessages,
           assistantRows,
           inboxEvents,
@@ -2264,6 +2267,7 @@ export function createAllStaffFollowupStore({
         const escalatedByUid = new Map();
         const promiseFollowupByReplyUid = new Map();
         const confirmFollowupByReplyUid = new Map();
+        const adoptionFollowupByReplyUid = new Map();
         for (const c of plan.create) {
           const cap = ensureCapacity(doc, 1, { throwOnCap: false });
           if (!cap.ok) {
@@ -2305,6 +2309,7 @@ export function createAllStaffFollowupStore({
             pendingReport: null,
             promise: c.promise ?? null,
             ...(c.confirmation ? { confirmation: c.confirmation } : {}),
+            ...(c.adoption ? { adoption: c.adoption } : {}),
             work: null,
             reportedDoneAt: null,
             reportedDoneBy: null,
@@ -2323,6 +2328,7 @@ export function createAllStaffFollowupStore({
           if (c.kind === 'question' && c.intakeMessageUid) escalatedByUid.set(c.intakeMessageUid, fid);
           if (c.kind === 'promise' && c.promise?.replyUid) promiseFollowupByReplyUid.set(c.promise.replyUid, fid);
           if (c.confirmation?.replyUid) confirmFollowupByReplyUid.set(c.confirmation.replyUid, fid);
+          if (c.adoption?.replyUid) adoptionFollowupByReplyUid.set(c.adoption.replyUid, fid);
           changed = true;
         }
 
@@ -2400,7 +2406,20 @@ export function createAllStaffFollowupStore({
           changed = true;
         }
 
-        for (const [mapObj, cap] of [[doc.promises, MAX_PROMISE_RECORDS], [doc.confirmations, MAX_CONFIRMATION_RECORDS]]) {
+        for (const am of plan.adoptionMarks ?? []) {
+          doc.adoptions[am.replyUid] = {
+            followupId: adoptionFollowupByReplyUid.get(am.replyUid) ?? am.followupId ?? null,
+            covered: Boolean(am.covered),
+            at: am.at ?? iso,
+          };
+          changed = true;
+        }
+
+        for (const [mapObj, cap] of [
+          [doc.promises, MAX_PROMISE_RECORDS],
+          [doc.confirmations, MAX_CONFIRMATION_RECORDS],
+          [doc.adoptions, MAX_ADOPTION_RECORDS],
+        ]) {
           const keys = Object.keys(mapObj);
           if (keys.length > cap) {
             keys
@@ -2418,6 +2437,7 @@ export function createAllStaffFollowupStore({
             intake: doc.intake,
             promises: doc.promises,
             confirmations: doc.confirmations,
+            adoptions: doc.adoptions,
             ownerMessages,
             assistantRows,
             inboxEvents,

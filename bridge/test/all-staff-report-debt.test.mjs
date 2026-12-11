@@ -4,7 +4,7 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createAllStaffFollowupStore, indexSessions } from '../src/all-staff-followups.mjs';
-import { detectOwnerConfirmation, isQuestion } from '../src/all-staff-intake.mjs';
+import { detectOwnerConfirmation, detectUnactionedAdoption, isQuestion } from '../src/all-staff-intake.mjs';
 import {
   DEFAULT_DEBT_THRESHOLDS,
   attentionRank,
@@ -572,6 +572,74 @@ test('update allows reclassifying a URL-only misclassified question to request, 
       () => store.update(realQ.id, { kind: 'request' }, { callerKind: 'monet' }),
       /cannot reclassify an actual question/,
     );
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('detectUnactionedAdoption catches prose-only recommendations while ignoring dispatched and rejected replies', () => {
+  // Positive unactioned cases (actual historical drop patterns)
+  const hit1 = detectUnactionedAdoption('是。国立国会図書館が公開したNDLOCR-Liteで、LAAのローカル前処理ツールとして十分に使えます。');
+  assert.equal(hit1?.matched, true);
+  const hit2 = detectUnactionedAdoption('解。Googleの新音声認識2種は個体名：Campanula の高精度枠として極めて有力です。');
+  assert.equal(hit2?.matched, true);
+  const hit3 = detectUnactionedAdoption('告。Adaの案を精査し、開発・状態領域を個体名：Spotlight から除外する方針を確定しました。');
+  assert.equal(hit3?.matched, true);
+  const hit4 = detectUnactionedAdoption('告。この最小構成で既存ハーネスの改修へ組み込みます。');
+  assert.equal(hit4?.matched, true);
+
+  // Already dispatched -> must NOT trigger
+  assert.equal(detectUnactionedAdoption('是。十分に使えます。直ちにpi-googleのSessionを起動しました（ses_1234567890ab）。'), null);
+  assert.equal(detectUnactionedAdoption('告。要件フローへ登録し、稼働中です。導入方針を確定しました。'), null);
+  assert.equal(detectUnactionedAdoption('解。Firecrawl Localは12月4日に導入済みで、十分に使えます。'), null);
+
+  // Rejected / deferred -> must NOT trigger
+  assert.equal(detectUnactionedAdoption('否。OpenShellの導入は見送ります。'), null);
+  assert.equal(detectUnactionedAdoption('解。Turnstoneは乗り換えは不要です。'), null);
+  assert.equal(detectUnactionedAdoption('解。Sunra Clubは現時点では保留、極めて有力ですが見送り。'), null);
+});
+
+test('unactioned_adoption auto-creates fast-track follow-up (5 min SLA) and is idempotent across sweeps', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'laa-debt-adopt-'));
+  try {
+    let clock = T0;
+    const store = createAllStaffFollowupStore({ file: join(dir, 'all-staff-followups.json'), now: () => clock });
+    const ownerMessages = [
+      { uid: uid(501), rowId: 10, receivedAt: iso(T0), text: 'https://x.com/sakai_seven/status/123 これ使える？' },
+      { uid: uid(502), rowId: 20, receivedAt: iso(T0 + MIN), text: 'https://x.com/sora_biz/status/456 これどう？' },
+    ];
+    const assistantRows = [
+      // Unactioned adoption -> should auto-create a fast-track request!
+      { uid: uid(601), rowId: 11, at: iso(T0 + MIN), author: 'monet', wrap: false, settled: true, mentionsStaff: false, noteKeys: [], text: '是。NDLOCR-Liteで、LAAのローカル前処理ツールとして十分に使えます。' },
+      // Explicit rejection -> must NOT auto-create!
+      { uid: uid(602), rowId: 21, at: iso(T0 + 2 * MIN), author: 'monet', wrap: false, settled: true, mentionsStaff: false, noteKeys: [], text: '否。Mac miniへの導入は見送ります。' },
+    ];
+
+    clock = T0 + 3 * MIN;
+    const s1 = store.sweep({ ownerMessages, assistantRows, nowMs: clock });
+    assert.equal(s1.wrote, true);
+    assert.equal(s1.createdIds.length, 1);
+    const created = store.get(s1.createdIds[0]);
+    assert.equal(created.kind, 'request');
+    assert.equal(created.adoption?.replyUid, uid(601));
+    assert.equal(created.adoption?.ownerMessageUid, uid(501));
+
+    // Not due yet at +3m (since reply at +1m, SLA is 5m -> due at +6m)
+    assert.equal(s1.debt.dueCount, 0);
+    assert.equal(s1.debt.entries[0]?.class, 'unactioned_adoption');
+
+    // Due at +6m (5m after reply)
+    clock = T0 + 6 * MIN;
+    const s2 = store.sweep({ ownerMessages, assistantRows, nowMs: clock });
+    assert.equal(s2.createdIds.length, 0);
+    assert.equal(s2.debt.dueCount, 1);
+    assert.equal(s2.debt.entries[0]?.class, 'unactioned_adoption');
+    assert.equal(s2.debt.entries[0]?.due, true);
+
+    // Once linked to a pi-google Session, debt clears immediately!
+    store.update(created.id, { linkedSessionId: 'ses_aaaaaaaaaaaaaaaa' }, { callerKind: 'monet' });
+    const s3 = store.sweep({ ownerMessages, assistantRows, nowMs: clock + MIN });
+    assert.equal(s3.debt.dueCount, 0);
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }

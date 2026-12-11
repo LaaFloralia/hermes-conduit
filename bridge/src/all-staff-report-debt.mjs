@@ -12,7 +12,7 @@
 // - Five debt classes (`unanswered`, `promise_open`, `verified_unreported`, `unclosed`,
 //   `unlinked_active`) sorted due-first, oldest-first, capped at 50 entries (+ total).
 
-import { detectOwnerConfirmation, detectPromise } from './all-staff-intake.mjs';
+import { detectOwnerConfirmation, detectPromise, detectUnactionedAdoption } from './all-staff-intake.mjs';
 
 export const DEFAULT_DEBT_THRESHOLDS = Object.freeze({
   answerGraceMs: 10 * 60 * 1000,
@@ -23,6 +23,7 @@ export const DEFAULT_DEBT_THRESHOLDS = Object.freeze({
   verifiedUnreportedDueMs: 10 * 60 * 1000,
   unclosedDueMs: 10 * 60 * 1000,
   unlinkedActiveDueMs: 2 * 60 * 60 * 1000,
+  adoptionNoWorkDueMs: 5 * 60 * 1000,
 });
 
 export const MAX_DEBT_ENTRIES = 50;
@@ -332,6 +333,7 @@ export function detectReportDebt({
   intake = {},
   promises = {},
   confirmations = {},
+  adoptions = {},
   ownerMessages = [],
   assistantRows = [],
   inboxEvents = [],
@@ -380,6 +382,7 @@ export function detectReportDebt({
   const retirePromises = [];
   const confirmationMarks = [];
   const clearConfirmations = [];
+  const adoptionMarks = [];
 
   // 1. R1: evaluate `answer` intake dispositions (resolve or escalate past grace)
   for (const [uid, record] of Object.entries(intake ?? {})) {
@@ -619,6 +622,49 @@ function isLikelyConfirmationReply(text) {
     }
   }
 
+  // 2c. Fast-track unactioned-adoption gate: Monet All Staff replies that recommend/adopt
+  // an item without launching a Session/flow in the same turn are auto-tracked so Monet
+  // launches a pi-google Session within `adoptionNoWorkDueMs` (5 min) instead of stalling.
+  for (const row of sortedAssistant) {
+    if (row.author !== 'monet' || !row.settled || !row.uid || row.mentionsStaff) continue;
+    if (adoptions && adoptions[row.uid]) continue;
+    if (approvalLockedReplyUids.has(row.uid)) continue;
+    const detected = detectUnactionedAdoption(row.text);
+    if (!detected) continue;
+    let precedingOwner = null;
+    for (let i = sortedOwners.length - 1; i >= 0; i -= 1) {
+      if (sortedOwners[i].rowId < row.rowId) {
+        precedingOwner = sortedOwners[i];
+        break;
+      }
+    }
+    const ownerUid = precedingOwner?.uid ?? null;
+    const covered = Boolean(ownerUid && coveredOwnerUids.has(ownerUid));
+    if (covered) {
+      adoptionMarks.push({ replyUid: row.uid, followupId: null, covered: true, at: row.at ?? new Date(nowMs).toISOString() });
+    } else {
+      adoptionMarks.push({ replyUid: row.uid, followupId: null, covered: false, at: row.at ?? new Date(nowMs).toISOString() });
+      create.push({
+        dedupeKey: `adoption:${row.uid}`,
+        kind: 'request',
+        status: 'in_progress',
+        title: buildTitleFromText(precedingOwner?.text || detected.excerpt, '採用推奨の即時Session化'),
+        instruction: detected.excerpt,
+        intakeMessageUid: ownerUid,
+        ownerItems: [],
+        adoption: {
+          replyUid: row.uid,
+          ownerMessageUid: ownerUid,
+          text: detected.excerpt,
+          at: row.at ?? new Date(nowMs).toISOString(),
+        },
+        createdAt: row.at ?? new Date(nowMs).toISOString(),
+        conditionText: '採用推奨の未Session化（即時pi-google起動対象・自動検知）',
+      });
+      if (ownerUid) coveredOwnerUids.add(ownerUid);
+    }
+  }
+
   // 3. Per-item work state, auto-bind (laa-owner-note:<evt>), pendingReport promotion/expiry, and debt classification
   const debtEntries = [];
   const effectiveItems = items.map((item) => {
@@ -767,11 +813,13 @@ function isLikelyConfirmationReply(text) {
     }
 
     if (kind === 'request' && wState === 'none' && !replied && collectLinkedSessionIds(item).length === 0) {
-      const sinceMs = parseMs(item.updatedAt ?? item.createdAt);
-      const dueMs = sinceMs + cfg.unlinkedActiveDueMs;
+      const isAdoption = Boolean(item.adoption && typeof item.adoption === 'object');
+      const sinceMs = parseMs(isAdoption ? (item.adoption.at ?? item.createdAt) : (item.updatedAt ?? item.createdAt));
+      const dueMs = sinceMs + (isAdoption ? cfg.adoptionNoWorkDueMs : cfg.unlinkedActiveDueMs);
+      const debtClass = isAdoption ? 'unactioned_adoption' : 'unlinked_active';
       debtEntries.push({
-        key: `unlinked_active:${item.id}`,
-        class: 'unlinked_active',
+        key: `${debtClass}:${item.id}`,
+        class: debtClass,
         followupId: item.id,
         kind,
         title: item.title,
@@ -800,5 +848,5 @@ function isLikelyConfirmationReply(text) {
     entries: debtEntries.slice(0, MAX_DEBT_ENTRIES),
   };
 
-  return { create, bind, promote, expirePending, answers, work, promiseMarks, retirePromises, confirmationMarks, clearConfirmations, debt };
+  return { create, bind, promote, expirePending, answers, work, promiseMarks, retirePromises, confirmationMarks, clearConfirmations, adoptionMarks, debt };
 }

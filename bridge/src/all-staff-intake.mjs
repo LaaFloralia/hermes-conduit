@@ -77,6 +77,39 @@ export function detectOwnerConfirmation(text) {
   };
 }
 
+// Deterministic unactioned-adoption detector (zero LLM): flags Monet All Staff replies
+// that positively recommend/adopt a tool, model, feature, or pattern without launching
+// a Work Session / requirement flow in the same turn (while ignoring explicit rejections,
+// deferrals, and already-dispatched replies).
+const ADOPTION_DISPATCHED_RE = /(?:起動しました|起動済み|起票しました|起票済み|セッションを作成|Sessionを作成|セッションを立ち上げ|Sessionを立ち上げ|立ち上げました|要件フロー|着手しました|着手済み|導入済み|実装済み|反映済み|完了しました|稼働中|引き継ぎました|合流させました|実行へ回しました|実行へ移し|実行を開始|\b(?:ses_|flw_|fup_|req_)[0-9a-f]{6,}\b)/u;
+const ADOPTION_REJECTED_RE = /(?:見送り|見送ります|不採用|導入は不要|乗り換えは不要|置き換えは不要|置換は見送り|本体導入は不要|却下|静観|様子見|導入しません|使いません|対象外|現時点では保留|主軸採用は保留|今回は閉じ|情報調査としてこの方針で閉じ)/u;
+const ADOPTION_POSITIVE_RE = /(?:(?:十分(?:に)?|そのまま|LAA(?:で|の).{0,16})使えます|(?:極めて|かなり|非常に)?有力(?:な候補)?です|導入(?:を)?推奨|採用(?:を)?推奨|導入価値(?:が)?(?:あり|高い)|取り入れる価値(?:が)?(?:あり|高い)|(?:既存(?:ハーネス|基盤|フロー|運用|の設計助言)|設計|探索基盤|HP改善|負荷対策)(?:の改修|の型|の要件)?へ(?:組み込|取り込|反映|追加)(?:み|し)ます|(?:導入|実装|検証|構築|再構築|適用|移行|改修|除外する|適用する|移行する|改修する)?方針を確定しました|即導入(?:が|を)?(?:最適|推奨))/u;
+
+export function detectUnactionedAdoption(text) {
+  const clean = typeof text === 'string' ? text.trim() : '';
+  if (!clean) return null;
+  if (ADOPTION_DISPATCHED_RE.test(clean) || ADOPTION_REJECTED_RE.test(clean)) return null;
+  let inCodeFence = false;
+  let matchedLine = null;
+  for (const rawLine of clean.split('\n')) {
+    const line = rawLine.trim();
+    if (line.startsWith('```')) {
+      inCodeFence = !inCodeFence;
+      continue;
+    }
+    if (inCodeFence || !line || line.startsWith('>')) continue;
+    if (ADOPTION_POSITIVE_RE.test(line)) {
+      matchedLine = line;
+      break;
+    }
+  }
+  if (!matchedLine) return null;
+  return {
+    matched: true,
+    excerpt: [...matchedLine].slice(0, 200).join(''),
+  };
+}
+
 const URL_RE = /https?:\/\/[^\s<>()]+/giu;
 
 export function isQuestion(text) {
