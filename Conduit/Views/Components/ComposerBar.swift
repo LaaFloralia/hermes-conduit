@@ -1395,12 +1395,15 @@ struct ComposerBar: View, Equatable {
         VStack(alignment: .leading, spacing: 4) {
             if !appState.composerWaitsForChat {
                 HStack(spacing: 8) {
-                if appState.turnState != .unsupportedGateway {
-                    ProgressView()
-                        .controlSize(.small)
-                } else {
+                if appState.turnState == .unsupportedGateway {
                     Image(systemName: "exclamationmark.triangle.fill")
                         .foregroundStyle(.orange)
+                } else if appState.syncWatchdogTimedOut {
+                    Image(systemName: "arrow.clockwise.circle")
+                        .foregroundStyle(.secondary)
+                } else {
+                    ProgressView()
+                        .controlSize(.small)
                 }
                 Text(appState.turnState == .unsupportedGateway
                      ? LAAChatLabels.text("Update this Hermes gateway to recover active turns safely.")
@@ -1408,6 +1411,18 @@ struct ComposerBar: View, Equatable {
                     .font(.footnote)
                     .foregroundStyle(.secondary)
                     Spacer(minLength: 0)
+                    if appState.showsSyncRetryAction {
+                        Button {
+                            Haptics.light()
+                            appState.retryStalledSync()
+                        } label: {
+                            Text(LAAChatLabels.text("Resync"))
+                                .font(.footnote.weight(.semibold))
+                        }
+                        .buttonStyle(.borderless)
+                        .tint(.conduitAccent)
+                        .accessibilityIdentifier("composer.sync-retry")
+                    }
                 }
             }
 

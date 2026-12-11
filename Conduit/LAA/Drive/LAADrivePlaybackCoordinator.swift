@@ -12,12 +12,14 @@ final class LAADrivePlaybackCoordinator: ObservableObject {
 
     private let openSource: () -> Void
     private let closeSource: () -> Void
+    private let resetForRetry: () -> Void
     private let acquireAudio: () throws -> Void
     private let releaseAudio: () -> Void
     private let resumeStore: LAADriveResumeStore
     private let identity: LAADrivePlaybackIdentity?
     private let playbackFailureMessage: String
     private let audioFailureMessage: String
+    private let stallTimeoutSeconds: TimeInterval
     private let startsBufferedPlayback: Bool
     private var currentItemObservation: NSKeyValueObservation?
     private var timeControlObservation: NSKeyValueObservation?
@@ -25,7 +27,12 @@ final class LAADrivePlaybackCoordinator: ObservableObject {
     private var bufferedRangesObservation: NSKeyValueObservation?
     private var waitingReasonObservation: NSKeyValueObservation?
     private var endObservation: NSObjectProtocol?
+    private var stallObservation: NSObjectProtocol?
+    private var failedToEndObservation: NSObjectProtocol?
     private var timeObserver: Any?
+    private var bufferRampTask: Task<Void, Never>?
+    private var stallWatchdogTask: Task<Void, Never>?
+    private var lastObservedBufferEnd: Double = -1
     private weak var observedItem: AVPlayerItem?
     private var generation = 0
     private var active = false
@@ -42,7 +49,9 @@ final class LAADrivePlaybackCoordinator: ObservableObject {
          playbackFailureMessage: String = "このファイルを再生できませんでした。",
          audioFailureMessage: String = "いまは音声を再生できません。",
          startsBufferedPlayback: Bool = false,
+         stallTimeoutSeconds: TimeInterval = 18,
          openSource: @escaping () -> Void, closeSource: @escaping () -> Void,
+         resetForRetry: @escaping () -> Void = {},
          acquireAudio: @escaping () throws -> Void, releaseAudio: @escaping () -> Void) {
         self.player = player
         self.identity = identity
@@ -50,8 +59,10 @@ final class LAADrivePlaybackCoordinator: ObservableObject {
         self.playbackFailureMessage = playbackFailureMessage
         self.audioFailureMessage = audioFailureMessage
         self.startsBufferedPlayback = startsBufferedPlayback
+        self.stallTimeoutSeconds = max(1, stallTimeoutSeconds)
         self.openSource = openSource
         self.closeSource = closeSource
+        self.resetForRetry = resetForRetry
         self.acquireAudio = acquireAudio
         self.releaseAudio = releaseAudio
     }
@@ -106,6 +117,8 @@ final class LAADrivePlaybackCoordinator: ObservableObject {
     /// The owner maps its authenticated loader errors to a safe user message.
     func reportFailure(_ message: String) {
         guard active, failure == nil else { return }
+        cancelBufferRamp()
+        cancelStallWatchdog()
         savePosition()
         let displayMessage = message.isEmpty ? playbackFailureMessage : message
         failure = displayMessage
@@ -119,12 +132,15 @@ final class LAADrivePlaybackCoordinator: ObservableObject {
     func retry() {
         guard active, failure != nil else { return }
         stop()
+        resetForRetry()
         start(autoPlay: true)
     }
 
     func replay() {
         guard active, ended, failure == nil, let item = player.currentItem else { return }
         ended = false; seeking = true; wantsPlay = true
+        cancelBufferRamp()
+        if startsBufferedPlayback { item.preferredForwardBufferDuration = 3 }
         resumeStore.clear(identity)
         player.pause()
         transition(.loading)
@@ -145,15 +161,24 @@ final class LAADrivePlaybackCoordinator: ObservableObject {
         guard active else { return }
         savePosition()
         active = false; generation &+= 1; wantsPlay = false
+        cancelBufferRamp()
+        cancelStallWatchdog()
+        lastObservedBufferEnd = -1
         player.pause()
         endAudio()
         currentItemObservation = nil; timeControlObservation = nil; itemStatusObservation = nil
         bufferedRangesObservation = nil; waitingReasonObservation = nil
-        if let endObservation { NotificationCenter.default.removeObserver(endObservation); self.endObservation = nil }
+        removeItemNotificationObservers()
         if let timeObserver { player.removeTimeObserver(timeObserver); self.timeObserver = nil }
         observedItem = nil
         closeSource()
         player.isMuted = preferredMuted
+    }
+
+    private func removeItemNotificationObservers() {
+        if let endObservation { NotificationCenter.default.removeObserver(endObservation); self.endObservation = nil }
+        if let stallObservation { NotificationCenter.default.removeObserver(stallObservation); self.stallObservation = nil }
+        if let failedToEndObservation { NotificationCenter.default.removeObserver(failedToEndObservation); self.failedToEndObservation = nil }
     }
 
     private func bindCurrentItem() {
@@ -162,7 +187,10 @@ final class LAADrivePlaybackCoordinator: ObservableObject {
         if observedItem === item { refresh(); return }
         itemStatusObservation = nil
         bufferedRangesObservation = nil
-        if let endObservation { NotificationCenter.default.removeObserver(endObservation) }
+        removeItemNotificationObservers()
+        cancelBufferRamp()
+        cancelStallWatchdog()
+        lastObservedBufferEnd = -1
         observedItem = item
         restored = false; seeking = false; ended = false
         itemStatusObservation = item.observe(\.status, options: [.new]) { [weak self, weak item] _, _ in
@@ -171,17 +199,39 @@ final class LAADrivePlaybackCoordinator: ObservableObject {
                 self.itemStatusChanged(item)
             }
         }
-        bufferedRangesObservation = item.observe(\.loadedTimeRanges, options: [.new]) { [weak self] _, _ in
-            Task { @MainActor in self?.refresh() }
+        bufferedRangesObservation = item.observe(\.loadedTimeRanges, options: [.new]) { [weak self, weak item] _, _ in
+            Task { @MainActor in
+                guard let self, let item, self.player.currentItem === item else { return }
+                self.noteBufferProgress(item)
+                self.refresh()
+            }
         }
         endObservation = NotificationCenter.default.addObserver(forName: AVPlayerItem.didPlayToEndTimeNotification,
-                                                                 object: item, queue: .main) { [weak self, weak item] _ in
+                                                                 object: item, queue: nil) { [weak self, weak item] _ in
             Task { @MainActor in
                 guard let self, let item, self.active, self.player.currentItem === item else { return }
+                self.cancelBufferRamp()
+                self.cancelStallWatchdog()
                 self.ended = true; self.wantsPlay = false
                 self.resumeStore.clear(self.identity)
                 self.player.pause(); self.endAudio()
                 self.transition(.ended)
+            }
+        }
+        stallObservation = NotificationCenter.default.addObserver(forName: AVPlayerItem.playbackStalledNotification,
+                                                                   object: item, queue: nil) { [weak self, weak item] _ in
+            Task { @MainActor in
+                guard let self, let item, self.active, self.player.currentItem === item, self.failure == nil else { return }
+                self.cancelBufferRamp()
+                if self.startsBufferedPlayback { item.preferredForwardBufferDuration = 3 }
+                self.refresh()
+            }
+        }
+        failedToEndObservation = NotificationCenter.default.addObserver(forName: AVPlayerItem.failedToPlayToEndTimeNotification,
+                                                                         object: item, queue: nil) { [weak self, weak item] _ in
+            Task { @MainActor in
+                guard let self, let item, self.active, self.player.currentItem === item, self.failure == nil else { return }
+                self.reportFailure(self.playbackFailureMessage)
             }
         }
         itemStatusChanged(item)
@@ -237,17 +287,80 @@ final class LAADrivePlaybackCoordinator: ObservableObject {
         switch player.timeControlStatus {
         case .playing:
             guard beginAudio() else { return }
+            cancelStallWatchdog()
+            scheduleBufferRampIfNeeded(for: item)
             transition(.playing)
         case .waitingToPlayAtSpecifiedRate:
             guard beginAudio() else { return }
+            cancelBufferRamp()
             transition(.loading)
             startBufferedContent(item)
+            armStallWatchdogIfNeeded(for: item)
         case .paused:
+            cancelBufferRamp()
+            cancelStallWatchdog()
             if state == .playing || state == .loading { savePosition() }
             endAudio()
             transition(.paused)
         @unknown default: transition(.loading)
         }
+    }
+
+    private func scheduleBufferRampIfNeeded(for item: AVPlayerItem) {
+        guard startsBufferedPlayback, bufferRampTask == nil, item.preferredForwardBufferDuration < 12 else { return }
+        let expectedGeneration = generation
+        bufferRampTask = Task { @MainActor [weak self, weak item] in
+            do { try await Task.sleep(for: .milliseconds(2500)) } catch { return }
+            guard let self, let item, self.active, self.generation == expectedGeneration,
+                  self.player.currentItem === item, self.state == .playing, self.failure == nil else { return }
+            item.preferredForwardBufferDuration = 12
+            self.bufferRampTask = nil
+        }
+    }
+
+    private func cancelBufferRamp() {
+        bufferRampTask?.cancel()
+        bufferRampTask = nil
+    }
+
+    private func noteBufferProgress(_ item: AVPlayerItem) {
+        let maxEnd = item.loadedTimeRanges.compactMap { value -> Double? in
+            let end = CMTimeRangeGetEnd(value.timeRangeValue).seconds
+            return end.isFinite ? end : nil
+        }.max() ?? -1
+        if maxEnd > lastObservedBufferEnd + 0.1 {
+            lastObservedBufferEnd = maxEnd
+            if stallWatchdogTask != nil {
+                cancelStallWatchdog()
+                armStallWatchdogIfNeeded(for: item)
+            }
+        }
+    }
+
+    private func armStallWatchdogIfNeeded(for item: AVPlayerItem) {
+        guard startsBufferedPlayback, stallWatchdogTask == nil, failure == nil else { return }
+        let expectedGeneration = generation
+        let timeoutSeconds = stallTimeoutSeconds
+        stallWatchdogTask = Task { @MainActor [weak self, weak item] in
+            let nudgeDelay = min(5.0, timeoutSeconds * 0.4)
+            do { try await Task.sleep(for: .seconds(nudgeDelay)) } catch { return }
+            guard let self, let item, self.active, self.generation == expectedGeneration,
+                  self.player.currentItem === item, self.failure == nil,
+                  self.player.timeControlStatus == .waitingToPlayAtSpecifiedRate else { return }
+            self.startBufferedContent(item)
+            let remaining = max(0.5, timeoutSeconds - nudgeDelay)
+            do { try await Task.sleep(for: .seconds(remaining)) } catch { return }
+            guard self.active, self.generation == expectedGeneration,
+                  self.player.currentItem === item, self.failure == nil,
+                  self.player.timeControlStatus == .waitingToPlayAtSpecifiedRate else { return }
+            self.stallWatchdogTask = nil
+            self.reportFailure("動画の読み込みがタイムアウトしました。再試行してください。")
+        }
+    }
+
+    private func cancelStallWatchdog() {
+        stallWatchdogTask?.cancel()
+        stallWatchdogTask = nil
     }
 
     private func startBufferedContent(_ item: AVPlayerItem) {

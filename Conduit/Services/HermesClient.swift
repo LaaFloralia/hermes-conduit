@@ -2300,8 +2300,8 @@ final class HermesClient: ObservableObject {
     /// Matches the React Native transport: the default profile uses no
     /// parameters, while every other profile carries its gateway context even
     /// though `session.list` itself has no explicit arguments.
-    func sessions() async throws -> [SessionSummary] {
-        let result = try await rpc("session.list", params: nil)
+    func sessions(timeout: TimeInterval? = nil) async throws -> [SessionSummary] {
+        let result = try await rpc("session.list", params: nil, timeout: timeout ?? Self.requestTimeout)
         return MessageNormalizer.normalizeSessions(result, profile: profile)
     }
 
@@ -2651,8 +2651,8 @@ final class HermesClient: ObservableObject {
     /// unknown flag, degrading to the historical full response. AppState owns
     /// the REST hydration and falls back to `openSessionLegacy` when no
     /// usable history source exists.
-    func openSession(_ sessionId: String, profile: String? = nil) async throws -> SessionResumeResult {
-        try await resumeSession(sessionId, omitMessages: true, profile: profile)
+    func openSession(_ sessionId: String, profile: String? = nil, timeout: TimeInterval? = nil) async throws -> SessionResumeResult {
+        try await resumeSession(sessionId, omitMessages: true, profile: profile, timeout: timeout)
     }
 
     /// Resume variant that carries the persisted transcript inside the RPC
@@ -2660,8 +2660,8 @@ final class HermesClient: ObservableObject {
     /// a gateway without the history endpoint, or history rows that resolved
     /// to a foreign session). Its response is the largest ordinary payload in
     /// the app, so it uses the dedicated `legacyResumeTimeout`.
-    func openSessionLegacy(_ sessionId: String, profile: String? = nil) async throws -> SessionResumeResult {
-        try await resumeSession(sessionId, omitMessages: false, profile: profile)
+    func openSessionLegacy(_ sessionId: String, profile: String? = nil, timeout: TimeInterval? = nil) async throws -> SessionResumeResult {
+        try await resumeSession(sessionId, omitMessages: false, profile: profile, timeout: timeout)
     }
 
     /// Compact responses are tiny, so they ride the ordinary request budget;
@@ -2673,9 +2673,10 @@ final class HermesClient: ObservableObject {
     private func resumeSession(
         _ sessionId: String,
         omitMessages: Bool,
-        profile: String? = nil
+        profile: String? = nil,
+        timeout: TimeInterval? = nil
     ) async throws -> SessionResumeResult {
-        let object = try await resumeSessionObject(sessionId, omitMessages: omitMessages, profile: profile)
+        let object = try await resumeSessionObject(sessionId, omitMessages: omitMessages, profile: profile, timeout: timeout)
         return resumeResult(from: object, sessionId: sessionId)
     }
 
@@ -2683,7 +2684,8 @@ final class HermesClient: ObservableObject {
     private func resumeSessionObject(
         _ sessionId: String,
         omitMessages: Bool,
-        profile: String? = nil
+        profile: String? = nil,
+        timeout: TimeInterval? = nil
     ) async throws -> [String: AnyCodable] {
         var params: [String: Any] = [
             "session_id": sessionId,
@@ -2710,7 +2712,7 @@ final class HermesClient: ObservableObject {
         let result = try await rpc(
             "session.resume",
             params: params,
-            timeout: Self.resumeTimeout(omitMessages: omitMessages)
+            timeout: timeout ?? Self.resumeTimeout(omitMessages: omitMessages)
         )
         let object = result.objectValue ?? [:]
         #if LAA_BUILD

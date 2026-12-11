@@ -1,5 +1,6 @@
 #if LAA_BUILD
 import Foundation
+import UIKit
 
 /// A Bridge grant to play one Drive audio or video file straight from Google:
 /// the Drive API media URL and a token limited to drive.readonly (about an
@@ -64,6 +65,7 @@ final class LAADriveStreamGrantCache: @unchecked Sendable {
     private let lock = NSLock()
     private let capacity: Int
     private var entries: [Key: Entry] = [:]
+    private var inflight: [Key: Task<LAADriveStreamGrant, Error>] = [:]
     private var tick: UInt64 = 0
 
     init(capacity: Int = 64) {
@@ -95,19 +97,168 @@ final class LAADriveStreamGrantCache: @unchecked Sendable {
         }
     }
 
+    /// Coalesces concurrent `/stream` grant requests for the same `(revision, account, id)`
+    /// so speculative UI prefetching (e.g. from Decision preview or Drive detail)
+    /// and player startup share a single Bridge round-trip.
+    func grantOrFetch(
+        for key: Key,
+        refresh: Bool = false,
+        fetcher: @escaping @Sendable () async throws -> LAADriveStreamGrant
+    ) async throws -> LAADriveStreamGrant {
+        if !refresh, let cached = grant(for: key) { return cached }
+        if refresh { invalidate(key) }
+        let task: Task<LAADriveStreamGrant, Error> = lock.withLock {
+            if !refresh, let existing = inflight[key] { return existing }
+            let created = Task<LAADriveStreamGrant, Error> {
+                try await fetcher()
+            }
+            inflight[key] = created
+            return created
+        }
+        do {
+            let fetched = try await task.value
+            lock.withLock {
+                if inflight[key] == task { inflight.removeValue(forKey: key) }
+            }
+            store(fetched, for: key)
+            return fetched
+        } catch {
+            lock.withLock {
+                if inflight[key] == task { inflight.removeValue(forKey: key) }
+            }
+            throw error
+        }
+    }
+
+    /// Fire-and-forget grant warmup from UI surfaces that know a Drive media ID
+    /// before mounting `LAADrivePlayer`.
+    @MainActor
+    func prefetch(id: String, account: LAADriveAccountID, bridge: LAABridgeSession) {
+        guard LAADriveData.available(bridge) else { return }
+        let key = Key(revision: bridge.revision, account: account, id: id)
+        if grant(for: key) != nil { return }
+        Task(priority: .userInitiated) {
+            _ = try? await self.grantOrFetch(for: key) {
+                try await bridge.driveStreamGrant(id: id, account: account)
+            }
+        }
+    }
+
     func invalidate(_ key: Key) {
-        lock.withLock { _ = entries.removeValue(forKey: key) }
+        lock.withLock {
+            _ = entries.removeValue(forKey: key)
+            _ = inflight.removeValue(forKey: key)
+        }
     }
 
     func removeAll() {
-        lock.withLock { entries.removeAll() }
+        lock.withLock {
+            entries.removeAll()
+            inflight.values.forEach { $0.cancel() }
+            inflight.removeAll()
+        }
     }
 }
 
-/// Bounded in-memory byte-range cache for Drive video playback. Coalesces
-/// AVFoundation's small header (`bytes=0-1`, `bytes=0-65535`) and non-faststart
-/// MP4 tail `moov` probes into a single network fetch and makes re-opens or
-/// seeks back to buffered regions instantaneous.
+/// Top-level ISO BMFF (MP4 / MOV) box scanner for detecting faststart vs
+/// tail-`moov` layouts without buffering the full file. Correctly handles
+/// 32-bit standard sizes, 64-bit extended `largesize` (`size == 1`), and
+/// to-EOF boxes (`size == 0`).
+enum LAAMP4Layout: Equatable, Sendable {
+    /// `moov` (or fragmented `moof`) appears before `mdat` inside the head window.
+    case fastStart
+    /// `mdat` precedes `moov` and its exact end precedes EOF: `offset..<offset+length`
+    /// targets the trailing `moov` atom directly without guessing.
+    case tailMoov(offset: Int64, length: Int64)
+    /// Non-MP4 container, truncated box header, or indeterminate layout.
+    case unknown
+}
+
+enum LAAMP4BoxScanner {
+    /// Maximum speculative tail prefetch window for non-faststart `moov` atoms.
+    static let maxTailPrefetchBytes: Int64 = 4 * 1024 * 1024
+
+    static func inspect(headData: Data, fileSize: Int64) -> LAAMP4Layout {
+        guard fileSize > 16, headData.count >= 8 else { return .unknown }
+        var offset: Int64 = 0
+        var sawFtypOrStyp = false
+        var scannedBoxes = 0
+        while offset + 8 <= Int64(headData.count), scannedBoxes < 64 {
+            scannedBoxes += 1
+            let headerStart = Int(offset)
+            let rawSize = readUInt32BE(headData, at: headerStart)
+            let boxType = readFourCC(headData, at: headerStart + 4)
+            let boxSize: Int64
+            let headerLength: Int64
+            if rawSize == 1 {
+                guard offset + 16 <= Int64(headData.count) else { return .unknown }
+                let ext = readUInt64BE(headData, at: headerStart + 8)
+                guard ext >= 16, ext <= UInt64(Int64.max) else { return .unknown }
+                boxSize = Int64(ext)
+                headerLength = 16
+            } else if rawSize == 0 {
+                boxSize = fileSize - offset
+                headerLength = 8
+            } else {
+                guard rawSize >= 8 else { return .unknown }
+                boxSize = Int64(rawSize)
+                headerLength = 8
+            }
+            guard boxSize >= headerLength else { return .unknown }
+
+            if boxType == "ftyp" || boxType == "styp" {
+                sawFtypOrStyp = true
+            } else if !sawFtypOrStyp && scannedBoxes == 1 {
+                // First box in an ISO BMFF / QuickTime stream is typically ftyp/styp/wide/free/skip/mdat/moov.
+                let recognized = ["free", "skip", "wide", "uuid", "moov", "mdat", "moof", "sidx", "pdin"].contains(boxType)
+                if !recognized { return .unknown }
+            }
+
+            if boxType == "moov" || boxType == "moof" {
+                return .fastStart
+            }
+
+            let (nextOffset, overflow) = offset.addingReportingOverflow(boxSize)
+            if overflow || nextOffset > fileSize { return .unknown }
+
+            if boxType == "mdat" {
+                // `mdat` precedes `moov`: if bytes follow `mdat`, `moov` lives at `nextOffset`.
+                if nextOffset < fileSize {
+                    let remaining = fileSize - nextOffset
+                    return .tailMoov(offset: nextOffset, length: min(remaining, maxTailPrefetchBytes))
+                }
+                return .unknown
+            }
+
+            offset = nextOffset
+        }
+        return .unknown
+    }
+
+    private static func readUInt32BE(_ data: Data, at index: Int) -> UInt32 {
+        let base = data.startIndex + index
+        return (UInt32(data[base]) << 24)
+            | (UInt32(data[base + 1]) << 16)
+            | (UInt32(data[base + 2]) << 8)
+            | UInt32(data[base + 3])
+    }
+
+    private static func readUInt64BE(_ data: Data, at index: Int) -> UInt64 {
+        let hi = UInt64(readUInt32BE(data, at: index))
+        let lo = UInt64(readUInt32BE(data, at: index + 4))
+        return (hi << 32) | lo
+    }
+
+    private static func readFourCC(_ data: Data, at index: Int) -> String {
+        let base = data.startIndex + index
+        return String(decoding: data[base..<(base + 4)], as: UTF8.self)
+    }
+}
+
+/// Bounded in-memory byte-range cache for Drive video playback. Stores chunks
+/// in capped contiguous segments (amortized O(1) append without O(N^2) segment
+/// copies), pins head and tail windows, caches recent mid-video playback for
+/// instant back-scrubbing, and evicts on OS memory warnings.
 final class LAADriveByteRangeCache: @unchecked Sendable {
     struct Key: Hashable, Sendable {
         let account: LAADriveAccountID
@@ -118,6 +269,7 @@ final class LAADriveByteRangeCache: @unchecked Sendable {
     private struct Segment {
         var start: Int64
         var data: Data
+        var lastUsed: UInt64
         var end: Int64 { start + Int64(data.count) }
     }
 
@@ -125,9 +277,24 @@ final class LAADriveByteRangeCache: @unchecked Sendable {
         var segments: [Segment] = []
         var totalBytes: Int = 0
         var lastUsed: UInt64 = 0
+        var fileSize: Int64? = nil
     }
 
-    static let shared = LAADriveByteRangeCache()
+    static let shared: LAADriveByteRangeCache = {
+        let cache = LAADriveByteRangeCache()
+        NotificationCenter.default.addObserver(
+            forName: UIApplication.didReceiveMemoryWarningNotification,
+            object: nil,
+            queue: nil
+        ) { [weak cache] _ in
+            cache?.removeAll()
+        }
+        return cache
+    }()
+
+    /// Maximum single-segment allocation (512 KiB) so streaming appends are O(1)
+    /// and mid-video eviction is fine-grained.
+    private static let maxSegmentBytes = 512 * 1024
 
     private let lock = NSLock()
     private let maxTotalBytes: Int
@@ -136,90 +303,122 @@ final class LAADriveByteRangeCache: @unchecked Sendable {
     private var totalBytes = 0
     private var tick: UInt64 = 0
 
-    init(maxTotalBytes: Int = 24 * 1024 * 1024, maxBytesPerFile: Int = 6 * 1024 * 1024) {
+    init(maxTotalBytes: Int = 64 * 1024 * 1024, maxBytesPerFile: Int = 32 * 1024 * 1024) {
         self.maxTotalBytes = max(64 * 1024, maxTotalBytes)
         self.maxBytesPerFile = max(64 * 1024, min(maxTotalBytes, maxBytesPerFile))
     }
 
     /// Returns the longest contiguous cached prefix starting at `offset`, up to `maxLength`.
+    /// Seamlessly stitches across adjacent 512 KiB segments.
     func read(key: Key, offset: Int64, maxLength: Int) -> Data? {
         guard offset >= 0, maxLength > 0 else { return nil }
         return lock.withLock {
-            guard var entry = files[key] else { return nil }
-            for seg in entry.segments where offset >= seg.start && offset < seg.end {
-                let localStart = Int(offset - seg.start)
-                let available = seg.data.count - localStart
-                let take = min(maxLength, available)
-                guard take > 0 else { return nil }
-                tick &+= 1
-                entry.lastUsed = tick
-                files[key] = entry
-                return seg.data.subdata(in: localStart..<(localStart + take))
+            guard var entry = files[key], !entry.segments.isEmpty else { return nil }
+            // Binary search for the first segment with seg.end > offset.
+            var low = 0
+            var high = entry.segments.count
+            while low < high {
+                let mid = (low + high) / 2
+                if entry.segments[mid].end <= offset {
+                    low = mid + 1
+                } else {
+                    high = mid
+                }
             }
-            return nil
+            guard low < entry.segments.count, entry.segments[low].start <= offset else { return nil }
+
+            tick &+= 1
+            let currentTick = tick
+            entry.lastUsed = currentTick
+
+            let first = entry.segments[low]
+            let firstLocal = Int(offset - first.start)
+            let firstAvailable = first.data.count - firstLocal
+            if firstAvailable >= maxLength || low + 1 >= entry.segments.count || entry.segments[low + 1].start != first.end {
+                let take = min(maxLength, firstAvailable)
+                guard take > 0 else { return nil }
+                entry.segments[low].lastUsed = currentTick
+                files[key] = entry
+                return first.data.subdata(in: firstLocal..<(firstLocal + take))
+            }
+
+            // Stitch contiguous segments up to maxLength.
+            var assembled = Data()
+            var cursor = offset
+            var remaining = maxLength
+            var index = low
+            while index < entry.segments.count, remaining > 0 {
+                let seg = entry.segments[index]
+                guard seg.start <= cursor, seg.end > cursor else { break }
+                let localStart = Int(cursor - seg.start)
+                let take = min(remaining, seg.data.count - localStart)
+                if assembled.isEmpty { assembled.reserveCapacity(min(maxLength, take * 2)) }
+                assembled.append(seg.data[seg.data.startIndex.advanced(by: localStart)..<seg.data.startIndex.advanced(by: localStart + take)])
+                entry.segments[index].lastUsed = currentTick
+                cursor += Int64(take)
+                remaining -= take
+                index += 1
+            }
+            files[key] = entry
+            return assembled.isEmpty ? nil : assembled
         }
     }
 
-    /// Stores `data` starting at `start`, merging adjacent/overlapping segments
-    /// and evicting least-recently-used entries to stay strictly within budget.
-    func store(key: Key, start: Int64, data: Data) {
+    /// Stores `data` starting at `start` using capped contiguous segments (O(1) append),
+    /// pinning head and tail windows during per-file LRU eviction.
+    func store(key: Key, start: Int64, data: Data, fileSize: Int64? = nil) {
         guard start >= 0, !data.isEmpty, data.count <= maxBytesPerFile else { return }
         lock.withLock {
             var entry = files[key] ?? FileEntry()
+            if let fileSize, fileSize > 0 { entry.fileSize = fileSize }
             let previousFileBytes = entry.totalBytes
-
-            var merged = Segment(start: start, data: data)
-            var kept: [Segment] = []
-            kept.reserveCapacity(entry.segments.count + 1)
-
-            for seg in entry.segments {
-                if seg.end < merged.start || seg.start > merged.end {
-                    kept.append(seg)
-                    continue
-                }
-                // Merge overlapping or touching segments.
-                let newStart = min(seg.start, merged.start)
-                let newEnd = max(seg.end, merged.end)
-                let span = Int(newEnd - newStart)
-                if span > maxBytesPerFile {
-                    // Too big to merge cleanly: keep the newer segment.
-                    continue
-                }
-                var combined = Data(count: span)
-                combined.withUnsafeMutableBytes { dst in
-                    guard let base = dst.baseAddress else { return }
-                    seg.data.withUnsafeBytes { src in
-                        if let srcBase = src.baseAddress {
-                            memcpy(base.advanced(by: Int(seg.start - newStart)), srcBase, seg.data.count)
-                        }
-                    }
-                    merged.data.withUnsafeBytes { src in
-                        if let srcBase = src.baseAddress {
-                            memcpy(base.advanced(by: Int(merged.start - newStart)), srcBase, merged.data.count)
-                        }
-                    }
-                }
-                merged = Segment(start: newStart, data: combined)
-            }
-            kept.append(merged)
-            kept.sort { $0.start < $1.start }
-
-            // Bound per-file storage while keeping head (start == 0) and newest segment.
-            var fileBytes = kept.reduce(0) { $0 + $1.data.count }
-            while fileBytes > maxBytesPerFile, kept.count > 1 {
-                if let dropIndex = kept.indices.first(where: { kept[$0].start != merged.start && kept[$0].start != 0 })
-                    ?? kept.indices.first(where: { kept[$0].start != merged.start }) {
-                    fileBytes -= kept[dropIndex].data.count
-                    kept.remove(at: dropIndex)
-                } else {
-                    break
-                }
-            }
-
             tick &+= 1
-            entry.segments = kept
+            let currentTick = tick
+
+            // Split incoming write into <= maxSegmentBytes chunks so every segment stays bounded.
+            var chunkOffset = 0
+            var newestStart = start
+            while chunkOffset < data.count {
+                let pieceStart = start + Int64(chunkOffset)
+                let pieceLen = min(Self.maxSegmentBytes, data.count - chunkOffset)
+                let piece: Data
+                if chunkOffset == 0 && pieceLen == data.count {
+                    piece = data
+                } else {
+                    piece = data.subdata(in: chunkOffset..<(chunkOffset + pieceLen))
+                }
+                newestStart = pieceStart
+                insertPiece(&entry.segments, start: pieceStart, data: piece, tick: currentTick)
+                chunkOffset += pieceLen
+            }
+
+            // Enforce per-file budget, preferring to evict oldest mid-video segments
+            // while pinning head (< 2 MiB) and tail (last 2 MiB) whenever possible.
+            var fileBytes = entry.segments.reduce(0) { $0 + $1.data.count }
+            let tailPinStart = entry.fileSize.map { max(LAADriveDirectStream.headCacheLimit, $0 - 2 * 1024 * 1024) }
+            while fileBytes > maxBytesPerFile, entry.segments.count > 1 {
+                let isPinned: (Segment) -> Bool = { seg in
+                    if seg.start == newestStart { return true }
+                    if seg.start < LAADriveDirectStream.headCacheLimit { return true }
+                    if let tailPinStart, seg.end > tailPinStart { return true }
+                    return false
+                }
+                let victimIndex = entry.segments.indices
+                    .filter { !isPinned(entry.segments[$0]) }
+                    .min(by: { entry.segments[$0].lastUsed < entry.segments[$1].lastUsed })
+                    ?? entry.segments.indices
+                        .filter { entry.segments[$0].start != newestStart && entry.segments[$0].start != 0 }
+                        .min(by: { entry.segments[$0].lastUsed < entry.segments[$1].lastUsed })
+                    ?? entry.segments.indices
+                        .filter { entry.segments[$0].start != newestStart }
+                        .min(by: { entry.segments[$0].lastUsed < entry.segments[$1].lastUsed })
+                guard let dropIndex = victimIndex else { break }
+                fileBytes -= entry.segments[dropIndex].data.count
+                entry.segments.remove(at: dropIndex)
+            }
+
             entry.totalBytes = fileBytes
-            entry.lastUsed = tick
+            entry.lastUsed = currentTick
             files[key] = entry
             totalBytes += (fileBytes - previousFileBytes)
 
@@ -229,6 +428,63 @@ final class LAADriveByteRangeCache: @unchecked Sendable {
                 files.removeValue(forKey: victim)
             }
         }
+    }
+
+    private func insertPiece(_ segments: inout [Segment], start: Int64, data: Data, tick: UInt64) {
+        let end = start + Int64(data.count)
+        // Binary search for insertion index (first segment with seg.end >= start).
+        var low = 0
+        var high = segments.count
+        while low < high {
+            let mid = (low + high) / 2
+            if segments[mid].end < start {
+                low = mid + 1
+            } else {
+                high = mid
+            }
+        }
+
+        // Fast path: exact tail append onto segments[low] with room under maxSegmentBytes
+        // and no overlap with segments[low + 1].
+        if low < segments.count,
+           segments[low].end == start,
+           segments[low].data.count + data.count <= Self.maxSegmentBytes,
+           (low + 1 >= segments.count || segments[low + 1].start >= end) {
+            segments[low].data.append(data)
+            segments[low].lastUsed = tick
+            return
+        }
+
+        // Fast path: non-overlapping insert between segments[low - 1] and segments[low].
+        if low >= segments.count || segments[low].start >= end {
+            var copy = Data()
+            copy.reserveCapacity(min(Self.maxSegmentBytes, max(data.count, 128 * 1024)))
+            copy.append(data)
+            segments.insert(Segment(start: start, data: copy, lastUsed: tick), at: low)
+            return
+        }
+
+        // General path: trim or replace any strictly overlapping segments without O(N^2) giant merges.
+        var replaceEnd = low
+        var prefixKeep: Segment?
+        var suffixKeep: Segment?
+        while replaceEnd < segments.count, segments[replaceEnd].start < end {
+            let existing = segments[replaceEnd]
+            if existing.start < start {
+                let keepLen = Int(start - existing.start)
+                prefixKeep = Segment(start: existing.start, data: existing.data.prefix(keepLen), lastUsed: existing.lastUsed)
+            }
+            if existing.end > end {
+                let dropLen = Int(end - existing.start)
+                suffixKeep = Segment(start: end, data: existing.data.subdata(in: dropLen..<existing.data.count), lastUsed: existing.lastUsed)
+            }
+            replaceEnd += 1
+        }
+        var replacement: [Segment] = []
+        if let prefixKeep { replacement.append(prefixKeep) }
+        replacement.append(Segment(start: start, data: data, lastUsed: tick))
+        if let suffixKeep { replacement.append(suffixKeep) }
+        segments.replaceSubrange(low..<replaceEnd, with: replacement)
     }
 
     func removeAll() {
@@ -335,9 +591,11 @@ enum LAADriveDirectStream {
 
     /// Streams bytes `from..<to` of the grant's media into `deliver`, in order.
     /// Runs completely off the main actor; returns early without throwing on cancellation.
-    /// Ranges above `parallelThresholdBytes` use a paired 2-stream sliding window
-    /// (streaming the current 2 MiB segment progressively while prefetching the next
-    /// 2 MiB segment concurrently) to maximize Google Drive throughput with <= 2 MiB RAM.
+    /// Ranges above `parallelThresholdBytes` use a continuous 2-slot sliding pipeline:
+    /// segment 0 streams progressively while segment 1 downloads concurrently; as soon as
+    /// each segment finishes, the next segment launches immediately before draining the
+    /// buffered segment, eliminating the stop-and-wait RTT stall every 4 MiB while
+    /// keeping lookahead RAM bounded to <= 2 MiB.
     static func stream(grant: LAADriveStreamGrant, from: Int64, to: Int64,
                        session: URLSession = Self.session, deliver: (Data) -> Void) async throws {
         guard from >= 0, from < to, to <= grant.size else { throw LAADriveDirectError.unavailable }
@@ -345,55 +603,84 @@ enum LAADriveDirectStream {
             try await streamSingle(grant: grant, from: from, to: to, session: session, deliver: deliver)
             return
         }
-        var cursor = from
-        let chunkSize = parallelChunkBytes
-        while cursor < to {
-            if Task.isCancelled { return }
-            let firstEnd = min(to, cursor + chunkSize)
-            let secondStart = firstEnd
-            let secondEnd = min(to, secondStart + chunkSize)
-            let lookahead: Task<Data, Error>? = secondStart < secondEnd
-                ? Task { try await downloadSegment(grant: grant, from: secondStart, to: secondEnd, session: session) }
-                : nil
-            defer { lookahead?.cancel() }
 
-            var deliveredFirst: Int64 = 0
+        let chunkSize = parallelChunkBytes
+        let firstEnd = min(to, from + chunkSize)
+        var nextStart = firstEnd
+        var inflight: (start: Int64, end: Int64, task: Task<Data, Error>)? = nil
+
+        func launchNext() -> (start: Int64, end: Int64, task: Task<Data, Error>)? {
+            guard nextStart < to, !Task.isCancelled else { return nil }
+            let segStart = nextStart
+            let segEnd = min(to, segStart + chunkSize)
+            nextStart = segEnd
+            let task = Task(priority: .userInitiated) {
+                try await downloadSegment(grant: grant, from: segStart, to: segEnd, session: session)
+            }
+            return (segStart, segEnd, task)
+        }
+
+        inflight = launchNext()
+        defer { inflight?.task.cancel() }
+
+        // Stream segment 0 progressively for immediate first-byte delivery while segment 1 prefetches.
+        var deliveredFirst: Int64 = 0
+        do {
+            try await withTaskCancellationHandler {
+                try await streamSingle(grant: grant, from: from, to: firstEnd, session: session) { chunk in
+                    deliveredFirst += Int64(chunk.count)
+                    deliver(chunk)
+                }
+            } onCancel: {
+                inflight?.task.cancel()
+            }
+        } catch {
+            inflight?.task.cancel()
+            throw error
+        }
+        if Task.isCancelled { return }
+        guard from + deliveredFirst >= firstEnd else { return }
+
+        // Continuous 2-slot sliding loop: the instant one segment finishes, launch the
+        // next segment BEFORE awaiting the already-running segment so 2 HTTP ranges stay
+        // saturated end-to-end with zero stop-and-wait RTT gaps.
+        while let current = inflight {
+            if Task.isCancelled { current.task.cancel(); return }
+            let upcoming = launchNext()
+            let buffered: Data
             do {
-                try await withTaskCancellationHandler {
-                    try await streamSingle(grant: grant, from: cursor, to: firstEnd, session: session) { chunk in
-                        deliveredFirst += Int64(chunk.count)
-                        deliver(chunk)
-                    }
+                buffered = try await withTaskCancellationHandler {
+                    try await current.task.value
                 } onCancel: {
-                    lookahead?.cancel()
+                    current.task.cancel()
+                    upcoming?.task.cancel()
                 }
             } catch {
-                lookahead?.cancel()
+                upcoming?.task.cancel()
                 throw error
             }
-            if Task.isCancelled { return }
-            guard cursor + deliveredFirst >= firstEnd else { return }
-            cursor = firstEnd
-
-            if let lookahead {
-                let buffered = try await withTaskCancellationHandler {
-                    try await lookahead.value
-                } onCancel: {
-                    lookahead.cancel()
-                }
-                if Task.isCancelled { return }
-                let expectedSecond = Int(secondEnd - secondStart)
-                var sliceOffset = 0
-                let sliceStep = 128 * 1024
-                while sliceOffset < buffered.count {
-                    if Task.isCancelled { return }
-                    let sliceEnd = min(buffered.count, sliceOffset + sliceStep)
-                    deliver(buffered.subdata(in: sliceOffset..<sliceEnd))
-                    sliceOffset = sliceEnd
-                }
-                guard buffered.count >= expectedSecond else { return }
-                cursor = secondEnd
+            if Task.isCancelled {
+                upcoming?.task.cancel()
+                return
             }
+
+            let expectedCount = Int(current.end - current.start)
+            var sliceOffset = 0
+            let sliceStep = 128 * 1024
+            while sliceOffset < buffered.count {
+                if Task.isCancelled {
+                    upcoming?.task.cancel()
+                    return
+                }
+                let sliceEnd = min(buffered.count, sliceOffset + sliceStep)
+                deliver(buffered.subdata(in: sliceOffset..<sliceEnd))
+                sliceOffset = sliceEnd
+            }
+            guard buffered.count >= expectedCount else {
+                upcoming?.task.cancel()
+                return
+            }
+            inflight = upcoming
         }
     }
 

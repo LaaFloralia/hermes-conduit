@@ -107,6 +107,7 @@ enum LAAChatLabels {
         "Types what you say into the message": "話した内容を入力します",
         "Dictation is unavailable while a voice conversation has the microphone": "通話中は音声入力を使えません",
         "Synchronizing with Hermes before enabling chat controls": "Macと会話を同期中…",
+        "Resync": "再同期",
         "Taking a photo needs camera access. You can allow it in Settings.": "撮影にはカメラの許可が必要です。設定から許可してください。",
         "This chat is yours now. Send your message again.": "会話を引き継ぎました。もう一度送信してください。",
         "Update this Hermes gateway to recover active turns safely.": "応答を復元するにはMacのアプリを更新してください。",
@@ -116,5 +117,6 @@ enum LAAChatLabels {
         ", agent working": ", Working",
         ", auto-approve enabled": ", Auto-approve",
     ]
+    static let syncTimedOut = "会話の同期がタイムアウトしました。再同期をタップしてください。"
 #endif
 }

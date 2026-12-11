@@ -29,6 +29,7 @@ final class LAADrivePlayerOwner: NSObject, ObservableObject, @preconcurrency AVP
             player: source.player, identity: identity,
             startsBufferedPlayback: localURL == nil,
             openSource: { source.open() }, closeSource: { source.close() },
+            resetForRetry: { source.resetForRetry() },
             acquireAudio: { try audio.acquire() }, releaseAudio: { audio.release() })
         self.source = source; self.audio = audio; self.playback = playback; self.autoPlay = autoPlay
         super.init()

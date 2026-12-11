@@ -276,6 +276,39 @@ describe('scope-limited Google token', () => {
     await drive.warmStreamTokens();
     assert.equal(credReads, 1, 'concurrent shared + scoped warmup shares a single credential helper read');
   });
+  it('streamGrant requests only minimal metadata fields from Google Drive', async () => {
+    const requestedUrls = [];
+    const fetchImpl = async (url, options) => {
+      if (String(url).startsWith('https://oauth2.googleapis.com/token')) {
+        const params = new URLSearchParams(String(options.body));
+        const requestedScope = params.get('scope');
+        return new Response(JSON.stringify({
+          access_token: 'tok-ro-lean',
+          ...(requestedScope ? { scope: requestedScope } : {}),
+          expires_in: 3599,
+        }), { status: 200 });
+      }
+      requestedUrls.push(new URL(String(url)));
+      return new Response(JSON.stringify({
+        id: 'file_video_lean',
+        name: 'lean.mp4',
+        mimeType: 'video/mp4',
+        size: '8192',
+        version: '9',
+        capabilities: { canDownload: true },
+      }), { status: 200, headers: { 'content-type': 'application/json' } });
+    };
+    const connection = createGoogleConnection({ env, fetchImpl, readCredential: async () => { throw new Error('unused'); } });
+    const drive = createGoogleDrive({ connection, ultraConnection: null });
+    const grant = await drive.streamGrant('file_video_lean');
+    assert.equal(grant.item.id, 'file_video_lean');
+    assert.equal(requestedUrls.length, 1);
+    const fieldsParam = requestedUrls[0].searchParams.get('fields') ?? '';
+    assert.ok(fieldsParam.includes('capabilities(canDownload)'), 'must request download permission');
+    assert.ok(fieldsParam.includes('size') && fieldsParam.includes('version') && fieldsParam.includes('mimeType'));
+    assert.ok(!fieldsParam.includes('thumbnailLink'), 'streamGrant must not request unused thumbnailLink');
+    assert.ok(!fieldsParam.includes('owners'), 'streamGrant must not request unused owners');
+  });
 });
 
 describe('drive direct playback grant when Google refuses the token', () => {

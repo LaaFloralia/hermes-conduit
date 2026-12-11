@@ -259,6 +259,9 @@ struct LAADriveDetailView: View {
             guard LAADriveDetailLoadKey.shouldAdopt(requested: requested, current: current, isCancelled: Task.isCancelled) else { return }
             metadata = loaded
             loading = false
+            if loaded.isMedia {
+                LAADriveStreamGrantCache.shared.prefetch(id: loaded.id, account: account, bridge: bridge)
+            }
         } catch is CancellationError {
             return
         } catch {

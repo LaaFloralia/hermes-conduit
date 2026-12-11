@@ -272,6 +272,9 @@ struct LAADecisionDrivePreviewSheet: View {
     @MainActor
     private func load() async {
         phase = .loading
+        if target.link.kind != .folder, let fileID = target.link.itemID {
+            LAADriveStreamGrantCache.shared.prefetch(id: fileID, account: target.link.account ?? .workspace, bridge: bridge)
+        }
         let next = await LAADecisionDrivePreviewLoader.phase(
             for: target.link,
             bridgeAvailable: LAADriveData.available(bridge),

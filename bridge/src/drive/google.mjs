@@ -4,6 +4,7 @@ import { BridgeError } from '../errors.mjs';
 import { createGoogleConnection, googleConnection, readCredentialViaHelper } from '../google/connection.mjs';
 
 const fields = 'id,name,mimeType,size,version,modifiedTime,parents,webViewLink,hasThumbnail,thumbnailLink,thumbnailVersion,capabilities(canDownload,canAddChildren),shortcutDetails,owners(displayName),videoMediaMetadata(durationMillis)';
+const streamFields = 'id,name,mimeType,size,version,capabilities(canDownload)';
 const api = 'https://www.googleapis.com/drive/v3';
 export const DRIVE_READONLY_SCOPE = 'https://www.googleapis.com/auth/drive.readonly';
 const folderType = 'application/vnd.google-apps.folder';
@@ -85,9 +86,9 @@ function createAccountDrive({ connection, now = Date.now, studioRuleName, accoun
     }
   };
   const json = response => connection.json(response, 'drive');
-  async function get(id, { signal, scope } = {}) {
+  async function get(id, { signal, scope, fieldMask = fields } = {}) {
     const url = new URL(`${api}/files/${encodeURIComponent(id)}`);
-    url.search = new URLSearchParams({ fields, supportsAllDrives: 'true' });
+    url.search = new URLSearchParams({ fields: fieldMask, supportsAllDrives: 'true' });
     const opts = scope ? { signal, scope } : { signal };
     return { item: driveItem(await json(await request(url, opts))) };
   }
@@ -276,7 +277,7 @@ function createAccountDrive({ connection, now = Date.now, studioRuleName, accoun
     async streamGrant(id, { signal } = {}) {
       if (typeof connection.scopedAccessToken !== 'function') throw fail('stream_unavailable', 'Direct Drive playback is unavailable');
       await connection.scopedAccessToken(DRIVE_READONLY_SCOPE);
-      const { item } = await get(id, { signal, scope: DRIVE_READONLY_SCOPE });
+      const { item } = await get(id, { signal, scope: DRIVE_READONLY_SCOPE, fieldMask: streamFields });
       const token = await connection.scopedAccessToken(DRIVE_READONLY_SCOPE);
       return { item, url: `${api}/files/${encodeURIComponent(id)}?alt=media&supportsAllDrives=true`,
         token: token.value, expiresAt: token.expiresAt };

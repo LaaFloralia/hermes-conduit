@@ -1483,6 +1483,11 @@ final class AppState: ObservableObject {
     @Published private(set) var turnState: TurnState = .idle {
         didSet {
             turnStateAssignmentRevision &+= 1
+            if turnState == .synchronizing {
+                armSynchronizingWatchdog()
+            } else {
+                cancelSynchronizingWatchdog()
+            }
             guard oldValue != turnState else { return }
             // A message waiting for this chat goes once it takes one.
             schedulePendingComposerSendCheck()
@@ -1508,6 +1513,198 @@ final class AppState: ObservableObject {
             #endif
             // Its reply sends no push while the chat is on screen.
             updateChatOnScreen()
+        }
+    }
+
+    // MARK: - Synchronizing lease ownership & bounded watchdog
+
+    /// Active operations owning `turnState = .synchronizing`. Every async sync
+    /// entry point pairs `beginSynchronizingLease(reason:)` with `defer { endSynchronizingLease(...) }`
+    /// so early exits, lease supersession, and task cancellations can never orphan
+    /// `turnState == .synchronizing` ("Macと会話を同期中…" permanent lockup).
+    private var activeSynchronizingLeases: Set<UUID> = []
+    /// Lease bridging `switchProfile` -> `openWidgetConversation` during an LAA
+    /// employee/group tap; always released if the launch ends, cancels, or is dismissed.
+    private var laaEmployeeOpeningSyncLease: UUID?
+    /// Lease held by `activeRestoreTask` across cold-start / dashboard-switch restores.
+    private var activeRestoreSyncLease: UUID?
+    /// Cancellable slot for post-reconcile `contextBreakdown` so ancillary usage reads
+    /// never block reconciliation settle or composer unlock.
+    private var contextBreakdownRefreshTask: Task<Void, Never>?
+    /// Generation-scoped watchdog preventing unbounded `.synchronizing` stalls.
+    private var syncWatchdogGeneration: UInt64 = 0
+    private var syncWatchdogTask: Task<Void, Never>?
+    /// Surfaces a one-tap Retry control in `ComposerBar` whenever synchronization
+    /// runs past `syncSlowRetryThresholdSeconds`.
+    @Published private(set) var showsSlowSyncRetry = false
+    /// True after the synchronizing watchdog recovered a wedged sync, until the
+    /// next sync or user retry completes.
+    @Published private(set) var syncWatchdogTimedOut = false
+    var showsSyncRetryAction: Bool {
+        turnState != .unsupportedGateway && (showsSlowSyncRetry || syncWatchdogTimedOut)
+    }
+    /// Configurable thresholds (shortened in unit tests for deterministic checks).
+    var syncSlowRetryThresholdSeconds: TimeInterval = 5
+    var syncWatchdogTimeoutSeconds: TimeInterval = 18
+    #if LAA_BUILD
+    static let laaCompactSyncStepTimeout: TimeInterval = 12
+    static let laaLegacyResumeStepTimeout: TimeInterval = 25
+    #endif
+
+    @discardableResult
+    func beginSynchronizingLease(reason: String) -> UUID {
+        let lease = UUID()
+        activeSynchronizingLeases.insert(lease)
+        if syncWatchdogTimedOut { syncWatchdogTimedOut = false }
+        turnState = .synchronizing
+        noteSynchronizingProgress()
+        return lease
+    }
+
+    func endSynchronizingLease(_ lease: UUID) {
+        activeSynchronizingLeases.remove(lease)
+        settleOrphanedSynchronizingStateIfNeeded()
+    }
+
+    private func releaseLAAEmployeeOpeningSyncLease() {
+        guard let lease = laaEmployeeOpeningSyncLease else { return }
+        laaEmployeeOpeningSyncLease = nil
+        endSynchronizingLease(lease)
+    }
+
+    private func replaceActiveRestoreSyncLease(with next: UUID?) {
+        let previous = activeRestoreSyncLease
+        activeRestoreSyncLease = next
+        if let previous {
+            endSynchronizingLease(previous)
+        }
+    }
+
+    /// Deterministically breaks an orphaned `.synchronizing` state once no active
+    /// sync lease, connection restore, profile switch, or reconciliation remains.
+    /// Restores to `.idle` with `turnStateIsStale = true` (when connected) rather
+    /// than guessing `.running`, so a stale busy edge can never latch the composer.
+    private func settleOrphanedSynchronizingStateIfNeeded() {
+        guard turnState == .synchronizing,
+              activeSynchronizingLeases.isEmpty,
+              !isConnecting,
+              !isProfileSwitching,
+              reconciliation == nil else { return }
+        if isConnected {
+            turnStateIsStale = true
+            turnState = .idle
+            noteConnectionStep("Chat sync settled after aborted operation")
+        } else if connection != nil, !showLogin {
+            turnState = .reconnecting
+            if reconnectTask == nil, canRunTransportRecovery {
+                scheduleReconnect(purpose: chatResumePurposeForDisconnect())
+            }
+        } else {
+            turnState = .idle
+        }
+    }
+
+    /// Resets the synchronizing watchdog deadline on real forward progress
+    /// (e.g. catalog arrival, resume response, or foreground re-entry) so a slow
+    /// but live connection is never prematurely killed.
+    func noteSynchronizingProgress() {
+        guard turnState == .synchronizing else { return }
+        armSynchronizingWatchdog(preserveSlowRetryBanner: showsSlowSyncRetry)
+    }
+
+    private func armSynchronizingWatchdog(preserveSlowRetryBanner: Bool = false) {
+        syncWatchdogTask?.cancel()
+        syncWatchdogGeneration &+= 1
+        let expectedGeneration = syncWatchdogGeneration
+        if !preserveSlowRetryBanner && showsSlowSyncRetry {
+            showsSlowSyncRetry = false
+        }
+        let slowDelay = max(0.05, syncSlowRetryThresholdSeconds)
+        let hardTimeout = max(slowDelay + 0.05, syncWatchdogTimeoutSeconds)
+        syncWatchdogTask = Task { @MainActor [weak self] in
+            do { try await Task.sleep(for: .seconds(slowDelay)) } catch { return }
+            guard let self, self.syncWatchdogGeneration == expectedGeneration,
+                  self.turnState == .synchronizing else { return }
+            self.showsSlowSyncRetry = true
+            let remaining = max(0.05, hardTimeout - slowDelay)
+            do { try await Task.sleep(for: .seconds(remaining)) } catch { return }
+            guard self.syncWatchdogGeneration == expectedGeneration,
+                  self.turnState == .synchronizing else { return }
+            self.recoverFromSynchronizingWatchdogTimeout()
+        }
+    }
+
+    private func cancelSynchronizingWatchdog() {
+        syncWatchdogGeneration &+= 1
+        syncWatchdogTask?.cancel()
+        syncWatchdogTask = nil
+        if showsSlowSyncRetry { showsSlowSyncRetry = false }
+    }
+
+    private func recoverFromSynchronizingWatchdogTimeout() {
+        syncWatchdogTask = nil
+        lifecycleLog.warning("Synchronizing watchdog fired after \(self.syncWatchdogTimeoutSeconds, privacy: .public)s; recovering out of .synchronizing")
+        noteConnectionStep("Chat sync timed out; unlocking composer with local copy")
+        activeSynchronizingLeases.removeAll()
+        laaEmployeeOpeningSyncLease = nil
+        activeRestoreSyncLease = nil
+        invalidateReconciliation()
+        syncWatchdogTimedOut = true
+        if isConnected {
+            if isConnecting { isConnecting = false }
+            turnStateIsStale = true
+            turnState = .idle
+            if errorMessage == nil {
+                #if LAA_BUILD
+                errorMessage = LAAChatLabels.syncTimedOut
+                #else
+                errorMessage = AppLocalization.string("Failed to restore this conversation: \(UserFacingError.message(for: HermesError.timeout("sync")))")
+                #endif
+            }
+        } else {
+            isConnecting = false
+            if connection != nil, !showLogin {
+                turnState = .reconnecting
+                if reconnectTask == nil, canRunTransportRecovery {
+                    scheduleReconnect(purpose: chatResumePurposeForDisconnect())
+                }
+            } else {
+                turnState = .idle
+            }
+        }
+    }
+
+    /// Explicit user escape hatch when synchronization stalls or slows down.
+    func retryStalledSync() {
+        showsSlowSyncRetry = false
+        syncWatchdogTimedOut = false
+        errorMessage = nil
+        if !isConnected || client?.isConnected != true {
+            abortInFlightTransportAttemptsForManualReconnect()
+            Task { @MainActor [weak self] in
+                await self?.reconnect()
+            }
+            return
+        }
+        activeSynchronizingLeases.removeAll()
+        laaEmployeeOpeningSyncLease = nil
+        invalidateReconciliation()
+        Task { @MainActor [weak self] in
+            guard let self else { return }
+            if self.activeSessionId != nil {
+                await self.refreshActiveSession()
+            } else {
+                await self.syncSession(purpose: .preserveCurrent, using: nil, automaticWorkToken: nil)
+            }
+        }
+    }
+
+    private func scheduleContextBreakdownRefresh(sessionId: String, using client: HermesClient) {
+        contextBreakdownRefreshTask?.cancel()
+        contextBreakdownRefreshTask = Task { @MainActor [weak self, weak client] in
+            guard let self, let client, !Task.isCancelled,
+                  self.client === client, self.activeSessionId == sessionId else { return }
+            await self.refreshChatResumeContext(sessionId: sessionId, using: client)
         }
     }
     /// Whether `turnState` may have missed server-side turn edges. Set at
@@ -7205,6 +7402,7 @@ final class AppState: ObservableObject {
             laaEmployeeTransportLoss = nil
             laaEmployeeChatPreview.clear()
             laaOpeningEmployeeChat = nil
+            releaseLAAEmployeeOpeningSyncLease()
         }
         // Ended receives the result after pendingLink becomes nil. Keep the
         // selected employee and their copy until that result is known.
@@ -14732,14 +14930,23 @@ final class AppState: ObservableObject {
         let switchGeneration = dashboardSwitchGeneration
         activeRestoreTask?.cancel()
         activeRestoreTask = nil
+        replaceActiveRestoreSyncLease(with: nil)
         let restoreGeneration = beginTransportAttemptGeneration()
         if KeychainHelper.loadNativeOAuthTokens(dashboardID: activeID) != nil {
             beginConnectionTimeline("\(trigger), browser sign-in (OAuth)")
             presentOfflineChatIfAvailable(dashboardID: activeID)
             showLogin = false
             isConnecting = true
-            turnState = .synchronizing
+            let lease = beginSynchronizingLease(reason: "loadSavedConnection.oauth")
+            replaceActiveRestoreSyncLease(with: lease)
             activeRestoreTask = Task { @MainActor [weak self] in
+                defer {
+                    if let self, self.activeRestoreSyncLease == lease {
+                        self.replaceActiveRestoreSyncLease(with: nil)
+                    } else {
+                        self?.endSynchronizingLease(lease)
+                    }
+                }
                 guard let self else { return }
                 await self.restoreNativeOAuthConnection(
                     baseURL: dashboard.normalizedURL,
@@ -14781,8 +14988,16 @@ final class AppState: ObservableObject {
             connection = saved
             showLogin = false
             isConnecting = true
-            turnState = .synchronizing
+            let lease = beginSynchronizingLease(reason: "loadSavedConnection.ticket")
+            replaceActiveRestoreSyncLease(with: lease)
             activeRestoreTask = Task { @MainActor [weak self] in
+                defer {
+                    if let self, self.activeRestoreSyncLease == lease {
+                        self.replaceActiveRestoreSyncLease(with: nil)
+                    } else {
+                        self?.endSynchronizingLease(lease)
+                    }
+                }
                 guard let self else { return }
                 await self.restoreSavedConnection(
                     saved,
@@ -14940,7 +15155,8 @@ final class AppState: ObservableObject {
         restoreActiveSessionState(for: profile)
         restorePinnedSessions(for: profile)
         persistActiveProfile(profile)
-        turnState = .synchronizing
+        let connectSyncLease = beginSynchronizingLease(reason: "connect")
+        defer { endSynchronizingLease(connectSyncLease) }
         continueConnectionTimeline("sign-in")
         noteConnectionStep("Connecting")
         prepareDashboardBridge(for: conn.baseUrl)
@@ -15444,6 +15660,11 @@ final class AppState: ObservableObject {
         activeTransportAttemptTask = nil
         activeRestoreTask?.cancel()
         activeRestoreTask = nil
+        activeSynchronizingLeases.removeAll()
+        laaEmployeeOpeningSyncLease = nil
+        activeRestoreSyncLease = nil
+        syncWatchdogTimedOut = false
+        cancelSynchronizingWatchdog()
         #if LAA_BUILD
         laaBootstrappingClient = nil
         #endif
@@ -15906,7 +16127,8 @@ final class AppState: ObservableObject {
             presentOfflineChatIfAvailable(dashboardID: id)
             showLogin = false
             isConnecting = true
-            turnState = .synchronizing
+            let lease = beginSynchronizingLease(reason: "switchDashboard.oauth")
+            defer { endSynchronizingLease(lease) }
             await restoreNativeOAuthConnection(
                 baseURL: dashboard.normalizedURL,
                 dashboardID: id,
@@ -15935,7 +16157,8 @@ final class AppState: ObservableObject {
             connection = saved
             showLogin = false
             isConnecting = true
-            turnState = .synchronizing
+            let lease = beginSynchronizingLease(reason: "switchDashboard.ticket")
+            defer { endSynchronizingLease(lease) }
             await restoreSavedConnection(saved, switchGeneration: generation, widgetLease: widgetLease)
             settleExpiredWidgetDashboardSwitch(generation: generation, widgetLease: widgetLease)
             return
@@ -15980,6 +16203,11 @@ final class AppState: ObservableObject {
         activeTransportAttemptTask = nil
         activeRestoreTask?.cancel()
         activeRestoreTask = nil
+        activeSynchronizingLeases.removeAll()
+        laaEmployeeOpeningSyncLease = nil
+        activeRestoreSyncLease = nil
+        syncWatchdogTimedOut = false
+        cancelSynchronizingWatchdog()
         #if LAA_BUILD
         laaBootstrappingClient = nil
         #endif
@@ -16459,8 +16687,11 @@ final class AppState: ObservableObject {
         connection = saved
         showLogin = false
         isConnecting = true
-        turnState = .synchronizing
-        Task { await restoreSavedConnection(saved, switchGeneration: switchGeneration) }
+        let lease = beginSynchronizingLease(reason: "restoreSavedSessionOffScreen")
+        Task { @MainActor [weak self] in
+            defer { self?.endSynchronizingLease(lease) }
+            await self?.restoreSavedConnection(saved, switchGeneration: switchGeneration)
+        }
         return true
     }
 
@@ -16929,7 +17160,8 @@ final class AppState: ObservableObject {
             ? captureConversationIdentity(for: activeSessionId)
             : nil
         let turnStateBeforeSync = turnState
-        turnState = .synchronizing
+        let syncLease = beginSynchronizingLease(reason: "performSyncSession")
+        defer { endSynchronizingLease(syncLease) }
         noteConnectionStep("Chat sync started")
 
         // Set while this sync's catalog read is in flight: a failure there
@@ -16954,6 +17186,7 @@ final class AppState: ObservableObject {
             let catalogLoad = try await profileCatalog(using: client, deferringOlderPages: true)
             #endif
             pendingCatalogReadTicket = nil
+            noteSynchronizingProgress()
             // The rest of a due full read runs once this sync is over, so
             // the drawer still fills in without holding up the chat. Only a
             // sync that reached its list schedules it (a newer list read may
@@ -17844,6 +18077,8 @@ final class AppState: ObservableObject {
         let closed = reconciliation
         reconciliationToken = UUID()
         reconciliation = nil
+        contextBreakdownRefreshTask?.cancel()
+        contextBreakdownRefreshTask = nil
         refreshActiveChatScrollSessionIdentity(
             isReconciling: false,
             advanceSettledRevision: wasReconciling
@@ -18087,7 +18322,8 @@ final class AppState: ObservableObject {
         reconciliationSessionWasNotFound = false
         reconciliationWasKanbanWorker = false
         refreshActiveChatScrollSessionIdentity(isReconciling: true)
-        turnState = .synchronizing
+        let reconcileSyncLease = beginSynchronizingLease(reason: "reconcile")
+        defer { endSynchronizingLease(reconcileSyncLease) }
         botChatOpenContext?.turnStateAssignmentRevision = turnStateAssignmentRevision
         // The resume RPC can overlap a user-initiated config.set. Capture the
         // local-write position before launching either request so a response
@@ -18137,13 +18373,20 @@ final class AppState: ObservableObject {
                 )
                 do {
                     result = try await resumedSession
+                    noteSynchronizingProgress()
                 } catch {
                     resumeRPCFailedSessionNotFound = (error as? RpcError)?.code == 4007
                     throw error
                 }
-                guard botChatOpenContextIsCurrent(botChatOpenContext) else { return false }
+                guard botChatOpenContextIsCurrent(botChatOpenContext) else {
+                    settleReconciliation(token, automaticSyncOperationID: automaticSyncOperationID)
+                    return false
+                }
                 let transcriptResult = await transcriptOutcome
-                guard botChatOpenContextIsCurrent(botChatOpenContext) else { return false }
+                guard botChatOpenContextIsCurrent(botChatOpenContext) else {
+                    settleReconciliation(token, automaticSyncOperationID: automaticSyncOperationID)
+                    return false
+                }
                 switch transcriptResult {
                 case .hydrated(let persisted):
                     // The endpoint may resolve a runtime ID to its stored
@@ -18203,7 +18446,10 @@ final class AppState: ObservableObject {
                     throw error
                 }
             }
-            guard botChatOpenContextIsCurrent(botChatOpenContext) else { return false }
+            guard botChatOpenContextIsCurrent(botChatOpenContext) else {
+                settleReconciliation(token, automaticSyncOperationID: automaticSyncOperationID)
+                return false
+            }
             guard automaticChatResumeWorkIsCurrent(
                     automaticWorkToken,
                     syncOperationID: automaticSyncOperationID
@@ -18532,16 +18778,12 @@ final class AppState: ObservableObject {
                     laaEmployeeAttachment = nil
                 }
             }
-            // An employee preview makes this ancillary read after its lease
-            // finishes; an ordinary refresh keeps its layout ordering fence.
-            if laaOpeningEmployeeChat == nil {
-                await refreshChatResumeContext(sessionId: result.sessionId, using: client)
-            }
-            #else
-            await refreshChatResumeContext(sessionId: result.sessionId, using: client)
             #endif
 
-            guard botChatOpenContextIsCurrent(botChatOpenContext) else { return false }
+            guard botChatOpenContextIsCurrent(botChatOpenContext) else {
+                settleReconciliation(token, automaticSyncOperationID: automaticSyncOperationID)
+                return false
+            }
             guard automaticChatResumeWorkIsCurrent(
                     automaticWorkToken,
                     syncOperationID: automaticSyncOperationID
@@ -18640,6 +18882,18 @@ final class AppState: ObservableObject {
                 automaticWorkToken: automaticWorkToken,
                 automaticSyncOperationID: automaticSyncOperationID
             )
+            if settled {
+                // Run ancillary context usage read strictly AFTER settling reconciliation
+                // in a cancellable per-session slot so a slow context RPC never holds
+                // buffered events or delays composer unlock.
+                #if LAA_BUILD
+                if laaOpeningEmployeeChat == nil {
+                    scheduleContextBreakdownRefresh(sessionId: result.sessionId, using: client)
+                }
+                #else
+                scheduleContextBreakdownRefresh(sessionId: result.sessionId, using: client)
+                #endif
+            }
             if settled, reconcileExplicitYolo {
                 // Re-assert only after the ownership guard above (token,
                 // profile, client) re-validated this reconciliation and after
@@ -18662,7 +18916,10 @@ final class AppState: ObservableObject {
             return settled
 
         } catch {
-            guard botChatOpenContextIsCurrent(botChatOpenContext) else { return false }
+            guard botChatOpenContextIsCurrent(botChatOpenContext) else {
+                settleReconciliation(token, automaticSyncOperationID: automaticSyncOperationID)
+                return false
+            }
             guard automaticChatResumeWorkIsCurrent(
                     automaticWorkToken,
                     syncOperationID: automaticSyncOperationID
@@ -18719,11 +18976,19 @@ final class AppState: ObservableObject {
         let startedAt = Date()
         do {
             let result: SessionResumeResult
+            #if LAA_BUILD
+            if compact {
+                result = try await client.openSession(sessionID, profile: profile, timeout: Self.laaCompactSyncStepTimeout)
+            } else {
+                result = try await client.openSessionLegacy(sessionID, profile: profile, timeout: Self.laaLegacyResumeStepTimeout)
+            }
+            #else
             if compact {
                 result = try await client.openSession(sessionID, profile: profile)
             } else {
                 result = try await client.openSessionLegacy(sessionID, profile: profile)
             }
+            #endif
             noteConnectionStep(label, since: startedAt)
             return result
         } catch {
@@ -20582,7 +20847,10 @@ final class AppState: ObservableObject {
                 guard refreshTransportContinuation(), self.client === client,
                       chatViewportTransitionGeneration == viewport else { return }
                 if let restored {
-                    if turnState == .reconnecting { setRunning(restored.running == true) }
+                    if turnState == .reconnecting || turnState == .synchronizing {
+                        setRunning(restored.running == true)
+                        turnStateIsStale = false
+                    }
                     owedPostConnectBootstrap = nil
                     laaSchedulePostConnectReads(using: client)
                     schedulePendingComposerSendCheck()
@@ -20910,6 +21178,11 @@ final class AppState: ObservableObject {
             // a stale request after the user signs back in.
             let didReturnFromBackground = hasEnteredBackgroundScenePhase
             hasEnteredBackgroundScenePhase = false
+            // Re-arm the synchronizing watchdog on wake so background suspension
+            // never causes a stale deadline to fire at the moment foreground recovery begins.
+            if turnState == .synchronizing {
+                noteSynchronizingProgress()
+            }
             #if LAA_BUILD
             if didReturnFromBackground {
                 laaEmployeeChatPreview.nextScenario = .resume
@@ -21664,10 +21937,41 @@ final class AppState: ObservableObject {
         case .absent:
             // No live runtime for this session: either the turn completed and
             // the registry reaped it while the transport was away, or the
-            // gateway restarted and the runtime id is gone. Both need the
-            // resume-based refresh to reattach (or recover completed work).
-            // `session.resume` reuses a live runtime when one exists, so this
-            // cannot create a duplicate runtime for a session that is alive.
+            // gateway restarted and the runtime id is gone. Try fast cursor-based
+            // incremental delta replay first before falling back to full sync.
+            #if LAA_BUILD
+            if let requestedSessionID, !messages.isEmpty, activeRoomSurface == nil,
+               let cursor = client.laaReplayCursor(for: requestedSessionID) {
+                let viewport = chatViewportTransitionGeneration
+                let storedID = durableComposerSessionID(for: requestedSessionID)
+                let restored = await client.laaReplaySession(
+                    requestedSessionID,
+                    from: cursor,
+                    storedID: storedID,
+                    profile: conversationIdentityProfile
+                ) {
+                    self.client === client
+                        && self.activeSessionId == requestedSessionID
+                        && self.chatViewportTransitionGeneration == viewport
+                        && self.foregroundRefreshOwnsReconciliation(token)
+                        && !Task.isCancelled
+                }
+                guard foregroundRefreshOwnsReconciliation(token),
+                      automaticChatResumeWorkIsCurrent(automaticWorkToken) else {
+                    settleReconciliation(token)
+                    return
+                }
+                if let restored {
+                    lifecycleLog.notice(
+                        "Foreground refresh: probe=absent → incremental delta replay succeeded"
+                    )
+                    setRunning(restored.running == true)
+                    turnStateIsStale = false
+                    settleForegroundBoundary(token, automaticWorkToken: automaticWorkToken)
+                    return
+                }
+            }
+            #endif
             lifecycleLog.notice(
                 "Foreground refresh: probe=absent → resume refresh (runtime not live)"
             )
@@ -21677,8 +21981,42 @@ final class AppState: ObservableObject {
                 automaticWorkToken: automaticWorkToken
             )
         case let .unavailable(reason):
-            // Older gateway or transient registry failure: keep the proven
-            // resume-based refresh rather than guessing.
+            // Older gateway or transient registry failure: try bounded delta
+            // replay first when a local transcript and cursor exist, else fall
+            // back to the proven resume-based refresh.
+            #if LAA_BUILD
+            if let requestedSessionID, !messages.isEmpty, activeRoomSurface == nil,
+               let cursor = client.laaReplayCursor(for: requestedSessionID) {
+                let viewport = chatViewportTransitionGeneration
+                let storedID = durableComposerSessionID(for: requestedSessionID)
+                let restored = await client.laaReplaySession(
+                    requestedSessionID,
+                    from: cursor,
+                    storedID: storedID,
+                    profile: conversationIdentityProfile
+                ) {
+                    self.client === client
+                        && self.activeSessionId == requestedSessionID
+                        && self.chatViewportTransitionGeneration == viewport
+                        && self.foregroundRefreshOwnsReconciliation(token)
+                        && !Task.isCancelled
+                }
+                guard foregroundRefreshOwnsReconciliation(token),
+                      automaticChatResumeWorkIsCurrent(automaticWorkToken) else {
+                    settleReconciliation(token)
+                    return
+                }
+                if let restored {
+                    lifecycleLog.notice(
+                        "Foreground refresh: probe=unavailable → incremental delta replay succeeded"
+                    )
+                    setRunning(restored.running == true)
+                    turnStateIsStale = false
+                    settleForegroundBoundary(token, automaticWorkToken: automaticWorkToken)
+                    return
+                }
+            }
+            #endif
             lifecycleLog.notice(
                 "Foreground refresh: probe unavailable (\(reason, privacy: .private)) → resume refresh"
             )
@@ -26577,6 +26915,7 @@ final class AppState: ObservableObject {
         }
         laaEmployeeChatPreview.finish(outcome, recoversAfterTransportLoss: transportLoss)
         if case .failed = outcome {
+            releaseLAAEmployeeOpeningSyncLease()
             // A replacement can become ready before the failed RPC unwinds.
             // Check once after the coordinator has finished the old request.
             if transportLoss {
@@ -26585,16 +26924,14 @@ final class AppState: ObservableObject {
             return
         }
         laaOpeningEmployeeChat = nil
+        releaseLAAEmployeeOpeningSyncLease()
         if case .handled = outcome,
            workspace.dashboardID == activeDashboardID, workspace.profile == activeProfile,
            let client, let sessionID = activeSessionId {
             laaAdmitEmployeeOpeningSend(workspace: workspace, sessionID: sessionID, client: client)
             laaSchedulePostConnectReads(using: client)
             // The employee's own attach, not a previously visible runtime.
-            Task { [weak self, weak client] in
-                guard let self, let client, self.client === client, self.activeSessionId == sessionID else { return }
-                await self.refreshChatResumeContext(sessionId: sessionID, using: client)
-            }
+            scheduleContextBreakdownRefresh(sessionId: sessionID, using: client)
         } else {
             laaReleaseEmployeeOpeningSend()
         }
@@ -26702,6 +27039,7 @@ final class AppState: ObservableObject {
         laaEmployeeTransportLoss = nil
         laaEmployeeChatPreview.clear()
         laaOpeningEmployeeChat = nil
+        releaseLAAEmployeeOpeningSyncLease()
     }
     #endif
 
@@ -26801,7 +27139,8 @@ final class AppState: ObservableObject {
         activeSessionTitle = newTitle
         let previousTurnState = turnState
         let token = beginReconciliation()
-        turnState = .synchronizing
+        let createSyncLease = beginSynchronizingLease(reason: "createNewSession")
+        defer { endSynchronizingLease(createSyncLease) }
         let created = await createAndReconcileSession(
             using: client,
             profile: profile,
@@ -27062,7 +27401,8 @@ final class AppState: ObservableObject {
         defer { isBranchingChat = false }
         let previousTurnState = turnState
         let profile = activeProfile
-        turnState = .synchronizing
+        let branchSyncLease = beginSynchronizingLease(reason: "branchFromAssistantMessage")
+        defer { endSynchronizingLease(branchSyncLease) }
         let title = AppLocalization.string("Branch of \(activeSessionTitle)")
         let transitionGeneration = acceptChatResumeConversationReplacement(.branch)
         defer {
@@ -31544,7 +31884,8 @@ final class AppState: ObservableObject {
         }
         guard let client, let sessionId = currentContext.sessionID else { return false }
         cancelChatResumeRestoration()
-        turnState = .synchronizing
+        let interruptSyncLease = beginSynchronizingLease(reason: "interruptForReplacement")
+        defer { endSynchronizingLease(interruptSyncLease) }
         do {
             if let interrupt = chatResumeLifecycleOperations.interruptHoldingStock {
                 try await interrupt(client, sessionId, holdsGroupStock)
@@ -32106,9 +32447,15 @@ final class AppState: ObservableObject {
         }
         let fallbackStartedAt = Date()
         do {
+            #if LAA_BUILD
+            let fallbackSessions = try await client.sessions(timeout: Self.laaCompactSyncStepTimeout).filter {
+                sessionBelongsToProfile($0, profile: profile) && $0.messageCount != 0
+            }
+            #else
             let fallbackSessions = try await client.sessions().filter {
                 sessionBelongsToProfile($0, profile: profile) && $0.messageCount != 0
             }
+            #endif
             noteConnectionStep(
                 "Chat list from the gateway, \(fallbackSessions.count) rows",
                 since: fallbackStartedAt
@@ -33353,9 +33700,12 @@ final class AppState: ObservableObject {
         let previousSupportsProjects = supportsProjects
         let previousTurnState = turnState
         isProfileSwitching = true
-        defer { isProfileSwitching = false }
+        let switchSyncLease = beginSynchronizingLease(reason: "switchProfile")
+        defer {
+            isProfileSwitching = false
+            endSynchronizingLease(switchSyncLease)
+        }
         invalidateReconciliation()
-        turnState = .synchronizing
         // The next profile's approval mode is unknown until its first session
         // snapshot arrives; don't let the previous profile's floor leak across
         // the switch, and neutralize the indicator to the safe display
@@ -33457,6 +33807,15 @@ final class AppState: ObservableObject {
             // The target's list as it showed last time, until its own lands.
             if let dashboardID = activeDashboardID {
                 presentSavedChatListIfAvailable(dashboardID: dashboardID)
+                #if LAA_BUILD
+                if laaOpeningEmployeeChat == nil, messages.isEmpty, offlineChatPresentation == nil {
+                    presentOfflineChatIfAvailable(dashboardID: dashboardID)
+                }
+                #else
+                if messages.isEmpty, offlineChatPresentation == nil {
+                    presentOfflineChatIfAvailable(dashboardID: dashboardID)
+                }
+                #endif
             }
             try await connectChatResumeClient(nextClient)
             // The new profile is connected and already active: an expired
@@ -33488,6 +33847,15 @@ final class AppState: ObservableObject {
 
             #if LAA_BUILD
             if laaOpeningEmployeeChat == target {
+                // Acquire the handoff lease synchronously BEFORE `switchProfile`'s
+                // defer releases its own lease (zero unlock gap). `laaEmployeeChatLaunchEnded`
+                // and `laaDismissEmployeeChatPreview` always release this lease so an
+                // aborted or superseded employee open can never orphan `.synchronizing`.
+                if let previousHandoff = laaEmployeeOpeningSyncLease {
+                    laaEmployeeOpeningSyncLease = nil
+                    endSynchronizingLease(previousHandoff)
+                }
+                laaEmployeeOpeningSyncLease = beginSynchronizingLease(reason: "employeeOpeningHandoff")
                 // Skip syncing the target profile's catalog and default session:
                 // the employee/All Staff open immediately resumes its target
                 // conversation, and `laaSchedulePostConnectReads` populates the
