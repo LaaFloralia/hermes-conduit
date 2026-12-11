@@ -337,55 +337,8 @@ struct LAAMacFlatTopEdge: ViewModifier {
     }
 }
 
-/// Defers initial Mac Spotlight indexing past cold-launch startup and coalesces
-/// focus-toggle / session-count bursts so CoreSpotlight XPC and
-/// `/v1/search/spotlight` do not run on every window activation.
-struct LAAMacSpotlightSyncGate: Equatable {
-    struct Stamp: Equatable {
-        let bridgeRevision: Int
-        let rosterCount: Int
-        let sessionCount: Int
-    }
-
-    struct Plan: Equatable {
-        let delaySeconds: TimeInterval
-    }
-
-    static let initialLaunchDelay: TimeInterval = 3.0
-    static let bridgeRevisionDebounce: TimeInterval = 0.5
-    static let countChangeDebounce: TimeInterval = 1.0
-    static let countChangeCooldown: TimeInterval = 30.0
-    static let idleRefreshInterval: TimeInterval = 120.0
-
-    private(set) var lastSyncedStamp: Stamp?
-    private(set) var lastSyncedAt: Date?
-
-    func plan(
-        active: Bool,
-        bridgeRevision: Int,
-        rosterCount: Int,
-        sessionCount: Int,
-        now: Date = Date()
-    ) -> Plan? {
-        guard active else { return nil }
-        let current = Stamp(bridgeRevision: bridgeRevision, rosterCount: rosterCount, sessionCount: sessionCount)
-        guard let lastStamp = lastSyncedStamp, let lastAt = lastSyncedAt else {
-            return Plan(delaySeconds: Self.initialLaunchDelay)
-        }
-        if current.bridgeRevision != lastStamp.bridgeRevision {
-            return Plan(delaySeconds: Self.bridgeRevisionDebounce)
-        }
-        let elapsed = max(0, now.timeIntervalSince(lastAt))
-        if current == lastStamp {
-            return elapsed < Self.idleRefreshInterval ? nil : Plan(delaySeconds: Self.bridgeRevisionDebounce)
-        }
-        let remaining = Self.countChangeCooldown - elapsed
-        return Plan(delaySeconds: remaining > Self.countChangeDebounce ? remaining : Self.countChangeDebounce)
-    }
-
-    mutating func markSynced(bridgeRevision: Int, rosterCount: Int, sessionCount: Int, now: Date = Date()) {
-        lastSyncedStamp = Stamp(bridgeRevision: bridgeRevision, rosterCount: rosterCount, sessionCount: sessionCount)
-        lastSyncedAt = now
-    }
-}
+/// Retained alias for Mac callers and tests; the gate now lives in
+/// `LAASpotlightIndexer.swift` and is shared by both iPhone (`LAAAppShell`)
+/// and Mac (`LAAMacShell`).
+typealias LAAMacSpotlightSyncGate = LAASpotlightSyncGate
 #endif

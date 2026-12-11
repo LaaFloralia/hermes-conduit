@@ -21,6 +21,7 @@ struct LAAAppShell: View {
     @ObservedObject private var tabBarVisibility = LAATabBarVisibility.shared
     @AppStorage(LAAWatchAmbientSource.decisionCountKey) private var decisionCount = 0
     @State private var chatsPath: [V2Route] = []
+    @State private var spotlightSyncGate = LAASpotlightSyncGate()
     #if DEBUG
     @State private var seededDailyFixture = false
     #endif
@@ -178,8 +179,25 @@ struct LAAAppShell: View {
                 .environmentObject(bridge)
             }
             .task(id: "\(bridge.revision)|\(scenePhase == .active)|\(appState.botRoster.count)|\(appState.sessions.count)") {
-                guard scenePhase == .active else { return }
+                let revision = bridge.revision
+                let rosterCount = appState.botRoster.count
+                let sessionCount = appState.sessions.count
+                guard LAASpotlightIndexer.isEnabled(),
+                      let plan = spotlightSyncGate.plan(
+                          active: scenePhase == .active,
+                          bridgeRevision: revision,
+                          rosterCount: rosterCount,
+                          sessionCount: sessionCount
+                      ) else { return }
+                if plan.delaySeconds > 0 {
+                    do {
+                        try await Task.sleep(for: .milliseconds(Int((plan.delaySeconds * 1000).rounded())))
+                    } catch { return }
+                }
+                guard !Task.isCancelled, scenePhase == .active, LAASpotlightIndexer.isEnabled() else { return }
                 await LAASpotlightIndexer.syncFromApp(appState: appState, bridge: bridge)
+                guard !Task.isCancelled else { return }
+                spotlightSyncGate.markSynced(bridgeRevision: revision, rosterCount: rosterCount, sessionCount: sessionCount)
             }
             .environment(\.v2Shell, V2ShellContext(
                 pickProfile: { profile in

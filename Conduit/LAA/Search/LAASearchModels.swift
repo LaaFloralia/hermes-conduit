@@ -1,7 +1,7 @@
 #if LAA_BUILD
 import Foundation
 
-enum LAASearchDomain: String, CaseIterable, Codable, Hashable, Identifiable {
+enum LAASearchDomain: String, CaseIterable, Codable, Hashable, Identifiable, Sendable {
     case staff, chat, session, decision, project, task, doc, driveWorkspace, driveUltra, calendar, studio
     var id: String { rawValue }
 
@@ -61,7 +61,7 @@ enum LAASearchDomain: String, CaseIterable, Codable, Hashable, Identifiable {
     }
 }
 
-struct LAASearchResultItem: Identifiable, Codable, Equatable, Hashable {
+struct LAASearchResultItem: Identifiable, Codable, Equatable, Hashable, Sendable {
     let id: String
     let domain: LAASearchDomain
     let title: String

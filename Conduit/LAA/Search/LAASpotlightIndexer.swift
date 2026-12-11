@@ -4,6 +4,80 @@ import CoreSpotlight
 import Foundation
 import UniformTypeIdentifiers
 
+/// Defers initial Spotlight indexing past cold-launch startup and coalesces
+/// foreground/focus-toggle and session-count bursts so CoreSpotlight XPC and
+/// `/v1/search/spotlight` do not run on every activation on iPhone or Mac.
+struct LAASpotlightSyncGate: Equatable, Sendable {
+    struct Stamp: Equatable, Sendable {
+        let bridgeRevision: Int
+        let rosterCount: Int
+        let sessionCount: Int
+    }
+
+    struct Plan: Equatable, Sendable {
+        let delaySeconds: TimeInterval
+    }
+
+    static let initialLaunchDelay: TimeInterval = 3.0
+    static let bridgeRevisionDebounce: TimeInterval = 0.5
+    static let countChangeDebounce: TimeInterval = 1.0
+    static let countChangeCooldown: TimeInterval = 30.0
+    static let idleRefreshInterval: TimeInterval = 120.0
+
+    private(set) var lastSyncedStamp: Stamp?
+    private(set) var lastSyncedAt: Date?
+
+    func plan(
+        active: Bool,
+        bridgeRevision: Int,
+        rosterCount: Int,
+        sessionCount: Int,
+        now: Date = Date()
+    ) -> Plan? {
+        guard active else { return nil }
+        let current = Stamp(bridgeRevision: bridgeRevision, rosterCount: rosterCount, sessionCount: sessionCount)
+        guard let lastStamp = lastSyncedStamp, let lastAt = lastSyncedAt else {
+            return Plan(delaySeconds: Self.initialLaunchDelay)
+        }
+        if current.bridgeRevision != lastStamp.bridgeRevision {
+            return Plan(delaySeconds: Self.bridgeRevisionDebounce)
+        }
+        let elapsed = max(0, now.timeIntervalSince(lastAt))
+        if current == lastStamp {
+            return elapsed < Self.idleRefreshInterval ? nil : Plan(delaySeconds: Self.bridgeRevisionDebounce)
+        }
+        let remaining = Self.countChangeCooldown - elapsed
+        return Plan(delaySeconds: remaining > Self.countChangeDebounce ? remaining : Self.countChangeDebounce)
+    }
+
+    mutating func markSynced(bridgeRevision: Int, rosterCount: Int, sessionCount: Int, now: Date = Date()) {
+        lastSyncedStamp = Stamp(bridgeRevision: bridgeRevision, rosterCount: rosterCount, sessionCount: sessionCount)
+        lastSyncedAt = now
+    }
+}
+
+/// Tracks the last visible item list submitted to Core Spotlight per domain
+/// within this process so unchanged refreshes skip rebuilding attributes,
+/// `indexSearchableItems` XPC, and `indexAppEntities` calls.
+struct LAASpotlightChangeTracker: Equatable, Sendable {
+    private var snapshots: [String: [LAASearchResultItem]] = [:]
+
+    mutating func changedDomains(for visibleByDomain: [(domain: String, items: [LAASearchResultItem])]) -> Set<String> {
+        var changed: Set<String> = []
+        for entry in visibleByDomain {
+            if snapshots[entry.domain] != entry.items {
+                snapshots[entry.domain] = entry.items
+                changed.insert(entry.domain)
+            }
+        }
+        return changed
+    }
+
+    mutating func reset() {
+        snapshots.removeAll()
+    }
+}
+
 /// Owner-controlled Core Spotlight registration. Brain notes marked local-only
 /// contribute title and path only; their body never leaves the app database.
 enum LAASpotlightIndexer {
@@ -11,6 +85,8 @@ enum LAASpotlightIndexer {
     private static let indexedIDsKey = "laa.search.spotlight.ids.v1"
     private static let dateLock = NSLock()
     nonisolated(unsafe) private static let isoDateFormatter = ISO8601DateFormatter()
+    private static let trackerLock = NSLock()
+    nonisolated(unsafe) private static var changeTracker = LAASpotlightChangeTracker()
 
     static func isEnabled() -> Bool {
         UserDefaults.standard.object(forKey: systemIndexingEnabledKey) as? Bool ?? true
@@ -19,8 +95,21 @@ enum LAASpotlightIndexer {
     static func setEnabled(_ enabled: Bool) {
         UserDefaults.standard.set(enabled, forKey: systemIndexingEnabledKey)
         guard !enabled else { return }
+        resetChangeTracker()
         CSSearchableIndex.default().deleteAllSearchableItems { _ in }
         LAASearchEntityCache.clear()
+    }
+
+    private static func resetChangeTracker() {
+        trackerLock.lock()
+        changeTracker.reset()
+        trackerLock.unlock()
+    }
+
+    private static func recordChangedDomains(_ visibleBatches: [(domain: String, items: [LAASearchResultItem])]) -> Set<String> {
+        trackerLock.lock()
+        defer { trackerLock.unlock() }
+        return changeTracker.changedDomains(for: visibleBatches)
     }
 
     private static func parseUpdatedAt(_ raw: String?) -> Date? {
@@ -76,23 +165,36 @@ enum LAASpotlightIndexer {
     }
 
     /// Register multiple domain batches in one Spotlight index call and one cache pass.
-    static func syncBatches(_ batches: [(domain: String, items: [LAASearchResultItem])], defaults: UserDefaults = .standard) {
+    /// Returns the domain wire names whose visible items changed and were written.
+    @discardableResult
+    static func syncBatches(_ batches: [(domain: String, items: [LAASearchResultItem])], defaults: UserDefaults = .standard) -> Set<String> {
         guard isEnabled() else {
+            if defaults === UserDefaults.standard { resetChangeTracker() }
             var cleared: [String: [String]] = [:]
             for batch in batches { cleared[batch.domain] = [] }
             deleteStale(cleared, defaults: defaults)
-            return
+            return []
         }
+        var visibleBatches: [(domain: String, items: [LAASearchResultItem])] = []
+        visibleBatches.reserveCapacity(batches.count)
+        for batch in batches {
+            let visible = batch.items.filter { !LAASearchInternalFilter.isInternalText("\($0.title)\n\($0.subtitle)\n\($0.snippet)") }
+            visibleBatches.append((domain: batch.domain, items: visible))
+        }
+        let changedDomains: Set<String> = defaults === UserDefaults.standard
+            ? recordChangedDomains(visibleBatches)
+            : Set(visibleBatches.map(\.domain))
+        guard !changedDomains.isEmpty else { return [] }
+
         var visibleAll: [LAASearchResultItem] = []
         var liveIDsByDomain: [String: [String]] = [:]
         var replacedDomains: Set<LAASearchDomain> = []
-        for batch in batches {
+        for batch in visibleBatches where changedDomains.contains(batch.domain) {
             if let domain = LAASearchDomain.allCases.first(where: { $0.wireValue == batch.domain }) {
                 replacedDomains.insert(domain)
             }
-            let visible = batch.items.filter { !LAASearchInternalFilter.isInternalText("\($0.title)\n\($0.subtitle)\n\($0.snippet)") }
-            visibleAll.append(contentsOf: visible)
-            liveIDsByDomain[batch.domain] = visible.map(\.link)
+            visibleAll.append(contentsOf: batch.items)
+            liveIDsByDomain[batch.domain] = batch.items.map(\.link)
         }
         let searchable = visibleAll.map { item in
             CSSearchableItem(
@@ -106,6 +208,7 @@ enum LAASpotlightIndexer {
         }
         LAASearchEntityCache.store(visibleAll, replacingDomains: replacedDomains, defaults: defaults)
         deleteStale(liveIDsByDomain, defaults: defaults)
+        return changedDomains
     }
 
     private static func deleteStale(_ liveIDsByDomain: [String: [String]], defaults: UserDefaults = .standard) {
@@ -127,6 +230,7 @@ enum LAASpotlightIndexer {
 
     static func clearSyncedIdentifiers(defaults: UserDefaults = .standard) {
         defaults.removeObject(forKey: indexedIDsKey)
+        if defaults === UserDefaults.standard { resetChangeTracker() }
     }
 
     @MainActor
@@ -151,36 +255,76 @@ enum LAASpotlightIndexer {
                 updatedAt: nil, localOnly: false, restricted: false, score: session.isActive ? 55 : 35
             )
         }
-        syncBatches([
-            (domain: "staff", items: staffItems),
-            (domain: "chat", items: chatItems),
-        ])
+        await runOffMain {
+            await indexLocalBatches(staffItems: staffItems, chatItems: chatItems)
+        }
 
-        guard bridge.status == .paired else { return }
+        guard !Task.isCancelled, bridge.status == .paired else { return }
         // `bridge.read` already unwraps the Bridge's `{data, requestId}` envelope.
         guard let payload: LAASpotlightSyncPayload = try? await bridge.read("/v1/search/spotlight?limit=150") else { return }
-        let grouped = Dictionary(grouping: payload.items, by: \.domain)
-        syncBatches([
-            (domain: LAASearchDomain.session.wireValue, items: grouped[.session] ?? []),
-            (domain: LAASearchDomain.task.wireValue, items: grouped[.task] ?? []),
-            (domain: LAASearchDomain.doc.wireValue, items: grouped[.doc] ?? []),
+        guard !Task.isCancelled else { return }
+        let remoteItems = payload.items
+        await runOffMain {
+            await indexRemoteItems(remoteItems)
+        }
+    }
+
+    private static func runOffMain(_ work: @escaping @Sendable () async -> Void) async {
+        let task = Task.detached(priority: .utility) { await work() }
+        await withTaskCancellationHandler {
+            await task.value
+        } onCancel: {
+            task.cancel()
+        }
+    }
+
+    private static func isVisible(_ item: LAASearchResultItem) -> Bool {
+        !LAASearchInternalFilter.isInternalText("\(item.title)\n\(item.subtitle)\n\(item.snippet)")
+    }
+
+    private static func indexLocalBatches(
+        staffItems: [LAASearchResultItem],
+        chatItems: [LAASearchResultItem]
+    ) async {
+        let changed = syncBatches([
+            (domain: LAASearchDomain.staff.wireValue, items: staffItems),
+            (domain: LAASearchDomain.chat.wireValue, items: chatItems),
         ])
+        guard !Task.isCancelled, changed.contains(LAASearchDomain.staff.wireValue) else { return }
         if #available(iOS 18.0, macOS 15.0, *) {
             try? await CSSearchableIndex.default().indexAppEntities(staffItems.map {
                 LAAIndexedStaffEntity(id: $0.id, title: $0.title, subtitle: $0.subtitle, link: $0.link)
             })
-            let sessions = grouped[.session] ?? []
-            try? await CSSearchableIndex.default().indexAppEntities(sessions.prefix(50).map {
-                LAAIndexedSessionEntity(id: $0.id, title: $0.title, subtitle: $0.subtitle, link: $0.link)
-            })
-            let tasks = grouped[.task] ?? []
-            try? await CSSearchableIndex.default().indexAppEntities(tasks.prefix(50).map {
-                LAAIndexedTaskEntity(id: $0.id, title: $0.title, subtitle: $0.subtitle, link: $0.link)
-            })
-            let docs = grouped[.doc] ?? []
-            try? await CSSearchableIndex.default().indexAppEntities(docs.prefix(50).map {
-                LAAIndexedDocEntity(id: $0.id, title: $0.title, subtitle: $0.subtitle, link: $0.link, localOnly: $0.localOnly)
-            })
+        }
+    }
+
+    private static func indexRemoteItems(_ items: [LAASearchResultItem]) async {
+        let grouped = Dictionary(grouping: items.filter(isVisible), by: \.domain)
+        let sessions = grouped[.session] ?? []
+        let tasks = grouped[.task] ?? []
+        let docs = grouped[.doc] ?? []
+        let changed = syncBatches([
+            (domain: LAASearchDomain.session.wireValue, items: sessions),
+            (domain: LAASearchDomain.task.wireValue, items: tasks),
+            (domain: LAASearchDomain.doc.wireValue, items: docs),
+        ])
+        guard !Task.isCancelled, !changed.isEmpty else { return }
+        if #available(iOS 18.0, macOS 15.0, *) {
+            if changed.contains(LAASearchDomain.session.wireValue) {
+                try? await CSSearchableIndex.default().indexAppEntities(sessions.prefix(50).map {
+                    LAAIndexedSessionEntity(id: $0.id, title: $0.title, subtitle: $0.subtitle, link: $0.link)
+                })
+            }
+            if !Task.isCancelled, changed.contains(LAASearchDomain.task.wireValue) {
+                try? await CSSearchableIndex.default().indexAppEntities(tasks.prefix(50).map {
+                    LAAIndexedTaskEntity(id: $0.id, title: $0.title, subtitle: $0.subtitle, link: $0.link)
+                })
+            }
+            if !Task.isCancelled, changed.contains(LAASearchDomain.doc.wireValue) {
+                try? await CSSearchableIndex.default().indexAppEntities(docs.prefix(50).map {
+                    LAAIndexedDocEntity(id: $0.id, title: $0.title, subtitle: $0.subtitle, link: $0.link, localOnly: $0.localOnly)
+                })
+            }
         }
     }
 }

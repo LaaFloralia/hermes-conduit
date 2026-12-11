@@ -137,6 +137,80 @@ final class LAASearchTests: XCTestCase {
         XCTAssertEqual(stored["doc:priv"]?.snippet, "")
     }
 
+    func testSpotlightSyncGateCoalescesIPhoneLaunchAndForegroundBursts() {
+        var gate = LAASpotlightSyncGate()
+        let t0 = Date(timeIntervalSince1970: 1_796_950_000)
+
+        XCTAssertNil(gate.plan(active: false, bridgeRevision: 0, rosterCount: 0, sessionCount: 0, now: t0))
+        XCTAssertEqual(
+            gate.plan(active: true, bridgeRevision: 0, rosterCount: 0, sessionCount: 0, now: t0),
+            .init(delaySeconds: LAASpotlightSyncGate.initialLaunchDelay)
+        )
+        // Roster/session counts arriving before the first sync finishes keep the launch defer instead of firing immediately.
+        XCTAssertEqual(
+            gate.plan(active: true, bridgeRevision: 1, rosterCount: 10, sessionCount: 38, now: t0.addingTimeInterval(0.6)),
+            .init(delaySeconds: LAASpotlightSyncGate.initialLaunchDelay)
+        )
+
+        gate.markSynced(bridgeRevision: 1, rosterCount: 10, sessionCount: 38, now: t0.addingTimeInterval(3.6))
+
+        // Rapid .inactive -> .active foreground returns (0.6 s, 4.5 s, 119 s) with unchanged stamp are suppressed.
+        XCTAssertNil(gate.plan(active: true, bridgeRevision: 1, rosterCount: 10, sessionCount: 38, now: t0.addingTimeInterval(4.2)))
+        XCTAssertNil(gate.plan(active: true, bridgeRevision: 1, rosterCount: 10, sessionCount: 38, now: t0.addingTimeInterval(8.1)))
+        XCTAssertNil(gate.plan(active: true, bridgeRevision: 1, rosterCount: 10, sessionCount: 38, now: t0.addingTimeInterval(123.5)))
+        // Once idleRefreshInterval (120 s) elapses, foregrounding schedules a debounced refresh.
+        XCTAssertEqual(
+            gate.plan(active: true, bridgeRevision: 1, rosterCount: 10, sessionCount: 38, now: t0.addingTimeInterval(123.6)),
+            .init(delaySeconds: LAASpotlightSyncGate.bridgeRevisionDebounce)
+        )
+
+        // Session count change inside the 30 s cooldown waits for the remaining cooldown; after cooldown uses countChangeDebounce.
+        XCTAssertEqual(
+            gate.plan(active: true, bridgeRevision: 1, rosterCount: 10, sessionCount: 39, now: t0.addingTimeInterval(13.6)),
+            .init(delaySeconds: 20.0)
+        )
+        XCTAssertEqual(
+            gate.plan(active: true, bridgeRevision: 1, rosterCount: 10, sessionCount: 39, now: t0.addingTimeInterval(40.0)),
+            .init(delaySeconds: LAASpotlightSyncGate.countChangeDebounce)
+        )
+
+        // Re-pairing (bridgeRevision change) bypasses cooldown with a short debounce.
+        XCTAssertEqual(
+            gate.plan(active: true, bridgeRevision: 2, rosterCount: 10, sessionCount: 38, now: t0.addingTimeInterval(5.0)),
+            .init(delaySeconds: LAASpotlightSyncGate.bridgeRevisionDebounce)
+        )
+    }
+
+    func testSpotlightChangeTrackerSkipsUnchangedDomainsAndResetsOnClear() {
+        var tracker = LAASpotlightChangeTracker()
+        let staff = [
+            LAASearchResultItem(id: "staff:monet", domain: .staff, title: "Monet", subtitle: "laa-monet", snippet: "ready", ref: nil, link: "laa://chat/laa-monet", updatedAt: nil, localOnly: false, restricted: false, score: 60),
+        ]
+        let sessionA = LAASearchResultItem(id: "session:a", domain: .session, title: "Alpha", subtitle: "Work", snippet: "s1", ref: "S1", link: "laa://work/sessions/a", updatedAt: "2026-12-11T00:00:00Z", localOnly: false, restricted: false, score: 0)
+        let sessionB = LAASearchResultItem(id: "session:b", domain: .session, title: "Beta", subtitle: "Work", snippet: "s2", ref: "S2", link: "laa://work/sessions/b", updatedAt: "2026-12-11T00:05:00Z", localOnly: false, restricted: false, score: 0)
+
+        // First sync marks every provided domain dirty, including empty domains so persisted stale IDs can be pruned.
+        XCTAssertEqual(
+            tracker.changedDomains(for: [(domain: "staff", items: staff), (domain: "session", items: [sessionA]), (domain: "task", items: [])]),
+            Set(["staff", "session", "task"])
+        )
+        // Identical refresh skips all domains.
+        XCTAssertTrue(
+            tracker.changedDomains(for: [(domain: "staff", items: staff), (domain: "session", items: [sessionA]), (domain: "task", items: [])]).isEmpty
+        )
+        // Updating only sessions leaves staff and task clean.
+        XCTAssertEqual(
+            tracker.changedDomains(for: [(domain: "staff", items: staff), (domain: "session", items: [sessionA, sessionB]), (domain: "task", items: [])]),
+            Set(["session"])
+        )
+        // Resetting (disable/clear) forces full re-indexing on the next sync.
+        tracker.reset()
+        XCTAssertEqual(
+            tracker.changedDomains(for: [(domain: "staff", items: staff), (domain: "session", items: [sessionA, sessionB])]),
+            Set(["staff", "session"])
+        )
+    }
+
     @MainActor
     func testRouterPresentsSearchAndStoresTaskTarget() {
         let router = LAASearchRouter()
