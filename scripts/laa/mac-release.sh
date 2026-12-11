@@ -277,6 +277,7 @@ cleanup() {
         rmdir "$work" 2>/dev/null || true
     fi
     if [ "$lock_acquired" -eq 1 ]; then
+        rm -f "$lock/pid" 2>/dev/null || true
         rmdir "$lock" 2>/dev/null || cleanup_failed=1
     fi
     if [ "$redaction_failed" -ne 0 ]; then
@@ -292,7 +293,26 @@ cleanup() {
 trap cleanup EXIT
 trap 'exit 130' INT
 trap 'exit 143' TERM
-mkdir "$lock" 2>/dev/null || fail 'another Mac release is running or the release lock cannot be acquired'
+acquire_lock() {
+    if mkdir "$lock" 2>/dev/null; then
+        printf '%s\n' "$$" > "$lock/pid"
+        return 0
+    fi
+    local holder=""
+    [ -f "$lock/pid" ] && holder="$(cat "$lock/pid" 2>/dev/null || true)"
+    if [ -n "$holder" ] && case "$holder" in *[!0-9]*) false;; *) true;; esac && kill -0 "$holder" 2>/dev/null; then
+        fail "another Mac release is running (pid $holder)"
+    fi
+    if [ -z "$holder" ] && pgrep -f 'scripts/laa/mac-release.sh' 2>/dev/null | grep -qv "^$$\$"; then
+        fail 'another Mac release is running or the release lock cannot be acquired'
+    fi
+    printf 'warning: reclaiming stale release lock %s (dead pid %s)\n' "$lock" "${holder:-unknown}" >&2
+    rm -f "$lock/pid" 2>/dev/null || true
+    rmdir "$lock" 2>/dev/null || true
+    mkdir "$lock" 2>/dev/null || fail 'another Mac release is running or the release lock cannot be acquired'
+    printf '%s\n' "$$" > "$lock/pid"
+}
+acquire_lock
 lock_acquired=1
 if [ "$archive_only" -eq 0 ]; then
     # A Mac build must never number below one already placed: the swap keeps the

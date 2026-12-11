@@ -347,7 +347,9 @@ final class LAAUsageV2ModelTests: XCTestCase {
         XCTAssertEqual(try google(["sub2": true]), [91, 88])
         XCTAssertEqual(try google(["ultra": true]), [91, 88])
         XCTAssertEqual(try google([:]), [91, 88], "no account in use")
-        let noUltra = try F.decode(F.rows().filter { ($0["id"] as? String) != "provider.google-ai-pro-ultra.quota" })
+        let allRows: [[String: Any]] = F.rows()
+        let filteredRows: [[String: Any]] = allRows.filter { ($0["id"] as? String) != "provider.google-ai-pro-ultra.quota" }
+        let noUltra = try F.decode(filteredRows)
         let rows = LAAWidgetUsageBuilder.widgetMeters(LAAWidgetUsageBuilder.make(items: noUltra, receivedAt: now))
         XCTAssertNil(rows.first { $0.id == "provider.google-ai-pro.quota.weekly" }, "no Ultra reading is unknown, never a pool account's")
         let usage = LAAWidgetUsageBuilder.make(items: try F.items(), receivedAt: now)

@@ -126,14 +126,9 @@ export function createFlowPipeline({ flows, inbox, requirements, projects, sessi
     const guards = activeGuards(cfg);
     if (!guards.failureIndex.enabled || !resolvedFailureIndex) return null;
     try {
-      const recorded = resolvedFailureIndex.record({ ...input, limits: guards.failureIndex });
-      if (findingStore) {
-        try {
-          const entries = resolvedFailureIndex.list({ limits: guards.failureIndex });
-          proposeImprovement({ entry: recorded.entry, entries, findingStore });
-        } catch { /* Proposal never blocks flow state. */ }
-      }
-      return recorded;
+      // Findings retired (2026-12-12): record normalized failure signatures in
+      // failure-index.json for retry guarding without emitting Findings cards.
+      return resolvedFailureIndex.record({ ...input, limits: guards.failureIndex });
     } catch (error) {
       report('failure_index_record_failed', { code: codeOf(error) });
       return null;
@@ -1395,7 +1390,7 @@ export function createFlowPipeline({ flows, inbox, requirements, projects, sessi
     };
     let offered = 0;
     for (const input of decisionEvents(decisionStore.all(), { since, link, offerOpen: config().inbox.offerOpenDecisions })) if (inbox.offer(input).created) offered += 1;
-    if (findingStore) for (const input of findingEvents(findingStore.all(), { since })) if (inbox.offer(input).created) offered += 1;
+    // Findings retired (2026-12-12): do not enqueue new findingEvents into Monet inbox.
     reconcileInbox();
     return offered;
   }
@@ -1459,8 +1454,42 @@ export function createFlowPipeline({ flows, inbox, requirements, projects, sessi
       return 'rearmed';
     }
     const sessionId = event.packet?.forwardTo ?? null;
-    if (!sessionId || !sessionStore.get(sessionId)) return 'no_session';
-    await runners.send({ sessionId, messageId: `${record.id}:answer:${record.delivery.attempts}:flow`, text: answerText(record) });
+    const offerFallbackToMonet = (reason) => {
+      inbox.offer({
+        kind: 'decision.answered',
+        key: `${record.id}:fallback`,
+        handler: 'monet',
+        decisionId: record.id,
+        sessionId: sessionId ?? event.sessionId ?? null,
+        projectId: event.projectId ?? null,
+        requirementId: event.requirementId ?? null,
+        origin: 'laa-bridge',
+        packet: {
+          title: record.title,
+          ref: record.ref ?? null,
+          answer: record.answer,
+          fallbackReason: reason,
+          originalSessionId: sessionId,
+          answerText: answerText(record),
+        },
+      });
+      if (event.requirementId && event.projectId) requirements.update(event.projectId, event.requirementId, { status: 'in_progress' });
+      markDecisionDelivered(record);
+      return 'forwarded_to_monet';
+    };
+    const targetSession = sessionId ? sessionStore.get(sessionId) : null;
+    if (!sessionId || !targetSession || targetSession.archivedAt) {
+      return offerFallbackToMonet(!sessionId ? 'no_session' : !targetSession ? 'session_not_found' : 'agent_archived');
+    }
+    try {
+      await runners.send({ sessionId, messageId: `${record.id}:answer:${record.delivery.attempts}:flow`, text: answerText(record) });
+    } catch (error) {
+      const code = codeOf(error);
+      if (['agent_archived', 'session_archived', 'session_stopped', 'session_not_found', 'agent_not_found', 'delegation_session_missing'].includes(code)) {
+        return offerFallbackToMonet(code);
+      }
+      throw error;
+    }
     if (event.requirementId && event.projectId) requirements.update(event.projectId, event.requirementId, { status: 'in_progress' });
     markDecisionDelivered(record);
     return 'forwarded';

@@ -164,34 +164,28 @@ test('retention auto-dismisses only open findings unchanged for 30 days, release
   assert(!existsSync(image.folder));
 });
 
-test('CLI writes local state, infers source name, reads server F numbers, and uses contract output and exit codes', (t) => {
-  const { root, dir, now } = fixture(t);
+test('CLI rejects finding add as retired and preserves legacy read/close operations', (t) => {
+  const { root, dir, now, store } = fixture(t);
   const run = cliFor(root, dir);
   const sessions = createSessionStore({ file: join(dir, 'sessions.json') });
   sessions.create({ record: { id: 'ses_fixture', name: 'Test Session', delegate: { sessionId: 'test-agent' } } });
-  assert.match(run(['help'], 0, { json: false }), /気づき/);
+  assert.match(run(['help'], 0, { json: false }), /廃止/);
   assert.equal(run(['add', '--title'], 2).error.code, 'usage_error');
-  assert.equal(run(addArgs({ ...input, plan: '支払' }), 5).error.code, 'finding_needs_owner');
-  const { finding } = run(addArgs());
-  assert.equal(finding.requestId, input.requestId);
-  assert.equal(finding.ref, null);
-  assert.deepEqual(finding.source, { sessionId: 'ses_fixture', name: 'Test Session' });
-  assert(!existsSync(join(dir, 'refs.json')));
+  assert.equal(run(addArgs(), 4).error.code, 'findings_retired');
+  const finding = store.add({ ...input, source: { sessionId: 'ses_fixture', name: 'Test Session' } });
+  const unknown = store.add({ ...input, requestId: 'named', source: { sessionId: 'other-agent', name: 'Source' } });
   const refs = registryAt(dir, now);
   const { ref } = refs.assign({ kind: 'finding', key: finding.id });
   assert.equal(ref, 'F1');
   const refsBefore = readFileSync(join(dir, 'refs.json'), 'utf8');
   assert.equal(run(['show', 'ｆ-０１']).finding.ref, ref);
-  const unknown = run([...addArgs({ ...input, requestId: 'named' }), '--agent', 'other-agent', '--name', 'Source']);
-  assert.deepEqual(unknown.finding.source, { sessionId: 'other-agent', name: 'Source' });
-  assert.match(run(addArgs(), 0, { json: false }), new RegExp(`^気づきへ登録しました（F1 · ${finding.id}）。作業は止めずに続けてください。完了報告の提案にはF1とだけ書きます。`));
   assert.equal(run(['delegate', ref]).finding.status, 'delegated');
   assert.equal(run(['dismiss', ref], 4).error.code, 'finding_state');
   const plan = run(['pickup', ref, '--plan', 'finding-fixture']).finding.pickup;
   assert.deepEqual(run(['pickup', ref, '--plan', plan.plan]).finding.pickup, plan);
   assert.equal(run(['list', '--status', 'delegated']).items[0].id, finding.id);
   assert.equal(run(['done', ref, '--result', '確認済み']).finding.result, '確認済み');
-  assert.equal(run(['dismiss', unknown.finding.id]).finding.status, 'dismissed');
+  assert.equal(run(['dismiss', unknown.id]).finding.status, 'dismissed');
   assert.equal(run(['list']).items.length, 1);
   assert.deepEqual(run(['stats']), { ok: true, open: 0, delegated: 0, done: 1, dismissed: 1, staleDismissed: 0 });
   assert.equal(run(['show', 'F99999'], 3).error.code, 'finding_not_found');
@@ -267,41 +261,11 @@ test('HTTP auth, scope, state-idempotent POST, F assignment/release, and private
   assert.deepEqual(notices, []);
 });
 
-test('CLI refuses invalid, excess and out-of-lane images before saving', (t) => {
+test('CLI refuses finding add with images because Findings is retired', (t) => {
   const { root, dir } = fixture(t);
-  const run = cliFor(root, dir);
-  const bad = join(root, 'bad.png');
-  writeFileSync(bad, 'not an image');
-  for (const path of ['relative.png', bad, join(root, '..', 'outside.png')]) {
-    assert.match(run([...addArgs(), '--image', path], 5).error.code, /image_invalid$/);
-  }
-  assert.match(run([...addArgs(), ...Array.from({ length: 7 }, () => ['--image', bad]).flat()], 5).error.code, /image_invalid$/);
-  assert(!existsSync(join(dir, 'findings.json')));
-});
-
-test('CLI copies images privately, safely replaces sets, and preserves the prior set on failed update', { skip: process.platform !== 'darwin' }, (t) => {
-  const { root, dir, store, time } = fixture(t);
   const run = cliFor(root, dir);
   const source = join(root, 'source.png');
   writeFileSync(source, png);
-  const { finding } = run([...addArgs(), '--image', source]);
-  const first = finding.images[0];
-  assert.deepEqual([first.width, first.height, first.option], [8, 4, undefined]);
-  const file = join(dir, 'finding-images', finding.id, first.id, `${first.id}.full.png`);
-  assert.equal(statSync(file).mode & 0o777, 0o600);
-  assert(!readFileSync(join(dir, 'findings.json'), 'utf8').includes(source));
-  rmSync(source);
-  assert.equal(store.image(finding.id, first.id, 'thumb').width, 8);
-  assert.equal(run([...addArgs(), '--image', source], 5).ok, false);
-  assert.deepEqual(disk(dir)[0].images, [first]);
-  writeFileSync(source, png);
-  const next = run([...addArgs(), '--image', source, '--image', source]).finding;
-  assert.equal(next.id, finding.id);
-  assert.equal(next.images.length, 2);
-  assert.throws(() => store.image(finding.id, first.id), { status: 404 });
-  assert.equal(store.image(next.id, next.images[0].id).contentType, 'image/png');
-  time.at = Date.now() + 2 * 3600_000;
-  store.sweep();
-  assert(!existsSync(file));
-  assert.deepEqual(run(addArgs()).finding.images, next.images);
+  assert.equal(run([...addArgs(), '--image', source], 4).error.code, 'findings_retired');
+  assert(!existsSync(join(dir, 'findings.json')));
 });

@@ -8,14 +8,13 @@ import { createRefRegistry, normalizeRefInput } from './refs/registry.mjs';
 import { exitCodeFor } from './cli-tasks.mjs';
 import { BridgeError } from './errors.mjs';
 
-export const FINDINGS_USAGE = `laa-bridge finding — 気づき（作業は止まりません）
-  finding add --request-id <一意のID> --title <題> --found <気づいたこと> --evidence <根拠>
-              --plan <対応方法> --effort small|medium|large [--image <絶対パス>]… [--agent <会話ID>] [--name <会話名>] [--json]
+export const FINDINGS_USAGE = `laa-bridge finding — 気づき（2026-12-12 廃止：新規登録不可、履歴照会・消化のみ互換維持）
+  ※ 発見事項は社員が自律対応するか、社長確認4種のみ laa-bridge decide raise を使用してください。
   finding list [--status open|delegated|done|all] [--json]
   finding show <ID|F番号> [--json]
   finding delegate <ID|F番号> [--json]
   finding dismiss <ID|F番号> [--json]
-  finding pickup <ID|F番号> --plan <計画ID> [--json] （統括用）
+  finding pickup <ID|F番号> --plan <計画ID> [--json] （互換用）
   finding done <ID|F番号> --result <結果1行> [--json]
   finding stats [--json]
 `;
@@ -47,16 +46,11 @@ export async function findingsCommand(argv, flags, io = {}) {
     }
     let result;
     if (sub === 'add') {
-      const finding = service.add({ requestId: requireFlag('request-id'), title: requireFlag('title'), found: requireFlag('found'),
-        evidence: requireFlag('evidence'), plan: requireFlag('plan'), effort: requireFlag('effort'),
-        source: { sessionId: flags.agent ?? process.env.PASEO_AGENT_ID, name: flags.name } }, (flags.image ?? []).map((path) => ({ path })));
-      // The CLI never mints refs. Give the running Bridge's local reconciliation
-      // one pass to assign a number; the record is already saved if it is offline.
-      for (let i = 0; process.env.NODE_TEST_CONTEXT === undefined && !finding.ref && finding.status !== 'dismissed' && i < 12; i++) {
-        await wait(125);
-        finding.ref = refFor('finding', finding.id);
-      }
-      result = { finding };
+      throw new BridgeError(
+        410,
+        'findings_retired',
+        'Findingsは2026-12-12に廃止されました。発見事項は社員が自律対応するか、社長確認4種のみ laa-bridge decide raise で判断ボードへ起票してください。',
+      );
     } else if (sub === 'list') result = service.list({ status: flags.status, ...local });
     else if (sub === 'stats') result = service.stats();
     else {

@@ -143,7 +143,6 @@ final class LAAToolProposalBoardTests: XCTestCase {
 
     func testBoardReadsAlwaysIncludeProposalsOnDecisionsPages() {
         XCTAssertEqual(LAAWorkHub.boardReads(section: .decisions, page: .decisions).proposals, true)
-        XCTAssertEqual(LAAWorkHub.boardReads(section: .decisions, page: .findings).proposals, true)
         XCTAssertEqual(LAAWorkHub.boardReads(section: .decisions, page: .campaigns).proposals, true)
         XCTAssertEqual(LAAWorkHub.boardReads(section: .decisions, page: .proposals).proposals, true)
         XCTAssertEqual(LAAWorkHub.boardReads(section: .projects, page: .proposals).proposals, false)
@@ -173,7 +172,7 @@ final class LAAToolProposalBoardTests: XCTestCase {
         XCTAssertEqual(LAAToolProposalBoardView.cardMarkShape(paid), .solidSquare)
         XCTAssertEqual(LAAToolProposalBoardView.cardTitleWeight(paid), .strong)
         let now = try XCTUnwrap(ISO8601DateFormatter().date(from: "2026-12-06T00:00:00Z"))
-        XCTAssertEqual(LAAToolProposalBoardView.cardTrailingStatus(paid, now: now), .init(kind: .plain, text: "12/20まで"))
+        XCTAssertEqual(LAAToolProposalBoardView.cardTrailingStatus(paid, now: now), .init(kind: .plain, text: "12月20日まで"))
 
         let deferred = LAAToolProposal(
             id: "tpr_0000000000000007", status: .deferred, title: "保留中",

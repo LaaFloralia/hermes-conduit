@@ -67,8 +67,8 @@ function fakeDelegation() {
       }
       const requested = {
         profile,
-        provider: profile.startsWith('deepseek') ? 'dsh' : 'claude',
-        model: profile.startsWith('deepseek') ? '["opencode-go","deepseek-v4.1-flash"]' : 'claude-sonnet-5-5',
+        provider: profile.startsWith('deepseek') ? 'dsh' : 'pi-google',
+        model: profile.startsWith('deepseek') ? '["opencode-go","deepseek-v4.1-flash"]' : 'gemini-4-neon',
         effort: 'high',
       };
       const record = {
@@ -176,7 +176,7 @@ function createBody(fixture, overrides = {}) {
   return {
     workspaceId: fixture.workspaceId,
     requestId: 'req-1',
-    profile: 'opus-medium',
+    profile: 'pi-neon-high',
     prompt: 'Reply with the single word ok.',
     ...overrides,
   };
@@ -213,16 +213,16 @@ test('a session records its request, workspace, parent and resolved model', asyn
   assert.equal(session.requestId, 'req-1');
   assert.equal(session.workspaceId, ctx.workspaceId);
   assert.equal(session.cwd, ctx.repo);
-  assert.equal(session.profile, 'opus-medium');
+  assert.equal(session.profile, 'pi-neon-high');
   assert.deepEqual(session.requested, {
-    profile: 'opus-medium',
-    provider: 'claude',
-    model: 'claude-sonnet-5-5',
+    profile: 'pi-neon-high',
+    provider: 'pi-google',
+    model: 'gemini-4-neon',
     effort: 'high',
   });
   // The first observation records what the agent actually runs.
   assert.equal(session.runtimeVerified, true);
-  assert.equal(session.observed.provider, 'claude');
+  assert.equal(session.observed.provider, 'pi-google');
   assert.equal(session.observed.sources.model, 'runtime');
   assert.equal(session.nameSource, 'default');
   assert.equal(session.parentId, null);
@@ -493,7 +493,7 @@ test('resume creates a linked successor with the same profile and never changes 
   });
   assert.equal(resumed.status, 201);
   assert.equal(resumed.body.data.resumedFrom, id);
-  assert.equal(resumed.body.data.profile, 'opus-medium');
+  assert.equal(resumed.body.data.profile, 'pi-neon-high');
   assert.equal(resumed.body.data.requested.effort, 'high');
 
   const original = await ctx.bridge.request(`/v1/sessions/${id}`, { token: ctx.token });
@@ -838,7 +838,7 @@ test('a retry of a record created before instructions still reconciles', async (
   // instruction fields; the same request must still resolve to it, not 409.
   const legacyDigest = createHash('sha256')
     .update(JSON.stringify({
-      profile: 'opus-medium',
+      profile: 'pi-neon-high',
       workspaceId: ctx.workspaceId,
       parentId: null,
       projectId: null,
@@ -868,7 +868,7 @@ test('a session without a workspace runs in the home folder, bypass only when as
   const ctx = await boot(t, { sessions: { homeCwd: '/Users/owner' } });
   const created = await ctx.bridge.request('/v1/sessions', {
     method: 'POST', token: ctx.token, key: 'k-home',
-    body: { requestId: 'req-home', profile: 'opus-medium', mode: 'bypass', prompt: '\n  明日の環境認識を  まとめて、要点を三つに絞ってください。\n詳細' },
+    body: { requestId: 'req-home', profile: 'pi-neon-high', mode: 'bypass', prompt: '\n  明日の環境認識を  まとめて、要点を三つに絞ってください。\n詳細' },
   });
   assert.equal(created.status, 201, JSON.stringify(created.body));
   const session = created.body.data;
@@ -885,7 +885,7 @@ test('a session without a workspace runs in the home folder, bypass only when as
 
   const fast = await ctx.bridge.request('/v1/sessions', {
     method: 'POST', token: ctx.token, key: 'k-home-2',
-    body: { requestId: 'req-home-2', profile: 'opus-medium', prompt: 'ok', fast: true },
+    body: { requestId: 'req-home-2', profile: 'pi-neon-high', prompt: 'ok', fast: true },
   });
   assert.equal(fast.status, 201);
   assert.equal(fast.body.data.mode, 'default');
@@ -895,13 +895,13 @@ test('a session without a workspace runs in the home folder, bypass only when as
 
   const bad = await ctx.bridge.request('/v1/sessions', {
     method: 'POST', token: ctx.token, key: 'k-home-3',
-    body: { requestId: 'req-home-3', profile: 'opus-medium', prompt: 'ok', mode: 'plan' },
+    body: { requestId: 'req-home-3', profile: 'pi-neon-high', prompt: 'ok', mode: 'plan' },
   });
   assert.equal(bad.status, 400);
   // The same requestId with a different fast setting is a different request.
   const conflict = await ctx.bridge.request('/v1/sessions', {
     method: 'POST', token: ctx.token, key: 'k-home-4',
-    body: { requestId: 'req-home-2', profile: 'opus-medium', prompt: 'ok', mode: 'default', fast: false },
+    body: { requestId: 'req-home-2', profile: 'pi-neon-high', prompt: 'ok', mode: 'default', fast: false },
   });
   assert.equal(conflict.status, 409);
 });
@@ -929,7 +929,7 @@ test('favourite and archive organise the list; worktree sessions stay out of the
   const a = (await createSession(ctx, { requestId: 'req-a' }, 'k-a')).body.data;
   const b = (await createSession(ctx, { requestId: 'req-b' }, 'k-b')).body.data;
   const w = (await ctx.bridge.request('/v1/sessions', {
-    method: 'POST', token: ctx.token, key: 'k-w', body: { requestId: 'req-w', profile: 'opus-medium', prompt: 'ok' },
+    method: 'POST', token: ctx.token, key: 'k-w', body: { requestId: 'req-w', profile: 'pi-neon-high', prompt: 'ok' },
   })).body.data;
   assert.equal(w.worktree, true);
 
@@ -1127,7 +1127,7 @@ test('initial instruction is private, exact, persisted across restart and indepe
   const call = ctx.adapter.calls.find((item) => item.op === 'create');
   assert.equal(call.title, created.body.data.name);
   assert.ok(call.task.prompt.includes(prompt.trim()));
-  assert.equal(call.profile, 'opus-medium');
+  assert.equal(call.profile, 'pi-neon-high');
   await ctx.bridge.restart();
   const again = await ctx.bridge.request(path, { token: ctx.token });
   assert.deepEqual(again.body.data.instruction, first.body.data.instruction);

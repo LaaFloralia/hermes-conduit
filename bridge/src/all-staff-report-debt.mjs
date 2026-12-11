@@ -203,8 +203,8 @@ function isRunningSession(session) {
   if (['closed', 'completed', 'done', 'archived'].includes(phase) || ['closed', 'completed', 'done'].includes(status)) {
     return false;
   }
-  return ['running', 'starting', 'working', 'active', 'awaiting_decision'].includes(phase)
-    || ['running', 'working'].includes(status);
+  return ['running', 'starting', 'working', 'active', 'awaiting_decision', 'waiting_capacity', 'queued'].includes(phase)
+    || ['running', 'working', 'waiting_capacity', 'queued'].includes(status);
 }
 
 function isArchivedSession(session) {

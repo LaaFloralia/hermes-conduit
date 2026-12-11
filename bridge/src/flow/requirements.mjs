@@ -25,9 +25,11 @@ export function createFlowRequirements({ projects, now = () => Date.now() }) {
   return {
     list,
     get: (projectId, id) => list(projectId).find((item) => item.id === id) ?? null,
-    // The requirement a session is linked to, if any.
+    // The requirement a session is linked to, preferring an active/incomplete
+    // requirement over already completed/withdrawn ones when a session spans multiple.
     forSession(projectId, sessionId) {
-      return list(projectId).find((item) => (item.sessionIds ?? []).includes(sessionId)) ?? null;
+      const linked = list(projectId).filter((item) => (item.sessionIds ?? []).includes(sessionId));
+      return linked.find((item) => item.status !== 'completed' && item.status !== 'withdrawn') ?? linked[0] ?? null;
     },
     add: (projectId, body, author = 'bridge') => change(projectId, 'add', { body, author }),
     update: (projectId, id, body, author = 'bridge') => change(projectId, 'update', { id, body, author }),

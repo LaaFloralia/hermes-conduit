@@ -279,12 +279,11 @@ test('verify gate: unrunnable exit=127 check hands back to Monet as check_unrunn
   assert.equal(after.packet.verification.state, 'check_unrunnable');
   assert.equal(calls.send.length, 0, 'unrunnable check must NOT auto-rework worker');
   assert.equal(findingStore.all().length, 0, 'first unrunnable occurrence (<2) records index without opening card yet');
-  // Second unrunnable occurrence reaches summed causeCount >= 2 and creates one aggregated card.
+  // Second unrunnable occurrence still does not auto-rework worker or emit Findings cards (Findings retired 2026-12-12).
   clock += 1000;
   Object.assign(rows.get(sid), { phase: 'awaiting_review', attentionTimestamp: iso(), attentionReason: 'finished' });
   pipeline.onTransition({ previous: 'running', current: structuredClone(rows.get(sid)) });
   await pipeline.idle();
   assert.equal(calls.send.length, 0, 'repeated unrunnable check must still NOT auto-rework worker');
-  assert.equal(findingStore.all().length, 1);
-  assert.equal(findingStore.all()[0].requestId, 'flow-failure-proposal:verify-env');
+  assert.equal(findingStore.all().length, 0, 'retired Findings must not accumulate cards');
 });
