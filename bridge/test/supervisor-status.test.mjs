@@ -3,6 +3,7 @@ import { symlinkSync, unlinkSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { startBridge } from './helpers.mjs';
+import { activeReviewVersions } from '../src/supervisor-status.mjs';
 
 const checked = Date.parse('2026-11-26T10:30:00Z');
 const deadline = Date.parse('2026-11-26T10:35:00Z');
@@ -55,13 +56,15 @@ test('Reviewer reports actual work, not just an idle supervisor or a successful 
     save({ gate });
     assert.equal((await read()).state, gate);
   }
-  save({ workerUntil: new Date(deadline).toISOString(), batchSize: 1, lastArchivedAt: at });
+  save({ workerUntil: new Date(deadline).toISOString(), batchSize: 1, lastArchivedAt: at, versions: { [secret]: at } });
+  assert.equal((await activeReviewVersions(path, () => now)).get(secret), at);
   const running = await read();
   assert.equal(running.state, 'running');
   assert.equal(running.batchSize, 1);
   assert.equal(running.lastArchivedAt, at);
   assert.equal(JSON.stringify(running).includes(secret), false);
   now = deadline;
+  assert.equal((await activeReviewVersions(path, () => now)).size, 0);
   assert.equal((await read()).state, 'stale');
   assert.equal((await read()).open, undefined);
   now += 20 * 60_000;

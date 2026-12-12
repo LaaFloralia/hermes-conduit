@@ -12,7 +12,7 @@
 // client re-reads instead of assuming it saw everything.
 
 import { sessionRefItem } from '../refs/items.mjs';
-import { readReviewerStatus } from '../supervisor-status.mjs';
+import { activeReviewVersions, readReviewerStatus } from '../supervisor-status.mjs';
 import { conditionalJson, etagForJson } from './etag.mjs';
 import { parseObjectBody } from './state-file.mjs';
 
@@ -86,7 +86,7 @@ export function createSessionRoutes({ sessions, sessionOptions, supervisorFile, 
       scope: url.searchParams.get('scope'),
     });
     observeVisible();
-    const snap = reviewerState?.snapshot?.() ?? null;
+    const snap = reviewerState?.snapshot?.(await activeReviewVersions(supervisorFile, now)) ?? null;
     const decorated = sessions.views(page.items).map((item) => decorate(item, snap));
     const reviewerSummary = snap ? snap.summarize(decorated) : null;
     const data = {
@@ -106,8 +106,9 @@ export function createSessionRoutes({ sessions, sessionOptions, supervisorFile, 
 
   async function detail({ req, params }) {
     const result = await sessions.getSession(params[0]);
+    const snap = reviewerState?.snapshot?.(await activeReviewVersions(supervisorFile, now));
     const data = {
-      ...decorate(sessions.view(result.session)),
+      ...decorate(sessions.view(result.session), snap),
       observation: result.observation,
     };
     return conditionalJson(req, data, { etag: sessionsEtag(data, now()) });

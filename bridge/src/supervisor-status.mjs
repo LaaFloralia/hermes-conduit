@@ -48,6 +48,23 @@ async function readSnapshot(file) {
   }
 }
 
+const validLease = (raw, time) => {
+  const until = parseTime(raw?.workerUntil);
+  return until && until.ms > time && until.ms <= time + 20 * 60_000 && count(raw.batchSize) && raw.batchSize > 0;
+};
+
+// Internal join keys only. No dossier, packet or transcript belongs on the wire.
+export async function activeReviewVersions(supervisorFile, now) {
+  const versions = new Map();
+  if (!supervisorFile) return versions;
+  const raw = await readSnapshot(join(dirname(supervisorFile), 'reviewer-status.json'));
+  if (raw?.schema !== 'laa.reviewer-status.v1' || !validLease(raw, now())) return versions;
+  for (const [sid, stamp] of Object.entries(raw.versions ?? {})) {
+    if (parseTime(stamp)) versions.set(sid.toLowerCase(), stamp);
+  }
+  return versions;
+}
+
 // Expose only aggregate activity, never raw worker output, identifiers, or
 // titles. Validate the worker lease separately from the last queue scan.
 export async function readReviewerStatus(supervisorFile, now) {
@@ -67,8 +84,7 @@ export async function readReviewerStatus(supervisorFile, now) {
     events.push({ kind: row.kind, count: row.count, at: new Date(at.ms).toISOString() });
   }
   const until = parseTime(raw.workerUntil);
-  const expired = raw.workerUntil != null && (!until || until.ms <= time || until.ms > time + 20 * 60_000
-    || !count(raw.batchSize) || raw.batchSize < 1);
+  const expired = raw.workerUntil != null && !validLease(raw, time);
   const stale = expired || time - checked.ms > 15 * 60_000;
   const archived = parseTime(raw.lastArchivedAt);
   const state = stale ? 'stale' : until ? 'running' : raw.gate !== 'ready' ? raw.gate

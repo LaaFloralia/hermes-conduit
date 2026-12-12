@@ -21,7 +21,7 @@ const STAGE_LABELS = Object.freeze({
 });
 
 export function createReviewerStateReader({ inbox = null, flows = null, projects = null } = {}) {
-  function snapshot() {
+  function snapshot(activeVersions = new Map()) {
     const activeEventBySid = new Map();
     const latestAckedBySid = new Map();
 
@@ -61,7 +61,8 @@ export function createReviewerStateReader({ inbox = null, flows = null, projects
     }
 
     function forSession(record) {
-      if (!record || typeof record !== 'object') return null;
+      if (!record || typeof record !== 'object' || record.favorite || record.stopRequestedAt
+        || record.pausedAt || record.paused || ['paused', 'stopped', 'stop_unconfirmed'].includes(record.phase)) return null;
       const keys = [record.id, record.delegateSessionId ?? record.delegate?.sessionId]
         .filter((v) => typeof v === 'string' && v.trim())
         .map((v) => v.trim().toLowerCase());
@@ -113,18 +114,17 @@ export function createReviewerStateReader({ inbox = null, flows = null, projects
         }
       };
 
-      if (activeEv) {
-        if (activeEv.state === 'claimed' || activeEv.handler === 'verify_gate') {
-          status = 'verifying';
-          updatedAt = activeEv.claimedAt ?? activeEv.packet?.verification?.startedAt ?? activeEv.at ?? null;
-          note = activeEv.handler === 'verify_gate'
-            ? '機械検証ゲート（laa-verify）を実行中'
-            : 'Veritasが元依頼と実物を独立検証中';
-        } else if (activeEv.handler === 'monet' || record.phase === 'awaiting_review') {
-          status = 'queued';
-          updatedAt = activeEv.at ?? record.updatedAt ?? null;
-          note = 'Session完了・Veritas独立検収キュー待機中';
-        }
+      // A claim is Monet intake, not a Veritas process. Bind a live review
+      // to the exact Work return; a newer turn never inherits that activity.
+      const version = record.sourceUpdatedAt ?? record.updatedAt;
+      const returned = !isArchived && !isChild && !record.queued && !record.pending?.count
+        && ['awaiting_review', 'error', 'idle'].includes(record.phase);
+      if (returned && version && lookup(activeVersions) === version) {
+        status = 'verifying';
+        updatedAt = version;
+      } else if (activeEv && returned) {
+        status = 'queued';
+        updatedAt = activeEv.at ?? version ?? null;
       }
 
       if (!status && ackedEv?.verdict?.verdict) {
@@ -180,6 +180,13 @@ export function createReviewerStateReader({ inbox = null, flows = null, projects
       }
 
       if (!status) return null;
+      // A package, gate or Monet verdict can clear intake without proving
+      // independent review. Do not turn it into a Veritas success badge.
+      if (['verified', 'archived'].includes(status) && (verifierBy !== 'reviewer'
+        || (version && Date.parse(updatedAt) < Date.parse(version)))) {
+        if (!returned) return null;
+        return { reviewer: 'Veritas', profile: 'laa-reviewer', status: 'queued', stage: STAGE_LABELS.queued };
+      }
 
       return {
         reviewer: 'Veritas',
