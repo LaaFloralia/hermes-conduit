@@ -197,6 +197,8 @@ struct LAAWorkSessionDetail: View {
     /// Older pages are offered above the newest one, as in Chat.
     @State private var canLoadOlder = false
     @State private var backfilled = false
+    @State private var automaticPrefix = false
+    @State private var recentAttempt: String?
     @State private var loadingOlder = false
     /// The provider is compacting the conversation's context now.
     @State private var compacting = false
@@ -468,6 +470,9 @@ struct LAAWorkSessionDetail: View {
             .task(id: observationKey) {
                 guard canObserve else { return }
                 await observe()
+            }
+            .task(id: recentHistoryKey, priority: .utility) {
+                await extendRecentHistory()
             }
             .task {
                 if options == nil { options = try? await bridge.read("/v1/session-options") }
@@ -961,6 +966,11 @@ struct LAAWorkSessionDetail: View {
                 if !retired { poll.complete(.success) }
                 switch historyOutcome {
                 case .unchanged(let tag):
+                    // The cache holds only the latest rows. A 304 does not repeat
+                    // hasOlder, so allow one probe for a full cached page too.
+                    if !backfilled, recentAttempt == nil, messages.count == LAAWorkTranscriptPages.pageSize {
+                        canLoadOlder = true
+                    }
                     if let tag {
                         historyETag = tag
                         LAAWorkSessionCache.saveETag(tag, store: drafts, device: bridge.deviceID, target: id + ":messages")
@@ -975,7 +985,7 @@ struct LAAWorkSessionDetail: View {
                     let fingerprint = HistoryFingerprint(items)
                     if fingerprint != lastHistoryFingerprint {
                         let shown = LAAWorkTranscriptPages.latest(items, hasOlder: history.hasOlder, onto: shownPages)
-                        messages = shown.messages; canLoadOlder = shown.canLoadOlder; backfilled = shown.backfilled
+                        applyHistory(shown)
                         lastHistoryFingerprint = fingerprint
                         // Only the latest page is remembered, so a long session
                         // reopens as fast as a short one.
@@ -1135,7 +1145,46 @@ struct LAAWorkSessionDetail: View {
     }
 
     private var shownPages: LAAWorkTranscriptPages.Shown {
-        LAAWorkTranscriptPages.Shown(messages: messages, canLoadOlder: canLoadOlder, backfilled: backfilled)
+        LAAWorkTranscriptPages.Shown(messages: messages, canLoadOlder: canLoadOlder,
+                                     backfilled: backfilled, automatic: automaticPrefix)
+    }
+
+    private func applyHistory(_ shown: LAAWorkTranscriptPages.Shown) {
+        messages = shown.messages
+        canLoadOlder = shown.canLoadOlder
+        backfilled = shown.backfilled
+        automaticPrefix = shown.automatic
+    }
+
+    private var recentHistoryKey: String? {
+        guard canObserve, historyReady, openingReady, canLoadOlder, !backfilled,
+              !conversationUnavailable, !compacting, !loadingOlder,
+              cacheIdentity == "\(bridge.revision)-\(id)" else { return nil }
+        return cacheIdentity
+    }
+
+    private var mayExtendAtBottom: Bool {
+        let state = scrollController.state
+        return state.didInitialScroll && state.followsConversation && !state.userDragged
+            && !scrollController.isInteracting && session?.needsDecision != true
+    }
+
+    @MainActor private func extendRecentHistory() async {
+        guard let key = recentHistoryKey, recentAttempt != key else { return }
+        do { try await Task.sleep(for: .milliseconds(350)) } catch { return }
+        guard !Task.isCancelled, recentHistoryKey == key, recentAttempt != key, mayExtendAtBottom,
+              let anchor = messages.first?.id else { return }
+        recentAttempt = key
+        let path = LAAWorkTranscriptPages.olderPath(id, before: anchor,
+            limit: PersistedTranscriptPagination.recentHistoryExtraRows)
+        guard let response: LAABridgeResponse<LAAWorkConversationPage> = try? await bridge.request(
+            method: "GET", path: path, timeout: 1.5), !Task.isCancelled, recentHistoryKey == key,
+            messages.first?.id == anchor, mayExtendAtBottom else { return }
+        if response.data.items.isEmpty, response.data.hasOlder == false {
+            canLoadOlder = false
+        } else if let shown = LAAWorkTranscriptPages.recent(response.data, before: anchor, onto: shownPages) {
+            applyHistory(shown)
+        }
     }
 
     /// "Load earlier messages": the page before the oldest message shown lands
@@ -1158,7 +1207,7 @@ struct LAAWorkSessionDetail: View {
                 guard messages.first?.id == anchor else { return }
                 let older = page.items.filter { $0.role != "tool" }
                 let shown = LAAWorkTranscriptPages.prepend(older, hasOlder: page.hasOlder, onto: shownPages)
-                messages = shown.messages; canLoadOlder = shown.canLoadOlder; backfilled = shown.backfilled
+                applyHistory(shown)
                 scrollRequest.move(to: .message(anchor))
             } catch let error as LAABridgeHTTPError where error.status == 410 {
                 // The history was rewritten under the page: start again from
@@ -1340,7 +1389,7 @@ struct LAAWorkSessionDetail: View {
         // latest page, and let the first read say whether older ones exist.
         messages = Array((cachedHistory ?? []).filter { $0.role != "tool" }.suffix(LAAWorkTranscriptPages.pageSize))
         historyReady = cachedHistory != nil
-        canLoadOlder = false; backfilled = false; loadingOlder = false
+        canLoadOlder = false; backfilled = false; automaticPrefix = false; loadingOlder = false; recentAttempt = nil
         sentEchoes = []
         compacting = false
         lastDetailData = session.flatMap { try? snapshotData($0) }
