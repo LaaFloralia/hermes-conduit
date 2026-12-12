@@ -81,13 +81,35 @@ export function sessionDisposition(session, ctx = {}) {
   const slipText = typeof ctx.slipText === 'string' ? ctx.slipText : (typeof session.lastReply === 'string' ? session.lastReply : '');
   const parsed = slipText ? parseSlip(slipText) : { present: false, result: null, hasResidual: false, needsOwner: false };
   const review = (reason) => ({ state: 'returned', action: 'review_required', reason, blockers: [reason] });
-  // Device origin is not a pin: review a returned task, never close an idle conversation.
+  // Device origin is not a pin: keep ordinary unreturned conversations open,
+  // review returned manual tasks, and archive unpinned ones once verified clean.
   if (ownerDevice) {
-    if (ctx.hasReviewerVerdict && ctx.hasVerifiedVerdict) {
-      return { state: 'verified', action: 'keep', reason: 'owner_session_reviewed', blockers: [] };
+    const ownerReturned = Boolean(
+      parsed.result || session.phase === 'awaiting_review' || /^【(?:完了|残件)】/mu.test(slipText),
+    );
+    if (!ownerReturned) {
+      return { state: 'parked', action: 'keep', reason: 'owner_device', blockers: ['owner_device'] };
     }
-    if (parsed.result || session.phase === 'awaiting_review' || /^【(?:完了|残件)】/mu.test(slipText)) return review('owner_session_returned');
-    return { state: 'parked', action: 'keep', reason: 'owner_device', blockers: ['owner_device'] };
+    if (parsed.result === 'partial' || parsed.result === 'blocked') {
+      return review(`incomplete_slip:${parsed.result}`);
+    }
+    if (parsed.hasResidual || noteSignalsResidual(ctx.verdictNote) || /^【残件】/mu.test(slipText)) {
+      return review('residual');
+    }
+    if (parsed.needsOwner) {
+      return { state: 'awaiting_decision', action: 'keep', reason: 'needs_owner', blockers: ['needs_owner'] };
+    }
+    if (ctx.hasReviewerVerdict && ctx.hasVerifiedVerdict
+      && (parsed.result === 'done' || /^【完了】/mu.test(slipText) || (session.phase === 'awaiting_review' && !parsed.present))) {
+      if (ctx.hasOpenRequirement && !ctx.ignoreOpenRequirementWhenVerified) {
+        return { state: 'parked', action: 'keep', reason: 'open_requirements', blockers: ['open_requirements'] };
+      }
+      if (ctx.hasOpenFollowup && !ctx.ignoreOpenFollowupWhenVerified) {
+        return { state: 'parked', action: 'keep', reason: 'open_followups', blockers: ['open_followups'] };
+      }
+      return { state: 'verified', action: 'archive', reason: 'verified_closure', blockers: [] };
+    }
+    return review('owner_session_returned');
   }
   if (parsed.result === 'partial' || parsed.result === 'blocked') return review(`incomplete_slip:${parsed.result}`);
   if (parsed.hasResidual || noteSignalsResidual(ctx.verdictNote)) return review('residual');
