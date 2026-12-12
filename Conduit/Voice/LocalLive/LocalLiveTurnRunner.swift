@@ -173,7 +173,7 @@ final class LocalLiveTurnRunner {
     private var progressTask: Task<Void, Never>?
     private var progressSuppressed = false
     private let progressDelay: Duration
-    static let progressLine = "確認しています。少しお待ちください。"
+    static let progressLine = "確認しています、少しお待ちください。"
     // Deliberately opt in only known read-only tools. Never inspect arguments.
     private static let progressTools: Set<String> = [
         "brain_search", "mcp__laa_brain__brain_search", "search_files", "read_file", "web_search", "web_extract"

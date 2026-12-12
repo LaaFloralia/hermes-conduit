@@ -5482,6 +5482,7 @@ final class AppState: ObservableObject {
                 session.onSpeechInterrupted = { turns.suppressProgress(); tracedOutput.cancelTurn() }
                 session.onSpeechResponseDone = { tracedOutput.responseEnded() }
                 session.onSpeechTranscriptDelta = { tracedOutput.noteTranscriptDelta($0) }
+                session.onSpeechTranscriptSegmentDone = { tracedOutput.noteTranscriptSegmentDone($0) }
                 // Live > Local: the host's fast model answers, and its
                 // tool calls run here as Grok Live's do.
                 session.agentSetup = { [weak self] in self?.localLiveAgentSetup() }

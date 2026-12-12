@@ -60,6 +60,7 @@ final class LocalLiveSession: GeminiLiveSessionControlling {
     var onSpeechInterrupted: (@MainActor () -> Void)?
     var onSpeechResponseDone: (@MainActor () -> Void)?
     var onSpeechTranscriptDelta: (@MainActor (_ text: String) -> Void)?
+    var onSpeechTranscriptSegmentDone: (@MainActor (_ text: String) -> Void)?
     var onTransportLost: (@MainActor () -> Void)?
     /// What the server says once the call is ready, already resolved from
     /// the user's greeting setting; nil or blank says nothing. Spoken as the readiness check's
@@ -537,6 +538,7 @@ final class LocalLiveSession: GeminiLiveSessionControlling {
             break
         case .outputTranscriptDone(let text):
             if readinessResponseOpen { return }
+            onSpeechTranscriptSegmentDone?(text)
             if !responseHadTranscript {
                 onSpeechTranscriptDelta?(text)
                 onEvent?(.outputTranscription(text))

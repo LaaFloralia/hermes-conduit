@@ -11,6 +11,7 @@
 // - Non-confidential test lane only; recording/log persistence stays disabled.
 
 import { execFile } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import { readFile, stat } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
@@ -28,6 +29,7 @@ const FAST_STATUS_TIMEOUT_MS = 250; // leave room for engine-file reads and resp
 const STOP_TIMEOUT_MS = 120_000;
 const REALTIME_PROBE_TIMEOUT_MS = 800;
 const CONNECT_FIELDS = new Set(['rotate', 'takeover', 'ttlMinutes', 'voiceSlot', 'strict']);
+const DISCONNECT_FIELDS = new Set(['expectedToken']);
 const HARU_TOKEN_RE = /^[a-f0-9]{32}\.[A-Za-z0-9_-]{43}$/;
 const SAFE_MODEL_RE = /^[a-z0-9._-]{1,64}$/i;
 const SAFE_REGION_RE = /^[a-z0-9_-]{1,16}$/i;
@@ -264,7 +266,8 @@ export function createHaruCliAdapter({
         gpu: null,
         voiceLang: null,
         originConnected: false,
-        clientConnected: false,
+        clientConnected: null,
+        relayOccupancyKnown: false,
         relayRegion: null,
         expiresAt: null,
         expiresInMs: 0,
@@ -278,7 +281,10 @@ export function createHaruCliAdapter({
     const callUpStarting = callUp?.state === 'starting';
     const relay = cli.relay && typeof cli.relay === 'object' ? cli.relay : null;
     const stopped = !st.session || st.stopped === true;
-    const originConnected = !stopped && cli.relay_http === 200 && relay?.ok === true && relay?.origin_connected === true;
+    const relayOk = cli.relay_http === 200 && relay?.ok === true;
+    const hasClientConnected = typeof relay?.client_connected === 'boolean';
+    const relayOccupancyKnown = stopped ? true : (relayOk && hasClientConnected);
+    const originConnected = !stopped && relayOk && relay?.origin_connected === true;
     const expiresAtMs = Number(st.expires_at_ms || 0);
     const expiresAt = expiresAtMs > 0 ? new Date(expiresAtMs).toISOString() : null;
     const expiresInMs = typeof relay?.expires_in_ms === 'number'
@@ -295,7 +301,10 @@ export function createHaruCliAdapter({
     let state = 'stopped';
     let reason = 'no_active_session';
     if (!stopped) {
-      if (originConnected && expiresInMs > 0) {
+      if (!relayOk) {
+        state = 'unavailable';
+        reason = 'relay_unreachable';
+      } else if (originConnected && expiresInMs > 0) {
         state = 'ready';
         reason = null;
       } else if (expiresInMs <= 0) {
@@ -316,7 +325,8 @@ export function createHaruCliAdapter({
       gpu,
       voiceLang,
       originConnected,
-      clientConnected: relay?.client_connected === true,
+      clientConnected: stopped ? false : (relayOccupancyKnown ? relay.client_connected : null),
+      relayOccupancyKnown,
       relayRegion,
       expiresAt,
       expiresInMs,
@@ -500,6 +510,8 @@ export function haruCallRoutes({
   let mutationChain = Promise.resolve();
   let inFlightStart = null;
   let lastStartBlockedCode = null;
+  let lastIssuedGrantTokenHash = null;
+  const hashToken = (token) => createHash('sha256').update(String(token)).digest('hex');
   function serializeMutation(fn) {
     const run = mutationChain.then(fn, fn);
     mutationChain = run.then(() => undefined, () => undefined);
@@ -711,7 +723,8 @@ export function haruCallRoutes({
           // Busy guard (B5): never silently rotate out an active call unless takeover === true.
           if (!takeover) {
             const liveStatus = await adapter.status({ fresh: true }).catch(() => null);
-            if (!liveStatus || liveStatus.reason === 'runtime_unreachable') {
+            if (!liveStatus || liveStatus.reason === 'runtime_unreachable' || liveStatus.reason === 'relay_unreachable'
+                || liveStatus.relayOccupancyKnown === false || typeof liveStatus.clientConnected !== 'boolean') {
               throw new BridgeError(503, 'haru_unavailable', 'Haru voice runtime status is unavailable', { retryable: true });
             }
             if (liveStatus.clientConnected === true) {
@@ -749,6 +762,7 @@ export function haruCallRoutes({
             selectedVoiceSlot: voiceSlot,
             strict: strictMode,
           });
+          lastIssuedGrantTokenHash = hashToken(grant.token);
           log?.({
             level: 'info',
             event: 'haru_connect_grant_issued',
@@ -774,8 +788,26 @@ export function haruCallRoutes({
       idempotent: false,
       bodyLimit: 1024,
       async handler({ rawBody }) {
-        parseOptionalObject(rawBody, new Set());
+        const body = parseOptionalObject(rawBody, DISCONNECT_FIELDS);
+        if (body.expectedToken !== undefined && (typeof body.expectedToken !== 'string' || !body.expectedToken || body.expectedToken.length > 4096)) {
+          throw badRequest('invalid_haru_disconnect_request', 'expectedToken must be a non-empty string');
+        }
         return serializeMutation(async () => {
+          if (body.expectedToken !== undefined && lastIssuedGrantTokenHash && hashToken(body.expectedToken) !== lastIssuedGrantTokenHash) {
+            log?.({ level: 'info', event: 'haru_stale_disconnect_ignored' });
+            return {
+              status: 200,
+              headers: { 'cache-control': 'no-store' },
+              data: {
+                ok: true,
+                active: true,
+                rotated: false,
+                kicked: false,
+                originConnected: true,
+                staleIgnored: true,
+              },
+            };
+          }
           let result = { ok: true, active: false, rotated: false, kicked: false, originConnected: false };
           if (typeof adapter.disconnect === 'function') {
             try {
@@ -786,6 +818,7 @@ export function haruCallRoutes({
               throw new BridgeError(503, 'haru_disconnect_failed', 'failed to disconnect Haru client session', { retryable: true });
             }
           }
+          lastIssuedGrantTokenHash = null;
           log?.({ level: 'info', event: 'haru_client_disconnected', rotated: result?.rotated === true, kicked: result?.kicked === true });
           return {
             status: 200,

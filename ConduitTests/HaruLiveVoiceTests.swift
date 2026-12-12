@@ -7,10 +7,13 @@ import XCTest
 private final class FakeHaruGrantProvider: HaruGrantProviding {
     var grants: [Result<HaruConnectGrant, Error>] = []
     var grantDelay: Duration?
+    var ignoreCancellationGrantContinuation: CheckedContinuation<HaruConnectGrant, Error>?
+    var useUncooperativeGrantOnce = false
     var startResults: [Result<HaruStartResult, Error>] = []
     var requests: [(rotate: Bool, takeover: Bool, ttlMinutes: Int, voiceSlot: String?, strict: Bool)] = []
     var startCount = 0
     var disconnectCount = 0
+    var disconnectTokens: [String?] = []
 
     static func sampleGrant(
         host: String = "relay.example.test",
@@ -58,6 +61,12 @@ private final class FakeHaruGrantProvider: HaruGrantProviding {
 
     func requestConnectGrant(rotate: Bool, takeover: Bool, ttlMinutes: Int, voiceSlot: String?, strict: Bool) async throws -> HaruConnectGrant {
         requests.append((rotate, takeover, ttlMinutes, voiceSlot, strict))
+        if useUncooperativeGrantOnce {
+            useUncooperativeGrantOnce = false
+            return try await withCheckedThrowingContinuation { cont in
+                ignoreCancellationGrantContinuation = cont
+            }
+        }
         if let grantDelay { try await Task.sleep(for: grantDelay) }
         if grants.isEmpty { return Self.sampleGrant(voiceSlot: voiceSlot, strict: strict) }
         return try grants.removeFirst().get()
@@ -70,7 +79,12 @@ private final class FakeHaruGrantProvider: HaruGrantProviding {
     }
 
     func disconnectClient() async {
+        await disconnectClient(expectedToken: nil)
+    }
+
+    func disconnectClient(expectedToken: String?) async {
         disconnectCount += 1
+        disconnectTokens.append(expectedToken)
     }
 }
 
@@ -860,6 +874,56 @@ final class HaruLiveVoiceTests: XCTestCase {
         try await Task.sleep(for: .milliseconds(180))
         XCTAssertEqual(provider.disconnectCount, 0)
         session.stop()
+    }
+
+    func testUncooperativeLateGrantAcrossTwoSessionInstancesDoesNotRevokeReplacement() async throws {
+        let providerA = FakeHaruGrantProvider()
+        providerA.useUncooperativeGrantOnce = true
+        let scope = "two-instance-\(UUID().uuidString)"
+        let sessionA = HaruLiveSession(
+            grantProvider: providerA,
+            allowedRelayHosts: { ["relay.example.test"] },
+            connectScopeKey: scope,
+            makeSocket: { _, _ in FakeHaruSocket() },
+            handshakeTimeout: .milliseconds(35),
+            grantAllowance: .milliseconds(10)
+        )
+        var failuresA: [HaruFailureKind] = []
+        sessionA.onFatalFailure = { failuresA.append($0) }
+        sessionA.start()
+        try await waitUntil { failuresA == [.handshakeTimeout] }
+        sessionA.stop()
+
+        let providerB = FakeHaruGrantProvider()
+        let socketB = FakeHaruSocket()
+        socketB.incomingQueue.append(.success(Data(try JSONSerialization.data(withJSONObject: [
+            "type": "setup_ack",
+            "protocol": "laa-haru.v1",
+            "audioInputRate": 16_000,
+            "audioOutputRate": 24_000,
+            "voiceSlot": "default",
+            "strict": false,
+        ]))))
+        let sessionB = HaruLiveSession(
+            grantProvider: providerB,
+            allowedRelayHosts: { ["relay.example.test"] },
+            connectScopeKey: scope,
+            makeSocket: { _, _ in socketB }
+        )
+        sessionB.start()
+        try await waitUntil { sessionB.state == .ready }
+
+        // Force provider A's cancellation-ignoring grant to resolve AFTER session B is ready.
+        providerA.ignoreCancellationGrantContinuation?.resume(returning: FakeHaruGrantProvider.sampleGrant(
+            token: String(repeating: "c", count: 32) + "." + String(repeating: "D", count: 43),
+            voiceSlot: "default",
+            strict: false
+        ))
+        try await Task.sleep(for: .milliseconds(40))
+        XCTAssertEqual(providerA.disconnectCount, 0)
+        XCTAssertEqual(providerB.disconnectCount, 0)
+        XCTAssertEqual(sessionB.state, .ready)
+        sessionB.stop()
     }
 
     private func waitUntil(timeout: Duration = .seconds(2), _ predicate: @MainActor () -> Bool) async throws {

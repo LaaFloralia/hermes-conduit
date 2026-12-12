@@ -438,6 +438,17 @@ final class LAACallVoiceRouteTests: XCTestCase {
         output.noteTranscriptDelta("結論です。")
         try output.play(Data([1, 0]), sampleRate: 24_000)
         XCTAssertEqual(count, 3)
+
+        // Segment-done boundary (output_audio_transcript.done) clears acknowledgement even when deltas matched exactly.
+        output.resetForCall()
+        output.beginAcknowledgement(text: LocalLiveTurnRunner.progressLine)
+        output.armFirstReplyAudio()
+        output.noteTranscriptDelta(LocalLiveTurnRunner.progressLine)
+        try output.play(Data([1, 0]), sampleRate: 24_000)
+        XCTAssertEqual(count, 3)
+        output.noteTranscriptSegmentDone(LocalLiveTurnRunner.progressLine)
+        try output.play(Data([1, 0]), sampleRate: 24_000)
+        XCTAssertEqual(count, 4)
     }
 
     func testCallStartTraceMarksForHaruAndLocalLiveContainNoContent() async throws {

@@ -188,7 +188,8 @@ final class LAALocalLiveTracingOutput: GeminiLiveAudioOutput {
     private var replyAudioArmed = false
     private var loggedFirstReplyAudio = false
     private var awaitingAcknowledgementEnd = false
-    private var acknowledgementRemainingChars: Int?
+    private var acknowledgementChars: Int?
+    private var seenTranscriptCharsSinceAck = 0
 
     init(
         wrapping wrapped: GeminiLiveAudioOutput,
@@ -207,39 +208,53 @@ final class LAALocalLiveTracingOutput: GeminiLiveAudioOutput {
         replyAudioArmed = false
         loggedFirstReplyAudio = false
         awaitingAcknowledgementEnd = false
-        acknowledgementRemainingChars = nil
+        acknowledgementChars = nil
+        seenTranscriptCharsSinceAck = 0
     }
 
     func beginAcknowledgement(text: String? = nil) {
         awaitingAcknowledgementEnd = true
+        seenTranscriptCharsSinceAck = 0
         if let text {
             let count = text.filter { !$0.isWhitespace }.count
-            acknowledgementRemainingChars = count > 0 ? count : nil
+            acknowledgementChars = count > 0 ? count : nil
         } else {
-            acknowledgementRemainingChars = nil
+            acknowledgementChars = nil
         }
     }
 
     func noteTranscriptDelta(_ delta: String) {
-        guard awaitingAcknowledgementEnd, let remaining = acknowledgementRemainingChars else { return }
-        let next = remaining - delta.filter { !$0.isWhitespace }.count
-        if next < 0 {
+        guard awaitingAcknowledgementEnd else { return }
+        let added = delta.filter { !$0.isWhitespace }.count
+        seenTranscriptCharsSinceAck += added
+        if let expected = acknowledgementChars, seenTranscriptCharsSinceAck > expected {
             awaitingAcknowledgementEnd = false
-            acknowledgementRemainingChars = nil
-        } else {
-            acknowledgementRemainingChars = next
+            acknowledgementChars = nil
+            seenTranscriptCharsSinceAck = 0
+        }
+    }
+
+    func noteTranscriptSegmentDone(_ text: String) {
+        guard awaitingAcknowledgementEnd else { return }
+        let segmentCount = text.filter { !$0.isWhitespace }.count
+        if acknowledgementChars == nil || max(seenTranscriptCharsSinceAck, segmentCount) >= (acknowledgementChars ?? 0) {
+            awaitingAcknowledgementEnd = false
+            acknowledgementChars = nil
+            seenTranscriptCharsSinceAck = 0
         }
     }
 
     func responseEnded() {
         awaitingAcknowledgementEnd = false
-        acknowledgementRemainingChars = nil
+        acknowledgementChars = nil
+        seenTranscriptCharsSinceAck = 0
     }
 
     func cancelTurn() {
         replyAudioArmed = false
         awaitingAcknowledgementEnd = false
-        acknowledgementRemainingChars = nil
+        acknowledgementChars = nil
+        seenTranscriptCharsSinceAck = 0
     }
 
     func armFirstReplyAudio() {

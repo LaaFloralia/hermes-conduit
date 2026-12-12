@@ -272,6 +272,30 @@ test('haru connect enforces busy guard (409), host pinning, voice slots, and cli
   assert.equal(unreachableRes.body.error.code, 'haru_unavailable');
   assert.equal(unreachableAdapter.calls.some((c) => Array.isArray(c) && c[0] === 'connectGrant'), false);
 
+  // Unknown relay occupancy (relayOccupancyKnown=false or clientConnected=null) fails closed with 503 haru_unavailable
+  const unknownRelayAdapter = fakeAdapter({ available: false, clientConnected: null });
+  unknownRelayAdapter.adapter.status = async () => ({
+    ok: true, available: false, state: 'unavailable', clientConnected: null, relayOccupancyKnown: false, reason: 'relay_unreachable',
+  });
+  const unknownRelayBridge = await startBridge({ calls: paths, haruCalls: { adapter: unknownRelayAdapter.adapter } });
+  t.after(() => unknownRelayBridge.close());
+  const unknownRelayTok = await unknownRelayBridge.token(['sessions:read', 'sessions:write']);
+  const unknownRelayRes = await unknownRelayBridge.request('/v1/calls/haru/connect', { method: 'POST', token: unknownRelayTok, body: { voiceSlot: 'cto' } });
+  assert.equal(unknownRelayRes.status, 503);
+  assert.equal(unknownRelayRes.body.error.code, 'haru_unavailable');
+  assert.equal(unknownRelayAdapter.calls.some((c) => Array.isArray(c) && c[0] === 'connectGrant'), false);
+
+  // Stale disconnect with mismatched expectedToken does not revoke a newer issued grant
+  const takeTokRes = await bridge.request('/v1/calls/haru/connect', {
+    method: 'POST', token: writeToken, body: { takeover: true, voiceSlot: 'cto' },
+  });
+  assert.equal(takeTokRes.status, 200);
+  const staleDisc = await bridge.request('/v1/calls/haru/disconnect', {
+    method: 'POST', token: writeToken, body: { expectedToken: '00000000000000000000000000000000.stale00000000000000000000000000000000000000' },
+  });
+  assert.equal(staleDisc.status, 200);
+  assert.equal(staleDisc.body.data.staleIgnored, true);
+
   // Explicit takeover=true passes kick=true and returns pinned grant with selected custom voiceSlot + strict:true
   const takeRes = await bridge.request('/v1/calls/haru/connect', {
     method: 'POST', token: writeToken, body: { takeover: true, voiceSlot: 'cto' },
