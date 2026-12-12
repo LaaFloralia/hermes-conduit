@@ -73,8 +73,7 @@
       ],
       "tips": [
         "GPT-6.3 Astra（Pi）では作成時に ∞ Persistent を選べる。初期値はオフ。オンでは推論強度を固定し、Fastをオフにする",
-        "Macでは複数のSessionを並べて読める。子のSessionと判断待ちは親の行にまとまる",
-        "実行中か判断待ちを含むSessionはアーカイブできない"
+        "Macでは複数のSessionを並べて読める。子のSessionと判断待ちは親の行にまとまる。実行中か判断待ちを含むSessionはアーカイブできない"
       ],
       "consoleRef": "area:session"
     },
