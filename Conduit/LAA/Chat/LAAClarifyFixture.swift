@@ -5,6 +5,9 @@ import Foundation
 final class LAAClarifyFixtureSocket: HermesWebSocket {
     var closeCode: URLSessionWebSocketTask.CloseCode = .invalid
     var onAnswer: (@MainActor (String, String) -> Void)?
+    #if targetEnvironment(simulator)
+    var onPrompt: (@MainActor (String) -> Void)?
+    #endif
     private let lock = NSLock()
     private var frames: [String] = []
     private var continuation: CheckedContinuation<URLSessionWebSocketTask.Message, Error>?
@@ -22,6 +25,14 @@ final class LAAClarifyFixtureSocket: HermesWebSocket {
             Task { @MainActor in self.onAnswer?(id, answer) }
         } else if let id = frame["id"] as? Int {
             deliver(["jsonrpc": "2.0", "id": id, "result": [:]])
+            #if targetEnvironment(simulator)
+            if frame["method"] as? String == "prompt.submit",
+               let params = frame["params"] as? [String: Any],
+               let session = params["session_id"] as? String,
+               let prompt = params["text"] as? String, !prompt.isEmpty {
+                Task { @MainActor in self.onPrompt?(session) }
+            }
+            #endif
         }
     }
     func receive() async throws -> URLSessionWebSocketTask.Message {

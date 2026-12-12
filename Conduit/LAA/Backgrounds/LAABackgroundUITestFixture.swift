@@ -222,8 +222,39 @@ final class LAABackgroundFixture: ObservableObject {
             let client = HermesClient(connection: connection, profile: app.activeProfile, transportFactory: { transport }, keepaliveInterval: nil, monitorsPath: false)
             app.connection = connection; app.client = client
             client.onEvent = { [weak app] event in app?.handleStreamEvent(event) }
+            #if targetEnvironment(simulator)
+            // The capture starts idle. Nothing animates or answers until the real
+            // composer has submitted a prompt through this in-memory socket.
+            if args.contains("-LAA_CAPTURE_CHAT_TURN"), args.contains("-LAA_UI_TEST_ISOLATED_BRIDGE"),
+               chatFixture == "empty" {
+                transport.socket.onPrompt = { [weak app, weak transport] session in
+                    guard session == conversationID else { return }
+                    transport?.socket.onPrompt = nil
+                    Task { @MainActor [weak app] in
+                        try? await Task.sleep(for: .milliseconds(250))
+                        guard let app, app.activeSessionId == session else { return }
+                        app.handleStreamEvent(.sessionBusy(sessionId: session, busy: true))
+                        try? await Task.sleep(for: .seconds(6))
+                        guard app.activeSessionId == session else { return }
+                        app.handleStreamEvent(.messageStart(sessionId: session))
+                        let chunks = ["09:00  ", "Write the first page.", "\n\n10:00  ", "Meet the team.",
+                                      "\n\n11:00  ", "Revise the draft ", "and share it by noon."]
+                        for text in chunks {
+                            try? await Task.sleep(for: .milliseconds(340))
+                            app.handleStreamEvent(.messageDelta(sessionId: session, text: text))
+                        }
+                        app.handleStreamEvent(.messageComplete(sessionId: session, messageId: "capture-reply",
+                                                               content: chunks.joined(), reasoning: nil))
+                        app.handleStreamEvent(.sessionBusy(sessionId: session, busy: false))
+                    }
+                }
+            }
+            #endif
             Task { @MainActor in
                 try? await client.connect()
+                #if targetEnvironment(simulator)
+                if transport.socket.onPrompt != nil { return }
+                #endif
                 app.handleStreamEvent(.sessionBusy(sessionId: conversationID, busy: true))
             }
         }

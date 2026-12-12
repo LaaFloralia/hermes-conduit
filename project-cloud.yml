@@ -62,6 +62,7 @@ schemes:
         - name: ConduitUITests
           selectedTests:
             - LAACloudScreensUITests/testTabScreens()
+            - LAACloudScreensUITests/testChatTurnRecording()
   # Apple Watch screen captures on the Watch app's fixture lab mode.
   HortensiaWatchCapture:
     build:
